@@ -1,4 +1,4 @@
-"""Resolvedor de refs (e, nos PRs seguintes, as ferramentas) contra um Neo4j real.
+"""Ferramentas determinísticas e resolvedor de refs contra um Neo4j real.
 
 Grafo sintético mínimo nos dois grafos (Grafo 1 com aprovados, um proposto e um rejeitado;
 Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados.
@@ -275,6 +275,73 @@ async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
     assert Decimal(str(score.consultas[0].linhas[2]["score"])) == 0
 
 
+async def test_documentos_exigidos_por_termo(leitor: Leitor) -> None:
+    r = await rodar(leitor, "documentos_exigidos", tipo_item="imóveis")
+
+    assert textos(r) == [
+        "Para «Imóvel» (TI-IMOVEL) basta um destes documentos (grupo G1): Escritura "
+        "(TD-ESCRITURA), IPTU (TD-IPTU) e Matrícula (TD-MATRICULA)."
+    ]
+    assert r.fatos[0].sinalizacoes == ["proposto"]  # IPTU e a relação estão propostos
+    assert r.consultas[0].filtros == {"tipo_item": "imóveis"}
+
+    divida = await rodar(leitor, "documentos_exigidos", tipo_item="TI-DIVIDA-FINANCIAMENTO")
+    assert len(divida.fatos) == 2  # G3 rejeitado fica de fora
+
+    nada = await rodar(leitor, "documentos_exigidos", tipo_item="barco")
+    assert nada.vazio
+    assert nada.vazio_motivo == "nenhum tipo de item da ontologia corresponde a «barco»"
+
+
+async def test_secoes_e_verificacoes(leitor: Leitor) -> None:
+    secoes = await rodar(leitor, "secoes_da_declaracao")
+    assert textos(secoes)[0] == (
+        "Seção 11, «Bens e direitos»: subsidiada por 1 tipo de documento; nela se declaram "
+        "TI-IMOVEL e TI-PARTICIPACAO-SOCIETARIA."
+    )
+    assert "(fora do escopo da PoC)" in textos(secoes)[2]
+
+    verificacoes = await rodar(leitor, "verificacoes", tipo="completude")
+    assert [x["codigo"] for x in verificacoes.consultas[0].linhas] == ["V02", "V04"]
+    assert verificacoes.consultas[0].linhas[1]["confronta"] == ["TD-BALANCO-PARTICIPACAO"]
+
+
+async def test_base_da_verificacao_respeita_vigencia(leitor: Leitor) -> None:
+    r = await rodar(leitor, "base_da_verificacao", codigo="v4", ano=2026)
+
+    assert textos(r)[1:] == [
+        "Fundamenta V04: Art. 25 (Lei nº 9.250/1995), dispositivo.",
+        "Fundamenta V04: Caso interno 1 (Manual interno), interpretação do escritório.",
+    ]
+    assert r.fatos[2].sinalizacoes == ["proposto"]
+    assert "Dispositivo:urn:teste:revogado" not in r.consultas[0].refs_por_linha[0]
+
+    vazia = await rodar(leitor, "base_da_verificacao", codigo="V02")
+    assert "ainda não liga dispositivos" in textos(vazia)[1]
+
+
+async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -> None:
+    r = await rodar(leitor, "itens_sem_documento", dossie="ct-001")
+
+    assert r.gera_apontamento is True
+    pendencias = [(x["item_id"], x["grupo"]) for x in r.consultas[0].linhas]
+    # IT-1 tem escritura; IT-4 tem o contrato (G1) mas não o extrato (G2); o ato societário
+    # de IT-2 é condicional e fica fora.
+    assert pendencias == [("IT-2", "G1"), ("IT-3", "G1"), ("IT-4", "G2")]
+    assert textos(r)[0] == (
+        "No dossiê CT-001, o item «Quotas Beta Ltda.» (Participação societária) está sem "
+        "documento do grupo G1; aceitos: Balanço da participação (TD-BALANCO-PARTICIPACAO)."
+    )
+
+    vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
+    assert textos(vazio) == [
+        "No dossiê CT-003, nenhum dos 0 itens está sem documento de um grupo exigido "
+        "(exigências aprovadas e incondicionais)."
+    ]
+    inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
+    assert inexistente.vazio
+
+
 async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
     itens = await resolver_refs(
         leitor,
@@ -316,3 +383,27 @@ async def test_resolvedor_normativo_sem_status_vira_proposto(
     assert itens["TipoItem:TI-SEM-STATUS"].status == "proposto"
     assert itens["Dossie:CT-001"].status is None
     assert itens["TipoItem:TI-REJEITADO"].status == "rejeitado"
+
+
+async def test_toda_citacao_das_ferramentas_resolve_no_grafo(leitor: Leitor) -> None:
+    resultados = [
+        await rodar(leitor, "tipos_de_ativo_e_contribuintes"),
+        await rodar(leitor, "ranking_complexidade"),
+        await rodar(leitor, "documentos_exigidos"),
+        await rodar(leitor, "secoes_da_declaracao"),
+        await rodar(leitor, "verificacoes"),
+        await rodar(leitor, "base_da_verificacao", codigo="V04"),
+        await rodar(leitor, "itens_sem_documento", dossie="CT-001"),
+    ]
+    refs = {
+        ref
+        for r in resultados
+        for ref in [*(x for f in r.fatos for x in f.citacoes),
+                    *(x for c in r.consultas for linha in c.refs_por_linha for x in linha)]
+        if not ref.startswith("Consulta:")
+    }  # fmt: skip
+
+    resolvidos = await resolver_refs(leitor, refs, timeout_s=5.0)
+
+    assert refs - resolvidos.keys() == set()
+    assert all(i.status != "rejeitado" for i in resolvidos.values())
