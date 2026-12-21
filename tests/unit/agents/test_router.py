@@ -81,7 +81,10 @@ def test_fora_de_escopo(pergunta: str) -> None:
      # Limiar é filtro, não ranking; e o objeto precisa ser contribuinte/dossiê (#52).
      "Quem tem mais de 10 ativos?", "Quais são os ativos mais comuns?",
      "quais dossiês têm mais que 3 jurisdições?", "quem tem volume patrimonial acima de R$ 1 milhão?",
-     "contribuintes com pelo menos 2 itens no exterior", "Os 3 com mais jurisdições"],
+     "contribuintes com pelo menos 2 itens no exterior", "Os 3 com mais jurisdições",
+     # Número por extenso também é limiar (2ª rodada do #52).
+     "Quem tem mais de três jurisdições?", "quem tem mais que três jurisdições?",
+     "quais contribuintes têm mais do que dois imóveis?"],
 )  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None

@@ -43,7 +43,7 @@ _SUJEITO = re.compile(
     r"\b(quem|dossies?|contribuintes?|clientes?|declarantes?|titulares?|familias?)\b"
 )
 _LIMIAR = re.compile(
-    r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que) (?:\d|r )"
+    r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
     r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
 )
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
