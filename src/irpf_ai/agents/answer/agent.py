@@ -59,6 +59,12 @@ from irpf_ai.agents.contract import (
     VerificationEvent,
     VerificationStep,
 )
+from irpf_ai.checks.filtros import (
+    FiltroNumerico,
+    conferir,
+    extrair_filtros,
+    quantificadores_soltos,
+)
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import pseudonimizar_texto
@@ -156,6 +162,11 @@ class AgenteRespostas:
             if decisao is None or decisao.ferramenta not in self._ferramentas:
                 # O roteador LLM (próximo PR) entra aqui; até lá, abstenção honesta.
                 raise _Abstencao("sem_contexto")
+            # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a
+            # responder como se não houvesse limite.
+            if soltos := quantificadores_soltos(request.question):
+                raise _Abstencao("nao_sustentada", f"{_LIMITE} («{soltos[0]}»)")
+            filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
             chave = self._chave(request.question, versao_carga)
@@ -191,6 +202,12 @@ class AgenteRespostas:
             # primeiro evento com conteúdo e da gravação no cache.
             com_cpf = _tem_cpf(texto, claims, tabelas, citacoes)
             passos, falha = self._camada_1(resultado, consultas.itens, itens, com_cpf=com_cpf)
+            if filtros:
+                passo, falha_limite = _conferir_limite(filtros, resultado, consultas.itens)
+                passos.append(passo)
+                if falha_limite is not None and falha is None:
+                    marcar("verificacao", t)
+                    raise falha_limite
             marcar("verificacao", t)
             if falha is not None:
                 detalhe = "os dados encontrados contêm um CPF em claro" if com_cpf else None
@@ -506,6 +523,49 @@ def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
         for m in parte
         for s in _strings(m.model_dump(mode="json"))
     )
+
+
+_LIMITE = "não consegui interpretar o limite numérico da pergunta"
+
+
+def _linhas_mostradas(
+    resultado: ResultadoFerramenta, executadas: Sequence[Consulta]
+) -> list[Mapping[str, JsonValue]]:
+    """Linhas das consultas que os fatos mostram (pelos valores citados com `linha`)."""
+    por_ref = {c.ref: c for c in executadas}
+    vistas: dict[tuple[str, int], Mapping[str, JsonValue]] = {}
+    for fato in resultado.fatos:
+        for v in fato.valores:
+            consulta = por_ref.get(v.ref)
+            if v.linha is not None and consulta is not None and v.linha < len(consulta.linhas):
+                vistas.setdefault((v.ref, v.linha), consulta.linhas[v.linha])
+    return list(vistas.values())
+
+
+def _conferir_limite(
+    filtros: Sequence[FiltroNumerico],
+    resultado: ResultadoFerramenta,
+    executadas: Sequence[Consulta],
+) -> tuple[VerificationStep, "_Abstencao | None"]:
+    """Cada linha mostrada satisfaz cada limite da pergunta? Senão, abstenção (nunca ranking)."""
+    conferencias = conferir(filtros, _linhas_mostradas(resultado, executadas))
+    violadas = [c for c in conferencias if c.coluna is not None and c.violacoes]
+    sem_coluna = [c for c in conferencias if c.coluna is None]
+    trechos = ", ".join(f"«{c.filtro.trecho}»" for c in conferencias)
+    if violadas:
+        c = violadas[0]
+        detalhe = (f"{len(c.violacoes)} linha(s) não atendem {c.filtro.trecho!r} "
+                   f"({', '.join(c.violacoes[:5])})")  # fmt: skip
+        passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=False, detalhe=detalhe)
+        return passo, _Abstencao("numero_divergente", f"{_LIMITE} ({detalhe})")
+    if sem_coluna:
+        detalhe = (f"não tenho uma métrica de {sem_coluna[0].filtro.substantivo} para aplicar "
+                   f"esse limite ({sem_coluna[0].filtro.trecho!r})")  # fmt: skip
+        passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=False, detalhe=detalhe)
+        return passo, _Abstencao("nao_sustentada", f"{_LIMITE} ({detalhe})")
+    passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=True,
+                             detalhe=f"todas as linhas atendem {trechos}")  # fmt: skip
+    return passo, None
 
 
 def _refs_usadas(resultado: ResultadoFerramenta) -> list[str]:

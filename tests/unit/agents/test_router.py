@@ -36,6 +36,16 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("quais tipos de passivo existem", "tipos_de_ativo_e_contribuintes",
          {"natureza": "passivo"}),
         ("tipos de ativos e passivos", "tipos_de_ativo_e_contribuintes", {}),
+        # Ranking implícito: superlativo + critério, sem "complexidade" na frase.
+        ("Quem tem mais operações entre familiares?",
+         "ranking_complexidade", {"criterio": "operacoes_familiares"}),
+        ("Quais dossiês têm mais itens no exterior?",
+         "ranking_complexidade", {"criterio": "n_itens_exterior"}),
+        ("Quem tem o maior volume patrimonial?",
+         "ranking_complexidade", {"criterio": "volume_patrimonial"}),
+        ("Os 3 contribuintes com mais jurisdições", "ranking_complexidade",
+         {"criterio": "jurisdicoes", "n": 3}),
+        ("quem tem mais dívidas?", "ranking_complexidade", {"criterio": "n_passivos"}),
     ],
 )  # fmt: skip
 def test_regras_decidem_ferramenta_e_parametros(
@@ -64,7 +74,17 @@ def test_fora_de_escopo(pergunta: str) -> None:
     ["Qual a cor do céu?", "", "   ", "e o CT-001?",
      # O ranking só ordena do mais complexo: o inverso abstém em vez de trazer os maiores.
      "Quais os 2 menos complexos por ativos?", "quais os dossiês mais simples?",
-     "ranking de menor complexidade"],
+     "ranking de menor complexidade",
+     # Superlativo sem critério conhecido continua sem regra.
+     "quem tem mais pressa?", "qual o maior problema?",
+     "quem tem menos itens no exterior?",
+     # Limiar é filtro, não ranking; e o objeto precisa ser contribuinte/dossiê (#52).
+     "Quem tem mais de 10 ativos?", "Quais são os ativos mais comuns?",
+     "quais dossiês têm mais que 3 jurisdições?", "quem tem volume patrimonial acima de R$ 1 milhão?",
+     "contribuintes com pelo menos 2 itens no exterior", "Os 3 com mais jurisdições",
+     # Número por extenso também é limiar (2ª rodada do #52).
+     "Quem tem mais de três jurisdições?", "quem tem mais que três jurisdições?",
+     "quais contribuintes têm mais do que dois imóveis?"],
 )  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None
