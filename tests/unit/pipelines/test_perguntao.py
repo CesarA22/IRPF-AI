@@ -1,19 +1,31 @@
 from __future__ import annotations
 
-from irpf_ai.pipelines.comum import agora
+from irpf_ai.pipelines.comum import Unidade, agora
 from irpf_ai.pipelines.config import ConfigFontes
-from irpf_ai.pipelines.extracao.perguntao import _Linha, _parse, extrair_perguntas, refluir
-from tests.unit.pipelines.apoio import perguntao_sintetico
+from irpf_ai.pipelines.extracao.perguntao import (
+    RelatorioPerguntao,
+    _Linha,
+    _parse,
+    extrair_perguntas,
+    refluir,
+)
+from tests.unit.pipelines.apoio import Linha, pdf_de_paginas, perguntao_sintetico
 
 
-def _extrair(cfg: ConfigFontes):
+def _extrair(
+    cfg: ConfigFontes, pdf: bytes | None = None
+) -> tuple[list[Unidade], RelatorioPerguntao]:
     return extrair_perguntas(
-        perguntao_sintetico(),
+        pdf or perguntao_sintetico(),
         cfg.perguntao,
         url=cfg.perguntao.url,
         capturado_em=agora(),
         hash_origem="h",
     )
+
+
+def _bens(*linhas: Linha) -> bytes:
+    return pdf_de_paginas([[("DECLARAÇÃO DE BENS E DIREITOS", "b", 14), *linhas]])
 
 
 def test_numera_todas_e_filtra_por_capitulo(config_fontes: ConfigFontes) -> None:
@@ -43,16 +55,51 @@ def test_pergunta_tem_proveniencia_e_texto_limpo(config_fontes: ConfigFontes) ->
         "- Item com marcador.",
         "Consulte a pergunta 001",
     ]
-    assert "Retorno" not in q2.texto
 
 
-def test_numero_fora_de_sequencia_fica_na_resposta(config_fontes: ConfigFontes) -> None:
+def test_numero_em_texto_normal_fica_na_resposta(config_fontes: ConfigFontes) -> None:
     q3 = _extrair(config_fontes)[0][1]
     assert q3.hierarquia == ["DECLARAÇÃO DE BENS E DIREITOS", "IMÓVEIS"]
-    assert "999 - número fora de sequência fica na resposta." in q3.texto
+    assert "999 — número fora de sequência fica na resposta." in q3.texto
 
 
-def test_reconhece_travessao_do_pdf_real_e_subtopico() -> None:
+def test_lacuna_no_meio_nao_engole_as_seguintes(config_fontes: ConfigFontes) -> None:
+    pdf = _bens(
+        ("001 — Primeira?", "b", 10),
+        ("Resposta um.", "r", 10),
+        ("003 — Terceira?", "b", 10),
+        ("Resposta três.", "r", 10),
+        ("004 — Quarta?", "b", 10),
+        ("Resposta quatro.", "r", 10),
+    )
+    unidades, rel = _extrair(config_fontes, pdf)
+    assert [u.numero for u in unidades] == [1, 3, 4]
+    assert rel.numeros_faltantes == [2]
+    assert unidades[0].texto.splitlines() == ["001 — Primeira?", "Resposta um."]
+
+
+def test_inicio_ausente_e_registrado(config_fontes: ConfigFontes) -> None:
+    pdf = _bens(("002 — Segunda?", "b", 10), ("Resposta.", "r", 10))
+    unidades, rel = _extrair(config_fontes, pdf)
+    assert [u.numero for u in unidades] == [2]
+    assert rel.numeros_faltantes == [1]
+
+
+def test_salto_grande_e_recusado_e_vira_texto(config_fontes: ConfigFontes) -> None:
+    pdf = _bens(
+        ("001 — Primeira?", "b", 10),
+        ("Resposta com destaque:", "r", 10),
+        ("500 — LINHA EM NEGRITO NUMERADA", "b", 10),
+        ("002 — Segunda?", "b", 10),
+        ("Resposta.", "r", 10),
+    )
+    unidades, rel = _extrair(config_fontes, pdf)
+    assert [u.numero for u in unidades] == [1, 2]
+    assert "500 — LINHA EM NEGRITO NUMERADA" in unidades[0].texto
+    assert rel.candidatos_recusados == ["500 (pág. 1, após 001)"]
+
+
+def test_reconhece_travessao_en_dash_e_subtopico() -> None:
     linhas = [
         _Linha("GANHO DE CAPITAL", True, 14.0, 1),
         _Linha("ALIENAÇÃO DE IMÓVEL", True, 10.0, 1),

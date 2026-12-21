@@ -84,7 +84,12 @@ def test_extracao_da_receita_gera_unidades_com_proveniencia(
     assert topo.texto.startswith("Como informar bens, direitos e dívidas.")
     assert topo.url == URL
     imoveis = unidades[f"{pid}#bens-imoveis"]
-    assert imoveis.url == f"{URL}#bens-imoveis"
+    # sem âncora real no HTML: id usa a chave interna, URL fica sem fragmento
+    assert imoveis.url == URL
+    assert imoveis.ancora is None
+    financeiros = unidades[f"{pid}#financeiros"]
+    assert financeiros.url == f"{URL}#financeiros"
+    assert financeiros.ancora == "financeiros"
     assert imoveis.metodo == "html"
     assert imoveis.hash_origem == sha256_bytes(FIXTURE.read_bytes())
     assert imoveis.fonte_id == "rfb:manual-receita-federal"

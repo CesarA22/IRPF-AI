@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, coletar, novo_cliente
+from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
 from irpf_ai.pipelines.comum import hoje, ultimo_snapshot
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
 from irpf_ai.pipelines.extracao.receita import extrair_receita
@@ -44,16 +44,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     e.add_argument("--fonte", choices=["receita"], default="receita")
     e.add_argument(
-        "--snapshot", help="data AAAA-MM-DD do snapshot da Receita (padrão: o mais recente)"
+        "--snapshot",
+        help="diretório do snapshot, ex.: 2026-12-21 ou 2026-12-21-amostra (padrão: o completo mais recente)",
     )
     return p
 
 
 def _etapa_coleta(args: argparse.Namespace) -> dict[str, Any]:
     cfg = carregar_config(args.config)
-    destino = args.data_dir / "raw" / "receita" / hoje().isoformat()
+    # Amostra (recorte) vai para snapshot próprio: nunca encolhe a coleta completa do dia.
+    parcial = args.max_paginas is not None or args.sem_perguntao
+    nome = hoje().isoformat() + ("-amostra" if parcial else "")
+    destino = args.data_dir / "raw" / "receita" / nome
     with novo_cliente(cfg.coleta) as cliente:
-        buscador = BuscadorEducado(cliente=cliente, cfg=cfg.coleta)
+        buscador = BuscadorEducado(cliente=cliente, cfg=cfg.coleta, escopo=Escopo.da_config(cfg))
         caps = coletar(
             cfg,
             destino,
@@ -92,6 +96,7 @@ def _etapa_extracao(args: argparse.Namespace) -> dict[str, Any]:
                 "total": pr.total,
                 "incluidas": pr.incluidas,
                 "numeros_faltantes": pr.numeros_faltantes,
+                "candidatos_recusados": pr.candidatos_recusados,
                 "capitulos_desconhecidos": pr.capitulos_desconhecidos,
             },
             "unidades": rel.unidades,

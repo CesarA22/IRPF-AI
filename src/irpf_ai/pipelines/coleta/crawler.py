@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -67,26 +67,58 @@ class Relogio:
 
 
 class ForaDaPoliticaError(Exception):
-    """URL fora da allowlist ou bloqueada pelo robots.txt."""
+    """URL fora da allowlist ou do escopo, ou bloqueada pelo robots.txt."""
+
+
+def _deve_seguir(url: str, prefixos: Sequence[str]) -> bool:
+    return any(url.startswith(p) or url + "/" == p for p in prefixos)
+
+
+@dataclass(frozen=True)
+class Escopo:
+    """URLs de conteúdo autorizadas: exatas (sementes, Perguntão) ou sob um prefixo."""
+
+    exatas: frozenset[str]
+    prefixos: tuple[str, ...]
+
+    @classmethod
+    def da_config(cls, config: ConfigFontes) -> Escopo:
+        rc = config.receita
+        exatas = {normalizar_url(u) for u in [*rc.sementes, config.perguntao.url]}
+        return cls(exatas=frozenset(exatas), prefixos=tuple(rc.prefixos_seguir))
+
+    def contem(self, url: str) -> bool:
+        n = normalizar_url(url)
+        return n in self.exatas or _deve_seguir(n, self.prefixos)
+
+
+_BLOQUEIA_TUDO = "User-agent: *\nDisallow: /"
 
 
 @dataclass
 class BuscadorEducado:
-    """Faz GET respeitando allowlist, robots.txt e intervalo mínimo por host."""
+    """Faz GET respeitando allowlist, escopo, robots.txt e intervalo mínimo por host.
+
+    A política completa (host, raiz e escopo) vale para cada salto de redirecionamento.
+    """
 
     cliente: httpx.Client
     cfg: ConfigColeta
+    escopo: Escopo
     relogio: Relogio = field(default_factory=Relogio)
     _robots: dict[str, Robots] = field(default_factory=dict)
     _ultima: dict[str, float] = field(default_factory=dict)
     requisicoes: int = 0
 
-    def permitido_pela_politica(self, url: str) -> bool:
+    def _host_permitido(self, url: str) -> bool:
         p = urlsplit(url)
+        return p.scheme == "https" and p.netloc.lower() in self.cfg.hosts_permitidos
+
+    def permitido_pela_politica(self, url: str) -> bool:
         return (
-            p.scheme == "https"
-            and p.netloc.lower() in self.cfg.hosts_permitidos
-            and p.path.startswith(self.cfg.caminho_raiz_permitido)
+            self._host_permitido(url)
+            and urlsplit(url).path.startswith(self.cfg.caminho_raiz_permitido)
+            and self.escopo.contem(url)
         )
 
     def _esperar(self, host: str) -> None:
@@ -108,23 +140,42 @@ class BuscadorEducado:
 
     def robots(self, host: str) -> Robots:
         if host not in self._robots:
-            r = self._get(f"https://{host}/robots.txt")
-            if r.status_code >= 500:
-                # RFC 9309: servidor indisponível = tudo bloqueado.
-                self._robots[host] = Robots.interpretar(
-                    "User-agent: *\nDisallow: /", self.cfg.user_agent
-                )
-            elif r.status_code >= 400:
-                self._robots[host] = Robots.permitir_tudo()
-            else:
-                self._robots[host] = Robots.interpretar(r.text, self.cfg.user_agent)
+            self._robots[host] = self._baixar_robots(host)
         return self._robots[host]
+
+    def _baixar_robots(self, host: str) -> Robots:
+        """RFC 9309: segue até 5 redirecionamentos e aplica as regras à origem.
+
+        Destino fora dos hosts permitidos, redirecionamentos demais, erro de rede ou 5xx
+        bloqueiam a origem inteira; 4xx libera.
+        """
+        bloqueio = Robots.interpretar(_BLOQUEIA_TUDO, self.cfg.user_agent)
+        url = f"https://{host}/robots.txt"
+        for _ in range(_MAX_REDIRECIONAMENTOS + 1):
+            if not self._host_permitido(url):
+                log.warning("coleta.robots_fora_da_politica", host=host, destino=url)
+                return bloqueio
+            try:
+                r = self._get(url)
+            except httpx.HTTPError as e:
+                log.warning("coleta.robots_indisponivel", host=host, erro=type(e).__name__)
+                return bloqueio
+            if r.is_redirect and "location" in r.headers:
+                url = urljoin(url, r.headers["location"])
+                continue
+            if r.status_code >= 500:
+                return bloqueio
+            if r.status_code >= 400:
+                return Robots.permitir_tudo()
+            return Robots.interpretar(r.text, self.cfg.user_agent)
+        log.warning("coleta.robots_redirecionamentos_demais", host=host)
+        return bloqueio
 
     def buscar(self, url: str) -> Resposta:
         atual = url
         for _ in range(_MAX_REDIRECIONAMENTOS + 1):
             if not self.permitido_pela_politica(atual):
-                raise ForaDaPoliticaError(f"fora da allowlist: {atual}")
+                raise ForaDaPoliticaError(f"fora da allowlist ou do escopo: {atual}")
             if not self.robots(urlsplit(atual).netloc.lower()).permite(atual):
                 raise ForaDaPoliticaError(f"bloqueada pelo robots.txt: {atual}")
             r = self._get(atual)
@@ -145,12 +196,20 @@ def novo_cliente(cfg: ConfigColeta) -> httpx.Client:
 
 
 def _nome_arquivo(url: str, base: str) -> str:
+    """Nome legível + hash da URL: URLs diferentes nunca compartilham arquivo."""
     rel = url[len(base) :] if url.startswith(base) else urlsplit(url).path
-    return "__".join(slugificar(p) for p in rel.strip("/").split("/") if p) or "indice"
+    legivel = "__".join(slugificar(p) for p in rel.strip("/").split("/") if p) or "indice"
+    return f"{legivel}-{sha256_texto(url)[:10]}"
 
 
-def _deve_seguir(url: str, prefixos: list[str]) -> bool:
-    return any(url.startswith(p) or url + "/" == p for p in prefixos)
+def _captura_valida(destino: Path, c: Captura) -> bool:
+    arquivo = destino / c.arquivo
+    return (
+        c.status == 200
+        and bool(c.arquivo)
+        and arquivo.is_file()
+        and sha256_bytes(arquivo.read_bytes()) == c.sha256
+    )
 
 
 def coletar(
@@ -164,13 +223,17 @@ def coletar(
 ) -> list[Captura]:
     """Baixa sementes, subpáginas permitidas e o Perguntão para ``destino`` (um snapshot datado).
 
-    Com ``reusar``, URLs já capturadas com sucesso neste snapshot não são buscadas de novo.
+    Com ``reusar``, URLs já capturadas neste snapshot (arquivo presente e hash conferido) não
+    são buscadas de novo. Uma coleta parcial (``max_paginas`` ou sem Perguntão) preserva as
+    capturas válidas que ficaram fora do recorte, para não encolher o snapshot.
     """
-    anteriores: dict[str, Captura] = {}
-    if reusar and (destino / ARQUIVO_CAPTURAS).exists():
+    previas: dict[str, Captura] = {}
+    if (destino / ARQUIVO_CAPTURAS).exists():
         for c in ler_jsonl(destino / ARQUIVO_CAPTURAS, Captura):
-            if c.status == 200 and c.arquivo and (destino / c.arquivo).exists():
-                anteriores[c.url] = c
+            if _captura_valida(destino, c):
+                previas[c.url] = c
+    anteriores = previas if reusar else {}
+    parcial = max_paginas is not None or not incluir_perguntao
 
     rc = config.receita
     base = normalizar_url(rc.base_preenchimento) + "/"
@@ -182,7 +245,7 @@ def coletar(
     while fila and (max_paginas is None or len(capturas) < max_paginas):
         url, prof = fila.popleft()
         corpo: bytes | None
-        if url in anteriores:
+        if url in anteriores and anteriores[url].tipo == "pagina":
             cap = anteriores[url]
             corpo = (destino / cap.arquivo).read_bytes()
             if not cap.hash_conteudo:  # snapshot de versão anterior do coletor
@@ -211,6 +274,10 @@ def coletar(
             capturas.append(anteriores[url])
         else:
             capturas.append(_buscar_arquivo(buscador, url, destino))
+
+    if parcial:
+        feitas = {c.url for c in capturas}
+        capturas.extend(c for u, c in previas.items() if u not in feitas)
 
     escrever_jsonl(destino / ARQUIVO_CAPTURAS, capturas)
     return capturas

@@ -1,8 +1,12 @@
 """HTML das páginas da Receita (Plone/gov.br) para texto limpo, por seção.
 
 Mantém só o conteúdo (título, descrição e corpo), sem menu, rodapé, botões de
-compartilhamento ou scripts. Títulos e âncoras são preservados: cada seção
-(delimitada por h2-h4) carrega a âncora que a identifica.
+compartilhamento, scripts ou comentários. Cada seção (delimitada por h2-h4) tem:
+
+- ``ancora``: âncora que EXISTE no HTML (id/name do título ou âncora vazia logo antes
+  dele), usada no fragmento da URL citada; ``None`` se não houver;
+- ``chave``: identificador interno único na página (a âncora real ou um slug do título
+  que não colide com nenhum id real), usado só para formar o id da unidade.
 """
 
 from __future__ import annotations
@@ -14,7 +18,14 @@ from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
-from bs4.element import NavigableString, Tag
+from bs4.element import (
+    Comment,
+    Declaration,
+    Doctype,
+    NavigableString,
+    ProcessingInstruction,
+    Tag,
+)
 
 from irpf_ai.pipelines.comum import slugificar
 
@@ -24,14 +35,17 @@ _RUIDO = (
 )
 _TITULOS = {"h2": 2, "h3": 3, "h4": 4}
 _BLOCOS_TEXTO = {"p", "pre", "blockquote", "dt", "dd", "figcaption", "address", "h5", "h6"}
+_NAO_TEXTO = (Comment, Declaration, Doctype, ProcessingInstruction)
+CHAVE_TOPO = "topo"
 
 
 @dataclass
 class Secao:
     titulo: str
     nivel: int
-    ancora: str
     hierarquia: list[str]
+    chave: str = ""
+    ancora: str | None = None
     linhas: list[str] = field(default_factory=list)
     ancoras: list[str] = field(default_factory=list)
     ancoras_titulo: list[str] = field(default_factory=list)
@@ -65,7 +79,8 @@ class PaginaLimpa:
             partes.append(self.descricao)
         for s in self.secoes:
             if s.nivel > 1:
-                partes.append(f"{'#' * s.nivel} {s.titulo} {{#{s.ancora}}}")
+                marca = f" {{#{s.ancora}}}" if s.ancora else ""
+                partes.append(f"{'#' * s.nivel} {s.titulo}{marca}")
             extras = [a for a in s.ancoras if a != s.ancora]
             if extras:
                 partes.append("âncoras: " + " ".join(f"#{a}" for a in extras))
@@ -74,16 +89,19 @@ class PaginaLimpa:
         return "\n\n".join(partes).strip()
 
 
+def _normalizar_espacos(texto: str) -> str:
+    return re.sub(r"\s+", " ", texto).strip()
+
+
 def _texto(el: Tag | NavigableString) -> str:
     if isinstance(el, NavigableString):
-        return re.sub(r"\s+", " ", str(el)).strip()
-    return re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
+        return "" if isinstance(el, _NAO_TEXTO) else _normalizar_espacos(str(el))
+    return _normalizar_espacos(el.get_text(" ", strip=True))
 
 
-def _ancoras_em(el: Tag) -> list[str]:
+def _ids(el: Tag) -> list[str]:
     nomes: list[str] = []
-    candidatos = [el, *el.find_all(["a", "span", "div", "p", "li", "strong"])]
-    for c in candidatos:
+    for c in [el, *el.find_all(True)]:
         for attr in ("id", "name"):
             v = c.get(attr)
             if isinstance(v, str) and v and not v.startswith("parent-fieldname") and v not in nomes:
@@ -92,9 +110,14 @@ def _ancoras_em(el: Tag) -> list[str]:
 
 
 def _so_links(el: Tag) -> bool:
-    texto = re.sub(r"[\W_]+", "", el.get_text())
-    links = re.sub(r"[\W_]+", "", "".join(a.get_text() for a in el.find_all("a")))
-    return bool(texto) and texto == links
+    """Todo o texto do elemento está dentro de links com ``href`` (o próprio elemento conta)."""
+    links = [el] if el.name == "a" and el.has_attr("href") else el.find_all("a", href=True)
+
+    def chave(t: str) -> str:
+        return re.sub(r"[\W_]+", "", t)
+
+    texto = chave(_texto(el))
+    return bool(texto) and texto == chave("".join(_texto(a) for a in links))
 
 
 class _Evento(NamedTuple):
@@ -110,30 +133,29 @@ def _eventos(el: Tag) -> Iterator[_Evento]:
     for filho in el.children:
         if isinstance(filho, NavigableString):
             t = _texto(filho)
-            if t:
+            if re.search(r"\w", t):  # separadores soltos ("|", "-") não são conteúdo
                 yield _Evento("t", 0, t, [])
             continue
         if not isinstance(filho, Tag):
             continue
         nome = filho.name
         if nome in _TITULOS:
-            yield _Evento("h", _TITULOS[nome], _texto(filho), _ancoras_em(filho))
+            yield _Evento("h", _TITULOS[nome], _texto(filho), _ids(filho))
         elif nome in ("ul", "ol"):
             yield from _lista(filho, 0)
         elif nome == "table":
             for tr in filho.find_all("tr"):
                 celulas = [_texto(c) for c in tr.find_all(["th", "td"])]
                 if any(celulas):
-                    yield _Evento("t", 0, " | ".join(celulas), _ancoras_em(tr), _so_links(tr))
+                    yield _Evento("t", 0, " | ".join(celulas), _ids(tr), _so_links(tr))
         elif nome in _BLOCOS_TEXTO:
-            t, ancoras = _texto(filho), _ancoras_em(filho)
+            t, ancoras = _texto(filho), _ids(filho)
             if t or ancoras:
                 yield _Evento("t", 0, t, ancoras, _so_links(filho))
         elif filho.find([*_TITULOS, "p", "ul", "ol", "table", "div"]):
             yield from _eventos(filho)
         else:
-            t = _texto(filho)
-            ancoras = _ancoras_em(filho)
+            t, ancoras = _texto(filho), _ids(filho)
             if t or ancoras:
                 yield _Evento("t", 0, t, ancoras, _so_links(filho))
 
@@ -144,17 +166,42 @@ def _lista(lista: Tag, profundidade: int) -> Iterator[_Evento]:
         aninhadas = li.find_all(["ul", "ol"], recursive=False)
         for a in aninhadas:
             a.extract()
-        t, ancoras = _texto(li), _ancoras_em(li)
+        t, ancoras = _texto(li), _ids(li)
         if t or ancoras:
             yield _Evento("t", 0, marcador + t if t else "", ancoras, _so_links(li))
         for a in aninhadas:
             yield from _lista(a, profundidade + 1)
 
 
+def _unica(base: str, ocupadas: set[str]) -> str:
+    candidata, n = base, 2
+    while candidata in ocupadas:
+        candidata, n = f"{base}-{n}", n + 1
+    return candidata
+
+
+def _atribuir_chaves(secoes: list[Secao], ids_reais: set[str]) -> None:
+    """Âncora real primeiro (únicas na página); slugs depois, sem colidir com ids reais."""
+    usadas: set[str] = set()
+    for s in secoes[1:]:
+        real = next((a for a in s.ancoras_titulo if a not in usadas), None)
+        if real is not None:
+            s.ancora = s.chave = real
+            usadas.add(real)
+    ocupadas = usadas | ids_reais
+    for s in secoes:
+        if not s.chave:
+            base = CHAVE_TOPO if s.nivel == 1 else slugificar(s.titulo)
+            s.chave = _unica(base, ocupadas)
+            ocupadas.add(s.chave)
+
+
 def limpar_pagina(html: str, url: str) -> PaginaLimpa:
     sopa = BeautifulSoup(html, "html.parser")
     for ruido in sopa.select(_RUIDO):
         ruido.decompose()
+    for comentario in sopa.find_all(string=lambda s: isinstance(s, Comment)):
+        comentario.extract()
     conteudo = sopa.select_one("#content") or sopa.select_one("main") or sopa.body or sopa
     h1 = conteudo.select_one("h1")
     titulo = _texto(h1) if h1 else (_texto(sopa.title) if sopa.title else url)
@@ -165,24 +212,23 @@ def limpar_pagina(html: str, url: str) -> PaginaLimpa:
         for el in (h1, desc_el):
             if el is not None:
                 el.decompose()
+    ids_reais = set(_ids(corpo))
 
-    raiz = Secao(titulo=titulo, nivel=1, ancora="topo", hierarquia=[titulo])
+    raiz = Secao(titulo=titulo, nivel=1, hierarquia=[titulo])
     secoes = [raiz]
     pilha: list[Secao] = [raiz]
-    usadas: set[str] = {"topo"}
     soltas: list[str] = []  # âncoras vazias logo antes de um título pertencem a ele
     for tipo, nivel, texto, ancoras, navegacao in _eventos(corpo):
         if tipo == "h":
             while pilha[-1].nivel >= nivel:
                 pilha.pop()
-            do_titulo = [*soltas, *ancoras]
+            do_titulo = list(dict.fromkeys([*ancoras, *soltas]))  # id do próprio título primeiro
             soltas = []
             nova = Secao(
                 titulo=texto,
                 nivel=nivel,
-                ancora="",
                 hierarquia=[*pilha[-1].hierarquia, texto],
-                ancoras=list(dict.fromkeys(do_titulo)),
+                ancoras=list(do_titulo),
                 ancoras_titulo=do_titulo,
             )
             secoes.append(nova)
@@ -202,13 +248,7 @@ def limpar_pagina(html: str, url: str) -> PaginaLimpa:
         if a not in secoes[-1].ancoras:
             secoes[-1].ancoras.append(a)
 
-    for s in secoes[1:]:
-        candidata = s.ancoras_titulo[0] if s.ancoras_titulo else slugificar(s.titulo)
-        base, n = candidata, 2
-        while candidata in usadas:
-            candidata, n = f"{base}-{n}", n + 1
-        usadas.add(candidata)
-        s.ancora = candidata
+    _atribuir_chaves(secoes, ids_reais)
     return PaginaLimpa(
         url=url,
         titulo=titulo,

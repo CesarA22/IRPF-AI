@@ -8,7 +8,7 @@ from pathlib import Path
 import structlog
 
 from irpf_ai.pipelines.coleta.crawler import ARQUIVO_CAPTURAS, Captura
-from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, ler_jsonl
+from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, ler_jsonl, sha256_bytes
 from irpf_ai.pipelines.config import ConfigFontes
 from irpf_ai.pipelines.extracao.html import limpar_pagina, normalizar_url
 from irpf_ai.pipelines.extracao.perguntao import RelatorioPerguntao, extrair_perguntas
@@ -52,13 +52,14 @@ def unidades_da_pagina(html: str, cap: Captura, cfg: ConfigFontes) -> list[Unida
             continue
         unidades.append(
             Unidade(
-                id=f"{id_pagina}#{s.ancora}",
+                id=f"{id_pagina}#{s.chave}",
                 fonte_id=rc.fonte_id,
                 tipo="secao_pagina",
                 titulo=s.titulo,
                 texto=texto,
                 hierarquia=s.hierarquia,
-                url=f"{cap.url}#{s.ancora}" if s.nivel > 1 else cap.url,
+                # Fragmento só com âncora que existe no HTML; senão, a URL da página.
+                url=f"{cap.url}#{s.ancora}" if s.ancora else cap.url,
                 ancora=s.ancora,
                 capturado_em=cap.capturado_em,
                 hash_origem=cap.sha256,
@@ -80,6 +81,9 @@ def extrair_receita(snapshot: Path, cfg: ConfigFontes) -> RelatorioReceita:
             rel.paginas_duplicadas += 1
             continue
         conteudo = (snapshot / cap.arquivo).read_bytes()
+        if sha256_bytes(conteudo) != cap.sha256:
+            rel.falhas.append(f"{cap.url}: hash do arquivo diverge da captura ({cap.arquivo})")
+            continue
         if cap.tipo == "pagina":
             novas = unidades_da_pagina(conteudo.decode("utf-8", errors="replace"), cap, cfg)
             rel.paginas += 1

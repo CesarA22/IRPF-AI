@@ -2,67 +2,67 @@
 
 from __future__ import annotations
 
-import pymupdf
+import io
+
+from reportlab.pdfgen import canvas
 
 BASE = "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/"
 PERGUNTAO_URL = "https://www.gov.br/receitafederal/pt-br/centrais/perguntao-teste.pdf"
 
-_A4 = (595, 842)
+_A4 = (595.0, 842.0)
+_FONTES = {"b": "Helvetica-Bold", "r": "Helvetica", "t": "Times-Roman"}
+
+Linha = tuple[str, str, float]  # (texto, fonte b|r|t, tamanho)
 
 
-def _escrever(pagina: pymupdf.Page, linhas: list[tuple[str, str, float]]) -> None:
-    y = 50.0
-    for texto, fonte, tamanho in linhas:
-        pagina.insert_text((50, y), texto, fontname=fonte, fontsize=tamanho)
-        y += tamanho + 8
+def pdf_de_paginas(
+    paginas: list[list[Linha]], rodapes: list[list[tuple[str, float]]] | None = None
+) -> bytes:
+    """Uma página por lista de linhas, de cima para baixo; ``rodapes``: (texto, y a partir do topo)."""
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=_A4)
+    for i, linhas in enumerate(paginas):
+        y = 50.0
+        for texto, fonte, tamanho in linhas:
+            c.setFont(_FONTES[fonte], tamanho)
+            c.drawString(50, _A4[1] - y, texto)
+            y += tamanho + 8
+        for texto, topo in (rodapes or [])[i] if rodapes and i < len(rodapes) else []:
+            c.setFont(_FONTES["t"], 10)
+            c.drawString(290, _A4[1] - topo, texto)
+        c.showPage()
+    c.save()
+    return buffer.getvalue()
 
 
 def perguntao_sintetico() -> bytes:
-    """Três páginas no layout do Perguntão: capítulo 14 pt, subtópico e pergunta em negrito."""
-    doc = pymupdf.open()
-    capa = doc.new_page(width=_A4[0], height=_A4[1])
-    _escrever(
-        capa, [("PERGUNTAS E RESPOSTAS", "hebo", 20), ("001", "helv", 10), ("Imóveis", "helv", 10)]
-    )
-
-    p2 = doc.new_page(width=_A4[0], height=_A4[1])
-    _escrever(
-        p2,
-        [
-            ("PRAZO PARA", "hebo", 14),
-            ("APRESENTAÇÃO", "hebo", 14),
-            ("PRAZO NORMAL", "hebo", 10),
-            ("001 - Qual é o prazo?", "hebo", 10),
-            ("Até maio.", "helv", 10),
-            ("DECLARAÇÃO DE BENS E DIREITOS", "hebo", 14),
-            ("IMÓVEIS", "hebo", 10),
-            ("002 - Como declarar", "hebo", 10),
-            ("imóvel?", "hebo", 10),
-            ("Pelo custo de aquisição, sem", "helv", 10),
-            ("atualização.", "helv", 10),
-            ("•", "helv", 10),
-            ("Item com marcador.", "helv", 10),
-            ("Consulte a pergunta 001", "helv", 10),
-        ],
-    )
-    p2.insert_text((50, 800), "Retorno ao sumário", fontname="helv", fontsize=10)
-    p2.insert_text((290, 816), "2", fontname="tiro", fontsize=10)
-
-    p3 = doc.new_page(width=_A4[0], height=_A4[1])
-    _escrever(
-        p3,
-        [
-            ("003 - Continua no mesmo capítulo?", "hebo", 10),
-            ("Sim.", "helv", 10),
-            ("999 - número fora de sequência fica na resposta.", "helv", 10),
-            ("CARNÊ-LEÃO", "hebo", 14),
-            ("004 - Pergunta de carnê-leão?", "hebo", 10),
-            ("Resposta.", "helv", 10),
-            ("CAPÍTULO NOVO", "hebo", 14),
-            ("005 - Pergunta de capítulo desconhecido?", "hebo", 10),
-            ("Resposta.", "helv", 10),
-        ],
-    )
-    dados = doc.tobytes()
-    doc.close()
-    return dados
+    """Layout do Perguntão: capítulo 14 pt, subtópico e enunciado em negrito, resposta normal."""
+    capa: list[Linha] = [("PERGUNTAS E RESPOSTAS", "b", 20), ("001", "r", 10), ("Imóveis", "r", 10)]
+    p2: list[Linha] = [
+        ("PRAZO PARA", "b", 14),
+        ("APRESENTAÇÃO", "b", 14),
+        ("PRAZO NORMAL", "b", 10),
+        ("001 — Qual é o prazo?", "b", 10),
+        ("Até maio.", "r", 10),
+        ("DECLARAÇÃO DE BENS E DIREITOS", "b", 14),
+        ("IMÓVEIS", "b", 10),
+        ("002 — Como declarar", "b", 10),
+        ("imóvel?", "b", 10),
+        ("Pelo custo de aquisição, sem", "r", 10),
+        ("atualização.", "r", 10),
+        ("• Item com marcador.", "r", 10),
+        ("Consulte a pergunta 001", "r", 10),
+        ("Retorno ao sumário", "r", 10),
+    ]
+    p3: list[Linha] = [
+        ("003 — Continua no mesmo capítulo?", "b", 10),
+        ("Sim.", "r", 10),
+        ("999 — número fora de sequência fica na resposta.", "r", 10),
+        ("CARNÊ-LEÃO", "b", 14),
+        ("004 — Pergunta de carnê-leão?", "b", 10),
+        ("Resposta.", "r", 10),
+        ("CAPÍTULO NOVO", "b", 14),
+        ("005 — Pergunta de capítulo desconhecido?", "b", 10),
+        ("Resposta.", "r", 10),
+    ]
+    return pdf_de_paginas([capa, p2, p3], rodapes=[[], [("2", 816)], [("3", 816)]])

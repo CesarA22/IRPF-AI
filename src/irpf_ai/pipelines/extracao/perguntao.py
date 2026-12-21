@@ -3,16 +3,22 @@
 Estrutura do PDF: capítulo em corpo >= 13 pt, subtópico em negrito maiúsculo,
 pergunta iniciada por ``NNN —`` (enunciado em negrito) e resposta em texto normal.
 Só entram perguntas de capítulos mapeados em ``ConfigPerguntao.capitulos``.
+
+Sequência: um enunciado em negrito vira pergunta se o número for maior que o da última
+pergunta e no máximo ``JANELA_SALTO`` à frente; assim uma pergunta ausente no PDF não faz a
+seguinte ser engolida pela resposta anterior. Ausentes e candidatos recusados vão para o
+relatório. Número em texto normal é sempre resposta.
 """
 
 from __future__ import annotations
 
+import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 
-import pymupdf
+import pdfplumber
 
 from irpf_ai.pipelines.comum import Unidade, normalizar_titulo
 from irpf_ai.pipelines.config import ConfigPerguntao
@@ -20,6 +26,9 @@ from irpf_ai.pipelines.config import ConfigPerguntao
 _INICIO_PERGUNTA = re.compile(r"^(\d{3})\s*[\u2012-\u2015\u2212-]\s*(.*)$")
 _TAMANHO_CAPITULO = 13.0
 _RODAPE = re.compile(r"^(\d{1,3}|Retorno ao sum[aá]rio)$", re.I)
+# •, ▪, ●, glifos privados da fonte Symbol e "(cid:N)" de glifo sem mapeamento
+_MARCADOR = re.compile(r"^(?:[\u2022\u25aa\u25cf\ue000-\uf8ff]|\(cid:\d+\))\s*")
+JANELA_SALTO = 10
 
 
 @dataclass
@@ -49,30 +58,33 @@ class RelatorioPerguntao:
     por_capitulo: Counter[str] = field(default_factory=Counter)
     capitulos_desconhecidos: list[str] = field(default_factory=list)
     numeros_faltantes: list[int] = field(default_factory=list)
+    candidatos_recusados: list[str] = field(default_factory=list)
 
 
-def _linhas(doc: pymupdf.Document) -> list[_Linha]:
+def _linhas(pdf: bytes) -> list[_Linha]:
     saida: list[_Linha] = []
-    for indice, pagina in enumerate(doc):
-        altura = pagina.rect.height
-        dados = pagina.get_text("dict")
-        for bloco in dados["blocks"]:
-            for linha in bloco.get("lines", []):
-                spans = [s for s in linha["spans"] if s["text"].strip()]
-                if not spans:
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        for indice, pagina in enumerate(doc.pages):
+            altura = float(pagina.height)
+            for linha in pagina.extract_text_lines(return_chars=True, strip=True):
+                chars = [c for c in linha["chars"] if str(c["text"]).strip()]
+                texto = re.sub(r"\s+", " ", str(linha["text"])).strip()
+                if not chars or not texto:
                     continue
-                texto = re.sub(r"\s+", " ", "".join(s["text"] for s in linha["spans"])).strip()
-                y = linha["bbox"][1]
-                if _RODAPE.match(texto) and (y > altura * 0.9 or "retorno" in texto.lower()):
+                if _RODAPE.match(texto) and (
+                    float(linha["top"]) > altura * 0.9 or "retorno" in texto.lower()
+                ):
                     continue
-                s0 = spans[0]
-                negrito = bool(s0["flags"] & 16) or "bold" in s0["font"].lower()
-                marcador = len(texto) == 1 and not texto.isalnum()
-                saida.append(_Linha(texto, negrito, float(s0["size"]), indice + 1, marcador))
+                # Fonte do primeiro caractere de texto (o marcador vem em fonte Symbol).
+                c0 = next((c for c in chars if str(c["text"]).isalnum()), chars[0])
+                negrito = "bold" in str(c0["fontname"]).lower()
+                marcador = bool(_MARCADOR.match(texto))
+                texto = _MARCADOR.sub("", texto)
+                saida.append(_Linha(texto, negrito, float(c0["size"]), indice + 1, marcador))
     return saida
 
 
-def _parse(linhas: list[_Linha]) -> list[_Pergunta]:
+def _parse(linhas: list[_Linha], recusados: list[str] | None = None) -> list[_Pergunta]:
     perguntas: list[_Pergunta] = []
     capitulo = ""
     subtopico = ""
@@ -80,7 +92,7 @@ def _parse(linhas: list[_Linha]) -> list[_Pergunta]:
     pendentes: list[str] = []  # negrito maiúsculo: subtópico se vier pergunta em seguida
     prefixo = ""
     atual: _Pergunta | None = None
-    proximo = 1
+    ultimo = 0
 
     def descarregar_pendentes() -> None:
         nonlocal pendentes
@@ -94,27 +106,33 @@ def _parse(linhas: list[_Linha]) -> list[_Pergunta]:
             capitulo = f"{capitulo} {ln.texto}" if capitulo_aberto else ln.texto
             capitulo_aberto = True
             subtopico = ""
-            if atual is not None:
-                atual = None
+            atual = None
             continue
         capitulo_aberto = False
-        if ln.marcador:
+        if ln.marcador and not ln.texto:
             prefixo = "- "
             continue
-        m = _INICIO_PERGUNTA.match(ln.texto)
-        if m and int(m.group(1)) == proximo and ln.negrito:
-            if pendentes:
-                subtopico = " ".join(pendentes)
-                pendentes = []
-            atual = _Pergunta(
-                numero=proximo, pagina=ln.pagina, capitulo=capitulo, subtopico=subtopico
-            )
-            atual.enunciado.append(m.group(2))
-            perguntas.append(atual)
-            proximo += 1
-            prefixo = ""
-            continue
-        if ln.negrito and ln.texto.isupper() and (atual is None or not atual.lendo_enunciado):
+        if ln.marcador:
+            prefixo = "- "
+        m = _INICIO_PERGUNTA.match(ln.texto) if ln.negrito else None
+        if m:
+            numero = int(m.group(1))
+            if ultimo < numero <= ultimo + JANELA_SALTO:
+                if pendentes:
+                    subtopico = " ".join(pendentes)
+                    pendentes = []
+                atual = _Pergunta(
+                    numero=numero, pagina=ln.pagina, capitulo=capitulo, subtopico=subtopico
+                )
+                atual.enunciado.append(m.group(2))
+                perguntas.append(atual)
+                ultimo = numero
+                prefixo = ""
+                continue
+            if recusados is not None:
+                recusados.append(f"{numero:03d} (pág. {ln.pagina}, após {ultimo:03d})")
+        subtopico_possivel = m is None and ln.negrito and ln.texto.isupper()
+        if subtopico_possivel and (atual is None or not atual.lendo_enunciado):
             pendentes.append(ln.texto)
             continue
         if atual is None:
@@ -161,10 +179,10 @@ def extrair_perguntas(
     capturado_em: datetime,
     hash_origem: str,
 ) -> tuple[list[Unidade], RelatorioPerguntao]:
-    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
-        perguntas = _parse(_linhas(doc))
+    recusados: list[str] = []
+    perguntas = _parse(_linhas(pdf), recusados)
 
-    rel = RelatorioPerguntao(total=len(perguntas))
+    rel = RelatorioPerguntao(total=len(perguntas), candidatos_recusados=recusados)
     if perguntas:
         rel.numeros_faltantes = sorted(
             set(range(1, perguntas[-1].numero + 1)) - {p.numero for p in perguntas}
