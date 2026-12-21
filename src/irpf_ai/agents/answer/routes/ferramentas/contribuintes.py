@@ -13,10 +13,13 @@ from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas.comum import (
     MAX_NOMES,
     MAX_REFS,
+    PROPOSTO,
+    REFS_TRUNCADAS,
     Params,
     inteiro,
     nomes,
     sinal,
+    status_efetivo,
     strs,
     txt,
     valor_citado,
@@ -44,7 +47,8 @@ CYPHER_TIPOS = """
 MATCH (ti:TipoItem:Normativo)
 WHERE coalesce(ti.status, 'proposto') <> 'rejeitado'
   AND ($natureza IS NULL OR ti.natureza = $natureza)
-RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza, ti.status AS status,
+RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,
+  coalesce(ti.status, 'proposto') AS status,
   COLLECT {
     MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)
           -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})
@@ -81,6 +85,8 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
                     "n_contribuintes": len(dossies),
                     "contribuintes": list(dossies),
                     "itens": list(itens[:MAX_REFS]),
+                    # Contagens acima são exatas; só as refs de nós são cortadas no limite.
+                    "refs_truncadas": len(itens) > MAX_REFS or len(dossies) > MAX_REFS,
                 }
             )
         linhas.sort(key=lambda r: (-inteiro(r["n_contribuintes"]), -inteiro(r["n_itens"]),
@@ -100,7 +106,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             refs_por_linha=refs,
             latency_ms=ms,
             derivacao="itens e dossiês distintos contados em código a partir de `usos`",
-            truncado=any(len(strs(r["contribuintes"])) > MAX_REFS for r in linhas),
+            truncado=any(r["refs_truncadas"] for r in linhas),
         )
         if not linhas:
             return self.resultado([consulta], vazio_motivo="não há tipos de item na ontologia")
@@ -110,21 +116,29 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             params.natureza or "", "tipos de item patrimonial"
         )
         em_uso = sum(1 for r in linhas if inteiro(r["n_contribuintes"]) > 0)
+        propostos = sum(1 for r in linhas if sinal(r["status"]))
+        ressalva = f" ({fmt_int(propostos)} proposto, ainda não aprovado)" if propostos else ""
+        valores = [
+            valor_citado(c, None, "contagem(linhas)", fmt_int(len(linhas)), "quantidade", c),
+            valor_citado(c, None, "contagem(n_contribuintes > 0)", fmt_int(em_uso),
+                         "quantidade", c),
+        ]  # fmt: skip
+        if propostos:
+            valores.append(valor_citado(c, None, "contagem(status = proposto)",
+                                        fmt_int(propostos), "quantidade", c))  # fmt: skip
         fatos = [
             Fato(
-                texto=f"A ontologia tem {fmt_int(len(linhas))} {rotulo}; "
+                texto=f"A ontologia tem {fmt_int(len(linhas))} {rotulo}{ressalva}; "
                 f"{fmt_int(em_uso)} aparecem em ao menos um dossiê.",
                 citacoes=[c],
-                valores=[
-                    valor_citado(c, None, "contagem(linhas)", fmt_int(len(linhas)), "quantidade", c),
-                    valor_citado(c, None, "contagem(n_contribuintes > 0)", fmt_int(em_uso),
-                           "quantidade", c),
-                ],
+                valores=valores,
+                # A contagem agregada inclui tipos propostos: sinalizada como eles.
+                sinalizacoes=[PROPOSTO] if propostos else [],
             )
-        ]  # fmt: skip
+        ]
         tabela = Tabela(
             titulo=rotulo.capitalize() + " e contribuintes que os usam",
-            colunas=["Tipo", "Código", "Natureza", "Itens", "Dossiês", "Quais"],
+            colunas=["Tipo", "Código", "Natureza", "Status", "Itens", "Dossiês", "Quais"],
         )
         for n, (r, refs_linha) in enumerate(zip(linhas, refs, strict=True)):
             codigo, nome = txt(r["tipo_codigo"]), txt(r["tipo"])
@@ -150,13 +164,11 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             else:
                 texto = f"«{nome}» ({codigo}): nenhum dossiê usa este tipo."
             citacoes = [c, entidade] + [f"Dossie:{d}" for d in dossies[:MAX_NOMES]]
-            fatos.append(
-                Fato(texto=texto, citacoes=citacoes, valores=valores,
-                     sinalizacoes=sinal(r["status"]))
-            )  # fmt: skip
+            sinais = sinal(r["status"]) + ([REFS_TRUNCADAS] if r["refs_truncadas"] else [])
+            fatos.append(Fato(texto=texto, citacoes=citacoes, valores=valores, sinalizacoes=sinais))
             tabela.linhas.append(
-                [nome, codigo, txt(r["natureza"]), fmt_int(inteiro(r["n_itens"])),
-                 fmt_int(len(dossies)), nomes(dossies) or "—"]
+                [nome, codigo, txt(r["natureza"]), status_efetivo(r["status"]),
+                 fmt_int(inteiro(r["n_itens"])), fmt_int(len(dossies)), nomes(dossies) or "—"]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha[: 1 + MAX_NOMES]])
         return self.resultado([consulta], fatos, [tabela])
@@ -220,13 +232,13 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             }
             for nome_m, m in metricas[i].items():
                 linha[nome_m] = str(m.valor) if isinstance(m.valor, Decimal) else m.valor
+            # Até MAX_REFS refs POR MÉTRICA usada (no score, todas): cortar a união ordenada
+            # descartaria métricas inteiras (ex.: os Saldo do volume patrimonial).
+            usadas = [metricas[i][chave]] if criterio is not None else list(metricas[i].values())
+            contados = list(dict.fromkeys(r for m in usadas for r in m.refs[:MAX_REFS]))
+            linha["refs_truncadas"] = any(len(m.refs) > MAX_REFS for m in usadas)
             linhas.append(linha)
-            contados = (
-                metricas[i][chave].refs
-                if criterio is not None
-                else tuple(r for m in metricas[i].values() for r in m.refs)
-            )
-            refs.append([f"Dossie:{dossie}", *sorted(set(contados))[:MAX_REFS]])
+            refs.append([f"Dossie:{dossie}", *contados])
         consulta = consultas.registrar(
             rota="ferramenta",
             ferramenta=self.nome,
@@ -240,6 +252,7 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             linhas=linhas,
             refs_por_linha=refs,
             latency_ms=ms,
+            truncado=any(r["refs_truncadas"] for r in linhas),
         )
         if not linhas:
             return self.resultado([consulta], vazio_motivo="não há dossiês carregados no Grafo 2")
@@ -281,6 +294,7 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
                         valor_citado(c, n, "dossie", dossie, "codigo", entidade),
                         valor_citado(c, n, chave, texto_valor, unidade, entidade),
                     ],
+                    sinalizacoes=[REFS_TRUNCADAS] if linha["refs_truncadas"] else [],
                 )
             )
             tabela.linhas.append(

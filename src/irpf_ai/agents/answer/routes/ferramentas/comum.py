@@ -27,8 +27,22 @@ def strs(v: JsonValue) -> list[str]:
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
+PROPOSTO = "proposto"
+REFS_TRUNCADAS = "refs_truncadas"  # sinalização: a contagem é exata, as refs foram cortadas
+
+
 def sinal(*status: JsonValue) -> list[str]:
-    return ["proposto"] if "proposto" in status else []
+    """`proposto` se algum componente (nó ou relação do Grafo 1) não está aprovado.
+
+    Status ausente conta como proposto: o Cypher já projeta `coalesce(..., 'proposto')`, e
+    aqui fica a segunda barreira.
+    """
+    return [PROPOSTO] if any(s is None or s == PROPOSTO for s in status) else []
+
+
+def status_efetivo(*status: JsonValue) -> str:
+    """`aprovado` só quando todos os componentes estão aprovados."""
+    return PROPOSTO if sinal(*status) else "aprovado"
 
 
 def valor_citado(

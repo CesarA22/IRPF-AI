@@ -216,7 +216,12 @@ async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
     assert por_codigo["TI-IMOVEL"]["n_itens"] == 2
     assert por_codigo["TI-IMOVEL"]["contribuintes"] == ["CT-001", "CT-002"]
     assert por_codigo["TI-PARTICIPACAO-SOCIETARIA"]["n_itens"] == 1  # dois donos, um item
-    assert textos(r)[0] == "A ontologia tem 4 tipos de ativo; 3 aparecem em ao menos um dossiê."
+    assert textos(r)[0] == (
+        "A ontologia tem 4 tipos de ativo (1 proposto, ainda não aprovado); 3 aparecem em ao "
+        "menos um dossiê."
+    )
+    assert r.fatos[0].sinalizacoes == ["proposto"]
+    assert {linha[1]: linha[3] for linha in r.tabelas[0].linhas}["TI-CRIPTOATIVO"] == "proposto"
     assert "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in textos(r)
     cripto = next(f for f in r.fatos if "TI-CRIPTOATIVO" in f.texto)
     assert cripto.sinalizacoes == ["proposto"]
@@ -224,6 +229,25 @@ async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
         "Aplicação financeira no exterior",
         "TI-APLICACAO-EXTERIOR",
     ]
+
+
+async def test_tipo_sem_status_entra_como_proposto(leitor: Leitor, neo4j_conn: Neo4jConn) -> None:
+    with GraphDatabase.driver(
+        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+    ) as driver:
+        driver.execute_query(
+            "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', "
+            "nome: 'Sem status', natureza: 'ativo'})"
+        )
+        try:
+            r = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+        finally:
+            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+
+    linha = next(x for x in r.consultas[0].linhas if x["tipo_codigo"] == "TI-SEM-STATUS")
+    assert linha["status"] == "proposto"
+    fato = next(f for f in r.fatos if "TI-SEM-STATUS" in f.texto)
+    assert fato.sinalizacoes == ["proposto"]
 
 
 async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
