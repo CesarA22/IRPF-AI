@@ -1,7 +1,7 @@
 """Cache de resposta (ADR 0002, seção 7): por pergunta autônoma normalizada + `versao_carga`.
 
-A chave inclui a versão da carga, as versões dos prompts e a do agente: trocar qualquer uma
-invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram (quem
+A chave inclui a versão da carga, as versões dos prompts, a do agente e o commit do build:
+trocar qualquer uma invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram (quem
 chama decide); abstenções nunca. Falha do Redis vira aviso e a resposta segue sem cache.
 """
 
@@ -31,15 +31,24 @@ class RedisLike(Protocol):
 class EntradaCache(BaseModel):
     request_id: str  # requisição que produziu a resposta
     result: AnswerResult
+    build: str = ""  # commit do build que gravou (conferido de novo na leitura)
 
 
 def chave(
-    pergunta: str, *, versao_carga: str, agent_version: str, prompt_versions: Mapping[str, str]
+    pergunta: str,
+    *,
+    versao_carga: str,
+    agent_version: str,
+    prompt_versions: Mapping[str, str],
+    build: str,
 ) -> str:
     partes = {
         "pergunta": normalizar(pergunta),
         "versao_carga": versao_carga,
         "agent_version": agent_version,
+        # Commit do build: todo deploy invalida o cache, mesmo que alguém esqueça de subir a
+        # versão do agente depois de mudar roteamento ou verificação (achado do #52).
+        "build": build,
         "prompts": dict(sorted(prompt_versions.items())),
     }
     canonico = json.dumps(partes, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
