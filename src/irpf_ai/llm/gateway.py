@@ -44,6 +44,7 @@ from irpf_ai.llm.cache import LLMCache, RedisLLMCache, cache_key
 from irpf_ai.llm.errors import (
     LLMConfigError,
     LLMError,
+    LLMQuotaError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMRequestError,
@@ -65,6 +66,10 @@ from irpf_ai.llm.usage import estimate_cost, record_usage
 log = get_logger("irpf_ai.llm")
 
 _RETRY_AFTER_CAP_S = 30.0
+# Conta sem crédito: o ERROR sai no máximo uma vez nesta janela por gateway (lotes e chamadas
+# concorrentes não inundam o log); cada chamada continua com o seu `llm_call`.
+_QUOTA_LOG_INTERVAL_S = 300.0
+_QUOTA_CODES = frozenset({"insufficient_quota", "credit_balance_exhausted"})
 _MessageContent = ResponseInputMessageContentListParam
 
 
@@ -165,6 +170,7 @@ class OpenAIGateway:
         self._semaphore = asyncio.Semaphore(settings.llm_max_concurrency)
         self._sleep = sleep
         self._jitter = jitter
+        self._quota_logged_at: float | None = None
 
     async def aclose(self) -> None:
         if self._cache is not None:
@@ -450,6 +456,8 @@ class OpenAIGateway:
                     return await call(limit_s)
             except openai.OpenAIError as exc:
                 failure = _classify(exc)
+                if isinstance(failure.error, LLMQuotaError):
+                    self._log_quota(model)
                 delay = self._retry_delay(failure, attempt, run.deadline)
                 if delay is None:
                     raise failure.error from exc
@@ -461,6 +469,12 @@ class OpenAIGateway:
                 delay_s=round(delay, 3),
             )
             await self._sleep(delay)
+
+    def _log_quota(self, model: str) -> None:
+        agora = time.monotonic()
+        if self._quota_logged_at is None or agora - self._quota_logged_at >= _QUOTA_LOG_INTERVAL_S:
+            self._quota_logged_at = agora
+            log.error("conta OpenAI sem crédito", model=model)
 
     def _attempt_limit(self, deadline: float | None) -> float:
         per_attempt = self._settings.llm_timeout_s
@@ -572,10 +586,11 @@ def _classify(exc: openai.OpenAIError) -> _Failure:
         return _Failure(error, transient=True, retry_after=None)
     if isinstance(exc, openai.APIStatusError):
         status = exc.status_code
+        if _is_quota(exc):
+            # Antes do 429 genérico: sem crédito, repetir só gasta tempo (e não muda nada).
+            error = LLMQuotaError(f"conta do provedor sem crédito (HTTP {status})")
+            return _Failure(error, transient=False, retry_after=None)
         if status == 429:
-            if exc.code == "insufficient_quota":
-                error = LLMRateLimitError("cota do provedor esgotada")
-                return _Failure(error, transient=False, retry_after=None)
             error = LLMRateLimitError("limite de taxa do provedor (HTTP 429)")
             return _Failure(error, transient=True, retry_after=_retry_after(exc))
         if status == 408:
@@ -588,6 +603,17 @@ def _classify(exc: openai.OpenAIError) -> _Failure:
     return _Failure(
         LLMRequestError(f"erro do SDK: {type(exc).__name__}"), transient=False, retry_after=None
     )
+
+
+def _is_quota(exc: openai.APIStatusError) -> bool:
+    """`code` ou `type` do erro indicam conta sem crédito (o provedor usa os dois campos)."""
+    marcas = {exc.code, getattr(exc, "type", None)}
+    body = exc.body
+    if isinstance(body, dict):
+        erro = body.get("error", body)
+        if isinstance(erro, dict):
+            marcas |= {erro.get("code"), erro.get("type")}
+    return not _QUOTA_CODES.isdisjoint(m for m in marcas if isinstance(m, str))
 
 
 def _retry_after(exc: openai.APIStatusError) -> float | None:

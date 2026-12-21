@@ -50,13 +50,14 @@ Na API, passe o pool Redis compartilhado: `get_gateway(settings, cache=RedisLLMC
 
 ## Erros
 
-Todos herdam de `LLMError`. As mensagens nunca trazem conteúdo de prompt ou de resposta.
+Todos herdam de `LLMError`. As mensagens nunca trazem conteúdo de prompt ou de resposta. Para mostrar ao usuário (SSE do `/v1/chat`, playground), use `exc.public_code` e `exc.user_message`, nunca `str(exc)`: `LLMQuotaError` vira `ia_indisponivel` ("O serviço de IA está indisponível no momento...") e os demais `ia_erro`.
 
 | Erro | Quando | Retentado? |
 |---|---|---|
 | `LLMConfigError` | chave, modelo ou prompt ausente/inválido, variável faltando ou sobrando | não |
 | `LLMTimeoutError` | timeout ou HTTP 408 | sim |
-| `LLMRateLimitError` | HTTP 429 (cota esgotada não é retentada) | sim |
+| `LLMRateLimitError` | HTTP 429 de limite de taxa | sim |
+| `LLMQuotaError` | conta sem crédito: `code` ou `type` = `insufficient_quota` ou `credit_balance_exhausted` (qualquer status). Loga `conta OpenAI sem crédito` em ERROR no máximo uma vez a cada 5 min por gateway. **Pipelines em lote devem abortar** ao recebê-lo | não |
 | `LLMUnavailableError` | HTTP 5xx, 409 ou falha de conexão | sim |
 | `LLMRequestError` | outros 4xx | não |
 | `LLMRefusalError` | recusa do modelo ou filtro de conteúdo | não |

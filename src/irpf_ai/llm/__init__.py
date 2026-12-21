@@ -24,6 +24,7 @@ from irpf_ai.llm.cache import InMemoryLLMCache, LLMCache, RedisLLMCache
 from irpf_ai.llm.errors import (
     LLMConfigError,
     LLMError,
+    LLMQuotaError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMRequestError,
@@ -47,6 +48,7 @@ __all__ = [
     "LLMConfigError",
     "LLMError",
     "LLMGateway",
+    "LLMQuotaError",
     "LLMRateLimitError",
     "LLMRefusalError",
     "LLMRequestError",

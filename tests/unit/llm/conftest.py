@@ -148,9 +148,13 @@ def response_incomplete(reason: str) -> httpx2.Response:
 
 
 def error(
-    status: int, code: str | None = None, headers: dict[str, str] | None = None
+    status: int,
+    code: str | None = None,
+    headers: dict[str, str] | None = None,
+    *,
+    type_: str = "erro",
 ) -> httpx2.Response:
-    body = {"error": {"message": "erro simulado", "type": "erro", "code": code, "param": None}}
+    body = {"error": {"message": "erro simulado", "type": type_, "code": code, "param": None}}
     return httpx2.Response(status, json=body, headers=headers)
 
 

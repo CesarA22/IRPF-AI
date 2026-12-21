@@ -12,6 +12,7 @@ from irpf_ai.llm import (
     ImageInput,
     InMemoryLLMCache,
     LLMConfigError,
+    LLMQuotaError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMRequestError,
@@ -244,7 +245,6 @@ async def test_timeout_e_retentado_e_vira_llm_timeout(
 @pytest.mark.parametrize(
     ("response", "expected"),
     [
-        (error(429, "insufficient_quota"), LLMRateLimitError),
         (error(400, "invalid_request_error"), LLMRequestError),
         (error(401), LLMRequestError),
         (response_refusal(), LLMRefusalError),
@@ -637,3 +637,69 @@ async def test_embed_rejeita_indices_fora_de_0_a_n_sem_gravar_cache(
 
     assert len(server.requests) == 2  # nada foi para o cache na resposta inválida
     assert [v[0] for v in result.vectors] == [1.0, 2.0]
+
+
+# ---------------------------------------------------------------------- conta sem crédito (#32)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        error(429, "insufficient_quota", type_="insufficient_quota"),
+        error(429, "credit_balance_exhausted"),
+        error(429, None, type_="insufficient_quota"),  # só o `type` diz que é cota
+        error(429, None, {"retry-after": "1"}, type_="credit_balance_exhausted"),
+    ],
+)
+async def test_conta_sem_credito_vira_llm_quota_error_sem_retentar(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, response: httpx2.Response
+) -> None:
+    server.responses.append(response)
+
+    with capture_logs() as logs, track_usage() as uso, pytest.raises(LLMQuotaError) as exc_info:
+        await gerar(gateway, prompt)
+
+    assert len(server.requests) == 1
+    assert server.sleeps == []
+    assert [u.error for u in uso.calls] == ["LLMQuotaError"]
+    erros = [e for e in logs if e["log_level"] == "error"]
+    assert [e["event"] for e in erros] == ["conta OpenAI sem crédito"]
+    assert not isinstance(exc_info.value, LLMRateLimitError)
+    assert "crédito" not in exc_info.value.user_message  # mensagem pública, sem detalhe interno
+
+
+async def test_conta_sem_credito_loga_erro_uma_vez_por_janela(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [error(429, "insufficient_quota") for _ in range(3)]
+    server.responses.append(embeddings_response)
+
+    with capture_logs() as logs:
+        for i in range(2):
+            with pytest.raises(LLMQuotaError):
+                await gerar(gateway, prompt, variables={"texto": str(i)})
+        with pytest.raises(LLMQuotaError):
+            await gateway.embed(["a"])
+
+    assert len([e for e in logs if e["log_level"] == "error"]) == 1
+    assert len(server.requests) == 3
+
+
+async def test_rate_limit_de_verdade_continua_retentavel(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [
+        error(429, "rate_limit_exceeded", {"retry-after": "2"}, type_="requests"),
+        response_ok({"nome": "a", "valor": 1}),
+    ]
+
+    result = await gerar(gateway, prompt)
+
+    assert result.usage.attempts == 2
+    assert server.sleeps == [2.0]
+
+
+def test_erros_tem_mensagem_publica_sem_detalhe_interno() -> None:
+    assert LLMQuotaError("detalhe interno").user_message.startswith("O serviço de IA")
+    assert LLMQuotaError.public_code == "ia_indisponivel"
+    assert LLMTimeoutError("x").public_code == "ia_erro"
