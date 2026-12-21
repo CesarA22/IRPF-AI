@@ -1,0 +1,213 @@
+"""Resolvedor de refs (e, nos PRs seguintes, as ferramentas) contra um Neo4j real.
+
+Grafo sintético mínimo nos dois grafos (Grafo 1 com aprovados, um proposto e um rejeitado;
+Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados.
+"""
+
+from collections.abc import AsyncIterator, Iterator, Mapping
+from typing import Any, LiteralString
+
+import pytest
+from neo4j import AsyncDriver, AsyncGraphDatabase, GraphDatabase, Query, Record, RoutingControl
+
+from irpf_ai.agents.answer.context import resolver_refs
+from tests.integration.conftest import Neo4jConn
+
+pytestmark = pytest.mark.integration
+
+GRAFO = """
+CREATE
+  (s11:SecaoDeclaracao:Normativo:TesteFerramentas {numero: 11, nome: 'Bens e direitos',
+     em_escopo: true, status: 'aprovado', origem: 'manual'}),
+  (s12:SecaoDeclaracao:Normativo:TesteFerramentas {numero: 12, nome: 'Dívidas e ônus reais',
+     em_escopo: true, status: 'aprovado', origem: 'manual'}),
+  (s14:SecaoDeclaracao:Normativo:TesteFerramentas {numero: 14, nome: 'Atividade rural',
+     em_escopo: false, status: 'aprovado', origem: 'manual'}),
+  (imovel:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-IMOVEL', nome: 'Imóvel',
+     natureza: 'ativo', status: 'aprovado', origem: 'manual'}),
+  (part:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-PARTICIPACAO-SOCIETARIA',
+     nome: 'Participação societária', natureza: 'ativo', status: 'aprovado', origem: 'manual'}),
+  (ext:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-APLICACAO-EXTERIOR',
+     nome: 'Aplicação financeira no exterior', natureza: 'ativo', status: 'aprovado',
+     origem: 'manual'}),
+  (divida:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-DIVIDA-FINANCIAMENTO',
+     nome: 'Financiamento ou empréstimo obtido', natureza: 'passivo', status: 'aprovado',
+     origem: 'manual'}),
+  (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-CRIPTOATIVO', nome: 'Criptoativo',
+     natureza: 'ativo', status: 'proposto', origem: 'llm'}),
+  (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-REJEITADO', nome: 'Tipo rejeitado',
+     natureza: 'ativo', status: 'rejeitado', origem: 'llm'}),
+  (esc:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-ESCRITURA', nome: 'Escritura',
+     status: 'aprovado', origem: 'manual'}),
+  (mat:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-MATRICULA', nome: 'Matrícula',
+     status: 'aprovado', origem: 'manual'}),
+  (bal:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-BALANCO-PARTICIPACAO',
+     nome: 'Balanço da participação', status: 'aprovado', origem: 'manual'}),
+  (ato:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-ATO-SOCIETARIO',
+     nome: 'Ato societário', status: 'aprovado', origem: 'manual'}),
+  (extr:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-EXTRATO-EXTERIOR',
+     nome: 'Extrato no exterior', status: 'aprovado', origem: 'manual'}),
+  (contr:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-CONTRATO-FINANCIAMENTO',
+     nome: 'Contrato de financiamento', status: 'aprovado', origem: 'manual'}),
+  (exdiv:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-EXTRATO-DIVIDA',
+     nome: 'Extrato da dívida', status: 'aprovado', origem: 'manual'}),
+  (iptu:TipoDocumento:Normativo:TesteFerramentas {codigo: 'TD-IPTU', nome: 'IPTU',
+     status: 'proposto', origem: 'llm'}),
+  (imovel)-[:EXIGE {grupo: 'G1', status: 'aprovado'}]->(esc),
+  (imovel)-[:EXIGE {grupo: 'G1', status: 'aprovado'}]->(mat),
+  (imovel)-[:EXIGE {grupo: 'G1', status: 'proposto'}]->(iptu),
+  (part)-[:EXIGE {grupo: 'G1', status: 'aprovado'}]->(bal),
+  (part)-[:EXIGE {grupo: 'G2', status: 'aprovado',
+     condicao: 'houve alteração societária no ano'}]->(ato),
+  (ext)-[:EXIGE {grupo: 'G1', status: 'aprovado'}]->(extr),
+  (divida)-[:EXIGE {grupo: 'G1', status: 'aprovado'}]->(contr),
+  (divida)-[:EXIGE {grupo: 'G2', status: 'aprovado'}]->(exdiv),
+  (divida)-[:EXIGE {grupo: 'G3', status: 'rejeitado'}]->(iptu),
+  (imovel)-[:DECLARADO_EM {status: 'aprovado'}]->(s11),
+  (part)-[:DECLARADO_EM {status: 'aprovado'}]->(s11),
+  (divida)-[:DECLARADO_EM {status: 'aprovado'}]->(s12),
+  (esc)-[:SUBSIDIA {status: 'aprovado'}]->(s11),
+  (contr)-[:SUBSIDIA {status: 'aprovado'}]->(s12),
+  (v02:Verificacao:Normativo:TesteFerramentas {codigo: 'V02', tipo: 'completude',
+     nome: 'Bens sem documento de atualização', regra: 'Todo bem precisa de documento.',
+     status: 'aprovado', origem: 'manual'}),
+  (v04:Verificacao:Normativo:TesteFerramentas {codigo: 'V04', tipo: 'completude',
+     nome: 'Participações sem suporte', regra: 'Toda participação precisa de balanço.',
+     status: 'aprovado', origem: 'manual'}),
+  (v02)-[:CONFRONTA {status: 'aprovado'}]->(esc),
+  (v04)-[:CONFRONTA {status: 'aprovado'}]->(bal),
+  (lei:Fonte:Normativo:TesteFerramentas {id: 'urn:lex:br:federal:lei:1995;9250',
+     titulo: 'Lei nº 9.250/1995', autoridade: 1, status: 'aprovado', origem: 'manual'}),
+  (cp:Fonte:Normativo:TesteFerramentas {id: 'cp:manual-interno', titulo: 'Manual interno',
+     autoridade: 3, status: 'aprovado', origem: 'manual'}),
+  (art:Dispositivo:Normativo:TesteFerramentas {id: 'urn:lex:br:federal:lei:1995;9250!art25',
+     referencia: 'Art. 25', ano_inicio: 1996, status: 'aprovado', origem: 'manual'}),
+  (velho:Dispositivo:Normativo:TesteFerramentas {id: 'urn:teste:revogado',
+     referencia: 'Art. revogado', ano_inicio: 1990, ano_fim: 2020, status: 'aprovado',
+     origem: 'manual'}),
+  (interp:Interpretacao:Normativo:TesteFerramentas {id: 'cp:interp:001',
+     referencia: 'Caso interno 1', status: 'proposto', origem: 'llm'}),
+  (art)-[:FUNDAMENTA {status: 'aprovado'}]->(v04),
+  (velho)-[:FUNDAMENTA {status: 'aprovado'}]->(v04),
+  (interp)-[:FUNDAMENTA {status: 'proposto'}]->(v04),
+  (art)-[:PERTENCE_A]->(lei),
+  (interp)-[:PERTENCE_A]->(cp),
+
+  (d1:Dossie:Contribuinte:TesteFerramentas {id: 'CT-001', exercicio: 2027,
+     ano_calendario: 2026, status: 'em_andamento'}),
+  (d2:Dossie:Contribuinte:TesteFerramentas {id: 'CT-002', exercicio: 2027,
+     ano_calendario: 2026, status: 'em_andamento'}),
+  (d3:Dossie:Contribuinte:TesteFerramentas {id: 'CT-003', exercicio: 2027,
+     ano_calendario: 2026, status: 'em_andamento'}),
+  (a:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'aaaa', rotulo: 'Ana'}),
+  (b:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'bbbb', rotulo: 'Beto'}),
+  (c:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'cccc', rotulo: 'Caio'}),
+  (e:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'eeee', rotulo: 'Eva'}),
+  (pj:PessoaJuridica:Contribuinte:TesteFerramentas {cnpj: '11222333000181', nome: 'Beta Ltda.'}),
+  (a)-[:TITULAR_DE]->(d1), (b)-[:DEPENDENTE_EM]->(d1), (c)-[:TITULAR_DE]->(d2),
+  (e)-[:TITULAR_DE]->(d3), (c)-[:PARENTE_DE {grau: 'irmao'}]->(a),
+  (i1:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-1', tipo_codigo: 'TI-IMOVEL',
+     natureza: 'ativo', identificador: 'Apartamento fictício', pais: 'BR'}),
+  (i2:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-2',
+     tipo_codigo: 'TI-PARTICIPACAO-SOCIETARIA', natureza: 'ativo',
+     identificador: 'Quotas Beta Ltda.', pais: 'BR'}),
+  (i3:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-3',
+     tipo_codigo: 'TI-APLICACAO-EXTERIOR', natureza: 'ativo',
+     identificador: 'Conta fictícia nos EUA', pais: 'US'}),
+  (i4:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-4',
+     tipo_codigo: 'TI-DIVIDA-FINANCIAMENTO', natureza: 'passivo',
+     identificador: 'Financiamento fictício', pais: 'BR'}),
+  (i5:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-5', tipo_codigo: 'TI-IMOVEL',
+     natureza: 'ativo', identificador: 'Casa fictícia', pais: 'BR'}),
+  (i6:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-6',
+     tipo_codigo: 'TI-APLICACAO-EXTERIOR', natureza: 'ativo',
+     identificador: 'Fundo fictício em Cayman', pais: 'KY'}),
+  (a)-[:POSSUI {percentual: 100.0}]->(i1), (a)-[:POSSUI {percentual: 50.0}]->(i2),
+  (b)-[:POSSUI {percentual: 50.0}]->(i2), (b)-[:POSSUI {percentual: 100.0}]->(i3),
+  (a)-[:POSSUI {percentual: 100.0}]->(i4), (c)-[:POSSUI {percentual: 100.0}]->(i5),
+  (c)-[:POSSUI {percentual: 100.0}]->(i6), (i2)-[:PARTICIPACAO_EM]->(pj),
+  (i2)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-2', data: date('2026-12-31'),
+     valor: 100000.5, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i2)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-2b', data: date('2026-12-31'),
+     valor: 999999.0, moeda: 'BRL', base: 'contabil', fonte_dado: 'documento'}),
+  (i3)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-3', data: date('2026-12-31'),
+     valor: 50000.25, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i3)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-3a', data: date('2025-12-31'),
+     valor: 40000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i5)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-5', data: date('2026-12-31'),
+     valor: 300000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i4)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-4', data: date('2026-12-31'),
+     valor: 80000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
+     ano_calendario: 2026}),
+  (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
+     tipo_codigo: 'TD-CONTRATO-FINANCIAMENTO', ano_calendario: 2026}),
+  (doc1)-[:INTEGRA]->(d1), (doc1)-[:REFERE_SE_A]->(i1),
+  (doc4)-[:INTEGRA]->(d1), (doc4)-[:REFERE_SE_A]->(i4),
+  (f1:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-1', natureza: 'rendimento_pj'}),
+  (f2:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-2', natureza: 'doacao'}),
+  (f3:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-3', natureza: 'rendimento_pj'}),
+  (d1)-[:CONTEM]->(f1), (d1)-[:CONTEM]->(f2), (d2)-[:CONTEM]->(f3),
+  (f1)-[:CONTRAPARTE]->(pj), (f2)-[:CONTRAPARTE]->(c), (f3)-[:CONTRAPARTE]->(pj),
+  (i2)-[:TEM_MOVIMENTO]->(m1:Movimento:Contribuinte:TesteFerramentas {id: 'MV-1',
+     tipo: 'cessao_quotas', data: date('2026-06-30'), valor: 1000.0, moeda: 'BRL'}),
+  (m1)-[:CONTRAPARTE]->(b)
+"""
+
+
+@pytest.fixture(scope="module")
+def grafo_carregado(neo4j_conn: Neo4jConn) -> Iterator[None]:
+    with GraphDatabase.driver(
+        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+    ) as driver:
+        driver.execute_query("MATCH (n:TesteFerramentas) DETACH DELETE n")
+        driver.execute_query(GRAFO)
+        yield
+        driver.execute_query("MATCH (n:TesteFerramentas) DETACH DELETE n")
+
+
+class Leitor:
+    """Mesma assinatura do `GraphClient.read` (#4), sobre o driver async."""
+
+    def __init__(self, driver: AsyncDriver) -> None:
+        self.driver = driver
+
+    async def read(
+        self,
+        cypher: LiteralString,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> list[Record]:
+        records, _, _ = await self.driver.execute_query(
+            Query(cypher, timeout=timeout_s), dict(params or {}), routing_=RoutingControl.READ
+        )
+        return list(records)
+
+
+@pytest.fixture
+async def leitor(neo4j_conn: Neo4jConn, grafo_carregado: None) -> AsyncIterator[Leitor]:
+    driver = AsyncGraphDatabase.driver(
+        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+    )
+    yield Leitor(driver)
+    await driver.close()
+
+
+async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
+    itens = await resolver_refs(
+        leitor,
+        ["TipoItem:TI-CRIPTOATIVO", "Dossie:CT-001", "SecaoDeclaracao:11", "Consulta:1",
+         "TipoItem:TI-INEXISTENTE", "Dispositivo:urn:lex:br:federal:lei:1995;9250!art25"],
+        timeout_s=5.0,
+    )  # fmt: skip
+
+    assert itens["TipoItem:TI-CRIPTOATIVO"].status == "proposto"
+    assert itens["TipoItem:TI-CRIPTOATIVO"].origem == "llm"
+    assert itens["Dossie:CT-001"].status is None  # `status` do dossiê é de fluxo, não aprovação
+    assert itens["Dossie:CT-001"].props == {"id": "CT-001", "exercicio": 2027,
+                                            "ano_calendario": 2026}  # fmt: skip
+    assert itens["SecaoDeclaracao:11"].props["nome"] == "Bens e direitos"
+    assert "Consulta:1" not in itens
+    assert "TipoItem:TI-INEXISTENTE" not in itens
+    assert itens["Dispositivo:urn:lex:br:federal:lei:1995;9250!art25"].status == "aprovado"
