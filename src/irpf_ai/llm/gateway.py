@@ -2,13 +2,17 @@
 
 - Responses API com structured outputs (Pydantic) para texto e visão; embeddings em lote.
 - Modelo escolhido por nível (`tier`) a partir das variáveis OPENAI_MODEL_*; nada fixo no código.
-- Timeout por tentativa (`LLM_TIMEOUT_S`) e, opcionalmente, prazo total da chamada (`timeout_s`).
+- Timeout por tentativa (`LLM_TIMEOUT_S`) e, opcionalmente, prazo total da chamada (`timeout_s`):
+  um instante absoluto, fixado na entrada, que limita cache, fila, tentativas, esperas e lotes.
 - Retry com backoff exponencial e jitter só em erro transitório (429, 408, 409, 5xx, timeout,
-  conexão). 429 por falta de cota não é transitório. O retry interno do SDK fica desligado.
-- Limite de concorrência por gateway (`LLM_MAX_CONCURRENCY`).
+  conexão). 429 por falta de cota não é transitório. `Retry-After` acima do teto ou além do
+  prazo encerra com o erro tipado. O retry interno do SDK fica desligado.
+- Limite de concorrência por gateway (`LLM_MAX_CONCURRENCY`). Em `embed`, a falha de um lote
+  cancela os demais.
 - Cache exato (Redis) por modelo + prompt (id, versão, hash) + entrada + schema; bypass por
   chamada (`cache=False`) ou global (`LLM_CACHE_ENABLED=false`).
-- Um evento de log `llm_call` por chamada, com modelo, latência, tokens e custo, sem conteúdo.
+- Um evento de log `llm_call` e um `Usage` por chamada, inclusive em erro, com modelo, latência,
+  tokens e custo já pagos, sem conteúdo.
 - `store=False`: a OpenAI não guarda as respostas.
 """
 
@@ -19,9 +23,9 @@ import json
 import random
 import time
 from array import array
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import openai
 from openai import AsyncOpenAI, omit
@@ -111,6 +115,28 @@ class _Failure:
     error: LLMError
     transient: bool
     retry_after: float | None = None
+
+
+@dataclass(slots=True)
+class _Run:
+    """Estado de UMA chamada pública: prazo absoluto e consumo somado entre tentativas e lotes.
+
+    `deadline` está no relógio do loop (`loop.time()`), o mesmo de `asyncio.timeout_at`.
+    """
+
+    started: float
+    deadline: float | None
+    attempts: int = 0
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    # Um lote falhou: os que ainda esperam vaga não saem mais (ver `_with_retries`).
+    aborted: bool = False
+
+    def add_tokens(self, *, input_tokens: int = 0, cached: int = 0, output: int = 0) -> None:
+        self.input_tokens += input_tokens
+        self.cached_input_tokens += cached
+        self.output_tokens += output
 
 
 class OpenAIGateway:
@@ -229,7 +255,7 @@ class OpenAIGateway:
         max_output_tokens: int | None,
         timeout_s: float | None,
     ) -> StructuredResult[T]:
-        started = time.perf_counter()
+        run = self._start(timeout_s)
         use_cache = cache and self._cache is not None
         key = cache_key(
             {
@@ -245,13 +271,6 @@ class OpenAIGateway:
                 **key_extra,
             }
         )
-        if use_cache:
-            [raw] = await self._cache_get([key])
-            hit = _decode_model(raw, schema)
-            if hit is not None:
-                usage = self._usage(kind, model, prompt, started, cached=True, attempts=0)
-                return StructuredResult(value=hit, usage=usage)
-
         message: EasyInputMessageParam = {"role": "user", "content": content}
 
         async def call(limit_s: float) -> ParsedResponse[T]:
@@ -264,33 +283,33 @@ class OpenAIGateway:
                 store=False,
                 timeout=limit_s,
             )
+            body = _json_body(raw.content)
+            # O consumo conta antes de qualquer validação: recusa, resposta incompleta e saída
+            # fora do schema também foram pagas.
+            run.add_tokens(**_response_tokens(body))
             # Recusa e resposta incompleta são vistas no corpo, antes de o SDK tentar
             # interpretar um JSON truncado.
-            _check_finish(raw.content)
+            _check_finish(body)
             try:
                 return raw.parse()
             except (ValidationError, json.JSONDecodeError) as exc:
                 msg = f"resposta fora do schema {schema.__name__}"
                 raise LLMSchemaError(msg) from exc
 
-        response, attempts = await self._with_retries(call, timeout_s=timeout_s, model=model)
-        value = _parsed_value(response, schema)
-        tokens = response.usage
-        input_tokens = tokens.input_tokens if tokens else 0
-        cached_tokens = tokens.input_tokens_details.cached_tokens if tokens else 0
-        output_tokens = tokens.output_tokens if tokens else 0
-        usage = self._usage(
-            kind,
-            model,
-            prompt,
-            started,
-            attempts=attempts,
-            input_tokens=input_tokens,
-            cached_input_tokens=cached_tokens,
-            output_tokens=output_tokens,
+        async def operation() -> tuple[T, bool]:
+            if use_cache:
+                [raw] = await self._cache_get([key])
+                hit = _decode_model(raw, schema)
+                if hit is not None:
+                    return hit, True
+            response = await self._with_retries(call, run=run, model=model)
+            return _parsed_value(response, schema), False
+
+        (value, cached), usage = await self._run(
+            operation, run, kind=kind, model=model, prompt=prompt
         )
-        if use_cache:
-            await self._cache_set({key: value.model_dump_json().encode()})
+        if use_cache and not cached:
+            await self._cache_set({key: value.model_dump_json().encode()}, run.deadline)
         return StructuredResult(value=value, usage=usage)
 
     # ------------------------------------------------------------------ embeddings
@@ -298,77 +317,104 @@ class OpenAIGateway:
     async def embed(
         self, texts: Sequence[str], *, cache: bool = True, timeout_s: float | None = None
     ) -> EmbeddingResult:
-        started = time.perf_counter()
         model = self._require(self._settings.openai_embedding_model, "OPENAI_EMBEDDING_MODEL")
         dimensions = self._settings.openai_embedding_dimensions
         if any(not text.strip() for text in texts):
             msg = "texto vazio não tem embedding"
             raise ValueError(msg)
-
-        vectors: list[list[float] | None] = [None] * len(texts)
+        run = self._start(timeout_s)
         keys = [
             cache_key({"kind": "embedding", "model": model, "dimensions": dimensions, "text": t})
             for t in texts
         ]
         use_cache = cache and self._cache is not None
-        if use_cache and texts:
-            for i, raw in enumerate(await self._cache_get(keys)):
-                vectors[i] = _decode_vector(raw, dimensions)
 
-        # Textos que faltam, sem repetição; cada um pode ocupar várias posições da entrada.
-        pending: dict[str, list[int]] = {}
-        for i, vector in enumerate(vectors):
-            if vector is None:
-                pending.setdefault(texts[i], []).append(i)
-        unique = list(pending)
-        size = self._settings.llm_embedding_batch_size
-        batches = [unique[i : i + size] for i in range(0, len(unique), size)]
-
-        async def run_batch(batch: list[str]) -> tuple[list[list[float]], int, int]:
+        async def run_batch(batch: list[str]) -> list[list[float]]:
             async def call(limit_s: float) -> CreateEmbeddingResponse:
                 return await self._client.embeddings.create(
                     model=model, input=batch, dimensions=dimensions, timeout=limit_s
                 )
 
-            response, attempts = await self._with_retries(call, timeout_s=timeout_s, model=model)
+            try:
+                response = await self._with_retries(call, run=run, model=model)
+            except BaseException:
+                # Marca no mesmo passo em que a vaga é liberada: o lote da fila que acordar
+                # com ela vê a marca antes de enviar.
+                run.aborted = True
+                raise
+            run.add_tokens(input_tokens=response.usage.prompt_tokens)
             data = sorted(response.data, key=lambda item: item.index)
-            if len(data) != len(batch) or any(len(d.embedding) != dimensions for d in data):
-                msg = "embeddings com quantidade ou dimensão inesperada"
+            # Índices exatos 0..n-1: repetido, lacuna ou fora da faixa trocaria vetores de
+            # texto (e o cache repetiria a troca).
+            if [d.index for d in data] != list(range(len(batch))) or any(
+                len(d.embedding) != dimensions for d in data
+            ):
+                msg = "embeddings com índices, quantidade ou dimensão inesperados"
                 raise LLMSchemaError(msg)
-            return [_as_float32(d.embedding) for d in data], response.usage.prompt_tokens, attempts
+            return [_as_float32(d.embedding) for d in data]
 
-        results = await asyncio.gather(*(run_batch(b) for b in batches))
-        new_entries: dict[str, bytes] = {}
-        input_tokens = 0
-        attempts = 0
-        for batch, (batch_vectors, batch_tokens, batch_attempts) in zip(
-            batches, results, strict=True
-        ):
-            input_tokens += batch_tokens
-            attempts += batch_attempts
-            for text, vector in zip(batch, batch_vectors, strict=True):
-                for i in pending[text]:
-                    vectors[i] = vector
-                new_entries[keys[pending[text][0]]] = _encode_vector(vector)
-        if use_cache:
-            await self._cache_set(new_entries)
+        async def operation() -> tuple[tuple[list[list[float]], dict[str, bytes]], bool]:
+            vectors: list[list[float] | None] = [None] * len(texts)
+            if use_cache and texts:
+                for i, raw in enumerate(await self._cache_get(keys)):
+                    vectors[i] = _decode_vector(raw, dimensions)
+            # Textos que faltam, sem repetição; cada um pode ocupar várias posições da entrada.
+            pending: dict[str, list[int]] = {}
+            for i, vector in enumerate(vectors):
+                if vector is None:
+                    pending.setdefault(texts[i], []).append(i)
+            unique = list(pending)
+            size = self._settings.llm_embedding_batch_size
+            batches = [unique[i : i + size] for i in range(0, len(unique), size)]
+            results = await _gather_or_cancel([run_batch(b) for b in batches])
+            new_entries: dict[str, bytes] = {}
+            for batch, batch_vectors in zip(batches, results, strict=True):
+                for text, vector in zip(batch, batch_vectors, strict=True):
+                    for i in pending[text]:
+                        vectors[i] = vector
+                    new_entries[keys[pending[text][0]]] = _encode_vector(vector)
+            final = [v for v in vectors if v is not None]
+            if len(final) != len(texts):
+                msg = "embeddings faltando na resposta"
+                raise LLMSchemaError(msg)
+            return (final, new_entries), not batches
 
-        usage = self._usage(
-            "embedding",
-            model,
-            None,
-            started,
-            cached=not batches,
-            attempts=attempts,
-            input_tokens=input_tokens,
+        ((final, new_entries), _), usage = await self._run(
+            operation, run, kind="embedding", model=model, prompt=None
         )
-        final = [v for v in vectors if v is not None]
-        if len(final) != len(texts):
-            msg = "embeddings faltando na resposta"
-            raise LLMSchemaError(msg)
+        if use_cache:
+            await self._cache_set(new_entries, run.deadline)
         return EmbeddingResult(vectors=final, model=model, dimensions=dimensions, usage=usage)
 
     # ------------------------------------------------------------------ infraestrutura
+
+    @staticmethod
+    def _start(timeout_s: float | None) -> _Run:
+        """Fixa o prazo absoluto da chamada na entrada, antes de cache e fila."""
+        deadline = None if timeout_s is None else _now() + timeout_s
+        return _Run(started=time.perf_counter(), deadline=deadline)
+
+    async def _run[R](
+        self,
+        operation: Callable[[], Awaitable[tuple[R, bool]]],
+        run: _Run,
+        *,
+        kind: CallKind,
+        model: str,
+        prompt: PromptRef | None,
+    ) -> tuple[tuple[R, bool], Usage]:
+        """Roda `operation` dentro do prazo e fecha o consumo uma única vez, com ou sem erro."""
+        try:
+            async with asyncio.timeout_at(run.deadline):
+                result = await operation()
+        except TimeoutError as exc:
+            error = LLMTimeoutError("prazo da chamada esgotado")
+            self._finish(run, kind, model, prompt, error=error)
+            raise error from exc
+        except BaseException as exc:
+            self._finish(run, kind, model, prompt, error=exc)
+            raise
+        return result, self._finish(run, kind, model, prompt, cached=result[1])
 
     def _text_model(self, tier: Tier) -> str:
         if tier == "fast":
@@ -383,34 +429,28 @@ class OpenAIGateway:
         return value
 
     async def _with_retries[R](
-        self,
-        call: Callable[[float], Awaitable[R]],
-        *,
-        timeout_s: float | None,
-        model: str,
-    ) -> tuple[R, int]:
-        """Executa `call(limite_s)` com retry em erro transitório.
+        self, call: Callable[[float], Awaitable[R]], *, run: _Run, model: str
+    ) -> R:
+        """Executa `call(limite_s)` com retry em erro transitório, dentro do prazo de `run`.
 
-        `timeout_s` é o prazo total (tentativas + esperas); sem ele, só vale o timeout por
-        tentativa (`LLM_TIMEOUT_S`).
+        O limite da tentativa é calculado depois de obter a vaga do semáforo: tempo na fila
+        conta no prazo. Sem prazo, vale só `LLM_TIMEOUT_S` por tentativa.
         """
-        per_attempt = self._settings.llm_timeout_s
-        deadline = None if timeout_s is None else time.monotonic() + timeout_s
         attempt = 0
         while True:
             attempt += 1
-            timeout = per_attempt
-            if deadline is not None:
-                timeout = min(per_attempt, deadline - time.monotonic())
-                if timeout <= 0:
-                    msg = "prazo da chamada esgotado"
-                    raise LLMTimeoutError(msg)
             try:
                 async with self._semaphore:
-                    return await call(timeout), attempt
+                    if run.aborted:
+                        # Outro lote desta chamada já falhou; `_gather_or_cancel` levanta o
+                        # erro dele e ignora os cancelados.
+                        raise asyncio.CancelledError
+                    limit_s = self._attempt_limit(run.deadline)
+                    run.attempts += 1
+                    return await call(limit_s)
             except openai.OpenAIError as exc:
                 failure = _classify(exc)
-                delay = self._retry_delay(failure, attempt, deadline)
+                delay = self._retry_delay(failure, attempt, run.deadline)
                 if delay is None:
                     raise failure.error from exc
             log.warning(
@@ -422,40 +462,54 @@ class OpenAIGateway:
             )
             await self._sleep(delay)
 
+    def _attempt_limit(self, deadline: float | None) -> float:
+        per_attempt = self._settings.llm_timeout_s
+        if deadline is None:
+            return per_attempt
+        remaining = deadline - _now()
+        if remaining <= 0:
+            msg = "prazo da chamada esgotado"
+            raise LLMTimeoutError(msg)
+        return min(per_attempt, remaining)
+
     def _retry_delay(self, failure: _Failure, attempt: int, deadline: float | None) -> float | None:
-        """Espera antes da próxima tentativa, ou None se não vale (ou não cabe) tentar de novo."""
+        """Espera antes da próxima tentativa, ou None se não vale (ou não cabe) tentar de novo.
+
+        Um `Retry-After` acima do teto não vira backoff curto: o provedor pediu para esperar,
+        então a chamada encerra com o erro tipado em vez de antecipar a tentativa.
+        """
         if not failure.transient or attempt > self._settings.llm_max_retries:
             return None
         delay = failure.retry_after
         if delay is None:
             base = self._settings.llm_retry_base_s * 2 ** (attempt - 1)
             delay = min(self._settings.llm_retry_max_s, base) * (0.5 + 0.5 * self._jitter())
-        if deadline is not None and time.monotonic() + delay >= deadline:
+        elif delay > _RETRY_AFTER_CAP_S:
+            return None
+        if deadline is not None and _now() + delay >= deadline:
             return None
         return delay
 
-    def _usage(
+    def _finish(
         self,
+        run: _Run,
         kind: CallKind,
         model: str,
         prompt: PromptRef | None,
-        started: float,
         *,
         cached: bool = False,
-        attempts: int = 1,
-        input_tokens: int = 0,
-        cached_input_tokens: int = 0,
-        output_tokens: int = 0,
+        error: BaseException | None = None,
     ) -> Usage:
+        """Registra o `Usage` da chamada (uma vez, com ou sem erro) e o evento `llm_call`."""
         cost = (
             0.0
             if cached
             else estimate_cost(
                 self._settings.llm_prices,
                 model,
-                input_tokens=input_tokens,
-                cached_input_tokens=cached_input_tokens,
-                output_tokens=output_tokens,
+                input_tokens=run.input_tokens,
+                cached_input_tokens=run.cached_input_tokens,
+                output_tokens=run.output_tokens,
             )
         )
         usage = Usage(
@@ -463,16 +517,20 @@ class OpenAIGateway:
             model=model,
             prompt_id=prompt.id if prompt else None,
             prompt_version=prompt.version if prompt else None,
-            input_tokens=input_tokens,
-            cached_input_tokens=cached_input_tokens,
-            output_tokens=output_tokens,
+            input_tokens=run.input_tokens,
+            cached_input_tokens=run.cached_input_tokens,
+            output_tokens=run.output_tokens,
             cost_usd=cost,
-            latency_ms=round((time.perf_counter() - started) * 1000, 1),
+            latency_ms=round((time.perf_counter() - run.started) * 1000, 1),
             cached=cached,
-            attempts=attempts,
+            attempts=run.attempts,
+            error=None if error is None else type(error).__name__,
         )
         record_usage(usage)
-        log.info("llm_call", **usage.model_dump(exclude_none=True))
+        if error is None:
+            log.info("llm_call", **usage.model_dump(exclude_none=True))
+        else:
+            log.warning("llm_call", **usage.model_dump(exclude_none=True))
         return usage
 
     async def _cache_get(self, keys: Sequence[str]) -> list[bytes | None]:
@@ -484,11 +542,13 @@ class OpenAIGateway:
             log.warning("llm_cache_indisponivel", op="get", error_type=type(exc).__name__)
             return [None] * len(keys)
 
-    async def _cache_set(self, items: Mapping[str, bytes]) -> None:
+    async def _cache_set(self, items: Mapping[str, bytes], deadline: float | None) -> None:
+        """Grava sem estourar o prazo: o resultado já existe, então falha aqui só vira aviso."""
         if self._cache is None or not items:
             return
         try:
-            await self._cache.set_many(items, self._settings.llm_cache_ttl_s)
+            async with asyncio.timeout_at(deadline):
+                await self._cache.set_many(items, self._settings.llm_cache_ttl_s)
         except (RedisError, OSError, TimeoutError) as exc:
             log.warning("llm_cache_indisponivel", op="set", error_type=type(exc).__name__)
 
@@ -540,17 +600,61 @@ def _retry_after(exc: openai.APIStatusError) -> float | None:
             seconds = float(raw) * scale
         except ValueError:
             continue
-        if 0 <= seconds <= _RETRY_AFTER_CAP_S:
+        # Acima do teto também volta: quem decide é `_retry_delay`, que encerra em vez de
+        # trocar a espera pedida por um backoff curto.
+        if seconds >= 0:
             return seconds
     return None
 
 
-def _check_finish(content: bytes) -> None:
+def _now() -> float:
+    """Relógio do loop: o mesmo de `asyncio.timeout_at`."""
+    return asyncio.get_running_loop().time()
+
+
+async def _gather_or_cancel[R](coros: Sequence[Coroutine[object, object, R]]) -> list[R]:
+    """Como `gather`, mas na primeira falha cancela e aguarda as demais antes de levantar.
+
+    Assim nenhum lote segue consumindo cota depois que a chamada já falhou.
+    """
+    tasks = [asyncio.create_task(c) for c in coros]
+    if not tasks:
+        return []
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    for task in tasks:
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            raise exc
+    return [task.result() for task in tasks]
+
+
+def _json_body(content: bytes) -> dict[str, Any]:
     try:
         body = json.loads(content)
     except json.JSONDecodeError as exc:
         msg = "corpo de resposta inválido"
         raise LLMSchemaError(msg) from exc
+    if not isinstance(body, dict):
+        msg = "corpo de resposta inválido"
+        raise LLMSchemaError(msg)
+    return body
+
+
+def _response_tokens(body: Mapping[str, Any]) -> dict[str, int]:
+    usage = body.get("usage") or {}
+    details = usage.get("input_tokens_details") or {}
+    return {
+        "input_tokens": int(usage.get("input_tokens") or 0),
+        "cached": int(details.get("cached_tokens") or 0),
+        "output": int(usage.get("output_tokens") or 0),
+    }
+
+
+def _check_finish(body: Mapping[str, Any]) -> None:
     for item in body.get("output") or []:
         if item.get("type") != "message":
             continue

@@ -17,7 +17,9 @@ class Usage(BaseModel):
     """Consumo de UMA chamada ao gateway. Sem conteúdo: pode ir para log e auditoria.
 
     Em acerto de cache (`cached=True`) não houve chamada ao provedor: tokens e custo são zero.
-    `cost_usd` é None quando o modelo não está em `LLM_PRICES`.
+    `cost_usd` é None quando o modelo não está em `LLM_PRICES`. Chamada que falhou também gera
+    um `Usage`, com o consumo já pago (ex.: recusa, saída fora do schema, lotes concluídos) e
+    `error` com o nome da classe do erro; `attempts` conta as requisições enviadas.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -33,6 +35,7 @@ class Usage(BaseModel):
     latency_ms: float = 0.0
     cached: bool = False
     attempts: int = Field(default=1, ge=0)
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
