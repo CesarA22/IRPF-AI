@@ -4,10 +4,11 @@ Estrutura do PDF: capítulo em corpo >= 13 pt, subtópico em negrito maiúsculo,
 pergunta iniciada por ``NNN —`` (enunciado em negrito) e resposta em texto normal.
 Só entram perguntas de capítulos mapeados em ``ConfigPerguntao.capitulos``.
 
-Sequência: um enunciado em negrito vira pergunta se o número for maior que o da última
-pergunta e no máximo ``JANELA_SALTO`` à frente; assim uma pergunta ausente no PDF não faz a
-seguinte ser engolida pela resposta anterior. Ausentes e candidatos recusados vão para o
-relatório. Número em texto normal é sempre resposta.
+Sequência: todo enunciado ``NNN —`` em negrito é candidato. Entram como perguntas os da
+maior subsequência crescente do documento inteiro (desempate: lacunas menores), então uma
+lacuna de qualquer tamanho não faz as perguntas seguintes serem engolidas pela anterior, e
+um destaque numerado isolado (001, 500, 002) fica na resposta. Ausentes e candidatos
+recusados vão para o relatório. Número em texto normal é sempre resposta.
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ _TAMANHO_CAPITULO = 13.0
 _RODAPE = re.compile(r"^(\d{1,3}|Retorno ao sum[aá]rio)$", re.I)
 # •, ▪, ●, glifos privados da fonte Symbol e "(cid:N)" de glifo sem mapeamento
 _MARCADOR = re.compile(r"^(?:[\u2022\u25aa\u25cf\ue000-\uf8ff]|\(cid:\d+\))\s*")
-JANELA_SALTO = 10
 
 
 @dataclass
@@ -84,7 +84,46 @@ def _linhas(pdf: bytes) -> list[_Linha]:
     return saida
 
 
+def _candidato(ln: _Linha) -> re.Match[str] | None:
+    if not ln.negrito or ln.tamanho >= _TAMANHO_CAPITULO:
+        return None
+    return _INICIO_PERGUNTA.match(ln.texto)
+
+
+def _sequencia(candidatos: list[tuple[int, int]]) -> set[int]:
+    """Índices da maior subsequência estritamente crescente de números.
+
+    ``candidatos`` = (índice da linha, número), na ordem do documento. Entre cadeias do mesmo
+    tamanho, vence a de menor soma dos quadrados das lacunas (a partir de 0): um salto isolado
+    perde para a continuação imediata. O(n²) com n ≈ 800 no Perguntão real.
+    """
+    if not candidatos:
+        return set()
+    melhor: list[tuple[int, int]] = []  # (tamanho, -custo) por candidato
+    anterior: list[int | None] = []
+    for j, (_, nj) in enumerate(candidatos):
+        chave, pai = (1, -(nj**2)), None
+        for i in range(j):
+            ni = candidatos[i][1]
+            if ni < nj:
+                tamanho, menos_custo = melhor[i]
+                proposta = (tamanho + 1, menos_custo - (nj - ni) ** 2)
+                if proposta > chave:
+                    chave, pai = proposta, i
+        melhor.append(chave)
+        anterior.append(pai)
+    fim: int | None = max(range(len(candidatos)), key=lambda k: melhor[k])
+    aceitos: set[int] = set()
+    while fim is not None:
+        aceitos.add(candidatos[fim][0])
+        fim = anterior[fim]
+    return aceitos
+
+
 def _parse(linhas: list[_Linha], recusados: list[str] | None = None) -> list[_Pergunta]:
+    aceitos = _sequencia(
+        [(i, int(m.group(1))) for i, ln in enumerate(linhas) if (m := _candidato(ln))]
+    )
     perguntas: list[_Pergunta] = []
     capitulo = ""
     subtopico = ""
@@ -100,7 +139,7 @@ def _parse(linhas: list[_Linha], recusados: list[str] | None = None) -> list[_Pe
             atual.resposta.extend(pendentes)
         pendentes = []
 
-    for ln in linhas:
+    for indice, ln in enumerate(linhas):
         if ln.tamanho >= _TAMANHO_CAPITULO:
             descarregar_pendentes()
             capitulo = f"{capitulo} {ln.texto}" if capitulo_aberto else ln.texto
@@ -114,10 +153,10 @@ def _parse(linhas: list[_Linha], recusados: list[str] | None = None) -> list[_Pe
             continue
         if ln.marcador:
             prefixo = "- "
-        m = _INICIO_PERGUNTA.match(ln.texto) if ln.negrito else None
+        m = _candidato(ln)
         if m:
             numero = int(m.group(1))
-            if ultimo < numero <= ultimo + JANELA_SALTO:
+            if indice in aceitos:
                 if pendentes:
                     subtopico = " ".join(pendentes)
                     pendentes = []

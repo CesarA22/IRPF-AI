@@ -16,7 +16,7 @@ from irpf_ai.pipelines.coleta.crawler import (
     Relogio,
     coletar,
 )
-from irpf_ai.pipelines.comum import ler_jsonl, sha256_bytes
+from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, ler_jsonl, sha256_bytes
 from irpf_ai.pipelines.config import ConfigFontes
 from irpf_ai.pipelines.extracao.receita import extrair_receita
 from tests.unit.pipelines.apoio import BASE, PERGUNTAO_URL, perguntao_sintetico
@@ -264,3 +264,71 @@ def test_buscador_recusa_url_fora_da_politica(site: Site, config_fontes: ConfigF
         with pytest.raises(ForaDaPoliticaError):
             b.buscar(url)
     assert site.chamadas == []
+
+
+def _html_com_link(titulo: str, href: str, texto: str) -> str:
+    return (
+        f'<html><body><div id="content"><h1>{titulo}</h1><div id="content-core">'
+        f'<p>Conteúdo de {titulo}.</p><p><a href="{href}">{texto}</a></p></div></div></body></html>'
+    )
+
+
+def test_links_de_pagina_duplicada_tambem_sao_seguidos(
+    site: Site, config_fontes: ConfigFontes, tmp_path: Path
+) -> None:
+    """Mesmo texto ("Detalhes"), destinos diferentes: a deduplicação é do texto, não dos links."""
+    site.rotas[MIR] = httpx.Response(
+        200, headers=HTML, text=_html_com_link("Igual", MIR + "/item-a", "Detalhes")
+    )
+    site.rotas[BASE + "limites"] = httpx.Response(
+        200, headers=HTML, text=_html_com_link("Igual", MIR + "/item-b", "Detalhes")
+    )
+    site.rotas[MIR + "/item-a"] = httpx.Response(200, headers=HTML, text=_html("Item A"))
+    site.rotas[MIR + "/item-b"] = httpx.Response(200, headers=HTML, text=_html("Item B"))
+    caps = {c.url: c for c in coletar(config_fontes, tmp_path, site.buscador(config_fontes))}
+    assert caps[BASE + "limites"].duplicata_de == MIR
+    assert caps[MIR + "/item-a"].status == 200
+    assert caps[MIR + "/item-b"].status == 200
+
+
+def test_duplicata_volta_a_ser_unica_apos_coleta_parcial(
+    site: Site, config_fontes: ConfigFontes, tmp_path: Path
+) -> None:
+    site.rotas[MIR] = httpx.Response(200, headers=HTML, text=_html("Igual"))
+    site.rotas[BASE + "limites"] = httpx.Response(200, headers=HTML, text=_html("Igual"))
+    caps = {c.url: c for c in coletar(config_fontes, tmp_path, site.buscador(config_fontes))}
+    assert caps[BASE + "limites"].duplicata_de == MIR
+
+    site.rotas[MIR] = httpx.Response(200, headers=HTML, text=_html("Nova versão"))
+    coletar(
+        config_fontes,
+        tmp_path,
+        site.buscador(config_fontes),
+        max_paginas=1,
+        incluir_perguntao=False,
+        reusar=False,
+    )
+    depois = {c.url: c for c in ler_jsonl(tmp_path / ARQUIVO_CAPTURAS, Captura)}
+    assert depois[MIR].hash_conteudo != depois[BASE + "limites"].hash_conteudo
+    assert depois[BASE + "limites"].duplicata_de is None
+
+    rel = extrair_receita(tmp_path, config_fontes)
+    assert rel.paginas_duplicadas == 0
+    textos = [u.texto for u in ler_jsonl(tmp_path / "unidades.jsonl", Unidade)]
+    assert any("Conteúdo de Igual." in t for t in textos)
+    assert any("Conteúdo de Nova versão." in t for t in textos)
+
+
+def test_extracao_nao_confia_em_duplicata_de_desatualizado(
+    site: Site, config_fontes: ConfigFontes, tmp_path: Path
+) -> None:
+    """Manifesto antigo com duplicata_de apontando para conteúdo diferente: extrai mesmo assim."""
+    coletar(config_fontes, tmp_path, site.buscador(config_fontes), incluir_perguntao=False)
+    caps = list(ler_jsonl(tmp_path / ARQUIVO_CAPTURAS, Captura))
+    for c in caps:
+        if c.url == MIR + "/patrimonio":
+            c.duplicata_de = MIR
+    escrever_jsonl(tmp_path / ARQUIVO_CAPTURAS, caps)
+    extrair_receita(tmp_path, config_fontes)
+    ids = {u.id for u in ler_jsonl(tmp_path / "unidades.jsonl", Unidade)}
+    assert any(i.startswith("rfb:preenchimento:manual-mir/patrimonio#") for i in ids)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import structlog
 
-from irpf_ai.pipelines.coleta.crawler import ARQUIVO_CAPTURAS, Captura
+from irpf_ai.pipelines.coleta.crawler import ARQUIVO_CAPTURAS, Captura, marcar_duplicatas
 from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, ler_jsonl, sha256_bytes
 from irpf_ai.pipelines.config import ConfigFontes
 from irpf_ai.pipelines.extracao.html import limpar_pagina, normalizar_url
@@ -43,11 +43,15 @@ def unidades_da_pagina(html: str, cap: Captura, cfg: ConfigFontes) -> list[Unida
     id_pagina = _id_pagina(cap.url, base, rc.id_prefixo)
     unidades: list[Unidade] = []
     for s in pagina.secoes:
-        if s.navegacao:
-            continue
-        texto = s.texto
         if s.nivel == 1 and pagina.descricao:
-            texto = f"{pagina.descricao}\n{texto}".strip()
+            # A descrição do Plone sai uma vez, no topo, mesmo que o corpo comece em h2 ou
+            # que o topo seja só navegação (os links não entram).
+            corpo = "" if s.navegacao else s.texto
+            texto = f"{pagina.descricao}\n{corpo}".strip()
+        elif s.navegacao:
+            continue
+        else:
+            texto = s.texto
         if not texto:
             continue
         unidades.append(
@@ -72,17 +76,24 @@ def unidades_da_pagina(html: str, cap: Captura, cfg: ConfigFontes) -> list[Unida
 def extrair_receita(snapshot: Path, cfg: ConfigFontes) -> RelatorioReceita:
     """Lê ``capturas.jsonl`` do snapshot e grava ``unidades.jsonl`` no mesmo diretório."""
     rel = RelatorioReceita()
-    unidades: list[Unidade] = []
+    validas: list[tuple[Captura, bytes]] = []
     for cap in ler_jsonl(snapshot / ARQUIVO_CAPTURAS, Captura):
         if cap.status != 200 or not cap.arquivo:
             rel.falhas.append(f"{cap.url}: {cap.erro or cap.status}")
             continue
-        if cap.duplicata_de:
-            rel.paginas_duplicadas += 1
-            continue
         conteudo = (snapshot / cap.arquivo).read_bytes()
         if sha256_bytes(conteudo) != cap.sha256:
             rel.falhas.append(f"{cap.url}: hash do arquivo diverge da captura ({cap.arquivo})")
+            continue
+        validas.append((cap, conteudo))
+    # Não confia no duplicata_de gravado: recalcula entre as capturas válidas, para nunca
+    # descartar o único exemplar de um texto (manifesto antigo ou canônica adulterada).
+    marcar_duplicatas(c for c, _ in validas)
+
+    unidades: list[Unidade] = []
+    for cap, conteudo in validas:
+        if cap.duplicata_de:
+            rel.paginas_duplicadas += 1
             continue
         if cap.tipo == "pagina":
             novas = unidades_da_pagina(conteudo.decode("utf-8", errors="replace"), cap, cfg)

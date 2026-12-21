@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -238,7 +238,6 @@ def coletar(
     rc = config.receita
     base = normalizar_url(rc.base_preenchimento) + "/"
     capturas: list[Captura] = []
-    por_hash: dict[str, str] = {}
     fila: deque[tuple[str, int]] = deque((normalizar_url(u), 0) for u in rc.sementes)
     vistos: set[str] = {u for u, _ in fila}
 
@@ -253,15 +252,10 @@ def coletar(
                 cap.hash_conteudo = sha256_texto(limpar_pagina(html, url).texto_limpo())
         else:
             cap, corpo = _buscar_pagina(buscador, url, prof, destino, base)
-        cap.duplicata_de = None
-        chave = cap.hash_conteudo or cap.sha256
-        if cap.status == 200 and chave:
-            if chave in por_hash and por_hash[chave] != url:
-                cap.duplicata_de = por_hash[chave]
-            else:
-                por_hash[chave] = url
         capturas.append(cap)
-        if cap.status != 200 or cap.duplicata_de or prof >= rc.profundidade_max or corpo is None:
+        # Links saem também de páginas com texto duplicado: o texto pode ser igual e os
+        # destinos não (dois "Detalhes" para itens diferentes).
+        if cap.status != 200 or prof >= rc.profundidade_max or corpo is None:
             continue
         for link in links_html(corpo.decode("utf-8", errors="replace"), cap.url_final):
             if link not in vistos and _deve_seguir(link, rc.prefixos_seguir):
@@ -279,8 +273,27 @@ def coletar(
         feitas = {c.url for c in capturas}
         capturas.extend(c for u, c in previas.items() if u not in feitas)
 
+    # Sobre o manifesto final: uma captura preservada pode ter deixado de ser duplicata.
+    marcar_duplicatas(capturas)
     escrever_jsonl(destino / ARQUIVO_CAPTURAS, capturas)
     return capturas
+
+
+def marcar_duplicatas(capturas: Iterable[Captura]) -> None:
+    """Recalcula ``duplicata_de``: páginas com o mesmo texto limpo apontam para a primeira.
+
+    Só páginas com status 200; a chave é ``hash_conteudo`` (ou ``sha256`` em snapshot antigo).
+    """
+    canonica: dict[str, str] = {}
+    for c in capturas:
+        c.duplicata_de = None
+        chave = c.hash_conteudo or c.sha256
+        if c.tipo != "pagina" or c.status != 200 or not chave:
+            continue
+        if chave in canonica and canonica[chave] != c.url:
+            c.duplicata_de = canonica[chave]
+        else:
+            canonica.setdefault(chave, c.url)
 
 
 def _buscar_pagina(

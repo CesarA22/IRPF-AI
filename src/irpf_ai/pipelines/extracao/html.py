@@ -253,7 +253,8 @@ def limpar_pagina(html: str, url: str) -> PaginaLimpa:
         url=url,
         titulo=titulo,
         descricao=descricao,
-        secoes=[s for s in secoes if s.texto or s.nivel > 1],
+        # O topo fica mesmo sem texto quando há descrição: é ela que vira a unidade de topo.
+        secoes=[s for s in secoes if s.texto or s.nivel > 1 or descricao],
     )
 
 

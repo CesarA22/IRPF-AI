@@ -9,6 +9,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import structlog
+
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
 from irpf_ai.pipelines.comum import hoje, ultimo_snapshot
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
@@ -106,6 +108,9 @@ def _etapa_extracao(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # stdout leva só o JSON do resultado (para ``| jq``); logs vão para o stderr. O stream é
+    # resolvido a cada logger, não fixado na configuração.
+    structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(sys.stderr))
     args = _parser().parse_args(argv)
     etapas = {"coleta": _etapa_coleta, "extracao": _etapa_extracao}
     resultado = etapas[args.etapa](args)

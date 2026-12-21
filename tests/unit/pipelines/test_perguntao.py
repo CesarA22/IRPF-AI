@@ -133,3 +133,47 @@ def test_refluir_junta_linhas_quebradas_e_preserva_itens() -> None:
         "a) alínea continuada;",
         "Nova frase.",
     ]
+
+
+def test_salto_seguido_de_sequencia_consistente_e_recuperado(
+    config_fontes: ConfigFontes,
+) -> None:
+    """Lacuna maior que qualquer janela: 012 e 013 não podem cair dentro da 001."""
+    pdf = pdf_de_paginas(
+        [
+            [
+                ("DECLARAÇÃO DE BENS E DIREITOS", "b", 14),
+                ("001 — Primeira?", "b", 10),
+                ("Resposta um.", "r", 10),
+            ],
+            [
+                ("012 — Décima segunda?", "b", 10),
+                ("Resposta doze.", "r", 10),
+                ("013 — Décima terceira?", "b", 10),
+                ("Resposta treze.", "r", 10),
+            ],
+        ]
+    )
+    unidades, rel = _extrair(config_fontes, pdf)
+    assert [(u.numero, u.pagina) for u in unidades] == [(1, 1), (12, 2), (13, 2)]
+    assert unidades[0].texto.splitlines() == ["001 — Primeira?", "Resposta um."]
+    assert unidades[1].url == config_fontes.perguntao.url + "#page=2"
+    assert unidades[2].texto.splitlines() == ["013 — Décima terceira?", "Resposta treze."]
+    assert rel.numeros_faltantes == list(range(2, 12))
+    assert rel.candidatos_recusados == []
+
+
+def test_candidato_isolado_entre_sequencias_e_recusado(config_fontes: ConfigFontes) -> None:
+    pdf = _bens(
+        ("001 — Primeira?", "b", 10),
+        ("Resposta.", "r", 10),
+        ("040 — DESTAQUE NUMERADO", "b", 10),
+        ("002 — Segunda?", "b", 10),
+        ("Resposta.", "r", 10),
+        ("003 — Terceira?", "b", 10),
+        ("Resposta.", "r", 10),
+    )
+    unidades, rel = _extrair(config_fontes, pdf)
+    assert [u.numero for u in unidades] == [1, 2, 3]
+    assert "040 — DESTAQUE NUMERADO" in unidades[0].texto
+    assert rel.candidatos_recusados == ["040 (pág. 1, após 001)"]

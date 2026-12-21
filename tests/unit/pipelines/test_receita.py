@@ -103,3 +103,74 @@ def test_reexecutar_extracao_e_deterministica(tmp_path: Path, config_fontes: Con
     primeira = (snap / ARQUIVO_UNIDADES).read_bytes()
     extrair_receita(snap, config_fontes)
     assert (snap / ARQUIVO_UNIDADES).read_bytes() == primeira
+
+
+def _snapshot_de(tmp_path: Path, html: str) -> tuple[Path, bytes]:
+    bruto = html.encode("utf-8")
+    (tmp_path / "paginas").mkdir()
+    (tmp_path / "paginas" / "p.html").write_bytes(bruto)
+    escrever_jsonl(
+        tmp_path / ARQUIVO_CAPTURAS,
+        [
+            Captura(
+                url=URL,
+                url_final=URL,
+                status=200,
+                sha256=sha256_bytes(bruto),
+                arquivo="paginas/p.html",
+                tipo="pagina",
+                capturado_em=agora(),
+                content_type="text/html",
+            )
+        ],
+    )
+    return tmp_path, bruto
+
+
+def _plone(core: str) -> str:
+    return (
+        '<html><body><div id="content"><h1>Patrimônio</h1>'
+        '<div class="documentDescription">Como informar bens e dívidas.</div>'
+        f'<div id="content-core">{core}</div></div></body></html>'
+    )
+
+
+def _unidades_de(tmp_path: Path, html: str, cfg: ConfigFontes) -> tuple[list[Unidade], bytes]:
+    snap, bruto = _snapshot_de(tmp_path, html)
+    extrair_receita(snap, cfg)
+    return list(ler_jsonl(snap / ARQUIVO_UNIDADES, Unidade)), bruto
+
+
+_PID = "rfb:preenchimento:manual-mir/patrimonio/patrimonio"
+
+
+def test_descricao_com_corpo_comecando_em_h2_vira_unidade_de_topo(
+    tmp_path: Path, config_fontes: ConfigFontes
+) -> None:
+    html = _plone("<h2>Imóveis</h2><p>Pelo custo.</p>")
+    unidades, bruto = _unidades_de(tmp_path, html, config_fontes)
+    por_id = {u.id: u for u in unidades}
+    topo = por_id[f"{_PID}#topo"]
+    assert topo.texto == "Como informar bens e dívidas."
+    assert topo.url == URL
+    assert topo.hash_origem == sha256_bytes(bruto)
+    assert sum("Como informar bens e dívidas." in u.texto for u in unidades) == 1
+    assert por_id[f"{_PID}#imoveis"].texto == "Pelo custo."
+
+
+def test_pagina_so_com_descricao_gera_uma_unidade(
+    tmp_path: Path, config_fontes: ConfigFontes
+) -> None:
+    unidades, _ = _unidades_de(tmp_path, _plone(""), config_fontes)
+    assert [(u.id, u.texto) for u in unidades] == [
+        (f"{_PID}#topo", "Como informar bens e dívidas.")
+    ]
+
+
+def test_topo_so_com_navegacao_mantem_a_descricao_sem_os_links(
+    tmp_path: Path, config_fontes: ConfigFontes
+) -> None:
+    core = f'<p><a href="{BASE}limites">Limites</a></p><h2>Imóveis</h2><p>Pelo custo.</p>'
+    unidades, _ = _unidades_de(tmp_path, _plone(core), config_fontes)
+    topo = {u.id: u for u in unidades}[f"{_PID}#topo"]
+    assert topo.texto == "Como informar bens e dívidas."
