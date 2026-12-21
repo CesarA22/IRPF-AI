@@ -63,10 +63,13 @@ class Titulo(BaseModel):
 
 
 class TituloGerado(BaseModel):
+    """Saída do LLM. Sem `default` e sem limite de tamanho em texto (o modo estrito de
+    structured outputs pode recusar); o tamanho é conferido em `validar`."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    titulo: str = Field(max_length=120)
-    mudou_assunto: bool = True
+    titulo: str
+    mudou_assunto: bool
 
 
 def _sem_acento(palavra: str) -> str:

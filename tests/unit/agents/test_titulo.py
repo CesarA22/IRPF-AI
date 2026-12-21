@@ -82,7 +82,9 @@ def test_deve_gerar_so_no_1o_e_3o_turnos_e_nunca_manual() -> None:
 
 
 async def test_titulo_do_llm_com_esforco_nenhum() -> None:
-    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Complexidade dos dossiês")})
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Complexidade dos dossiês", mudou_assunto=True)}
+    )
 
     t = await gerar_titulo(fake, perguntas=["Quais os 3 mais complexos?"], atual=None)
 
@@ -97,7 +99,7 @@ async def test_titulo_do_llm_com_esforco_nenhum() -> None:
      "Documentos de Fulana Fictícia"],
 )  # fmt: skip
 async def test_titulo_com_pii_do_llm_cai_no_provisorio_seguro(devolvido: str) -> None:
-    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido}})
+    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
     pergunta = do_chat("O que falta no dossiê CT-001 da Fulana Fictícia?")
 
     t = await gerar_titulo(fake, perguntas=[pergunta], atual=None)
@@ -128,7 +130,9 @@ async def test_sem_credito_cai_no_provisorio_e_nao_derruba_nada() -> None:
 
 
 async def test_titulo_manual_nunca_e_sobrescrito() -> None:
-    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Outro assunto qualquer aqui")})
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Outro assunto qualquer aqui", mudou_assunto=True)}
+    )
     manual = Titulo(texto="Meu título", provisorio=False, origem="llm")
 
     assert await gerar_titulo(fake, perguntas=["x y z"], atual=manual, manual=True) is None
@@ -158,7 +162,9 @@ async def test_sem_gateway_so_o_provisorio() -> None:
 async def test_titulador_do_chat_usa_regra_e_llm() -> None:
     from irpf_ai.agents.titulo import TituladorAgente
 
-    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-001")})
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-001", mudou_assunto=True)}
+    )
     titulador = TituladorAgente(fake)
 
     provisorio = titulador.provisorio("O que falta no dossiê CT-001?")
@@ -177,3 +183,14 @@ def test_lexico_normalizado_e_sem_sobrenome_solto() -> None:
         assert palavra == _sem_acento(palavra), palavra  # sem acento e minúscula
     assert "leao" not in assunto  # sobrenome comum; só "carne-leao"
     assert not assunto & conectivos
+
+
+def test_esquema_de_saida_aceito_no_modo_estrito() -> None:
+    """Sem `default` nem limite de tamanho em texto no JSON Schema estrito que o SDK envia."""
+    import json
+
+    from openai.lib._pydantic import to_strict_json_schema
+
+    texto = json.dumps(to_strict_json_schema(TituloGerado))
+    for proibido in ('"default"', '"minLength"', '"maxLength"'):
+        assert proibido not in texto
