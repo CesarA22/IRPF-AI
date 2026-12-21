@@ -159,12 +159,8 @@ O score do índice vetorial do Neo4j vem normalizado em [0, 1]; os limiares da s
 **Gerador.** Uma chamada, com structured output e `max_output_tokens` limitado. Ele escreve só a prosa; os fatos renderizados pelas ferramentas já chegam prontos.
 
 ```python
-Unidade = Literal[
-    "BRL", "moeda_ext", "quantidade", "percentual", "data", "ano", "codigo", "texto"
-]
-Natureza = Literal[
-    "fato_grafo", "norma", "orientacao_receita", "interpretacao_escritorio"
-]
+Unidade = Literal["BRL", "moeda_ext", "quantidade", "percentual", "data", "ano", "codigo", "texto"]
+Natureza = Literal["fato_grafo", "norma", "orientacao_receita", "interpretacao_escritorio"]
 
 
 class ValorCitado(BaseModel):
