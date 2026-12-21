@@ -11,6 +11,7 @@
 #   deve apontá-lo.
 # - `divergencias`: introduzidas de propósito, também listadas no gabarito.
 # - parentescos: (de) é <grau> de (para).
+# - `gabarito_extra`: apontamento esperado sobre o próprio dossiê (o alvo é gerado).
 versao_spec: 1
 exercicio: 2027
 ano_calendario: 2026
@@ -306,7 +307,7 @@ dossies:
     divergencias:
       - {tipo: periodo, item: acoes-boreal-z, documento: TD-POSICAO-CUSTODIA, ano_documento: 2025, verificacao: V11, nota: "posição de custódia entregue é a de 2025"}
     gabarito_extra:
-      - {verificacao: V15, alvo: "Dossie:CT-006", nota: "rendimentos totais acima de R$ 600 mil no ano: sinalizar"}
+      - {verificacao: V15, nota: "rendimentos totais acima de R$ 600 mil no ano: sinalizar"}
 
   # Assalariado simples, com uma fonte pagadora sem informe.
   - id: CT-007

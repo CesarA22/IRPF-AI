@@ -146,8 +146,9 @@ class DivergenciaSpec(_Modelo):
 
 
 class GabaritoExtra(_Modelo):
+    """Apontamento esperado sobre o próprio dossiê (o alvo é gerado: ``Dossie:<id>``)."""
+
     verificacao: str
-    alvo: str
     nota: str
 
 
@@ -299,7 +300,15 @@ class _Gerador:
             self.fato(d, f)
         for v in d.divergencias:
             self.divergencia(d, v, docs_por_item)
-        self.outros += [{"dossie": _did(d), **e.model_dump()} for e in d.gabarito_extra]
+        self.outros += [
+            {
+                "dossie": _did(d),
+                "verificacao": e.verificacao,
+                "alvo": f"Dossie:{_did(d)}",
+                "nota": e.nota,
+            }
+            for e in d.gabarito_extra
+        ]
         self.resumo.append(
             {
                 "dossie": _did(d),

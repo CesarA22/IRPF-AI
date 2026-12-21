@@ -218,3 +218,17 @@ def test_cli_recusa_variaveis_de_outro_ambiente(
     assert enviados == []
     assert not gabarito.exists()
     assert not list(tmp_path.rglob("plano-*.json"))
+
+
+def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
+    refs = {f"{n.label}:{n.chave}" for n in gerado.nos}
+    gab = gerado.gabarito
+    entradas = [*gab["supressoes"], *gab["divergencias"], *gab["outros"]]
+    assert entradas
+    for e in entradas:
+        assert e["alvo"] in refs, e
+        assert e["dossie"] in {n.chave for n in gerado.nos if n.label == "Dossie"}, e
+        assert str(e["alvo"]).split(":", 1)[1].startswith(e["dossie"]), e
+    for d in gab["divergencias"]:
+        assert d["documento"] in refs, d
+    assert [o["alvo"] for o in gab["outros"]] == ["Dossie:SINT-CT-006"]
