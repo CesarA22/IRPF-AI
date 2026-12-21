@@ -27,8 +27,10 @@ CONTROLE = "normativo-seed"
 # basta: outra carga manual (ex.: legislação) pode criar Fonte com a mesma origem.
 CARGA = "seed-nucleo"
 # Sobe quando muda o que o plano grava (não só o YAML): a versão nova regrava tudo.
-VERSAO_GERADOR = "2"
+VERSAO_GERADOR = "3"
 APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
+# Nos nós: estado atual. Um nó que voltou ao seed deixa de estar "retirado" (null remove).
+NO_DO_SEED = {**APROVADO, "retirado_do_seed": None}
 
 
 class _Modelo(BaseModel):
@@ -165,11 +167,11 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
     nos: list[No] = []
     rels: list[Rel] = []
     for s in seed.secoes:
-        nos.append(No("SecaoDeclaracao", s.numero, {**_props(s, set()), **APROVADO}))
+        nos.append(No("SecaoDeclaracao", s.numero, {**_props(s, set()), **NO_DO_SEED}))
     for f in seed.fontes:
-        nos.append(No("Fonte", f.id, {**_props(f, set()), **APROVADO}))
+        nos.append(No("Fonte", f.id, {**_props(f, set()), **NO_DO_SEED}))
     for t in seed.tipos_documento:
-        props = {**_props(t, {"subsidia"}), **APROVADO}
+        props = {**_props(t, {"subsidia"}), **NO_DO_SEED}
         if t.codigo in pastas:
             props["pasta"] = pastas[t.codigo]
         nos.append(No("TipoDocumento", t.codigo, props))
@@ -178,13 +180,13 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
             for n in t.subsidia
         ]
     for i in seed.tipos_item:
-        nos.append(No("TipoItem", i.codigo, {**_props(i, {"declarado_em"}), **APROVADO}))
+        nos.append(No("TipoItem", i.codigo, {**_props(i, {"declarado_em"}), **NO_DO_SEED}))
         rels += [
             Rel("DECLARADO_EM", ("TipoItem", i.codigo), ("SecaoDeclaracao", n), APROVADO)
             for n in i.declarado_em
         ]
     for v in seed.verificacoes:
-        nos.append(No("Verificacao", v.codigo, {**_props(v, {"confronta"}), **APROVADO}))
+        nos.append(No("Verificacao", v.codigo, {**_props(v, {"confronta"}), **NO_DO_SEED}))
         rels += [
             Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), APROVADO)
             for c in v.confronta
