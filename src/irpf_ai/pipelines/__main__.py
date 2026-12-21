@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import os
 import sys
@@ -40,6 +41,12 @@ from irpf_ai.pipelines.extracao.treinamento import (
     RelatorioTreinamento,
     extrair_treinamento,
     localizar_arquivo,
+)
+from irpf_ai.pipelines.manifesto import (
+    carregar_manifesto,
+    gerar_manifesto,
+    resumo,
+    salvar_manifesto,
 )
 from irpf_ai.pipelines.sinteticos import (
     GABARITO_PADRAO,
@@ -104,6 +111,15 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="executa o plano no Neo4j do --env pelo container da api (sem isto: dry-run)",
     )
+
+    m = sub.add_parser(
+        "manifesto",
+        parents=[comum],
+        help="lista a pasta de conhecimento e o que está pendente de carga",
+    )
+    # str, não Path: Path("") vira "." e varreria o diretório atual.
+    m.add_argument("--knowledge-dir", default=os.environ.get("KNOWLEDGE_DIR"))
+    m.add_argument("--resumo", action="store_true", help="saída em texto para leitura rápida")
     return p
 
 
@@ -284,17 +300,54 @@ def _resumo_uso(uso: UsageTracker | None) -> dict[str, Any] | None:
     }
 
 
+def _raiz_conhecimento(valor: str | None) -> Path:
+    """Valida o texto ANTES de virar Path: vazio viraria "." e varreria o diretório atual."""
+    if valor is None or not valor.strip():
+        raise SystemExit("defina KNOWLEDGE_DIR ou --knowledge-dir (vazio não vale)")
+    raiz = Path(valor.strip())
+    if not raiz.is_dir():
+        raise SystemExit(f"a pasta de conhecimento não existe ou não é diretório: {raiz}")
+    return raiz
+
+
+def _etapa_manifesto(args: argparse.Namespace) -> dict[str, Any]:
+    raiz = _raiz_conhecimento(args.knowledge_dir)
+    anterior = carregar_manifesto(args.data_dir)
+    m = gerar_manifesto(raiz, args.data_dir)
+    if not m.itens and anterior is not None and anterior.itens:
+        raise SystemExit(
+            f"{raiz} está sem arquivos e o manifesto anterior tinha {len(anterior.itens)}: "
+            "nada foi gravado (confira a pasta)"
+        )
+    caminho = salvar_manifesto(args.data_dir, m)
+    if args.resumo:
+        sys.stdout.write(resumo(m) + "\n")
+        return {}
+    return {
+        "manifesto": str(caminho),
+        "arquivos": len(m.itens),
+        "pendentes": [i.caminho for i in m.itens if i.status == "pendente"],
+        "novidades": [i.caminho for i in m.itens if i.novidade != "sem_mudanca"],
+        "removidos": m.removidos,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     # stdout leva só o JSON do resultado (para ``| jq``); logs vão para o stderr. O stream é
     # resolvido a cada logger, não fixado na configuração.
     structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(sys.stderr))
+    if isinstance(sys.stdout, io.TextIOWrapper):  # console do Windows não é UTF-8 por padrão
+        sys.stdout.reconfigure(encoding="utf-8")
     args = _parser().parse_args(argv)
     etapas = {
         "coleta": _etapa_coleta,
         "extracao": _etapa_extracao,
         "sinteticos": _etapa_sinteticos,
+        "manifesto": _etapa_manifesto,
     }
     resultado = etapas[args.etapa](args)
+    if not resultado:  # --resumo já escreveu o texto
+        return 0
     saida = {"etapa": args.etapa, "env": args.env, **resultado}
     sys.stdout.write(json.dumps(saida, ensure_ascii=False, indent=2) + "\n")
     return 0
