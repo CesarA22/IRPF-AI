@@ -8,14 +8,29 @@ Regras da sequência de eventos (o `/v1/chat` confere):
 - termina com exatamente um `done` ou um `error`, e nada vem depois;
 - `token` só sai depois da verificação (texto já verificado).
 
-As invariantes que cabem no tipo ficam no tipo: citação `rejeitado` não existe, resposta sem
-abstenção tem afirmações, e afirmações e linhas de tabela só citam refs de `citations`.
+As invariantes que cabem no tipo ficam no tipo:
+- citação `rejeitado` não existe; a ref começa pelo label da citação;
+- resposta sem abstenção tem afirmações; afirmações e linhas de tabela só citam refs de
+  `citations`, e cada `Consulta:<n>` citada tem exatamente uma execução em `queries`;
+- totais de consumo e custo são derivados da soma por modelo; custo desconhecido é `None`;
+- acerto de cache aponta a requisição de origem e nunca é abstenção;
+- nenhum número não finito (NaN e infinito não existem em JSON).
 """
 
+import math
+from collections import Counter
 from collections.abc import AsyncIterator, Iterable
-from typing import Annotated, Literal, Protocol, Self
+from typing import Annotated, Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    computed_field,
+    model_validator,
+)
 
 Stage = Literal["roteando", "consultando_grafo", "gerando", "verificando", "revisando"]
 Route = Literal["ferramenta", "text2cypher", "vetorial"]
@@ -35,15 +50,28 @@ AbstentionReason = Literal[
     "prazo_esgotado",
 ]
 
+CONSULTA = "Consulta"
+
 Score = Annotated[float, Field(ge=0.0, le=1.0)]
 NonNegative = Annotated[float, Field(ge=0.0)]
 Count = Annotated[int, Field(ge=0)]
+NonEmpty = Annotated[str, Field(min_length=1)]
 # `Label:chave`, com a chave estável do ADR 0001, ou `Consulta:<n>`.
 Ref = Annotated[str, Field(pattern=r"^[A-Z][A-Za-z]*:\S.*$", max_length=300)]
+ConsultaRef = Annotated[str, Field(pattern=r"^Consulta:[0-9]+$")]
+
+
+def label_da_ref(ref: str) -> str:
+    return ref.split(":", 1)[0]
+
+
+def _repetidas(refs: Iterable[str]) -> list[str]:
+    return sorted(ref for ref, n in Counter(refs).items() if n > 1)
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # NaN e infinito viram `null` no JSON e quebram a releitura do `done` (auditoria, cache).
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
 # ----------------------------------------------------------------- entrada
@@ -57,10 +85,10 @@ class Turn(_Model):
 
 
 class AnswerRequest(_Model):
-    question: str = Field(min_length=1)  # já sanitizada pelo /v1/chat
+    question: NonEmpty  # já sanitizada pelo /v1/chat
     conversation_id: str | None = None
     history: list[Turn] = Field(default_factory=list)  # últimos N turnos, do mais antigo
-    request_id: str
+    request_id: NonEmpty
     deadline: float  # instante limite em `time.monotonic()` para o orçamento do agente
 
 
@@ -76,9 +104,19 @@ class Citation(_Model):
     texto: str | None = None  # trecho, quando o item é texto
     props: dict[str, JsonValue] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def _coerencia(self) -> Self:
+        if label_da_ref(self.ref) != self.label:
+            msg = "a ref precisa começar pelo label da citação"
+            raise ValueError(msg)
+        if self.label == CONSULTA and self.status is not None:
+            msg = "Consulta não tem status de aprovação"
+            raise ValueError(msg)
+        return self
+
 
 class ClaimOut(_Model):
-    texto: str = Field(min_length=1)
+    texto: NonEmpty
     citacoes: list[Ref] = Field(min_length=1)
     natureza: Natureza
     origem: Literal["codigo", "llm"]  # fato renderizado por ferramenta ou prosa do LLM
@@ -109,14 +147,14 @@ class Tabela(_Model):
 
 
 class QueryRun(_Model):
-    """Consulta executada no grafo (`Consulta:<n>`). Parâmetros nunca levam CPF em claro.
+    """Consulta executada no grafo. Parâmetros nunca levam CPF em claro.
 
     `filtros` e `derivacao` registram o que a ferramenta fez em código depois do Cypher
     (ex.: casar termo sem acento, calcular métricas em `checks/`), para a auditoria guardar
     o que de fato fundamentou as linhas.
     """
 
-    ref: Ref
+    ref: ConsultaRef
     rota: Route
     ferramenta: str | None = None
     cypher: str
@@ -147,41 +185,81 @@ class ModelUsage(_Model):
     cost_usd: NonNegative | None = None
 
 
+_TOTAIS = ("calls", "input_tokens", "cached_input_tokens", "output_tokens", "cost_usd")
+
+
+def _mesmo_total(informado: Any, derivado: float | None) -> bool:
+    if informado is None or derivado is None:
+        return informado is derivado
+    return isinstance(informado, int | float) and math.isclose(informado, derivado, abs_tol=1e-9)
+
+
 class UsageSummary(_Model):
-    """Consumo por modelo e o total. Use `UsageSummary.of(...)` para os totais baterem."""
+    """Consumo por modelo. Os totais (inclusive o custo) são DERIVADOS de `by_model`.
+
+    Eles saem no JSON, mas nunca são informados à parte: na releitura (auditoria, cache), um
+    total presente só é aceito se for igual ao derivado. O custo total é None se algum modelo
+    não tem preço, para um custo desconhecido nunca virar zero.
+    """
 
     by_model: list[ModelUsage] = Field(default_factory=list)
-    calls: Count = 0
-    input_tokens: Count = 0
-    cached_input_tokens: Count = 0
-    output_tokens: Count = 0
 
     @classmethod
     def of(cls, by_model: Iterable[ModelUsage]) -> Self:
-        modelos = list(by_model)
-        return cls(by_model=modelos, **_somar(modelos))
+        return cls(by_model=list(by_model))
 
-    @model_validator(mode="after")
-    def _totais(self) -> Self:
-        totais = _somar(self.by_model)
-        if any(getattr(self, campo) != valor for campo, valor in totais.items()):
-            msg = "totais de usage não batem com a soma por modelo"
-            raise ValueError(msg)
-        return self
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def calls(self) -> int:
+        return sum(m.calls for m in self.by_model)
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def input_tokens(self) -> int:
+        return sum(m.input_tokens for m in self.by_model)
 
-def _somar(modelos: list[ModelUsage]) -> dict[str, int]:
-    return {
-        "calls": sum(m.calls for m in modelos),
-        "input_tokens": sum(m.input_tokens for m in modelos),
-        "cached_input_tokens": sum(m.cached_input_tokens for m in modelos),
-        "output_tokens": sum(m.output_tokens for m in modelos),
-    }
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cached_input_tokens(self) -> int:
+        return sum(m.cached_input_tokens for m in self.by_model)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def output_tokens(self) -> int:
+        return sum(m.output_tokens for m in self.by_model)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cost_usd(self) -> float | None:
+        custos = [m.cost_usd for m in self.by_model]
+        return None if None in custos else sum(c for c in custos if c is not None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _totais_derivados(cls, data: Any) -> Any:
+        """Aceita os totais do JSON só se baterem com a soma; nunca os usa como fonte."""
+        if not isinstance(data, dict) or not any(campo in data for campo in _TOTAIS):
+            return data
+        data = dict(data)
+        informados = {campo: data.pop(campo) for campo in _TOTAIS if campo in data}
+        derivado = cls(**data)
+        for campo, valor in informados.items():
+            if not _mesmo_total(valor, getattr(derivado, campo)):
+                msg = f"{campo} é derivado da soma por modelo e não bate com o informado"
+                raise ValueError(msg)
+        return data
 
 
 class CacheInfo(_Model):
     hit: bool = False
-    origin_request_id: str | None = None  # request de origem da resposta em cache
+    origin_request_id: NonEmpty | None = None  # requisição de origem da resposta em cache
+
+    @model_validator(mode="after")
+    def _origem(self) -> Self:
+        if self.hit != (self.origin_request_id is not None):
+            msg = "acerto de cache exige origin_request_id, e só acerto o tem"
+            raise ValueError(msg)
+        return self
 
 
 class AnswerResult(_Model):
@@ -196,36 +274,52 @@ class AnswerResult(_Model):
     confidence: Score
     confidence_components: dict[str, float] = Field(default_factory=dict)
     route: list[Route] = Field(default_factory=list)  # mais de uma quando rodam em paralelo
-    usage: UsageSummary = Field(default_factory=UsageSummary)
-    # Desta requisição (em hit de cache, só a leitura). None: algum modelo sem preço; um
-    # custo desconhecido nunca vira zero na auditoria nem nos evals.
-    cost_usd: NonNegative | None = 0.0
+    usage: UsageSummary = Field(default_factory=UsageSummary)  # inclui o custo total derivado
     latency_ms: dict[str, NonNegative] = Field(default_factory=dict)  # por etapa
     prompt_versions: dict[str, str] = Field(default_factory=dict)  # id do prompt -> versão
     versao_carga: str | None = None
-    agent_version: str
+    agent_version: NonEmpty
     abstained: bool = False
     abstention_reason: AbstentionReason | None = None
     cache: CacheInfo = Field(default_factory=CacheInfo)
+
+    @property
+    def cost_usd(self) -> float | None:
+        """Custo desta requisição (em acerto de cache, só a leitura). None: desconhecido."""
+        return self.usage.cost_usd
 
     @model_validator(mode="after")
     def _invariantes(self) -> Self:
         if self.abstained != (self.abstention_reason is not None):
             msg = "abstained e abstention_reason precisam andar juntos"
             raise ValueError(msg)
-        if self.cost_usd is not None and any(m.cost_usd is None for m in self.usage.by_model):
-            msg = "cost_usd precisa ser None quando algum modelo não tem preço"
-            raise ValueError(msg)
         if not self.abstained and not self.claims:
             msg = "resposta sem abstenção precisa de ao menos uma afirmação citada"
             raise ValueError(msg)
-        citaveis = {c.ref for c in self.citations}
-        citadas = [ref for claim in self.claims for ref in claim.citacoes]
-        citadas += [ref for t in self.tables for refs in t.citacoes_por_linha for ref in refs]
-        if any(ref not in citaveis for ref in citadas):
-            msg = "afirmação ou linha de tabela cita ref ausente de citations"
+        if self.cache.hit and self.abstained:
+            msg = "abstenção não entra no cache, então não pode ser acerto de cache"
             raise ValueError(msg)
+        self._refs_resolviveis()
         return self
+
+    def _refs_resolviveis(self) -> None:
+        refs_citadas = [c.ref for c in self.citations]
+        refs_consultas = [q.ref for q in self.queries]
+        if repetidas := _repetidas(refs_citadas) + _repetidas(refs_consultas):
+            msg = f"refs ambíguas (repetidas): {repetidas}"
+            raise ValueError(msg)
+        executadas = set(refs_consultas)
+        if orfas := sorted(
+            c.ref for c in self.citations if c.label == CONSULTA and c.ref not in executadas
+        ):
+            msg = f"Consulta citada sem execução em queries: {orfas}"
+            raise ValueError(msg)
+        citaveis = set(refs_citadas)
+        usadas = [ref for claim in self.claims for ref in claim.citacoes]
+        usadas += [ref for t in self.tables for refs in t.citacoes_por_linha for ref in refs]
+        if ausentes := sorted({ref for ref in usadas if ref not in citaveis}):
+            msg = f"afirmação ou linha de tabela cita ref ausente de citations: {ausentes}"
+            raise ValueError(msg)
 
 
 # ----------------------------------------------------------------- eventos
@@ -251,7 +345,7 @@ class VerificationEvent(_Model):
 
 class TokenEvent(_Model):
     type: Literal["token"] = "token"
-    text: str = Field(min_length=1)
+    text: NonEmpty
 
 
 class DoneEvent(_Model):

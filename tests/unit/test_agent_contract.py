@@ -1,3 +1,4 @@
+import math
 import time
 from typing import Any
 
@@ -10,6 +11,7 @@ from irpf_ai.agents.contract import (
     AnswerAgent,
     AnswerRequest,
     AnswerResult,
+    CacheInfo,
     Citation,
     ClaimOut,
     DoneEvent,
@@ -65,10 +67,10 @@ def test_resultado_valido_faz_ida_e_volta_em_json() -> None:
         usage=UsageSummary.of(
             [ModelUsage(model="m", calls=2, input_tokens=10, output_tokens=5, cost_usd=0.001)]
         ),
-        cost_usd=0.001,
     )
 
     assert AnswerResult.model_validate_json(resultado.model_dump_json()) == resultado
+    assert resultado.cost_usd == 0.001
 
 
 def test_abstencao_exige_motivo_e_vice_versa() -> None:
@@ -113,19 +115,137 @@ def test_citacao_rejeitada_nao_existe() -> None:
         Citation(ref="Dispositivo:urn:x", label="Dispositivo", status="rejeitado")  # type: ignore[arg-type]
 
 
-def test_totais_de_usage_conferem() -> None:
+CONSULTA_1 = QueryRun(
+    ref="Consulta:1",
+    rota="ferramenta",
+    ferramenta="tipos_de_ativo_e_contribuintes",
+    cypher="MATCH (t:TipoItem) RETURN t.codigo AS codigo",
+    linhas=1,
+    latency_ms=10.0,
+)
+CITACAO_CONSULTA = Citation(ref="Consulta:1", label="Consulta")
+
+
+# --- totais e custo derivados da soma por modelo (item 4 do Coruja)
+
+
+def test_totais_sao_derivados_da_soma_por_modelo() -> None:
     modelos = [ModelUsage(model="a", calls=1, input_tokens=3), ModelUsage(model="b", calls=2)]
-    assert UsageSummary.of(modelos).calls == 3
-    with pytest.raises(ValidationError, match="não batem"):
-        UsageSummary(by_model=modelos, calls=1)
+    resumo = UsageSummary.of(modelos)
+
+    assert (resumo.calls, resumo.input_tokens) == (3, 3)
+    dumped = resumo.model_dump()
+    assert dumped["calls"] == 3  # o total sai no JSON
+    assert UsageSummary.model_validate(dumped) == resumo  # e a releitura confere
 
 
-def test_custo_desconhecido_nao_vira_zero() -> None:
-    sem_preco = UsageSummary.of([ModelUsage(model="sem-preco", calls=1, input_tokens=5)])
+def test_total_informado_a_parte_e_recusado_se_nao_bater() -> None:
+    modelos = [ModelUsage(model="a", calls=1, cost_usd=0.25)]
+    with pytest.raises(ValidationError, match="calls é derivado"):
+        UsageSummary.model_validate({"by_model": modelos, "calls": 7})
+    with pytest.raises(ValidationError, match="cost_usd é derivado"):
+        UsageSummary.model_validate({"by_model": modelos, "cost_usd": 0.0})
+    with pytest.raises(ValidationError):
+        _resultado(cost_usd=0.0)  # custo nunca é informado no resultado
 
-    assert _resultado(usage=sem_preco, cost_usd=None).cost_usd is None
-    with pytest.raises(ValidationError, match="não tem preço"):
-        _resultado(usage=sem_preco, cost_usd=0.0)
+
+@pytest.mark.parametrize(
+    ("modelos", "custo"),
+    [
+        ([], 0.0),  # sem consumo
+        ([ModelUsage(model="a", calls=1, cost_usd=0.25)], 0.25),  # custo conhecido
+        (
+            [ModelUsage(model="a", calls=1, cost_usd=0.25), ModelUsage(model="sem", calls=1)],
+            None,  # mistura com modelo sem preço: desconhecido, nunca zero
+        ),
+    ],
+)
+def test_custo_total(modelos: list[ModelUsage], custo: float | None) -> None:
+    resultado = _resultado(usage=UsageSummary.of(modelos))
+
+    assert resultado.cost_usd == custo
+    relido = AnswerResult.model_validate_json(resultado.model_dump_json())
+    assert relido.cost_usd == custo
+
+
+# --- refs resolvíveis no próprio resultado (item 3 do Coruja)
+
+
+def test_ref_precisa_comecar_pelo_label() -> None:
+    with pytest.raises(ValidationError, match="começar pelo label"):
+        Citation(ref="TipoItem:teste", label="Dossie")
+
+
+def test_consulta_nao_tem_status() -> None:
+    with pytest.raises(ValidationError, match="status de aprovação"):
+        Citation(ref="Consulta:1", label="Consulta", status="aprovado")
+
+
+def test_query_run_so_com_ref_de_consulta() -> None:
+    with pytest.raises(ValidationError):
+        CONSULTA_1.model_validate(CONSULTA_1.model_dump() | {"ref": "TipoItem:01-11"})
+
+
+def test_consulta_citada_precisa_de_execucao() -> None:
+    claim = CLAIM.model_copy(update={"citacoes": ["Consulta:1"]})
+    tabela = Tabela(titulo="t", colunas=["a"], linhas=[["1"]], citacoes_por_linha=[["Consulta:1"]])
+    base = {"citations": [CITACAO, CITACAO_CONSULTA]}
+
+    for extra in ({"claims": [claim]}, {"tables": [tabela]}):
+        with pytest.raises(ValidationError, match="sem execução"):
+            _resultado(**base, **extra)  # órfã: citada sem QueryRun
+        assert _resultado(**base, **extra, queries=[CONSULTA_1]).citations[1].ref == "Consulta:1"
+
+
+def test_refs_repetidas_sao_ambiguas() -> None:
+    with pytest.raises(ValidationError, match="ambíguas"):
+        _resultado(citations=[CITACAO, CITACAO])
+    with pytest.raises(ValidationError, match="ambíguas"):
+        _resultado(citations=[CITACAO, CITACAO_CONSULTA], queries=[CONSULTA_1, CONSULTA_1])
+
+
+# --- cache (item 5 do Coruja)
+
+
+def test_acerto_de_cache_exige_origem() -> None:
+    with pytest.raises(ValidationError, match="origin_request_id"):
+        CacheInfo(hit=True)
+    with pytest.raises(ValidationError, match="origin_request_id"):
+        CacheInfo(origin_request_id="req-0")
+    with pytest.raises(ValidationError):
+        CacheInfo(hit=True, origin_request_id="")
+    acerto = _resultado(cache=CacheInfo(hit=True, origin_request_id="req-0"))
+    assert acerto.cache.origin_request_id == "req-0"
+
+
+def test_abstencao_nunca_e_acerto_de_cache() -> None:
+    with pytest.raises(ValidationError, match="não pode ser acerto de cache"):
+        _resultado(
+            claims=[],
+            abstained=True,
+            abstention_reason="sem_contexto",
+            cache=CacheInfo(hit=True, origin_request_id="req-0"),
+        )
+
+
+# --- números não finitos (item 2 do Coruja)
+
+
+@pytest.mark.parametrize(
+    "campos",
+    [
+        {"latency_ms": {"total": math.inf}},
+        {"confidence_components": {"c0.s": math.nan}},
+        {"citations": [CITACAO.model_copy(update={"props": {"valor": math.nan}}).model_dump()]},
+        {
+            "citations": [CITACAO, CITACAO_CONSULTA],
+            "queries": [CONSULTA_1.model_dump() | {"params": {"limite": [math.inf]}}],
+        },
+    ],
+)
+def test_numero_nao_finito_e_recusado(campos: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        _resultado(**campos)
 
 
 def test_consulta_registra_filtros_e_derivacao_em_codigo() -> None:
