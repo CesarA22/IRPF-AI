@@ -44,7 +44,9 @@ class GrafoFalso:
         versao: str | None = "20261221T120000Z-abc",
         props_extra: Mapping[str, Mapping[str, Any]] | None = None,
         atraso_carga: float = 0.0,
+        dossies: list[dict[str, Any]] | None = None,
     ) -> None:
+        self.dossies = dossies or []
         self.props_extra = dict(props_extra or {})
         self.atraso_carga = atraso_carga
         self.status = dict(status or {})
@@ -66,6 +68,8 @@ class GrafoFalso:
                 return []
             return [Record({"id": "contribuinte", "versao": self.versao}.items())]
         params = dict(params or {})
+        if "MATCH (d:Dossie:Contribuinte)" in cypher:  # CYPHER_DADOS do ranking
+            return [Record(d.items()) for d in self.dossies]
         registros = []
         for indice, label in re.findall(r"UNWIND \$k(\d+) AS k MATCH \(n:(\w+) ", cypher):
             for chave in params[f"k{indice}"]:
@@ -458,3 +462,80 @@ async def test_cache_quente_nao_serve_pedido_com_prazo_vencido(settings: Setting
 
     assert r.abstention_reason == "prazo_esgotado"
     assert not r.cache.hit
+
+
+# ---------------------------------------------------------------------- limite numérico (#52)
+
+
+def _dossie_jur(nome: str, paises: list[str], ativos: int) -> dict[str, Any]:
+    itens = [
+        {
+            "id": f"{nome}-I{i}",
+            "tipo_codigo": "TI-IMOVEL",
+            "natureza": "ativo",
+            "pais": paises[i] if i < len(paises) else "BR",
+        }
+        for i in range(ativos)
+    ]
+    return {"dossie": nome, "ano_calendario": 2026, "rotulo": [nome], "itens": itens,
+            "saldos": [], "fatos": [], "operacoes_familiares": []}  # fmt: skip
+
+
+DOSSIES = [_dossie_jur("SINT-CT-001", ["US", "BR", "BR"], 3),   # 1 jurisdição, 3 ativos
+           _dossie_jur("SINT-CT-002", ["KY", "BR"], 2),         # 1 jurisdição, 2 ativos
+           _dossie_jur("SINT-CT-003", [], 0)]  # 0 e 0  # fmt: skip
+
+
+def _agente_ranking(settings: Settings) -> AgenteRespostas:
+    from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
+
+    return agente(settings, GrafoFalso(dossies=DOSSIES), FERRAMENTAS["ranking_complexidade"])
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        # A pergunta do review do Lince, forçada para o ranking pela palavra "ranking".
+        "Ranking de complexidade de quem tem mais que três jurisdições",
+        "Ranking de complexidade de quem tem mais de 10 ativos",
+        "Ranking de complexidade de quem tem menos de 2 ativos",
+    ],
+)
+async def test_linha_que_viola_o_limite_vira_abstencao_nunca_ranking(
+    settings: Settings, pergunta: str
+) -> None:
+    r = resultado(await rodar(_agente_ranking(settings), requisicao(pergunta)))
+
+    assert r.abstained
+    assert r.abstention_reason == "numero_divergente"
+    assert "não consegui interpretar o limite numérico" in r.answer
+    assert r.confidence == 0.0
+    assert r.claims == []
+
+
+async def test_limite_satisfeito_por_todas_as_linhas_responde(settings: Settings) -> None:
+    pergunta = "Ranking de complexidade de quem tem pelo menos 0 ativos"
+    r = resultado(await rodar(_agente_ranking(settings), requisicao(pergunta)))
+
+    assert not r.abstained
+    passo = next(p for p in r.verification if p.regra == "limite_da_pergunta")
+    assert passo.ok
+
+
+async def test_quantificador_solto_abstem_sem_consultar(settings: Settings) -> None:
+    grafo = GrafoFalso(dossies=DOSSIES)
+    from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
+
+    ag = agente(settings, grafo, FERRAMENTAS["ranking_complexidade"])
+    r = resultado(
+        await rodar(ag, requisicao("Ranking de complexidade de quem tem mais de alguns ativos"))
+    )
+
+    assert (r.abstention_reason, r.queries) == ("nao_sustentada", [])
+    assert "limite numérico" in r.answer
+
+
+async def test_limite_sem_coluna_para_conferir_abstem(settings: Settings) -> None:
+    r = resultado(await rodar(_agente_ranking(settings),
+                              requisicao("Ranking de complexidade de quem tem mais de 7 coisas")))  # fmt: skip
+    assert r.abstention_reason == "nao_sustentada"
