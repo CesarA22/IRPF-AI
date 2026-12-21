@@ -7,7 +7,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from irpf_ai.pipelines.carga import validar
+from irpf_ai.pipelines.carga import No, validar
 from irpf_ai.pipelines.seed import (
     DIR_PADRAO,
     Seed,
@@ -39,9 +39,11 @@ def test_nos_e_relacoes_aprovados_e_manuais(seed: Seed) -> None:
     nos, rels = grafo(seed)
     for elemento in [*(n.props for n in nos), *(r.props for r in rels)]:
         assert (elemento["origem"], elemento["status"]) == ("manual", "aprovado")
+        assert elemento["carga"] == "seed-nucleo"  # dono explícito
     exige = [r for r in rels if r.tipo == "EXIGE"]
     assert all("grupo" in r.props for r in exige)
-    incondicionais = [r for r in exige if "condicao" not in r.props]
+    assert all("condicao" in r.props for r in exige)  # null explícito = incondicional
+    incondicionais = [r for r in exige if r.props["condicao"] is None]
     assert len(incondicionais) >= len(
         seed.tipos_item
     )  # todo item tem ao menos um grupo incondicional
@@ -101,4 +103,13 @@ def test_plano_preserva_propriedades_de_outras_etapas(seed: Seed) -> None:
     assert all("+= l.props" in c for c in merges)  # não apaga o embedding gravado depois
     assert any(":Normativo" in c for c in merges)
     varredura = [c for c in plano["comandos"] if "DELETE" in c["cypher"]]
-    assert all("origem" in c["cypher"] for c in varredura)
+    assert all(c["params"].get("carga") == "seed-nucleo" for c in varredura)
+    # campos opcionais geridos vão como null (SET += remove); pasta só com o seed privado
+    verif = next(n for n in plano_seed_nos(seed) if n.chave == "V01")
+    assert "ano_inicio" in verif.props
+    assert verif.props["ano_inicio"] is None
+    assert all("pasta" not in n.props for n in plano_seed_nos(seed) if n.label == "TipoDocumento")
+
+
+def plano_seed_nos(seed: Seed) -> list[No]:
+    return grafo(seed)[0]

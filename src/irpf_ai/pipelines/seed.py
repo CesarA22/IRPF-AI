@@ -23,9 +23,12 @@ from irpf_ai.pipelines.carga import Comando, No, Rel, comandos_merge, plano
 DIR_PADRAO = Path("data/seed/ontologia")
 PRIVADO_PADRAO = Path("data/seed-privado/tipos_documento.yaml")
 CONTROLE = "normativo-seed"
-APROVADO = {"origem": "manual", "status": "aprovado"}
-LABELS_DO_SEED = ("SecaoDeclaracao", "TipoDocumento", "TipoItem", "Verificacao", "Fonte")
-RELACOES_DO_SEED = ("DECLARADO_EM", "SUBSIDIA", "CONFRONTA", "EXIGE")
+# Dono explícito: só o que tem esta marca é gerido (e varrido) pelo seed. "origem manual" não
+# basta: outra carga manual (ex.: legislação) pode criar Fonte com a mesma origem.
+CARGA = "seed-nucleo"
+# Sobe quando muda o que o plano grava (não só o YAML): a versão nova regrava tudo.
+VERSAO_GERADOR = "2"
+APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
 
 
 class _Modelo(BaseModel):
@@ -151,7 +154,10 @@ def carregar_pastas(caminho: Path = PRIVADO_PADRAO) -> dict[str, str]:
 
 
 def _props(modelo: BaseModel, sem: set[str]) -> dict[str, Any]:
-    return {k: v for k, v in modelo.model_dump().items() if k not in sem and v is not None}
+    """Todos os campos geridos pelo seed, inclusive os vazios: ``None`` vai como null e o
+    ``SET +=`` remove a propriedade (campo retirado do YAML não sobrevive). O que o seed não
+    gere (ex.: ``embedding``) não aparece aqui e fica intacto."""
+    return {k: v for k, v in modelo.model_dump().items() if k not in sem}
 
 
 def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], list[Rel]]:
@@ -185,10 +191,9 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
         ]
     for e in seed.exige:
         for d in e.documentos:
-            # condicao ausente = exigência incondicional (a consulta de completude testa IS NULL)
-            props = {**APROVADO, "grupo": d.grupo}
-            if d.condicao:
-                props["condicao"] = d.condicao
+            # condicao null = exigência incondicional (a completude testa IS NULL). Vai sempre,
+            # para a exigência que deixou de ser condicional perder a condição no grafo.
+            props = {**APROVADO, "grupo": d.grupo, "condicao": d.condicao or None}
             rels.append(
                 Rel("EXIGE", ("TipoItem", e.tipo_item), ("TipoDocumento", d.tipo_documento), props)
             )
@@ -197,24 +202,36 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
 
 def versao_carga(seed: Seed, pastas: dict[str, str]) -> str:
     conteudo = json.dumps(
-        {"seed": seed.model_dump(mode="json"), "pastas": pastas}, sort_keys=True, ensure_ascii=False
+        {"gerador": VERSAO_GERADOR, "seed": seed.model_dump(mode="json"), "pastas": pastas},
+        sort_keys=True,
+        ensure_ascii=False,
     )
     return "seed-" + hashlib.sha256(conteudo.encode()).hexdigest()[:12]
 
 
 def varredura_seed() -> list[Comando]:
-    """Apaga só o que veio do seed (origem manual, labels e relações do seed) e saiu dele."""
+    """Só o que tem a marca deste seed e saiu dele.
+
+    1. relações do seed não regravadas nesta versão;
+    2. nós do seed fora da versão e SEM nenhuma relação restante (as do seed já saíram):
+       DETACH DELETE;
+    3. nós do seed fora da versão ainda ligados a outra carga (ex.: Dispositivo PERTENCE_A
+       uma Fonte): ficam, perdem a marca e registram ``retirado_do_seed``.
+    """
     return [
         Comando(
-            "MATCH (:Normativo)-[r]->(:Normativo) WHERE type(r) IN $tipos "
-            "AND r.origem = 'manual' AND r.versao_carga <> $versao_carga DELETE r",
-            {"tipos": list(RELACOES_DO_SEED)},
+            "MATCH ()-[r]->() WHERE r.carga = $carga AND r.versao_carga <> $versao_carga DELETE r",
+            {"carga": CARGA},
         ),
         Comando(
-            "MATCH (n:Normativo {origem: 'manual'}) "
-            "WHERE any(l IN labels(n) WHERE l IN $labels) AND n.versao_carga <> $versao_carga "
-            "DETACH DELETE n",
-            {"labels": list(LABELS_DO_SEED)},
+            "MATCH (n:Normativo {carga: $carga}) WHERE n.versao_carga <> $versao_carga "
+            "AND NOT EXISTS { (n)--() } DELETE n",
+            {"carga": CARGA},
+        ),
+        Comando(
+            "MATCH (n:Normativo {carga: $carga}) WHERE n.versao_carga <> $versao_carga "
+            "SET n.carga = null, n.retirado_do_seed = $versao_carga",
+            {"carga": CARGA},
         ),
     ]
 
