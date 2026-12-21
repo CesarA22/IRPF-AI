@@ -26,8 +26,27 @@ falha e a `api` segue servindo o último deploy bom.
 
 - `api`: healthcheck em `/health` (timeout 60 s), domínio público `*.up.railway.app`
   gerado em cada ambiente (veja com `railway status` no ambiente ligado ou no painel).
+  `/ready` checa Neo4j, Redis e Postgres, mas não é o healthcheck: um banco lento não pode
+  derrubar a api.
 - `Postgres`, `Redis` e `neo4j` não têm domínio público nem proxy TCP: só a rede
   privada (`*.railway.internal`) chega neles.
+
+### Pre-deploy: migrações do Neo4j
+
+A `api` roda `python -m irpf_ai.graph.migrate` (timeout 600 s) como **pre-deploy** nos três
+ambientes, antes de cada deploy, contra o Neo4j do ambiente (em production, o Aura). As
+migrações são idempotentes: sem pendências, não fazem nada. Se a migração falhar, o deploy
+falha e a versão anterior segue no ar. O comando só registra a versão depois de os índices
+ficarem prontos e o schema ser conferido (ADR 0001, seção 6).
+
+| Ambiente      | Desde      | Observação |
+|---------------|------------|------------|
+| `development` | 21/12/2026 | rodou no redeploy: `schema_inicial` aplicada, índices vetoriais conferidos |
+| `staging`     | 21/12/2026 | rodou na promoção #42: `schema_inicial` aplicada; `/health` e `/ready` 200 |
+| `production`  | 21/12/2026 | só configuração, sem deploy, com OK do Maestro; roda na primeira promoção para `main` |
+
+Para ver o estado sem alterar nada: `railway ssh -e <ambiente> -s api -- python -m
+irpf_ai.graph.migrate --status` (só leitura).
 
 ## Variáveis da `api` (só nomes)
 
