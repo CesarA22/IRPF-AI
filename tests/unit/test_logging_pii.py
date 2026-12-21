@@ -324,3 +324,66 @@ def test_namedtuple_trata_campo_sensivel_pelo_nome(
     if json_logs:
         (event,) = [json.loads(line) for line in out.splitlines()]
         assert event["credencial"] == {"usuario": "u", "password": REDACTED}
+
+
+# ------------------------------------------------- regressões da 3ª rodada do PR #25
+
+ILEGIVEL = "<mensagem de log não formatável:"
+
+
+def _stdout_stderr(
+    capsys: pytest.CaptureFixture[str], json_logs: bool, emitir: object
+) -> tuple[str, str]:
+    # raise_exceptions=True: prova que o filtro, e não o desligamento do diagnóstico da
+    # stdlib, impede o vazamento.
+    configure_logging(json_logs=json_logs, raise_exceptions=True)
+    emitir()  # type: ignore[operator]
+    capturado = capsys.readouterr()
+    return capturado.out, capturado.err
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_stdlib_preserva_numeros_na_interpolacao(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    from decimal import Decimal
+
+    def emitir() -> None:
+        stdlib = logging.getLogger("teste.stdlib")
+        stdlib.warning("documento %s valor %.2f", CPF, Decimal("1234.56"))
+        stdlib.warning("documento %(documento)d", {"documento": int(CPF)})
+
+    out, err = _stdout_stderr(capsys, json_logs, emitir)
+    assert err == ""
+    _saida_sem_documentos(out + err)
+    assert len(out.splitlines()) == 2  # um evento por chamada
+    assert "valor 1234.56" in out
+    assert f"documento {CPF_MASK} valor" in out
+    assert f"documento {CPF_MASK}" in out.splitlines()[1]
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_stdlib_mensagem_nao_formatavel_vira_aviso_neutro(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    def emitir() -> None:
+        stdlib = logging.getLogger("teste.stdlib")
+        stdlib.warning("cpf %(cpf)d", {"cpf": int(CPF)})  # campo sensível em conversor numérico
+        stdlib.warning("documento %d", CPF)  # placeholder incompatível
+        stdlib.warning("faltou %s e %s", CPF)  # argumentos a menos
+
+    out, err = _stdout_stderr(capsys, json_logs, emitir)
+    assert err == ""
+    _saida_sem_documentos(out + err)
+    linhas = out.splitlines()
+    assert len(linhas) == 3
+    if json_logs:  # o JSON escapa os acentos: compara o campo já decodificado
+        linhas = [json.loads(linha)["event"] for linha in linhas]
+    assert all(f"{ILEGIVEL} TypeError>" in linha for linha in linhas)
+
+
+def test_diagnostico_da_stdlib_desligado_fora_dos_testes() -> None:
+    configure_logging(json_logs=True)
+    assert logging.raiseExceptions is False
+    configure_logging(json_logs=True, raise_exceptions=True)
+    assert logging.raiseExceptions is True

@@ -46,7 +46,11 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    configure_logging(level=settings.log_level, json_logs=settings.use_json_logs)
+    configure_logging(
+        level=settings.log_level,
+        json_logs=settings.use_json_logs,
+        raise_exceptions=settings.app_env == "test",
+    )
 
     app = FastAPI(
         title="IRPF-AI",

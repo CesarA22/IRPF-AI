@@ -19,6 +19,7 @@ import decimal
 import enum
 import logging
 import math
+import numbers
 import re
 import sys
 import traceback
@@ -177,32 +178,55 @@ def mask_pii(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -
     return event_dict
 
 
-_STDLIB_SCALARS = (str, int, float, bool, type(None))
+# Escalares nunca mudam de tipo: `%d`, `%.2f` etc. precisam do número (Decimal incluso).
+_STDLIB_SCALARS = (str, bytes, bool, numbers.Number, type(None))
+
+
+def _stdlib_arg(value: Any) -> Any:
+    # Estruturas (mapa, dataclass, objeto) só servem a `%s`/`%r`: viram a versão sanitizada
+    # pelo nome dos campos. Escalares ficam intactos; o texto final é mascarado depois.
+    return value if isinstance(value, _STDLIB_SCALARS) else _sanitize(value)
+
+
+def _stdlib_named_arg(key: Any, value: Any) -> Any:
+    # Campo sensível vira `***`. Num conversor numérico (`%(cpf)d`) isso falha de propósito:
+    # a mensagem inteira vira o aviso neutro, e o valor não aparece.
+    if isinstance(key, str) and _SENSITIVE_KEY.search(key) is not None:
+        return REDACTED
+    return _stdlib_arg(value)
 
 
 class StdlibStructureFilter(logging.Filter):
-    """Sanitiza estruturas em registros nativos da stdlib ANTES da formatação.
+    """Formata e mascara registros nativos da stdlib ANTES do handler.
 
     O `ProcessorFormatter` chama `record.getMessage()` antes do `foreign_pre_chain`: um mapa
-    ou objeto na mensagem ou nos argumentos já chegaria ao `mask_pii` como texto, sem os
-    nomes dos campos (senha em claro). Aqui a mensagem não textual e os argumentos não
-    escalares passam por `_sanitize`. Escalares ficam como estão, para `%d`/`%.1f`
-    continuarem funcionando; o texto formatado ainda passa pelo `mask_pii`.
+    ou objeto nos argumentos chegaria ao `mask_pii` já como texto, sem os nomes dos campos
+    (senha em claro). E se a formatação falhasse lá, o diagnóstico da stdlib escreveria os
+    argumentos crus no stderr. Por isso o filtro:
+
+    1. sanitiza só as estruturas (escalares nunca mudam de tipo);
+    2. formata ele mesmo, como `getMessage()`;
+    3. mascara a string final e grava `msg = texto`, `args = ()`;
+    4. se a formatação falhar, troca a mensagem por um aviso neutro, sem argumentos.
+
     Eventos do structlog (com `_logger` no registro) já chegam estruturados e são ignorados.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         if hasattr(record, "_logger"):
             return True
-        if not isinstance(record.msg, str):
-            record.msg = _sanitize(record.msg)
-        args = record.args
-        if isinstance(args, Mapping):
-            record.args = _sanitize_mapping(args.items(), depth=0)
-        elif isinstance(args, tuple):
-            record.args = tuple(
-                arg if isinstance(arg, _STDLIB_SCALARS) else _sanitize(arg) for arg in args
-            )
+        try:
+            msg = record.msg if isinstance(record.msg, str) else _sanitize(record.msg)
+            texto = str(msg)
+            args = record.args
+            if isinstance(args, Mapping):
+                texto = texto % {k: _stdlib_named_arg(k, v) for k, v in args.items()}
+            elif args:
+                texto = texto % tuple(_stdlib_arg(arg) for arg in args)
+        except Exception as exc:
+            texto = f"<mensagem de log não formatável: {type(exc).__name__}>"
+        record.msg = mascarar_pii(texto)
+        record.args = ()
         return True
 
 
@@ -218,8 +242,15 @@ def _shared_processors() -> list[Processor]:
     ]
 
 
-def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
-    """Configura structlog e o logging da stdlib. Idempotente."""
+def configure_logging(
+    *, level: str = "INFO", json_logs: bool = True, raise_exceptions: bool = False
+) -> None:
+    """Configura structlog e o logging da stdlib. Idempotente.
+
+    `raise_exceptions` liga o diagnóstico da stdlib para erros de logging (traceback e
+    argumentos crus no stderr). Fica desligado fora do ambiente de testes.
+    """
+    logging.raiseExceptions = raise_exceptions
     shared = _shared_processors()
 
     structlog.configure(

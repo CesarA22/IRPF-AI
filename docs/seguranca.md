@@ -41,10 +41,14 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
     também dentro de mapas, dataclasses, modelos Pydantic e NamedTuples.
   - Objeto estruturado ou desconhecido usado como **chave** de mapa vira só o rótulo do tipo
     (`<Credencial>`), porque o texto dele perderia os nomes dos campos.
-  - Registros da **stdlib** com mapa ou objeto na mensagem ou nos argumentos (`log.warning(dados)`,
-    `log.warning("cfg %s", dados)`) são sanitizados por um filtro do handler antes da
-    formatação, pelo nome dos campos. Argumentos escalares (`%d`, `%.1f`) continuam formatando
-    normalmente, e o texto final ainda passa pelo mascaramento.
+  - Registros da **stdlib** são formatados por um filtro do handler antes de qualquer
+    renderização: mapas e objetos nos argumentos (`log.warning("cfg %s", dados)`) são
+    sanitizados pelo nome dos campos; escalares (texto, inteiros, float, `Decimal`) nunca
+    mudam de tipo, para `%d`/`%.2f` funcionarem; a string final é mascarada e os argumentos
+    são descartados. Se a formatação falhar (placeholder incompatível, campo sensível em
+    `%(cpf)d`), a mensagem vira `<mensagem de log não formatável: TypeError>`, sem argumentos.
+  - O diagnóstico de erro de logging da stdlib (`logging.raiseExceptions`), que despeja os
+    argumentos crus no stderr, fica desligado fora do ambiente de testes.
 - **Exceções** são registradas só com `error_type` e `error_frames` (arquivo:linha:função),
   nunca com a mensagem nem com variáveis locais.
 - O log de acesso usa a **rota-modelo** (`/v1/documents/{id}`), nunca o path cru.
