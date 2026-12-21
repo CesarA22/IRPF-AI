@@ -193,7 +193,10 @@ def _montar_gradio(app: FastAPI) -> None:
     """
 
     def montar() -> None:
-        gr.mount_gradio_app(app, construir(app), path=CAMINHO, show_error=False)
+        # root_path: a fila do Gradio monta as URLs de arquivo (ex.: o relatório para baixar)
+        # só com app.root_path. Sem ele, atrás de proxy com X-Forwarded-Host (Railway), a URL
+        # sai sem /playground e dá 404.
+        gr.mount_gradio_app(app, construir(app), path=CAMINHO, root_path=CAMINHO, show_error=False)
 
     try:
         asyncio.get_running_loop()
