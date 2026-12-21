@@ -43,7 +43,7 @@ falha e a `api` segue servindo o último deploy bom.
 | `OPENAI_API_KEY`              | referência `${{shared.OPENAI_API_KEY}}` (variável compartilhada do ambiente) |
 | `OPENAI_EMBEDDING_MODEL`      | literal                                                             |
 | `OPENAI_EMBEDDING_DIMENSIONS` | literal                                                             |
-| `PSEUDONIMO_KEY`              | literal, **diferente em cada ambiente** (64 hex)                    |
+| `PSEUDONIMO_KEY`              | literal, **diferente em cada ambiente** (ver abaixo)                |
 
 Opcionais lidas pela `Settings` (`src/irpf_ai/core/config.py`) quando o código que as
 usa entrar: `OPENAI_MODEL_FAST`, `OPENAI_MODEL_STRONG`, `OPENAI_MODEL_VISION`,
@@ -66,14 +66,28 @@ exige `ALTER USER` no próprio Neo4j.
 ### `PSEUDONIMO_KEY`
 
 É a chave do HMAC que pseudonimiza CPF. O espaço de CPFs é pequeno: quem tem a chave
-reverte um pseudônimo por força bruta. Por isso cada ambiente tem a sua, ela nunca é
-copiada entre ambientes e nunca sai do Railway. Para gerar uma nova sem que o valor
-apareça no terminal:
+reverte um pseudônimo por força bruta. Por isso cada ambiente tem a sua.
+
+Nada no Railway impede a chave de vazar ou de ser copiada. Os cuidados ficam com a gente:
+
+- **Duplicar um ambiente copia a chave da origem.** Troque a chave herdada antes de o
+  ambiente novo processar qualquer dado.
+- **`railway run` entrega ao processo local todas as variáveis não seladas da `api`**,
+  inclusive esta, mesmo que o comando só precise de outra. Só rode código confiável e
+  não persista nem exiba variáveis (nada de `env`, `print` ou arquivo `.env` gerado a
+  partir delas).
+- A `Settings` exige pelo menos 32 caracteres e não exige hexadecimal. A receita abaixo
+  gera 64 caracteres hexadecimais (32 bytes aleatórios) sem que o valor apareça no
+  terminal:
 
 ```bash
 python -c "import secrets;print(secrets.token_hex(32),end='')" \
   | railway variable set PSEUDONIMO_KEY --stdin --skip-deploys -s api -e <ambiente>
 ```
+
+Com `--skip-deploys`, o processo no ar continua com a chave antiga. Faça o redeploy da
+`api`, confirme que o deploy terminou com sucesso e que `/health` responde com o `env`
+certo. Só então libere o ambiente para receber dados.
 
 Trocar a chave de um ambiente que já tem dados muda todos os pseudônimos dali em diante.
 
@@ -86,7 +100,8 @@ railway link --project IRPF-AI --environment development
 ```
 
 - **Só precisa de segredo, não de banco** (ex.: chamar a OpenAI, um eval): rode local
-  com as variáveis da `api` injetadas.
+  com as variáveis da `api` injetadas. O processo recebe todas as variáveis não seladas
+  da `api`, não só a que ele usa: veja os cuidados em `PSEUDONIMO_KEY`.
 
   ```bash
   railway run -e development -s api -- uv run pytest evals/...
@@ -103,21 +118,31 @@ railway link --project IRPF-AI --environment development
 Nunca grave a saída de `railway variable list --json`/`--kv` em arquivo nem cole em
 issue, PR ou mensagem: ela traz os valores.
 
-## Recriar staging ou production
+## Como staging e production foram criados (histórico)
 
-Os ambientes são cópias de `development`. Para recriar um:
+Em 21/12/2026, no provisionamento inicial e com autorização explícita do Cesar,
+staging e production foram apagados e recriados como cópias de `development`.
+Antes de apagar, conferimos o projeto e o ambiente (`railway status`) e que os dois
+estavam vazios: staging tinha só um Postgres sem nenhuma tabela, production nenhum
+serviço, e ambos apenas a `OPENAI_API_KEY` compartilhada.
 
-1. Apague: `railway environment delete <nome> --yes`.
-2. Duplique: `railway environment new <nome> --duplicate development`
-   (o Railway aceita no máximo 1 ambiente novo a cada 30 s).
-3. Ajuste a branch da `api` (`staging` ou `main`).
-4. Ajuste `APP_ENV` e gere uma `PSEUDONIMO_KEY` nova (receita acima).
-5. Em production: remova o serviço `neo4j` e o volume dele só nesse ambiente, e peça
-   ao Maestro as credenciais do Aura (`NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`,
-   `NEO4J_DATABASE`).
-6. Confira que a `OPENAI_API_KEY` compartilhada veio na cópia.
-7. Redeploy da `api` e `curl https://<domínio>/health`.
+Depois da cópia (`railway environment new <nome> --duplicate development`):
 
-A duplicação copia os valores literais, inclusive as senhas de Postgres, Redis e Neo4j:
-hoje staging e production usam as mesmas senhas de development. Os bancos só são
-alcançáveis pela rede privada de cada ambiente, o que limita o risco.
+1. A branch da `api` passou a ser `staging` ou `main`.
+2. `APP_ENV` foi ajustado e cada ambiente ganhou uma `PSEUDONIMO_KEY` própria no lugar
+   da herdada de development.
+3. Em production, o serviço `neo4j` e o volume dele foram removidos só nesse ambiente,
+   e o Maestro colocou as credenciais do Aura (`NEO4J_URI`, `NEO4J_USERNAME`,
+   `NEO4J_PASSWORD`, `NEO4J_DATABASE`).
+4. Conferimos que a `OPENAI_API_KEY` compartilhada veio na cópia.
+5. Redeploy da `api` e `/health` 200 com o `env` certo nos três ambientes.
+
+**Apagar um ambiente não é procedimento de rotina.** A cópia de development não
+restaura os dados do ambiente apagado. Só repita isso em um ambiente comprovadamente
+vazio, com autorização explícita do Cesar (via Maestro), depois de conferir projeto e
+ambiente com `railway status`. Se houver qualquer dado ou serviço inesperado, pare e
+avise o Maestro.
+
+A duplicação copiou os valores literais, inclusive as senhas de Postgres, Redis e
+Neo4j: hoje staging e production usam as mesmas senhas de development. Os bancos só
+são alcançáveis pela rede privada de cada ambiente, o que limita o risco.
