@@ -5,16 +5,29 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import structlog
+from pydantic import ValidationError
 
+from irpf_ai.core.config import get_settings
+from irpf_ai.core.security import pseudonimizar_cpf
+from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
 from irpf_ai.pipelines.comum import hoje, ultimo_snapshot
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
 from irpf_ai.pipelines.extracao.receita import extrair_receita
+from irpf_ai.pipelines.sinteticos import (
+    GABARITO_PADRAO,
+    SPEC_PADRAO,
+    carregar_spec,
+    gabarito_yaml,
+    gerar,
+    plano_sintetico,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -49,7 +62,65 @@ def _parser() -> argparse.ArgumentParser:
         "--snapshot",
         help="diretório do snapshot, ex.: 2026-12-21 ou 2026-12-21-amostra (padrão: o completo mais recente)",
     )
+
+    s = sub.add_parser(
+        "sinteticos",
+        parents=[comum],
+        help="gera os dossiês sintéticos do Grafo 2 (plano + gabarito); --carregar grava no --env",
+    )
+    s.add_argument("--spec", type=Path, default=SPEC_PADRAO)
+    s.add_argument("--gabarito", type=Path, default=GABARITO_PADRAO)
+    s.add_argument(
+        "--carregar",
+        action="store_true",
+        help="executa o plano no Neo4j do --env pelo container da api (sem isto: dry-run)",
+    )
     return p
+
+
+def _pseudonimizador(env: str) -> Callable[[str], str]:
+    """``pseudonimizar_cpf`` com a PSEUDONIMO_KEY do ambiente de destino.
+
+    As variáveis carregadas (``APP_ENV``) precisam ser as do ``--env``: a chave é diferente
+    em cada ambiente, e um plano rotulado staging com pseudônimos de development passaria
+    pela checagem do executor.
+    """
+    try:
+        settings = get_settings()
+    except ValidationError as e:
+        raise SystemExit(f"PSEUDONIMO_KEY ausente: rode com `railway run -e {env} -- ...`") from e
+    if settings.app_env != env:
+        raise SystemExit(
+            f"variáveis de {settings.app_env!r}, destino {env!r}: rode com `railway run -e {env}`"
+        )
+    return pseudonimizar_cpf
+
+
+def _etapa_sinteticos(args: argparse.Namespace) -> dict[str, Any]:
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    gerado = gerar(carregar_spec(args.spec), _pseudonimizador(args.env))
+    args.gabarito.parent.mkdir(parents=True, exist_ok=True)
+    args.gabarito.write_text(gabarito_yaml(gerado), encoding="utf-8", newline="\n")
+    plano = plano_sintetico(gerado, args.env)
+    destino = args.data_dir / "cache" / f"plano-sinteticos-{args.env}.json"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(plano, ensure_ascii=False), encoding="utf-8")
+    saida: dict[str, Any] = {
+        "versao_carga": gerado.versao_carga,
+        "dossies": len(gerado.gabarito["dossies"]),
+        "nos": dict(sorted(Counter(n.label for n in gerado.nos).items())),
+        "relacoes": dict(sorted(Counter(r.tipo for r in gerado.rels).items())),
+        "supressoes": len(gerado.gabarito["supressoes"]),
+        "divergencias": len(gerado.gabarito["divergencias"]),
+        "plano": str(destino),
+        "gabarito": str(args.gabarito),
+        "carregado": False,
+    }
+    if args.carregar:
+        saida["carga"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    return saida
 
 
 def _etapa_coleta(args: argparse.Namespace) -> dict[str, Any]:
@@ -112,7 +183,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     # resolvido a cada logger, não fixado na configuração.
     structlog.configure(logger_factory=lambda *_: structlog.PrintLogger(sys.stderr))
     args = _parser().parse_args(argv)
-    etapas = {"coleta": _etapa_coleta, "extracao": _etapa_extracao}
+    etapas = {
+        "coleta": _etapa_coleta,
+        "extracao": _etapa_extracao,
+        "sinteticos": _etapa_sinteticos,
+    }
     resultado = etapas[args.etapa](args)
     saida = {"etapa": args.etapa, "env": args.env, **resultado}
     sys.stdout.write(json.dumps(saida, ensure_ascii=False, indent=2) + "\n")

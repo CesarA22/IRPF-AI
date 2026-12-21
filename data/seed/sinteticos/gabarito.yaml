@@ -1,0 +1,175 @@
+# GERADO por `pipelines sinteticos` a partir de dossies.yaml. Não edite à mão.
+# Supressões e divergências introduzidas de propósito, com a verificação que deve
+# apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
+# especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
+versao_carga: sint-dc870e806456
+ano_calendario: 2026
+dossies:
+- dossie: SINT-CT-001
+  itens: 3
+  fatos: 3
+  paises:
+  - BR
+  dependentes: 1
+- dossie: SINT-CT-002
+  itens: 4
+  fatos: 3
+  paises:
+  - BR
+  - KY
+  - US
+  dependentes: 0
+- dossie: SINT-CT-003
+  itens: 3
+  fatos: 2
+  paises:
+  - BR
+  dependentes: 1
+- dossie: SINT-CT-004
+  itens: 4
+  fatos: 3
+  paises:
+  - BR
+  - PT
+  dependentes: 0
+- dossie: SINT-CT-005
+  itens: 3
+  fatos: 2
+  paises:
+  - BR
+  dependentes: 0
+- dossie: SINT-CT-006
+  itens: 8
+  fatos: 4
+  paises:
+  - BR
+  - CH
+  - US
+  - VG
+  dependentes: 0
+- dossie: SINT-CT-007
+  itens: 1
+  fatos: 3
+  paises:
+  - BR
+  dependentes: 1
+- dossie: SINT-CT-008
+  itens: 4
+  fatos: 3
+  paises:
+  - BR
+  - US
+  dependentes: 0
+supressoes:
+- dossie: SINT-CT-001
+  verificacao: V04
+  alvo: ItemPatrimonial:SINT-CT-001/quotas-beta
+  documento_tipo: TD-ATO-SOCIETARIO
+  nota: aumento de capital de 2026 sem a alteração contratual
+- dossie: SINT-CT-001
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-001/apartamento-sp
+  documento_tipo: TD-ESCRITURA
+  nota: imóvel sem nenhum documento de suporte
+- dossie: SINT-CT-001
+  verificacao: V06
+  alvo: FatoFiscal:SINT-CT-001/fato/doacao-filho
+  documento_tipo: TD-INSTRUMENTO-DOACAO
+  nota: doação ao filho sem instrumento nem ITCMD
+- dossie: SINT-CT-002
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-002/holding-cayman
+  documento_tipo: TD-DEMONSTRACOES-CONTROLADA
+  nota: controlada no exterior sem demonstrações de 2026
+- dossie: SINT-CT-002
+  verificacao: V02
+  alvo: FatoFiscal:SINT-CT-002/fato/lucros-cayman
+  documento_tipo: TD-DEMONSTRACOES-CONTROLADA
+  nota: lucro da controlada sem demonstrações
+- dossie: SINT-CT-003
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-003/financiamento-casa
+  documento_tipo: TD-EXTRATO-DIVIDA
+  nota: dívida sem extrato do saldo em 31/12
+- dossie: SINT-CT-004
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-004/mutuo-irmao
+  documento_tipo: TD-CONTRATO-MUTUO
+  nota: mútuo entre irmãos sem contrato
+- dossie: SINT-CT-005
+  verificacao: V04
+  alvo: ItemPatrimonial:SINT-CT-005/quotas-omega-e
+  documento_tipo: TD-BALANCO-PARTICIPACAO
+  nota: quotas recebidas em doação sem balanço da Ômega
+- dossie: SINT-CT-006
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-006/banco-suica
+  documento_tipo: TD-EXTRATO-EXTERIOR
+  nota: aplicação na Suíça sem extrato
+- dossie: SINT-CT-006
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-006/sala-comercial
+  documento_tipo: TD-MATRICULA
+  nota: sala comercial sem documento
+- dossie: SINT-CT-006
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-006/fato/lucros-beta-z
+  documento_tipo: TD-ATA-APROVACAO-LUCROS
+  nota: lucros acima de R$ 50 mil por mês da mesma empresa, sem retenção nem ata
+- dossie: SINT-CT-007
+  verificacao: V01
+  alvo: FatoFiscal:SINT-CT-007/fato/freela-vertice
+  documento_tipo: TD-INFORME-RENDIMENTOS-PJ
+  nota: fonte pagadora no relatório do e-CAC sem informe
+- dossie: SINT-CT-008
+  verificacao: V02
+  alvo: ItemPatrimonial:SINT-CT-008/emprestimo-boreal
+  documento_tipo: TD-EXTRATO-DIVIDA
+  nota: dívida sem extrato do saldo
+- dossie: SINT-CT-008
+  verificacao: V05
+  alvo: FatoFiscal:SINT-CT-008/fato/ganho-terreno
+  documento_tipo: TD-DEMONSTRATIVO-GCAP
+  nota: alienação do terreno sem GCAP
+- dossie: SINT-CT-008
+  verificacao: V05
+  alvo: FatoFiscal:SINT-CT-008/fato/ganho-terreno
+  documento_tipo: TD-DARF
+  nota: ganho de capital sem DARF 4600
+divergencias:
+- dossie: SINT-CT-001
+  verificacao: V09
+  tipo: valor
+  alvo: ItemPatrimonial:SINT-CT-001/conta-aurora
+  documento: Documento:c2b3b68fdf026a62eaa8d13a9d0108cedb712bb661b41c554c97d21ca81a1574
+  nota: saldo do informe difere do declarado
+  declarado: 78150.4
+  no_documento: 81234.56
+- dossie: SINT-CT-003
+  verificacao: V11
+  tipo: titularidade
+  alvo: ItemPatrimonial:SINT-CT-003/poupanca-aurora
+  documento: Documento:5721406eb62fb878ffbe2d827f5427a92f8c942b63432bfc28cb4cc2e7424e25
+  nota: informe da poupança em nome da cônjuge
+  em_nome_de: gustavo-conjuge
+- dossie: SINT-CT-006
+  verificacao: V11
+  tipo: periodo
+  alvo: ItemPatrimonial:SINT-CT-006/acoes-boreal-z
+  documento: Documento:8cdcf9835f769197bcd3eaa766229c7fc1583671941ca102e61116c326d562b7
+  nota: posição de custódia entregue é a de 2025
+  ano_esperado: 2026
+  ano_no_documento: 2025
+- dossie: SINT-CT-008
+  verificacao: V09
+  tipo: valor
+  alvo: ItemPatrimonial:SINT-CT-008/acoes-boreal-t
+  documento: Documento:7888b4ed88e94a610edbf9f3374e4fd495d28b72f84b2e59dc00f557adca9a5e
+  nota: posição de custódia difere do declarado
+  declarado: 198500.0
+  no_documento: 201340.0
+outros:
+- dossie: SINT-CT-006
+  verificacao: V15
+  alvo: Dossie:SINT-CT-006
+  nota: 'rendimentos totais acima de R$ 600 mil no ano: sinalizar'
