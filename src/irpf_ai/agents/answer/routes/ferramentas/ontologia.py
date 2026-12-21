@@ -420,16 +420,12 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
         ]
         fundamentos = dicts(r["fundamentos"])
         if not fundamentos:
-            fatos.append(
-                Fato(
-                    texto=f"O grafo ainda não liga dispositivos ou interpretações a "
-                    f"{params.codigo} vigentes no ano {params.ano}.",
-                    citacoes=[c, entidade],
-                    valores=[
-                        valor_citado(c, 0, "codigo", params.codigo, "codigo", entidade),
-                        valor_citado(c, None, "params.ano", str(params.ano), "ano", c),
-                    ],
-                )
+            # Sem base conhecida no ano, a resposta é "não sei" (abstenção), não um fato:
+            # V14 e V15 ficam sem vínculo de propósito (fontes públicas não cobrem a lei).
+            return self.resultado(
+                [consulta],
+                vazio_motivo=f"o grafo ainda não liga dispositivos ou interpretações a "
+                f"{params.codigo} vigentes no ano {params.ano}",
             )
         for f in fundamentos:
             ref_f = f"{f['label']}:{f['id']}"

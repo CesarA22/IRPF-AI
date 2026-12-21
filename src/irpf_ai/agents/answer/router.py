@@ -50,6 +50,8 @@ _TERMO = re.compile(
 )
 _NUMEROS = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5,
             "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10}  # fmt: skip
+# "o mais complexo", "qual o dossiê mais complexo": um só (sem isto, o padrão é top 5).
+_SINGULAR = re.compile(r"\b(?:o|a)\s+(?:(?:dossie|contribuinte|cliente)\s+)?mais\b")
 _TOP = re.compile(r"\b(?:top|os|as)\s+(\d{1,2}|" + "|".join(_NUMEROS) + r")\b")
 
 # Palavra-chave (sem acento) -> id do critério em checks/complexidade.yaml. Mais específicas
@@ -95,6 +97,8 @@ def rotear(pergunta: str) -> Decisao | None:
         if top := _TOP.search(texto):
             bruto = top.group(1)
             params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
+        elif _SINGULAR.search(texto):
+            params["n"] = 1
         return Decisao("ranking_complexidade", "ranking_complexidade", params)
 
     if (doc := _DOCUMENTO.search(texto)) and _EXIGENCIA.search(texto):
