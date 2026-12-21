@@ -14,6 +14,8 @@ from irpf_ai.api.middleware import RequestContextMiddleware
 from irpf_ai.api.routers import health
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
+from irpf_ai.graph.client import GraphClient
+from irpf_ai.graph.migrations import MigrationContext, apply_migrations
 
 log = get_logger(__name__)
 
@@ -21,12 +23,25 @@ log = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
-    # Pools (Neo4j, Redis, Postgres) são abertos aqui e fechados na saída (#4, #6).
     log.info("app_start", env=settings.app_env, version=__version__, commit=settings.git_commit)
+    # Pools são criados uma vez e reaproveitados (o driver só conecta no primeiro uso).
+    graph = GraphClient.from_settings(settings)
+    app.state.graph = graph
+    if settings.neo4j_migrate_on_startup:
+        await _migrate_best_effort(graph, settings)
     try:
         yield
     finally:
+        await graph.close()
         log.info("app_stop")
+
+
+async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
+    # Não derruba a API: o /health segue vivo e o erro fica no log (o CLI é o caminho principal).
+    try:
+        await apply_migrations(graph, MigrationContext.from_settings(settings))
+    except Exception:
+        log.exception("migracoes_no_startup_falharam")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

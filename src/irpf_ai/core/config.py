@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     neo4j_username: NonBlank
     neo4j_password: SecretStr
     neo4j_database: NonBlank = "neo4j"
+    neo4j_max_pool_size: int = Field(default=50, gt=0)
+    neo4j_connection_timeout_s: float = Field(default=5.0, gt=0)
+    neo4j_acquisition_timeout_s: float = Field(default=5.0, gt=0)
+    neo4j_query_timeout_s: float = Field(default=15.0, gt=0)
+    # Aplica as migrações de schema no startup da API (idempotente). Padrão: só pelo CLI
+    # `python -m irpf_ai.graph.migrate` (pre-deploy do Railway).
+    neo4j_migrate_on_startup: bool = False
 
     # --- Redis e Postgres (obrigatórios)
     redis_url: SecretStr
