@@ -264,10 +264,12 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
         c = consulta.ref
         if criterio is None:
             pesos = [k for k in config.criterios if k.peso > 0]
-            termos = "; ".join(f"{k.nome} (peso {k.peso:g})" for k in pesos)
+            # A fórmula de cada termo sai da escala configurada: o texto explica exatamente a
+            # conta que `score_ponderado` faz.
+            termos = "; ".join(f"{k.nome} (peso {k.peso:g}, {_FORMULA[k.escala]})" for k in pesos)
             definicao = (
-                "Critério: score ponderado, soma de peso vezes valor dividido pelo maior valor entre os dossiês, "
-                f"com os critérios da versão {config.versao}: {termos}."
+                "Critério: score ponderado, a soma de peso vezes o termo normalizado de cada "
+                f"critério entre os dossiês, com os critérios da versão {config.versao}: {termos}."
             )
             nome_criterio = "score ponderado"
         else:
@@ -307,6 +309,12 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha[: 1 + MAX_NOMES]])
         return self.resultado([consulta], fatos, [tabela])
+
+
+_FORMULA = {
+    "linear": "valor dividido pelo maior valor",
+    "log": "log10(1 + valor) dividido por log10(1 + maior valor)",
+}
 
 
 def _fmt_metrica(chave: str, valor: JsonValue) -> str:

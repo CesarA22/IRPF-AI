@@ -117,3 +117,39 @@ async def test_ranking_por_score_nao_perde_as_refs_de_nenhuma_metrica() -> None:
         "Saldo:CT-001-S0", "Saldo:CT-001-S1", "Saldo:CT-001-S2"
     ]  # fmt: skip
     assert r.consultas[0].truncado is True  # 60 ativos > 50
+
+
+@pytest.mark.parametrize("escala", ["linear", "log"])
+async def test_texto_do_score_explica_a_escala_configurada_de_cada_criterio(escala: str) -> None:
+    from irpf_ai.agents.answer.routes.ferramentas.contribuintes import RankingComplexidade
+    from irpf_ai.checks.complexidade import ConfigComplexidade
+
+    config = ConfigComplexidade.model_validate(
+        {"versao": "t", "criterios": [
+            {"id": "n_ativos", "nome": "Ativos", "descricao": "a", "peso": 1.0},
+            {"id": "volume_patrimonial", "nome": "Volume", "descricao": "v", "peso": 2.0,
+             "escala": escala},
+        ]}
+    )  # fmt: skip
+    linhas = [
+        {**_dossie("CT-001", 2, n_saldos=1)},
+        {**_dossie("CT-002", 1, n_saldos=1), "saldos": [{"id": "CT-002-S0", "valor": 99_990.0}]},
+    ]
+    consultas = Consultas(LeitorFalso(linhas), timeout_s=1.0)
+
+    r = await RankingComplexidade(config).rodar(consultas, {})
+
+    definicao = r.fatos[0].texto
+    assert "Ativos (peso 1, valor dividido pelo maior valor)" in definicao
+    if escala == "log":
+        assert "Volume (peso 2, log10(1 + valor) dividido por log10(1 + maior valor))" in definicao
+    else:
+        assert "Volume (peso 2, valor dividido pelo maior valor)" in definicao
+    # O texto descreve a mesma conta do score: CT-001 = 1·(2/2) + 2·norm(10; 99.990).
+    from decimal import Decimal
+
+    from irpf_ai.checks.complexidade import normalizar
+
+    esperado = 1 + 2 * normalizar(Decimal(10), Decimal(99_990), escala)  # type: ignore[arg-type]
+    ct1 = next(x for x in r.consultas[0].linhas if x["dossie"] == "CT-001")
+    assert Decimal(str(ct1["score"])) == esperado.quantize(Decimal("0.0001"))
