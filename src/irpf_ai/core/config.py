@@ -118,7 +118,9 @@ class Settings(BaseSettings):
     agent_deadline_s: float = Field(default=8.0, gt=0)
     chat_max_question_chars: int = Field(default=2000, gt=0, le=20000)
 
-    # --- agente de respostas (#13, ADR 0002)
+    # --- agente de respostas (#13, ADR 0002). `stub` (abstém sempre, sem grafo) só em local
+    # e test: fora disso, a app não sobe com ele, para nunca responder com o stub sem querer.
+    answer_agent: Literal["real", "stub"] = "real"
     agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
     agent_query_timeout_s: float = Field(default=3.0, gt=0)
     agent_cache_enabled: bool = True
@@ -146,6 +148,13 @@ class Settings(BaseSettings):
             msg = "DATABASE_URL precisa começar com postgresql:// ou postgres://"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="after")
+    def _stub_so_em_local_ou_teste(self) -> Self:
+        if self.answer_agent == "stub" and self.app_env not in ("local", "test"):
+            msg = "ANSWER_AGENT=stub só é permitido com APP_ENV local ou test"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _prazo_do_agente_cabe_no_timeout(self) -> Self:

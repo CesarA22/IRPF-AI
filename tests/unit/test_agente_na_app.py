@@ -1,0 +1,61 @@
+"""Seleção e ciclo de vida do agente de respostas na app (ANSWER_AGENT)."""
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.stub import StubAnswerAgent
+from irpf_ai.api.app import create_app
+from irpf_ai.api.readiness import agent_check
+from irpf_ai.core.config import Settings
+from tests.conftest import TEST_ENV
+
+
+def test_padrao_e_o_agente_real(settings: Settings) -> None:
+    assert settings.answer_agent == "real"
+    with TestClient(create_app(settings)) as client:
+        assert isinstance(client.app.state.answer_agent, AgenteRespostas)  # type: ignore[attr-defined]
+
+
+def test_stub_so_quando_configurado_em_local_ou_teste(settings: Settings) -> None:
+    stub = settings.model_copy(update={"answer_agent": "stub"})
+    with TestClient(create_app(stub)) as client:
+        assert isinstance(client.app.state.answer_agent, StubAnswerAgent)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("ambiente", ["development", "staging", "production"])
+def test_stub_fora_de_local_e_teste_nao_sobe(ambiente: str) -> None:
+    valores = {**TEST_ENV, "app_env": ambiente, "answer_agent": "stub"}
+    with pytest.raises(ValidationError, match="ANSWER_AGENT=stub"):
+        Settings(_env_file=None, **valores)  # type: ignore[arg-type]
+
+
+def test_agente_injetado_vence_a_configuracao(settings: Settings) -> None:
+    injetado = StubAnswerAgent()
+    with TestClient(create_app(settings, answer_agent=injetado)) as client:
+        assert client.app.state.answer_agent is injetado  # type: ignore[attr-defined]
+
+
+def test_desligamento_espera_as_gravacoes_do_agente_real(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    esperas: list[str] = []
+
+    async def aguardar(self: AgenteRespostas) -> None:
+        esperas.append("ok")
+
+    monkeypatch.setattr(AgenteRespostas, "aguardar_segundo_plano", aguardar)
+    with TestClient(create_app(settings)):
+        assert esperas == []
+    assert esperas == ["ok"]
+
+
+async def test_check_do_agente_no_ready(settings: Settings) -> None:
+    await agent_check(StubAnswerAgent(), settings)()  # stub em teste: ok
+    with pytest.raises(RuntimeError, match="não montado"):
+        await agent_check(None, settings)()
+    # Defesa extra: mesmo que a config deixasse passar, o /ready acusa o stub fora de teste.
+    producao = settings.model_copy(update={"app_env": "production"})
+    with pytest.raises(RuntimeError, match="fora de local/test"):
+        await agent_check(StubAnswerAgent(), producao)()

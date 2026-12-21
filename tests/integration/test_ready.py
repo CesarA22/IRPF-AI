@@ -17,7 +17,9 @@ def test_ready_200_com_os_servicos_no_ar(integration_settings: Settings) -> None
         response = client.get("/ready")
 
     assert response.status_code == 200, response.text
-    assert response.json()["checks"] == {"neo4j": "ok", "redis": "ok", "postgres": "ok"}
+    assert response.json()["checks"] == {
+        "neo4j": "ok", "redis": "ok", "postgres": "ok", "agente": "ok"
+    }  # fmt: skip
 
 
 def test_ready_503_com_redis_fora_do_ar_e_responde_no_prazo(
