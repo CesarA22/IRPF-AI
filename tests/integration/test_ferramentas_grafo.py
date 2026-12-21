@@ -211,3 +211,27 @@ async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
     assert "Consulta:1" not in itens
     assert "TipoItem:TI-INEXISTENTE" not in itens
     assert itens["Dispositivo:urn:lex:br:federal:lei:1995;9250!art25"].status == "aprovado"
+
+
+async def test_resolvedor_normativo_sem_status_vira_proposto(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    # Criado e apagado aqui, para não mudar a fixture que as ferramentas leem.
+    with GraphDatabase.driver(
+        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+    ) as driver:
+        driver.execute_query(
+            "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', nome: 'X'})"
+        )
+        try:
+            itens = await resolver_refs(
+                leitor,
+                ["TipoItem:TI-SEM-STATUS", "Dossie:CT-001", "TipoItem:TI-REJEITADO"],
+                timeout_s=5.0,
+            )
+        finally:
+            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+
+    assert itens["TipoItem:TI-SEM-STATUS"].status == "proposto"
+    assert itens["Dossie:CT-001"].status is None
+    assert itens["TipoItem:TI-REJEITADO"].status == "rejeitado"

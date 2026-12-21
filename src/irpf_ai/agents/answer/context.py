@@ -3,7 +3,8 @@
 ADR 0002, seção 3. Toda evidência que o agente usa vira um item com ref estável. O status
 (`aprovado`/`proposto`/`rejeitado`) e a origem dos nós do Grafo 1 não vêm da consulta que os
 recuperou: `resolver_refs` busca os dois, junto das propriedades citáveis, numa única ida ao
-banco. O Grafo 2 não tem ciclo de aprovação: status e origem ficam `None`.
+banco. Nó do Grafo 1 sem status conta como `proposto` (sinalizado, nunca aprovado). O Grafo 2
+não tem ciclo de aprovação: status e origem ficam `None`.
 """
 
 import time
@@ -139,7 +140,9 @@ def _ramo(label: str, indice: int) -> str:
     rotulo = ROTULOS[label]
     projecao = ", ".join(f".{p}" for p in rotulo.propriedades)
     if rotulo.grafo == "normativo":
-        status = "n.status AS status, n.origem AS origem"
+        # Sem status no Grafo 1 = ainda não aprovado: conta como proposto (sinalizado), nunca
+        # como "sem ciclo de aprovação" (None), que é só do Grafo 2 e de `Consulta:<n>`.
+        status = "coalesce(n.status, 'proposto') AS status, n.origem AS origem"
     else:
         # Dossie tem `status` de fluxo de trabalho, que não é status de aprovação.
         status = "null AS status, null AS origem"

@@ -93,8 +93,14 @@ class Ferramenta[P: BaseModel](ABC):
         try:
             params = self.parametros.model_validate(bruto)
         except ValidationError as exc:
-            campos = ", ".join(str(e["loc"][0]) for e in exc.errors() if e["loc"])
-            msg = f"parâmetros inválidos para {self.nome}: {campos or 'entrada'}"
+            # Só nomes de campo conhecidos vão para a mensagem (que é pública): a chave de um
+            # campo extra vem da entrada e pode carregar qualquer coisa.
+            conhecidos = self.parametros.model_fields
+            nomes = {
+                str(e["loc"][0]) if e["loc"] and e["loc"][0] in conhecidos else "campo extra"
+                for e in exc.errors()
+            }
+            msg = f"parâmetros inválidos para {self.nome}: {', '.join(sorted(nomes))}"
             raise ParametroInvalidoError(msg) from exc
         return await self.executar(consultas, params)
 

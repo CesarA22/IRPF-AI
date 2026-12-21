@@ -79,8 +79,9 @@ async def test_ferramenta_valida_parametros_antes_de_consultar() -> None:
 
     with pytest.raises(ParametroInvalidoError, match="parâmetros inválidos para eco: n"):
         await Eco().rodar(consultas, {"n": 9})
-    with pytest.raises(ParametroInvalidoError, match="extra"):
-        await Eco().rodar(consultas, {"n": 1, "extra": "x"})
+    with pytest.raises(ParametroInvalidoError, match="campo extra") as exc_info:
+        await Eco().rodar(consultas, {"n": 1, "<cpf:abc>; DROP": "x"})
+    assert "DROP" not in str(exc_info.value)  # a chave vinda da entrada não vai para a mensagem
 
     assert consultas.itens == []
 

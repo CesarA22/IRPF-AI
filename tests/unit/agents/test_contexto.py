@@ -117,4 +117,4 @@ def test_grafo_2_nao_le_status_de_aprovacao() -> None:
     from irpf_ai.agents.answer.context import _ramo
 
     assert "null AS status" in _ramo("Dossie", 0)
-    assert "n.status AS status" in _ramo("TipoItem", 0)
+    assert "coalesce(n.status, 'proposto') AS status" in _ramo("TipoItem", 0)
