@@ -3,5 +3,6 @@
 !uv.lock
 !README.md
 !src/
+!prompts/
 **/__pycache__
 **/*.py[cod]
