@@ -1,0 +1,44 @@
+# Grafo 1 (:Normativo) — TipoItem: itens patrimoniais da tabela 8 da nota técnica.
+# Núcleo manual: origem=manual, status=aprovado. Novos tipos chegam como propostas (origem=llm).
+# declarado_em -> relação (:TipoItem)-[:DECLARADO_EM]->(:SecaoDeclaracao)
+tipos_item:
+  - codigo: "TI-CONTA-APLICACAO"
+    nome: "Conta bancária ou aplicação financeira"
+    natureza: "ativo"
+    descricao: "Depósito em conta, poupança, renda fixa, fundos e demais aplicações mantidas no Brasil."
+    declarado_em: [11]
+  - codigo: "TI-ACOES-CUSTODIA"
+    nome: "Ações e ativos em custódia"
+    natureza: "ativo"
+    descricao: "Ações, cotas de fundos listados e outros ativos custodiados em corretora no Brasil."
+    declarado_em: [11]
+  - codigo: "TI-PARTICIPACAO-SOCIETARIA"
+    nome: "Participação societária"
+    natureza: "ativo"
+    descricao: "Quotas ou ações de sociedade não negociadas em bolsa, declaradas pelo custo de aquisição."
+    declarado_em: [11]
+  - codigo: "TI-IMOVEL"
+    nome: "Imóvel"
+    natureza: "ativo"
+    descricao: "Imóvel residencial, comercial, terreno ou imóvel em construção."
+    declarado_em: [11]
+  - codigo: "TI-EMPRESTIMO-CONCEDIDO"
+    nome: "Empréstimo concedido"
+    natureza: "ativo"
+    descricao: "Crédito decorrente de empréstimo (mútuo) concedido a pessoa física ou jurídica."
+    declarado_em: [11]
+  - codigo: "TI-APLICACAO-EXTERIOR"
+    nome: "Aplicação financeira no exterior"
+    natureza: "ativo"
+    descricao: "Conta, depósito ou aplicação financeira mantida em instituição no exterior."
+    declarado_em: [7, 11]
+  - codigo: "TI-ENTIDADE-CONTROLADA-EXTERIOR"
+    nome: "Entidade controlada no exterior"
+    natureza: "ativo"
+    descricao: "Participação em entidade controlada no exterior, sujeita ao regime da Lei nº 14.754/2023."
+    declarado_em: [7, 11]
+  - codigo: "TI-DIVIDA-FINANCIAMENTO"
+    nome: "Financiamento ou empréstimo obtido"
+    natureza: "passivo"
+    descricao: "Financiamento imobiliário, empréstimo bancário ou dívida com terceiros existente em 31/12."
+    declarado_em: [12]
