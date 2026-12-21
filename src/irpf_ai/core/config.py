@@ -8,7 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["local", "test", "development", "staging", "production"]
@@ -17,6 +25,17 @@ _PG_PREFIXES = ("postgresql+asyncpg://", "postgresql://", "postgres://")
 
 # Texto obrigatório: sem espaços nas pontas e não vazio.
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class ModelPrice(BaseModel):
+    """Preço de um modelo em USD por 1 milhão de tokens."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    input: float = Field(ge=0)
+    output: float = Field(default=0.0, ge=0)
+    # Tokens de entrada servidos do cache do provedor; None = mesmo preço de `input`.
+    cached_input: float | None = Field(default=None, ge=0)
 
 
 class Settings(BaseSettings):
@@ -62,6 +81,19 @@ class Settings(BaseSettings):
     openai_model_vision: str | None = None
     openai_embedding_model: str | None = None
     openai_embedding_dimensions: int = Field(default=1536, gt=0)
+
+    # --- gateway LLM (#12): limites, retries, cache e preços
+    llm_timeout_s: float = Field(default=60.0, gt=0)
+    llm_max_retries: int = Field(default=3, ge=0, le=10)
+    llm_retry_base_s: float = Field(default=0.5, gt=0)
+    llm_retry_max_s: float = Field(default=8.0, gt=0)
+    llm_max_concurrency: int = Field(default=8, gt=0)
+    llm_embedding_batch_size: int = Field(default=128, gt=0, le=2048)
+    llm_cache_enabled: bool = True
+    llm_cache_ttl_s: int = Field(default=30 * 24 * 3600, gt=0)
+    # USD por 1 milhão de tokens, por nome de modelo, em JSON. Ex.:
+    # LLM_PRICES='{"<modelo>": {"input": 0.4, "cached_input": 0.1, "output": 1.6}}'
+    llm_prices: dict[str, ModelPrice] = Field(default_factory=dict)
 
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None

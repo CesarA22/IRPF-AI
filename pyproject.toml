@@ -12,6 +12,7 @@ dependencies = [
     "neo4j>=6.4.1",
     "openai>=3.74.1",
     "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
     "redis[hiredis]>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=26.1.0",
@@ -85,4 +86,5 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
     "testcontainers[neo4j,postgres,redis]>=4.15.0",
+    "types-pyyaml>=6.0.12.20261220",
 ]

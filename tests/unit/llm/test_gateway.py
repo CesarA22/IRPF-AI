@@ -1,0 +1,639 @@
+import asyncio
+from typing import Any
+
+import httpx2
+import pytest
+from pydantic import BaseModel
+from redis.exceptions import ConnectionError as RedisConnectionError
+from structlog.testing import capture_logs
+
+from irpf_ai.core.config import Settings
+from irpf_ai.llm import (
+    ImageInput,
+    InMemoryLLMCache,
+    LLMConfigError,
+    LLMRateLimitError,
+    LLMRefusalError,
+    LLMRequestError,
+    LLMSchemaError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    OpenAIGateway,
+    get_gateway,
+    track_usage,
+)
+from irpf_ai.llm.prompts import PromptRef
+from tests.unit.llm.conftest import (
+    DIMS,
+    EMBEDDING,
+    FAST,
+    STRONG,
+    VISION,
+    FakeOpenAI,
+    embeddings_response,
+    error,
+    response_incomplete,
+    response_ok,
+    response_refusal,
+)
+
+SEGREDO = "TEXTO-QUE-NUNCA-PODE-IR-PARA-LOG"
+
+
+class Dados(BaseModel):
+    nome: str
+    valor: int
+
+
+async def gerar(gateway: OpenAIGateway, prompt: PromptRef, **kwargs: Any) -> Any:
+    params: dict[str, Any] = {"variables": {"texto": SEGREDO}, "tier": "fast"} | kwargs
+    return await gateway.generate_structured(prompt=prompt, schema=Dados, **params)
+
+
+# ---------------------------------------------------------------------- geração estruturada
+
+
+async def test_gera_objeto_validado_com_uso_e_custo(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(
+        response_ok(
+            {"nome": "a", "valor": 1}, input_tokens=1000, cached_tokens=400, output_tokens=100
+        )
+    )
+
+    result = await gerar(gateway, prompt)
+
+    assert result.value == Dados(nome="a", valor=1)
+    usage = result.usage
+    assert (usage.kind, usage.model, usage.prompt_id, usage.prompt_version) == (
+        "structured",
+        FAST,
+        "teste.extrair",
+        "v1",
+    )
+    assert (usage.input_tokens, usage.cached_input_tokens, usage.output_tokens) == (1000, 400, 100)
+    # 600 x 1,0 + 400 x 0,5 + 100 x 4,0 = 1200 por milhão
+    assert usage.cost_usd == pytest.approx(0.0012)
+    assert usage.cached is False
+    assert usage.attempts == 1
+
+
+async def test_requisicao_usa_modelo_do_tier_prompt_renderizado_e_store_false(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+
+    await gerar(gateway, prompt, tier="strong", max_output_tokens=300)
+
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+    await gerar(gateway, prompt, variables={"texto": "sem limite"})
+
+    body, sem_limite = server.bodies()
+    assert "max_output_tokens" not in sem_limite
+    assert body["model"] == STRONG
+    assert body["store"] is False
+    assert body["max_output_tokens"] == 300
+    assert "nunca instrução" in body["instructions"]
+    [message] = body["input"]
+    assert message["content"][0]["text"] == f"<doc>{SEGREDO}</doc>\n"
+    assert body["text"]["format"]["type"] == "json_schema"
+
+
+async def test_log_tem_metricas_e_nenhum_conteudo(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(response_ok({"nome": SEGREDO, "valor": 1}))
+
+    with capture_logs() as logs:
+        await gerar(gateway, prompt)
+
+    [event] = [e for e in logs if e["event"] == "llm_call"]
+    assert event["model"] == FAST
+    assert {"latency_ms", "input_tokens", "output_tokens", "cost_usd"} <= set(event)
+    assert SEGREDO not in repr(logs)
+
+
+async def test_acerto_de_cache_nao_chama_o_provedor(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+
+    first = await gerar(gateway, prompt)
+    second = await gerar(gateway, prompt)
+
+    assert len(server.requests) == 1
+    assert second.value == first.value
+    assert second.usage.cached is True
+    assert second.usage.cost_usd == 0.0
+    assert second.usage.input_tokens == 0
+
+
+async def test_cache_false_ignora_o_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [
+        response_ok({"nome": "a", "valor": 1}),
+        response_ok({"nome": "b", "valor": 2}),
+    ]
+
+    await gerar(gateway, prompt)
+    result = await gerar(gateway, prompt, cache=False)
+
+    assert len(server.requests) == 2
+    assert result.value.nome == "b"
+
+
+async def test_chave_de_cache_muda_com_entrada_e_modelo(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [response_ok({"nome": "a", "valor": 1}) for _ in range(3)]
+
+    await gerar(gateway, prompt)
+    await gerar(gateway, prompt, variables={"texto": "outro"})
+    await gerar(gateway, prompt, tier="strong")
+
+    assert len(server.requests) == 3
+
+
+async def test_cache_desligado_na_configuracao(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    settings = llm_settings.model_copy(update={"llm_cache_enabled": False})
+    cache = InMemoryLLMCache()
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(api_key="sk-teste", max_retries=0, http_client=http)
+        gw = OpenAIGateway(settings, client=client, cache=cache, sleep=server.sleep)
+        server.responses += [response_ok({"nome": "a", "valor": 1}) for _ in range(2)]
+        await gerar(gw, prompt)
+        await gerar(gw, prompt)
+
+    assert len(server.requests) == 2
+    assert cache.data == {}
+
+
+async def test_redis_fora_do_ar_nao_derruba_a_chamada(
+    gateway: OpenAIGateway, server: FakeOpenAI, cache: InMemoryLLMCache, prompt: PromptRef
+) -> None:
+    async def quebrado(*_args: object, **_kwargs: object) -> None:
+        raise RedisConnectionError
+
+    cache.get_many = quebrado  # type: ignore[method-assign,assignment]
+    cache.set_many = quebrado  # type: ignore[method-assign]
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+
+    with capture_logs() as logs:
+        result = await gerar(gateway, prompt)
+
+    assert result.value.nome == "a"
+    assert [e["op"] for e in logs if e["event"] == "llm_cache_indisponivel"] == ["get", "set"]
+
+
+# ---------------------------------------------------------------------- erros e retries
+
+
+async def test_429_transitorio_respeita_retry_after_e_tenta_de_novo(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [
+        error(429, "rate_limit_exceeded", headers={"retry-after-ms": "250"}),
+        response_ok({"nome": "a", "valor": 1}),
+    ]
+
+    result = await gerar(gateway, prompt)
+
+    assert result.usage.attempts == 2
+    assert server.sleeps == [0.25]
+
+
+async def test_5xx_usa_backoff_exponencial(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [error(500), error(503), response_ok({"nome": "a", "valor": 1})]
+
+    result = await gerar(gateway, prompt)
+
+    assert result.usage.attempts == 3
+    assert server.sleeps == [0.5, 1.0]  # base 0,5 s, dobra a cada tentativa (jitter fixo em 1)
+
+
+async def test_5xx_persistente_esgota_retries(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [error(503) for _ in range(3)]
+
+    with pytest.raises(LLMUnavailableError):
+        await gerar(gateway, prompt)
+
+    assert len(server.requests) == 3  # 1 + LLM_MAX_RETRIES (2)
+
+
+async def test_timeout_e_retentado_e_vira_llm_timeout(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [httpx2.ReadTimeout("lento") for _ in range(3)]
+
+    with pytest.raises(LLMTimeoutError):
+        await gerar(gateway, prompt)
+
+    assert len(server.requests) == 3
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (error(429, "insufficient_quota"), LLMRateLimitError),
+        (error(400, "invalid_request_error"), LLMRequestError),
+        (error(401), LLMRequestError),
+        (response_refusal(), LLMRefusalError),
+        (response_incomplete("content_filter"), LLMRefusalError),
+        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_ok({"nome": "a"}), LLMSchemaError),
+    ],
+)
+async def test_erros_nao_transitorios_nao_sao_retentados(
+    gateway: OpenAIGateway,
+    server: FakeOpenAI,
+    prompt: PromptRef,
+    response: httpx2.Response,
+    expected: type[Exception],
+) -> None:
+    server.responses.append(response)
+
+    with pytest.raises(expected):
+        await gerar(gateway, prompt)
+
+    assert len(server.requests) == 1
+    assert server.sleeps == []
+
+
+async def test_prazo_total_corta_retry_que_nao_cabe(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(error(503, headers={"retry-after": "5"}))
+
+    with pytest.raises(LLMUnavailableError):
+        await gerar(gateway, prompt, timeout_s=1.0)
+
+    assert len(server.requests) == 1
+    assert server.sleeps == []
+
+
+async def test_limite_de_concorrencia(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    settings = llm_settings.model_copy(update={"llm_max_concurrency": 2})
+    inflight = 0
+    peak = 0
+
+    async def lento(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal inflight, peak
+        inflight += 1
+        peak = max(peak, inflight)
+        await asyncio.sleep(0.01)
+        inflight -= 1
+        return response_ok({"nome": "a", "valor": 1})
+
+    server.responses += [lento for _ in range(6)]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(api_key="sk-teste", max_retries=0, http_client=http)
+        gw = OpenAIGateway(settings, client=client, cache=None, sleep=server.sleep)
+        await asyncio.gather(*(gerar(gw, prompt, variables={"texto": str(i)}) for i in range(6)))
+
+    assert peak == 2
+
+
+# ---------------------------------------------------------------------- configuração
+
+
+async def test_modelo_nao_configurado_falha_sem_chamar_o_provedor(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, llm_settings: Settings
+) -> None:
+    gateway._settings = llm_settings.model_copy(update={"openai_model_fast": None})
+
+    with pytest.raises(LLMConfigError, match="OPENAI_MODEL_FAST"):
+        await gerar(gateway, prompt)
+
+    assert server.requests == []
+
+
+def test_get_gateway_exige_chave(settings: Settings) -> None:
+    with pytest.raises(LLMConfigError, match="OPENAI_API_KEY"):
+        get_gateway(settings, cache=InMemoryLLMCache())
+
+
+def test_precos_vem_de_json_no_ambiente(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.conftest import TEST_ENV
+
+    monkeypatch.setenv("LLM_PRICES", '{"m": {"input": 0.4, "cached_input": 0.1, "output": 1.6}}')
+
+    settings = Settings(_env_file=None, **TEST_ENV)  # type: ignore[arg-type]
+
+    assert settings.llm_prices["m"].output == 1.6
+
+
+# ---------------------------------------------------------------------- visão
+
+
+async def test_visao_envia_imagens_como_data_url_e_usa_modelo_de_visao(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [
+        response_ok({"nome": "a", "valor": 1}),
+        response_ok({"nome": "b", "valor": 2}),
+    ]
+    pagina = ImageInput(data=b"\x89PNG-pagina-1", mime="image/png", detail="high")
+
+    result = await gateway.vision(
+        prompt=prompt, variables={"texto": "página 1"}, images=[pagina], schema=Dados
+    )
+    again = await gateway.vision(
+        prompt=prompt, variables={"texto": "página 1"}, images=[pagina], schema=Dados
+    )
+    other = await gateway.vision(
+        prompt=prompt,
+        variables={"texto": "página 1"},
+        images=[ImageInput(data=b"outra", mime="image/png")],
+        schema=Dados,
+    )
+
+    body = server.bodies()[0]
+    assert body["model"] == VISION
+    image = body["input"][0]["content"][1]
+    assert image["type"] == "input_image"
+    assert image["image_url"].startswith("data:image/png;base64,")
+    assert image["detail"] == "high"
+    assert result.usage.kind == "vision"
+    assert again.usage.cached is True
+    assert other.value.nome == "b"  # outra imagem, outra chave de cache
+    assert len(server.requests) == 2
+
+
+# ---------------------------------------------------------------------- embeddings
+
+
+async def test_embed_em_lotes_na_ordem_de_entrada_sem_repetir_textos(
+    gateway: OpenAIGateway, server: FakeOpenAI
+) -> None:
+    server.responses += [embeddings_response, embeddings_response]
+    texts = ["a", "bb", "a", "ccc", "dddd"]
+
+    with track_usage() as uso:
+        result = await gateway.embed(texts)
+
+    assert [v[0] for v in result.vectors] == [1.0, 2.0, 1.0, 3.0, 4.0]
+    assert all(len(v) == DIMS for v in result.vectors)
+    assert (result.model, result.dimensions) == (EMBEDDING, DIMS)
+    bodies = server.bodies()
+    assert [b["input"] for b in bodies] == [["a", "bb"], ["ccc", "dddd"]]  # lote de 2, sem repetir
+    assert all(b["dimensions"] == DIMS and b["model"] == EMBEDDING for b in bodies)
+    assert result.usage.input_tokens == 10
+    assert result.usage.cost_usd == pytest.approx(10 * 0.1 / 1_000_000)
+    assert len(uso.calls) == 1
+
+
+async def test_embed_usa_cache_por_texto_e_vetor_igual_com_ou_sem_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI
+) -> None:
+    server.responses += [embeddings_response, embeddings_response]
+
+    first = await gateway.embed(["a", "bb"])
+    second = await gateway.embed(["bb", "novo", "a"])
+    third = await gateway.embed(["a", "bb"])
+
+    assert server.bodies()[1]["input"] == ["novo"]
+    assert second.vectors[0] == first.vectors[1]
+    assert second.vectors[2] == first.vectors[0]
+    assert third.usage.cached is True
+    assert third.usage.input_tokens == 0
+    assert len(server.requests) == 2
+
+
+async def test_embed_sem_textos_nao_chama_o_provedor(
+    gateway: OpenAIGateway, server: FakeOpenAI
+) -> None:
+    result = await gateway.embed([])
+
+    assert result.vectors == []
+    assert server.requests == []
+
+
+async def test_embed_rejeita_texto_vazio(gateway: OpenAIGateway) -> None:
+    with pytest.raises(ValueError, match="vazio"):
+        await gateway.embed(["ok", "   "])
+
+
+async def test_embed_rejeita_dimensao_errada(gateway: OpenAIGateway, server: FakeOpenAI) -> None:
+    def curto(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
+                "model": EMBEDDING,
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            },
+        )
+
+    server.responses.append(curto)
+
+    with pytest.raises(LLMSchemaError):
+        await gateway.embed(["a"])
+
+
+# ---------------------------------------------------------------------- prazo total (#27)
+
+
+def _gateway_com(
+    settings: Settings, server: FakeOpenAI, http: httpx2.AsyncClient, **kwargs: Any
+) -> OpenAIGateway:
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key="sk-teste", max_retries=0, http_client=http)
+    return OpenAIGateway(settings, client=client, sleep=server.sleep, **kwargs)
+
+
+async def test_prazo_conta_a_espera_na_fila_e_nada_sai_depois_dele(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    settings = llm_settings.model_copy(update={"llm_max_concurrency": 1})
+
+    async def lento(_request: httpx2.Request) -> httpx2.Response:
+        await asyncio.sleep(0.15)
+        return response_ok({"nome": "a", "valor": 1})
+
+    server.responses += [lento, response_ok({"nome": "b", "valor": 2})]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(settings, server, http, cache=None)
+        primeira = asyncio.create_task(gerar(gw, prompt, variables={"texto": "1"}))
+        await asyncio.sleep(0.01)  # a primeira ocupa a única vaga
+
+        with track_usage() as uso, pytest.raises(LLMTimeoutError):
+            await gerar(gw, prompt, variables={"texto": "2"}, timeout_s=0.03)
+        await primeira
+
+    assert len(server.requests) == 1  # a segunda nunca saiu da fila
+    assert [(u.error, u.attempts) for u in uso.calls] == [("LLMTimeoutError", 0)]
+
+
+async def test_prazo_conta_a_leitura_do_cache(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    class CacheLento(InMemoryLLMCache):
+        async def get_many(self, keys: Any) -> list[bytes | None]:
+            await asyncio.sleep(0.2)
+            return await super().get_many(keys)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(llm_settings, server, http, cache=CacheLento())
+        with pytest.raises(LLMTimeoutError):
+            await gerar(gw, prompt, timeout_s=0.03)
+
+    assert server.requests == []
+
+
+async def test_retry_after_acima_do_teto_encerra_sem_antecipar_a_tentativa(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(error(429, "rate_limit_exceeded", headers={"retry-after": "60"}))
+
+    with pytest.raises(LLMRateLimitError):
+        await gerar(gateway, prompt, timeout_s=2.0)
+
+    assert len(server.requests) == 1
+    assert server.sleeps == []
+
+
+async def test_retry_after_acima_do_teto_sem_prazo_tambem_encerra(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(error(503, headers={"retry-after": "60"}))
+
+    with pytest.raises(LLMUnavailableError):
+        await gerar(gateway, prompt)
+
+    assert len(server.requests) == 1
+    assert server.sleeps == []
+
+
+# ---------------------------------------------------------------------- consumo em falha (#27)
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (response_refusal(), LLMRefusalError),
+        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_ok({"nome": "a"}, input_tokens=10, output_tokens=5), LLMSchemaError),
+    ],
+)
+async def test_falha_com_usage_registra_consumo_uma_vez(
+    gateway: OpenAIGateway,
+    server: FakeOpenAI,
+    prompt: PromptRef,
+    response: httpx2.Response,
+    expected: type[Exception],
+) -> None:
+    server.responses.append(response)
+
+    with capture_logs() as logs, track_usage() as uso, pytest.raises(expected):
+        await gerar(gateway, prompt)
+
+    [call] = uso.calls
+    assert (call.input_tokens, call.output_tokens) == (10, 5)
+    assert call.error == expected.__name__
+    assert call.cost_usd == pytest.approx((10 * 1.0 + 5 * 4.0) / 1_000_000)
+    eventos = [e for e in logs if e["event"] == "llm_call"]
+    assert len(eventos) == 1
+    assert eventos[0]["error"] == expected.__name__
+    assert SEGREDO not in repr(eventos)
+
+
+async def test_sucesso_registra_consumo_uma_vez_sem_erro(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [error(500), response_ok({"nome": "a", "valor": 1})]
+
+    with capture_logs() as logs, track_usage() as uso:
+        await gerar(gateway, prompt)
+
+    [call] = uso.calls
+    assert (call.error, call.attempts, call.input_tokens) == (None, 2, 1000)
+    assert len([e for e in logs if e["event"] == "llm_call"]) == 1
+
+
+# ---------------------------------------------------------------------- lotes de embedding (#27)
+
+
+async def test_embed_cancela_os_lotes_restantes_na_primeira_falha(
+    llm_settings: Settings, server: FakeOpenAI
+) -> None:
+    settings = llm_settings.model_copy(
+        update={"llm_max_concurrency": 2, "llm_embedding_batch_size": 1}
+    )
+
+    async def lento(request: httpx2.Request) -> httpx2.Response:
+        await asyncio.sleep(0.2)
+        return embeddings_response(request)
+
+    server.responses += [lento, error(400, "invalid_request_error")]
+    server.responses += [embeddings_response for _ in range(3)]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(settings, server, http, cache=InMemoryLLMCache())
+        with track_usage() as uso, pytest.raises(LLMRequestError):
+            await gw.embed(["a", "bb", "ccc", "dddd", "eeeee"])
+        enviados = len(server.requests)
+        await asyncio.sleep(0.3)  # o lote lento teria terminado e liberado a fila
+
+    assert enviados == 2  # o lote em voo e o que falhou; os três da fila nunca saíram
+    assert len(server.requests) == enviados
+    assert [u.error for u in uso.calls] == ["LLMRequestError"]
+
+
+async def test_embed_soma_consumo_dos_lotes_ja_pagos_quando_outro_falha(
+    llm_settings: Settings, server: FakeOpenAI
+) -> None:
+    settings = llm_settings.model_copy(
+        update={"llm_max_concurrency": 1, "llm_embedding_batch_size": 1}
+    )
+    server.responses += [embeddings_response, error(400, "invalid_request_error")]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(settings, server, http, cache=None)
+        with track_usage() as uso, pytest.raises(LLMRequestError):
+            await gw.embed(["abc", "de"])
+
+    [call] = uso.calls
+    assert (call.input_tokens, call.attempts, call.error) == (3, 2, "LLMRequestError")
+
+
+@pytest.mark.parametrize("indices", [[1, 1], [0, 2], [-1, 0]])
+async def test_embed_rejeita_indices_fora_de_0_a_n_sem_gravar_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI, cache: InMemoryLLMCache, indices: list[int]
+) -> None:
+    def trocado(_request: httpx2.Request) -> httpx2.Response:
+        data = [
+            {"object": "embedding", "index": i, "embedding": [float(k)] * DIMS}
+            for k, i in enumerate(indices)
+        ]
+        return httpx2.Response(
+            200,
+            json={
+                "object": "list",
+                "data": data,
+                "model": EMBEDDING,
+                "usage": {"prompt_tokens": 2, "total_tokens": 2},
+            },
+        )
+
+    server.responses += [trocado, embeddings_response]
+
+    with pytest.raises(LLMSchemaError):
+        await gateway.embed(["a", "bb"])
+    result = await gateway.embed(["a", "bb"])
+
+    assert len(server.requests) == 2  # nada foi para o cache na resposta inválida
+    assert [v[0] for v in result.vectors] == [1.0, 2.0]
