@@ -9,9 +9,12 @@
 - Loggers de cliente HTTP (httpx) só a partir de WARNING: em INFO logam a URL completa.
 - Protocolo do driver Neo4j (`neo4j.io`) só a partir de WARNING, mesmo com a aplicação em
   DEBUG: em DEBUG ele escreve cada `RUN` com os parâmetros (conteúdo de documentos).
+- Último passo antes de renderizar: `mask_pii` troca CPF/CNPJ por `<cpf>`/`<cnpj>` em qualquer
+  valor (inclusive aninhado) e esconde campos sensíveis pelo nome (senha, token, cpf...).
 """
 
 import logging
+import re
 import sys
 import traceback
 from types import TracebackType
@@ -20,6 +23,8 @@ from typing import Any
 import structlog
 from structlog.typing import EventDict, Processor, WrappedLogger
 
+from irpf_ai.core.security import CNPJ_MASK, CPF_MASK, mascarar_pii
+
 # Logs de acesso são emitidos pelo nosso middleware (com request_id e duração).
 _SILENCED_LOGGERS = ("uvicorn.access",)
 _PROPAGATED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
@@ -27,6 +32,15 @@ _PROPAGATED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 # do Neo4j loga os parâmetros de cada consulta em DEBUG. Todos só a partir de WARNING.
 _QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "neo4j.io")
 _MAX_FRAMES = 15
+_MAX_DEPTH = 8
+REDACTED = "***"
+# Nome de campo que denuncia segredo ou documento: valor inteiro é escondido.
+_SENSITIVE_KEY = re.compile(
+    r"^(cpf|cnpj|senha|password|passwd|secret|token|authorization|cookie|api_?key)$"
+    r"|^(cpf|cnpj)_"
+    r"|_(cpf|cnpj|senha|password|secret|token|key)$",
+    re.IGNORECASE,
+)
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
 
@@ -56,6 +70,38 @@ def safe_exception_info(
     return event_dict
 
 
+def _sanitize(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        return mascarar_pii(value)
+    if value is None or isinstance(value, bool | float):
+        return value
+    if isinstance(value, int):
+        digitos = len(str(abs(value)))
+        return CPF_MASK if digitos == 11 else CNPJ_MASK if digitos == 14 else value
+    if depth >= _MAX_DEPTH:
+        return "<...>"
+    if isinstance(value, dict):
+        return {
+            key: REDACTED
+            if isinstance(key, str) and _SENSITIVE_KEY.search(key)
+            else _sanitize(item, depth + 1)
+            for key, item in value.items()
+        }
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_sanitize(item, depth + 1) for item in value]
+    # Objetos (modelos, UUID, datas...) viram texto mascarado: o renderer usaria str/repr.
+    return mascarar_pii(str(value))
+
+
+def mask_pii(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -> EventDict:
+    """Mascara CPF/CNPJ e campos sensíveis em todo o evento (chaves `_*` são internas)."""
+    for key, value in event_dict.items():
+        if key.startswith("_"):
+            continue
+        event_dict[key] = REDACTED if _SENSITIVE_KEY.search(key) else _sanitize(value)
+    return event_dict
+
+
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -64,6 +110,7 @@ def _shared_processors() -> list[Processor]:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         safe_exception_info,
+        mask_pii,
     ]
 
 

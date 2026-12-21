@@ -19,11 +19,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from irpf_ai.api.errors import error_response
 from irpf_ai.core.logging import get_logger
+from irpf_ai.core.security import parece_documento
 
 REQUEST_ID_HEADER = "X-Request-ID"
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
-# 11+ dígitos, com ou sem separadores: CPF (11), CNPJ (14), telefone etc. Na dúvida, descarta.
-_DOCUMENT_LIKE = re.compile(r"\d(?:[._-]?\d){10,}")
 _UNMATCHED_ROUTE = "<sem rota>"
 
 log = get_logger(__name__)
@@ -37,7 +36,8 @@ def _incoming_request_id(scope: Scope) -> str | None:
     for name, value in scope.get("headers", ()):
         if name == b"x-request-id":
             candidate = bytes(value).decode("latin-1")
-            if _VALID_REQUEST_ID.fullmatch(candidate) and not _DOCUMENT_LIKE.search(candidate):
+            # 11+ dígitos (CPF, CNPJ, telefone...), com ou sem separadores: descarta.
+            if _VALID_REQUEST_ID.fullmatch(candidate) and not parece_documento(candidate):
                 return candidate
             return None
     return None
