@@ -42,7 +42,7 @@ ficarem prontos e o schema ser conferido (ADR 0001, seção 6).
 | Ambiente      | Desde      | Observação |
 |---------------|------------|------------|
 | `development` | 21/12/2026 | rodou no redeploy: `schema_inicial` aplicada, índices vetoriais conferidos |
-| `staging`     | 21/12/2026 | vale a partir da primeira promoção (a imagem no ar é anterior ao #4) |
+| `staging`     | 21/12/2026 | rodou na promoção #42: `schema_inicial` aplicada; `/health` e `/ready` 200 |
 | `production`  | 21/12/2026 | só configuração, sem deploy, com OK do Maestro; roda na primeira promoção para `main` |
 
 Para ver o estado sem alterar nada: `railway ssh -e <ambiente> -s api -- python -m
