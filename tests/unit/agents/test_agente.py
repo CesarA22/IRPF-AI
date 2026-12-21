@@ -552,3 +552,47 @@ async def test_limite_por_tipo_nao_e_conferido_pelo_total_de_ativos(settings: Se
         assert (r.abstained, r.abstention_reason, r.confidence) == (True, "nao_sustentada", 0.0)
         assert "não tenho uma métrica de imóveis para aplicar esse limite" in r.answer
         assert r.claims == []
+
+
+# ---------------------------------------------------------------------- cache x versão (#52)
+
+
+async def test_cache_gravado_por_outro_build_nao_e_servido(settings: Settings) -> None:
+    redis = RedisFalso()
+    antigo = settings.model_copy(update={"git_commit": "build-antigo"})
+    novo = settings.model_copy(update={"git_commit": "build-novo"})
+    a = agente(antigo, cache=CacheRespostas(redis, ttl_s=60))
+    resultado(await rodar(a, requisicao(rid="r1")))
+    await a.aguardar_segundo_plano()
+    ferramenta = FerramentaFalsa()
+    b = agente(novo, ferramenta=ferramenta, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(b, requisicao(rid="r2")))
+
+    assert not r.cache.hit
+    assert ferramenta.chamadas == 1
+
+
+async def test_entrada_de_versao_anterior_do_agente_nao_e_servida(settings: Settings) -> None:
+    """Mesmo com a chave casando, resultado gravado por outra versão do agente é ignorado."""
+    from irpf_ai.agents.answer import cache as cache_respostas
+    from irpf_ai.agents.answer.cache import EntradaCache
+
+    redis = RedisFalso()
+    ag = agente(settings, cache=CacheRespostas(redis, ttl_s=60))
+    primeira = resultado(await rodar(ag, requisicao(rid="r1")))
+    await ag.aguardar_segundo_plano()
+    [chave] = redis.dados
+    velha = primeira.model_copy(update={"agent_version": "respostas-0.1"})
+    redis.dados[chave] = EntradaCache(request_id="r0", result=velha,
+                                      build=settings.git_commit).model_dump_json().encode()  # fmt: skip
+    ferramenta = FerramentaFalsa()
+    ag2 = agente(settings, ferramenta=ferramenta, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag2, requisicao(rid="r2")))
+
+    assert not r.cache.hit
+    assert ferramenta.chamadas == 1
+    assert cache_respostas.chave("p", versao_carga="v", agent_version="a", prompt_versions={},
+                                 build="x") != cache_respostas.chave(
+        "p", versao_carga="v", agent_version="a", prompt_versions={}, build="y")  # fmt: skip

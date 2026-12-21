@@ -71,7 +71,9 @@ from irpf_ai.core.security import pseudonimizar_texto
 
 log = get_logger("irpf_ai.agents.answer")
 
-AGENT_VERSION = "respostas-0.1"
+# Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
+# do cache, então um deploy nunca serve resposta gravada por código anterior.
+AGENT_VERSION = "respostas-0.2"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -176,6 +178,9 @@ class AgenteRespostas:
                 # O limiar vale na hora de servir, não só na de gravar: se subiu, recalcula.
                 if (
                     entrada is not None
+                    # Segunda barreira: só serve o que ESTE código e ESTE build gravaram.
+                    and entrada.result.agent_version == AGENT_VERSION
+                    and entrada.build == self._settings.git_commit
                     and not entrada.result.abstained
                     and entrada.result.confidence >= self._settings.agent_confidence_threshold
                 ):
@@ -236,7 +241,9 @@ class AgenteRespostas:
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
         if not result.abstained and chave is not None and self._cache is not None:
-            entrada = EntradaCache(request_id=request.request_id, result=result)
+            entrada = EntradaCache(
+                request_id=request.request_id, result=result, build=self._settings.git_commit
+            )
             self._em_segundo_plano(self._cache.gravar(chave, entrada))
         async for evento in self._emitir(result):
             yield evento
@@ -471,7 +478,11 @@ class AgenteRespostas:
         if versao_carga is None:
             return None
         return cache_respostas.chave(
-            pergunta, versao_carga=versao_carga, agent_version=AGENT_VERSION, prompt_versions={}
+            pergunta,
+            versao_carga=versao_carga,
+            agent_version=AGENT_VERSION,
+            prompt_versions={},
+            build=self._settings.git_commit,
         )
 
     async def _ler_versao_carga(self) -> str | None:
