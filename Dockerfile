@@ -13,12 +13,12 @@ WORKDIR /app
 
 # Camada de dependências (só muda quando o lock muda).
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-default-groups --no-install-project
 
 # Camada do projeto.
 COPY README.md ./
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-default-groups --no-editable
 
 # ---------- runtime: só o venv, usuário não root
 FROM python:3.12-slim AS runtime
