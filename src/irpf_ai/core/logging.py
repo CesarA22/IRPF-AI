@@ -7,6 +7,8 @@
   arquivo:linha:função). Nunca mensagem nem variáveis locais: ambas podem carregar CPF,
   valores ou trechos de documento.
 - Loggers de cliente HTTP (httpx) só a partir de WARNING: em INFO logam a URL completa.
+- Protocolo do driver Neo4j (`neo4j.io`) só a partir de WARNING, mesmo com a aplicação em
+  DEBUG: em DEBUG ele escreve cada `RUN` com os parâmetros (conteúdo de documentos).
 """
 
 import logging
@@ -21,8 +23,9 @@ from structlog.typing import EventDict, Processor, WrappedLogger
 # Logs de acesso são emitidos pelo nosso middleware (com request_id e duração).
 _SILENCED_LOGGERS = ("uvicorn.access",)
 _PROPAGATED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
-# Clientes HTTP logam a URL completa em INFO (path/query podem carregar dados): só WARNING+.
-_QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2")
+# Clientes HTTP logam a URL completa em INFO (path/query podem carregar dados); o protocolo
+# do Neo4j loga os parâmetros de cada consulta em DEBUG. Todos só a partir de WARNING.
+_QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "neo4j.io")
 _MAX_FRAMES = 15
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
