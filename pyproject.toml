@@ -49,6 +49,8 @@ ban-relative-imports = "all"
 
 [tool.ruff.format]
 docstring-code-format = true
+# Blocos de código em Markdown (ADRs, docs) são ilustrativos: não formatar.
+exclude = ["*.md"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
