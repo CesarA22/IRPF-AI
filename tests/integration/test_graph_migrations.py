@@ -7,11 +7,13 @@ from neo4j import AsyncManagedTransaction
 from neo4j.exceptions import ClientError, ConstraintError
 
 from irpf_ai.core.config import Settings
+from irpf_ai.core.logging import configure_logging
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import (
     MIGRATIONS,
     MigrationChecksumError,
     MigrationContext,
+    MigrationSchemaError,
     apply_migrations,
     migration_status,
 )
@@ -152,3 +154,42 @@ async def test_leitura_recusa_escrita(graph: GraphClient) -> None:
 
     records = await graph.read("MATCH (n:Dossie) RETURN count(n) AS c")
     assert records[0]["c"] == 0
+
+
+# ------------------------------------------------- revisão do #26
+
+
+async def test_status_em_banco_vazio_so_le(graph: GraphClient) -> None:
+    status = await migration_status(graph, CTX)
+
+    assert [s.applied for s in status] == [False] * len(MIGRATIONS)
+    constraints = await graph.read("SHOW CONSTRAINTS YIELD name RETURN name")
+    assert constraints == []
+
+
+async def test_retomada_com_dimensao_divergente_falha_e_nao_registra(graph: GraphClient) -> None:
+    # Simula uma execução interrompida com outra dimensão: só o primeiro índice vetorial existe.
+    await graph.write(
+        "CREATE VECTOR INDEX trecho_embedding IF NOT EXISTS FOR (n:Trecho) ON (n.embedding) "
+        "OPTIONS {indexConfig: {`vector.dimensions`: 768, `vector.similarity_function`: 'cosine'}}"
+    )
+
+    for _ in range(2):  # a execução seguinte também falha, em vez de registrar
+        with pytest.raises(MigrationSchemaError, match="trecho_embedding: 768 dimensões"):
+            await apply_migrations(graph, CTX)
+    assert await graph.read("MATCH (m:SchemaMigration) RETURN m") == []
+
+
+async def test_debug_nao_escreve_parametros_das_consultas(
+    graph: GraphClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(level="DEBUG", json_logs=True)
+    marcador = "marcador-sintetico-de-parametro"
+    try:
+        records = await graph.read("RETURN $texto AS texto", {"texto": marcador})
+        out = capsys.readouterr().out
+    finally:
+        configure_logging()  # volta ao INFO: o teardown dos containers não loga em DEBUG
+
+    assert records[0]["texto"] == marcador
+    assert marcador not in out

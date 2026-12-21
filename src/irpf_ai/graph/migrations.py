@@ -4,6 +4,10 @@ Cada migração é uma lista de comandos de schema (`CREATE ... IF NOT EXISTS`).
 aplicada vira um nó `(:SchemaMigration {version, name, checksum, applied_at})`.
 
 - Rodar de novo não faz nada (as já aplicadas são puladas, e os comandos são idempotentes).
+- A versão só é registrada depois de os índices ficarem prontos (`db.awaitIndexes`) e de a
+  verificação da migração conferir o schema efetivo. Uma execução interrompida (timeout,
+  queda) não registra nada e é refeita por inteiro na próxima.
+- `migration_status` só lê: não cria nada no schema.
 - Editar uma migração já aplicada é erro (o checksum muda): crie uma nova versão.
 - O checksum inclui os parâmetros (ex.: dimensão dos vetores). Mudar
   `OPENAI_EMBEDDING_DIMENSIONS` com o índice já criado exige migração nova, que derruba e
@@ -14,17 +18,38 @@ Labels, chaves e índices estão documentados em `docs/adr/0001-modelo-do-grafo.
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, LiteralString
+from typing import Any, LiteralString, Protocol
+
+from neo4j import Record
 
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
-from irpf_ai.graph.client import GraphClient
 
 log = get_logger(__name__)
 
 AWAIT_INDEXES_TIMEOUT_S = 300
+
+
+class SchemaClient(Protocol):
+    """O que as migrações usam do `GraphClient` (permite testar falhas com um cliente falso)."""
+
+    async def read(
+        self,
+        cypher: LiteralString,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> list[Record]: ...
+
+    async def write(
+        self,
+        cypher: LiteralString,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> list[Record]: ...
 
 
 @dataclass(frozen=True)
@@ -42,11 +67,20 @@ class MigrationContext:
         return cls(embedding_dimensions=settings.openai_embedding_dimensions)
 
 
+Verify = Callable[[SchemaClient, MigrationContext], Awaitable[None]]
+
+
+async def _sem_verificacao(_client: SchemaClient, _ctx: MigrationContext) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
     name: str
     build: Callable[[MigrationContext], Sequence[Statement]]
+    # Confere o schema efetivo antes de registrar a versão (`IF NOT EXISTS` não compara opções).
+    verify: Verify = _sem_verificacao
 
     def statements(self, ctx: MigrationContext) -> list[Statement]:
         return list(self.build(ctx))
@@ -67,6 +101,10 @@ class MigrationStatus:
 
 class MigrationChecksumError(RuntimeError):
     """Uma migração já aplicada foi alterada depois de aplicada."""
+
+
+class MigrationSchemaError(RuntimeError):
+    """O schema efetivo não bate com o que a migração pede (ex.: dimensão de índice vetorial)."""
 
 
 def _s(cypher: LiteralString, **params: Any) -> Statement:
@@ -184,7 +222,45 @@ def _m0001_schema_inicial(ctx: MigrationContext) -> list[Statement]:
     ]
 
 
-MIGRATIONS: tuple[Migration, ...] = (Migration(1, "schema_inicial", _m0001_schema_inicial),)
+VECTOR_INDEXES = ("trecho_embedding", "tipo_documento_embedding", "tipo_item_embedding")
+
+
+async def _verificar_vetoriais(client: SchemaClient, ctx: MigrationContext) -> None:
+    """Dimensão e similaridade efetivas dos índices vetoriais.
+
+    `CREATE ... IF NOT EXISTS` compara só o nome: um índice criado antes com outra dimensão
+    (execução interrompida e retomada com outro `OPENAI_EMBEDDING_DIMENSIONS`) seria mantido
+    em silêncio.
+    """
+    records = await client.read(
+        "SHOW INDEXES YIELD name, type, options WHERE name IN $names RETURN name, type, options",
+        {"names": list(VECTOR_INDEXES)},
+    )
+    encontrados = {str(r["name"]): r for r in records}
+    problemas: list[str] = []
+    for name in VECTOR_INDEXES:
+        record = encontrados.get(name)
+        if record is None or record["type"] != "VECTOR":
+            problemas.append(f"{name}: ausente ou não vetorial")
+            continue
+        config = (record["options"] or {}).get("indexConfig", {})
+        dimensoes = config.get("vector.dimensions")
+        similaridade = str(config.get("vector.similarity_function", "")).lower()
+        if dimensoes != ctx.embedding_dimensions:
+            problemas.append(f"{name}: {dimensoes} dimensões, esperado {ctx.embedding_dimensions}")
+        if similaridade != "cosine":
+            problemas.append(f"{name}: similaridade {similaridade}, esperado cosine")
+    if problemas:
+        msg = (
+            "índices vetoriais não batem com a migração (derrube-os ou crie uma migração "
+            "nova): " + "; ".join(problemas)
+        )
+        raise MigrationSchemaError(msg)
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, "schema_inicial", _m0001_schema_inicial, verify=_verificar_vetoriais),
+)
 
 
 # ------------------------------------------------------------------ execução
@@ -202,7 +278,7 @@ def _validate(migrations: Sequence[Migration]) -> None:
         raise ValueError(msg)
 
 
-async def _applied(client: GraphClient) -> dict[int, str]:
+async def _applied(client: SchemaClient) -> dict[int, str]:
     records = await client.read(
         "MATCH (m:SchemaMigration) RETURN m.version AS version, m.checksum AS checksum"
     )
@@ -210,17 +286,17 @@ async def _applied(client: GraphClient) -> dict[int, str]:
 
 
 async def migration_status(
-    client: GraphClient,
+    client: SchemaClient,
     ctx: MigrationContext,
     migrations: Sequence[Migration] = MIGRATIONS,
 ) -> list[MigrationStatus]:
-    await client.write(_BOOTSTRAP)
+    """Só leitura: em banco vazio, tudo aparece pendente e o schema não muda."""
     applied = await _applied(client)
     return [MigrationStatus(m.version, m.name, m.version in applied) for m in migrations]
 
 
 async def apply_migrations(
-    client: GraphClient,
+    client: SchemaClient,
     ctx: MigrationContext,
     migrations: Sequence[Migration] = MIGRATIONS,
 ) -> list[int]:
@@ -246,6 +322,14 @@ async def apply_migrations(
         # Comando de schema não pode dividir transação com escrita: um por transação.
         for statement in migration.statements(ctx):
             await client.write(statement.cypher, statement.params)
+        # Registrar só com os índices prontos e o schema conferido: se a espera estourar ou a
+        # verificação falhar, nada é registrado e a próxima execução refaz a migração.
+        await client.write(
+            "CALL db.awaitIndexes($timeout)",
+            {"timeout": AWAIT_INDEXES_TIMEOUT_S},
+            timeout_s=AWAIT_INDEXES_TIMEOUT_S + 10,
+        )
+        await migration.verify(client, ctx)
         await client.write(
             "MERGE (m:SchemaMigration {version: $version}) "
             "ON CREATE SET m.name = $name, m.checksum = $checksum, m.applied_at = datetime()",
@@ -257,11 +341,5 @@ async def apply_migrations(
         )
         done.append(migration.version)
 
-    if done:
-        await client.write(
-            "CALL db.awaitIndexes($timeout)",
-            {"timeout": AWAIT_INDEXES_TIMEOUT_S},
-            timeout_s=AWAIT_INDEXES_TIMEOUT_S + 10,
-        )
     log.info("migracoes_ok", aplicadas=done, total=len(migrations))
     return done

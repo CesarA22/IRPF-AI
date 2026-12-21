@@ -108,12 +108,16 @@ segundo índice full-text (`standard-no-stop-words`) na mesma propriedade, por m
 ### 6. Migrações
 
 - Código em `src/irpf_ai/graph/migrations.py`; execução com
-  `uv run python -m irpf_ai.graph.migrate` (`--status` só lista). No Railway, roda como
-  pre-deploy da `api`. `NEO4J_MIGRATE_ON_STARTUP=true` também aplica no startup, sem derrubar
-  a API se falhar.
+  `uv run python -m irpf_ai.graph.migrate` (`--status` só lê, não cria nada no schema). No
+  Railway, roda como pre-deploy da `api`. `NEO4J_MIGRATE_ON_STARTUP=true` também aplica no
+  startup, sem derrubar a API se falhar.
 - Cada migração é uma lista de comandos `CREATE ... IF NOT EXISTS` com nome explícito, um por
   transação. A aplicada vira `(:SchemaMigration {version, name, checksum, applied_at})`, com
   `version` única. Rodar de novo não faz nada.
+- A versão só é registrada depois de `db.awaitIndexes` e da verificação do schema efetivo (a
+  0001 confere dimensão e similaridade dos índices vetoriais com `SHOW INDEXES`, porque
+  `IF NOT EXISTS` compara só o nome). Execução interrompida não registra nada e é refeita na
+  próxima; schema divergente falha com `MigrationSchemaError`.
 - O checksum cobre comandos e parâmetros. **Editar uma migração aplicada é erro**: crie uma
   versão nova. Mudar a dimensão dos vetores exige migração nova, que derruba e recria os
   índices vetoriais, e recarga dos embeddings.
