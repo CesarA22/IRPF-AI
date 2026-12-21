@@ -88,9 +88,9 @@ async def test_resolvedor_monta_um_ramo_por_label_e_chaves_por_parametro() -> No
     leitor = LeitorFalso(
         [
             {"label": "TipoItem", "chave": "TI-X", "status": "proposto", "origem": "llm",
-             "props": {"codigo": "TI-X", "nome": "X", "descricao": None}},
+             "props": [["codigo", "TI-X"], ["nome", "X"], ["descricao", None]]},
             {"label": "Trecho", "chave": "t1", "status": "aprovado", "origem": "manual",
-             "props": {"id": "t1", "texto": "texto do trecho"}},
+             "props": [["id", "t1"], ["texto", "texto do trecho"]]},
         ]
     )  # fmt: skip
 
@@ -100,7 +100,11 @@ async def test_resolvedor_monta_um_ramo_por_label_e_chaves_por_parametro() -> No
 
     [(cypher, params, _)] = leitor.chamadas
     assert cypher.count("UNION ALL") == 1
-    assert params == {"k0": ["TI-X"], "k1": ["t1"]}
+    assert params == {
+        "k0": ["TI-X"], "p0": ["codigo", "nome", "natureza", "descricao"],
+        "k1": ["t1"], "p1": ["id", "texto"],
+    }  # fmt: skip
+    assert "embedding" not in params["p1"]
     assert "TI-X" not in cypher  # chave só por parâmetro
     assert itens["TipoItem:TI-X"].status == "proposto"
     assert itens["TipoItem:TI-X"].props == {"codigo": "TI-X", "nome": "X"}  # None some

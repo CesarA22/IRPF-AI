@@ -138,7 +138,6 @@ class ContextItem(_Modelo):
 
 def _ramo(label: str, indice: int) -> str:
     rotulo = ROTULOS[label]
-    projecao = ", ".join(f".{p}" for p in rotulo.propriedades)
     if rotulo.grafo == "normativo":
         # Sem status no Grafo 1 = ainda não aprovado: conta como proposto (sinalizado), nunca
         # como "sem ciclo de aprovação" (None), que é só do Grafo 2 e de `Consulta:<n>`.
@@ -148,7 +147,10 @@ def _ramo(label: str, indice: int) -> str:
         status = "null AS status, null AS origem"
     return (
         f"UNWIND $k{indice} AS k MATCH (n:{label} {{{rotulo.chave}: k}}) "
-        f"RETURN '{label}' AS label, k AS chave, {status}, n {{{projecao}}} AS props"
+        f"RETURN '{label}' AS label, k AS chave, {status}, "
+        # Só as chaves que o nó tem, filtradas pela whitelist: sem aviso de propriedade
+        # inexistente no log do driver e sem trazer `embedding`.
+        f"[p IN keys(n) WHERE p IN $p{indice} | [p, n[p]]] AS props"
     )
 
 
@@ -170,12 +172,15 @@ async def resolver_refs(
         return {}
     labels = sorted(por_label)
     cypher = " UNION ALL ".join(_ramo(label, i) for i, label in enumerate(labels))
-    params = {f"k{i}": sorted(por_label[label], key=str) for i, label in enumerate(labels)}
+    params: dict[str, list[str | int]] = {}
+    for i, label in enumerate(labels):
+        params[f"k{i}"] = sorted(por_label[label], key=str)
+        params[f"p{i}"] = list(ROTULOS[label].propriedades)
     registros = await grafo.read(cypher, params, timeout_s=timeout_s)
     itens: dict[str, ContextItem] = {}
     for r in registros:
         ref = make_ref(r["label"], r["chave"])
-        props = {k: para_json(v) for k, v in (r["props"] or {}).items() if v is not None}
+        props = {str(k): para_json(v) for k, v in (r["props"] or []) if v is not None}
         texto = props.get("texto")
         itens[ref] = ContextItem(
             ref=ref,
