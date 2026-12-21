@@ -15,6 +15,7 @@ from irpf_ai.agents.contract import (
     DoneEvent,
     ErrorEvent,
     ModelUsage,
+    QueryRun,
     Tabela,
     UsageSummary,
 )
@@ -61,7 +62,10 @@ def test_resultado_valido_faz_ida_e_volta_em_json() -> None:
                 citacoes_por_linha=[["TipoItem:01-11"]],
             )
         ],
-        usage=UsageSummary.of([ModelUsage(model="m", calls=2, input_tokens=10, output_tokens=5)]),
+        usage=UsageSummary.of(
+            [ModelUsage(model="m", calls=2, input_tokens=10, output_tokens=5, cost_usd=0.001)]
+        ),
+        cost_usd=0.001,
     )
 
     assert AnswerResult.model_validate_json(resultado.model_dump_json()) == resultado
@@ -114,6 +118,30 @@ def test_totais_de_usage_conferem() -> None:
     assert UsageSummary.of(modelos).calls == 3
     with pytest.raises(ValidationError, match="não batem"):
         UsageSummary(by_model=modelos, calls=1)
+
+
+def test_custo_desconhecido_nao_vira_zero() -> None:
+    sem_preco = UsageSummary.of([ModelUsage(model="sem-preco", calls=1, input_tokens=5)])
+
+    assert _resultado(usage=sem_preco, cost_usd=None).cost_usd is None
+    with pytest.raises(ValidationError, match="não tem preço"):
+        _resultado(usage=sem_preco, cost_usd=0.0)
+
+
+def test_consulta_registra_filtros_e_derivacao_em_codigo() -> None:
+    consulta = QueryRun(
+        ref="Consulta:1",
+        rota="ferramenta",
+        ferramenta="documentos_exigidos",
+        cypher="MATCH (t:TipoItem) RETURN t.codigo AS codigo",
+        filtros={"termo_sem_acento": "imovel"},
+        derivacao="casamento de termo sem acento em código",
+        linhas=1,
+        latency_ms=12.5,
+    )
+
+    resultado = _resultado(queries=[consulta])
+    assert AnswerResult.model_validate_json(resultado.model_dump_json()) == resultado
 
 
 def test_ref_precisa_ter_label_e_chave() -> None:

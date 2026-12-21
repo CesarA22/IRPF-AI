@@ -109,13 +109,20 @@ class Tabela(_Model):
 
 
 class QueryRun(_Model):
-    """Consulta executada no grafo (`Consulta:<n>`). Parâmetros nunca levam CPF em claro."""
+    """Consulta executada no grafo (`Consulta:<n>`). Parâmetros nunca levam CPF em claro.
+
+    `filtros` e `derivacao` registram o que a ferramenta fez em código depois do Cypher
+    (ex.: casar termo sem acento, calcular métricas em `checks/`), para a auditoria guardar
+    o que de fato fundamentou as linhas.
+    """
 
     ref: Ref
     rota: Route
     ferramenta: str | None = None
     cypher: str
     params: dict[str, JsonValue] = Field(default_factory=dict)
+    filtros: dict[str, JsonValue] = Field(default_factory=dict)
+    derivacao: str | None = None
     linhas: Count
     truncado: bool = False
     latency_ms: NonNegative
@@ -190,7 +197,9 @@ class AnswerResult(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
     route: list[Route] = Field(default_factory=list)  # mais de uma quando rodam em paralelo
     usage: UsageSummary = Field(default_factory=UsageSummary)
-    cost_usd: NonNegative = 0.0  # desta requisição (em hit de cache, só a leitura)
+    # Desta requisição (em hit de cache, só a leitura). None: algum modelo sem preço; um
+    # custo desconhecido nunca vira zero na auditoria nem nos evals.
+    cost_usd: NonNegative | None = 0.0
     latency_ms: dict[str, NonNegative] = Field(default_factory=dict)  # por etapa
     prompt_versions: dict[str, str] = Field(default_factory=dict)  # id do prompt -> versão
     versao_carga: str | None = None
@@ -203,6 +212,9 @@ class AnswerResult(_Model):
     def _invariantes(self) -> Self:
         if self.abstained != (self.abstention_reason is not None):
             msg = "abstained e abstention_reason precisam andar juntos"
+            raise ValueError(msg)
+        if self.cost_usd is not None and any(m.cost_usd is None for m in self.usage.by_model):
+            msg = "cost_usd precisa ser None quando algum modelo não tem preço"
             raise ValueError(msg)
         if not self.abstained and not self.claims:
             msg = "resposta sem abstenção precisa de ao menos uma afirmação citada"
