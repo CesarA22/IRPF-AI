@@ -539,3 +539,16 @@ async def test_limite_sem_coluna_para_conferir_abstem(settings: Settings) -> Non
     r = resultado(await rodar(_agente_ranking(settings),
                               requisicao("Ranking de complexidade de quem tem mais de 7 coisas")))  # fmt: skip
     assert r.abstention_reason == "nao_sustentada"
+
+
+async def test_limite_por_tipo_nao_e_conferido_pelo_total_de_ativos(settings: Settings) -> None:
+    # Caso misto do review: cada dossiê tem 1 imóvel mas 2 ou 3 ativos no total. "Pelo menos 2
+    # imóveis" não pode passar medido pelo total de ativos: sem coluna, abstém.
+    for pergunta in ("Ranking de complexidade de quem tem pelo menos 2 imóveis",
+                     # A pergunta do review do Lince (rodada 3 do #52).
+                     "os 2 contribuintes mais complexos com pelo menos 2 imóveis"):  # fmt: skip
+        r = resultado(await rodar(_agente_ranking(settings), requisicao(pergunta)))
+
+        assert (r.abstained, r.abstention_reason, r.confidence) == (True, "nao_sustentada", 0.0)
+        assert "não tenho uma métrica de imóveis para aplicar esse limite" in r.answer
+        assert r.claims == []

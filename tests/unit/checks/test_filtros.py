@@ -13,7 +13,9 @@ from irpf_ai.checks.filtros import conferir, extrair_filtros, numeral, quantific
         ("quem tem mais do que vinte e cinco itens?", ">", 25, ("n_ativos_passivos", "n_itens")),
         ("dossiês com volume acima de R$ 1,5 milhão", ">", 1_500_000, ("volume_patrimonial",)),
         ("acima de 500 mil reais", ">", 500_000, ("volume_patrimonial",)),
-        ("quem tem pelo menos dois imóveis?", ">=", 2, ("n_ativos",)),
+        ("quem tem pelo menos dois imóveis?", ">=", 2, ()),  # por tipo: sem métrica (#52)
+        ("os 2 mais complexos com pelo menos 2 imóveis", ">=", 2, ()),
+        ("mais de 3 contas", ">", 3, ()),
         ("no mínimo cem itens no exterior", ">=", 100, ("n_itens_exterior",)),
         ("quem tem menos de 2 ativos?", "<", 2, ("n_ativos",)),
         ("menos que uma dívida", "<", 1, ("n_passivos",)),
@@ -78,3 +80,15 @@ def test_conferir_aponta_violacoes_e_coluna_ausente() -> None:
     assert (sem.coluna, sem.ok) == (None, False)
     assert not conferir(extrair_filtros("acima de 1 milhão de reais"),
                         [{"volume_patrimonial": "999999.99"}])[0].ok  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "substantivo"),
+    [("pelo menos 2 imóveis", "imóveis"), ("mais de 3 contas", "contas"),
+     ("mais de 1 ação", "ações"), ("menos de 2 participações", "participações")],
+)  # fmt: skip
+def test_substantivo_sem_metrica_nunca_e_aproximado(pergunta: str, substantivo: str) -> None:
+    [filtro] = extrair_filtros(pergunta)
+    assert (filtro.colunas, filtro.substantivo) == ((), substantivo)
+    [c] = conferir([filtro], [{"dossie": "A", "n_ativos": 9, "n_ativos_passivos": 9}])
+    assert (c.coluna, c.ok) == (None, False)  # nem n_ativos nem n_ativos_passivos servem

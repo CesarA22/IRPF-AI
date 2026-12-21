@@ -56,8 +56,17 @@ _FILTRO = re.compile(
 _QUANTIFICADOR = re.compile(rf"\b(?P<op>{_COMPARADOR})\b\s+(?P<seguinte>\S+)")
 _ANO = re.compile(r"^(?:19|20)\d\d$")
 
-# Substantivo depois do número -> colunas das linhas que medem isso (ordem de preferência).
-# Mais específicos primeiro ("itens no exterior" antes de "itens").
+# Mapa explícito SUBSTANTIVO quantificado -> colunas das linhas que o medem (ordem de
+# preferência). Mais específicos primeiro ("itens no exterior" antes de "itens"). Substantivo
+# sem métrica própria mapeia para () e a resposta abstém: nunca se aproxima um limite de
+# "imóveis" pelo total de ativos (#52).
+_SEM_METRICA: tuple[tuple[str, str], ...] = (
+    (r"\bimove(?:is|l)\b", "imóveis"),
+    (r"\bcontas?\b", "contas"),
+    (r"\bacoes\b|\bacao\b", "ações"),
+    (r"\bquotas?\b|\bparticipac", "participações"),
+    (r"\bempresas?\b", "empresas"),
+)
 _METRICAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\bitens? no exterior|\bno exterior", ("n_itens_exterior",)),
     (r"\bjurisdi|\bpaises\b|\bpais\b", ("jurisdicoes",)),
@@ -66,7 +75,9 @@ _METRICAS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"\btipos?\b", ("diversidade_tipos",)),
     (r"\bativos? e passivos?|\bitens?\b", ("n_ativos_passivos", "n_itens")),
     (r"\bpassivos?\b|\bdividas?\b", ("n_passivos",)),
-    (r"\bativos?\b|\bbens\b|\bimoveis\b", ("n_ativos",)),
+    # Só o total de ativos. Contagem por tipo ("imóveis", "contas", "ações") não tem coluna:
+    # o limite fica sem conferência e a resposta abstém (nunca mede imóvel por total de ativos).
+    (r"\bativos?\b|\bbens\b", ("n_ativos",)),
     (r"\bdossies?\b|\bcontribuintes?\b", ("n_contribuintes",)),
     (r"\breais\b|\bvolume\b|\bpatrimoni", ("volume_patrimonial",)),
 )
@@ -77,7 +88,8 @@ class FiltroNumerico:
     trecho: str  # como aparece na pergunta (sem acento), para a trilha e a abstenção
     operador: Operador
     valor: Decimal
-    colunas: tuple[str, ...]  # vazio: a métrica não foi reconhecida (não dá para conferir)
+    colunas: tuple[str, ...]  # vazio: o substantivo não tem métrica (a resposta abstém)
+    substantivo: str = ""  # o que foi quantificado, para dizer na abstenção
 
     def satisfeito_por(self, valor: Decimal) -> bool:
         match self.operador:
@@ -133,11 +145,15 @@ def extrair_filtros(pergunta: str) -> list[FiltroNumerico]:
         if m["escala"]:
             numero *= _ESCALAS[m["escala"]]
         operador = next(op for padrao, op in _OPERADORES if re.fullmatch(padrao, m["op"]))
+        substantivo = (m["resto"].split() or ["esse item"])[0]
         if m["moeda"]:
             colunas: tuple[str, ...] = ("volume_patrimonial",)
+            substantivo = "reais"
+        elif sem := next((nome for p, nome in _SEM_METRICA if re.search(p, m["resto"])), None):
+            colunas, substantivo = (), sem
         else:
             colunas = next((c for p, c in _METRICAS if re.search(p, m["resto"])), ())
-        filtros.append(FiltroNumerico(m.group(0).strip(), operador, numero, colunas))
+        filtros.append(FiltroNumerico(m.group(0).strip(), operador, numero, colunas, substantivo))
     return filtros
 
 

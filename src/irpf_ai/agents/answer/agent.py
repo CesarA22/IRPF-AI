@@ -559,7 +559,8 @@ def _conferir_limite(
         passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=False, detalhe=detalhe)
         return passo, _Abstencao("numero_divergente", f"{_LIMITE} ({detalhe})")
     if sem_coluna:
-        detalhe = f"não dá para conferir {sem_coluna[0].filtro.trecho!r} nas linhas da resposta"
+        detalhe = (f"não tenho uma métrica de {sem_coluna[0].filtro.substantivo} para aplicar "
+                   f"esse limite ({sem_coluna[0].filtro.trecho!r})")  # fmt: skip
         passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=False, detalhe=detalhe)
         return passo, _Abstencao("nao_sustentada", f"{_LIMITE} ({detalhe})")
     passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=True,
