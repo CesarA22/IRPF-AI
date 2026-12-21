@@ -1,0 +1,123 @@
+# FUNDAMENTA manual (Dispositivo)-[:FUNDAMENTA]->(Verificacao), para a demo de 28/12.
+# Curadoria do Garimpo SEM validação do especialista: entra origem=manual, status=proposto,
+# curador=garimpo. Só fontes públicas (Receita/Perguntão); no máximo 3 por verificação.
+# V14 e V15 ficam sem vínculo: as fontes públicas coletadas não tratam da retenção sobre
+# lucros nem da tributação mínima da Lei nº 15.270/2025 para residentes (próxima carga:
+# legislação com URN LexML). O escritório aprova ou rejeita cada vínculo pelo relatório.
+vinculos:
+- verificacao: V01
+  dispositivo: rfb:perguntao-2026:q055
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=42
+  justificativa: Diz o que fazer quando a fonte pagadora não fornece o comprovante de rendimentos.
+- verificacao: V01
+  dispositivo: rfb:perguntao-2026:q057
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=43
+  justificativa: 'Penalidade da fonte pagadora que deixa de fornecer o comprovante: o informe é devido.'
+- verificacao: V02
+  dispositivo: rfb:preenchimento:manual-mir/patrimonio/eventos-do-patrimonio#atualizar-valor-do-bem
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/patrimonio/eventos-do-patrimonio
+  justificativa: 'Quando e como o valor do bem muda no ano: base para exigir o documento de atualização.'
+- verificacao: V03
+  dispositivo: rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis#carne-leao
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis
+  justificativa: 'Carnê-leão pago por DARF 0190: o valor declarado vem do DARF.'
+- verificacao: V03
+  dispositivo: rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis#imposto-complementar
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis
+  justificativa: 'Imposto complementar pago por DARF 0246: o valor declarado vem do DARF.'
+- verificacao: V03
+  dispositivo: rfb:preenchimento:manual-mir/resumo#total-do-imposto-pago
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/resumo
+  justificativa: Total do imposto pago soma os DARFs informados na declaração.
+- verificacao: V04
+  dispositivo: rfb:preenchimento:manual-mir/patrimonio/bens-financeiros#participacoes-societarias
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/patrimonio/bens-financeiros
+  justificativa: Como declarar participações societárias (quotas e ações não negociadas em bolsa).
+- verificacao: V04
+  dispositivo: rfb:perguntao-2026:q601
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=269
+  justificativa: Custo de aquisição das participações societárias na apuração do ganho de capital.
+- verificacao: V05
+  dispositivo: rfb:preenchimento:manual-mir/rendimentos/rendimentos-do-capital#renda-variavel
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/rendimentos/rendimentos-do-capital
+  justificativa: Renda variável informada mês a mês com o DARF 6015.
+- verificacao: V05
+  dispositivo: rfb:perguntao-2026:q615
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=275
+  justificativa: Ganho de capital na doação em adiantamento de legítima, pago por DARF 4600.
+- verificacao: V05
+  dispositivo: rfb:perguntao-2026:q730
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=334
+  justificativa: Prazo e código (6015) do imposto sobre ganhos líquidos em bolsa.
+- verificacao: V06
+  dispositivo: rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/doacoes-nao-dedutiveis#doacoes-em-bens-e-direitos
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pagamentos-ou-doacoes/doacoes-nao-dedutiveis
+  justificativa: Como o doador declara a doação de bens e direitos (CPF do donatário e evento no bem).
+- verificacao: V06
+  dispositivo: rfb:perguntao-2026:q466
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=216
+  justificativa: Como o doador declara doações em dinheiro, com CPF e valor do donatário.
+- verificacao: V06
+  dispositivo: rfb:perguntao-2026:q613
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=274
+  justificativa: Doação de bens acima do valor declarado caracteriza alienação sujeita a ganho de capital.
+- verificacao: V07
+  dispositivo: rfb:preenchimento:manual-mir/pessoas#titular-2
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pessoas
+  justificativa: Dados do titular recuperados da Receita e como corrigi-los.
+- verificacao: V07
+  dispositivo: rfb:preenchimento:manual-mir/pessoas#endereco-2
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pessoas
+  justificativa: Endereço como domicílio tributário e como atualizá-lo.
+- verificacao: V07
+  dispositivo: rfb:preenchimento:declaracao-pre-preenchida#informacoes-de-dependentes
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/declaracao-pre-preenchida
+  justificativa: Dependentes recuperados pela pré-preenchida, que precisam de confirmação.
+- verificacao: V08
+  dispositivo: rfb:perguntao-2026:q057
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=43
+  justificativa: 'Fonte pagadora que fornece o comprovante com inexatidão: confronto informe × fonte.'
+- verificacao: V09
+  dispositivo: rfb:preenchimento:manual-mir/patrimonio/eventos-do-patrimonio#atualizar-valor-do-bem
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/patrimonio/eventos-do-patrimonio
+  justificativa: Sem novos custos, o valor do bem fica o mesmo da declaração anterior.
+- verificacao: V09
+  dispositivo: rfb:preenchimento:manual-mir/patrimonio/bens-financeiros#participacoes-societarias
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/patrimonio/bens-financeiros
+  justificativa: Participação recuperada da declaração anterior pela pré-preenchida.
+- verificacao: V10
+  dispositivo: rfb:perguntao-2026:q064
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=45
+  justificativa: 'Cálculo e vencimentos das quotas do IRPF: base para conferir período e atraso.'
+- verificacao: V10
+  dispositivo: rfb:perguntao-2026:q271
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=142
+  justificativa: Acréscimos legais do carnê-leão pago em atraso não são compensáveis.
+- verificacao: V10
+  dispositivo: rfb:perguntao-2026:q730
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=334
+  justificativa: Prazo de pagamento e código do DARF de renda variável.
+- verificacao: V11
+  dispositivo: rfb:perguntao-2026:q087
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=53
+  justificativa: 'Quem é titular ou declarante em conjunto: define em nome de quem o documento deve estar.'
+- verificacao: V12
+  dispositivo: rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis#despesas-com-instrucao
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis
+  justificativa: Despesas com instrução comprovadas por recibos e notas fiscais.
+- verificacao: V12
+  dispositivo: rfb:perguntao-2026:q369
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=186
+  justificativa: Recibo do Receita Saúde como comprovante da despesa médica dedutível.
+- verificacao: V12
+  dispositivo: rfb:preenchimento:regimes#deducoes-legais
+  url: https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/regimes
+  justificativa: Deduções legais do regime completo, que exigem comprovação.
+- verificacao: V13
+  dispositivo: rfb:perguntao-2026:q466
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=216
+  justificativa: O doador informa nome, CPF e valor do donatário.
+- verificacao: V13
+  dispositivo: rfb:perguntao-2026:q465
+  url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=216
+  justificativa: O donatário informa a doação recebida como rendimento isento.

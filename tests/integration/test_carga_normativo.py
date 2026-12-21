@@ -152,3 +152,93 @@ def test_versao_por_fonte_reflete_o_grafo(driver: Driver, neo4j_exclusivo: Neo4j
     assert depois_a[f"normativo-unidades:{TREINO}"] == depois_b[f"normativo-unidades:{TREINO}"]
     _carregar(neo4j_exclusivo, plano_fonte(TREINO, treino, "development"))  # repetição sem mudança
     assert versoes() == depois_b
+
+
+def test_fundamenta_manual_proposto_e_idempotente(
+    driver: Driver, neo4j_exclusivo: Neo4jConn
+) -> None:
+    from irpf_ai.pipelines.fundamenta import Curadoria, plano_consulta, plano_fundamenta
+
+    curadoria = Curadoria.model_validate(
+        {
+            "vinculos": [
+                {
+                    "verificacao": "V03",
+                    "dispositivo": "rfb:q002",
+                    "url": "https://www.gov.br/receitafederal/x",
+                    "justificativa": "DARF pago comprova o valor declarado.",
+                }
+            ]
+        }
+    )
+    plano = plano_fundamenta(curadoria, "development")
+    with pytest.raises(ColisaoError, match="pré-requisito"):  # sem o dispositivo, nada entra
+        _carregar(neo4j_exclusivo, plano)
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))
+    primeira = _carregar(neo4j_exclusivo, plano)
+    segunda = _carregar(neo4j_exclusivo, plano)
+    assert primeira["contadores"]["relationships_created"] == 1
+    assert segunda["contadores"]["relationships_created"] == 0
+    # recarregar as unidades da Receita não apaga a curadoria
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))
+    linhas = _carregar(neo4j_exclusivo, plano_consulta("development"))["resultados"]["fundamenta"]
+    v03 = [x for x in linhas if x["codigo"] == "V03"]
+    assert [(x["dispositivo"], x["status"], x["curador"]) for x in v03] == [
+        ("rfb:q002", "proposto", "garimpo")
+    ]
+
+
+def test_decisao_do_escritorio_sobrevive_a_recarga(
+    driver: Driver, neo4j_exclusivo: Neo4jConn
+) -> None:
+    from irpf_ai.pipelines.fundamenta import Curadoria, plano_fundamenta
+
+    url = "https://www.gov.br/receitafederal/x"
+
+    def curadoria(just_q002: str) -> Curadoria:
+        return Curadoria.model_validate(
+            {
+                "vinculos": [
+                    {
+                        "verificacao": "V01",
+                        "dispositivo": "rfb:q001",
+                        "url": url,
+                        "justificativa": "Primeiro vínculo de V01.",
+                    },
+                    {
+                        "verificacao": "V01",
+                        "dispositivo": "rfb:q002",
+                        "url": url,
+                        "justificativa": just_q002,
+                    },
+                ]
+            }
+        )
+
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))
+    original = curadoria("Segundo vínculo de V01.")
+    _carregar(neo4j_exclusivo, plano_fundamenta(original, "development"))
+    driver.execute_query(
+        "MATCH (:Dispositivo {id: 'rfb:q001'})-[r:FUNDAMENTA]->() SET r.status = 'aprovado'"
+    )
+    driver.execute_query(
+        "MATCH (:Dispositivo {id: 'rfb:q002'})-[r:FUNDAMENTA]->() SET r.status = 'rejeitado'"
+    )
+
+    def status() -> dict[str, str]:
+        registros, _, _ = driver.execute_query(
+            "MATCH (d:Dispositivo)-[r:FUNDAMENTA]->(:Verificacao {codigo: 'V01'}) RETURN d.id AS d, r.status AS s"
+        )
+        return {r["d"]: r["s"] for r in registros}
+
+    for _ in range(2):  # mesmo YAML: decisões preservadas
+        _carregar(neo4j_exclusivo, plano_fundamenta(original, "development"))
+    assert status() == {"rfb:q001": "aprovado", "rfb:q002": "rejeitado"}
+    # mudou o conteúdo de uma linha: só ela volta a proposto (a decisão era sobre outro texto)
+    _carregar(
+        neo4j_exclusivo,
+        plano_fundamenta(curadoria("Justificativa revista do q002."), "development"),
+    )
+    assert status() == {"rfb:q001": "aprovado", "rfb:q002": "proposto"}
