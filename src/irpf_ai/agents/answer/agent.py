@@ -244,7 +244,7 @@ class AgenteRespostas:
                 passos += explicacao.passos
                 componentes |= explicacao.componentes
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
-                explicacao_omitida = not explicacao.claims
+                explicacao_omitida = explicacao.transitoria
                 confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
                 componentes["min"] = confianca
                 texto = self._texto(claims, resultado.tabelas)
@@ -252,8 +252,6 @@ class AgenteRespostas:
                     raise _Abstencao(
                         "entrada_com_pii", "os dados encontrados contêm um CPF em claro"
                     )
-            else:
-                explicacao_omitida = False
 
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = AnswerResult(
@@ -277,9 +275,10 @@ class AgenteRespostas:
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
-        # Resposta sem a explicação (LLM indisponível ou sem tempo) não vai para o cache: quando o
-        # LLM voltar, a mesma pergunta ganha a explicação.
-        cacheavel = not result.abstained and not (self._gateway is not None and explicacao_omitida)
+        # Resposta sem a explicação por causa passageira (LLM indisponível ou sem tempo) não vai
+        # para o cache: quando o LLM voltar, a mesma pergunta ganha a explicação. Frase reprovada
+        # pelas camadas 1/2 é decisão, não acaso: essa resposta pode ir.
+        cacheavel = not result.abstained and not explicacao_omitida
         if cacheavel and chave is not None and self._cache is not None:
             entrada = EntradaCache(
                 request_id=request.request_id, result=result, build=self._settings.git_commit

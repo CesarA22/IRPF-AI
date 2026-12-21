@@ -20,9 +20,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from irpf_ai.agents.contract import ClaimOut, VerificationStep
+from irpf_ai.checks.filtros import sem_acento
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import pseudonimizar_texto
 from irpf_ai.llm import LLMError, LLMGateway, Usage, load_prompt, track_usage
@@ -44,14 +45,29 @@ _TOKEN = re.compile(
     r"|\b(?:SINT-)?CT-\d+\b|\bT[ID]-[A-Z0-9-]+\b|\bV\d{2}\b|\b[A-Z]{2,}-[A-Z0-9-]+\b"
     r"|\d+(?:[.,]\d+)*"
 )
+# Número por extenso não é conferível token a token: a frase que usar um é reprovada (o prompt
+# pede algarismos, como nos fatos). "um/uma" ficam de fora por serem também artigos.
+_POR_EXTENSO = re.compile(
+    r"\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze"
+    r"|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta"
+    r"|sessenta|setenta|oitenta|noventa|cem|cento|duzent[oa]s|trezent[oa]s|mil|milhao|milhoes"
+    r"|bilhao|bilhoes|dezena|dezenas|centena|centenas|dobro|metade|triplo)\b"
+)
+# Só para DETECTAR CPF na frase (o pseudônimo gerado é descartado).
+_CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-pseudonimo-descartado")
 
 
 class _Modelo(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+# Esquemas de SAÍDA do LLM: sem `default` e sem limite de tamanho em texto, que o modo
+# estrito de structured outputs pode recusar. Os limites de texto são conferidos em código.
+MAX_FRASE = 600
+
+
 class AfirmacaoGerada(_Modelo):
-    texto: str = Field(min_length=1, max_length=600)
+    texto: str
     citacoes: list[str] = Field(min_length=1, max_length=10)
 
 
@@ -63,7 +79,7 @@ class ExplicacaoGerada(_Modelo):
 class Veredito(_Modelo):
     indice: int = Field(ge=0)
     veredito: Literal["sustentada", "parcial", "nao_sustentada"]
-    justificativa: str = Field(max_length=300)
+    justificativa: str
 
 
 class Vereditos(_Modelo):
@@ -77,6 +93,8 @@ class ResultadoExplicacao:
     componentes: dict[str, float] = field(default_factory=dict)
     usos: list[Usage] = field(default_factory=list)
     prompt_versions: dict[str, str] = field(default_factory=dict)
+    # Omitida por causa passageira (LLM indisponível, sem tempo): a resposta não vai ao cache.
+    transitoria: bool = False
 
 
 def tokens_verificaveis(texto: str) -> list[str]:
@@ -84,22 +102,23 @@ def tokens_verificaveis(texto: str) -> list[str]:
     return [t.replace("R$ ", "R$") for t in _TOKEN.findall(texto)]
 
 
-def _normalizar(texto: str) -> str:
-    return texto.replace("R$ ", "R$")
-
-
 def checar_camada_1(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> list[str]:
     """Problemas determinísticos da frase (vazio = passou)."""
     problemas = []
+    if not 1 <= len(afirmacao.texto.strip()) <= MAX_FRASE:
+        problemas.append("frase vazia ou longa demais")
     refs_contexto = {r for f in fatos for r in f.citacoes}
     if fora := [r for r in afirmacao.citacoes if r not in refs_contexto]:
         problemas.append(f"cita ref fora do contexto: {', '.join(fora[:3])}")
     if pseudonimizar_texto(afirmacao.texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("CPF em claro")
     citados = [f for f in fatos if set(f.citacoes) & set(afirmacao.citacoes)]
-    base = _normalizar(" ".join(f.texto for f in citados))
+    # Igualdade de TOKEN, não de substring: "1" não casa dentro de "10" nem "CT-00" em "CT-001".
+    base = set(tokens_verificaveis(" ".join(f.texto for f in citados)))
     if faltando := [t for t in tokens_verificaveis(afirmacao.texto) if t not in base]:
         problemas.append(f"valor ou código fora dos fatos citados: {', '.join(faltando[:3])}")
+    if extenso := _POR_EXTENSO.search(sem_acento(afirmacao.texto)):
+        problemas.append(f"número por extenso não conferível: {extenso.group(0)}")
     return problemas
 
 
@@ -120,6 +139,7 @@ async def explicar(
     resultado = ResultadoExplicacao()
     if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
         resultado.passos.append(_omitida("sem tempo no prazo da resposta"))
+        resultado.transitoria = True
         return resultado
     resultado.prompt_versions = dict(PROMPT_VERSIONS)
     with track_usage() as uso:
@@ -130,9 +150,11 @@ async def explicar(
                 await _camada_2(gateway, candidatas, fatos, restante_s, resultado)
             elif candidatas:
                 resultado.passos.append(_omitida("sem tempo para o juiz conferir o sentido"))
+                resultado.transitoria = True
         except LLMError as exc:
             log.warning("explicacao_indisponivel", error_type=type(exc).__name__)
             resultado.claims.clear()
+            resultado.transitoria = True
             resultado.passos.append(_omitida(f"serviço de IA indisponível ({type(exc).__name__})"))
     resultado.usos = list(uso.calls)
     return resultado
@@ -228,7 +250,3 @@ def _omitida(motivo: str) -> VerificationStep:
     return VerificationStep(
         camada=2, regra="explicacao", ok=True, detalhe=f"explicação omitida: {motivo}"
     )
-
-
-# Só para DETECTAR CPF na frase (o pseudônimo gerado é descartado).
-_CHAVE_DETECCAO = __import__("pydantic").SecretStr("deteccao-de-cpf-pseudonimo-descartado")

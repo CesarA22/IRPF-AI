@@ -1,3 +1,4 @@
+import json
 import time
 from typing import Any
 
@@ -59,6 +60,11 @@ def test_tokens_verificaveis() -> None:
         ("Só o CT-002 tem imóvel.", REFS[1:], "valor ou código fora dos fatos"),
         ("O imóvel aparece em 1 dossiê.", ["Dossie:CT-999"], "ref fora do contexto"),
         ("O titular 123.456.789-09 tem 1 imóvel.", REFS[1:], "CPF em claro"),
+        # Igualdade de token, não substring: "10" e "CT-00" não casam com "1" e "CT-001".
+        ("O imóvel aparece em 10 dossiês.", REFS[1:], "valor ou código fora dos fatos"),
+        ("O imóvel aparece no CT-00.", REFS[1:], "valor ou código fora dos fatos"),
+        ("O imóvel aparece em três dossiês.", REFS[1:], "número por extenso"),
+        ("O imóvel aparece em um dossiê, o CT-001.", REFS[1:], None),  # "um" é também artigo
     ],
 )  # fmt: skip
 def test_camada_1_da_prosa(texto: str, citacoes: list[str], problema: str | None) -> None:
@@ -136,3 +142,26 @@ async def test_sem_gateway_nada_muda(settings: Settings) -> None:
     assert r.prompt_versions == {}
     assert r.agent_version == AGENT_VERSION
     assert isinstance(Vereditos(vereditos=[]), Vereditos)
+
+
+async def test_frase_reprovada_pelo_juiz_vai_para_o_cache(settings: Settings) -> None:
+    """Reprovar é decisão, não acaso: a resposta só com os fatos pode ir ao cache."""
+    redis = RedisFalso()
+    fake = _fake("O imóvel é o ativo mais valioso do CT-001.", REFS[1:], "parcial")
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert len(redis.dados) == 1
+
+
+@pytest.mark.parametrize("modelo", [ExplicacaoGerada, Vereditos])
+def test_esquemas_de_saida_aceitos_no_modo_estrito(modelo: type[Any]) -> None:
+    """Sem `default` nem limite de tamanho em texto no JSON Schema estrito que o SDK envia."""
+    from openai.lib._pydantic import to_strict_json_schema
+
+    texto = json.dumps(to_strict_json_schema(modelo))
+    for proibido in ('"default"', '"minLength"', '"maxLength"'):
+        assert proibido not in texto
