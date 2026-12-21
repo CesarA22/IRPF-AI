@@ -1,0 +1,288 @@
+"""Coleta educada das páginas públicas da Receita: allowlist, robots.txt, intervalo e snapshot."""
+
+from __future__ import annotations
+
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+import structlog
+from pydantic import BaseModel
+
+from irpf_ai.pipelines.coleta.robots import Robots
+from irpf_ai.pipelines.comum import (
+    agora,
+    escrever_jsonl,
+    ler_jsonl,
+    sha256_bytes,
+    sha256_texto,
+    slugificar,
+)
+from irpf_ai.pipelines.config import ConfigColeta, ConfigFontes
+from irpf_ai.pipelines.extracao.html import limpar_pagina, links_html, normalizar_url
+
+log = structlog.get_logger(__name__)
+
+ARQUIVO_CAPTURAS = "capturas.jsonl"
+_MAX_REDIRECIONAMENTOS = 5
+
+
+class Captura(BaseModel):
+    """Registro de uma URL buscada; ``arquivo`` é relativo ao diretório do snapshot."""
+
+    url: str
+    url_final: str
+    status: int
+    content_type: str = ""
+    sha256: str = ""
+    # Hash do texto limpo: páginas com HTML diferente e mesmo conteúdo são duplicatas.
+    hash_conteudo: str = ""
+    tamanho: int = 0
+    capturado_em: datetime
+    arquivo: str = ""
+    tipo: Literal["pagina", "perguntao"]
+    profundidade: int = 0
+    duplicata_de: str | None = None
+    erro: str | None = None
+
+
+@dataclass
+class Resposta:
+    url_final: str
+    status: int
+    content_type: str
+    corpo: bytes
+
+
+@dataclass
+class Relogio:
+    agora: Callable[[], float] = time.monotonic
+    dormir: Callable[[float], None] = time.sleep
+
+
+class ForaDaPoliticaError(Exception):
+    """URL fora da allowlist ou bloqueada pelo robots.txt."""
+
+
+@dataclass
+class BuscadorEducado:
+    """Faz GET respeitando allowlist, robots.txt e intervalo mínimo por host."""
+
+    cliente: httpx.Client
+    cfg: ConfigColeta
+    relogio: Relogio = field(default_factory=Relogio)
+    _robots: dict[str, Robots] = field(default_factory=dict)
+    _ultima: dict[str, float] = field(default_factory=dict)
+    requisicoes: int = 0
+
+    def permitido_pela_politica(self, url: str) -> bool:
+        p = urlsplit(url)
+        return (
+            p.scheme == "https"
+            and p.netloc.lower() in self.cfg.hosts_permitidos
+            and p.path.startswith(self.cfg.caminho_raiz_permitido)
+        )
+
+    def _esperar(self, host: str) -> None:
+        intervalo = self.cfg.intervalo_min_s
+        robots = self._robots.get(host)
+        if robots and robots.crawl_delay:
+            intervalo = max(intervalo, robots.crawl_delay)
+        ultima = self._ultima.get(host)
+        if ultima is not None:
+            falta = intervalo - (self.relogio.agora() - ultima)
+            if falta > 0:
+                self.relogio.dormir(falta)
+        self._ultima[host] = self.relogio.agora()
+
+    def _get(self, url: str) -> httpx.Response:
+        self._esperar(urlsplit(url).netloc.lower())
+        self.requisicoes += 1
+        return self.cliente.get(url, follow_redirects=False, timeout=self.cfg.timeout_s)
+
+    def robots(self, host: str) -> Robots:
+        if host not in self._robots:
+            r = self._get(f"https://{host}/robots.txt")
+            if r.status_code >= 500:
+                # RFC 9309: servidor indisponível = tudo bloqueado.
+                self._robots[host] = Robots.interpretar(
+                    "User-agent: *\nDisallow: /", self.cfg.user_agent
+                )
+            elif r.status_code >= 400:
+                self._robots[host] = Robots.permitir_tudo()
+            else:
+                self._robots[host] = Robots.interpretar(r.text, self.cfg.user_agent)
+        return self._robots[host]
+
+    def buscar(self, url: str) -> Resposta:
+        atual = url
+        for _ in range(_MAX_REDIRECIONAMENTOS + 1):
+            if not self.permitido_pela_politica(atual):
+                raise ForaDaPoliticaError(f"fora da allowlist: {atual}")
+            if not self.robots(urlsplit(atual).netloc.lower()).permite(atual):
+                raise ForaDaPoliticaError(f"bloqueada pelo robots.txt: {atual}")
+            r = self._get(atual)
+            if r.is_redirect and "location" in r.headers:
+                atual = urljoin(atual, r.headers["location"])
+                continue
+            return Resposta(
+                url_final=atual,
+                status=r.status_code,
+                content_type=r.headers.get("content-type", ""),
+                corpo=r.content,
+            )
+        raise ForaDaPoliticaError(f"redirecionamentos demais: {url}")
+
+
+def novo_cliente(cfg: ConfigColeta) -> httpx.Client:
+    return httpx.Client(headers={"User-Agent": cfg.user_agent, "Accept-Language": "pt-BR"})
+
+
+def _nome_arquivo(url: str, base: str) -> str:
+    rel = url[len(base) :] if url.startswith(base) else urlsplit(url).path
+    return "__".join(slugificar(p) for p in rel.strip("/").split("/") if p) or "indice"
+
+
+def _deve_seguir(url: str, prefixos: list[str]) -> bool:
+    return any(url.startswith(p) or url + "/" == p for p in prefixos)
+
+
+def coletar(
+    config: ConfigFontes,
+    destino: Path,
+    buscador: BuscadorEducado,
+    *,
+    max_paginas: int | None = None,
+    incluir_perguntao: bool = True,
+    reusar: bool = True,
+) -> list[Captura]:
+    """Baixa sementes, subpáginas permitidas e o Perguntão para ``destino`` (um snapshot datado).
+
+    Com ``reusar``, URLs já capturadas com sucesso neste snapshot não são buscadas de novo.
+    """
+    anteriores: dict[str, Captura] = {}
+    if reusar and (destino / ARQUIVO_CAPTURAS).exists():
+        for c in ler_jsonl(destino / ARQUIVO_CAPTURAS, Captura):
+            if c.status == 200 and c.arquivo and (destino / c.arquivo).exists():
+                anteriores[c.url] = c
+
+    rc = config.receita
+    base = normalizar_url(rc.base_preenchimento) + "/"
+    capturas: list[Captura] = []
+    por_hash: dict[str, str] = {}
+    fila: deque[tuple[str, int]] = deque((normalizar_url(u), 0) for u in rc.sementes)
+    vistos: set[str] = {u for u, _ in fila}
+
+    while fila and (max_paginas is None or len(capturas) < max_paginas):
+        url, prof = fila.popleft()
+        corpo: bytes | None
+        if url in anteriores:
+            cap = anteriores[url]
+            corpo = (destino / cap.arquivo).read_bytes()
+            if not cap.hash_conteudo:  # snapshot de versão anterior do coletor
+                html = corpo.decode("utf-8", errors="replace")
+                cap.hash_conteudo = sha256_texto(limpar_pagina(html, url).texto_limpo())
+        else:
+            cap, corpo = _buscar_pagina(buscador, url, prof, destino, base)
+        cap.duplicata_de = None
+        chave = cap.hash_conteudo or cap.sha256
+        if cap.status == 200 and chave:
+            if chave in por_hash and por_hash[chave] != url:
+                cap.duplicata_de = por_hash[chave]
+            else:
+                por_hash[chave] = url
+        capturas.append(cap)
+        if cap.status != 200 or cap.duplicata_de or prof >= rc.profundidade_max or corpo is None:
+            continue
+        for link in links_html(corpo.decode("utf-8", errors="replace"), cap.url_final):
+            if link not in vistos and _deve_seguir(link, rc.prefixos_seguir):
+                vistos.add(link)
+                fila.append((link, prof + 1))
+
+    if incluir_perguntao:
+        url = config.perguntao.url
+        if url in anteriores:
+            capturas.append(anteriores[url])
+        else:
+            capturas.append(_buscar_arquivo(buscador, url, destino))
+
+    escrever_jsonl(destino / ARQUIVO_CAPTURAS, capturas)
+    return capturas
+
+
+def _buscar_pagina(
+    buscador: BuscadorEducado, url: str, prof: int, destino: Path, base: str
+) -> tuple[Captura, bytes | None]:
+    momento = agora()
+    try:
+        r = buscador.buscar(url)
+    except (ForaDaPoliticaError, httpx.HTTPError) as e:
+        log.warning("coleta.falha", url=url, erro=str(e))
+        return Captura(
+            url=url,
+            url_final=url,
+            status=0,
+            capturado_em=momento,
+            tipo="pagina",
+            profundidade=prof,
+            erro=str(e),
+        ), None
+    cap = Captura(
+        url=url,
+        url_final=r.url_final,
+        status=r.status,
+        content_type=r.content_type,
+        capturado_em=momento,
+        tipo="pagina",
+        profundidade=prof,
+    )
+    if r.status != 200 or "html" not in r.content_type:
+        cap.erro = f"HTTP {r.status}" if r.status != 200 else f"conteúdo não HTML: {r.content_type}"
+        return cap, None
+    nome = _nome_arquivo(url, base)
+    cap.arquivo = f"paginas/{nome}.html"
+    cap.sha256 = sha256_bytes(r.corpo)
+    cap.tamanho = len(r.corpo)
+    caminho = destino / cap.arquivo
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_bytes(r.corpo)
+    pagina = limpar_pagina(r.corpo.decode("utf-8", errors="replace"), url)
+    cap.hash_conteudo = sha256_texto(pagina.texto_limpo())
+    caminho.with_suffix(".md").write_text(pagina.markdown(), encoding="utf-8")
+    log.info("coleta.pagina", url=url, profundidade=prof, bytes=cap.tamanho)
+    return cap, r.corpo
+
+
+def _buscar_arquivo(buscador: BuscadorEducado, url: str, destino: Path) -> Captura:
+    momento = agora()
+    try:
+        r = buscador.buscar(url)
+    except (ForaDaPoliticaError, httpx.HTTPError) as e:
+        log.warning("coleta.falha", url=url, erro=str(e))
+        return Captura(
+            url=url, url_final=url, status=0, capturado_em=momento, tipo="perguntao", erro=str(e)
+        )
+    cap = Captura(
+        url=url,
+        url_final=r.url_final,
+        status=r.status,
+        content_type=r.content_type,
+        capturado_em=momento,
+        tipo="perguntao",
+    )
+    if r.status != 200 or not r.corpo.startswith(b"%PDF"):
+        cap.erro = f"HTTP {r.status}" if r.status != 200 else "resposta não é PDF"
+        return cap
+    cap.arquivo = "perguntao/" + urlsplit(url).path.rsplit("/", 1)[-1]
+    cap.sha256 = sha256_bytes(r.corpo)
+    cap.tamanho = len(r.corpo)
+    (destino / cap.arquivo).parent.mkdir(parents=True, exist_ok=True)
+    (destino / cap.arquivo).write_bytes(r.corpo)
+    log.info("coleta.perguntao", url=url, bytes=cap.tamanho)
+    return cap
