@@ -109,3 +109,17 @@ async def test_sem_gateway_so_o_provisorio() -> None:
     assert (await gerar_titulo(None, perguntas=["Quais tipos de passivo?"], atual=None)) == (
         Titulo(texto="Tipos passivo", provisorio=True, origem="regra")
     )
+
+
+async def test_titulador_do_chat_usa_regra_e_llm() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-001")})
+    titulador = TituladorAgente(fake)
+
+    provisorio = titulador.provisorio("O que falta no dossiê CT-001?")
+    gerado = await titulador.gerar(["O que falta no dossiê CT-001?"], provisorio)
+
+    assert (provisorio.texto, provisorio.origem) == ("Falta dossiê CT-001", "regra")
+    assert gerado == Titulo(texto="Pendências do dossiê CT-001", provisorio=False, origem="llm")
+    assert await TituladorAgente(None).gerar(["x y"], provisorio) is None

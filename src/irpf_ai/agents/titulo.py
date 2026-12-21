@@ -214,3 +214,24 @@ async def gerar_titulo(
     if atual is not None and texto == atual.texto and not atual.provisorio:
         return None
     return Titulo(texto=texto, provisorio=False, origem="llm")
+
+
+class TituladorAgente:
+    """Titulador que o chat (#59) injeta: provisório por regra e geração pelo LLM.
+
+    Satisfaz o Protocol `Titulador` do ChatService: `provisorio(pergunta)` e
+    `await gerar(perguntas, atual)`. Sem gateway (ou sem crédito), só a regra.
+    """
+
+    def __init__(self, gateway: LLMGateway | None, *, timeout_s: float = 3.0) -> None:
+        self._gateway = gateway
+        self._timeout_s = timeout_s
+
+    def provisorio(self, pergunta: str) -> Titulo:
+        return titulo_provisorio(pergunta)
+
+    async def gerar(self, perguntas: Sequence[str], atual: Titulo | None) -> Titulo | None:
+        """Chamar só quando a origem não for manual (quem guarda sabe)."""
+        return await gerar_titulo(
+            self._gateway, perguntas=perguntas, atual=atual, timeout_s=self._timeout_s
+        )
