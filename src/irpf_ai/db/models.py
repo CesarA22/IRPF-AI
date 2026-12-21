@@ -7,10 +7,13 @@ from sqlalchemy import (
     Column,
     DateTime,
     Float,
+    ForeignKey,
     Index,
+    Integer,
     MetaData,
     Table,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -54,4 +57,65 @@ chat_audit = Table(
     Column("result", JSONB),
     CheckConstraint("status IN ('done', 'error', 'timeout', 'disconnected')", name="status_valido"),
     Index("ix_chat_audit_created_at", "created_at"),
+)
+
+
+# ----------------------------------------------------------------- evals (#16)
+# Uma rodada do runner de evals e o resultado de cada pergunta-ouro. As colunas soltas são as
+# metas acompanhadas em tendência; `resumo` guarda o resumo inteiro do runner.
+eval_run = Table(
+    "eval_run",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("alvo", Text, nullable=False),
+    Column("ambiente", Text, nullable=False),
+    Column("golden", Text, nullable=False),
+    Column("agent_version", Text),
+    Column("versao_carga", Text),
+    Column("total", Integer, nullable=False),
+    Column("acertos", Integer, nullable=False),
+    Column("cobertura_citacao", Float, nullable=False),
+    Column("numeros_divergentes", Integer, nullable=False),
+    Column("abstencoes_corretas", Integer, nullable=False),
+    Column("abstencoes_esperadas", Integer, nullable=False),
+    Column("abstencoes_indevidas", Integer, nullable=False),
+    Column("p50_ms", Float, nullable=False),
+    Column("p95_ms", Float, nullable=False),
+    Column("custo_usd", Float),
+    Column("resumo", JSONB, nullable=False),
+    CheckConstraint("alvo IN ('http', 'offline')", name="alvo_valido"),
+    Index("ix_eval_run_created_at", "created_at"),
+)
+
+eval_case = Table(
+    "eval_case",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("run_id", BigInteger, ForeignKey("eval_run.id", ondelete="CASCADE"), nullable=False),
+    Column("caso_id", Text, nullable=False),
+    Column("acerto", Boolean, nullable=False),
+    Column("abstencao", Text, nullable=False),
+    Column("falhas", JSONB, nullable=False, server_default="[]"),
+    Column("latencia_ms", Float, nullable=False),
+    Column("erro", Text),
+    Column("abstention_reason", Text),
+    Column("confidence", Float),
+    Column("request_id", Text),  # X-Request-ID da resposta: cruza com chat_audit
+    UniqueConstraint("run_id", "caso_id", name="uq_eval_case_run_id_caso_id"),
+)
+
+# ----------------------------------------------------------------- feedback do playground (#15)
+# Sem FK para chat_audit: a auditoria é gravada em segundo plano e pode chegar depois.
+chat_feedback = Table(
+    "chat_feedback",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("request_id", Text, nullable=False, index=True),
+    Column("conversation_id", Text, nullable=False),
+    Column("avaliacao", Text, nullable=False),
+    Column("comentario", Text),  # pseudonimizado antes de gravar
+    Column("autor", Text),  # usuário do basic auth do playground
+    CheckConstraint("avaliacao IN ('correta', 'incorreta')", name="avaliacao_valida"),
 )
