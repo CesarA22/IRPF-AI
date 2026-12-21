@@ -25,7 +25,15 @@ from pydantic import BaseModel
 
 from irpf_ai.llm.errors import LLMConfigError
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt
-from irpf_ai.llm.types import CallKind, EmbeddingResult, ImageInput, StructuredResult, Tier, Usage
+from irpf_ai.llm.types import (
+    CallKind,
+    EmbeddingResult,
+    ImageInput,
+    ReasoningEffort,
+    StructuredResult,
+    Tier,
+    Usage,
+)
 from irpf_ai.llm.usage import record_usage
 
 FAKE_MODEL = "fake"
@@ -45,6 +53,7 @@ class FakeCall:
     cache: bool = True
     max_output_tokens: int | None = None
     timeout_s: float | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
 
 type FakeValue = BaseModel | Mapping[str, object] | Exception
@@ -75,6 +84,7 @@ class FakeLLMGateway:
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         call = FakeCall(
             kind="structured",
@@ -87,6 +97,7 @@ class FakeLLMGateway:
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
+            reasoning_effort=reasoning_effort,
         )
         return self._answer(call, prompt, schema)
 
@@ -100,6 +111,7 @@ class FakeLLMGateway:
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         if not images:
             msg = "vision precisa de ao menos uma imagem"
@@ -115,6 +127,7 @@ class FakeLLMGateway:
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
+            reasoning_effort=reasoning_effort,
         )
         return self._answer(call, prompt, schema)
 

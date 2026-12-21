@@ -38,14 +38,15 @@ Na API, passe o pool Redis compartilhado: `get_gateway(settings, cache=RedisLLMC
 
 | Método | Modelo | Devolve |
 |---|---|---|
-| `generate_structured(*, prompt, variables, schema, tier, cache=True, max_output_tokens=None, timeout_s=None)` | `OPENAI_MODEL_FAST` ou `OPENAI_MODEL_STRONG` | `StructuredResult[T]` (`value`, `usage`) |
-| `vision(*, prompt, variables, images, schema, cache=True, max_output_tokens=None, timeout_s=None)` | `OPENAI_MODEL_VISION` | `StructuredResult[T]` |
+| `generate_structured(*, prompt, variables, schema, tier, cache=True, max_output_tokens=None, timeout_s=None, reasoning_effort=None)` | `OPENAI_MODEL_FAST` ou `OPENAI_MODEL_STRONG` | `StructuredResult[T]` (`value`, `usage`) |
+| `vision(*, prompt, variables, images, schema, cache=True, max_output_tokens=None, timeout_s=None, reasoning_effort=None)` | `OPENAI_MODEL_VISION` | `StructuredResult[T]` |
 | `embed(texts, *, cache=True, timeout_s=None)` | `OPENAI_EMBEDDING_MODEL`, `OPENAI_EMBEDDING_DIMENSIONS` | `EmbeddingResult` (`vectors`, `model`, `dimensions`, `usage`) |
 | `aclose()` | | fecha cliente e cache próprios |
 
 - **`Usage`** (uma por chamada, sem conteúdo): `kind`, `model`, `prompt_id`, `prompt_version`, `input_tokens`, `cached_input_tokens`, `output_tokens`, `cost_usd` (None se o modelo não está em `LLM_PRICES`), `latency_ms`, `cached` (acerto do nosso cache: tokens e custo zero), `attempts` (requisições enviadas) e `error` (nome da classe do erro, ou `None`). Chamada que falha também gera um `Usage` e um evento `llm_call`, com o consumo já pago: recusa, resposta incompleta e saída fora do schema cobram tokens, e em `embed` entram os lotes concluídos antes da falha.
 - **`track_usage()`** acumula o `Usage` de todas as chamadas do bloco, inclusive em tarefas criadas nele: `calls`, `total_cost_usd`, `unpriced_calls`, `input_tokens`, `output_tokens`, `cache_hits`.
 - **`timeout_s`** é o prazo total da chamada: um instante absoluto fixado na entrada, que limita leitura do cache, espera na fila de concorrência, tentativas, esperas entre elas e lotes (o agente passa o tempo que resta do seu prazo). Nenhuma requisição sai depois dele; esgotado, a chamada levanta `LLMTimeoutError`. A gravação no cache depois do sucesso também respeita o prazo, mas, se não couber, vira só aviso. Sem `timeout_s`, vale só `LLM_TIMEOUT_S` por tentativa.
+- **`reasoning_effort`** (`none` | `minimal` | `low` | `medium` | `high`, opcional): vai para a API como `reasoning.effort` e entra na chave de cache. Para roteador e juiz, use `none` ou `low` (latência); sem ele, vale o padrão do modelo.
 - **`embed`**: se um lote falha, os lotes em voo são cancelados e os da fila não saem; o erro tipado do lote que falhou é o que sobe.
 
 ## Erros
