@@ -3,17 +3,54 @@
 - JSON (uma linha por evento) fora do ambiente `local`; console legível em `local`.
 - Logs da stdlib (uvicorn, neo4j, httpx...) passam pelo mesmo pipeline.
 - `request_id` e outros campos de contexto entram via `structlog.contextvars`.
+- Exceções viram só tipo e local no código (`error_type`, `error_frames` com
+  arquivo:linha:função). Nunca mensagem nem variáveis locais: ambas podem carregar CPF,
+  valores ou trechos de documento.
+- Loggers de cliente HTTP (httpx) só a partir de WARNING: em INFO logam a URL completa.
 """
 
 import logging
 import sys
+import traceback
+from types import TracebackType
+from typing import Any
 
 import structlog
-from structlog.typing import Processor
+from structlog.typing import EventDict, Processor, WrappedLogger
 
 # Logs de acesso são emitidos pelo nosso middleware (com request_id e duração).
 _SILENCED_LOGGERS = ("uvicorn.access",)
 _PROPAGATED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+# Clientes HTTP logam a URL completa em INFO (path/query podem carregar dados): só WARNING+.
+_QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2")
+_MAX_FRAMES = 15
+
+ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
+
+
+def _as_exc_info(value: Any) -> ExcInfo | None:
+    if value is True:
+        value = sys.exc_info()
+    elif isinstance(value, BaseException):
+        value = (type(value), value, value.__traceback__)
+    if isinstance(value, tuple) and len(value) == 3 and value[0] is not None:
+        return (value[0], value[1], value[2])
+    return None
+
+
+def safe_exception_info(
+    _logger: WrappedLogger, _method_name: str, event_dict: EventDict
+) -> EventDict:
+    """Troca `exc_info` por `error_type` e `error_frames`, sem mensagem e sem locais."""
+    exc_info = _as_exc_info(event_dict.pop("exc_info", None))
+    if exc_info is None:
+        return event_dict
+    exc_type, _exc, tb = exc_info
+    frames = traceback.extract_tb(tb)[-_MAX_FRAMES:]
+    # Campos planos (a chave `exception` é texto pré-formatado para o ConsoleRenderer).
+    event_dict["error_type"] = f"{exc_type.__module__}.{exc_type.__qualname__}"
+    event_dict["error_frames"] = [f"{f.filename}:{f.lineno}:{f.name}" for f in frames]
+    return event_dict
 
 
 def _shared_processors() -> list[Processor]:
@@ -23,6 +60,7 @@ def _shared_processors() -> list[Processor]:
         structlog.stdlib.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
+        safe_exception_info,
     ]
 
 
@@ -37,15 +75,15 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
         cache_logger_on_first_use=False,
     )
 
-    final: list[Processor] = [structlog.stdlib.ProcessorFormatter.remove_processors_meta]
-    if json_logs:
-        final += [structlog.processors.dict_tracebacks, structlog.processors.JSONRenderer()]
-    else:
-        final += [structlog.dev.ConsoleRenderer()]
-
+    renderer: Processor = (
+        structlog.processors.JSONRenderer() if json_logs else structlog.dev.ConsoleRenderer()
+    )
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(
-        structlog.stdlib.ProcessorFormatter(foreign_pre_chain=shared, processors=final)
+        structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=shared,
+            processors=[structlog.stdlib.ProcessorFormatter.remove_processors_meta, renderer],
+        )
     )
 
     root = logging.getLogger()
@@ -58,6 +96,8 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
         lib_logger.propagate = True
     for name in _SILENCED_LOGGERS:
         logging.getLogger(name).disabled = True
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:

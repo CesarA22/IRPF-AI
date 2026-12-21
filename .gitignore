@@ -225,9 +225,8 @@ __marimo__/
 # ---------------------------------------------------------------------------
 # IRPF-AI: repo PÚBLICO. Nada de segredo, dado real ou material interno.
 # ---------------------------------------------------------------------------
-# Segredos e ambiente
-.env
-.env.*
+# Segredos e ambiente (.env, .env.local, .env-production, .env_backup...)
+.env*
 !.env.example
 *.pem
 *.key

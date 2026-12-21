@@ -117,6 +117,7 @@ def test_log_de_acesso_em_json_com_request_id(
             "route": "/health",
             "status": 200,
             "duration_ms": access[0]["duration_ms"],
+            "interrupted": False,
             "logger": "irpf_ai.api.middleware",
             "level": "info",
             "timestamp": access[0]["timestamp"],

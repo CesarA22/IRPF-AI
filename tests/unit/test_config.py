@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -77,3 +79,61 @@ def test_logs_json_fora_do_local(env: pytest.MonkeyPatch, app_env: str, expected
     env.setenv("APP_ENV", app_env)
     env.delenv("LOG_JSON")
     assert Settings(_env_file=None).use_json_logs is expected  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("missing", REQUIRED)
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_obrigatoria_vazia_e_rejeitada(env: pytest.MonkeyPatch, missing: str, blank: str) -> None:
+    env.setenv(missing, blank)
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+    assert missing.lower() in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "optional",
+    ["OPENAI_API_KEY", "OPENAI_MODEL_FAST", "PLAYGROUND_PASSWORD", "KNOWLEDGE_DIR", "LOG_JSON"],
+)
+def test_opcional_vazia_vira_none(env: pytest.MonkeyPatch, optional: str) -> None:
+    env.setenv(optional, "")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert getattr(settings, optional.lower()) is None
+
+
+def test_dotenv_com_vazios_conta_como_ausente(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for key in TEST_ENV:
+        monkeypatch.delenv(key.upper(), raising=False)
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "\n".join(f"{key.upper()}={value}" for key, value in TEST_ENV.items())
+        + "\nNEO4J_PASSWORD=\nKNOWLEDGE_DIR=\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=dotenv)  # type: ignore[call-arg]
+    assert "neo4j_password" in str(exc_info.value)
+
+
+ENV_EXAMPLE = Path(__file__).parents[2] / ".env.example"
+
+
+def test_env_example_compativel_com_docker_env_file() -> None:
+    # `docker run --env-file` não entende comentário no fim da linha.
+    for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            assert key.isupper(), line
+            assert "#" not in value, line
+
+
+def test_env_example_carrega_com_segredos_preenchidos(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in TEST_ENV:
+        monkeypatch.delenv(key.upper(), raising=False)
+    monkeypatch.setenv("NEO4J_PASSWORD", "senha-de-teste")
+    monkeypatch.setenv("PSEUDONIMO_KEY", "chave-de-teste-com-pelo-menos-32-caracteres")
+    settings = Settings(_env_file=ENV_EXAMPLE)  # type: ignore[call-arg]
+    assert settings.app_env == "local"
+    assert settings.knowledge_dir is None
+    assert settings.openai_api_key is None

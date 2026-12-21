@@ -6,14 +6,17 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, StringConstraints, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["local", "test", "development", "staging", "production"]
 
 _PG_PREFIXES = ("postgresql+asyncpg://", "postgresql://", "postgres://")
+
+# Texto obrigatório: sem espaços nas pontas e não vazio.
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Settings(BaseSettings):
@@ -22,6 +25,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         frozen=True,
+        # `VAR=` (vazio) conta como ausente: obrigatória falha, opcional vira default/None.
+        env_ignore_empty=True,
         # Erro de validação não pode ecoar o valor (pode ser segredo).
         hide_input_in_errors=True,
     )
@@ -37,10 +42,10 @@ class Settings(BaseSettings):
     )
 
     # --- Neo4j (obrigatório)
-    neo4j_uri: str
-    neo4j_username: str
+    neo4j_uri: NonBlank
+    neo4j_username: NonBlank
     neo4j_password: SecretStr
-    neo4j_database: str = "neo4j"
+    neo4j_database: NonBlank = "neo4j"
 
     # --- Redis e Postgres (obrigatórios)
     redis_url: SecretStr
@@ -64,6 +69,14 @@ class Settings(BaseSettings):
 
     # --- pipelines locais de carga de conhecimento (opcional)
     knowledge_dir: Path | None = None
+
+    @field_validator("neo4j_password", "redis_url", "database_url", "pseudonimo_key")
+    @classmethod
+    def _required_secret_not_blank(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            msg = "não pode ser vazio"
+            raise ValueError(msg)
+        return value
 
     @field_validator("database_url")
     @classmethod
