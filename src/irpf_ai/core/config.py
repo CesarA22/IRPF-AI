@@ -117,6 +117,9 @@ class Settings(BaseSettings):
     chat_timeout_s: float = Field(default=10.0, gt=0)
     agent_deadline_s: float = Field(default=8.0, gt=0)
     chat_max_question_chars: int = Field(default=2000, gt=0, le=20000)
+    # Memória de conversa (Redis): últimos N turnos (pergunta e resposta contam 2) e TTL.
+    chat_memory_turns: int = Field(default=10, gt=0, le=100)
+    chat_memory_ttl_s: int = Field(default=24 * 3600, gt=0)
 
     # --- agente de respostas (#13, ADR 0002). `stub` (abstém sempre, sem grafo) só em local
     # e test: fora disso, a app não sobe com ele, para nunca responder com o stub sem querer.

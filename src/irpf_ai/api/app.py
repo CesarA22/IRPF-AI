@@ -7,17 +7,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from redis.asyncio import Redis
 
 from irpf_ai import __version__
 from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
-from irpf_ai.api.chat_service import ChatService, NoAudit, NoMemory
+from irpf_ai.api.chat_service import ChatService, NoAudit
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import RequestContextMiddleware
 from irpf_ai.api.routers import chat, health
 from irpf_ai.cache.client import create_redis
+from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
 from irpf_ai.core.security import pseudonimizar_texto
@@ -48,7 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             agente = agente_real = AgenteRespostas(graph, settings, cache=cache)
     app.state.answer_agent = agente
     log.info("agente_de_respostas", implementacao=type(agente).__name__)
-    app.state.chat = _chat_service(settings, agente)
+    app.state.chat = _chat_service(settings, agente, app.state.redis)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
@@ -73,12 +75,14 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
         log.exception("migracoes_no_startup_falharam")
 
 
-def _chat_service(settings: Settings, agent: AnswerAgent) -> ChatService:
+def _chat_service(settings: Settings, agent: AnswerAgent, redis: Redis) -> ChatService:
     chave = settings.pseudonimo_key
     return ChatService(
         agent,
         sanitize=lambda texto: pseudonimizar_texto(texto, chave),
-        memory=NoMemory(),  # Redis na parte 3 do #6
+        memory=RedisConversationMemory(
+            redis, max_turns=settings.chat_memory_turns, ttl_s=settings.chat_memory_ttl_s
+        ),
         audit=NoAudit(),  # Postgres na parte 4 do #6
         timeout_s=settings.chat_timeout_s,
         agent_deadline_s=settings.agent_deadline_s,
