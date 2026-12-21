@@ -76,6 +76,15 @@ class Settings(BaseSettings):
     # --- Redis e Postgres (obrigatórios)
     redis_url: SecretStr
     database_url: SecretStr
+    redis_socket_timeout_s: float = Field(default=2.0, gt=0)
+    redis_max_connections: int = Field(default=50, gt=0)
+    postgres_pool_size: int = Field(default=5, gt=0)
+    postgres_max_overflow: int = Field(default=10, ge=0)
+    postgres_connect_timeout_s: float = Field(default=5.0, gt=0)
+    postgres_command_timeout_s: float = Field(default=15.0, gt=0)
+
+    # --- /ready: timeout de cada dependência (checadas em paralelo)
+    ready_timeout_s: float = Field(default=2.0, gt=0)
 
     # --- segurança (obrigatório): chave do HMAC de pseudonimização de CPF
     pseudonimo_key: SecretStr = Field(min_length=32)
