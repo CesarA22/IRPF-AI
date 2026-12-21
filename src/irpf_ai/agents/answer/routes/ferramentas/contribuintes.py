@@ -117,7 +117,11 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
         )
         em_uso = sum(1 for r in linhas if inteiro(r["n_contribuintes"]) > 0)
         propostos = sum(1 for r in linhas if sinal(r["status"]))
-        ressalva = f" ({fmt_int(propostos)} proposto, ainda não aprovado)" if propostos else ""
+        ressalva = (
+            f" ({plural(propostos, 'proposto, ainda não aprovado', 'propostos, ainda não aprovados')})"
+            if propostos
+            else ""
+        )
         valores = [
             valor_citado(c, None, "contagem(linhas)", fmt_int(len(linhas)), "quantidade", c),
             valor_citado(c, None, "contagem(n_contribuintes > 0)", fmt_int(em_uso),

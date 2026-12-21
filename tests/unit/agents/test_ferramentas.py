@@ -55,7 +55,9 @@ async def test_tipos_sinaliza_proposto_explicito_e_ausente_no_resumo_e_na_tabela
     r = await FERRAMENTAS["tipos_de_ativo_e_contribuintes"].rodar(consultas, {})
 
     resumo = r.fatos[0]
-    assert resumo.texto.startswith("A ontologia tem 3 tipos de item patrimonial (2 proposto,")
+    assert resumo.texto.startswith(
+        "A ontologia tem 3 tipos de item patrimonial (2 propostos, ainda não aprovados)"
+    )
     assert resumo.sinalizacoes == ["proposto"]
     por_codigo = {f.texto.split("(")[1].split(")")[0]: f for f in r.fatos[1:]}
     assert por_codigo["TI-A"].sinalizacoes == []
