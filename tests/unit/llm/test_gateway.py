@@ -645,6 +645,8 @@ async def test_embed_rejeita_indices_fora_de_0_a_n_sem_gravar_cache(
 @pytest.mark.parametrize(
     "response",
     [
+        # Formato real da OpenAI em 21/12/2026 com a conta sem crédito (smoke do Farol).
+        error(429, "credit_balance_exhausted", type_="insufficient_quota"),
         error(429, "insufficient_quota", type_="insufficient_quota"),
         error(429, "credit_balance_exhausted"),
         error(429, None, type_="insufficient_quota"),  # só o `type` diz que é cota
