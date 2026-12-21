@@ -106,7 +106,7 @@ tipos_documento:
     subsidia: [8, 13]
   - codigo: "TD-DARF"
     nome: "Comprovante de arrecadação (DARF)"
-    descricao: "Comprovante de pagamento de DARF (ex.: códigos 0190, 0211, 4600, 6015, 8523)."
+    descricao: "Comprovante de pagamento de DARF (ex.: códigos 0190, 0246, 4600 e 6015)."
     campos_essenciais: [cpf_contribuinte, codigo_receita, periodo_apuracao, data_vencimento, data_pagamento, valor]
     subsidia: [8, 12, 13]
   - codigo: "TD-COMPROVANTE-CARNE-LEAO"

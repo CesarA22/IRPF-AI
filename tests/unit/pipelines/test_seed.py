@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from irpf_ai.pipelines.carga import validar
+from irpf_ai.pipelines.seed import (
+    DIR_PADRAO,
+    Seed,
+    carregar_pastas,
+    carregar_seed,
+    grafo,
+    plano_seed,
+)
+from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec
+
+
+@pytest.fixture(scope="module")
+def seed() -> Seed:
+    return carregar_seed(DIR_PADRAO)
+
+
+def test_nucleo_completo_e_integro(seed: Seed) -> None:
+    assert len(seed.secoes) == 14
+    assert [v.codigo for v in seed.verificacoes] == [f"V{n:02d}" for n in range(1, 16)]
+    assert 8 <= len(seed.tipos_item) <= 10
+    nos, rels = grafo(seed)
+    validar(nos, rels)
+    tipos = Counter(r.tipo for r in rels)
+    assert set(tipos) == {"SUBSIDIA", "DECLARADO_EM", "CONFRONTA", "EXIGE"}
+
+
+def test_nos_e_relacoes_aprovados_e_manuais(seed: Seed) -> None:
+    """Relação sem status conta como proposta nas ferramentas do #13."""
+    nos, rels = grafo(seed)
+    for elemento in [*(n.props for n in nos), *(r.props for r in rels)]:
+        assert (elemento["origem"], elemento["status"]) == ("manual", "aprovado")
+    exige = [r for r in rels if r.tipo == "EXIGE"]
+    assert all("grupo" in r.props for r in exige)
+    incondicionais = [r for r in exige if "condicao" not in r.props]
+    assert len(incondicionais) >= len(
+        seed.tipos_item
+    )  # todo item tem ao menos um grupo incondicional
+
+
+def test_sinteticos_usam_so_codigos_do_seed(seed: Seed) -> None:
+    tds = {t.codigo for t in seed.tipos_documento}
+    tis = {t: t_ for t_ in seed.tipos_item for t in [t_.codigo]}
+    spec = carregar_spec(SPEC_PADRAO)
+    for d in spec.dossies:
+        for it in d.itens:
+            assert it.tipo in tis, it.tipo
+            esperado = "passivo" if it.tipo == "TI-DIVIDA-FINANCIAMENTO" else "ativo"
+            assert tis[it.tipo].natureza == esperado
+            assert all(doc.tipo in tds for doc in it.documentos), it.chave
+        for f in d.fatos:
+            assert all(doc.tipo in tds for doc in f.documentos), f.chave
+
+
+def test_codigos_de_darf_so_confirmados(seed: Seed) -> None:
+    confirmados = {"0190", "0246", "4600", "6015"}
+    for v in seed.verificacoes:
+        assert set(v.codigos_receita) <= confirmados, v.codigo
+
+
+def test_integridade_recusa_referencia_quebrada(tmp_path: Path) -> None:
+    for arquivo in DIR_PADRAO.glob("*.yaml"):
+        (tmp_path / arquivo.name).write_text(arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    exige = yaml.safe_load((tmp_path / "exige.yaml").read_text(encoding="utf-8"))
+    exige["exige"][0]["documentos"].append({"tipo_documento": "TD-NAO-EXISTE", "grupo": "G9"})
+    (tmp_path / "exige.yaml").write_text(
+        yaml.safe_dump(exige, allow_unicode=True), encoding="utf-8"
+    )
+    with pytest.raises(ValidationError, match="TD-NAO-EXISTE inexistente"):
+        carregar_seed(tmp_path)
+
+
+def test_pasta_privada_entra_so_no_grafo(seed: Seed, tmp_path: Path) -> None:
+    assert carregar_pastas(tmp_path / "nao-existe.yaml") == {}
+    privado = tmp_path / "tipos_documento.yaml"
+    privado.write_text("pastas:\n  TD-ESCRITURA: '5.9'\n", encoding="utf-8")
+    pastas = carregar_pastas(privado)
+    nos, _ = grafo(seed, pastas)
+    escritura = next(n for n in nos if n.chave == "TD-ESCRITURA")
+    assert escritura.props["pasta"] == "5.9"
+    plano = plano_seed(seed, "development", pastas)
+    assert plano["versao_carga"] != plano_seed(seed, "development")["versao_carga"]
+    assert all("pasta" not in t.model_dump() for t in seed.tipos_documento)
+
+
+def test_plano_preserva_propriedades_de_outras_etapas(seed: Seed) -> None:
+    plano = plano_seed(seed, "development")
+    merges = [
+        c["cypher"] for c in plano["comandos"] if "MERGE" in c["cypher"] and "UNWIND" in c["cypher"]
+    ]
+    assert merges
+    assert all("+= l.props" in c for c in merges)  # não apaga o embedding gravado depois
+    assert any(":Normativo" in c for c in merges)
+    varredura = [c for c in plano["comandos"] if "DELETE" in c["cypher"]]
+    assert all("origem" in c["cypher"] for c in varredura)

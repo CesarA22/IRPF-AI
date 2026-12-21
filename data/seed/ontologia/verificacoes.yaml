@@ -4,6 +4,11 @@
 # aplica_a_todos: verificação que vale para qualquer documento recebido (não lista CONFRONTA).
 # tolerancia: em aberto até o especialista tributário definir (nota técnica, seção 8).
 # Limites em R$ são da Lei nº 15.270/2025 e ficam como propriedade para o código determinístico.
+# codigos_receita: só códigos de DARF confirmados em fonte pública já coletada (#8):
+#   0190 carnê-leão e 0246 imposto complementar (rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/
+#   despesas-dedutiveis), 4600 ganho de capital (rfb:perguntao-2026:q615, q653), 6015 renda
+#   variável (rfb:perguntao-2026:q730). 0211 (quotas) e 8523 (moeda estrangeira) aguardam
+#   confirmação na fonte e não entram até lá: código errado gera apontamento falso.
 verificacoes:
   - codigo: "V01"
     tipo: "completude"
@@ -22,11 +27,11 @@ verificacoes:
   - codigo: "V03"
     tipo: "completude"
     nome: "DARFs sem comprovante"
-    regra: "Todo DARF da relação do e-CAC (códigos 0190, 6015, 4600, 8523 e 0211) precisa de comprovante de arrecadação."
+    regra: "Todo DARF da relação do e-CAC (códigos 0190, 0246, 4600 e 6015) precisa de comprovante de arrecadação."
     fontes_confrontadas: "Relação de DARFs × comprovantes de arrecadação"
     nos_grafo2: [FatoFiscal, Documento]
     confronta: [TD-RELACAO-DARFS, TD-DARF]
-    codigos_receita: ["0190", "6015", "4600", "8523", "0211"]
+    codigos_receita: ["0190", "0246", "4600", "6015"]
   - codigo: "V04"
     tipo: "completude"
     nome: "Participações e ações sem suporte"
@@ -37,11 +42,11 @@ verificacoes:
   - codigo: "V05"
     tipo: "completude"
     nome: "Ganho de capital ou renda variável sem apuração"
-    regra: "Todo DARF de ganho de capital ou renda variável (4600, 8523, 6015) precisa do demonstrativo ou arquivo do GCAP correspondente."
-    fontes_confrontadas: "DARFs de códigos 4600, 8523 e 6015 × demonstrativos e arquivos do GCAP"
+    regra: "Todo DARF de ganho de capital ou renda variável (4600, 6015) precisa do demonstrativo ou arquivo do GCAP correspondente."
+    fontes_confrontadas: "DARFs de códigos 4600 e 6015 × demonstrativos e arquivos do GCAP"
     nos_grafo2: [FatoFiscal, Documento]
     confronta: [TD-DARF, TD-DEMONSTRATIVO-GCAP, TD-NOTA-CORRETAGEM]
-    codigos_receita: ["4600", "8523", "6015"]
+    codigos_receita: ["4600", "6015"]
   - codigo: "V06"
     tipo: "completude"
     nome: "Doações sem documentação fiscal"

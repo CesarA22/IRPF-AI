@@ -48,6 +48,13 @@ from irpf_ai.pipelines.manifesto import (
     resumo,
     salvar_manifesto,
 )
+from irpf_ai.pipelines.seed import (
+    DIR_PADRAO,
+    PRIVADO_PADRAO,
+    carregar_pastas,
+    carregar_seed,
+    plano_seed,
+)
 from irpf_ai.pipelines.sinteticos import (
     GABARITO_PADRAO,
     SPEC_PADRAO,
@@ -120,7 +127,42 @@ def _parser() -> argparse.ArgumentParser:
     # str, não Path: Path("") vira "." e varreria o diretório atual.
     m.add_argument("--knowledge-dir", default=os.environ.get("KNOWLEDGE_DIR"))
     m.add_argument("--resumo", action="store_true", help="saída em texto para leitura rápida")
+
+    sd = sub.add_parser(
+        "seed",
+        parents=[comum],
+        help="núcleo manual do Grafo 1 (origem=manual, status=aprovado); --carregar grava no --env",
+    )
+    sd.add_argument("--seed-dir", type=Path, default=DIR_PADRAO)
+    sd.add_argument("--privado", type=Path, default=PRIVADO_PADRAO, help="pastas 5.x (gitignored)")
+    sd.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
     return p
+
+
+def _etapa_seed(args: argparse.Namespace) -> dict[str, Any]:
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    seed = carregar_seed(args.seed_dir)
+    pastas = carregar_pastas(args.privado)
+    plano = plano_seed(seed, args.env, pastas)
+    destino = args.data_dir / "cache" / f"plano-seed-{args.env}.json"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(plano, ensure_ascii=False), encoding="utf-8")
+    saida: dict[str, Any] = {
+        "versao_carga": plano["versao_carga"],
+        "secoes": len(seed.secoes),
+        "tipos_documento": len(seed.tipos_documento),
+        "tipos_item": len(seed.tipos_item),
+        "verificacoes": len(seed.verificacoes),
+        "exige": sum(len(e.documentos) for e in seed.exige),
+        "pastas_privadas": len(pastas),
+        "plano": str(destino),
+        "carregado": False,
+    }
+    if args.carregar:
+        saida["carga"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    return saida
 
 
 def _pseudonimizador(env: str) -> Callable[[str], str]:
@@ -344,6 +386,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "extracao": _etapa_extracao,
         "sinteticos": _etapa_sinteticos,
         "manifesto": _etapa_manifesto,
+        "seed": _etapa_seed,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto
