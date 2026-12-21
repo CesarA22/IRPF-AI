@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 from collections.abc import Mapping
@@ -41,7 +42,11 @@ class GrafoFalso:
         status: Mapping[str, str] | None = None,
         inexistentes: set[str] | None = None,
         versao: str | None = "20261221T120000Z-abc",
+        props_extra: Mapping[str, Mapping[str, Any]] | None = None,
+        atraso_carga: float = 0.0,
     ) -> None:
+        self.props_extra = dict(props_extra or {})
+        self.atraso_carga = atraso_carga
         self.status = dict(status or {})
         self.inexistentes = inexistentes or set()
         self.versao = versao
@@ -56,6 +61,7 @@ class GrafoFalso:
     ) -> list[Record]:
         self.cyphers.append(cypher)
         if "CargaControle" in cypher:
+            await asyncio.sleep(self.atraso_carga)
             if self.versao is None:
                 return []
             return [Record({"id": "contribuinte", "versao": self.versao}.items())]
@@ -72,7 +78,10 @@ class GrafoFalso:
                     "chave": chave,
                     "status": self.status.get(ref, "aprovado") if normativo else None,
                     "origem": "manual" if normativo else None,
-                    "props": [[ROTULOS[label].chave, chave]],
+                    "props": [
+                        [ROTULOS[label].chave, chave],
+                        *([k, v] for k, v in self.props_extra.get(ref, {}).items()),
+                    ],
                 }
                 registros.append(Record(linha.items()))
         return registros
@@ -88,7 +97,16 @@ class FerramentaFalsa(Ferramenta[ParamsFalsos]):
     descricao = "falsa"
     parametros = ParamsFalsos
 
-    def __init__(self, *, vazia: bool = False, apontamento: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        vazia: bool = False,
+        apontamento: bool = False,
+        celula: str = "CT-001",
+        sinal_proposto: bool = False,
+    ) -> None:
+        self.celula = celula
+        self.sinal_proposto = sinal_proposto
         self.vazia = vazia
         self.gera_apontamento = apontamento
         self.chamadas = 0
@@ -107,21 +125,24 @@ class FerramentaFalsa(Ferramenta[ParamsFalsos]):
             Fato(texto="A ontologia tem 1 tipo de ativo; 1 aparece em ao menos um dossiê.",
                  citacoes=[c.ref]),
             Fato(texto="«Imóvel» (TI-IMOVEL): 1 item em 1 dossiê: CT-001.",
-                 citacoes=[c.ref, "TipoItem:TI-IMOVEL", "Dossie:CT-001"]),
+                 citacoes=[c.ref, "TipoItem:TI-IMOVEL", "Dossie:CT-001"],
+                 sinalizacoes=["proposto"] if self.sinal_proposto else []),
         ]  # fmt: skip
         tabela = Tabela(
-            titulo="Tipos", colunas=["Tipo", "Dossiês"], linhas=[["Imóvel", "CT-001"]],
+            titulo="Tipos", colunas=["Tipo", "Dossiês"], linhas=[["Imóvel", self.celula]],
             citacoes_por_linha=[[c.ref, "TipoItem:TI-IMOVEL", "Dossie:CT-001"]],
         )  # fmt: skip
         return self.resultado([c], fatos, [tabela])
 
 
 class RedisFalso:
-    def __init__(self) -> None:
+    def __init__(self, *, atraso_get: float = 0.0) -> None:
+        self.atraso_get = atraso_get
         self.dados: dict[str, bytes] = {}
         self.ttls: dict[str, int | None] = {}
 
     async def get(self, name: str) -> bytes | None:
+        await asyncio.sleep(self.atraso_get)
         return self.dados.get(name)
 
     async def set(self, name: str, value: bytes, ex: int | None = None) -> bool:
@@ -326,3 +347,114 @@ async def test_abstencao_nunca_entra_no_cache(settings: Settings) -> None:
     await ag.aguardar_segundo_plano()
 
     assert redis.dados == {}
+
+
+# ---------------------------------------------------------------------- revisão do #46
+
+
+def _json(eventos: list[AgentEvent]) -> str:
+    return "".join(e.model_dump_json() for e in eventos)
+
+
+DIGITOS_CPF = CPF_SINTETICO.replace(".", "").replace("-", "")
+
+
+async def test_cpf_em_tabela_nao_sai_em_evento_nem_no_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    ag = agente(settings, ferramenta=FerramentaFalsa(celula=f"titular {CPF_SINTETICO}"),
+                cache=CacheRespostas(redis, ttl_s=60))  # fmt: skip
+
+    eventos = await rodar(ag, requisicao())
+    await ag.aguardar_segundo_plano()
+
+    r = resultado(eventos)
+    assert r.abstention_reason == "entrada_com_pii"
+    assert CPF_SINTETICO not in _json(eventos)
+    assert DIGITOS_CPF not in _json(eventos)
+    assert redis.dados == {}
+
+
+async def test_cpf_em_propriedade_citada_nao_sai_em_evento_nem_no_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    grafo = GrafoFalso(props_extra={"TipoItem:TI-IMOVEL": {"descricao": f"cpf {CPF_SINTETICO}"}})
+    ag = agente(settings, grafo, cache=CacheRespostas(redis, ttl_s=60))
+
+    eventos = await rodar(ag, requisicao())
+    await ag.aguardar_segundo_plano()
+
+    assert resultado(eventos).abstention_reason == "entrada_com_pii"
+    assert CPF_SINTETICO not in _json(eventos)
+    assert redis.dados == {}
+
+
+async def test_fechar_o_gerador_no_done_ainda_grava_o_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    ferramenta = FerramentaFalsa()
+    ag = agente(settings, ferramenta=ferramenta, cache=CacheRespostas(redis, ttl_s=60))
+
+    for rid in ("r1", "r2"):
+        gerador = ag.answer(requisicao(rid=rid))
+        async for evento in gerador:
+            if isinstance(evento, DoneEvent):
+                break  # como o ChatService do #43: para no terminal e fecha o gerador
+        await gerador.aclose()
+        await ag.aguardar_segundo_plano()
+
+    assert len(redis.dados) == 1
+    assert ferramenta.chamadas == 1  # a segunda veio do cache
+
+
+async def test_proposta_sinalizada_pela_ferramenta_baixa_a_confianca(settings: Settings) -> None:
+    # Nós aprovados, mas a ferramenta viu uma relação proposta (ex.: EXIGE).
+    r = resultado(await rodar(agente(settings, ferramenta=FerramentaFalsa(sinal_proposto=True)),
+                              requisicao()))  # fmt: skip
+
+    assert r.confidence == 0.9
+    assert r.claims[1].sinalizacoes == ["proposto"]
+
+
+async def test_acerto_de_cache_revalida_o_limiar_atual(settings: Settings) -> None:
+    redis = RedisFalso()
+    a = agente(settings, ferramenta=FerramentaFalsa(sinal_proposto=True),
+               cache=CacheRespostas(redis, ttl_s=60))  # fmt: skip
+    resultado(await rodar(a, requisicao(rid="r1")))
+    await a.aguardar_segundo_plano()
+    exigente = settings.model_copy(update={"agent_confidence_threshold": 0.95})
+    ferramenta = FerramentaFalsa(sinal_proposto=True)
+    b = agente(exigente, ferramenta=ferramenta, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(b, requisicao(rid="r2")))
+
+    assert not r.cache.hit
+    assert ferramenta.chamadas == 1  # recalculou em vez de servir a resposta de 0,9
+    assert r.abstention_reason == "nao_sustentada"
+
+
+async def test_leitura_lenta_da_versao_respeita_o_prazo(settings: Settings) -> None:
+    ag = agente(settings, GrafoFalso(atraso_carga=0.3))
+    inicio = time.monotonic()
+
+    r = resultado(await rodar(ag, requisicao(prazo_s=0.02)))
+
+    assert r.abstention_reason == "prazo_esgotado"
+    assert time.monotonic() - inicio < 0.2
+
+
+async def test_get_lento_do_cache_frio_respeita_o_prazo(settings: Settings) -> None:
+    ag = agente(settings, cache=CacheRespostas(RedisFalso(atraso_get=0.3), ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao(prazo_s=0.05)))
+
+    assert r.abstention_reason == "prazo_esgotado"
+
+
+async def test_cache_quente_nao_serve_pedido_com_prazo_vencido(settings: Settings) -> None:
+    redis = RedisFalso()
+    ag = agente(settings, cache=CacheRespostas(redis, ttl_s=60))
+    resultado(await rodar(ag, requisicao(rid="r1")))
+    await ag.aguardar_segundo_plano()
+
+    r = resultado(await rodar(ag, requisicao(prazo_s=-1, rid="r2")))
+
+    assert r.abstention_reason == "prazo_esgotado"
+    assert not r.cache.hit

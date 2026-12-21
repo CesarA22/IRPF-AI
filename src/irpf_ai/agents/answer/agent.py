@@ -9,10 +9,18 @@ motivo tipado.
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from typing import Any, get_args
 
-from pydantic import JsonValue, SecretStr
+from pydantic import BaseModel, JsonValue, SecretStr
 
 from irpf_ai.agents.answer import cache as cache_respostas
 from irpf_ai.agents.answer.cache import CacheRespostas, EntradaCache
@@ -149,12 +157,17 @@ class AgenteRespostas:
                 # O roteador LLM (próximo PR) entra aqui; até lá, abstenção honesta.
                 raise _Abstencao("sem_contexto")
 
-            versao_carga = await self._ler_versao_carga()
+            versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
             chave = self._chave(request.question, versao_carga)
             if chave is not None and self._cache is not None:
-                entrada = await self._cache.ler(chave)
+                entrada = await self._com_prazo(self._cache.ler(chave), request.deadline)
                 t = marcar("cache", t)
-                if entrada is not None:
+                # O limiar vale na hora de servir, não só na de gravar: se subiu, recalcula.
+                if (
+                    entrada is not None
+                    and not entrada.result.abstained
+                    and entrada.result.confidence >= self._settings.agent_confidence_threshold
+                ):
                     latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
                     async for evento in self._reemitir(entrada, latencia):
                         yield evento
@@ -170,21 +183,27 @@ class AgenteRespostas:
             yield StatusEvent(stage="verificando")
             itens = await self._resolver(resultado, request.deadline)
             t = marcar("resolucao", t)
-            passos, falha = self._camada_1(resultado, consultas.itens, itens)
             claims, componentes, confianca = self._afirmacoes(resultado, itens)
+            tabelas = [Tabela.model_validate(t.model_dump()) for t in resultado.tabelas]
+            citacoes = self._citacoes(consultas.itens, itens, claims, tabelas)
+            texto = self._texto(claims, resultado.tabelas)
+            # CPF em QUALQUER campo que sairia (texto, afirmações, tabelas, citações), antes do
+            # primeiro evento com conteúdo e da gravação no cache.
+            com_cpf = _tem_cpf(texto, claims, tabelas, citacoes)
+            passos, falha = self._camada_1(resultado, consultas.itens, itens, com_cpf=com_cpf)
             marcar("verificacao", t)
             if falha is not None:
-                raise _Abstencao(falha)
+                detalhe = "os dados encontrados contêm um CPF em claro" if com_cpf else None
+                raise _Abstencao(falha, detalhe)
             if confianca < self._settings.agent_confidence_threshold:
                 raise _Abstencao("nao_sustentada")
 
-            texto = self._texto(claims, resultado.tabelas)
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = AnswerResult(
                 answer=texto,
                 claims=claims,
-                citations=self._citacoes(consultas.itens, itens, claims, resultado.tabelas),
-                tables=[Tabela.model_validate(t.model_dump()) for t in resultado.tabelas],
+                citations=citacoes,
+                tables=tabelas,
                 queries=[_query_run(c) for c in consultas.itens],
                 verification=passos,
                 confidence=confianca,
@@ -198,13 +217,26 @@ class AgenteRespostas:
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga)
 
-        async for evento in self._emitir(result):
-            yield evento
+        # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
         if not result.abstained and chave is not None and self._cache is not None:
             entrada = EntradaCache(request_id=request.request_id, result=result)
             self._em_segundo_plano(self._cache.gravar(chave, entrada))
+        async for evento in self._emitir(result):
+            yield evento
 
     # ------------------------------------------------------------------ etapas
+
+    async def _com_prazo[T](self, coro: Coroutine[Any, Any, T], deadline: float) -> T:
+        """Espera `coro` só até o prazo da requisição; esgotado, abstém com `prazo_esgotado`."""
+        restante = deadline - self._relogio()
+        if restante <= 0:
+            coro.close()
+            raise _Abstencao("prazo_esgotado")
+        try:
+            async with asyncio.timeout(restante):
+                return await coro
+        except TimeoutError as exc:
+            raise _Abstencao("prazo_esgotado") from exc
 
     async def _rodar(
         self, decisao: Decisao, consultas: Consultas, deadline: float
@@ -243,6 +275,8 @@ class AgenteRespostas:
         resultado: ResultadoFerramenta,
         executadas: Sequence[Consulta],
         itens: Mapping[str, ContextItem],
+        *,
+        com_cpf: bool,
     ) -> tuple[list[VerificationStep], AbstentionReason | None]:
         """Checagens determinísticas sobre os fatos renderizados (ADR 0002, seção 6)."""
         refs = _refs_usadas(resultado)
@@ -254,7 +288,6 @@ class AgenteRespostas:
             if resultado.gera_apontamento
             else []
         )
-        com_cpf = [f.texto for f in resultado.fatos if contem_cpf(f.texto)]
         passos = [
             VerificationStep(camada=1, regra="citacao_existe", ok=not inexistentes,
                              detalhe=f"{len(refs)} refs conferidas no grafo",
@@ -265,7 +298,8 @@ class AgenteRespostas:
             VerificationStep(camada=1, regra="valores_do_codigo", ok=True,
                              detalhe="números, datas e códigos renderizados pela ferramenta "
                              f"{resultado.ferramenta} a partir da consulta"),
-            VerificationStep(camada=1, regra="cpf_em_claro", ok=not com_cpf),
+            VerificationStep(camada=1, regra="cpf_em_claro", ok=not com_cpf,
+                             detalhe="texto, afirmações, tabelas e citações"),
         ]  # fmt: skip
         if resultado.gera_apontamento:
             passos.append(
@@ -285,12 +319,18 @@ class AgenteRespostas:
     def _afirmacoes(
         resultado: ResultadoFerramenta, itens: Mapping[str, ContextItem]
     ) -> tuple[list[ClaimOut], dict[str, float], float]:
-        """Fatos do código viram afirmações: s = 1,0, f = 1,0, p = 0,9 se citam proposto."""
+        """Fatos do código viram afirmações: s = 1,0, f = 1,0, p = 0,9 se há proposta.
+
+        Proposta é um item citado com status `proposto` OU a sinalização da própria ferramenta,
+        que enxerga o status das relações (ex.: EXIGE proposta entre nós aprovados).
+        """
         claims: list[ClaimOut] = []
         componentes: dict[str, float] = {}
         for i, fato in enumerate(resultado.fatos):
             citacoes = _unicos(fato.citacoes)
-            proposto = any(itens[r].status == "proposto" for r in citacoes if r in itens)
+            proposto = "proposto" in fato.sinalizacoes or any(
+                itens[r].status == "proposto" for r in citacoes if r in itens
+            )
             p = 0.9 if proposto else 1.0
             sinais = sorted({*fato.sinalizacoes, *(["proposto"] if proposto else [])})
             claims.append(
@@ -444,6 +484,28 @@ class AgenteRespostas:
         """Para testes e desligamento: espera gravações pendentes."""
         if self._tarefas:
             await asyncio.gather(*self._tarefas, return_exceptions=True)
+
+
+def _strings(valor: object) -> Iterator[str]:
+    if isinstance(valor, str):
+        yield valor
+    elif isinstance(valor, Mapping):
+        for k, v in valor.items():
+            yield str(k)
+            yield from _strings(v)
+    elif isinstance(valor, list | tuple):
+        for v in valor:
+            yield from _strings(v)
+
+
+def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
+    """CPF em claro no texto ou em qualquer string dos modelos que vão para eventos e cache."""
+    return contem_cpf(texto) or any(
+        contem_cpf(s)
+        for parte in partes
+        for m in parte
+        for s in _strings(m.model_dump(mode="json"))
+    )
 
 
 def _refs_usadas(resultado: ResultadoFerramenta) -> list[str]:

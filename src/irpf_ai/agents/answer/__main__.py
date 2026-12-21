@@ -14,6 +14,7 @@ Imprime a resposta, a trilha de verificação, a confiança, as consultas e a la
 
 import argparse
 import asyncio
+import logging
 import sys
 import time
 import uuid
@@ -22,6 +23,7 @@ from collections.abc import Sequence
 from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, StatusEvent
 from irpf_ai.core.config import get_settings
+from irpf_ai.core.logging import configure_logging
 from irpf_ai.graph.client import GraphClient
 
 
@@ -64,6 +66,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="imprime o AnswerResult inteiro")
     parser.add_argument("--prazo", type=float, default=8.0, help="orçamento em segundos")
     args = parser.parse_args(argv)
+    # Logs no stderr: o stdout fica só com a resposta (o `--json` precisa ser JSON puro).
+    settings = get_settings()
+    configure_logging(level=settings.log_level, json_logs=settings.use_json_logs)
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, logging.StreamHandler):
+            handler.setStream(sys.stderr)
     result = asyncio.run(perguntar(args.pergunta, prazo_s=args.prazo))
     sys.stdout.write((result.model_dump_json(indent=2) if args.json else _relatorio(result)) + "\n")
     return 0

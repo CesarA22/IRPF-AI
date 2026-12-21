@@ -59,7 +59,13 @@ def test_fora_de_escopo(pergunta: str) -> None:
     assert decisao.fora_de_escopo
 
 
-@pytest.mark.parametrize("pergunta", ["Qual a cor do céu?", "", "   ", "e o CT-001?"])
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Qual a cor do céu?", "", "   ", "e o CT-001?",
+     # O ranking só ordena do mais complexo: o inverso abstém em vez de trazer os maiores.
+     "Quais os 2 menos complexos por ativos?", "quais os dossiês mais simples?",
+     "ranking de menor complexidade"],
+)  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None
 

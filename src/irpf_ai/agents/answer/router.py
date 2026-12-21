@@ -31,6 +31,11 @@ _PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|au
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
 _ANO = re.compile(r"\b(20\d\d)\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
+# O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
+# até o roteador LLM, em vez de responder com os maiores).
+_MENOS_COMPLEXO = re.compile(
+    r"\b(menos complex\w*|menor(?:es)? complexidade|mais simples|menos complicad\w*)\b"
+)
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
     r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
@@ -81,6 +86,8 @@ def rotear(pergunta: str) -> Decisao | None:
             params["ano"] = int(ano.group(1))
         return Decisao("base_da_verificacao", "base_da_verificacao", params)
 
+    if _MENOS_COMPLEXO.search(texto):
+        return None
     if _COMPLEXIDADE.search(texto):
         criterio = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)),
                         "score")  # fmt: skip
