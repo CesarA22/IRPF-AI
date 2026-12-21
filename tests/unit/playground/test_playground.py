@@ -167,3 +167,31 @@ async def test_pergunta_vazia_nao_chama_o_chat() -> None:
     saidas = [s async for s in responder(_app(chat), "   ", [], "")]
     assert chat.perguntas == []
     assert len(saidas) == 1
+
+
+CPF_SINTETICO = "123.456.789-09"  # DV válido, número obviamente fictício
+
+
+def _sem_cpf(valor: object) -> bool:
+    texto = repr(valor)
+    return CPF_SINTETICO not in texto and "12345678909" not in texto
+
+
+@pytest.mark.parametrize("abstencao", [False, True])
+async def test_cpf_da_pergunta_so_chega_ao_chat_service(abstencao: bool) -> None:
+    extra: dict[str, Any] = (
+        {"claims": [], "tables": [], "citations": [], "queries": [], "abstained": True,
+         "abstention_reason": "entrada_com_pii", "confidence": 0.0}
+        if abstencao else {}
+    )  # fmt: skip
+    chat = ChatFalso([StatusEvent(stage="roteando"), DoneEvent(result=_result(**extra))])
+    pergunta = f"documentos do {CPF_SINTETICO}"
+
+    saidas = [s async for s in responder(_app(chat), pergunta, [], "")]
+
+    assert chat.perguntas == [pergunta]  # o ChatService pseudonimiza; ele recebe o original
+    assert all(_sem_cpf(s[0]) for s in saidas)  # histórico em todos os eventos
+    relatorio = saidas[-1][4]
+    conteudo = await asyncio.to_thread(Path(relatorio).read_text, encoding="utf-8")
+    assert _sem_cpf(conteudo)
+    assert "<cpf>" in conteudo.replace("&lt;", "<").replace("&gt;", ">")

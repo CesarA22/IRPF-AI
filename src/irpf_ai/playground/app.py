@@ -26,6 +26,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from irpf_ai.agents.contract import AnswerResult, DoneEvent, ErrorEvent, StatusEvent
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
+from irpf_ai.core.security import mascarar_pii
 from irpf_ai.playground import render
 
 log = get_logger(__name__)
@@ -100,7 +101,10 @@ async def responder(
         yield historico, gr.skip(), gr.skip(), gr.skip(), gr.skip(), conversa
         return
     conversa = conversa or uuid.uuid4().hex
-    historico = [*historico, {"role": "user", "content": render.escapar(pergunta)}]
+    # O original vai só para o ChatService, que pseudonimiza antes do agente. O que fica na
+    # tela, no estado do Gradio e no relatório é a cópia com CPF/CNPJ mascarados (regra 4).
+    exibida = mascarar_pii(pergunta)
+    historico = [*historico, {"role": "user", "content": render.escapar(exibida)}]
     chat = app.state.chat
     result: AnswerResult | None = None
     async for evento in chat.stream(
@@ -131,7 +135,7 @@ async def responder(
         render.verificacao(result),
         render.citacoes(result),
         render.consultas(result),
-        _relatorio_em_arquivo(pergunta, result),
+        _relatorio_em_arquivo(exibida, result),
         conversa,
     )
 
