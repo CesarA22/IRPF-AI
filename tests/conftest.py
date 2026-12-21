@@ -1,0 +1,30 @@
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from irpf_ai.api.app import create_app
+from irpf_ai.core.config import Settings
+
+# Valores falsos: nenhum segredo real em teste.
+TEST_ENV = {
+    "app_env": "test",
+    "log_json": True,
+    "neo4j_uri": "bolt://localhost:7687",
+    "neo4j_username": "neo4j",
+    "neo4j_password": "senha-de-teste",
+    "redis_url": "redis://localhost:6379/0",
+    "database_url": "postgresql://irpf:senha-de-teste@localhost:5432/irpf",
+    "pseudonimo_key": "chave-de-teste-com-pelo-menos-32-caracteres",
+}
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(_env_file=None, **TEST_ENV)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client

@@ -1,0 +1,79 @@
+# Segurança e LGPD
+
+Regras curtas e o que o código já garante. Detalhes de implementação ficam em
+`src/irpf_ai/core/security.py` e `src/irpf_ai/core/logging.py`.
+
+## Dados que entram no sistema
+
+- **Só dados sintéticos ou pseudonimizados.** As 16 declarações reais chegam anonimizadas pelo
+  escritório e só nessa forma entram no sistema. Nada de dado real de cliente em git, fixtures,
+  prompts de teste, logs ou no Neo4j de development e staging.
+- Testes usam CPFs/CNPJs sintéticos (ex.: `529.982.247-25`, `11.222.333/0001-81`).
+
+## CPF: pseudonimização
+
+- CPF em claro só existe na borda de entrada. Ao passar pela camada de segurança, vira
+  `pseudonimizar_cpf(cpf)`: **HMAC-SHA256** com a chave `PSEUDONIMO_KEY` sobre `cpf:<11 dígitos>`,
+  em hex (64 caracteres).
+  - **Estável**: mesmo CPF e mesma chave dão sempre o mesmo pseudônimo. É ele que vai em
+    `PessoaFisica.id_pseudonimo` no grafo.
+  - **Não reversível** sem a chave. Como o espaço de CPFs é pequeno, um hash sem chave seria
+    quebrado por força bruta; por isso usamos HMAC com segredo.
+  - Antes de pseudonimizar, o CPF é validado pelos dígitos verificadores. CPF inválido levanta
+    `DocumentoInvalidoError`, cuja mensagem nunca traz o valor.
+- **Texto livre** (ex.: pergunta do chat): `pseudonimizar_texto` troca cada CPF válido,
+  pontuado ou não, por `<cpf:HEX64>` **antes** de gravar histórico, consultar cache, chamar LLM,
+  auditar ou logar.
+- **Trocar a `PSEUDONIMO_KEY` invalida todos os pseudônimos já gravados.** Ela é gerada uma
+  vez por ambiente e não é rotacionada sem plano de migração.
+
+## Logs
+
+- Formato JSON (structlog) fora do ambiente local, com `request_id` em toda linha.
+- **Mascaramento automático** (último passo antes de escrever, para structlog e para a stdlib):
+  - Padrões de CPF/CNPJ (pontuados, só dígitos e CNPJ alfanumérico) viram `<cpf>`/`<cnpj>`
+    em qualquer valor, inclusive aninhado. Sequências de 11 ou 14 dígitos são escondidas mesmo
+    com DV inválido: na dúvida, esconde.
+  - Números (inteiros ou float, como os de planilha importada) com 11 ou 14 dígitos na parte
+    inteira viram `<cpf>`/`<cnpj>`, em valores e em chaves.
+  - Campos com nome sensível (`cpf`, `cnpj`, `senha`, `password`, `token`, `secret`,
+    `authorization`, `cookie`, `*_key`, `api_key`...) têm o valor trocado por `***`. Vale
+    também dentro de mapas, dataclasses, modelos Pydantic e NamedTuples.
+  - Objeto estruturado ou desconhecido usado como **chave** de mapa vira só o rótulo do tipo
+    (`<Credencial>`), porque o texto dele perderia os nomes dos campos.
+  - Registros da **stdlib** são formatados por um filtro do handler antes de qualquer
+    renderização: mapas e objetos nos argumentos (`log.warning("cfg %s", dados)`) são
+    sanitizados pelo nome dos campos; escalares (texto, inteiros, float, `Decimal`) nunca
+    mudam de tipo, para `%d`/`%.2f` funcionarem; a string final é mascarada e os argumentos
+    são descartados. Se a formatação falhar (placeholder incompatível, campo sensível em
+    `%(cpf)d`), a mensagem vira `<mensagem de log não formatável: TypeError>`, sem argumentos.
+  - O diagnóstico de erro de logging da stdlib (`logging.raiseExceptions`), que despeja os
+    argumentos crus no stderr, fica desligado fora do ambiente de testes.
+- **Exceções** são registradas só com `error_type` e `error_frames` (arquivo:linha:função),
+  nunca com a mensagem nem com variáveis locais.
+- O log de acesso usa a **rota-modelo** (`/v1/documents/{id}`), nunca o path cru.
+  `X-Request-ID` com cara de documento (11 ou mais dígitos) é descartado.
+- Clientes HTTP (`httpx`) só logam a partir de WARNING, porque em INFO logam a URL completa.
+- O mascaramento é uma rede de proteção, não autorização: **não logue** payloads, textos de
+  documento, perguntas ou respostas do chat. Para isso existe a auditoria no Postgres (#6), com
+  o conteúdo pseudonimizado.
+
+## Respostas da API
+
+- Erro no formato `{"error": {code, message, request_id, details}}`, sem stack trace.
+- 422 não devolve o valor enviado (`input`), que pode conter CPF.
+
+## Segredos
+
+- Só em **variáveis do Railway** (por ambiente). Nunca em arquivo, código, commit, issue, PR,
+  log ou mensagem.
+- Para rodar algo com os segredos reais de um ambiente, use o Railway sem gravar nada em disco:
+  `railway run -e development -- <comando>`.
+- O `.env` local (ignorado pelo git, assim como `.env*` exceto `.env.example`) é só para
+  **valores fictícios** de desenvolvimento: serviços locais em Docker e chaves inventadas.
+  Nunca copie para ele um valor real do Railway.
+- `Settings` guarda segredos como `SecretStr` (não aparecem em `repr`), e um erro de
+  validação não ecoa o valor recebido.
+- `gitleaks` roda no pre-commit e no CI (histórico completo).
+- `OPENAI_API_KEY` e as credenciais do Neo4j Aura são colocadas pelos responsáveis
+  (Cesar e Maestro), não pelos agentes.

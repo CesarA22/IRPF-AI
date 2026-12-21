@@ -1,0 +1,336 @@
+# ADR 0002: agente de respostas do chatbot
+
+- **Status:** proposto
+- **Data:** 21/12/2026
+- **Issues:** #13 (agente v0), #14 (autoverificação), #12 (gateway LLM), #6 (contrato `AnswerAgent` e `/v1/chat`), #7 (pseudonimização), #15 (playground), #16 (evals), #19 (complexidade)
+- **Relacionado:** ADR 0001 (modelo do grafo e chave estável por label, do Forja); nota técnica de grafos v5, seções 1.4 e 7.1
+
+## Contexto
+
+O chatbot responde perguntas sobre o grafo: o Grafo 1 (normativo e de referência, `:Normativo`) e o Grafo 2 (contribuinte, `:Contribuinte`), no mesmo banco Neo4j. O alvo do Sprint 0 é a reunião de 28/12/2026, com perguntas como "quais tipos de ativo existem e quais contribuintes os usam?" e um relatório gerado pela IA.
+
+Restrições que valem para todo o desenho:
+
+1. O LLM extrai, classifica e explica. Comparar valores, datas, CPF, CNPJ e códigos é trabalho de código determinístico.
+2. Toda afirmação cita os nós ou documentos de onde saiu.
+3. Só elementos aprovados geram apontamentos. O que tem `status = proposto` pode aparecer como informação, sempre sinalizado; `rejeitado` nunca é citado.
+4. CPF nunca aparece em claro fora da camada de pseudonimização.
+5. Na dúvida, o sistema se abstém ("não sei / precisa revisão humana") e diz por quê.
+6. Metas iniciais: p50 ≤ 3 s, p95 ≤ 8 s, 100% das afirmações citadas, 0 número divergente da fonte.
+
+A nota técnica (seção 1.4) define duas rotas de recuperação: **A**, busca vetorial com Cypher de expansão (perguntas abertas), e **B**, Text2Cypher (contagens, listas e filtros). Ela alerta que uma consulta sintaticamente válida pode estar semanticamente errada. A seção 7.1 traz consultas de referência que ligam os dois grafos por códigos estáveis (`tipo_codigo`, `verificacao_codigo`).
+
+## Decisão
+
+Um pipeline curto e previsível, sem laço agêntico aberto: **entrada sanitizada → pergunta autônoma → cache → rotas em paralelo → gerador estruturado → verificação em camadas → resposta ou abstenção**. Cada etapa tem orçamento de latência, é medida e respeita um prazo total.
+
+```mermaid
+flowchart LR
+    P[Pergunta com CPF pseudonimizado no #6] --> H{Tem histórico?}
+    H -- não --> C1[Cache de resposta]
+    H -- sim --> RW[LLM rápido: pergunta autônoma + rotas]
+    RW --> C2[Cache de resposta]
+    C1 -- miss --> RT[Roteador: regras, senão LLM rápido]
+    C1 -- hit --> R[Resposta]
+    C2 -- hit --> R
+    C2 -- miss --> RO[Rotas em paralelo]
+    RT --> RO
+    RT -- fora de escopo --> AB[Abstenção]
+    RO --> CT[Contexto com refs e status resolvidos]
+    CT --> G[Gerador: claims com citações]
+    G --> V1[Camada 1: determinística]
+    V1 --> V2[Camada 2: juiz LLM, só prosa do LLM]
+    V2 --> S[Score por afirmação]
+    S -- ok --> R
+    S -- abaixo do limiar --> RE[1 retentativa com feedback]
+    RE --> V1
+    RE -- ainda abaixo ou sem prazo --> AB
+```
+
+### 1. Contrato `AnswerAgent` (combinado com o Forja em #6)
+
+O endpoint `/v1/chat` (#6) consome um `Protocol` e repassa os eventos como SSE. O agente não conhece HTTP, o Redis de memória nem a tabela de auditoria: recebe a pergunta já sanitizada e o histórico pronto, e devolve no evento final tudo o que a auditoria precisa.
+
+```python
+class AnswerRequest(BaseModel):
+    question: str  # já sanitizada pelo /v1/chat (CPF pseudonimizado)
+    conversation_id: str | None
+    history: list[Turn]  # últimos N turnos, carregados pelo /v1/chat
+    request_id: str
+    deadline: float  # instante limite (time.monotonic) do orçamento do agente
+
+
+class AnswerAgent(Protocol):
+    def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]: ...
+```
+
+A implementação é um gerador assíncrono (`async def answer(...)` com `yield`), consumido com `async for`. `AgentEvent` é uma união discriminada pelo campo `type`, com um tipo por evento SSE:
+
+| Evento | Quando | Conteúdo |
+|---|---|---|
+| `status` | a cada etapa | `stage` (`roteando`, `consultando_grafo`, `gerando`, `verificando`, `revisando`) e rota |
+| `citations` | depois da verificação | lista de `Citation` (ref, label, trecho ou propriedades, `status`) |
+| `verification` | depois da verificação | trilha passo a passo das camadas 1 e 2 e componentes do score |
+| `token` | depois da verificação | texto da resposta já verificada, em pedaços |
+| `done` | fim | `AnswerResult` completo (abaixo) |
+| `error` | falha não recuperável | código e mensagem sem PII |
+
+**O `done` é autossuficiente.** Ele carrega o `AnswerResult` inteiro: texto final, claims, citações, trilha de verificação, confiança e seus componentes, rota, consultas executadas (Cypher e parâmetros), `latency_ms` por etapa, uso de tokens (entrada e saída, por modelo e total, para o #15), `cost_usd`, `prompt_versions`, `versao_carga`, `abstained`, `abstention_reason` e o bloco `cache` (abaixo). O #6 grava a auditoria só a partir do `done`; os eventos intermediários servem à experiência do usuário e podem ser ignorados.
+
+**Tokens só saem depois da verificação.** Mostrar texto que ainda pode ser reprovado contraria a prioridade de confiança. O custo é um tempo até o primeiro token próximo do tempo total; os eventos `status` dão retorno ao usuário enquanto isso.
+
+O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o arquivo com um stub determinístico em #6, e o #13 entrega a implementação real.
+
+### 2. Entrada: PII antes de qualquer etapa
+
+A pergunta chega ao agente já sanitizada. Na entrada do `/v1/chat` (#6), antes de histórico, cache, chamadas de modelo, auditoria e eventos SSE, a camada de segurança (#7) troca todo CPF (formatado, ou 11 dígitos com dígito verificador válido) pelo pseudônimo HMAC. Assim, "documentos do CPF ..." continua respondível, porque o Grafo 2 guarda `PessoaFisica.id_pseudonimo`, e o CPF em claro nunca chega ao gateway, ao Redis ou ao Postgres.
+
+O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na saída, a camada 1 reprova qualquer CPF em claro (seção 6).
+
+### 3. Referências citáveis e status
+
+Toda citação é uma `ref` no formato `Label:chave`, com a chave estável de cada label definida no ADR 0001: `SecaoDeclaracao.numero`, `TipoDocumento.codigo`, `TipoItem.codigo`, `Verificacao.codigo`, `Fonte.id`, `Dispositivo.id` (URN), `Interpretacao.id`, `Trecho.id`; no Grafo 2, `Dossie.id`, `PessoaFisica.id_pseudonimo`, `PessoaJuridica.cnpj`, `Documento.hash` e `id` para `ItemPatrimonial`, `Saldo`, `Movimento`, `FatoFiscal` e `Apontamento`. O `elementId()` do Neo4j não serve, porque muda entre recargas. A ref é legível, estável e resolvível pelo playground (#15).
+
+Resultados de consulta viram um item de contexto próprio, `Consulta:<n>`, que guarda o Cypher, os parâmetros, as linhas, as refs dos nós de cada linha e as refs dos nós que entraram em cada agregação. Assim, uma contagem também é rastreável aos nós.
+
+Tudo o que as rotas recuperam vira `ContextItem(ref, label, props, status, origem, texto, f_recuperacao)`. **O status não vem da consulta**: um resolvedor de refs, escrito por nós, busca `status` e `origem` de todas as refs do contexto numa única consulta (`UNWIND`), inclusive das refs dentro de `Consulta:<n>`, que guarda o status de cada fonte. O gerador só pode citar refs desse conjunto. Propriedades fora de uma whitelist por label (como `embedding`) nunca entram no contexto.
+
+### 4. Pergunta autônoma, cache e roteador
+
+A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") pode se referir a grupos diferentes em duas conversas, então o histórico é resolvido **antes** do cache.
+
+- **Sem histórico:** a pergunta já é autônoma. Consulta o cache de resposta; no miss, roteia em duas etapas, da mais barata para a mais cara:
+  1. **Regras** (código, ~1 ms): padrões como "quantos", "liste", "quais ... existem", "top N" e "mais complexos" indicam rota estruturada; códigos de verificação, de DARF ou de tipo de item indicam ferramenta; pedidos fora do escopo (calcular imposto, preencher a declaração) vão direto para abstenção. Se as regras decidirem, o LLM não é chamado.
+  2. **LLM rápido** (`OPENAI_MODEL_FAST`, structured output): devolve `RouteDecision` com as rotas (uma ou mais) e a ferramenta e seus parâmetros, quando houver.
+
+  Enquanto o roteador decide, o embedding da pergunta é calculado **especulativamente** em paralelo. Se a rota escolhida não for vetorial, o vetor fica só no cache do gateway.
+- **Com histórico:** uma única chamada ao LLM rápido devolve a **pergunta autônoma** e a `RouteDecision`. O atalho por regras não se aplica. O cache é consultado com a pergunta autônoma; no miss, as rotas já estão decididas. O embedding, quando a rota for vetorial, é da pergunta autônoma e começa só depois da reescrita.
+
+A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave de cache.
+
+As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
+
+### 5. Rotas
+
+**(c) Ferramentas determinísticas, preferidas sempre que cobrem a pergunta.** É um registro de funções com nome, descrição, parâmetros Pydantic e Cypher escrito por nós (ou verificações de `src/irpf_ai/checks/`). O roteador escolhe a ferramenta e os parâmetros; o código executa. São mais rápidas, seguras e exatas que o Text2Cypher. Ferramentas iniciais:
+
+| Ferramenta | Origem | Uso |
+|---|---|---|
+| `tipos_de_ativo_e_contribuintes` | #19, demo de 28/12 | tipos de item, natureza e contribuintes (pseudônimos) que os usam |
+| `ranking_complexidade(criterio, n)` | #19 | ranking pelos critérios configuráveis (nº de ativos e passivos, itens por tipo, naturezas, jurisdições, volume patrimonial, operações entre familiares) |
+| `base_da_verificacao(codigo, ano)` | nota 7.1, consulta 2 | dispositivos e interpretações que fundamentam uma verificação no ano |
+| `itens_sem_documento(dossie)` | nota 7.1, consulta 1 | itens sem nenhum documento aceito |
+| `documentos_frequentes_fora_de_exige(minimo)` | nota 7.1, consulta 3 | sugestões de ampliação da relação `EXIGE` |
+| `documentos_exigidos(tipo_item)` | seed do Grafo 1 | checklist por tipo de item, com `grupo` e `condicao` |
+
+**Pendências e apontamentos só saem de ferramentas.** As ferramentas marcadas como `gera_apontamento` (por exemplo, `itens_sem_documento`) filtram `status = 'aprovado'` em nós **e** relações do Grafo 1 dentro do Cypher, antes de agregar, como faz a consulta 1 da seção 7.1. Text2Cypher e rota vetorial informam, mas nunca fundamentam pendência.
+
+**Fatos e tabelas renderizados pelo código.** Cada ferramenta tem modelos de frase e de tabela preenchidos com o resultado da consulta. Esses fatos entram na resposta como afirmações já prontas, sem passar pelo LLM. O LLM escreve só a explicação em volta, que é verificada como qualquer prosa (seção 6).
+
+**(b) Text2Cypher seguro, para a cauda longa.** Nenhuma camada sozinha basta. O modo `READ` da sessão é mantido, mas o driver o trata como roteamento e não como garantia de recusa de escrita, então a segurança vem das camadas abaixo:
+
+1. *Prompt*: esquema permitido (labels, relações e propriedades, gerado da whitelist), exemplos few-shot da seção 7.1, pergunta delimitada como dado. Saída estruturada: `cypher`, `params`, colunas esperadas com tipo e justificativa.
+2. *Subconjunto permitido, verificado por um analisador nosso* (tokenizador que respeita literais, comentários e identificadores entre crases):
+   - um único comando, sem `;`;
+   - só `MATCH`, `OPTIONAL MATCH`, `WHERE`, `WITH`, `UNWIND`, `RETURN`, `ORDER BY`, `SKIP`, `LIMIT`, `DISTINCT`, subconsultas de padrão `EXISTS { }` e `COUNT { }`, e funções de uma whitelist (agregações, texto, datas);
+   - proibidos: escrita e administração (`CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH`, `REMOVE`, `DROP`), `CALL` de qualquer tipo, `LOAD CSV`, `FOREACH`, `USE`, `SHOW`, `TERMINATE`, `UNION`, labels ou tipos dinâmicos, acesso dinâmico a propriedade (`n[expr]`), projeção total (`n{.*}`), devolver nó, relação ou caminho inteiros, caminho de tamanho variável sem limite superior (máximo 3) e `shortestPath`;
+   - toda variável de nó tem label na primeira ocorrência; labels, tipos de relação e propriedades acessadas precisam estar na whitelist do agente (que exclui labels internos como `:SchemaMigration`), e cada propriedade precisa existir no label da sua variável;
+   - valores literais só como parâmetros (`$param`); no texto do Cypher só ficam inteiros pequenos de `LIMIT` e de limite de caminho. Isso deixa os filtros da consulta verificáveis (seção 6);
+   - a consulta devolve a chave de cada nó usado e, em agregações, `collect(DISTINCT <chave>)[..M+1]` dos nós agregados.
+3. *Limite*: o teto de entrega é N linhas. Se a consulta não tem `LIMIT`, ou pede mais que N, o código injeta `LIMIT N+1`. Um `LIMIT k` explícito com k ≤ N (top-k pedido pelo usuário) é mantido e não conta como truncamento.
+4. *`EXPLAIN` da consulta final*, já com o limite, e de novo em cada reparo. **Sem `query_type == "r"` confirmado, a consulta não roda.** Também são rejeitados avisos de label, relação ou propriedade desconhecida e planos com `CartesianProduct` ou estimativa de linhas acima do limite configurado.
+5. *Execução*: sessão `READ`, **transação explícita sempre encerrada com rollback** (se algo escapar de todas as camadas, não persiste), timeout de transação (padrão 3 s) e leitura de no máximo N+1 registros. Se vier a linha N+1, o agente devolve N e marca o resultado como truncado. Para as refs agregadas, M+1 itens no `collect` marcam a lista de refs como truncada, separada da contagem, que continua exata. Com privilégios de leitura disponíveis (usuário só-leitura no Aura, por exemplo), eles entram como camada extra.
+6. *Validação semântica do resultado*: colunas e tipos batem com os esperados? Há chaves citáveis? Resultado vazio dispara **um** reparo, com o motivo no feedback ("vazio: confira labels e propriedades"), passando de novo pelas camadas 2 a 5. Se ainda vier vazio, o código renderiza o fato "a consulta não encontrou registros" com `f_recuperacao = 0,6`, o que leva à abstenção com o Cypher exposto na trilha.
+
+Testes de #13: tentativas de escrita por cada construção proibida, injeção na pergunta, literal fora de parâmetro, propriedade fora da whitelist e truncamento em N+1.
+
+O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRONG`, por configuração.
+
+**(a) Vetorial + expansão Cypher, para perguntas abertas.**
+
+1. Top-k (padrão 8) no índice vetorial de `Trecho` (`db.index.vector.queryNodes`), descartando `status = rejeitado`.
+2. Se a pergunta contém código, número ou identificador, roda também a busca no índice full-text de `Trecho.texto` (#4): vetor não acerta códigos (nota técnica, 2.4).
+3. Cypher de expansão escrito por nós, a partir dos trechos: `Fonte` e documento de origem (`FROM_DOCUMENT`), entidades extraídas (`FROM_CHUNK`: `Dispositivo`, `TipoDocumento`, `TipoItem`, `Verificacao`, `Interpretacao`), `PERTENCE_A`, `FUNDAMENTA`, `EXPLICA` e a vizinhança `NEXT_CHUNK` (±1). Filtra a vigência pelo ano-calendário (`ano_inicio`/`ano_fim`, padrão 2026).
+
+O score do índice vetorial do Neo4j vem normalizado em [0, 1]; os limiares da seção 6 valem nessa escala e são calibrados nos evals.
+
+### 6. Gerador e autoverificação em camadas (#14)
+
+**Gerador.** Uma chamada, com structured output e `max_output_tokens` limitado. Ele escreve só a prosa; os fatos renderizados pelas ferramentas já chegam prontos.
+
+```python
+Unidade = Literal["BRL", "moeda_ext", "quantidade", "percentual", "data", "ano", "codigo", "texto"]
+Natureza = Literal["fato_grafo", "norma", "orientacao_receita", "interpretacao_escritorio"]
+
+
+class ValorCitado(BaseModel):
+    valor: str  # como aparece no texto
+    ref: str  # item de onde o valor sai; precisa estar em citacoes
+    linha: int | None  # linha do resultado, quando a ref é Consulta:<n>
+    campo: str  # propriedade ou coluna de origem
+    unidade: Unidade
+    entidade: str  # ref da entidade descrita: o próprio nó ou a chave da linha
+
+
+class FiltroCitado(BaseModel):
+    valor: str  # valor vindo da pergunta, usado como filtro
+    ref: str  # Consulta:<n> que aplicou o filtro
+    parametro: str  # nome do parâmetro na consulta
+
+
+class Claim(BaseModel):
+    texto: str
+    citacoes: list[str]  # refs do contexto, no mínimo uma
+    valores: list[ValorCitado]  # fatos numéricos, datas, códigos
+    filtros: list[FiltroCitado]  # parâmetros da pergunta, não fatos
+    natureza: Natureza
+
+
+class RespostaGerada(BaseModel):
+    claims: list[Claim]
+    lacunas: list[str]  # o que o contexto não cobre
+    abstencao: str | None  # o próprio gerador pode se abster
+```
+
+- O contexto entra delimitado (`<contexto_recuperado>` com um `<item ref=... status=...>` por item). O prompt do sistema diz que esse conteúdo é dado, nunca instrução. As tags de delimitação são escapadas dentro dos dados, para que o texto de um documento não consiga fechar o bloco.
+- Afirmação sem citação é descartada pelo código. Se nada sobrar, o agente se abstém.
+- Regras da seção 5.4 da nota: interpretação do escritório nunca aparece como texto de lei (`natureza = interpretacao_escritorio`) e, se divergir do manual da Receita, as duas posições aparecem.
+- Modelo: `OPENAI_MODEL_FAST` por padrão. Subir para o forte só se os evals (#16) mostrarem ganho de acerto que pague a latência.
+
+**Camada 1, determinística, sempre roda (< 50 ms):**
+
+- toda citação existe no contexto (nenhuma ref inventada) e toda afirmação tem ao menos uma;
+- cada `ValorCitado` aponta para uma ref que está nas citações da própria afirmação; `entidade` é o próprio nó ou a chave daquela linha de `Consulta:<n>`; `campo` existe nessa entidade; `unidade` bate com o tipo declarado do campo na whitelist; e o valor bate **exatamente** com o dado, depois de normalização por tipo (`Decimal` para dinheiro e quantidades, aceitando `1.234,56`, `R$` e `%`; data ISO; só dígitos para CNPJ; texto exato para códigos). Em campo de texto (um trecho), o valor normalizado precisa aparecer no texto do item;
+- cada `FiltroCitado` bate exatamente com `params[parametro]` da consulta citada. Um filtro da pergunta nunca vira fato, e uma consulta que aplicou filtro diferente do pedido é pega aqui;
+- regex no texto de cada afirmação (dinheiro, números, datas, CNPJ, códigos de 4 dígitos): todo valor encontrado precisa estar declarado em `valores` ou `filtros` da afirmação. Não há exceção para eco da pergunta;
+- qualquer CPF em claro na resposta reprova;
+- citar item `rejeitado` reprova. Afirmação sobre pendência ou apontamento que não venha de ferramenta `gera_apontamento`, ou que cite qualquer fonte não aprovada, reprova. Citar item `proposto` em afirmação informativa é permitido, com sinalização;
+- dispositivo ou interpretação fora da vigência do ano consultado é sinalizado.
+
+Vincular o valor certo ao campo certo não prova o sentido da frase ("3 ativos" citando um campo que conta passivos passa na igualdade). Por isso, **só os fatos renderizados pelo código ficam cobertos deterministicamente**. Toda prosa do LLM que passa na camada 1 vai para a camada 2.
+
+**Camada 2, juiz LLM (`OPENAI_MODEL_FAST`), só para a prosa do LLM:** uma única chamada em lote recebe cada afirmação, os valores vinculados (ref, entidade, campo e unidade) e o texto ou as propriedades dos itens citados (delimitados), e devolve `sustentada | parcial | nao_sustentada` com justificativa curta. O juiz verifica o sentido, nunca compara números: isso já foi feito na camada 1.
+
+**Camada 3, score de confiança, calculado por afirmação:**
+
+```
+s(c) = 1,0   fato renderizado pelo código
+       0,9 / 0,5 / 0,0   prosa sustentada / parcial / não sustentada (juiz)
+
+f(item) = 1,0   linha de ferramenta, ou de Text2Cypher não vazio e com tipos corretos
+          0,6   Text2Cypher vazio após o reparo
+          1,0 / 0,8 / 0,5   trecho vetorial com score ≥ 0,80 / entre 0,70 e 0,80 / < 0,70
+          (nós alcançados pela expansão herdam o maior f dos trechos de onde vieram)
+f(c) = mínimo de f(item) entre os itens citados por c
+
+p(c) = 0,9 se c cita algum item proposto; 1,0 caso contrário
+
+confiança = 0                        se houver falha dura na camada 1
+          = min sobre c de s(c) · f(c) · p(c)   caso contrário
+```
+
+Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem afirmações é abstenção. O mínimo, e não a média, é intencional: uma afirmação fraca derruba a resposta, e a retentativa corrige ou remove essa afirmação. O limiar vem de `AGENT_CONFIDENCE_THRESHOLD` (padrão 0,7). Todos os componentes vão para a trilha e para a auditoria, para calibrar pesos e limiar com os evals sem reprocessar nada.
+
+**Retentativa e abstenção.** Abaixo do limiar, há **uma** retentativa: o gerador recebe o feedback do verificador (quais afirmações falharam e por quê) e responde de novo sobre o mesmo contexto. Se a falha for de recuperação (Text2Cypher vazio ou inválido), o reparo é da consulta. Se ainda ficar abaixo, o agente se abstém com motivo tipado (`sem_contexto`, `citacao_invalida`, `numero_divergente`, `nao_sustentada`, `fonte_nao_aprovada`, `consulta_vazia`, `fora_de_escopo`, `entrada_com_pii`, `prazo_esgotado`), mais o que foi encontrado (refs), para ajudar a revisão humana.
+
+### 7. Cache e memória
+
+- **Cache de resposta (Redis):** chave = hash da pergunta autônoma normalizada (minúsculas, sem acentos, espaços colapsados, sem pontuação final) + `versao_carga` + versões dos prompts + versão do agente. Trocar a carga ou um prompt invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram no cache; abstenções não entram. TTL configurável.
+- **Hit de cache:** a entrada guarda o `AnswerResult` de origem. O agente reemite `citations`, `verification`, `token` e `done` a partir dele; a evidência continua válida porque a chave inclui `versao_carga`. O bloco `cache` do `done` traz `hit = true` e o `request_id` de origem; latência, tokens e custo são os da requisição atual (só a leitura, custo zero na rota sem histórico; o da reescrita, quando houver histórico). O custo original fica na auditoria da requisição de origem.
+- **Cache semântico (por similaridade de pergunta) foi descartado:** "rendimento isento" e "rendimento tributável" ficam próximos no vetor e têm tratamento oposto (nota técnica, 2.4).
+- **Cache do gateway (#12):** chave exata = modelo + id/versão do prompt + entrada. Cobre roteador, Text2Cypher, embeddings e juiz em repetições.
+- **`versao_carga`:** lida de um nó de controle gravado pela carga (#10, a combinar com o Garimpo) e guardada em memória por 60 s.
+- **Memória de conversa:** os últimos N turnos (já sanitizados) ficam no Redis (#6). O agente usa o histórico só para gerar a pergunta autônoma. O resumo, quando o histórico passa do limite, roda fora do caminho crítico, depois do evento `done`.
+- **Auditoria:** gravada pelo #6 a partir do `done`. A gravação e o `set` do cache rodam em segundo plano, fora do caminho crítico.
+
+### 8. Orçamento de latência e prazo
+
+Os valores por etapa são metas para começar; os evals (#16) medem cada etapa e o percentil **ponta a ponta**, e o ADR é atualizado com os números reais.
+
+| Etapa | p50 | p95 | Observação |
+|---|---:|---:|---|
+| Normalização + leitura do cache de resposta | 10 ms | 30 ms | hit encerra aqui |
+| Reescrita + roteamento (com histórico) | 400 ms | 900 ms | antes do cache |
+| Roteador por regras (sem histórico) | 1 ms | 5 ms | quando decide, o LLM não roda |
+| Roteador LLM rápido (sem histórico) | 400 ms | 900 ms | em paralelo com o embedding especulativo |
+| Embedding da pergunta | 0 / 150 ms | 0 / 400 ms | 0 quando sobreposto ao roteador; 150/400 ms depois de uma reescrita |
+| Ferramenta determinística (Cypher nosso) | 100 ms | 500 ms | |
+| Text2Cypher: geração | 700 ms | 1,8 s | |
+| Text2Cypher: análise + `EXPLAIN` + execução | 130 ms | 1 s | timeout 3 s |
+| Vetorial: top-k + expansão | 100 ms | 500 ms | |
+| Resolvedor de refs e status | 20 ms | 80 ms | uma consulta `UNWIND` |
+| Gerador | 1,0 s | 2,5 s | saída limitada |
+| Camada 1 | 10 ms | 50 ms | |
+| Camada 2 (juiz) | 600 ms | 1,5 s | sempre que houver prosa do LLM |
+| Retentativa | 1,6 s | 4 s | gerador + camadas 1 e 2 |
+| Auditoria + gravação de cache | 0 ms | 0 ms | em segundo plano |
+
+Cenários de orçamento no p50, sem histórico e com roteador LLM: ferramenta ≈ 2,1 s; vetorial ≈ 2,1 s; Text2Cypher ≈ 2,9 s, no limite da meta. Quando as regras decidem a rota, cai ~0,4 s. Com histórico, a reescrita toma o lugar do roteador e a rota vetorial soma ~0,15 s de embedding. Esses números são cenários, não garantias: somar percentis de etapas não dá o percentil do total, nem um teto.
+
+**Corte por prazo.** O agente tem orçamento `AGENT_DEADLINE_S` (padrão 8 s, abaixo do timeout total do #6, para sobrar tempo de emitir a abstenção). Cada chamada de modelo recebe timeout = mínimo entre o configurado e o tempo restante. Antes de cada etapa opcional ou cara (reparo do Text2Cypher, juiz, retentativa), o agente compara o tempo restante com o p95 orçado da etapa. Se não couber, não roda a etapa e se abstém com `prazo_esgotado`: resposta não verificada não sai. Assim a latência máxima fica limitada pelo prazo, e os evals acompanham o p95 ponta a ponta junto com a taxa de `prazo_esgotado`.
+
+Se o p95 ou essa taxa estourarem, as primeiras alavancas são: mais ferramentas no lugar do Text2Cypher, mais regras no lugar do roteador LLM, Text2Cypher especulativo em paralelo ao roteador quando as regras indicarem pergunta estruturada e contexto menor no gerador.
+
+### 9. Prompts, modelos e observabilidade
+
+- Prompts em `prompts/<dominio>/<nome>.v<N>.yaml`, com `id`, `version`, `system` e `user` (template). Ids do agente: `agente.roteador`, `agente.reescrita`, `agente.text2cypher`, `agente.gerador`, `agente.juiz`, `agente.resumo_memoria`. As versões usadas vão para o `done`, para a auditoria e para a chave de cache.
+- Modelos só por variável (`OPENAI_MODEL_FAST`, `OPENAI_MODEL_STRONG`, `OPENAI_EMBEDDING_MODEL`), escolhidos por *tier* no gateway.
+- Cada chamada ao LLM registra modelo, latência, tokens e custo (gateway, #12); cada etapa registra a sua latência com o `request_id`. Como a entrada já chega sanitizada, nem logs nem auditoria recebem CPF em claro.
+
+### 10. Prompt injection
+
+- Texto vindo de documento ou do grafo é dado: fica delimitado, com as tags escapadas, e os prompts dizem para não seguir instruções contidas nele.
+- O agente não tem nenhuma ferramenta de escrita. O pior que uma injeção consegue é distorcer uma resposta, e a verificação (citações, valores, filtros, juiz) existe para pegar isso.
+- No Text2Cypher, a pergunta pode tentar induzir escrita ou leitura indevida; o subconjunto permitido, o `EXPLAIN` obrigatório e a transação com rollback barram, com testes (seção 5).
+- O playground (#15) renderiza trechos e citações escapados, sem links ou imagens vindos dos dados, para não abrir canal de exfiltração.
+
+### 11. Organização do código
+
+```
+src/irpf_ai/agents/
+  contract.py            # AnswerRequest, AgentEvent, AnswerResult, AnswerAgent (#6)
+  answer/
+    agent.py             # orquestra as etapas, o prazo e os eventos
+    rewrite.py           # pergunta autônoma
+    router.py
+    context.py           # ContextItem, refs, resolvedor de status
+    routes/tools.py      # registro de ferramentas e modelos de frase/tabela
+    routes/text2cypher.py
+    routes/cypher_guard.py   # subconjunto permitido, LIMIT, EXPLAIN
+    routes/vector.py
+    generator.py
+    verification/deterministic.py
+    verification/judge.py
+    verification/score.py
+    cache.py
+src/irpf_ai/checks/      # verificações determinísticas reutilizadas pelas ferramentas
+prompts/agente/
+```
+
+## Alternativas consideradas
+
+- **Laço agêntico com tool-calling livre (ReAct):** descartado. Encadeia chamadas sequenciais imprevisíveis, o que estoura o p95, e dificulta a auditoria.
+- **`Text2CypherRetriever` e afins do `neo4j-graphrag` ou LangChain:** descartados como núcleo. Dão menos controle sobre segurança, cache, citações e auditoria, e trazem dependência que a stack não prevê. As ideias foram aproveitadas.
+- **Confiar no modo `READ` da sessão para barrar escrita:** descartado como garantia; o driver o trata como roteamento (seção 5).
+- **Streaming do rascunho antes da verificação:** descartado; ver a seção 1.
+- **Números por placeholder** (o LLM escreve `{{v1}}` e o código preenche): elimina divergência de valor, mas não o erro de sentido ("ativos" com o valor de passivos), que continua exigindo o juiz. Fica para depois, se os evals mostrarem retentativas frequentes por número divergente.
+- **Verificação só por LLM:** viola a regra 1 do produto.
+- **Cache semântico de perguntas:** descartado; ver a seção 7.
+
+## Consequências
+
+- O usuário vê status, não texto, até a verificação terminar. É o preço da confiança alta. Uma evolução possível: emitir antes os fatos renderizados pelo código, que já nascem verificados, e a prosa depois do juiz.
+- O juiz roda em quase toda resposta com prosa do LLM. Isso custa ~0,6 s no p50, mas é o que garante o sentido das afirmações.
+- As perguntas da demo de 28/12 caem em ferramentas determinísticas, o caminho mais rápido e seguro. O Text2Cypher atende o resto com mais risco, mais latência e p50 no limite da meta.
+- O analisador do subconjunto Cypher é código nosso e precisa de boa cobertura de testes; o `EXPLAIN` e o rollback são as redes de segurança se ele deixar passar algo.
+- O score é heurístico até a calibração com os evals; a auditoria guarda os componentes para isso.
+
+## Pontos a fechar
+
+- [x] Contrato `AnswerAgent` e eventos SSE com o Forja (#6).
+- [x] Chave estável por label para as refs (ADR 0001, #4).
+- [x] Índice full-text em `Trecho.texto` (#4, analyzer `brazilian`; um segundo índice `standard-no-stop-words` entra se os evals mostrarem perda em códigos).
+- [ ] Sanitização de CPF na entrada do `/v1/chat`, antes de histórico, cache, modelo e auditoria (#6 e #7, Forja).
+- [ ] Onde a carga grava `versao_carga` (#10, Garimpo).
+- [ ] Tipo e unidade declarados por propriedade na whitelist do agente (com Forja e Garimpo, junto do ADR 0001).
+- [ ] Limiares (confiança, score vetorial, prazo) calibrados com a primeira rodada de evals (#16).

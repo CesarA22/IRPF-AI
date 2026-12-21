@@ -221,3 +221,53 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# IRPF-AI: repo PÚBLICO. Nada de segredo, dado real ou material interno.
+# ---------------------------------------------------------------------------
+# Segredos e ambiente (.env, .env.local, .env-production, .env_backup...)
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
+Neo4j-*.txt
+.railway/
+
+# Dados brutos, cache e saídas
+data/raw/
+data/cache/
+data/out/
+data/tmp/
+
+# Material do escritório / documentos (nunca no repo)
+*.pdf
+*.pptx
+*.ppt
+*.docx
+*.doc
+*.xlsx
+*.xls
+*.odt
+*.msg
+*.eml
+conhecimento do projeto/
+
+# Dumps e snapshots de banco
+*.dump
+*.sql.gz
+*.backup
+*.bak
+dumps/
+backups/
+neo4j-data/
+
+# Ferramentas
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

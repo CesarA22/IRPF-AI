@@ -1,0 +1,100 @@
+[project]
+name = "irpf-ai"
+version = "0.1.0"
+description = "PoC DIRPF: agentes de IA sobre grafo de conhecimento para verificação de declarações de IRPF."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "neo4j>=6.4.1",
+    "openai>=3.74.1",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "redis[hiredis]>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "structlog>=26.1.0",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv]
+# `pipelines` (carga offline de conhecimento) instala por padrão no dev e no CI, mas fica
+# fora da imagem da API: o Dockerfile usa `--no-default-groups`.
+default-groups = ["dev", "pipelines"]
+
+[tool.uv.build-backend]
+module-name = "irpf_ai"
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF",
+  "ASYNC", "S", "PT", "T20", "PTH", "RET", "TID",
+]
+ignore = [
+  "E501",   # o formatter cuida do tamanho de linha
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # assert e senhas falsas em teste
+"evals/**" = ["S101", "T20"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.format]
+docstring-code-format = true
+# Blocos de código em Markdown (ADRs, docs) são ilustrativos: não formatar.
+exclude = ["*.md"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = false  # GIT_COMMIT | RAILWAY_GIT_COMMIT_SHA usam AliasChoices
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Integração roda separada: `uv run pytest -m integration`.
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not integration"]
+markers = [
+  "integration: usa serviços reais (Neo4j/Redis/Postgres via testcontainers)",
+]
+filterwarnings = ["error", "ignore::DeprecationWarning:testcontainers.*"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "reportlab>=5.1.3",
+    "ruff>=0.17.8",
+    "testcontainers[neo4j,postgres,redis]>=4.15.0",
+    "types-pyyaml>=6.0.12.20261220",
+]
+pipelines = [
+    "beautifulsoup4>=4.15.0",
+    "pdfplumber>=0.11.11",
+]
