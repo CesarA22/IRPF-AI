@@ -1,0 +1,379 @@
+# Dossiês SINTÉTICOS do Grafo 2 (:Contribuinte), para o Verificador, os evals e a demo.
+# Nada aqui é dado real. Nomes, empresas e valores são inventados; CPF e CNPJ NÃO aparecem:
+# o gerador deriva números válidos da `chave` de cada pessoa/empresa só em memória, e no grafo
+# a pessoa física entra pelo HMAC (`pseudonimizar_cpf`). Contrato: ADR 0001 + tabelas 10/11
+# da nota técnica, combinado com o Sinapse (#13/#19).
+#
+# Convenções:
+# - `saldos`: valor em 31/12 de cada ano, base custo, fonte "declaracao", em BRL.
+# - `documentos`: código de TipoDocumento (seed do #9). `suprimido: true` = documento esperado
+#   e retirado de propósito: não entra no grafo e vai para o gabarito com a verificação que
+#   deve apontá-lo.
+# - `divergencias`: introduzidas de propósito, também listadas no gabarito.
+# - parentescos: (de) é <grau> de (para).
+versao_spec: 1
+exercicio: 2027
+ano_calendario: 2026
+
+pessoas:
+  alfa: "Alfa Andrade (sintético)"
+  alfa-filho: "Artur Andrade (sintético)"
+  bruna: "Bruna Barros (sintética)"
+  gustavo: "Gustavo Gama (sintético)"
+  gustavo-conjuge: "Gabriela Gama (sintética)"
+  debora: "Débora Duarte (sintética)"
+  debora-irmao: "Dario Duarte (sintético)"
+  eduardo: "Eduardo Duarte (sintético)"
+  zilda: "Zilda Zanetti (sintética)"
+  heitor: "Heitor Hora (sintético)"
+  heitor-filha: "Helena Hora (sintética)"
+  telma: "Telma Teixeira (sintética)"
+
+parentescos:
+  - {de: alfa-filho, para: alfa, grau: filho}
+  - {de: gustavo-conjuge, para: gustavo, grau: conjuge}
+  - {de: eduardo, para: debora, grau: filho}
+  - {de: debora-irmao, para: debora, grau: irmao}
+  - {de: heitor-filha, para: heitor, grau: filho}
+
+pessoas_juridicas:
+  beta: "Beta Participações Ltda. (sintética)"
+  omega: "Ômega Comércio Ltda. (sintética)"
+  aurora: "Banco Aurora S.A. (sintético)"
+  boreal: "Boreal Corretora de Valores S.A. (sintética)"
+  austral: "Austral Crédito Imobiliário S.A. (sintética)"
+  lumen: "Lúmen Tecnologia Ltda. (sintética)"
+  vertice: "Vértice Serviços Ltda. (sintética)"
+  clinica: "Clínica Santa Aurora Ltda. (sintética)"
+
+dossies:
+  # Empresário com quotas, conta e imóvel; doação ao filho dependente.
+  - id: CT-001
+    titular: alfa
+    dependentes: [alfa-filho]
+    itens:
+      - chave: quotas-beta
+        tipo: TI-PARTICIPACAO-SOCIETARIA
+        identificador: "60% das quotas da Beta Participações Ltda."
+        pais: BR
+        percentual: 60
+        participacao_em: beta
+        saldos: {2025: 100000.00, 2026: 150000.00}
+        movimentos:
+          - {tipo: aumento_capital, data: 2026-06-30, valor: 50000.00}
+        documentos:
+          - TD-BALANCO-PARTICIPACAO
+          - {tipo: TD-ATO-SOCIETARIO, suprimido: true, verificacao: V04, nota: "aumento de capital de 2026 sem a alteração contratual"}
+      - chave: conta-aurora
+        tipo: TI-CONTA-APLICACAO
+        identificador: "Conta corrente e CDB no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 62400.00, 2026: 78150.40}
+        documentos: [TD-INFORME-FINANCEIRO]
+      - chave: apartamento-sp
+        tipo: TI-IMOVEL
+        identificador: "Apartamento residencial em São Paulo/SP"
+        pais: BR
+        saldos: {2025: 850000.00, 2026: 850000.00}
+        documentos:
+          - {tipo: TD-ESCRITURA, suprimido: true, verificacao: V02, nota: "imóvel sem nenhum documento de suporte"}
+    fatos:
+      - {chave: prolabore-beta, natureza: rendimento_tributavel_pj, valor: 240000.00, imposto: 48500.00, contraparte: beta, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
+      - {chave: lucros-beta, natureza: lucros_dividendos, valor: 180000.00, contraparte: beta, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
+      - chave: doacao-filho
+        natureza: doacao_efetuada
+        valor: 40000.00
+        data_pagamento: 2026-09-15
+        contraparte: alfa-filho
+        documentos:
+          - {tipo: TD-INSTRUMENTO-DOACAO, suprimido: true, verificacao: V06, nota: "doação ao filho sem instrumento nem ITCMD"}
+    divergencias:
+      - {tipo: valor, item: conta-aurora, documento: TD-INFORME-FINANCEIRO, valor_documento: 81234.56, verificacao: V09, nota: "saldo do informe difere do declarado"}
+
+  # Investidora com ativos no exterior em duas jurisdições.
+  - id: CT-002
+    titular: bruna
+    itens:
+      - chave: corretora-eua
+        tipo: TI-APLICACAO-EXTERIOR
+        identificador: "Conta em corretora nos Estados Unidos (ETFs)"
+        pais: US
+        saldos: {2025: 410000.00, 2026: 455300.00}
+        documentos: [TD-EXTRATO-EXTERIOR]
+      - chave: holding-cayman
+        tipo: TI-ENTIDADE-CONTROLADA-EXTERIOR
+        identificador: "100% de holding nas Ilhas Cayman"
+        pais: KY
+        percentual: 100
+        saldos: {2025: 1200000.00, 2026: 1200000.00}
+        documentos:
+          - {tipo: TD-DEMONSTRACOES-CONTROLADA, suprimido: true, verificacao: V02, nota: "controlada no exterior sem demonstrações de 2026"}
+      - chave: acoes-boreal
+        tipo: TI-ACOES-CUSTODIA
+        identificador: "Ações custodiadas na Boreal Corretora"
+        pais: BR
+        mantido_em: boreal
+        saldos: {2025: 95000.00, 2026: 132000.00}
+        documentos: [TD-POSICAO-CUSTODIA, TD-INFORME-FINANCEIRO]
+      - chave: emprestimo-aurora
+        tipo: TI-DIVIDA-FINANCIAMENTO
+        identificador: "Empréstimo pessoal no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 0.00, 2026: 60000.00}
+        documentos: [TD-CONTRATO-FINANCIAMENTO, TD-EXTRATO-DIVIDA]
+    fatos:
+      - {chave: rendimentos-eua, natureza: aplicacao_exterior_14754, valor: 21800.00, documentos: [TD-EXTRATO-EXTERIOR]}
+      - {chave: lucros-cayman, natureza: lucro_controlada_exterior, valor: 96000.00, documentos: [{tipo: TD-DEMONSTRACOES-CONTROLADA, suprimido: true, verificacao: V02, nota: "lucro da controlada sem demonstrações"}]}
+      - {chave: dividendos-acoes, natureza: lucros_dividendos, valor: 7400.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
+
+  # Assalariado com imóvel financiado; informe da conta em nome da cônjuge.
+  - id: CT-003
+    titular: gustavo
+    dependentes: [gustavo-conjuge]
+    itens:
+      - chave: casa-campinas
+        tipo: TI-IMOVEL
+        identificador: "Casa em Campinas/SP"
+        pais: BR
+        saldos: {2025: 620000.00, 2026: 620000.00}
+        documentos: [TD-MATRICULA]
+      - chave: financiamento-casa
+        tipo: TI-DIVIDA-FINANCIAMENTO
+        identificador: "Financiamento imobiliário da casa em Campinas"
+        pais: BR
+        mantido_em: austral
+        saldos: {2025: 410000.00, 2026: 382500.00}
+        documentos:
+          - TD-CONTRATO-FINANCIAMENTO
+          - {tipo: TD-EXTRATO-DIVIDA, suprimido: true, verificacao: V02, nota: "dívida sem extrato do saldo em 31/12"}
+      - chave: poupanca-aurora
+        tipo: TI-CONTA-APLICACAO
+        identificador: "Poupança no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 18300.00, 2026: 22950.00}
+        documentos: [TD-INFORME-FINANCEIRO]
+    fatos:
+      - {chave: salario-lumen, natureza: rendimento_tributavel_pj, valor: 186000.00, imposto: 34100.00, contraparte: lumen, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
+      - {chave: consultas-clinica, natureza: pagamento_dedutivel, valor: 9600.00, contraparte: clinica, documentos: [TD-RECIBO-DESPESA-DEDUTIVEL]}
+    divergencias:
+      - {tipo: titularidade, item: poupanca-aurora, documento: TD-INFORME-FINANCEIRO, em_nome_de: gustavo-conjuge, verificacao: V11, nota: "informe da poupança em nome da cônjuge"}
+
+  # Doadora: quotas doadas ao filho, mútuo ao irmão e imóvel em Portugal.
+  - id: CT-004
+    titular: debora
+    itens:
+      - chave: quotas-omega
+        tipo: TI-PARTICIPACAO-SOCIETARIA
+        identificador: "40% das quotas da Ômega Comércio Ltda."
+        pais: BR
+        percentual: 40
+        participacao_em: omega
+        saldos: {2025: 300000.00, 2026: 150000.00}
+        movimentos:
+          - {tipo: doacao, data: 2026-04-10, valor: 150000.00, contraparte: eduardo}
+        documentos: [TD-BALANCO-PARTICIPACAO, TD-ATO-SOCIETARIO]
+      - chave: mutuo-irmao
+        tipo: TI-EMPRESTIMO-CONCEDIDO
+        identificador: "Empréstimo concedido ao irmão"
+        pais: BR
+        saldos: {2025: 0.00, 2026: 80000.00}
+        movimentos:
+          - {tipo: emprestimo, data: 2026-02-01, valor: 80000.00, contraparte: debora-irmao}
+        documentos:
+          - {tipo: TD-CONTRATO-MUTUO, suprimido: true, verificacao: V02, nota: "mútuo entre irmãos sem contrato"}
+      - chave: apartamento-lisboa
+        tipo: TI-IMOVEL
+        identificador: "Apartamento em Lisboa, Portugal"
+        pais: PT
+        saldos: {2025: 1450000.00, 2026: 1450000.00}
+        documentos: [TD-ESCRITURA]
+      - chave: conta-aurora-d
+        tipo: TI-CONTA-APLICACAO
+        identificador: "Conta corrente no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 35200.00, 2026: 41980.00}
+        documentos: [TD-EXTRATO-BANCARIO]
+    fatos:
+      - {chave: alugueis-lisboa, natureza: rendimento_tributavel_pf_exterior, valor: 98400.00, documentos: [TD-COMPROVANTE-CARNE-LEAO]}
+      - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, data_pagamento: 2026-12-30, documentos: [TD-DARF]}
+      - {chave: doacao-quotas, natureza: doacao_efetuada, valor: 150000.00, data_pagamento: 2026-04-10, contraparte: eduardo, documentos: [TD-INSTRUMENTO-DOACAO, TD-ITCMD-GARE]}
+
+  # Filho da CT-004: recebeu as quotas doadas.
+  - id: CT-005
+    titular: eduardo
+    itens:
+      - chave: quotas-omega-e
+        tipo: TI-PARTICIPACAO-SOCIETARIA
+        identificador: "20% das quotas da Ômega Comércio Ltda. (recebidas em doação)"
+        pais: BR
+        percentual: 20
+        participacao_em: omega
+        saldos: {2025: 0.00, 2026: 150000.00}
+        documentos:
+          - {tipo: TD-BALANCO-PARTICIPACAO, suprimido: true, verificacao: V04, nota: "quotas recebidas em doação sem balanço da Ômega"}
+      - chave: conta-aurora-e
+        tipo: TI-CONTA-APLICACAO
+        identificador: "Conta corrente no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 8200.00, 2026: 12650.00}
+        documentos: [TD-INFORME-FINANCEIRO]
+      - chave: credito-austral
+        tipo: TI-DIVIDA-FINANCIAMENTO
+        identificador: "Crédito estudantil na Austral"
+        pais: BR
+        mantido_em: austral
+        saldos: {2025: 24000.00, 2026: 18000.00}
+        documentos: [TD-CONTRATO-FINANCIAMENTO, TD-EXTRATO-DIVIDA]
+    fatos:
+      - {chave: salario-vertice, natureza: rendimento_tributavel_pj, valor: 72000.00, imposto: 6300.00, contraparte: vertice, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
+      - {chave: doacao-recebida, natureza: doacao_recebida, valor: 150000.00, data_pagamento: 2026-04-10, contraparte: debora, documentos: [TD-INSTRUMENTO-DOACAO]}
+
+  # Alta complexidade: sócia da Beta, lucros altos, exterior em três jurisdições.
+  - id: CT-006
+    titular: zilda
+    itens:
+      - chave: quotas-beta-z
+        tipo: TI-PARTICIPACAO-SOCIETARIA
+        identificador: "40% das quotas da Beta Participações Ltda."
+        pais: BR
+        percentual: 40
+        participacao_em: beta
+        saldos: {2025: 66000.00, 2026: 100000.00}
+        documentos: [TD-BALANCO-PARTICIPACAO]
+      - chave: acoes-boreal-z
+        tipo: TI-ACOES-CUSTODIA
+        identificador: "Carteira de ações na Boreal Corretora"
+        pais: BR
+        mantido_em: boreal
+        saldos: {2025: 780000.00, 2026: 915400.00}
+        documentos: [TD-POSICAO-CUSTODIA, TD-INFORME-FINANCEIRO]
+      - chave: corretora-eua-z
+        tipo: TI-APLICACAO-EXTERIOR
+        identificador: "Conta em corretora nos Estados Unidos"
+        pais: US
+        saldos: {2025: 2100000.00, 2026: 2380000.00}
+        documentos: [TD-EXTRATO-EXTERIOR]
+      - chave: banco-suica
+        tipo: TI-APLICACAO-EXTERIOR
+        identificador: "Depósito em banco na Suíça"
+        pais: CH
+        saldos: {2025: 900000.00, 2026: 940000.00}
+        documentos:
+          - {tipo: TD-EXTRATO-EXTERIOR, suprimido: true, verificacao: V02, nota: "aplicação na Suíça sem extrato"}
+      - chave: holding-bvi
+        tipo: TI-ENTIDADE-CONTROLADA-EXTERIOR
+        identificador: "100% de holding nas Ilhas Virgens Britânicas"
+        pais: VG
+        percentual: 100
+        saldos: {2025: 3500000.00, 2026: 3500000.00}
+        documentos: [TD-DEMONSTRACOES-CONTROLADA]
+      - chave: cobertura-rj
+        tipo: TI-IMOVEL
+        identificador: "Cobertura no Rio de Janeiro/RJ"
+        pais: BR
+        saldos: {2025: 2900000.00, 2026: 2900000.00}
+        documentos: [TD-ESCRITURA, TD-IPTU]
+      - chave: sala-comercial
+        tipo: TI-IMOVEL
+        identificador: "Sala comercial em Belo Horizonte/MG"
+        pais: BR
+        saldos: {2025: 480000.00, 2026: 480000.00}
+        documentos:
+          - {tipo: TD-MATRICULA, suprimido: true, verificacao: V02, nota: "sala comercial sem documento"}
+      - chave: financiamento-sala
+        tipo: TI-DIVIDA-FINANCIAMENTO
+        identificador: "Financiamento da sala comercial"
+        pais: BR
+        mantido_em: austral
+        saldos: {2025: 210000.00, 2026: 168000.00}
+        documentos: [TD-CONTRATO-FINANCIAMENTO, TD-EXTRATO-DIVIDA]
+    fatos:
+      - chave: lucros-beta-z
+        natureza: lucros_dividendos
+        valor: 720000.00
+        contraparte: beta
+        documentos:
+          - TD-INFORME-RENDIMENTOS-PJ
+          - {tipo: TD-ATA-APROVACAO-LUCROS, suprimido: true, verificacao: V14, nota: "lucros acima de R$ 50 mil por mês da mesma empresa, sem retenção nem ata"}
+      - {chave: rendimentos-exterior-z, natureza: aplicacao_exterior_14754, valor: 133000.00, documentos: [TD-EXTRATO-EXTERIOR]}
+      - {chave: lucros-bvi, natureza: lucro_controlada_exterior, valor: 410000.00, documentos: [TD-DEMONSTRACOES-CONTROLADA]}
+      - {chave: jcp-boreal, natureza: rendimento_exclusivo, valor: 38000.00, imposto: 5700.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
+    divergencias:
+      - {tipo: periodo, item: acoes-boreal-z, documento: TD-POSICAO-CUSTODIA, ano_documento: 2025, verificacao: V11, nota: "posição de custódia entregue é a de 2025"}
+    gabarito_extra:
+      - {verificacao: V15, alvo: "Dossie:CT-006", nota: "rendimentos totais acima de R$ 600 mil no ano: sinalizar"}
+
+  # Assalariado simples, com uma fonte pagadora sem informe.
+  - id: CT-007
+    titular: heitor
+    dependentes: [heitor-filha]
+    itens:
+      - chave: conta-aurora-h
+        tipo: TI-CONTA-APLICACAO
+        identificador: "Conta salário e poupança no Banco Aurora"
+        pais: BR
+        mantido_em: aurora
+        saldos: {2025: 14100.00, 2026: 19870.00}
+        documentos: [TD-INFORME-FINANCEIRO]
+    fatos:
+      - {chave: salario-lumen-h, natureza: rendimento_tributavel_pj, valor: 96000.00, imposto: 9800.00, contraparte: lumen, documentos: [TD-INFORME-RENDIMENTOS-PJ, TD-RELATORIO-FONTES-PAGADORAS]}
+      - chave: freela-vertice
+        natureza: rendimento_tributavel_pj
+        valor: 18000.00
+        imposto: 270.00
+        contraparte: vertice
+        documentos:
+          - {tipo: TD-INFORME-RENDIMENTOS-PJ, suprimido: true, verificacao: V01, nota: "fonte pagadora no relatório do e-CAC sem informe"}
+      - {chave: escola-filha, natureza: pagamento_dedutivel, valor: 14200.00, documentos: [TD-RECIBO-DESPESA-DEDUTIVEL]}
+
+  # Renda variável e alienação de imóvel com ganho de capital.
+  - id: CT-008
+    titular: telma
+    itens:
+      - chave: acoes-boreal-t
+        tipo: TI-ACOES-CUSTODIA
+        identificador: "Ações e FII na Boreal Corretora"
+        pais: BR
+        mantido_em: boreal
+        saldos: {2025: 240000.00, 2026: 198500.00}
+        documentos: [TD-POSICAO-CUSTODIA, TD-INFORME-FINANCEIRO]
+      - chave: terreno-curitiba
+        tipo: TI-IMOVEL
+        identificador: "Terreno em Curitiba/PR (alienado em 2026)"
+        pais: BR
+        saldos: {2025: 320000.00, 2026: 0.00}
+        movimentos:
+          - {tipo: alienacao, data: 2026-08-20, valor: 510000.00}
+        documentos: [TD-ESCRITURA]
+      - chave: conta-eua-t
+        tipo: TI-APLICACAO-EXTERIOR
+        identificador: "Conta em banco nos Estados Unidos"
+        pais: US
+        saldos: {2025: 52000.00, 2026: 54700.00}
+        documentos: [TD-EXTRATO-EXTERIOR]
+      - chave: emprestimo-boreal
+        tipo: TI-DIVIDA-FINANCIAMENTO
+        identificador: "Empréstimo com garantia de ações na Boreal"
+        pais: BR
+        mantido_em: boreal
+        saldos: {2025: 40000.00, 2026: 25000.00}
+        documentos:
+          - TD-CONTRATO-FINANCIAMENTO
+          - {tipo: TD-EXTRATO-DIVIDA, suprimido: true, verificacao: V02, nota: "dívida sem extrato do saldo"}
+    fatos:
+      - {chave: darf-renda-variavel, natureza: imposto_pago_darf, codigo: "6015", valor: 4380.00, periodo: "2026-03", data_pagamento: 2026-04-30, documentos: [TD-DARF, TD-NOTA-CORRETAGEM]}
+      - chave: ganho-terreno
+        natureza: ganho_capital
+        valor: 190000.00
+        imposto: 28500.00
+        documentos:
+          - {tipo: TD-DEMONSTRATIVO-GCAP, suprimido: true, verificacao: V05, nota: "alienação do terreno sem GCAP"}
+          - {tipo: TD-DARF, suprimido: true, verificacao: V05, nota: "ganho de capital sem DARF 4600"}
+      - {chave: dividendos-t, natureza: lucros_dividendos, valor: 9100.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
+    divergencias:
+      - {tipo: valor, item: acoes-boreal-t, documento: TD-POSICAO-CUSTODIA, valor_documento: 201340.00, verificacao: V09, nota: "posição de custódia difere do declarado"}
