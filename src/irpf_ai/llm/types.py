@@ -9,6 +9,8 @@ Tier = Literal["fast", "strong"]
 """Nível do modelo de texto: `fast` = OPENAI_MODEL_FAST, `strong` = OPENAI_MODEL_STRONG."""
 
 CallKind = Literal["structured", "vision", "embedding"]
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high"]
+"""Esforço de raciocínio do modelo. Baixo ou `none` para roteador e juiz (latência)."""
 ImageMime = Literal["image/png", "image/jpeg", "image/webp", "image/gif"]
 ImageDetail = Literal["low", "high", "auto"]
 

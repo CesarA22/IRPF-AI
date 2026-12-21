@@ -57,6 +57,7 @@ from irpf_ai.llm.types import (
     CallKind,
     EmbeddingResult,
     ImageInput,
+    ReasoningEffort,
     StructuredResult,
     Tier,
     Usage,
@@ -86,6 +87,7 @@ class LLMGateway(Protocol):
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         """Gera um objeto `schema` a partir do prompt renderizado com `variables`."""
         ...
@@ -100,6 +102,7 @@ class LLMGateway(Protocol):
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         """Lê imagens (ex.: páginas digitalizadas) com OPENAI_MODEL_VISION e devolve `schema`."""
         ...
@@ -190,6 +193,7 @@ class OpenAIGateway:
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         model = self._text_model(tier)
         rendered = prompt.render(variables)
@@ -205,6 +209,7 @@ class OpenAIGateway:
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
+            reasoning_effort=reasoning_effort,
         )
 
     async def vision[T: BaseModel](
@@ -217,6 +222,7 @@ class OpenAIGateway:
         cache: bool = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> StructuredResult[T]:
         if not images:
             msg = "vision precisa de ao menos uma imagem"
@@ -245,6 +251,7 @@ class OpenAIGateway:
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
+            reasoning_effort=reasoning_effort,
         )
 
     async def _structured[T: BaseModel](
@@ -260,6 +267,7 @@ class OpenAIGateway:
         cache: bool,
         max_output_tokens: int | None,
         timeout_s: float | None,
+        reasoning_effort: ReasoningEffort | None,
     ) -> StructuredResult[T]:
         run = self._start(timeout_s)
         use_cache = cache and self._cache is not None
@@ -274,6 +282,7 @@ class OpenAIGateway:
                 "user": rendered.user,
                 "schema": schema.model_json_schema(),
                 "max_output_tokens": max_output_tokens,
+                "reasoning_effort": reasoning_effort,
                 **key_extra,
             }
         )
@@ -286,6 +295,7 @@ class OpenAIGateway:
                 input=[message],
                 text_format=schema,
                 max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
+                reasoning=omit if reasoning_effort is None else {"effort": reasoning_effort},
                 store=False,
                 timeout=limit_s,
             )
