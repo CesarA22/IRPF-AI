@@ -13,14 +13,22 @@
   valor (inclusive aninhado) e esconde campos sensíveis pelo nome (senha, token, cpf...).
 """
 
+import dataclasses
+import datetime
+import decimal
+import enum
 import logging
 import re
 import sys
 import traceback
+import uuid
+from collections.abc import Iterable, Mapping
+from pathlib import PurePath
 from types import TracebackType
 from typing import Any
 
 import structlog
+from pydantic import BaseModel, SecretBytes, SecretStr
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from irpf_ai.core.security import CNPJ_MASK, CPF_MASK, mascarar_pii
@@ -34,6 +42,19 @@ _QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "neo4j.io")
 _MAX_FRAMES = 15
 _MAX_DEPTH = 8
 REDACTED = "***"
+# Metadados do ProcessorFormatter, removidos por `remove_processors_meta` antes do render.
+_INTERNAL_KEYS = ("_record", "_from_structlog")
+_SAFE_STR_TYPES = (
+    datetime.date,
+    datetime.time,
+    datetime.timedelta,
+    uuid.UUID,
+    decimal.Decimal,
+    enum.Enum,
+    PurePath,
+    SecretStr,
+    SecretBytes,
+)
 # Nome de campo que denuncia segredo ou documento: valor inteiro é escondido.
 _SENSITIVE_KEY = re.compile(
     r"^(cpf|cnpj|senha|password|passwd|secret|token|authorization|cookie|api_?key)$"
@@ -70,35 +91,70 @@ def safe_exception_info(
     return event_dict
 
 
+def _mask_int(value: int) -> int | str:
+    digitos = len(str(abs(value)))
+    return CPF_MASK if digitos == 11 else CNPJ_MASK if digitos == 14 else value
+
+
+def _sanitize_key(key: Any) -> Any:
+    if isinstance(key, str):
+        return mascarar_pii(key)
+    if isinstance(key, bool) or key is None or isinstance(key, float):
+        return key
+    if isinstance(key, int):
+        return _mask_int(key)
+    return mascarar_pii(str(key))
+
+
+def _sanitize_mapping(items: Iterable[tuple[Any, Any]], depth: int) -> dict[Any, Any]:
+    """Mascara chaves e valores. Chave que colide depois da máscara ganha sufixo `#n`."""
+    result: dict[Any, Any] = {}
+    for key, value in items:
+        sensitive = isinstance(key, str) and _SENSITIVE_KEY.search(key) is not None
+        clean_key = _sanitize_key(key)
+        final_key, n = clean_key, 2
+        while final_key in result:
+            final_key, n = f"{clean_key}#{n}", n + 1
+        result[final_key] = REDACTED if sensitive else _sanitize(value, depth + 1)
+    return result
+
+
 def _sanitize(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
         return mascarar_pii(value)
     if value is None or isinstance(value, bool | float):
         return value
     if isinstance(value, int):
-        digitos = len(str(abs(value)))
-        return CPF_MASK if digitos == 11 else CNPJ_MASK if digitos == 14 else value
+        return _mask_int(value)
+    if isinstance(value, _SAFE_STR_TYPES):
+        # Tipos com `str` previsível (datas, UUID, Decimal, Enum, caminhos, SecretStr).
+        return mascarar_pii(str(value))
     if depth >= _MAX_DEPTH:
         return "<...>"
-    if isinstance(value, dict):
-        return {
-            key: REDACTED
-            if isinstance(key, str) and _SENSITIVE_KEY.search(key)
-            else _sanitize(item, depth + 1)
-            for key, item in value.items()
-        }
+    # Estruturas viram mapas para os campos sensíveis serem tratados pelo nome.
+    if isinstance(value, Mapping):
+        return _sanitize_mapping(value.items(), depth)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = ((f.name, getattr(value, f.name)) for f in dataclasses.fields(value))
+        return _sanitize_mapping(fields, depth)
+    if isinstance(value, BaseModel):
+        return _sanitize_mapping(((k, getattr(value, k)) for k in type(value).model_fields), depth)
     if isinstance(value, list | tuple | set | frozenset):
         return [_sanitize(item, depth + 1) for item in value]
-    # Objetos (modelos, UUID, datas...) viram texto mascarado: o renderer usaria str/repr.
-    return mascarar_pii(str(value))
+    # Desconhecido (exceções, clientes, bytes...): só o tipo, nunca str/repr.
+    return f"<{type(value).__qualname__}>"
 
 
 def mask_pii(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -> EventDict:
-    """Mascara CPF/CNPJ e campos sensíveis em todo o evento (chaves `_*` são internas)."""
-    for key, value in event_dict.items():
-        if key.startswith("_"):
-            continue
-        event_dict[key] = REDACTED if _SENSITIVE_KEY.search(key) else _sanitize(value)
+    """Mascara CPF/CNPJ e campos sensíveis em todo o evento, chaves inclusive.
+
+    Só os metadados internos do `ProcessorFormatter` (removidos antes de renderizar) passam.
+    """
+    internal = {key: event_dict.pop(key) for key in _INTERNAL_KEYS if key in event_dict}
+    clean = _sanitize_mapping(list(event_dict.items()), depth=0)
+    event_dict.clear()
+    event_dict.update(clean)
+    event_dict.update(internal)
     return event_dict
 
 

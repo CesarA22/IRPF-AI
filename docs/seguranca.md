@@ -52,8 +52,13 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
 
 ## Segredos
 
-- Só em **variáveis do Railway** (por ambiente). Localmente, num `.env` que o git ignora
-  (`.env*`, exceto `.env.example`). Nunca em código, commit, issue, PR, log ou mensagem.
+- Só em **variáveis do Railway** (por ambiente). Nunca em arquivo, código, commit, issue, PR,
+  log ou mensagem.
+- Para rodar algo com os segredos reais de um ambiente, use o Railway sem gravar nada em disco:
+  `railway run -e development -- <comando>`.
+- O `.env` local (ignorado pelo git, assim como `.env*` exceto `.env.example`) é só para
+  **valores fictícios** de desenvolvimento: serviços locais em Docker e chaves inventadas.
+  Nunca copie para ele um valor real do Railway.
 - `Settings` guarda segredos como `SecretStr` (não aparecem em `repr`), e um erro de
   validação não ecoa o valor recebido.
 - `gitleaks` roda no pre-commit e no CI (histórico completo).

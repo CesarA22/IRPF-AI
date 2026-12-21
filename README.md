@@ -31,7 +31,7 @@ tests/unit  tests/integration  evals/  data/seed/  docs/adr/
 
 ```bash
 uv sync                          # cria .venv com deps de runtime e dev
-cp .env.example .env             # preencha (veja os comentários)
+cp .env.example .env             # só valores fictícios/locais, nunca segredos reais
 uv run pre-commit install        # ruff + gitleaks em cada commit
 uv run uvicorn irpf_ai.api.app:create_app --factory --reload
 curl localhost:8000/health       # docs em http://localhost:8000/docs
@@ -39,7 +39,8 @@ curl localhost:8000/health       # docs em http://localhost:8000/docs
 
 Docker: `docker build -t irpf-ai . && docker run --env-file .env -p 8000:8000 irpf-ai`.
 
-Para rodar com segredos do ambiente de dev no Railway: `railway run -e development -- <comando>`.
+Para rodar com os segredos reais de development, sem gravá-los em arquivo:
+`railway run -e development -- <comando>`.
 
 ## Testar
 

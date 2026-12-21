@@ -167,3 +167,90 @@ def test_hash_hex_com_onze_digitos_seguidos_nao_e_corrompido() -> None:
 )
 def test_parece_documento(texto: str, esperado: bool) -> None:
     assert parece_documento(texto) is esperado
+
+
+# ------------------------------------------------- regressões da revisão do PR #25
+
+CPF_VARIANTES = [
+    "529982247-25",
+    "529 982 247 25",
+    "529-982-247-25",
+    "529.982.247.25",
+    "529/982/247-25",
+    "\uff15" + CPF[1:],  # primeiro dígito em largura cheia
+    "".join(chr(0xFF10 + int(d)) for d in CPF),  # todos em largura cheia
+]
+
+
+@pytest.mark.parametrize("cpf", CPF_VARIANTES)
+def test_variantes_de_formato_sao_o_mesmo_cpf(cpf: str) -> None:
+    assert cpf_valido(cpf)
+    assert normalizar_cpf(cpf) == CPF
+    assert pseudonimizar_cpf(cpf, CHAVE) == PSEUDONIMO_ESPERADO
+    saida = pseudonimizar_texto(f"declaração de {cpf} ok", CHAVE)
+    assert saida == f"declaração de <cpf:{PSEUDONIMO_ESPERADO}> ok"
+    assert "<cpf>" in mascarar_pii(f"declaração de {cpf} ok")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        f"informe_{CPF_PONTUADO}.pdf",
+        f"informe_{CPF}.pdf",
+        f"cpf{CPF_PONTUADO}",
+        f"CPF{CPF}",
+        f"Cpf:{CPF}",
+    ],
+)
+def test_cpf_em_nome_de_arquivo_e_com_prefixo_colado(texto: str) -> None:
+    assert CPF not in pseudonimizar_texto(texto, CHAVE)
+    assert PSEUDONIMO_ESPERADO in pseudonimizar_texto(texto, CHAVE)
+    mascarado = mascarar_pii(texto)
+    assert "<cpf>" in mascarado
+    assert "529" not in mascarado
+
+
+@pytest.mark.parametrize(
+    "cnpj",
+    [
+        CNPJ_ALFA.lower(),
+        "12.abc.345/01de-35",
+        f"cnpj{CNPJ_PONTUADO}",
+        f"CNPJ{CNPJ_ALFA}",
+        f"cnpj{CNPJ_ALFA.lower()}",
+        f"contrato_{CNPJ_ALFA}.pdf",
+    ],
+)
+def test_cnpj_alfanumerico_sem_diferenciar_maiusculas_e_com_prefixo(cnpj: str) -> None:
+    mascarado = mascarar_pii(cnpj)
+    assert "<cnpj>" in mascarado
+    assert "abc" not in mascarado.lower().replace("<cnpj>", "")
+    assert parece_documento(cnpj)
+
+
+def test_cnpj_valido_aceita_minusculas() -> None:
+    assert cnpj_valido(CNPJ_ALFA.lower())
+    assert cnpj_valido("12.abc.345/01de-35")
+
+
+def test_digito_nao_ascii_nao_quebra_nem_vaza() -> None:
+    cpf = "\uff15" + CPF[1:]
+    assert pseudonimizar_texto(cpf, CHAVE) == f"<cpf:{PSEUDONIMO_ESPERADO}>"
+    assert mascarar_pii(cpf) == "<cpf>"
+    arabe = "".join(chr(0x0660 + int(d)) for d in CPF)  # dígitos arábico-índicos
+    assert pseudonimizar_cpf(arabe, CHAVE) == PSEUDONIMO_ESPERADO
+    with pytest.raises(DocumentoInvalidoError):
+        pseudonimizar_cpf("\uff15" + "2998224724", CHAVE)  # DV errado, sem UnicodeEncodeError
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "a1b2c3d4e5f6" + CNPJ_ALFA.lower() + "ff",  # hex colado: fronteira alfanumérica
+        PSEUDONIMO_ESPERADO,
+        "n8n-run-42",
+        "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    ],
+)
+def test_hash_e_ids_comuns_ficam_intactos(texto: str) -> None:
+    assert mascarar_pii(texto) == texto

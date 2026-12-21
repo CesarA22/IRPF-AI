@@ -97,3 +97,114 @@ def test_campos_comuns_continuam_legiveis(capsys: pytest.CaptureFixture[str]) ->
     assert event["valor"] == "R$ 1.234,56"
     assert event["request_id"] == "abc"
     assert event["total"] == 10
+
+
+# ------------------------------------------------- regressões da revisão do PR #25
+
+CNPJ_ALFA = "12ABC34501DE35"
+MARCADOR_SENHA = "marcador-de-senha-sintetica"
+
+
+@dataclass
+class _Credencial:
+    usuario: str
+    password: str
+    documento: str
+
+
+class _Opaco:
+    def __str__(self) -> str:
+        return f"objeto com {CPF}"
+
+
+def _saidas(capsys: pytest.CaptureFixture[str], json_logs: bool, emitir: object) -> str:
+    configure_logging(json_logs=json_logs)
+    emitir()  # type: ignore[operator]
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+@pytest.mark.parametrize(
+    "variante",
+    [
+        "529982247-25",
+        "529 982 247 25",
+        f"informe_{CPF_PONTUADO}.pdf",
+        f"cpf{CPF}",
+        "\uff15" + CPF[1:],
+    ],
+)
+def test_variantes_de_cpf_nao_aparecem(
+    capsys: pytest.CaptureFixture[str], json_logs: bool, variante: str
+) -> None:
+    def emitir() -> None:
+        get_logger("teste").info(f"arquivo {variante}", campo=variante)
+        logging.getLogger("neo4j").warning("stdlib %s", variante)
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert "982" not in out
+    assert "\uff15" not in out
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_cnpj_alfa_minusculo_nao_aparece(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    def emitir() -> None:
+        get_logger("teste").info("evento", a=CNPJ_ALFA.lower(), b=f"cnpj{CNPJ_ALFA}")
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert "abc345" not in out.lower()
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_documento_em_chave_de_mapa_e_campo_com_sublinhado(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    def emitir() -> None:
+        get_logger("teste").info(
+            "evento",
+            por_documento={CPF: 1, CPF_PONTUADO: 2, int(CPF): 3},
+            _documento=CPF,
+            **{CPF: "chave no topo"},
+        )
+
+    out = _saidas(capsys, json_logs, emitir)
+    _saida_sem_documentos(out)
+    if json_logs:
+        (event,) = [json.loads(line) for line in out.splitlines()]
+        assert event["por_documento"] == {"<cpf>": 1, "<cpf>#2": 2, "<cpf>#3": 3}
+        assert event["_documento"] == "<cpf>"
+        assert event["<cpf>"] == "chave no topo"
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_objetos_estruturados_tratam_campo_sensivel_pelo_nome(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    from pydantic import BaseModel
+
+    class _Modelo(BaseModel):
+        token: str
+        cpf_titular: str
+        nome: str
+
+    def emitir() -> None:
+        get_logger("teste").info(
+            "evento",
+            credencial=_Credencial(usuario="u", password=MARCADOR_SENHA, documento=CPF),
+            modelo=_Modelo(token=MARCADOR_SENHA, cpf_titular=CPF, nome="Fulano Sintético"),
+            opaco=_Opaco(),
+            erro=ValueError(CPF),
+        )
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert MARCADOR_SENHA not in out
+    _saida_sem_documentos(out)
+    if json_logs:
+        (event,) = [json.loads(line) for line in out.splitlines()]
+        assert event["credencial"] == {"usuario": "u", "password": REDACTED, "documento": "<cpf>"}
+        assert event["modelo"]["token"] == REDACTED
+        assert event["modelo"]["cpf_titular"] == REDACTED
+        assert event["opaco"] == "<_Opaco>"
+        assert event["erro"] == "<ValueError>"

@@ -3,8 +3,15 @@
 - `pseudonimizar_cpf`: HMAC-SHA256 com `PSEUDONIMO_KEY`. Estável (mesmo CPF e mesma chave
   dão o mesmo pseudônimo) e não reversível sem a chave. É a ÚNICA forma de um CPF sair
   desta camada.
-- `mascarar_pii`: troca padrões de CPF/CNPJ por marcadores em qualquer texto. É usado pelo
-  processador de logs e por quem precisar sanitizar texto livre.
+- `pseudonimizar_texto`: troca CPFs válidos de um texto livre pelo pseudônimo.
+- `mascarar_pii`: troca padrões de CPF/CNPJ por marcadores em qualquer texto (logs).
+
+Um único reconhecedor de formato serve a validação, a pseudonimização e o mascaramento:
+- dígitos Unicode (ex.: largura cheia) são normalizados para ASCII antes de tudo;
+- separadores aceitos entre os grupos: ponto, hífen, barra e espaço (ou nenhum);
+- a fronteira é alfanumérica, para não pegar pedaço de hash hex, com exceção dos prefixos
+  colados `cpf`/`cnpj` (maiúsculas ou minúsculas);
+- CNPJ alfanumérico (IN RFB 2.229/2024) é reconhecido sem diferenciar maiúsculas.
 
 Validação de dígitos verificadores é código determinístico (regra de produto 1).
 """
@@ -12,6 +19,7 @@ Validação de dígitos verificadores é código determinístico (regra de produ
 import hashlib
 import hmac
 import re
+import unicodedata
 from typing import Final
 
 from pydantic import SecretStr
@@ -21,45 +29,72 @@ from irpf_ai.core import config
 CPF_MASK: Final = "<cpf>"
 CNPJ_MASK: Final = "<cnpj>"
 
-_NAO_DIGITO = re.compile(r"\D")
-_CPF_PONTUADO = re.compile(r"(?<![\w.])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])")
-# CNPJ numérico ou alfanumérico (IN RFB 2.229/2024), pontuado.
-_CNPJ_PONTUADO = re.compile(
-    r"(?<![\w.])[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2}(?![\w-])",
+_SEP = r"[.\s/-]?"
+_ESQUERDA = r"(?:(?<=cpf)|(?<=cnpj)|(?<![0-9a-z]))"
+_DIREITA = r"(?![0-9a-z])"
+_CPF = re.compile(
+    _ESQUERDA
+    + r"[0-9]{3}"
+    + _SEP
+    + r"[0-9]{3}"
+    + _SEP
+    + r"[0-9]{3}"
+    + _SEP
+    + r"[0-9]{2}"
+    + _DIREITA,
     re.IGNORECASE,
 )
-# Sequências só de dígitos: 14 = CNPJ, 11 = CPF (mascaradas mesmo com DV inválido: na dúvida,
-# esconde). A fronteira é alfanumérica para não pegar pedaço de número maior nem de hash hex
-# (SHA-256, pseudônimos, request_id); a exceção é o prefixo colado "cpf"/"cnpj".
-_DIGITOS_14 = re.compile(r"(?:(?<=cnpj)|(?<![0-9a-z]))\d{14}(?![0-9a-z])", re.IGNORECASE)
-_DIGITOS_11 = re.compile(r"(?:(?<=cpf)|(?<![0-9a-z]))\d{11}(?![0-9a-z])", re.IGNORECASE)
-# CPF candidato à pseudonimização (pontuado ou cru), validado pelo DV antes de trocar.
-_CPF_CANDIDATO = re.compile(
-    r"(?:(?<=cpf)|(?<![0-9a-z.]))(?:\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})(?![0-9a-z-])",
+_CNPJ = re.compile(
+    _ESQUERDA
+    + r"[0-9a-z]{2}"
+    + _SEP
+    + r"[0-9a-z]{3}"
+    + _SEP
+    + r"[0-9a-z]{3}"
+    + _SEP
+    + r"[0-9a-z]{4}"
+    + _SEP
+    + r"[0-9]{2}"
+    + _DIREITA,
     re.IGNORECASE,
 )
-# CNPJ alfanumérico sem pontuação: só mascara se os DVs baterem (evita falso positivo em hash).
-_CNPJ_ALFA_CRU = re.compile(r"(?<![0-9A-Za-z])[0-9A-Z]{12}\d{2}(?![0-9A-Za-z])")
-# Qualquer sequência de 11+ dígitos, com ou sem separadores comuns.
-_PARECE_DOCUMENTO = re.compile(r"\d(?:[./_ -]?\d){10,}")
+_SEPARADORES = re.compile(r"[.\s/-]")
+_CPF_ESTRITO = re.compile(r"[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{2}")
+# Qualquer sequência de 11+ dígitos, com ou sem separadores comuns (descartar identificadores).
+_PARECE_NUMERO_DE_DOCUMENTO = re.compile(r"[0-9](?:[./_\s-]?[0-9]){10,}")
+_NAO_ASCII = re.compile(r"[^\x00-\x7f]")
 
 _PREFIXO_HMAC_CPF: Final = b"cpf:"
 
 
 class DocumentoInvalidoError(ValueError):
-    """CPF ou CNPJ com formato ou dígitos verificadores inválidos."""
+    """CPF ou CNPJ com formato ou dígitos verificadores inválidos (sem ecoar o valor)."""
+
+
+def _ascii(texto: str) -> str:
+    """Compatibilidade Unicode (NFKC) e dígitos de qualquer sistema em ASCII."""
+    if texto.isascii():
+        return texto
+    texto = unicodedata.normalize("NFKC", texto)
+
+    def para_ascii(match: re.Match[str]) -> str:
+        caractere = match.group(0)
+        digito = unicodedata.digit(caractere, None)
+        return caractere if digito is None else str(digito)
+
+    return _NAO_ASCII.sub(para_ascii, texto)
 
 
 # ----------------------------------------------------------------- CPF
 
 
 def normalizar_cpf(cpf: str) -> str:
-    """Só os 11 dígitos. Aceita com ou sem pontuação."""
-    digitos = _NAO_DIGITO.sub("", cpf)
-    if len(digitos) != 11 or not re.fullmatch(r"[\d.\-\s]+", cpf.strip()):
+    """Só os 11 dígitos ASCII. Aceita ponto, hífen, barra e espaço entre os grupos."""
+    texto = _ascii(cpf).strip()
+    if not _CPF_ESTRITO.fullmatch(texto):
         msg = "CPF deve ter 11 dígitos"
         raise DocumentoInvalidoError(msg)
-    return digitos
+    return _SEPARADORES.sub("", texto)
 
 
 def _dv_cpf(base: str) -> str:
@@ -77,15 +112,14 @@ def cpf_valido(cpf: str) -> bool:
     if digitos == digitos[0] * 11:
         return False
     dv1 = _dv_cpf(digitos[:9])
-    dv2 = _dv_cpf(digitos[:9] + dv1)
-    return digitos[9:] == dv1 + dv2
+    return digitos[9:] == dv1 + _dv_cpf(digitos[:9] + dv1)
 
 
 def pseudonimizar_cpf(cpf: str, chave: SecretStr | None = None) -> str:
     """Pseudônimo estável do CPF: HMAC-SHA256 em hex (64 caracteres).
 
     `chave` padrão: `PSEUDONIMO_KEY` do `Settings`. Levanta `DocumentoInvalidoError` se o
-    CPF não for válido, e a mensagem do erro nunca inclui o valor recebido.
+    CPF não for válido; a mensagem do erro nunca inclui o valor recebido.
     """
     if not cpf_valido(cpf):
         msg = "CPF inválido"
@@ -100,8 +134,8 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     """Troca cada CPF válido do texto por `<cpf:HEX64>` (HEX64 = `pseudonimizar_cpf`).
 
     Para texto livre na entrada (ex.: pergunta do chat), antes de qualquer gravação, cache,
-    LLM ou log. Sequências de 11 dígitos com DV inválido não são CPF e ficam como estão
-    (o mascaramento de logs ainda as esconde).
+    LLM ou log. O texto sai normalizado (dígitos em ASCII). Sequências com formato de CPF e
+    DV inválido não são CPF e ficam como estão (o mascaramento de logs ainda as esconde).
     """
 
     def trocar(match: re.Match[str]) -> str:
@@ -110,55 +144,60 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
             return valor
         return f"<cpf:{pseudonimizar_cpf(valor, chave)}>"
 
+    texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    return _CPF_CANDIDATO.sub(trocar, texto)
+    return _CPF.sub(trocar, texto)
 
 
 # ----------------------------------------------------------------- CNPJ
 
 
-def _valor_cnpj(caractere: str) -> int:
-    # Regra do CNPJ alfanumérico: valor = código ASCII - 48 (dígitos mantêm o valor).
-    return ord(caractere) - 48
-
-
 def _dv_cnpj(base: str) -> str:
+    # Regra do CNPJ alfanumérico: valor = código ASCII - 48 (dígitos mantêm o valor).
     pesos = [2, 3, 4, 5, 6, 7, 8, 9] * 2
-    soma = sum(_valor_cnpj(c) * pesos[i] for i, c in enumerate(reversed(base)))
+    soma = sum((ord(c) - 48) * pesos[i] for i, c in enumerate(reversed(base)))
     resto = soma % 11
     return "0" if resto < 2 else str(11 - resto)
 
 
-def cnpj_valido(cnpj: str) -> bool:
-    """CNPJ numérico ou alfanumérico, com ou sem pontuação."""
-    cru = re.sub(r"[./\-\s]", "", cnpj).upper()
-    if not re.fullmatch(r"[0-9A-Z]{12}\d{2}", cru) or cru == cru[0] * 14:
+def _cnpj_cru_valido(cru: str) -> bool:
+    if not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cru) or cru == cru[0] * 14:
         return False
     dv1 = _dv_cnpj(cru[:12])
-    dv2 = _dv_cnpj(cru[:12] + dv1)
-    return cru[12:] == dv1 + dv2
+    return cru[12:] == dv1 + _dv_cnpj(cru[:12] + dv1)
+
+
+def cnpj_valido(cnpj: str) -> bool:
+    """CNPJ numérico ou alfanumérico, com ou sem pontuação, maiúsculas ou minúsculas."""
+    return _cnpj_cru_valido(_SEPARADORES.sub("", _ascii(cnpj).strip()).upper())
 
 
 # ----------------------------------------------------------------- mascaramento
 
 
-def _mascara_cnpj_alfa(match: re.Match[str]) -> str:
-    valor = match.group(0)
-    return CNPJ_MASK if not valor.isdigit() and cnpj_valido(valor) else valor
+def _mascara_cnpj(match: re.Match[str]) -> str:
+    cru = _SEPARADORES.sub("", match.group(0)).upper()
+    # Só dígitos: esconde sempre (na dúvida). Com letras: só se o DV bater (evita hash).
+    if cru.isdigit() or _cnpj_cru_valido(cru):
+        return CNPJ_MASK
+    return match.group(0)
 
 
 def mascarar_pii(texto: str) -> str:
-    """Troca CPF/CNPJ (pontuados ou não) por `<cpf>`/`<cnpj>`."""
+    """Troca CPF/CNPJ por `<cpf>`/`<cnpj>`.
+
+    CPF e CNPJ numéricos são escondidos mesmo com DV inválido (na dúvida, esconde); CNPJ
+    alfanumérico só com DV válido, para não corromper hashes e identificadores.
+    """
+    texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    texto = _CNPJ_PONTUADO.sub(CNPJ_MASK, texto)
-    texto = _CPF_PONTUADO.sub(CPF_MASK, texto)
-    texto = _DIGITOS_14.sub(CNPJ_MASK, texto)
-    texto = _DIGITOS_11.sub(CPF_MASK, texto)
-    return _CNPJ_ALFA_CRU.sub(_mascara_cnpj_alfa, texto)
+    texto = _CNPJ.sub(_mascara_cnpj, texto)
+    return _CPF.sub(CPF_MASK, texto)
 
 
 def parece_documento(texto: str) -> bool:
-    """Heurística ampla (11+ dígitos com separadores): para descartar identificadores."""
-    return _PARECE_DOCUMENTO.search(texto) is not None
+    """Heurística ampla para descartar identificadores: CPF/CNPJ reconhecível ou 11+ dígitos."""
+    texto = _ascii(texto)
+    return mascarar_pii(texto) != texto or _PARECE_NUMERO_DE_DOCUMENTO.search(texto) is not None
