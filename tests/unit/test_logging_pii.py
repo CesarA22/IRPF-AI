@@ -2,11 +2,16 @@
 
 import json
 import logging
+import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import pytest
 
 from irpf_ai.core.logging import REDACTED, configure_logging, get_logger
+from irpf_ai.core.security import CNPJ_MASK, CPF_MASK
+
+_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?")
 
 CPF = "52998224725"
 CPF_PONTUADO = "529.982.247-25"
@@ -142,8 +147,12 @@ def test_variantes_de_cpf_nao_aparecem(
         logging.getLogger("neo4j").warning("stdlib %s", variante)
 
     out = _saidas(capsys, json_logs, emitir)
-    assert "982" not in out
+    # O timestamp tem microssegundos e pode conter "982" por acaso: fica fora da asserção.
+    sem_horario = _TIMESTAMP.sub("<ts>", out)
+    assert "982" not in sem_horario
     assert "\uff15" not in out
+    assert variante not in out
+    assert out.count(CPF_MASK) >= 3  # duas mensagens e o campo
 
 
 @pytest.mark.parametrize("json_logs", [True, False])
@@ -208,3 +217,110 @@ def test_objetos_estruturados_tratam_campo_sensivel_pelo_nome(
         assert event["modelo"]["cpf_titular"] == REDACTED
         assert event["opaco"] == "<_Opaco>"
         assert event["erro"] == "<ValueError>"
+
+
+# ------------------------------------------------- regressões da 2ª rodada do PR #25
+
+
+@dataclass(frozen=True)
+class _CredencialChave:
+    usuario: str
+    password: str
+    documento: str
+
+
+class _CredencialTupla(NamedTuple):
+    usuario: str
+    password: str
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_float_inteiro_com_tamanho_de_documento_e_mascarado(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    def emitir() -> None:
+        get_logger("teste").info(
+            "cadastro",
+            documento=float(CPF),
+            numero_empresa=float("11222333000181"),
+            por_float={float(CPF): 1},
+            lista=[float(CPF)],
+            duracao=1.5,
+            valor=1234.56,
+            fracionario_com_documento=52998224725.5,
+            medida=1234567.89,
+        )
+
+    out = _saidas(capsys, json_logs, emitir)
+    _saida_sem_documentos(out)
+    if json_logs:
+        (event,) = [json.loads(line) for line in out.splitlines()]
+        assert event["documento"] == CPF_MASK
+        assert event["numero_empresa"] == CNPJ_MASK
+        assert event["por_float"] == {CPF_MASK: 1}
+        assert event["lista"] == [CPF_MASK]
+        assert event["duracao"] == 1.5
+        assert event["valor"] == 1234.56
+        assert event["fracionario_com_documento"] == CPF_MASK
+        assert event["medida"] == 1234567.89
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_stdlib_sanitiza_estruturas_antes_de_formatar(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    dados = {"password": MARCADOR_SENHA, "documento": CPF}
+
+    def emitir() -> None:
+        stdlib = logging.getLogger("teste.stdlib")
+        stdlib.warning(dados)
+        stdlib.warning("config %s", dados)
+        stdlib.warning("%(usuario)s entrou com %(password)s", {"usuario": "u", **dados})
+        stdlib.warning(
+            "objeto %s e erro %s", _Credencial("u", MARCADOR_SENHA, CPF), ValueError(CPF)
+        )
+        stdlib.warning("total %d de %s em %.1f s", 3, "itens", 1.25)
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert MARCADOR_SENHA not in out
+    _saida_sem_documentos(out)
+    assert "u entrou com ***" in out
+    assert "<ValueError>" in out
+    assert "total 3 de itens em 1.2 s" in out
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_objeto_estruturado_como_chave_vira_rotulo_do_tipo(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    credencial = _CredencialChave(usuario="u", password=MARCADOR_SENHA, documento=CPF)
+    outra = _CredencialChave(usuario="v", password=MARCADOR_SENHA, documento=CPF)
+
+    def emitir() -> None:
+        get_logger("teste").info(
+            "evento",
+            por_objeto={credencial: 1, outra: 2},
+            por_tupla={("u", MARCADOR_SENHA): 3},
+        )
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert MARCADOR_SENHA not in out
+    _saida_sem_documentos(out)
+    if json_logs:
+        (event,) = [json.loads(line) for line in out.splitlines()]
+        assert event["por_objeto"] == {"<_CredencialChave>": 1, "<_CredencialChave>#2": 2}
+        assert event["por_tupla"] == {"<tuple>": 3}
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_namedtuple_trata_campo_sensivel_pelo_nome(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    def emitir() -> None:
+        get_logger("teste").info("evento", credencial=_CredencialTupla("u", MARCADOR_SENHA))
+
+    out = _saidas(capsys, json_logs, emitir)
+    assert MARCADOR_SENHA not in out
+    if json_logs:
+        (event,) = [json.loads(line) for line in out.splitlines()]
+        assert event["credencial"] == {"usuario": "u", "password": REDACTED}

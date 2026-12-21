@@ -34,8 +34,17 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
   - Padrões de CPF/CNPJ (pontuados, só dígitos e CNPJ alfanumérico) viram `<cpf>`/`<cnpj>`
     em qualquer valor, inclusive aninhado. Sequências de 11 ou 14 dígitos são escondidas mesmo
     com DV inválido: na dúvida, esconde.
+  - Números (inteiros ou float, como os de planilha importada) com 11 ou 14 dígitos na parte
+    inteira viram `<cpf>`/`<cnpj>`, em valores e em chaves.
   - Campos com nome sensível (`cpf`, `cnpj`, `senha`, `password`, `token`, `secret`,
-    `authorization`, `cookie`, `*_key`, `api_key`...) têm o valor trocado por `***`.
+    `authorization`, `cookie`, `*_key`, `api_key`...) têm o valor trocado por `***`. Vale
+    também dentro de mapas, dataclasses, modelos Pydantic e NamedTuples.
+  - Objeto estruturado ou desconhecido usado como **chave** de mapa vira só o rótulo do tipo
+    (`<Credencial>`), porque o texto dele perderia os nomes dos campos.
+  - Registros da **stdlib** com mapa ou objeto na mensagem ou nos argumentos (`log.warning(dados)`,
+    `log.warning("cfg %s", dados)`) são sanitizados por um filtro do handler antes da
+    formatação, pelo nome dos campos. Argumentos escalares (`%d`, `%.1f`) continuam formatando
+    normalmente, e o texto final ainda passa pelo mascaramento.
 - **Exceções** são registradas só com `error_type` e `error_frames` (arquivo:linha:função),
   nunca com a mensagem nem com variáveis locais.
 - O log de acesso usa a **rota-modelo** (`/v1/documents/{id}`), nunca o path cru.

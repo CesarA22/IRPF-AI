@@ -18,6 +18,7 @@ import datetime
 import decimal
 import enum
 import logging
+import math
 import re
 import sys
 import traceback
@@ -91,19 +92,34 @@ def safe_exception_info(
     return event_dict
 
 
-def _mask_int(value: int) -> int | str:
-    digitos = len(str(abs(value)))
+def _mask_number(value: int | float) -> int | float | str:
+    """Número com 11 ou 14 dígitos na parte inteira vira máscara.
+
+    Vale para float (planilhas importadas dão `52998224725.0`), inclusive com fração: na
+    dúvida, esconde, como o texto `52998224725.5`, que o `mascarar_pii` já esconde. Medidas e
+    valores comuns (parte inteira com outro tamanho) passam como estão.
+    """
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        digitos = len(str(abs(int(value))))
+    else:
+        digitos = len(str(abs(value)))
     return CPF_MASK if digitos == 11 else CNPJ_MASK if digitos == 14 else value
 
 
 def _sanitize_key(key: Any) -> Any:
     if isinstance(key, str):
         return mascarar_pii(key)
-    if isinstance(key, bool) or key is None or isinstance(key, float):
+    if isinstance(key, bool) or key is None:
         return key
-    if isinstance(key, int):
-        return _mask_int(key)
-    return mascarar_pii(str(key))
+    if isinstance(key, int | float):
+        return _mask_number(key)
+    if isinstance(key, _SAFE_STR_TYPES):
+        return mascarar_pii(str(key))
+    # Estrutura ou objeto desconhecido como chave: `str` perderia os nomes dos campos (e
+    # com eles a sanitização por nome). Só o tipo; colisões ganham sufixo em `_sanitize_mapping`.
+    return f"<{type(key).__qualname__}>"
 
 
 def _sanitize_mapping(items: Iterable[tuple[Any, Any]], depth: int) -> dict[Any, Any]:
@@ -122,10 +138,10 @@ def _sanitize_mapping(items: Iterable[tuple[Any, Any]], depth: int) -> dict[Any,
 def _sanitize(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
         return mascarar_pii(value)
-    if value is None or isinstance(value, bool | float):
+    if value is None or isinstance(value, bool):
         return value
-    if isinstance(value, int):
-        return _mask_int(value)
+    if isinstance(value, int | float):
+        return _mask_number(value)
     if isinstance(value, _SAFE_STR_TYPES):
         # Tipos com `str` previsível (datas, UUID, Decimal, Enum, caminhos, SecretStr).
         return mascarar_pii(str(value))
@@ -139,6 +155,9 @@ def _sanitize(value: Any, depth: int = 0) -> Any:
         return _sanitize_mapping(fields, depth)
     if isinstance(value, BaseModel):
         return _sanitize_mapping(((k, getattr(value, k)) for k in type(value).model_fields), depth)
+    nomes = getattr(value, "_fields", None)
+    if isinstance(value, tuple) and isinstance(nomes, tuple):
+        return _sanitize_mapping(zip(nomes, value, strict=True), depth)  # NamedTuple
     if isinstance(value, list | tuple | set | frozenset):
         return [_sanitize(item, depth + 1) for item in value]
     # Desconhecido (exceções, clientes, bytes...): só o tipo, nunca str/repr.
@@ -156,6 +175,35 @@ def mask_pii(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -
     event_dict.update(clean)
     event_dict.update(internal)
     return event_dict
+
+
+_STDLIB_SCALARS = (str, int, float, bool, type(None))
+
+
+class StdlibStructureFilter(logging.Filter):
+    """Sanitiza estruturas em registros nativos da stdlib ANTES da formatação.
+
+    O `ProcessorFormatter` chama `record.getMessage()` antes do `foreign_pre_chain`: um mapa
+    ou objeto na mensagem ou nos argumentos já chegaria ao `mask_pii` como texto, sem os
+    nomes dos campos (senha em claro). Aqui a mensagem não textual e os argumentos não
+    escalares passam por `_sanitize`. Escalares ficam como estão, para `%d`/`%.1f`
+    continuarem funcionando; o texto formatado ainda passa pelo `mask_pii`.
+    Eventos do structlog (com `_logger` no registro) já chegam estruturados e são ignorados.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if hasattr(record, "_logger"):
+            return True
+        if not isinstance(record.msg, str):
+            record.msg = _sanitize(record.msg)
+        args = record.args
+        if isinstance(args, Mapping):
+            record.args = _sanitize_mapping(args.items(), depth=0)
+        elif isinstance(args, tuple):
+            record.args = tuple(
+                arg if isinstance(arg, _STDLIB_SCALARS) else _sanitize(arg) for arg in args
+            )
+        return True
 
 
 def _shared_processors() -> list[Processor]:
@@ -185,6 +233,7 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
         structlog.processors.JSONRenderer() if json_logs else structlog.dev.ConsoleRenderer()
     )
     handler = logging.StreamHandler(sys.stdout)
+    handler.addFilter(StdlibStructureFilter())
     handler.setFormatter(
         structlog.stdlib.ProcessorFormatter(
             foreign_pre_chain=shared,
