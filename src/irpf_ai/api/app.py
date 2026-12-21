@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from irpf_ai import __version__
+from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.chat_service import ChatService, NoAudit, NoMemory
@@ -35,14 +37,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.graph = graph
     app.state.redis = create_redis(settings)
     app.state.db = create_db_engine(settings)
-    app.state.chat = _chat_service(settings, app.state.answer_agent)
+    # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
+    agente_real: AgenteRespostas | None = None
+    agente: AnswerAgent | None = app.state.answer_agent
+    if agente is None:
+        if settings.answer_agent == "stub":
+            agente = StubAnswerAgent()
+        else:
+            cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
+            agente = agente_real = AgenteRespostas(graph, settings, cache=cache)
+    app.state.answer_agent = agente
+    log.info("agente_de_respostas", implementacao=type(agente).__name__)
+    app.state.chat = _chat_service(settings, agente)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
         yield
     finally:
-        # Primeiro o chat (auditoria e memória pendentes usam os pools), depois os pools.
+        # Primeiro o chat (auditoria e memória pendentes usam os pools), depois as gravações
+        # de cache do agente que montamos aqui (injetado não tem o que esperar), e os pools.
         await app.state.chat.aclose()
+        if agente_real is not None:
+            await agente_real.aguardar_segundo_plano()
         await graph.close()
         await app.state.redis.aclose()
         await app.state.db.dispose()
@@ -86,8 +102,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = settings
-    # Stub até o #13 entrar; testes injetam agentes roteirizados.
-    app.state.answer_agent = answer_agent or StubAnswerAgent()
+    # None: o lifespan monta o agente de ANSWER_AGENT (real por padrão). Testes injetam.
+    app.state.answer_agent = answer_agent
 
     install_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)

@@ -3,7 +3,7 @@
 from fastapi import Request
 
 from irpf_ai.api.chat_service import ChatService
-from irpf_ai.api.readiness import Check, dependency_checks
+from irpf_ai.api.readiness import Check, agent_check, dependency_checks
 from irpf_ai.core.config import Settings
 from irpf_ai.graph.client import GraphClient
 
@@ -21,7 +21,11 @@ def get_graph(request: Request) -> GraphClient:
 def get_ready_checks(request: Request) -> dict[str, Check]:
     state = request.app.state
     settings: Settings = state.settings
-    return dependency_checks(state.graph, state.redis, state.db, timeout_s=settings.ready_timeout_s)
+    checks = dependency_checks(
+        state.graph, state.redis, state.db, timeout_s=settings.ready_timeout_s
+    )
+    checks["agente"] = agent_check(state.answer_agent, settings)
+    return checks
 
 
 def get_chat_service(request: Request) -> ChatService:
