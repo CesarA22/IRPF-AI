@@ -43,7 +43,8 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
          "ranking_complexidade", {"criterio": "n_itens_exterior"}),
         ("Quem tem o maior volume patrimonial?",
          "ranking_complexidade", {"criterio": "volume_patrimonial"}),
-        ("Os 3 com mais jurisdições", "ranking_complexidade", {"criterio": "jurisdicoes", "n": 3}),
+        ("Os 3 contribuintes com mais jurisdições", "ranking_complexidade",
+         {"criterio": "jurisdicoes", "n": 3}),
         ("quem tem mais dívidas?", "ranking_complexidade", {"criterio": "n_passivos"}),
     ],
 )  # fmt: skip
@@ -76,7 +77,11 @@ def test_fora_de_escopo(pergunta: str) -> None:
      "ranking de menor complexidade",
      # Superlativo sem critério conhecido continua sem regra.
      "quem tem mais pressa?", "qual o maior problema?",
-     "quem tem menos itens no exterior?"],
+     "quem tem menos itens no exterior?",
+     # Limiar é filtro, não ranking; e o objeto precisa ser contribuinte/dossiê (#52).
+     "Quem tem mais de 10 ativos?", "Quais são os ativos mais comuns?",
+     "quais dossiês têm mais que 3 jurisdições?", "quem tem volume patrimonial acima de R$ 1 milhão?",
+     "contribuintes com pelo menos 2 itens no exterior", "Os 3 com mais jurisdições"],
 )  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None
