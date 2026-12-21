@@ -195,3 +195,21 @@ async def test_cpf_da_pergunta_so_chega_ao_chat_service(abstencao: bool) -> None
     conteudo = await asyncio.to_thread(Path(relatorio).read_text, encoding="utf-8")
     assert _sem_cpf(conteudo)
     assert "<cpf>" in conteudo.replace("&lt;", "<").replace("&gt;", ">")
+
+
+def test_url_de_arquivo_da_fila_leva_o_prefixo_atras_de_proxy(client: TestClient) -> None:
+    from gradio import route_utils
+    from starlette.requests import Request
+
+    montagem = next(r for r in client.app.routes if getattr(r, "path", "") == "/playground")  # type: ignore[attr-defined]
+    raiz = montagem.app.root_path  # o que a fila usa para montar a URL do arquivo
+    assert raiz == "/playground"
+
+    # Atrás do proxy do Railway chega X-Forwarded-Host: a raiz precisa manter o prefixo.
+    pedido = Request({"type": "http", "method": "POST", "scheme": "http", "path":
+                      "/playground/gradio_api/queue/join", "query_string": b"", "root_path": "",
+                      "server": ("api", 8000), "headers": [(b"x-forwarded-host", b"api.exemplo"),
+                                                         (b"x-forwarded-proto", b"https")]})  # fmt: skip
+    url = route_utils.get_root_url(request=pedido, route_path="/gradio_api/queue/join",
+                                   root_path=raiz)  # fmt: skip
+    assert url == "https://api.exemplo/playground"
