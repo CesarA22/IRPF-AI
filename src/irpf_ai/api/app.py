@@ -12,8 +12,10 @@ from irpf_ai import __version__
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import RequestContextMiddleware
 from irpf_ai.api.routers import health
+from irpf_ai.cache.client import create_redis
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
+from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
 
@@ -27,12 +29,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Pools são criados uma vez e reaproveitados (o driver só conecta no primeiro uso).
     graph = GraphClient.from_settings(settings)
     app.state.graph = graph
+    app.state.redis = create_redis(settings)
+    app.state.db = create_db_engine(settings)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
         yield
     finally:
         await graph.close()
+        await app.state.redis.aclose()
+        await app.state.db.dispose()
         log.info("app_stop")
 
 
