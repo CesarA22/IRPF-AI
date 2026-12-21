@@ -5,11 +5,16 @@ Actions e chegam por `TEST_*_URL`. Localmente, sem essas variáveis, sobem via t
 (precisa de Docker). Um container por sessão de testes.
 """
 
+import asyncio
 import os
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from irpf_ai.core.config import Settings
 from tests.conftest import TEST_ENV
@@ -118,3 +123,42 @@ def neo4j_exclusivo(neo4j_conn: Neo4jConn) -> Iterator[Neo4jConn]:
         compartilhado.execute_query(
             "MATCH (n) WHERE n.id IN [$id, $id + '-d'] DETACH DELETE n", {"id": marca}
         )
+
+
+def postgres_sql(
+    settings: Settings, consulta: str, params: dict[str, Any] | None = None
+) -> list[Any]:
+    """Executa SQL com o driver do app (asyncpg), no schema das configurações, fora de um loop."""
+
+    async def rodar() -> list[Any]:
+        engine = create_async_engine(
+            settings.database_url_async, connect_args=settings.postgres_connect_args
+        )
+        try:
+            async with engine.begin() as conn:
+                resultado = await conn.execute(text(consulta), params or {})
+                return [tuple(linha) for linha in resultado.all()] if resultado.returns_rows else []
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(rodar())
+
+
+@pytest.fixture
+def postgres_isolado(integration_settings: Settings) -> Iterator[Settings]:
+    """Schema exclusivo e descartável: o teste nunca toca em tabelas do banco compartilhado
+    (TEST_POSTGRES_URL pode apontar para um). Todas as conexões do app e das migrações usam
+    o `search_path` deste schema. Um sentinela em `public` precisa sobreviver ao teste."""
+    schema = f"t_{uuid.uuid4().hex}"
+    sentinela = f"sentinela_{uuid.uuid4().hex}"
+    postgres_sql(integration_settings, f"CREATE SCHEMA {schema}")
+    postgres_sql(integration_settings, f"CREATE TABLE public.{sentinela} (v int)")
+    # Identificadores não vão como parâmetro; os nomes saem de uuid4().hex.
+    postgres_sql(integration_settings, f"INSERT INTO public.{sentinela} VALUES (1)")  # noqa: S608
+    try:
+        yield integration_settings.model_copy(update={"postgres_schema": schema})
+        restou = postgres_sql(integration_settings, f"SELECT v FROM public.{sentinela}")  # noqa: S608
+        assert restou == [(1,)], "o teste mexeu em dados fora do próprio schema"
+    finally:
+        postgres_sql(integration_settings, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        postgres_sql(integration_settings, f"DROP TABLE IF EXISTS public.{sentinela}")

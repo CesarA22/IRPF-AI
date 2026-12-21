@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     postgres_max_overflow: int = Field(default=10, ge=0)
     postgres_connect_timeout_s: float = Field(default=5.0, gt=0)
     postgres_command_timeout_s: float = Field(default=15.0, gt=0)
+    # Schema das tabelas do app (search_path de toda conexão). None: o padrão do banco.
+    # Os testes usam um schema exclusivo por execução para não tocar em dados compartilhados.
+    postgres_schema: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$")
 
     # --- /ready: timeout de cada dependência (checadas em paralelo)
     ready_timeout_s: float = Field(default=2.0, gt=0)
@@ -171,6 +174,17 @@ class Settings(BaseSettings):
         if self.log_json is not None:
             return self.log_json
         return self.app_env != "local"
+
+    @property
+    def postgres_connect_args(self) -> dict[str, object]:
+        """Argumentos de conexão do asyncpg: timeouts e, se houver, o `search_path`."""
+        args: dict[str, object] = {
+            "timeout": self.postgres_connect_timeout_s,
+            "command_timeout": self.postgres_command_timeout_s,
+        }
+        if self.postgres_schema is not None:
+            args["server_settings"] = {"search_path": self.postgres_schema}
+        return args
 
     @property
     def database_url_async(self) -> str:

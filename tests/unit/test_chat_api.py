@@ -225,3 +225,10 @@ def test_422_nao_devolve_chave_nem_valor_extra(
     (detalhe,) = response.json()["error"]["details"]
     assert detalhe["type"] == "extra_forbidden"
     assert detalhe["loc"] == ["body", "<campo_extra>"]
+
+
+def test_pergunta_com_caractere_nulo_e_422(chat_client: TestClient) -> None:
+    response = chat_client.post("/v1/chat", json={"question": "documentos\x00 do titular"})
+
+    assert response.status_code == 422
+    assert "documentos" not in response.text  # sem ecoar a entrada

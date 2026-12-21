@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent
 from irpf_ai.api.chat_service import ChatService
@@ -44,6 +44,16 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=1, max_length=20000, description="Pergunta em texto livre.")
+
+    @field_validator("question")
+    @classmethod
+    def _sem_caractere_nulo(cls, valor: str) -> str:
+        # O Postgres não guarda U+0000 em TEXT nem JSONB: a pergunta não seria auditada.
+        if "\x00" in valor:
+            msg = "a pergunta não pode conter o caractere nulo (U+0000)"
+            raise ValueError(msg)
+        return valor
+
     conversation_id: str | None = Field(
         default=None,
         pattern=_CONVERSATION_ID,

@@ -84,3 +84,49 @@ def test_cpf_que_escapou_do_agente_nao_vai_para_a_auditoria_e_cnpj_fica() -> Non
     assert "52998224725" not in bruto
     assert "<cpf:" in linha["answer"]
     assert linha["result"]["citations"][0]["ref"] == cnpj_ref  # rastreabilidade preservada
+
+
+def test_cpf_em_chave_aninhada_de_props_e_pseudonimizado() -> None:
+    cnpj_ref = "PessoaJuridica:11222333000181"
+    resultado = AnswerResult(
+        answer="ok",
+        claims=[ClaimOut(texto="ok", citacoes=[cnpj_ref], natureza="fato_grafo", origem="codigo")],
+        citations=[
+            Citation(
+                ref=cnpj_ref,
+                label="PessoaJuridica",
+                props={"dependentes": [{f"titular {CPF}": "valor"}]},
+            )
+        ],
+        confidence=1.0,
+        agent_version="teste",
+    )
+
+    linha = audit_row(_outcome(status="done", error_code=None, result=resultado), _sanitize)
+
+    assert CPF not in repr(linha)
+    (chave,) = linha["result"]["citations"][0]["props"]["dependentes"][0]
+    assert chave.startswith("titular <cpf:")
+
+
+def test_caractere_nulo_sai_de_todo_texto_inclusive_chaves() -> None:
+    resultado = AnswerResult(
+        answer="a\x00b",
+        claims=[
+            ClaimOut(texto="c\x00d", citacoes=["Dossie:x"], natureza="fato_grafo", origem="llm")
+        ],
+        citations=[Citation(ref="Dossie:x", label="Dossie", props={"k\x00": "v\x00"})],
+        confidence=1.0,
+        agent_version="teste",
+    )
+
+    linha = audit_row(_outcome(status="done", error_code=None, result=resultado), _sanitize)
+
+    assert "\x00" not in repr(linha)
+    assert linha["answer"] == "ab"
+
+
+def test_linha_leva_o_evento_id_interno() -> None:
+    um, outro = _outcome(), _outcome()
+    assert audit_row(um, _sanitize)["evento_id"] == um.evento_id
+    assert um.evento_id != outro.evento_id  # mesmo request_id, eventos diferentes

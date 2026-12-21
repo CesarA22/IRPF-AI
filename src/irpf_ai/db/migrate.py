@@ -32,7 +32,7 @@ def alembic_config(settings: Settings) -> Config:
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_DIR))
     config.attributes["sqlalchemy_url"] = settings.database_url_async
-    config.attributes["connect_timeout_s"] = settings.postgres_connect_timeout_s
+    config.attributes["connect_args"] = settings.postgres_connect_args
     return config
 
 
@@ -48,7 +48,7 @@ async def current_revision(settings: Settings) -> str | None:
     """Revisão aplicada no banco, só lendo (None se nada foi aplicado)."""
     engine = create_async_engine(
         settings.database_url_async,
-        connect_args={"timeout": settings.postgres_connect_timeout_s},
+        connect_args=settings.postgres_connect_args,
     )
     try:
         async with engine.connect() as conn:

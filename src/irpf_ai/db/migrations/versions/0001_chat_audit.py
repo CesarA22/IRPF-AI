@@ -26,6 +26,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.Column("evento_id", sa.Text(), nullable=False),
         sa.Column("request_id", sa.Text(), nullable=False),
         sa.Column("conversation_id", sa.Text(), nullable=False),
         sa.Column("question", sa.Text(), nullable=False),
@@ -49,13 +50,15 @@ def upgrade() -> None:
             name="ck_chat_audit_status_valido",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_chat_audit"),
-        sa.UniqueConstraint("request_id", name="uq_chat_audit_request_id"),
+        sa.UniqueConstraint("evento_id", name="uq_chat_audit_evento_id"),
     )
+    op.create_index("ix_chat_audit_request_id", "chat_audit", ["request_id"])
     op.create_index("ix_chat_audit_conversation_id", "chat_audit", ["conversation_id"])
     op.create_index("ix_chat_audit_created_at", "chat_audit", ["created_at"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_chat_audit_created_at", table_name="chat_audit")
+    op.drop_index("ix_chat_audit_request_id", table_name="chat_audit")
     op.drop_index("ix_chat_audit_conversation_id", table_name="chat_audit")
     op.drop_table("chat_audit")

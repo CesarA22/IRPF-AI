@@ -20,7 +20,7 @@ def _run(connection: Connection) -> None:
 async def _online() -> None:
     engine = create_async_engine(
         config.attributes["sqlalchemy_url"],
-        connect_args={"timeout": config.attributes.get("connect_timeout_s", 10)},
+        connect_args=config.attributes.get("connect_args", {"timeout": 10}),
     )
     try:
         async with engine.connect() as connection:
