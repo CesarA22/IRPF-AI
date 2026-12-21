@@ -51,7 +51,7 @@ def _aplicar(tx: ManagedTransaction, plano: dict[str, Any]) -> dict[str, Any]:
             colisoes = registro["colisoes"] if registro else 0
             if colisoes:
                 alvo = params.get("alvo", "?")
-                raise ColisaoError(f"{colisoes} nó(s) fora do escopo da carga em {alvo}")
+                raise ColisaoError(f"guarda {alvo}: {colisoes} nó(s) em conflito")
             continue
         _converter_datas(params, comando.get("datas", []))
         contadores = tx.run(comando["cypher"], params).consume().counters
@@ -65,11 +65,20 @@ def _aplicar(tx: ManagedTransaction, plano: dict[str, Any]) -> dict[str, Any]:
     return {"contadores": totais, "por_label": {r["label"]: r["n"] for r in contagem}}
 
 
+def _consultar(tx: ManagedTransaction, plano: dict[str, Any]) -> dict[str, Any]:
+    return {
+        c["nome"]: [r.data() for r in tx.run(c["cypher"], c.get("params", {}))]
+        for c in plano["consultas"]
+    }
+
+
 def executar(plano: dict[str, Any], *, uri: str, usuario: str, senha: str, banco: str) -> Any:
     with (
         GraphDatabase.driver(uri, auth=(usuario, senha)) as driver,
         driver.session(database=banco) as sessao,
     ):
+        if plano.get("modo") == "consulta":  # relatório: só leitura
+            return {"resultados": sessao.execute_read(_consultar, plano)}
         return sessao.execute_write(_aplicar, plano)
 
 
@@ -93,7 +102,8 @@ def main() -> int:
     except ColisaoError as e:
         sys.stderr.write(f"recusado, nada gravado: {e}\n")
         return 3
-    sys.stdout.write(json.dumps({"versao_carga": plano["versao_carga"], **resultado}) + "\n")
+    saida = {"versao_carga": plano.get("versao_carga"), **resultado}
+    sys.stdout.write(json.dumps(saida, ensure_ascii=False, default=str) + "\n")
     return 0
 
 

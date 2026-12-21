@@ -31,7 +31,7 @@ from irpf_ai.llm import (
 )
 from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
-from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, hoje, ultimo_snapshot
+from irpf_ai.pipelines.comum import Unidade, agora, escrever_jsonl, hoje, ler_jsonl, ultimo_snapshot
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
 from irpf_ai.pipelines.extracao.receita import ARQUIVO_UNIDADES, extrair_receita
 from irpf_ai.pipelines.extracao.treinamento import (
@@ -48,6 +48,8 @@ from irpf_ai.pipelines.manifesto import (
     resumo,
     salvar_manifesto,
 )
+from irpf_ai.pipelines.normativo import TAMANHO_ALVO, plano_unidades
+from irpf_ai.pipelines.relatorio import markdown, plano_relatorio
 from irpf_ai.pipelines.seed import (
     DIR_PADRAO,
     PRIVADO_PADRAO,
@@ -136,7 +138,73 @@ def _parser() -> argparse.ArgumentParser:
     sd.add_argument("--seed-dir", type=Path, default=DIR_PADRAO)
     sd.add_argument("--privado", type=Path, default=PRIVADO_PADRAO, help="pastas 5.x (gitignored)")
     sd.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
+
+    cg = sub.add_parser(
+        "carga",
+        parents=[comum],
+        help="Dispositivo e Trecho do Grafo 1 a partir das unidades extraídas (rode o seed antes)",
+    )
+    cg.add_argument("--fonte", choices=["receita", "treinamento", "todas"], default="todas")
+    cg.add_argument("--tamanho-chunk", type=int, default=TAMANHO_ALVO)
+    cg.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
+
+    rl = sub.add_parser(
+        "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
+    )
+    rl.add_argument(
+        "--saida", type=Path, default=None, help="padrão: data/cache/relatorio-<env>.md"
+    )
     return p
+
+
+def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
+    resultado = executar_no_railway(plano_relatorio(args.env), args.env)
+    texto = markdown(resultado["resultados"], args.env, agora())
+    destino = args.saida or args.data_dir / "cache" / f"relatorio-{args.env}.md"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(texto, encoding="utf-8")
+    return {"relatorio": str(destino)}
+
+
+def _unidades_mais_recentes(raiz: Path) -> tuple[Path | None, list[Unidade]]:
+    snapshot = ultimo_snapshot(raiz)
+    arquivo = snapshot / "unidades.jsonl" if snapshot else None
+    if arquivo is None or not arquivo.is_file():
+        return None, []
+    return arquivo, list(ler_jsonl(arquivo, Unidade))
+
+
+def _etapa_carga(args: argparse.Namespace) -> dict[str, Any]:
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    unidades: list[Unidade] = []
+    origens: dict[str, Any] = {}
+    fontes = ["receita", "treinamento"] if args.fonte == "todas" else [args.fonte]
+    for fonte in fontes:
+        arquivo, lidas = _unidades_mais_recentes(args.data_dir / "raw" / fonte)
+        if arquivo is None:
+            raise SystemExit(f"sem unidades de {fonte}: rode a extração antes")
+        unidades += lidas
+        origens[fonte] = {"arquivo": str(arquivo), "unidades": len(lidas)}
+    plano = plano_unidades(unidades, args.env, args.tamanho_chunk)
+    destino = args.data_dir / "cache" / f"plano-carga-{args.env}.json"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(json.dumps(plano, ensure_ascii=False), encoding="utf-8")
+    trechos = sum(
+        len(c["params"]["linhas"]) for c in plano["comandos"] if "MERGE (n:Trecho" in c["cypher"]
+    )
+    saida: dict[str, Any] = {
+        "versao_carga": plano["versao_carga"],
+        "origens": origens,
+        "dispositivos": len(unidades),
+        "trechos": trechos,
+        "plano": str(destino),
+        "carregado": False,
+    }
+    if args.carregar:
+        saida["carga"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    return saida
 
 
 def _etapa_seed(args: argparse.Namespace) -> dict[str, Any]:
@@ -387,6 +455,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sinteticos": _etapa_sinteticos,
         "manifesto": _etapa_manifesto,
         "seed": _etapa_seed,
+        "carga": _etapa_carga,
+        "relatorio": _etapa_relatorio,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto

@@ -1,0 +1,44 @@
+# ADR 0004: Dispositivos e Trechos do Grafo 1 (chunking, origem e dono da carga)
+
+- Status: aceito
+- Data: 2026-12-21
+- Participantes: Garimpo (carga), Sinapse (rota vetorial e citações)
+- Base: ADR 0001, nota técnica (figura 2), issue #10
+
+## Contexto
+
+As unidades extraídas no #8 (seções de página e perguntas do Perguntão da Receita, slides do
+Treinamento) precisam virar nós citáveis e chunks para a busca vetorial. A carga roda ao
+lado de outras (seed do #9, sintéticos do #11), no mesmo banco.
+
+## Decisão
+
+1. **Uma unidade vira um `Dispositivo`** (id da unidade, `referencia` = título, texto,
+   URL/âncora/página, `ano_inicio` = ano-calendário), com `PERTENCE_A` para a `Fonte`.
+2. **Chunks (`Trecho`) de até 1.500 caracteres**, calibrados pela distribuição real das 896
+   unidades da Receita: mediana de 792 a 885, p75 de 1.308 a 1.560 e p90 de 2.300 a 2.845
+   caracteres; máximo de 21.916. Com 1.500, ~75% das unidades ficam num trecho só, e o
+   trecho coincide com a unidade citada. O corte é por átomos: linha inteira; numa linha
+   maior que o alvo, frase; numa frase maior, espaço. O enunciado curto de uma pergunta
+   fica com o começo da resposta. Trechos de continuação começam com
+   "<referência> (continuação)", para o vetor não perder o assunto. Resultado: 1.390 trechos
+   para 953 dispositivos. O id do trecho é `sha256(fonte|dispositivo|ordem)`; o `hash` do
+   texto permite saber quando o embedding ficou velho.
+3. **Modelo léxico:** `(Dispositivo)-[:FROM_CHUNK]->(Trecho)-[:FROM_DOCUMENT]->(Fonte)` e
+   `(Trecho)-[:NEXT_CHUNK]->(Trecho)` na ordem do documento, dentro da fonte.
+4. **Origem e status:** texto copiado literalmente da fonte (HTML, texto do PDF) é
+   `manual`/`aprovado`; texto que passou pelo modelo de visão é `llm`/`proposto`; slide
+   pendente de visão é `manual`/`proposto`. O `TRATA_DE` para a seção vem do mapa capítulo
+   → seções do Perguntão (heurístico) e entra `proposto`.
+5. **Dono explícito:** nós e relações desta carga levam `carga = 'normativo-unidades'`, e as
+   varreduras só tocam essa marca (lição do review do #41). `Fonte` e `SecaoDeclaracao` são
+   do seed: só referenciadas, nunca gravadas aqui (para não tomar a `versao_carga` delas),
+   e uma guarda aborta a transação se faltarem. A carga usa `SET +=`, para recarregar sem
+   apagar o `embedding` que a parte 2 grava.
+
+## Consequências
+
+- `base_da_verificacao` continua vazia até existir `FUNDAMENTA` (estruturação por LLM, #9
+  parte 2, ou um mapeamento manual de dispositivos públicos).
+- Os testes de integração do Grafo 1 usam um Neo4j exclusivo por módulo: o seed e o Grafo 1
+  são globais e não dá para isolá-los num banco compartilhado.

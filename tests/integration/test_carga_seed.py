@@ -9,7 +9,6 @@ zeram esse banco. Uma sentinela no banco compartilhado confirma que ele não é 
 from __future__ import annotations
 
 import copy
-import uuid
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,41 +17,14 @@ from neo4j import Driver, GraphDatabase
 
 from irpf_ai.pipelines.carga_remota import executar
 from irpf_ai.pipelines.seed import DIR_PADRAO, Seed, carregar_seed, plano_seed
-from tests.integration.conftest import NEO4J_IMAGE, Neo4jConn
+from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
-def exclusivo(neo4j_conn: Neo4jConn) -> Iterator[Neo4jConn]:
-    """Neo4j só destes testes. A sentinela no banco compartilhado precisa sobreviver."""
-    from testcontainers.community.neo4j import Neo4jContainer
-
-    marca = f"sentinela-seed-{uuid.uuid4()}"
-    auth = (neo4j_conn.username, neo4j_conn.password)
-    with GraphDatabase.driver(neo4j_conn.uri, auth=auth) as compartilhado:
-        compartilhado.execute_query(
-            "CREATE (f:Fonte:Normativo {id: $id, origem: 'manual', retirado_do_seed: 'x'}) "
-            "CREATE (:Dispositivo:Normativo {id: $id + '-d'})-[:PERTENCE_A]->(f)",
-            {"id": marca},
-        )
-        with Neo4jContainer(NEO4J_IMAGE) as container:
-            conn = Neo4jConn(
-                uri=container.get_connection_url(),
-                username=container.username,
-                password=container.password,
-            )
-            assert conn.uri != neo4j_conn.uri
-            yield conn
-        registros, _, _ = compartilhado.execute_query(
-            "MATCH (:Dispositivo {id: $id + '-d'})-[p:PERTENCE_A]->(:Fonte {id: $id}) "
-            "RETURN count(p) AS n",
-            {"id": marca},
-        )
-        assert registros[0]["n"] == 1, "a sentinela do banco compartilhado foi tocada"
-        compartilhado.execute_query(
-            "MATCH (n) WHERE n.id IN [$id, $id + '-d'] DETACH DELETE n", {"id": marca}
-        )
+def exclusivo(neo4j_exclusivo: Neo4jConn) -> Neo4jConn:
+    return neo4j_exclusivo
 
 
 @pytest.fixture
