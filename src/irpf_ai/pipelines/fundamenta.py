@@ -26,14 +26,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from irpf_ai.pipelines.carga import (
-    Comando,
-    Ponta,
-    Rel,
-    comandos_merge,
-    guardas_existencia,
-    plano,
-)
+from irpf_ai.pipelines.carga import Comando, Ponta, guardas_existencia, plano
 
 ARQUIVO_PADRAO = Path("data/seed/curadoria/fundamenta.yaml")
 CARGA = "curadoria-fundamenta"
@@ -78,24 +71,48 @@ def versao_carga(c: Curadoria) -> str:
     return "fund-" + hashlib.sha256(conteudo.encode()).hexdigest()[:12]
 
 
+def hash_vinculo(v: Vinculo) -> str:
+    """Conteúdo da linha do YAML: a decisão do escritório vale para ESTE conteúdo."""
+    texto = f"{v.verificacao}|{v.dispositivo}|{v.url}|{v.justificativa}"
+    return hashlib.sha256(texto.encode()).hexdigest()
+
+
+# O status é a decisão do escritório: nasce "proposto" e só volta a "proposto" se o conteúdo
+# do vínculo mudar (hash_curadoria diferente). Recarregar o mesmo YAML preserva aprovado e
+# rejeitado. O vínculo não é criado sobre um FUNDAMENTA de outra carga entre as mesmas pontas.
+_MERGE = (
+    "UNWIND $linhas AS l "
+    "MATCH (a:Dispositivo {id: l.de}) MATCH (b:Verificacao {codigo: l.para}) "
+    "WHERE NOT EXISTS { (a)-[x:FUNDAMENTA]->(b) WHERE coalesce(x.carga, '') <> $carga } "
+    "MERGE (a)-[r:FUNDAMENTA {carga: $carga}]->(b) "
+    "ON CREATE SET r.status = 'proposto' "
+    "SET r.status = CASE WHEN r.hash_curadoria IS NULL OR r.hash_curadoria = l.props.hash_curadoria "
+    "THEN r.status ELSE 'proposto' END, "
+    "r += l.props, r.versao_carga = $versao_carga"
+)
+
+
 def plano_fundamenta(c: Curadoria, ambiente: str) -> dict[str, Any]:
-    rels = [
-        Rel(
-            "FUNDAMENTA",
-            ("Dispositivo", v.dispositivo),
-            ("Verificacao", v.verificacao),
-            {
+    linhas = [
+        {
+            "de": v.dispositivo,
+            "para": v.verificacao,
+            "props": {
                 "origem": "manual",
-                "status": "proposto",
                 "curador": "garimpo",
                 "url": v.url,
                 "justificativa": v.justificativa,
                 "carga": CARGA,
+                "hash_curadoria": hash_vinculo(v),
             },
-        )
+        }
         for v in c.vinculos
     ]
-    externos: list[Ponta] = sorted({p for r in rels for p in (r.de, r.para)}, key=str)
+    externos: list[Ponta] = sorted(
+        {("Dispositivo", v.dispositivo) for v in c.vinculos}
+        | {("Verificacao", v.verificacao) for v in c.vinculos},
+        key=str,
+    )
     varredura = [
         Comando(
             "MATCH (:Dispositivo)-[r:FUNDAMENTA]->(:Verificacao) WHERE r.carga = $carga "
@@ -104,7 +121,7 @@ def plano_fundamenta(c: Curadoria, ambiente: str) -> dict[str, Any]:
         )
     ]
     return plano(
-        comandos_merge([], rels, extras={}, substituir=False, externos=externos, dono=CARGA),
+        [Comando(_MERGE, {"linhas": linhas, "carga": CARGA})],
         ambiente=ambiente,
         versao_carga=versao_carga(c),
         controle=CONTROLE,

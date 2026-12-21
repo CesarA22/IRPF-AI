@@ -51,14 +51,16 @@ def test_regras_recusam(vinculos: list[dict[str, Any]], erro: str) -> None:
         Curadoria.model_validate({"vinculos": vinculos})
 
 
-def test_plano_proposto_com_dono_e_guardas() -> None:
+def test_plano_proposto_na_criacao_preserva_decisao_e_tem_guardas() -> None:
     plano = plano_fundamenta(Curadoria.model_validate({"vinculos": [_v()]}), "development")
     comandos = plano["comandos"]
     merge = next(c for c in comandos if "MERGE (a)-[r:FUNDAMENTA" in c["cypher"])
     assert "WHERE NOT EXISTS" in merge["cypher"]  # não toma FUNDAMENTA de outra carga
+    assert "ON CREATE SET r.status = 'proposto'" in merge["cypher"]
+    assert "hash_curadoria" in merge["cypher"]  # decisão só cai se o conteúdo mudar
     props = merge["params"]["linhas"][0]["props"]
-    assert (props["origem"], props["status"], props["curador"]) == ("manual", "proposto", "garimpo")
-    assert props["url"] == URL
+    assert "status" not in props  # o SET nunca repõe a decisão do escritório
+    assert (props["origem"], props["curador"], props["url"]) == ("manual", "garimpo", URL)
     alvos = {c["params"]["alvo"] for c in comandos if c["guarda"]}
     assert alvos == {"Dispositivo ausente (pré-requisito)", "Verificacao ausente (pré-requisito)"}
     assert not any("MERGE (n:" in c["cypher"] for c in comandos)  # pontas nunca gravadas aqui
