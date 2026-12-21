@@ -11,9 +11,16 @@ from typing import Any
 
 from pydantic import JsonValue
 
+from irpf_ai.agents.answer.routes.ferramentas.completude import ItensSemDocumento
 from irpf_ai.agents.answer.routes.ferramentas.contribuintes import (
     RankingComplexidade,
     TiposDeAtivo,
+)
+from irpf_ai.agents.answer.routes.ferramentas.ontologia import (
+    BaseDaVerificacao,
+    DocumentosExigidos,
+    ListarSecoes,
+    ListarVerificacoes,
 )
 from irpf_ai.agents.answer.routes.tools import Ferramenta
 
@@ -22,6 +29,11 @@ FERRAMENTAS: Mapping[str, Ferramenta[Any]] = {
     for f in (
         TiposDeAtivo(),
         RankingComplexidade(),
+        DocumentosExigidos(),
+        ListarSecoes(),
+        ListarVerificacoes(),
+        BaseDaVerificacao(),
+        ItensSemDocumento(),
     )
 }
 

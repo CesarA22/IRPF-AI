@@ -2,6 +2,7 @@ import pytest
 
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS, catalogo_para_roteador
+from irpf_ai.agents.answer.routes.ferramentas.ontologia import ParamsBase
 from irpf_ai.agents.answer.routes.tools import ParametroInvalidoError
 from tests.unit.agents.test_contexto import LeitorFalso
 
@@ -25,8 +26,24 @@ async def test_resultado_vazio_tem_motivo_e_consulta_registrada() -> None:
     assert [c.ref for c in r.consultas] == ["Consulta:1"]
 
 
-def test_ferramentas_de_contribuintes_nao_geram_apontamento() -> None:
-    assert not any(f.gera_apontamento for f in FERRAMENTAS.values())
+def test_so_itens_sem_documento_gera_apontamento() -> None:
+    assert [n for n, f in FERRAMENTAS.items() if f.gera_apontamento] == ["itens_sem_documento"]
+
+
+@pytest.mark.parametrize(("bruto", "codigo"), [("v3", "V03"), ("V03", "V03"), ("12", "V12")])
+def test_codigo_de_verificacao_normalizado(bruto: str, codigo: str) -> None:
+    assert ParamsBase(codigo=bruto).codigo == codigo
+
+
+async def test_parametros_invalidos_das_ferramentas_da_ontologia() -> None:
+    consultas = Consultas(LeitorFalso(), timeout_s=1.0)
+    with pytest.raises(ParametroInvalidoError, match="codigo"):
+        await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "DROP"})
+    with pytest.raises(ParametroInvalidoError, match="tipo"):
+        await FERRAMENTAS["verificacoes"].rodar(consultas, {"tipo": "outra"})
+    with pytest.raises(ParametroInvalidoError, match="dossie"):
+        await FERRAMENTAS["itens_sem_documento"].rodar(consultas, {})
+    assert consultas.itens == []
 
 
 def test_catalogo_para_o_roteador_tem_schema_de_parametros() -> None:
