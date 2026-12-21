@@ -6,7 +6,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AliasChoices,
@@ -16,6 +16,7 @@ from pydantic import (
     SecretStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -111,6 +112,12 @@ class Settings(BaseSettings):
     # LLM_PRICES='{"<modelo>": {"input": 0.4, "cached_input": 0.1, "output": 1.6}}'
     llm_prices: dict[str, ModelPrice] = Field(default_factory=dict)
 
+    # --- chat (#6): prazos e limites. O agente tem um orçamento menor que o teto da
+    # requisição, para sobrar tempo de emitir a abstenção (ADR 0002, seção 8).
+    chat_timeout_s: float = Field(default=10.0, gt=0)
+    agent_deadline_s: float = Field(default=8.0, gt=0)
+    chat_max_question_chars: int = Field(default=2000, gt=0, le=20000)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None
@@ -133,6 +140,13 @@ class Settings(BaseSettings):
             msg = "DATABASE_URL precisa começar com postgresql:// ou postgres://"
             raise ValueError(msg)
         return value
+
+    @model_validator(mode="after")
+    def _prazo_do_agente_cabe_no_timeout(self) -> Self:
+        if self.agent_deadline_s >= self.chat_timeout_s:
+            msg = "AGENT_DEADLINE_S precisa ser menor que CHAT_TIMEOUT_S"
+            raise ValueError(msg)
+        return self
 
     @property
     def use_json_logs(self) -> bool:

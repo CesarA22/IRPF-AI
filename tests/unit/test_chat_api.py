@@ -1,0 +1,181 @@
+"""Contrato SSE do `POST /v1/chat` e cancelamento quando o cliente desconecta."""
+
+import asyncio
+import json
+import re
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.types import Message
+
+from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent, AnswerRequest, StatusEvent
+from irpf_ai.agents.stub import StubAnswerAgent
+from irpf_ai.api.app import create_app
+from irpf_ai.api.chat_service import ChatService, NoAudit, NoMemory
+from irpf_ai.api.routers.chat import _frames
+from irpf_ai.api.sse import SSEResponse, sse_frame
+from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_texto
+
+CPF = "529.982.247-25"
+_FRAME = re.compile(r"event: (?P<event>[a-z]+)\ndata: (?P<data>[^\n]+)")
+
+
+def _eventos_sse(corpo: str) -> list[tuple[str, dict[str, Any]]]:
+    frames = [f for f in corpo.split("\n\n") if f]
+    saida = []
+    for frame in frames:
+        match = _FRAME.fullmatch(frame)
+        assert match, frame
+        saida.append((match["event"], json.loads(match["data"])))
+    return saida
+
+
+class _Gravador:
+    """O stub, registrando a pergunta que chegou ao agente."""
+
+    def __init__(self) -> None:
+        self.perguntas: list[str] = []
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        self.perguntas.append(request.question)
+        async for evento in StubAnswerAgent().answer(request):
+            yield evento
+
+
+@pytest.fixture
+def gravador() -> _Gravador:
+    return _Gravador()
+
+
+@pytest.fixture
+def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]:
+    with TestClient(create_app(settings, answer_agent=gravador)) as client:
+        yield client
+
+
+def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -> None:
+    response = chat_client.post("/v1/chat", json={"question": "quais tipos de ativo existem?"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    assert re.fullmatch(r"[0-9a-f]{32}", response.headers["x-conversation-id"])
+    eventos = _eventos_sse(response.text)
+    assert [nome for nome, _ in eventos] == ["status", "verification", "token", "done"]
+    for nome, dados in eventos:
+        assert dados["type"] == nome
+        AGENT_EVENT_ADAPTER.validate_python(dados)  # cada frame é um evento do contrato
+    done = eventos[-1][1]["result"]
+    assert done["abstained"] is True
+    assert {"confidence", "route", "latency_ms", "usage"} <= done.keys()
+    assert "cost_usd" in done["usage"]
+
+
+def test_conversa_continua_com_o_mesmo_id(chat_client: TestClient) -> None:
+    primeira = chat_client.post("/v1/chat", json={"question": "oi"})
+    conversa = primeira.headers["x-conversation-id"]
+
+    segunda = chat_client.post(
+        "/v1/chat", json={"question": "e agora?", "conversation_id": conversa}
+    )
+
+    assert segunda.headers["x-conversation-id"] == conversa
+
+
+def test_cpf_da_pergunta_chega_pseudonimizado_ao_agente(
+    chat_client: TestClient, gravador: _Gravador, settings: Settings
+) -> None:
+    response = chat_client.post("/v1/chat", json={"question": f"documentos do {CPF}"})
+
+    assert response.status_code == 200
+    (pergunta,) = gravador.perguntas
+    assert CPF not in pergunta
+    assert "52998224725" not in pergunta
+    assert pergunta == pseudonimizar_texto(f"documentos do {CPF}", settings.pseudonimo_key)
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        {"question": "   "},
+        {"question": ""},
+        {"question": "oi", "conversation_id": "52998224725"},
+        {"question": "oi", "conversation_id": "x" * 32},
+        {"question": "oi", "extra": 1},
+    ],
+)
+def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[str, Any]) -> None:
+    response = chat_client.post("/v1/chat", json=corpo)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert "52998224725" not in response.text
+
+
+def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
+    curto = settings.model_copy(update={"chat_max_question_chars": 10})
+    with TestClient(create_app(curto)) as client:
+        response = client.post("/v1/chat", json={"question": "x" * 11})
+    assert response.status_code == 422
+
+
+def test_frame_sse_e_uma_linha_de_dados() -> None:
+    assert sse_frame("status", '{"a":1}') == b'event: status\ndata: {"a":1}\n\n'
+    with pytest.raises(ValueError, match="uma linha"):
+        sse_frame("status", '{"a":\n1}')
+
+
+def test_openapi_documenta_o_chat(chat_client: TestClient) -> None:
+    operacao = chat_client.get("/openapi.json").json()["paths"]["/v1/chat"]["post"]
+    assert "text/event-stream" in operacao["responses"]["200"]["content"]
+
+
+# ----------------------------------------------------------------- desconexão (ASGI)
+
+
+class _Lento:
+    def __init__(self) -> None:
+        self.cancelado = asyncio.Event()
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        yield StatusEvent(stage="roteando")
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            self.cancelado.set()
+            raise
+        yield StatusEvent(stage="gerando")
+
+
+async def test_desconexao_do_cliente_cancela_o_agente() -> None:
+    agente = _Lento()
+    servico = ChatService(
+        agente,
+        sanitize=lambda texto: texto,
+        memory=NoMemory(),
+        audit=NoAudit(),
+        timeout_s=60,
+        agent_deadline_s=50,
+    )
+    resposta = SSEResponse(_frames(servico.stream("p", conversation_id="c" * 32, request_id="r")))
+    primeiro_evento = asyncio.Event()
+    enviados: list[Message] = []
+
+    async def receive() -> Message:
+        await primeiro_evento.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        enviados.append(message)
+        if message.get("body"):
+            primeiro_evento.set()
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    await asyncio.wait_for(resposta(scope, receive, send), timeout=5)
+
+    assert agente.cancelado.is_set()
+    corpos = [m["body"] for m in enviados if m["type"] == "http.response.body" and m["body"]]
+    assert len(corpos) == 1  # só o status saiu antes da desconexão
