@@ -28,6 +28,7 @@ router = APIRouter(prefix="/v1", tags=["chat"])
 CONVERSATION_HEADER = "X-Conversation-ID"
 # Só ids que o próprio servidor emite (uuid4 em hex): nada de dado do cliente na chave.
 _CONVERSATION_ID = r"^[0-9a-f]{32}$"
+_MAX_TENTATIVAS_ID = 50
 _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
         "description": "Stream SSE: status, citations, verification, token e, por fim, done ou error.",
@@ -67,13 +68,31 @@ async def chat(
         raise HTTPException(status_code=422, detail="A pergunta está vazia.")
     if len(question) > settings.chat_max_question_chars:
         raise HTTPException(status_code=422, detail="A pergunta passou do tamanho máximo.")
-    conversation_id = body.conversation_id or uuid.uuid4().hex
-    if parece_documento(conversation_id):  # 11+ dígitos seguidos num id: na dúvida, recusa
+    if body.conversation_id is None:
+        conversation_id = _nova_conversa()
+    elif parece_documento(body.conversation_id):  # 11+ dígitos seguidos: na dúvida, recusa
         raise HTTPException(status_code=422, detail="conversation_id inválido.")
+    else:
+        conversation_id = body.conversation_id
     request_id = request_id_of(request) or uuid.uuid4().hex
 
     eventos = service.stream(question, conversation_id=conversation_id, request_id=request_id)
     return SSEResponse(_frames(eventos), headers={CONVERSATION_HEADER: conversation_id})
+
+
+def _novo_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _nova_conversa() -> str:
+    """Id para conversa nova. Cerca de 5% dos uuid4 em hex têm 11 ou mais dígitos seguidos e
+    cairiam no filtro de documento da próxima pergunta: esses são descartados e gerados de novo.
+    """
+    for _ in range(_MAX_TENTATIVAS_ID):
+        if not parece_documento(candidato := _novo_id()):
+            return candidato
+    msg = "não foi possível gerar um conversation_id"
+    raise RuntimeError(msg)
 
 
 async def _frames(eventos: AsyncIterator[AgentEvent]) -> AsyncIterator[bytes]:

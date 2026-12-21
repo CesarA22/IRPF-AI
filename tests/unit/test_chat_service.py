@@ -1,6 +1,7 @@
 """Serviço do chat: sanitização, sequência de eventos, prazo, cancelamento e pós-resposta."""
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
@@ -246,3 +247,81 @@ async def test_falha_no_pos_resposta_nao_afeta_o_cliente(falha: str) -> None:
     eventos = await _coletar(_servico(_Agente([DONE]), **kwargs))  # type: ignore[arg-type]
 
     assert eventos == [DONE]
+
+
+# ------------------------------------------------- revisão do Coruja no PR #43
+
+
+class _FalhaAoFechar(_Agente):
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        try:
+            for evento in self.eventos:
+                yield evento
+        finally:
+            msg = "limpeza quebrou"
+            raise RuntimeError(msg)
+
+
+@pytest.mark.parametrize(
+    "final", [DONE, ErrorEvent(code="fora_do_ar", message="Indisponível.")], ids=["done", "error"]
+)
+async def test_falha_ao_fechar_o_agente_nao_gera_segundo_final(final: AgentEvent) -> None:
+    auditoria = _Auditoria()
+
+    eventos = await _coletar(_servico(_FalhaAoFechar([final]), auditoria=auditoria))
+
+    assert eventos == [final]
+    (registro,) = auditoria.registros
+    if isinstance(final, DoneEvent):
+        assert (registro.status, registro.result) == ("done", RESULTADO)
+    else:
+        assert (registro.status, registro.error_code) == ("error", "fora_do_ar")
+
+
+async def test_cota_do_llm_vira_llm_indisponivel_sem_detalhe() -> None:
+    from irpf_ai.llm.errors import LLMQuotaError
+
+    class _SemCota:
+        async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+            yield StatusEvent(stage="roteando")
+            msg = "insufficient_quota: detalhe do provedor org-123"
+            raise LLMQuotaError(msg)
+
+    auditoria = _Auditoria()
+
+    eventos = await _coletar(_servico(_SemCota(), auditoria=auditoria))
+
+    assert eventos[-1] == ErrorEvent(code="llm_indisponivel", message=LLMQuotaError.user_message)
+    assert "org-123" not in eventos[-1].model_dump_json()
+    assert auditoria.registros[0].error_code == "llm_indisponivel"
+
+
+async def test_envio_lento_seguido_de_evento_imediato_respeita_o_prazo() -> None:
+    agente = _Agente([StatusEvent(stage="roteando"), DONE])  # sem espera: o done é imediato
+    servico = _servico(agente, timeout_s=0.1)
+
+    recebidos: list[AgentEvent] = []
+    async for evento in servico.stream("p", conversation_id="conv-0001", request_id="req-1"):
+        recebidos.append(evento)
+        await asyncio.sleep(0.16)  # o "envio" do primeiro evento passa do teto
+    await servico.aclose()
+
+    assert [e.type for e in recebidos] == ["status", "error"]
+    assert recebidos[-1].code == "tempo_esgotado"  # type: ignore[union-attr]
+    assert agente.emitidos == 1  # o agente não avançou depois do prazo
+
+
+async def test_prazo_do_agente_conta_desde_a_entrada() -> None:
+    class _MemoriaLenta(_Memoria):
+        async def history(self, conversation_id: str) -> list[Turn]:
+            await asyncio.sleep(0.05)
+            return []
+
+    agente = _Agente([DONE])
+    servico = _servico(agente, memoria=_MemoriaLenta(), timeout_s=1.0)
+    entrada = time.monotonic()
+
+    await _coletar(servico)
+
+    # agent_deadline_s = 0,8 s a partir da entrada, não depois do histórico.
+    assert agente.requests[0].deadline <= entrada + 0.8 + 0.01

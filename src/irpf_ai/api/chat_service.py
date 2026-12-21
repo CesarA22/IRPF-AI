@@ -8,7 +8,9 @@ Ordem (ADR 0002, seções 1, 2 e 7):
 5. depois do evento final, grava memória e auditoria em segundo plano.
 
 O prazo vale só para a espera pelo próximo evento do agente, nunca em volta do `yield`:
-um timeout que dispara durante o envio ao cliente cancelaria a tarefa errada.
+um timeout que dispara durante o envio ao cliente cancelaria a tarefa errada. Os dois
+prazos (teto total e orçamento do agente) contam da entrada, e o saldo é conferido antes e
+depois de cada espera.
 """
 
 import asyncio
@@ -30,6 +32,7 @@ from irpf_ai.agents.contract import (
     Turn,
 )
 from irpf_ai.core.logging import get_logger
+from irpf_ai.llm.errors import LLMQuotaError
 
 log = get_logger(__name__)
 
@@ -42,6 +45,8 @@ ERRO_RESPOSTA_INVALIDA = ErrorEvent(
     code="resposta_invalida", message="A resposta do agente não passou na validação."
 )
 ERRO_INTERNO = ErrorEvent(code="erro_interno", message="Erro interno.")
+# Critério herdado do #32: conta do provedor sem crédito tem código e mensagem próprios.
+ERRO_LLM_INDISPONIVEL = ErrorEvent(code="llm_indisponivel", message=LLMQuotaError.user_message)
 
 
 class ConversationMemory(Protocol):
@@ -82,6 +87,48 @@ class NoAudit:
         return None
 
 
+async def _proximo(eventos: AsyncIterator[AgentEvent], limite: float) -> AgentEvent | None:
+    """Próximo evento do agente dentro do teto total, revalidado; None quando ele termina.
+
+    O saldo é conferido antes e depois da espera: um `timeout_at` vencido só cancela na
+    próxima suspensão, e o agente pode responder sem suspender (por exemplo, depois de um
+    envio lento ao cliente).
+    """
+    loop = asyncio.get_running_loop()
+    if loop.time() >= limite:
+        raise TimeoutError
+    try:
+        async with asyncio.timeout_at(limite):
+            evento = await anext(eventos)
+    except StopAsyncIteration:
+        return None
+    if loop.time() >= limite:
+        raise TimeoutError
+    return revalidar(evento)
+
+
+def _erro_publico(exc: Exception) -> ErrorEvent:
+    """Erro que o cliente e a auditoria recebem. Nunca a mensagem da exceção."""
+    if isinstance(exc, TimeoutError):
+        return ERRO_TEMPO
+    if isinstance(exc, ValidationError):
+        log.error("chat_evento_invalido")
+        return ERRO_RESPOSTA_INVALIDA
+    if isinstance(exc, LLMQuotaError):
+        log.warning("chat_llm_sem_cota", exc_info=exc)
+        return ERRO_LLM_INDISPONIVEL
+    log.error("chat_agente_falhou", exc_info=exc)
+    return ERRO_INTERNO
+
+
+async def _fechar_agente(eventos: AsyncIterator[AgentEvent]) -> None:
+    """Encerra o agente. Falha na limpeza é registrada e nunca vira um evento final."""
+    try:
+        await _fechar(eventos)
+    except Exception as exc:
+        log.error("chat_agente_falhou_ao_fechar", exc_info=exc)
+
+
 async def _fechar(eventos: AsyncIterator[AgentEvent]) -> None:
     aclose = getattr(eventos, "aclose", None)
     if aclose is not None:
@@ -115,8 +162,10 @@ class ChatService:
     async def stream(
         self, question: str, *, conversation_id: str, request_id: str
     ) -> AsyncIterator[AgentEvent]:
+        # Os dois prazos contam da entrada: o do agente (menor) nunca passa do teto total.
         inicio = time.perf_counter()
         limite = asyncio.get_running_loop().time() + self._timeout_s
+        deadline_agente = time.monotonic() + self._agent_deadline_s
         pergunta = self._sanitize(question)
         final: AgentEvent | None = None
         status: OutcomeStatus = "error"
@@ -141,40 +190,35 @@ class ChatService:
                 conversation_id=conversation_id,
                 history=history,
                 request_id=request_id,
-                deadline=time.monotonic() + self._agent_deadline_s,
+                deadline=deadline_agente,
             )
             eventos = self._agent.answer(request)
             try:
                 while final is None:
-                    try:
-                        async with asyncio.timeout_at(limite):
-                            evento = revalidar(await anext(eventos))
-                    except StopAsyncIteration:
+                    evento = await _proximo(eventos, limite)
+                    if evento is None:
                         break
                     if isinstance(evento, DoneEvent | ErrorEvent):
+                        # Estado final fixado ANTES de emitir: nada depois o substitui.
                         final = evento
+                        status = "done" if isinstance(evento, DoneEvent) else "error"
                     yield evento
             finally:
-                # Depois do evento final (ou numa falha), o agente é encerrado na hora.
-                await _fechar(eventos)
+                await _fechar_agente(eventos)
             if final is None:
                 final = ERRO_SEM_RESPOSTA
                 yield final
-            status = "done" if isinstance(final, DoneEvent) else "error"
-        except TimeoutError:
-            final, status = ERRO_TEMPO, "timeout"
-            yield final
-        except ValidationError:
-            log.error("chat_evento_invalido")
-            final = ERRO_RESPOSTA_INVALIDA
-            yield final
         except (asyncio.CancelledError, GeneratorExit):
             status = "disconnected"  # cliente saiu (ou o servidor está encerrando)
             raise
         except Exception as exc:
-            log.error("chat_agente_falhou", exc_info=exc)
-            final = ERRO_INTERNO
-            yield final
+            if final is not None:
+                # O evento final já saiu: nunca há um segundo final; a falha só é registrada.
+                log.error("chat_falha_depois_do_final", exc_info=exc)
+            else:
+                final = _erro_publico(exc)
+                status = "timeout" if final is ERRO_TEMPO else "error"
+                yield final
         finally:
             concluir()
 

@@ -179,3 +179,46 @@ async def test_desconexao_do_cliente_cancela_o_agente() -> None:
     assert agente.cancelado.is_set()
     corpos = [m["body"] for m in enviados if m["type"] == "http.response.body" and m["body"]]
     assert len(corpos) == 1  # só o status saiu antes da desconexão
+
+
+# ------------------------------------------------- revisão do Coruja no PR #43
+
+
+def test_nova_conversa_troca_id_com_cara_de_documento(
+    chat_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from irpf_ai.api.routers import chat as chat_router
+
+    rejeitado = "12345678901234aaaaaaaaaaaaaaaaaa"  # 14 dígitos seguidos: parece documento
+    aceito = "abcdef0123456789abcdef0123456789"
+    gerados = iter([rejeitado, aceito])
+    monkeypatch.setattr(chat_router, "_novo_id", lambda: next(gerados))
+
+    primeira = chat_client.post("/v1/chat", json={"question": "oi"})
+    assert primeira.status_code == 200
+    assert primeira.headers["x-conversation-id"] == aceito
+
+    segunda = chat_client.post("/v1/chat", json={"question": "e?", "conversation_id": aceito})
+    assert segunda.status_code == 200
+    assert segunda.headers["x-conversation-id"] == aceito
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        {"question": "oi", "52998224725": "x"},
+        {"question": "oi", CPF: "x"},
+        {"question": "oi", "x": CPF},
+    ],
+)
+def test_422_nao_devolve_chave_nem_valor_extra(
+    chat_client: TestClient, corpo: dict[str, Any]
+) -> None:
+    response = chat_client.post("/v1/chat", json=corpo)
+
+    assert response.status_code == 422
+    assert "52998224725" not in response.text
+    assert CPF not in response.text
+    (detalhe,) = response.json()["error"]["details"]
+    assert detalhe["type"] == "extra_forbidden"
+    assert detalhe["loc"] == ["body", "<campo_extra>"]

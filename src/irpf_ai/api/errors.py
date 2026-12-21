@@ -3,6 +3,7 @@
 Nunca devolvemos stack trace nem o valor enviado pelo cliente (pode conter PII).
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -10,6 +11,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from irpf_ai.core.security import mascarar_pii
 
 _CODES_BY_STATUS = {
     400: "bad_request",
@@ -24,6 +27,9 @@ _CODES_BY_STATUS = {
     500: "internal_error",
     503: "service_unavailable",
 }
+
+
+EXTRA_FIELD = "<campo_extra>"
 
 
 class ErrorDetail(BaseModel):
@@ -75,11 +81,24 @@ async def _http_exception_handler(request: Request, exc: Exception) -> JSONRespo
     )
 
 
+def _safe_loc(err: Mapping[str, Any]) -> list[str | int]:
+    """Localização do erro sem nada que o cliente escolheu.
+
+    Em `extra_forbidden`, o último componente é o nome da chave enviada (pode ser um CPF):
+    vira `<campo_extra>`. Os demais componentes de texto passam pelo mascaramento de PII
+    (chaves de mapas também vêm do cliente).
+    """
+    loc: list[str | int] = list(err.get("loc", ()))
+    if err.get("type") == "extra_forbidden" and loc:
+        loc[-1] = EXTRA_FIELD
+    return [mascarar_pii(parte) if isinstance(parte, str) else parte for parte in loc]
+
+
 async def _validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)  # noqa: S101  # contrato do FastAPI
     # Sem `input`/`ctx`: o valor enviado pode conter CPF ou outro dado pessoal.
     details = [
-        {"loc": list(err.get("loc", ())), "msg": err.get("msg", ""), "type": err.get("type", "")}
+        {"loc": _safe_loc(err), "msg": err.get("msg", ""), "type": err.get("type", "")}
         for err in exc.errors()
     ]
     return error_response(
