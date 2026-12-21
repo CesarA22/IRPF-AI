@@ -9,16 +9,31 @@
 - Loggers de cliente HTTP (httpx) só a partir de WARNING: em INFO logam a URL completa.
 - Protocolo do driver Neo4j (`neo4j.io`) só a partir de WARNING, mesmo com a aplicação em
   DEBUG: em DEBUG ele escreve cada `RUN` com os parâmetros (conteúdo de documentos).
+- Último passo antes de renderizar: `mask_pii` troca CPF/CNPJ por `<cpf>`/`<cnpj>` em qualquer
+  valor (inclusive aninhado) e esconde campos sensíveis pelo nome (senha, token, cpf...).
 """
 
+import dataclasses
+import datetime
+import decimal
+import enum
 import logging
+import math
+import numbers
+import re
 import sys
 import traceback
+import uuid
+from collections.abc import Iterable, Mapping
+from pathlib import PurePath
 from types import TracebackType
 from typing import Any
 
 import structlog
+from pydantic import BaseModel, SecretBytes, SecretStr
 from structlog.typing import EventDict, Processor, WrappedLogger
+
+from irpf_ai.core.security import CNPJ_MASK, CPF_MASK, mascarar_pii
 
 # Logs de acesso são emitidos pelo nosso middleware (com request_id e duração).
 _SILENCED_LOGGERS = ("uvicorn.access",)
@@ -27,6 +42,28 @@ _PROPAGATED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 # do Neo4j loga os parâmetros de cada consulta em DEBUG. Todos só a partir de WARNING.
 _QUIET_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "neo4j.io")
 _MAX_FRAMES = 15
+_MAX_DEPTH = 8
+REDACTED = "***"
+# Metadados do ProcessorFormatter, removidos por `remove_processors_meta` antes do render.
+_INTERNAL_KEYS = ("_record", "_from_structlog")
+_SAFE_STR_TYPES = (
+    datetime.date,
+    datetime.time,
+    datetime.timedelta,
+    uuid.UUID,
+    decimal.Decimal,
+    enum.Enum,
+    PurePath,
+    SecretStr,
+    SecretBytes,
+)
+# Nome de campo que denuncia segredo ou documento: valor inteiro é escondido.
+_SENSITIVE_KEY = re.compile(
+    r"^(cpf|cnpj|senha|password|passwd|secret|token|authorization|cookie|api_?key)$"
+    r"|^(cpf|cnpj)_"
+    r"|_(cpf|cnpj|senha|password|secret|token|key)$",
+    re.IGNORECASE,
+)
 
 ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
 
@@ -56,6 +93,143 @@ def safe_exception_info(
     return event_dict
 
 
+def _mask_number(value: int | float) -> int | float | str:
+    """Número com 11 ou 14 dígitos na parte inteira vira máscara.
+
+    Vale para float (planilhas importadas dão `52998224725.0`), inclusive com fração: na
+    dúvida, esconde, como o texto `52998224725.5`, que o `mascarar_pii` já esconde. Medidas e
+    valores comuns (parte inteira com outro tamanho) passam como estão.
+    """
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        digitos = len(str(abs(int(value))))
+    else:
+        digitos = len(str(abs(value)))
+    return CPF_MASK if digitos == 11 else CNPJ_MASK if digitos == 14 else value
+
+
+def _sanitize_key(key: Any) -> Any:
+    if isinstance(key, str):
+        return mascarar_pii(key)
+    if isinstance(key, bool) or key is None:
+        return key
+    if isinstance(key, int | float):
+        return _mask_number(key)
+    if isinstance(key, _SAFE_STR_TYPES):
+        return mascarar_pii(str(key))
+    # Estrutura ou objeto desconhecido como chave: `str` perderia os nomes dos campos (e
+    # com eles a sanitização por nome). Só o tipo; colisões ganham sufixo em `_sanitize_mapping`.
+    return f"<{type(key).__qualname__}>"
+
+
+def _sanitize_mapping(items: Iterable[tuple[Any, Any]], depth: int) -> dict[Any, Any]:
+    """Mascara chaves e valores. Chave que colide depois da máscara ganha sufixo `#n`."""
+    result: dict[Any, Any] = {}
+    for key, value in items:
+        sensitive = isinstance(key, str) and _SENSITIVE_KEY.search(key) is not None
+        clean_key = _sanitize_key(key)
+        final_key, n = clean_key, 2
+        while final_key in result:
+            final_key, n = f"{clean_key}#{n}", n + 1
+        result[final_key] = REDACTED if sensitive else _sanitize(value, depth + 1)
+    return result
+
+
+def _sanitize(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        return mascarar_pii(value)
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int | float):
+        return _mask_number(value)
+    if isinstance(value, _SAFE_STR_TYPES):
+        # Tipos com `str` previsível (datas, UUID, Decimal, Enum, caminhos, SecretStr).
+        return mascarar_pii(str(value))
+    if depth >= _MAX_DEPTH:
+        return "<...>"
+    # Estruturas viram mapas para os campos sensíveis serem tratados pelo nome.
+    if isinstance(value, Mapping):
+        return _sanitize_mapping(value.items(), depth)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = ((f.name, getattr(value, f.name)) for f in dataclasses.fields(value))
+        return _sanitize_mapping(fields, depth)
+    if isinstance(value, BaseModel):
+        return _sanitize_mapping(((k, getattr(value, k)) for k in type(value).model_fields), depth)
+    nomes = getattr(value, "_fields", None)
+    if isinstance(value, tuple) and isinstance(nomes, tuple):
+        return _sanitize_mapping(zip(nomes, value, strict=True), depth)  # NamedTuple
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_sanitize(item, depth + 1) for item in value]
+    # Desconhecido (exceções, clientes, bytes...): só o tipo, nunca str/repr.
+    return f"<{type(value).__qualname__}>"
+
+
+def mask_pii(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -> EventDict:
+    """Mascara CPF/CNPJ e campos sensíveis em todo o evento, chaves inclusive.
+
+    Só os metadados internos do `ProcessorFormatter` (removidos antes de renderizar) passam.
+    """
+    internal = {key: event_dict.pop(key) for key in _INTERNAL_KEYS if key in event_dict}
+    clean = _sanitize_mapping(list(event_dict.items()), depth=0)
+    event_dict.clear()
+    event_dict.update(clean)
+    event_dict.update(internal)
+    return event_dict
+
+
+# Escalares nunca mudam de tipo: `%d`, `%.2f` etc. precisam do número (Decimal incluso).
+_STDLIB_SCALARS = (str, bytes, bool, numbers.Number, type(None))
+
+
+def _stdlib_arg(value: Any) -> Any:
+    # Estruturas (mapa, dataclass, objeto) só servem a `%s`/`%r`: viram a versão sanitizada
+    # pelo nome dos campos. Escalares ficam intactos; o texto final é mascarado depois.
+    return value if isinstance(value, _STDLIB_SCALARS) else _sanitize(value)
+
+
+def _stdlib_named_arg(key: Any, value: Any) -> Any:
+    # Campo sensível vira `***`. Num conversor numérico (`%(cpf)d`) isso falha de propósito:
+    # a mensagem inteira vira o aviso neutro, e o valor não aparece.
+    if isinstance(key, str) and _SENSITIVE_KEY.search(key) is not None:
+        return REDACTED
+    return _stdlib_arg(value)
+
+
+class StdlibStructureFilter(logging.Filter):
+    """Formata e mascara registros nativos da stdlib ANTES do handler.
+
+    O `ProcessorFormatter` chama `record.getMessage()` antes do `foreign_pre_chain`: um mapa
+    ou objeto nos argumentos chegaria ao `mask_pii` já como texto, sem os nomes dos campos
+    (senha em claro). E se a formatação falhasse lá, o diagnóstico da stdlib escreveria os
+    argumentos crus no stderr. Por isso o filtro:
+
+    1. sanitiza só as estruturas (escalares nunca mudam de tipo);
+    2. formata ele mesmo, como `getMessage()`;
+    3. mascara a string final e grava `msg = texto`, `args = ()`;
+    4. se a formatação falhar, troca a mensagem por um aviso neutro, sem argumentos.
+
+    Eventos do structlog (com `_logger` no registro) já chegam estruturados e são ignorados.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if hasattr(record, "_logger"):
+            return True
+        try:
+            msg = record.msg if isinstance(record.msg, str) else _sanitize(record.msg)
+            texto = str(msg)
+            args = record.args
+            if isinstance(args, Mapping):
+                texto = texto % {k: _stdlib_named_arg(k, v) for k, v in args.items()}
+            elif args:
+                texto = texto % tuple(_stdlib_arg(arg) for arg in args)
+        except Exception as exc:
+            texto = f"<mensagem de log não formatável: {type(exc).__name__}>"
+        record.msg = mascarar_pii(texto)
+        record.args = ()
+        return True
+
+
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -64,11 +238,19 @@ def _shared_processors() -> list[Processor]:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         safe_exception_info,
+        mask_pii,
     ]
 
 
-def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
-    """Configura structlog e o logging da stdlib. Idempotente."""
+def configure_logging(
+    *, level: str = "INFO", json_logs: bool = True, raise_exceptions: bool = False
+) -> None:
+    """Configura structlog e o logging da stdlib. Idempotente.
+
+    `raise_exceptions` liga o diagnóstico da stdlib para erros de logging (traceback e
+    argumentos crus no stderr). Fica desligado fora do ambiente de testes.
+    """
+    logging.raiseExceptions = raise_exceptions
     shared = _shared_processors()
 
     structlog.configure(
@@ -82,6 +264,7 @@ def configure_logging(*, level: str = "INFO", json_logs: bool = True) -> None:
         structlog.processors.JSONRenderer() if json_logs else structlog.dev.ConsoleRenderer()
     )
     handler = logging.StreamHandler(sys.stdout)
+    handler.addFilter(StdlibStructureFilter())
     handler.setFormatter(
         structlog.stdlib.ProcessorFormatter(
             foreign_pre_chain=shared,
