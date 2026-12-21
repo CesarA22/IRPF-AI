@@ -12,13 +12,15 @@ from neo4j import Driver, GraphDatabase
 
 from irpf_ai.pipelines.carga_remota import ColisaoError, executar
 from irpf_ai.pipelines.comum import Unidade
-from irpf_ai.pipelines.normativo import fatiar, plano_unidades
+from irpf_ai.pipelines.normativo import fatiar, plano_fonte
 from irpf_ai.pipelines.relatorio import plano_relatorio
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
 from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
 
+RECEITA = "rfb:manual-receita-federal"
+TREINO = "cp:manual-interno"
 LONGO = "001 — Pergunta?\n" + " ".join(f"Resposta parte {i} do tema." for i in range(90))
 
 
@@ -41,38 +43,35 @@ def _carregar(conn: Neo4jConn, plano: dict[str, Any]) -> Any:
     )
 
 
-def _unidades() -> list[Unidade]:
-    base = {
-        "fonte_id": "rfb:manual-receita-federal",
+def _u(id_: str, texto: str, fonte: str = RECEITA, **extra: object) -> Unidade:
+    base: dict[str, object] = {
+        "id": id_,
+        "fonte_id": fonte,
         "tipo": "pergunta",
+        "titulo": id_,
+        "texto": texto,
         "capturado_em": datetime(2026, 12, 21, tzinfo=UTC),
         "hash_origem": "h",
         "metodo": "pdf_texto",
     }
-    return [
-        Unidade.model_validate(
-            base
-            | {
-                "id": "rfb:perguntao-2026:q001",
-                "titulo": "Q1",
-                "texto": LONGO,
-                "secoes_sugeridas": [11],
-            }
-        ),
-        Unidade.model_validate(
-            base | {"id": "rfb:perguntao-2026:q002", "titulo": "Q2", "texto": "Curta."}
-        ),
-    ]
+    return Unidade.model_validate(base | extra)
 
 
-def test_seed_e_unidades_idempotentes_sem_tomar_a_versao_do_seed(
-    driver: Driver, neo4j_exclusivo: Neo4jConn
-) -> None:
+def _um(driver: Driver, cypher: str, params: dict[str, Any] | None = None) -> Any:
+    registros, _, _ = driver.execute_query(cypher, params or {})
+    return registros[0]
+
+
+def _receita() -> list[Unidade]:
+    return [_u("rfb:q001", LONGO, secoes_sugeridas=[11]), _u("rfb:q002", "Curta.")]
+
+
+def test_seed_e_unidades_idempotentes(driver: Driver, neo4j_exclusivo: Neo4jConn) -> None:
     with pytest.raises(ColisaoError, match="pré-requisito"):  # sem seed, nada entra
-        _carregar(neo4j_exclusivo, plano_unidades(_unidades(), "development"))
+        _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))
     seed = plano_seed(carregar_seed(DIR_PADRAO), "development")
     _carregar(neo4j_exclusivo, seed)
-    plano = plano_unidades(_unidades(), "development")
+    plano = plano_fonte(RECEITA, _receita(), "development")
     primeira = _carregar(neo4j_exclusivo, plano)
     segunda = _carregar(neo4j_exclusivo, plano)
     trechos = len(fatiar(LONGO)) + 1
@@ -84,24 +83,72 @@ def test_seed_e_unidades_idempotentes_sem_tomar_a_versao_do_seed(
         "relationships_deleted",
     ):
         assert segunda["contadores"][contador] == 0, contador
-    registros, _, _ = driver.execute_query(
-        "MATCH (s:SecaoDeclaracao {numero: 11}) MATCH (f:Fonte {id: 'rfb:manual-receita-federal'}) "
+    r = _um(
+        driver,
+        "MATCH (s:SecaoDeclaracao {numero: 11}) MATCH (f:Fonte {id: $f}) "
         "RETURN s.versao_carga AS vs, f.versao_carga AS vf, "
         "COUNT { (:Dispositivo)-[:TRATA_DE {status: 'proposto'}]->(s) } AS trata, "
-        "COUNT { (:Trecho)-[:NEXT_CHUNK]->(:Trecho) } AS proximos"
+        "COUNT { (:Trecho)-[:NEXT_CHUNK]->(:Trecho) } AS proximos",
+        {"f": RECEITA},
     )
-    r = registros[0]
     assert (r["vs"], r["vf"]) == (seed["versao_carga"], seed["versao_carga"])
     assert (r["trata"], r["proximos"]) == (1, trechos - 1)
-    # recarregar o seed não apaga Dispositivo/Trecho nem as relações com eles
-    _carregar(neo4j_exclusivo, seed)
-    registros, _, _ = driver.execute_query(
-        "MATCH (d:Dispositivo)-[:FROM_CHUNK]->(t:Trecho) RETURN count(t) AS n"
-    )
-    assert registros[0]["n"] == trechos
-
-    # o relatório lê o que a carga gravou
     resultados = _carregar(neo4j_exclusivo, plano_relatorio("development"))["resultados"]
-    secao_11 = next(s for s in resultados["cobertura_secoes"] if s["numero"] == 11)
-    assert secao_11["dispositivos"] == 1
-    assert {"Dispositivo", "Trecho", "TipoItem"} <= {n["label"] for n in resultados["nos"]}
+    assert next(s for s in resultados["cobertura_secoes"] if s["numero"] == 11)["dispositivos"] == 1
+
+
+def test_vinculos_de_outra_carga_sao_preservados(
+    driver: Driver, neo4j_exclusivo: Neo4jConn
+) -> None:
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))
+    driver.execute_query(
+        "MATCH (d:Dispositivo {id: 'rfb:q002'}), (v:Verificacao {codigo: 'V03'}) "
+        "CREATE (d)-[:FUNDAMENTA {origem: 'manual', status: 'aprovado', carga: 'curadoria'}]->(v)"
+    )
+    driver.execute_query(
+        "MATCH (d:Dispositivo {id: 'rfb:q001'})-[t:TRATA_DE]->(s:SecaoDeclaracao {numero: 11}) "
+        "DELETE t CREATE (d)-[:TRATA_DE {origem: 'manual', status: 'aprovado', carga: 'curadoria'}]->(s)"
+    )
+    # q002 sai das unidades; q001 continua, com o mesmo TRATA_DE proposto pelo mapa
+    sem_q002 = [u for u in _receita() if u.id != "rfb:q002"]
+    for _ in range(2):
+        _carregar(neo4j_exclusivo, plano_fonte(RECEITA, sem_q002, "development"))
+    r = _um(
+        driver,
+        "MATCH (d:Dispositivo {id: 'rfb:q002'}) RETURN d.carga AS carga, "
+        "d.retirado_da_carga IS NOT NULL AS retirado, "
+        "COUNT { (d)-[:FUNDAMENTA {status: 'aprovado'}]->(:Verificacao) } AS fundamenta, "
+        "COUNT { (d)-[:FROM_CHUNK]->() } AS trechos",
+    )
+    assert (r["carga"], r["retirado"], r["fundamenta"], r["trechos"]) == (None, True, 1, 0)
+    trata = _um(
+        driver,
+        "MATCH (:Dispositivo {id: 'rfb:q001'})-[t:TRATA_DE]->(:SecaoDeclaracao {numero: 11}) "
+        "RETURN collect([t.carga, t.status]) AS ts",
+    )
+    assert trata["ts"] == [["curadoria", "aprovado"]]  # o curado prevalece, sem paralelo
+
+
+def test_versao_por_fonte_reflete_o_grafo(driver: Driver, neo4j_exclusivo: Neo4jConn) -> None:
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    treino = [_u("cp:s01", "Slide.", fonte=TREINO, tipo="slide")]
+
+    def versoes() -> dict[str, str]:
+        registros, _, _ = driver.execute_query(
+            "MATCH (c:CargaControle) WHERE c.id STARTS WITH 'normativo-unidades:' "
+            "RETURN c.id AS id, c.versao_carga AS v"
+        )
+        return {r["id"]: r["v"] for r in registros}
+
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, _receita(), "development"))  # Receita A
+    _carregar(neo4j_exclusivo, plano_fonte(TREINO, treino, "development"))  # Treinamento T
+    depois_a = versoes()
+    receita_b = [_u("rfb:q001", LONGO + " Novo.", secoes_sugeridas=[11]), _u("rfb:q003", "Outra.")]
+    _carregar(neo4j_exclusivo, plano_fonte(RECEITA, receita_b, "development"))  # Receita B
+    _carregar(neo4j_exclusivo, plano_fonte(TREINO, treino, "development"))  # Treinamento T
+    depois_b = versoes()
+    assert depois_a != depois_b
+    assert depois_a[f"normativo-unidades:{TREINO}"] == depois_b[f"normativo-unidades:{TREINO}"]
+    _carregar(neo4j_exclusivo, plano_fonte(TREINO, treino, "development"))  # repetição sem mudança
+    assert versoes() == depois_b

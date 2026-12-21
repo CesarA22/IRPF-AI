@@ -171,6 +171,7 @@ def comandos_merge(
     substituir: bool = True,
     chaves: Mapping[str, str] | None = None,
     externos: Iterable[Ponta] = (),
+    dono: str | None = None,
 ) -> list[Comando]:
     """``MERGE`` de nós (por label) e de relações (por tipo e labels das pontas).
 
@@ -182,6 +183,9 @@ def comandos_merge(
     ``externos``: pontas de relação que pertencem a outra carga (ex.: ``SecaoDeclaracao`` do
     seed). Não são gravadas, para não tomar a ``versao_carga`` delas; use
     ``guardas_existencia`` para abortar se faltarem.
+    ``dono``: marca ``carga`` desta carga. Com ela, a relação é casada por (pontas, tipo,
+    dono) e NÃO é criada se já houver a mesma relação de outra carga entre as mesmas pontas
+    (ex.: um ``TRATA_DE`` curado): o vínculo alheio prevalece e nunca é sobrescrito.
     """
     externos = list(externos)
     validar(nos, rels, chaves, externos)
@@ -203,13 +207,24 @@ def comandos_merge(
         linha = {"de": r.de[1], "para": r.para[1], "props": dict(r.props)}
         por_tipo[(r.tipo, r.de[0], r.para[0])].append(linha)
     for (tipo, ld, lp), linhas in sorted(por_tipo.items()):
-        cypher = (
+        pontas = (
             f"UNWIND $linhas AS l "
             f"MATCH (a:{ld} {{{_chave(ld, chaves)}: l.de}}) "
             f"MATCH (b:{lp} {{{_chave(lp, chaves)}: l.para}}) "
-            f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
         )
-        comandos += [Comando(cypher, {"linhas": lote}) for lote in _lotes(linhas)]
+        if dono is None:
+            cypher = pontas + (
+                f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+            )
+            params: dict[str, Any] = {}
+        else:
+            cypher = pontas + (
+                f"WHERE NOT EXISTS {{ (a)-[x:{tipo}]->(b) WHERE coalesce(x.carga, '') <> $dono }} "
+                f"MERGE (a)-[r:{tipo} {{carga: $dono}}]->(b) "
+                f"SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+            )
+            params = {"dono": dono}
+        comandos += [Comando(cypher, {"linhas": lote, **params}) for lote in _lotes(linhas)]
     return comandos
 
 
@@ -262,6 +277,23 @@ def guardas_sinteticas(
         )
         comandos.append(Comando(cypher, {"valores": lista, "alvo": f"{label}.{prop}"}, guarda=True))
     return comandos
+
+
+def guardas_dono(nos: list[No], dono: str) -> list[Comando]:
+    """Aborta se algum nó do plano já existe com OUTRO dono (``carga`` diferente e não
+    nula): o MERGE + SET o tomaria. Nó sem marca (retirado desta carga) pode ser retomado."""
+    por_label: dict[str, list[Any]] = defaultdict(list)
+    for n in nos:
+        por_label[n.label].append(n.chave)
+    return [
+        Comando(
+            f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
+            "WHERE n.carga IS NOT NULL AND n.carga <> $dono RETURN count(n) AS colisoes",
+            {"valores": lista, "dono": dono, "alvo": f"{label} de outra carga"},
+            guarda=True,
+        )
+        for label, lista in sorted(por_label.items())
+    ]
 
 
 def guardas_existencia(externos: Iterable[Ponta]) -> list[Comando]:

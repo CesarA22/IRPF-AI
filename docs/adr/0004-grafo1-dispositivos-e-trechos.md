@@ -22,7 +22,7 @@ lado de outras (seed do #9, sintéticos do #11), no mesmo banco.
    maior que o alvo, frase; numa frase maior, espaço. O enunciado curto de uma pergunta
    fica com o começo da resposta. Trechos de continuação começam com
    "<referência> (continuação)", para o vetor não perder o assunto. Resultado: 1.390 trechos
-   para 953 dispositivos. O id do trecho é `sha256(fonte|dispositivo|ordem)`; o `hash` do
+   para 953 dispositivos (1.433 com o prefixo de continuação dentro do alvo). O id do trecho é `sha256(fonte|dispositivo|ordem)`; o `hash` do
    texto permite saber quando o embedding ficou velho.
 3. **Modelo léxico:** `(Dispositivo)-[:FROM_CHUNK]->(Trecho)-[:FROM_DOCUMENT]->(Fonte)` e
    `(Trecho)-[:NEXT_CHUNK]->(Trecho)` na ordem do documento, dentro da fonte.
@@ -31,7 +31,13 @@ lado de outras (seed do #9, sintéticos do #11), no mesmo banco.
    pendente de visão é `manual`/`proposto`. O `TRATA_DE` para a seção vem do mapa capítulo
    → seções do Perguntão (heurístico) e entra `proposto`.
 5. **Dono explícito:** nós e relações desta carga levam `carga = 'normativo-unidades'`, e as
-   varreduras só tocam essa marca (lição do review do #41). `Fonte` e `SecaoDeclaracao` são
+   varreduras só tocam essa marca (lição do review do #41). Vínculo de outra carga nunca é
+   tomado nem apagado: a relação desta carga não é criada se já houver a mesma relação de
+   outra carga entre as pontas (um `TRATA_DE` curado prevalece), e um nó que sai das
+   unidades mas ainda tem vínculo externo (ex.: `FUNDAMENTA`) fica, sem a marca.
+6. **Uma transação, uma versão e um `CargaControle` por fonte** (`normativo-unidades:<fonte>`):
+   recarregar a Receita muda só a versão da Receita, então o conjunto de versões lido pelo
+   agente sempre corresponde ao que está no grafo. `Fonte` e `SecaoDeclaracao` são
    do seed: só referenciadas, nunca gravadas aqui (para não tomar a `versao_carga` delas),
    e uma guarda aborta a transação se faltarem. A carga usa `SET +=`, para recarregar sem
    apagar o `embedding` que a parte 2 grava.

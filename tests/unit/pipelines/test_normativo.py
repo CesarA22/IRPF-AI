@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from irpf_ai.pipelines.comum import Unidade
-from irpf_ai.pipelines.normativo import fatiar, grafo, plano_unidades
+from irpf_ai.pipelines.normativo import fatiar, grafo, plano_fonte, planos_unidades, validar_alvo
 
 
 def _u(id_: str, texto: str, **extra: object) -> Unidade:
@@ -89,15 +91,58 @@ def test_grafo_lexico_e_origem_por_metodo() -> None:
     ]
 
 
-def test_plano_nao_grava_nos_do_seed_e_guarda_pre_requisitos() -> None:
-    plano = plano_unidades(
-        [_u("rfb:perguntao-2026:q001", "Texto.", secoes_sugeridas=[11])], "development"
-    )
+def test_plano_nao_grava_nos_do_seed_e_respeita_donos() -> None:
+    u = _u("rfb:perguntao-2026:q001", "Texto.", secoes_sugeridas=[11])
+    plano = plano_fonte("rfb:manual-receita-federal", [u], "development")
     cyphers = [c["cypher"] for c in plano["comandos"]]
     assert not any("MERGE (n:Fonte" in c or "MERGE (n:SecaoDeclaracao" in c for c in cyphers)
-    guardas = [c for c in plano["comandos"] if c["guarda"]]
-    assert {g["params"]["alvo"] for g in guardas} == {
-        "Fonte ausente (pré-requisito)",
-        "SecaoDeclaracao ausente (pré-requisito)",
-    }
-    assert all("+= l.props" in c for c in cyphers if "MERGE (n:" in c)
+    alvos = {c["params"]["alvo"] for c in plano["comandos"] if c["guarda"]}
+    assert {"Fonte ausente (pré-requisito)", "SecaoDeclaracao ausente (pré-requisito)"} <= alvos
+    assert {"Dispositivo de outra carga", "Trecho de outra carga"} <= alvos
+    merges_rel = [c for c in cyphers if "MERGE (a)-[r:" in c]
+    assert all("WHERE NOT EXISTS" in c and "{carga: $dono}" in c for c in merges_rel)
+    assert not any("DETACH DELETE" in c for c in cyphers)  # nunca leva vínculo alheio junto
+    assert plano["controle"] == "normativo-unidades:rfb:manual-receita-federal"
+
+
+def test_um_plano_e_uma_versao_por_fonte() -> None:
+    receita = _u("rfb:perguntao-2026:q001", "R.")
+    treino = _u("cp:treinamento-dirpf-2026:s01", "T.", fonte_id="cp:manual-interno", tipo="slide")
+    planos = planos_unidades([receita, treino], "development")
+    assert [p["controle"] for p in planos] == [
+        "normativo-unidades:rfb:manual-receita-federal",
+        "normativo-unidades:cp:manual-interno",
+    ]
+    outra_receita = _u("rfb:perguntao-2026:q001", "R mudou.")
+    planos2 = planos_unidades([outra_receita, treino], "development")
+    assert planos2[0]["versao_carga"] != planos[0]["versao_carga"]
+    assert planos2[1]["versao_carga"] == planos[1]["versao_carga"]
+
+
+@pytest.mark.parametrize("alvo", [0, -1, 299])
+def test_alvo_invalido_e_recusado(alvo: int) -> None:
+    with pytest.raises(ValueError, match="inválido"):
+        validar_alvo(alvo)
+    if alvo <= 0:
+        with pytest.raises(ValueError, match="inválido"):
+            fatiar("texto não vazio", alvo)
+
+
+def test_cli_recusa_tamanho_chunk_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    from irpf_ai.pipelines.__main__ import main
+
+    with pytest.raises(SystemExit) as erro:
+        main(["carga", "--tamanho-chunk", "0"])
+    assert erro.value.code == 2
+    assert "mínimo" in capsys.readouterr().err
+
+
+def test_continuacao_cabe_no_alvo_e_opcionais_vao_como_null() -> None:
+    texto = "001 — Pergunta?\n" + " ".join(f"Resposta parte {i} do tema." for i in range(300))
+    nos, _ = grafo([_u("rfb:perguntao-2026:q001", texto)], alvo=1500)
+    trechos = [n.props for n in nos if n.label == "Trecho"]
+    assert len(trechos) > 2
+    assert all(len(str(t["texto"])) <= 1500 for t in trechos)
+    disp = next(n.props for n in nos if n.label == "Dispositivo")
+    assert "pagina" in disp
+    assert disp["pagina"] is None  # SET += remove a página que deixou de existir

@@ -32,12 +32,15 @@ from irpf_ai.pipelines.carga import (
     Ponta,
     Rel,
     comandos_merge,
+    guardas_dono,
     guardas_existencia,
     plano,
 )
 from irpf_ai.pipelines.comum import Unidade
 
 TAMANHO_ALVO = 1500
+TAMANHO_MINIMO = 300  # abaixo disso o prefixo de continuação não cabe e o corte degenera
+VERSAO_GERADOR = "2"
 CONTROLE = "normativo-unidades"
 # Dono explícito (como no seed): as varreduras só tocam o que tem esta marca.
 CARGA = "normativo-unidades"
@@ -69,12 +72,20 @@ def _atomos(texto: str, alvo: int) -> list[tuple[str, str]]:
     return atomos
 
 
+def validar_alvo(alvo: int) -> int:
+    if alvo < TAMANHO_MINIMO:
+        raise ValueError(f"tamanho de chunk {alvo} inválido: o mínimo é {TAMANHO_MINIMO}")
+    return alvo
+
+
 def fatiar(texto: str, alvo: int = TAMANHO_ALVO) -> list[str]:
     """Empacota átomos (linhas; frases das linhas longas) em chunks de até ``alvo``.
 
     Linha que cabe nunca é partida; a longa só é partida em fim de frase, e as frases
     continuam o chunk corrente (o enunciado de uma pergunta fica com o começo da resposta).
     """
+    if alvo <= 0:  # o corte por espaço nunca encolheria a frase
+        raise ValueError(f"tamanho de chunk {alvo} inválido")
     chunks: list[str] = []
     atual = ""
     for sep, atomo in _atomos(texto, alvo):
@@ -121,10 +132,17 @@ def _props_dispositivo(u: Unidade) -> dict[str, Any]:
         "pendente_visao": u.pendente_visao,
         **_origem_status(u),
     }
-    return {k: v for k, v in props.items() if v is not None and v != []}
+    # null (não omissão) nos opcionais: com SET +=, um campo que deixou de existir (ex.:
+    # página) precisa ser removido. Lista vazia também vira null.
+    return {k: (None if v == [] else v) for k, v in props.items()}
+
+
+def _prefixo(u: Unidade) -> str:
+    return f"{u.titulo[:200]} (continuação)\n"
 
 
 def grafo(unidades: Iterable[Unidade], alvo: int = TAMANHO_ALVO) -> tuple[list[No], list[Rel]]:
+    validar_alvo(alvo)
     nos: list[No] = []
     rels: list[Rel] = []
     anterior: dict[str, str] = {}  # último trecho de cada fonte (NEXT_CHUNK)
@@ -147,8 +165,12 @@ def grafo(unidades: Iterable[Unidade], alvo: int = TAMANHO_ALVO) -> tuple[list[N
                     },
                 )
             )
-        for i, pedaco in enumerate(fatiar(u.texto, alvo)):
-            texto = pedaco if i == 0 else f"{u.titulo} (continuação)\n{pedaco}"
+        prefixo = _prefixo(u)
+        pedacos = fatiar(u.texto, alvo)
+        if len(pedacos) > 1:  # o alvo vale para o trecho inteiro, prefixo incluído
+            pedacos = fatiar(u.texto, alvo - len(prefixo))
+        for i, pedaco in enumerate(pedacos):
+            texto = pedaco if i == 0 else prefixo + pedaco
             n = ordem.get(u.fonte_id, 0)
             ordem[u.fonte_id] = n + 1
             tid = _sha(f"{u.fonte_id}|{u.id}|{i}")
@@ -172,56 +194,83 @@ def grafo(unidades: Iterable[Unidade], alvo: int = TAMANHO_ALVO) -> tuple[list[N
     return nos, rels
 
 
-def varredura(fontes: list[str], chaves: dict[str, list[str]]) -> list[Comando]:
-    """Antes dos merges: Dispositivo e Trecho destas fontes que saíram das unidades."""
-    return [
-        Comando(
-            f"MATCH (n:{label}:Normativo {{carga: $carga}}) WHERE n.fonte_id IN $fontes "
-            "AND NOT n.id IN $chaves DETACH DELETE n",
-            {"fontes": fontes, "chaves": chaves[label], "carga": CARGA},
-        )
-        for label in ("Dispositivo", "Trecho")
-    ]
+def varredura(fonte: str, chaves: dict[str, list[str]]) -> list[Comando]:
+    """Depois dos merges, só o que é desta carga e desta fonte (como no seed, #41):
 
-
-def varredura_relacoes(fontes: list[str]) -> list[Comando]:
-    """Depois dos merges: relações desta carga que a versão atual não regravou."""
-    return [
+    1. relações desta carga não regravadas nesta versão (as de outra carga ficam);
+    2. Dispositivo/Trecho desta carga que saíram das unidades e ficaram sem vínculo: saem;
+    3. os que saíram mas ainda têm vínculo de outra carga (ex.: FUNDAMENTA curado) ficam,
+       perdem a marca e registram ``retirado_da_carga``.
+    """
+    comandos = [
         Comando(
-            "MATCH (n:Normativo)-[r]->() WHERE r.carga = $carga AND n.fonte_id IN $fontes "
+            "MATCH (n:Normativo)-[r]-() WHERE n.fonte_id = $fonte AND r.carga = $carga "
             "AND r.versao_carga <> $versao_carga DELETE r",
-            {"fontes": fontes, "carga": CARGA},
+            {"fonte": fonte, "carga": CARGA},
         )
     ]
+    for label in ("Dispositivo", "Trecho"):
+        filtro = (
+            f"MATCH (n:{label}:Normativo {{carga: $carga}}) WHERE n.fonte_id = $fonte "
+            "AND NOT n.id IN $chaves "
+        )
+        params = {"fonte": fonte, "chaves": chaves[label], "carga": CARGA}
+        comandos.append(Comando(filtro + "AND NOT EXISTS { (n)--() } DELETE n", dict(params)))
+        comandos.append(
+            Comando(
+                filtro + "SET n.carga = null, n.retirado_da_carga = $versao_carga", dict(params)
+            )
+        )
+    return comandos
 
 
 def versao_carga(unidades: list[Unidade], alvo: int) -> str:
     conteudo = json.dumps(
         [u.model_dump(mode="json") for u in unidades], sort_keys=True, ensure_ascii=False
     )
-    return "g1-" + _sha(f"{alvo}|{conteudo}")[:12]
+    return "g1-" + _sha(f"{VERSAO_GERADOR}|{alvo}|{conteudo}")[:12]
 
 
-def plano_unidades(
-    unidades: list[Unidade], ambiente: str, alvo: int = TAMANHO_ALVO
+def controle(fonte: str) -> str:
+    return f"{CONTROLE}:{fonte}"
+
+
+def plano_fonte(
+    fonte: str, unidades: list[Unidade], ambiente: str, alvo: int = TAMANHO_ALVO
 ) -> dict[str, Any]:
-    """Fonte e SecaoDeclaracao são do seed (#9): só referenciadas, nunca gravadas aqui, com
-    guarda que aborta se faltarem (rode o seed antes)."""
+    """Plano de UMA fonte, numa transação, com o seu ``CargaControle`` (``controle(fonte)``) e
+    a sua versão: recarregar a Receita muda só a versão da Receita, e o conjunto de versões
+    lido pelo agente sempre reflete o que está no grafo.
+
+    Fonte e SecaoDeclaracao são do seed (#9): só referenciadas, com guarda que aborta se
+    faltarem; nó do plano que já tem outro dono também aborta.
+    """
+    if any(u.fonte_id != fonte for u in unidades):
+        raise ValueError(f"unidades de outra fonte no plano de {fonte}")
     nos, rels = grafo(unidades, alvo)
     internos = {(n.label, n.chave) for n in nos}
     externos: list[Ponta] = sorted(
         {p for r in rels for p in (r.de, r.para) if p not in internos}, key=str
     )
-    fontes = sorted(str(c) for label, c in externos if label == "Fonte")
     chaves = {
         label: [str(n.chave) for n in nos if n.label == label]
         for label in ("Dispositivo", "Trecho")
     }
     return plano(
-        comandos_merge(nos, rels, extras={}, substituir=False, externos=externos),
+        comandos_merge(nos, rels, extras={}, substituir=False, externos=externos, dono=CARGA),
         ambiente=ambiente,
         versao_carga=versao_carga(unidades, alvo),
-        controle=CONTROLE,
-        antes=[*guardas_existencia(externos), *varredura(fontes, chaves)],
-        varredura=varredura_relacoes(fontes),
+        controle=controle(fonte),
+        antes=[*guardas_existencia(externos), *guardas_dono(nos, CARGA)],
+        varredura=varredura(fonte, chaves),
     )
+
+
+def planos_unidades(
+    unidades: list[Unidade], ambiente: str, alvo: int = TAMANHO_ALVO
+) -> list[dict[str, Any]]:
+    """Um plano por fonte, na ordem em que as fontes aparecem."""
+    por_fonte: dict[str, list[Unidade]] = {}
+    for u in unidades:
+        por_fonte.setdefault(u.fonte_id, []).append(u)
+    return [plano_fonte(f, us, ambiente, alvo) for f, us in por_fonte.items()]
