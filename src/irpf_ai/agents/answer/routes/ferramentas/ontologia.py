@@ -7,12 +7,13 @@ from pydantic import Field, JsonValue, field_validator
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas.comum import (
     NAO_REJEITADO,
+    PROPOSTO,
     Params,
     dicts,
     inteiro,
     nomes,
     sinal,
-    strs,
+    status_efetivo,
     txt,
     valor_citado,
 )
@@ -27,6 +28,24 @@ from irpf_ai.agents.answer.routes.tools import (
     plural,
 )
 
+
+def associacoes(v: JsonValue) -> list[JsonValue]:
+    """`[codigo, status do nó, status da relação]` vira `{codigo, status}` com o status
+    efetivo da associação: aprovado só se nó e relação estão aprovados."""
+    saida: list[JsonValue] = []
+    for a in v if isinstance(v, list) else []:
+        if isinstance(a, list) and len(a) == 3:
+            saida.append({"codigo": txt(a[0]), "status": status_efetivo(a[1], a[2])})
+    return saida
+
+
+def rotular(associacoes_: list[dict[str, JsonValue]]) -> list[str]:
+    """Códigos para texto e tabela, com `(proposto)` quando a associação não está aprovada."""
+    return [
+        txt(a["codigo"]) + (" (proposto)" if a["status"] == PROPOSTO else "") for a in associacoes_
+    ]
+
+
 # ---------------------------------------------------------------------- documentos exigidos
 
 
@@ -38,9 +57,11 @@ CYPHER_EXIGE = f"""
 MATCH (ti:TipoItem:Normativo)-[e:EXIGE]->(td:TipoDocumento:Normativo)
 WHERE {NAO_REJEITADO.format(v="ti")} AND {NAO_REJEITADO.format(v="e")}
   AND {NAO_REJEITADO.format(v="td")}
-RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.status AS status_tipo,
-  e.grupo AS grupo, e.condicao AS condicao, e.status AS status_exige,
-  td.codigo AS documento_codigo, td.nome AS documento, td.status AS status_documento
+RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo,
+  coalesce(ti.status, 'proposto') AS status_tipo,
+  e.grupo AS grupo, e.condicao AS condicao, coalesce(e.status, 'proposto') AS status_exige,
+  td.codigo AS documento_codigo, td.nome AS documento,
+  coalesce(td.status, 'proposto') AS status_documento
 ORDER BY tipo_codigo, grupo, documento_codigo
 """
 
@@ -122,11 +143,12 @@ class DocumentosExigidos(Ferramenta[ParamsDocumentos]):
             colunas=["Tipo de item", "Grupo", "Documento", "Condição", "Status"],
         )
         for r, refs_linha in zip(linhas, refs, strict=True):
-            proposto = sinal(r["status_tipo"], r["status_exige"], r["status_documento"])
+            # Aprovado só com tipo, relação EXIGE e documento aprovados.
+            status = status_efetivo(r["status_tipo"], r["status_exige"], r["status_documento"])
             tabela.linhas.append(
                 [f"{txt(r['tipo'])} ({txt(r['tipo_codigo'])})", txt(r["grupo"]),
                  f"{txt(r['documento'])} ({txt(r['documento_codigo'])})",
-                 txt(r["condicao"]) or "—", "proposto" if proposto else "aprovado"]
+                 txt(r["condicao"]) or "—", status]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha])
         return self.resultado([consulta], fatos, [tabela])
@@ -142,18 +164,21 @@ class ParamsVazio(Params):
 CYPHER_SECOES = """
 MATCH (s:SecaoDeclaracao:Normativo)
 WHERE coalesce(s.status, 'proposto') <> 'rejeitado'
-RETURN s.numero AS numero, s.nome AS nome, s.em_escopo AS em_escopo, s.status AS status,
+RETURN s.numero AS numero, s.nome AS nome, s.em_escopo AS em_escopo,
+  coalesce(s.status, 'proposto') AS status,
   COLLECT {
     MATCH (s)<-[r:SUBSIDIA]-(td:TipoDocumento)
     WHERE coalesce(td.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
-    RETURN td.codigo AS codigo ORDER BY codigo
+    RETURN [td.codigo, coalesce(td.status, 'proposto'), coalesce(r.status, 'proposto')] AS a
+    ORDER BY a[0]
   } AS documentos,
   COLLECT {
     MATCH (s)<-[r:DECLARADO_EM]-(ti:TipoItem)
     WHERE coalesce(ti.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
-    RETURN ti.codigo AS codigo ORDER BY codigo
+    RETURN [ti.codigo, coalesce(ti.status, 'proposto'), coalesce(r.status, 'proposto')] AS a
+    ORDER BY a[0]
   } AS itens
 ORDER BY numero
 """
@@ -168,11 +193,15 @@ class ListarSecoes(Ferramenta[ParamsVazio]):
     parametros = ParamsVazio
 
     async def executar(self, consultas: Consultas, params: ParamsVazio) -> ResultadoFerramenta:
-        linhas, ms = await consultas.ler(CYPHER_SECOES)
+        brutas, ms = await consultas.ler(CYPHER_SECOES)
+        linhas: list[dict[str, JsonValue]] = [
+            {**b, "documentos": associacoes(b["documentos"]), "itens": associacoes(b["itens"])}
+            for b in brutas
+        ]
         refs = [
             [f"SecaoDeclaracao:{r['numero']}"]
-            + [f"TipoDocumento:{d}" for d in strs(r["documentos"])]
-            + [f"TipoItem:{i}" for i in strs(r["itens"])]
+            + [f"TipoDocumento:{d['codigo']}" for d in dicts(r["documentos"])]
+            + [f"TipoItem:{i['codigo']}" for i in dicts(r["itens"])]
             for r in linhas
         ]
         consulta = consultas.registrar(
@@ -189,14 +218,15 @@ class ListarSecoes(Ferramenta[ParamsVazio]):
         )
         for n, (r, refs_linha) in enumerate(zip(linhas, refs, strict=True)):
             numero, nome = inteiro(r["numero"]), txt(r["nome"])
-            docs, itens = strs(r["documentos"]), strs(r["itens"])
+            docs, itens = dicts(r["documentos"]), dicts(r["itens"])
+            codigos_itens = [txt(i["codigo"]) for i in itens]
             entidade = f"SecaoDeclaracao:{numero}"
             fora = "" if r["em_escopo"] is not False else " (fora do escopo da PoC)"
             texto = (
                 f"Seção {numero}, «{nome}»{fora}: subsidiada por "
                 f"{plural(len(docs), 'tipo de documento', 'tipos de documento')}"
             )
-            texto += f"; nela se declaram {nomes(itens)}." if itens else "."
+            texto += f"; nela se declaram {nomes(rotular(itens))}." if itens else "."
             fatos.append(
                 Fato(
                     texto=texto,
@@ -205,14 +235,17 @@ class ListarSecoes(Ferramenta[ParamsVazio]):
                         valor_citado(c, n, "numero", str(numero), "codigo", entidade),
                         valor_citado(c, n, "contagem(documentos)", fmt_int(len(docs)), "quantidade",
                                entidade),
-                        *(valor_citado(c, n, "itens", i, "codigo", f"TipoItem:{i}") for i in itens),
+                        *(valor_citado(c, n, "itens", i, "codigo", f"TipoItem:{i}")
+                          for i in codigos_itens),
                     ],
-                    sinalizacoes=sinal(r["status"]),
+                    # A seção e cada associação (nó e relação) contam: proposta em qualquer
+                    # uma sinaliza o fato.
+                    sinalizacoes=sinal(r["status"], *(a["status"] for a in docs + itens)),
                 )
             )  # fmt: skip
             tabela.linhas.append(
                 [str(numero), nome, "não" if r["em_escopo"] is False else "sim",
-                 ", ".join(docs) or "—", ", ".join(itens) or "—"]
+                 ", ".join(rotular(docs)) or "—", ", ".join(rotular(itens)) or "—"]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha])
         return self.resultado([consulta], fatos, [tabela])
@@ -228,12 +261,14 @@ class ParamsVerificacoes(Params):
 CYPHER_VERIFICACOES = """
 MATCH (v:Verificacao:Normativo)
 WHERE coalesce(v.status, 'proposto') <> 'rejeitado' AND ($tipo IS NULL OR v.tipo = $tipo)
-RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra, v.status AS status,
+RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
+  coalesce(v.status, 'proposto') AS status,
   COLLECT {
     MATCH (v)-[r:CONFRONTA]->(td:TipoDocumento)
     WHERE coalesce(td.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
-    RETURN td.codigo AS codigo ORDER BY codigo
+    RETURN [td.codigo, coalesce(td.status, 'proposto'), coalesce(r.status, 'proposto')] AS a
+    ORDER BY a[0]
   } AS confronta
 ORDER BY codigo
 """
@@ -250,11 +285,15 @@ class ListarVerificacoes(Ferramenta[ParamsVerificacoes]):
     async def executar(
         self, consultas: Consultas, params: ParamsVerificacoes
     ) -> ResultadoFerramenta:
-        linhas, ms = await consultas.ler(CYPHER_VERIFICACOES, params.model_dump())
-        refs = [
-            [f"Verificacao:{r['codigo']}", *(f"TipoDocumento:{d}" for d in strs(r["confronta"]))]
-            for r in linhas
+        brutas, ms = await consultas.ler(CYPHER_VERIFICACOES, params.model_dump())
+        linhas: list[dict[str, JsonValue]] = [
+            {**b, "confronta": associacoes(b["confronta"])} for b in brutas
         ]
+        refs = [
+            [f"Verificacao:{r['codigo']}",
+             *(f"TipoDocumento:{d['codigo']}" for d in dicts(r["confronta"]))]
+            for r in linhas
+        ]  # fmt: skip
         consulta = consultas.registrar(
             rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_VERIFICACOES,
             params=params.model_dump(), linhas=linhas, refs_por_linha=refs, latency_ms=ms,
@@ -274,12 +313,13 @@ class ListarVerificacoes(Ferramenta[ParamsVerificacoes]):
                     texto=f"{codigo} ({txt(r['tipo'])}), «{txt(r['nome'])}»: {txt(r['regra'])}",
                     citacoes=[c, entidade],
                     valores=[valor_citado(c, n, "codigo", codigo, "codigo", entidade)],
-                    sinalizacoes=sinal(r["status"]),
+                    sinalizacoes=sinal(r["status"], *(a["status"]
+                                                      for a in dicts(r["confronta"]))),
                 )
-            )
+            )  # fmt: skip
             tabela.linhas.append(
                 [codigo, txt(r["tipo"]), txt(r["nome"]), txt(r["regra"]),
-                 ", ".join(strs(r["confronta"])) or "—"]
+                 ", ".join(rotular(dicts(r["confronta"]))) or "—"]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha])
         return self.resultado([consulta], fatos, [tabela])
@@ -306,18 +346,24 @@ class ParamsBase(Params):
 CYPHER_BASE = """
 MATCH (v:Verificacao:Normativo {codigo: $codigo})
 WHERE coalesce(v.status, 'proposto') <> 'rejeitado'
-RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra, v.status AS status,
+RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
+  coalesce(v.status, 'proposto') AS status,
   COLLECT {
     MATCH (v)<-[r:FUNDAMENTA]-(f:Normativo)
     WHERE (f:Dispositivo OR f:Interpretacao)
       AND coalesce(f.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
       AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
-    OPTIONAL MATCH (f)-[:PERTENCE_A]->(s:Fonte)
+    OPTIONAL MATCH (f)-[pa:PERTENCE_A]->(s:Fonte)
+    WHERE coalesce(pa.status, 'proposto') <> 'rejeitado'
+      AND coalesce(s.status, 'proposto') <> 'rejeitado'
     RETURN {
       label: CASE WHEN f:Dispositivo THEN 'Dispositivo' ELSE 'Interpretacao' END,
-      id: f.id, referencia: f.referencia, status: f.status, status_relacao: r.status,
-      fonte_id: s.id, fonte: s.titulo, autoridade: s.autoridade
+      id: f.id, referencia: f.referencia, status: coalesce(f.status, 'proposto'),
+      status_relacao: coalesce(r.status, 'proposto'),
+      fonte_id: s.id, fonte: s.titulo, autoridade: s.autoridade,
+      status_fonte: CASE WHEN s IS NULL THEN null ELSE coalesce(s.status, 'proposto') END,
+      status_pertence: CASE WHEN s IS NULL THEN null ELSE coalesce(pa.status, 'proposto') END
     } AS fundamento
   } AS fundamentos
 """
@@ -335,8 +381,15 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
         brutas, ms = await consultas.ler(CYPHER_BASE, params.model_dump())
         linhas: list[dict[str, JsonValue]] = []
         for b in brutas:
-            fundamentos = [f for f in (b["fundamentos"] if isinstance(b["fundamentos"], list)
-                                       else []) if isinstance(f, dict)]  # fmt: skip
+            # Um fundamento por nó (mais de uma fonte não aprovada não duplica a linha).
+            unicos: dict[str, dict[str, JsonValue]] = {}
+            for f in dicts(b["fundamentos"]):
+                chave = f"{f.get('label')}:{f.get('id')}"
+                if chave not in unicos or (
+                    unicos[chave].get("fonte_id") is None and f.get("fonte_id") is not None
+                ):
+                    unicos[chave] = f  # fmt: skip
+            fundamentos = list(unicos.values())
             fundamentos.sort(key=lambda f: (inteiro(f.get("autoridade")) or 99,
                                             txt(f.get("referencia")), txt(f.get("id"))))  # fmt: skip
             linhas.append({**b, "fundamentos": list(fundamentos)})
@@ -383,15 +436,18 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
             tipo = "interpretação do escritório" if f["label"] == "Interpretacao" else "dispositivo"
             fonte = f" ({txt(f.get('fonte'))})" if f.get("fonte") else ""
             citacoes = [c, entidade, ref_f]
+            status = [r["status"], f.get("status"), f.get("status_relacao")]
             if f.get("fonte_id"):
                 citacoes.append(f"Fonte:{f['fonte_id']}")
+                status += [f.get("status_fonte"), f.get("status_pertence")]
             fatos.append(
                 Fato(
                     texto=f"Fundamenta {params.codigo}: {txt(f.get('referencia')) or ref_f}"
                     f"{fonte}, {tipo}.",
                     citacoes=citacoes,
                     valores=[valor_citado(c, 0, "codigo", params.codigo, "codigo", entidade)],
-                    sinalizacoes=sinal(f.get("status"), f.get("status_relacao")),
+                    # Verificação, dispositivo, FUNDAMENTA, fonte e PERTENCE_A.
+                    sinalizacoes=sinal(*status),
                 )
             )
         return self.resultado([consulta], fatos)

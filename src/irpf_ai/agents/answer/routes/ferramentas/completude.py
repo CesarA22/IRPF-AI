@@ -4,10 +4,14 @@ from pydantic import Field, JsonValue, field_validator
 
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas.comum import (
+    MAX_NOMES,
+    MAX_REFS,
+    REFS_TRUNCADAS,
     Params,
     dicts,
     inteiro,
     pares,
+    strs,
     txt,
     valor_citado,
 )
@@ -33,15 +37,19 @@ class ParamsDossie(Params):
         return valor.strip().upper()
 
 
+# O id pedido vale primeiro; se não existir, `SINT-<id>` (dossiês sintéticos de development,
+# ex.: "CT-001" acha "SINT-CT-001"). A resposta sempre mostra o id encontrado.
 # Nota técnica 7.1, consulta 1, com `status = 'aprovado'` em nós e relações do Grafo 1 antes de
 # agregar (ADR 0002, seção 5c). Exigências condicionais ficam fora (precisam de regra própria).
 CYPHER_SEM_DOCUMENTO = """
-MATCH (d:Dossie:Contribuinte {id: $dossie})
+MATCH (d:Dossie:Contribuinte)
+WHERE d.id IN [$dossie, 'SINT-' + $dossie]
+WITH d ORDER BY CASE WHEN d.id = $dossie THEN 0 ELSE 1 END LIMIT 1
 RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
-  size(COLLECT {
+  COLLECT {
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
-    RETURN DISTINCT i.id
-  }) AS n_itens,
+    RETURN DISTINCT i.id AS id ORDER BY id
+  } AS itens,
   COLLECT {
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
     MATCH (ti:TipoItem:Normativo {codigo: i.tipo_codigo})-[e:EXIGE]->(td:TipoDocumento:Normativo)
@@ -69,56 +77,73 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
 
     async def executar(self, consultas: Consultas, params: ParamsDossie) -> ResultadoFerramenta:
         brutas, ms = await consultas.ler(CYPHER_SEM_DOCUMENTO, params.model_dump())
+        dossie = txt(brutas[0]["dossie"]) if brutas else params.dossie
+        entidade_d = f"Dossie:{dossie}"
         linhas: list[dict[str, JsonValue]] = []
+        refs: list[list[str]] = []
+        derivacao = "uma linha por pendência (item e grupo), a partir de `pendencias`"
+        truncado = False
         for b in brutas:
+            itens = strs(b["itens"])
             pendencias = dicts(b["pendencias"])
             pendencias.sort(key=lambda p: (txt(p.get("item_id")), txt(p.get("grupo"))))
-            linhas.extend({"dossie": b["dossie"], "n_itens": b["n_itens"], **p} for p in pendencias)
-        refs = [
-            [f"Dossie:{params.dossie}", f"ItemPatrimonial:{p['item_id']}",
-             f"TipoItem:{p['tipo_codigo']}",
-             *(f"TipoDocumento:{a[0]}" for a in pares(p["aceitos"]))]
-            for p in linhas
-        ]  # fmt: skip
+            for p in pendencias:
+                linhas.append({"dossie": b["dossie"], "n_itens": len(itens), **p})
+                refs.append(
+                    [entidade_d, f"ItemPatrimonial:{p['item_id']}", f"TipoItem:{p['tipo_codigo']}",
+                     *(f"TipoDocumento:{a[0]}" for a in pares(p["aceitos"]))]
+                )  # fmt: skip
+            if not pendencias:
+                # Sem pendência, a evidência é o próprio dossiê e os itens conferidos: uma
+                # linha de resumo, para a contagem citada ter de onde sair.
+                derivacao = "dossiê sem pendência: uma linha de resumo com os itens conferidos"
+                truncado = len(itens) > MAX_REFS
+                linhas.append(
+                    {
+                        "dossie": b["dossie"],
+                        "n_itens": len(itens),
+                        "itens": list(itens[:MAX_REFS]),
+                        "refs_truncadas": truncado,
+                    }
+                )
+                refs.append([entidade_d, *(f"ItemPatrimonial:{i}" for i in itens[:MAX_REFS])])
         consulta = consultas.registrar(
             rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_SEM_DOCUMENTO,
             params=params.model_dump(), linhas=linhas, refs_por_linha=refs, latency_ms=ms,
-            derivacao="uma linha por pendência (item e grupo), a partir de `pendencias`",
+            derivacao=derivacao, truncado=truncado,
         )  # fmt: skip
         if not brutas:
-            return self.resultado(
-                [consulta], vazio_motivo=f"o dossiê {params.dossie} não está no Grafo 2"
-            )
+            return self.resultado([consulta], vazio_motivo=f"o dossiê {dossie} não está no Grafo 2")
         c = consulta.ref
-        entidade_d = f"Dossie:{params.dossie}"
-        n_itens = inteiro(brutas[0]["n_itens"])
-        if not linhas:
+        if "item_id" not in linhas[0]:
+            n_itens = inteiro(linhas[0]["n_itens"])
             fato = Fato(
-                texto=f"No dossiê {params.dossie}, nenhum dos {plural(n_itens, 'item', 'itens')} "
-                "está sem documento de um grupo exigido (exigências aprovadas e "
-                "incondicionais).",
-                citacoes=[c, entidade_d],
+                texto=f"No dossiê {dossie}, nenhum item está sem documento de um grupo "
+                f"exigido ({plural(n_itens, 'item conferido', 'itens conferidos')}; exigências "
+                "aprovadas e incondicionais).",
+                citacoes=[c, *refs[0][: 1 + MAX_NOMES]],
                 valores=[
-                    valor_citado(c, None, "params.dossie", params.dossie, "codigo", entidade_d),
-                    valor_citado(c, None, "n_itens", fmt_int(n_itens), "quantidade", entidade_d),
+                    valor_citado(c, 0, "dossie", dossie, "codigo", entidade_d),
+                    valor_citado(c, 0, "n_itens", fmt_int(n_itens), "quantidade", entidade_d),
                 ],
+                sinalizacoes=[REFS_TRUNCADAS] if truncado else [],
             )
             return self.resultado([consulta], [fato])
         fatos: list[Fato] = []
         tabela = Tabela(
-            titulo=f"Itens sem documento no dossiê {params.dossie}",
+            titulo=f"Itens sem documento no dossiê {dossie}",
             colunas=["Item", "Tipo", "Grupo", "Documentos aceitos"],
         )
         for n, (p, refs_linha) in enumerate(zip(linhas, refs, strict=True)):
             aceitos = [f"{nome} ({cod})" for cod, nome in pares(p["aceitos"])]
             fatos.append(
                 Fato(
-                    texto=f"No dossiê {params.dossie}, o item «{txt(p['item'])}» "
+                    texto=f"No dossiê {dossie}, o item «{txt(p['item'])}» "
                     f"({txt(p['tipo'])}) está sem documento do grupo {txt(p['grupo'])}; "
                     f"aceitos: {lista_pt(aceitos)}.",
                     citacoes=[c, *refs_linha],
                     valores=[
-                        valor_citado(c, n, "dossie", params.dossie, "codigo", entidade_d),
+                        valor_citado(c, n, "dossie", dossie, "codigo", entidade_d),
                         *(valor_citado(c, n, "aceitos", cod, "codigo", f"TipoDocumento:{cod}")
                           for cod, _ in pares(p["aceitos"])),
                     ],

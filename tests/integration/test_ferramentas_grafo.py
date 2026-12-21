@@ -5,6 +5,7 @@ Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só
 """
 
 from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, LiteralString
 
@@ -303,7 +304,9 @@ async def test_secoes_e_verificacoes(leitor: Leitor) -> None:
 
     verificacoes = await rodar(leitor, "verificacoes", tipo="completude")
     assert [x["codigo"] for x in verificacoes.consultas[0].linhas] == ["V02", "V04"]
-    assert verificacoes.consultas[0].linhas[1]["confronta"] == ["TD-BALANCO-PARTICIPACAO"]
+    assert verificacoes.consultas[0].linhas[1]["confronta"] == [
+        {"codigo": "TD-BALANCO-PARTICIPACAO", "status": "aprovado"}
+    ]
 
 
 async def test_base_da_verificacao_respeita_vigencia(leitor: Leitor) -> None:
@@ -335,8 +338,8 @@ async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -
 
     vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
     assert textos(vazio) == [
-        "No dossiê CT-003, nenhum dos 0 itens está sem documento de um grupo exigido "
-        "(exigências aprovadas e incondicionais)."
+        "No dossiê CT-003, nenhum item está sem documento de um grupo exigido (0 itens "
+        "conferidos; exigências aprovadas e incondicionais)."
     ]
     inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
     assert inexistente.vazio
@@ -407,3 +410,153 @@ async def test_toda_citacao_das_ferramentas_resolve_no_grafo(leitor: Leitor) -> 
 
     assert refs - resolvidos.keys() == set()
     assert all(i.status != "rejeitado" for i in resolvidos.values())
+
+
+@contextmanager
+def mutacao(conn: Neo4jConn, aplicar: str, desfazer: str) -> Iterator[None]:
+    """Altera a fixture só durante o bloco (os testes rodam em sequência)."""
+    with GraphDatabase.driver(conn.uri, auth=(conn.username, conn.password)) as driver:
+        driver.execute_query(aplicar)
+        try:
+            yield
+        finally:
+            driver.execute_query(desfazer)
+
+
+ART25 = "urn:lex:br:federal:lei:1995;9250!art25"
+LEI = "urn:lex:br:federal:lei:1995;9250"
+
+
+@pytest.mark.parametrize(
+    ("aplicar", "desfazer"),
+    [
+        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'rejeitado'",
+         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'rejeitado'",
+         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
+    ],
+    ids=["fonte_rejeitada", "pertence_a_rejeitada"],
+)  # fmt: skip
+async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
+    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+) -> None:
+    with mutacao(neo4j_conn, aplicar, desfazer):
+        r = await rodar(leitor, "base_da_verificacao", codigo="V04")
+
+    assert "Fundamenta V04: Art. 25, dispositivo." in textos(r)
+    assert all("Lei nº 9.250/1995" not in t for t in textos(r))
+    refs = {x for f in r.fatos for x in f.citacoes} | set(r.consultas[0].refs_por_linha[0])
+    assert f"Fonte:{LEI}" not in refs
+
+
+@pytest.mark.parametrize(
+    ("aplicar", "desfazer"),
+    [
+        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'proposto'",
+         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'proposto'",
+         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
+        ("MATCH (v:Verificacao {codigo: 'V04'}) REMOVE v.status",
+         "MATCH (v:Verificacao {codigo: 'V04'}) SET v.status = 'aprovado'"),
+    ],
+    ids=["fonte_proposta", "pertence_a_proposta", "verificacao_sem_status"],
+)  # fmt: skip
+async def test_base_sinaliza_fonte_vinculo_e_verificacao_propostos(
+    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+) -> None:
+    with mutacao(neo4j_conn, aplicar, desfazer):
+        r = await rodar(leitor, "base_da_verificacao", codigo="V04")
+
+    art25 = next(f for f in r.fatos if "Art. 25" in f.texto)
+    assert art25.sinalizacoes == ["proposto"]
+
+
+async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    alvo = ("MATCH (:TipoItem {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})-[e:EXIGE]->"
+            "(:TipoDocumento {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
+    with mutacao(neo4j_conn, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
+        r = await rodar(leitor, "documentos_exigidos", tipo_item="participação")
+
+    balanco = next(f for f in r.fatos if "TD-BALANCO-PARTICIPACAO" in f.texto)
+    assert balanco.sinalizacoes == ["proposto"]
+    linha = next(x for x in r.tabelas[0].linhas if "TD-BALANCO-PARTICIPACAO" in x[2])
+    assert linha[4] == "proposto"
+
+
+@pytest.mark.parametrize(
+    ("relacao", "ferramenta", "onde", "codigo"),
+    [
+        ("(:TipoItem {codigo: 'TI-IMOVEL'})-[r:DECLARADO_EM]->(:SecaoDeclaracao {numero: 11})",
+         "secoes_da_declaracao", "Seção 11", "TI-IMOVEL"),
+        ("(:TipoDocumento {codigo: 'TD-ESCRITURA'})-[r:SUBSIDIA]->(:SecaoDeclaracao {numero: 11})",
+         "secoes_da_declaracao", "Seção 11", "TD-ESCRITURA"),
+        ("(:Verificacao {codigo: 'V02'})-[r:CONFRONTA]->(:TipoDocumento {codigo: 'TD-ESCRITURA'})",
+         "verificacoes", "V02", "TD-ESCRITURA"),
+    ],
+    ids=["declarado_em", "subsidia", "confronta"],
+)  # fmt: skip
+async def test_relacao_proposta_entre_nos_aprovados_e_sinalizada(
+    leitor: Leitor, neo4j_conn: Neo4jConn, relacao: str, ferramenta: str, onde: str, codigo: str
+) -> None:
+    with mutacao(neo4j_conn, f"MATCH {relacao} SET r.status = 'proposto'",
+                 f"MATCH {relacao} SET r.status = 'aprovado'"):  # fmt: skip
+        r = await rodar(leitor, ferramenta)
+
+    fato = next(f for f in r.fatos if f.texto.startswith(onde))
+    assert fato.sinalizacoes == ["proposto"]
+    linha = next(x for x in r.tabelas[0].linhas if onde.split()[-1] in x[:2])
+    assert any(f"{codigo} (proposto)" in celula for celula in linha)
+
+
+async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    criar = """
+    CREATE (d:Dossie:Contribuinte:TesteFerramentas {id: 'CT-900', ano_calendario: 2026}),
+      (p:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'p900'}),
+      (i:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-900', tipo_codigo: 'TI-IMOVEL',
+         natureza: 'ativo', identificador: 'Imóvel fictício documentado', pais: 'BR'}),
+      (doc:Documento:Contribuinte:TesteFerramentas {hash: 'h-900', tipo_codigo: 'TD-ESCRITURA',
+         ano_calendario: 2026}),
+      (p)-[:TITULAR_DE]->(d), (p)-[:POSSUI]->(i), (doc)-[:INTEGRA]->(d), (doc)-[:REFERE_SE_A]->(i)
+    """
+    apagar = ("MATCH (n:TesteFerramentas) WHERE n.id IN ['CT-900', 'IT-900'] "
+              "OR n.id_pseudonimo = 'p900' OR n.hash = 'h-900' DETACH DELETE n")  # fmt: skip
+    with mutacao(neo4j_conn, criar, apagar):
+        completo = await rodar(leitor, "itens_sem_documento", dossie="CT-900")
+    vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
+    inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
+
+    assert textos(completo) == [
+        "No dossiê CT-900, nenhum item está sem documento de um grupo exigido (1 item "
+        "conferido; exigências aprovadas e incondicionais)."
+    ]
+    [linha] = completo.consultas[0].linhas
+    assert (linha["n_itens"], linha["itens"]) == (1, ["IT-900"])
+    assert completo.consultas[0].refs_por_linha == [["Dossie:CT-900", "ItemPatrimonial:IT-900"]]
+    valor = next(v for v in completo.fatos[0].valores if v.campo == "n_itens")
+    assert (valor.linha, valor.valor) == (0, "1")
+    assert vazio.consultas[0].linhas[0]["n_itens"] == 0
+    assert not vazio.vazio
+    assert inexistente.vazio
+    assert inexistente.consultas[0].linhas == []
+
+
+async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    criar = (
+        "CREATE (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-950', ano_calendario: 2026}),"
+        " (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-001', ano_calendario: 2026})"
+    )
+    apagar = "MATCH (d:Dossie {id: 'SINT-CT-950'}) DETACH DELETE d WITH 1 AS x " \
+             "MATCH (d:Dossie {id: 'SINT-CT-001'}) DETACH DELETE d"  # fmt: skip
+    with mutacao(neo4j_conn, criar, apagar):
+        sintetico = await rodar(leitor, "itens_sem_documento", dossie="CT-950")
+        exato = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
+
+    assert textos(sintetico)[0].startswith("No dossiê SINT-CT-950, nenhum item")
+    assert sintetico.consultas[0].refs_por_linha[0][0] == "Dossie:SINT-CT-950"
+    assert all("SINT-CT-001" not in t for t in textos(exato))  # o id exato vence
