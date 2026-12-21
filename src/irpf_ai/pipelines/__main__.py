@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import os
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +18,29 @@ from pydantic import ValidationError
 
 from irpf_ai.core.config import get_settings
 from irpf_ai.core.security import pseudonimizar_cpf
+from irpf_ai.llm import (
+    LLMConfigError,
+    LLMGateway,
+    LLMQuotaError,
+    PromptRef,
+    UsageTracker,
+    get_gateway,
+    load_prompt,
+    track_usage,
+)
 from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
-from irpf_ai.pipelines.comum import hoje, ultimo_snapshot
+from irpf_ai.pipelines.comum import Unidade, escrever_jsonl, hoje, ultimo_snapshot
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
-from irpf_ai.pipelines.extracao.receita import extrair_receita
+from irpf_ai.pipelines.extracao.receita import ARQUIVO_UNIDADES, extrair_receita
+from irpf_ai.pipelines.extracao.treinamento import (
+    PROMPT_VISAO,
+    CacheLeituras,
+    ConfigTreinamento,
+    RelatorioTreinamento,
+    extrair_treinamento,
+    localizar_arquivo,
+)
 from irpf_ai.pipelines.sinteticos import (
     GABARITO_PADRAO,
     SPEC_PADRAO,
@@ -28,6 +49,8 @@ from irpf_ai.pipelines.sinteticos import (
     gerar,
     plano_sintetico,
 )
+
+log = structlog.get_logger(__name__)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -55,12 +78,18 @@ def _parser() -> argparse.ArgumentParser:
     e = sub.add_parser(
         "extracao",
         parents=[comum],
-        help="gera unidades com proveniência a partir dos snapshots",
+        help="gera unidades com proveniência a partir dos snapshots e do treinamento",
     )
-    e.add_argument("--fonte", choices=["receita"], default="receita")
+    e.add_argument("--fonte", choices=["receita", "treinamento", "todas"], default="todas")
     e.add_argument(
         "--snapshot",
         help="diretório do snapshot, ex.: 2026-12-21 ou 2026-12-21-amostra (padrão: o completo mais recente)",
+    )
+    e.add_argument("--knowledge-dir", type=Path, default=os.environ.get("KNOWLEDGE_DIR"))
+    e.add_argument(
+        "--sem-visao",
+        action="store_true",
+        help="não chama o modelo de visão (slides ficam pendentes)",
     )
 
     s = sub.add_parser(
@@ -149,16 +178,29 @@ def _etapa_coleta(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _abrir_visao() -> tuple[LLMGateway, PromptRef, str]:
+    """Gateway, prompt e modelo da visão. Sem as variáveis do Railway, orienta em vez de seguir."""
+    try:
+        settings = get_settings()
+    except ValidationError as e:
+        raise SystemExit(
+            "variáveis ausentes para a visão: rode com `railway run -e development -- ...` "
+            "ou use --sem-visao"
+        ) from e
+    return get_gateway(settings), load_prompt(*PROMPT_VISAO), settings.openai_model_vision or ""
+
+
 def _etapa_extracao(args: argparse.Namespace) -> dict[str, Any]:
-    cfg = carregar_config(args.config)
-    raiz = args.data_dir / "raw" / "receita"
-    snapshot = raiz / args.snapshot if args.snapshot else ultimo_snapshot(raiz)
-    if snapshot is None or not snapshot.is_dir():
-        raise SystemExit("nenhum snapshot da Receita; rode a coleta antes")
-    rel = extrair_receita(snapshot, cfg)
-    pr = rel.perguntao
-    return {
-        "receita": {
+    saida: dict[str, Any] = {}
+    if args.fonte in ("receita", "todas"):
+        cfg = carregar_config(args.config)
+        raiz = args.data_dir / "raw" / "receita"
+        snapshot = raiz / args.snapshot if args.snapshot else ultimo_snapshot(raiz)
+        if snapshot is None or not snapshot.is_dir():
+            raise SystemExit("nenhum snapshot da Receita; rode a coleta antes")
+        rel = extrair_receita(snapshot, cfg)
+        pr = rel.perguntao
+        saida["receita"] = {
             "snapshot": str(snapshot),
             "paginas": rel.paginas,
             "paginas_duplicadas": rel.paginas_duplicadas,
@@ -175,6 +217,70 @@ def _etapa_extracao(args: argparse.Namespace) -> dict[str, Any]:
             "unidades": rel.unidades,
             "falhas": rel.falhas,
         }
+    if args.fonte in ("treinamento", "todas"):
+        if args.knowledge_dir is None:
+            if args.fonte == "treinamento":
+                raise SystemExit(
+                    "defina KNOWLEDGE_DIR ou --knowledge-dir para extrair o treinamento"
+                )
+            log.warning("extracao.treinamento_pulado", motivo="KNOWLEDGE_DIR ausente")
+            return saida
+        tcfg = ConfigTreinamento()
+        arquivo = localizar_arquivo(Path(args.knowledge_dir), tcfg)
+        try:
+            unidades, trel, uso = asyncio.run(
+                _extrair_treinamento(arquivo, tcfg, args.sem_visao, args.data_dir)
+            )
+        except LLMConfigError as e:
+            raise SystemExit(f"configuração do LLM incompleta: {e}") from e
+        except LLMQuotaError as e:
+            pendentes = getattr(e, "pendentes", "?")
+            raise SystemExit(
+                f"conta OpenAI sem crédito (insufficient_quota): {pendentes} slide(s) de print "
+                "pendente(s); nada gravado"
+            ) from e
+        destino = args.data_dir / "raw" / "treinamento" / hoje().isoformat() / ARQUIVO_UNIDADES
+        escrever_jsonl(destino, unidades)
+        saida["treinamento"] = {
+            "saida": str(destino),
+            **asdict(trel),
+            "unidades": len(unidades),
+            "uso_llm": _resumo_uso(uso),
+        }
+    return saida
+
+
+async def _extrair_treinamento(
+    arquivo: Path, tcfg: ConfigTreinamento, sem_visao: bool, data_dir: Path
+) -> tuple[list[Unidade], RelatorioTreinamento, UsageTracker | None]:
+    # Leituras já pagas ficam em data/cache/visao (gitignored) e valem também com --sem-visao.
+    cache = CacheLeituras(data_dir / "cache" / "visao")
+    if sem_visao:
+        prompt = load_prompt(*PROMPT_VISAO)
+        unidades, rel = await extrair_treinamento(arquivo, tcfg, prompt=prompt, cache=cache)
+        return unidades, rel, None
+    gateway, prompt, modelo = _abrir_visao()
+    try:
+        with track_usage() as uso:
+            unidades, rel = await extrair_treinamento(
+                arquivo, tcfg, gateway=gateway, prompt=prompt, cache=cache, modelo=modelo
+            )
+    finally:
+        await gateway.aclose()  # no mesmo loop em que o cliente HTTP/Redis foi usado
+    return unidades, rel, uso
+
+
+def _resumo_uso(uso: UsageTracker | None) -> dict[str, Any] | None:
+    """Resumo serializável do ``UsageTracker`` do gateway (custo vai para o relatório)."""
+    if uso is None:
+        return None
+    return {
+        "chamadas": len(uso.calls),
+        "custo_usd": round(uso.total_cost_usd, 6),
+        "tokens_entrada": uso.input_tokens,
+        "tokens_saida": uso.output_tokens,
+        "cache_hits": uso.cache_hits,
+        "chamadas_sem_preco": uso.unpriced_calls,
     }
 
 
