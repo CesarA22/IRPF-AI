@@ -5,12 +5,15 @@ Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só
 """
 
 from collections.abc import AsyncIterator, Iterator, Mapping
+from decimal import Decimal
 from typing import Any, LiteralString
 
 import pytest
 from neo4j import AsyncDriver, AsyncGraphDatabase, GraphDatabase, Query, Record, RoutingControl
 
-from irpf_ai.agents.answer.context import resolver_refs
+from irpf_ai.agents.answer.context import Consultas, resolver_refs
+from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
+from irpf_ai.agents.answer.routes.tools import ResultadoFerramenta
 from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
@@ -192,6 +195,60 @@ async def leitor(neo4j_conn: Neo4jConn, grafo_carregado: None) -> AsyncIterator[
     )
     yield Leitor(driver)
     await driver.close()
+
+
+async def rodar(leitor: Leitor, ferramenta: str, **params: Any) -> ResultadoFerramenta:
+    return await FERRAMENTAS[ferramenta].rodar(Consultas(leitor, timeout_s=5.0), params)
+
+
+def textos(resultado: ResultadoFerramenta) -> list[str]:
+    return [f.texto for f in resultado.fatos]
+
+
+async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
+    r = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+
+    [consulta] = r.consultas
+    por_codigo = {linha["tipo_codigo"]: linha for linha in consulta.linhas}
+    assert set(por_codigo) == {
+        "TI-IMOVEL", "TI-PARTICIPACAO-SOCIETARIA", "TI-APLICACAO-EXTERIOR", "TI-CRIPTOATIVO"
+    }  # fmt: skip
+    assert por_codigo["TI-IMOVEL"]["n_itens"] == 2
+    assert por_codigo["TI-IMOVEL"]["contribuintes"] == ["CT-001", "CT-002"]
+    assert por_codigo["TI-PARTICIPACAO-SOCIETARIA"]["n_itens"] == 1  # dois donos, um item
+    assert textos(r)[0] == "A ontologia tem 4 tipos de ativo; 3 aparecem em ao menos um dossiê."
+    assert "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in textos(r)
+    cripto = next(f for f in r.fatos if "TI-CRIPTOATIVO" in f.texto)
+    assert cripto.sinalizacoes == ["proposto"]
+    assert r.tabelas[0].linhas[0][:2] == [
+        "Aplicação financeira no exterior",
+        "TI-APLICACAO-EXTERIOR",
+    ]
+
+
+async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
+    r = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos", n=2)
+
+    linhas = r.consultas[0].linhas
+    assert [(x["dossie"], x["n_ativos_passivos"]) for x in linhas] == [
+        ("CT-001", 4), ("CT-002", 2), ("CT-003", 0)
+    ]  # fmt: skip
+    ct1 = linhas[0]
+    assert ct1["rotulo"] == "Ana"
+    assert ct1["volume_patrimonial"] == "150000.75"  # base custo, declaração, 31/12/2026
+    assert ct1["jurisdicoes"] == 2
+    assert ct1["naturezas_fatos"] == 2
+    assert ct1["operacoes_familiares"] == 2  # doação ao irmão (PARENTE_DE) e cessão ao dependente
+    assert linhas[1]["operacoes_familiares"] == 0
+    assert textos(r)[1] == "1º: CT-001 (Ana), com ativos e passivos igual a 4."
+    assert len(r.tabelas[0].linhas) == 2
+
+    volume = await rodar(leitor, "ranking_complexidade", criterio="volume_patrimonial")
+    assert textos(volume)[1] == "1º: CT-002 (Caio), com volume patrimonial igual a R$ 300.000,00."
+
+    score = await rodar(leitor, "ranking_complexidade")
+    assert score.consultas[0].linhas[0]["dossie"] == "CT-001"
+    assert Decimal(str(score.consultas[0].linhas[2]["score"])) == 0
 
 
 async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
