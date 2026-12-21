@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from irpf_ai.pipelines.fundamenta import (
+    ARQUIVO_PADRAO,
+    Curadoria,
+    carregar,
+    markdown_aprovacao,
+    plano_fundamenta,
+)
+
+URL = "https://www.gov.br/receitafederal/pt-br/x"
+
+
+def _v(
+    verificacao: str = "V01", dispositivo: str = "rfb:perguntao-2026:q001", **extra: Any
+) -> dict[str, Any]:
+    return {
+        "verificacao": verificacao,
+        "dispositivo": dispositivo,
+        "url": URL,
+        "justificativa": "Uma linha de justificativa.",
+    } | extra
+
+
+def test_curadoria_versionada_segue_as_regras_do_maestro() -> None:
+    c = carregar(ARQUIVO_PADRAO)
+    assert c.vinculos
+    assert all(v.dispositivo.startswith("rfb:") for v in c.vinculos)  # nada do Treinamento
+    assert {"V14", "V15"}.isdisjoint({v.verificacao for v in c.vinculos})  # lacuna honesta
+
+
+@pytest.mark.parametrize(
+    ("vinculos", "erro"),
+    [
+        ([_v(dispositivo=f"rfb:perguntao-2026:q00{i}") for i in range(4)], "mais de 3"),
+        ([_v(dispositivo="cp:treinamento-dirpf-2026:s01")], "rfb"),
+        ([_v(url="https://exemplo.com/x")], "url"),
+        ([_v(justificativa="duas\nlinhas de texto")], "justificativa"),
+        ([_v(), _v()], "repetido"),
+        ([_v(verificacao="V16")], "verificacao"),
+    ],
+)
+def test_regras_recusam(vinculos: list[dict[str, Any]], erro: str) -> None:
+    with pytest.raises(ValidationError, match=erro):
+        Curadoria.model_validate({"vinculos": vinculos})
+
+
+def test_plano_proposto_com_dono_e_guardas() -> None:
+    plano = plano_fundamenta(Curadoria.model_validate({"vinculos": [_v()]}), "development")
+    comandos = plano["comandos"]
+    merge = next(c for c in comandos if "MERGE (a)-[r:FUNDAMENTA" in c["cypher"])
+    assert "WHERE NOT EXISTS" in merge["cypher"]  # não toma FUNDAMENTA de outra carga
+    props = merge["params"]["linhas"][0]["props"]
+    assert (props["origem"], props["status"], props["curador"]) == ("manual", "proposto", "garimpo")
+    assert props["url"] == URL
+    alvos = {c["params"]["alvo"] for c in comandos if c["guarda"]}
+    assert alvos == {"Dispositivo ausente (pré-requisito)", "Verificacao ausente (pré-requisito)"}
+    assert not any("MERGE (n:" in c["cypher"] for c in comandos)  # pontas nunca gravadas aqui
+
+
+def test_markdown_de_aprovacao() -> None:
+    linhas = [
+        {
+            "codigo": "V01",
+            "nome": "Fontes",
+            "dispositivo": "rfb:q",
+            "referencia": "Q",
+            "url": URL,
+            "justificativa": "J.",
+            "status": "proposto",
+            "curador": "garimpo",
+        },
+        {"codigo": "V14", "nome": "Lucros", "dispositivo": None},
+    ]
+    texto = markdown_aprovacao(linhas, "development", datetime(2026, 12, 21, tzinfo=UTC))
+    assert "- [ ] Aprovar  [ ] Rejeitar: **Q** (`rfb:q`, status `proposto`)" in texto
+    assert "Sem vínculo: V14." in texto
+    assert "sem validação do especialista" in texto

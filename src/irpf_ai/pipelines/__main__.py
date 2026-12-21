@@ -29,6 +29,7 @@ from irpf_ai.llm import (
     load_prompt,
     track_usage,
 )
+from irpf_ai.pipelines import fundamenta
 from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
 from irpf_ai.pipelines.comum import Unidade, agora, escrever_jsonl, hoje, ler_jsonl, ultimo_snapshot
@@ -148,6 +149,17 @@ def _parser() -> argparse.ArgumentParser:
     cg.add_argument("--tamanho-chunk", type=_tamanho_chunk, default=TAMANHO_ALVO)
     cg.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
 
+    fd = sub.add_parser(
+        "fundamenta",
+        parents=[comum],
+        help="FUNDAMENTA manual (proposto, curador=garimpo); --carregar grava; --aprovacao gera o MD",
+    )
+    fd.add_argument("--arquivo", type=Path, default=fundamenta.ARQUIVO_PADRAO)
+    fd.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
+    fd.add_argument(
+        "--aprovacao", action="store_true", help="markdown de aprovação gerado do grafo do --env"
+    )
+
     rl = sub.add_parser(
         "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
     )
@@ -155,6 +167,31 @@ def _parser() -> argparse.ArgumentParser:
         "--saida", type=Path, default=None, help="padrão: data/cache/relatorio-<env>.md"
     )
     return p
+
+
+def _etapa_fundamenta(args: argparse.Namespace) -> dict[str, Any]:
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    curadoria = fundamenta.carregar(args.arquivo)
+    plano = fundamenta.plano_fundamenta(curadoria, args.env)
+    saida: dict[str, Any] = {
+        "versao_carga": plano["versao_carga"],
+        "vinculos": len(curadoria.vinculos),
+        "verificacoes": len({v.verificacao for v in curadoria.vinculos}),
+        "carregado": False,
+    }
+    if args.carregar:
+        saida["carga"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    if args.aprovacao:
+        linhas = executar_no_railway(fundamenta.plano_consulta(args.env), args.env)["resultados"]
+        destino = args.data_dir / "cache" / f"fundamenta-aprovacao-{args.env}.md"
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_text(
+            fundamenta.markdown_aprovacao(linhas["fundamenta"], args.env, agora()), encoding="utf-8"
+        )
+        saida["aprovacao"] = str(destino)
+    return saida
 
 
 def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
@@ -467,6 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "seed": _etapa_seed,
         "carga": _etapa_carga,
         "relatorio": _etapa_relatorio,
+        "fundamenta": _etapa_fundamenta,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto
