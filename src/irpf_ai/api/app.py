@@ -25,6 +25,7 @@ from irpf_ai.core.security import pseudonimizar_texto
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
+from irpf_ai.playground.app import montar_playground
 
 log = get_logger(__name__)
 
@@ -122,4 +123,6 @@ def create_app(
     app.include_router(health.router)
     # Routers de negócio entram sob o prefixo /v1.
     app.include_router(chat.router)
+    # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
+    montar_playground(app, settings)
     return app
