@@ -7,13 +7,18 @@ dos nós contados, para a resposta citar de onde o número saiu:
   titular e dependentes (os bens dos dependentes entram na declaração do titular).
 - C2 `diversidade_tipos`: `tipo_codigo` distintos.
 - C3 `naturezas_fatos`: naturezas distintas dos `FatoFiscal` do dossiê.
-- C4 `jurisdicoes`: países distintos dos itens; `n_itens_exterior`: itens com país ≠ BR.
+- C4 `jurisdicoes`: países estrangeiros distintos (país ≠ BR) dos itens; `n_itens_exterior`:
+  itens com país ≠ BR. Medem o mesmo eixo, então dividem o peso dele no score (#47).
 - C5 `volume_patrimonial`: soma dos saldos dos ativos em 31/12 do ano-calendário, base custo,
   dado da declaração, em BRL (na declaração, o bem no exterior também vai em reais).
-- C6 `operacoes_familiares`: `FatoFiscal` ou `Movimento` cuja contraparte é pessoa física
-  ligada ao mesmo dossiê ou parente (`PARENTE_DE`, em qualquer direção) de alguém dele.
+- C6 `operacoes_familiares`: eventos (`FatoFiscal` ou `Movimento`) cuja contraparte é pessoa
+  física ligada ao mesmo dossiê ou parente (`PARENTE_DE`, em qualquer direção) de alguém dele.
+  O mesmo evento registrado nos dois (ex.: doação de quotas, na ficha de doações e na baixa do
+  bem) conta uma vez: a chave é (contraparte, data). As refs dos dois registros ficam.
 
-Score ponderado: `Σ peso_k · valor_k / max_k` entre os dossiês, explicável termo a termo.
+Score ponderado: `Σ peso_k · norm_k(valor)` entre os dossiês, explicável termo a termo, com
+`norm = valor / máximo` (escala linear) ou `log10(1 + valor) / log10(1 + máximo)` (escala log,
+para métricas de cauda pesada como o volume em R$).
 Critérios e pesos ficam em `complexidade.yaml`, que o escritório itera; a `versao` dele vai
 para a auditoria. As contas são em `Decimal`, nunca no LLM (regra de produto 1).
 """
@@ -52,6 +57,7 @@ class Criterio(BaseModel):
     nome: str
     descricao: str
     peso: float = Field(ge=0)
+    escala: Literal["linear", "log"] = "linear"
 
     @property
     def unidade(self) -> UnidadeMetrica:
@@ -118,13 +124,15 @@ RETURN d.id AS dossie,
     MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)
     WHERE EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
        OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-    RETURN 'FatoFiscal:' + f.id AS ref
+    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,
+            data: toString(f.data_pagamento)} AS op
     UNION
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(:ItemPatrimonial)
           -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)
     WHERE EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
        OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-    RETURN 'Movimento:' + m.id AS ref
+    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,
+            data: toString(m.data)} AS op
   } AS operacoes_familiares
 ORDER BY dossie
 """
@@ -152,16 +160,24 @@ def calcular(linha: Mapping[str, JsonValue]) -> dict[str, Metrica]:
     ativos = [i for i in itens if i.get("natureza") == "ativo"]
     passivos = [i for i in itens if i.get("natureza") == "passivo"]
     exterior = [i for i in itens if i.get("pais") not in (None, "BR")]
-    com_pais = [i for i in itens if i.get("pais") is not None]
 
     saldos = [s for s in _lista(linha.get("saldos")) if isinstance(s.get("valor"), int | float)]
     volume = sum((Decimal(str(s["valor"])) for s in saldos), Decimal("0")).quantize(Decimal("0.01"))
     fatos = [f for f in _lista(linha.get("fatos")) if isinstance(f.get("id"), str)]
     com_natureza = [f for f in fatos if f.get("natureza") is not None]
-    familiares = linha.get("operacoes_familiares")
-    ops = (
-        sorted(r for r in familiares if isinstance(r, str)) if isinstance(familiares, list) else []
-    )
+    # Um evento por (contraparte, data); sem data, cada registro é um evento.
+    eventos: dict[tuple[str, str], list[str]] = {}
+    for op in _lista(linha.get("operacoes_familiares")):
+        ref = op.get("ref")
+        if not isinstance(ref, str):
+            continue
+        contraparte, data = op.get("contraparte"), op.get("data")
+        if isinstance(contraparte, str) and isinstance(data, str):
+            chave = (contraparte, data)
+        else:
+            chave = (ref, "")
+        eventos.setdefault(chave, []).append(ref)
+    refs_ops = tuple(sorted(r for refs in eventos.values() for r in refs))
 
     return {
         "n_ativos_passivos": Metrica(len(ativos) + len(passivos), refs_itens(ativos + passivos)),
@@ -174,20 +190,20 @@ def calcular(linha: Mapping[str, JsonValue]) -> dict[str, Metrica]:
             len({f["natureza"] for f in com_natureza}),
             tuple(sorted(f"FatoFiscal:{f['id']}" for f in com_natureza)),
         ),
-        "jurisdicoes": Metrica(len({i["pais"] for i in com_pais}), refs_itens(com_pais)),
+        "jurisdicoes": Metrica(len({i["pais"] for i in exterior}), refs_itens(exterior)),
         "n_itens_exterior": Metrica(len(exterior), refs_itens(exterior)),
         "volume_patrimonial": Metrica(
             volume,
             tuple(sorted(f"Saldo:{s['id']}" for s in saldos if isinstance(s.get("id"), str))),
         ),
-        "operacoes_familiares": Metrica(len(ops), tuple(ops)),
+        "operacoes_familiares": Metrica(len(eventos), refs_ops),
     }
 
 
 def score_ponderado(
     por_dossie: Sequence[Mapping[str, Metrica]], config: ConfigComplexidade
 ) -> list[Decimal]:
-    """`Σ peso_k · valor_k / max_k` para cada dossiê, na ordem recebida (4 casas)."""
+    """`Σ peso_k · norm_k(valor)` para cada dossiê, na ordem recebida (4 casas)."""
     maximos = {
         c.id: max((Decimal(m[c.id].valor) for m in por_dossie), default=Decimal(0))
         for c in config.criterios
@@ -197,6 +213,15 @@ def score_ponderado(
         total = Decimal(0)
         for c in config.criterios:
             if c.peso and maximos[c.id] > 0:
-                total += Decimal(str(c.peso)) * Decimal(metricas[c.id].valor) / maximos[c.id]
+                termo = normalizar(Decimal(metricas[c.id].valor), maximos[c.id], c.escala)
+                total += Decimal(str(c.peso)) * termo
         scores.append(total.quantize(Decimal("0.0001")))
     return scores
+
+
+def normalizar(valor: Decimal, maximo: Decimal, escala: Literal["linear", "log"]) -> Decimal:
+    """Valor em [0, 1] relativo ao maior entre os dossiês (`maximo` > 0)."""
+    if escala == "log":
+        # log10 do Decimal é corretamente arredondado: determinístico entre máquinas.
+        return (valor + 1).log10() / (maximo + 1).log10()
+    return valor / maximo
