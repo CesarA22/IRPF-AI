@@ -78,21 +78,28 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _pseudonimizador() -> Callable[[str], str]:
-    """``pseudonimizar_cpf`` com a PSEUDONIMO_KEY do ambiente (a mesma do container da api)."""
+def _pseudonimizador(env: str) -> Callable[[str], str]:
+    """``pseudonimizar_cpf`` com a PSEUDONIMO_KEY do ambiente de destino.
+
+    As variáveis carregadas (``APP_ENV``) precisam ser as do ``--env``: a chave é diferente
+    em cada ambiente, e um plano rotulado staging com pseudônimos de development passaria
+    pela checagem do executor.
+    """
     try:
-        get_settings()
+        settings = get_settings()
     except ValidationError as e:
+        raise SystemExit(f"PSEUDONIMO_KEY ausente: rode com `railway run -e {env} -- ...`") from e
+    if settings.app_env != env:
         raise SystemExit(
-            "PSEUDONIMO_KEY ausente: rode com `railway run -e <ambiente> -- ...`"
-        ) from e
+            f"variáveis de {settings.app_env!r}, destino {env!r}: rode com `railway run -e {env}`"
+        )
     return pseudonimizar_cpf
 
 
 def _etapa_sinteticos(args: argparse.Namespace) -> dict[str, Any]:
     if args.carregar and args.env == "production":
         raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
-    gerado = gerar(carregar_spec(args.spec), _pseudonimizador())
+    gerado = gerar(carregar_spec(args.spec), _pseudonimizador(args.env))
     args.gabarito.parent.mkdir(parents=True, exist_ok=True)
     args.gabarito.write_text(gabarito_yaml(gerado), encoding="utf-8", newline="\n")
     plano = plano_sintetico(gerado, args.env)

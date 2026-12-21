@@ -27,14 +27,22 @@ from irpf_ai.pipelines.carga import (
     No,
     Rel,
     comandos_merge,
+    guardas_sinteticas,
     plano,
     varredura_sintetica,
+    varredura_sintetica_por_chaves,
 )
 
 SPEC_PADRAO = Path("data/seed/sinteticos/dossies.yaml")
 GABARITO_PADRAO = Path("data/seed/sinteticos/gabarito.yaml")
 CONTROLE = "contribuinte-sintetico"
-VERSAO_GERADOR = "1"
+VERSAO_GERADOR = "2"
+# Ids sintéticos estáveis: não colidem com dossiês reais e não dependem da PSEUDONIMO_KEY,
+# que é diferente em cada ambiente (e pode ser rotacionada).
+PREFIXO = "SINT-"
+CHAVES_SINTETICAS = {"PessoaFisica": "id_sintetico"}
+# Propriedades únicas (ADR 0001) que também não podem pegar nó real emprestado.
+GUARDAS_EXTRAS = {"PessoaFisica": ["id_pseudonimo"]}
 
 # Natureza do item pelo TipoItem (seed do #9): só a dívida é passivo no núcleo atual.
 PASSIVOS = frozenset({"TI-DIVIDA-FINANCIAMENTO"})
@@ -241,6 +249,10 @@ def _saldo_no(sid: str, data: str, valor: float, fonte: str) -> No:
     return No("Saldo", sid, props)
 
 
+def _did(d: DossieSpec) -> str:
+    return f"{PREFIXO}{d.id}"
+
+
 class _Gerador:
     def __init__(self, spec: Spec, pseudonimizar: Callable[[str], str]) -> None:
         self.spec = spec
@@ -251,7 +263,9 @@ class _Gerador:
         self.divergencias: list[dict[str, Any]] = []
         self.outros: list[dict[str, Any]] = []
         self.resumo: list[dict[str, Any]] = []
-        self.pf = {c: pseudonimizar(cpf_sintetico(c)) for c in spec.pessoas}
+        # MERGE da pessoa pelo id sintético; o HMAC (que muda com a chave) é só propriedade.
+        self.pf = {c: f"{PREFIXO}PF-{c}" for c in spec.pessoas}
+        self.pseudo = {c: pseudonimizar(cpf_sintetico(c)) for c in spec.pessoas}
         self.pj = {c: cnpj_sintetico(c) for c in spec.pessoas_juridicas}
 
     def parte(self, chave: str) -> tuple[str, str]:
@@ -264,7 +278,8 @@ class _Gerador:
     def pessoas(self) -> None:
         for chave, rotulo in self.spec.pessoas.items():
             pid = self.pf[chave]
-            self.nos.append(No("PessoaFisica", pid, {"id_pseudonimo": pid, "rotulo": rotulo}))
+            props = {"id_sintetico": pid, "id_pseudonimo": self.pseudo[chave], "rotulo": rotulo}
+            self.nos.append(No("PessoaFisica", pid, props))
         for chave, nome in self.spec.pessoas_juridicas.items():
             cnpj = self.pj[chave]
             self.nos.append(No("PessoaJuridica", cnpj, {"cnpj": cnpj, "nome": nome}))
@@ -273,9 +288,9 @@ class _Gerador:
             self.rels.append(Rel("PARENTE_DE", de, para, {"grau": p.grau}))
 
     def dossie(self, d: DossieSpec) -> None:
-        ref = ("Dossie", d.id)
-        props = {"id": d.id, "exercicio": self.spec.exercicio, "ano_calendario": self.ac}
-        self.nos.append(No("Dossie", d.id, {**props, "status": "aberto"}))
+        ref = ("Dossie", _did(d))
+        props = {"id": _did(d), "exercicio": self.spec.exercicio, "ano_calendario": self.ac}
+        self.nos.append(No("Dossie", _did(d), {**props, "status": "aberto"}))
         self.rels.append(Rel("TITULAR_DE", ("PessoaFisica", self.pf[d.titular]), ref))
         for dep in d.dependentes:
             self.rels.append(Rel("DEPENDENTE_EM", ("PessoaFisica", self.pf[dep]), ref))
@@ -284,10 +299,10 @@ class _Gerador:
             self.fato(d, f)
         for v in d.divergencias:
             self.divergencia(d, v, docs_por_item)
-        self.outros += [{"dossie": d.id, **e.model_dump()} for e in d.gabarito_extra]
+        self.outros += [{"dossie": _did(d), **e.model_dump()} for e in d.gabarito_extra]
         self.resumo.append(
             {
-                "dossie": d.id,
+                "dossie": _did(d),
                 "itens": len(d.itens),
                 "fatos": len(d.fatos),
                 "paises": sorted({i.pais for i in d.itens}),
@@ -309,7 +324,7 @@ class _Gerador:
         if doc.suprimido:
             self.supressoes.append(
                 {
-                    "dossie": d.id,
+                    "dossie": _did(d),
                     "verificacao": doc.verificacao,
                     "alvo": alvo_ref,
                     "documento_tipo": doc.tipo,
@@ -317,7 +332,7 @@ class _Gerador:
                 }
             )
             return None
-        h = hash_documento(d.id, chave_alvo, doc.tipo)
+        h = hash_documento(_did(d), chave_alvo, doc.tipo)
         div = next(
             (v for v in d.divergencias if (v.item, v.documento) == (chave_alvo, doc.tipo)), None
         )
@@ -330,7 +345,7 @@ class _Gerador:
             "descricao": f"{doc.tipo} sintético de {alvo_ref}",
         }
         self.nos.append(No("Documento", h, props))
-        self.rels.append(Rel("INTEGRA", ("Documento", h), ("Dossie", d.id)))
+        self.rels.append(Rel("INTEGRA", ("Documento", h), ("Dossie", _did(d))))
         self.rels.append(Rel("EM_NOME_DE", ("Documento", h), ("PessoaFisica", self.pf[em_nome])))
         if emissor:
             self.rels.append(
@@ -339,7 +354,7 @@ class _Gerador:
         return h
 
     def item(self, d: DossieSpec, it: ItemSpec) -> dict[str, str]:
-        item_id = f"{d.id}/{it.chave}"
+        item_id = f"{_did(d)}/{it.chave}"
         ref = ("ItemPatrimonial", item_id)
         props = {
             "id": item_id,
@@ -385,7 +400,7 @@ class _Gerador:
         return criados
 
     def fato(self, d: DossieSpec, f: FatoSpec) -> None:
-        fid = f"{d.id}/fato/{f.chave}"
+        fid = f"{_did(d)}/fato/{f.chave}"
         ref = ("FatoFiscal", fid)
         props: dict[str, Any] = {"id": fid, "natureza": f.natureza, "valor": f.valor}
         for campo in ("imposto", "codigo", "periodo"):
@@ -394,7 +409,7 @@ class _Gerador:
         if f.data_pagamento:
             props["data_pagamento"] = f.data_pagamento.isoformat()
         self.nos.append(No("FatoFiscal", fid, props))
-        self.rels.append(Rel("CONTEM", ("Dossie", d.id), ref))
+        self.rels.append(Rel("CONTEM", ("Dossie", _did(d)), ref))
         self.rels.append(Rel("BENEFICIARIO", ref, ("PessoaFisica", self.pf[d.titular])))
         emissor = None
         if f.contraparte:
@@ -410,12 +425,14 @@ class _Gerador:
     def divergencia(
         self, d: DossieSpec, v: DivergenciaSpec, docs: dict[str, dict[str, str]]
     ) -> None:
-        item_id = f"{d.id}/{v.item}"
+        item_id = f"{_did(d)}/{v.item}"
         h = docs.get(v.item, {}).get(v.documento)
         if h is None:
-            raise ValueError(f"{d.id}: divergência em documento inexistente {v.item}/{v.documento}")
+            raise ValueError(
+                f"{_did(d)}: divergência em documento inexistente {v.item}/{v.documento}"
+            )
         registro: dict[str, Any] = {
-            "dossie": d.id,
+            "dossie": _did(d),
             "verificacao": v.verificacao,
             "tipo": v.tipo,
             "alvo": f"ItemPatrimonial:{item_id}",
@@ -461,13 +478,22 @@ def gerar(spec: Spec, pseudonimizar: Callable[[str], str]) -> Gerado:
 
 
 def plano_sintetico(gerado: Gerado, ambiente: str) -> dict[str, Any]:
-    comandos: list[Comando] = comandos_merge(gerado.nos, gerado.rels, extras={"sintetico": True})
+    """Uma transação: guardas (nada fora do escopo sintético com as mesmas chaves),
+    varredura do sintético fora do conjunto atual de chaves, merges e varredura de relações."""
+    comandos: list[Comando] = comandos_merge(
+        gerado.nos, gerado.rels, extras={"sintetico": True}, chaves=CHAVES_SINTETICAS
+    )
+    antes = [
+        *guardas_sinteticas(gerado.nos, chaves=CHAVES_SINTETICAS, extras=GUARDAS_EXTRAS),
+        *varredura_sintetica_por_chaves(gerado.nos, chaves=CHAVES_SINTETICAS),
+    ]
     return plano(
         comandos,
         ambiente=ambiente,
         versao_carga=gerado.versao_carga,
         controle=CONTROLE,
         varredura=varredura_sintetica(),
+        antes=antes,
     )
 
 

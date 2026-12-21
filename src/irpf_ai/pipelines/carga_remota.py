@@ -6,7 +6,8 @@ Railway e a imagem pode ainda não ter o código novo. Também roda como
 ``python -m irpf_ai.pipelines.carga_remota`` onde o pacote existir.
 
 - Recusa production (o Aura só recebe carga promovida pelo Farol) e plano de outro ambiente.
-- Tudo numa transação: ou a carga inteira entra, ou nada muda.
+- Tudo numa transação: ou a carga inteira entra, ou nada muda. Comandos de guarda (ex.: nó
+  não sintético com a mesma chave) abortam a transação antes de qualquer escrita útil.
 - Saída: JSON com os contadores do Neo4j e a contagem por label da versão carregada.
 """
 
@@ -28,6 +29,10 @@ CONTADORES = (
 )
 
 
+class ColisaoError(RuntimeError):
+    """Uma guarda encontrou nó fora do escopo da carga: nada é gravado."""
+
+
 def _converter_datas(params: dict[str, Any], campos: list[str]) -> None:
     for linha in params.get("linhas", []):
         props = linha.get("props", {})
@@ -41,6 +46,13 @@ def _aplicar(tx: ManagedTransaction, plano: dict[str, Any]) -> dict[str, Any]:
     totais = dict.fromkeys(CONTADORES, 0)
     for comando in plano["comandos"]:
         params = comando["params"]
+        if comando.get("guarda"):
+            registro = tx.run(comando["cypher"], params).single()
+            colisoes = registro["colisoes"] if registro else 0
+            if colisoes:
+                alvo = params.get("alvo", "?")
+                raise ColisaoError(f"{colisoes} nó(s) fora do escopo da carga em {alvo}")
+            continue
         _converter_datas(params, comando.get("datas", []))
         contadores = tx.run(comando["cypher"], params).consume().counters
         for nome in CONTADORES:
@@ -70,13 +82,17 @@ def main() -> int:
     if plano.get("ambiente") != ambiente:
         sys.stderr.write(f"recusado: plano para {plano.get('ambiente')!r}, aqui é {ambiente!r}\n")
         return 2
-    resultado = executar(
-        plano,
-        uri=os.environ["NEO4J_URI"],
-        usuario=os.environ.get("NEO4J_USERNAME", "neo4j"),
-        senha=os.environ["NEO4J_PASSWORD"],
-        banco=os.environ.get("NEO4J_DATABASE", "neo4j"),
-    )
+    try:
+        resultado = executar(
+            plano,
+            uri=os.environ["NEO4J_URI"],
+            usuario=os.environ.get("NEO4J_USERNAME", "neo4j"),
+            senha=os.environ["NEO4J_PASSWORD"],
+            banco=os.environ.get("NEO4J_DATABASE", "neo4j"),
+        )
+    except ColisaoError as e:
+        sys.stderr.write(f"recusado, nada gravado: {e}\n")
+        return 3
     sys.stdout.write(json.dumps({"versao_carga": plano["versao_carga"], **resultado}) + "\n")
     return 0
 

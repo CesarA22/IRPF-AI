@@ -6,9 +6,10 @@ o plano vai pelo stdin para ``carga_remota`` rodando no container da ``api``.
 
 - ``MERGE`` pela chave estável de cada label (ADR 0001, seção 2); valores sempre como
   parâmetro. Labels e tipos de relação vêm de listas fixas deste módulo, nunca de entrada.
-- Toda propriedade gravada é exatamente a do plano (``SET n = ...``) mais ``versao_carga``.
-- A varredura apaga o que a carga anterior gravou e esta não regravou, só dentro do escopo
-  da carga (ex.: ``sintetico = true``). Rodar duas vezes não muda nada.
+- ``SET n = ...`` (o nó fica como o plano) ou ``SET n += ...`` (preserva o que outras etapas
+  gravam), sempre com ``versao_carga``.
+- Guardas abortam a transação antes de sobrescrever nó fora do escopo da carga; a varredura
+  apaga só dentro do escopo (ex.: ``sintetico = true``). Rodar duas vezes não muda nada.
 """
 
 from __future__ import annotations
@@ -102,21 +103,33 @@ class Comando:
     cypher: str
     params: dict[str, Any]
     datas: tuple[str, ...] = ()
+    # Guarda: a consulta devolve `colisoes`; > 0 aborta a transação inteira (carga_remota).
+    guarda: bool = False
 
     def json(self) -> dict[str, Any]:
-        return {"cypher": self.cypher, "params": self.params, "datas": list(self.datas)}
+        return {
+            "cypher": self.cypher,
+            "params": self.params,
+            "datas": list(self.datas),
+            "guarda": self.guarda,
+        }
 
 
 class PlanoInvalidoError(ValueError):
     pass
 
 
-def _lotes(linhas: list[dict[str, Any]]) -> Iterable[list[dict[str, Any]]]:
+def _lotes(linhas: list[Any]) -> Iterable[list[Any]]:
     for i in range(0, len(linhas), LOTE):
         yield linhas[i : i + LOTE]
 
 
-def validar(nos: list[No], rels: list[Rel]) -> None:
+def _chave(label: str, chaves: Mapping[str, str] | None) -> str:
+    """Propriedade usada no MERGE: a do ADR 0001 ou a sobreposta pela carga (ex.: sintético)."""
+    return (chaves or {}).get(label, CHAVES[label][1])
+
+
+def validar(nos: list[No], rels: list[Rel], chaves: Mapping[str, str] | None = None) -> None:
     """Labels e relações conhecidos, chaves únicas e toda relação com as duas pontas no plano."""
     vistos: set[tuple[str, str | int]] = set()
     for n in nos:
@@ -124,7 +137,7 @@ def validar(nos: list[No], rels: list[Rel]) -> None:
             raise PlanoInvalidoError(f"label desconhecido: {n.label}")
         if (n.label, n.chave) in vistos:
             raise PlanoInvalidoError(f"chave repetida: {n.label}:{n.chave}")
-        if n.props.get(CHAVES[n.label][1]) != n.chave:
+        if n.props.get(_chave(n.label, chaves)) != n.chave:
             raise PlanoInvalidoError(f"props sem a chave: {n.label}:{n.chave}")
         vistos.add((n.label, n.chave))
     for r in rels:
@@ -135,21 +148,33 @@ def validar(nos: list[No], rels: list[Rel]) -> None:
                 raise PlanoInvalidoError(f"{r.tipo}: ponta ausente {ponta[0]}:{ponta[1]}")
 
 
-def comandos_merge(nos: list[No], rels: list[Rel], *, extras: Mapping[str, Any]) -> list[Comando]:
+def comandos_merge(
+    nos: list[No],
+    rels: list[Rel],
+    *,
+    extras: Mapping[str, Any],
+    substituir: bool = True,
+    chaves: Mapping[str, str] | None = None,
+) -> list[Comando]:
     """``MERGE`` de nós (por label) e de relações (por tipo e labels das pontas).
 
     ``extras``: propriedades fixas gravadas em todo nó desta carga (ex.: ``sintetico``).
+    ``substituir``: ``SET n = props`` (o nó fica exatamente como o plano); com ``False``,
+    ``SET n += props``, que preserva o que outras etapas gravam no mesmo nó (ex.: o
+    ``embedding`` de um TipoDocumento do seed).
+    ``chaves``: propriedade de MERGE por label, quando a carga não usa a do ADR 0001.
     """
-    validar(nos, rels)
+    validar(nos, rels, chaves)
+    atribuir = "=" if substituir else "+="
     comandos: list[Comando] = []
     por_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for n in nos:
         por_label[n.label].append({"chave": n.chave, "props": {**n.props, **extras}})
     for label, linhas in sorted(por_label.items()):
-        grafo, chave = CHAVES[label]
+        grafo = CHAVES[label][0]
         cypher = (
-            f"UNWIND $linhas AS l MERGE (n:{label} {{{chave}: l.chave}}) "
-            f"SET n = l.props, n:{grafo}, n.versao_carga = $versao_carga"
+            f"UNWIND $linhas AS l MERGE (n:{label} {{{_chave(label, chaves)}: l.chave}}) "
+            f"SET n {atribuir} l.props, n:{grafo}, n.versao_carga = $versao_carga"
         )
         comandos += [Comando(cypher, {"linhas": lote}, CAMPOS_DATA) for lote in _lotes(linhas)]
 
@@ -160,8 +185,9 @@ def comandos_merge(nos: list[No], rels: list[Rel], *, extras: Mapping[str, Any])
     for (tipo, ld, lp), linhas in sorted(por_tipo.items()):
         cypher = (
             f"UNWIND $linhas AS l "
-            f"MATCH (a:{ld} {{{CHAVES[ld][1]}: l.de}}) MATCH (b:{lp} {{{CHAVES[lp][1]}: l.para}}) "
-            f"MERGE (a)-[r:{tipo}]->(b) SET r = l.props, r.versao_carga = $versao_carga"
+            f"MATCH (a:{ld} {{{_chave(ld, chaves)}: l.de}}) "
+            f"MATCH (b:{lp} {{{_chave(lp, chaves)}: l.para}}) "
+            f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
         )
         comandos += [Comando(cypher, {"linhas": lote}) for lote in _lotes(linhas)]
     return comandos
@@ -174,14 +200,16 @@ def plano(
     versao_carga: str,
     controle: str,
     varredura: list[Comando],
+    antes: list[Comando] | None = None,
 ) -> dict[str, Any]:
-    """Plano completo: merges, varredura do escopo e o nó ``:CargaControle`` da carga."""
+    """Plano completo, numa transação: ``antes`` (guardas, limpeza), merges, ``varredura``
+    e o nó ``:CargaControle`` da carga."""
     fechamento = Comando(
         "MERGE (c:CargaControle {id: $controle}) "
         "SET c.versao_carga = $versao_carga, c.concluida_em = datetime()",
         {"controle": controle},
     )
-    todos = [*comandos, *varredura, fechamento]
+    todos = [*(antes or []), *comandos, *varredura, fechamento]
     for c in todos:
         c.params["versao_carga"] = versao_carga
     return {
@@ -192,17 +220,61 @@ def plano(
     }
 
 
+# ------------------------------------------------------------- escopo sintético (#11)
+
+
+def guardas_sinteticas(
+    nos: list[No], *, chaves: Mapping[str, str], extras: Mapping[str, list[str]]
+) -> list[Comando]:
+    """Aborta se algum nó NÃO sintético já usa uma chave do plano (ou uma propriedade única
+    listada em ``extras``, ex.: ``id_pseudonimo``): o MERGE o sobrescreveria."""
+    valores: dict[tuple[str, str], list[Any]] = defaultdict(list)
+    for n in nos:
+        valores[(n.label, _chave(n.label, chaves))].append(n.chave)
+        for prop in extras.get(n.label, []):
+            if n.props.get(prop) is not None:
+                valores[(n.label, prop)].append(n.props[prop])
+    comandos = []
+    for (label, prop), lista in sorted(valores.items()):
+        cypher = (
+            f"UNWIND $valores AS v MATCH (n:{label} {{{prop}: v}}) "
+            "WHERE coalesce(n.sintetico, false) = false RETURN count(n) AS colisoes"
+        )
+        comandos.append(Comando(cypher, {"valores": lista, "alvo": f"{label}.{prop}"}, guarda=True))
+    return comandos
+
+
+def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) -> list[Comando]:
+    """Antes dos merges: apaga o sintético cuja chave não está no plano (inclusive nós de
+    versões anteriores gravados por outra chave, como o HMAC de uma chave já rotacionada)."""
+    por_label: dict[str, list[Any]] = defaultdict(list)
+    for n in nos:
+        por_label[n.label].append(n.chave)
+    comandos = [
+        Comando(
+            "MATCH (n:Contribuinte {sintetico: true}) "
+            "WHERE NOT any(l IN labels(n) WHERE l IN $labels) DETACH DELETE n",
+            {"labels": sorted(por_label)},
+        )
+    ]
+    for label, lista in sorted(por_label.items()):
+        prop = _chave(label, chaves)
+        comandos.append(
+            Comando(
+                f"MATCH (n:{label}:Contribuinte {{sintetico: true}}) "
+                f"WHERE n.{prop} IS NULL OR NOT n.{prop} IN $chaves DETACH DELETE n",
+                {"chaves": lista},
+            )
+        )
+    return comandos
+
+
 def varredura_sintetica() -> list[Comando]:
-    """Apaga só o sintético que esta versão não regravou (relações primeiro, depois nós)."""
+    """Depois dos merges: relações entre sintéticos que esta versão não regravou."""
     return [
         Comando(
             "MATCH (:Contribuinte {sintetico: true})-[r]->(:Contribuinte {sintetico: true}) "
             "WHERE r.versao_carga <> $versao_carga DELETE r",
-            {},
-        ),
-        Comando(
-            "MATCH (n:Contribuinte {sintetico: true}) WHERE n.versao_carga <> $versao_carga "
-            "DETACH DELETE n",
             {},
         ),
     ]

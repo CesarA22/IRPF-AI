@@ -92,7 +92,9 @@ def test_contrato_das_propriedades_lidas_pelo_sinapse(gerado: Gerado) -> None:
         assert isinstance(d["ano_calendario"], int)
     for p in _nos(gerado, "PessoaFisica"):
         assert re.fullmatch(r"[0-9a-f]{64}", str(p["id_pseudonimo"]))
+        assert str(p["id_sintetico"]).startswith("SINT-PF-")
         assert "sint" in str(p["rotulo"])
+    assert all(str(d["id"]).startswith("SINT-CT-") for d in _nos(gerado, "Dossie"))
 
 
 def test_cpf_nunca_sai_do_gerador(gerado: Gerado) -> None:
@@ -121,7 +123,8 @@ def test_plano_parametrizado_e_com_varredura(gerado: Gerado) -> None:
     plano = plano_sintetico(gerado, "development")
     assert plano["ambiente"] == "development"
     cyphers = [c["cypher"] for c in plano["comandos"]]
-    assert all(("$linhas" in c or "$versao_carga" in c or "$controle" in c) for c in cyphers)
+    parametros = ("$linhas", "$versao_carga", "$controle", "$valores", "$chaves", "$labels")
+    assert all(any(p in c for p in parametros) for c in cyphers)
     # nenhum valor de dado embutido no Cypher
     for n in gerado.nos[:50]:
         assert not any(str(n.chave) in c for c in cyphers)
@@ -165,3 +168,53 @@ def test_spec_recusa_supressao_sem_gabarito(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="verificacao e nota"):
         DocSpec(tipo="TD-ESCRITURA", suprimido=True)
+
+
+def test_identidade_nao_depende_da_chave_do_ambiente(gerado: Gerado) -> None:
+    """A PSEUDONIMO_KEY muda por ambiente (e é rotacionada): só o HMAC muda, as chaves não."""
+    outra = gerar(carregar_spec(SPEC_PADRAO), lambda c: pseudonimizar_cpf(c, SecretStr("z" * 40)))
+    assert [(n.label, n.chave) for n in outra.nos] == [(n.label, n.chave) for n in gerado.nos]
+    assert [(r.tipo, r.de, r.para) for r in outra.rels] == [
+        (r.tipo, r.de, r.para) for r in gerado.rels
+    ]
+    pseudo = {n.chave: n.props["id_pseudonimo"] for n in gerado.nos if n.label == "PessoaFisica"}
+    pseudo_outra = {
+        n.chave: n.props["id_pseudonimo"] for n in outra.nos if n.label == "PessoaFisica"
+    }
+    assert pseudo.keys() == pseudo_outra.keys()
+    assert all(pseudo[k] != pseudo_outra[k] for k in pseudo)
+
+
+def test_plano_tem_guardas_e_varredura_antes_dos_merges(gerado: Gerado) -> None:
+    comandos = plano_sintetico(gerado, "development")["comandos"]
+    primeiro_merge = next(i for i, c in enumerate(comandos) if "MERGE (n:" in c["cypher"])
+    guardas = [c for c in comandos if c["guarda"]]
+    assert guardas
+    assert all(comandos.index(g) < primeiro_merge for g in guardas)
+    alvos = {g["params"]["alvo"] for g in guardas}
+    assert {"Dossie.id", "PessoaFisica.id_sintetico", "PessoaFisica.id_pseudonimo"} <= alvos
+    assert all("coalesce(n.sintetico, false) = false" in g["cypher"] for g in guardas)
+    pre = [c for c in comandos[:primeiro_merge] if "DETACH DELETE" in c["cypher"]]
+    assert pre
+    assert all("sintetico: true" in c["cypher"] for c in pre)
+    merges_pf = [c for c in comandos if "MERGE (n:PessoaFisica" in c["cypher"]]
+    assert all("{id_sintetico: l.chave}" in c["cypher"] for c in merges_pf)
+
+
+def test_cli_recusa_variaveis_de_outro_ambiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from irpf_ai.pipelines import __main__ as cli
+
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(app_env="development"))
+    enviados: list[object] = []
+    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a))
+    gabarito = tmp_path / "gabarito.yaml"
+    argv = ["sinteticos", "--env", "staging", "--carregar", "--data-dir", str(tmp_path)]
+    with pytest.raises(SystemExit, match="destino 'staging'"):
+        cli.main([*argv, "--gabarito", str(gabarito)])
+    assert enviados == []
+    assert not gabarito.exists()
+    assert not list(tmp_path.rglob("plano-*.json"))

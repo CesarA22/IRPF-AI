@@ -18,7 +18,7 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 
 | Elemento | Propriedades / regra |
 |---|---|
-| `Dossie` | `id` (`CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status` |
+| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status` |
 | `(PessoaFisica)-[:TITULAR_DE\|DEPENDENTE_EM]->(Dossie)` | `PessoaFisica {id_pseudonimo, rotulo}`. Os itens dos dependentes contam no dossiê do titular. |
 | `(PessoaFisica)-[:POSSUI {percentual}]->(ItemPatrimonial)` | `id`, `tipo_codigo` = `TipoItem.codigo`, `natureza` `ativo`\|`passivo`, `identificador`, `pais` ISO 3166-1 alfa-2 maiúsculo (`BR` = Brasil) |
 | `(ItemPatrimonial)-[:TEM_SALDO]->(Saldo)` | `id`, `data` DATE (31/12), `valor` FLOAT, `moeda` ISO 4217, `base` `custo`\|`mercado`\|`contabil`, **`fonte_dado`** `declaracao`\|`documento` |
@@ -46,16 +46,29 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 - A especificação está em `data/seed/sinteticos/dossies.yaml`; o gabarito gerado, em
   `gabarito.yaml`. Os dois vão para o git: são inteiramente sintéticos.
 - **Sem CPF nem CNPJ na especificação.** O gerador deriva números válidos da chave da pessoa
-  ou empresa, em memória. A pessoa física entra pelo HMAC (`pseudonimizar_cpf`, #7), com a
-  `PSEUDONIMO_KEY` do ambiente. O gabarito cita pessoas pela chave da especificação, porque
-  o pseudônimo muda com a chave do ambiente.
-- Todo nó tem `sintetico = true` e `versao_carga = sint-<sha256 da especificação>`.
-  A carga faz `MERGE` pela chave do ADR 0001 e uma varredura no fim, que apaga só o
-  sintético não regravado nesta versão. Rodar duas vezes não muda nada (teste de integração).
+  ou empresa, em memória. A pessoa física recebe o HMAC (`pseudonimizar_cpf`, #7) da
+  `PSEUDONIMO_KEY` do ambiente como `id_pseudonimo`.
+- **A identidade sintética não depende da chave.** A `PSEUDONIMO_KEY` é diferente em cada
+  ambiente e pode ser rotacionada. Por isso a pessoa física sintética faz `MERGE` por
+  `id_sintetico` (`SINT-PF-<chave>`) e guarda o HMAC como propriedade, e os dossiês usam
+  `SINT-CT-<n>`, que nunca colide com dossiê real. Trocar a chave atualiza o `id_pseudonimo`
+  dos mesmos nós, sem duplicar nada. O gabarito cita pessoas pela chave da especificação.
+- Todo nó tem `sintetico = true` e `versao_carga = sint-<sha256 da especificação>`. Numa só
+  transação, a carga faz quatro coisas, em ordem:
+  1. **guardas**: aborta, sem gravar nada, se algum nó NÃO sintético já usa uma chave do plano
+     (ou o mesmo `id_pseudonimo`);
+  2. **varredura de nós pelo conjunto atual de chaves**, só entre os sintéticos (pega também
+     os nós de uma versão anterior gravados por outra chave);
+  3. `MERGE`s;
+  4. varredura das relações sintéticas não regravadas nesta versão.
+
+  Rodar duas vezes não muda nada (teste de integração com duas chaves e uma terceira
+  execução idêntica).
 - Em development e staging o Neo4j só existe na rede interna do Railway. O plano (Cypher
   fixo e parâmetros em JSON) vai pelo stdin para `pipelines/carga_remota.py`, autocontido,
   que roda no container da `api` via `railway ssh`, numa transação só. Production é recusado
-  no pipeline e no executor.
+  no pipeline e no executor. O pipeline também exige que as variáveis carregadas sejam as do
+  destino (`APP_ENV == --env`), para que um plano de staging nunca saia com a chave de development.
 
 ## Consequências
 
