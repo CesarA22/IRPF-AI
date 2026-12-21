@@ -3,7 +3,15 @@
 # auditoria de cada resposta do chatbot. Peso 0 deixa o critério fora do score ponderado,
 # mas ele continua disponível no ranking por critério.
 # Ids válidos: os de METRICAS em complexidade.py (cada um tem a sua definição lá).
-versao: "2026-12-21.1"
+# `escala` (opcional): `linear` (valor / máximo, padrão) ou `log` (log10(1 + valor) /
+# log10(1 + máximo)), para métricas de cauda pesada não achatarem os demais dossiês.
+#
+# 2026-12-21.2 (#47, análise do Garimpo com o grafo de development):
+# - jurisdições contam só países estrangeiros (o Brasil não pontua);
+# - jurisdições e itens no exterior medem o mesmo eixo: peso 0,5 + 0,5 = 1;
+# - volume patrimonial em escala log;
+# - operações entre familiares deduplicam o mesmo evento (contraparte, data).
+versao: "2026-12-21.2"
 criterios:
   - id: n_ativos_passivos
     nome: "Ativos e passivos"
@@ -27,17 +35,18 @@ criterios:
     peso: 1.0
   - id: jurisdicoes
     nome: "Jurisdições"
-    descricao: "Número de países distintos onde estão os itens do dossiê."
-    peso: 1.0
+    descricao: "Número de países estrangeiros (fora do Brasil) onde estão os itens do dossiê."
+    peso: 0.5  # eixo exterior, junto com n_itens_exterior
   - id: n_itens_exterior
     nome: "Itens no exterior"
     descricao: "Número de itens mantidos fora do Brasil."
-    peso: 1.0
+    peso: 0.5  # eixo exterior, junto com jurisdicoes
   - id: volume_patrimonial
     nome: "Volume patrimonial"
-    descricao: "Soma dos saldos dos ativos em 31/12 do ano-calendário, pelo custo declarado, em reais."
+    descricao: "Soma dos saldos dos ativos em 31/12 do ano-calendário, pelo custo declarado, em reais (no score, em escala logarítmica)."
     peso: 1.0
+    escala: log
   - id: operacoes_familiares
     nome: "Operações entre familiares"
-    descricao: "Fatos fiscais e movimentos com contraparte que é parente ou está no mesmo dossiê."
+    descricao: "Eventos (fatos fiscais e movimentos) com contraparte que é parente ou está no mesmo dossiê; o mesmo evento registrado duas vezes conta uma."
     peso: 1.0

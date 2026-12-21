@@ -265,7 +265,7 @@ async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
     ct1 = linhas[0]
     assert ct1["rotulo"] == "Ana"
     assert ct1["volume_patrimonial"] == "150000.75"  # base custo, declaração, 31/12/2026
-    assert ct1["jurisdicoes"] == 2
+    assert ct1["jurisdicoes"] == 1  # só o US conta (#47)
     assert ct1["naturezas_fatos"] == 2
     assert ct1["operacoes_familiares"] == 2  # doação ao irmão (PARENTE_DE) e cessão ao dependente
     assert linhas[1]["operacoes_familiares"] == 0
