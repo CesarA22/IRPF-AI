@@ -118,6 +118,12 @@ class Settings(BaseSettings):
     agent_deadline_s: float = Field(default=8.0, gt=0)
     chat_max_question_chars: int = Field(default=2000, gt=0, le=20000)
 
+    # --- agente de respostas (#13, ADR 0002)
+    agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    agent_query_timeout_s: float = Field(default=3.0, gt=0)
+    agent_cache_enabled: bool = True
+    agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None

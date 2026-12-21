@@ -4,6 +4,7 @@ Grafo sintético mínimo nos dois grafos (Grafo 1 com aprovados, um proposto e u
 Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados.
 """
 
+import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import contextmanager
 from decimal import Decimal
@@ -12,9 +13,12 @@ from typing import Any, LiteralString
 import pytest
 from neo4j import AsyncDriver, AsyncGraphDatabase, GraphDatabase, Query, Record, RoutingControl
 
+from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.context import Consultas, resolver_refs
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import ResultadoFerramenta
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent
+from irpf_ai.core.config import Settings
 from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
@@ -560,3 +564,34 @@ async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
     assert textos(sintetico)[0].startswith("No dossiê SINT-CT-950, nenhum item")
     assert sintetico.consultas[0].refs_por_linha[0][0] == "Dossie:SINT-CT-950"
     assert all("SINT-CT-001" not in t for t in textos(exato))  # o id exato vence
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "trecho"),
+    [
+        ("Quais tipos de ativo existem e quais contribuintes os usam?",
+         "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002."),
+        ("Quais são os 2 contribuintes mais complexos por ativos e passivos?",
+         "1º: CT-001 (Ana), com ativos e passivos igual a 4."),
+        ("Quais documentos são exigidos para imóveis?", "basta um destes documentos (grupo G1)"),
+        ("O que fundamenta a V4?", "Fundamenta V04: Art. 25 (Lei nº 9.250/1995), dispositivo."),
+        ("O que falta no dossiê CT-001?", "está sem documento do grupo G2"),
+        ("Quais as seções da declaração?", "Seção 11, «Bens e direitos»"),
+    ],
+)  # fmt: skip
+async def test_agente_responde_as_perguntas_da_demo_ponta_a_ponta(
+    leitor: Leitor, settings: Settings, pergunta: str, trecho: str
+) -> None:
+    agente = AgenteRespostas(leitor, settings)
+    request = AnswerRequest(question=pergunta, request_id="it", deadline=time.monotonic() + 8)
+
+    eventos = [e async for e in agente.answer(request)]
+
+    done = eventos[-1]
+    assert isinstance(done, DoneEvent)
+    r = AnswerResult.model_validate_json(done.result.model_dump_json())  # relê como a auditoria
+    assert not r.abstained, r.answer
+    assert trecho in r.answer
+    assert r.confidence >= settings.agent_confidence_threshold
+    assert all(p.ok for p in r.verification)
+    assert r.latency_ms["total"] < 8000
