@@ -47,6 +47,7 @@ CHAVES: dict[str, tuple[Grafo, str]] = {
     "Fonte": ("Normativo", "id"),
     "Dispositivo": ("Normativo", "id"),
     "Interpretacao": ("Normativo", "id"),
+    "Trecho": ("Normativo", "id"),
 }
 
 RELACOES = frozenset(
@@ -79,6 +80,10 @@ RELACOES = frozenset(
         "INTERPRETA",
         "ALTERA",
         "EXPLICA",
+        # modelo léxico dos trechos (nota técnica, figura 2)
+        "FROM_DOCUMENT",
+        "NEXT_CHUNK",
+        "FROM_CHUNK",
     }
 )
 
@@ -129,9 +134,18 @@ def _chave(label: str, chaves: Mapping[str, str] | None) -> str:
     return (chaves or {}).get(label, CHAVES[label][1])
 
 
-def validar(nos: list[No], rels: list[Rel], chaves: Mapping[str, str] | None = None) -> None:
-    """Labels e relações conhecidos, chaves únicas e toda relação com as duas pontas no plano."""
-    vistos: set[tuple[str, str | int]] = set()
+Ponta = tuple[str, str | int]
+
+
+def validar(
+    nos: list[No],
+    rels: list[Rel],
+    chaves: Mapping[str, str] | None = None,
+    externos: Iterable[Ponta] = (),
+) -> None:
+    """Labels e relações conhecidos, chaves únicas e toda relação com as duas pontas no plano
+    (ou em ``externos``: nós de outra carga, que esta só referencia e nunca grava)."""
+    vistos: set[Ponta] = set()
     for n in nos:
         if n.label not in CHAVES:
             raise PlanoInvalidoError(f"label desconhecido: {n.label}")
@@ -140,11 +154,12 @@ def validar(nos: list[No], rels: list[Rel], chaves: Mapping[str, str] | None = N
         if n.props.get(_chave(n.label, chaves)) != n.chave:
             raise PlanoInvalidoError(f"props sem a chave: {n.label}:{n.chave}")
         vistos.add((n.label, n.chave))
+    conhecidos = vistos | set(externos)
     for r in rels:
         if r.tipo not in RELACOES:
             raise PlanoInvalidoError(f"relação desconhecida: {r.tipo}")
         for ponta in (r.de, r.para):
-            if ponta not in vistos:
+            if ponta not in conhecidos:
                 raise PlanoInvalidoError(f"{r.tipo}: ponta ausente {ponta[0]}:{ponta[1]}")
 
 
@@ -155,6 +170,8 @@ def comandos_merge(
     extras: Mapping[str, Any],
     substituir: bool = True,
     chaves: Mapping[str, str] | None = None,
+    externos: Iterable[Ponta] = (),
+    dono: str | None = None,
 ) -> list[Comando]:
     """``MERGE`` de nós (por label) e de relações (por tipo e labels das pontas).
 
@@ -163,8 +180,15 @@ def comandos_merge(
     ``SET n += props``, que preserva o que outras etapas gravam no mesmo nó (ex.: o
     ``embedding`` de um TipoDocumento do seed).
     ``chaves``: propriedade de MERGE por label, quando a carga não usa a do ADR 0001.
+    ``externos``: pontas de relação que pertencem a outra carga (ex.: ``SecaoDeclaracao`` do
+    seed). Não são gravadas, para não tomar a ``versao_carga`` delas; use
+    ``guardas_existencia`` para abortar se faltarem.
+    ``dono``: marca ``carga`` desta carga. Com ela, a relação é casada por (pontas, tipo,
+    dono) e NÃO é criada se já houver a mesma relação de outra carga entre as mesmas pontas
+    (ex.: um ``TRATA_DE`` curado): o vínculo alheio prevalece e nunca é sobrescrito.
     """
-    validar(nos, rels, chaves)
+    externos = list(externos)
+    validar(nos, rels, chaves, externos)
     atribuir = "=" if substituir else "+="
     comandos: list[Comando] = []
     por_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -183,13 +207,24 @@ def comandos_merge(
         linha = {"de": r.de[1], "para": r.para[1], "props": dict(r.props)}
         por_tipo[(r.tipo, r.de[0], r.para[0])].append(linha)
     for (tipo, ld, lp), linhas in sorted(por_tipo.items()):
-        cypher = (
+        pontas = (
             f"UNWIND $linhas AS l "
             f"MATCH (a:{ld} {{{_chave(ld, chaves)}: l.de}}) "
             f"MATCH (b:{lp} {{{_chave(lp, chaves)}: l.para}}) "
-            f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
         )
-        comandos += [Comando(cypher, {"linhas": lote}) for lote in _lotes(linhas)]
+        if dono is None:
+            cypher = pontas + (
+                f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+            )
+            params: dict[str, Any] = {}
+        else:
+            cypher = pontas + (
+                f"WHERE NOT EXISTS {{ (a)-[x:{tipo}]->(b) WHERE coalesce(x.carga, '') <> $dono }} "
+                f"MERGE (a)-[r:{tipo} {{carga: $dono}}]->(b) "
+                f"SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+            )
+            params = {"dono": dono}
+        comandos += [Comando(cypher, {"linhas": lote, **params}) for lote in _lotes(linhas)]
     return comandos
 
 
@@ -242,6 +277,40 @@ def guardas_sinteticas(
         )
         comandos.append(Comando(cypher, {"valores": lista, "alvo": f"{label}.{prop}"}, guarda=True))
     return comandos
+
+
+def guardas_dono(nos: list[No], dono: str) -> list[Comando]:
+    """Aborta se algum nó do plano já existe com OUTRO dono (``carga`` diferente e não
+    nula): o MERGE + SET o tomaria. Nó sem marca (retirado desta carga) pode ser retomado."""
+    por_label: dict[str, list[Any]] = defaultdict(list)
+    for n in nos:
+        por_label[n.label].append(n.chave)
+    return [
+        Comando(
+            f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
+            "WHERE n.carga IS NOT NULL AND n.carga <> $dono RETURN count(n) AS colisoes",
+            {"valores": lista, "dono": dono, "alvo": f"{label} de outra carga"},
+            guarda=True,
+        )
+        for label, lista in sorted(por_label.items())
+    ]
+
+
+def guardas_existencia(externos: Iterable[Ponta]) -> list[Comando]:
+    """Aborta se alguma ponta externa (de outra carga) não existir: sem ela, o MATCH da
+    relação não acharia nada e a relação sumiria em silêncio."""
+    por_label: dict[str, list[Any]] = defaultdict(list)
+    for label, chave in externos:
+        por_label[label].append(chave)
+    return [
+        Comando(
+            f"UNWIND $valores AS v OPTIONAL MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
+            "WITH v, n WHERE n IS NULL RETURN count(v) AS colisoes",
+            {"valores": sorted(set(lista), key=str), "alvo": f"{label} ausente (pré-requisito)"},
+            guarda=True,
+        )
+        for label, lista in sorted(por_label.items())
+    ]
 
 
 def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) -> list[Comando]:

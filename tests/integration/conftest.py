@@ -80,3 +80,41 @@ def integration_settings(neo4j_conn: Neo4jConn, redis_url: str, postgres_url: st
         "database_url": postgres_url,
     }
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
+
+
+@pytest.fixture(scope="module")
+def neo4j_exclusivo(neo4j_conn: Neo4jConn) -> Iterator[Neo4jConn]:
+    """Neo4j descartável só do módulo, para cargas globais (seed, Grafo 1) que não dá para
+    isolar num banco compartilhado. Uma sentinela no banco compartilhado (``neo4j_conn``,
+    que pode vir de ``TEST_NEO4J_URI``) precisa sobreviver ao módulo inteiro."""
+    import uuid
+
+    from neo4j import GraphDatabase
+    from testcontainers.community.neo4j import Neo4jContainer
+
+    marca = f"sentinela-{uuid.uuid4()}"
+    auth = (neo4j_conn.username, neo4j_conn.password)
+    with GraphDatabase.driver(neo4j_conn.uri, auth=auth) as compartilhado:
+        compartilhado.execute_query(
+            "CREATE (f:Fonte:Normativo {id: $id, origem: 'manual', retirado_do_seed: 'x'}) "
+            "CREATE (:Dispositivo:Normativo {id: $id + '-d', origem: 'manual'})"
+            "-[:PERTENCE_A {origem: 'manual'}]->(f)",
+            {"id": marca},
+        )
+        with Neo4jContainer(NEO4J_IMAGE) as container:
+            conn = Neo4jConn(
+                uri=container.get_connection_url(),
+                username=container.username,
+                password=container.password,
+            )
+            assert conn.uri != neo4j_conn.uri
+            yield conn
+        registros, _, _ = compartilhado.execute_query(
+            "MATCH (:Dispositivo {id: $id + '-d'})-[p:PERTENCE_A]->(:Fonte {id: $id}) "
+            "RETURN count(p) AS n",
+            {"id": marca},
+        )
+        assert registros[0]["n"] == 1, "a sentinela do banco compartilhado foi tocada"
+        compartilhado.execute_query(
+            "MATCH (n) WHERE n.id IN [$id, $id + '-d'] DETACH DELETE n", {"id": marca}
+        )
