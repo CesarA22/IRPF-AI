@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import ChatOutcome
 from irpf_ai.core.config import Settings
@@ -93,7 +94,8 @@ def test_gravar_e_idempotente_por_request_id(banco_limpo: Settings) -> None:
 def test_chat_grava_a_auditoria_com_a_pergunta_sanitizada(banco_limpo: Settings) -> None:
     migrate.upgrade(banco_limpo)
 
-    with TestClient(create_app(banco_limpo)) as client:
+    # O teste é da auditoria: o stub torna o resultado determinístico (o padrão é o agente real).
+    with TestClient(create_app(banco_limpo, answer_agent=StubAnswerAgent())) as client:
         response = client.post("/v1/chat", json={"question": "documentos do 529.982.247-25"})
         assert response.status_code == 200
         request_id = response.headers["x-request-id"]
