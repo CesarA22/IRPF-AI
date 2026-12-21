@@ -325,3 +325,83 @@ async def test_prazo_do_agente_conta_desde_a_entrada() -> None:
 
     # agent_deadline_s = 0,8 s a partir da entrada, não depois do histórico.
     assert agente.requests[0].deadline <= entrada + 0.8 + 0.01
+
+
+# ------------------------------------------------- revisão do Coruja no PR #49
+
+
+class _MemoriaLentaNaPrimeira:
+    """Memória em dicionário; a primeira gravação demora (como um Redis lento)."""
+
+    def __init__(self, atraso_s: float) -> None:
+        self.atraso_s = atraso_s
+        self.dados: dict[str, list[Turn]] = {}
+        self.gravacoes = 0
+
+    async def history(self, conversation_id: str) -> list[Turn]:
+        return list(self.dados.get(conversation_id, []))
+
+    async def append(self, conversation_id: str, turns: Sequence[Turn]) -> None:
+        self.gravacoes += 1
+        if self.gravacoes == 1:
+            await asyncio.sleep(self.atraso_s)
+        self.dados.setdefault(conversation_id, []).extend(turns)
+
+
+class _AuditoriaLenta(_Auditoria):
+    async def record(self, outcome: ChatOutcome) -> None:
+        await asyncio.sleep(1.0)
+        await super().record(outcome)
+
+
+async def _perguntar(servico: ChatService, pergunta: str, conversa: str) -> None:
+    async for _ in servico.stream(pergunta, conversation_id=conversa, request_id=pergunta):
+        pass
+
+
+async def test_segunda_pergunta_espera_a_gravacao_da_primeira_e_mantem_a_ordem() -> None:
+    agente = _Agente([DONE])
+    memoria = _MemoriaLentaNaPrimeira(atraso_s=0.2)
+    servico = _servico(agente, memoria=memoria, auditoria=_AuditoriaLenta(), timeout_s=2)
+
+    await _perguntar(servico, "primeira", "conv-a")  # o done sai; a gravação fica pendente
+    inicio = time.perf_counter()
+    await _perguntar(servico, "segunda", "conv-a")
+    espera = time.perf_counter() - inicio
+    await servico.aclose()
+
+    assert agente.requests[1].history == [
+        Turn(role="user", content="primeira"),
+        Turn(role="assistant", content=RESULTADO.answer),
+    ]
+    assert [t.content for t in memoria.dados["conv-a"] if t.role == "user"] == [
+        "primeira",
+        "segunda",
+    ]
+    assert espera < 0.9  # esperou a memória (0,2 s), não a auditoria (1 s)
+
+
+async def test_gravacao_pendente_nao_bloqueia_outra_conversa() -> None:
+    memoria = _MemoriaLentaNaPrimeira(atraso_s=0.5)
+    servico = _servico(_Agente([DONE]), memoria=memoria, timeout_s=2)
+
+    await _perguntar(servico, "primeira", "conv-a")
+    inicio = time.perf_counter()
+    await _perguntar(servico, "outra", "conv-b")
+    assert time.perf_counter() - inicio < 0.2
+    await servico.aclose()
+
+
+async def test_gravacao_pendente_lenta_demais_estoura_o_prazo_sem_cancelar_a_gravacao() -> None:
+    memoria = _MemoriaLentaNaPrimeira(atraso_s=0.5)
+    servico = _servico(_Agente([DONE]), memoria=memoria, timeout_s=0.2)
+
+    await _perguntar(servico, "primeira", "conv-a")
+    eventos = [
+        e async for e in servico.stream("segunda", conversation_id="conv-a", request_id="r2")
+    ]
+    await servico.aclose()
+
+    assert eventos[-1].type == "error"
+    assert eventos[-1].code == "tempo_esgotado"  # type: ignore[union-attr]
+    assert memoria.dados["conv-a"][0].content == "primeira"  # a gravação não foi cancelada

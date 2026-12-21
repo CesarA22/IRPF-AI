@@ -52,7 +52,8 @@ def gravador() -> _Gravador:
 
 @pytest.fixture
 def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, answer_agent=gravador)) as client:
+    # Memória falsa: o resultado e a duração não dependem de um Redis local.
+    with TestClient(create_app(settings, answer_agent=gravador, chat_memory=NoMemory())) as client:
         yield client
 
 
@@ -117,7 +118,7 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
     curto = settings.model_copy(update={"chat_max_question_chars": 10})
-    with TestClient(create_app(curto)) as client:
+    with TestClient(create_app(curto, chat_memory=NoMemory())) as client:
         response = client.post("/v1/chat", json={"question": "x" * 11})
     assert response.status_code == 422
 

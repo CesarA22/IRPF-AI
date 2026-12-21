@@ -5,7 +5,8 @@ Ordem (ADR 0002, seções 1, 2 e 7):
 2. carrega o histórico da conversa (falha de memória degrada para "sem histórico");
 3. repassa os eventos do agente, cada um revalidado numa cópia independente;
 4. garante um único evento final (`done` ou `error`) e o prazo total;
-5. depois do evento final, grava memória e auditoria em segundo plano.
+5. grava memória e auditoria em segundo plano, fora do caminho crítico. As gravações de
+   memória de uma conversa rodam em ordem e a leitura seguinte espera a anterior.
 
 O prazo vale só para a espera pelo próximo evento do agente, nunca em volta do `yield`:
 um timeout que dispara durante o envio ao cliente cancelaria a tarefa errada. Os dois
@@ -15,9 +16,9 @@ depois de cada espera.
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import ValidationError
 
@@ -158,6 +159,9 @@ class ChatService:
         self._timeout_s = timeout_s
         self._agent_deadline_s = agent_deadline_s
         self._background: set[asyncio.Task[None]] = set()
+        # Última gravação de memória pendente por conversa: as gravações de uma conversa
+        # rodam em ordem, e a leitura seguinte espera a anterior (só no mesmo processo).
+        self._memoria_pendente: dict[str, asyncio.Task[None]] = {}
 
     async def stream(
         self, question: str, *, conversation_id: str, request_id: str
@@ -202,6 +206,10 @@ class ChatService:
                         # Estado final fixado ANTES de emitir: nada depois o substitui.
                         final = evento
                         status = "done" if isinstance(evento, DoneEvent) else "error"
+                    if isinstance(evento, DoneEvent):
+                        # A gravação fica pendente ANTES de o cliente receber o `done`: a
+                        # próxima pergunta desta conversa já a encontra e espera por ela.
+                        self._gravar_memoria(conversation_id, pergunta, evento.result)
                     yield evento
             finally:
                 await _fechar_agente(eventos)
@@ -223,8 +231,13 @@ class ChatService:
             concluir()
 
     async def _history(self, conversation_id: str, limite: float) -> list[Turn]:
+        pendente = self._memoria_pendente.get(conversation_id)
         try:
             async with asyncio.timeout_at(limite):
+                if pendente is not None:
+                    # O turno anterior desta conversa entra antes da leitura. O shield
+                    # impede que o prazo desta requisição cancele a gravação da anterior.
+                    await asyncio.shield(pendente)
                 return await self._memory.history(conversation_id)
         except TimeoutError:
             raise
@@ -234,21 +247,41 @@ class ChatService:
             return []
 
     async def _depois(self, outcome: ChatOutcome) -> None:
-        tarefas: list[Awaitable[None]] = [self._audit.record(outcome)]
-        if outcome.result is not None:
-            turnos = [
-                Turn(role="user", content=outcome.question),
-                Turn(role="assistant", content=outcome.result.answer),
-            ]
-            tarefas.append(self._memory.append(outcome.conversation_id, turnos))
-        for resultado in await asyncio.gather(*tarefas, return_exceptions=True):
-            if isinstance(resultado, Exception):
-                log.error("chat_pos_resposta_falhou", exc_info=resultado)
+        # A auditoria não entra na fila da memória: nenhuma leitura espera por ela.
+        try:
+            await self._audit.record(outcome)
+        except Exception as exc:
+            log.error("chat_auditoria_falhou", exc_info=exc)
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
+    def _gravar_memoria(self, conversation_id: str, pergunta: str, result: AnswerResult) -> None:
+        anterior = self._memoria_pendente.get(conversation_id)
+        turnos = [
+            Turn(role="user", content=pergunta),
+            Turn(role="assistant", content=result.answer),
+        ]
+
+        async def gravar() -> None:
+            if anterior is not None:
+                await asyncio.gather(anterior, return_exceptions=True)  # ordem por conversa
+            try:
+                await self._memory.append(conversation_id, turnos)
+            except Exception as exc:
+                log.error("chat_memoria_falhou", exc_info=exc)
+
+        task = self._spawn(gravar())
+        self._memoria_pendente[conversation_id] = task
+
+        def esquecer(feita: asyncio.Task[None]) -> None:
+            if self._memoria_pendente.get(conversation_id) is feita:
+                del self._memoria_pendente[conversation_id]
+
+        task.add_done_callback(esquecer)
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.ensure_future(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+        return task
 
     async def aclose(self, timeout_s: float = 5.0) -> None:
         """Espera a auditoria e a memória pendentes (shutdown)."""
