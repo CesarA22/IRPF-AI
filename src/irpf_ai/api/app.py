@@ -54,7 +54,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     memory = app.state.chat_memory or RedisConversationMemory(
         app.state.redis, max_turns=settings.chat_memory_turns, ttl_s=settings.chat_memory_ttl_s
     )
-    audit = app.state.chat_audit or PostgresChatAudit(app.state.db)
+    chave = settings.pseudonimo_key
+    audit = app.state.chat_audit or PostgresChatAudit(
+        app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
+    )
     app.state.chat = _chat_service(settings, agente, memory, audit)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)

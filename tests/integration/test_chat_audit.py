@@ -79,7 +79,7 @@ def test_gravar_e_idempotente_por_request_id(banco_limpo: Settings) -> None:
     async def gravar() -> None:
         engine = create_async_engine(banco_limpo.database_url_async)
         try:
-            auditoria = PostgresChatAudit(engine)
+            auditoria = PostgresChatAudit(engine, sanitize=lambda texto: texto)
             await auditoria.record(_outcome("req-1"))
             await auditoria.record(_outcome("req-1"))  # repetição não duplica nem falha
         finally:
