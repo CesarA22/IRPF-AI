@@ -41,6 +41,8 @@ class Unidade(BaseModel):
     hash_origem: str
     metodo: MetodoExtracao
     pendente_visao: bool = False
+    # identificador_no_slide (revisão humana), sem_visao ou falha_visao
+    motivo_pendencia: str | None = None
 
     @property
     def hash_texto(self) -> str:
