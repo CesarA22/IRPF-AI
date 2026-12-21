@@ -18,6 +18,7 @@ from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings
+from tests.conftest import liberar_sessao
 
 pytestmark = pytest.mark.integration
 
@@ -121,7 +122,8 @@ class _Gravador:
 @pytest.fixture
 def cliente(integration_settings: Settings) -> Iterator[tuple[TestClient, _Gravador]]:
     agente = _Gravador()
-    with TestClient(create_app(integration_settings, answer_agent=agente)) as client:
+    app = liberar_sessao(create_app(integration_settings, answer_agent=agente))
+    with TestClient(app) as client:
         yield client, agente
 
 

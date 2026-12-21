@@ -4,6 +4,7 @@
 `SecretStr`, então nunca aparecem em `repr`, logs ou tracebacks por acidente.
 """
 
+import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -18,7 +19,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AppEnv = Literal["local", "test", "development", "staging", "production"]
 
@@ -132,6 +133,16 @@ class Settings(BaseSettings):
     agent_cache_enabled: bool = True
     agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
 
+    # --- sessão do usuário único da PoC (#59) e CORS
+    # Sem APP_USER/APP_PASSWORD, o login fica desligado (sempre 401).
+    app_user: str | None = None
+    app_password: SecretStr | None = None
+    session_ttl_s: int = Field(default=12 * 3600, gt=0)  # expiração deslizante
+    login_max_falhas: int = Field(default=5, gt=0)  # por IP, dentro da janela
+    login_janela_s: int = Field(default=60, gt=0)
+    # Origens do serviço `web` (vírgula ou JSON). Vazio: sem CORS (o web faz proxy).
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None
@@ -161,6 +172,16 @@ class Settings(BaseSettings):
             msg = "ANSWER_AGENT=stub só é permitido com APP_ENV local ou test"
             raise ValueError(msg)
         return self
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _origens(cls, value: object) -> object:
+        if isinstance(value, str):
+            texto = value.strip()
+            if texto.startswith("["):
+                return json.loads(texto)
+            return [origem.strip() for origem in texto.split(",") if origem.strip()]
+        return value
 
     @model_validator(mode="after")
     def _prazo_do_agente_cabe_no_timeout(self) -> Self:
