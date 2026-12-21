@@ -166,7 +166,8 @@ def test_mesmo_x_request_id_em_duas_perguntas_gera_duas_linhas(postgres_isolado:
             assert resposta.status_code == 200
         linhas = _esperar_linhas(
             postgres_isolado,
-            "SELECT question FROM chat_audit WHERE request_id = 'req-repetido' ORDER BY id",
+            # As gravações são assíncronas: a ordem de chegada não é garantida.
+            "SELECT question FROM chat_audit WHERE request_id = 'req-repetido' ORDER BY question",
             {},
             2,
         )
