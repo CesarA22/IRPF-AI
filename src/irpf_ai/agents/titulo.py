@@ -1,21 +1,29 @@
 """Título automático da conversa pelo assunto (#60).
 
-- `titulo_provisorio`: regra determinística, sem LLM. Palavras-chave da 1ª pergunta já
-  pseudonimizada (até 6), sem tokens de CPF, números de documento nem palavras vazias.
-  Serve enquanto o LLM não responde (ou está sem crédito) e é marcado como provisório.
+O título é montado (ou aceito) por LISTA PERMITIDA: só palavras do léxico de assunto do IRPF
+(`titulo_lexico.yaml`), conectivos e códigos permitidos (dossiê CT-001, verificação V04,
+tipos TI-/TD-, ano). Nome de pessoa, telefone, e-mail e número de documento não têm formato
+fixo para um filtro reconhecer; com a lista permitida eles ficam de fora por construção. O
+texto completo ainda passa por uma checagem conservadora antes de sair.
+
+- `titulo_provisorio`: regra determinística, sem LLM. Termos de assunto da 1ª pergunta, até 6;
+  sem nenhum, "Nova conversa". Marcado como provisório.
 - `gerar_titulo`: modelo rápido via gateway, prompt versionado e `reasoning_effort="none"`.
-  No 3º turno, só troca se o assunto mudou. Título inválido (tamanho, PII) é descartado.
+  Título fora da lista permitida é descartado. No 3º turno, só troca se o assunto mudou.
   Erro do LLM (inclusive `LLMQuotaError`) nunca sobe: cai no provisório ou mantém o atual.
 - Título manual (renomeado pelo usuário) nunca é sobrescrito: `gerar_titulo` devolve None.
 
-Quem guarda o título e emite o evento SSE `title` é o chat (#59/#6); aqui só se decide o texto.
+Quem guarda o título e emite o evento SSE `title` é o chat (#59); aqui só se decide o texto.
 """
 
 import re
 import unicodedata
 from collections.abc import Sequence
+from functools import cache
+from pathlib import Path
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from irpf_ai.core.logging import get_logger
@@ -28,89 +36,22 @@ PROMPT_TITULO = ("agente.titulo", "v1")
 MIN_PALAVRAS, MAX_PALAVRAS, MAX_CARACTERES = 3, 6, 60
 TITULO_VAZIO = "Nova conversa"
 
-# Palavras sem conteúdo para um título: interrogativos, artigos, preposições e verbos
-# genéricos de pergunta. Comparação sem acento e em minúsculas.
-_VAZIAS = frozenset(
-    [
-        "a",
-        "o",
-        "as",
-        "os",
-        "um",
-        "uma",
-        "uns",
-        "umas",
-        "de",
-        "da",
-        "do",
-        "das",
-        "dos",
-        "em",
-        "na",
-        "no",
-        "nas",
-        "nos",
-        "para",
-        "por",
-        "pelo",
-        "pela",
-        "com",
-        "sem",
-        "e",
-        "ou",
-        "que",
-        "qual",
-        "quais",
-        "quem",
-        "como",
-        "quando",
-        "onde",
-        "quanto",
-        "quantos",
-        "quantas",
-        "porque",
-        "por",
-        "que",
-        "me",
-        "nos",
-        "se",
-        "ja",
-        "mais",
-        "menos",
-        "muito",
-        "sao",
-        "e",
-        "eh",
-        "esta",
-        "estao",
-        "existe",
-        "existem",
-        "tem",
-        "tenho",
-        "ha",
-        "sobre",
-        "ate",
-        "entre",
-        "diga",
-        "liste",
-        "mostre",
-        "mostra",
-        "quero",
-        "queria",
-        "pode",
-        "poderia",
-        "preciso",
-        "precisa",
-        "precisamos",
-        "favor",
-        "voce",
-        "vocês",
-        "voces",
-    ]
-)
+LEXICO = Path(__file__).with_name("titulo_lexico.yaml")
+
+# Códigos que podem aparecer: dossiê, verificação, tipo de item/documento e ano.
+_CODIGO = re.compile(r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|20)\d{2}")
+_NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
+_TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
+_PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
-_PALAVRA = re.compile(r"[\w][\w./-]*", re.UNICODE)
+_CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
+
+
+@cache
+def _lexico() -> tuple[frozenset[str], frozenset[str]]:
+    dados = yaml.safe_load(LEXICO.read_text(encoding="utf-8"))
+    return frozenset(dados["assunto"].split()), frozenset(dados["conectivos"].split())
 
 
 class Titulo(BaseModel):
@@ -132,38 +73,74 @@ def _sem_acento(palavra: str) -> str:
     return unicodedata.normalize("NFKD", palavra).encode("ascii", "ignore").decode().lower()
 
 
-def _seguro(texto: str) -> bool:
-    """Sem CPF em claro, sem pseudônimo e sem número com cara de documento."""
-    if _PSEUDONIMO.search(texto) or parece_documento(texto):
+def _codigo(token: str) -> str | None:
+    """O código normalizado (maiúsculas), se o token for um código permitido."""
+    maiusculo = token.upper()
+    return maiusculo if _CODIGO.fullmatch(maiusculo) else None
+
+
+def _texto_seguro(texto: str) -> bool:
+    """Checagem conservadora do título pronto: sem contato, pseudônimo, CPF ou documento.
+
+    Fora dos códigos permitidos, aceita no máximo um dígito (o "3" de "Top 3"): fragmentos de
+    telefone ou de CNPJ separado por espaços não passam nem somados.
+    """
+    if _CONTATO.search(texto) or _PSEUDONIMO.search(texto) or parece_documento(texto):
         return False
-    return pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") == 0
+    if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
+        return False
+    sem_codigos = _CODIGO.sub(" ", texto.upper())
+    return sum(ch.isdigit() for ch in sem_codigos) <= 1
+
+
+def _primeira_maiuscula(texto: str) -> str:
+    return texto[0].upper() + texto[1:]
 
 
 def titulo_provisorio(pergunta: str) -> Titulo:
-    """Palavras-chave da pergunta (já pseudonimizada), até 6, sem PII."""
-    limpa = _PSEUDONIMO.sub(" ", pergunta)
-    palavras = []
-    for palavra in _PALAVRA.findall(limpa):
-        palavra = palavra.strip("./-")
-        if not palavra or _sem_acento(palavra) in _VAZIAS or not _seguro(palavra):
+    """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
+    assunto, _ = _lexico()
+    termos: list[str] = []
+    for bruto in _TOKEN.findall(_PSEUDONIMO.sub(" ", pergunta)):
+        token = bruto.strip(_PONTUACAO_DE_BORDA + "-")
+        termo = _codigo(token) or (token if _sem_acento(token) in assunto else None)
+        if termo is None or termo.lower() in (t.lower() for t in termos):
             continue
-        palavras.append(palavra)
-        if len(palavras) == MAX_PALAVRAS:
+        termos.append(termo)
+        if len(termos) == MAX_PALAVRAS:
             break
-    texto = " ".join(palavras)[:MAX_CARACTERES].strip() or TITULO_VAZIO
-    texto = texto[0].upper() + texto[1:]
-    return Titulo(texto=texto, provisorio=True, origem="regra")
+    texto = " ".join(termos)[:MAX_CARACTERES].strip()
+    if not texto or not _texto_seguro(texto):
+        texto = TITULO_VAZIO
+    return Titulo(texto=_primeira_maiuscula(texto), provisorio=True, origem="regra")
 
 
 def validar(titulo: str) -> str | None:
-    """Título do LLM normalizado, ou None se não serve (tamanho ou PII)."""
-    texto = " ".join(titulo.strip().strip("\"'“”.").split())
+    """Título do LLM normalizado, ou None se não serve.
+
+    Cada palavra tem de ser do léxico de assunto, conectivo, código permitido ou um único
+    número pequeno; 3 a 6 palavras com ao menos uma de assunto; texto completo seguro.
+    """
+    assunto, conectivos = _lexico()
+    texto = " ".join(titulo.strip().strip(_PONTUACAO_DE_BORDA).split())
     palavras = texto.split()
     if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS) or len(texto) > MAX_CARACTERES:
         return None
-    if not _seguro(texto):
+    de_assunto, numeros = 0, 0
+    for palavra in palavras:
+        token = palavra.strip(_PONTUACAO_DE_BORDA)
+        normal = _sem_acento(token)
+        if normal in assunto:
+            de_assunto += 1
+        elif normal in conectivos or _codigo(token):
+            continue
+        elif _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
+            numeros += 1
+        else:
+            return None
+    if de_assunto == 0 or not _texto_seguro(texto):
         return None
-    return texto[0].upper() + texto[1:]
+    return _primeira_maiuscula(texto)
 
 
 def deve_gerar(turno: int, *, manual: bool) -> bool:

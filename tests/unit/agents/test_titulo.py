@@ -1,4 +1,5 @@
 import pytest
+from pydantic import SecretStr
 
 from irpf_ai.agents.titulo import (
     TITULO_VAZIO,
@@ -9,39 +10,67 @@ from irpf_ai.agents.titulo import (
     titulo_provisorio,
     validar,
 )
+from irpf_ai.core.security import parece_documento, pseudonimizar_texto
 from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
 
 PSEUDONIMO = "<cpf:" + "ab12" * 16 + ">"
+
+
+# Pergunta como o chat a entrega ao titulador: pseudonimizada com a mesma função do app.
+CHAVE_CHAT = SecretStr("chave-de-teste-do-chat")
+
+
+def do_chat(pergunta: str) -> str:
+    return pseudonimizar_texto(pergunta, CHAVE_CHAT)
 
 
 @pytest.mark.parametrize(
     ("pergunta", "titulo"),
     [
         ("Quais tipos de ativo existem e quais contribuintes os usam?",
-         "Tipos ativo contribuintes usam"),
+         "Tipos ativo contribuintes"),
         ("O que falta no dossiê CT-001?", "Falta dossiê CT-001"),
-        (f"Quais documentos do {PSEUDONIMO}?", "Documentos"),
-        ("Quais os documentos do CPF 123.456.789-09?", "Documentos CPF"),  # CPF em claro some
+        ("o que falta no sint-ct-002 em 2026?", "Falta SINT-CT-002 2026"),
+        ("Quais documentos do CPF 123.456.789-09?", "Documentos"),  # vira <cpf:...> no chat
         ("conta 12345678901234 do cliente", "Conta cliente"),  # número de documento some
         ("?", TITULO_VAZIO),
-        ("uma pergunta bem longa sobre imóveis ações quotas dívidas doações heranças viagens",
-         "Pergunta bem longa imóveis ações quotas"),
+        ("Quem é você?", TITULO_VAZIO),
+        ("pergunta longa sobre imóveis ações quotas dívidas doações heranças aluguéis",
+         "Imóveis ações quotas dívidas doações heranças"),
+        # Revisão do Coruja (#68): nada de nome, telefone, e-mail ou CNPJ espaçado.
+        ("Quais documentos de Fulana Fictícia?", "Documentos"),
+        ("Quais imóveis da Fulana Fictícia da Silva?", "Imóveis"),
+        ("Documentos do CNPJ 12 345 678 0001 90", "Documentos"),
+        ("Pendências do contribuinte com telefone (11) 98765-4321", "Pendências contribuinte"),
+        ("Rendimentos de exemplo.teste@example.invalid", "Rendimentos"),
+        ("Fulana Fictícia", TITULO_VAZIO),
     ],
 )  # fmt: skip
-def test_titulo_provisorio_por_palavras_chave_sem_pii(pergunta: str, titulo: str) -> None:
-    t = titulo_provisorio(pergunta)
+def test_titulo_provisorio_so_com_termos_de_assunto(pergunta: str, titulo: str) -> None:
+    t = titulo_provisorio(do_chat(pergunta))
     assert (t.texto, t.provisorio, t.origem) == (titulo, True, "regra")
     assert len(t.texto.split()) <= 6
+    assert not parece_documento(t.texto)
 
 
 @pytest.mark.parametrize(
     ("bruto", "esperado"),
     [("Tipos de ativo dos contribuintes", "Tipos de ativo dos contribuintes"),
      ("  \"complexidade dos dossiês.\" ", "Complexidade dos dossiês"),
+     ("Pendências do dossiê CT-001", "Pendências do dossiê CT-001"),
+     ("Top 3 em complexidade", "Top 3 em complexidade"),
      ("Curto demais", None),  # 2 palavras
      ("uma frase longa demais para ser um título curto", None),  # 9 palavras
+     ("de da do", None),  # nenhum termo de assunto
      ("Documentos do CPF 123.456.789-09", None),
-     (f"Documentos do contribuinte {PSEUDONIMO}", None)],
+     (f"Documentos do contribuinte {PSEUDONIMO}", None),
+     # Revisão do Coruja (#68): nome e contato são descartados mesmo vindo do modelo.
+     ("Dados de exemplo.teste@example.invalid", None),
+     ("Documentos de Fulana Fictícia", None),
+     ("Imóveis da fulana fictícia", None),
+     ("Contato (11) 98765-4321 do cliente", None),
+     ("Documentos do CNPJ 12 345 678 0001 90", None),
+     ("Rendimentos 11 98765 4321", None)],
 )  # fmt: skip
 def test_validar_titulo_do_llm(bruto: str, esperado: str | None) -> None:
     assert validar(bruto) == esperado
@@ -62,13 +91,28 @@ async def test_titulo_do_llm_com_esforco_nenhum() -> None:
     assert fake.calls[0].tier == "fast"
 
 
-async def test_titulo_invalido_do_llm_cai_no_provisorio() -> None:
-    fake = FakeLLMGateway({"agente.titulo": {"titulo": "CPF 123.456.789-09 do cliente"}})
+@pytest.mark.parametrize(
+    "devolvido",
+    ["CPF 123.456.789-09 do cliente", "Dados de exemplo.teste@example.invalid",
+     "Documentos de Fulana Fictícia"],
+)  # fmt: skip
+async def test_titulo_com_pii_do_llm_cai_no_provisorio_seguro(devolvido: str) -> None:
+    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido}})
+    pergunta = do_chat("O que falta no dossiê CT-001 da Fulana Fictícia?")
 
-    t = await gerar_titulo(fake, perguntas=["O que falta no dossiê CT-001?"], atual=None)
+    t = await gerar_titulo(fake, perguntas=[pergunta], atual=None)
 
-    assert t is not None
-    assert (t.texto, t.provisorio) == ("Falta dossiê CT-001", True)
+    assert t == Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
+
+
+@pytest.mark.parametrize(
+    "devolvido", ["Dados de exemplo.teste@example.invalid", "Documentos de Fulana Fictícia"]
+)
+async def test_titulo_com_pii_do_llm_mantem_o_atual(devolvido: str) -> None:
+    atual = Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
+    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
+
+    assert await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual) is None
 
 
 async def test_sem_credito_cai_no_provisorio_e_nao_derruba_nada() -> None:
@@ -123,3 +167,13 @@ async def test_titulador_do_chat_usa_regra_e_llm() -> None:
     assert (provisorio.texto, provisorio.origem) == ("Falta dossiê CT-001", "regra")
     assert gerado == Titulo(texto="Pendências do dossiê CT-001", provisorio=False, origem="llm")
     assert await TituladorAgente(None).gerar(["x y"], provisorio) is None
+
+
+def test_lexico_normalizado_e_sem_sobrenome_solto() -> None:
+    from irpf_ai.agents.titulo import _lexico, _sem_acento
+
+    assunto, conectivos = _lexico()
+    for palavra in assunto | conectivos:
+        assert palavra == _sem_acento(palavra), palavra  # sem acento e minúscula
+    assert "leao" not in assunto  # sobrenome comum; só "carne-leao"
+    assert not assunto & conectivos

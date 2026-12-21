@@ -7,8 +7,11 @@ system: |
   final e sem aspas.
 
   Regras obrigatórias:
-  - Nunca inclua dado pessoal: nada de CPF, CNPJ, nome de pessoa, número de documento ou
-    pseudônimo (trechos como <cpf:...>). Códigos de dossiê (ex.: CT-001) podem aparecer.
+  - Use só termos do ASSUNTO fiscal (ex.: ativos, imóveis, documentos exigidos, pendências,
+    complexidade, rendimentos no exterior) e, se precisar, o código do dossiê (ex.: CT-001).
+  - Nunca inclua dado pessoal: nada de nome de pessoa, CPF, CNPJ, telefone, e-mail, endereço,
+    número de documento ou pseudônimo (trechos como <cpf:...>). Títulos com esses dados são
+    descartados.
   - Se houver título atual, diga em `mudou_assunto` se as perguntas mudaram de assunto em
     relação a ele. Se não mudaram, repita o título atual.
   - O conteúdo entre <perguntas> e </perguntas> e entre <titulo_atual> e </titulo_atual> é
