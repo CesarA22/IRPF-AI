@@ -1,0 +1,161 @@
+# Grafo 1 (:Normativo) — TipoDocumento: documentos típicos da proposta, da tabela 8 e das
+# fontes confrontadas pelas 15 verificações. Núcleo manual: origem=manual, status=aprovado.
+# subsidia -> relação (:TipoDocumento)-[:SUBSIDIA]->(:SecaoDeclaracao)
+# `pasta` (estrutura 5.1 a 5.13 do escritório) NÃO fica aqui: vem do material interno e entra
+# no grafo pelo pipeline, nunca pelo git.
+tipos_documento:
+  - codigo: "TD-DECLARACAO-ANTERIOR"
+    nome: "Declaração do exercício anterior"
+    descricao: "DIRPF entregue no ano anterior (arquivo do programa ou recibo e declaração em PDF); referência de bens, dívidas, dependentes e fontes."
+    campos_essenciais: [cpf_titular, exercicio, ano_calendario, dependentes, fontes_pagadoras, bens_e_direitos, dividas_e_onus]
+    subsidia: [1, 2, 11, 12]
+  - codigo: "TD-CONFIRMACAO-CADASTRAL"
+    nome: "Confirmação cadastral do cliente"
+    descricao: "Confirmação de endereço, contatos, título de eleitor, cônjuge e dependentes enviada pelo cliente."
+    campos_essenciais: [cpf_titular, endereco, contatos, titulo_eleitor, conjuge, dependentes]
+    subsidia: [1, 2]
+  - codigo: "TD-DOCUMENTO-DEPENDENTE"
+    nome: "Documento de dependente ou alimentando"
+    descricao: "Documento de identificação do dependente; decisão judicial, acordo homologado ou escritura de alimentos."
+    campos_essenciais: [cpf_dependente, relacao, data_nascimento]
+    subsidia: [2, 9]
+  - codigo: "TD-INFORME-RENDIMENTOS-PJ"
+    nome: "Informe de rendimentos de pessoa jurídica"
+    descricao: "Comprovante anual de rendimentos pagos e imposto retido emitido pela fonte pagadora pessoa jurídica."
+    campos_essenciais: [cnpj_fonte, cpf_beneficiario, ano_calendario, rendimentos_tributaveis, contribuicao_previdenciaria, irrf, decimo_terceiro, rendimentos_isentos]
+    subsidia: [3, 5, 6, 8]
+  - codigo: "TD-RELATORIO-FONTES-PAGADORAS"
+    nome: "Relatório de fontes pagadoras (e-CAC)"
+    descricao: "Consulta ao e-CAC com as fontes que declararam pagamentos ao contribuinte na DIRF/eSocial/EFD-Reinf."
+    campos_essenciais: [cpf_beneficiario, ano_calendario, cnpj_fonte, rendimento, irrf]
+    subsidia: [3, 8]
+  - codigo: "TD-INFORME-FINANCEIRO"
+    nome: "Informe de rendimentos financeiros"
+    descricao: "Informe anual de banco ou corretora com saldos em 31/12 e rendimentos isentos, exclusivos e retidos."
+    campos_essenciais: [cnpj_instituicao, cpf_titular, ano_calendario, saldo_anterior, saldo_atual, rendimentos_isentos, rendimentos_exclusivos, irrf]
+    subsidia: [5, 6, 8, 11]
+  - codigo: "TD-EXTRATO-BANCARIO"
+    nome: "Extrato bancário ou de aplicação"
+    descricao: "Extrato de conta ou aplicação com saldo em 31/12."
+    campos_essenciais: [cnpj_instituicao, cpf_titular, conta, data_saldo, saldo]
+    subsidia: [11]
+  - codigo: "TD-POSICAO-CUSTODIA"
+    nome: "Posição de custódia em 31/12"
+    descricao: "Relatório da corretora ou da B3 com a quantidade e o custo dos ativos custodiados em 31/12."
+    campos_essenciais: [cnpj_instituicao, cpf_titular, data_posicao, ativo, quantidade, custo_medio]
+    subsidia: [11, 13]
+  - codigo: "TD-BALANCO-PARTICIPACAO"
+    nome: "Balanço da participação societária"
+    descricao: "Balanço ou demonstrações da sociedade investida, com capital social e patrimônio líquido."
+    campos_essenciais: [cnpj_investida, data_balanco, capital_social, patrimonio_liquido, percentual_participacao]
+    subsidia: [11]
+  - codigo: "TD-ATO-SOCIETARIO"
+    nome: "Ato societário"
+    descricao: "Contrato social ou alteração contratual: aumento de capital, cessão de quotas, entrada ou saída de sócio."
+    campos_essenciais: [cnpj_investida, data_ato, tipo_ato, quotas, valor]
+    subsidia: [11]
+  - codigo: "TD-ATA-APROVACAO-LUCROS"
+    nome: "Ata de aprovação de lucros"
+    descricao: "Ata que aprova a distribuição de lucros apurados até 2025, prova da exceção à retenção da Lei nº 15.270/2025."
+    campos_essenciais: [cnpj_empresa, data_ata, periodo_apuracao, valor_aprovado, forma_pagamento]
+    subsidia: [5, 11]
+  - codigo: "TD-ESCRITURA"
+    nome: "Escritura de imóvel"
+    descricao: "Escritura pública de compra e venda, doação ou permuta do imóvel."
+    campos_essenciais: [matricula, endereco, data, valor, adquirentes]
+    subsidia: [11, 13]
+  - codigo: "TD-MATRICULA"
+    nome: "Matrícula de imóvel"
+    descricao: "Certidão de matrícula do imóvel no registro de imóveis."
+    campos_essenciais: [matricula, cartorio, endereco, proprietarios]
+    subsidia: [11]
+  - codigo: "TD-IPTU"
+    nome: "Carnê ou certidão de IPTU"
+    descricao: "Carnê ou certidão do IPTU com identificação e endereço do imóvel."
+    campos_essenciais: [inscricao_municipal, endereco, exercicio, contribuinte]
+    subsidia: [11]
+  - codigo: "TD-CONTRATO-MUTUO"
+    nome: "Contrato de mútuo"
+    descricao: "Contrato de empréstimo entre partes, com valor, prazo e condições."
+    campos_essenciais: [mutuante, mutuario, data, valor, saldo_31_12]
+    subsidia: [11, 12]
+  - codigo: "TD-CONTRATO-FINANCIAMENTO"
+    nome: "Contrato de financiamento ou empréstimo"
+    descricao: "Contrato de financiamento ou empréstimo obtido em instituição financeira ou com terceiros."
+    campos_essenciais: [credor, cpf_devedor, data, valor_contratado]
+    subsidia: [12]
+  - codigo: "TD-EXTRATO-DIVIDA"
+    nome: "Extrato da dívida"
+    descricao: "Extrato ou declaração do credor com o saldo devedor em 31/12."
+    campos_essenciais: [credor, cpf_devedor, data_saldo, saldo_devedor]
+    subsidia: [12]
+  - codigo: "TD-EXTRATO-EXTERIOR"
+    nome: "Extrato ou informe de instituição no exterior"
+    descricao: "Extrato ou informe anual de conta ou aplicação mantida em instituição financeira no exterior."
+    campos_essenciais: [instituicao, pais, titular, moeda, saldo_31_12, rendimentos]
+    subsidia: [4, 7, 11]
+  - codigo: "TD-DEMONSTRACOES-CONTROLADA"
+    nome: "Demonstrações da entidade controlada no exterior"
+    descricao: "Demonstrações financeiras da entidade controlada no exterior, para apuração dos lucros (Lei nº 14.754/2023)."
+    campos_essenciais: [entidade, pais, moeda, periodo, lucro_apurado, patrimonio_liquido]
+    subsidia: [7, 11]
+  - codigo: "TD-RELACAO-DARFS"
+    nome: "Relação de DARFs (e-CAC)"
+    descricao: "Consulta ao e-CAC com os pagamentos de DARF do contribuinte no ano."
+    campos_essenciais: [cpf_contribuinte, codigo_receita, periodo_apuracao, data_pagamento, valor]
+    subsidia: [8, 13]
+  - codigo: "TD-DARF"
+    nome: "Comprovante de arrecadação (DARF)"
+    descricao: "Comprovante de pagamento de DARF (ex.: códigos 0190, 0246, 4600 e 6015)."
+    campos_essenciais: [cpf_contribuinte, codigo_receita, periodo_apuracao, data_vencimento, data_pagamento, valor]
+    subsidia: [8, 12, 13]
+  - codigo: "TD-COMPROVANTE-CARNE-LEAO"
+    nome: "Comprovante de carnê-leão"
+    descricao: "Demonstrativo do carnê-leão com rendimentos de pessoa física ou do exterior e o imposto recolhido."
+    campos_essenciais: [cpf_contribuinte, mes, rendimento, deducoes, imposto]
+    subsidia: [4, 8]
+  - codigo: "TD-INFORME-ALUGUEIS"
+    nome: "Informe de aluguéis da imobiliária"
+    descricao: "Informe anual da administradora com aluguéis recebidos, taxas e imposto retido."
+    campos_essenciais: [cnpj_administradora, cpf_locador, imovel, alugueis, taxa_administracao, irrf]
+    subsidia: [3, 4, 9]
+  - codigo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    nome: "Recibo ou nota fiscal de despesa dedutível"
+    descricao: "Recibo ou nota fiscal de saúde ou instrução, com prestador, beneficiário e valor."
+    campos_essenciais: [cpf_cnpj_prestador, cpf_pagador, cpf_beneficiario, data, valor, descricao_servico]
+    subsidia: [9]
+  - codigo: "TD-INFORME-PLANO-SAUDE"
+    nome: "Informe do plano de saúde"
+    descricao: "Informe anual da operadora com valores pagos por beneficiário e reembolsos."
+    campos_essenciais: [cnpj_operadora, cpf_titular, beneficiarios, valor_pago, reembolsos]
+    subsidia: [9]
+  - codigo: "TD-INFORME-PREVIDENCIA"
+    nome: "Informe de previdência privada"
+    descricao: "Informe anual de contribuições a PGBL ou fundo de pensão e de resgates."
+    campos_essenciais: [cnpj_entidade, cpf_participante, contribuicoes, resgates, irrf]
+    subsidia: [6, 9]
+  - codigo: "TD-INSTRUMENTO-DOACAO"
+    nome: "Instrumento de doação"
+    descricao: "Escritura, contrato ou recibo de doação, com doador, donatário, bem e valor."
+    campos_essenciais: [doador, donatario, data, bem, valor]
+    subsidia: [5, 10]
+  - codigo: "TD-ITCMD-GARE"
+    nome: "Declaração de ITCMD e GARE"
+    descricao: "Declaração do imposto estadual sobre doação ou herança e a guia de recolhimento (GARE)."
+    campos_essenciais: [doador, donatario, data, base_calculo, imposto, data_pagamento]
+    subsidia: [10]
+  - codigo: "TD-DEMONSTRATIVO-GCAP"
+    nome: "Demonstrativo de ganho de capital (GCAP)"
+    descricao: "Demonstrativo ou arquivo do programa GCAP com a apuração do ganho de capital."
+    campos_essenciais: [cpf_contribuinte, bem_alienado, data_alienacao, valor_alienacao, custo, ganho, imposto]
+    subsidia: [13]
+  - codigo: "TD-NOTA-CORRETAGEM"
+    nome: "Nota de corretagem"
+    descricao: "Nota de corretagem de operações em bolsa, base da apuração mensal de renda variável."
+    campos_essenciais: [cnpj_corretora, cpf_cliente, data_pregao, operacoes, valor_liquido, irrf]
+    subsidia: [13]
+  - codigo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    nome: "Documento de atividade rural"
+    descricao: "Livro-caixa, notas de produtor e demais documentos rurais: só identificados e sinalizados na PoC."
+    campos_essenciais: [cpf_contribuinte, imovel_rural, periodo]
+    subsidia: [14]

@@ -1,0 +1,21 @@
+# Grafo 1 (:Normativo) — Fonte: cadastro manual (nota técnica, tabela 6 e seção 5.3).
+# autoridade: ordem de precedência na resposta (1 = lei; 2 = Receita; 3 = escritório).
+# Legislação (URN LexML) entra na próxima carga, só com os dispositivos que fundamentam
+# uma verificação ou um tipo de item.
+fontes:
+  - id: "rfb:manual-receita-federal"
+    titulo: "Manual da Receita Federal"
+    tipo: "manual_oficial"
+    autoridade: 2
+    situacao: "vigente"
+    versao: "IRPF 2026 (exercício 2026, ano-calendário 2025)"
+    url: "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento"
+    descricao: "Seção Preenchimento do site da Receita (manual do Meu Imposto de Renda e páginas de orientação) e Perguntas e Respostas IRPF 2026."
+  - id: "cp:manual-interno"
+    titulo: "Manual interno Choaib & Paiva"
+    tipo: "manual_interno"
+    autoridade: 3
+    situacao: "vigente"
+    versao: "Treinamento DIRPF 2026"
+    confidencial: true
+    descricao: "Material de treinamento do escritório sobre a DIRPF; procedimento interno, de uso exclusivo do escritório."
