@@ -36,6 +36,7 @@ _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 _MENOS_COMPLEXO = re.compile(
     r"\b(menos complex\w*|menor(?:es)? complexidade|mais simples|menos complicad\w*)\b"
 )
+_SUPERLATIVO = re.compile(r"\b(mais|maior(?:es)?)\b")
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
     r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
@@ -120,6 +121,18 @@ def rotear(pergunta: str) -> Decisao | None:
 
     if re.search(r"\bsec(?:ao|oes)\b", texto):
         return Decisao("secoes", "secoes_da_declaracao")
+
+    # Ranking implícito, por último para não roubar as regras acima: "quem tem mais operações
+    # entre familiares?", "quais dossiês têm mais itens no exterior?", "maior volume
+    # patrimonial". Exige superlativo E um critério conhecido.
+    if _SUPERLATIVO.search(texto):
+        implicito = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)), None)
+        if implicito is not None:
+            params = {"criterio": implicito}
+            if top := _TOP.search(texto):
+                bruto = top.group(1)
+                params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
+            return Decisao("ranking_implicito", "ranking_complexidade", params)
     return None
 
 
