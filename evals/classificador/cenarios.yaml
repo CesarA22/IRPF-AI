@@ -198,7 +198,7 @@ cenarios:
     corpo: ["Contribuinte: {token}", "Rendimentos de pessoa física e do exterior", "Imposto devido"]
   - id: informe-alugueis
     tipo: TD-INFORME-ALUGUEIS
-    secoes: [4]
+    secoes: [4, 9]  # gabarito alterado (de [4]): ver o commit e a #112
     limite: "uso parcial: o titular é locador com locatários pessoas físicas"
     titulos: ["Informe anual de aluguéis", "Demonstrativo de rendimentos de locação"]
     corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Locatário: {outro}", "Aluguéis recebidos e taxa de administração"]
