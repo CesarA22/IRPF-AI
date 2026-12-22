@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any
 
 import pytest
@@ -315,7 +316,7 @@ async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Setti
     await ag.aguardar_segundo_plano()
 
     assert "**Resumo:**" not in r.answer
-    assert len(fake.calls) == 1  # reprovada na camada 1: o juiz nem é chamado
+    assert fake.calls_for("agente.juiz") == []  # reprovada na camada 1: o juiz nem é chamado
     assert all("1 lugar" not in v.decode() for v in redis.dados.values())
 
 
@@ -513,3 +514,127 @@ async def test_sonda_que_falha_reabre_e_a_seguinte_usa_o_cache_marcado(settings:
     assert not sonda.cache.hit  # a sonda recalculou (e falhou)
     assert seguinte.cache.hit  # reabriu pela pausa inteira: serve o marcado
     assert len(fake.calls) == 2
+
+
+# ------------------------------------------------- retentativa com feedback (#14, parte 2)
+
+
+def _sequencia(*geradas: ExplicacaoGerada) -> Any:
+    """Resposta do cliente falso que muda a cada chamada (a última se repete)."""
+    restantes = list(geradas)
+
+    def responder(_: Any) -> ExplicacaoGerada:
+        return restantes.pop(0) if len(restantes) > 1 else restantes[0]
+
+    return responder
+
+
+def _gerada(texto: str, fatos: list[int]) -> ExplicacaoGerada:
+    return ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto=texto, fatos=fatos)], abstencao=None)
+
+
+JUIZ_OK = {"vereditos": [{"indice": 0, "veredito": "sustentada"}]}
+
+
+async def test_retentativa_com_feedback_recupera_a_explicacao(settings: Settings) -> None:
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(_gerada("O imóvel aparece em 3 dossiês.", [2]),
+                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+        "agente.juiz": JUIZ_OK,
+    })  # fmt: skip
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    geracoes = fake.calls_for("agente.explicacao")
+    assert len(geracoes) == 2
+    assert geracoes[0].variables["feedback"] == "(nenhum)"
+    feedback = str(geracoes[1].variables["feedback"])
+    assert "número diferente" in feedback
+    assert "3 dossiês" in feedback  # o texto reprovado volta só ao MODELO
+    assert r.claims[0].origem == "llm"
+    assert any("retentativa" in (p.detalhe or "") for p in r.verification)
+    assert all("3 dossiês" not in (p.detalhe or "") for p in r.verification)  # nunca na trilha
+    assert "t2.e0.s" in r.confidence_components
+    assert r.usage.calls == 3  # geração, nova geração e juiz
+
+
+async def test_retentativa_que_falha_de_novo_omite_a_explicacao(settings: Settings) -> None:
+    fake = _fake("O imóvel aparece em 3 dossiês.", [2])
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    assert len(fake.calls_for("agente.explicacao")) == 2  # só UMA retentativa
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert any("nem depois da retentativa" in (p.detalhe or "") for p in r.verification)
+
+
+@pytest.mark.parametrize(
+    "primeira",
+    [ExplicacaoGerada(afirmacoes=[], abstencao="não dá"),  # o modelo se absteve
+     ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê.",
+                                                  fatos=[2]),
+                                  AfirmacaoGerada(texto="O imóvel aparece em 3 dossiês.",
+                                                  fatos=[2])],
+                      abstencao=None)],  # uma frase ficou
+)  # fmt: skip
+async def test_sem_retentativa_quando_abstem_ou_algo_ficou(
+    settings: Settings, primeira: ExplicacaoGerada
+) -> None:
+    fake = FakeLLMGateway({"agente.explicacao": primeira, "agente.juiz": JUIZ_OK})
+
+    await rodar(_agente(settings, fake), requisicao())
+
+    assert len(fake.calls_for("agente.explicacao")) == 1
+
+
+async def test_sem_retentativa_quando_falta_tempo(settings: Settings) -> None:
+    def lenta(_: Any) -> ExplicacaoGerada:
+        time.sleep(0.35)  # consome o folga: depois dela não cabem geração + juiz
+        return _gerada("O imóvel aparece em 3 dossiês.", [2])
+
+    fake = FakeLLMGateway({"agente.explicacao": lenta, "agente.juiz": JUIZ_OK})
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao(prazo_s=4.5)))
+
+    assert len(fake.calls_for("agente.explicacao")) == 1
+    assert any("não havia tempo para uma retentativa" in (p.detalhe or "")
+               for p in r.verification)  # fmt: skip
+
+
+async def test_frase_com_cpf_nao_volta_nem_ao_modelo(settings: Settings) -> None:
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(_gerada("O titular 529.982.247-25 tem 1 item.", [2]),
+                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+        "agente.juiz": JUIZ_OK,
+    })  # fmt: skip
+
+    await rodar(_agente(settings, fake), requisicao())
+
+    feedback = str(fake.calls_for("agente.explicacao")[1].variables["feedback"])
+    assert _sem_cpf(feedback)
+    assert "dado pessoal" in feedback
+
+
+# ------------------------------------------------------ overhead da camada 1 (meta < 50 ms)
+
+
+async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> None:
+    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    assert 0 <= r.latency_ms["camada_1_explicacao"] < 50
+
+
+def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
+    fatos = [_fato(f"«Tipo {i}» (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
+                   "Consulta:1", f"Dossie:SINT-CT-{i:03d}") for i in range(1, 301)]  # fmt: skip
+    frases = [AfirmacaoGerada(texto=f"O tipo {i} tem {i} itens.", fatos=[i]) for i in (1, 150, 300)]
+
+    inicio = time.perf_counter()
+    for _ in range(10):
+        for frase in frases:
+            checar_camada_1(frase, fatos)
+    media_ms = (time.perf_counter() - inicio) * 1000 / 10
+
+    assert media_ms < 50

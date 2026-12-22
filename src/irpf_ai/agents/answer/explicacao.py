@@ -17,6 +17,10 @@ frase são as desses fatos (montadas em código, nunca escritas pelo modelo). Ve
    `nao_sustentada`).
 3. **Score:** só fica a frase `sustentada` (s = 0,9; p = 0,9 se apontar fato proposto) com
    s·p no limiar do agente ou acima. As demais saem; os fatos ficam.
+4. **Retentativa:** se NENHUMA frase ficou (e o modelo não se absteve), uma nova geração com o
+   feedback do verificador (frase reprovada + motivo neutro), se ainda houver tempo para gerar
+   e julgar. Persistindo, a explicação é omitida com o motivo na trilha (a "abstenção" da prosa:
+   os fatos verificados seguem). O texto reprovado só volta ao MODELO, nunca à trilha.
 
 A trilha nunca copia texto do modelo (nem a frase reprovada, nem a justificativa do juiz, nem
 o motivo de abstenção): os diagnósticos são neutros, sem valores. As chamadas não usam o cache
@@ -27,6 +31,7 @@ crédito), a resposta segue só com os fatos, e a trilha diz por quê.
 """
 
 import re
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -41,7 +46,7 @@ from irpf_ai.llm import LLMError, LLMGateway, Usage, load_prompt, track_usage
 
 log = get_logger("irpf_ai.agents.answer")
 
-PROMPT_EXPLICACAO = ("agente.explicacao", "v1")
+PROMPT_EXPLICACAO = ("agente.explicacao", "v2")
 PROMPT_JUIZ = ("agente.juiz", "v1")
 PROMPT_VERSIONS = {PROMPT_EXPLICACAO[0]: PROMPT_EXPLICACAO[1], PROMPT_JUIZ[0]: PROMPT_JUIZ[1]}
 
@@ -114,6 +119,14 @@ class ResultadoExplicacao:
     # marcada e é recalculada quando o LLM voltar.
     transitoria: bool = False
     erro: type[LLMError] | None = None  # erro do LLM, para o disjuntor do agente
+    tentativas: int = 0
+    camada_1_ms: float = 0.0  # tempo da conferência em código da prosa (meta: < 50 ms)
+
+
+@dataclass(frozen=True)
+class _Reprovada:
+    afirmacao: "AfirmacaoGerada"
+    motivo: str  # neutro (sem valores)
 
 
 @dataclass(frozen=True)
@@ -220,15 +233,41 @@ async def explicar(
         resultado.transitoria = True
         return resultado
     resultado.prompt_versions = dict(PROMPT_VERSIONS)
+    feedback = "(nenhum)"
     with track_usage() as uso:
         try:
-            gerada = await _gerar(gateway, pergunta, fatos, restante_s)
-            candidatas = _camada_1(gerada, fatos, resultado)
-            if candidatas and restante_s() >= ORCAMENTO_JUIZ_S:
-                await _camada_2(gateway, candidatas, fatos, restante_s, limiar, resultado)
-            elif candidatas:
-                resultado.passos.append(omitida("sem tempo para o juiz conferir o sentido"))
-                resultado.transitoria = True
+            for tentativa in (1, 2):
+                resultado.tentativas = tentativa
+                rotulo = "frase" if tentativa == 1 else "tentativa 2, frase"
+                gerada = await _gerar(gateway, pergunta, fatos, restante_s, feedback)
+                inicio = time.perf_counter()
+                candidatas, reprovadas = _camada_1(gerada, fatos, resultado, rotulo)
+                resultado.camada_1_ms += (time.perf_counter() - inicio) * 1000
+                if candidatas and restante_s() >= ORCAMENTO_JUIZ_S:
+                    reprovadas += await _camada_2(
+                        gateway, candidatas, fatos, restante_s, limiar, resultado, rotulo
+                    )
+                elif candidatas:
+                    resultado.passos.append(omitida("sem tempo para o juiz conferir o sentido"))
+                    resultado.transitoria = True
+                    break
+                sem_tempo = restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
+                if resultado.claims or not gerada.afirmacoes or tentativa == 2 or sem_tempo:
+                    if not resultado.claims and gerada.afirmacoes:
+                        motivo = "nenhuma frase passou na verificação"
+                        if tentativa == 1:
+                            motivo += " e não havia tempo para uma retentativa"
+                        else:
+                            motivo += ", nem depois da retentativa com o feedback"
+                        resultado.passos.append(omitida(motivo))
+                    break
+                feedback = _feedback(reprovadas)
+                resultado.passos.append(
+                    VerificationStep(
+                        camada=2, regra="explicacao", ok=True,
+                        detalhe="retentativa da explicação com o feedback do verificador",
+                    )
+                )  # fmt: skip
         except LLMError as exc:
             log.warning("explicacao_indisponivel", error_type=type(exc).__name__)
             resultado.erro = type(exc)
@@ -240,12 +279,30 @@ async def explicar(
     return resultado
 
 
+def _feedback(reprovadas: Sequence[_Reprovada]) -> str:
+    """Para o MODELO (nunca para a trilha): a frase que ele escreveu e o motivo neutro."""
+    return "\n".join(
+        f"- frase reprovada: {_texto_para_o_modelo(r)}: {r.motivo}" for r in reprovadas
+    )
+
+
+def _texto_para_o_modelo(reprovada: _Reprovada) -> str:
+    """A frase com dado pessoal não volta nem ao modelo."""
+    if "dado pessoal" in reprovada.motivo:
+        return "(frase omitida por conter dado pessoal)"
+    return f"{reprovada.afirmacao.texto[:300]!r} (fatos {reprovada.afirmacao.fatos})"
+
+
 async def _gerar(
-    gateway: LLMGateway, pergunta: str, fatos: Sequence[ClaimOut], restante_s: Callable[[], float]
+    gateway: LLMGateway,
+    pergunta: str,
+    fatos: Sequence[ClaimOut],
+    restante_s: Callable[[], float],
+    feedback: str,
 ) -> ExplicacaoGerada:
     gerado = await gateway.generate_structured(
         prompt=load_prompt(*PROMPT_EXPLICACAO),
-        variables={"pergunta": pergunta, "fatos": _fatos_numerados(fatos)},
+        variables={"pergunta": pergunta, "fatos": _fatos_numerados(fatos), "feedback": feedback},
         schema=ExplicacaoGerada,
         tier="fast",
         max_output_tokens=600,
@@ -256,24 +313,26 @@ async def _gerar(
 
 
 def _camada_1(
-    gerada: ExplicacaoGerada, fatos: Sequence[ClaimOut], resultado: ResultadoExplicacao
-) -> list[AfirmacaoGerada]:
+    gerada: ExplicacaoGerada, fatos: Sequence[ClaimOut], resultado: ResultadoExplicacao, rotulo: str
+) -> tuple[list[AfirmacaoGerada], list[_Reprovada]]:
     if not gerada.afirmacoes:
         resultado.passos.append(omitida("o modelo se absteve: os fatos não bastavam"))
-        return []
-    aprovadas = []
+        return [], []
+    aprovadas, reprovadas = [], []
     for i, afirmacao in enumerate(gerada.afirmacoes):
         problemas = checar_camada_1(afirmacao, fatos)
         resultado.passos.append(
             VerificationStep(
                 camada=1, regra="prosa_valores_e_citacoes", ok=not problemas,
-                detalhe=f"frase {i + 1} da explicação"
+                detalhe=f"{rotulo} {i + 1} da explicação"
                 + (f": {'; '.join(problemas)}" if problemas else ""),
             )
         )  # fmt: skip
-        if not problemas:
+        if problemas:
+            reprovadas.append(_Reprovada(afirmacao, "; ".join(problemas)))
+        else:
             aprovadas.append(afirmacao)
-    return aprovadas
+    return aprovadas, reprovadas
 
 
 async def _camada_2(
@@ -283,7 +342,9 @@ async def _camada_2(
     restante_s: Callable[[], float],
     limiar: float,
     resultado: ResultadoExplicacao,
-) -> None:
+    rotulo: str,
+) -> list[_Reprovada]:
+    reprovadas: list[_Reprovada] = []
     linhas = []
     for i, afirmacao in enumerate(candidatas):
         evidencia = " || ".join(fatos[n - 1].texto for n in dict.fromkeys(afirmacao.fatos))
@@ -307,15 +368,20 @@ async def _camada_2(
         p = P_PROPOSTO if proposto else 1.0
         confianca = round(s * p, 4)
         ok = decisao == "sustentada" and confianca >= limiar
-        detalhe = f"frase {i + 1}: {decisao}" + ("" if i in por_indice else " (sem veredito)")
+        detalhe = f"{rotulo} {i + 1}: {decisao}" + ("" if i in por_indice else " (sem veredito)")
         if decisao == "sustentada" and not ok:
             detalhe += f"; confiança {confianca:.2f} abaixo do limiar {limiar:.2f}"
         resultado.passos.append(VerificationStep(camada=2, regra="juiz", ok=ok, detalhe=detalhe))
         if not ok:
+            motivo = f"o juiz achou o sentido {decisao.replace('_', ' ')}"
+            if decisao == "sustentada":
+                motivo = "confiança abaixo do limiar"
+            reprovadas.append(_Reprovada(afirmacao, motivo))
             continue
         # Só a frase que fica entra nos componentes do score (o resto não pesa no mínimo).
-        resultado.componentes[f"e{i}.s"] = s
-        resultado.componentes[f"e{i}.p"] = p
+        prefixo = "" if resultado.tentativas <= 1 else f"t{resultado.tentativas}."
+        resultado.componentes[f"{prefixo}e{i}.s"] = s
+        resultado.componentes[f"{prefixo}e{i}.p"] = p
         citacoes = [r for f in apontados for r in f.citacoes]
         resultado.claims.append(
             ClaimOut(
@@ -324,6 +390,7 @@ async def _camada_2(
                 sinalizacoes=["proposto"] if proposto else [],
             )
         )  # fmt: skip
+    return reprovadas
 
 
 def omitida(motivo: str) -> VerificationStep:

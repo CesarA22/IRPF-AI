@@ -275,6 +275,7 @@ class AgenteRespostas:
                         erro=explicacao.erro if explicacao is not None else None,
                     )
                 t = marcar("explicacao", t)
+                latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
                 com_prosa = [*explicacao.claims, *claims]
