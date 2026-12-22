@@ -152,7 +152,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             if dossies:
                 n_itens, n_dossies = inteiro(r["n_itens"]), len(dossies)
                 texto = (
-                    f"«{nome}» ({codigo}): {plural(n_itens, 'item', 'itens')} em "
+                    f"“{nome}” ({codigo}): {plural(n_itens, 'item', 'itens')} em "
                     f"{plural(n_dossies, 'dossiê', 'dossiês')}: {nomes(dossies)}."
                 )
                 valores += [
@@ -166,7 +166,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
                     for d in dossies[:MAX_NOMES]
                 ]
             else:
-                texto = f"«{nome}» ({codigo}): nenhum dossiê usa este tipo."
+                texto = f"“{nome}” ({codigo}): nenhum dossiê usa este tipo."
             citacoes = [c, entidade] + [f"Dossie:{d}" for d in dossies[:MAX_NOMES]]
             sinais = sinal(r["status"]) + ([REFS_TRUNCADAS] if r["refs_truncadas"] else [])
             fatos.append(Fato(texto=texto, citacoes=citacoes, valores=valores, sinalizacoes=sinais))
@@ -273,7 +273,7 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             )
             nome_criterio = "score ponderado"
         else:
-            definicao = f"Critério «{criterio.nome}»: {criterio.descricao}"
+            definicao = f"Critério “{criterio.nome}”: {criterio.descricao}"
             nome_criterio = criterio.nome
         fatos = [Fato(texto=definicao, citacoes=[c])]
         colunas = ["Posição", "Dossiê", "Titular"]

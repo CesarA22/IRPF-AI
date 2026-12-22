@@ -102,7 +102,7 @@ class DocumentosExigidos(Ferramenta[ParamsDocumentos]):
         )
         if not linhas:
             motivo = (
-                f"nenhum tipo de item da ontologia corresponde a «{termo}»"
+                f"nenhum tipo de item da ontologia corresponde a “{termo}”"
                 if termo
                 else "a ontologia não tem exigências de documento"
             )
@@ -126,7 +126,7 @@ class DocumentosExigidos(Ferramenta[ParamsDocumentos]):
             entidade = f"TipoItem:{codigo}"
             fatos.append(
                 Fato(
-                    texto=f"Para «{txt(primeira['tipo'])}» ({codigo}){se} {exigencia}.",
+                    texto=f"Para “{txt(primeira['tipo'])}” ({codigo}){se} {exigencia}.",
                     citacoes=[c, entidade, *(f"TipoDocumento:{linhas[i]['documento_codigo']}"
                                              for i in indices)],
                     valores=[valor_citado(c, indices[0], "tipo_codigo", codigo, "codigo", entidade)]
@@ -223,7 +223,7 @@ class ListarSecoes(Ferramenta[ParamsVazio]):
             entidade = f"SecaoDeclaracao:{numero}"
             fora = "" if r["em_escopo"] is not False else " (fora do escopo da PoC)"
             texto = (
-                f"Seção {numero}, «{nome}»{fora}: subsidiada por "
+                f"Seção {numero}, “{nome}”{fora}: subsidiada por "
                 f"{plural(len(docs), 'tipo de documento', 'tipos de documento')}"
             )
             texto += f"; nela se declaram {nomes(rotular(itens))}." if itens else "."
@@ -310,7 +310,7 @@ class ListarVerificacoes(Ferramenta[ParamsVerificacoes]):
             entidade = f"Verificacao:{codigo}"
             fatos.append(
                 Fato(
-                    texto=f"{codigo} ({txt(r['tipo'])}), «{txt(r['nome'])}»: {txt(r['regra'])}",
+                    texto=f"{codigo} ({txt(r['tipo'])}), “{txt(r['nome'])}”: {txt(r['regra'])}",
                     citacoes=[c, entidade],
                     valores=[valor_citado(c, n, "codigo", codigo, "codigo", entidade)],
                     sinalizacoes=sinal(r["status"], *(a["status"]
@@ -412,7 +412,7 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
         entidade = f"Verificacao:{params.codigo}"
         fatos = [
             Fato(
-                texto=f"{params.codigo} ({txt(r['tipo'])}), «{txt(r['nome'])}»: {txt(r['regra'])}",
+                texto=f"{params.codigo} ({txt(r['tipo'])}), “{txt(r['nome'])}”: {txt(r['regra'])}",
                 citacoes=[c, entidade],
                 valores=[valor_citado(c, 0, "codigo", params.codigo, "codigo", entidade)],
                 sinalizacoes=sinal(r["status"]),
