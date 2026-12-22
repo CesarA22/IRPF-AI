@@ -61,14 +61,14 @@ class RegraTipo:
 class Achado:
     evidencia: Evidencia
     secoes: tuple[int, ...] | None
-    ordem: int = 0  # índice, no cabeçalho, da linha onde o título começa (0 = a primeira)
 
 
 @dataclass(frozen=True)
 class Regras:
     versao: str
-    linhas_cabecalho: int
+    linhas_cabecalho: int  # alcance das exclusões
     tipos: tuple[RegraTipo, ...]
+    linhas_titulo: int = 12  # alcance dos títulos: o topo do documento
 
 
 @dataclass(frozen=True)
@@ -127,7 +127,12 @@ def carregar(caminho: Path = REGRAS) -> Regras:
         )
         for codigo, regra in dados["tipos"].items()
     )
-    return Regras(str(dados["versao"]), int(dados["linhas_cabecalho"]), tipos)
+    return Regras(
+        str(dados["versao"]),
+        int(dados["linhas_cabecalho"]),
+        tipos,
+        int(dados["linhas_titulo"]),
+    )
 
 
 def cabecalho(paginas: tuple[str, ...], limite: int) -> list[LinhaCabecalho]:
@@ -157,24 +162,27 @@ def _linha_do_offset(linhas: list[LinhaCabecalho], offset: int) -> int:
 def candidatos(paginas: tuple[str, ...], regras: Regras | None = None) -> dict[str, Achado]:
     """``{codigo: achado}`` dos tipos cujo título casa e que nenhuma exclusão retira.
 
-    O cabeçalho é juntado por espaço, para valer o título quebrado em duas linhas. O achado
-    é a primeira regra do tipo que casa (página e linha do início do casamento).
+    O título vale só nas primeiras ``linhas_titulo`` linhas; a exclusão, em todo o cabeçalho
+    (``linhas_cabecalho``, mais linhas): a evidência contra o tipo vai mais longe que a a
+    favor. As linhas são juntadas por espaço, para valer o título quebrado em duas linhas. O
+    achado é a primeira regra do tipo que casa (página e linha do início do casamento).
     """
     regras = regras or carregar()
-    linhas = cabecalho(paginas, regras.linhas_cabecalho)
+    linhas = cabecalho(paginas, max(regras.linhas_cabecalho, regras.linhas_titulo))
     if not linhas:
         return {}
-    junto = " ".join(linha.texto for linha in linhas)
+    topo = linhas[: regras.linhas_titulo]
+    junto = " ".join(linha.texto for linha in linhas[: regras.linhas_cabecalho])
+    junto_topo = " ".join(linha.texto for linha in topo)
     achados: dict[str, Achado] = {}
     for tipo in regras.tipos:
         if any(e.search(junto) for e in tipo.exclui):
             continue
         for i, titulo in enumerate(tipo.titulos, start=1):
-            m = titulo.padrao.search(junto)
+            m = titulo.padrao.search(junto_topo)
             if m is not None:
-                ordem = _linha_do_offset(linhas, m.start())
-                onde = linhas[ordem]
+                onde = topo[_linha_do_offset(topo, m.start())]
                 evidencia = Evidencia(onde.pagina, onde.linha, f"{tipo.codigo}/titulo-{i}")
-                achados[tipo.codigo] = Achado(evidencia, titulo.secoes, ordem)
+                achados[tipo.codigo] = Achado(evidencia, titulo.secoes)
                 break
     return achados

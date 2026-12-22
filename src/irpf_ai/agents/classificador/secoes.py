@@ -72,15 +72,17 @@ def _darf_imposto_pago(campos: Campos) -> str | None:
     return None
 
 
-def _darf_dezembro_pago_depois(campos: Campos) -> str | None:
+def _darf_dezembro_pago_em_janeiro(campos: Campos) -> str | None:
+    """Período de dezembro pago em JANEIRO do ano seguinte (proposta Rev3, linha 12; a mesma
+    convenção do gabarito dos documentos sintéticos). Fevereiro em diante não conta."""
     periodo, pago = campos.get("periodo_apuracao"), campos.get("data_arrecadacao")
     if (
         isinstance(periodo, date)
         and isinstance(pago, date)
         and periodo.month == 12
-        and pago.year == periodo.year + 1
+        and (pago.year, pago.month) == (periodo.year + 1, 1)
     ):
-        return "período de dezembro pago no ano seguinte"
+        return "período de dezembro pago em janeiro do ano seguinte"
     return None
 
 
@@ -99,7 +101,7 @@ REGRAS: dict[str, dict[int, Regra]] = {
     },
     "TD-DARF": {
         8: _darf_imposto_pago,
-        12: _darf_dezembro_pago_depois,
+        12: _darf_dezembro_pago_em_janeiro,
         13: _darf_gcap_rv,
     },
 }
@@ -137,10 +139,14 @@ def refinar(
 _CODIGO_NO_TEXTO = re.compile(
     r"\b(?:COD(?:IGO)?(?: DA RECEITA)?|RECEITA)\s+(\d{4})\b|\b(\d{4})\s+(?:IRPF|CARNE LEAO)\b"
 )
-# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e uma data
-# de janeiro ("30 01 2026"): dezembro pago no ano seguinte.
+# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e a data
+# de PAGAMENTO em janeiro ("DATA DE ARRECADACAO 29 01 2026", "PAGO EM 30 01 2026"). Data de
+# janeiro sem rótulo de pagamento não conta: o vencimento do carnê-leão de dezembro cai em
+# janeiro mesmo quando o pagamento atrasa.
 _PA_DEZEMBRO = re.compile(r"\b(?:PA|PERIODO DE APURACAO)\s+(?:\d{2}\s+)?12\s+(\d{4})\b")
-_DATA_JANEIRO = re.compile(r"\b\d{2}\s+01\s+(\d{4})\b")
+_PAGO_EM_JANEIRO = re.compile(
+    r"\b(?:ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+EM)?\s+\d{2}\s+01\s+(\d{4})\b"
+)
 
 TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")
 
@@ -156,7 +162,7 @@ def refinar_por_texto(
     if not codigos:
         return subsidia, []
     anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
-    anos_jan = {int(a) for a in _DATA_JANEIRO.findall(texto_normalizado)}
+    anos_jan = {int(a) for a in _PAGO_EM_JANEIRO.findall(texto_normalizado)}
     evidencia = {
         8: "código de receita de carnê-leão ou imposto complementar no texto"
         if codigos & CODIGOS_IMPOSTO_PAGO
@@ -164,7 +170,7 @@ def refinar_por_texto(
         13: "código de receita de ganho de capital ou renda variável no texto"
         if codigos & CODIGOS_GCAP_RV
         else None,
-        12: "período de dezembro pago no ano seguinte, no texto"
+        12: "período de dezembro pago em janeiro do ano seguinte, no texto"
         if any(a + 1 in anos_jan for a in anos_pa)
         else None,
     }

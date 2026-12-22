@@ -241,6 +241,12 @@ def test_darf_de_dezembro_pago_em_janeiro_tambem_vai_para_a_12() -> None:
     assert _darf("4600", date(2025, 12, 31), date(2026, 1, 31)).secoes == (12, 13)
 
 
+def test_darf_de_dezembro_pago_depois_de_janeiro_nao_vai_para_a_12() -> None:
+    # Lince no #120: a 12 é só do período de dezembro pago em JANEIRO do ano seguinte.
+    assert _darf("0190", date(2025, 12, 31), date(2026, 2, 5)).secoes == (8,)
+    assert _darf("6015", date(2025, 12, 31), date(2026, 3, 10)).secoes == (13,)
+
+
 def test_darf_de_dezembro_pago_dois_anos_depois_nao_vai_para_a_12() -> None:
     c = _darf("4600", date(2023, 12, 31), date(2025, 1, 31))
     assert c.secoes == (13,)
@@ -428,16 +434,29 @@ def test_token_nao_estica_a_distancia_dos_padroes() -> None:
     assert c.secoes == (2, 9)
 
 
-def test_titulo_no_topo_vence_tipo_citado_no_corpo() -> None:
+def test_dois_tipos_no_cabecalho_abstem_mesmo_com_um_no_topo() -> None:
+    # Conservador: mais de um tipo é sempre abstenção, a posição não desempata.
     corpo = "\n".join(f"cláusula {n}" for n in range(6))
-    texto = (
+    c = _classificar(f"Contrato de financiamento imobiliário\n{corpo}\nCertidão de matrícula")
+    assert c.abstencao == AMBIGUO
+    assert c.candidatos == ("TD-CONTRATO-FINANCIAMENTO", "TD-MATRICULA")
+
+
+def test_matricula_citada_no_contrato_nao_e_candidata() -> None:
+    c = _classificar(
         "Contrato de financiamento imobiliário\n"
-        f"{corpo}\nimóvel da matrícula 12.345 do Registro de Imóveis da comarca"
+        "imóvel da matrícula 12.345 do Registro de Imóveis da comarca"
     )
-    c = _classificar(texto)
     assert c.tipo_codigo == "TD-CONTRATO-FINANCIAMENTO"
-    assert c.confianca == 0.8
-    assert any("outros tipos só casam mais abaixo" in f for f in c.justificativa)
+    assert c.confianca == 0.9
+
+
+def test_titulo_so_vale_nas_primeiras_linhas_e_a_exclusao_no_cabecalho_todo() -> None:
+    capa = "\n".join(f"linha {n}" for n in range(12))
+    assert _classificar(capa + "\nNota de corretagem").abstencao == SEM_REGRA
+    corpo = "\n".join(f"lançamento {n}" for n in range(12))
+    c = _classificar(f"Extrato de conta corrente\n{corpo}\nParcela do empréstimo")
+    assert c.tipo_codigo != "TD-EXTRATO-BANCARIO"  # a exclusão na linha 14 ainda vale
 
 
 def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
@@ -458,6 +477,17 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
             (8, 12),
         ),
         ("Documento de Arrecadação de Receitas Federais\nValor 4600,00", (8, 12, 13)),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025\n"
+            "Data de arrecadação 29/01/2026",
+            (8, 12),
+        ),
+        # o vencimento cai em janeiro, mas o pagamento foi em fevereiro: sem a 12
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025\n"
+            "Data de vencimento 30/01/2026\nPago em 10/02/2026",
+            (8,),
+        ),
     ],
 )
 def test_codigo_de_receita_no_texto_sem_extracao(texto: str, secoes: tuple[int, ...]) -> None:
@@ -478,6 +508,21 @@ def test_relacao_de_darfs_pelos_codigos_no_texto() -> None:
         ("Contrato particular de doação\nO donatário recolherá o ITCMD devido", "TD-ITCMD-GARE"),
         ("Demonstrativo de ganhos de capital\nPlataforma de criptoativos", "TD-POSICAO-CUSTODIA"),
         ("Certidão de nascimento\nMatrícula 000000 01 55 2025", "TD-MATRICULA"),
+        # campo do modelo da RFB, não título (Lince no #120)
+        (
+            "Recibo de pagamento de salário\nContribuições a entidades de previdência "
+            "complementar 100,00",
+            "TD-INFORME-PREVIDENCIA",
+        ),
+        (
+            "Cooperativa de crédito sintética\nInforme de rendimentos\n"
+            "Empréstimo: saldo devedor em 31/12/2025",
+            "TD-EXTRATO-DIVIDA",
+        ),
+        (
+            "Demonstrativo de apuração de ganhos de capital\nAlienação de participação societária",
+            "TD-BALANCO-PARTICIPACAO",
+        ),
     ],
 )
 def test_mencao_no_corpo_nao_vira_tipo(texto: str, nao_e: str) -> None:

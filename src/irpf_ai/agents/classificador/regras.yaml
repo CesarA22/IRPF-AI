@@ -1,16 +1,21 @@
 # Classificador primário (#92), camada 1: títulos de cada TipoDocumento.
 #
 # Os padrões valem sobre o CABEÇALHO normalizado, que é o seguinte:
-#   - as primeiras `linhas_cabecalho` linhas não vazias, em qualquer página;
+#   - as primeiras linhas não vazias, em qualquer página;
 #   - em maiúsculas e sem acento;
 #   - todo caractere que não é letra nem dígito vira espaço, e espaços repetidos viram um só.
 #   Exemplos: "CARNÊ-LEÃO" vira "CARNE LEAO"; "31/12" vira "31 12"; "Nº" vira "NO".
 #
-# Como o padrão vale:
-#   - `titulos`: um padrão que casa já indica o tipo. Na forma {padrao, secoes}, o título
-#     também restringe as seções a um subconjunto do SUBSIDIA (nunca acrescenta);
-#   - `exclui`: se um destes casa no cabeçalho, o tipo sai dos candidatos;
-#   - mais de um tipo restante é ambiguidade: abstenção com os candidatos, nunca escolha.
+# Como o padrão vale (conservador: na dúvida, abstenção):
+#   - `titulos`: um padrão que casa nas primeiras `linhas_titulo` linhas já indica o tipo. Na
+#     forma {padrao, secoes}, o título também restringe as seções a um subconjunto do
+#     SUBSIDIA (nunca acrescenta). Padrão de título é título: frase que o corpo de outro
+#     documento costuma citar ("matrícula nº ... do Registro de Imóveis", "saldo devedor em
+#     31/12", o campo de contribuições à previdência do informe de PJ) não entra;
+#   - `exclui`: se um destes casa nas `linhas_cabecalho` linhas (mais que as do título), o
+#     tipo sai dos candidatos;
+#   - mais de um tipo restante é ambiguidade: abstenção com os candidatos, nunca escolha,
+#     nem pela posição do título.
 #
 # `papeis`: o papel de um membro do dossiê (titular ou dependente) no documento restringe as
 # seções ao subconjunto que vale para ele (papel.py). `rotulos` casa no texto normalizado,
@@ -20,7 +25,8 @@
 #
 # Os padrões usam só termos genéricos e públicos dos documentos (modelos da RFB, de bancos e
 # cartórios). Nada aqui vem do material interno do escritório.
-versao: "regras-2"
+versao: "regras-3"
+linhas_titulo: 12
 linhas_cabecalho: 20
 tipos:
   TD-DECLARACAO-ANTERIOR:
@@ -108,7 +114,7 @@ tipos:
     titulos:
       - '\bBALANCO PATRIMONIAL\b'
       - '\bDEMONSTRACOES (FINANCEIRAS|CONTABEIS)\b'
-      - '\bPARTICIPACAO SOCIETARIA\b'
+      - '\b(DEMONSTRATIVO|DEMONSTRACAO|RELATORIO|POSICAO) (DA |DE )?PARTICIPACAO SOCIETARIA\b'
     exclui:
       - '\b(EXTERIOR|CONTROLADA|FINANCIAL STATEMENTS|BALANCE SHEET)\b'
   TD-ATO-SOCIETARIO:
@@ -142,7 +148,6 @@ tipos:
       - '\bMATRICULA\b.{0,60}\bCERTIDAO\b'
       - '\bCERTIDAO\b.{0,80}\bREGISTRO (GERAL )?DE IMOVEIS\b'
       - '\bREGISTRO (GERAL )?DE IMOVEIS\b.{0,200}\bMATRICULA\b'
-      - '\bMATRICULA\b.{0,200}\bREGISTRO (GERAL )?DE IMOVEIS\b'
     exclui:  # registro civil também tem matrícula; a escritura e o contrato a citam no corpo
       - '\b(CERTIDAO DE (NASCIMENTO|CASAMENTO|OBITO)|REGISTRO CIVIL)\b'
       - '\b(SAIBAM QUANTOS|TRASLADO|FORCA DE ESCRITURA)\b'
@@ -185,7 +190,6 @@ tipos:
       - '\bEXTRATO (DA |DO |DE )?(CONTA (DE |DO )?)?(DIVIDA|FINANCIAMENTO|EMPRESTIMO|SALDO DEVEDOR)S?\b'
       - '\bDECLARACAO DE SALDO (DE DIVIDA|DEVEDOR)\b'
       - '\bDEMONSTRATIVO\b.{0,40}\b(FINANCIAMENTO|EMPRESTIMO)\b'
-      - '\bSALDO DEVEDOR EM 31\b'
   TD-EXTRATO-EXTERIOR:
     titulos:
       - '\b(ACCOUNT|ANNUAL|PORTFOLIO|BROKERAGE|BANK|INVESTMENT) STATEMENT\b'
@@ -267,11 +271,10 @@ tipos:
       - '\bPLANO (INDIVIDUAL|FAMILIAR|COLETIVO|EMPRESARIAL)\b'
       - '\bANS \d'
   TD-INFORME-PREVIDENCIA:
-    # Exige o contexto de informe ou de contribuição: "Previdência" no nome da fonte
-    # pagadora de um informe de PJ não basta.
+    # Exige o contexto de informe: "Previdência" no nome da fonte pagadora de um informe de PJ
+    # não basta, nem o campo "Contribuições a entidades de previdência complementar" dele.
     titulos:
       - '\b(INFORME|DEMONSTRATIVO|EXTRATO|COMPROVANTE)\b.{0,60}\b(PREVIDENCIA (PRIVADA|COMPLEMENTAR)|PGBL|VGBL|FUNDO DE PENSAO)\b'
-      - '\bCONTRIBUICOES\b.{0,40}\b(PGBL|VGBL|PREVIDENCIA (PRIVADA|COMPLEMENTAR)|FUNDO DE PENSAO)\b'
       - '\b(ENTIDADE (FECHADA|ABERTA)|FUNDACAO) DE PREVIDENCIA\b'
       - '\bPLANO DE BENEFICIOS\b'
     exclui:  # benefício pago no modelo da RFB é rendimento de PJ (o informe de PJ)
