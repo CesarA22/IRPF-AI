@@ -75,6 +75,7 @@ def test_stdlib_tambem_e_mascarada(capsys: pytest.CaptureFixture[str]) -> None:
         "api_key",
         "openai_api_key",
         "pseudonimo_key",
+        "ingest_token",
         "authorization",
         "token",
         "access_token",

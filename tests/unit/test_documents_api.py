@@ -1,0 +1,164 @@
+"""POST /v1/documents (#5): autenticação por token de serviço e validação do contrato.
+
+O caminho feliz (Postgres e Neo4j reais) está em tests/integration/test_documentos.py.
+"""
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from irpf_ai.api.app import create_app
+from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_documento, pseudonimizar_texto
+
+TOKEN = "token-de-ingestao-de-teste-com-32-caracteres"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+CPF = "529.982.247-25"
+
+
+def documento(**mudancas: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "dossie_id": "CT-042",
+        "origem": "drive/CT-042/informe.pdf",
+        "hash_sha256": "ab" * 32,
+        "mime": "application/pdf",
+        "paginas": [{"numero": 1, "texto": "Informe", "confianca_ocr": 0.9}],
+    }
+    return base | mudancas
+
+
+@pytest.fixture
+def client(settings: Settings) -> Iterator[TestClient]:
+    com_token = settings.model_copy(
+        update={"ingest_token": SecretStr(TOKEN), "ingest_max_paginas": 3}
+    )
+    app = create_app(com_token, chat_memory=NoMemory(), chat_audit=NoAudit())
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def test_sem_ingest_token_no_ambiente_e_503(settings: Settings) -> None:
+    app = create_app(settings, chat_memory=NoMemory(), chat_audit=NoAudit())
+    with TestClient(app) as client:
+        resposta = client.post("/v1/documents", json=documento(), headers=AUTH)
+
+    assert resposta.status_code == 503
+    assert resposta.json()["error"]["code"] == "ingestao_indisponivel"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": "Bearer errado"},
+        {"Authorization": f"Basic {TOKEN}"},
+        {"Authorization": TOKEN},
+    ],
+    ids=["sem", "errado", "basic", "sem_esquema"],
+)
+def test_token_ausente_ou_errado_e_401(client: TestClient, headers: dict[str, str]) -> None:
+    resposta = client.post("/v1/documents", json=documento(), headers=headers)
+
+    assert resposta.status_code == 401
+    assert resposta.json()["error"]["code"] == "token_invalido"
+    assert resposta.headers["www-authenticate"] == "Bearer"
+    assert TOKEN not in resposta.text
+
+
+def test_sessao_do_usuario_nao_serve_para_ingestao(client: TestClient) -> None:
+    client.cookies.set("irpf_sessao", "qualquer")
+    resposta = client.post("/v1/documents", json=documento())
+
+    assert resposta.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "mudancas",
+    [
+        {"dossie_id": CPF.replace(".", "").replace("-", "")},  # CPF como id de dossiê
+        {"dossie_id": "CT-12345678901"},  # 11 dígitos seguidos: na dúvida, recusa
+        {"dossie_id": "SINT-CT-001"},  # reservado aos sintéticos
+        {"dossie_id": "sint-ct-001"},
+        {"dossie_id": "CT 042"},
+        {"hash_sha256": "z" * 64},
+        {"hash_sha256": "ab" * 31},
+        {"mime": "pdf"},
+        {"paginas": []},
+        {"paginas": [{"numero": 1, "texto": "a"}, {"numero": 1, "texto": "b"}]},
+        {"paginas": [{"numero": 0, "texto": "a"}]},
+        {"paginas": [{"numero": 1, "texto": "a", "confianca_ocr": 1.5}]},
+        {"paginas": [{"numero": 1, "texto": "a", "extra": 1}]},
+        {"metadados": {"grande": "x" * (33 * 1024)}},
+        {"campo_desconhecido": 1},
+        {"ano_calendario": 1999},
+    ],
+)
+def test_contrato_invalido_e_422(client: TestClient, mudancas: dict[str, Any]) -> None:
+    resposta = client.post("/v1/documents", json=documento(**mudancas), headers=AUTH)
+
+    assert resposta.status_code == 422
+    assert CPF.replace(".", "").replace("-", "") not in resposta.text
+
+
+def test_confianca_nan_e_422(client: TestClient) -> None:
+    corpo = (
+        '{"dossie_id": "CT-1", "origem": "a", "hash_sha256": "' + "ab" * 32 + '", '
+        '"mime": "application/pdf", "paginas": [{"numero": 1, "texto": "a", '
+        '"confianca_ocr": NaN}]}'
+    )
+    resposta = client.post(
+        "/v1/documents", content=corpo, headers=AUTH | {"Content-Type": "application/json"}
+    )
+
+    assert resposta.status_code == 422
+
+
+def test_paginas_acima_do_teto_do_ambiente_e_422(client: TestClient) -> None:
+    paginas = [{"numero": n, "texto": "p"} for n in range(1, 5)]  # teto do fixture: 3
+
+    resposta = client.post("/v1/documents", json=documento(paginas=paginas), headers=AUTH)
+
+    assert resposta.status_code == 422
+    assert resposta.json()["error"]["code"] == "paginas_demais"
+
+
+def test_openapi_declara_o_token_de_servico_e_o_exemplo(settings: Settings) -> None:
+    app = create_app(settings, chat_memory=NoMemory(), chat_audit=NoAudit())
+    esquema = app.openapi()
+
+    operacao = esquema["paths"]["/v1/documents"]["post"]
+    assert operacao["security"] == [{"ingestao": []}]
+    assert esquema["components"]["securitySchemes"]["ingestao"]["scheme"] == "bearer"
+    assert {"200", "202", "401", "409", "422", "503"} <= set(operacao["responses"])
+    exemplo = esquema["components"]["schemas"]["DocumentoIn"]["examples"][0]
+    assert exemplo["paginas"][0]["confianca_ocr"] == 0.97
+
+
+# --------------------------------------------- pseudonimização que preserva o texto
+
+
+def test_pseudonimizar_documento_preserva_o_texto_fora_do_cpf() -> None:
+    chave = SecretStr("c" * 32)
+    texto = f"Recibo nº 1º, área 10m², titular {CPF}; inválido 111.111.111-11"
+
+    saida = pseudonimizar_documento(texto, chave)
+
+    assert CPF not in saida
+    assert saida.startswith("Recibo nº 1º, área 10m², titular <cpf:")
+    assert saida.endswith("; inválido 111.111.111-11")
+    # O mesmo pseudônimo do chat e do grafo (HMAC do mesmo CPF).
+    assert pseudonimizar_texto(CPF, chave) in saida
+
+
+def test_pseudonimizar_documento_com_digitos_largos_cai_na_normalizacao() -> None:
+    chave = SecretStr("c" * 32)
+    largo = "CPF ５２９.９８２.２４７-２５ nº"  # noqa: RUF001 (dígitos de largura total, de propósito)
+
+    saida = pseudonimizar_documento(largo, chave)
+
+    assert saida == pseudonimizar_texto(largo, chave)
+    assert "<cpf:" in saida

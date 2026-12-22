@@ -154,6 +154,10 @@ class Settings(BaseSettings):
     # Origens do serviço `web` (vírgula ou JSON). Vazio: sem CORS (o web faz proxy).
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
+    # --- ingestão (#5): token de serviço do n8n. Sem ele, POST /v1/documents responde 503.
+    ingest_token: SecretStr | None = None
+    ingest_max_paginas: int = Field(default=2000, gt=0)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None
