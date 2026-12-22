@@ -227,7 +227,7 @@ async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
     )
     assert r.fatos[0].sinalizacoes == ["proposto"]
     assert {linha[1]: linha[3] for linha in r.tabelas[0].linhas}["TI-CRIPTOATIVO"] == "proposto"
-    assert "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in textos(r)
+    assert "“Imóvel” (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in textos(r)
     cripto = next(f for f in r.fatos if "TI-CRIPTOATIVO" in f.texto)
     assert cripto.sinalizacoes == ["proposto"]
     assert r.tabelas[0].linhas[0][:2] == [
@@ -284,7 +284,7 @@ async def test_documentos_exigidos_por_termo(leitor: Leitor) -> None:
     r = await rodar(leitor, "documentos_exigidos", tipo_item="imóveis")
 
     assert textos(r) == [
-        "Para «Imóvel» (TI-IMOVEL) basta um destes documentos (grupo G1): Escritura "
+        "Para “Imóvel” (TI-IMOVEL) basta um destes documentos (grupo G1): Escritura "
         "(TD-ESCRITURA), IPTU (TD-IPTU) e Matrícula (TD-MATRICULA)."
     ]
     assert r.fatos[0].sinalizacoes == ["proposto"]  # IPTU e a relação estão propostos
@@ -295,13 +295,13 @@ async def test_documentos_exigidos_por_termo(leitor: Leitor) -> None:
 
     nada = await rodar(leitor, "documentos_exigidos", tipo_item="barco")
     assert nada.vazio
-    assert nada.vazio_motivo == "nenhum tipo de item da ontologia corresponde a «barco»"
+    assert nada.vazio_motivo == "nenhum tipo de item da ontologia corresponde a “barco”"
 
 
 async def test_secoes_e_verificacoes(leitor: Leitor) -> None:
     secoes = await rodar(leitor, "secoes_da_declaracao")
     assert textos(secoes)[0] == (
-        "Seção 11, «Bens e direitos»: subsidiada por 1 tipo de documento; nela se declaram "
+        "Seção 11, “Bens e direitos”: subsidiada por 1 tipo de documento; nela se declaram "
         "TI-IMOVEL e TI-PARTICIPACAO-SOCIETARIA."
     )
     assert "(fora do escopo da PoC)" in textos(secoes)[2]
@@ -339,7 +339,7 @@ async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -
     # de IT-2 é condicional e fica fora.
     assert pendencias == [("IT-2", "G1"), ("IT-3", "G1"), ("IT-4", "G2")]
     assert textos(r)[0] == (
-        "No dossiê CT-001, o item «Quotas Beta Ltda.» (Participação societária) está sem "
+        "No dossiê CT-001, o item “Quotas Beta Ltda.” (Participação societária) está sem "
         "documento do grupo G1; aceitos: Balanço da participação (TD-BALANCO-PARTICIPACAO)."
     )
 
@@ -573,13 +573,13 @@ async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
     ("pergunta", "trecho"),
     [
         ("Quais tipos de ativo existem e quais contribuintes os usam?",
-         "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002."),
+         "“Imóvel” (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002."),
         ("Quais são os 2 contribuintes mais complexos por ativos e passivos?",
          "1º: CT-001 (Ana), com ativos e passivos igual a 4."),
         ("Quais documentos são exigidos para imóveis?", "basta um destes documentos (grupo G1)"),
         ("O que fundamenta a V4?", "Fundamenta V04: Art. 25 (Lei nº 9.250/1995), dispositivo."),
         ("O que falta no dossiê CT-001?", "está sem documento do grupo G2"),
-        ("Quais as seções da declaração?", "Seção 11, «Bens e direitos»"),
+        ("Quais as seções da declaração?", "Seção 11, “Bens e direitos”"),
     ],
 )  # fmt: skip
 async def test_agente_responde_as_perguntas_da_demo_ponta_a_ponta(

@@ -77,7 +77,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.3"
+AGENT_VERSION = "respostas-0.4"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -174,7 +174,7 @@ class AgenteRespostas:
             # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a
             # responder como se não houvesse limite.
             if soltos := quantificadores_soltos(request.question):
-                raise _Abstencao("nao_sustentada", f"{_LIMITE} («{soltos[0]}»)")
+                raise _Abstencao("nao_sustentada", f"{_LIMITE} (“{soltos[0]}”)")
             filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
@@ -619,7 +619,7 @@ def _conferir_limite(
     conferencias = conferir(filtros, _linhas_mostradas(resultado, executadas))
     violadas = [c for c in conferencias if c.coluna is not None and c.violacoes]
     sem_coluna = [c for c in conferencias if c.coluna is None]
-    trechos = ", ".join(f"«{c.filtro.trecho}»" for c in conferencias)
+    trechos = ", ".join(f"“{c.filtro.trecho}”" for c in conferencias)
     if violadas:
         c = violadas[0]
         detalhe = (f"{len(c.violacoes)} linha(s) não atendem {c.filtro.trecho!r} "

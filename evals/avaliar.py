@@ -78,7 +78,7 @@ def _conferir_valores(caso: Caso, r: AnswerResult, falhas: list[str]) -> tuple[i
         tabelas = [t for t in r.tables if esperado.coluna in t.colunas]
         linhas = [(t, linha) for t in tabelas for linha in t.linhas if esperado.entidade in linha]
         if not linhas:
-            falhas.append(f"sem linha de {esperado.entidade} com a coluna «{esperado.coluna}»")
+            falhas.append(f"sem linha de {esperado.entidade} com a coluna “{esperado.coluna}”")
             continue
         tabela, linha = linhas[0]
         obtido = linha[tabela.colunas.index(esperado.coluna)]
@@ -131,7 +131,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         ferramenta = r.queries[0].ferramenta if r.queries else None
         if espera.ferramenta and ferramenta != espera.ferramenta:
             falhas.append(f"ferramenta {ferramenta}, esperada {espera.ferramenta}")
-        falhas += [f"faltou o trecho «{t}»" for t in espera.contem if t not in r.answer]
+        falhas += [f"faltou o trecho “{t}”" for t in espera.contem if t not in r.answer]
         falhas += [f"não usou a ref {ref}" for ref in espera.cita if ref not in usadas]
         conferidos, divergentes = _conferir_valores(caso, r, falhas)
         dossies = {u.split(":", 1)[1] for u in usadas if u.startswith("Dossie:")}
