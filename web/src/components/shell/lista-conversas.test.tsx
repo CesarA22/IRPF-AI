@@ -1,0 +1,122 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
+import { renderizar } from "@/test/render";
+import { AGORA, servidor } from "@/test/servidor";
+import { ListaConversas } from "./lista-conversas";
+
+const params = vi.hoisted(() => ({ id: undefined as string | undefined }));
+vi.mock("next/navigation", () => ({ useParams: () => params }));
+
+beforeEach(() => {
+  params.id = undefined;
+  // Só o relógio é falso: os temporizadores seguem reais para o `findBy` funcionar.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(AGORA);
+});
+
+const titulosDe = (grupo: string) =>
+  within(screen.getByRole("region", { name: grupo }))
+    .getAllByRole("link")
+    .map((link) => link.textContent);
+
+describe("ListaConversas", () => {
+  it("mostra o esqueleto e depois as conversas agrupadas por data", async () => {
+    renderizar(<ListaConversas filtro="" />);
+    expect(screen.getByRole("status", { name: "Carregando conversas" })).toBeInTheDocument();
+
+    await screen.findByRole("region", { name: "Hoje" });
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Hoje",
+      "Ontem",
+      "Últimos 7 dias",
+      "Últimos 30 dias",
+      "Anteriores",
+    ]);
+    expect(titulosDe("Hoje")).toEqual([
+      "Tipos de ativo por contribuinte",
+      "Cálculo do imposto devido",
+      "Pendências do dossiê CT-001",
+    ]);
+    expect(titulosDe("Ontem")).toHaveLength(2);
+    expect(titulosDe("Anteriores")).toEqual([
+      "DARF 6015 em renda variável",
+      "Dependentes e pensão alimentícia",
+    ]);
+  });
+
+  it("não lista conversa arquivada", async () => {
+    renderizar(<ListaConversas filtro="" />);
+    await screen.findByRole("region", { name: "Hoje" });
+    expect(screen.queryByText("Carnê-leão de aluguéis")).not.toBeInTheDocument();
+  });
+
+  it("marca a conversa aberta e leva cada item à sua rota", async () => {
+    params.id = ID_DEMO;
+    renderizar(<ListaConversas filtro="" />);
+    const aberta = await screen.findByRole("link", { name: "Tipos de ativo por contribuinte" });
+    expect(aberta).toHaveAttribute("aria-current", "page");
+    expect(aberta).toHaveAttribute("href", `/conversas/${ID_DEMO}`);
+    expect(screen.getAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
+  });
+
+  it("filtra pelo título, sem diferenciar maiúsculas", async () => {
+    renderizar(<ListaConversas filtro="IMÓVEL" />);
+    await screen.findByRole("link", { name: "Documentos exigidos para imóvel" });
+    expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual([
+      "Documentos exigidos para imóvel",
+      "Ganho de capital na alienação de imóvel",
+    ]);
+  });
+
+  it("avisa quando o filtro não encontra nada", async () => {
+    renderizar(<ListaConversas filtro="não existe" />);
+    expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
+  });
+
+  it("mostra o estado vazio quando ainda não há conversa", async () => {
+    servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens: [], proximo_cursor: null })));
+    renderizar(<ListaConversas filtro="" />);
+    expect(await screen.findByText("Suas conversas aparecem aqui.")).toBeInTheDocument();
+  });
+
+  it("mostra o erro com nova tentativa", async () => {
+    let falhar = true;
+    servidor.use(
+      http.get("*/v1/conversas", () =>
+        falhar
+          ? HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 })
+          : HttpResponse.json({ itens: conversasDeExemplo(AGORA).slice(0, 1), proximo_cursor: null }),
+      ),
+    );
+    renderizar(<ListaConversas filtro="" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as conversas.");
+
+    falhar = false;
+    await userEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeInTheDocument();
+  });
+
+  it("carrega as mais antigas com o cursor da API", async () => {
+    const todas = conversasDeExemplo(AGORA);
+    const cursores: (string | null)[] = [];
+    servidor.use(
+      http.get("*/v1/conversas", ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("cursor");
+        cursores.push(cursor);
+        return cursor === null
+          ? HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: "2" })
+          : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
+      }),
+    );
+    renderizar(<ListaConversas filtro="" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
+
+    await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
+    expect(screen.getAllByRole("link")).toHaveLength(4);
+    expect(cursores).toEqual([null, "2"]);
+    expect(screen.queryByRole("button", { name: "Mostrar mais antigas" })).not.toBeInTheDocument();
+  });
+});
