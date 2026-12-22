@@ -15,6 +15,7 @@ snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam
 """
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
@@ -28,130 +29,45 @@ _ID_PESSOAL = re.compile(r"(?:PessoaFisica:|<cpf:)([0-9a-f]{64})>?", re.IGNORECA
 _TOKEN_CPF = re.compile(r"<cpf:[0-9a-f]+>", re.IGNORECASE)
 _HEX64 = re.compile(r"(?<![0-9A-Za-z:])([0-9a-f]{64})(?![0-9A-Za-z])", re.IGNORECASE)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_TELEFONE = re.compile(r"(?:\+?55\s*)?\(?\b\d{2}\)?\s*9?\d{4}[-.\s]?\d{4}\b")
-_PISTA_DE_CONTATO = re.compile(
-    r"\b(?:telefone|fone|celular|whats\s*app|whatsapp|zap|ligue|ligar|contato|tel)\b",
+# Com DDD: "(11) 98765-4321", "11 98765 4321", "(00) 90000 - 0000", "+55 11 ...".
+# Ponto ou vírgula só fecham a fronteira se vierem com dígito (número), não no fim da frase.
+_FIM = r"(?![\d/-]|[.,]\d)"
+_TELEFONE = re.compile(r"(?:\+?55\s*)?\(?(?<![\d/.-])\d{2}\)?\s*9?\d{4}\s*[-.]?\s*\d{4}" + _FIM)
+# Sem DDD: "90000-0000", "9876 . 5432", "98765 4321" (o celular de 9 dígitos com espaço).
+# Dois anos ("2024-2025", "2024 2025") são faixa fiscal, não telefone.
+_TELEFONE_LOCAL = re.compile(
+    r"(?<![\d/-])(?<!\d[.,])(9?\d{4})(\s*[-.]\s*|\s+(?=\d{4}" + _FIM + r"))(\d{4})" + _FIM
+)
+_ANO = re.compile(r"(?:19|20)\d{2}")
+# Número logo depois de uma palavra de contato ("Central: 0800 000 0000"): sai qualquer formato
+# com 8+ dígitos. Só o número colado à pista, não o texto inteiro (anos e CEP ficam).
+_CONTATO_COM_NUMERO = re.compile(
+    r"(\b(?:telefone|fone|celular|whats\s*app|zap|ligue|ligar|contato|tel|central|"
+    r"atendimento|sac|ramal|fax|ouvidoria)\b[^\d\n.;\[\]]{0,20})(\+?\(?\d[\d\s().-]{6,}\d)",
     re.IGNORECASE,
 )
-_DIGITOS_LONGOS = re.compile(r"\+?\(?\d[\d\s().-]{6,}\d")
 _PALAVRA = re.compile(r"[^\W\d_][\w'-]*", re.UNICODE)
-# Palavras comuns que aparecem com maiúscula no começo da pergunta e não são nome: não contam
-# como eco (senão "Quais", "Como" ou "Oi" viravam [nome] na resposta).
-_COMUNS = frozenset(
-    [
-        "a",
-        "as",
-        "o",
-        "os",
-        "e",
-        "é",
-        "um",
-        "uma",
-        "uns",
-        "umas",
-        "de",
-        "do",
-        "da",
-        "dos",
-        "das",
-        "no",
-        "na",
-        "nos",
-        "nas",
-        "em",
-        "para",
-        "por",
-        "pra",
-        "com",
-        "sem",
-        "sobre",
-        "que",
-        "qual",
-        "quais",
-        "quanto",
-        "quanta",
-        "quantos",
-        "quantas",
-        "como",
-        "onde",
-        "quando",
-        "porque",
-        "por",
-        "que",
-        "quem",
-        "me",
-        "mostre",
-        "mostra",
-        "liste",
-        "lista",
-        "diga",
-        "explique",
-        "gere",
-        "faça",
-        "calcule",
-        "compare",
-        "verifique",
-        "existe",
-        "existem",
-        "há",
-        "tem",
-        "temos",
-        "tenho",
-        "preciso",
-        "pode",
-        "poderia",
-        "posso",
-        "quero",
-        "gostaria",
-        "isso",
-        "isto",
-        "esse",
-        "essa",
-        "este",
-        "esta",
-        "aquele",
-        "aquela",
-        "ele",
-        "ela",
-        "eles",
-        "elas",
-        "meu",
-        "minha",
-        "nosso",
-        "nossa",
-        "seu",
-        "sua",
-        "oi",
-        "olá",
-        "ola",
-        "bom",
-        "boa",
-        "dia",
-        "tarde",
-        "noite",
-        "obrigado",
-        "obrigada",
-        "sim",
-        "não",
-        "nao",
-        "ok",
-        "e",
-        "agora",
-        "também",
-        "ainda",
-        "já",
-        "só",
-        "todos",
-        "todas",
-        "algum",
-        "alguma",
-        "nenhum",
-        "nenhuma",
-        "cada",
-        "outro",
-        "outra",
-    ]
-)
+# Palavras comuns que não são nome: não contam como eco (senão "quais", "como" ou "faltam"
+# viravam [nome] na resposta). Comparadas na forma normalizada (`_normal`).
+_PALAVRAS_COMUNS = """
+a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
+ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
+me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
+fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
+há tem têm temos tenho tinha tinham ter preciso precisa pode poderia posso quero gostaria
+ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
+elas meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá bom
+boa dia tarde noite obrigado obrigada sim não ok agora também ainda já só todos todas tudo
+algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
+muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
+faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
+declarou declararam declarado declarada declarados declaradas informou informado possui
+possuem possuía consta constam registrado registrada valor valores total totais soma ano
+anos mês meses data datas relatório resumo detalhe detalhes contribuinte contribuintes
+titular titulares dependente dependentes pessoa pessoas cliente clientes caso casos item
+itens tipo tipos número números documento documentos certo errado favor por favor
+cpf cnpj nome telefone email e-mail mail pessoa id
+"""
 
 
 class _Apelidos:
@@ -177,20 +93,45 @@ def ref_publica(ref: str, apelidos: _Apelidos) -> str:
     return f"PessoaFisica:{apelidos.de(achado.group(1))}"
 
 
+def _normal(palavra: str) -> str:
+    """Forma de comparação: sem acento e em casefold ("FICTÍCIA" = "ficticia")."""
+    sem_acento = unicodedata.normalize("NFKD", palavra)
+    return "".join(c for c in sem_acento if not unicodedata.combining(c)).casefold()
+
+
+_COMUNS = frozenset(_normal(p) for p in _PALAVRAS_COMUNS.split())
+
+
 def _ecos_de_nome(perguntas: Iterable[str]) -> set[str]:
-    """Palavras com maiúscula das perguntas que não são termo de assunto nem código: é o
-    que um nome digitado pelo usuário vira, se a resposta o repetir."""
+    """Formas normalizadas das palavras das perguntas que não são termo de assunto, código nem
+    palavra comum: é o que um nome digitado pelo usuário (em qualquer caixa) vira, se a
+    resposta o repetir. Cada parte de um nome composto conta sozinha."""
     ecos: set[str] = set()
     for pergunta in perguntas:
-        for palavra in _PALAVRA.findall(pergunta):
-            if (
-                len(palavra) >= 2
-                and palavra[0].isupper()
-                and palavra.lower() not in _COMUNS
-                and not termos_de_assunto(palavra)
-            ):
-                ecos.add(palavra)
+        # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>").
+        limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
+        for palavra in _PALAVRA.findall(limpa):
+            normal = _normal(palavra)
+            if len(normal) >= 3 and normal not in _COMUNS and not termos_de_assunto(palavra):
+                ecos.add(normal)
     return ecos
+
+
+def _numero_de_contato(m: re.Match[str]) -> str:
+    numero = m.group(2)
+    anos = re.fullmatch(r"(?:19|20)\d{2}\s*[-/]?\s*(?:19|20)\d{2}", numero.strip())
+    if anos is not None or sum(c.isdigit() for c in numero) < 8:
+        return m.group(0)
+    return m.group(1) + "[telefone]"
+
+
+def _telefone_local(m: re.Match[str]) -> str:
+    primeiro, separador, segundo = m.group(1), m.group(2), m.group(3)
+    if _ANO.fullmatch(primeiro) and _ANO.fullmatch(segundo):
+        return m.group(0)  # faixa de anos fiscais
+    if len(primeiro) == 4 and separador.strip() == "":
+        return m.group(0)  # 4 + 4 só com espaço: ambíguo demais (fica para a pista de contato)
+    return "[telefone]"
 
 
 def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> str | None:
@@ -214,14 +155,27 @@ def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> 
         saida = mascarar_pii(saida)
     saida = _EMAIL.sub("[e-mail]", saida)
     saida = _TELEFONE.sub("[telefone]", saida)
-    if _PISTA_DE_CONTATO.search(saida):
-        saida = _DIGITOS_LONGOS.sub(
-            lambda m: "[telefone]" if sum(c.isdigit() for c in m.group(0)) >= 8 else m.group(0),
-            saida,
-        )
+    saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
+    saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
     if ecos:
-        saida = _PALAVRA.sub(lambda m: "[nome]" if m.group(0) in ecos else m.group(0), saida)
+        saida = _PALAVRA.sub(
+            lambda m: "[nome]" if _normal(m.group(0)) in ecos else m.group(0), saida
+        )
     return saida
+
+
+def _citacao_publica(
+    citacao: dict[str, Any], apelidos: _Apelidos, ecos: set[str]
+) -> dict[str, Any]:
+    original = str(citacao.get("ref", ""))
+    ref = ref_publica(original, apelidos)
+    return {
+        "ref": ref,
+        # Ref de pessoa apelidada: o label acompanha (um Documento:<cpf:...> vira pessoa).
+        "label": "PessoaFisica" if ref != original else citacao.get("label"),
+        "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos),
+        "status": citacao.get("status"),
+    }
 
 
 def pergunta_publica(texto: str) -> tuple[str, bool]:
@@ -265,12 +219,7 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos) or ""
             resumida = False
             citacoes = [
-                {
-                    "ref": ref_publica(str(c.get("ref", "")), apelidos),
-                    "label": c.get("label"),
-                    "texto": texto_do_sistema(c.get("texto"), apelidos, ecos),
-                    "status": c.get("status"),
-                }
+                _citacao_publica(c, apelidos, ecos)
                 for c in (linha.get("resultado") or {}).get("citations", [])
             ]
         mensagens_publicas.append(

@@ -122,6 +122,7 @@ class ConversaDetalhe(ConversaResumo):
             "examples": [
                 {
                     **_ITEM_EXEMPLO,
+                    "compartilhada": True,  # coerente com o link ativo do exemplo
                     "mensagens": [
                         {
                             "id": 1,

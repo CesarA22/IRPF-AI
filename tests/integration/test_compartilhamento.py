@@ -181,3 +181,56 @@ def test_token_malformado_ou_conversa_inexistente_e_404(
     assert logado.post(f"/v1/conversas/{'a' * 32}/compartilhar").status_code == 404
     assert logado.delete(f"/v1/conversas/{'a' * 32}/compartilhar").status_code == 404
     assert postgres_sql(postgres_isolado, "SELECT count(*) FROM compartilhamentos") == [(0,)]
+
+
+class _AgenteEco:
+    """Devolve o nome em maiúsculas e telefones sem DDD (variantes da rodada 2 do #99)."""
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        texto = (
+            "O informe de FULANA FICTÍCIA foi encontrado. "
+            "Central: (00) 90000 - 0000. Atendimento: 90000-0000. Ano-calendário 2024-2025."
+        )
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=texto,
+                claims=[
+                    ClaimOut(texto="ok", citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto=texto)],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Quais informes de Fulana Fictícia faltam?", "quais informes de fulana ficticia faltam?"],
+    ids=["maiusculas", "minusculas"],
+)
+def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
+    postgres_isolado: Settings, pergunta: str
+) -> None:
+    migrate.upgrade(postgres_isolado)
+    app = create_app(
+        postgres_isolado, answer_agent=_AgenteEco(), chat_memory=NoMemory(), chat_audit=NoAudit()
+    )
+    with TestClient(liberar_sessao(app)) as logado:
+        conversa = logado.post("/v1/chat", json={"question": pergunta}).headers["x-conversation-id"]
+        token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+        publico = _publico(app, logado, token)
+
+    gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+    for texto in (publico.text, str(gravado)):
+        dobrado = texto.casefold()
+        for proibido in ("fulana", "fictícia", "ficticia", "90000", "0000-", "(00)"):
+            assert proibido not in dobrado, proibido
+    resposta = publico.json()["mensagens"][1]
+    esperado = (
+        "O informe de [nome] [nome] foi encontrado. "
+        "Central: [telefone]. Atendimento: [telefone]. Ano-calendário 2024-2025."
+    )
+    assert resposta["conteudo"] == esperado
+    assert resposta["citacoes"][0]["texto"] == esperado

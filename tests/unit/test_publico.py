@@ -95,3 +95,66 @@ def test_titulo_manual_so_sai_se_for_seguro() -> None:
     assert titulo_publico("Ativos no exterior 2025", "x") == "Ativos no exterior 2025"
     assert titulo_publico(f"IR da {NOME}", "Quais ativos no exterior?") == "Ativos exterior"
     assert titulo_publico(f"IR da {NOME}", None) == "Nova conversa"
+
+
+def test_eco_de_nome_em_qualquer_caixa_e_sem_acento() -> None:
+    """Rodada 2 do #99: o nome digitado em minúsculas, ou devolvido em maiúsculas."""
+    for pergunta, resposta in [
+        (
+            "Quais informes de Fulana Fictícia faltam?",
+            "O informe de FULANA FICTÍCIA foi encontrado.",
+        ),
+        (
+            "quais informes de fulana ficticia faltam?",
+            "O informe de fulana fictícia foi encontrado.",
+        ),
+    ]:
+        snapshot = snapshot_publico(
+            "Informes",
+            [
+                _user(pergunta),
+                _assistant(
+                    resposta, [{"ref": "Documento:x", "label": "Documento", "texto": resposta}]
+                ),
+            ],
+        )
+        assistente = snapshot["mensagens"][1]
+        assert assistente["conteudo"] == "O informe de [nome] [nome] foi encontrado."
+        assert assistente["citacoes"][0]["texto"] == "O informe de [nome] [nome] foi encontrado."
+        assert "fulana" not in json.dumps(snapshot, ensure_ascii=False).casefold()
+
+
+def test_telefones_com_e_sem_ddd_saem_e_anos_e_valores_ficam() -> None:
+    texto = (
+        "Central: (00) 90000 - 0000. Atendimento: 90000-0000. Celular 98765 4321. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC 0800 000 0000."
+    )
+    snapshot = snapshot_publico(
+        "Telefones",
+        [
+            _user("telefones?"),
+            _assistant(texto, [{"ref": "Documento:x", "label": "Documento", "texto": texto}]),
+        ],
+    )
+
+    esperado = (
+        "Central: [telefone]. Atendimento: [telefone]. Celular [telefone]. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC [telefone]."
+    )
+    assert snapshot["mensagens"][1]["conteudo"] == esperado
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperado
+
+
+def test_label_acompanha_a_ref_apelidada() -> None:
+    snapshot = snapshot_publico(
+        "x", [_assistant("ok", [{"ref": f"Documento:<cpf:{ID_A}>", "label": "Documento"}])]
+    )
+
+    assert snapshot["mensagens"][0]["citacoes"][0] | {"texto": None} == {
+        "ref": "PessoaFisica:pessoa-1",
+        "label": "PessoaFisica",
+        "texto": None,
+        "status": None,
+    }
