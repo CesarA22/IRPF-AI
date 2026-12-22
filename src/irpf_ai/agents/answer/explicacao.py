@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from irpf_ai.agents.contract import ClaimOut, VerificationStep
 from irpf_ai.checks.filtros import sem_acento
 from irpf_ai.core.logging import get_logger
-from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.core.security import parece_documento, pseudonimizar_texto
 from irpf_ai.llm import LLMError, LLMGateway, Usage, load_prompt, track_usage
 
 log = get_logger("irpf_ai.agents.answer")
@@ -225,8 +225,14 @@ async def explicar(
     fatos: Sequence[ClaimOut],
     restante_s: Callable[[], float],
     limiar: float,
+    pode_chamar: Callable[[], bool] = lambda: True,
 ) -> ResultadoExplicacao:
-    """Gera, verifica e devolve só as frases aprovadas. Nunca levanta exceção do LLM."""
+    """Gera, verifica e devolve só as frases aprovadas. Nunca levanta exceção do LLM.
+
+    `pode_chamar` é conferido antes de CADA nova chamada depois da primeira (juiz e
+    retentativa): se o disjuntor abriu enquanto esta resposta estava em voo, ela para e segue
+    só com os fatos, marcada como transitória.
+    """
     resultado = ResultadoExplicacao()
     if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
         resultado.passos.append(omitida("sem tempo no prazo da resposta"))
@@ -243,6 +249,9 @@ async def explicar(
                 inicio = time.perf_counter()
                 candidatas, reprovadas = _camada_1(gerada, fatos, resultado, rotulo)
                 resultado.camada_1_ms += (time.perf_counter() - inicio) * 1000
+                if candidatas and not pode_chamar():
+                    _em_pausa(resultado)
+                    break
                 if candidatas and restante_s() >= ORCAMENTO_JUIZ_S:
                     reprovadas += await _camada_2(
                         gateway, candidatas, fatos, restante_s, limiar, resultado, rotulo
@@ -257,11 +266,17 @@ async def explicar(
                         motivo = "nenhuma frase passou na verificação"
                         if tentativa == 1:
                             motivo += " e não havia tempo para uma retentativa"
+                            # Só o prazo impediu a 2ª tentativa: passageiro (o cache marca e a
+                            # próxima pergunta, com prazo cheio, tenta de novo).
+                            resultado.transitoria = True
                         else:
                             motivo += ", nem depois da retentativa com o feedback"
                         resultado.passos.append(omitida(motivo))
                     break
-                feedback = _feedback(reprovadas)
+                if not pode_chamar():
+                    _em_pausa(resultado)
+                    break
+                feedback = _feedback(reprovadas, len(fatos))
                 resultado.passos.append(
                     VerificationStep(
                         camada=2, regra="explicacao", ok=True,
@@ -279,18 +294,40 @@ async def explicar(
     return resultado
 
 
-def _feedback(reprovadas: Sequence[_Reprovada]) -> str:
+def _em_pausa(resultado: ResultadoExplicacao) -> None:
+    resultado.passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
+    resultado.transitoria = True
+
+
+def _feedback(reprovadas: Sequence[_Reprovada], n_fatos: int) -> str:
     """Para o MODELO (nunca para a trilha): a frase que ele escreveu e o motivo neutro."""
     return "\n".join(
-        f"- frase reprovada: {_texto_para_o_modelo(r)}: {r.motivo}" for r in reprovadas
+        f"- frase reprovada: {_texto_para_o_modelo(r, n_fatos)}: {r.motivo}" for r in reprovadas
     )
 
 
-def _texto_para_o_modelo(reprovada: _Reprovada) -> str:
-    """A frase com dado pessoal não volta nem ao modelo."""
-    if "dado pessoal" in reprovada.motivo:
-        return "(frase omitida por conter dado pessoal)"
-    return f"{reprovada.afirmacao.texto[:300]!r} (fatos {reprovada.afirmacao.fatos})"
+_DIGITOS_LONGOS = re.compile(r"\d(?:[\s().-]?\d){7,}")
+
+
+def _tem_dado_pessoal(texto: str) -> bool:
+    """Conservador: CPF, e-mail, número com cara de documento ou 8+ dígitos seguidos
+    (telefone, conta). Na dúvida, a frase não volta ao modelo."""
+    return (
+        "@" in texto
+        or pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0
+        or parece_documento(texto)
+        or _DIGITOS_LONGOS.search(texto) is not None
+    )
+
+
+def _texto_para_o_modelo(reprovada: _Reprovada, n_fatos: int) -> str:
+    """A frase volta ao modelo só se não tiver dado pessoal (conferido SEMPRE, qualquer que
+    seja o motivo da reprovação) e couber no limite; só os índices de fato válidos vão junto."""
+    texto = reprovada.afirmacao.texto
+    if len(texto) > MAX_FRASE or _tem_dado_pessoal(texto):
+        return "(frase omitida: não pode voltar ao modelo)"
+    validos = [i for i in dict.fromkeys(reprovada.afirmacao.fatos) if 1 <= i <= n_fatos]
+    return f"{texto!r} (fatos {validos})"
 
 
 async def _gerar(

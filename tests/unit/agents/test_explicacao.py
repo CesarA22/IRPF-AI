@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from typing import Any
@@ -638,3 +639,125 @@ def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
     media_ms = (time.perf_counter() - inicio) * 1000 / 10
 
     assert media_ms < 50
+
+
+# ------------------------------------------- revisão do Coruja (#94): feedback, prazo, disjuntor
+
+PII = ("529.982.247-25", "52998224725", "fulano@example.invalid", "98765-4321", "98765")
+
+
+@pytest.mark.parametrize(
+    "primeira",
+    [
+        _gerada("O titular 529.982.247-25 tem 1 item.", [99]),  # fato inválido antes do CPF
+        _gerada("O imóvel aparece em 1 dossiê. " * 30 + "CPF 529.982.247-25", [2]),  # longa
+        _gerada("Fale com fulano@example.invalid ou (11) 98765-4321: 3 itens.", [2]),
+        _gerada("O imóvel aparece em 3 dossiês.", [52998224725]),  # CPF no índice
+    ],
+)  # fmt: skip
+async def test_dado_pessoal_nunca_volta_ao_modelo_no_feedback(
+    settings: Settings, primeira: ExplicacaoGerada
+) -> None:
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(primeira, _gerada("O imóvel aparece em 1 dossiê.", [2])),
+        "agente.juiz": JUIZ_OK,
+    })  # fmt: skip
+
+    await rodar(_agente(settings, fake), requisicao())
+
+    segunda = fake.calls_for("agente.explicacao")[1]
+    enviado = repr(segunda.variables) + (segunda.rendered.user if segunda.rendered else "")
+    assert not any(p in enviado for p in PII)
+    assert "não pode voltar ao modelo" in str(segunda.variables["feedback"]) or (
+        "fatos [" in str(segunda.variables["feedback"])
+    )
+
+
+async def test_sem_tempo_para_retentar_marca_e_a_proxima_recupera(settings: Settings) -> None:
+    relogio = Relogio()
+    respostas = [_gerada("O imóvel aparece em 3 dossiês.", [2]),
+                 _gerada("O imóvel aparece em 1 dossiê.", [2])]  # fmt: skip
+
+    def explicacao(_: Any) -> ExplicacaoGerada:
+        if len(respostas) == 2:
+            relogio.agora += 4.0  # a 1ª geração demora: não cabe outra geração + juiz
+        return respostas.pop(0)
+
+    redis = RedisFalso()
+    fake = FakeLLMGateway({"agente.explicacao": explicacao, "agente.juiz": JUIZ_OK})
+    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(redis, ttl_s=600))
+
+    primeira = resultado(await rodar(ag, _req(relogio, "r1")))
+    await ag.aguardar_segundo_plano()
+    [gravado] = redis.dados.values()
+    segunda = resultado(await rodar(ag, _req(relogio, "r2")))  # prazo cheio
+
+    assert any("não havia tempo para uma retentativa" in (p.detalhe or "")
+               for p in primeira.verification)  # fmt: skip
+    assert json.loads(gravado)["explicacao_omitida"] is True
+    assert not segunda.cache.hit
+    assert segunda.claims[0].origem == "llm"
+
+
+class GatewayComBarreira(FakeLLMGateway):
+    """Segura a 1ª chamada de geração até `liberar`; as outras passam."""
+
+    def __init__(self, respostas: Any) -> None:
+        super().__init__(respostas)
+        self.segurou = asyncio.Event()
+        self.liberar = asyncio.Event()
+        self.geracoes = 0
+
+    async def generate_structured(self, **kw: Any) -> Any:
+        if kw["prompt"].id == "agente.explicacao":
+            self.geracoes += 1
+            if self.geracoes == 1:
+                self.segurou.set()
+                await self.liberar.wait()
+        return await super().generate_structured(**kw)
+
+
+async def test_retentativa_e_juiz_nao_saem_depois_que_outra_resposta_abre_o_disjuntor(
+    settings: Settings,
+) -> None:
+    """A está na 1ª geração; B esgota a cota e abre; A volta com frase reprovada e para."""
+    relogio = Relogio()
+    avaliacoes: list[Any] = [LLMQuotaError("sem crédito"),  # B (A está segurada)
+                             _gerada("O imóvel aparece em 3 dossiês.", [2]),  # A, reprovada
+                             _gerada("O imóvel aparece em 1 dossiê.", [2])]  # fmt: skip
+
+    def explicacao(_: Any) -> Any:
+        valor = avaliacoes.pop(0)
+        if isinstance(valor, Exception):
+            raise valor
+        return valor
+
+    barreira = GatewayComBarreira({"agente.explicacao": explicacao, "agente.juiz": JUIZ_OK})
+    ag = _agente(settings, barreira, relogio=relogio)
+
+    tarefa_a = asyncio.create_task(rodar(ag, _req(relogio, "a")))
+    await barreira.segurou.wait()
+    resultado(await rodar(ag, _req(relogio, "b")))  # abre por cota
+    barreira.liberar.set()
+    a = resultado(await tarefa_a)
+
+    assert barreira.geracoes == 2  # A não retentou
+    assert barreira.calls_for("agente.juiz") == []
+    assert any("em pausa" in (p.detalhe or "") for p in a.verification)
+    assert all(c.origem == "codigo" for c in a.claims)
+
+
+async def test_recupera_depois_que_o_primeiro_juiz_reprova(settings: Settings) -> None:
+    """Sugestão do Coruja (#94): o máximo são 4 chamadas (geração e juiz nas 2 tentativas)."""
+    vereditos = ["parcial", "sustentada"]
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(_gerada("O imóvel aparece em 1 dossiê.", [2]),
+                                        _gerada("O imóvel aparece em 1 dossiê, o CT-001.", [2])),
+        "agente.juiz": lambda _: {"vereditos": [{"indice": 0, "veredito": vereditos.pop(0)}]},
+    })  # fmt: skip
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    assert len(fake.calls) == 4
+    assert r.usage.calls == 4
+    assert r.claims[0].origem == "llm"

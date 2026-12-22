@@ -264,6 +264,7 @@ class AgenteRespostas:
                         fatos=claims,
                         restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
                         limiar=self._settings.agent_confidence_threshold,
+                        pode_chamar=lambda: self._disjuntor.valido(bilhete),
                     )
                 finally:
                     # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do

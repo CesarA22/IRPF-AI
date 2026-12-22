@@ -75,6 +75,10 @@ class Disjuntor:
         self._sondando = True  # meio-aberto: esta é a única chamada liberada
         return Bilhete(self._geracao, sonda=True)
 
+    def valido(self, bilhete: Bilhete) -> bool:
+        """O bilhete ainda vale (nenhuma abertura desde que foi emitido)?"""
+        return bilhete.geracao == self._geracao
+
     def concluir(
         self, bilhete: Bilhete, *, chamou: bool, erro: type[LLMError] | None = None
     ) -> None:
