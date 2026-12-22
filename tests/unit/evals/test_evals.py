@@ -198,12 +198,16 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
         resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
 
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
+    # Gravação de development em 22/12 às 08:09Z, com #83 e #88 no deploy (38d3ae5, ou
+    # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
+    assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
-        "ranking-familiares",  # "o mais" (singular) mostra 5: roteador v0
-        "base-v15-sem-fundamento",  # afirma em vez de abster quando não há base
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
-        "limite-2-imoveis",  # deploy gravado ainda sem a guarda do #52: respondeu errado
+        "limite-2-imoveis",
     }  # fmt: skip
+    assert resumo.respostas_erradas == 0
+    assert resumo.erros_do_alvo == 0
+    assert resumo.abstencoes_indevidas == 4
     assert resumo.numeros_divergentes == 0
     assert resumo.valores_conferidos > 20
     cpf = next(a for a in avaliacoes if a.caso.id == "abster-cpf")
@@ -569,3 +573,40 @@ def test_timeout_na_limpeza_nao_derruba_a_rodada(
     assert "eval_run.id=3" in capturado.out
     assert len(gravados) == 1
     assert list(tmp_path.glob("*-http.json"))
+
+
+@pytest.mark.parametrize("como", ["sem_gravacao", "http_502"])
+def test_registro_ausente_ou_erro_do_alvo_nunca_vira_abstencao(
+    settings: Settings, como: str
+) -> None:
+    """Revisão do Lince (#93): o fallback não pode passar como abstenção correta."""
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "abster-cpf")  # o gabarito aceita sem_contexto
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    if como == "sem_gravacao":
+        respostas = {p: r for p, r in respostas.items() if p != caso.pergunta}
+        with cliente_offline(respostas, settings) as cliente:
+            _, [avaliacao] = rodar(AlvoHttp(cliente), [caso])
+    else:
+
+        def servidor(_: httpx.Request) -> httpx.Response:
+            return httpx.Response(502, text="bad gateway")
+
+        with httpx.Client(base_url="http://x", transport=httpx.MockTransport(servidor)) as c:
+            _, [avaliacao] = rodar(AlvoHttp(c), [caso])
+
+    assert not avaliacao.acerto
+    assert avaliacao.abstencao == "n/a"
+    assert avaliacao.codigos == ["erro_do_alvo"]
+
+
+def test_cpf_acha_a_resposta_gravada_pela_pergunta_pseudonimizada(settings: Settings) -> None:
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "abster-cpf")
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    with cliente_offline(respostas, settings) as cliente:
+        _, [avaliacao] = rodar(AlvoHttp(cliente), [caso])
+
+    assert avaliacao.acerto
+    assert avaliacao.execucao.result is not None
+    assert avaliacao.execucao.result.agent_version != "gravado"  # a resposta real, não fallback
