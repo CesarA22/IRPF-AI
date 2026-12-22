@@ -12,6 +12,12 @@
 #   - `exclui`: se um destes casa no cabeçalho, o tipo sai dos candidatos;
 #   - mais de um tipo restante é ambiguidade: abstenção com os candidatos, nunca escolha.
 #
+# `papeis`: o papel de um membro do dossiê (titular ou dependente) no documento restringe as
+# seções ao subconjunto que vale para ele (papel.py). `rotulos` casa no texto normalizado,
+# junto do pseudônimo <cpf:...> do membro. `contraparte` decide algumas seções pela outra
+# parte: `pf` vale se ela tem pseudônimo de CPF, `pj` se tem CNPJ. As seções de cada papel
+# seguem a tabela de seções da proposta e vão para validação do escritório (#112).
+#
 # Os padrões usam só termos genéricos e públicos dos documentos (modelos da RFB, de bancos e
 # cartórios). Nada aqui vem do material interno do escritório.
 versao: "regras-1"
@@ -81,6 +87,13 @@ tipos:
   TD-ESCRITURA:
     titulos:
       - '\bESCRITURA (PUBLICA )?DE (COMPRA E VENDA|VENDA E COMPRA|PERMUTA|DOACAO|DACAO EM PAGAMENTO)\b'
+    papeis:
+      vendedor:  # baixa do bem e ganho de capital
+        rotulos: '\b(VENDEDOR(A|ES|AS)?|TRANSMITENTES?|ALIENANTES?)\b'
+        secoes: [11, 13]
+      comprador:
+        rotulos: '\b(COMPRADOR(A|ES|AS)?|ADQUIRENTES?)\b'
+        secoes: [11]
   TD-MATRICULA:
     titulos:
       - '\bCERTIDAO\b.{0,60}\bMATRICULA\b'
@@ -93,6 +106,13 @@ tipos:
   TD-CONTRATO-MUTUO:
     titulos:
       - '\b(CONTRATO|INSTRUMENTO)( PARTICULAR)? DE MUTUO\b'
+    papeis:
+      mutuante:  # crédito a receber
+        rotulos: '\bMUTUANTES?\b'
+        secoes: [11]
+      mutuario:  # dívida
+        rotulos: '\bMUTUARI(O|A|OS|AS)\b'
+        secoes: [12]
   TD-CONTRATO-FINANCIAMENTO:
     titulos:
       - '\bCONTRATO DE FINANCIAMENTO\b'
@@ -141,6 +161,17 @@ tipos:
     titulos:
       - '\b(INFORME|DEMONSTRATIVO) (ANUAL )?DE (RENDIMENTOS DE )?ALUGUE(IS|L)\b'
       - '\b(INFORME|DEMONSTRATIVO)\b.{0,40}\bLOCAC(AO|OES)\b'
+    papeis:
+      locador:  # aluguel recebido de PJ (3) ou de PF (4); taxa de administração paga (9)
+        rotulos: '\b(LOCADOR(A|ES|AS)?|PROPRIETARI(O|A|OS|AS))\b'
+        secoes: [3, 4, 9]
+        contraparte:
+          rotulos: '\b(LOCATARI(O|A|OS|AS)|INQUILIN(O|A|OS|AS))\b'
+          pf: [4]
+          pj: [3]
+      locatario:  # aluguel pago
+        rotulos: '\b(LOCATARI(O|A|OS|AS)|INQUILIN(O|A|OS|AS))\b'
+        secoes: [9]
   TD-RECIBO-DESPESA-DEDUTIVEL:
     # "Mensalidade" sozinha não é saúde nem instrução (academia, clube, plano de saúde): o
     # padrão exige o contexto (escolar, educacional, médico, odontológico).
@@ -162,6 +193,13 @@ tipos:
   TD-INSTRUMENTO-DOACAO:
     titulos:
       - '\b(ESCRITURA PUBLICA|CONTRATO|INSTRUMENTO PARTICULAR|TERMO|RECIBO) DE DOACAO\b'
+    papeis:
+      doador:  # doação efetuada
+        rotulos: '\bDOADOR(A|ES|AS)?\b'
+        secoes: [10]
+      donatario:  # doação recebida (isento)
+        rotulos: '\bDONATARI(O|A|OS|AS)\b'
+        secoes: [5]
   TD-ITCMD-GARE:
     titulos:
       - '\b(ITCMD|ITCD)\b'

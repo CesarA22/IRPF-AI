@@ -1,0 +1,1032 @@
+# Conjunto de TESTE (holdout) do Classificador: documentos sintéticos, 2 por TipoDocumento.
+# Escrito de forma independente das regras e dos cenários de desenvolvimento.
+# Placeholders: {token} titular, {dependente}, {outro}, {cnpj}, {empresa}, {ano}, {ano_seguinte}.
+cenarios:
+  # ---------------------------------------------------------------- TD-DECLARACAO-ANTERIOR
+  - id: "h-declaracao-anterior-completa"
+    tipo: "TD-DECLARACAO-ANTERIOR"
+    secoes: [1, 2, 11, 12]
+    justificativa: "Declaração do próprio titular no exercício anterior, com identificação, dependente, bens e financiamento: referência para 1, 2, 11 e 12."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | SECRETARIA ESPECIAL DA RECEITA FEDERAL DO BRASIL | IMPOSTO SOBRE A RENDA - PESSOA FÍSICA | DECLARAÇÃO DE AJUSTE ANUAL | EXERCÍCIO {ano}"
+      - "RECIBO DE ENTREGA DA DECLARAÇÃO DE AJUSTE ANUAL DO IRPF - EXERCÍCIO {ano} | Declaração original"
+    corpo:
+      - "IDENTIFICAÇÃO DO CONTRIBUINTE  CPF: {token}  Endereço: Rua Sintética, 100, apto 12, Bairro Modelo  Ocupação principal: 225 - Médico"
+      - "DEPENDENTES  21 - Filho(a) ou enteado(a) até 21 anos de idade  CPF: {dependente}  Data de nascimento: 14/03/2012"
+      - "RENDIMENTOS TRIBUTÁVEIS RECEBIDOS DE PESSOA JURÍDICA PELO TITULAR  Fonte pagadora: {empresa}  CNPJ: {cnpj}  Rendimentos recebidos: 312.480,00  Imposto retido na fonte: 68.902,15"
+      - "DECLARAÇÃO DE BENS E DIREITOS  01 - Bens imóveis / 11 - Apartamento  Apartamento na Rua Sintética, 100, apto 12, matrícula 45.871  Situação em 31/12 anterior: 640.000,00  Situação em 31/12: 640.000,00"
+      - "06 - Depósitos à vista e numerário / 01 - Depósito em conta corrente  Banco 999 Agência 0001 Conta 12345-6  Situação em 31/12: 18.430,77"
+      - "DÍVIDAS E ÔNUS REAIS  11 - Estabelecimento bancário comercial  Financiamento imobiliário com alienação fiduciária  Situação em 31/12: 214.906,40  Valor pago no ano: 38.400,00"
+      - "RESUMO  Imposto a restituir: 3.218,44  Banco para crédito: 999  Agência: 0001"
+
+  - id: "h-declaracao-anterior-simplificada"
+    tipo: "TD-DECLARACAO-ANTERIOR"
+    secoes: [1, 11]
+    justificativa: "Declaração anterior do titular sem dependentes e sem dívidas ('sem informações'): aproveitada só para identificação e bens."
+    titulos:
+      - "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA | DECLARAÇÃO DE AJUSTE ANUAL - EXERCÍCIO {ano} | Opção pelo desconto simplificado"
+      - "DIRPF {ano} | Cópia da declaração transmitida | Arquivo: {token}-IRPF-A-{ano}-ORIGI.DEC"
+    corpo:
+      - "NOME: TITULAR SINTÉTICO  CPF: {token}  Natureza da ocupação: 12 - Empregado de empresa do setor privado"
+      - "Endereço: Avenida Exemplo, 2000, casa 3, Bairro Fictício  Município: Cidade Modelo  UF: SP  Telefone: (11) 90000-0000"
+      - "DEPENDENTES  Sem informações"
+      - "BENS E DIREITOS  04 - Aplicações e investimentos / 02 - Títulos públicos e privados sujeitos à tributação  CDB {empresa}  CNPJ {cnpj}  31/12 anterior: 52.300,00  31/12: 61.874,90"
+      - "02 - Bens móveis / 01 - Veículo automotor terrestre  Automóvel sedã, ano de fabricação 2019, adquirido de particular  Situação: 68.000,00 | 68.000,00"
+      - "DÍVIDAS E ÔNUS REAIS  Sem informações"
+      - "RESUMO  Desconto simplificado: 16.754,34  Imposto devido: 4.102,77  Saldo de imposto a pagar: 0,00"
+
+  # ---------------------------------------------------------------- TD-CONFIRMACAO-CADASTRAL
+  - id: "h-confirmacao-cadastral-ficha"
+    tipo: "TD-CONFIRMACAO-CADASTRAL"
+    secoes: [1, 2]
+    justificativa: "Cliente confirma endereço, contatos, título, cônjuge e pede inclusão do filho nascido no ano como dependente: 1 e 2."
+    titulos:
+      - "FICHA DE ATUALIZAÇÃO CADASTRAL - IRPF {ano_seguinte} | Favor conferir os dados abaixo e devolver assinada"
+      - "Confirmação de dados cadastrais | Declaração de Imposto de Renda {ano_seguinte} (ano-base {ano})"
+    corpo:
+      - "Declarante: CPF {token}"
+      - "Endereço residencial: Rua Sintética, 455, bloco B, apto 81 - CEP 00000-000 - Cidade Modelo/SP   (   ) mesmo do ano anterior   ( X ) alterado em agosto/{ano}"
+      - "Celular: (11) 90000-1111   E-mail: titular@example.com"
+      - "Título de eleitor: 0000 0000 0000   Zona: 001   Seção: 0001"
+      - "Estado civil: casado(a) - comunhão parcial de bens   Cônjuge: {outro}   Cônjuge declara em separado: ( X ) sim  (   ) não"
+      - "Dependentes: {dependente} - filho, nascido em 02/09/{ano} - INCLUIR nesta declaração"
+      - "Declaro que as informações acima são verdadeiras.   Data: 15/02/{ano_seguinte}   Assinatura: ____________________"
+
+  - id: "h-confirmacao-cadastral-email"
+    tipo: "TD-CONFIRMACAO-CADASTRAL"
+    secoes: [1]
+    justificativa: "Resposta do cliente só com endereço, contatos, título, estado civil e conta de restituição, sem dependentes: identificação."
+    titulos:
+      - "De: cliente <titular@example.com> | Para: equipe IRPF | Assunto: RE: Confirmação cadastral - IRPF {ano_seguinte}"
+      - "Formulário de confirmação cadastral do cliente | Respostas recebidas em 10/03/{ano_seguinte}"
+    corpo:
+      - "Bom dia, seguem meus dados atualizados para a declaração deste ano."
+      - "CPF: {token}"
+      - "Novo endereço: Alameda Fictícia, 78, conjunto 4, Bairro Exemplo, Cidade Modelo/MG, CEP 00000-000 (mudança em maio/{ano})"
+      - "Telefone celular: (31) 90000-2222   E-mail para contato: titular@example.com"
+      - "Título de eleitor nº 0000 0000 0000, zona 033, seção 0120. Estado civil: solteiro, sem companheira."
+      - "Conta para restituição: Banco 999, agência 0002, conta corrente 98765-0, de minha titularidade."
+      - "Qualquer dúvida estou à disposição. Abraços."
+
+  # ---------------------------------------------------------------- TD-DOCUMENTO-DEPENDENTE
+  - id: "h-dependente-certidao-nascimento"
+    tipo: "TD-DOCUMENTO-DEPENDENTE"
+    secoes: [2]
+    justificativa: "Certidão de nascimento da filha do titular: comprova a relação de dependência (2)."
+    titulos:
+      - "REPÚBLICA FEDERATIVA DO BRASIL | REGISTRO CIVIL DAS PESSOAS NATURAIS | CERTIDÃO DE NASCIMENTO"
+      - "CERTIDÃO DE NASCIMENTO - 2ª VIA | Oficial de Registro Civil das Pessoas Naturais do 1º Subdistrito da Comarca de Vila Sintética"
+    corpo:
+      - "NOME: CRIANÇA SINTÉTICA DE TAL"
+      - "CPF: {dependente}"
+      - "DATA DE NASCIMENTO: vinte e dois de junho de dois mil e dezenove (22/06/2019)   SEXO: feminino"
+      - "FILIAÇÃO: {token} e {outro}"
+      - "AVÓS: Avô Fictício e Avó Fictícia; Avô Exemplo e Avó Exemplo"
+      - "MATRÍCULA: 000000 01 55 2019 1 00012 345 0000000-00"
+      - "O conteúdo da certidão é verdadeiro. Dou fé. Vila Sintética, 03 de fevereiro de {ano_seguinte}."
+
+  - id: "h-dependente-acordo-alimentos"
+    tipo: "TD-DOCUMENTO-DEPENDENTE"
+    secoes: [2, 9]
+    justificativa: "Acordo homologado em que o titular é o alimentante do filho: alimentando (2) e pensão alimentícia paga (9)."
+    titulos:
+      - "PODER JUDICIÁRIO | TRIBUNAL DE JUSTIÇA DO ESTADO | 2ª Vara de Família e Sucessões da Comarca de Vila Sintética | SENTENÇA"
+      - "TERMO DE AUDIÊNCIA DE CONCILIAÇÃO - AÇÃO DE ALIMENTOS | Processo nº 0000000-00.{ano}.8.26.0000"
+    corpo:
+      - "Requerente: {dependente}, menor, representado por sua genitora {outro}"
+      - "Requerido (alimentante): {token}"
+      - "As partes acordam que o requerido pagará ao filho, a título de pensão alimentícia, o valor mensal equivalente a 30% (trinta por cento) de seus rendimentos líquidos, mediante desconto em folha de pagamento."
+      - "Além da pensão, o alimentante arcará com 50% das mensalidades escolares e do plano de saúde do alimentando."
+      - "Os valores serão depositados até o dia 10 de cada mês em conta de titularidade da representante legal."
+      - "HOMOLOGO, por sentença, o acordo celebrado entre as partes, para que produza seus jurídicos e legais efeitos, e julgo extinto o processo com resolução de mérito."
+      - "Vila Sintética, 18 de março de {ano}. Juiz(a) de Direito"
+
+  # ---------------------------------------------------------------- TD-INFORME-RENDIMENTOS-PJ
+  - id: "h-informe-pj-assalariado"
+    tipo: "TD-INFORME-RENDIMENTOS-PJ"
+    secoes: [3, 6, 8]
+    justificativa: "Titular empregado: salário tributável (3), 13º com tributação exclusiva (6) e IRRF sobre o salário (8)."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | Secretaria Especial da Receita Federal do Brasil | Imposto sobre a Renda da Pessoa Física | COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE | Ano-calendário de {ano}"
+      - "{empresa} | Informe de Rendimentos {ano} - Comprovante anual para a declaração do IR"
+    corpo:
+      - "1. Fonte pagadora pessoa jurídica   Nome empresarial: {empresa}   CNPJ: {cnpj}"
+      - "2. Pessoa física beneficiária dos rendimentos   CPF: {token}   Natureza do rendimento: Rendimento do trabalho com vínculo empregatício"
+      - "3. Rendimentos tributáveis, deduções e imposto sobre a renda retido na fonte   01. Total dos rendimentos (inclusive férias): 187.450,32   02. Contribuição previdenciária oficial: 11.419,38   05. Imposto sobre a renda retido na fonte: 38.216,74"
+      - "4. Rendimentos isentos e não tributáveis   01 a 09: 0,00"
+      - "5. Rendimentos sujeitos à tributação exclusiva (rendimento líquido)   01. Décimo terceiro salário: 14.620,00   02. Imposto sobre a renda retido na fonte sobre 13º salário: 3.011,27"
+      - "6. Rendimentos recebidos acumuladamente   Não há."
+      - "7. Informações complementares   Vale-refeição e vale-transporte não integram os rendimentos acima."
+      - "8. Responsável pelas informações   Departamento de Pessoal   Data: 20/02/{ano_seguinte}"
+    extracao:
+      status: ok
+      campos:
+        rendimentos_tributaveis: 187450.32
+        imposto_retido: 38216.74
+        decimo_terceiro: 14620.00
+        irrf_decimo_terceiro: 3011.27
+
+  - id: "h-informe-pj-socio-prolabore-lucros"
+    tipo: "TD-INFORME-RENDIMENTOS-PJ"
+    secoes: [3, 5, 8]
+    justificativa: "Titular sócio: pró-labore tributável (3), lucros distribuídos isentos (5) e IRRF sobre o pró-labore (8)."
+    titulos:
+      - "COMPROVANTE ANUAL DE RENDIMENTOS PAGOS OU CREDITADOS E DE RETENÇÃO DE IMPOSTO DE RENDA NA FONTE - PESSOA FÍSICA | Exercício de {ano_seguinte} - Ano-calendário de {ano}"
+      - "{empresa} | CNPJ {cnpj} | Informe de rendimentos - Sócios"
+    corpo:
+      - "Fonte pagadora: {empresa}   CNPJ: {cnpj}"
+      - "Beneficiário: {token}   Natureza: pró-labore e distribuição de lucros a sócio"
+      - "Quadro 3 - Rendimentos tributáveis, deduções e IRRF: Total dos rendimentos 84.000,00 | Contribuição previdenciária oficial 9.240,00 | Imposto retido 9.873,15"
+      - "Quadro 4 - Rendimentos isentos e não tributáveis: 05. Lucros e dividendos apurados a partir de 1996 pagos por pessoa jurídica: 420.000,00"
+      - "Quadro 5 - Rendimentos sujeitos à tributação exclusiva: 01. Décimo terceiro salário: 0,00"
+      - "Quadro 7 - Informações complementares: lucros distribuídos com base em balancetes intermediários de {ano}."
+      - "Responsável pelas informações: contador da empresa   Data: 25/02/{ano_seguinte}"
+
+  # ---------------------------------------------------------------- TD-RELATORIO-FONTES-PAGADORAS
+  - id: "h-fontes-pagadoras-ecac-mensal"
+    tipo: "TD-RELATORIO-FONTES-PAGADORAS"
+    secoes: [3, 8]
+    justificativa: "Consulta e-CAC com a fonte PJ que pagou salário ao titular, mês a mês, com retenção: 3 e 8."
+    titulos:
+      - "Receita Federal | Centro Virtual de Atendimento - e-CAC | Meu Imposto de Renda | Rendimentos informados por fontes pagadoras"
+      - "e-CAC - Consulta de Rendimentos Informados por Fontes Pagadoras (DIRF / eSocial / EFD-Reinf) | Ano-calendário: {ano}"
+    corpo:
+      - "Beneficiário: CPF {token}"
+      - "Fonte pagadora: {empresa}   CNPJ: {cnpj}   Código da receita: 0561 - Rendimento do trabalho assalariado"
+      - "Mês | Rendimento tributável | Previdência oficial | Imposto retido"
+      - "01/{ano} | 11.540,00 | 908,86 | 2.024,37   ...   12/{ano} | 11.540,00 | 908,86 | 2.024,37"
+      - "Total no ano: Rendimento tributável 138.480,00   Previdência oficial 10.906,32   Imposto retido 24.292,44"
+      - "As informações foram prestadas pela fonte pagadora e não substituem o comprovante de rendimentos."
+      - "Data da consulta: 03/03/{ano_seguinte} 10:42"
+
+  - id: "h-fontes-pagadoras-reinf-alugueis-servicos"
+    tipo: "TD-RELATORIO-FONTES-PAGADORAS"
+    secoes: [3, 8]
+    justificativa: "Relatório de retenções da Receita: PJ pagou ao titular aluguel e serviços sem vínculo, com IRRF: 3 e 8."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA - RECEITA FEDERAL | Extrato de fontes pagadoras do contribuinte | Período: 01/{ano} a 12/{ano}"
+      - "Relatório de Rendimentos e Retenções na Fonte (EFD-Reinf e eSocial) | Consulta realizada no e-CAC"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Fonte pagadora | CNPJ | Natureza | Rendimento | IR retido"
+      - "{empresa} | {cnpj} | 3208 - Aluguéis, royalties e juros pagos a pessoa física | 72.000,00 | 10.468,20"
+      - "{empresa} | {cnpj} | 0588 - Rendimento do trabalho sem vínculo empregatício | 45.300,00 | 6.938,93"
+      - "Total geral: rendimentos 117.300,00 - IR retido 17.407,13"
+      - "As informações refletem as declarações transmitidas pelas fontes pagadoras até a data da consulta."
+
+  # ---------------------------------------------------------------- TD-INFORME-FINANCEIRO
+  - id: "h-informe-financeiro-banco-poupanca-lca"
+    tipo: "TD-INFORME-FINANCEIRO"
+    secoes: [5, 11]
+    justificativa: "Informe do banco com conta corrente, poupança e LCA do titular: saldos em bens (11) e rendimento isento da poupança (5); sem exclusivo nem retenção."
+    titulos:
+      - "{empresa} | INFORME DE RENDIMENTOS FINANCEIROS | ANO-CALENDÁRIO {ano}"
+      - "Comprovante de Rendimentos Pagos e de Retenção de Imposto de Renda na Fonte - Pessoa Física | Instituição financeira: {empresa}"
+    corpo:
+      - "Fonte pagadora: {empresa}   CNPJ: {cnpj}"
+      - "Cliente: {token}   Agência 0001   Conta 00012345-6"
+      - "Conta corrente - saldo em 31/12 anterior: 12.430,18 | saldo em 31/12/{ano}: 9.875,02"
+      - "Caderneta de poupança - variação 51 - saldo em 31/12 anterior: 40.112,90 | saldo em 31/12/{ano}: 43.016,55 | rendimentos isentos: 2.903,65"
+      - "LCA - Letra de Crédito do Agronegócio - saldo em 31/12 anterior: 0,00 | saldo em 31/12/{ano}: 105.320,44 | rendimentos pagos no ano: 0,00"
+      - "Saldo total em 31/12 anterior: 52.543,08   Saldo total em 31/12/{ano}: 158.212,01"
+      - "Total de rendimentos isentos e não tributáveis: 2.903,65   Rendimentos sujeitos à tributação exclusiva: 0,00   Imposto retido: 0,00"
+    extracao:
+      status: ok
+      campos:
+        rendimentos_isentos: 2903.65
+        rendimentos_exclusivos: 0.0
+        irrf: 0.0
+        "saldo_total:anterior": 52543.08
+        "saldo_total:atual": 158212.01
+
+  - id: "h-informe-financeiro-corretora"
+    tipo: "TD-INFORME-FINANCEIRO"
+    secoes: [5, 6, 11]
+    justificativa: "Corretora: dividendos e FII isentos (5), CDB, Tesouro e JCP exclusivos (6), posição em 31/12 (11); o IRRF é exclusivo, não vai a imposto pago."
+    titulos:
+      - "INFORME DE RENDIMENTOS | {empresa} CORRETORA DE TÍTULOS E VALORES MOBILIÁRIOS | Ano-calendário {ano} - Exercício {ano_seguinte}"
+      - "Informe Anual de Rendimentos para Declaração do Imposto de Renda Pessoa Física"
+    corpo:
+      - "Instituição: {empresa}   CNPJ: {cnpj}   Investidor: {token}"
+      - "Rendimentos isentos e não tributáveis - Dividendos: 6.842,10 | Rendimentos distribuídos por fundos imobiliários: 3.115,62"
+      - "Rendimentos sujeitos à tributação exclusiva - Juros sobre capital próprio (líquido): 1.208,45 | Resgates de CDB e Tesouro Direto (rendimento líquido): 9.712,33 | IRRF sobre aplicações: 2.141,58"
+      - "Posição em 31/12/{ano} - Tesouro IPCA+: 74.880,12 | CDB pós-fixado: 120.551,90 | Saldo em conta investimento: 1.233,07"
+      - "Renda variável: consulte o extrato de custódia e as notas de negociação para a apuração de ganhos líquidos."
+      - "Informe elaborado conforme orientações da Receita Federal. Valores em reais."
+
+  # ---------------------------------------------------------------- TD-EXTRATO-BANCARIO
+  - id: "h-extrato-conta-corrente-dezembro"
+    tipo: "TD-EXTRATO-BANCARIO"
+    secoes: [11]
+    justificativa: "Extrato de dezembro da conta do titular com saldo em 31/12: bens e direitos (11)."
+    titulos:
+      - "{empresa} | Extrato de conta corrente | Período: 01/12/{ano} a 31/12/{ano}"
+      - "EXTRATO MENSAL - CONTA CORRENTE PESSOA FÍSICA | Dezembro/{ano}"
+    corpo:
+      - "Titular: {token}   Agência: 0123   Conta: 45678-9"
+      - "Data | Histórico | Valor (R$) | Saldo (R$)"
+      - "01/12 | SALDO ANTERIOR | | 7.412,35"
+      - "05/12 | PIX RECEBIDO | 3.200,00 | 10.612,35"
+      - "15/12 | PAGTO BOLETO CONDOMINIO | -1.180,40 | 9.431,95"
+      - "22/12 | TARIFA PACOTE SERVICOS | -54,90 | 9.377,05"
+      - "31/12 | SALDO EM 31/12/{ano} | | 9.377,05"
+
+  - id: "h-extrato-poupanca-dependente"
+    tipo: "TD-EXTRATO-BANCARIO"
+    secoes: [11]
+    justificativa: "Poupança do dependente menor, com o titular como responsável: o bem do dependente entra em bens e direitos do titular (11)."
+    titulos:
+      - "Extrato de Conta Poupança | Saldo em 31/12/{ano}"
+      - "{empresa} - Poupança | Extrato do período 01/12/{ano} a 31/12/{ano}"
+    corpo:
+      - "Titular da conta: {dependente} (menor)   Responsável legal: {token}"
+      - "Agência 0456   Conta poupança 001.234.567-8   Variação: 51"
+      - "Data | Lançamento | Valor | Saldo"
+      - "01/12/{ano} | SALDO ANTERIOR | | 11.604,51"
+      - "10/12/{ano} | DEPÓSITO TRANSF ENTRE CONTAS | 200,00 | 11.804,51"
+      - "31/12/{ano} | SALDO | | 11.804,51"
+
+  # ---------------------------------------------------------------- TD-POSICAO-CUSTODIA
+  - id: "h-custodia-posicao-depositaria"
+    tipo: "TD-POSICAO-CUSTODIA"
+    secoes: [11]
+    justificativa: "Posição de ações, FII e títulos do titular em 31/12, sem operações nem custos: bens e direitos (11)."
+    titulos:
+      - "Área do Investidor | Extrato de Posição - Custódia | Data de referência: 31/12/{ano}"
+      - "CENTRAL DEPOSITÁRIA DE ATIVOS | Relatório de posição consolidada do investidor"
+    corpo:
+      - "Investidor: {token}"
+      - "Agente de custódia: {empresa}   CNPJ: {cnpj}"
+      - "Ações | Código de negociação | Tipo | Quantidade disponível"
+      - "COMPANHIA FICTÍCIA DE ENERGIA | XFIC3 | ON | 1.200"
+      - "Fundos imobiliários | QEXE11 | Cotas | 350"
+      - "Tesouro Direto | Tesouro Selic 2029 | 3,42 títulos"
+      - "Posição apresentada sem valores de custo; o custo de aquisição deve ser apurado a partir das notas de negociação."
+
+  - id: "h-custodia-relatorio-auxiliar-ir"
+    tipo: "TD-POSICAO-CUSTODIA"
+    secoes: [11, 13]
+    justificativa: "Relatório da corretora com posição e custo médio em 31/12 (11) e resumo de vendas com lucro e prejuízo no ano (13)."
+    titulos:
+      - "{empresa} | Relatório Auxiliar para Declaração de Imposto de Renda | Posição em 31/12/{ano}"
+      - "POSIÇÃO DE CUSTÓDIA E CUSTO MÉDIO - ANO-BASE {ano}"
+    corpo:
+      - "Cliente: {token}   Conta: 0098765   Corretora: {empresa} - CNPJ {cnpj}"
+      - "Ativo | Quantidade em 31/12/{ano} | Preço médio (R$) | Custo total (R$)"
+      - "XFIC3 | 800 | 21,47 | 17.176,00"
+      - "ZSIN4 | 2.500 | 9,83 | 24.575,00"
+      - "QEXE11 | 120 | 98,10 | 11.772,00"
+      - "Operações de venda no ano (mercado à vista): mar/{ano} vendas 26.400,00, lucro 3.912,50 | out/{ano} vendas 31.050,00, prejuízo -1.204,30"
+      - "Este relatório é auxiliar e não substitui as notas de corretagem nem os informes oficiais."
+
+  # ---------------------------------------------------------------- TD-BALANCO-PARTICIPACAO
+  - id: "h-balanco-ltda-quotista"
+    tipo: "TD-BALANCO-PARTICIPACAO"
+    secoes: [11]
+    justificativa: "Balanço da limitada em que o titular tem 60% das quotas: suporte da participação societária em bens e direitos (11)."
+    titulos:
+      - "{empresa} | CNPJ: {cnpj} | BALANÇO PATRIMONIAL ENCERRADO EM 31 DE DEZEMBRO DE {ano}"
+      - "DEMONSTRAÇÕES CONTÁBEIS | Exercício findo em 31/12/{ano} | Balanço Patrimonial e Demonstração do Resultado"
+    corpo:
+      - "ATIVO   Circulante 1.842.330,15   Não circulante 612.480,00   Total do ativo 2.454.810,15"
+      - "PASSIVO   Circulante 498.120,77   Não circulante 210.000,00"
+      - "PATRIMÔNIO LÍQUIDO   Capital social 500.000,00   Reservas de lucros 1.246.689,38   Total do patrimônio líquido 1.746.689,38"
+      - "Quadro societário: {token} - 300.000 quotas (60%); {outro} - 200.000 quotas (40%); valor nominal de R$ 1,00 por quota."
+      - "Lucro líquido do exercício: 684.215,90"
+      - "Contador responsável - CRC 1SP000000/O-0   |   Sócio administrador"
+
+  - id: "h-balanco-sa-fechada"
+    tipo: "TD-BALANCO-PARTICIPACAO"
+    secoes: [11]
+    justificativa: "Demonstrações da S.A. fechada em que o titular detém 30% das ações: suporte da participação em bens e direitos (11)."
+    titulos:
+      - "{empresa} S.A. | Companhia fechada | Demonstrações financeiras do exercício encerrado em 31 de dezembro de {ano}"
+      - "RELATÓRIO DA ADMINISTRAÇÃO E DEMONSTRAÇÕES FINANCEIRAS | {empresa} S.A."
+    corpo:
+      - "CNPJ {cnpj}   NIRE 353.0000000-0"
+      - "Balanço patrimonial (em milhares de reais): Total do ativo 18.420 | Total do passivo 6.115 | Patrimônio líquido 12.305"
+      - "Nota 12 - Capital social: o capital subscrito e integralizado é de R$ 8.000 mil, representado por 8.000.000 de ações ordinárias nominativas, sem valor nominal."
+      - "Composição acionária em 31/12/{ano}: {token} - 2.400.000 ações (30%); demais acionistas - 5.600.000 ações (70%)."
+      - "Demonstração do resultado: receita líquida 22.870; lucro líquido do exercício 1.904."
+      - "Dividendos mínimos obrigatórios propostos: 476, a serem deliberados na assembleia geral ordinária."
+
+  # ---------------------------------------------------------------- TD-ATO-SOCIETARIO
+  - id: "h-alteracao-contratual-aumento-capital"
+    tipo: "TD-ATO-SOCIETARIO"
+    secoes: [11]
+    justificativa: "Alteração contratual em que o titular subscreve e integraliza novas quotas: atualiza a participação em bens e direitos (11)."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE 5ª ALTERAÇÃO CONTRATUAL | {empresa} LTDA. | CNPJ nº {cnpj}"
+      - "ALTERAÇÃO DO CONTRATO SOCIAL - AUMENTO DE CAPITAL | {empresa} LTDA."
+    corpo:
+      - "Pelo presente instrumento particular, os sócios abaixo qualificados, únicos componentes da sociedade empresária limitada {empresa} LTDA.:"
+      - "SÓCIO 1: {token}, brasileiro, casado, empresário;"
+      - "SÓCIA 2: {outro}, brasileira, solteira, administradora;"
+      - "resolvem, de comum acordo, alterar o contrato social mediante as cláusulas seguintes:"
+      - "CLÁUSULA PRIMEIRA - O capital social, de R$ 200.000,00, é aumentado para R$ 500.000,00, mediante a emissão de 300.000 novas quotas de R$ 1,00 cada, subscritas e integralizadas em moeda corrente nesta data pelo sócio {token}."
+      - "CLÁUSULA SEGUNDA - Em razão do aumento, o capital passa a ser assim distribuído: {token} - 400.000 quotas (80%); {outro} - 100.000 quotas (20%)."
+      - "Ratificam-se as demais cláusulas não alteradas. Vila Sintética, 14 de julho de {ano}."
+
+  - id: "h-cessao-quotas-titular-cedente"
+    tipo: "TD-ATO-SOCIETARIO"
+    secoes: [11, 13]
+    justificativa: "Titular é o cedente e vende todas as quotas acima do valor nominal: baixa da participação (11) e ganho de capital (13, fora do subsidia do tipo)."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE CESSÃO E TRANSFERÊNCIA DE QUOTAS SOCIAIS E ALTERAÇÃO CONTRATUAL | {empresa} LTDA."
+      - "{empresa} LTDA. | CNPJ {cnpj} | 9ª Alteração e Consolidação do Contrato Social"
+    corpo:
+      - "CEDENTE: {token}, brasileiro, divorciado, economista, doravante denominado simplesmente CEDENTE;"
+      - "CESSIONÁRIO:"
+      - "{outro}, brasileiro, casado, empresário, doravante denominado CESSIONÁRIO;"
+      - "CLÁUSULA 1ª - O CEDENTE, titular de 150.000 (cento e cinquenta mil) quotas de R$ 1,00 cada, representativas de 30% do capital social, cede e transfere a totalidade de suas quotas ao CESSIONÁRIO."
+      - "CLÁUSULA 2ª - O preço certo e ajustado da cessão é de R$ 780.000,00, pago nesta data por transferência bancária, dando o CEDENTE plena e geral quitação."
+      - "CLÁUSULA 3ª - O CEDENTE retira-se da sociedade, declarando nada mais ter a reclamar a qualquer título."
+      - "E, por estarem justos e contratados, assinam o presente em 3 (três) vias. Vila Sintética, 09 de outubro de {ano}."
+
+  # ---------------------------------------------------------------- TD-ATA-APROVACAO-LUCROS
+  - id: "h-ata-socios-lucros-parcelados"
+    tipo: "TD-ATA-APROVACAO-LUCROS"
+    secoes: [5, 11]
+    justificativa: "Ata aprova lucros com 25% pagos no ano (isentos, 5) e saldo exigível nos anos seguintes (crédito a receber em bens e direitos, 11)."
+    titulos:
+      - "{empresa} LTDA. | CNPJ: {cnpj} | ATA DE REUNIÃO DE SÓCIOS REALIZADA EM 19 DE DEZEMBRO DE {ano}"
+      - "ATA DA REUNIÃO DE SÓCIOS QUOTISTAS | Deliberação sobre distribuição de lucros"
+    corpo:
+      - "Presentes os sócios representando a totalidade do capital social: {token} (70%) e {outro} (30%). Presidente da mesa: {token}; secretária: {outro}."
+      - "ORDEM DO DIA: deliberar sobre a destinação dos lucros acumulados apurados até 30 de novembro de {ano}, conforme balancete levantado nessa data."
+      - "DELIBERAÇÃO: aprovada, por unanimidade, a distribuição de lucros no montante de R$ 1.200.000,00, na proporção das participações, sem retenção de imposto de renda na fonte, nos termos da Lei nº 15.270/2025."
+      - "Forma de pagamento: 25% até 30/12/{ano} e o saldo em quatro parcelas semestrais a partir de junho de {ano_seguinte}, cabendo ao sócio {token} o total de R$ 840.000,00."
+      - "Os valores não pagos ficam registrados como lucros a pagar no passivo da sociedade, exigíveis pelos sócios nos prazos acima."
+      - "Nada mais havendo a tratar, foi lavrada a presente ata, lida e assinada por todos os presentes."
+
+  - id: "h-ata-ago-dividendos-pagos"
+    tipo: "TD-ATA-APROVACAO-LUCROS"
+    secoes: [5]
+    justificativa: "AGO aprova dividendos pagos integralmente no próprio ano ao titular acionista: rendimento isento (5), sem saldo a receber."
+    titulos:
+      - "{empresa} S.A. | CNPJ/MF nº {cnpj} | NIRE 353.0000000-0 | ATA DA ASSEMBLEIA GERAL ORDINÁRIA"
+      - "EXTRATO DA ATA DA ASSEMBLEIA GERAL ORDINÁRIA E EXTRAORDINÁRIA REALIZADA EM 28 DE ABRIL DE {ano}"
+    corpo:
+      - "1. Data, hora e local: 28 de abril de {ano}, às 10h, na sede social da Companhia."
+      - "2. Presença: acionistas representando a totalidade do capital social, entre eles {token} e {outro}."
+      - "3. Deliberações: (i) aprovadas as demonstrações financeiras do exercício social encerrado em 31 de dezembro do ano anterior;"
+      - "(ii) aprovada a destinação de R$ 3.000.000,00 do lucro líquido como dividendos, pagos integralmente até 30/06/{ano}, à razão de R$ 0,375 por ação ordinária."
+      - "O acionista {token}, titular de 1.600.000 ações, faz jus a R$ 600.000,00."
+      - "4. Encerramento: lavrada esta ata na forma de sumário, aprovada e assinada pelos presentes."
+
+  # ---------------------------------------------------------------- TD-ESCRITURA
+  - id: "h-escritura-titular-comprador"
+    tipo: "TD-ESCRITURA"
+    secoes: [11]
+    justificativa: "Titular é o outorgado comprador, com pagamento à vista: aquisição do imóvel em bens e direitos (11)."
+    titulos:
+      - "REPÚBLICA FEDERATIVA DO BRASIL | 3º TABELIÃO DE NOTAS DA COMARCA DE VILA SINTÉTICA | LIVRO 2.145 - FOLHAS 087/091"
+      - "ESCRITURA PÚBLICA DE VENDA E COMPRA | Traslado"
+    corpo:
+      - "SAIBAM quantos esta pública escritura virem que, aos doze dias do mês de maio de {ano}, nesta cidade, perante mim, Tabelião, compareceram as partes entre si justas e contratadas:"
+      - "como OUTORGANTE VENDEDOR, {outro}, brasileiro, divorciado, aposentado;"
+      - "e como OUTORGADO COMPRADOR, {token}, brasileiro, casado sob o regime da comunhão parcial de bens;"
+      - "OBJETO: apartamento nº 72 do Edifício Residencial Fictício, situado na Rua Sintética, 300, objeto da matrícula nº 98.765 do 2º Oficial de Registro de Imóveis local."
+      - "PREÇO: R$ 850.000,00 (oitocentos e cinquenta mil reais), pagos neste ato por transferência eletrônica, do que o vendedor dá plena, geral e irrevogável quitação."
+      - "Foi apresentada a guia do ITBI recolhida sobre o valor de R$ 850.000,00, bem como as certidões exigidas em lei."
+      - "E, de como assim disseram, lavro esta escritura, que, lida em voz alta, aceitam e assinam."
+
+  - id: "h-escritura-titular-vendedor"
+    tipo: "TD-ESCRITURA"
+    secoes: [11, 13]
+    justificativa: "Titular e cônjuge são os vendedores, com parte a prazo: baixa do imóvel e crédito a receber (11) e alienação sujeita a ganho de capital (13)."
+    titulos:
+      - "ESCRITURA DE VENDA E COMPRA QUE FAZEM {token} E SEU CÔNJUGE A {empresa}, NA FORMA ABAIXO | Livro 3.020 | Fls. 154"
+      - "1º TABELIONATO DE NOTAS E PROTESTO | Comarca de Cidade Modelo | Escritura pública de compra e venda de imóvel"
+    corpo:
+      - "Aos dezoito dias do mês de setembro de {ano}, neste Tabelionato, compareceram as partes:"
+      - "Outorgantes vendedores: {token} e seu cônjuge {outro}; outorgada compradora: {empresa}, inscrita no CNPJ sob o nº {cnpj}, representada por seu administrador."
+      - "Imóvel: casa térrea com 180 m² de área construída, situada na Avenida Exemplo, 1.500, Bairro Fictício, matrícula nº 12.034 do Registro de Imóveis da Comarca."
+      - "Título aquisitivo: havido pelos vendedores por compra feita em 2009, conforme R.4 da matrícula."
+      - "Preço: R$ 1.350.000,00, sendo R$ 350.000,00 pagos neste ato e R$ 1.000.000,00 em 10 parcelas mensais de R$ 100.000,00, vencendo-se a primeira em 30 dias."
+      - "Os vendedores declaram, sob as penas da lei, que não existem ações reais ou pessoais reipersecutórias relativas ao imóvel."
+      - "Emitida a DOI - Declaração sobre Operação Imobiliária. Dou fé."
+
+  # ---------------------------------------------------------------- TD-MATRICULA
+  - id: "h-matricula-registro-compra"
+    tipo: "TD-MATRICULA"
+    secoes: [11]
+    justificativa: "Matrícula com o registro da compra pelo titular: titularidade e dados do imóvel em bens e direitos (11)."
+    titulos:
+      - "OFICIAL DE REGISTRO DE IMÓVEIS DA COMARCA DE VILA SINTÉTICA | CERTIDÃO DE MATRÍCULA | Matrícula nº 98.765 - Ficha 01"
+      - "REGISTRO GERAL DE IMÓVEIS | Livro nº 2 - Registro Geral | CERTIDÃO DIGITAL DE INTEIRO TEOR"
+    corpo:
+      - "IMÓVEL: apartamento nº 72, 7º andar, do Edifício Residencial Fictício, situado na Rua Sintética, 300, com área privativa de 98,40 m² e uma vaga de garagem."
+      - "PROPRIETÁRIO ANTERIOR: {outro}."
+      - "R.3/98.765 - Em 20 de maio de {ano}. Por escritura de venda e compra de 12/05/{ano}, do 3º Tabelião de Notas local, o proprietário {outro} vendeu o imóvel a {token}, pelo valor de R$ 850.000,00."
+      - "AV.4/98.765 - Cadastro municipal: inscrição imobiliária 000.111.2222-3."
+      - "Certifico que a presente é reprodução autêntica da matrícula e que nada mais consta além do que foi certificado."
+      - "Emolumentos: R$ 68,40. Selo digital: 0000AA000000000. Vila Sintética, 03/02/{ano_seguinte}."
+
+  - id: "h-matricula-condominio-alienacao-fiduciaria"
+    tipo: "TD-MATRICULA"
+    secoes: [11]
+    justificativa: "Matrícula com aquisição de 50% pelo titular e alienação fiduciária: usada em bens e direitos (11); o saldo da dívida vem do contrato ou extrato, não da matrícula."
+    titulos:
+      - "CERTIDÃO | Matrícula 45.871 | Registro de Imóveis da Comarca de Cidade Modelo"
+      - "Livro 2 - Registro Geral | Matrícula 45.871 | Data da abertura: 10/03/2015"
+    corpo:
+      - "IMÓVEL: casa residencial com 145 m², situada na Rua Fictícia, 88, lote 12 da quadra C do Loteamento Jardim Exemplo."
+      - "R.5/45.871 - Data: 02/08/{ano}. Transmitente: {empresa}, CNPJ {cnpj}. Adquirentes: {token} e {outro}, na proporção de 50% para cada um. Título: compra e venda. Valor: R$ 720.000,00."
+      - "R.6/45.871 - Data: 02/08/{ano}. ALIENAÇÃO FIDUCIÁRIA. Devedores fiduciantes: {token} e {outro}. Credor fiduciário: Banco Fictício S.A. Valor da dívida: R$ 504.000,00, pagável em 360 prestações mensais."
+      - "AV.7/45.871 - Averbada a construção de área de lazer com 22 m², conforme habite-se municipal."
+      - "Certifico e dou fé que a presente certidão reproduz o inteiro teor da matrícula até 15/01/{ano_seguinte}."
+
+  # ---------------------------------------------------------------- TD-IPTU
+  - id: "h-iptu-carne-notificacao"
+    tipo: "TD-IPTU"
+    secoes: [11]
+    justificativa: "Carnê de IPTU em nome do titular identifica inscrição e endereço do imóvel declarado em bens e direitos (11)."
+    titulos:
+      - "PREFEITURA MUNICIPAL DE VILA SINTÉTICA | SECRETARIA MUNICIPAL DA FAZENDA | IPTU {ano_seguinte} - NOTIFICAÇÃO DE LANÇAMENTO"
+      - "CARNÊ DO IPTU / TAXAS {ano_seguinte} | Imposto Predial e Territorial Urbano"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Número do contribuinte (cadastro imobiliário): 000.111.2222-3"
+      - "Local do imóvel: Rua Sintética, 300, apto 72 - Bairro Modelo"
+      - "Área do terreno (fração ideal): 41 m²   Área construída: 120 m²   Uso: residencial"
+      - "Valor venal do imóvel: R$ 512.380,00   Valor do imposto: R$ 2.049,52"
+      - "Cota única com 3% de desconto: vencimento 10/02/{ano_seguinte}   ou 10 parcelas de R$ 204,95"
+
+  - id: "h-iptu-certidao-valor-venal"
+    tipo: "TD-IPTU"
+    secoes: [11]
+    justificativa: "Certidão de dados cadastrais e valor venal do imóvel do titular (50%): apoio à descrição do bem (11)."
+    titulos:
+      - "MUNICÍPIO DE CIDADE MODELO | CERTIDÃO DE DADOS CADASTRAIS DO IMÓVEL - IPTU"
+      - "Certidão Negativa de Débitos de Tributos Imobiliários | Exercício {ano}"
+    corpo:
+      - "Inscrição imobiliária: 03.045.0912.001"
+      - "Contribuinte(s): {token} (50%) e {outro} (50%)"
+      - "Endereço do imóvel: Rua Fictícia, 88 - Loteamento Jardim Exemplo"
+      - "Exercício {ano} - Valor venal do terreno: R$ 210.400,00; valor venal da construção: R$ 318.950,00; valor venal total: R$ 529.350,00"
+      - "Certificamos que não constam débitos de IPTU e taxas para o imóvel acima até a presente data."
+      - "Certidão emitida via internet em 22/01/{ano_seguinte}. Validade: 90 dias. Código de autenticidade: A1B2C3D4E5"
+
+  # ---------------------------------------------------------------- TD-CONTRATO-MUTUO
+  - id: "h-mutuo-titular-mutuante"
+    tipo: "TD-CONTRATO-MUTUO"
+    secoes: [11]
+    justificativa: "Titular é o mutuante (emprestou a terceiro, sem juros): crédito a receber em bens e direitos (11)."
+    titulos:
+      - "CONTRATO PARTICULAR DE MÚTUO"
+      - "INSTRUMENTO PARTICULAR DE CONTRATO DE EMPRÉSTIMO (MÚTUO) ENTRE PESSOAS FÍSICAS"
+    corpo:
+      - "Pelo presente instrumento particular, de um lado {token}, doravante denominado MUTUANTE, e de outro lado {outro}, doravante denominado MUTUÁRIO, têm entre si justo e contratado o seguinte:"
+      - "Cláusula 1ª - O MUTUANTE empresta ao MUTUÁRIO a importância de R$ 120.000,00 (cento e vinte mil reais), entregue nesta data mediante transferência bancária."
+      - "Cláusula 2ª - O empréstimo não terá incidência de juros nem de correção monetária."
+      - "Cláusula 3ª - O MUTUÁRIO restituirá o valor em 24 parcelas mensais de R$ 5.000,00, vencendo-se a primeira em 10/09/{ano}."
+      - "Cláusula 4ª - Fica eleito o foro da Comarca de Vila Sintética para dirimir quaisquer dúvidas oriundas deste contrato."
+      - "Vila Sintética, 10 de agosto de {ano}.   ________ MUTUANTE   ________ MUTUÁRIO   Testemunhas: 1) ________ 2) ________"
+
+  - id: "h-mutuo-titular-mutuario-empresa"
+    tipo: "TD-CONTRATO-MUTUO"
+    secoes: [12]
+    justificativa: "Titular é o mutuário de empréstimo concedido pela empresa da qual é sócio: dívida em 31/12 (12)."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE MÚTUO COM PESSOA LIGADA"
+      - "{empresa} | CONTRATO DE MÚTUO FINANCEIRO"
+    corpo:
+      - "MUTUANTE:"
+      - "{empresa}, sociedade limitada inscrita no CNPJ sob o nº {cnpj}, representada por seu administrador;"
+      - "MUTUÁRIO:"
+      - "{token}, sócio da MUTUANTE."
+      - "1. Objeto: a MUTUANTE concede ao MUTUÁRIO empréstimo de R$ 300.000,00, creditado em 15/03/{ano} na conta corrente do MUTUÁRIO."
+      - "2. Encargos: juros de 0,8% ao mês, capitalizados mensalmente, e IOF na forma da legislação."
+      - "3. Prazo: principal e encargos serão pagos em parcela única até 15/03/{ano_seguinte}, admitidas amortizações antecipadas."
+      - "Assinam as partes e duas testemunhas. Cidade Modelo, 15 de março de {ano}."
+
+  # ---------------------------------------------------------------- TD-CONTRATO-FINANCIAMENTO
+  - id: "h-financiamento-ccb-credito-pessoal"
+    tipo: "TD-CONTRATO-FINANCIAMENTO"
+    secoes: [12]
+    justificativa: "CCB em que o titular é o emitente devedor perante o banco: dívida em 31/12 (12)."
+    titulos:
+      - "CÉDULA DE CRÉDITO BANCÁRIO - EMPRÉSTIMO PESSOAL | Nº 004512.089-7"
+      - "{empresa} | Cédula de Crédito Bancário nº 004512.089-7 | Crédito pessoal com débito em conta"
+    corpo:
+      - "Credor: {empresa}, instituição financeira inscrita no CNPJ {cnpj}"
+      - "Emitente/Devedor: {token}"
+      - "Valor do crédito: R$ 80.000,00   Valor total financiado (com IOF e tarifas): R$ 82.436,10"
+      - "Taxa de juros: 1,79% a.m. / 23,74% a.a.   CET: 25,12% a.a."
+      - "Prazo: 36 parcelas mensais de R$ 3.172,58, com vencimento da 1ª em 05/05/{ano}"
+      - "Data de emissão: 05/04/{ano}   Local: Cidade Modelo"
+      - "O Emitente pagará por esta Cédula ao Credor, ou à sua ordem, a dívida em dinheiro, certa, líquida e exigível, nas datas acima."
+
+  - id: "h-financiamento-imobiliario-alienacao-fiduciaria"
+    tipo: "TD-CONTRATO-FINANCIAMENTO"
+    secoes: [11, 12]
+    justificativa: "Contrato bancário de compra e venda com financiamento e alienação fiduciária, com força de escritura: dívida (12) e aquisição do imóvel (11, fora do subsidia)."
+    titulos:
+      - "CONTRATO DE COMPRA E VENDA DE IMÓVEL, MÚTUO E ALIENAÇÃO FIDUCIÁRIA EM GARANTIA NO SISTEMA FINANCEIRO DA HABITAÇÃO - SFH | Com força de escritura pública (art. 38 da Lei nº 9.514/97)"
+      - "{empresa} | Instrumento particular de financiamento habitacional com alienação fiduciária | Contrato nº 1.4444.0000000-0"
+    corpo:
+      - "A) VENDEDOR: {outro}"
+      - "B) COMPRADOR(ES)/DEVEDOR(ES) FIDUCIANTE(S): {token}"
+      - "C) CREDORA FIDUCIÁRIA: {empresa}, CNPJ {cnpj}"
+      - "D) IMÓVEL: apartamento nº 41 do Condomínio Residencial Exemplo, Rua Sintética, 950, matrícula 77.120 do Registro de Imóveis local"
+      - "E) VALOR DE COMPRA E VENDA: R$ 640.000,00, sendo recursos próprios R$ 192.000,00 e financiamento R$ 448.000,00"
+      - "F) PRAZO: 360 meses   Sistema de amortização: SAC   Taxa de juros efetiva: 10,49% a.a.   1ª prestação (com seguros): R$ 5.214,90"
+      - "G) Em garantia, o(s) DEVEDOR(ES) aliena(m) fiduciariamente o imóvel à CREDORA, nos termos da Lei nº 9.514/97."
+      - "Cidade Modelo, 22 de junho de {ano}."
+
+  # ---------------------------------------------------------------- TD-EXTRATO-DIVIDA
+  - id: "h-extrato-divida-saldo-devedor-banco"
+    tipo: "TD-EXTRATO-DIVIDA"
+    secoes: [12]
+    justificativa: "Declaração do banco com o saldo devedor do financiamento do titular em 31/12: dívidas e ônus (12)."
+    titulos:
+      - "{empresa} | DECLARAÇÃO DE SALDO DEVEDOR PARA FINS DE IMPOSTO DE RENDA | Ano-base {ano}"
+      - "Demonstrativo anual de financiamento habitacional - Informe para Declaração de IRPF"
+    corpo:
+      - "Mutuário: {token}"
+      - "Contrato: 1.4444.0000000-0   Modalidade: financiamento habitacional SFH - SAC"
+      - "Saldo devedor em 31/12 do ano anterior: R$ 0,00"
+      - "Saldo devedor em 31/12/{ano}: R$ 443.812,57"
+      - "Total pago no ano (prestações de junho a dezembro): R$ 36.390,44, sendo amortização R$ 4.187,43, juros R$ 27.420,11 e seguros/taxas R$ 4.782,90"
+      - "Credor: {empresa} - CNPJ {cnpj}"
+      - "Documento emitido eletronicamente; dispensa assinatura."
+
+  - id: "h-extrato-divida-declaracao-credor-pf"
+    tipo: "TD-EXTRATO-DIVIDA"
+    secoes: [12]
+    justificativa: "Declaração do credor pessoa física com o saldo que o titular lhe devia em 31/12: dívidas (12)."
+    titulos:
+      - "DECLARAÇÃO"
+      - "Declaração de saldo de empréstimo em 31 de dezembro de {ano}"
+    corpo:
+      - "Eu, {outro}, declaro, para fins de comprovação perante a Receita Federal do Brasil, que"
+      - "{token}"
+      - "me devia, em 31/12/{ano}, a quantia de R$ 45.000,00 (quarenta e cinco mil reais), referente a saldo de empréstimo concedido em 2022 no valor original de R$ 90.000,00."
+      - "No ano de {ano} foram amortizados R$ 30.000,00, sem cobrança de juros."
+      - "O empréstimo consta de minha declaração de bens e direitos como crédito a receber."
+      - "Cidade Modelo, 20 de janeiro de {ano_seguinte}.   ______________________   Assinatura do declarante"
+
+  # ---------------------------------------------------------------- TD-EXTRATO-EXTERIOR
+  - id: "h-exterior-brokerage-year-end"
+    tipo: "TD-EXTRATO-EXTERIOR"
+    secoes: [7, 11]
+    justificativa: "Conta em corretora no exterior do titular: ativos em 31/12 (11) e dividendos, juros, ganhos e imposto retido lá fora na apuração da Lei 14.754 (7)."
+    titulos:
+      - "{empresa} Brokerage LLC | Year-End Account Statement | January 1 - December 31, {ano}"
+      - "ANNUAL STATEMENT | Individual Brokerage Account | Tax Year {ano}"
+    corpo:
+      - "Account Holder: {token}   Account Number: XXXX-4821   Country of residence: Brazil"
+      - "Portfolio value as of 12/31/{ano}: USD 184,302.17 (Cash USD 6,118.40 | Equities USD 141,920.55 | Fixed income USD 36,263.22)"
+      - "Holdings: FICT ETF 420 sh | XMPL Corp 150 sh | US Treasury Bill due 03/{ano_seguinte}"
+      - "Income summary: Ordinary dividends USD 3,412.88 | Interest income USD 1,207.15"
+      - "Foreign tax withheld (NRA withholding 30% on dividends): USD 1,023.86"
+      - "Realized gains/losses: short-term USD 0.00 | long-term USD 2,885.40"
+      - "This statement is provided for informational purposes only. Consult your tax advisor."
+
+  - id: "h-exterior-banco-portugal-rendas"
+    tipo: "TD-EXTRATO-EXTERIOR"
+    secoes: [4, 11]
+    justificativa: "Conta à ordem não remunerada em Portugal que recebe rendas de imóvel arrendado lá: aluguel do exterior (4, carnê-leão) e saldo em 31/12 (11)."
+    titulos:
+      - "{empresa}, S.A. | Extrato Combinado | Período: 01-12-{ano} a 31-12-{ano}"
+      - "EXTRATO DE CONTA À ORDEM | Conta n.º 0000.000123.456 | IBAN PT50 **** **** **** 4567 89"
+    corpo:
+      - "Titular: {token}   Residência fiscal: Brasil (não residente)"
+      - "Data mov. | Descritivo | Débito | Crédito | Saldo (EUR)"
+      - "02-12 | TRF RECEBIDA - RENDA DEZ APTO T2 | | 1.150,00 | 9.880,45"
+      - "05-12 | COMISSÃO MANUTENÇÃO CONTA | 7,28 | | 9.873,17"
+      - "12-12 | PAG. CONDOMÍNIO FRAÇÃO B | 85,00 | | 9.788,17"
+      - "Saldo contabilístico em 31-12-{ano}: 9.788,17 EUR   Saldo disponível: 9.788,17 EUR"
+      - "Conta não remunerada. Créditos acumulados no ano - rendas: 13.800,00 EUR"
+
+  # ---------------------------------------------------------------- TD-DEMONSTRACOES-CONTROLADA
+  - id: "h-controlada-offshore-holding"
+    tipo: "TD-DEMONSTRACOES-CONTROLADA"
+    secoes: [7, 11]
+    justificativa: "Demonstrações da sociedade no exterior 100% do titular: lucro da controlada (7) e participação em bens e direitos (11)."
+    titulos:
+      - "{empresa} Holdings Ltd. | (incorporated in the British Virgin Islands) | Financial Statements for the year ended 31 December {ano}"
+      - "{empresa} Holdings Ltd. | Unaudited Management Accounts | Balance Sheet and Profit and Loss | FY {ano}"
+    corpo:
+      - "Sole shareholder and director: {token} (50,000 ordinary shares of USD 1.00 each - 100%)"
+      - "Statement of financial position at 31 December {ano}: Cash at bank USD 412,880.10 | Investment portfolio at fair value USD 2,104,330.00 | Total assets USD 2,517,210.10"
+      - "Liabilities: accrued expenses USD 6,400.00 | Shareholder's equity USD 2,510,810.10"
+      - "Statement of comprehensive income: Dividend income USD 61,204.33 | Interest income USD 18,992.47 | Realized gains on investments USD 95,310.00 | Administrative expenses (USD 14,720.15)"
+      - "Net profit for the year: USD 160,786.65"
+      - "Retained earnings brought forward USD 2,300,023.45; no dividends declared during the year."
+      - "Approved by the director on 15 March {ano_seguinte}."
+
+  - id: "h-controlada-uruguai-sa"
+    tipo: "TD-DEMONSTRACOES-CONTROLADA"
+    secoes: [7, 11]
+    justificativa: "Estados financeiros de sociedade uruguaia controlada pelo titular (80%): lucro da controlada (7) e participação (11)."
+    titulos:
+      - "{empresa} S.A. | Montevideo - República Oriental del Uruguay | ESTADOS FINANCIEROS AL 31 DE DICIEMBRE DE {ano}"
+      - "Informe de compilación de estados financieros | Ejercicio cerrado el 31/12/{ano}"
+    corpo:
+      - "Accionistas: {token} - 80% del capital integrado; {outro} - 20%."
+      - "Estado de situación financiera (en dólares estadounidenses): Activo total 1.284.300 | Pasivo total 96.450 | Patrimonio 1.187.850"
+      - "Capital integrado: 500.000   Resultados acumulados: 545.110   Resultado del ejercicio: 142.740"
+      - "Estado de resultados: ingresos por arrendamientos 188.200; gastos de administración (31.900); impuesto a la renta (13.560)"
+      - "Nota 7 - La sociedad es propietaria de un inmueble comercial arrendado a terceros."
+      - "Contador Público - firma ilegible. Montevideo, 28 de febrero de {ano_seguinte}."
+
+  # ---------------------------------------------------------------- TD-RELACAO-DARFS
+  - id: "h-relacao-darfs-carne-leao-bolsa"
+    tipo: "TD-RELACAO-DARFS"
+    secoes: [8, 13]
+    justificativa: "Relação e-CAC com DARFs 0190 (carnê-leão, imposto pago - 8) e 6015 (renda variável - 13) recolhidos pelo titular no ano."
+    titulos:
+      - "Receita Federal | e-CAC | Pagamentos e Parcelamentos | Consulta Comprovante de Pagamento - DARF, DAS, DAE e DJE"
+      - "CONSULTA DE PAGAMENTOS | Contribuinte pessoa física | Período de arrecadação: 01/01/{ano} a 31/12/{ano}"
+    corpo:
+      - "CPF: {token}"
+      - "Número do documento | Código de receita | Período de apuração | Data de arrecadação | Valor total"
+      - "07.0123.4567.8901-1 | 0190 - IRPF Carnê-Leão | 31/01/{ano} | 27/02/{ano} | 1.982,40"
+      - "07.0123.4567.8902-0 | 0190 - IRPF Carnê-Leão | 28/02/{ano} | 31/03/{ano} | 1.982,40"
+      - "07.0123.4567.8903-8 | 6015 - IRPF Ganhos líquidos em operações em bolsa | 31/05/{ano} | 30/06/{ano} | 3.418,25"
+      - "07.0123.4567.8904-6 | 0190 - IRPF Carnê-Leão | 31/10/{ano} | 28/11/{ano} | 2.104,90"
+      - "Total de pagamentos localizados: 4   Valor total: 9.487,95"
+
+  - id: "h-relacao-darfs-quotas-e-carne-leao"
+    tipo: "TD-RELACAO-DARFS"
+    secoes: [8]
+    justificativa: "Quotas 0211 são do ajuste do exercício anterior (não entram nesta declaração); os 0190 do ano são carnê-leão: imposto pago (8)."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | RECEITA FEDERAL DO BRASIL | Relação de pagamentos efetuados - pessoa física"
+      - "e-CAC - Comprovantes de Arrecadação | Resultado da consulta"
+    corpo:
+      - "Contribuinte: {token}   Período pesquisado: janeiro a dezembro de {ano}"
+      - "0211 - IRPF - Declaração de Ajuste Anual - Exercício {ano} - quota 1/3 | Arrecadação 30/05/{ano} | 1.402,11"
+      - "0211 - IRPF - Declaração de Ajuste Anual - Exercício {ano} - quota 2/3 | Arrecadação 30/06/{ano} | 1.416,13"
+      - "0211 - IRPF - Declaração de Ajuste Anual - Exercício {ano} - quota 3/3 | Arrecadação 31/07/{ano} | 1.430,15"
+      - "0190 - IRPF - Carnê-Leão | PA 08/{ano} | Arrecadação 30/09/{ano} | 812,66"
+      - "0190 - IRPF - Carnê-Leão | PA 09/{ano} | Arrecadação 31/10/{ano} | 812,66"
+      - "Total: 5.873,71"
+
+  # ---------------------------------------------------------------- TD-DARF
+  - id: "h-darf-6015-bolsa"
+    tipo: "TD-DARF"
+    secoes: [13]
+    justificativa: "DARF 6015 de ganho líquido em bolsa pago pelo titular no prazo: imposto da renda variável (13)."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | SECRETARIA DA RECEITA FEDERAL DO BRASIL | Documento de Arrecadação de Receitas Federais - DARF | Comprovante de Arrecadação"
+      - "{empresa} | Comprovante de pagamento de tributos federais - DARF"
+    corpo:
+      - "02 Período de apuração: 31/03/{ano}"
+      - "03 Número do CPF ou CNPJ: {token}"
+      - "04 Código da receita: 6015"
+      - "06 Data de vencimento: 30/04/{ano}"
+      - "07 Valor do principal: 2.184,60   08 Multa: 0,00   09 Juros: 0,00   10 Valor total: 2.184,60"
+      - "Data de arrecadação: 28/04/{ano}   Autenticação bancária: 9A8B.7C6D.5E4F.3210"
+      - "Receita: IRPF - ganhos líquidos em operações em bolsa de valores, de mercadorias, de futuros e assemelhados"
+    extracao:
+      status: ok
+      campos:
+        codigo_receita: "6015"
+        periodo_apuracao: "{ano}-03-31"
+        data_arrecadacao: "{ano}-04-28"
+
+  - id: "h-darf-0190-carne-leao"
+    tipo: "TD-DARF"
+    secoes: [8]
+    justificativa: "DARF 0190 de carnê-leão do titular, de mês do próprio ano, pago em dia: imposto pago (8)."
+    titulos:
+      - "Receita Federal | DARF - Documento de Arrecadação de Receitas Federais | Carnê-Leão Web"
+      - "COMPROVANTE DE PAGAMENTO | Tributos federais | Pagamento via internet banking"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Código de receita: 0190 - IRPF - Recolhimento mensal (carnê-leão)"
+      - "Período de apuração: 07/{ano}"
+      - "Data de vencimento: 29/08/{ano}   Data do pagamento: 26/08/{ano}"
+      - "Valor principal: R$ 1.756,30   Multa: R$ 0,00   Juros: R$ 0,00   Total: R$ 1.756,30"
+      - "Número do documento: 07.1802.0000.1234-5"
+      - "Pagamento efetuado com débito em conta corrente. Guarde este comprovante."
+
+  # ---------------------------------------------------------------- TD-COMPROVANTE-CARNE-LEAO
+  - id: "h-carne-leao-demonstrativo-anual"
+    tipo: "TD-COMPROVANTE-CARNE-LEAO"
+    secoes: [4, 8]
+    justificativa: "Demonstrativo do carnê-leão do titular com honorários e aluguéis de PF (4) e imposto recolhido em DARF (8)."
+    titulos:
+      - "Receita Federal | Carnê-Leão Web | Demonstrativo de Apuração do Carnê-Leão | Ano-calendário {ano}"
+      - "CARNÊ-LEÃO {ano} - Demonstrativo Anual de Rendimentos e Imposto"
+    corpo:
+      - "CPF: {token}   Ocupação: 255 - Profissional liberal"
+      - "Rendimentos do trabalho não assalariado (PF): 96.400,00 | Aluguéis recebidos de PF: 42.000,00 | Rendimentos do exterior: 0,00"
+      - "Deduções: previdência oficial 9.120,00 | livro-caixa 21.334,80 | dependentes 2.275,08"
+      - "Base de cálculo anual: 105.670,12   Imposto devido: 13.212,51"
+      - "Imposto pago (DARF 0190): 13.212,51   Imposto a pagar: 0,00"
+      - "Mês a mês: jan 1.022,18; fev 1.022,18; ... dez 1.214,40 (detalhamento no anexo)"
+      - "Demonstrativo gerado em 04/02/{ano_seguinte} pelo Carnê-Leão Web, exportável para a DIRPF {ano_seguinte}."
+
+  - id: "h-carne-leao-exterior-sem-imposto"
+    tipo: "TD-COMPROVANTE-CARNE-LEAO"
+    secoes: [4]
+    justificativa: "Carnê-leão com rendimento de trabalho do exterior abaixo do limite, sem imposto devido nem pago: só rendimentos de PF/exterior (4)."
+    titulos:
+      - "Carnê-Leão Web | Resumo da Escrituração | Rendimentos e Pagamentos - {ano}"
+      - "Demonstrativo do Recolhimento Mensal Obrigatório (Carnê-Leão) | Exercício {ano_seguinte}"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Mês | Trabalho não assalariado (exterior) | Aluguéis | Outros | Deduções | Base de cálculo | Imposto devido"
+      - "03/{ano} | 2.150,00 | 0,00 | 0,00 | 0,00 | 2.150,00 | 0,00"
+      - "07/{ano} | 1.980,00 | 0,00 | 0,00 | 0,00 | 1.980,00 | 0,00"
+      - "11/{ano} | 2.240,00 | 0,00 | 0,00 | 0,00 | 2.240,00 | 0,00"
+      - "Rendimentos recebidos do exterior: tradução técnica para cliente sediado no exterior, convertidos pela cotação de compra do dólar do último dia útil da 1ª quinzena do mês anterior."
+      - "Total do ano: rendimentos 6.370,00 | imposto devido 0,00 | imposto pago 0,00"
+
+  # ---------------------------------------------------------------- TD-INFORME-ALUGUEIS
+  - id: "h-informe-alugueis-locador-pj-e-pf"
+    tipo: "TD-INFORME-ALUGUEIS"
+    secoes: [3, 4, 8]
+    justificativa: "Titular é o locador: aluguel pago por PJ com IRRF (3 e 8, sendo 8 fora do subsidia) e aluguel pago por PF (4)."
+    titulos:
+      - "{empresa} ADMINISTRAÇÃO DE IMÓVEIS | CRECI 00000-J | INFORME DE RENDIMENTOS DE ALUGUÉIS - ANO-BASE {ano}"
+      - "Demonstrativo Anual de Aluguéis para Declaração de Imposto de Renda | Proprietário/Locador"
+    corpo:
+      - "Locador: {token}   Administradora: {empresa}   CNPJ: {cnpj}"
+      - "Imóvel 1: Rua Sintética, 300, loja 2 - Locatário: Comércio Fictício Ltda. (pessoa jurídica)"
+      - "Aluguéis brutos 60.000,00 | Taxa de administração 4.800,00 | IRRF retido pelo locatário 6.210,90 | Líquido repassado 48.989,10"
+      - "Imóvel 2: Rua Fictícia, 88, casa - Locatário: {outro} (pessoa física)"
+      - "Aluguéis brutos 33.600,00 | Taxa de administração 2.688,00 | Condomínio e IPTU pagos pelo locatário | Líquido repassado 30.912,00"
+      - "Totais do ano: aluguéis 93.600,00 | taxas de administração 7.488,00 | IRRF 6.210,90"
+      - "Os aluguéis recebidos de pessoa física sujeitam-se ao carnê-leão; o IRRF foi informado pelo locatário pessoa jurídica."
+
+  - id: "h-informe-alugueis-titular-locatario"
+    tipo: "TD-INFORME-ALUGUEIS"
+    secoes: [9]
+    justificativa: "Titular é o locatário: aluguéis pagos a locador pessoa física, informados em pagamentos efetuados (9)."
+    titulos:
+      - "{empresa} IMÓVEIS | Comprovante Anual de Pagamento de Aluguéis - Inquilino | Ano-calendário {ano}"
+      - "DECLARAÇÃO DE ALUGUÉIS PAGOS | Para fins de declaração de Imposto de Renda do locatário"
+    corpo:
+      - "Locatário: {token}"
+      - "Locador (proprietário): {outro}"
+      - "Imóvel: Avenida Exemplo, 2000, apto 154 - Contrato nº 0457/2023"
+      - "Período: janeiro a dezembro de {ano}   Aluguel mensal: R$ 4.300,00 (reajustado em julho para R$ 4.472,00)"
+      - "Total de aluguéis pagos no ano: R$ 52.632,00 (encargos de condomínio e IPTU não incluídos)"
+      - "Administradora: {empresa} - CNPJ {cnpj}"
+
+  # ---------------------------------------------------------------- TD-RECIBO-DESPESA-DEDUTIVEL
+  - id: "h-recibo-psicologa-dependente"
+    tipo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    secoes: [9]
+    justificativa: "Recibo de psicóloga pago pelo titular para tratamento do dependente: despesa médica (9)."
+    titulos:
+      - "RECIBO"
+      - "Psicóloga Fictícia de Tal | Psicologia Clínica - CRP 06/000000 | RECIBO DE ATENDIMENTO"
+    corpo:
+      - "Recebi de {token} a importância de R$ 1.600,00 (mil e seiscentos reais),"
+      - "referente a 8 (oito) sessões de psicoterapia realizadas em outubro e novembro de {ano},"
+      - "tendo como paciente {dependente}."
+      - "Profissional: Psicóloga Fictícia de Tal - CRP 06/000000 - CPF {outro}"
+      - "Endereço do consultório: Rua Sintética, 300, sala 5, Cidade Modelo."
+      - "Cidade Modelo, 30 de novembro de {ano}."
+      - "______________________________   Assinatura"
+    extracao:
+      status: ok
+      campos:
+        natureza: saude
+        valor: 1600.00
+
+  - id: "h-nfse-escola-dependente"
+    tipo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    secoes: [9]
+    justificativa: "NFS-e de escola de ensino fundamental, aluno dependente e tomador titular: despesa com instrução (9)."
+    titulos:
+      - "PREFEITURA MUNICIPAL DE CIDADE MODELO | NOTA FISCAL DE SERVIÇOS ELETRÔNICA - NFS-e | Número da nota: 000184"
+      - "{empresa} | NFS-e nº 000184 | Competência: 02/{ano}"
+    corpo:
+      - "PRESTADOR DE SERVIÇOS: {empresa}   CNPJ: {cnpj}   Inscrição municipal: 0.000.000-0"
+      - "TOMADOR DE SERVIÇOS: {token}"
+      - "DISCRIMINAÇÃO DOS SERVIÇOS: prestação de serviços educacionais - Ensino Fundamental II - 7º ano - aluno(a): {dependente} - parcela 02/12 do ano letivo de {ano}"
+      - "Código do serviço: 08.01 - Ensino regular pré-escolar, fundamental, médio e superior"
+      - "VALOR TOTAL DO SERVIÇO: R$ 2.870,00   Deduções: R$ 0,00   Base de cálculo: R$ 2.870,00   ISS: R$ 57,40"
+      - "Data e hora de emissão: 05/02/{ano} 09:14:32   Código de verificação: ABCD-1234"
+
+  # ---------------------------------------------------------------- TD-INFORME-PLANO-SAUDE
+  - id: "h-plano-saude-individual-familiar"
+    tipo: "TD-INFORME-PLANO-SAUDE"
+    secoes: [9]
+    justificativa: "Informe da operadora com valores pagos pelo titular para si e para o dependente, e reembolso: despesas médicas (9)."
+    titulos:
+      - "{empresa} OPERADORA DE PLANOS DE SAÚDE | Registro ANS nº 000000 | DEMONSTRATIVO DE PAGAMENTOS PARA IMPOSTO DE RENDA - ANO-BASE {ano}"
+      - "Informe Anual para Declaração do Imposto de Renda Pessoa Física | Plano de saúde individual/familiar"
+    corpo:
+      - "Operadora: {empresa}   CNPJ: {cnpj}"
+      - "Responsável financeiro (titular do contrato): {token}   Contrato: 0001234567"
+      - "Beneficiário | CPF | Valor pago no ano"
+      - "Titular | {token} | 9.418,20"
+      - "Dependente | {dependente} | 4.209,60"
+      - "Total pago: 13.627,80   Reembolsos efetuados no ano: 1.150,00 (consulta fora da rede credenciada - beneficiário titular)"
+      - "Valores sujeitos à confirmação pela operadora na DMED."
+
+  - id: "h-plano-saude-coletivo-empresarial"
+    tipo: "TD-INFORME-PLANO-SAUDE"
+    secoes: [9]
+    justificativa: "Demonstrativo do plano coletivo com a parte custeada pelo titular em folha, para ele e o dependente: pagamentos efetuados (9)."
+    titulos:
+      - "DECLARAÇÃO PARA FINS DE IMPOSTO DE RENDA - PLANO COLETIVO EMPRESARIAL"
+      - "{empresa} Saúde | Demonstrativo de valores pagos pelo beneficiário | Exercício {ano_seguinte}"
+    corpo:
+      - "Declaramos, para fins de comprovação junto à Receita Federal, que o(a) beneficiário(a) titular {token}"
+      - "está vinculado(a) ao contrato coletivo empresarial nº 88001 e que, no ano-calendário de {ano}, foram descontados em folha de pagamento, a título de mensalidades e coparticipação, os seguintes valores:"
+      - "Titular: R$ 3.612,44"
+      - "Dependente {dependente}: R$ 2.088,10"
+      - "Os valores custeados pela empresa estipulante não são dedutíveis pelo beneficiário e não constam deste demonstrativo."
+      - "Operadora: {empresa} - CNPJ {cnpj}   Emitido em 12/02/{ano_seguinte}"
+
+  # ---------------------------------------------------------------- TD-INFORME-PREVIDENCIA
+  - id: "h-previdencia-pgbl-contribuicoes"
+    tipo: "TD-INFORME-PREVIDENCIA"
+    secoes: [9]
+    justificativa: "Informe de PGBL com contribuições do titular e sem resgate: dedução de previdência complementar em pagamentos efetuados (9)."
+    titulos:
+      - "{empresa} VIDA E PREVIDÊNCIA S.A. | INFORME DE RENDIMENTOS - PLANO GERADOR DE BENEFÍCIO LIVRE (PGBL) | Ano-calendário {ano}"
+      - "Comprovante de Contribuições a Plano de Previdência Complementar | Para fins de dedução na declaração de ajuste anual"
+    corpo:
+      - "Entidade: {empresa}   CNPJ: {cnpj}   Processo SUSEP: 15414.000000/2010-00"
+      - "Participante: {token}   Certificado: 7700123"
+      - "Plano: PGBL Renda Fixa Moderado   Regime de tributação: progressivo compensável"
+      - "Contribuições efetuadas no ano: R$ 22.800,00 (12 x R$ 1.900,00)"
+      - "Resgates no ano: R$ 0,00   Imposto retido: R$ 0,00   Benefícios pagos: R$ 0,00"
+      - "As contribuições ao PGBL são dedutíveis até o limite de 12% dos rendimentos tributáveis, desde que o participante contribua para o regime geral ou próprio."
+
+  - id: "h-previdencia-vgbl-resgate"
+    tipo: "TD-INFORME-PREVIDENCIA"
+    secoes: [6, 11]
+    justificativa: "VGBL do titular com resgate na tabela regressiva (6, exclusivo) e saldo em 31/12 declarado em bens e direitos (11, fora do subsidia)."
+    titulos:
+      - "INFORME DE RENDIMENTOS FINANCEIROS - VGBL | {empresa} SEGURADORA S.A. | Ano-calendário {ano}"
+      - "Vida Gerador de Benefício Livre - Demonstrativo para Imposto de Renda"
+    corpo:
+      - "Seguradora: {empresa}   CNPJ: {cnpj}"
+      - "Segurado/Participante: {token}   Proposta: 990011"
+      - "Regime tributário: tabela regressiva (definitiva)"
+      - "Saldo em 31/12 do ano anterior: R$ 284.500,12   Saldo em 31/12/{ano}: R$ 236.918,77"
+      - "Aportes no ano: R$ 0,00   Resgate parcial em 14/08/{ano}: R$ 70.000,00"
+      - "Rendimentos do resgate (tributação exclusiva): R$ 9.840,22   IRRF (alíquota de 15%): R$ 1.476,03"
+      - "Contribuições a VGBL não são dedutíveis; informe o saldo na ficha de bens e direitos."
+
+  # ---------------------------------------------------------------- TD-INSTRUMENTO-DOACAO
+  - id: "h-doacao-recebida-numerario"
+    tipo: "TD-INSTRUMENTO-DOACAO"
+    secoes: [5]
+    justificativa: "Titular é o donatário de doação em dinheiro do pai: rendimento isento (5); o dinheiro já aparece nos saldos bancários."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE DOAÇÃO DE NUMERÁRIO"
+      - "CONTRATO DE DOAÇÃO EM DINHEIRO COM CLÁUSULA DE ADIANTAMENTO DA LEGÍTIMA"
+    corpo:
+      - "DOADOR: {outro}, brasileiro, viúvo, aposentado."
+      - "DONATÁRIO: {token}, filho do DOADOR."
+      - "Cláusula 1ª - O DOADOR, por liberalidade, doa ao DONATÁRIO a quantia de R$ 250.000,00 (duzentos e cinquenta mil reais), transferida em 03/06/{ano} para conta de titularidade do DONATÁRIO."
+      - "Cláusula 2ª - A presente doação é feita como adiantamento da legítima, devendo ser trazida à colação no inventário do DOADOR."
+      - "Cláusula 3ª - O DONATÁRIO aceita a doação e declara ciência de que lhe cabe o recolhimento do ITCMD devido ao Estado."
+      - "Cidade Modelo, 03 de junho de {ano}.   _______ DOADOR   _______ DONATÁRIO"
+
+  - id: "h-doacao-efetuada-recibo"
+    tipo: "TD-INSTRUMENTO-DOACAO"
+    secoes: [10]
+    justificativa: "Titular é o doador de quantia a terceiro fora do dossiê: doação efetuada (10)."
+    titulos:
+      - "Recibo de doação"
+      - "TERMO DE DOAÇÃO PURA E SIMPLES"
+    corpo:
+      - "Pelo presente, eu, {outro}, declaro ter recebido de"
+      - "{token}"
+      - "a título de doação pura e simples, sem quaisquer encargos, a importância de R$ 60.000,00 (sessenta mil reais), por meio de transferência PIX realizada em 18/11/{ano}."
+      - "Doador: {token}   |   Donatário: {outro}"
+      - "Declaro ainda que providenciarei o recolhimento do ITCMD, se devido, e que a quantia se destina à aquisição de veículo."
+      - "Cidade Modelo, 18 de novembro de {ano}."
+
+  # ---------------------------------------------------------------- TD-ITCMD-GARE
+  - id: "h-itcmd-doacao-titular-doador"
+    tipo: "TD-ITCMD-GARE"
+    secoes: [10]
+    justificativa: "Declaração de ITCMD e GARE em que o titular é o doador de numerário: comprova a doação efetuada (10)."
+    titulos:
+      - "SECRETARIA DA FAZENDA E PLANEJAMENTO | Declaração de ITCMD - Doação | Protocolo nº 00000000"
+      - "GOVERNO DO ESTADO | Imposto sobre Transmissão Causa Mortis e Doação - ITCMD | Declaração de doação e guia de recolhimento"
+    corpo:
+      - "Doador(es): {token}"
+      - "Donatário(s): {outro}"
+      - "Bem doado: numerário (depósito em conta) - valor declarado: R$ 400.000,00"
+      - "Data da doação: 10/09/{ano}   Base de cálculo: R$ 400.000,00   Alíquota: 4%"
+      - "ITCMD devido: R$ 16.000,00   Responsável pelo recolhimento: donatário"
+      - "GARE - ITCMD Doação   Valor recolhido: R$ 16.000,00   Data de pagamento: 25/09/{ano}"
+      - "Declaração transmitida em 12/09/{ano}."
+
+  - id: "h-itcmd-titular-donatario"
+    tipo: "TD-ITCMD-GARE"
+    secoes: [5]
+    justificativa: "Titular é o donatário e contribuinte do imposto: comprova a doação recebida, rendimento isento (5, fora do subsidia do tipo)."
+    titulos:
+      - "SECRETARIA DE ESTADO DE FAZENDA | ITD - Imposto sobre Transmissão Causa Mortis e Doação | Guia de Controle e Documento de Arrecadação"
+      - "Declaração de Doação de Bens e Direitos - ITCD | Comprovante de entrega e guia de recolhimento"
+    corpo:
+      - "Transmitente (doador): {outro}"
+      - "Adquirente (donatário): {token} - contribuinte do imposto"
+      - "Natureza da transmissão: doação de dinheiro / créditos em conta"
+      - "Valor da transmissão: R$ 180.000,00   Data do fato gerador: 05/03/{ano}"
+      - "Imposto apurado: R$ 7.200,00 (4%)   Acréscimos: R$ 0,00"
+      - "Pago em 28/03/{ano} - Autenticação: 0012.3456.7890"
+
+  # ---------------------------------------------------------------- TD-DEMONSTRATIVO-GCAP
+  - id: "h-gcap-imovel"
+    tipo: "TD-DEMONSTRATIVO-GCAP"
+    secoes: [13]
+    justificativa: "Demonstrativo GCAP do titular com venda de imóvel, ganho, reduções e imposto: ganhos de capital (13)."
+    titulos:
+      - "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA | DEMONSTRATIVO DA APURAÇÃO DOS GANHOS DE CAPITAL | GCAP {ano}"
+      - "Programa GCAP {ano} - Relatório da Operação | Alienação de bem imóvel"
+    corpo:
+      - "Contribuinte: {token}   Residente no Brasil"
+      - "Bem: imóvel residencial - apartamento na Rua Exemplo do Norte, 45 - matrícula 30.221"
+      - "Data de aquisição: 15/04/2009   Data de alienação: 18/09/{ano}   Natureza da operação: compra e venda à vista"
+      - "Valor de alienação: 980.000,00   Custo de aquisição: 410.000,00"
+      - "Ganho de capital bruto: 570.000,00   Redução (Lei 11.196/05, FR1 e FR2): 201.448,30   Ganho de capital tributável: 368.551,70"
+      - "Imposto devido (15%): 55.282,76   Imposto pago (DARF 4600): 55.282,76"
+      - "Situação: operação concluída - dados exportáveis para a DIRPF {ano_seguinte}"
+
+  - id: "h-gcap-quotas-sociedade"
+    tipo: "TD-DEMONSTRATIVO-GCAP"
+    secoes: [13]
+    justificativa: "GCAP da cessão de quotas pelo titular, com ganho e imposto: ganhos de capital (13)."
+    titulos:
+      - "Demonstrativo de Ganhos de Capital | Alienação de Bens Móveis e Direitos - Participações Societárias"
+      - "GCAP - Apuração | Bens e direitos: participação societária"
+    corpo:
+      - "CPF do alienante: {token}"
+      - "Bem/direito alienado: 150.000 quotas da sociedade {empresa}, CNPJ {cnpj}"
+      - "Adquirente: {outro}"
+      - "Data de aquisição: 22/01/2014   Data da alienação: 09/10/{ano}"
+      - "Valor de alienação: R$ 780.000,00   Custo de aquisição: R$ 150.000,00   Ganho de capital: R$ 630.000,00"
+      - "Imposto (15% até R$ 5 milhões): R$ 94.500,00   Vencimento: último dia útil do mês seguinte ao da alienação"
+      - "Código de receita do DARF: 4600"
+
+  # ---------------------------------------------------------------- TD-NOTA-CORRETAGEM
+  - id: "h-nota-corretagem-acoes-vista"
+    tipo: "TD-NOTA-CORRETAGEM"
+    secoes: [13]
+    justificativa: "Nota de corretagem com compra e venda de ações do titular e IRRF de 0,005%: base da apuração mensal da renda variável (13)."
+    titulos:
+      - "NOTA DE CORRETAGEM | Nr. nota 4471203 | Data pregão 14/03/{ano} | {empresa} CORRETORA DE VALORES S.A."
+      - "NOTA DE NEGOCIAÇÃO DE ATIVOS - MERCADO À VISTA | Folha 1"
+    corpo:
+      - "Cliente: {token}   Código do cliente: 0098765   Corretora CNPJ: {cnpj}"
+      - "Negócios realizados: Q | Negociação | C/V | Tipo mercado | Especificação do título | Quantidade | Preço | Valor operação | D/C"
+      - "1-BOLSA | V | VISTA | XFIC ON NM | 600 | 34,20 | 20.520,00 | C"
+      - "1-BOLSA | C | VISTA | ZSIN PN N1 | 1.000 | 9,61 | 9.610,00 | D"
+      - "Resumo dos negócios: vendas à vista 20.520,00 | compras à vista 9.610,00 | valor das operações 30.130,00"
+      - "Taxa de liquidação 7,53 | Emolumentos 1,51 | Corretagem 0,00 | I.R.R.F. s/ operações, base 20.520,00: 1,02"
+      - "Líquido para 18/03/{ano}: 10.899,94 C"
+
+  - id: "h-nota-negociacao-futuros-daytrade"
+    tipo: "TD-NOTA-CORRETAGEM"
+    secoes: [13]
+    justificativa: "Nota de negociação de minicontrato de índice em day trade do titular, com IRRF de 1%: renda variável (13)."
+    titulos:
+      - "NOTA DE NEGOCIAÇÃO | Mercado de derivativos - futuros | {empresa} DTVM LTDA."
+      - "NOTA DE CORRETAGEM - DERIVATIVOS | Data pregão: 22/07/{ano}"
+    corpo:
+      - "Cliente: {token}   Participante: {empresa} - CNPJ {cnpj}"
+      - "C/V | Mercadoria | Vencimento | Quantidade | Preço/Ajuste | Tipo negócio | Valor da operação/ajuste | D/C"
+      - "C | MINI ÍNDICE FUT | 14/08/{ano} | 5 | 128.450,00 | DAY TRADE | |"
+      - "V | MINI ÍNDICE FUT | 14/08/{ano} | 5 | 128.910,00 | DAY TRADE | 460,00 | C"
+      - "Resumo: ajuste day trade 460,00 C | Taxa de registro 4,20 | Emolumentos 1,85 | Corretagem 0,00"
+      - "IRRF day trade (projeção): 4,53   Total líquido da nota: 449,42 C"
+
+  # ---------------------------------------------------------------- TD-DOCUMENTO-ATIVIDADE-RURAL
+  - id: "h-rural-nfe-produtor-gado"
+    tipo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    secoes: [14]
+    justificativa: "Nota fiscal de produtor rural emitida pelo titular na venda de gado: atividade rural (14)."
+    titulos:
+      - "NF-e - NOTA FISCAL ELETRÔNICA DE PRODUTOR RURAL | DANFE | Nº 000.000.152 - Série 890"
+      - "SECRETARIA DE ESTADO DA FAZENDA | Nota Fiscal Avulsa de Produtor Rural"
+    corpo:
+      - "Emitente (produtor rural): {token}   Inscrição estadual de produtor: 000.000.000"
+      - "Propriedade: Fazenda Sintética - zona rural de Cidade Modelo - NIRF 0.000.000-0"
+      - "Destinatário: {empresa} Frigorífico Ltda. - CNPJ {cnpj}"
+      - "Natureza da operação: venda de produção do estabelecimento   CFOP 5.101"
+      - "Produto: bovinos para abate (machos) - 42 cabeças - peso total 21.630 kg - valor total R$ 224.952,00"
+      - "Contribuição previdenciária rural e Senar retidas pelo adquirente: R$ 3.374,28"
+      - "Data de emissão: 11/06/{ano}"
+
+  - id: "h-rural-livro-caixa"
+    tipo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    secoes: [14]
+    justificativa: "Livro-caixa da atividade rural do titular, com receitas e despesas do ano: atividade rural (14)."
+    titulos:
+      - "LIVRO CAIXA DA ATIVIDADE RURAL - PESSOA FÍSICA | Ano-calendário {ano}"
+      - "Demonstrativo de Receitas e Despesas da Atividade Rural | Escrituração para o LCDPR"
+    corpo:
+      - "Produtor: {token}"
+      - "Imóvel rural: Sítio Exemplo - 48 ha - CAR nº XX-0000000-0000"
+      - "Data | Histórico | Receita | Despesa"
+      - "15/03/{ano} | Venda de café arábica - 120 sacas | 168.000,00 |"
+      - "02/04/{ano} | Adubo e defensivos | | 38.410,50"
+      - "30/06/{ano} | Folha de pagamento - colheita | | 22.600,00"
+      - "Totais do ano: receita bruta 214.300,00 | despesas de custeio e investimento 97.882,15 | resultado 116.417,85"

@@ -198,10 +198,10 @@ cenarios:
     corpo: ["Contribuinte: {token}", "Rendimentos de pessoa física e do exterior", "Imposto devido"]
   - id: informe-alugueis
     tipo: TD-INFORME-ALUGUEIS
-    secoes: [4]
+    secoes: [4, 9]  # gabarito alterado (de [4]): ver o commit e a #112
     limite: "uso parcial: o titular é locador com locatários pessoas físicas"
     titulos: ["Informe anual de aluguéis", "Demonstrativo de rendimentos de locação"]
-    corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Aluguéis recebidos e taxa de administração"]
+    corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Locatário: {outro}", "Aluguéis recebidos e taxa de administração"]
   - id: recibo-medico
     tipo: TD-RECIBO-DESPESA-DEDUTIVEL
     secoes: [9]
@@ -264,6 +264,49 @@ cenarios:
     secoes: [14]
     titulos: ["Livro caixa da atividade rural", "Nota fiscal de produtor"]
     corpo: ["Produtor: {token}", "Imóvel rural sintético", "Receitas e despesas do ano"]
+
+  # ---------------------------------------------------------------- papel do titular (#115)
+  # Cenários NOVOS do conjunto de desenvolvimento: layouts de partes e papéis.
+  - id: contrato-mutuo-mutuario
+    tipo: TD-CONTRATO-MUTUO
+    secoes: [12]  # o titular é o mutuário: dívida
+    titulos: ["Contrato de mútuo entre pessoas físicas"]
+    corpo: ["{outro}, brasileiro, doravante denominado MUTUANTE, e", "{token}, brasileira, doravante denominada MUTUÁRIA,", "Valor emprestado e prazo"]
+  - id: contrato-mutuo-rotulo-acima
+    tipo: TD-CONTRATO-MUTUO
+    secoes: [11]  # o titular é o mutuante; o mutuário vem na mesma linha
+    titulos: ["Instrumento particular de mútuo"]
+    corpo: ["MUTUANTE:", "{token} e MUTUÁRIO: {outro}", "Prazo de 24 meses"]
+  - id: escritura-duas-partes
+    tipo: TD-ESCRITURA
+    secoes: [11]  # o titular é o comprador
+    titulos: ["Escritura pública de compra e venda"]
+    corpo: ["Outorgante vendedor: {outro} e Outorgado comprador: {token}", "Imóvel: terreno sintético", "Valor da compra"]
+  - id: informe-alugueis-pj
+    tipo: TD-INFORME-ALUGUEIS
+    secoes: [3, 9]  # locador com locatária pessoa jurídica; taxa de administração paga
+    titulos: ["Informe de rendimentos de aluguéis"]
+    corpo: ["Imobiliária Sintética Ltda.", "Proprietário: {token}", "Locatária: {empresa}", "CNPJ {cnpj}", "Aluguéis recebidos e taxa de administração"]
+  - id: aluguel-pago
+    tipo: TD-INFORME-ALUGUEIS
+    secoes: [9]  # o titular é o locatário
+    titulos: ["Informe anual de aluguéis pagos"]
+    corpo: ["Imobiliária Sintética Ltda.", "Locatário: {token}", "Locador: {outro}", "Aluguéis pagos no ano"]
+  - id: doacao-rotulo-acima
+    tipo: TD-INSTRUMENTO-DOACAO
+    secoes: [10]  # o titular é o doador; rótulo na linha de cima
+    titulos: ["Instrumento particular de doação"]
+    corpo: ["DOADOR:", "{token}, brasileiro, casado", "DONATÁRIO:", "{outro}, brasileiro, solteiro", "Bem doado: quotas sintéticas"]
+  - id: doacao-recebida
+    tipo: TD-INSTRUMENTO-DOACAO
+    secoes: [5]  # o titular é o donatário
+    titulos: ["Termo de doação"]
+    corpo: ["Doador: {outro}", "Donatário: {token}", "Bem doado: dinheiro"]
+  - id: doacao-no-dossie
+    tipo: TD-INSTRUMENTO-DOACAO
+    secoes: [5, 10]  # titular doa ao dependente: os dois papéis na mesma declaração
+    titulos: ["Recibo de doação"]
+    corpo: ["Doador: {token}", "Donatária: {dependente}", "Valor doado"]
 
   # ---------------------------------------------------------------- limites conhecidos
   - id: escritura-de-doacao

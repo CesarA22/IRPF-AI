@@ -9,8 +9,9 @@ Situação de cada documento:
 - ``abstencao``: sem proposta (vai para revisão humana).
 
 O acerto ESTRITO conta só ``exato``: é ele que vale para a meta da proposta (≥ 90% de
-classificação primária correta, seções iguais às usadas na declaração; ADR 0008). O acerto
-por COBERTURA conta ``exato`` e ``cobre`` e aparece só como informação, sem meta.
+classificação primária correta, seções iguais às usadas na declaração; ADR 0008), medida no
+HOLDOUT congelado (``conjuntos.py``). O acerto por COBERTURA conta ``exato`` e ``cobre`` e
+aparece só como informação, sem meta. O relatório mostra sempre os três conjuntos.
 
 O relatório traz só números, códigos de tipo e seções: nunca a pasta (seed privado) nem
 texto do documento.
@@ -132,28 +133,8 @@ def _linha_da_pasta(resultados: Sequence[Resultado]) -> str:
     )
 
 
-def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
-    geral = resumir(resultados)
-    tipicos = resumir([r for r in resultados if r.caso.cenario.limite is None])
-    limites = resumir([r for r in resultados if r.caso.cenario.limite is not None])
-    c = geral.contagem
+def _tabela_por_secao(resultados: Sequence[Resultado]) -> list[str]:
     linhas = [
-        f"## Classificador primário: {geral.total} documentos sintéticos ({origem})",
-        "",
-        f"- Acerto estrito (tipo, pasta e seções iguais ao gabarito): **{_pct(geral.estrito)}**"
-        f" (meta {_pct(META)}: {'atingida' if geral.estrito >= META else 'não atingida'})",
-        f"- Acerto por cobertura (todas as seções do gabarito na proposta): **{_pct(geral.cobertura)}**"
-        " (informativo, sem meta)",
-        f"- Tipo correto: {_pct(acerto_do_tipo(resultados))}",
-        f"- Exatos {c['exato']}; com seção a mais {c['cobre']}; com seção faltando"
-        f" {c['secao_faltando']}; propostas erradas {c['errado']}; abstenções {c['abstencao']}",
-        f"- Casos típicos: {tipicos.total}, estrito {_pct(tipicos.estrito)}, cobertura"
-        f" {_pct(tipicos.cobertura)}. Casos de limite conhecido: {limites.total}, estrito"
-        f" {_pct(limites.estrito)}, cobertura {_pct(limites.cobertura)}",
-        "- Pasta: " + _linha_da_pasta(resultados),
-        "",
-        "### Por seção",
-        "",
         "| Seção | No gabarito | Propostas | Recall | Precisão | Estrito | Cobertura |",
         "|---:|---:|---:|---:|---:|---:|---:|",
     ]
@@ -162,12 +143,43 @@ def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
             f"| {s} | {n} | {propostos} | {_razao(acertos, n)} | {_razao(acertos, propostos)} |"
             f" {_razao(exatos, n)} | {_razao(cobertos, n)} |"
         )
+    return linhas
+
+
+def _linha_do_conjunto(nome: str, resultados: Sequence[Resultado]) -> str:
+    r = resumir(resultados)
+    c = r.contagem
+    pasta = sum(x.com_pasta for x in resultados)
+    return (
+        f"| {nome} | {r.total} | {_pct(r.estrito)} | {_pct(r.cobertura)} |"
+        f" {_pct(acerto_do_tipo(resultados))} | {c['errado']} | {c['abstencao']} |"
+        f" {pasta}/{r.total} |"
+    )
+
+
+def detalhes(resultados: Sequence[Resultado]) -> list[str]:
+    """Detalhe de um conjunto de DESENVOLVIMENTO: por seção, por tipo e caso a caso."""
+    tipicos = resumir([r for r in resultados if r.caso.cenario.limite is None])
+    limites = resumir([r for r in resultados if r.caso.cenario.limite is not None])
+    c = resumir(resultados).contagem
+    linhas = [
+        f"- Exatos {c['exato']}; com seção a mais {c['cobre']}; com seção faltando"
+        f" {c['secao_faltando']}; propostas erradas {c['errado']}; abstenções {c['abstencao']}",
+        f"- Casos típicos: {tipicos.total}, estrito {_pct(tipicos.estrito)}, cobertura"
+        f" {_pct(tipicos.cobertura)}. Casos de limite conhecido: {limites.total}, estrito"
+        f" {_pct(limites.estrito)}, cobertura {_pct(limites.cobertura)}",
+        "- Pasta: " + _linha_da_pasta(resultados),
+        "",
+        "#### Por seção",
+        "",
+        *_tabela_por_secao(resultados),
+    ]
     por_tipo: dict[str, list[Resultado]] = defaultdict(list)
     for r in resultados:
         por_tipo[r.caso.cenario.tipo].append(r)
     linhas += [
         "",
-        "### Por tipo (gabarito)",
+        "#### Por tipo (gabarito)",
         "",
         "| Tipo | Docs | Estrito | Cobertura | Abstenções |",
         "|---|---:|---:|---:|---:|",
@@ -182,7 +194,7 @@ def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
     if falhas:
         linhas += [
             "",
-            "### Fora do exato",
+            "#### Fora do exato",
             "",
             "| Caso | Situação | Limite conhecido |",
             "|---|---|---|",
@@ -190,4 +202,46 @@ def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
         linhas += [
             f"| {r.caso.id} | {r.situacao} | {r.caso.cenario.limite or '—'} |" for r in falhas
         ]
+    return linhas
+
+
+def relatorio(
+    *,
+    original: Sequence[Resultado],
+    desenvolvimento: Sequence[Resultado],
+    holdout: Sequence[Resultado] | None,
+    origem: str,
+) -> str:
+    """Os três números (original do #111, desenvolvimento e holdout); a meta, só no holdout.
+
+    O holdout aparece só agregado (resumo e tabela por seção): nenhum caso é listado, para
+    que ninguém ajuste regra olhando para ele. O detalhe caso a caso é só do desenvolvimento.
+    """
+    linhas = [
+        f"## Classificador primário ({origem})",
+        "",
+        "| Conjunto | Docs | Estrito | Cobertura | Tipo correto | Propostas erradas |"
+        " Abstenções | Pasta conferida |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        _linha_do_conjunto("Original do #111 (congelado)", original),
+        _linha_do_conjunto("Desenvolvimento (cenarios.yaml)", desenvolvimento),
+    ]
+    if holdout:
+        linhas.append(_linha_do_conjunto("**Holdout (congelado)**", holdout))
+        estrito = resumir(holdout).estrito
+        veredito = "atingida" if estrito >= META else "não atingida"
+        linhas += [
+            "",
+            f"**Meta: ≥ {_pct(META)} de acerto estrito no holdout: {veredito}"
+            f" ({_pct(estrito)}).** A cobertura é informativa, sem meta.",
+            "",
+            "### Holdout por seção (agregado; os casos não são listados)",
+            "",
+            "- Pasta: " + _linha_da_pasta(holdout),
+            "",
+            *_tabela_por_secao(holdout),
+        ]
+    else:
+        linhas += ["", "**Meta: não medida (holdout ausente).**"]
+    linhas += ["", "### Desenvolvimento: detalhe", "", *detalhes(desenvolvimento)]
     return "\n".join(linhas) + "\n"
