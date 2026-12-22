@@ -94,16 +94,28 @@ def nome_de_ambiente(nome: str) -> str:
     return nome
 
 
+TIMEOUT_LIMPEZA_S = 5.0
+
+
 def excluir_conversas(cliente: httpx.Client, conversas: Sequence[str]) -> tuple[int, int]:
     """Exclui as conversas que os evals criaram, para não poluir a lista do usuário (#82).
 
     Devolve (excluídas, não excluídas). Deploy sem a API de conversas responde 404/405: nada a
-    limpar ali. Os ids não são impressos nem gravados.
+    limpar ali. Os ids não são impressos nem gravados. A limpeza nunca derruba a rodada: erro de
+    rede (timeout, conexão) para na primeira ocorrência e o resto conta como não excluído.
     """
     excluidas = 0
-    for conversa in conversas:
-        if cliente.delete(f"/v1/conversas/{conversa}").status_code in (200, 204):
-            excluidas += 1
+    anterior, cliente.timeout = cliente.timeout, TIMEOUT_LIMPEZA_S  # type: ignore[assignment]
+    try:
+        for conversa in conversas:
+            try:
+                resposta = cliente.delete(f"/v1/conversas/{conversa}")
+            except httpx.RequestError:
+                break
+            if resposta.status_code in (200, 204):
+                excluidas += 1
+    finally:
+        cliente.timeout = anterior
     return excluidas, len(conversas) - excluidas
 
 

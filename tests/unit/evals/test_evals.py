@@ -504,3 +504,38 @@ def test_alvo_http_exclui_as_conversas_que_criou() -> None:
 
     assert excluidas == alvo.conversas
     assert len(alvo.conversas) == 2
+
+
+def test_timeout_na_limpeza_nao_derruba_a_rodada(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+    settings: Settings,
+) -> None:  # fmt: skip
+    """Revisão do Lince (#81): o 1º DELETE dá timeout; JSON, resumo e banco saem mesmo assim."""
+    import evals.run as run
+
+    deletes: list[str] = []
+
+    def delete_com_timeout(url: str, **_: Any) -> httpx.Response:
+        deletes.append(url)
+        raise httpx.ReadTimeout("simulado")
+
+    gravados: list[Any] = []
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    with cliente_offline(respostas, settings) as app_cliente:
+        monkeypatch.setattr(app_cliente, "delete", delete_com_timeout)
+        monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
+        monkeypatch.setenv("APP_USER", "u")
+        monkeypatch.setenv("APP_PASSWORD", "s")
+        monkeypatch.setattr(run, "entrar", lambda *_: None)
+        monkeypatch.setattr(run, "_settings_do_banco", lambda _alvo: None)
+        monkeypatch.setattr(run, "gravar_no_banco", lambda _s, r: gravados.append(r) or 3)
+        run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
+                  "development", "--saida", str(tmp_path), "--gravar-no-banco"])  # fmt: skip
+
+    capturado = capsys.readouterr()
+    assert len(deletes) == 1  # para no primeiro erro de rede
+    assert "não excluídas" in capturado.err
+    assert "## Evals do chatbot · development" in capturado.out
+    assert "eval_run.id=3" in capturado.out
+    assert len(gravados) == 1
+    assert list(tmp_path.glob("*-http.json"))
