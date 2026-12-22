@@ -86,8 +86,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pendente_vence_s=settings.chat_timeout_s + 5,
     )
     # Título da conversa (#60): regra sempre; LLM só com a OpenAI configurada (sem I/O aqui).
-    gateway_titulo = _gateway_do_titulo(settings, app.state.redis)
-    titulador = app.state.chat_titulador or TituladorAgente(gateway_titulo)
+    # Titulador injetado (testes, evals offline): nenhum gateway é montado.
+    gateway_titulo: OpenAIGateway | None = None
+    titulador: Titulador | None = app.state.chat_titulador
+    if titulador is None:
+        gateway_titulo = _gateway_do_titulo(settings, app.state.redis)
+        titulador = TituladorAgente(gateway_titulo)
     app.state.chat = _chat_service(settings, agente, memory, audit, conversas, titulador)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)

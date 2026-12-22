@@ -18,6 +18,8 @@ TEST_ENV = {
     "redis_url": "redis://localhost:6379/0",
     "database_url": "postgresql://irpf:senha-de-teste@localhost:5432/irpf",
     "pseudonimo_key": "chave-de-teste-com-pelo-menos-32-caracteres",
+    # Explícito para vencer o ambiente (ex.: `railway run pytest`): teste não chama a OpenAI.
+    "openai_api_key": None,
 }
 
 

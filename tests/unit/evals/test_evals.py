@@ -232,6 +232,32 @@ def test_cli_offline_grava_json(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert dados["resumo"]["total"] == len(carregar()[1])
 
 
+def test_cli_offline_nunca_chama_a_openai_mesmo_com_ela_no_ambiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from irpf_ai.llm.gateway import OpenAIGateway
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-falsa-do-teste")
+    monkeypatch.setenv("OPENAI_MODEL_FAST", "modelo-falso")
+    chamadas: list[str] = []
+
+    async def contar(self: object, **kwargs: Any) -> Any:
+        chamadas.append(kwargs.get("prompt", "?"))
+        raise AssertionError("o offline chamou o LLM")
+
+    def montar(self: object, *args: Any, **kwargs: Any) -> None:
+        chamadas.append("gateway montado")
+        raise AssertionError("o offline montou um gateway da OpenAI")
+
+    monkeypatch.setattr(OpenAIGateway, "generate_structured", contar)
+    monkeypatch.setattr(OpenAIGateway, "__init__", montar)
+
+    main(["--alvo", "offline", "--saida", str(tmp_path)])
+
+    capsys.readouterr()
+    assert chamadas == []
+
+
 def _adulterar(resposta: dict[str, Any], como: str) -> dict[str, Any]:
     """Cópia da resposta real gravada com um erro injetado (para provar que a pontuação pega)."""
     r = json.loads(json.dumps(resposta))

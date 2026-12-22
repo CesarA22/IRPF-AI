@@ -1,5 +1,6 @@
 """O /v1/chat grava os turnos nas conversas (#59): Postgres real, schema exclusivo."""
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -244,3 +245,122 @@ def test_titulo_automatico_e_gravado_e_manual_nao_e_sobrescrito(
         detalhe = client.get(f"/v1/conversas/{conversa}").json()
 
     assert (detalhe["titulo"], detalhe["titulo_origem"]) == ("Meu título", "manual")
+
+
+# ------------------------------------------- correções da revisão do #82 (Coruja)
+
+
+def test_reenvio_com_outra_pergunta_e_409_e_nao_mistura_respostas(
+    client: TestClient, agente: _Agente
+) -> None:
+    turno = "e" * 32
+    agente.falhar = True
+    primeira = client.post("/v1/chat", json={"question": "pergunta A", "turno_id": turno})
+    conversa = primeira.headers["x-conversation-id"]
+    agente.falhar = False
+
+    for pergunta in ("pergunta B", "pergunta A "):  # B diverge; A com espaço é a mesma (strip)
+        corpo = {"question": pergunta, "conversation_id": conversa, "turno_id": turno}
+        resposta = client.post("/v1/chat", json=corpo)
+        if pergunta == "pergunta B":
+            assert resposta.status_code == 409
+            assert resposta.json()["error"]["code"] == "turno_divergente"
+            assert agente.chamadas == 1  # o agente nem foi chamado
+        else:
+            assert _eventos(resposta)[-1][0] == "done"
+
+    # Depois de respondida, outra pergunta no mesmo turno também não reemite a resposta de A.
+    corpo = {"question": "pergunta C", "conversation_id": conversa, "turno_id": turno}
+    assert client.post("/v1/chat", json=corpo).status_code == 409
+    mensagens = client.get(f"/v1/conversas/{conversa}").json()["mensagens"]
+    assert [(m["papel"], m["conteudo"][:10]) for m in mensagens] == [
+        ("user", "pergunta A"),
+        ("assistant", "Para <cpf:"),
+    ]
+
+
+def test_tentativa_vencida_nao_sobrescreve_a_retomada(banco: Settings) -> None:
+    from sqlalchemy import text
+
+    from irpf_ai.db.conversas import abrir_turno, concluir_turno
+    from irpf_ai.db.engine import create_db_engine
+
+    conversa, turno = "f" * 32, "a" * 32
+    comum = {"conversa_id": conversa, "turno_id": turno, "pergunta": "p", "titulo_provisorio": "t"}
+    fim = {"conversa_id": conversa, "turno_id": turno, "request_id": "r"}
+
+    async def cenario() -> list[bool]:
+        engine = create_db_engine(banco)
+        try:
+            a = await abrir_turno(engine, nova=True, request_id="r", pendente_vence_s=3600, **comum)
+            async with engine.begin() as conn:  # A venceu (o servidor "caiu" no meio)
+                await conn.execute(
+                    text("UPDATE mensagens SET criada_em = now() - interval '1 hour'")
+                )
+            # Mesmo request_id externo: só a tentativa distingue A de B.
+            b = await abrir_turno(engine, nova=False, request_id="r", pendente_vence_s=60, **comum)
+            assert a.tentativa is not None
+            assert b.tentativa is not None
+            assert a.tentativa != b.tentativa
+            return [
+                await concluir_turno(
+                    engine, tentativa=b.tentativa, estado="respondida", erro_codigo=None,
+                    resultado={"answer": "resposta de B"}, **fim,
+                ),
+                # A acorda tarde: nem o estado da pergunta nem a resposta de B mudam.
+                await concluir_turno(
+                    engine, tentativa=a.tentativa, estado="erro", erro_codigo="tempo_esgotado",
+                    resultado=None, **fim,
+                ),
+                await concluir_turno(
+                    engine, tentativa=a.tentativa, estado="respondida", erro_codigo=None,
+                    resultado={"answer": "resposta de A"}, **fim,
+                ),
+                # A própria B também não conclui duas vezes.
+                await concluir_turno(
+                    engine, tentativa=b.tentativa, estado="erro", erro_codigo="x",
+                    resultado=None, **fim,
+                ),
+            ]  # fmt: skip
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(cenario()) == [True, False, False, False]
+    assert postgres_sql(
+        banco,
+        "SELECT papel, estado, erro_codigo, conteudo FROM mensagens WHERE turno_id = :t "
+        "ORDER BY id",
+        {"t": turno},
+    ) == [("user", "respondida", None, "p"), ("assistant", None, None, "resposta de B")]
+
+
+def test_titulo_de_geracao_antiga_nao_substitui_o_mais_recente(banco: Settings) -> None:
+    from irpf_ai.db.conversas import abrir_turno, atualizar, gravar_titulo
+    from irpf_ai.db.engine import create_db_engine
+
+    conversa = "9" * 31 + "a"
+
+    async def cenario() -> list[bool]:
+        engine = create_db_engine(banco)
+        try:
+            await abrir_turno(
+                engine, conversa_id=conversa, nova=True, turno_id="b" * 32, pergunta="p",
+                request_id="r", titulo_provisorio="Provisório", pendente_vence_s=60,
+            )  # fmt: skip
+            gravados = [
+                await gravar_titulo(engine, conversa, "Assunto do 3º", "automatico", turno=3),
+                # A geração do 1º turno, retida, termina depois: não vale mais.
+                await gravar_titulo(engine, conversa, "Assunto do 1º", "automatico", turno=1),
+                # Uma nova geração do mesmo turno (retomada) ainda pode gravar.
+                await gravar_titulo(engine, conversa, "Assunto do 3º, v2", "automatico", turno=3),
+            ]
+            await atualizar(engine, conversa, titulo="Meu", arquivada=None)
+            gravados.append(await gravar_titulo(engine, conversa, "Depois", "automatico", turno=5))
+            return gravados
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(cenario()) == [True, False, True, False]
+    assert postgres_sql(banco, "SELECT titulo, titulo_origem, titulo_turno FROM conversas") == [
+        ("Meu", "manual", 3)
+    ]

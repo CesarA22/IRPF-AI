@@ -20,6 +20,8 @@ import hashlib
 import hmac
 import re
 import unicodedata
+import uuid
+from collections.abc import Callable
 from typing import Final
 
 from pydantic import SecretStr
@@ -210,3 +212,23 @@ def parece_documento(texto: str) -> bool:
     """Heurística ampla para descartar identificadores: CPF/CNPJ reconhecível ou 11+ dígitos."""
     texto = _ascii(texto)
     return mascarar_pii(texto) != texto or _PARECE_NUMERO_DE_DOCUMENTO.search(texto) is not None
+
+
+_MAX_TENTATIVAS_ID: Final = 50
+
+
+def _uuid_hex() -> str:
+    return uuid.uuid4().hex
+
+
+def id_opaco(gerar: Callable[[], str] = _uuid_hex) -> str:
+    """Id aleatório (uuid4 em hex) que passa no `parece_documento`.
+
+    Cerca de 5% dos uuid4 em hex têm 11 ou mais dígitos seguidos: como conversation_id ou
+    turno_id, cairiam no filtro de documento da requisição seguinte. Esses são descartados.
+    """
+    for _ in range(_MAX_TENTATIVAS_ID):
+        if not parece_documento(candidato := gerar()):
+            return candidato
+    msg = "não foi possível gerar um id sem cara de documento"
+    raise RuntimeError(msg)

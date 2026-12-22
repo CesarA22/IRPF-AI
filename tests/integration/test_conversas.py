@@ -200,3 +200,19 @@ def test_depois_da_janela_nao_desfaz_e_a_listagem_apaga(
     client.get("/v1/conversas")
     assert postgres_sql(banco, "SELECT count(*) FROM conversas") == [(0,)]
     assert postgres_sql(banco, "SELECT count(*) FROM mensagens") == [(0,)]
+
+
+def test_checks_da_0003_sem_prefixo_dobrado(banco: Settings) -> None:
+    nomes = postgres_sql(
+        banco,
+        "SELECT c.conname FROM pg_constraint c "
+        "JOIN pg_class t ON t.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = t.relnamespace "
+        "WHERE n.nspname = current_schema() AND c.contype = 'c' "
+        "AND t.relname IN ('conversas', 'mensagens', 'compartilhamentos') ORDER BY 1",
+    )
+    assert nomes == [
+        ("ck_conversas_titulo_origem_valida",),
+        ("ck_mensagens_estado_valido",),
+        ("ck_mensagens_papel_valido",),
+    ]

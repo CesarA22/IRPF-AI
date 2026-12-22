@@ -22,8 +22,12 @@ from irpf_ai.api.errors import ApiError, ErrorResponse, request_id_of
 from irpf_ai.api.session import RESPOSTAS_MUTACAO, exigir_sessao_com_csrf
 from irpf_ai.api.sse import SSE_MEDIA_TYPE, SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
-from irpf_ai.core.security import parece_documento
-from irpf_ai.db.conversas import ConversaNaoEncontradaError, TurnoEmAndamentoError
+from irpf_ai.core.security import id_opaco, parece_documento
+from irpf_ai.db.conversas import (
+    ConversaNaoEncontradaError,
+    TurnoDivergenteError,
+    TurnoEmAndamentoError,
+)
 
 # Exige sessão e, por ser POST, o X-CSRF-Token (#59).
 router = APIRouter(
@@ -37,7 +41,6 @@ CONVERSATION_HEADER = "X-Conversation-ID"
 TURNO_HEADER = "X-Turno-ID"
 # Só ids que o próprio servidor emite (uuid4 em hex): nada de dado do cliente na chave.
 _CONVERSATION_ID = r"^[0-9a-f]{32}$"
-_MAX_TENTATIVAS_ID = 50
 _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
         "description": "Stream SSE: status, citations, verification, token e, por fim, done ou error.",
@@ -48,7 +51,13 @@ _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     404: {"model": ErrorResponse, "description": "conversation_id inexistente ou excluída."},
-    409: {"model": ErrorResponse, "description": "O mesmo turno_id ainda está em andamento."},
+    409: {
+        "model": ErrorResponse,
+        "description": (
+            "turno_em_andamento: o mesmo turno_id ainda está em andamento. "
+            "turno_divergente: o turno_id já existe com outra pergunta."
+        ),
+    },
 }
 
 
@@ -75,9 +84,11 @@ class ChatRequest(BaseModel):
         default=None,
         pattern=_CONVERSATION_ID,
         description=(
-            "Hex de 32 gerado pelo cliente, único por conversa. Reenviar com o mesmo turno_id "
-            "não duplica a pergunta: se já há resposta, ela é reemitida; se deu erro ou foi "
-            f"interrompida, roda de novo. Devolvido em `{TURNO_HEADER}`."
+            "Hex de 32 gerado pelo cliente, único por conversa e sem 11 ou mais dígitos "
+            "seguidos (o cliente gera outro; o servidor recusa com 422, como no "
+            "conversation_id). Reenviar a MESMA pergunta com o mesmo turno_id não a duplica: "
+            "se já há resposta, ela é reemitida; se deu erro ou foi interrompida, roda de novo. "
+            f"Outra pergunta com o mesmo turno_id dá 409. Devolvido em `{TURNO_HEADER}`."
         ),
     )
 
@@ -100,11 +111,14 @@ async def chat(
     if len(question) > settings.chat_max_question_chars:
         raise HTTPException(status_code=422, detail="A pergunta passou do tamanho máximo.")
     if body.conversation_id is None:
-        conversation_id = _nova_conversa()
+        conversation_id = _id_novo()
     elif parece_documento(body.conversation_id):  # 11+ dígitos seguidos: na dúvida, recusa
         raise HTTPException(status_code=422, detail="conversation_id inválido.")
     else:
         conversation_id = body.conversation_id
+    # O turno_id vai ao banco, ao header e aos logs: a mesma regra do conversation_id.
+    if body.turno_id is not None and parece_documento(body.turno_id):
+        raise HTTPException(status_code=422, detail="turno_id inválido.")
     request_id = request_id_of(request) or uuid.uuid4().hex
 
     # A conversa e o turno são abertos antes do stream: 404 e 409 saem como HTTP comum.
@@ -113,13 +127,17 @@ async def chat(
             question,
             conversation_id=conversation_id,
             nova=body.conversation_id is None,
-            turno_id=body.turno_id,
+            turno_id=body.turno_id or _id_novo(),
             request_id=request_id,
         )
     except ConversaNaoEncontradaError:
         raise ApiError(404, "conversa_nao_encontrada", "Conversa não encontrada.") from None
     except TurnoEmAndamentoError:
         raise ApiError(409, "turno_em_andamento", "Este turno ainda está em andamento.") from None
+    except TurnoDivergenteError:
+        raise ApiError(
+            409, "turno_divergente", "Este turno_id já foi usado com outra pergunta."
+        ) from None
     return SSEResponse(
         _frames(service.stream_turno(turno)),
         headers={CONVERSATION_HEADER: conversation_id, TURNO_HEADER: turno.turno_id},
@@ -130,15 +148,9 @@ def _novo_id() -> str:
     return uuid.uuid4().hex
 
 
-def _nova_conversa() -> str:
-    """Id para conversa nova. Cerca de 5% dos uuid4 em hex têm 11 ou mais dígitos seguidos e
-    cairiam no filtro de documento da próxima pergunta: esses são descartados e gerados de novo.
-    """
-    for _ in range(_MAX_TENTATIVAS_ID):
-        if not parece_documento(candidato := _novo_id()):
-            return candidato
-    msg = "não foi possível gerar um conversation_id"
-    raise RuntimeError(msg)
+def _id_novo() -> str:
+    """conversation_id ou turno_id gerado aqui: nunca com cara de documento."""
+    return id_opaco(lambda: _novo_id())
 
 
 async def _frames(eventos: AsyncIterator[AgentEvent]) -> AsyncIterator[bytes]:

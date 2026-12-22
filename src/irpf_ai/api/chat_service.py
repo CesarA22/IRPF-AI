@@ -39,6 +39,7 @@ from irpf_ai.agents.contract import (
 )
 from irpf_ai.agents.titulo import Titulo
 from irpf_ai.core.logging import get_logger
+from irpf_ai.core.security import id_opaco
 from irpf_ai.db.conversas import Abertura
 from irpf_ai.llm.errors import LLMQuotaError
 
@@ -53,6 +54,10 @@ ERRO_RESPOSTA_INVALIDA = ErrorEvent(
     code="resposta_invalida", message="A resposta do agente não passou na validação."
 )
 ERRO_INTERNO = ErrorEvent(code="erro_interno", message="Erro interno.")
+# A resposta veio, mas não foi gravada na conversa: o cliente reenvia o mesmo turno_id.
+ERRO_NAO_GRAVADA = ErrorEvent(
+    code="resposta_nao_gravada", message="A resposta não foi salva. Tente de novo."
+)
 # Critério herdado do #32: conta do provedor sem crédito tem código e mensagem próprios.
 ERRO_LLM_INDISPONIVEL = ErrorEvent(code="llm_indisponivel", message=LLMQuotaError.user_message)
 
@@ -102,13 +107,18 @@ class ConversaStore(Protocol):
         *,
         conversa_id: str,
         turno_id: str,
+        tentativa: str,
         estado: str,
         erro_codigo: str | None,
         resultado: AnswerResult | None,
         request_id: str,
-    ) -> None: ...
+    ) -> bool:
+        """True se gravou; False se a tentativa não é mais a corrente (nada gravado)."""
+        ...
 
-    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool: ...
+    async def gravar_titulo(
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+    ) -> bool: ...
 
 
 class NoConversas:
@@ -130,6 +140,7 @@ class NoConversas:
             titulo=titulo_provisorio,
             titulo_origem="provisorio",
             resultado=None,
+            tentativa=SEM_GRAVACAO,
         )
 
     async def concluir(
@@ -137,15 +148,21 @@ class NoConversas:
         *,
         conversa_id: str,
         turno_id: str,
+        tentativa: str,
         estado: str,
         erro_codigo: str | None,
         resultado: AnswerResult | None,
         request_id: str,
-    ) -> None:
-        return None
+    ) -> bool:
+        return True
 
-    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+    async def gravar_titulo(
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+    ) -> bool:
         return False
+
+
+SEM_GRAVACAO = "sem-gravacao"  # tentativa dos turnos que não vão ao banco
 
 
 class Titulador(Protocol):
@@ -298,7 +315,7 @@ class ChatService:
         limite = asyncio.get_running_loop().time() + self._timeout_s
         deadline_agente = time.monotonic() + self._agent_deadline_s
         pergunta = self._sanitize(question)
-        turno = turno_id or uuid.uuid4().hex
+        turno = turno_id or id_opaco()
         if self._conversas is None:
             abertura = Abertura(
                 numero=1,
@@ -306,6 +323,7 @@ class ChatService:
                 titulo=self._titulo_provisorio(pergunta),
                 titulo_origem="provisorio",
                 resultado=None,
+                tentativa=SEM_GRAVACAO,
             )
         else:
             abertura = await self._conversas.abrir(
@@ -400,6 +418,9 @@ class ChatService:
                     if isinstance(evento, TitleEvent):
                         continue  # título é do ChatService, nunca do agente
                     if isinstance(evento, DoneEvent | ErrorEvent):
+                        # Gravado na conversa ANTES de emitir; um done que não foi gravado
+                        # vira um erro recuperável (o cliente reenvia o mesmo turno_id).
+                        evento = await self._gravar_final(turno, evento)
                         if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
                             yield pronto
                         titulo = None
@@ -407,12 +428,9 @@ class ChatService:
                         final = evento
                         status = "done" if isinstance(evento, DoneEvent) else "error"
                     if isinstance(evento, DoneEvent):
-                        # A gravação fica pendente ANTES de o cliente receber o `done`: a
-                        # próxima pergunta desta conversa já a encontra e espera por ela.
+                        # Só depois da conversa gravada, e ANTES de o cliente receber o `done`:
+                        # a próxima pergunta desta conversa já encontra a memória pendente.
                         self._gravar_memoria(conversation_id, pergunta, evento.result)
-                        await self._concluir_turno(turno, "respondida", None, evento.result)
-                    elif isinstance(evento, ErrorEvent):
-                        await self._concluir_turno(turno, "erro", evento.code, None)
                     yield evento
             finally:
                 await _fechar_agente(eventos)
@@ -426,7 +444,7 @@ class ChatService:
         except (asyncio.CancelledError, GeneratorExit):
             status = "disconnected"  # cliente saiu (ou o servidor está encerrando)
             if final is None:
-                self._spawn(self._concluir_turno(turno, "interrompida", None, None))
+                self._spawn(self._interromper(turno))
             raise
         except Exception as exc:
             if final is not None:
@@ -509,11 +527,33 @@ class ChatService:
             return True
         try:
             return await self._conversas.gravar_titulo(
-                turno.conversation_id, novo.texto, "automatico"
+                turno.conversation_id, novo.texto, "automatico", turno=turno.abertura.numero
             )
         except Exception as exc:
             log.error("chat_titulo_nao_gravado", exc_info=exc)
             return False
+
+    async def _gravar_final(self, turno: TurnoAberto, evento: AgentEvent) -> AgentEvent:
+        """Grava o estado final do turno e devolve o evento final que o cliente recebe.
+
+        Um `done` só sai se a resposta foi gravada pela tentativa corrente. Se a gravação
+        falhou, o turno vira `erro` (melhor esforço, para o reenvio não dar 409) e sai um
+        erro recuperável; se outra tentativa retomou o turno, nada é gravado por esta.
+        """
+        if not isinstance(evento, DoneEvent):
+            code = evento.code if isinstance(evento, ErrorEvent) else None
+            await self._concluir_turno(turno, "erro", code, None)
+            return evento
+        gravado = await self._concluir_turno(turno, "respondida", None, evento.result)
+        if gravado == "ok":
+            return evento
+        log.error("chat_resposta_nao_gravada", motivo=gravado)
+        if gravado == "falhou":
+            await self._concluir_turno(turno, "erro", ERRO_NAO_GRAVADA.code, None)
+        return ERRO_NAO_GRAVADA
+
+    async def _interromper(self, turno: TurnoAberto) -> None:
+        await self._concluir_turno(turno, "interrompida", None, None)
 
     async def _concluir_turno(
         self,
@@ -521,14 +561,15 @@ class ChatService:
         estado: str,
         erro_codigo: str | None,
         resultado: AnswerResult | None,
-    ) -> None:
-        """Estado final do turno na conversa. Falha aqui não muda a resposta ao cliente."""
+    ) -> Literal["ok", "substituida", "falhou"]:
+        """Estado final do turno na conversa, só pela tentativa corrente. Não levanta."""
         if self._conversas is None:
-            return
+            return "ok"
         try:
-            await self._conversas.concluir(
+            gravou = await self._conversas.concluir(
                 conversa_id=turno.conversation_id,
                 turno_id=turno.turno_id,
+                tentativa=turno.abertura.tentativa or "",
                 estado=estado,
                 erro_codigo=erro_codigo,
                 resultado=resultado,
@@ -536,6 +577,8 @@ class ChatService:
             )
         except Exception as exc:
             log.error("chat_conversa_falhou", exc_info=exc)
+            return "falhou"
+        return "ok" if gravou else "substituida"
 
     async def _reemitir(self, gravado: dict[str, Any]) -> AsyncIterator[AgentEvent]:
         try:

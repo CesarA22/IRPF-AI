@@ -23,18 +23,22 @@ def _agora(nome: str) -> sa.Column[object]:
 
 
 def upgrade() -> None:
+    # CHECK com op.f(): nome final. Sem ele, a naming convention (ck_%(table_name)s_...)
+    # repetiria o prefixo, como na 0001 e na 0002.
     op.create_table(
         "conversas",
         sa.Column("id", sa.Text(), nullable=False),
         sa.Column("titulo", sa.Text(), nullable=False),
         sa.Column("titulo_origem", sa.Text(), nullable=False),
+        # Turno que gerou o título automático atual: uma geração mais antiga não o substitui.
+        sa.Column("titulo_turno", sa.Integer(), nullable=True),
         sa.Column("arquivada", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("excluida_em", sa.DateTime(timezone=True), nullable=True),
         _agora("criada_em"),
         _agora("atualizada_em"),
         sa.CheckConstraint(
             "titulo_origem IN ('provisorio', 'automatico', 'manual')",
-            name="ck_conversas_titulo_origem_valida",
+            name=op.f("ck_conversas_titulo_origem_valida"),
         ),
         sa.PrimaryKeyConstraint("id", name="pk_conversas"),
     )
@@ -50,12 +54,16 @@ def upgrade() -> None:
         sa.Column("estado", sa.Text(), nullable=True),
         sa.Column("erro_codigo", sa.Text(), nullable=True),
         sa.Column("request_id", sa.Text(), nullable=True),
+        # Tentativa corrente do turno (pergunta): só ela conclui; uma vencida que acorda tarde não.
+        sa.Column("tentativa", sa.Text(), nullable=True),
         sa.Column("resultado", postgresql.JSONB(), nullable=True),
         _agora("criada_em"),
-        sa.CheckConstraint("papel IN ('user', 'assistant')", name="ck_mensagens_papel_valido"),
+        sa.CheckConstraint(
+            "papel IN ('user', 'assistant')", name=op.f("ck_mensagens_papel_valido")
+        ),
         sa.CheckConstraint(
             "estado IS NULL OR estado IN ('pendente', 'respondida', 'erro', 'interrompida')",
-            name="ck_mensagens_estado_valido",
+            name=op.f("ck_mensagens_estado_valido"),
         ),
         sa.ForeignKeyConstraint(
             ["conversa_id"],

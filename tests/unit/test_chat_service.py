@@ -21,7 +21,13 @@ from irpf_ai.agents.contract import (
     Turn,
 )
 from irpf_ai.agents.stub import StubAnswerAgent
-from irpf_ai.api.chat_service import ChatOutcome, ChatService, NoAudit, NoMemory
+from irpf_ai.api.chat_service import (
+    ERRO_NAO_GRAVADA,
+    ChatOutcome,
+    ChatService,
+    NoAudit,
+    NoMemory,
+)
 
 RESULTADO = AnswerResult(
     answer="Existe 1 tipo de ativo.",
@@ -420,10 +426,15 @@ async def test_gravacao_pendente_lenta_demais_estoura_o_prazo_sem_cancelar_a_gra
 
 
 class _Conversas:
-    """Store de conversas falsa: registra o que o serviço concluiu."""
+    """Store de conversas falsa: registra o que o serviço concluiu.
 
-    def __init__(self) -> None:
+    `resposta` simula a gravação da resposta (done): "ok", "falha" (exceção no banco) ou
+    "substituida" (outra tentativa retomou o turno)."""
+
+    def __init__(self, resposta: str = "ok") -> None:
         self.concluidos: list[tuple[str, str | None, bool]] = []
+        self.tentativas: list[str] = []
+        self.resposta = resposta
 
     async def abrir(self, **kwargs: Any) -> Any:
         from irpf_ai.db.conversas import Abertura
@@ -434,14 +445,23 @@ class _Conversas:
             titulo="t",
             titulo_origem="provisorio",
             resultado=None,
+            tentativa="tentativa-1",
         )
 
-    async def concluir(self, **kwargs: Any) -> None:
+    async def concluir(self, **kwargs: Any) -> bool:
+        self.tentativas.append(kwargs["tentativa"])
+        if kwargs["resultado"] is not None and self.resposta == "falha":
+            raise RuntimeError("insert do assistant falhou")
+        if kwargs["resultado"] is not None and self.resposta == "substituida":
+            return False
         self.concluidos.append(
             (kwargs["estado"], kwargs["erro_codigo"], kwargs["resultado"] is not None)
         )
+        return True
 
-    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+    async def gravar_titulo(
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+    ) -> bool:
         return True
 
 
@@ -493,6 +513,40 @@ async def test_prazo_estourado_grava_erro_e_desconexao_grava_interrompida() -> N
     assert conversas.concluidos == [("interrompida", None, False)]
 
 
+@pytest.mark.parametrize(
+    ("resposta", "concluidos"),
+    [
+        # Falha no banco: vira erro (melhor esforço) para o reenvio não dar 409.
+        ("falha", [("erro", "resposta_nao_gravada", False)]),
+        # Outra tentativa retomou o turno: esta não grava nada.
+        ("substituida", []),
+    ],
+)
+async def test_done_nao_gravado_vira_erro_recuperavel_sem_memoria(
+    resposta: str, concluidos: list[tuple[str, str | None, bool]]
+) -> None:
+    conversas, memoria, auditoria = _Conversas(resposta), _Memoria(), _Auditoria()
+    servico = ChatService(
+        _Agente([DONE]),  # type: ignore[arg-type]
+        sanitize=lambda texto: texto,
+        memory=memoria,
+        audit=auditoria,
+        timeout_s=5,
+        agent_deadline_s=4,
+        conversas=conversas,  # type: ignore[arg-type]
+    )
+
+    eventos = await _coletar(servico)
+
+    assert eventos == [ERRO_NAO_GRAVADA]  # um único final, e nunca o done
+    assert conversas.concluidos == concluidos
+    assert set(conversas.tentativas) == {"tentativa-1"}  # sempre a tentativa da abertura
+    assert memoria.gravado == []  # memória só depois da conversa gravada
+    assert [(r.status, r.error_code) for r in auditoria.registros] == [
+        ("error", "resposta_nao_gravada")
+    ]
+
+
 # ------------------------------------------------- título da conversa (#60)
 
 
@@ -532,7 +586,10 @@ class _ConversasComTitulo(_Conversas):
             resultado=None,
         )
 
-    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+    async def gravar_titulo(
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+    ) -> bool:
+        assert turno == self.numero  # a ordem da geração vai junto (item 7 do #82)
         self.titulos.append((titulo, origem))
         return True
 

@@ -132,6 +132,7 @@ conversas = Table(
     Column("id", Text, primary_key=True),  # o conversation_id do /v1/chat (hex de 32)
     Column("titulo", Text, nullable=False),
     Column("titulo_origem", Text, nullable=False),
+    Column("titulo_turno", Integer),  # turno que gerou o título automático atual
     Column("arquivada", Boolean, nullable=False, server_default="false"),
     Column("excluida_em", DateTime(timezone=True)),  # soft delete com desfazer
     Column("criada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
@@ -154,6 +155,7 @@ mensagens = Table(
     Column("estado", Text),  # só na do user: pendente, respondida, erro ou interrompida
     Column("erro_codigo", Text),
     Column("request_id", Text),
+    Column("tentativa", Text),  # tentativa corrente do turno: só ela conclui
     # Só na do assistant: o AnswerResult inteiro do done, já sanitizado. A interface lê dele
     # afirmações, citações, verificação, confiança, abstenção e tabelas; o reenvio idempotente
     # de um turno reemite o done a partir dele.
