@@ -434,12 +434,27 @@ def _guardas(m: Mapeado) -> list[Comando]:
     - um saldo de outra carga com a mesma chave difere em data, valor, base ou fonte."""
     pessoa = _prop("PessoaFisica", m.sintetico)
     comandos = [
+        # Ligado a outro dossiê por vínculo alheio, ou recebido pela ingestão (aí qualquer
+        # vínculo conta, mesmo o INTEGRA que esta carga criou e a ingestão reaproveitou).
         _guarda(
-            "OPTIONAL MATCH (:Documento {hash: $documento})-[r:INTEGRA]->(d:Dossie) "
-            "WHERE d.id <> $dossie AND coalesce(r.carga, '') <> $dono "
-            "RETURN count(d) AS colisoes",
-            {"documento": m.documento, "dossie": m.dossie, "dono": DONO},
+            "OPTIONAL MATCH (n:Documento {hash: $documento})-[r:INTEGRA]->(d:Dossie) "
+            "WHERE d.id <> $dossie AND (coalesce(r.carga, '') <> $dono "
+            "OR coalesce(n.recebido_via, '') = $ingestao) RETURN count(d) AS colisoes",
+            {
+                "documento": m.documento,
+                "dossie": m.dossie,
+                "dono": DONO,
+                "ingestao": RECEBIDO_VIA_INGESTAO,
+            },
             "Documento ligado a outro dossiê",
+        ),
+        _guarda(
+            "OPTIONAL MATCH (n:Documento {hash: $documento}) "
+            "WHERE coalesce(n.recebido_via, '') = $ingestao "
+            "AND NOT EXISTS { (n)-[:INTEGRA]->(:Dossie {id: $dossie}) } "
+            "RETURN count(n) AS colisoes",
+            {"documento": m.documento, "dossie": m.dossie, "ingestao": RECEBIDO_VIA_INGESTAO},
+            "Documento da ingestão fora do dossiê",
         ),
         _guarda(
             f"OPTIONAL MATCH (p:PessoaFisica {{{pessoa}: $pessoa}})-[:TITULAR_DE]->"
@@ -515,17 +530,32 @@ def _comando_saldos(m: Mapeado) -> Comando:
 
 
 def _comandos_documento(m: Mapeado) -> list[Comando]:
-    """O ``Documento`` desta carga (criado com a marca, ou dela, ou retirado por ela) recebe as
-    propriedades com ``SET +=``; o da ingestão (sem dono) só ganha ``tipo_extraido`` e
-    ``escopo_carga``. As guardas já recusaram qualquer outro."""
-    props = next(n.props for n in m.nos if n.label == "Documento")
+    """Antes de tudo, o ``INTEGRA`` desta carga num documento já recebido pela ingestão neste
+    dossiê (o atual ou o de um PDF anterior) passa a ser da ingestão: sem a marca, a varredura
+    de uma troca de PDF tira só os vínculos desta carga e o nó fica no dossiê.
+
+    O ``Documento`` desta carga (criado com a marca, ou dela, ou retirado por ela) recebe as
+    propriedades com ``SET +=`` e ``tipo_extraido``; ``tipo_codigo`` só se ele não veio também
+    pela ingestão (aí o tipo é do Classificador, que pode tê-lo corrigido). O da ingestão
+    (sem dono) só ganha ``tipo_extraido`` e ``escopo_carga``. As guardas recusaram o resto."""
+    props = {k: v for k, v in next(n.props for n in m.nos if n.label == "Documento").items()
+             if k != "tipo_codigo"}  # fmt: skip
     return [
+        Comando(
+            "MATCH (n:Documento {escopo_carga: $dossie})-[r:INTEGRA {carga: $dono}]->"
+            "(:Dossie {id: $dossie}) WHERE n.recebido_via = $ingestao "
+            "REMOVE r.carga, r.versao_carga",
+            {"dossie": m.dossie, "dono": DONO, "ingestao": RECEBIDO_VIA_INGESTAO},
+        ),
         Comando(
             "MERGE (n:Documento {hash: $documento}) ON CREATE SET n.carga = $dono "
             "WITH n WHERE n.carga = $dono OR (n.carga IS NULL AND n.retirado_de = $dono) "
-            "SET n += $props, n:Contribuinte, n.carga = $dono, n.versao_carga = $versao_carga "
+            "SET n += $props, n:Contribuinte, n.carga = $dono, n.versao_carga = $versao_carga, "
+            "n.tipo_extraido = $tipo, n.tipo_codigo = CASE "
+            "WHEN coalesce(n.recebido_via, '') = $ingestao THEN n.tipo_codigo ELSE $tipo END "
             "REMOVE n.retirado_de, n.retirado_da_carga",
-            {"documento": m.documento, "dono": DONO, "props": dict(props)},
+            {"documento": m.documento, "dono": DONO, "props": props, "tipo": TIPO_DOCUMENTO,
+             "ingestao": RECEBIDO_VIA_INGESTAO},
         ),
         Comando(
             "MATCH (n:Documento {hash: $documento}) WHERE n.carga IS NULL "
