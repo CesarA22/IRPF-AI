@@ -102,11 +102,11 @@ CREATE
   (interp)-[:PERTENCE_A]->(cp),
 
   (d1:Dossie:Contribuinte:TesteFerramentas {id: 'CT-001', exercicio: 2027,
-     ano_calendario: 2026, status: 'em_andamento'}),
+     ano_calendario: 2026, status: 'em_analise'}),
   (d2:Dossie:Contribuinte:TesteFerramentas {id: 'CT-002', exercicio: 2027,
-     ano_calendario: 2026, status: 'em_andamento'}),
+     ano_calendario: 2026, status: 'em_analise'}),
   (d3:Dossie:Contribuinte:TesteFerramentas {id: 'CT-003', exercicio: 2027,
-     ano_calendario: 2026, status: 'em_andamento'}),
+     ano_calendario: 2026, status: 'em_analise'}),
   (a:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'aaaa', rotulo: 'Ana'}),
   (b:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'bbbb', rotulo: 'Beto'}),
   (c:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'cccc', rotulo: 'Caio'}),
@@ -146,6 +146,8 @@ CREATE
      valor: 300000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
   (i4)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-4', data: date('2026-12-31'),
      valor: 80000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i6)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-6', data: date('2026-12-31'),
+     valor: 1000.0, moeda: 'USD', base: 'custo', fonte_dado: 'declaracao'}),
   (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
      ano_calendario: 2026}),
   (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
@@ -598,3 +600,120 @@ async def test_agente_responde_as_perguntas_da_demo_ponta_a_ponta(
     assert r.confidence >= settings.agent_confidence_threshold
     assert all(p.ok for p in r.verification)
     assert r.latency_ms["total"] < 8000
+
+
+# ------------------------------------------- 2 dossiês por pessoa (decisão do Maestro, ADR 0003)
+
+
+def _segundo_dossie_da_ana(status: str) -> tuple[str, str]:
+    """Ana (titular do CT-001, ano 2026) ganha o CT-009 do ano 2025, com um imóvel de 2025."""
+    aplicar = (
+        "MATCH (a:PessoaFisica:TesteFerramentas {id_pseudonimo: 'aaaa'}) "
+        "CREATE (d9:Dossie:Contribuinte:TesteFerramentas {id: 'CT-009', exercicio: 2026, "
+        f"ano_calendario: 2025, status: '{status}'}}), (a)-[:TITULAR_DE]->(d9), "
+        "(i9:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-9', tipo_codigo: 'TI-IMOVEL', "
+        "natureza: 'ativo', identificador: 'Terreno fictício', pais: 'BR'}), "
+        "(a)-[:POSSUI {percentual: 100.0}]->(i9), "
+        "(i9)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-9', "
+        "data: date('2025-12-31'), valor: 70000.0, moeda: 'BRL', base: 'custo', "
+        "fonte_dado: 'declaracao'})"
+    )
+    desfazer = "MATCH (n:TesteFerramentas) WHERE n.id IN ['CT-009', 'IT-9', 'SA-9'] DETACH DELETE n"
+    return aplicar, desfazer
+
+
+async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    """O item é da pessoa, mas pertence ao dossiê do ano dele: CT-001 não herda o IT-9."""
+    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("em_analise")):
+        ct1 = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
+        ct9 = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
+        tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
+
+    assert [x["item_id"] for x in ct1.consultas[0].linhas] == ["IT-2", "IT-3", "IT-4"]
+    assert [(x["item_id"], x["grupo"]) for x in ct9.consultas[0].linhas] == [("IT-9", "G1")]
+    imovel = next(x for x in tipos.consultas[0].linhas if x["tipo_codigo"] == "TI-IMOVEL")
+    assert imovel["n_itens"] == 3
+    assert imovel["contribuintes"] == ["CT-001", "CT-002", "CT-009"]
+    por_dossie = {x["dossie"]: x["n_ativos_passivos"] for x in ranking.consultas[0].linhas}
+    assert por_dossie["CT-001"] == 4  # sem o IT-9, que é de 2025
+    assert por_dossie["CT-009"] == 1
+
+
+async def test_dossie_fora_de_analise_nao_entra_em_contagem_nem_ranking(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    """Contagens e ranking só contam dossiês em análise; a pergunta direta continua valendo."""
+    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("referencia")):
+        tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
+        direto = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
+
+    imovel = next(x for x in tipos.consultas[0].linhas if x["tipo_codigo"] == "TI-IMOVEL")
+    assert imovel["n_itens"] == 2
+    assert imovel["contribuintes"] == ["CT-001", "CT-002"]
+    assert "CT-009" not in {x["dossie"] for x in ranking.consultas[0].linhas}
+    assert [x["item_id"] for x in direto.consultas[0].linhas] == ["IT-9"]
+
+
+def _movimento_familiar_de_2025() -> tuple[str, str]:
+    """Cessão de quotas do IT-2 (de Ana e Beto) ao irmão Caio, em 2025."""
+    aplicar = (
+        "MATCH (i2:ItemPatrimonial:TesteFerramentas {id: 'IT-2'}), "
+        "(c:PessoaFisica:TesteFerramentas {id_pseudonimo: 'cccc'}) "
+        "CREATE (i2)-[:TEM_MOVIMENTO]->(m:Movimento:Contribuinte:TesteFerramentas {id: 'MV-25', "
+        "tipo: 'cessao_quotas', data: date('2025-05-01'), valor: 500.0, moeda: 'BRL'}), "
+        "(m)-[:CONTRAPARTE]->(c)"
+    )
+    return aplicar, "MATCH (m:TesteFerramentas {id: 'MV-25'}) DETACH DELETE m"
+
+
+def _ops(ranking: ResultadoFerramenta) -> dict[str, int]:
+    return {x["dossie"]: x["operacoes_familiares"] for x in ranking.consultas[0].linhas}
+
+
+def _refs_da_linha(ranking: ResultadoFerramenta, dossie: str) -> set[str]:
+    tabela = ranking.tabelas[0]
+    [refs] = [r for linha, r in zip(tabela.linhas, tabela.citacoes_por_linha, strict=True)
+              if dossie in linha]  # fmt: skip
+    return set(refs)
+
+
+@pytest.mark.parametrize("status", ["em_analise", "referencia"])
+async def test_movimento_conta_so_no_ano_do_dossie(
+    leitor: Leitor, neo4j_conn: Neo4jConn, status: str
+) -> None:
+    """Revisão do Coruja (#83): o mesmo item com movimentos em 2025 e 2026 não soma os anos."""
+    with mutacao(neo4j_conn, *_segundo_dossie_da_ana(status)), \
+            mutacao(neo4j_conn, *_movimento_familiar_de_2025()):  # fmt: skip
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="operacoes_familiares")
+
+    ops = _ops(ranking)
+    assert ops["CT-001"] == 2  # doação ao irmão e cessão de 2026 ao dependente; não a de 2025
+    refs = _refs_da_linha(ranking, "CT-001")
+    assert "Movimento:MV-1" in refs
+    assert "Movimento:MV-25" not in refs
+    if status == "em_analise":
+        assert ops["CT-009"] == 1  # só a cessão de 2025
+        assert "Movimento:MV-25" in _refs_da_linha(ranking, "CT-009")
+    else:
+        assert "CT-009" not in ops
+
+
+@pytest.mark.parametrize(
+    ("status", "conta"),
+    [("aberto", True), ("em_analise", True), ("concluido", False), ("arquivado", False),
+     (None, True)],  # sem status: conta só na transição (TODO #87)
+)  # fmt: skip
+async def test_status_que_entram_no_ranking(
+    leitor: Leitor, neo4j_conn: Neo4jConn, status: str | None, conta: bool
+) -> None:
+    valor = "REMOVE d.status" if status is None else f"SET d.status = '{status}'"
+    aplicar = f"MATCH (d:Dossie:TesteFerramentas {{id: 'CT-003'}}) {valor}"
+    desfazer = "MATCH (d:Dossie:TesteFerramentas {id: 'CT-003'}) SET d.status = 'em_analise'"
+    with mutacao(neo4j_conn, aplicar, desfazer):
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
+
+    assert ("CT-003" in {x["dossie"] for x in ranking.consultas[0].linhas}) is conta

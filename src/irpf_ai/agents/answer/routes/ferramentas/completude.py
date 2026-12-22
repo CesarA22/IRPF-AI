@@ -24,6 +24,7 @@ from irpf_ai.agents.answer.routes.tools import (
     lista_pt,
     plural,
 )
+from irpf_ai.checks.escopo import ITEM_DO_DOSSIE
 
 # ---------------------------------------------------------------------- itens sem documento
 
@@ -41,18 +42,20 @@ class ParamsDossie(Params):
 # ex.: "CT-001" acha "SINT-CT-001"). A resposta sempre mostra o id encontrado.
 # Nota técnica 7.1, consulta 1, com `status = 'aprovado'` em nós e relações do Grafo 1 antes de
 # agregar (ADR 0002, seção 5c). Exigências condicionais ficam fora (precisam de regra própria).
-CYPHER_SEM_DOCUMENTO = """
+CYPHER_SEM_DOCUMENTO = f"""
 MATCH (d:Dossie:Contribuinte)
 WHERE d.id IN [$dossie, 'SINT-' + $dossie]
 WITH d ORDER BY CASE WHEN d.id = $dossie THEN 0 ELSE 1 END LIMIT 1
 RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
-  COLLECT {
+  COLLECT {{
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
+    WHERE {ITEM_DO_DOSSIE}
     RETURN DISTINCT i.id AS id ORDER BY id
-  } AS itens,
-  COLLECT {
+  }} AS itens,
+  COLLECT {{
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
-    MATCH (ti:TipoItem:Normativo {codigo: i.tipo_codigo})-[e:EXIGE]->(td:TipoDocumento:Normativo)
+    WHERE {ITEM_DO_DOSSIE}
+    MATCH (ti:TipoItem:Normativo {{codigo: i.tipo_codigo}})-[e:EXIGE]->(td:TipoDocumento:Normativo)
     WHERE e.condicao IS NULL AND e.status = 'aprovado'
       AND ti.status = 'aprovado' AND td.status = 'aprovado'
     OPTIONAL MATCH (i)<-[:REFERE_SE_A]-(doc:Documento)-[:INTEGRA]->(d)
@@ -60,9 +63,9 @@ RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
     WITH i, ti, e.grupo AS grupo, collect(DISTINCT [td.codigo, td.nome]) AS aceitos,
          count(doc) AS recebidos
     WHERE recebidos = 0
-    RETURN {item_id: i.id, item: i.identificador, tipo_codigo: ti.codigo, tipo: ti.nome,
-            grupo: grupo, aceitos: aceitos} AS pendencia
-  } AS pendencias
+    RETURN {{item_id: i.id, item: i.identificador, tipo_codigo: ti.codigo, tipo: ti.nome,
+            grupo: grupo, aceitos: aceitos}} AS pendencia
+  }} AS pendencias
 """
 
 

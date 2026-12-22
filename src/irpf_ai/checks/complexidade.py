@@ -33,6 +33,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE, MOVIMENTO_NO_ANO
+
 UnidadeMetrica = Literal["quantidade", "BRL"]
 
 METRICAS: dict[str, UnidadeMetrica] = {
@@ -99,41 +101,43 @@ def carregar_config(caminho: Path = CONFIG_PADRAO) -> ConfigComplexidade:
 # ---------------------------------------------------------------------- dados por dossiê
 
 # Uma linha por dossiê, com os nós crus; as métricas são calculadas em `calcular`.
-CYPHER_DADOS = """
+CYPHER_DADOS = f"""
 MATCH (d:Dossie:Contribuinte)
+WHERE {DOSSIE_EM_ANALISE}
 RETURN d.id AS dossie,
   d.ano_calendario AS ano_calendario,
-  COLLECT {
+  COLLECT {{
     MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1
-  } AS rotulo,
-  COLLECT {
+  }} AS rotulo,
+  COLLECT {{
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
-    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}
-  } AS itens,
-  COLLECT {
+    WHERE {ITEM_DO_DOSSIE}
+    RETURN DISTINCT {{id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}}
+  }} AS itens,
+  COLLECT {{
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->
-          (:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)
-    WHERE s.data = date({year: d.ano_calendario, month: 12, day: 31})
+          (i:ItemPatrimonial {{natureza: 'ativo'}})-[:TEM_SALDO]->(s:Saldo)
+    WHERE {ITEM_DO_DOSSIE} AND s.data = date({{year: d.ano_calendario, month: 12, day: 31}})
       AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'
-    RETURN DISTINCT {id: s.id, valor: s.valor}
-  } AS saldos,
-  COLLECT {
-    MATCH (d)-[:CONTEM]->(f:FatoFiscal) RETURN DISTINCT {id: f.id, natureza: f.natureza}
-  } AS fatos,
-  COLLECT {
+    RETURN DISTINCT {{id: s.id, valor: s.valor}}
+  }} AS saldos,
+  COLLECT {{
+    MATCH (d)-[:CONTEM]->(f:FatoFiscal) RETURN DISTINCT {{id: f.id, natureza: f.natureza}}
+  }} AS fatos,
+  COLLECT {{
     MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)
-    WHERE EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,
-            data: toString(f.data_pagamento)} AS op
+    WHERE EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+       OR EXISTS {{ (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+    RETURN {{ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,
+            data: toString(f.data_pagamento)}} AS op
     UNION
-    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(:ItemPatrimonial)
+    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
           -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)
-    WHERE EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
-    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,
-            data: toString(m.data)} AS op
-  } AS operacoes_familiares
+    WHERE {ITEM_DO_DOSSIE} AND {MOVIMENTO_NO_ANO} AND (EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+       OR EXISTS {{ (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }})
+    RETURN {{ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,
+            data: toString(m.data)}} AS op
+  }} AS operacoes_familiares
 ORDER BY dossie
 """
 
