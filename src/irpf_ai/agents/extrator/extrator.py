@@ -45,9 +45,12 @@ def identificar(ls: list[Linha]) -> ModuleType | None:
 
 
 def _publicavel(nome: str, modulo: ModuleType) -> str:
-    """Só nomes do schema vão para os motivos: a chave de uma proposta pode trazer qualquer
-    coisa (até um identificador)."""
-    return nome if nome in modulo.Esquema.model_fields else "campo extra"
+    """Só nomes do schema, ou o rótulo fixo de um campo dinâmico do tipo (``publico``), vão
+    para os motivos: a chave de uma proposta pode trazer qualquer coisa (até um identificador)."""
+    if nome in modulo.Esquema.model_fields:
+        return nome
+    publico = getattr(modulo, "publico", None)
+    return (publico(nome) if publico else None) or "campo extra"
 
 
 def _schema(ext: Extracao, modulo: ModuleType) -> None:
@@ -78,7 +81,7 @@ def _conferir(ext: Extracao, doc: DocumentoEntrada) -> Extracao:
     modulo.validar(ext, doc.ano_calendario)
     for nome, c in ext.campos.items():
         if c.confianca < LIMIAR_CONFIANCA:
-            ext.revisar(f"{nome}: confiança abaixo de {LIMIAR_CONFIANCA}")
+            ext.revisar(f"{_publicavel(nome, modulo)}: confiança abaixo de {LIMIAR_CONFIANCA}")
     return ext
 
 

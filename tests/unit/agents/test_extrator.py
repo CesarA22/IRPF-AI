@@ -13,6 +13,7 @@ import pytest
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.modelos import (
     LIMIAR_CONFIANCA,
+    Campo,
     DocumentoEntrada,
     Extracao,
     PaginaEntrada,
@@ -534,3 +535,214 @@ def test_financeiro_e_recibo_leem_milhar_com_espaco() -> None:
     ext = extrair(_doc([recibo]))
     assert ext.status == "ok", ext.motivos
     assert ext.valor("valor") == Decimal("1200.00")
+
+
+# ------------------------------------- informe financeiro: rodada 1 do Lince no #109
+
+_IRRF_LINHA = "Imposto de renda retido na fonte 750,00"
+
+
+@pytest.mark.parametrize(
+    ("linha", "esperado"),
+    [
+        ("Imposto de renda retido na fonte:18 750,00", Decimal("18750.00")),  # 1
+        ("Imposto de renda retido na fonte:18.750,00", Decimal("18750.00")),
+        ("Imposto de renda retido na fonte: R$ 18.750,00", Decimal("18750.00")),
+    ],
+)
+def test_financeiro_irrf_com_rotulo_colado_le_o_valor_inteiro(
+    linha: str, esperado: Decimal
+) -> None:
+    ext = extrair(_doc([_financeiro().replace(_IRRF_LINHA, linha)]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("irrf") == esperado
+
+
+def test_financeiro_irrf_presente_e_ilegivel_vai_para_revisao() -> None:
+    ext = extrair(
+        _doc([_financeiro().replace(_IRRF_LINHA, "Imposto de renda retido na fonte 7S0,0")])
+    )
+    assert ext.status == "revisao"
+    assert "irrf: valor ilegível" in ext.motivos
+    assert "irrf" not in ext.campos
+
+
+_CDB = "CDB 40.000,00 45.000,00"
+_TOTAL = "Total 51.234,56 57.345,67"
+
+
+@pytest.mark.parametrize(
+    ("troca", "motivo"),
+    [
+        # 2: produto repetido (colisão sem representação inequívoca), com o total "fechando"
+        ((_TOTAL, f"{_CDB}\nTotal 91.234,56 102.345,67"), "saldos: produto repetido"),
+        # 2: linha depois do total
+        ((_TOTAL, f"{_TOTAL}\nLCI 88,00 88,00"), "saldos: soma dos produtos difere do total"),
+        ((_TOTAL, ""), "saldos: total impresso ausente"),  # 2: sem total
+        ((_TOTAL, "Total 57.345,67"), "saldos: linha com uma coluna"),  # 2: total com uma coluna
+        # 3: colunas de outro ano-calendário
+        (("31/12/2024 Saldo em 31/12/2025", "31/12/2023 Saldo em 31/12/2024"),
+         "saldos: colunas fora do ano-calendário"),
+        # 5: o dígito da conta encostado num valor com milhar por espaço: rótulo incerto
+        ((_CDB, "CDB Ag 0001 CC 56789-4 140 000,00 145 000,00"),  # "4 140 000,00"?
+         "valor com separador de milhar ambíguo"),
+        # 3: sem o cabeçalho das colunas
+        (("Produto Saldo em 31/12/2024 Saldo em 31/12/2025\n", ""),
+         "saldos: cabeçalho das colunas ausente"),
+    ],
+)  # fmt: skip
+def test_financeiro_saldos_duvidosos_vao_para_revisao(troca: tuple[str, str], motivo: str) -> None:
+    texto = _financeiro().replace(*troca)
+    assert texto != _financeiro()
+    ext = extrair(_doc([texto]))
+    assert ext.status == "revisao"
+    assert any(motivo in m for m in ext.motivos), ext.motivos
+
+
+def test_financeiro_colunas_invertidas_sao_mapeadas_pela_data() -> None:  # 3
+    texto = (
+        _financeiro()
+        .replace("31/12/2024 Saldo em 31/12/2025", "31/12/2025 Saldo em 31/12/2024")
+        .replace("Conta corrente 1.234,56 2.345,67", "Conta corrente 2.345,67 1.234,56")
+        .replace(_CDB, "CDB 45.000,00 40.000,00")
+        .replace(_TOTAL, "Total 57.345,67 51.234,56")
+    )
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("saldo:cdb:atual") == Decimal("45000.00")
+    assert ext.valor("saldo:conta_corrente:anterior") == Decimal("1234.56")
+    assert ext.valor("saldo_total:atual") == Decimal("57345.67")
+
+
+def _financeiro_duas_paginas(total_exclusivos: str | None) -> DocumentoEntrada:
+    p1 = (
+        _financeiro()
+        .replace("Rendimento líquido de aplicações financeiras 4.250,00", "Fundo A 300,00")
+        .replace(_IRRF_LINHA, "")
+    )
+    p2 = "\n".join(["Fundo B 100,00", *([total_exclusivos] if total_exclusivos else [])])
+    return DocumentoEntrada("doc-1", "h" * 64, [PaginaEntrada(1, p1, None), PaginaEntrada(2, p2, 0.65)],
+                            2025)  # fmt: skip
+
+
+def test_financeiro_soma_de_varias_linhas_sem_total_vai_para_revisao() -> None:  # 4
+    ext = extrair(_financeiro_duas_paginas(None))
+    assert ext.status == "revisao"
+    assert "rendimentos_exclusivos: soma de várias linhas sem total impresso" in ext.motivos
+    assert "rendimentos_exclusivos" not in ext.campos
+
+
+def test_financeiro_total_impresso_herda_a_menor_confianca_das_parcelas() -> None:  # 4
+    ext = extrair(_financeiro_duas_paginas("Total 400,00"))
+    assert ext.status == "revisao"
+    c = ext.campos["rendimentos_exclusivos"]
+    assert (c.valor, c.confianca) == (Decimal("400.00"), 0.65)
+    assert any(m.startswith("rendimentos_exclusivos: confiança abaixo") for m in ext.motivos)
+
+
+def test_financeiro_conta_fora_da_chave_e_dos_motivos() -> None:  # 5
+    texto = _financeiro().replace(_CDB, "CDB Ag 0001 CC 56789-0 40.000,00 45.000,00")
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("saldo:cdb:atual") == Decimal("45000.00")
+    assert not any(ch.isdigit() for nome in ext.campos for ch in nome)
+    ext = extrair(_doc([texto], ocr=0.65))  # baixa confiança: motivo com rótulo fixo
+    assert ext.status == "revisao"
+    assert "saldos: confiança abaixo de 0.9" in ext.motivos
+    assert not any("56789" in m or "cdb" in m for m in ext.motivos), ext.motivos
+
+
+def test_financeiro_proposta_com_total_errado_e_chave_extra_vai_para_revisao() -> None:  # 2 e 5
+    def llm(_doc: DocumentoEntrada) -> Extracao:
+        e = Extracao("doc-1", "TD-INFORME-FINANCEIRO")
+        for nome, valor in [
+            ("ano_calendario", 2025), ("fonte_cnpj", CNPJ), ("beneficiario", "ab" * 32),
+            ("saldo:cdb:anterior", Decimal("100.00")), ("saldo:cdb:atual", Decimal("250.00")),
+            ("saldo_total:anterior", Decimal("100.00")), ("saldo_total:atual", Decimal("15.00")),
+            ("saldo:conta 12345-6:atual", Decimal("1.00")), ("conta 98765-4", "x"),
+        ]:  # fmt: skip
+            e.campos[nome] = Campo(valor, 1, "linha", 1.0)
+        return e
+
+    ext = extrair(_doc(["Extrato qualquer"]), fallback=llm)
+    assert ext.status == "revisao"
+    assert "saldos: soma dos produtos difere do total impresso" in ext.motivos
+    texto = " ".join(ext.motivos)
+    assert "12345" not in texto, ext.motivos
+    assert "98765" not in texto, ext.motivos
+
+
+# --------------------------------------------------- recibo: rodada 1 do Lince no #109
+
+_CLINICA = [
+    "RECIBO Nº 123",
+    f"Clínica Santa Aurora Ltda. (sintética) - CNPJ {CNPJ_FMT}",
+    f"Recebemos de Pagador Sintético, CPF {TOKEN_PAG}, o valor de R$ 1.200,00",
+    "referente a tratamento odontológico.",
+    f"Paciente: Paciente Sintético, CPF {TOKEN_PAC}",
+    "Data: 10/03/2025",
+]
+
+
+def test_recibo_de_clinica_com_paciente_distinto() -> None:
+    ext = extrair(_doc(["\n".join(_CLINICA)]))
+    assert ext.status == "ok", ext.motivos
+    assert (ext.valor("pagador"), ext.valor("beneficiario")) == ("01" * 32, "cd" * 32)
+    assert (ext.valor("prestador"), ext.valor("natureza")) == (CNPJ, "saude")
+
+
+@pytest.mark.parametrize(
+    ("troca", "motivo", "proibido"),
+    [
+        # 6: sem o CPF do pagador, o do paciente não pode virar pagador
+        ((f", CPF {TOKEN_PAG}", ""), "campo obrigatório ausente: pagador", "pagador"),
+        # 6: paciente indicado sem CPF não vira o pagador
+        ((f", CPF {TOKEN_PAC}", ""), "beneficiario: indicado sem CPF", "beneficiario"),
+    ],
+)
+def test_recibo_papeis_ficam_na_propria_clausula(
+    troca: tuple[str, str], motivo: str, proibido: str
+) -> None:
+    ext = extrair(_doc(["\n".join(_CLINICA).replace(*troca)]))
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos, ext.motivos
+    assert proibido not in ext.campos
+
+
+@pytest.mark.parametrize(
+    "segunda_via",
+    [
+        "\n".join(_CLINICA).replace("1.200,00", "1.850,00"),  # 7: valores divergentes
+        "\n".join(_CLINICA).replace("10/03/2025", "11/03/2025"),  # 7: datas divergentes
+    ],
+)
+def test_recibo_vias_divergentes_vao_para_revisao(segunda_via: str) -> None:
+    ext = extrair(_doc(["\n".join(_CLINICA), segunda_via]))
+    assert ext.status == "revisao"
+    assert any("ocorrências com valores diferentes" in m for m in ext.motivos), ext.motivos
+
+
+def test_recibo_vias_identicas_passam_e_valor_do_titulo_diferente_nao() -> None:  # 7
+    assert extrair(_doc(["\n".join(_CLINICA)] * 2)).status == "ok"
+    titulo = "\n".join(_CLINICA).replace("RECIBO Nº 123", "RECIBO Nº 123 - R$ 1.500,00")
+    ext = extrair(_doc([titulo]))
+    assert ext.status == "revisao"
+    assert "valor: ocorrências com valores diferentes" in ext.motivos
+
+
+@pytest.mark.parametrize(
+    ("troca", "motivo"),
+    [
+        # 8: a assinatura não decide a natureza
+        (("referente a tratamento odontológico.", "Referente a serviços prestados\n"
+          "Assinatura do médico responsável"), "campo obrigatório ausente: natureza"),
+        # 8: sem "referente", o nome da clínica não decide
+        (("referente a tratamento odontológico.", "Clínica Médica"),
+         "campo obrigatório ausente: natureza"),
+        (("tratamento odontológico", "consulta e mensalidade escolar"), "natureza: ambígua"),
+    ],
+)  # fmt: skip
+def test_recibo_natureza_so_pela_clausula_do_servico(troca: tuple[str, str], motivo: str) -> None:
+    ext = extrair(_doc(["\n".join(_CLINICA).replace(*troca)]))
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos, ext.motivos

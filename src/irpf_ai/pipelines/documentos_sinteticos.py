@@ -32,8 +32,8 @@ CODIGOS_DARF = ("0190", "4600", "6015", "0211")
 MILHARES = (".", " ")  # separador de milhar por documento (o espaço fino não sai no PDF)
 ARMADILHAS_INFORME = ("cnpj_dv", "cpf_dv", "irrf_maior", "ano", "ocr")
 ARMADILHAS_DARF = ("total_soma", "periodo_fora", "cpf_dv", "ocr")
-ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "ano", "ocr")
-ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "ocr")
+ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "sem_total", "ano", "ocr")
+ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "vias_divergentes", "ocr")
 BANCOS = ("Banco Aurora S.A. (sintético)", "Boreal Corretora de Valores S.A. (sintética)",
           "Banco Austral S.A. (sintético)")  # fmt: skip
 PRODUTOS = ("Conta corrente", "Poupança", "CDB", "LCI", "Fundo DI", "Tesouro Direto")
@@ -307,15 +307,27 @@ def informe_financeiro(
     liquido = _reais(rng, 50, 30_000) if tem_exclusivo else Decimal("0.00")
     irrf = (liquido * Decimal("0.2")).quantize(Decimal("0.01"))
     impresso_ano = ano - 1 if armadilha == "ano" else ano
+    invertido = rng.random() < 0.5  # colunas na ordem do ano-calendário primeiro
+
+    def par(a: Decimal, b: Decimal) -> str:
+        x, y = (b, a) if invertido else (a, b)
+        return f"{rs}{brl(x, milhar)} {rs}{brl(y, milhar)}"
+
+    def rotulo(p: str) -> str:  # dado bancário no rótulo, entre parênteses: fica fora da chave
+        if p == "Conta corrente" and rng.random() < 0.5:
+            return f"{p} (Ag {rng.randint(1, 9999):04d} CC {rng.randint(10000, 99999)}-{rng.randint(0, 9)})"
+        return p
+
+    colunas = (ano, ano - 1) if invertido else (ano - 1, ano)
     p1 = [
         "INFORME DE RENDIMENTOS FINANCEIROS",
         f"Ano-calendário: {impresso_ano}",
         f"Instituição: {banco} CNPJ: {_fmt_cnpj(impresso_cnpj)}",
         f"Cliente: Titular Sintético {i} CPF: {_fmt_cpf(impresso_cpf)}",
         "1 - SALDOS EM 31/12 (BENS E DIREITOS)",
-        f"Produto Saldo em 31/12/{ano - 1} Saldo em 31/12/{ano}",
-        *(f"{p} {rs}{brl(a, milhar)} {rs}{brl(b, milhar)}" for p, (a, b) in saldos.items()),
-        f"Total {rs}{brl(total_ant, milhar)} {rs}{brl(total_atu, milhar)}",
+        f"Produto Saldo em 31/12/{colunas[0]} Saldo em 31/12/{colunas[1]}",
+        *(f"{rotulo(p)} {par(a, b)}" for p, (a, b) in saldos.items()),
+        *([] if armadilha == "sem_total" else [f"Total {par(total_ant, total_atu)}"]),
     ]
     p2 = [
         "2 - RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
@@ -399,12 +411,18 @@ def recibo(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -
         cpfs = {"pagador": cpf_pag, "beneficiario": cpf_benef}
         prestador = {"prestador": impresso_cnpj}
     natureza = "instrucao" if variante == 2 else "saude"
+    paginas = [linhas]
+    if armadilha == "vias_divergentes":  # segunda via com outro valor
+        outro = brl(valor + Decimal("50.00"), milhar)
+        paginas.append([linha.replace(brl(valor, milhar), outro) for linha in linhas])
+    elif armadilha is None and rng.random() < 0.3:  # duas vias idênticas passam
+        paginas.append(list(linhas))
     gabarito: dict[str, str | int | Decimal | date] = {"valor": valor, "data": quando,
                                                        "natureza": natureza, **prestador}  # fmt: skip
     return DocSintetico(
         nome=f"recibo-{i:03d}",
         tipo="TD-RECIBO-DESPESA-DEDUTIVEL",
-        paginas=[linhas],
+        paginas=paginas,
         gabarito=gabarito,
         cpfs=cpfs,
         esperado="revisao" if armadilha else "ok",

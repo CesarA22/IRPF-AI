@@ -23,10 +23,12 @@ TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
 # "0,50"). O sinal pode vir antes do "R$" ("-R$ 18.000,50") ou colado no número.
 _VALOR_FINAL = re.compile(rf"(?<![\d.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
 # O agrupamento por espaço pega sempre o maior número bem formado mais à esquerda. Ele só é
-# inequívoco se começa solto (início, espaço ou "R$"): "fonte 18 000,50" é 18.000,50 e
-# "1.025/69 1 234,56" é 1.234,56; em "1.025/69 100 000,00" ele começa grudado em "/" e o "69"
-# pode ser do rótulo: ambíguo.
-_ANTES_DE_AGRUPADO = re.compile(r"(?:^|\s|R\$)$")
+# inequívoco se começa solto (início, espaço, "R$" ou o ":" que fecha o rótulo): "fonte 18 000,50"
+# e "fonte:18 000,50" são 18.000,50, e "1.025/69 1 234,56" é 1.234,56; em "1.025/69 100 000,00"
+# ele começa grudado em "/" e o "69" pode ser do rótulo: ambíguo.
+_ANTES_DE_AGRUPADO = re.compile(r"(?:^|\s|R\$|:)$")
+# Cara de dinheiro ("7S0,0", "18,7"): a linha quis trazer um valor, legível ou não.
+PARECE_VALOR = re.compile(r"\d\s*,\s*\d")
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,26 @@ def ambiguo(texto: str, inicio: int, numero: str) -> bool:
         return False
     antes = re.sub(r"-\s*$", "", texto[:inicio])
     return _ANTES_DE_AGRUPADO.search(antes) is None
+
+
+class ValorAmbiguoError(ValueError):
+    """Milhar com espaço sem contexto que separe o número do rótulo."""
+
+
+def valores_no_fim(texto: str, n: int) -> tuple[str, list[Decimal]] | None:
+    """Os ``n`` valores do fim da linha (da esquerda para a direita) e o rótulo antes deles,
+    sem o ``:`` final. ``None`` se não houver ``n`` valores; ``ValorAmbiguoError`` se algum
+    for ambíguo. Cada valor começa fora de outro número (``_VALOR_FINAL``)."""
+    resto, valores = texto, []
+    for _ in range(n):
+        m = _VALOR_FINAL.search(resto)
+        if m is None:
+            return None
+        if ambiguo(resto, m.start(2), m.group(2)):
+            raise ValorAmbiguoError
+        valores.append(dinheiro(m.group(2), negativo=m.group(1) is not None))
+        resto = resto[: m.start()].rstrip()
+    return resto.rstrip(":").strip(), valores[::-1]
 
 
 def valor_da_linha(
@@ -124,6 +146,11 @@ class TextoCorrido:
             pos += len(linha.texto) + 1
         return cls(" ".join(linha.texto for linha in ls), inicios, ls)
 
+    def indice(self, posicao: int) -> int:
+        return max(0, bisect_right(self.inicios, posicao) - 1)
+
     def linha_em(self, posicao: int) -> Linha:
-        i = max(0, bisect_right(self.inicios, posicao) - 1)
-        return self.ls[i]
+        return self.ls[self.indice(posicao)]
+
+    def fim_da_linha(self, i: int) -> int:
+        return self.inicios[i] + len(self.ls[i].texto)
