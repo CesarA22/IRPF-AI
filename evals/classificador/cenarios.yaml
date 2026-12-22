@@ -201,7 +201,7 @@ cenarios:
     secoes: [4]
     limite: "uso parcial: o titular é locador com locatários pessoas físicas"
     titulos: ["Informe anual de aluguéis", "Demonstrativo de rendimentos de locação"]
-    corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Aluguéis recebidos e taxa de administração"]
+    corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Locatário: {outro}", "Aluguéis recebidos e taxa de administração"]
   - id: recibo-medico
     tipo: TD-RECIBO-DESPESA-DEDUTIVEL
     secoes: [9]
