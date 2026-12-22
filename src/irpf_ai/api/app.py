@@ -15,6 +15,7 @@ from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
+from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from irpf_ai.api.routers import chat, health, sessao
@@ -125,6 +126,10 @@ def create_app(
         version=__version__,
         description="API da PoC DIRPF (Choaib & Paiva / K&F).",
         lifespan=lifespan,
+        # A documentação padrão é pública; a nossa exige sessão (api/docs.py).
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
     app.state.settings = settings
     # None: o lifespan monta o agente de ANSWER_AGENT (real por padrão). Testes injetam.
@@ -147,6 +152,7 @@ def create_app(
         )
     app.add_middleware(RequestContextMiddleware)
 
+    instalar_documentacao(app)
     app.include_router(health.router)
     # Routers de negócio entram sob o prefixo /v1.
     app.include_router(sessao.router)

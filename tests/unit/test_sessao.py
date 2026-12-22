@@ -1,6 +1,7 @@
 """Sessão do usuário único (#59): login, cookie, CSRF, limite de tentativas e CORS."""
 
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -85,6 +86,9 @@ def test_login_grava_cookie_seguro_e_devolve_csrf(client: TestClient) -> None:
     cookie = response.headers["set-cookie"].lower()
     for atributo in ("irpf_sessao=", "httponly", "secure", "samesite=lax", "path=/"):
         assert atributo in cookie
+    # Cookie de sessão: sem Max-Age nem Expires; a validade é do servidor (TTL deslizante).
+    assert "max-age" not in cookie
+    assert "expires" not in cookie
     assert client.get("/v1/sessao").json()["csrf_token"] == response.json()["csrf_token"]
 
 
@@ -175,3 +179,24 @@ def test_cors_origins_aceita_virgula_ou_json(settings: Settings) -> None:
     json_ = Settings(_env_file=None, **(dados | {"cors_origins": '["https://a.x"]'}))  # type: ignore[arg-type]
     assert virgula.cors_origins == ["https://a.x", "https://b.x"]
     assert json_.cors_origins == ["https://a.x"]
+
+
+def test_codigos_de_erro_estaveis_para_o_web(client: TestClient, store: _MemoriaSessoes) -> None:
+    def codigo(response: Any) -> str:
+        resultado: str = response.json()["error"]["code"]
+        return resultado
+
+    assert codigo(client.get("/v1/sessao")) == "sessao_necessaria"
+    errada = client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"})
+    assert codigo(errada) == "credenciais_invalidas"
+    csrf = _entrar(client)
+    assert codigo(client.post("/v1/chat", json={"question": "oi"})) == "csrf_invalido"
+    assert csrf  # o token não muda durante a sessão
+    assert client.get("/v1/sessao").json()["csrf_token"] == csrf
+    client.delete("/v1/sessao", headers={CSRF_HEADER: csrf})
+    for _ in range(store.max_falhas):
+        client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"})
+    assert (
+        codigo(client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"}))
+        == "muitas_tentativas"
+    )

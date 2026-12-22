@@ -32,6 +32,16 @@ _CODES_BY_STATUS = {
 EXTRA_FIELD = "<campo_extra>"
 
 
+class ApiError(StarletteHTTPException):
+    """Erro com código estável no contrato (o cliente reage pelo `code`, não pelo status)."""
+
+    def __init__(
+        self, status_code: int, code: str, message: str, *, headers: dict[str, str] | None = None
+    ) -> None:
+        super().__init__(status_code=status_code, detail=message, headers=headers)
+        self.code = code
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str
@@ -76,6 +86,7 @@ async def _http_exception_handler(request: Request, exc: Exception) -> JSONRespo
     return error_response(
         exc.status_code,
         message,
+        code=exc.code if isinstance(exc, ApiError) else None,
         request_id=request_id_of(request),
         headers=getattr(exc, "headers", None),
     )

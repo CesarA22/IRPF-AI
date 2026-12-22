@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from irpf_ai.api.app import create_app
-from irpf_ai.api.session import Sessao, exigir_sessao
+from irpf_ai.api.session import Sessao, exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
 
 # Valores falsos: nenhum segredo real em teste.
@@ -38,4 +38,5 @@ SESSAO_DE_TESTE = Sessao(usuario="teste", csrf_token="csrf-de-teste", token="tok
 def liberar_sessao(app: FastAPI) -> FastAPI:
     """Para testes que não são da sessão: toda rota protegida recebe uma sessão válida."""
     app.dependency_overrides[exigir_sessao] = lambda: SESSAO_DE_TESTE
+    app.dependency_overrides[exigir_sessao_com_csrf] = lambda: SESSAO_DE_TESTE
     return app

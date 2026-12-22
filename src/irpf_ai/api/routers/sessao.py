@@ -6,16 +6,20 @@ SameSite=Lax). Toda mutação da API manda esse token no header `X-CSRF-Token`.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from irpf_ai.api.deps import get_app_settings
+from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
+    RESPOSTAS_MUTACAO,
+    RESPOSTAS_SESSAO,
     Sessao,
     SessionStore,
     credenciais_validas,
     exigir_sessao,
+    exigir_sessao_com_csrf,
     get_session_store,
 )
 from irpf_ai.core.config import Settings
@@ -52,8 +56,17 @@ def _ip(request: Request) -> str:
     "/sessao",
     summary="Entrar (grava o cookie de sessão)",
     responses={
-        401: {"description": "Usuário ou senha inválidos."},
-        429: {"description": "Muitas tentativas."},
+        401: {"model": ErrorResponse, "description": "Usuário ou senha inválidos."},
+        429: {
+            "model": ErrorResponse,
+            "description": "Muitas tentativas de login a partir deste IP.",
+            "headers": {
+                "Retry-After": {
+                    "description": "Segundos até liberar o login.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        },
     },
 )
 async def entrar(
@@ -65,21 +78,22 @@ async def entrar(
 ) -> SessaoResponse:
     ip = _ip(request)
     if (espera := await store.bloqueio_s(ip)) > 0:
-        raise HTTPException(
-            status_code=429,
-            detail="Muitas tentativas de login. Tente de novo mais tarde.",
+        raise ApiError(
+            429,
+            "muitas_tentativas",
+            "Muitas tentativas de login. Tente de novo mais tarde.",
             headers={"Retry-After": str(espera)},
         )
     if not credenciais_validas(settings, body.usuario, body.senha):
         await store.registrar_falha(ip)
         log.warning("login_falhou")  # sem usuário nem senha no log
-        raise HTTPException(status_code=401, detail="Usuário ou senha inválidos.")
+        raise ApiError(401, "credenciais_invalidas", "Usuário ou senha inválidos.")
     await store.limpar_falhas(ip)
     sessao = await store.criar(body.usuario)
+    # Cookie de sessão (sem Max-Age): a validade é do servidor, renovada a cada uso.
     response.set_cookie(
         COOKIE_SESSAO,
         sessao.token,
-        max_age=settings.session_ttl_s,
         path="/",
         httponly=True,
         secure=True,
@@ -88,7 +102,7 @@ async def entrar(
     return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
 
 
-@router.get("/sessao", summary="Sessão atual", responses={401: {"description": "Sem sessão."}})
+@router.get("/sessao", summary="Sessão atual", responses=RESPOSTAS_SESSAO)
 async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> SessaoResponse:
     return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
 
@@ -97,10 +111,10 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
     "/sessao",
     status_code=204,
     summary="Sair (apaga a sessão e o cookie)",
-    responses={401: {"description": "Sem sessão."}, 403: {"description": "Sem X-CSRF-Token."}},
+    responses=RESPOSTAS_MUTACAO,
 )
 async def sair(
-    sessao: Annotated[Sessao, Depends(exigir_sessao)],
+    sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
     store: Annotated[SessionStore, Depends(get_session_store)],
     response: Response,
 ) -> None:

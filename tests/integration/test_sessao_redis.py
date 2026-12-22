@@ -8,6 +8,7 @@ import pytest
 from redis.asyncio import Redis
 
 from irpf_ai.api.session import RedisSessionStore
+from irpf_ai.core.config import Settings
 
 pytestmark = pytest.mark.integration
 
@@ -54,3 +55,27 @@ async def test_falhas_bloqueiam_ate_a_janela_passar(redis: Redis) -> None:
         assert await store.bloqueio_s(ip) == 0
     finally:
         await redis.delete(f"login:falhas:{ip}")
+
+
+def test_uso_continuo_mantem_a_sessao_alem_do_ttl_inicial(integration_settings: Settings) -> None:
+    import time
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from irpf_ai.api.app import create_app
+    from irpf_ai.api.chat_service import NoAudit, NoMemory
+
+    config = integration_settings.model_copy(
+        update={"app_user": "u", "app_password": SecretStr("senha-de-teste"), "session_ttl_s": 2}
+    )
+    app = create_app(config, chat_memory=NoMemory(), chat_audit=NoAudit())
+    # https: o cookie é Secure; o cliente (httpx) respeita Max-Age e Expires.
+    with TestClient(app, base_url="https://testserver") as client:
+        login = client.post("/v1/sessao", json={"usuario": "u", "senha": "senha-de-teste"})
+        assert login.status_code == 200
+        for _ in range(3):  # 3 x 1,2 s = 3,6 s, bem além do TTL inicial de 2 s
+            time.sleep(1.2)
+            assert client.get("/v1/sessao").status_code == 200
+        time.sleep(2.5)  # parado além do TTL: o servidor expira
+        assert client.get("/v1/sessao").status_code == 401

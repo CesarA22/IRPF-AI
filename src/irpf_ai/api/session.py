@@ -2,7 +2,9 @@
 
 - O token da sessão é aleatório (256 bits) e só vai no cookie. No Redis fica o SHA-256 dele:
   quem lê o Redis não consegue montar um cookie válido.
-- A expiração é deslizante (`GETEX`): cada requisição renova `SESSION_TTL_S`.
+- A expiração é deslizante (`GETEX`): cada requisição renova `SESSION_TTL_S`. O cookie é de
+  sessão (sem Max-Age): quem controla a validade é o servidor, então quem segue ativo nunca
+  perde o cookie antes da hora.
 - Toda mutação (POST, PUT, PATCH, DELETE) exige o header `X-CSRF-Token` igual ao token CSRF
   da sessão, comparado em tempo constante.
 - Falhas de login contam por IP numa janela; passou do limite, 429 com `Retry-After`.
@@ -13,11 +15,13 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Request, Security
+from fastapi.security import APIKeyCookie, APIKeyHeader
 from redis.asyncio import Redis
 
+from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.core.config import Settings
 
 COOKIE_SESSAO = "irpf_sessao"
@@ -112,16 +116,53 @@ def get_session_store(request: Request) -> SessionStore:
     return store
 
 
+# Esquemas declarados no OpenAPI (o Vitral gera os tipos a partir dele). auto_error=False:
+# o 401/403 padronizado sai daqui, não do FastAPI.
+ESQUEMA_COOKIE = APIKeyCookie(
+    name=COOKIE_SESSAO,
+    scheme_name="sessao",
+    description="Cookie httpOnly gravado por POST /v1/sessao.",
+    auto_error=False,
+)
+ESQUEMA_CSRF = APIKeyHeader(
+    name=CSRF_HEADER,
+    scheme_name="csrf",
+    description="csrf_token devolvido pelo login; obrigatório em toda mutação.",
+    auto_error=False,
+)
+RESPOSTAS_SESSAO: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorResponse, "description": "Sem sessão válida."},
+}
+RESPOSTAS_MUTACAO: dict[int | str, dict[str, Any]] = {
+    **RESPOSTAS_SESSAO,
+    403: {"model": ErrorResponse, "description": "X-CSRF-Token ausente ou inválido."},
+}
+
+
+def _conferir_csrf(enviado: str, sessao: Sessao) -> None:
+    if not hmac.compare_digest(enviado.encode(), sessao.csrf_token.encode()):
+        raise ApiError(403, "csrf_invalido", "Token CSRF ausente ou inválido.")
+
+
 async def exigir_sessao(
-    request: Request, store: Annotated[SessionStore, Depends(get_session_store)]
+    request: Request,
+    store: Annotated[SessionStore, Depends(get_session_store)],
+    token: Annotated[str | None, Security(ESQUEMA_COOKIE)] = None,
 ) -> Sessao:
-    """Sessão válida; nas mutações, também o token CSRF. 401 sem sessão, 403 sem CSRF."""
-    token = request.cookies.get(COOKIE_SESSAO)
+    """Sessão válida (401 sem ela). Numa mutação, confere também o CSRF (403), mesmo que a
+    rota tenha usado esta dependência por engano no lugar de `exigir_sessao_com_csrf`."""
     sessao = await store.obter(token) if token else None
     if sessao is None:
-        raise HTTPException(status_code=401, detail="Sessão necessária.")
+        raise ApiError(401, "sessao_necessaria", "Sessão necessária.")
     if request.method not in METODOS_SEGUROS:
-        enviado = request.headers.get(CSRF_HEADER, "")
-        if not hmac.compare_digest(enviado.encode(), sessao.csrf_token.encode()):
-            raise HTTPException(status_code=403, detail="Token CSRF ausente ou inválido.")
+        _conferir_csrf(request.headers.get(CSRF_HEADER, ""), sessao)
+    return sessao
+
+
+async def exigir_sessao_com_csrf(
+    sessao: Annotated[Sessao, Depends(exigir_sessao)],
+    csrf: Annotated[str | None, Security(ESQUEMA_CSRF)] = None,
+) -> Sessao:
+    """Para mutações: declara o X-CSRF-Token no OpenAPI e o confere."""
+    _conferir_csrf(csrf or "", sessao)
     return sessao
