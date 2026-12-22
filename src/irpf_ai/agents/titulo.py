@@ -32,7 +32,7 @@ from irpf_ai.llm import LLMError, LLMGateway, load_prompt
 
 log = get_logger("irpf_ai.agents.titulo")
 
-PROMPT_TITULO = ("agente.titulo", "v1")
+PROMPT_TITULO = ("agente.titulo", "v2")
 MIN_PALAVRAS, MAX_PALAVRAS, MAX_CARACTERES = 3, 6, 60
 TITULO_VAZIO = "Nova conversa"
 
@@ -45,6 +45,9 @@ _TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
 _PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
 # Aspas não entram no título (nem aos pares, nem soltas): saem de qualquer posição.
 _SEM_ASPAS = str.maketrans("", "", "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb")
+# Redigidos ANTES de qualquer extração ou chamada (a pergunta chega só com o CPF pseudonimizado).
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_TELEFONE = re.compile(r"(?:\+?55\s*)?\(?\b\d{2}\)?\s*9?\d{4}[-.\s]?\d{4}\b")
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
 _CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
@@ -126,11 +129,17 @@ def _ate_o_limite(palavras: Sequence[str]) -> str:
     return texto
 
 
-def titulo_provisorio(pergunta: str) -> Titulo:
-    """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
+def redigir(pergunta: str) -> str:
+    """Tira pseudônimo, e-mail e telefone da pergunta (antes de extrair termos ou chamar o LLM)."""
+    return _TELEFONE.sub(" ", _EMAIL.sub(" ", _PSEUDONIMO.sub(" ", pergunta)))
+
+
+def termos_de_assunto(pergunta: str, *, limite: int | None = None) -> list[str]:
+    """Só os termos do léxico de assunto e os códigos permitidos da pergunta, em ordem, sem
+    repetir. É a ÚNICA coisa da pergunta que sai deste módulo (para o título e para o LLM)."""
     assunto = _lexico()[0]
     termos: list[str] = []
-    for bruto in _TOKEN.findall(_PSEUDONIMO.sub(" ", pergunta)):
+    for bruto in _TOKEN.findall(redigir(pergunta)):
         token = bruto.strip(_PONTUACAO_DE_BORDA + "-")
         if not (_codigo(token) or _sem_acento(token) in assunto):
             continue
@@ -138,9 +147,14 @@ def titulo_provisorio(pergunta: str) -> Titulo:
         if termo.lower() in (t.lower() for t in termos):
             continue
         termos.append(termo)
-        if len(termos) == MAX_PALAVRAS:
+        if limite is not None and len(termos) == limite:
             break
-    texto = _ate_o_limite(termos)
+    return termos
+
+
+def titulo_provisorio(pergunta: str) -> Titulo:
+    """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
+    texto = _ate_o_limite(termos_de_assunto(pergunta, limite=MAX_PALAVRAS))
     if not texto or not _texto_seguro(texto):
         texto = TITULO_VAZIO
     return Titulo(texto=_primeira_maiuscula(texto), provisorio=True, origem="regra")
@@ -204,19 +218,21 @@ async def gerar_titulo(
 ) -> Titulo | None:
     """Novo título, ou None para manter o atual. Nunca levanta erro do LLM.
 
-    `perguntas` já chegam pseudonimizadas (o chat sanitiza antes de tudo).
+    `perguntas` já chegam com o CPF pseudonimizado (o chat sanitiza antes de tudo). Ao modelo
+    vão só os termos de assunto e os códigos permitidos de cada uma, nunca a pergunta.
     """
     if manual or not perguntas:
         return None
     provisorio = titulo_provisorio(perguntas[0])
-    if gateway is None:
+    linhas = [" ".join(t) for t in map(termos_de_assunto, perguntas[-3:]) if t]
+    if gateway is None or not linhas:  # sem assunto reconhecível, nem chama o modelo
         return provisorio if atual is None else None
     try:
         gerado = await gateway.generate_structured(
             prompt=load_prompt(*PROMPT_TITULO),
             variables={
                 "titulo_atual": atual.texto if atual else "(nenhum)",
-                "perguntas": "\n".join(f"- {p}" for p in perguntas[-3:]),
+                "termos": "\n".join(f"- {linha}" for linha in linhas),
             },
             schema=TituloGerado,
             tier="fast",

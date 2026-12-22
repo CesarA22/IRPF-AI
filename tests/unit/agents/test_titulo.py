@@ -16,6 +16,9 @@ from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
 PSEUDONIMO = "<cpf:" + "ab12" * 16 + ">"
 
 
+TRES_PERGUNTAS = ["Quais os 3 mais complexos?", "E por volume patrimonial?",
+                  "Quais documentos para participações societárias?"]  # fmt: skip
+
 # Pergunta como o chat a entrega ao titulador: pseudonimizada com a mesma função do app.
 CHAVE_CHAT = SecretStr("chave-de-teste-do-chat")
 
@@ -114,7 +117,7 @@ async def test_titulo_com_pii_do_llm_mantem_o_atual(devolvido: str) -> None:
     atual = Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
     fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
 
-    assert await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual) is None
+    assert await gerar_titulo(fake, perguntas=TRES_PERGUNTAS, atual=atual) is None
 
 
 async def test_sem_credito_cai_no_provisorio_e_nao_derruba_nada() -> None:
@@ -245,7 +248,7 @@ async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
     atual = Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
     fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo=LONGO, mudou_assunto=True)})
 
-    novo = await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual)
+    novo = await gerar_titulo(fake, perguntas=TRES_PERGUNTAS, atual=atual)
 
     assert novo == Titulo(texto="Documentos necessários para participações societárias",
                           provisorio=False, origem="llm")  # fmt: skip
@@ -260,3 +263,61 @@ async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
 )  # fmt: skip
 def test_aspas_saem_de_qualquer_palavra(bruto: str, esperado: str) -> None:
     assert validar(bruto) == esperado
+
+
+# ---------------- revisão do Coruja no #82: ao LLM vão só termos de assunto, nunca a pergunta
+
+COM_PII = ("Quais documentos de Fulana Fictícia, fulana.teste@example.invalid, "
+           "(11) 98765-4321, sobre imóveis do CT-001?")  # fmt: skip
+PII = ("Fulana", "Fictícia", "example.invalid", "@", "98765", "4321")
+
+
+async def test_primeiro_turno_manda_so_termos_de_assunto_ao_gateway() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Documentos de imóveis",
+                                                         mudou_assunto=True)})  # fmt: skip
+
+    await gerar_titulo(fake, perguntas=[do_chat(COM_PII)], atual=None)
+
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- documentos imóveis CT-001"
+    enviado = repr(chamada.variables) + (chamada.rendered.user if chamada.rendered else "")
+    assert not any(p in enviado for p in PII)
+
+
+async def test_terceiro_turno_manda_so_termos_das_tres_perguntas() -> None:
+    atual = Titulo(texto="Documentos de imóveis", provisorio=False, origem="llm")
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-002",
+                                                         mudou_assunto=True)})  # fmt: skip
+    perguntas = [do_chat(COM_PII), do_chat("e o telefone 21 99876-5432 da Fulana Fictícia?"),
+                 do_chat("Quais pendências do CT-002, fale com fulana@example.invalid")]  # fmt: skip
+
+    novo = await gerar_titulo(fake, perguntas=perguntas, atual=atual)
+
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- documentos imóveis CT-001\n- pendências CT-002"
+    assert not any(p in repr(chamada.variables) for p in (*PII, "99876", "5432"))
+    assert novo is not None
+    assert novo.texto == "Pendências do dossiê CT-002"
+
+
+async def test_pergunta_sem_termo_de_assunto_nem_chama_o_llm() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("Oi, como vai a Fulana Fictícia?")],
+                           atual=None)  # fmt: skip
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["fale com fulana.teste@example.invalid", "ligue (11) 98765-4321", "ligue 11 3456-7890",
+     "+55 11 98765 4321"],
+)  # fmt: skip
+def test_redigir_tira_email_e_telefone(texto: str) -> None:
+    from irpf_ai.agents.titulo import redigir
+
+    limpo = redigir(texto)
+    assert "@" not in limpo
+    assert not any(ch.isdigit() for ch in limpo)
