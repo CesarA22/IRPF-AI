@@ -24,7 +24,7 @@ from irpf_ai.agents.contract import (
     StatusEvent,
 )
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
@@ -168,6 +168,7 @@ def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestCli
         answer_agent=AgenteGravado(respostas),
         chat_memory=NoMemory(),
         chat_audit=NoAudit(),
+        chat_conversas=NoConversas(),  # sem Postgres: as conversas (#59) não são gravadas
     )
     app.dependency_overrides[exigir_sessao] = lambda: SESSAO_OFFLINE
     app.dependency_overrides[exigir_sessao_com_csrf] = lambda: SESSAO_OFFLINE
