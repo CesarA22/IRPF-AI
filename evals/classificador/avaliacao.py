@@ -8,9 +8,9 @@ Situação de cada documento:
 - ``errado``: proposta com tipo ou pasta diferentes do gabarito;
 - ``abstencao``: sem proposta (vai para revisão humana).
 
-O acerto ESTRITO conta só ``exato``. O acerto por COBERTURA conta ``exato`` e ``cobre``. A
-meta da proposta (≥ 90% de classificação primária correta) ainda não diz qual dos dois vale,
-então o relatório mostra os dois.
+O acerto ESTRITO conta só ``exato``: é ele que vale para a meta da proposta (≥ 90% de
+classificação primária correta, seções iguais às usadas na declaração; ADR 0008). O acerto
+por COBERTURA conta ``exato`` e ``cobre`` e aparece só como informação, sem meta.
 
 O relatório traz só números, códigos de tipo e seções: nunca a pasta (seed privado) nem
 texto do documento.
@@ -143,7 +143,7 @@ def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
         f"- Acerto estrito (tipo, pasta e seções iguais ao gabarito): **{_pct(geral.estrito)}**"
         f" (meta {_pct(META)}: {'atingida' if geral.estrito >= META else 'não atingida'})",
         f"- Acerto por cobertura (todas as seções do gabarito na proposta): **{_pct(geral.cobertura)}**"
-        f" (meta {_pct(META)}: {'atingida' if geral.cobertura >= META else 'não atingida'})",
+        " (informativo, sem meta)",
         f"- Tipo correto: {_pct(acerto_do_tipo(resultados))}",
         f"- Exatos {c['exato']}; com seção a mais {c['cobre']}; com seção faltando"
         f" {c['secao_faltando']}; propostas erradas {c['errado']}; abstenções {c['abstencao']}",

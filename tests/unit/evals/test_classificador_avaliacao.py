@@ -165,6 +165,9 @@ def test_relatorio_por_secao_sem_pasta_nem_texto() -> None:
     assert "cpf:" not in texto
     assert "Acerto estrito" in texto
     assert "Acerto por cobertura" in texto
+    # a meta vale só pelo estrito (ADR 0008): uma conclusão por relatório
+    assert texto.count("meta 90,0%") == 1
+    assert "(informativo, sem meta)" in texto
 
 
 def test_cli_grava_json_sem_pasta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,6 +103,16 @@ def test_previdencia_no_nome_da_fonte_pagadora_nao_vira_ambiguidade() -> None:
         ("Extrato de conta de empréstimo", "TD-EXTRATO-DIVIDA"),
         ("Relação de pagamentos de mensalidades escolares", "TD-RECIBO-DESPESA-DEDUTIVEL"),
         ("Extrato de pagamentos de benefício do INSS", None),
+        # "mensalidade" sozinha não é despesa dedutível (rodada 2 do Coruja)
+        ("Demonstrativo de pagamentos de mensalidades da academia", None),
+        ("Demonstrativo de pagamentos de mensalidades do clube", None),
+        ("Recibo de mensalidade da academia", None),
+        ("Nota fiscal de mensalidade do clube", None),
+        (
+            "Demonstrativo de pagamentos de mensalidades do plano de saúde",
+            "TD-INFORME-PLANO-SAUDE",
+        ),
+        ("Recibo de mensalidade escolar", "TD-RECIBO-DESPESA-DEDUTIVEL"),
     ],
 )
 def test_pagamentos_e_contas_genericos_exigem_contexto(titulo: str, esperado: str | None) -> None:
