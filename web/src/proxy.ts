@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-
-/** Nome do cookie de sessão emitido pela API (httpOnly: o JavaScript da página não o lê). */
-const COOKIE_DE_SESSAO = "irpf_sessao";
+import { COOKIE_DE_SESSAO, rotaPublica } from "@/server/sessao";
 
 /**
  * Sem cookie de sessão, as telas do app levam ao login antes de renderizar qualquer coisa.
@@ -10,12 +8,14 @@ const COOKIE_DE_SESSAO = "irpf_sessao";
  * o cookie vencido não é tratado aqui (a API responde 401 e a tela leva ao login).
  */
 export function proxy(request: NextRequest) {
-  if (request.cookies.has(COOKIE_DE_SESSAO)) return NextResponse.next();
+  if (rotaPublica(request.nextUrl.pathname) || request.cookies.has(COOKIE_DE_SESSAO)) {
+    return NextResponse.next();
+  }
   return NextResponse.redirect(new URL("/login", request.url));
 }
 
 export const config = {
-  // Fora: a API (tem a sua própria autenticação), o login, a página pública /c/<token>,
-  // os arquivos do Next e qualquer arquivo com extensão.
-  matcher: ["/((?!api/|login|c/|_next/|.*\\.[\\w]+$).*)"],
+  // O matcher só tira o que nunca é tela: a API (que tem a própria autenticação) e os arquivos do
+  // Next. Quais telas abrem sem sessão é decidido em `rotaPublica`, que tem teste.
+  matcher: ["/((?!api/|_next/).*)"],
 };
