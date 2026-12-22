@@ -14,8 +14,8 @@ async function Conversa({ params }: Pick<PageProps<"/conversas/[id]">, "params">
 }
 
 export default function PaginaDaConversa({ params }: PageProps<"/conversas/[id]">) {
-  // O id e a sessão só existem na requisição: ficam dentro do Suspense, e o resto da página
-  // (o shell) é pré-renderizado. A conversa chega no mesmo HTML, em stream.
+  // O shell sai primeiro, com o esqueleto. A conversa depende da API e chega em seguida, no
+  // mesmo HTML, em stream.
   return (
     <Suspense fallback={<ConversaCarregando />}>
       <Conversa params={params} />
