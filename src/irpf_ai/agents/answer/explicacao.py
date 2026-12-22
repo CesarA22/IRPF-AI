@@ -8,8 +8,9 @@ frase são as desses fatos (montadas em código, nunca escritas pelo modelo). Ve
    - todo fato apontado existe; frase sem CPF e de tamanho razoável;
    - todo número da frase é um TOKEN conferível (data inteira, dinheiro com sinal, número com
      unidade como `%` ou `º`); dígito fora de token, ou número por extenso, reprova a frase;
-   - frase com número aponta UM único fato, e cada número aparece nele igual, com a mesma
-     palavra vizinha (antes ou depois): "6 itens" não vira "5 itens" nem "6 dossiês";
+   - frase com número aponta UM único fato, e cada número aparece nele igual e da mesma
+     grandeza (a palavra logo depois da contagem): "6 itens" não vira "5 itens" nem
+     "6 dossiês"; data e dinheiro, com a mesma palavra vizinha;
    - todo código (CT-001, TI-IMOVEL, V04...) da frase está nos fatos apontados.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
@@ -179,15 +180,23 @@ def checar_camada_1(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> li
 
 
 def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
-    """O mesmo valor, do mesmo tipo, com a mesma palavra vizinha (antes ou depois) no fato."""
-    return any(
-        t.tipo == token.tipo
-        and t.valor == token.valor
-        and bool(
-            (token.depois and t.depois == token.depois) or (token.antes and t.antes == token.antes)
-        )
-        for t in do_fato
-    )
+    """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato.
+
+    Contagem: a grandeza é a palavra logo depois do número, que tem de ser a mesma do fato
+    ("5 dossiês" não vira "5 itens"; "em 5" sozinho não diz o quê e é reprovado). Data e
+    dinheiro já trazem a unidade no tipo; ali basta a mesma palavra vizinha, antes ou depois.
+    """
+    for t in do_fato:
+        if t.tipo != token.tipo or t.valor != token.valor:
+            continue
+        if token.tipo == "numero":
+            if token.depois and t.depois == token.depois:
+                return True
+        elif (token.depois and t.depois == token.depois) or (
+            token.antes and t.antes == token.antes
+        ):
+            return True
+    return False
 
 
 def _fatos_numerados(fatos: Sequence[ClaimOut]) -> str:

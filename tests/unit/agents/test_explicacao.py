@@ -66,8 +66,9 @@ def _sem_cpf(texto: str) -> bool:
         ("O imóvel aparece em 3 dossiês.", [2], "número diferente"),
         ("O imóvel aparece em 10 dossiês.", [2], "número diferente"),  # "1" não casa com "10"
         ("O imóvel aparece em 1 item.", [2], None),  # 1 antes de "item" e depois de "em"
-        ("O imóvel aparece em 1 lugar.", [2], None),
-        ("Há 1 lugar com imóvel.", [2], "número diferente"),  # vizinhança diferente
+        ("O imóvel aparece em 1 lugar.", [2], "número diferente"),  # grandeza diferente
+        ("Há 1 lugar com imóvel.", [2], "número diferente"),
+        ("O imóvel aparece em 1.", [2], "número diferente"),  # contagem sem grandeza
         ("O imóvel aparece no CT-00.", [2], "código fora"),
         ("O imóvel aparece no CT-002.", [2], "código fora"),
         ("O imóvel aparece em três dossiês.", [2], "por extenso"),
@@ -288,3 +289,30 @@ def test_esquemas_de_saida_aceitos_no_modo_estrito(modelo: type[Any]) -> None:
     texto = json.dumps(to_strict_json_schema(modelo))
     for proibido in ('"default"', '"minLength"', '"maxLength"'):
         assert proibido not in texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [("O tipo Imóvel aparece em 5 itens.", False),  # caso do Lince: "em" não basta
+     ("O tipo Imóvel aparece em 6 dossiês.", False),
+     ("O tipo Imóvel tem 5 itens.", False),
+     ("O tipo Imóvel tem 6 itens em 5 dossiês.", True),
+     ("O tipo Imóvel aparece em 5 dossiês.", True)],
+)  # fmt: skip
+def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
+    """Revisão do Lince (#73, rodada 2): valor e grandeza em código, antes do juiz."""
+    base = [_fato("«Imóvel» (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1")]
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base) == []) is ok
+
+
+async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    fake = _fake("O imóvel aparece em 1 lugar.", [2])  # juiz diria "sustentada"
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert "**Resumo:**" not in r.answer
+    assert len(fake.calls) == 1  # reprovada na camada 1: o juiz nem é chamado
+    assert all("1 lugar" not in v.decode() for v in redis.dados.values())
