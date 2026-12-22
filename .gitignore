@@ -273,3 +273,6 @@ neo4j-data/
 *.swp
 .DS_Store
 Thumbs.db
+
+# resultados locais dos evals (#16)
+evals/resultados/

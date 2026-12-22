@@ -1,0 +1,124 @@
+"""Alvos do runner: o /v1/chat de um deploy (http) ou a app em processo com respostas gravadas.
+
+Os dois falam com o `/v1/chat` por HTTP e leem o SSE do mesmo jeito. O `offline` troca o
+servidor por um `TestClient` e o agente por um que REPRODUZ respostas reais gravadas de um deploy
+(`--gravar-respostas`). Ele nunca lê o gabarito: mudar só o esperado faz o caso falhar.
+"""
+
+import json
+import re
+import time
+from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+from fastapi.testclient import TestClient
+
+from evals.avaliar import Execucao
+from irpf_ai.agents.contract import (
+    AgentEvent,
+    AnswerRequest,
+    AnswerResult,
+    DoneEvent,
+    StatusEvent,
+)
+from irpf_ai.api.app import create_app
+from irpf_ai.api.chat_service import NoMemory
+from irpf_ai.core.config import Settings
+
+
+class Alvo(Protocol):
+    def perguntar(self, pergunta: str) -> Execucao: ...
+
+
+def ler_sse(corpo: str) -> list[dict[str, Any]]:
+    return [json.loads(linha[len("data: ") :]) for linha in corpo.splitlines()
+            if linha.startswith("data: ")]  # fmt: skip
+
+
+def execucao_de(resposta: httpx.Response, latencia_ms: float) -> Execucao:
+    request_id = resposta.headers.get("x-request-id")
+    if resposta.status_code != 200:
+        return Execucao(
+            None, latencia_ms, erro=f"HTTP {resposta.status_code}", request_id=request_id
+        )
+    eventos = ler_sse(resposta.text)
+    if not eventos:
+        return Execucao(None, latencia_ms, erro="stream vazio", request_id=request_id)
+    final = eventos[-1]
+    if final.get("type") == "done":
+        return Execucao(AnswerResult.model_validate(final["result"]), latencia_ms,
+                        request_id=request_id)  # fmt: skip
+    return Execucao(None, latencia_ms, erro=str(final.get("code", final.get("type"))),
+                    request_id=request_id)  # fmt: skip
+
+
+class AlvoHttp:
+    """POST no /v1/chat, medindo o tempo ponta a ponta. Pode gravar as respostas."""
+
+    def __init__(self, cliente: httpx.Client) -> None:
+        self.cliente = cliente
+        self.gravadas: dict[str, Any] = {}
+
+    def perguntar(self, pergunta: str) -> Execucao:
+        inicio = time.perf_counter()
+        resposta = self.cliente.post("/v1/chat", json={"question": pergunta})
+        execucao = execucao_de(resposta, round((time.perf_counter() - inicio) * 1000, 1))
+        if execucao.result is not None:
+            self.gravadas[pergunta] = execucao.result.model_dump(mode="json")
+        return execucao
+
+
+_NOME_DE_AMBIENTE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def nome_de_ambiente(nome: str) -> str:
+    """Só um nome simples (ex.: development). Endereço, domínio ou caminho é recusado: o
+    arquivo gravado é versionado num repo público."""
+    if not _NOME_DE_AMBIENTE.fullmatch(nome):
+        msg = "ambiente deve ser um nome simples (ex.: development), nunca um endereço"
+        raise ValueError(msg)
+    return nome
+
+
+def gravar_respostas(gravadas: Mapping[str, Any], arquivo: Path, *, origem: str) -> None:
+    """Grava as respostas reais; `origem` é só o nome do ambiente."""
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    dados = {"origem": nome_de_ambiente(origem), "respostas": dict(gravadas)}
+    texto = json.dumps(dados, ensure_ascii=False, indent=1) + "\n"
+    arquivo.write_text(texto, encoding="utf-8", newline="\n")
+
+
+class AgenteGravado:
+    """Reproduz respostas reais gravadas (pela pergunta que chega ao agente).
+
+    Pergunta sem gravação, inclusive a que o ChatService alterou ao pseudonimizar um CPF, vira
+    abstenção `sem_contexto`, como o agente real faz com pergunta fora do catálogo.
+    """
+
+    def __init__(self, respostas: Mapping[str, Any]) -> None:
+        self.respostas = dict(respostas)
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        yield StatusEvent(stage="roteando")
+        gravada = self.respostas.get(request.question)
+        if gravada is None:
+            result = AnswerResult(answer="Não sei / precisa revisão humana.", confidence=0.0,
+                                  agent_version="gravado", abstained=True,
+                                  abstention_reason="sem_contexto")  # fmt: skip
+        else:
+            result = AnswerResult.model_validate(gravada)
+        yield DoneEvent(result=result)
+
+
+def carregar_respostas(arquivo: Path) -> dict[str, Any]:
+    dados = json.loads(arquivo.read_text(encoding="utf-8"))
+    respostas: dict[str, Any] = dados["respostas"]
+    return respostas
+
+
+def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestClient:
+    """App real (SSE, ChatService, pseudonimização), agente que reproduz e memória nula."""
+    app = create_app(settings, answer_agent=AgenteGravado(respostas), chat_memory=NoMemory())
+    return TestClient(app)

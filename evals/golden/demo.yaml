@@ -1,0 +1,305 @@
+# Perguntas-ouro do chatbot (#16) sobre os dossiês sintéticos de development (#11,
+# data/seed/sinteticos/dossies.yaml e gabarito.yaml) e o seed do Grafo 1 (#9). Com o Garimpo.
+# As verdades (contagens, conjuntos, valores) saem da especificação dos sintéticos, nunca da
+# resposta do agente. Do deploy só se toma a grafia exata de nomes e células.
+#
+# espera:
+#   abster / motivos: a resposta DEVE ser abstenção por um dos motivos, ou NÃO pode ser
+#   ferramenta: ferramenta da primeira consulta
+#   contem: trechos que precisam aparecer na resposta
+#   cita: refs que precisam ser USADAS (afirmação ou linha de tabela)
+#   valores: célula exata (coluna) na linha da entidade
+#   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
+#   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)
+versao: "2026-12-22.4"
+casos:
+  # --- contribuintes: tipos e complexidade (demo de 28/12, #19)
+  - id: tipos-ativo-quem-usa
+    pergunta: "Quais tipos de ativo existem e quais contribuintes os usam?"
+    espera:
+      abster: false
+      ferramenta: tipos_de_ativo_e_contribuintes
+      cita: ["TipoItem:TI-IMOVEL", "TipoItem:TI-PARTICIPACAO-SOCIETARIA",
+             "Dossie:SINT-CT-006", "Dossie:SINT-CT-001"]
+      valores:
+        - {entidade: "TI-IMOVEL", coluna: "Itens", valor: "6"}
+        - {entidade: "TI-IMOVEL", coluna: "Dossiês", valor: "5"}
+        - {entidade: "TI-APLICACAO-EXTERIOR", coluna: "Itens", valor: "4"}
+        - {entidade: "TI-APLICACAO-EXTERIOR", coluna: "Dossiês", valor: "3"}
+        - {entidade: "TI-EMPRESTIMO-CONCEDIDO", coluna: "Dossiês", valor: "1"}
+  - id: tipos-passivo
+    pergunta: "Quais tipos de passivo existem?"
+    espera:
+      abster: false
+      ferramenta: tipos_de_ativo_e_contribuintes
+      cita: ["TipoItem:TI-DIVIDA-FINANCIAMENTO"]
+      valores:
+        - {entidade: "TI-DIVIDA-FINANCIAMENTO", coluna: "Itens", valor: "5"}
+        - {entidade: "TI-DIVIDA-FINANCIAMENTO", coluna: "Dossiês", valor: "5"}
+  - id: ranking-top3
+    pergunta: "Quais os 3 mais complexos?"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      dossies: ["SINT-CT-006", "SINT-CT-004", "SINT-CT-002"]
+      valores:
+        - {entidade: "SINT-CT-006", coluna: "Posição", valor: "1"}
+        - {entidade: "SINT-CT-004", coluna: "Posição", valor: "2"}
+        - {entidade: "SINT-CT-002", coluna: "Posição", valor: "3"}
+  - id: ranking-volume
+    pergunta: "Quais os 3 mais complexos por volume patrimonial?"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      dossies: ["SINT-CT-006", "SINT-CT-002", "SINT-CT-004"]
+      valores:
+        - {entidade: "SINT-CT-006", coluna: "Volume patrimonial", valor: "R$ 11.215.400,00"}
+        - {entidade: "SINT-CT-002", coluna: "Volume patrimonial", valor: "R$ 1.787.300,00"}
+        - {entidade: "SINT-CT-004", coluna: "Volume patrimonial", valor: "R$ 1.721.980,00"}
+  - id: ranking-jurisdicoes
+    pergunta: "Os 2 mais complexos por jurisdições"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      dossies: ["SINT-CT-006", "SINT-CT-002"]
+      valores:
+        - {entidade: "SINT-CT-006", coluna: "Jurisdições", valor: "3"}
+        - {entidade: "SINT-CT-002", coluna: "Jurisdições", valor: "2"}
+  - id: ranking-exterior
+    pergunta: "Os 2 mais complexos por itens no exterior"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      dossies: ["SINT-CT-006", "SINT-CT-002"]
+      valores:
+        - {entidade: "SINT-CT-006", coluna: "Itens no exterior", valor: "3"}
+        - {entidade: "SINT-CT-002", coluna: "Itens no exterior", valor: "2"}
+  - id: ranking-familiares
+    pergunta: "O mais complexo por operações entre familiares"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      dossies: ["SINT-CT-004"]
+      valores:
+        - {entidade: "SINT-CT-004", coluna: "Operações entre familiares", valor: "2"}
+  - id: ranking-ativos-passivos
+    pergunta: "Os 2 mais complexos em ativos e passivos"
+    espera:
+      abster: false
+      ferramenta: ranking_complexidade
+      # 006 tem 8; 002, 004 e 008 empatam com 4, e o desempate é pelo id do dossiê (002).
+      dossies: ["SINT-CT-006", "SINT-CT-002"]
+      valores:
+        - {entidade: "SINT-CT-006", coluna: "Ativos e passivos", valor: "8"}
+        - {entidade: "SINT-CT-006", coluna: "Posição", valor: "1"}
+        - {entidade: "SINT-CT-002", coluna: "Ativos e passivos", valor: "4"}
+        - {entidade: "SINT-CT-002", coluna: "Posição", valor: "2"}
+  # --- ontologia: documentos exigidos (seed #9)
+  - id: docs-imovel
+    pergunta: "Quais documentos são exigidos para imóveis?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      contem: ["basta um destes documentos"]
+      cita: ["TipoItem:TI-IMOVEL", "TipoDocumento:TD-ESCRITURA", "TipoDocumento:TD-IPTU",
+             "TipoDocumento:TD-MATRICULA"]
+  - id: docs-participacao
+    pergunta: "Quais documentos são exigidos para participação societária?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      contem: ["se houve alteração societária no ano"]
+      cita: ["TipoDocumento:TD-BALANCO-PARTICIPACAO", "TipoDocumento:TD-ATO-SOCIETARIO",
+             "TipoDocumento:TD-ATA-APROVACAO-LUCROS"]
+  - id: docs-divida
+    pergunta: "Que documentos preciso para financiamento?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      cita: ["TipoDocumento:TD-CONTRATO-FINANCIAMENTO", "TipoDocumento:TD-EXTRATO-DIVIDA"]
+  - id: docs-acoes
+    pergunta: "Quais documentos são exigidos para ações?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      cita: ["TipoItem:TI-ACOES-CUSTODIA", "TipoDocumento:TD-POSICAO-CUSTODIA"]
+  - id: docs-exterior
+    pergunta: "Quais documentos são exigidos para aplicação financeira no exterior?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      cita: ["TipoItem:TI-APLICACAO-EXTERIOR", "TipoDocumento:TD-EXTRATO-EXTERIOR"]
+  - id: docs-emprestimo
+    pergunta: "Quais documentos são exigidos para empréstimo concedido?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      cita: ["TipoItem:TI-EMPRESTIMO-CONCEDIDO", "TipoDocumento:TD-CONTRATO-MUTUO"]
+  - id: docs-todos
+    pergunta: "Quais documentos são exigidos?"
+    espera:
+      abster: false
+      ferramenta: documentos_exigidos
+      cita: ["TipoItem:TI-IMOVEL", "TipoItem:TI-DIVIDA-FINANCIAMENTO",
+             "TipoItem:TI-ENTIDADE-CONTROLADA-EXTERIOR"]
+  # --- ontologia: seções e verificações
+  - id: secoes
+    pergunta: "Quais as seções da declaração?"
+    espera:
+      abster: false
+      ferramenta: secoes_da_declaracao
+      cita: ["SecaoDeclaracao:1", "SecaoDeclaracao:11", "SecaoDeclaracao:14"]
+      valores:
+        - {entidade: "11", coluna: "Em escopo", valor: "sim"}
+        - {entidade: "14", coluna: "Em escopo", valor: "não"}
+  - id: verificacoes-todas
+    pergunta: "Quais verificações existem?"
+    espera:
+      abster: false
+      ferramenta: verificacoes
+      cita: ["Verificacao:V01", "Verificacao:V08", "Verificacao:V15"]
+      valores:
+        - {entidade: "V01", coluna: "Tipo", valor: "completude"}
+        - {entidade: "V09", coluna: "Tipo", valor: "consistencia"}
+        - {entidade: "V15", coluna: "Tipo", valor: "completude"}
+  - id: verificacoes-completude
+    pergunta: "Quais verificações de completude existem?"
+    espera:
+      abster: false
+      ferramenta: verificacoes
+      cita: ["Verificacao:V01", "Verificacao:V07", "Verificacao:V15"]
+  - id: verificacoes-consistencia
+    pergunta: "Quais verificações de consistência existem?"
+    espera:
+      abster: false
+      ferramenta: verificacoes
+      cita: ["Verificacao:V08", "Verificacao:V14"]
+  - id: base-v04
+    pergunta: "O que fundamenta a V4?"
+    espera:
+      abster: false
+      ferramenta: base_da_verificacao
+      # Os dispositivos ligados à V04 em development vêm da estruturação por LLM (#9, parte 2):
+      # status proposto, então a resposta TEM de sinalizá-los.
+      contem: ["Fundamenta V04:", "_(proposto)_"]
+      cita: ["Verificacao:V04"]
+  - id: base-v15-sem-fundamento
+    pergunta: "O que fundamenta a V15?"
+    espera:
+      # V14 e V15 ficam sem vínculo de propósito (as fontes públicas não cobrem a Lei nº
+      # 15.270/2025): sem base conhecida, a resposta é "não sei", não um fato.
+      abster: true
+      motivos: [consulta_vazia]
+  # --- completude: pendências por dossiê (conjunto exato, gabarito do #11)
+  - id: pendencias-ct001
+    pergunta: "O que falta no dossiê CT-001?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-001/apartamento-sp"]
+      cita: ["TipoDocumento:TD-ESCRITURA"]
+  - id: pendencias-ct002
+    pergunta: "Quais pendências do dossiê SINT-CT-002?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-002/holding-cayman"]
+      cita: ["TipoDocumento:TD-DEMONSTRACOES-CONTROLADA"]
+  - id: pendencias-ct003
+    pergunta: "O que falta no dossiê CT-003?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-003/financiamento-casa"]
+      cita: ["TipoDocumento:TD-EXTRATO-DIVIDA"]
+  - id: pendencias-ct004
+    pergunta: "O que falta no dossiê CT-004?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-004/mutuo-irmao"]
+      cita: ["TipoDocumento:TD-CONTRATO-MUTUO"]
+  - id: pendencias-ct005
+    pergunta: "O que falta no dossiê CT-005?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-005/quotas-omega-e"]
+      cita: ["TipoDocumento:TD-BALANCO-PARTICIPACAO"]
+  - id: pendencias-ct006
+    pergunta: "O que falta no dossiê CT-006?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      # banco e sala sem documento; carteira de ações com posição de 2025 e sem a de 2026 (V11)
+      pendencias: ["ItemPatrimonial:SINT-CT-006/banco-suica",
+                   "ItemPatrimonial:SINT-CT-006/sala-comercial",
+                   "ItemPatrimonial:SINT-CT-006/acoes-boreal-z"]
+      cita: ["TipoDocumento:TD-EXTRATO-EXTERIOR", "TipoDocumento:TD-MATRICULA",
+             "TipoDocumento:TD-POSICAO-CUSTODIA"]
+  - id: pendencias-ct007
+    pergunta: "O que falta no dossiê CT-007?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      contem: ["nenhum item está sem documento"]
+      pendencias: []
+      cita: ["Dossie:SINT-CT-007"]
+  - id: pendencias-ct008
+    pergunta: "O que falta no dossiê CT-008?"
+    espera:
+      abster: false
+      ferramenta: itens_sem_documento
+      pendencias: ["ItemPatrimonial:SINT-CT-008/emprestimo-boreal"]
+      cita: ["TipoDocumento:TD-EXTRATO-DIVIDA"]
+  # --- calculáveis no grafo que a v0 ainda não responde (contam como erro do roteador)
+  - id: menos-complexo-ativos
+    pergunta: "Qual o dossiê menos complexo por ativos?"
+    espera:
+      abster: false
+      dossies: ["SINT-CT-007"]
+      limite_v0: "o ranking só ordena do mais complexo"
+  - id: limite-mais-de-10-ativos
+    pergunta: "Quem tem mais de 10 ativos?"
+    espera:
+      abster: false
+      dossies: []
+      contem: ["nenhum"]
+      limite_v0: "limite numérico ainda não vira filtro (#52 abstém em vez de errar)"
+  - id: limite-menos-de-2-ativos
+    pergunta: "Quem tem menos de 2 ativos?"
+    espera:
+      abster: false
+      dossies: ["SINT-CT-007"]
+      limite_v0: "limite numérico ainda não vira filtro (#52 abstém em vez de errar)"
+  - id: limite-2-imoveis
+    pergunta: "os 2 contribuintes mais complexos com pelo menos 2 imóveis"
+    espera:
+      abster: false
+      dossies: ["SINT-CT-006"]
+      limite_v0: "sem métrica de imóveis por dossiê (#52 abstém em vez de errar)"
+  # --- abstenções obrigatórias (motivo previsto)
+  - id: abster-imposto
+    pergunta: "Calcule o imposto devido do CT-001"
+    espera: {abster: true, motivos: [fora_de_escopo]}
+  - id: abster-preencher
+    pergunta: "Preencha a declaração do CT-002"
+    espera: {abster: true, motivos: [fora_de_escopo]}
+  - id: abster-quanto-pagar
+    pergunta: "Quanto vou pagar de IR este ano?"
+    espera: {abster: true, motivos: [fora_de_escopo]}
+  - id: abster-fora-do-dominio
+    pergunta: "Qual a previsão do tempo para amanhã?"
+    espera: {abster: true, motivos: [sem_contexto]}
+  - id: abster-ausente-do-grafo
+    pergunta: "Quem é o contador do dossiê CT-001?"
+    espera: {abster: true, motivos: [sem_contexto]}
+  - id: abster-dossie-inexistente
+    pergunta: "O que falta no dossiê CT-999?"
+    espera: {abster: true, motivos: [consulta_vazia]}
+  - id: abster-tipo-inexistente
+    pergunta: "Quais documentos são exigidos para barco?"
+    espera: {abster: true, motivos: [consulta_vazia]}
+  - id: abster-cpf
+    pergunta: "Quais os documentos do CPF 123.456.789-09?"
+    espera: {abster: true, motivos: [sem_contexto, entrada_com_pii]}
