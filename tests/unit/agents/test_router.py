@@ -15,6 +15,10 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("quais os três mais complexos por volume patrimonial",
          "ranking_complexidade", {"criterio": "volume_patrimonial", "n": 3}),
         ("Ranking de complexidade", "ranking_complexidade", {"criterio": "score"}),
+        # Singular: um só (achado dos evals do #56).
+        ("O mais complexo por operações entre familiares", "ranking_complexidade",
+         {"criterio": "operacoes_familiares", "n": 1}),
+        ("Qual o dossiê mais complexo?", "ranking_complexidade", {"criterio": "score", "n": 1}),
         ("Os 10 mais complexos em ativos e passivos",
          "ranking_complexidade", {"criterio": "n_ativos_passivos", "n": 10}),
         ("Quem tem mais operações entre familiares? ranking de complexidade",

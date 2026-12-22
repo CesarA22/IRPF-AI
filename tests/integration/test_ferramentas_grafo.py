@@ -324,7 +324,10 @@ async def test_base_da_verificacao_respeita_vigencia(leitor: Leitor) -> None:
     assert "Dispositivo:urn:teste:revogado" not in r.consultas[0].refs_por_linha[0]
 
     vazia = await rodar(leitor, "base_da_verificacao", codigo="V02")
-    assert "ainda não liga dispositivos" in textos(vazia)[1]
+    assert vazia.vazio  # sem base no ano: abstenção, não fato
+    assert vazia.vazio_motivo == (
+        "o grafo ainda não liga dispositivos ou interpretações a V02 vigentes no ano 2026"
+    )
 
 
 async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -> None:
