@@ -692,3 +692,27 @@ async def test_title_vindo_do_agente_e_descartado() -> None:
     )
 
     assert eventos == [DONE]
+
+
+async def test_cliente_que_sai_no_titulo_definitivo_nao_perde_a_memoria() -> None:
+    """Regressão da rodada 2 do #82: gravado no banco, o turno também entra na memória."""
+    conversas, titulador, memoria = _ConversasComTitulo(), _Titulador(), _Memoria()
+    servico = ChatService(
+        _Agente([StatusEvent(stage="roteando"), DONE], espera_s=0.05),  # type: ignore[arg-type]
+        sanitize=lambda texto: texto,
+        memory=memoria,
+        audit=NoAudit(),
+        timeout_s=5,
+        agent_deadline_s=4,
+        conversas=conversas,  # type: ignore[arg-type]
+        titulador=titulador,  # type: ignore[arg-type]
+    )
+    stream = servico.stream("quais ativos?", conversation_id="conv-0001", request_id="req-1")
+    async for evento in stream:
+        if isinstance(evento, TitleEvent) and not evento.provisional:
+            break  # o cliente sai aqui, antes do done
+    await stream.aclose()
+    await servico.aclose()
+
+    assert [c for c, _ in memoria.gravado] == ["conv-0001"]
+    assert [t.role for t in memoria.gravado[0][1]] == ["user", "assistant"]

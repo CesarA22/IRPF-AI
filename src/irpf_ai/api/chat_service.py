@@ -421,16 +421,17 @@ class ChatService:
                         # Gravado na conversa ANTES de emitir; um done que não foi gravado
                         # vira um erro recuperável (o cliente reenvia o mesmo turno_id).
                         evento = await self._gravar_final(turno, evento)
+                        # Estado final fixado logo após a gravação: nada depois o substitui.
+                        final = evento
+                        status = "done" if isinstance(evento, DoneEvent) else "error"
+                        if isinstance(evento, DoneEvent):
+                            # Memória agendada já aqui, antes do título e do `done`: o turno
+                            # gravado entra nela mesmo se o cliente sair no `title`, e a
+                            # próxima pergunta desta conversa encontra a gravação pendente.
+                            self._gravar_memoria(conversation_id, pergunta, evento.result)
                         if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
                             yield pronto
                         titulo = None
-                        # Estado final fixado ANTES de emitir: nada depois o substitui.
-                        final = evento
-                        status = "done" if isinstance(evento, DoneEvent) else "error"
-                    if isinstance(evento, DoneEvent):
-                        # Só depois da conversa gravada, e ANTES de o cliente receber o `done`:
-                        # a próxima pergunta desta conversa já encontra a memória pendente.
-                        self._gravar_memoria(conversation_id, pergunta, evento.result)
                     yield evento
             finally:
                 await _fechar_agente(eventos)
