@@ -746,3 +746,73 @@ def test_recibo_natureza_so_pela_clausula_do_servico(troca: tuple[str, str], mot
     ext = extrair(_doc(["\n".join(_CLINICA).replace(*troca)]))
     assert ext.status == "revisao"
     assert motivo in ext.motivos, ext.motivos
+
+
+# ---------------------------------------------------- rodada 2 do Lince no #109
+
+_IRRF_OCR = "Imposto de renda retido na fonte: R$ {}"
+
+
+@pytest.mark.parametrize("corrompido", ["7S0,00", "1.2O5,25", "750,0O", "18 7S0,00"])
+def test_financeiro_valor_com_letra_nos_digitos_vai_para_revisao_sem_campo(corrompido: str) -> None:
+    ext = extrair(
+        _doc([_financeiro().replace(_IRRF_LINHA, _IRRF_OCR.format(corrompido))], ocr=0.98)
+    )
+    assert ext.status == "revisao"
+    assert "irrf: valor ilegível" in ext.motivos, ext.motivos
+    assert "irrf" not in ext.campos
+    ext = extrair(_doc([_financeiro().replace(_CDB, f"CDB 40.000,00 {corrompido}")]))
+    assert ext.status == "revisao"
+    assert "saldos: valor ilegível" in ext.motivos, ext.motivos
+    assert "saldo:cdb:atual" not in ext.campos
+
+
+@pytest.mark.parametrize("valido", ["18 750,00", "18.750,00"])
+def test_financeiro_irrf_valido_com_dois_pontos_continua_lido(valido: str) -> None:
+    ext = extrair(
+        _doc([_financeiro().replace(_IRRF_LINHA, f"Imposto de renda retido na fonte:{valido}")])
+    )
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("irrf") == Decimal("18750.00")
+
+
+@pytest.mark.parametrize("corrompido", ["7S0,00", "1.2O5,25"])
+def test_informe_pj_darf_e_recibo_nao_aproveitam_sufixo_de_valor_corrompido(
+    corrompido: str,
+) -> None:
+    pj = "\n".join(_informe()).replace("18.000,50", corrompido)
+    ext = extrair(_doc([pj]))
+    assert ext.status == "revisao"
+    assert "imposto_retido" not in ext.campos
+    ext = extrair(
+        _doc([_darf().replace("08 VALOR DA MULTA 200,00", f"08 VALOR DA MULTA {corrompido}")])
+    )
+    assert ext.status == "revisao"
+    assert "multa: valor não encontrado na linha" in ext.motivos, ext.motivos
+    assert "multa" not in ext.campos
+    recibo = "\n".join(_CLINICA).replace("1.200,00", corrompido)
+    ext = extrair(_doc([recibo]))
+    assert ext.status == "revisao"
+    assert "valor: valor ilegível" in ext.motivos, ext.motivos
+    assert "valor" not in ext.campos
+    # um valor bom em outra via não salva o token corrompido
+    ext = extrair(_doc(["\n".join(_CLINICA), recibo]))
+    assert ext.status == "revisao"
+
+
+def test_financeiro_itens_numerados_nos_quadros_2_e_3_e_quarto_quadro_fora() -> None:
+    texto = (
+        _financeiro()
+        .replace("Rendimentos de poupança 500,00", "01. Rendimentos de poupança 500,00")
+        .replace("Total 500,00", "02. Total 500,00")
+        .replace(
+            "Rendimento líquido de aplicações financeiras 4.250,00",
+            "01. Rendimento líquido de aplicações financeiras 4.250,00",
+        )
+        .replace(_IRRF_LINHA, "02. " + _IRRF_LINHA)
+    ) + "\n4 - INFORMAÇÕES COMPLEMENTARES\nValor bloqueado judicialmente 100,00"
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("rendimentos_isentos") == Decimal("500.00")
+    assert ext.valor("rendimentos_exclusivos") == Decimal("4250.00")  # o quarto quadro não soma
+    assert ext.valor("irrf") == Decimal("750.00")

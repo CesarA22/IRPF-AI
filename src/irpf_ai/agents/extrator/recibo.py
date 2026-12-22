@@ -35,6 +35,7 @@ from irpf_ai.agents.extrator.leitura import (
     TextoCorrido,
     ambiguo,
     campo,
+    corrompido,
     data_br,
     digitos,
     dinheiro,
@@ -150,6 +151,8 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
     corrido = TextoCorrido.de(ls)
     t = corrido.texto
     _pessoas(ext, corrido)
+    if corrompido(t):  # "R$ 7S0,00": o token inteiro é ilegível, e nenhum sufixo vale
+        ext.revisar("valor: valor ilegível")
     for m in _VALOR.finditer(t):
         sinal, numero = (1, 2) if m.group(2) else (3, 4)
         if ambiguo(t, m.start(numero), m.group(numero)):

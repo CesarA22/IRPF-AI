@@ -31,6 +31,7 @@ from irpf_ai.agents.extrator.leitura import (
     TOKEN_CPF,
     Linha,
     ValorAmbiguoError,
+    ValorIlegivelError,
     campo,
     chave,
     digitos,
@@ -50,7 +51,10 @@ TIPO = "TD-INFORME-FINANCEIRO"
 TITULO = re.compile(r"INFORME DE RENDIMENTOS FINANCEIROS")
 
 _QUADRO = re.compile(r"^([1-3])\s*[.\-)]?\s*-?\s*(SALDOS|RENDIMENTOS ISENTOS|RENDIMENTOS SUJEITOS)")
-_OUTRO_QUADRO = re.compile(r"^\d{1,2}\s*[.)-]\s*-?\s*[A-Z]{3}")  # quadro que não é lido
+# Quadro que não é lido ("4 - INFORMAÇÕES COMPLEMENTARES"): um dígito de 4 a 9 sem zero à
+# esquerda, título e nenhum valor. Item numerado ("02. Imposto ... 750,00") não é cabeçalho.
+_OUTRO_QUADRO = re.compile(r"^[4-9](?!\d)\s*[.)-]?\s*-?\s*[A-Z]{3}")
+_NUMERACAO = re.compile(r"^\d{1,2}(?:\s*[.)-]\s*|\s+)(?=\D)")  # "01. ", "02) ", "3 - "
 _ANO = re.compile(r"ANO[- ]CALENDARIO(?: DE)?:?\s*(\d{4})")
 _INSTITUICAO = re.compile(rf"INSTITUI[CÇ][AÃ]O:?\s*(.+?)\s+CNPJ:?\s*({CNPJ})", re.IGNORECASE)
 _DATA_COLUNA = re.compile(r"31/12/(\d{4})")
@@ -110,7 +114,11 @@ class _Leitor:
     def ler(self, linha: Linha) -> None:
         if m := _QUADRO.match(linha.chave):
             self.quadro = m.group(1)
-        elif _OUTRO_QUADRO.match(linha.chave):
+        elif (
+            _OUTRO_QUADRO.match(linha.chave)
+            and not _IRRF.search(linha.chave)
+            and not PARECE_VALOR.search(linha.texto)
+        ):
             self.quadro = None
         elif self.quadro is None:
             self.identificacao(linha)
@@ -151,6 +159,9 @@ class _Leitor:
         except ValorAmbiguoError:
             self.ext.revisar("valor com separador de milhar ambíguo")
             return
+        except ValorIlegivelError:
+            self.ext.revisar(f"{SALDOS}: valor ilegível")
+            return
         if uma_coluna:
             self.ext.revisar("saldos: linha com uma coluna")
         if lido is None or self.colunas_invalidas:
@@ -159,6 +170,7 @@ class _Leitor:
             self.ext.revisar("saldos: cabeçalho das colunas ausente")
             return
         rotulo, valores = lido
+        rotulo = _NUMERACAO.sub("", rotulo)
         if chave(rotulo).startswith("TOTAL"):
             self.total_visto = True
             nomes = [f"saldo_total:{c}" for c in self.colunas]
@@ -184,6 +196,11 @@ class _Leitor:
         except ValorAmbiguoError:
             self.ext.revisar("valor com separador de milhar ambíguo")
             return
+        except ValorIlegivelError:
+            self.ext.revisar(
+                "irrf: valor ilegível" if irrf else f"{_RENDIMENTOS[quadro]}: valor ilegível"
+            )
+            return
         if lido is None:
             if irrf:
                 self.ext.revisar("irrf: valor ilegível")
@@ -191,6 +208,7 @@ class _Leitor:
                 self.ext.revisar(f"{_RENDIMENTOS[quadro]}: linha com valor ilegível")
             return
         rotulo, (valor,) = lido
+        rotulo = _NUMERACAO.sub("", rotulo)
         if irrf:
             self.ext.registrar("irrf", campo(valor, linha))
         elif chave(rotulo).startswith("TOTAL"):

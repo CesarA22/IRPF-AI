@@ -20,8 +20,12 @@ CNPJ = r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"
 DATA = r"\d{2}/\d{2}/\d{4}"
 TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
 # Fronteira à esquerda: o valor nunca começa no meio de outro número ("18000,50" não vira
-# "0,50"). O sinal pode vir antes do "R$" ("-R$ 18.000,50") ou colado no número.
-_VALOR_FINAL = re.compile(rf"(?<![\d.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
+# "0,50") nem encostado numa letra ("7S0,00" não vira "0,00"). O sinal pode vir antes do "R$"
+# ("-R$ 18.000,50") ou colado no número.
+_VALOR_FINAL = re.compile(rf"(?<![\dA-Za-z.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
+# Token com cara de dinheiro (dígitos e ",dd"), solto à esquerda: com letra misturada aos
+# dígitos ("7S0,00", "1.2O5,25", "750,0O"), é OCR corrompido e nunca é número.
+_TOKEN_MONETARIO = re.compile(r"(?<![^\s:$(])([0-9A-Za-z.\-]*),([0-9A-Za-z]{1,2})(?![0-9A-Za-z])")
 # O agrupamento por espaço pega sempre o maior número bem formado mais à esquerda. Ele só é
 # inequívoco se começa solto (início, espaço, "R$" ou o ":" que fecha o rótulo): "fonte 18 000,50"
 # e "fonte:18 000,50" são 18.000,50, e "1.025/69 1 234,56" é 1.234,56; em "1.025/69 100 000,00"
@@ -82,10 +86,27 @@ class ValorAmbiguoError(ValueError):
     """Milhar com espaço sem contexto que separe o número do rótulo."""
 
 
+class ValorIlegivelError(ValueError):
+    """Token com cara de dinheiro e letra misturada aos dígitos (OCR corrompido)."""
+
+
+def corrompido(texto: str) -> bool:
+    """Há token com cara de dinheiro e letra misturada aos dígitos? Então o token inteiro é
+    ilegível: o chamador manda à revisão, sem campo, e nunca aproveita um sufixo."""
+    for m in _TOKEN_MONETARIO.finditer(texto):
+        inteiro, decimais = m.groups()
+        if any(c.isdigit() for c in inteiro) and any(c.isalpha() for c in inteiro + decimais):
+            return True
+    return False
+
+
 def valores_no_fim(texto: str, n: int) -> tuple[str, list[Decimal]] | None:
     """Os ``n`` valores do fim da linha (da esquerda para a direita) e o rótulo antes deles,
     sem o ``:`` final. ``None`` se não houver ``n`` valores; ``ValorAmbiguoError`` se algum
-    for ambíguo. Cada valor começa fora de outro número (``_VALOR_FINAL``)."""
+    for ambíguo; ``ValorIlegivelError`` se a linha tiver valor corrompido (``corrompido``).
+    Cada valor começa fora de outro número e de letra (``_VALOR_FINAL``)."""
+    if corrompido(texto):
+        raise ValorIlegivelError
     resto, valores = texto, []
     for _ in range(n):
         m = _VALOR_FINAL.search(resto)
@@ -109,11 +130,14 @@ def valor_da_linha(
     (até ``alcance``), parando antes de qualquer linha em que ``parar`` seja verdadeiro (o
     próximo item ou quadro). ``rotulos``: trechos numéricos conhecidos do layout (ex.:
     "DL - 1.025/69"), tirados antes da busca para não se juntarem ao valor. Não consome nada:
-    o chamador vê qual linha foi usada (e o trecho da proveniência é a linha original)."""
+    o chamador vê qual linha foi usada (e o trecho da proveniência é a linha original). Linha
+    com valor corrompido (``corrompido``) encerra a busca sem valor: revisão, nunca o sufixo."""
     for j in range(i, min(i + 1 + alcance, len(ls))):
         if j > i and parar(ls[j]):
             return None
         texto = rotulos.sub(" ", ls[j].texto) if rotulos else ls[j].texto
+        if corrompido(texto):
+            return None
         if m := _VALOR_FINAL.search(texto):
             if ambiguo(texto, m.start(2), m.group(2)):
                 return None

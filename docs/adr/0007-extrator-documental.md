@@ -19,6 +19,7 @@
      - A chave do produto só tem as palavras do produto, sem acento, sem dígito e sem dado bancário: `CDB Ag 0001 CC 56789-0` vira `saldo:cdb:atual`. Os motivos de saldos usam o rótulo fixo "saldos"; uma chave desconhecida aparece como "campo extra", também em conflito e em baixa confiança.
      - Nos quadros 2 e 3, o campo é o total impresso, conferido com as parcelas e com a menor confiança entre ele e elas, ou, sem total, a única parcela. Várias parcelas sem total vão para revisão, porque o campo só comporta uma linha de evidência.
      - Linha com cara de valor e sem valor legível vai para revisão. O IRRF tem motivo próprio. O `:` fecha o rótulo (`fonte:18 750,00` é 18.750,00).
+     - Item numerado (`02. Imposto de renda retido na fonte 750,00`) é lido como item; só um cabeçalho de 4 a 9 sem zero à esquerda, sem valor e sem rótulo de IRRF (`4 - INFORMAÇÕES COMPLEMENTARES`) encerra a leitura, e os valores desse quadro não entram em soma nenhuma.
      - O número da conta não é extraído: não serve ao IRPF e é dado pessoal.
    - **Recibo de saúde ou instrução:** texto livre, lido pela frase (as linhas unidas, com cada posição mapeada de volta à sua linha para a proveniência).
      - Campos: pagador, valor, beneficiário, prestador, data e natureza.
@@ -30,6 +31,7 @@
    - O valor fica no fim da linha. Quando o rótulo quebra em várias linhas, o valor está numa das seguintes, e a leitura para antes do próximo item.
      - O marcador de item vale com ou sem espaço depois do separador (`02.Contribuição`), sem confundir com dinheiro ou data.
      - O valor é lido inteiro (`18000,50` ou `18.000,50`, nunca o sufixo), com o sinal preservado (`-R$ 18.000,50`).
+     - Token com cara de dinheiro e letra misturada aos dígitos (OCR: `7S0,00`, `1.2O5,25`, `750,0O`) nunca é número, em nenhum tipo nem campo: o documento vai para revisão sem o campo, e nenhum sufixo é aproveitado (`leitura.corrompido`). O valor também nunca começa encostado numa letra.
      - Milhar no padrão brasileiro: ponto (`18.000,50`), espaço, espaço fino ou NBSP (`18 000,50`; a leitura das linhas já transforma os três em espaço) ou sem separador. O agrupamento é o maior número bem formado mais à esquerda. Ele só é aceito se começa solto (início, espaço ou "R$"); grudado num caractere anterior (`ref. 3/69 100 000,00`), é ambíguo: não há valor, e o documento vai para revisão, nunca o sufixo.
      - Trechos numéricos conhecidos do rótulo saem antes da busca do valor (DARF: `DL - 1.025/69`). O trecho da proveniência continua sendo a linha original.
    - Repetições: o mesmo campo repetido com o mesmo valor (outra via) passa; com valor diferente, vai para revisão.
