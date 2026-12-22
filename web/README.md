@@ -88,6 +88,23 @@ e2e/                   Playwright: fluxos e capturas
   `v1/compartilhados` saem pelo domínio do web, e só os headers de uma lista fechada atravessam. O corpo
   é repassado em stream, para o SSE do `/v1/chat` chegar evento a evento. É um route handler, e não um
   `rewrites()`, porque a compressão do Next segura a resposta repassada por rewrite (medido).
+- **Cookies:** de cookie, o repasse leva à API só o `irpf_sessao`, e devolve ao navegador só o
+  `Set-Cookie` dele.
+- **Cache:** toda resposta produzida pelo repasse sai com `Cache-Control`. Vale o da API; se ela não
+  mandar, o repasse responde `no-store`. A exceção é o método que a rota não exporta (PUT, por
+  exemplo): o Next responde um 405 vazio antes de chamar o repasse.
+- **IP do cliente:** a API limita tentativas de login por IP e lê o `X-Real-IP`. O repasse pega o
+  IP no `X-Real-IP` que a borda da hospedagem informa (no Railway, é o header que a documentação
+  garante), confere que é um endereço IP e manda à API, sobrescrito, em `X-Real-IP` e
+  `X-Forwarded-For`. O que o navegador escrever nesses headers não passa. Sem `X-Real-IP` válido (uso
+  local, por exemplo) não vai IP nenhum, e a API fica com o endereço de quem conectou.
+  **No primeiro deploy de cada ambiente (#64), confirme duas coisas antes de liberar o acesso:**
+  1. _A borda sobrescreve o `X-Real-IP` do cliente._ De uma mesma máquina, erre a senha em
+     `/api/v1/sessao` até o limite, mandando um `X-Real-IP` diferente em cada tentativa. A API tem
+     de responder 429 no mesmo ponto em que responderia sem o header. Se o 429 não vier, o valor do
+     cliente está passando: não libere. (O teste bloqueia o login do seu IP pelo tempo do limite.)
+  2. _O IP chega à API._ De duas redes diferentes, o bloqueio de uma não pode atingir a outra. Se
+     atingir, o IP não está chegando e todos os usuários parecem um só.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 

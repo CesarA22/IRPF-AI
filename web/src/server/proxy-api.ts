@@ -8,14 +8,21 @@
  * O que este módulo garante:
  * - só os prefixos de `ROTAS_PERMITIDAS` saem pelo domínio do web (o resto da API não);
  * - só os headers das duas listas atravessam, na ida e na volta;
- * - o IP do cliente vai num `X-Forwarded-For` de um único valor: o último da cadeia, que é
- *   o que a borda acrescentou. O que o cliente escrever no header é descartado.
+ * - de cookie, só o de sessão: na ida vai só `irpf_sessao`, e na volta só o `Set-Cookie` dele;
+ * - o corpo é lido em pedaços e a leitura para ao passar do teto, com ou sem `Content-Length`;
+ * - toda resposta produzida aqui sai com `Cache-Control`: o da API, ou `no-store` se ela não
+ *   mandar. (Método que a rota não exporta nem chega aqui: o Next responde um 405 vazio.)
+ * - o IP do cliente é o que a borda informou no `X-Real-IP`, e vai à API sobrescrito. O que o
+ *   navegador escrever em `X-Real-IP` ou `X-Forwarded-For` não passa (ver `ip-do-cliente.ts`).
  */
+import { levarIpDoCliente } from "./ip-do-cliente";
+import { cookieDeSessao, ehCookieDeSessao } from "./sessao";
 
 const ROTAS_PERMITIDAS = ["v1/sessao", "v1/conversas", "v1/chat", "v1/compartilhados"] as const;
 const METODOS = new Set(["GET", "POST", "PATCH", "DELETE"]);
 const SEGMENTO_VALIDO = /^[A-Za-z0-9_~-]+$/;
-const HEADERS_DE_IDA = ["accept", "content-type", "cookie", "origin", "x-csrf-token", "x-request-id"];
+// O cookie não está aqui: ele é montado à parte, só com o de sessão.
+const HEADERS_DE_IDA = ["accept", "content-type", "origin", "x-csrf-token", "x-request-id"];
 const HEADERS_DE_VOLTA = [
   "cache-control",
   "content-type",
@@ -38,7 +45,11 @@ interface Dependencias {
 }
 
 function erro(status: number, code: string, message: string): Response {
-  return Response.json({ error: { code, message } }, { status });
+  return Response.json({ error: { code, message } }, { status, headers: { "cache-control": "no-store" } });
+}
+
+function grandeDemais(): Response {
+  return erro(413, "payload_too_large", "A requisição é grande demais.");
 }
 
 function caminhoPermitido(segmentos: readonly string[]): string | null {
@@ -48,24 +59,36 @@ function caminhoPermitido(segmentos: readonly string[]): string | null {
   return permitido ? caminho : null;
 }
 
-export function ipDoCliente(xForwardedFor: string | null): string | null {
-  const cadeia = (xForwardedFor ?? "")
-    .split(",")
-    .map((parte) => parte.trim())
-    .filter(Boolean);
-  return cadeia.at(-1) ?? null;
-}
+/**
+ * Lê o corpo em pedaços e para assim que ele passa do teto. O `Content-Length` só adianta a
+ * recusa: ele pode faltar ou mentir, e esta rota atende também quem não tem sessão.
+ */
+async function lerCorpo(request: Request): Promise<Uint8Array<ArrayBuffer> | Response | undefined> {
+  if (request.method === "GET" || request.body === null) return undefined;
+  if (Number(request.headers.get("content-length") ?? 0) > LIMITE_DO_CORPO) return grandeDemais();
 
-async function lerCorpo(request: Request): Promise<ArrayBuffer | Response | undefined> {
-  if (request.method === "GET") return undefined;
-  if (Number(request.headers.get("content-length") ?? 0) > LIMITE_DO_CORPO) {
-    return erro(413, "payload_too_large", "A requisição é grande demais.");
+  const leitor = request.body.getReader();
+  const pedacos: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > LIMITE_DO_CORPO) {
+      await leitor.cancel().catch(() => undefined);
+      return grandeDemais();
+    }
+    pedacos.push(value);
   }
-  const corpo = await request.arrayBuffer();
-  if (corpo.byteLength > LIMITE_DO_CORPO) {
-    return erro(413, "payload_too_large", "A requisição é grande demais.");
+  if (total === 0) return undefined;
+
+  const corpo = new Uint8Array(total);
+  let posicao = 0;
+  for (const pedaco of pedacos) {
+    corpo.set(pedaco, posicao);
+    posicao += pedaco.byteLength;
   }
-  return corpo.byteLength > 0 ? corpo : undefined;
+  return corpo;
 }
 
 export async function repassar(
@@ -91,8 +114,9 @@ export async function repassar(
     const valor = request.headers.get(nome);
     if (valor !== null) headers.set(nome, valor);
   }
-  const ip = ipDoCliente(request.headers.get("x-forwarded-for"));
-  if (ip !== null) headers.set("x-forwarded-for", ip);
+  const sessao = cookieDeSessao(request.headers.get("cookie"));
+  if (sessao !== null) headers.set("cookie", sessao);
+  levarIpDoCliente(request.headers, headers);
 
   let resposta: Response;
   try {
@@ -117,6 +141,10 @@ export async function repassar(
     const valor = resposta.headers.get(nome);
     if (valor !== null) saida.set(nome, valor);
   }
-  for (const cookie of resposta.headers.getSetCookie()) saida.append("set-cookie", cookie);
+  // Resposta de sessão, de conversa e de chat é de um usuário só: sem ordem da API, ninguém guarda.
+  if (!saida.has("cache-control")) saida.set("cache-control", "no-store");
+  for (const cookie of resposta.headers.getSetCookie()) {
+    if (ehCookieDeSessao(cookie)) saida.append("set-cookie", cookie);
+  }
   return new Response(resposta.body, { status: resposta.status, headers: saida });
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { cookieDeSessao, lerConversa } from "./conversa";
+import { lerConversa } from "./conversa";
 
 const API = "http://api.interna:8000";
 const ID = "a1f0c3d2e4b5a6978877f6e5d4c3b2a1";
@@ -17,20 +17,6 @@ function apiFalsa(resposta: Response = Response.json(CONVERSA)) {
   return { buscar, recebido };
 }
 
-describe("cookieDeSessao", () => {
-  it.each([
-    ["irpf_sessao=abc", "irpf_sessao=abc"],
-    ["tema=escuro; irpf_sessao=a%3Db==; outro=1", "irpf_sessao=a%3Db=="],
-    ["irpf_sessao_antiga=zzz; irpf_sessao=abc", "irpf_sessao=abc"],
-    ["irpf_sessao=", null],
-    ["outro=1", null],
-    ["", null],
-    [null, null],
-  ])("%j -> %j", (header, esperado) => {
-    expect(cookieDeSessao(header)).toBe(esperado);
-  });
-});
-
 describe("lerConversa", () => {
   it("busca a conversa com a sessão de quem pediu, e só com ela", async () => {
     const { buscar, recebido } = apiFalsa();
@@ -38,7 +24,8 @@ describe("lerConversa", () => {
       apiUrl: API,
       pedido: pedido({
         cookie: "tema=escuro; irpf_sessao=abc; rastreio=xyz",
-        "x-forwarded-for": "1.2.3.4, 203.0.113.7",
+        "x-real-ip": "203.0.113.7",
+        "x-forwarded-for": "1.2.3.4, 9.9.9.9",
         authorization: "Bearer segredo",
       }),
       fetch: buscar,
@@ -51,9 +38,20 @@ describe("lerConversa", () => {
       accept: "application/json",
       cookie: "irpf_sessao=abc",
       "x-forwarded-for": "203.0.113.7",
+      "x-real-ip": "203.0.113.7",
     });
     expect(init.cache).toBe("no-store");
     expect(init.redirect).toBe("manual");
+  });
+
+  it("sem X-Real-IP, não manda IP nenhum, mesmo que venha um X-Forwarded-For", async () => {
+    const { buscar, recebido } = apiFalsa();
+    await lerConversa(ID, {
+      apiUrl: API,
+      pedido: pedido({ cookie: "irpf_sessao=abc", "x-forwarded-for": "1.2.3.4" }),
+      fetch: buscar,
+    });
+    expect(recebido().headers).toEqual({ accept: "application/json", cookie: "irpf_sessao=abc" });
   });
 
   it("sem cookie de sessão, nem chama a API", async () => {
