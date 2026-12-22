@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from irpf_ai.pipelines.declaracao.parser import dinheiro, extrair
-from tests.unit.pipelines.declaracao_sintetica import DeclaracaoSintetica, brl, completa
+from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, brl, completa
 
 
 def test_formato_monetario_ida_e_volta() -> None:
