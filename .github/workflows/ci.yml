@@ -140,7 +140,8 @@ jobs:
           case "$EVENTO" in
             pull_request) intervalo="$BASE_PR..$HEAD_PR" ;;
             push)
-              if [ -z "$ANTES" ] || [ "$ANTES" = "0000000000000000000000000000000000000000" ]; then
+              # before nulo: vazio ou só zeros, de qualquer tamanho (este repo usa SHA-256: 64).
+              if [ -z "$ANTES" ] || [ -z "$(printf '%s' "$ANTES" | tr -d 0)" ]; then
                 intervalo="$DEPOIS"
               else
                 intervalo="$ANTES..$DEPOIS"
