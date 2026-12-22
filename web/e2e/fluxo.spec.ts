@@ -12,6 +12,15 @@ async function violacoes(page: Page): Promise<string[]> {
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
+test.describe("saúde", () => {
+  test("/healthz responde 200 sem sessão, sem redirecionar e sem cache", async ({ request }) => {
+    const resposta = await request.get("/healthz", { maxRedirects: 0 });
+    expect(resposta.status()).toBe(200);
+    expect(resposta.headers()["cache-control"]).toBe("no-store");
+    expect(await resposta.json()).toEqual({ status: "ok" });
+  });
+});
+
 test.describe("sessão", () => {
   test("sem sessão, o app leva ao login", async ({ page }) => {
     await page.goto(`/conversas/${ID_DEMO}`);

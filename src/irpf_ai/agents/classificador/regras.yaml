@@ -1,0 +1,182 @@
+# Classificador primário (#92), camada 1: títulos de cada TipoDocumento.
+#
+# Os padrões valem sobre o CABEÇALHO normalizado, que é o seguinte:
+#   - as primeiras `linhas_cabecalho` linhas não vazias, em qualquer página;
+#   - em maiúsculas e sem acento;
+#   - todo caractere que não é letra nem dígito vira espaço, e espaços repetidos viram um só.
+#   Exemplos: "CARNÊ-LEÃO" vira "CARNE LEAO"; "31/12" vira "31 12"; "Nº" vira "NO".
+#
+# Como o padrão vale:
+#   - `titulos`: um padrão que casa já indica o tipo. Na forma {padrao, secoes}, o título
+#     também restringe as seções a um subconjunto do SUBSIDIA (nunca acrescenta);
+#   - `exclui`: se um destes casa no cabeçalho, o tipo sai dos candidatos;
+#   - mais de um tipo restante é ambiguidade: abstenção com os candidatos, nunca escolha.
+#
+# Os padrões usam só termos genéricos e públicos dos documentos (modelos da RFB, de bancos e
+# cartórios). Nada aqui vem do material interno do escritório.
+versao: "regras-1"
+linhas_cabecalho: 20
+tipos:
+  TD-DECLARACAO-ANTERIOR:
+    titulos:
+      - '\bDECLARACAO DE AJUSTE ANUAL\b'
+      - '\bRECIBO DE ENTREGA DA DECLARACAO\b'
+  TD-CONFIRMACAO-CADASTRAL:
+    titulos:
+      - '\b(CONFIRMACAO|ATUALIZACAO) (DE |DOS )?DADOS CADASTRAIS\b'
+      - '\b(CONFIRMACAO|ATUALIZACAO) CADASTRAL\b'
+      - '\bFICHA CADASTRAL DO CLIENTE\b'
+  TD-DOCUMENTO-DEPENDENTE:
+    # Identificação do dependente só subsidia a seção 2; a decisão de alimentos, a 2 e a 9.
+    titulos:
+      - padrao: '\bCERTIDAO DE NASCIMENTO\b'
+        secoes: [2]
+      - padrao: '\b(CARTEIRA|DOCUMENTO) DE IDENTIDADE\b'
+        secoes: [2]
+      - padrao: '\bTERMO DE GUARDA\b'
+        secoes: [2]
+      - padrao: '\b(SENTENCA|ACORDO|DECISAO JUDICIAL|ESCRITURA PUBLICA)\b.{0,40}\bALIMENTOS\b'
+        secoes: [2, 9]
+  TD-INFORME-RENDIMENTOS-PJ:
+    titulos:
+      - '\bCOMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETID[OA]\b'
+  TD-RELATORIO-FONTES-PAGADORAS:
+    titulos:
+      - '\b(RELATORIO|CONSULTA|RELACAO) D[AE]S? FONTES PAGADORAS\b'
+      - '\bRENDIMENTOS INFORMADOS (PELAS|POR) FONTES PAGADORAS\b'
+  TD-INFORME-FINANCEIRO:
+    titulos:
+      - '\bINFORME (ANUAL )?DE RENDIMENTOS FINANCEIROS\b'
+      - '\bINFORME (ANUAL )?DE RENDIMENTOS\b.{0,40}\b(APLICACOES|INVESTIMENTOS|BANCO|CORRETORA)\b'
+    exclui:
+      - '\b(PREVIDENCIA|PGBL|VGBL|EXTERIOR|STATEMENT)\b'
+  TD-EXTRATO-BANCARIO:
+    titulos:
+      - '\bEXTRATO (DE |DA )?(CONTA CORRENTE|CONTA POUPANCA|POUPANCA|CONTA|APLICACAO|APLICACOES|INVESTIMENTOS)\b'
+      - '\bEXTRATO BANCARIO\b'
+    exclui:
+      - '\b(EXTERIOR|STATEMENT|CUSTODIA|DIVIDAS?|FINANCIAMENTOS?|EMPRESTIMOS?|SALDO DEVEDOR)\b'
+  TD-POSICAO-CUSTODIA:
+    titulos:
+      - '\bPOSICAO (DE |EM )?CUSTODIA\b'
+      - '\b(EXTRATO|RELATORIO) DE CUSTODIA\b'
+      - '\bPOSICAO CONSOLIDADA\b.{0,40}\b(ACOES|ATIVOS|RENDA VARIAVEL)\b'
+    exclui:
+      - '\b(EXTERIOR|STATEMENT)\b'
+  TD-BALANCO-PARTICIPACAO:
+    titulos:
+      - '\bBALANCO PATRIMONIAL\b'
+      - '\bDEMONSTRACOES (FINANCEIRAS|CONTABEIS)\b'
+    exclui:
+      - '\b(EXTERIOR|CONTROLADA|FINANCIAL STATEMENTS|BALANCE SHEET)\b'
+  TD-ATO-SOCIETARIO:
+    titulos:
+      - '\bCONTRATO SOCIAL\b'
+      - '\bALTERACAO CONTRATUAL\b'
+      - '\bCESSAO (E TRANSFERENCIA )?DE QUOTAS\b'
+      - '\bATA\b.{0,80}\bAUMENTO DE CAPITAL\b'
+  TD-ATA-APROVACAO-LUCROS:
+    titulos:
+      - '\bATA\b.{0,80}\b(APROVACAO|DISTRIBUICAO)\b.{0,40}\bLUCROS\b'
+  TD-ESCRITURA:
+    titulos:
+      - '\bESCRITURA (PUBLICA )?DE (COMPRA E VENDA|VENDA E COMPRA|PERMUTA|DOACAO|DACAO EM PAGAMENTO)\b'
+  TD-MATRICULA:
+    titulos:
+      - '\bCERTIDAO\b.{0,60}\bMATRICULA\b'
+      - '\bMATRICULA\b.{0,60}\bCERTIDAO\b'
+      - '\bCERTIDAO\b.{0,80}\bREGISTRO DE IMOVEIS\b'
+  TD-IPTU:
+    titulos:
+      - '\bIPTU\b'
+      - '\bIMPOSTO PREDIAL E TERRITORIAL URBANO\b'
+  TD-CONTRATO-MUTUO:
+    titulos:
+      - '\b(CONTRATO|INSTRUMENTO)( PARTICULAR)? DE MUTUO\b'
+  TD-CONTRATO-FINANCIAMENTO:
+    titulos:
+      - '\bCONTRATO DE FINANCIAMENTO\b'
+      - '\bCEDULA DE CREDITO (BANCARIO|IMOBILIARIO)\b'
+      - '\bCONTRATO DE (EMPRESTIMO|CREDITO)( PESSOAL| CONSIGNADO| IMOBILIARIO)?\b'
+    exclui:
+      - '\bMUTUO\b'
+      - '\bEXTRATO\b'
+  TD-EXTRATO-DIVIDA:
+    titulos:
+      - '\bEXTRATO (DA |DO |DE )?(CONTA (DE |DO )?)?(DIVIDA|FINANCIAMENTO|EMPRESTIMO|SALDO DEVEDOR)S?\b'
+      - '\bDECLARACAO DE SALDO DEVEDOR\b'
+  TD-EXTRATO-EXTERIOR:
+    titulos:
+      - '\b(ACCOUNT|ANNUAL|PORTFOLIO|BROKERAGE|BANK|INVESTMENT) STATEMENT\b'
+      - '\bSTATEMENT OF ACCOUNT\b'
+      - '\bEXTRATO\b.{0,40}\bEXTERIOR\b'
+  TD-DEMONSTRACOES-CONTROLADA:
+    titulos:
+      - '\bFINANCIAL STATEMENTS\b'
+      - '\bBALANCE SHEET\b'
+      - '\bDEMONSTRACOES FINANCEIRAS\b.{0,60}\b(CONTROLADA|EXTERIOR)\b'
+      - '\bENTIDADE CONTROLADA NO EXTERIOR\b'
+  TD-RELACAO-DARFS:
+    # "Pagamentos" e "arrecadações" sozinhos são genéricos (mensalidades, benefício do INSS):
+    # exigem contexto fiscal (DARF, e-CAC, Receita Federal) perto do título.
+    titulos:
+      - '\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE DARFS?\b'
+      - '\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE (PAGAMENTOS|ARRECADACOES)\b.{0,60}\b(DARFS?|E ?CAC|RECEITA FEDERAL|TRIBUTOS FEDERAIS)\b'
+      - '\b(DARFS?|E ?CAC|RECEITA FEDERAL)\b.{0,60}\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE (PAGAMENTOS|ARRECADACOES)\b'
+  TD-DARF:
+    titulos:
+      - '\bDOCUMENTO DE ARRECADACAO DE RECEITAS FEDERAIS\b'
+      - '\bCOMPROVANTE DE (PAGAMENTO|ARRECADACAO)\b.{0,30}\bDARF\b'
+    exclui:  # os mesmos títulos da relação: o DARF individual não é a relação do e-CAC
+      - '\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE DARFS?\b'
+      - '\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE (PAGAMENTOS|ARRECADACOES)\b.{0,60}\b(DARFS?|E ?CAC|RECEITA FEDERAL|TRIBUTOS FEDERAIS)\b'
+      - '\b(DARFS?|E ?CAC|RECEITA FEDERAL)\b.{0,60}\b(RELACAO|CONSULTA|RELATORIO|EXTRATO) DE (PAGAMENTOS|ARRECADACOES)\b'
+  TD-COMPROVANTE-CARNE-LEAO:
+    titulos:
+      - '\b(DEMONSTRATIVO|APURACAO|COMPROVANTE|RELATORIO)\b.{0,40}\bCARNE LEAO\b'
+      - '\bRECOLHIMENTO MENSAL OBRIGATORIO\b'
+    exclui:
+      - '\bDOCUMENTO DE ARRECADACAO DE RECEITAS FEDERAIS\b'
+  TD-INFORME-ALUGUEIS:
+    titulos:
+      - '\b(INFORME|DEMONSTRATIVO) (ANUAL )?DE (RENDIMENTOS DE )?ALUGUE(IS|L)\b'
+      - '\b(INFORME|DEMONSTRATIVO)\b.{0,40}\bLOCAC(AO|OES)\b'
+  TD-RECIBO-DESPESA-DEDUTIVEL:
+    # "Mensalidade" sozinha não é saúde nem instrução (academia, clube, plano de saúde): o
+    # padrão exige o contexto (escolar, educacional, médico, odontológico).
+    titulos:
+      - '\bRECIBO\b.{0,80}\b(CONSULTA|TRATAMENTO|HONORARIOS MEDICOS|ODONTOLOGIC[OA]S?|PSICOLOGIC[OA]S?|FISIOTERAPIA|ESCOLAR(ES)?)\b'
+      - '\bNOTA FISCAL\b.{0,80}\bSERVICOS? (MEDICOS|ODONTOLOGICOS|HOSPITALARES|EDUCACIONAIS)\b'
+      - '\b(DECLARACAO|RELACAO|DEMONSTRATIVO) DE PAGAMENTOS?\b.{0,60}\b(ESCOLAR|ESCOLARES|EDUCACIONAIS|SERVICOS MEDICOS|ODONTOLOGICOS)\b'
+    exclui:
+      - '\bDOACAO\b'
+  TD-INFORME-PLANO-SAUDE:
+    titulos:
+      - '\b(INFORME|DEMONSTRATIVO|DECLARACAO)\b.{0,80}\b(PLANO DE SAUDE|PLANO ODONTOLOGICO|OPERADORA DE PLANOS?)\b'
+  TD-INFORME-PREVIDENCIA:
+    # Exige o contexto de informe ou de contribuição: "Previdência" no nome da fonte
+    # pagadora de um informe de PJ não basta.
+    titulos:
+      - '\b(INFORME|DEMONSTRATIVO|EXTRATO)\b.{0,60}\b(PREVIDENCIA (PRIVADA|COMPLEMENTAR)|PGBL|VGBL|FUNDO DE PENSAO)\b'
+      - '\bCONTRIBUICOES\b.{0,40}\b(PGBL|VGBL|PREVIDENCIA (PRIVADA|COMPLEMENTAR)|FUNDO DE PENSAO)\b'
+  TD-INSTRUMENTO-DOACAO:
+    titulos:
+      - '\b(ESCRITURA PUBLICA|CONTRATO|INSTRUMENTO PARTICULAR|TERMO|RECIBO) DE DOACAO\b'
+  TD-ITCMD-GARE:
+    titulos:
+      - '\b(ITCMD|ITCD)\b'
+      - '\bGARE\b'
+      - '\bIMPOSTO SOBRE (A )?TRANSMISSAO CAUSA MORTIS E DOACAO\b'
+  TD-DEMONSTRATIVO-GCAP:
+    titulos:
+      - '\bGCAP\b'
+      - '\bDEMONSTRATIVO\b.{0,40}\bGANHOS? DE CAPITAL\b'
+      - '\bAPURACAO\b.{0,40}\bGANHOS? DE CAPITAL\b'
+  TD-NOTA-CORRETAGEM:
+    titulos:
+      - '\bNOTA DE (CORRETAGEM|NEGOCIACAO)\b'
+  TD-DOCUMENTO-ATIVIDADE-RURAL:
+    titulos:
+      - '\bATIVIDADE RURAL\b'
+      - '\bNOTA FISCAL DE PRODUTOR\b'
+      - '\bLCDPR\b'

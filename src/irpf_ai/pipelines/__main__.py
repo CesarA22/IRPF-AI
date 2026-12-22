@@ -203,6 +203,16 @@ def _parser() -> argparse.ArgumentParser:
     lx.add_argument("--knowledge-dir", default=os.environ.get("KNOWLEDGE_DIR"))
     lx.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
 
+    ea = sub.add_parser(
+        "extrator-avaliar",
+        parents=[comum],
+        help="mede o Extrator (#91) em documentos SINTÉTICOS com gabarito; não toca banco",
+    )
+    ea.add_argument("--n", type=_positivo, default=30, help="documentos limpos por tipo (≥ 1)")
+    ea.add_argument("--semente", type=int, default=7)
+    ea.add_argument("--ano", type=int, default=2025)
+    ea.add_argument("--saida", type=Path, default=None, help="padrão: data/cache/")
+
     rl = sub.add_parser(
         "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
     )
@@ -398,6 +408,20 @@ def _carregar_declaracao(
     return saida
 
 
+def _etapa_extrator_avaliar(args: argparse.Namespace) -> dict[str, Any]:
+    """Acerto por campo do Extrator sobre documentos sintéticos (gerados em memória)."""
+    from irpf_ai.pipelines import avaliacao_extrator  # pdfplumber e reportlab: só em dev
+    from irpf_ai.pipelines.documentos_sinteticos import lote
+
+    resultado = avaliacao_extrator.avaliar(lote(args.n, args.semente, args.ano))
+    destino = args.saida or args.data_dir / "cache" / "avaliacao-extrator.md"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(
+        avaliacao_extrator.markdown(resultado, args.n, args.semente), encoding="utf-8"
+    )
+    return {**resultado.resumo(), "relatorio": str(destino)}
+
+
 def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
     resultado = executar_no_railway(plano_relatorio(args.env), args.env)
     texto = markdown(resultado["resultados"], args.env, agora())
@@ -405,6 +429,13 @@ def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(texto, encoding="utf-8")
     return {"relatorio": str(destino)}
+
+
+def _positivo(valor: str) -> int:
+    n = int(valor)
+    if n < 1:
+        raise argparse.ArgumentTypeError("precisa ser 1 ou mais")
+    return n
 
 
 def _tamanho_chunk(valor: str) -> int:
@@ -711,6 +742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "fundamenta": _etapa_fundamenta,
         "declaracoes": _etapa_declaracoes,
         "legislacao": _etapa_legislacao,
+        "extrator-avaliar": _etapa_extrator_avaliar,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto

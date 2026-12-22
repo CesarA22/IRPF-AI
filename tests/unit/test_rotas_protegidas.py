@@ -11,12 +11,15 @@ from fastapi.testclient import TestClient
 
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.routers.documents import exigir_token_ingestao
 from irpf_ai.api.session import exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
 
-# Rotas /v1 abertas de propósito, por (método, caminho). O link compartilhado público (#59,
-# parte 3) entra aqui quando existir, e só ele.
-V1_ABERTAS = {("POST", "/v1/sessao")}
+# Rotas /v1 abertas de propósito, por (método, caminho): o login e o link compartilhado
+# público (#59, parte 3). Nada mais.
+V1_ABERTAS = {("POST", "/v1/sessao"), ("GET", "/v1/compartilhados/{token}")}
+# Rotas /v1 de serviço: autenticadas pelo token do n8n (INGEST_TOKEN), não pela sessão.
+V1_SERVICO = {("POST", "/v1/documents")}
 SEGUROS = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -52,6 +55,10 @@ def test_toda_rota_v1_exige_sessao_e_mutacao_exige_csrf(app: FastAPI) -> None:
     for caminho, metodos, chamadas in rotas_v1:
         for metodo in metodos:
             if (metodo, caminho) in V1_ABERTAS:
+                continue
+            if (metodo, caminho) in V1_SERVICO:
+                if exigir_token_ingestao not in chamadas:
+                    problemas.append(f"{metodo} {caminho} sem token de serviço")
                 continue
             if exigir_sessao not in chamadas:
                 problemas.append(f"{metodo} {caminho} sem sessão")
@@ -109,3 +116,29 @@ def test_openapi_declara_cookie_csrf_e_erros(app: FastAPI) -> None:
     assert "security" not in sessao["post"]  # o login é aberto
     retry = sessao["post"]["responses"]["429"]["headers"]["Retry-After"]
     assert retry["schema"] == {"type": "integer"}
+
+
+def test_exemplos_do_openapi_valem_contra_os_proprios_schemas(app: FastAPI) -> None:
+    """O Vitral gera os tipos e o MSW do OpenAPI (#59): todo exemplo precisa ser válido."""
+    from pydantic import BaseModel
+
+    from irpf_ai.api.routers import chat, compartilhados, conversas, sessao
+
+    modelos: list[type[BaseModel]] = [
+        chat.ChatRequest,
+        conversas.ListaConversas,
+        conversas.ConversaDetalhe,
+        conversas.Exclusao,
+        conversas.LinkCompartilhado,
+        conversas.AtualizarConversa,
+        compartilhados.Compartilhado,
+        sessao.LoginRequest,
+        sessao.SessaoResponse,
+    ]
+    # O que é servido em /openapi.json (o FastAPI tira os nulos), não o model_json_schema().
+    servidos = app.openapi()["components"]["schemas"]
+    for modelo in modelos:
+        exemplos = servidos[modelo.__name__].get("examples", [])
+        assert exemplos, f"{modelo.__name__} sem exemplo"
+        for exemplo in exemplos:
+            modelo.model_validate(exemplo)

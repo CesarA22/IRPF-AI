@@ -1,0 +1,160 @@
+"""Política de texto do link público (#59): nada de dado pessoal no snapshot."""
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from irpf_ai.api.publico import PERGUNTA_OMITIDA, snapshot_publico, titulo_publico
+
+AGORA = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
+ID_A, ID_B = "a1" * 32, "b2" * 32  # id_pseudonimo (HMAC de 64 hex) de duas pessoas
+NOME, EMAIL, FONE = "Mariana Lopes", "mariana@exemplo.invalid", "(11) 98765-4321"
+
+
+def _user(texto: str) -> dict[str, Any]:
+    return {"papel": "user", "conteudo": texto, "criada_em": AGORA, "resultado": None}
+
+
+def _assistant(texto: str, citacoes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    resultado = {"citations": citacoes or []}
+    return {"papel": "assistant", "conteudo": texto, "criada_em": AGORA, "resultado": resultado}
+
+
+def _snapshot() -> dict[str, Any]:
+    return snapshot_publico(
+        f"IR da {NOME}",
+        [
+            _user(f"Quais ativos no exterior a {NOME} <cpf:{ID_A}> tem em 2025? {EMAIL} {FONE}"),
+            _assistant(
+                f"Mariana tem 1 conta no exterior (PessoaFisica:{ID_A}); "
+                f"contato {EMAIL}, fone 11 98765 4321, CNPJ 11.222.333/0001-81. Id {ID_A}.",
+                [
+                    {"ref": f"PessoaFisica:{ID_A}", "label": "PessoaFisica", "texto": f"Lopes, <cpf:{ID_A}>"},
+                    {"ref": f"<cpf:{ID_A}>", "label": "PessoaFisica", "texto": None},
+                    {"ref": f"PessoaFisica:{ID_B}", "label": "PessoaFisica", "texto": None},
+                    {"ref": "TipoItem:06-01", "label": "TipoItem", "texto": "Conta no exterior", "status": "aprovado"},
+                    {"ref": "Documento:" + "c3" * 32, "label": "Documento", "texto": None},
+                ],
+            ),
+            _user("Oi Joaquim, tudo certo?"),
+        ],
+    )  # fmt: skip
+
+
+def test_nada_pessoal_em_todo_o_json() -> None:
+    texto = json.dumps(_snapshot(), ensure_ascii=False)
+
+    for proibido in ("Mariana", "Lopes", "Joaquim", "mariana@", "98765", "11.222.333", ID_A, ID_B):
+        assert proibido not in texto, proibido
+    assert "<cpf:" not in texto
+
+
+def test_pergunta_sai_so_com_termos_de_assunto_ou_omitida() -> None:
+    perguntas = [m for m in _snapshot()["mensagens"] if m["papel"] == "user"]
+
+    assert perguntas[0]["conteudo"] == "Pergunta sobre ativos, exterior, 2025"
+    assert perguntas[0]["resumida"] is True
+    assert perguntas[1]["conteudo"] == PERGUNTA_OMITIDA
+    assert all(m["citacoes"] == [] for m in perguntas)
+
+
+def test_resposta_sem_contato_documento_nem_eco_de_nome() -> None:
+    resposta = _snapshot()["mensagens"][1]
+
+    assert resposta["resumida"] is False
+    assert resposta["conteudo"] == (
+        "[nome] tem 1 conta no exterior ([pessoa-1]); contato [e-mail], fone [telefone], "
+        "CNPJ <cnpj>. Id [pessoa-1]."
+    )
+
+
+def test_refs_pessoais_viram_apelidos_e_as_comuns_ficam() -> None:
+    citacoes = _snapshot()["mensagens"][1]["citacoes"]
+
+    assert [c["ref"] for c in citacoes] == [
+        "PessoaFisica:pessoa-1",
+        "PessoaFisica:pessoa-1",  # o mesmo id, como <cpf:...>: a mesma pessoa
+        "PessoaFisica:pessoa-2",  # outra pessoa continua distinta
+        "TipoItem:06-01",
+        "Documento:" + "c3" * 32,
+    ]
+    assert citacoes[0]["texto"] == "[nome], [CPF]"
+    assert citacoes[3]["texto"] == "Conta no exterior"
+
+
+def test_palavra_comum_com_maiuscula_nao_vira_nome() -> None:
+    snapshot = snapshot_publico(
+        "Ativos no exterior",
+        [_user("Quais ativos existem?"), _assistant("Quais são: conta e imóvel.")],
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == "Quais são: conta e imóvel."
+
+
+def test_titulo_manual_so_sai_se_for_seguro() -> None:
+    assert titulo_publico("Ativos no exterior 2025", "x") == "Ativos no exterior 2025"
+    assert titulo_publico(f"IR da {NOME}", "Quais ativos no exterior?") == "Ativos exterior"
+    assert titulo_publico(f"IR da {NOME}", None) == "Nova conversa"
+
+
+def test_eco_de_nome_em_qualquer_caixa_e_sem_acento() -> None:
+    """Rodada 2 do #99: o nome digitado em minúsculas, ou devolvido em maiúsculas."""
+    for pergunta, resposta in [
+        (
+            "Quais informes de Fulana Fictícia faltam?",
+            "O informe de FULANA FICTÍCIA foi encontrado.",
+        ),
+        (
+            "quais informes de fulana ficticia faltam?",
+            "O informe de fulana fictícia foi encontrado.",
+        ),
+    ]:
+        snapshot = snapshot_publico(
+            "Informes",
+            [
+                _user(pergunta),
+                _assistant(
+                    resposta, [{"ref": "Documento:x", "label": "Documento", "texto": resposta}]
+                ),
+            ],
+        )
+        assistente = snapshot["mensagens"][1]
+        assert assistente["conteudo"] == "O informe de [nome] [nome] foi encontrado."
+        assert assistente["citacoes"][0]["texto"] == "O informe de [nome] [nome] foi encontrado."
+        assert "fulana" not in json.dumps(snapshot, ensure_ascii=False).casefold()
+
+
+def test_telefones_com_e_sem_ddd_saem_e_anos_e_valores_ficam() -> None:
+    texto = (
+        "Central: (00) 90000 - 0000. Atendimento: 90000-0000. Celular 98765 4321. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC 0800 000 0000."
+    )
+    snapshot = snapshot_publico(
+        "Telefones",
+        [
+            _user("telefones?"),
+            _assistant(texto, [{"ref": "Documento:x", "label": "Documento", "texto": texto}]),
+        ],
+    )
+
+    esperado = (
+        "Central: [telefone]. Atendimento: [telefone]. Celular [telefone]. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC [telefone]."
+    )
+    assert snapshot["mensagens"][1]["conteudo"] == esperado
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperado
+
+
+def test_label_acompanha_a_ref_apelidada() -> None:
+    snapshot = snapshot_publico(
+        "x", [_assistant("ok", [{"ref": f"Documento:<cpf:{ID_A}>", "label": "Documento"}])]
+    )
+
+    assert snapshot["mensagens"][0]["citacoes"][0] | {"texto": None} == {
+        "ref": "PessoaFisica:pessoa-1",
+        "label": "PessoaFisica",
+        "texto": None,
+        "status": None,
+    }

@@ -13,8 +13,13 @@ on:
 permissions:
   contents: read
 
+# PR: um grupo por PR, e um push novo no PR cancela o CI anterior. Push e workflow_dispatch: um
+# grupo por commit, então cada squash nas branches longas tem o seu CI completo (com a varredura
+# de secrets do intervalo dele) e nunca é cancelado. Num grupo por branch não bastaria tirar o
+# cancel-in-progress: o GitHub guarda só uma execução pendente por grupo e troca a pendente pela
+# mais nova (#117).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -125,5 +130,29 @@ jobs:
         run: |
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP" gitleaks
-      - name: gitleaks (histórico completo)
-        run: '"$RUNNER_TEMP/gitleaks" git . --redact --verbose --exit-code 1'
+      # Só os commits DESTE evento (#102). Com --all, um commit ruim numa branch qualquer
+      # reprovava o CI de todos os PRs. Cada commit que entra numa branch longa já passou pela
+      # varredura do próprio PR e é varrido de novo no push. Valores por env: nada de
+      # expressão do GitHub dentro do script.
+      - name: gitleaks (commits do evento)
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          HEAD_PR: ${{ github.event.pull_request.head.sha }}
+          ANTES: ${{ github.event.before }}
+          DEPOIS: ${{ github.event.after }}
+        run: |
+          case "$EVENTO" in
+            pull_request) intervalo="$BASE_PR..$HEAD_PR" ;;
+            push)
+              # before nulo: vazio ou só zeros, de qualquer tamanho (este repo usa SHA-256: 64).
+              if [ -z "$ANTES" ] || [ -z "$(printf '%s' "$ANTES" | tr -d 0)" ]; then
+                intervalo="$DEPOIS"
+              else
+                intervalo="$ANTES..$DEPOIS"
+              fi
+              ;;
+            *) intervalo="HEAD" ;;  # workflow_dispatch: o histórico do ref escolhido
+          esac
+          echo "gitleaks em: $intervalo"
+          "$RUNNER_TEMP/gitleaks" git . --redact --verbose --exit-code 1 --log-opts="$intervalo"

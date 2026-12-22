@@ -27,7 +27,7 @@ describe("repassar", () => {
         body: JSON.stringify({ titulo: "x" }),
         headers: {
           "content-type": "application/json",
-          cookie: "irpf_sessao=abc",
+          cookie: "tema=escuro; irpf_sessao=abc; rastreio=xyz",
           "x-csrf-token": "tok",
           origin: "https://web.exemplo",
           authorization: "Bearer segredo",
@@ -42,7 +42,7 @@ describe("repassar", () => {
     const { url, init, headers } = recebido();
     expect(url).toBe(`${API}/v1/conversas?arquivadas=true&limite=30`);
     expect(init.method).toBe("POST");
-    expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe('{"titulo":"x"}');
+    expect(new TextDecoder().decode(init.body as Uint8Array)).toBe('{"titulo":"x"}');
     expect(init.redirect).toBe("manual");
     expect(Object.fromEntries(headers)).toEqual({
       "content-type": "application/json",
@@ -52,14 +52,42 @@ describe("repassar", () => {
     });
   });
 
-  it("manda no X-Forwarded-For só o IP que a borda acrescentou", async () => {
+  it("sem cookie de sessão, não manda header de cookie nenhum para a API", async () => {
     const { buscar, recebido } = apiFalsa();
     await repassar(
-      pedido("/api/v1/sessao", { headers: { "x-forwarded-for": "1.2.3.4, 10.0.0.9 , 203.0.113.7" } }),
+      pedido("/api/v1/sessao", { headers: { cookie: "tema=escuro; rastreio=xyz" } }),
+      ["v1", "sessao"],
+      {
+        apiUrl: API,
+        fetch: buscar,
+      },
+    );
+    expect(recebido().headers.has("cookie")).toBe(false);
+  });
+
+  it("manda à API o IP do cliente que a borda informou no X-Real-IP, e só ele", async () => {
+    const { buscar, recebido } = apiFalsa();
+    await repassar(
+      pedido("/api/v1/sessao", {
+        // O X-Forwarded-For pode ter sido escrito pelo navegador: nada dele passa.
+        headers: { "x-real-ip": "203.0.113.7", "x-forwarded-for": "1.2.3.4, 9.9.9.9" },
+      }),
       ["v1", "sessao"],
       { apiUrl: API, fetch: buscar },
     );
+    expect(recebido().headers.get("x-real-ip")).toBe("203.0.113.7");
     expect(recebido().headers.get("x-forwarded-for")).toBe("203.0.113.7");
+  });
+
+  it.each([
+    ["sem X-Real-IP", { "x-forwarded-for": "1.2.3.4" }],
+    ["com X-Real-IP que não é um IP", { "x-real-ip": "localhost", "x-forwarded-for": "1.2.3.4" }],
+    ["com mais de um valor no X-Real-IP", { "x-real-ip": "1.2.3.4, 203.0.113.7" }],
+  ])("%s, não manda IP nenhum: a API fica com quem conectou", async (_caso, headers) => {
+    const { buscar, recebido } = apiFalsa();
+    await repassar(pedido("/api/v1/sessao", { headers }), ["v1", "sessao"], { apiUrl: API, fetch: buscar });
+    expect(recebido().headers.has("x-real-ip")).toBe(false);
+    expect(recebido().headers.has("x-forwarded-for")).toBe(false);
   });
 
   it.each([
@@ -102,7 +130,35 @@ describe("repassar", () => {
     expect(buscar).not.toHaveBeenCalled();
   });
 
-  it("devolve status, corpo, cookies e só os headers permitidos da API", async () => {
+  it("para de ler o corpo assim que ele passa do limite, mesmo sem Content-Length", async () => {
+    const pedaco = new Uint8Array(16 * 1024);
+    let lidos = 0;
+    let cancelado = false;
+    const corpo = new ReadableStream<Uint8Array>({
+      pull(controle) {
+        lidos += 1;
+        if (lidos > 1000) controle.close();
+        else controle.enqueue(pedaco);
+      },
+      cancel() {
+        cancelado = true;
+      },
+    });
+    const { buscar } = apiFalsa();
+    const resposta = await repassar(
+      pedido("/api/v1/chat", { method: "POST", body: corpo, duplex: "half" } as RequestInit),
+      ["v1", "chat"],
+      { apiUrl: API, fetch: buscar },
+    );
+
+    expect(resposta.status).toBe(413);
+    expect(buscar).not.toHaveBeenCalled();
+    expect(cancelado).toBe(true);
+    // 64 KiB em pedaços de 16 KiB: lê cinco, no máximo mais um ou dois que o stream adianta.
+    expect(lidos).toBeLessThan(10);
+  });
+
+  it("devolve status, corpo, o cookie de sessão e só os headers permitidos da API", async () => {
     const headers = new Headers({
       "content-type": "application/json",
       "x-conversation-id": "a".repeat(32),
@@ -127,15 +183,43 @@ describe("repassar", () => {
 
     expect(resposta.status).toBe(429);
     expect(await resposta.text()).toBe('{"erro":1}');
+    // Só o cookie de sessão volta ao navegador: outro cookie que a API venha a emitir não passa.
     expect(resposta.headers.getSetCookie()).toEqual([
       "irpf_sessao=abc; HttpOnly; Secure; SameSite=Lax; Path=/",
-      "outro=1; Path=/",
     ]);
     expect(resposta.headers.get("x-conversation-id")).toBe("a".repeat(32));
     expect(resposta.headers.get("x-turno-id")).toBe("b".repeat(32));
     expect(resposta.headers.get("retry-after")).toBe("30");
     expect(resposta.headers.get("server")).toBeNull();
     expect(resposta.headers.get("x-custo-usd")).toBeNull();
+  });
+
+  it("responde no-store quando a API não diz como guardar, e respeita o que ela disser", async () => {
+    const semCabecalho = apiFalsa(Response.json({ usuario: "consultor", csrf_token: "tok" }));
+    const sessao = await repassar(pedido("/api/v1/sessao"), ["v1", "sessao"], {
+      apiUrl: API,
+      fetch: semCabecalho.buscar,
+    });
+    expect(sessao.headers.get("cache-control")).toBe("no-store");
+
+    const sse = apiFalsa(
+      new Response("data: {}\n\n", {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform" },
+      }),
+    );
+    const chat = await repassar(pedido("/api/v1/chat", { method: "POST", body: "{}" }), ["v1", "chat"], {
+      apiUrl: API,
+      fetch: sse.buscar,
+    });
+    expect(chat.headers.get("cache-control")).toBe("no-cache, no-transform");
+  });
+
+  it("as respostas de erro do próprio repasse também são no-store", async () => {
+    const { buscar } = apiFalsa();
+    const naoEncontrada = await repassar(pedido("/api/docs"), ["docs"], { apiUrl: API, fetch: buscar });
+    const semApi = await repassar(pedido("/api/v1/sessao"), ["v1", "sessao"], { apiUrl: undefined });
+    expect(naoEncontrada.headers.get("cache-control")).toBe("no-store");
+    expect(semApi.headers.get("cache-control")).toBe("no-store");
   });
 
   it("repassa o SSE em stream, evento a evento", async () => {

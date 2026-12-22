@@ -10,7 +10,9 @@
 import base64
 import binascii
 import json
+import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -519,3 +521,97 @@ class PostgresConversas:
         return await gravar_titulo(
             self._engine, conversa_id, sanitizar_json(titulo, self._sanitize), origem, turno=turno
         )
+
+
+# ----------------------------------------------------------------- compartilhamento (#59)
+
+# Monta o snapshot público a partir do título e das mensagens (a política de texto público
+# fica em `irpf_ai.api.publico`; o repositório não decide o que é seguro mostrar).
+MontarSnapshot = Callable[[str, list[dict[str, Any]]], dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    token: str
+    criado_em: datetime
+
+
+async def compartilhar(
+    engine: AsyncEngine, conversa_id: str, montar: MontarSnapshot
+) -> Link | None:
+    """Um link ativo por conversa: devolve o existente ou cria um com o snapshot CONGELADO
+    agora (mensagens novas não aparecem; para atualizar, revogar e compartilhar de novo)."""
+    async with engine.begin() as conn:
+        conversa = (
+            await conn.execute(
+                select(conversas.c.titulo)
+                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .with_for_update()
+            )
+        ).first()
+        if conversa is None:
+            return None
+        existente = (
+            await conn.execute(
+                select(compartilhamentos.c.token, compartilhamentos.c.criado_em).where(
+                    compartilhamentos.c.conversa_id == conversa_id
+                )
+            )
+        ).first()
+        if existente is not None:
+            return Link(token=existente.token, criado_em=existente.criado_em)
+        linhas = await conn.execute(
+            select(
+                mensagens.c.papel,
+                mensagens.c.conteudo,
+                mensagens.c.criada_em,
+                mensagens.c.resultado,
+            )
+            .where(mensagens.c.conversa_id == conversa_id)
+            .where(or_(mensagens.c.papel == "assistant", mensagens.c.estado == "respondida"))
+            .order_by(mensagens.c.id)
+        )
+        snapshot = montar(conversa.titulo, [dict(m._mapping) for m in linhas])
+        criado = (
+            await conn.execute(
+                insert(compartilhamentos)
+                .values(token=secrets.token_urlsafe(32), conversa_id=conversa_id, snapshot=snapshot)
+                .returning(compartilhamentos.c.token, compartilhamentos.c.criado_em)
+            )
+        ).one()
+    return Link(token=criado.token, criado_em=criado.criado_em)
+
+
+async def revogar(engine: AsyncEngine, conversa_id: str) -> bool:
+    """Apaga o link (idempotente). False se a conversa não existe ou foi excluída."""
+    async with engine.begin() as conn:
+        existe = (
+            await conn.execute(
+                select(conversas.c.id).where(
+                    conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None)
+                )
+            )
+        ).first()
+        if existe is None:
+            return False
+        await conn.execute(
+            delete(compartilhamentos).where(compartilhamentos.c.conversa_id == conversa_id)
+        )
+    return True
+
+
+async def obter_compartilhado(engine: AsyncEngine, token: str) -> dict[str, Any] | None:
+    """Snapshot do link, ou None se não existe, foi revogado ou a conversa foi excluída."""
+    async with engine.connect() as conn:
+        registro = (
+            await conn.execute(
+                select(compartilhamentos.c.snapshot, compartilhamentos.c.criado_em)
+                .join(conversas, conversas.c.id == compartilhamentos.c.conversa_id)
+                .where(compartilhamentos.c.token == token, conversas.c.excluida_em.is_(None))
+            )
+        ).first()
+    if registro is None:
+        return None
+    snapshot: dict[str, Any] = dict(registro.snapshot)
+    snapshot["compartilhado_em"] = registro.criado_em
+    return snapshot

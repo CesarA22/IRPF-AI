@@ -662,7 +662,7 @@ async def test_terceiro_turno_reavalia_e_none_nao_emite_nem_grava() -> None:
 
 
 async def test_segundo_turno_nao_gera_titulo() -> None:
-    conversas, titulador = _ConversasComTitulo(numero=2), _Titulador()
+    conversas, titulador = _ConversasComTitulo(numero=2, origem="automatico"), _Titulador()
 
     eventos = await _coletar(
         _servico_titulo(_Agente([DONE]), conversas, titulador), com_titulo=True
@@ -670,6 +670,20 @@ async def test_segundo_turno_nao_gera_titulo() -> None:
 
     assert _titulos(eventos) == []
     assert titulador.gerados == []
+
+
+async def test_titulo_provisorio_e_reavaliado_em_qualquer_turno() -> None:
+    """#100: com o LLM fora (ou o disjuntor aberto) no 1º turno, o título ficou provisório; o
+    chat volta a pedir no turno seguinte, e o definitivo sai quando o LLM voltar."""
+    conversas, titulador = _ConversasComTitulo(numero=2, origem="provisorio"), _Titulador()
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([DONE], espera_s=0.05), conversas, titulador), com_titulo=True
+    )
+
+    assert titulador.gerados == [(["p1", "quais ativos?"], "Título atual")]
+    assert _titulos(eventos) == [("Ativos no exterior", False)]
+    assert conversas.titulos == [("Ativos no exterior", "automatico")]
 
 
 async def test_titulo_manual_nunca_e_tocado() -> None:

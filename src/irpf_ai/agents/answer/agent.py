@@ -31,7 +31,6 @@ from irpf_ai.agents.answer.context import (
     GraphReader,
     resolver_refs,
 )
-from irpf_ai.agents.answer.disjuntor import Bilhete, Disjuntor
 from irpf_ai.agents.answer.explicacao import (
     PROMPT_VERSIONS,
     ResultadoExplicacao,
@@ -78,6 +77,7 @@ from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import pseudonimizar_texto
 from irpf_ai.llm import LLMGateway, Usage
+from irpf_ai.llm.disjuntor import Bilhete, Disjuntor, disjuntor_do_provedor
 
 log = get_logger("irpf_ai.agents.answer")
 
@@ -140,13 +140,11 @@ class AgenteRespostas:
         ferramentas: Mapping[str, Ferramenta[Any]] = FERRAMENTAS,
         relogio: Callable[[], float] = time.monotonic,
         gateway: LLMGateway | None = None,
+        disjuntor: Disjuntor | None = None,
     ) -> None:
         self._gateway = gateway  # None: sem explicação gerada (resposta só com os fatos)
-        self._disjuntor = Disjuntor(
-            pausa_s=settings.explicacao_disjuntor_s,
-            falhas_para_abrir=settings.explicacao_disjuntor_falhas,
-            relogio=relogio,
-        )
+        # O app entrega o disjuntor do provedor, o mesmo do título (#100); sozinho, cria o seu.
+        self._disjuntor = disjuntor or disjuntor_do_provedor(settings, relogio)
         self._grafo = grafo
         self._settings = settings
         self._cache = cache if settings.agent_cache_enabled else None

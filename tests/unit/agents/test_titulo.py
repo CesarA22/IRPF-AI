@@ -10,6 +10,7 @@ from irpf_ai.agents.titulo import (
     titulo_provisorio,
     validar,
 )
+from irpf_ai.core.config import Settings
 from irpf_ai.core.security import parece_documento, pseudonimizar_texto
 from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
 
@@ -415,3 +416,186 @@ async def test_termos_vao_ao_llm_separados_por_virgula() -> None:
     assert fake.calls[0].variables["termos"] == "- IRPF, 2024, 2025"
     assert t is not None
     assert t.texto == "IRPF de 2024 e 2025"
+
+
+# ------------------------------------------- #100: o título passa pelo disjuntor do provedor
+
+
+class _Relogio:
+    def __init__(self) -> None:
+        self.agora = 1000.0
+
+    def __call__(self) -> float:
+        return self.agora
+
+
+async def test_cota_esgotada_abre_o_disjuntor_e_as_seguintes_nao_chamam() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = _Relogio()
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
+    fake = FakeLLMGateway({"agente.titulo": LLMQuotaError("sem crédito")})
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    pergunta = do_chat("Quais documentos para imóveis?")
+
+    primeira = await titulador.gerar([pergunta], None)
+    seguintes = [await titulador.gerar([do_chat(f"Imóveis do CT-00{i}?")], None) for i in (1, 2)]
+
+    assert len(fake.calls) == 1  # só a 1ª conversa chamou; abriu o disjuntor
+    assert disjuntor.aberto()
+    assert primeira is not None
+    assert primeira.provisorio
+    assert all(t is not None and t.provisorio for t in seguintes)
+
+
+async def test_titulo_provisorio_vira_definitivo_quando_o_disjuntor_fecha() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = _Relogio()
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
+    sem_credito = {"ativo": True}
+
+    def titulo(_: object) -> TituloGerado:
+        if sem_credito["ativo"]:
+            raise LLMQuotaError("sem crédito")
+        return TituloGerado(titulo="Documentos de imóveis", mudou_assunto=True)
+
+    fake = FakeLLMGateway({"agente.titulo": titulo})
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    perguntas = [do_chat("Quais documentos para imóveis?")]
+
+    atual = await titulador.gerar(perguntas, None)
+    assert atual is not None
+    assert atual.provisorio
+    assert await titulador.gerar(perguntas, atual) is None  # aberto: nem chama, fica o atual
+    assert len(fake.calls) == 1
+
+    sem_credito["ativo"] = False
+    relogio.agora += 61
+    definitivo = await titulador.gerar(perguntas, atual)
+    assert definitivo == Titulo(texto="Documentos de imóveis", provisorio=False, origem="llm")
+    assert not disjuntor.aberto()
+
+
+async def test_cota_vista_pela_explicacao_vale_para_o_titulo(settings: Settings) -> None:
+    """Estado compartilhado: o MESMO disjuntor no agente e no titulador."""
+    from irpf_ai.agents.answer.agent import AgenteRespostas
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm.disjuntor import Disjuntor
+    from tests.unit.agents.test_agente import FerramentaFalsa, GrafoFalso, requisicao, rodar
+
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=_Relogio())
+    explicacao = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
+    f = FerramentaFalsa()
+    agente = AgenteRespostas(GrafoFalso(), settings, ferramentas={f.nome: f},
+                             gateway=explicacao, disjuntor=disjuntor)  # fmt: skip
+    titulo = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+    titulador = TituladorAgente(titulo, disjuntor=disjuntor)
+
+    await rodar(agente, requisicao())
+    t = await titulador.gerar([do_chat("Quais documentos para imóveis?")], None)
+
+    assert len(explicacao.calls) == 1
+    assert titulo.calls == []  # a cota esgotada na explicação já abriu para o título
+    assert t is not None
+    assert t.provisorio
+
+
+# ------------------------------------------------------------ revisão do Coruja (#104)
+
+
+class _GatewayComCache(FakeLLMGateway):
+    """Marca como acerto de cache (sem requisição ao provedor) as chamadas de número dado."""
+
+    def __init__(self, respostas: object, *, do_cache: set[int]) -> None:
+        super().__init__(respostas)  # type: ignore[arg-type]
+        self.do_cache = do_cache
+        self.n = 0
+
+    async def generate_structured(self, **kw: object) -> object:  # type: ignore[override]
+        self.n += 1
+        resultado = await super().generate_structured(**kw)  # type: ignore[arg-type]
+        if self.n in self.do_cache:
+            from irpf_ai.llm.types import StructuredResult
+
+            usage = resultado.usage.model_copy(update={"cached": True, "attempts": 0})
+            return StructuredResult(value=resultado.value, usage=usage)
+        return resultado
+
+
+def _sequencia_titulo(*itens: object) -> object:
+    restantes = list(itens)
+
+    def responder(_: object) -> object:
+        valor = restantes.pop(0)
+        if isinstance(valor, Exception):
+            raise valor
+        return valor
+
+    return responder
+
+
+async def test_acerto_de_cache_nao_zera_a_sequencia_de_falhas() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=_Relogio())
+    ok = TituloGerado(titulo="Documentos de imóveis", mudou_assunto=True)
+    fake = _GatewayComCache(
+        {"agente.titulo": _sequencia_titulo(LLMUnavailableError("503"),
+                                            LLMUnavailableError("503"), ok,
+                                            LLMUnavailableError("503"))},
+        do_cache={3},
+    )  # fmt: skip
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    perguntas = [do_chat("Quais documentos para imóveis?")]
+
+    for _ in range(4):
+        await titulador.gerar(perguntas, None)
+
+    assert disjuntor.aberto()  # 3 falhas do provedor seguidas; o cache não as zerou
+
+
+async def test_acerto_de_cache_na_sonda_nao_fecha_o_disjuntor() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = _Relogio()
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
+    ok = TituloGerado(titulo="Documentos de imóveis", mudou_assunto=True)
+    fake = _GatewayComCache(
+        {"agente.titulo": _sequencia_titulo(LLMQuotaError("sem crédito"), ok,
+                                            LLMUnavailableError("503"))},
+        do_cache={2},
+    )  # fmt: skip
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    perguntas = [do_chat("Quais documentos para imóveis?")]
+
+    await titulador.gerar(perguntas, None)  # abre por cota
+    relogio.agora += 61
+    await titulador.gerar(perguntas, None)  # sonda respondida pelo cache: nada aprendido
+    await titulador.gerar(perguntas, None)  # nova sonda, de verdade, falha: reabre na hora
+
+    assert disjuntor.aberto()
+    assert fake.n == 3
+
+
+async def test_continuacoes_sem_termos_nao_apagam_o_assunto_da_conversa() -> None:
+    """O assunto só na 1ª pergunta e três continuações sem termos: o definitivo ainda sai."""
+    from irpf_ai.agents.titulo import TituladorAgente
+
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Imóveis do dossiê CT-001",
+                                                         mudou_assunto=True)})  # fmt: skip
+    titulador = TituladorAgente(fake)
+    perguntas = [do_chat(p) for p in ("Quais imóveis do CT-001?", "E daí?", "Por quê?",
+                                      "Ok, e então?")]  # fmt: skip
+    atual = Titulo(texto="Imóveis CT-001", provisorio=True, origem="regra")
+
+    novo = await titulador.gerar(perguntas, atual)
+
+    assert novo == Titulo(texto="Imóveis do dossiê CT-001", provisorio=False, origem="llm")
+    assert fake.calls[0].variables["termos"] == "- imóveis, CT-001"

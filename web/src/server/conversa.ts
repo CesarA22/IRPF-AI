@@ -1,21 +1,12 @@
 import "server-only";
 import { headers } from "next/headers";
 import type { Conversa } from "@/lib/api/tipos";
-import { ipDoCliente } from "./proxy-api";
+import { levarIpDoCliente } from "./ip-do-cliente";
+import { cookieDeSessao } from "./sessao";
 
-const COOKIE_DE_SESSAO = "irpf_sessao";
 const ID_VALIDO = /^[0-9a-f]{32}$/;
 /** A página não espera a API além disto: passa do prazo, o navegador busca por conta própria. */
 const PRAZO_MS = 5_000;
-
-/** O par `irpf_sessao=valor` como veio no header, sem decodificar nem recodificar o valor. */
-export function cookieDeSessao(cookie: string | null): string | null {
-  const par = (cookie ?? "")
-    .split(";")
-    .map((parte) => parte.trim())
-    .find((parte) => parte.startsWith(`${COOKIE_DE_SESSAO}=`));
-  return par && par.length > COOKIE_DE_SESSAO.length + 1 ? par : null;
-}
 
 interface Dependencias {
   apiUrl: string | undefined;
@@ -42,8 +33,7 @@ export async function lerConversa(
   if (!apiUrl || !ID_VALIDO.test(id)) return null;
 
   const cabecalhos = new Headers({ accept: "application/json", cookie: sessao });
-  const ip = ipDoCliente(pedido.get("x-forwarded-for"));
-  if (ip !== null) cabecalhos.set("x-forwarded-for", ip);
+  levarIpDoCliente(pedido, cabecalhos);
 
   try {
     const resposta = await buscar(`${apiUrl}/v1/conversas/${id}`, {

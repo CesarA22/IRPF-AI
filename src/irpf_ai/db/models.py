@@ -186,3 +186,48 @@ compartilhamentos = Table(
     Column("criado_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("snapshot", JSONB, nullable=False),
 )
+
+# Ingestão (#5): um registro por documento enviado pelo n8n, idempotente pelo hash do arquivo.
+# Texto, origem e metadados já chegam aqui pseudonimizados (CPF vira `<cpf:HEX64>`).
+documentos = Table(
+    "documentos",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("hash_sha256", Text, nullable=False),  # do arquivo original, calculado no n8n
+    Column("dossie_id", Text, nullable=False),
+    Column("origem", Text, nullable=False),  # caminho/arquivo de origem
+    Column("mime", Text, nullable=False),
+    Column("ano_calendario", Integer),
+    Column("metadados", JSONB, nullable=False, server_default="{}"),
+    Column("total_paginas", Integer, nullable=False),
+    Column("recebido_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # Fila da extração (#91): o Extrator reserva os pendentes e marca o resultado.
+    # aguardando_grafo até o Neo4j confirmar o nó; só então pendente (o Extrator lê só estes).
+    Column("extracao_status", Text, nullable=False, server_default="aguardando_grafo"),
+    Column("extracao_atualizada_em", DateTime(timezone=True)),
+    UniqueConstraint("hash_sha256", name="uq_documentos_hash_sha256"),
+    CheckConstraint(
+        "extracao_status IN ('aguardando_grafo', 'pendente', 'em_andamento', 'concluida', 'erro')",
+        name="extracao_status_valido",
+    ),
+    Index("ix_documentos_dossie_id", "dossie_id"),
+    Index("ix_documentos_extracao_status_recebido_em", "extracao_status", "recebido_em"),
+)
+
+documento_paginas = Table(
+    "documento_paginas",
+    metadata,
+    Column(
+        "documento_id",
+        Text,
+        ForeignKey("documentos.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("numero", Integer, primary_key=True),
+    Column("texto", Text, nullable=False),
+    Column("confianca_ocr", Float),  # 0 a 1; nulo para texto nativo (sem OCR)
+    CheckConstraint(
+        "confianca_ocr IS NULL OR (confianca_ocr >= 0 AND confianca_ocr <= 1)",
+        name="confianca_valida",
+    ),
+)
