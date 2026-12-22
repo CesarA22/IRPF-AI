@@ -31,7 +31,7 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
    - No modo sintético (`--sinteticas`), ela é encontrada pelo id estável do #11 (`SINT-PF-<chave>`). Um CPF fora de `dossies.yaml` recusa a declaração, para que dado real nunca entre como sintético.
    - Nome de pessoa nunca entra.
 7. **Guarda de PII antes do plano:**
-   - nenhum texto que iria para o grafo pode conter CPF: o formato canônico recusa sempre, e as demais variantes (grupos com espaço, só o hífen antes do DV, sem separador) recusam com DV válido. O reconhecimento é o mesmo de `core/security.py` (`contem_cpf`);
+   - nenhum texto que iria para o grafo pode conter CPF, pela regra do detector central (`core.security.resta_cpf_em_claro`), a mesma do Extrator, do chat e da ingestão: formato canônico com qualquer DV, e com DV válido as demais variantes, inclusive encostadas em letras;
    - nenhum texto pode conter o nome do titular, completo ou primeiro mais último nome. O nome é lido pelo parser só em memória, fora do `repr`;
    - sem nome lido, ou com nome sem palavras utilizáveis (como um nome coberto por asteriscos), a declaração é recusada, porque não há como provar a ausência.
 8. **Vocabulário em tabela versionada** (`data/seed/declaracao/mapeamento.yaml`, conteúdo público):

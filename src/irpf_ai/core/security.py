@@ -132,13 +132,45 @@ def pseudonimizar_cpf(cpf: str, chave: SecretStr | None = None) -> str:
     return hmac.new(chave.get_secret_value().encode("utf-8"), mensagem, hashlib.sha256).hexdigest()
 
 
+# Tokens já gerados: o hexadecimal pode ter 11 dígitos seguidos e nunca é CPF.
+_TOKEN_PSEUDONIMO = re.compile(r"(<cpf:[0-9a-f]{64}>)")
+_CPF_CANONICO = re.compile(r"(?<![0-9])[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}(?![0-9])")
+# Os mesmos grupos de ``_CPF`` (e de ``normalizar_cpf``), mas com fronteira SÓ numérica: pega o
+# CPF encostado em letras ("DOC529982247-25", "529.982.247-25DE", "DOC52998224725"), que a
+# fronteira alfanumérica de ``_CPF`` deixa passar. Só conta com DV válido.
+_CPF_FRONTEIRA_NUMERICA = re.compile(
+    r"(?<![0-9])[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{2}(?![0-9])"
+)
+
+
+def _fora_dos_tokens(texto: str, trocar: Callable[[str], str]) -> str:
+    partes = _TOKEN_PSEUDONIMO.split(texto)  # ímpares: os tokens, que ficam como estão
+    return "".join(p if i % 2 else trocar(p) for i, p in enumerate(partes))
+
+
+def _candidatos_cpf(texto: str) -> list[str]:
+    """Todos os CPFs válidos do texto (já em ASCII), fora dos tokens, nas duas fronteiras."""
+    achados: list[str] = []
+    for i, parte in enumerate(_TOKEN_PSEUDONIMO.split(texto)):
+        if i % 2 == 0:
+            for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA):
+                achados += [m.group(0) for m in padrao.finditer(parte) if cpf_valido(m.group(0))]
+    return achados
+
+
 def contem_cpf(texto: str) -> bool:
-    """Há CPF válido no texto, em qualquer variante que ``pseudonimizar_texto`` reconhece
-    (pontos, espaços, só o hífen, sem separador). Para guardas antes de gravar texto livre."""
+    """Há CPF válido no texto, em qualquer variante que ``pseudonimizar_texto`` troca (pontos,
+    espaços, só o hífen, sem separador, encostado em letras). Regra central do projeto: vale
+    para o chat, a ingestão, a carga das declarações e o Extrator."""
     texto = _ascii(texto)
-    return any(c.isdigit() for c in texto) and any(
-        cpf_valido(m.group(0)) for m in _CPF.finditer(texto)
-    )
+    return any(c.isdigit() for c in texto) and bool(_candidatos_cpf(texto))
+
+
+def resta_cpf_em_claro(texto: str) -> bool:
+    """Sobrou CPF em texto que já deveria estar pseudonimizado? Além de ``contem_cpf``, o
+    formato canônico conta mesmo com DV inválido (é CPF mal digitado, não outra coisa)."""
+    resto = _ascii(_TOKEN_PSEUDONIMO.sub(" ", texto))
+    return bool(_CPF_CANONICO.search(resto)) or contem_cpf(resto)
 
 
 def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
@@ -147,6 +179,7 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     Para texto livre na entrada (ex.: pergunta do chat), antes de qualquer gravação, cache,
     LLM ou log. O texto sai normalizado (dígitos em ASCII). Sequências com formato de CPF e
     DV inválido não são CPF e ficam como estão (o mascaramento de logs ainda as esconde).
+    CPF encostado em letras também é trocado (segunda passada, fora dos tokens já gerados).
     """
 
     def trocar(match: re.Match[str]) -> str:
@@ -158,7 +191,8 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    return _CPF.sub(trocar, texto)
+    texto = _CPF.sub(trocar, texto)
+    return _fora_dos_tokens(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
 
 
 # ----------------------------------------------------------------- CNPJ
@@ -204,8 +238,12 @@ def mascarar_pii(texto: str) -> str:
     texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    texto = _CNPJ.sub(_mascara_cnpj, texto)
-    return _CPF.sub(CPF_MASK, texto)
+    texto = _CPF.sub(CPF_MASK, _CNPJ.sub(_mascara_cnpj, texto))
+
+    def encostado(match: re.Match[str]) -> str:  # só com DV válido: não corrompe hashes
+        return CPF_MASK if cpf_valido(match.group(0)) else match.group(0)
+
+    return _CPF_FRONTEIRA_NUMERICA.sub(encostado, texto)
 
 
 def parece_documento(texto: str) -> bool:

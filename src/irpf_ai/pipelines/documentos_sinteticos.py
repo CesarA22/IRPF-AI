@@ -1,0 +1,285 @@
+"""Documentos SINTÉTICOS para medir o Extrator (#91): PDF + gabarito por campo.
+
+Tudo inventado: empresas e pessoas fictícias, CNPJ e CPF derivados de chaves (válidos, só em
+memória). O gabarito guarda o CPF esperado só em memória: o avaliador compara pelo HMAC,
+como a ingestão (#5) entrega. Cada tipo tem variantes de layout (separadores, "R$", rótulo
+quebrado em mais de uma linha, quebra de página) e ARMADILHAS que precisam ir para revisão
+(DV inválido, soma que não fecha, ano fora do ano-calendário, OCR com confiança baixa).
+
+``reportlab`` é dependência de desenvolvimento: este módulo não entra na imagem da api.
+"""
+
+from __future__ import annotations
+
+import io
+import random
+import textwrap
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Literal
+
+from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
+
+from irpf_ai.pipelines.sinteticos import cnpj_sintetico, cpf_sintetico
+
+_A4 = (595.0, 842.0)
+EMPRESAS = ("Lúmen Tecnologia Ltda. (sintética)", "Vértice Serviços Ltda. (sintética)",
+            "Beta Participações Ltda. (sintética)", "Ômega Comércio Ltda. (sintética)",
+            "Aurora Indústria S.A. (sintética)")  # fmt: skip
+CODIGOS_DARF = ("0190", "4600", "6015", "0211")
+MILHARES = (".", " ")  # separador de milhar por documento (o espaço fino não sai no PDF)
+ARMADILHAS_INFORME = ("cnpj_dv", "cpf_dv", "irrf_maior", "ano", "ocr")
+ARMADILHAS_DARF = ("total_soma", "periodo_fora", "cpf_dv", "ocr")
+
+
+@dataclass
+class DocSintetico:
+    nome: str
+    tipo: str
+    paginas: list[list[str]]
+    gabarito: dict[str, str | int | Decimal | date]
+    cpfs: dict[str, str] = field(default_factory=dict)  # campo → CPF (dígitos), só em memória
+    esperado: Literal["ok", "revisao"] = "ok"
+    armadilha: str | None = None
+    ano_calendario: int = 2025
+    confianca_ocr: float | None = None
+
+    def pdf(self) -> bytes:
+        buffer = io.BytesIO()
+        c = canvas.Canvas(buffer, pagesize=_A4, invariant=True)
+        for n, pagina in enumerate(self.paginas, start=1):
+            c.setFont("Helvetica", 7.5)
+            y = _A4[1] - 40
+            for linha in pagina:
+                c.drawString(30, y, linha)
+                y -= 14
+            c.drawString(260, 20, f"Página {n} de {len(self.paginas)}")
+            c.showPage()
+        c.save()
+        return buffer.getvalue()
+
+
+def brl(v: Decimal, milhar: str = ".") -> str:
+    inteiro, centavos = f"{v:.2f}".split(".")
+    grupos: list[str] = []
+    while inteiro:
+        grupos.insert(0, inteiro[-3:])
+        inteiro = inteiro[:-3]
+    return f"{milhar.join(grupos)},{centavos}"
+
+
+def _fmt_cpf(c: str) -> str:
+    return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}"
+
+
+def _fmt_cnpj(c: str) -> str:
+    return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
+
+
+def _dv_errado(digitos: str) -> str:
+    return digitos[:-1] + str((int(digitos[-1]) + 1) % 10)
+
+
+def _reais(rng: random.Random, minimo: int, maximo: int) -> Decimal:
+    return Decimal(rng.randint(minimo * 100, maximo * 100)) / 100
+
+
+def _item(
+    numero: str, rotulo: str, valor: Decimal, variante: int, largura: int = 70, milhar: str = "."
+) -> list[str]:
+    sep = {0: ".", 1: " -", 2: ")"}[variante % 3]
+    texto_valor = ("R$ " if variante == 1 else "") + brl(valor, milhar)
+    linha = f"{numero}{sep} {rotulo}"
+    if variante == 2 and len(linha) > largura:  # rótulo quebrado: o valor vai na última linha
+        partes = textwrap.wrap(linha, largura)
+        return [*partes[:-1], f"{partes[-1]} {texto_valor}"]
+    return [f"{linha} {texto_valor}"]
+
+
+# ------------------------------------------------------------------ informe PJ
+
+
+def informe_pj(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
+    variante = rng.randrange(3)
+    milhar = rng.choice(MILHARES)
+    cnpj = cnpj_sintetico(f"extrator-fonte-{i}")
+    cpf = cpf_sintetico(f"extrator-beneficiario-{i}")
+    impresso_cnpj = _dv_errado(cnpj) if armadilha == "cnpj_dv" else cnpj
+    impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
+    empresa = rng.choice(EMPRESAS)
+    rend = _reais(rng, 30_000, 900_000)
+    prev = min((rend * Decimal("0.11")).quantize(Decimal("0.01")), Decimal("10000.00"))
+    compl = _reais(rng, 0, 20_000) if rng.random() < 0.5 else Decimal("0.00")
+    pensao = _reais(rng, 0, 30_000) if rng.random() < 0.2 else Decimal("0.00")
+    irrf = (rend * Decimal(rng.randint(5, 22)) / 100).quantize(Decimal("0.01"))
+    if armadilha == "irrf_maior":
+        irrf = rend + Decimal("1000.00")
+    lucros = _reais(rng, 1_000, 400_000) if rng.random() < 0.4 else Decimal("0.00")
+    decimo = (rend / 12).quantize(Decimal("0.01"))
+    irrf13 = (decimo * Decimal(rng.randint(0, 20)) / 100).quantize(Decimal("0.01"))
+    impresso_ano = ano - 1 if armadilha == "ano" else ano
+    zero = Decimal("0.00")
+    p1 = [
+        "MINISTÉRIO DA FAZENDA",
+        "SECRETARIA ESPECIAL DA RECEITA FEDERAL DO BRASIL",
+        "IMPOSTO SOBRE A RENDA DA PESSOA FÍSICA",
+        "COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE",
+        f"Ano-calendário de {impresso_ano}",
+        "1. FONTE PAGADORA PESSOA JURÍDICA",
+        f"CNPJ: {_fmt_cnpj(impresso_cnpj)}" + (f" Nome Empresarial: {empresa}" if variante != 2 else ""),
+        *(["Nome Empresarial:", empresa] if variante == 2 else []),
+        "2. PESSOA FÍSICA BENEFICIÁRIA DOS RENDIMENTOS",
+        f"CPF: {_fmt_cpf(impresso_cpf)} Nome Completo: Beneficiário Sintético {i}",
+        "Natureza do Rendimento: Rendimento do trabalho assalariado",
+        "3. RENDIMENTOS TRIBUTÁVEIS, DEDUÇÕES E IMPOSTO SOBRE A RENDA RETIDO NA FONTE",
+        *_item("01", "Total dos rendimentos (inclusive férias)", rend, variante, milhar=milhar),
+        *_item("02", "Contribuição previdenciária oficial", prev, variante, milhar=milhar),
+        *_item("03", "Contribuições a entidades de previdência complementar, pública ou privada, "
+               "e a fundos de aposentadoria programada individual (Fapi)", compl, variante, milhar=milhar),
+        *_item("04", "Pensão alimentícia (preencher também o quadro 7)", pensao, variante, milhar=milhar),
+        *_item("05", "Imposto sobre a renda retido na fonte", irrf, variante, milhar=milhar),
+    ]  # fmt: skip
+    p2 = [
+        "4. RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
+        *_item("01", "Parcela isenta dos proventos de aposentadoria, reserva remunerada, "
+               "reforma e pensão (65 anos ou mais)", zero, variante, milhar=milhar),
+        *_item("02", "Parcela isenta do 13º salário de aposentadoria (65 anos ou mais)", zero, variante, milhar=milhar),
+        *_item("03", "Diárias e ajudas de custo", zero, variante, milhar=milhar),
+        *_item("04", "Pensão e proventos de aposentadoria ou reforma por moléstia grave", zero, variante, milhar=milhar),
+        *_item("05", "Lucros e dividendos, apurados a partir de 1996, pagos por pessoa jurídica",
+               lucros, variante, milhar=milhar),
+        *_item("06", "Valores pagos ao titular ou sócio da microempresa ou empresa de pequeno "
+               "porte, exceto pro labore, aluguéis ou serviços prestados", zero, variante, milhar=milhar),
+        *_item("07", "Indenizações por rescisão de contrato de trabalho", zero, variante, milhar=milhar),
+        *_item("08", "Juros de mora recebidos, devidos pelo atraso no pagamento", zero, variante, milhar=milhar),
+        *_item("09", "Outros", zero, variante, milhar=milhar),
+        "5. RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA (RENDIMENTO LÍQUIDO)",
+        *_item("01", "Décimo terceiro salário", decimo, variante, milhar=milhar),
+        *_item("02", "Imposto sobre a renda retido na fonte sobre 13º salário", irrf13, variante, milhar=milhar),
+        *_item("03", "Outros", zero, variante, milhar=milhar),
+        "6. RENDIMENTOS RECEBIDOS ACUMULADAMENTE",
+        "Sem informações.",
+        "7. INFORMAÇÕES COMPLEMENTARES",
+        f"Plano de saúde coletivo, operadora CNPJ {_fmt_cnpj(cnpj_sintetico('extrator-saude'))}",
+        "8. RESPONSÁVEL PELAS INFORMAÇÕES",
+        f"Nome: Responsável Sintético Data: 20/02/{ano + 1}",
+    ]  # fmt: skip
+    paginas = [p1, p2] if rng.random() < 0.6 else [p1 + p2]
+    gabarito: dict[str, str | int | Decimal | date] = {
+        "ano_calendario": impresso_ano, "fonte_cnpj": impresso_cnpj, "fonte_nome": empresa,
+        "rendimentos_tributaveis": rend, "contribuicao_previdenciaria": prev,
+        "previdencia_complementar": compl, "pensao_alimenticia": pensao, "imposto_retido": irrf,
+        "lucros_dividendos": lucros, "decimo_terceiro": decimo, "irrf_decimo_terceiro": irrf13,
+    }  # fmt: skip
+    return DocSintetico(
+        nome=f"informe-pj-{i:03d}",
+        tipo="TD-INFORME-RENDIMENTOS-PJ",
+        paginas=paginas,
+        gabarito=gabarito,
+        cpfs={"beneficiario": impresso_cpf},
+        esperado="revisao" if armadilha else "ok",
+        armadilha=armadilha,
+        ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None,
+    )
+
+
+# ------------------------------------------------------------------------ DARF
+
+
+def _fim_do_mes(ano: int, mes: int) -> date:
+    proximo = date(ano + (mes == 12), mes % 12 + 1, 1)
+    return proximo - timedelta(days=1)
+
+
+def d(x: date) -> str:
+    return x.strftime("%d/%m/%Y")
+
+
+def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
+    variante = rng.randrange(2)
+    milhar = rng.choice(MILHARES)
+    cpf = cpf_sintetico(f"extrator-contribuinte-{i}")
+    impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
+    codigo = rng.choice(CODIGOS_DARF)
+    mes = rng.randint(1, 12)
+    periodo = _fim_do_mes(ano - 1 if armadilha == "periodo_fora" else ano, mes)
+    vencimento = _fim_do_mes(periodo.year + (periodo.month == 12), periodo.month % 12 + 1)
+    atrasado = rng.random() < 0.3
+    pago = (
+        vencimento + timedelta(days=rng.randint(3, 40))
+        if atrasado
+        else vencimento - timedelta(days=rng.randint(0, 10))
+    )
+    principal = _reais(rng, 100, 60_000)
+    multa = (
+        (principal * Decimal("0.0033") * rng.randint(1, 20)).quantize(Decimal("0.01"))
+        if atrasado
+        else Decimal("0.00")
+    )
+    juros = (principal * Decimal("0.01")).quantize(Decimal("0.01")) if atrasado else Decimal("0.00")
+    total = principal + multa + juros
+    impresso_total = total + Decimal("10.00") if armadilha == "total_soma" else total
+    if variante == 0:
+        corpo = [
+            "01 NOME / TELEFONE Contribuinte Sintético " + str(i) + " / (11) 0000-0000",
+            f"02 PERÍODO DE APURAÇÃO {d(periodo)}",
+            f"03 NÚMERO DO CPF OU CNPJ {_fmt_cpf(impresso_cpf)}",
+            f"04 CÓDIGO DA RECEITA {codigo}",
+            "05 NÚMERO DE REFERÊNCIA",
+            f"06 DATA DE VENCIMENTO {d(vencimento)}",
+            f"07 VALOR DO PRINCIPAL {brl(principal, milhar)}",
+            f"08 VALOR DA MULTA {brl(multa, milhar)}",
+            f"09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69 {brl(juros, milhar)}",
+            f"10 VALOR TOTAL {brl(impresso_total, milhar)}",
+        ]
+    else:
+        corpo = [
+            "01 - Nome/Telefone: Contribuinte Sintético " + str(i),
+            f"02 - Período de Apuração: {d(periodo)}",
+            f"03 - CPF ou CNPJ: {_fmt_cpf(impresso_cpf)}",
+            f"04 - Código da Receita: {codigo}",
+            "05 - Número de Referência:",
+            f"06 - Data de Vencimento: {d(vencimento)}",
+            f"07 - Valor do Principal: R$ {brl(principal, milhar)}",
+            f"08 - Valor da Multa: R$ {brl(multa, milhar)}",
+            "09 - Valor dos Juros e/ou Encargos",
+            f"DL - 1.025/69: R$ {brl(juros, milhar)}",
+            f"10 - Valor Total: R$ {brl(impresso_total, milhar)}",
+        ]
+    pagina = [
+        "MINISTÉRIO DA FAZENDA",
+        "SECRETARIA DA RECEITA FEDERAL DO BRASIL",
+        "Documento de Arrecadação de Receitas Federais",
+        "DARF",
+        *corpo,
+        "11 AUTENTICAÇÃO BANCÁRIA (Somente nas 1ª e 2ª vias)",
+        f"Data de arrecadação: {d(pago)} Banco Sintético S.A. Agência 0001",
+    ]
+    gabarito: dict[str, str | int | Decimal | date] = {
+        "periodo_apuracao": periodo, "codigo_receita": codigo, "data_vencimento": vencimento,
+        "valor_principal": principal, "multa": multa, "juros": juros,
+        "valor_total": impresso_total, "data_arrecadacao": pago,
+    }  # fmt: skip
+    return DocSintetico(
+        nome=f"darf-{i:03d}",
+        tipo="TD-DARF",
+        paginas=[pagina],
+        gabarito=gabarito,
+        cpfs={"contribuinte": impresso_cpf},
+        esperado="revisao" if armadilha else "ok",
+        armadilha=armadilha,
+        ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None,
+    )
+
+
+def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetico]:
+    """``n_por_tipo`` documentos limpos de cada tipo e uma armadilha de cada espécie."""
+    rng = random.Random(semente)  # noqa: S311  (dado sintético reprodutível, não criptografia)
+    docs = [informe_pj(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [darf(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [informe_pj(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_INFORME)]
+    docs += [darf(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_DARF)]
+    return docs
