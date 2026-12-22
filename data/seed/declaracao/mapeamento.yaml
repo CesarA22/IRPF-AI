@@ -1,0 +1,50 @@
+# Mapeamento da impressão da Declaração de Ajuste Anual (#18) para o vocabulário do Grafo 1.
+# Conteúdo público (tabelas de bens e direitos e de países do programa da Receita). É uma
+# PROPOSTA a calibrar com as declarações anonimizadas e com o escritório.
+#
+# bens: regra mais específica vence (grupo + código + exterior > grupo + código > grupo).
+#   `exterior: true` vale para país diferente de Brasil. `tipo: null` = sem TipoItem no núcleo
+#   atual: o item entra com tipo_codigo nulo e aparece no relatório como candidato a tipo novo.
+# dividas: toda dívida da ficha "Dívidas e ônus reais" é passivo.
+# paises: código da tabela do programa (3 dígitos) -> ISO 3166-1 alfa-2. O nome impresso
+#   precisa estar em `nomes` (sem acento, maiúsculas): código e nome em desacordo abortam
+#   a carga em vez de chutar o país.
+versao: 1
+
+bens:
+  - {grupo: "01", tipo: TI-IMOVEL}
+  - {grupo: "02", tipo: null}                      # bens móveis (veículos, embarcações...)
+  - {grupo: "03", codigo: "01", tipo: TI-ACOES-CUSTODIA}
+  - {grupo: "03", codigo: "02", tipo: TI-PARTICIPACAO-SOCIETARIA}
+  - {grupo: "03", codigo: "99", tipo: TI-PARTICIPACAO-SOCIETARIA}
+  - {grupo: "03", exterior: true, tipo: null}      # controle no exterior não se infere do código
+  - {grupo: "04", tipo: TI-CONTA-APLICACAO}
+  - {grupo: "04", exterior: true, tipo: TI-APLICACAO-EXTERIOR}
+  - {grupo: "05", codigo: "01", tipo: TI-EMPRESTIMO-CONCEDIDO}
+  - {grupo: "06", tipo: TI-CONTA-APLICACAO}
+  - {grupo: "06", exterior: true, tipo: TI-APLICACAO-EXTERIOR}
+  - {grupo: "07", tipo: TI-CONTA-APLICACAO}
+  - {grupo: "07", exterior: true, tipo: TI-APLICACAO-EXTERIOR}
+  - {grupo: "08", tipo: null}                      # criptoativos
+  - {grupo: "99", tipo: null}
+
+dividas: TI-DIVIDA-FINANCIAMENTO
+
+paises:
+  "023": {iso2: DE, nomes: [ALEMANHA]}
+  "063": {iso2: AR, nomes: [ARGENTINA]}
+  "105": {iso2: BR, nomes: [BRASIL]}
+  "137": {iso2: KY, nomes: ["CAYMAN, ILHAS", ILHAS CAYMAN]}
+  "149": {iso2: CA, nomes: [CANADA]}
+  "245": {iso2: ES, nomes: [ESPANHA]}
+  "249": {iso2: US, nomes: [ESTADOS UNIDOS, ESTADOS UNIDOS DA AMERICA]}
+  "275": {iso2: FR, nomes: [FRANCA]}
+  "386": {iso2: IT, nomes: [ITALIA]}
+  "399": {iso2: JP, nomes: [JAPAO]}
+  "445": {iso2: LU, nomes: [LUXEMBURGO]}
+  "573": {iso2: NL, nomes: [PAISES BAIXOS, "PAISES BAIXOS (HOLANDA)", HOLANDA]}
+  "607": {iso2: PT, nomes: [PORTUGAL]}
+  "628": {iso2: GB, nomes: [REINO UNIDO]}
+  "767": {iso2: CH, nomes: [SUICA]}
+  "845": {iso2: UY, nomes: [URUGUAI]}
+  "863": {iso2: VG, nomes: ["VIRGENS, ILHAS (BRITANICAS)", ILHAS VIRGENS BRITANICAS]}

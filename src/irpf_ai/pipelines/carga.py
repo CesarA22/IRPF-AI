@@ -183,7 +183,8 @@ def comandos_merge(
     ``externos``: pontas de relação que pertencem a outra carga (ex.: ``SecaoDeclaracao`` do
     seed). Não são gravadas, para não tomar a ``versao_carga`` delas; use
     ``guardas_existencia`` para abortar se faltarem.
-    ``dono``: marca ``carga`` desta carga. Com ela, a relação é casada por (pontas, tipo,
+    ``dono``: marca ``carga`` desta carga (regravada depois do ``SET``, que com
+    ``substituir`` a apagaria). Com ela, a relação é casada por (pontas, tipo,
     dono) e NÃO é criada se já houver a mesma relação de outra carga entre as mesmas pontas
     (ex.: um ``TRATA_DE`` curado): o vínculo alheio prevalece e nunca é sobrescrito.
     """
@@ -221,7 +222,7 @@ def comandos_merge(
             cypher = pontas + (
                 f"WHERE NOT EXISTS {{ (a)-[x:{tipo}]->(b) WHERE coalesce(x.carga, '') <> $dono }} "
                 f"MERGE (a)-[r:{tipo} {{carga: $dono}}]->(b) "
-                f"SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+                f"SET r {atribuir} l.props, r.carga = $dono, r.versao_carga = $versao_carga"
             )
             params = {"dono": dono}
         comandos += [Comando(cypher, {"linhas": lote, **params}) for lote in _lotes(linhas)]
@@ -315,14 +316,19 @@ def guardas_existencia(externos: Iterable[Ponta]) -> list[Comando]:
 
 def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) -> list[Comando]:
     """Antes dos merges: apaga o sintético cuja chave não está no plano (inclusive nós de
-    versões anteriores gravados por outra chave, como o HMAC de uma chave já rotacionada)."""
+    versões anteriores gravados por outra chave, como o HMAC de uma chave já rotacionada).
+
+    Nó sintético com marca ``carga``, ou retirado por outra carga (``retirado_de``, que fica
+    por vínculo alheio), é de OUTRA carga (ex.: declaração sintética, #18) e fica: o
+    sintético do #11 não tem marca."""
     por_label: dict[str, list[Any]] = defaultdict(list)
     for n in nos:
         por_label[n.label].append(n.chave)
     comandos = [
         Comando(
             "MATCH (n:Contribuinte {sintetico: true}) "
-            "WHERE NOT any(l IN labels(n) WHERE l IN $labels) DETACH DELETE n",
+            "WHERE n.carga IS NULL AND n.retirado_de IS NULL "
+            "AND NOT any(l IN labels(n) WHERE l IN $labels) DETACH DELETE n",
             {"labels": sorted(por_label)},
         )
     ]
@@ -331,7 +337,8 @@ def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) 
         comandos.append(
             Comando(
                 f"MATCH (n:{label}:Contribuinte {{sintetico: true}}) "
-                f"WHERE n.{prop} IS NULL OR NOT n.{prop} IN $chaves DETACH DELETE n",
+                "WHERE n.carga IS NULL AND n.retirado_de IS NULL "
+                f"AND (n.{prop} IS NULL OR NOT n.{prop} IN $chaves) DETACH DELETE n",
                 {"chaves": lista},
             )
         )
@@ -339,11 +346,12 @@ def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) 
 
 
 def varredura_sintetica() -> list[Comando]:
-    """Depois dos merges: relações entre sintéticos que esta versão não regravou."""
+    """Depois dos merges: relações entre sintéticos que esta versão não regravou (as de
+    outra carga, com marca ``carga``, ficam)."""
     return [
         Comando(
             "MATCH (:Contribuinte {sintetico: true})-[r]->(:Contribuinte {sintetico: true}) "
-            "WHERE r.versao_carga <> $versao_carga DELETE r",
+            "WHERE r.versao_carga <> $versao_carga AND r.carga IS NULL DELETE r",
             {},
         ),
     ]
