@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.api.deps import get_db
@@ -38,6 +38,38 @@ class MensagemPublica(BaseModel):
 
 
 class Compartilhado(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "titulo": "Ativos no exterior do titular",
+                    "compartilhado_em": "2026-12-22T13:12:00Z",
+                    "mensagens": [
+                        {
+                            "papel": "user",
+                            "conteudo": "Quais ativos no exterior o titular [CPF] declarou?",
+                            "criada_em": "2026-12-22T13:05:00Z",
+                            "citacoes": [],
+                        },
+                        {
+                            "papel": "assistant",
+                            "conteudo": "O titular declarou 1 conta corrente no exterior.",
+                            "criada_em": "2026-12-22T13:05:03Z",
+                            "citacoes": [
+                                {
+                                    "ref": "TipoItem:06-01",
+                                    "label": "TipoItem",
+                                    "texto": None,
+                                    "status": "aprovado",
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+
     titulo: str
     compartilhado_em: datetime
     mensagens: list[MensagemPublica]

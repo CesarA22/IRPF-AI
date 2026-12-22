@@ -109,3 +109,29 @@ def test_openapi_declara_cookie_csrf_e_erros(app: FastAPI) -> None:
     assert "security" not in sessao["post"]  # o login é aberto
     retry = sessao["post"]["responses"]["429"]["headers"]["Retry-After"]
     assert retry["schema"] == {"type": "integer"}
+
+
+def test_exemplos_do_openapi_valem_contra_os_proprios_schemas(app: FastAPI) -> None:
+    """O Vitral gera os tipos e o MSW do OpenAPI (#59): todo exemplo precisa ser válido."""
+    from pydantic import BaseModel
+
+    from irpf_ai.api.routers import chat, compartilhados, conversas, sessao
+
+    modelos: list[type[BaseModel]] = [
+        chat.ChatRequest,
+        conversas.ListaConversas,
+        conversas.ConversaDetalhe,
+        conversas.Exclusao,
+        conversas.LinkCompartilhado,
+        conversas.AtualizarConversa,
+        compartilhados.Compartilhado,
+        sessao.LoginRequest,
+        sessao.SessaoResponse,
+    ]
+    for modelo in modelos:
+        exemplos = modelo.model_json_schema().get("examples", [])
+        assert exemplos, f"{modelo.__name__} sem exemplo"
+        for exemplo in exemplos:
+            modelo.model_validate(exemplo)
+    rotas_v1 = [p for p in app.openapi()["paths"] if p.startswith("/v1")]
+    assert len(rotas_v1) >= 6
