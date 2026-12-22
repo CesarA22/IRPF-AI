@@ -190,8 +190,8 @@ function respostaDaDemo(): Pick<
     },
     ...TIPOS.map<Afirmacao>((t) => ({
       texto: t.dossies.length
-        ? `«${t.nome}» (${t.codigo}): ${plural(t.itens, "item", "itens")} em ${plural(t.dossies.length, "dossiê", "dossiês")}: ${listaPt(t.dossies)}.`
-        : `«${t.nome}» (${t.codigo}): nenhum dossiê usa este tipo.`,
+        ? `“${t.nome}” (${t.codigo}): ${plural(t.itens, "item", "itens")} em ${plural(t.dossies.length, "dossiê", "dossiês")}: ${listaPt(t.dossies)}.`
+        : `“${t.nome}” (${t.codigo}): nenhum dossiê usa este tipo.`,
       citacoes: ["Consulta:1", `TipoItem:${t.codigo}`, ...t.dossies.map((d) => `Dossie:${d}`)],
       natureza: "fato_grafo",
       origem: "codigo",

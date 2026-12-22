@@ -45,7 +45,7 @@ describe("TelaConversa", () => {
 
   it("abre o painel na fonte clicada e fecha pelo botão", async () => {
     noShell(<TelaConversa id={ID_DEMO} />);
-    const imovel = (await screen.findByText(/«Imóvel»/)).closest("li")!;
+    const imovel = (await screen.findByText(/“Imóvel”/)).closest("li")!;
     await userEvent.click(within(imovel).getByRole("button", { name: /^Fonte 3/ }));
 
     expect(painel()).not.toHaveAttribute("inert");

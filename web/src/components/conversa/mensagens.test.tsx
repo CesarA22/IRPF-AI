@@ -30,7 +30,7 @@ describe("Resposta", () => {
     const aoAbrirFontes = vi.fn();
     renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
 
-    const imovel = screen.getByText(/«Imóvel»/).closest("li")!;
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
     const marcadores = within(imovel).getAllByRole("button");
     expect(marcadores.map((m) => m.textContent)).toEqual(["1", "3", "6", "+2"]);
     expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item TI-IMOVEL");
@@ -41,9 +41,9 @@ describe("Resposta", () => {
 
   it("sinaliza a afirmação proposta e explica o que é proposto", () => {
     renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
-    const cripto = screen.getByText(/«Criptoativo»/).closest("li")!;
+    const cripto = screen.getByText(/“Criptoativo”/).closest("li")!;
     expect(within(cripto).getByText("proposto")).toBeInTheDocument();
-    const imovel = screen.getByText(/«Imóvel»/).closest("li")!;
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
     expect(within(imovel).queryByText("proposto")).not.toBeInTheDocument();
     expect(
       screen.getByText("Itens marcados como proposto ainda não foram aprovados pelo escritório."),
@@ -96,7 +96,7 @@ describe("Resposta", () => {
     renderizar(
       <Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco="TipoItem:TI-IMOVEL" aoAbrirFontes={vi.fn()} />,
     );
-    const imovel = screen.getByText(/«Imóvel»/).closest("li")!;
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
     expect(within(imovel).getByRole("button", { name: /^Fonte 3/ })).toHaveClass("bg-accent");
     expect(within(imovel).getByRole("button", { name: /^Fonte 1/ })).not.toHaveClass("bg-accent");
   });
