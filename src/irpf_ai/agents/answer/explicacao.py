@@ -1,22 +1,32 @@
 """Explicação gerada pelo LLM a partir dos fatos já verificados (ADR 0002, seção 6; #13/#14).
 
 O LLM escreve de 1 a 3 frases que ajudam a ler os fatos renderizados pelas ferramentas. Ele não
-traz informação nova: só pode citar refs dos fatos e só pode escrever números, valores e códigos
-que aparecem, iguais, nos fatos que cita. Verificação em camadas:
+traz informação nova: cada frase aponta os FATOS (F1, F2...) que a sustentam, e as citações da
+frase são as desses fatos (montadas em código, nunca escritas pelo modelo). Verificação:
 
-1. **Camada 1 (código, sempre):** toda ref citada está nos fatos; todo número, valor em R$ e
-   código do texto aparece, igual, no texto dos fatos citados; nenhum CPF em claro.
-2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** o sentido de cada frase decorre
-   dos fatos citados (`sustentada` | `parcial` | `nao_sustentada`).
-3. **Score:** só fica a frase `sustentada` (s = 0,9). As demais saem, com o motivo na trilha.
+1. **Camada 1 (código, sempre):**
+   - todo fato apontado existe; frase sem CPF e de tamanho razoável;
+   - todo número da frase é um TOKEN conferível (data inteira, dinheiro com sinal, número com
+     unidade como `%` ou `º`); dígito fora de token, ou número por extenso, reprova a frase;
+   - frase com número aponta UM único fato, e cada número aparece nele igual, com a mesma
+     palavra vizinha (antes ou depois): "6 itens" não vira "5 itens" nem "6 dossiês";
+   - todo código (CT-001, TI-IMOVEL, V04...) da frase está nos fatos apontados.
+2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
+   avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
+   `nao_sustentada`).
+3. **Score:** só fica a frase `sustentada` (s = 0,9; p = 0,9 se apontar fato proposto) com
+   s·p no limiar do agente ou acima. As demais saem; os fatos ficam.
+
+A trilha nunca copia texto do modelo (nem a frase reprovada, nem a justificativa do juiz, nem
+o motivo de abstenção): os diagnósticos são neutros, sem valores. As chamadas não usam o cache
+do gateway (`cache=False`), para que saída bruta não validada não seja persistida.
 
 A explicação é opcional: sem gateway, sem tempo ou com erro do LLM (inclusive conta sem
-crédito), a resposta segue só com os fatos, e a trilha diz por quê. Os fatos nunca dependem
-do LLM.
+crédito), a resposta segue só com os fatos, e a trilha diz por quê.
 """
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -38,21 +48,31 @@ PROMPT_VERSIONS = {PROMPT_EXPLICACAO[0]: PROMPT_EXPLICACAO[1], PROMPT_JUIZ[0]: P
 ORCAMENTO_GERACAO_S = 2.5
 ORCAMENTO_JUIZ_S = 1.5
 S_SUSTENTADA = 0.9
+P_PROPOSTO = 0.9
+MAX_FRASE = 600
 
-# Números (inteiros, decimais, valores em R$, ordinais) e códigos que a frase pode citar.
+TipoToken = Literal["codigo", "data", "dinheiro", "numero"]
+_TIPOS: tuple[TipoToken, ...] = ("codigo", "data", "dinheiro", "numero")
+
+# Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número.
 _TOKEN = re.compile(
-    r"R\$\s?\d[\d.]*(?:,\d+)?"
-    r"|\b(?:SINT-)?CT-\d+\b|\bT[ID]-[A-Z0-9-]+\b|\bV\d{2}\b|\b[A-Z]{2,}-[A-Z0-9-]+\b"
-    r"|\d+(?:[.,]\d+)*"
+    r"(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b)"
+    r"|(?P<data>\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b)"
+    r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?)"
+    r"|(?P<numero>(?<!\w)[-\u2212]?\d+(?:[.,]\d+)*(?:\s?%|[\u00ba\u00aa\u00b0])?)"
 )
 # Número por extenso não é conferível token a token: a frase que usar um é reprovada (o prompt
 # pede algarismos, como nos fatos). "um/uma" ficam de fora por serem também artigos.
 _POR_EXTENSO = re.compile(
     r"\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze"
     r"|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta"
-    r"|sessenta|setenta|oitenta|noventa|cem|cento|duzent[oa]s|trezent[oa]s|mil|milhao|milhoes"
-    r"|bilhao|bilhoes|dezena|dezenas|centena|centenas|dobro|metade|triplo)\b"
+    r"|sessenta|setenta|oitenta|noventa|cem|cento"
+    r"|(?:duzent|trezent|quatrocent|quinhent|seiscent|setecent|oitocent|novecent)[oa]s"
+    r"|mil|milhar|milhares|milhao|milhoes|bilhao|bilhoes|trilhao|trilhoes"
+    r"|dezena|dezenas|centena|centenas|duzia|duzias|dobro|metade|triplo|quadruplo)\b"
 )
+_PALAVRA_ANTES = re.compile(r"(\w+)\W*$")
+_PALAVRA_DEPOIS = re.compile(r"^\W*(\w+)")
 # Só para DETECTAR CPF na frase (o pseudônimo gerado é descartado).
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-pseudonimo-descartado")
 
@@ -63,23 +83,19 @@ class _Modelo(BaseModel):
 
 # Esquemas de SAÍDA do LLM: sem `default` e sem limite de tamanho em texto, que o modo
 # estrito de structured outputs pode recusar. Os limites de texto são conferidos em código.
-MAX_FRASE = 600
-
-
 class AfirmacaoGerada(_Modelo):
     texto: str
-    citacoes: list[str] = Field(min_length=1, max_length=10)
+    fatos: list[int] = Field(min_length=1, max_length=5)  # números dos fatos (F1 = 1)
 
 
 class ExplicacaoGerada(_Modelo):
-    afirmacoes: list[AfirmacaoGerada] = Field(default_factory=list, max_length=3)
-    abstencao: str | None = None
+    afirmacoes: list[AfirmacaoGerada] = Field(max_length=3)
+    abstencao: str | None
 
 
 class Veredito(_Modelo):
     indice: int = Field(ge=0)
     veredito: Literal["sustentada", "parcial", "nao_sustentada"]
-    justificativa: str
 
 
 class Vereditos(_Modelo):
@@ -97,35 +113,85 @@ class ResultadoExplicacao:
     transitoria: bool = False
 
 
-def tokens_verificaveis(texto: str) -> list[str]:
-    """Números, valores e códigos do texto, como aparecem (sem o espaço depois de `R$`)."""
-    return [t.replace("R$ ", "R$") for t in _TOKEN.findall(texto)]
+@dataclass(frozen=True)
+class Token:
+    tipo: TipoToken
+    valor: str  # normalizado: sem espaços, menos unicode vira "-", sinal na frente do R$
+    antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
+    depois: str
+
+
+def tokens(texto: str) -> tuple[list[Token], bool]:
+    """Tokens conferíveis do texto e se sobrou dígito fora deles (o que não dá para conferir)."""
+    achados: list[Token] = []
+    sobra: list[str] = []
+    ultimo = 0
+    for m in _TOKEN.finditer(texto):
+        sobra.append(texto[ultimo : m.start()])
+        ultimo = m.end()
+        tipo = next(t for t in _TIPOS if m.group(t) is not None)
+        antes = _PALAVRA_ANTES.search(texto[: m.start()])
+        depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
+        achados.append(
+            Token(
+                tipo=tipo,
+                valor=_normalizar(tipo, m.group(0)),
+                antes=sem_acento(antes.group(1)) if antes else "",
+                depois=sem_acento(depois.group(1)) if depois else "",
+            )
+        )
+    sobra.append(texto[ultimo:])
+    return achados, any(ch.isdigit() for ch in "".join(sobra))
+
+
+def _normalizar(tipo: TipoToken, bruto: str) -> str:
+    valor = re.sub(r"\s+", "", bruto).replace("\u2212", "-")
+    if tipo == "dinheiro" and "-" in valor:
+        valor = "-" + valor.replace("-", "")
+    return valor
 
 
 def checar_camada_1(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> list[str]:
-    """Problemas determinísticos da frase (vazio = passou)."""
-    problemas = []
+    """Problemas determinísticos da frase (vazio = passou). Mensagens neutras, sem valores."""
     if not 1 <= len(afirmacao.texto.strip()) <= MAX_FRASE:
-        problemas.append("frase vazia ou longa demais")
-    refs_contexto = {r for f in fatos for r in f.citacoes}
-    if fora := [r for r in afirmacao.citacoes if r not in refs_contexto]:
-        problemas.append(f"cita ref fora do contexto: {', '.join(fora[:3])}")
+        return ["frase vazia ou longa demais"]
+    if any(not 1 <= i <= len(fatos) for i in afirmacao.fatos):
+        return ["aponta fato inexistente"]
+    problemas = []
     if pseudonimizar_texto(afirmacao.texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
-        problemas.append("CPF em claro")
-    citados = [f for f in fatos if set(f.citacoes) & set(afirmacao.citacoes)]
-    # Igualdade de TOKEN, não de substring: "1" não casa dentro de "10" nem "CT-00" em "CT-001".
-    base = set(tokens_verificaveis(" ".join(f.texto for f in citados)))
-    if faltando := [t for t in tokens_verificaveis(afirmacao.texto) if t not in base]:
-        problemas.append(f"valor ou código fora dos fatos citados: {', '.join(faltando[:3])}")
-    if extenso := _POR_EXTENSO.search(sem_acento(afirmacao.texto)):
-        problemas.append(f"número por extenso não conferível: {extenso.group(0)}")
+        problemas.append("dado pessoal na frase")
+    if _POR_EXTENSO.search(sem_acento(afirmacao.texto)):
+        problemas.append("número por extenso, que não dá para conferir")
+    da_frase, sobrou = tokens(afirmacao.texto)
+    if sobrou:
+        problemas.append("número em formato que não dá para conferir")
+    apontados = [fatos[i - 1] for i in dict.fromkeys(afirmacao.fatos)]
+    dos_fatos = [tokens(f.texto)[0] for f in apontados]
+    codigos = {t.valor for lista in dos_fatos for t in lista if t.tipo == "codigo"}
+    if any(t.tipo == "codigo" and t.valor not in codigos for t in da_frase):
+        problemas.append("código fora dos fatos apontados")
+    numeros = [t for t in da_frase if t.tipo != "codigo"]
+    if numeros and len(apontados) > 1:
+        problemas.append("frase com número deve apontar um único fato")
+    elif numeros and not all(_no_fato(t, dos_fatos[0]) for t in numeros):
+        problemas.append("número diferente do fato apontado (valor, sinal, unidade ou contexto)")
     return problemas
 
 
-def _fatos_numerados(fatos: Sequence[ClaimOut]) -> str:
-    return "\n".join(
-        f"[F{i + 1}] refs: {', '.join(f.citacoes)} | {f.texto}" for i, f in enumerate(fatos)
+def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
+    """O mesmo valor, do mesmo tipo, com a mesma palavra vizinha (antes ou depois) no fato."""
+    return any(
+        t.tipo == token.tipo
+        and t.valor == token.valor
+        and bool(
+            (token.depois and t.depois == token.depois) or (token.antes and t.antes == token.antes)
+        )
+        for t in do_fato
     )
+
+
+def _fatos_numerados(fatos: Sequence[ClaimOut]) -> str:
+    return "\n".join(f"[F{i + 1}] {f.texto}" for i, f in enumerate(fatos))
 
 
 async def explicar(
@@ -134,6 +200,7 @@ async def explicar(
     pergunta: str,
     fatos: Sequence[ClaimOut],
     restante_s: Callable[[], float],
+    limiar: float,
 ) -> ResultadoExplicacao:
     """Gera, verifica e devolve só as frases aprovadas. Nunca levanta exceção do LLM."""
     resultado = ResultadoExplicacao()
@@ -147,15 +214,16 @@ async def explicar(
             gerada = await _gerar(gateway, pergunta, fatos, restante_s)
             candidatas = _camada_1(gerada, fatos, resultado)
             if candidatas and restante_s() >= ORCAMENTO_JUIZ_S:
-                await _camada_2(gateway, candidatas, fatos, restante_s, resultado)
+                await _camada_2(gateway, candidatas, fatos, restante_s, limiar, resultado)
             elif candidatas:
                 resultado.passos.append(_omitida("sem tempo para o juiz conferir o sentido"))
                 resultado.transitoria = True
         except LLMError as exc:
             log.warning("explicacao_indisponivel", error_type=type(exc).__name__)
             resultado.claims.clear()
-            resultado.transitoria = True
+            resultado.componentes.clear()
             resultado.passos.append(_omitida(f"serviço de IA indisponível ({type(exc).__name__})"))
+            resultado.transitoria = True
     resultado.usos = list(uso.calls)
     return resultado
 
@@ -163,14 +231,14 @@ async def explicar(
 async def _gerar(
     gateway: LLMGateway, pergunta: str, fatos: Sequence[ClaimOut], restante_s: Callable[[], float]
 ) -> ExplicacaoGerada:
-    prompt = load_prompt(*PROMPT_EXPLICACAO)
     gerado = await gateway.generate_structured(
-        prompt=prompt,
+        prompt=load_prompt(*PROMPT_EXPLICACAO),
         variables={"pergunta": pergunta, "fatos": _fatos_numerados(fatos)},
         schema=ExplicacaoGerada,
         tier="fast",
         max_output_tokens=600,
         timeout_s=max(0.1, restante_s() - ORCAMENTO_JUIZ_S),
+        cache=False,  # a saída bruta ainda não foi validada: não persiste
     )
     return gerado.value
 
@@ -179,8 +247,7 @@ def _camada_1(
     gerada: ExplicacaoGerada, fatos: Sequence[ClaimOut], resultado: ResultadoExplicacao
 ) -> list[AfirmacaoGerada]:
     if not gerada.afirmacoes:
-        motivo = gerada.abstencao or "o modelo não encontrou o que explicar nos fatos"
-        resultado.passos.append(_omitida(f"o modelo se absteve: {motivo[:200]}"))
+        resultado.passos.append(_omitida("o modelo se absteve: os fatos não bastavam"))
         return []
     aprovadas = []
     for i, afirmacao in enumerate(gerada.afirmacoes):
@@ -202,47 +269,49 @@ async def _camada_2(
     candidatas: Sequence[AfirmacaoGerada],
     fatos: Sequence[ClaimOut],
     restante_s: Callable[[], float],
+    limiar: float,
     resultado: ResultadoExplicacao,
 ) -> None:
     linhas = []
     for i, afirmacao in enumerate(candidatas):
-        citados = [f.texto for f in fatos if set(f.citacoes) & set(afirmacao.citacoes)]
-        linhas.append(f"[{i}] {afirmacao.texto}\n    fatos citados: " + " || ".join(citados))
+        evidencia = " || ".join(fatos[n - 1].texto for n in dict.fromkeys(afirmacao.fatos))
+        linhas.append(f"[{i}] {afirmacao.texto}\n    fatos apontados: {evidencia}")
     julgado = await gateway.generate_structured(
         prompt=load_prompt(*PROMPT_JUIZ),
         variables={"afirmacoes": "\n".join(linhas)},
         schema=Vereditos,
         tier="fast",
-        max_output_tokens=400,
+        max_output_tokens=200,
         timeout_s=max(0.1, restante_s()),
         reasoning_effort="none",
+        cache=False,
     )
-    por_indice: Mapping[int, Veredito] = {v.indice: v for v in julgado.value.vereditos}
-    propostos = {r for f in fatos if "proposto" in f.sinalizacoes for r in f.citacoes}
+    por_indice = {v.indice: v.veredito for v in julgado.value.vereditos}
     for i, afirmacao in enumerate(candidatas):
-        veredito = por_indice.get(i)
-        decisao = veredito.veredito if veredito else "nao_sustentada"
-        ok = decisao == "sustentada"
-        resultado.passos.append(
-            VerificationStep(
-                camada=2, regra="juiz", ok=ok,
-                detalhe=f"frase {i + 1}: {decisao}"
-                + (f" ({veredito.justificativa[:160]})" if veredito else " (sem veredito)"),
+        decisao = por_indice.get(i, "nao_sustentada")
+        apontados = [fatos[n - 1] for n in dict.fromkeys(afirmacao.fatos)]
+        proposto = any("proposto" in f.sinalizacoes for f in apontados)
+        s = S_SUSTENTADA if decisao == "sustentada" else 0.0
+        p = P_PROPOSTO if proposto else 1.0
+        confianca = round(s * p, 4)
+        ok = decisao == "sustentada" and confianca >= limiar
+        detalhe = f"frase {i + 1}: {decisao}" + ("" if i in por_indice else " (sem veredito)")
+        if decisao == "sustentada" and not ok:
+            detalhe += f"; confiança {confianca:.2f} abaixo do limiar {limiar:.2f}"
+        resultado.passos.append(VerificationStep(camada=2, regra="juiz", ok=ok, detalhe=detalhe))
+        if not ok:
+            continue
+        # Só a frase que fica entra nos componentes do score (o resto não pesa no mínimo).
+        resultado.componentes[f"e{i}.s"] = s
+        resultado.componentes[f"e{i}.p"] = p
+        citacoes = [r for f in apontados for r in f.citacoes]
+        resultado.claims.append(
+            ClaimOut(
+                texto=afirmacao.texto, citacoes=list(dict.fromkeys(citacoes)),
+                natureza="fato_grafo", origem="llm", confianca=confianca,
+                sinalizacoes=["proposto"] if proposto else [],
             )
         )  # fmt: skip
-        s = {"sustentada": S_SUSTENTADA, "parcial": 0.5}.get(decisao, 0.0)
-        resultado.componentes[f"e{i}.s"] = s
-        if ok:
-            proposto = bool(set(afirmacao.citacoes) & propostos)
-            p = 0.9 if proposto else 1.0
-            resultado.componentes[f"e{i}.p"] = p
-            resultado.claims.append(
-                ClaimOut(
-                    texto=afirmacao.texto, citacoes=list(dict.fromkeys(afirmacao.citacoes)),
-                    natureza="fato_grafo", origem="llm", confianca=round(s * p, 4),
-                    sinalizacoes=["proposto"] if proposto else [],
-                )
-            )  # fmt: skip
 
 
 def _omitida(motivo: str) -> VerificationStep:

@@ -238,20 +238,31 @@ class AgenteRespostas:
                     pergunta=request.question,
                     fatos=claims,
                     restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                    limiar=self._settings.agent_confidence_threshold,
                 )
                 t = marcar("explicacao", t)
-                claims = [*explicacao.claims, *claims]
-                passos += explicacao.passos
-                componentes |= explicacao.componentes
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
-                confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
-                componentes["min"] = confianca
-                texto = self._texto(claims, resultado.tabelas)
-                if _tem_cpf(texto, claims):
-                    raise _Abstencao(
-                        "entrada_com_pii", "os dados encontrados contêm um CPF em claro"
-                    )
+                com_prosa = [*explicacao.claims, *claims]
+                texto_com_prosa = self._texto(com_prosa, resultado.tabelas)
+                if _tem_cpf(texto_com_prosa, com_prosa, explicacao.passos):
+                    # Defesa: a camada 1 já reprova CPF na frase. Se escapar, sai a explicação
+                    # inteira (sem copiar nada dela para a trilha) e ficam os fatos.
+                    passos.append(_explicacao_descartada())
+                else:
+                    claims, texto = com_prosa, texto_com_prosa
+                    passos += explicacao.passos
+                    componentes |= explicacao.componentes
+                    # Cada frase que ficou já passou no limiar; o mínimo é recalculado com elas.
+                    confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
+                    componentes["min"] = confianca
+
+            # Última guarda antes de qualquer evento com conteúdo e da gravação no cache: CPF em
+            # QUALQUER campo que sai, inclusive a trilha de verificação.
+            if _tem_cpf(texto, claims, tabelas, citacoes, passos):
+                raise _Abstencao("entrada_com_pii", "os dados encontrados contêm um CPF em claro")
+            if confianca < self._settings.agent_confidence_threshold:
+                raise _Abstencao("nao_sustentada")
 
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = AnswerResult(
@@ -504,11 +515,16 @@ class AgenteRespostas:
     async def _reemitir(
         self, entrada: EntradaCache, latencia: dict[str, float]
     ) -> AsyncIterator[AgentEvent]:
-        """Acerto de cache: a evidência vale (a chave inclui `versao_carga`); consumo é o atual."""
+        """Acerto de cache: a evidência vale (a chave inclui `versao_carga`); consumo é o atual.
+
+        Sem chamada nova ao LLM no acerto, o `usage` é zero (ADR 0002, seção 7): o consumo da
+        resposta original fica na auditoria da requisição de origem (`origin_request_id`).
+        """
         result = entrada.result.model_copy(
             update={
                 "cache": CacheInfo(hit=True, origin_request_id=entrada.request_id),
                 "latency_ms": dict(latencia),
+                "usage": UsageSummary(),
             }
         )
         async for evento in self._emitir(result):
@@ -621,6 +637,13 @@ def _conferir_limite(
 
 
 _MARGEM_EMISSAO_S = 0.3  # tempo reservado para emitir a resposta depois da explicação
+
+
+def _explicacao_descartada() -> VerificationStep:
+    return VerificationStep(
+        camada=1, regra="explicacao", ok=True,
+        detalhe="explicação descartada: dado pessoal na prosa gerada",
+    )  # fmt: skip
 
 
 def _uso(usos: Sequence[Usage]) -> UsageSummary:
