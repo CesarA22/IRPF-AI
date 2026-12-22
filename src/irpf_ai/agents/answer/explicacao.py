@@ -306,7 +306,11 @@ def _feedback(reprovadas: Sequence[_Reprovada], n_fatos: int) -> str:
     )
 
 
-_CODIGO_PERMITIDO = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b")
+# Só os códigos que existem e têm dígitos: dossiê (CT-001, SINT-CT-001, exatamente 3 dígitos) e
+# verificação (V04). "TEL-90000-0000" não é código: os dígitos dele contam.
+_CODIGO_PERMITIDO = re.compile(r"\b(?:SINT-)?CT-\d{3}\b|\bV\d{2}\b")
+# Segunda barreira, no texto ORIGINAL: 8+ dígitos com um separador qualquer entre eles.
+_DIGITOS_LONGOS = re.compile(r"\d(?:\D?\d){7,}")
 
 
 def _tem_dado_pessoal(texto: str) -> bool:
@@ -319,6 +323,7 @@ def _tem_dado_pessoal(texto: str) -> bool:
         or pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0
         or parece_documento(texto)
         or sum(ch.isdigit() for ch in fora_dos_codigos) >= 8
+        or _DIGITOS_LONGOS.search(texto) is not None
     )
 
 

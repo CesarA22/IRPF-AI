@@ -766,7 +766,9 @@ async def test_recupera_depois_que_o_primeiro_juiz_reprova(settings: Settings) -
 @pytest.mark.parametrize(
     "frase",
     ["Ligue (11) 98765 - 4321: 3 itens.", "Ligue 98765  4321: 3 itens.",
-     "Ligue 9 8 7 6 5 4 3 2 1: 3 itens.", "Ligue 11.98765.4321: 3 itens."],
+     "Ligue 9 8 7 6 5 4 3 2 1: 3 itens.", "Ligue 11.98765.4321: 3 itens.",
+     "Ligue TEL-98765-4321: 3 itens.", "Ligue FONE-98765-4321: 3 itens.",
+     "Ligue CT-98765-4321: 3 itens."],
 )  # fmt: skip
 async def test_telefone_sem_email_com_qualquer_pontuacao_nao_volta(
     settings: Settings, frase: str
@@ -791,3 +793,23 @@ def test_codigos_permitidos_nao_contam_como_digitos_de_contato() -> None:
 
     assert not _tem_dado_pessoal("SINT-CT-001, SINT-CT-002 e SINT-CT-003 têm 3 itens (V04).")
     assert _tem_dado_pessoal("O CT-001 tem o telefone 98765 4321.")
+    # Revisão do Coruja (#94, rodada 3): prefixo em maiúsculas não vira código permitido.
+    assert _tem_dado_pessoal("Ligue TEL-90000-0000.")
+    assert _tem_dado_pessoal("Ligue FONE-90000-0000.")
+    assert _tem_dado_pessoal("Ligue CT-90000000.")
+
+
+@pytest.mark.parametrize("prefixo", ["TEL", "FONE", "CEL", "WHATS", "tel", "Whats"])
+@pytest.mark.parametrize(
+    "numero",
+    ["90000-0000", "11-90000-0000", "(11)-90000-0000", "1190000-0000", "11 90000 0000",
+     "9000-0000", "11-9000-0000"],
+)  # fmt: skip
+def test_prefixo_de_contato_com_telefone_nunca_e_codigo_permitido(
+    prefixo: str, numero: str
+) -> None:
+    """Decisão do Maestro (#94): na dúvida entre código e telefone, mascarar."""
+    from irpf_ai.agents.answer.explicacao import _tem_dado_pessoal
+
+    assert _tem_dado_pessoal(f"Ligue {prefixo}-{numero}: 3 itens.")
+    assert _tem_dado_pessoal(f"O {prefixo} {numero} tem 3 itens.")
