@@ -21,6 +21,7 @@ from typing import Literal
 
 from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
 
+from irpf_ai.agents.extrator.informe_financeiro import chave_produto
 from irpf_ai.pipelines.sinteticos import cnpj_sintetico, cpf_sintetico
 
 _A4 = (595.0, 842.0)
@@ -31,6 +32,11 @@ CODIGOS_DARF = ("0190", "4600", "6015", "0211")
 MILHARES = (".", " ")  # separador de milhar por documento (o espaço fino não sai no PDF)
 ARMADILHAS_INFORME = ("cnpj_dv", "cpf_dv", "irrf_maior", "ano", "ocr")
 ARMADILHAS_DARF = ("total_soma", "periodo_fora", "cpf_dv", "ocr")
+ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "sem_total", "ano", "ocr")
+ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "vias_divergentes", "ocr")
+BANCOS = ("Banco Aurora S.A. (sintético)", "Boreal Corretora de Valores S.A. (sintética)",
+          "Banco Austral S.A. (sintético)")  # fmt: skip
+PRODUTOS = ("Conta corrente", "Poupança", "CDB", "LCI", "Fundo DI", "Tesouro Direto")
 
 
 @dataclass
@@ -275,6 +281,157 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
     )
 
 
+# -------------------------------------------------------- informe financeiro
+
+
+def informe_financeiro(
+    rng: random.Random, i: int, ano: int, armadilha: str | None = None
+) -> DocSintetico:
+    cnpj = cnpj_sintetico(f"extrator-banco-{i}")
+    cpf = cpf_sintetico(f"extrator-titular-{i}")
+    impresso_cnpj = _dv_errado(cnpj) if armadilha == "cnpj_dv" else cnpj
+    impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
+    banco = rng.choice(BANCOS)
+    rs = "R$ " if rng.random() < 0.5 else ""
+    milhar = rng.choice(MILHARES)
+    produtos = rng.sample(PRODUTOS, rng.randint(1, 4))
+    saldos = {p: (_reais(rng, 0, 300_000), _reais(rng, 0, 300_000)) for p in produtos}
+    total_ant = sum((a for a, _ in saldos.values()), Decimal(0))
+    total_atu = sum((b for _, b in saldos.values()), Decimal(0))
+    if armadilha == "total_saldos":
+        total_atu += Decimal("100.00")
+    isentos = {f"Rendimentos de {p.lower()}": _reais(rng, 10, 9_000)
+               for p in produtos if p in ("Poupança", "LCI")}  # fmt: skip
+    total_isentos = sum(isentos.values(), Decimal(0))
+    tem_exclusivo = any(p in produtos for p in ("CDB", "Fundo DI", "Tesouro Direto"))
+    liquido = _reais(rng, 50, 30_000) if tem_exclusivo else Decimal("0.00")
+    irrf = (liquido * Decimal("0.2")).quantize(Decimal("0.01"))
+    impresso_ano = ano - 1 if armadilha == "ano" else ano
+    invertido = rng.random() < 0.5  # colunas na ordem do ano-calendário primeiro
+
+    def par(a: Decimal, b: Decimal) -> str:
+        x, y = (b, a) if invertido else (a, b)
+        return f"{rs}{brl(x, milhar)} {rs}{brl(y, milhar)}"
+
+    def rotulo(p: str) -> str:  # dado bancário no rótulo, entre parênteses: fica fora da chave
+        if p == "Conta corrente" and rng.random() < 0.5:
+            return f"{p} (Ag {rng.randint(1, 9999):04d} CC {rng.randint(10000, 99999)}-{rng.randint(0, 9)})"
+        return p
+
+    colunas = (ano, ano - 1) if invertido else (ano - 1, ano)
+    p1 = [
+        "INFORME DE RENDIMENTOS FINANCEIROS",
+        f"Ano-calendário: {impresso_ano}",
+        f"Instituição: {banco} CNPJ: {_fmt_cnpj(impresso_cnpj)}",
+        f"Cliente: Titular Sintético {i} CPF: {_fmt_cpf(impresso_cpf)}",
+        "1 - SALDOS EM 31/12 (BENS E DIREITOS)",
+        f"Produto Saldo em 31/12/{colunas[0]} Saldo em 31/12/{colunas[1]}",
+        *(f"{rotulo(p)} {par(a, b)}" for p, (a, b) in saldos.items()),
+        *([] if armadilha == "sem_total" else [f"Total {par(total_ant, total_atu)}"]),
+    ]
+    p2 = [
+        "2 - RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
+        *(f"{rotulo} {rs}{brl(v, milhar)}" for rotulo, v in isentos.items()),
+        f"Total {rs}{brl(total_isentos, milhar)}",
+        "3 - RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA/DEFINITIVA",
+        f"Rendimento líquido de aplicações financeiras {rs}{brl(liquido, milhar)}",
+        f"Imposto de renda retido na fonte {rs}{brl(irrf, milhar)}",
+    ]
+    gabarito: dict[str, str | int | Decimal | date] = {
+        "ano_calendario": impresso_ano, "fonte_cnpj": impresso_cnpj, "fonte_nome": banco,
+        "rendimentos_isentos": total_isentos, "rendimentos_exclusivos": liquido, "irrf": irrf,
+    }  # fmt: skip
+    for p, (a, b) in saldos.items():
+        k = chave_produto(p)
+        gabarito[f"saldo:{k}:anterior"], gabarito[f"saldo:{k}:atual"] = a, b
+    return DocSintetico(
+        nome=f"informe-financeiro-{i:03d}",
+        tipo="TD-INFORME-FINANCEIRO",
+        paginas=[p1, p2] if rng.random() < 0.5 else [p1 + p2],
+        gabarito=gabarito,
+        cpfs={"beneficiario": impresso_cpf},
+        esperado="revisao" if armadilha else "ok",
+        armadilha=armadilha,
+        ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None,
+    )
+
+
+# ----------------------------------------------------------------------- recibo
+
+
+def recibo(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
+    variante = rng.randrange(3) if armadilha != "cpf_dv" else 0  # cpf_dv: prestador pessoa
+    cpf_pag = cpf_sintetico(f"extrator-pagador-{i}")
+    cpf_benef = cpf_sintetico(f"extrator-paciente-{i}") if rng.random() < 0.6 else cpf_pag
+    cpf_prest = cpf_sintetico(f"extrator-prestador-{i}")
+    impresso_prest = _dv_errado(cpf_prest) if armadilha == "cpf_dv" else cpf_prest
+    cnpj = cnpj_sintetico(f"extrator-prestadora-{i}")
+    impresso_cnpj = _dv_errado(cnpj) if armadilha == "cnpj_dv" else cnpj
+    if armadilha == "cnpj_dv":
+        variante = 1
+    valor = _reais(rng, 80, 9_000)
+    milhar = rng.choice(MILHARES)
+    quando = date(
+        ano - 1 if armadilha == "data_fora" else ano, rng.randint(1, 12), rng.randint(1, 28)
+    )
+    referente = "serviços prestados" if armadilha == "sem_natureza" else None
+    benef = (f", em favor do paciente Paciente Sintético {i}, CPF {_fmt_cpf(cpf_benef)}"
+             if cpf_benef != cpf_pag else "")  # fmt: skip
+    if variante == 0:
+        linhas = [
+            "RECIBO",
+            f"Recebi de Pagador Sintético {i}, CPF {_fmt_cpf(cpf_pag)}, a importância de",
+            f"R$ {brl(valor, milhar)}, referente a {referente or 'consulta médica'}{benef}.",
+            f"São Paulo, {d(quando)}.",
+            f"Dra. Prestadora Sintética {i} - CRM 12345/SP - CPF {_fmt_cpf(impresso_prest)}",
+        ]
+        cpfs = {"pagador": cpf_pag, "beneficiario": cpf_benef, "prestador": impresso_prest}
+        prestador: dict[str, str | int | Decimal | date] = {}
+    elif variante == 1:
+        linhas = [
+            f"RECIBO Nº {rng.randint(100, 999)}",
+            f"Clínica Santa Aurora Ltda. (sintética) - CNPJ {_fmt_cnpj(impresso_cnpj)}",
+            f"Recebemos de Pagador Sintético {i}, CPF {_fmt_cpf(cpf_pag)}, o valor de R$ {brl(valor, milhar)}",
+            f"referente a {referente or 'tratamento odontológico'}.",
+            *([f"Paciente: Paciente Sintético {i}, CPF {_fmt_cpf(cpf_benef)}"] if benef else []),
+            f"Data: {d(quando)}",
+        ]
+        cpfs = {"pagador": cpf_pag, "beneficiario": cpf_benef}
+        prestador = {"prestador": impresso_cnpj}
+    else:
+        linhas = [
+            "RECIBO DE MENSALIDADE",
+            f"Escola Sintética do Saber Ltda. (sintética) - CNPJ {_fmt_cnpj(impresso_cnpj)}",
+            f"Recebemos de Responsável Sintético {i}, CPF {_fmt_cpf(cpf_pag)}, a quantia de",
+            f"R$ {brl(valor, milhar)} referente à {referente or 'mensalidade escolar'} do aluno",
+            f"Aluno Sintético {i}, CPF {_fmt_cpf(cpf_benef if benef else cpf_pag)}.",
+            f"Data do pagamento: {d(quando)}",
+        ]
+        cpfs = {"pagador": cpf_pag, "beneficiario": cpf_benef}
+        prestador = {"prestador": impresso_cnpj}
+    natureza = "instrucao" if variante == 2 else "saude"
+    paginas = [linhas]
+    if armadilha == "vias_divergentes":  # segunda via com outro valor
+        outro = brl(valor + Decimal("50.00"), milhar)
+        paginas.append([linha.replace(brl(valor, milhar), outro) for linha in linhas])
+    elif armadilha is None and rng.random() < 0.3:  # duas vias idênticas passam
+        paginas.append(list(linhas))
+    gabarito: dict[str, str | int | Decimal | date] = {"valor": valor, "data": quando,
+                                                       "natureza": natureza, **prestador}  # fmt: skip
+    return DocSintetico(
+        nome=f"recibo-{i:03d}",
+        tipo="TD-RECIBO-DESPESA-DEDUTIVEL",
+        paginas=paginas,
+        gabarito=gabarito,
+        cpfs=cpfs,
+        esperado="revisao" if armadilha else "ok",
+        armadilha=armadilha,
+        ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None,
+    )
+
+
 def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetico]:
     """``n_por_tipo`` documentos limpos de cada tipo e uma armadilha de cada espécie."""
     rng = random.Random(semente)  # noqa: S311  (dado sintético reprodutível, não criptografia)
@@ -282,4 +439,8 @@ def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetic
     docs += [darf(rng, i, ano) for i in range(n_por_tipo)]
     docs += [informe_pj(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_INFORME)]
     docs += [darf(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_DARF)]
+    docs += [informe_financeiro(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [recibo(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [informe_financeiro(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_FINANCEIRO)]
+    docs += [recibo(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_RECIBO)]
     return docs

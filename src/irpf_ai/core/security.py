@@ -11,6 +11,8 @@ Um único reconhecedor de formato serve a validação, a pseudonimização e o m
 - separadores aceitos entre os grupos: ponto, hífen, barra e espaço (ou nenhum);
 - a fronteira é alfanumérica, para não pegar pedaço de hash hex, com exceção dos prefixos
   colados `cpf`/`cnpj` (maiúsculas ou minúsculas);
+- tokens `<cpf:HEX64>` e hashes hexadecimais longos (32+ caracteres, entre não alfanuméricos)
+  nunca são reprocessados: o hexadecimal pode ter 11 dígitos com DV válido e não é CPF;
 - CNPJ alfanumérico (IN RFB 2.229/2024) é reconhecido sem diferenciar maiúsculas.
 
 Validação de dígitos verificadores é código determinístico (regra de produto 1).
@@ -132,8 +134,14 @@ def pseudonimizar_cpf(cpf: str, chave: SecretStr | None = None) -> str:
     return hmac.new(chave.get_secret_value().encode("utf-8"), mensagem, hashlib.sha256).hexdigest()
 
 
-# Tokens já gerados: o hexadecimal pode ter 11 dígitos seguidos e nunca é CPF.
-_TOKEN_PSEUDONIMO = re.compile(r"(<cpf:[0-9a-f]{64}>)")
+# Trechos protegidos: tokens já gerados e hashes hexadecimais longos (md5 tem 32 caracteres,
+# sha1 40, sha256 64). O hexadecimal pode ter 11 dígitos seguidos com DV válido e nunca é CPF.
+# A fronteira alfanumérica evita tratar como hash um CPF encostado em poucas letras
+# ("DEADBEEF52998224725" tem 19 caracteres e continua sendo CPF). O grupo único faz o
+# ``split`` devolver os trechos protegidos nas posições ímpares.
+_PROTEGIDO = re.compile(
+    r"(<cpf:[0-9a-f]{64}>|(?<![0-9a-z])[0-9a-f]{32,}(?![0-9a-z]))", re.IGNORECASE
+)
 _CPF_CANONICO = re.compile(r"(?<![0-9])[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}(?![0-9])")
 # Os mesmos grupos de ``_CPF`` (e de ``normalizar_cpf``), mas com fronteira SÓ numérica: pega o
 # CPF encostado em letras ("DOC529982247-25", "529.982.247-25DE", "DOC52998224725"), que a
@@ -143,15 +151,15 @@ _CPF_FRONTEIRA_NUMERICA = re.compile(
 )
 
 
-def _fora_dos_tokens(texto: str, trocar: Callable[[str], str]) -> str:
-    partes = _TOKEN_PSEUDONIMO.split(texto)  # ímpares: os tokens, que ficam como estão
+def _fora_dos_protegidos(texto: str, trocar: Callable[[str], str]) -> str:
+    partes = _PROTEGIDO.split(texto)  # ímpares: tokens e hashes, que ficam como estão
     return "".join(p if i % 2 else trocar(p) for i, p in enumerate(partes))
 
 
 def _candidatos_cpf(texto: str) -> list[str]:
-    """Todos os CPFs válidos do texto (já em ASCII), fora dos tokens, nas duas fronteiras."""
+    """Todos os CPFs válidos do texto (já em ASCII), fora dos protegidos, nas duas fronteiras."""
     achados: list[str] = []
-    for i, parte in enumerate(_TOKEN_PSEUDONIMO.split(texto)):
+    for i, parte in enumerate(_PROTEGIDO.split(texto)):
         if i % 2 == 0:
             for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA):
                 achados += [m.group(0) for m in padrao.finditer(parte) if cpf_valido(m.group(0))]
@@ -169,7 +177,7 @@ def contem_cpf(texto: str) -> bool:
 def resta_cpf_em_claro(texto: str) -> bool:
     """Sobrou CPF em texto que já deveria estar pseudonimizado? Além de ``contem_cpf``, o
     formato canônico conta mesmo com DV inválido (é CPF mal digitado, não outra coisa)."""
-    resto = _ascii(_TOKEN_PSEUDONIMO.sub(" ", texto))
+    resto = _PROTEGIDO.sub(" ", _ascii(texto))
     return bool(_CPF_CANONICO.search(resto)) or contem_cpf(resto)
 
 
@@ -180,6 +188,7 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     LLM ou log. O texto sai normalizado (dígitos em ASCII). Sequências com formato de CPF e
     DV inválido não são CPF e ficam como estão (o mascaramento de logs ainda as esconde).
     CPF encostado em letras também é trocado (segunda passada, fora dos tokens já gerados).
+    Tokens e hashes hexadecimais longos ficam como estão nas duas passadas.
     """
 
     def trocar(match: re.Match[str]) -> str:
@@ -191,17 +200,17 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    texto = _CPF.sub(trocar, texto)
-    return _fora_dos_tokens(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
+    texto = _fora_dos_protegidos(texto, lambda parte: _CPF.sub(trocar, parte))
+    return _fora_dos_protegidos(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
 
 
 def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:
     """Como `pseudonimizar_texto`, mas preserva o texto fora dos CPFs (sem NFKC).
 
     Para texto de documento (OCR), origem e metadados da ingestão (#5), que o Extrator ainda
-    vai ler: `nº`, `1º` e `m²` ficam como vieram. Duas passadas: a fronteira alfanumérica de
-    `_CPF` e, fora dos tokens já gerados, a fronteira só numérica (CPF encostado em letras,
-    como num nome de arquivo). Se, depois disso, a normalização ainda revelar um CPF válido
+    vai ler: `nº`, `1º` e `m²` ficam como vieram. Duas passadas, sempre fora dos tokens e dos
+    hashes hexadecimais longos (#108): a fronteira alfanumérica de `_CPF` e a fronteira só
+    numérica (CPF encostado em letras, como num nome de arquivo). Se, depois disso, a normalização ainda revelar um CPF válido
     (dígitos não ASCII, por exemplo de largura total), o texto inteiro é normalizado e passa
     pelas mesmas duas passadas: na dúvida, perde formatação, nunca privacidade.
     """
@@ -215,13 +224,13 @@ def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:
     def duas_passadas(valor: str) -> str:
         if not any(c.isdigit() for c in valor):
             return valor
-        valor = _CPF.sub(trocar, valor)
-        return _fora_dos_tokens(valor, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
+        valor = _fora_dos_protegidos(valor, lambda parte: _CPF.sub(trocar, parte))
+        return _fora_dos_protegidos(valor, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
 
     trocado = duas_passadas(texto)
     if trocado.isascii():
         return trocado
-    restante = _ascii(_TOKEN_PSEUDONIMO.sub(" ", trocado))
+    restante = _PROTEGIDO.sub(" ", _ascii(trocado))
     if any(
         cpf_valido(m.group(0))
         for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA)
@@ -269,17 +278,21 @@ def mascarar_pii(texto: str) -> str:
     """Troca CPF/CNPJ por `<cpf>`/`<cnpj>`.
 
     CPF e CNPJ numéricos são escondidos mesmo com DV inválido (na dúvida, esconde); CNPJ
-    alfanumérico só com DV válido, para não corromper hashes e identificadores.
+    alfanumérico só com DV válido, para não corromper hashes e identificadores. Tokens
+    `<cpf:HEX64>` e hashes hexadecimais longos ficam como estão.
     """
     texto = _ascii(texto)
     if not any(c.isdigit() for c in texto):
         return texto
-    texto = _CPF.sub(CPF_MASK, _CNPJ.sub(_mascara_cnpj, texto))
+    texto = _fora_dos_protegidos(
+        texto, lambda parte: _CPF.sub(CPF_MASK, _CNPJ.sub(_mascara_cnpj, parte))
+    )
 
     def encostado(match: re.Match[str]) -> str:  # só com DV válido: não corrompe hashes
         return CPF_MASK if cpf_valido(match.group(0)) else match.group(0)
 
-    return _CPF_FRONTEIRA_NUMERICA.sub(encostado, texto)
+    # Fora dos protegidos: o hexadecimal pode ter 11 dígitos com DV válido.
+    return _fora_dos_protegidos(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(encostado, parte))
 
 
 def parece_documento(texto: str) -> bool:

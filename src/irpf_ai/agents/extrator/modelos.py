@@ -22,7 +22,9 @@ from irpf_ai.core.security import cnpj_valido
 # Abaixo disto o campo é duvidoso e o documento vai para revisão (não para carga).
 LIMIAR_CONFIANCA = 0.90
 
-TipoExtraido = Literal["TD-INFORME-RENDIMENTOS-PJ", "TD-DARF"]
+TipoExtraido = Literal[
+    "TD-INFORME-RENDIMENTOS-PJ", "TD-DARF", "TD-INFORME-FINANCEIRO", "TD-RECIBO-DESPESA-DEDUTIVEL"
+]
 Valor = str | int | Decimal | date
 
 
@@ -95,14 +97,15 @@ class Extracao:
         if motivo not in self.motivos:
             self.motivos.append(motivo)
 
-    def registrar(self, nome: str, novo: Campo) -> None:
+    def registrar(self, nome: str, novo: Campo, rotulo: str | None = None) -> None:
         """Primeira ocorrência fica; repetição idêntica (outra via) passa; repetição com outro
-        valor manda o documento para revisão."""
+        valor manda o documento para revisão. ``rotulo``: nome fixo para o motivo, quando o
+        nome do campo é dinâmico (ex.: saldos por produto)."""
         atual = self.campos.get(nome)
         if atual is None:
             self.campos[nome] = novo
         elif atual.valor != novo.valor:
-            self.revisar(f"{nome}: ocorrências com valores diferentes")
+            self.revisar(f"{rotulo or nome}: ocorrências com valores diferentes")
 
     def valor(self, nome: str) -> Valor | None:
         campo = self.campos.get(nome)
