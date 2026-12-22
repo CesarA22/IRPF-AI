@@ -220,6 +220,8 @@ def test_regras_de_tipo_e_pais() -> None:
         "Imóvel em condomínio com 111 444 777 35, matrícula 9",  # grupos com espaço
         "Conta conjunta com 111444777-35 no Banco Aurora",  # só o hífen antes do DV
         "Cotas com CPF111.444.777/35",
+        "Conta DOC11144477735 no Banco Aurora",  # letra encostada antes
+        "Conta 11144477735DE Banco Aurora",  # letra encostada depois
         "Apartamento em nome de Contribuinte Sintético, matrícula 1",
         "Quotas de CONTRIBUINTE SINTETICO na Beta",
     ],
@@ -229,6 +231,16 @@ def test_cpf_ou_nome_em_claro_abortam(discriminacao: str) -> None:
     g, c, _, pais, a, b = dec.bens[0]
     dec.bens[0] = (g, c, discriminacao, pais, a, b)
     with pytest.raises(NaoCarregavelError, match="em claro"):
+        _real(dec)
+
+
+@pytest.mark.parametrize("nome", ["Pessoa X. Ficticia", "Pessoa D'Exemplo"])
+def test_nome_com_inicial_ou_apostrofo_em_claro_aborta_antes_do_plano(nome: str) -> None:
+    dec = completa()
+    dec.nome = nome
+    g, c, _, pais, a, b = dec.bens[0]
+    dec.bens[0] = (g, c, f"Apartamento em nome de {nome}, matrícula 1", pais, a, b)
+    with pytest.raises(NaoCarregavelError, match="nome do titular em claro"):
         _real(dec)
 
 
@@ -245,7 +257,8 @@ def test_nome_sem_palavras_utilizaveis_recusa(mascarado: str) -> None:
 def test_cnpj_e_numeros_que_nao_sao_cpf_passam() -> None:
     dec = completa()
     g, c, _, pais, a, b = dec.bens[0]
-    dec.bens[0] = (g, c, "Quotas da empresa 11222333000181, contrato 12345678901", pais, a, b)
+    texto = "Quotas da empresa 11222333000181, contrato 12345678901, ref. AB12345678901"
+    dec.bens[0] = (g, c, texto, pais, a, b)
     _real(dec)  # 12345678901 tem DV inválido; CNPJ tem 14 dígitos
 
 
@@ -372,3 +385,53 @@ def test_cli_carrega_so_as_ok_no_dossie_lido_do_grafo(
     assert len(escritas) == 1
     with pytest.raises(SystemExit, match="production"):
         cli.main(["declaracoes", "--env", "production", *base[3:], "--carregar"])
+
+
+def _so_nome_em_claro() -> DeclaracaoSintetica:
+    dec = completa()
+    dec.nome = "Pessoa X. Ficticia"
+    g, c, _, pais, a, b = dec.bens[0]
+    dec.bens[0] = (g, c, "Apartamento em nome de Pessoa X. Ficticia", pais, a, b)
+    return dec
+
+
+def _so_cpf_encostado() -> DeclaracaoSintetica:
+    dec = completa()
+    g, c, _, pais, a, b = dec.bens[0]
+    dec.bens[0] = (g, c, "Apartamento DOC11144477735 matrícula 1", pais, a, b)
+    return dec
+
+
+@pytest.mark.parametrize("fabrica", [_so_nome_em_claro, _so_cpf_encostado])
+def test_cli_recusa_pii_antes_de_gravar_o_plano_e_de_enviar(
+    fabrica: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from irpf_ai.pipelines import __main__ as cli
+
+    pasta = tmp_path / "decl"
+    pasta.mkdir()
+    (pasta / "a.pdf").write_bytes(fabrica().pdf())
+    escritas: list[dict[str, Any]] = []
+
+    def railway(plano: dict[str, Any], env: str) -> dict[str, Any]:
+        if plano.get("modo") == "consulta":
+            linha = {"dossie": "DOS-REAL-1", "ano_calendario": 2026, "status": "em_analise"}
+            return {"resultados": {"alvo": [{**linha, "itens": []}]}}
+        escritas.append(plano)
+        return {"ok": True}
+
+    monkeypatch.setattr(cli, "_pseudonimizador", lambda env: _pseudo())
+    monkeypatch.setattr(cli, "executar_no_railway", railway)
+    saida: list[str] = []
+    monkeypatch.setattr(cli.sys.stdout, "write", saida.append)
+    dados = tmp_path / "d"
+    args = ["declaracoes", "--env", "development", "--pasta", str(pasta), "--data-dir", str(dados)]
+    assert cli.main([*args, "--carregar"]) == 0
+    resultado = json.loads("".join(saida))["resultados"][0]
+    assert resultado["status"] == "ok"  # o parser aceita: quem recusa é o portão da carga
+    assert resultado["carga"]["carregado"] is False
+    assert "em claro" in resultado["carga"]["recusa"]
+    assert escritas == []
+    assert not list(dados.glob("**/plano-declaracao-*"))
+    assert "11144477735" not in "".join(saida)
+    assert "Ficticia" not in "".join(saida)
