@@ -108,11 +108,28 @@
 
 ## Dados (seed versionado, sem seed privado)
 
+**Rodada 2 (regras-2, `b4a194a`).** As regras foram desenvolvidas no lote 2, escrito à parte, e o holdout foi medido UMA vez, depois do commit das regras:
+
 | Conjunto | Docs | Estrito | Cobertura | Tipo correto | Propostas erradas | Abstenções |
 |---|---:|---:|---:|---:|---:|---:|
 | Original do #111 (congelado) | 129 | 88,4% | 95,3% | 95,3% | 0 | 6 |
-| Desenvolvimento (cenarios.yaml) | 153 | 92,2% | 96,1% | 96,1% | 0 | 6 |
-| **Holdout (congelado)** | 186 | **45,2%** | 53,2% | 58,1% | 12 | 66 |
+| Desenvolvimento (lotes 1 e 2) | 432 | 79,4% | 89,8% | 97,2% | 0 | 12 |
+| **Holdout (congelado)** | 186 | **62,9%** | 74,2% | 82,3% | 11 | 22 |
+
+**A meta não foi atingida.**
+
+- O holdout foi de 45,2% para 62,9%, o tipo correto de 58,1% para 82,3% e as abstenções de 66 para 22.
+- As propostas erradas ficaram em 11 (eram 12), e são o ponto a atacar: o produto prefere a abstenção.
+- O lote 2 foi medido antes de qualquer ajuste (40,5%), o que confirmou a estimativa do holdout.
+- O que sobra no desenvolvimento é sobretudo seção fora do `SUBSIDIA` e convenção, assuntos que dependem do escritório (#112).
+
+**Rodada 1 (papel do titular, sem regras-2):**
+
+| Conjunto | Docs | Estrito | Cobertura | Tipo correto | Propostas erradas | Abstenções |
+|---|---:|---:|---:|---:|---:|---:|
+| Original do #111 (congelado) | 129 | 88,4% | 95,3% | 95,3% | 0 | 6 |
+| Desenvolvimento (lote 1) | 153 | 92,2% | 96,1% | 96,1% | 0 | 6 |
+| Holdout (congelado) | 186 | 45,2% | 53,2% | 58,1% | 12 | 66 |
 
 **A meta não foi atingida.** No #111, a camada 1 tinha 81,4% de acerto estrito; com o papel do titular, o mesmo conjunto (congelado) chega a 88,4%.
 
