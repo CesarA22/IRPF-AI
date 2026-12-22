@@ -33,7 +33,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE
+from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE, MOVIMENTO_NO_ANO
 
 UnidadeMetrica = Literal["quantidade", "BRL"]
 
@@ -133,7 +133,7 @@ RETURN d.id AS dossie,
     UNION
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
           -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)
-    WHERE {ITEM_DO_DOSSIE} AND (EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+    WHERE {ITEM_DO_DOSSIE} AND {MOVIMENTO_NO_ANO} AND (EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
        OR EXISTS {{ (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }})
     RETURN {{ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,
             data: toString(m.data)}} AS op
