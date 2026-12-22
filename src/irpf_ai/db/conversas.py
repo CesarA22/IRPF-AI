@@ -10,6 +10,8 @@
 import base64
 import binascii
 import json
+import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -519,3 +521,125 @@ class PostgresConversas:
         return await gravar_titulo(
             self._engine, conversa_id, sanitizar_json(titulo, self._sanitize), origem, turno=turno
         )
+
+
+# ----------------------------------------------------------------- compartilhamento (#59)
+
+_PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>")
+CPF_PUBLICO = "[CPF]"
+
+
+def _publico(texto: str | None) -> str | None:
+    """No link público nem o pseudônimo aparece: `<cpf:...>` vira `[CPF]`."""
+    return _PSEUDONIMO.sub(CPF_PUBLICO, texto) if texto is not None else None
+
+
+def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
+    """O que o link público mostra: título, papel, conteúdo, data e as citações (ref, label,
+    texto, status). Sem custo, Cypher, verificação, request_id nem ids internos."""
+    mensagens_publicas = []
+    for linha in linhas:
+        resultado = linha.get("resultado") or {}
+        citacoes = [
+            {
+                "ref": c.get("ref"),
+                "label": c.get("label"),
+                "texto": _publico(c.get("texto")),
+                "status": c.get("status"),
+            }
+            for c in resultado.get("citations", [])
+        ]
+        mensagens_publicas.append(
+            {
+                "papel": linha["papel"],
+                "conteudo": _publico(linha["conteudo"]),
+                "criada_em": linha["criada_em"].isoformat(),
+                "citacoes": citacoes,
+            }
+        )
+    return {"titulo": _publico(titulo), "mensagens": mensagens_publicas}
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    token: str
+    criado_em: datetime
+
+
+async def compartilhar(engine: AsyncEngine, conversa_id: str) -> Link | None:
+    """Um link ativo por conversa: devolve o existente ou cria um com o snapshot CONGELADO
+    agora (mensagens novas não aparecem; para atualizar, revogar e compartilhar de novo)."""
+    async with engine.begin() as conn:
+        conversa = (
+            await conn.execute(
+                select(conversas.c.titulo)
+                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .with_for_update()
+            )
+        ).first()
+        if conversa is None:
+            return None
+        existente = (
+            await conn.execute(
+                select(compartilhamentos.c.token, compartilhamentos.c.criado_em).where(
+                    compartilhamentos.c.conversa_id == conversa_id
+                )
+            )
+        ).first()
+        if existente is not None:
+            return Link(token=existente.token, criado_em=existente.criado_em)
+        linhas = await conn.execute(
+            select(
+                mensagens.c.papel,
+                mensagens.c.conteudo,
+                mensagens.c.criada_em,
+                mensagens.c.resultado,
+            )
+            .where(mensagens.c.conversa_id == conversa_id)
+            .where(or_(mensagens.c.papel == "assistant", mensagens.c.estado == "respondida"))
+            .order_by(mensagens.c.id)
+        )
+        snapshot = snapshot_publico(conversa.titulo, [dict(m._mapping) for m in linhas])
+        criado = (
+            await conn.execute(
+                insert(compartilhamentos)
+                .values(token=secrets.token_urlsafe(32), conversa_id=conversa_id, snapshot=snapshot)
+                .returning(compartilhamentos.c.token, compartilhamentos.c.criado_em)
+            )
+        ).one()
+    return Link(token=criado.token, criado_em=criado.criado_em)
+
+
+async def revogar(engine: AsyncEngine, conversa_id: str) -> bool:
+    """Apaga o link (idempotente). False se a conversa não existe ou foi excluída."""
+    async with engine.begin() as conn:
+        existe = (
+            await conn.execute(
+                select(conversas.c.id).where(
+                    conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None)
+                )
+            )
+        ).first()
+        if existe is None:
+            return False
+        await conn.execute(
+            delete(compartilhamentos).where(compartilhamentos.c.conversa_id == conversa_id)
+        )
+    return True
+
+
+async def obter_compartilhado(engine: AsyncEngine, token: str) -> dict[str, Any] | None:
+    """Snapshot do link, ou None se não existe, foi revogado ou a conversa foi excluída."""
+    async with engine.connect() as conn:
+        registro = (
+            await conn.execute(
+                select(compartilhamentos.c.snapshot, compartilhamentos.c.criado_em)
+                .join(conversas, conversas.c.id == compartilhamentos.c.conversa_id)
+                .where(compartilhamentos.c.token == token, conversas.c.excluida_em.is_(None))
+            )
+        ).first()
+    if registro is None:
+        return None
+    snapshot: dict[str, Any] = dict(registro.snapshot)
+    snapshot["compartilhado_em"] = registro.criado_em
+    return snapshot

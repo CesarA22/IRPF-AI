@@ -1,0 +1,68 @@
+"""`GET /v1/compartilhados/{token}`: o link público somente leitura de uma conversa (#59).
+
+É a ÚNICA rota /v1 sem sessão. O token tem 256 bits aleatórios; o conteúdo é o snapshot
+congelado no compartilhar, sem custo, Cypher, verificação, request_id nem ids internos, e
+com os pseudônimos de CPF trocados por `[CPF]`. Revogado, inexistente ou de conversa
+excluída: 404, sem distinguir os casos.
+"""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Path, Response
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from irpf_ai.api.deps import get_db
+from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.db import conversas as repo
+
+router = APIRouter(prefix="/v1", tags=["compartilhados"])
+
+# Token malformado também dá 404: o formato não é revelado.
+Token = Annotated[str, Path(description="Token do link (o web monta /c/{token}).")]
+
+
+class CitacaoPublica(BaseModel):
+    ref: str
+    label: str
+    texto: str | None = None
+    status: Literal["aprovado", "proposto"] | None = None
+
+
+class MensagemPublica(BaseModel):
+    papel: Literal["user", "assistant"]
+    conteudo: str
+    criada_em: datetime
+    citacoes: list[CitacaoPublica]
+
+
+class Compartilhado(BaseModel):
+    titulo: str
+    compartilhado_em: datetime
+    mensagens: list[MensagemPublica]
+
+
+def _nao_encontrado() -> ApiError:
+    return ApiError(404, "compartilhamento_nao_encontrado", "Link não encontrado.")
+
+
+@router.get(
+    "/compartilhados/{token}",
+    summary="Conversa compartilhada (pública, somente leitura)",
+    responses={404: {"model": ErrorResponse, "description": "Link inexistente ou revogado."}},
+)
+async def compartilhado(
+    token: Token, response: Response, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> Compartilhado:
+    snapshot = await repo.obter_compartilhado(db, token) if _token_valido(token) else None
+    if snapshot is None:
+        raise _nao_encontrado()
+    # Nada de cache em proxy nem indexação: o link pode ser revogado a qualquer momento.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return Compartilhado.model_validate(snapshot)
+
+
+def _token_valido(token: str) -> bool:
+    return len(token) == 43 and all(c.isalnum() or c in "-_" for c in token) and token.isascii()

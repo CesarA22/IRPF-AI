@@ -1,0 +1,150 @@
+"""Link público somente leitura de uma conversa (#59, parte 3), contra um Postgres real."""
+
+from collections.abc import AsyncIterator, Iterator
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from irpf_ai.agents.contract import (
+    AgentEvent,
+    AnswerRequest,
+    AnswerResult,
+    Citation,
+    ClaimOut,
+    DoneEvent,
+)
+from irpf_ai.api.app import create_app
+from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.core.config import Settings
+from irpf_ai.db import migrate
+from tests.conftest import liberar_sessao
+from tests.integration.conftest import postgres_sql
+
+pytestmark = pytest.mark.integration
+
+CPF = "529.982.247-25"
+REF = "Documento:abc"
+
+
+class _Agente:
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=f"O informe do titular {CPF} foi encontrado.",
+                claims=[
+                    ClaimOut(
+                        texto="Informe encontrado.",
+                        citacoes=[REF],
+                        natureza="fato_grafo",
+                        origem="codigo",
+                    )
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto=f"Titular {CPF}, 2025")],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+@pytest.fixture
+def app(postgres_isolado: Settings) -> FastAPI:
+    migrate.upgrade(postgres_isolado)
+    return create_app(
+        postgres_isolado, answer_agent=_Agente(), chat_memory=NoMemory(), chat_audit=NoAudit()
+    )
+
+
+@pytest.fixture
+def logado(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(liberar_sessao(app)) as client:
+        yield client
+
+
+def _anonimo(app: FastAPI, cliente: TestClient, caminho: str) -> Any:
+    """GET SEM sessão: tira os overrides (o cliente não tem cookie) e os devolve.
+
+    O mesmo cliente, e não um segundo TestClient: outro lifespan trocaria os pools da app."""
+    app.dependency_overrides.clear()
+    try:
+        return cliente.get(caminho)
+    finally:
+        liberar_sessao(app)
+
+
+def _publico(app: FastAPI, cliente: TestClient, token: str) -> Any:
+    return _anonimo(app, cliente, f"/v1/compartilhados/{token}")
+
+
+def _conversa(logado: TestClient) -> str:
+    resposta = logado.post("/v1/chat", json={"question": f"cadê o informe do {CPF}?"})
+    conversa: str = resposta.headers["x-conversation-id"]
+    return conversa
+
+
+def test_link_publico_congelado_sem_cpf_e_sem_internos(app: FastAPI, logado: TestClient) -> None:
+    conversa = _conversa(logado)
+
+    link = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()
+    de_novo = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()
+    logado.post("/v1/chat", json={"question": "mais uma", "conversation_id": conversa})
+    publico = _publico(app, logado, link["token"])
+
+    assert len(link["token"]) == 43
+    assert de_novo == link  # um link ativo por conversa
+    assert publico.status_code == 200
+    assert publico.headers["cache-control"] == "no-store"
+    assert "noindex" in publico.headers["x-robots-tag"]
+    corpo = publico.json()
+    assert [m["papel"] for m in corpo["mensagens"]] == ["user", "assistant"]  # congelado
+    texto = publico.text
+    for proibido in (CPF, "52998224725", "<cpf:", "request_id", "cypher", "usage", "verification"):
+        assert proibido not in texto
+    assert "[CPF]" in corpo["mensagens"][1]["conteudo"]
+    assert corpo["mensagens"][1]["citacoes"] == [
+        {"ref": REF, "label": "Documento", "texto": "Titular [CPF], 2025", "status": None}
+    ]
+    detalhe = logado.get(f"/v1/conversas/{conversa}").json()
+    assert detalhe["compartilhada"] is True
+    assert detalhe["compartilhamento"]["token"] == link["token"]
+
+
+def test_revogar_e_compartilhar_de_novo_troca_o_token(app: FastAPI, logado: TestClient) -> None:
+    conversa = _conversa(logado)
+    antigo = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+
+    assert logado.delete(f"/v1/conversas/{conversa}/compartilhar").status_code == 204
+    revogado = _publico(app, logado, antigo)
+    novo = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+
+    assert revogado.status_code == 404
+    assert revogado.json()["error"]["code"] == "compartilhamento_nao_encontrado"
+    assert novo != antigo
+    assert _publico(app, logado, novo).status_code == 200
+    assert _publico(app, logado, antigo).status_code == 404
+
+
+def test_conversa_excluida_derruba_o_link_e_restaurar_devolve(
+    app: FastAPI, logado: TestClient
+) -> None:
+    conversa = _conversa(logado)
+    token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+
+    logado.delete(f"/v1/conversas/{conversa}")
+    assert _publico(app, logado, token).status_code == 404
+    logado.post(f"/v1/conversas/{conversa}/restaurar")
+    assert _publico(app, logado, token).status_code == 200
+
+
+def test_token_malformado_ou_conversa_inexistente_e_404(
+    app: FastAPI, logado: TestClient, postgres_isolado: Settings
+) -> None:
+    # Controle: no mesmo contexto anônimo, uma rota protegida pede sessão.
+    assert _anonimo(app, logado, "/v1/conversas").status_code == 401
+    assert _publico(app, logado, "curto").status_code == 404
+    assert _publico(app, logado, "x" * 43).status_code == 404
+    assert logado.post(f"/v1/conversas/{'a' * 32}/compartilhar").status_code == 404
+    assert logado.delete(f"/v1/conversas/{'a' * 32}/compartilhar").status_code == 404
+    assert postgres_sql(postgres_isolado, "SELECT count(*) FROM compartilhamentos") == [(0,)]

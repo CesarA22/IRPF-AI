@@ -14,9 +14,9 @@ from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.api.session import exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
 
-# Rotas /v1 abertas de propósito, por (método, caminho). O link compartilhado público (#59,
-# parte 3) entra aqui quando existir, e só ele.
-V1_ABERTAS = {("POST", "/v1/sessao")}
+# Rotas /v1 abertas de propósito, por (método, caminho): o login e o link compartilhado
+# público (#59, parte 3). Nada mais.
+V1_ABERTAS = {("POST", "/v1/sessao"), ("GET", "/v1/compartilhados/{token}")}
 SEGUROS = {"GET", "HEAD", "OPTIONS"}
 
 

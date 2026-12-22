@@ -242,3 +242,37 @@ async def restaurar(
     if linha is None:
         raise _nao_encontrada()
     return ConversaResumo(**_resumo(linha))
+
+
+class LinkCompartilhado(BaseModel):
+    token: str = Field(description="Vai na URL pública que o web monta (/c/{token}).")
+    criado_em: datetime
+
+
+@router.post(
+    "/conversas/{conversa_id}/compartilhar",
+    summary="Criar (ou obter) o link público somente leitura",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def compartilhar(
+    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> LinkCompartilhado:
+    """Um link ativo por conversa; repetir devolve o mesmo. O conteúdo fica congelado no
+    momento do compartilhar: para atualizar, revogar e compartilhar de novo."""
+    link = await repo.compartilhar(db, conversa_id)
+    if link is None:
+        raise _nao_encontrada()
+    return LinkCompartilhado(token=link.token, criado_em=link.criado_em)
+
+
+@router.delete(
+    "/conversas/{conversa_id}/compartilhar",
+    status_code=204,
+    summary="Revogar o link público",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def revogar(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> None:
+    if not await repo.revogar(db, conversa_id):
+        raise _nao_encontrada()
