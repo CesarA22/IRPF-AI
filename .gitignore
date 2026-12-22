@@ -240,6 +240,8 @@ Neo4j-*.txt
 # Dados brutos, cache e saídas
 data/raw/
 data/cache/
+# derivado do material interno do escritório (ex.: pastas 5.x): só vai para o grafo
+data/seed-privado/
 data/out/
 data/tmp/
 

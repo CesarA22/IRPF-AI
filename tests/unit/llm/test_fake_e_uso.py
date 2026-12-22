@@ -152,3 +152,15 @@ def test_prompts_do_repositorio_carregam() -> None:
         nome, versao = rel.name.removesuffix(".yaml").rsplit(".", 1)
         prompt_id = ".".join([*rel.parent.parts, nome])
         assert load_prompt(prompt_id, versao, prompts_dir=raiz).version == versao
+
+
+async def test_fake_registra_o_reasoning_effort(prompt: PromptRef) -> None:
+    class Saida(BaseModel):
+        nome: str
+
+    fake = FakeLLMGateway({"teste.extrair": {"nome": "a"}})
+
+    await fake.generate_structured(prompt=prompt, variables={"texto": "b"}, schema=Saida,
+                                   tier="fast", reasoning_effort="none")  # fmt: skip
+
+    assert fake.calls[0].reasoning_effort == "none"

@@ -35,7 +35,14 @@ from irpf_ai.llm.errors import (
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway
 from irpf_ai.llm.gateway import LLMGateway, OpenAIGateway, get_gateway
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt, load_prompt
-from irpf_ai.llm.types import EmbeddingResult, ImageInput, StructuredResult, Tier, Usage
+from irpf_ai.llm.types import (
+    EmbeddingResult,
+    ImageInput,
+    ReasoningEffort,
+    StructuredResult,
+    Tier,
+    Usage,
+)
 from irpf_ai.llm.usage import UsageTracker, estimate_cost, track_usage
 
 __all__ = [
@@ -57,6 +64,7 @@ __all__ = [
     "LLMUnavailableError",
     "OpenAIGateway",
     "PromptRef",
+    "ReasoningEffort",
     "RedisLLMCache",
     "RenderedPrompt",
     "StructuredResult",

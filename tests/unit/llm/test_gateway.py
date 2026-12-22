@@ -705,3 +705,24 @@ def test_erros_tem_mensagem_publica_sem_detalhe_interno() -> None:
     assert LLMQuotaError("detalhe interno").user_message.startswith("O serviço de IA")
     assert LLMQuotaError.public_code == "ia_indisponivel"
     assert LLMTimeoutError("x").public_code == "ia_erro"
+
+
+# ---------------------------------------------------------------------- reasoning effort
+
+
+async def test_reasoning_effort_vai_para_a_requisicao_e_para_a_chave_de_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [response_ok({"nome": "a", "valor": 1}) for _ in range(3)]
+
+    await gerar(gateway, prompt)
+    await gerar(gateway, prompt, reasoning_effort="none")
+    await gerar(gateway, prompt, reasoning_effort="low")
+    repetida = await gerar(gateway, prompt, reasoning_effort="none")
+
+    corpos = server.bodies()
+    assert "reasoning" not in corpos[0]
+    assert corpos[1]["reasoning"] == {"effort": "none"}
+    assert corpos[2]["reasoning"] == {"effort": "low"}
+    assert len(server.requests) == 3  # cada esforço tem a sua chave; a repetição veio do cache
+    assert repetida.usage.cached is True

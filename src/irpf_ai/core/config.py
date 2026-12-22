@@ -4,9 +4,10 @@
 `SecretStr`, então nunca aparecem em `repr`, logs ou tracebacks por acidente.
 """
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AliasChoices,
@@ -16,8 +17,9 @@ from pydantic import (
     SecretStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AppEnv = Literal["local", "test", "development", "staging", "production"]
 
@@ -82,6 +84,9 @@ class Settings(BaseSettings):
     postgres_max_overflow: int = Field(default=10, ge=0)
     postgres_connect_timeout_s: float = Field(default=5.0, gt=0)
     postgres_command_timeout_s: float = Field(default=15.0, gt=0)
+    # Schema das tabelas do app (search_path de toda conexão). None: o padrão do banco.
+    # Os testes usam um schema exclusivo por execução para não tocar em dados compartilhados.
+    postgres_schema: str | None = Field(default=None, pattern=r"^[a-z_][a-z0-9_]{0,62}$")
 
     # --- /ready: timeout de cada dependência (checadas em paralelo)
     ready_timeout_s: float = Field(default=2.0, gt=0)
@@ -111,6 +116,33 @@ class Settings(BaseSettings):
     # LLM_PRICES='{"<modelo>": {"input": 0.4, "cached_input": 0.1, "output": 1.6}}'
     llm_prices: dict[str, ModelPrice] = Field(default_factory=dict)
 
+    # --- chat (#6): prazos e limites. O agente tem um orçamento menor que o teto da
+    # requisição, para sobrar tempo de emitir a abstenção (ADR 0002, seção 8).
+    chat_timeout_s: float = Field(default=10.0, gt=0)
+    agent_deadline_s: float = Field(default=8.0, gt=0)
+    chat_max_question_chars: int = Field(default=2000, gt=0, le=20000)
+    # Memória de conversa (Redis): últimos N turnos (pergunta e resposta contam 2) e TTL.
+    chat_memory_turns: int = Field(default=10, gt=0, le=100)
+    chat_memory_ttl_s: int = Field(default=24 * 3600, gt=0)
+
+    # --- agente de respostas (#13, ADR 0002). `stub` (abstém sempre, sem grafo) só em local
+    # e test: fora disso, a app não sobe com ele, para nunca responder com o stub sem querer.
+    answer_agent: Literal["real", "stub"] = "real"
+    agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    agent_query_timeout_s: float = Field(default=3.0, gt=0)
+    agent_cache_enabled: bool = True
+    agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
+
+    # --- sessão do usuário único da PoC (#59) e CORS
+    # Sem APP_USER/APP_PASSWORD, o login fica desligado (sempre 401).
+    app_user: str | None = None
+    app_password: SecretStr | None = None
+    session_ttl_s: int = Field(default=12 * 3600, gt=0)  # expiração deslizante
+    login_max_falhas: int = Field(default=5, gt=0)  # por IP, dentro da janela
+    login_janela_s: int = Field(default=60, gt=0)
+    # Origens do serviço `web` (vírgula ou JSON). Vazio: sem CORS (o web faz proxy).
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None
@@ -134,11 +166,46 @@ class Settings(BaseSettings):
             raise ValueError(msg)
         return value
 
+    @model_validator(mode="after")
+    def _stub_so_em_local_ou_teste(self) -> Self:
+        if self.answer_agent == "stub" and self.app_env not in ("local", "test"):
+            msg = "ANSWER_AGENT=stub só é permitido com APP_ENV local ou test"
+            raise ValueError(msg)
+        return self
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _origens(cls, value: object) -> object:
+        if isinstance(value, str):
+            texto = value.strip()
+            if texto.startswith("["):
+                return json.loads(texto)
+            return [origem.strip() for origem in texto.split(",") if origem.strip()]
+        return value
+
+    @model_validator(mode="after")
+    def _prazo_do_agente_cabe_no_timeout(self) -> Self:
+        if self.agent_deadline_s >= self.chat_timeout_s:
+            msg = "AGENT_DEADLINE_S precisa ser menor que CHAT_TIMEOUT_S"
+            raise ValueError(msg)
+        return self
+
     @property
     def use_json_logs(self) -> bool:
         if self.log_json is not None:
             return self.log_json
         return self.app_env != "local"
+
+    @property
+    def postgres_connect_args(self) -> dict[str, object]:
+        """Argumentos de conexão do asyncpg: timeouts e, se houver, o `search_path`."""
+        args: dict[str, object] = {
+            "timeout": self.postgres_connect_timeout_s,
+            "command_timeout": self.postgres_command_timeout_s,
+        }
+        if self.postgres_schema is not None:
+            args["server_settings"] = {"search_path": self.postgres_schema}
+        return args
 
     @property
     def database_url_async(self) -> str:

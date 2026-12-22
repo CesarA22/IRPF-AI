@@ -7,17 +7,30 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from irpf_ai import __version__
+from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.contract import AnswerAgent
+from irpf_ai.agents.stub import StubAnswerAgent
+from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
+from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
-from irpf_ai.api.middleware import RequestContextMiddleware
-from irpf_ai.api.routers import health
+from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from irpf_ai.api.routers import chat, health, sessao
+from irpf_ai.api.routers.chat import CONVERSATION_HEADER
+from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
 from irpf_ai.cache.client import create_redis
+from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
+from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.db.audit import PostgresChatAudit
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
+from irpf_ai.playground.app import montar_playground
 
 log = get_logger(__name__)
 
@@ -30,12 +43,42 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     graph = GraphClient.from_settings(settings)
     app.state.graph = graph
     app.state.redis = create_redis(settings)
+    app.state.sessions = RedisSessionStore(
+        app.state.redis,
+        ttl_s=settings.session_ttl_s,
+        max_falhas=settings.login_max_falhas,
+        janela_s=settings.login_janela_s,
+    )
     app.state.db = create_db_engine(settings)
+    # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
+    agente_real: AgenteRespostas | None = None
+    agente: AnswerAgent | None = app.state.answer_agent
+    if agente is None:
+        if settings.answer_agent == "stub":
+            agente = StubAnswerAgent()
+        else:
+            cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
+            agente = agente_real = AgenteRespostas(graph, settings, cache=cache)
+    app.state.answer_agent = agente
+    log.info("agente_de_respostas", implementacao=type(agente).__name__)
+    memory = app.state.chat_memory or RedisConversationMemory(
+        app.state.redis, max_turns=settings.chat_memory_turns, ttl_s=settings.chat_memory_ttl_s
+    )
+    chave = settings.pseudonimo_key
+    audit = app.state.chat_audit or PostgresChatAudit(
+        app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
+    )
+    app.state.chat = _chat_service(settings, agente, memory, audit)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
         yield
     finally:
+        # Primeiro o chat (auditoria e memória pendentes usam os pools), depois as gravações
+        # de cache do agente que montamos aqui (injetado não tem o que esperar), e os pools.
+        await app.state.chat.aclose()
+        if agente_real is not None:
+            await agente_real.aguardar_segundo_plano()
         await graph.close()
         await app.state.redis.aclose()
         await app.state.db.dispose()
@@ -50,7 +93,27 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
         log.exception("migracoes_no_startup_falharam")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def _chat_service(
+    settings: Settings, agent: AnswerAgent, memory: ConversationMemory, audit: ChatAudit
+) -> ChatService:
+    chave = settings.pseudonimo_key
+    return ChatService(
+        agent,
+        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        memory=memory,
+        audit=audit,
+        timeout_s=settings.chat_timeout_s,
+        agent_deadline_s=settings.agent_deadline_s,
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    answer_agent: AnswerAgent | None = None,
+    chat_memory: ConversationMemory | None = None,
+    chat_audit: ChatAudit | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
         level=settings.log_level,
@@ -63,12 +126,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         description="API da PoC DIRPF (Choaib & Paiva / K&F).",
         lifespan=lifespan,
+        # A documentação padrão é pública; a nossa exige sessão (api/docs.py).
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
     app.state.settings = settings
+    # None: o lifespan monta o agente de ANSWER_AGENT (real por padrão). Testes injetam.
+    app.state.answer_agent = answer_agent
+    # Memória em Redis e auditoria em Postgres por padrão; testes unitários injetam falsas.
+    app.state.chat_memory = chat_memory
+    app.state.chat_audit = chat_audit
 
     install_error_handlers(app)
+    if settings.cors_origins:
+        # Defesa extra: o web chega pelo proxy do Next.js (mesmo site); CORS só para as
+        # origens do serviço web deste ambiente, com cookie.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Content-Type", CSRF_HEADER, REQUEST_ID_HEADER],
+            expose_headers=[CONVERSATION_HEADER, REQUEST_ID_HEADER],
+        )
     app.add_middleware(RequestContextMiddleware)
 
+    instalar_documentacao(app)
     app.include_router(health.router)
-    # Routers de negócio entram sob o prefixo /v1 (ex.: documents, chat).
+    # Routers de negócio entram sob o prefixo /v1.
+    app.include_router(sessao.router)
+    app.include_router(chat.router)
+    # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
+    montar_playground(app, settings)
     return app

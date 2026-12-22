@@ -1,0 +1,189 @@
+"""PDF SINTÉTICO no layout da impressão da Declaração de Ajuste Anual (programa da Receita).
+
+Só para testes: dados inventados, CPFs sintéticos. Paginação com cabeçalho e rodapé
+repetidos, discriminação longa quebrada em várias linhas e totais impressos por ficha (que
+podem ser adulterados para testar a validação).
+"""
+
+from __future__ import annotations
+
+import io
+import textwrap
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from reportlab.pdfgen import canvas
+
+_A4 = (595.0, 842.0)
+
+
+def brl(v: Decimal) -> str:
+    inteiro, centavos = f"{v:.2f}".split(".")
+    sinal = "-" if inteiro.startswith("-") else ""
+    inteiro = inteiro.lstrip("-")
+    grupos = []
+    while inteiro:
+        grupos.insert(0, inteiro[-3:])
+        inteiro = inteiro[:-3]
+    return f"{sinal}{'.'.join(grupos)},{centavos}"
+
+
+@dataclass
+class DeclaracaoSintetica:
+    nome: str = "Contribuinte Sintético"
+    cpf: str = "529.982.247-25"
+    nascimento: str = "01/01/1970"
+    exercicio: int = 2026
+    ano_calendario: int = 2025
+    dependentes: list[tuple[str, str, str, str]] = field(default_factory=list)
+    rendimentos_pj: list[tuple[str, str, list[Decimal]]] = field(default_factory=list)
+    pagamentos: list[tuple[str, str, str, list[Decimal]]] = field(default_factory=list)
+    bens: list[tuple[str, str, str, str, Decimal, Decimal]] = field(default_factory=list)
+    dividas: list[tuple[str, str, Decimal, Decimal, Decimal]] = field(default_factory=list)
+    totais_adulterados: dict[str, list[Decimal]] = field(default_factory=dict)
+    sem_total: set[str] = field(default_factory=set)
+
+    def _total(self, ficha: str, colunas: list[list[Decimal]]) -> list[str]:
+        if ficha in self.sem_total:
+            return []
+        valores = self.totais_adulterados.get(ficha) or [
+            sum(c, Decimal("0")) for c in zip(*colunas, strict=True)
+        ]
+        return ["TOTAL " + " ".join(brl(v) for v in valores)]
+
+    def linhas(self) -> list[str]:
+        ac, ant = self.ano_calendario, self.ano_calendario - 1
+        saida = [
+            "DECLARAÇÃO DE AJUSTE ANUAL",
+            f"EXERCÍCIO {self.exercicio} ANO-CALENDÁRIO {ac}",
+            "IDENTIFICAÇÃO DO CONTRIBUINTE",
+            f"Nome: {self.nome}",
+            f"CPF: {self.cpf}",
+            f"Data de Nascimento: {self.nascimento}",
+        ]
+        if self.dependentes:
+            saida += ["DEPENDENTES", "CÓDIGO RELAÇÃO DATA DE NASCIMENTO CPF"]
+            saida += [f"{c} {r} {n} {cpf}" for c, r, n, cpf in self.dependentes]
+        if self.rendimentos_pj:
+            saida += [
+                "RENDIMENTOS TRIBUTÁVEIS RECEBIDOS DE PESSOA JURÍDICA PELO TITULAR",
+                "NOME DA FONTE PAGADORA CNPJ RENDIMENTOS CONTRIB. PREV. IMPOSTO RETIDO 13º IRRF 13º",
+            ]
+            saida += [f"{f} {c} {' '.join(brl(v) for v in vs)}" for f, c, vs in self.rendimentos_pj]
+            saida += self._total("rendimentos_pj", [vs for _, _, vs in self.rendimentos_pj])
+        if self.pagamentos:
+            saida += [
+                "PAGAMENTOS EFETUADOS",
+                "CÓDIGO NOME DO BENEFICIÁRIO CPF/CNPJ VALOR PAGO PARC. NÃO DEDUTÍVEL",
+            ]
+            saida += [
+                f"{c} {n} {d} {' '.join(brl(v) for v in vs)}" for c, n, d, vs in self.pagamentos
+            ]
+            saida += self._total("pagamentos", [vs for *_, vs in self.pagamentos])
+        if self.bens:
+            saida += [
+                "DECLARAÇÃO DE BENS E DIREITOS",
+                f"GRUPO CÓDIGO DISCRIMINAÇÃO SITUAÇÃO EM 31/12/{ant} SITUAÇÃO EM 31/12/{ac}",
+            ]
+            for g, c, disc, pais, a, b in self.bens:
+                partes = textwrap.wrap(disc, 60) or [""]
+                saida.append(f"{g} {c} {partes[0]} {brl(a)} {brl(b)}")
+                saida += partes[1:]
+                saida.append(f"Localização (País): {pais}")
+            saida += self._total("bens", [[a, b] for *_, a, b in self.bens])
+        if self.dividas:
+            saida += [
+                "DÍVIDAS E ÔNUS REAIS",
+                f"CÓDIGO DISCRIMINAÇÃO SITUAÇÃO EM 31/12/{ant} SITUAÇÃO EM 31/12/{ac} VALOR PAGO",
+            ]
+            for c, disc, a, b, p in self.dividas:
+                partes = textwrap.wrap(disc, 60) or [""]
+                saida.append(f"{c} {partes[0]} {brl(a)} {brl(b)} {brl(p)}")
+                saida += partes[1:]
+            saida += self._total("dividas", [[a, b, p] for _, _, a, b, p in self.dividas])
+        saida.append("RESUMO DA DECLARAÇÃO")
+        return saida
+
+    def pdf(self, linhas_por_pagina: int = 40) -> bytes:
+        linhas = self.linhas()
+        paginas = [
+            linhas[i : i + linhas_por_pagina] for i in range(0, len(linhas), linhas_por_pagina)
+        ]
+        buffer = io.BytesIO()
+        c = canvas.Canvas(buffer, pagesize=_A4)
+        for n, pagina in enumerate(paginas, start=1):
+            c.setFont("Helvetica", 8)
+            c.drawString(40, _A4[1] - 30, "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA")
+            c.drawString(40, _A4[1] - 42, f"NOME: {self.nome} CPF: {self.cpf}")
+            y = _A4[1] - 70
+            for linha in pagina:
+                c.drawString(40, y, linha)
+                y -= 17
+            c.drawString(250, 25, f"Página {n} de {len(paginas)}")
+            c.showPage()
+        c.save()
+        return buffer.getvalue()
+
+
+def completa() -> DeclaracaoSintetica:
+    """Uma declaração com todas as fichas lidas e discriminação longa."""
+    dec = Decimal
+    return DeclaracaoSintetica(
+        dependentes=[("21", "Filho(a) ou enteado(a) até 21 anos", "01/02/2012", "111.444.777-35")],
+        rendimentos_pj=[
+            (
+                "Lúmen Tecnologia Ltda",
+                "11.222.333/0001-81",
+                [
+                    dec("120000.00"),
+                    dec("9000.00"),
+                    dec("18000.50"),
+                    dec("10000.00"),
+                    dec("1200.00"),
+                ],
+            ),
+            (
+                "Vértice Serviços Ltda",
+                "11.444.777/0001-61",
+                [dec("24000.00"), dec("0.00"), dec("360.00"), dec("0.00"), dec("0.00")],
+            ),
+        ],
+        pagamentos=[
+            ("10", "Clínica Santa Aurora", "11.222.333/0001-81", [dec("3200.00"), dec("0.00")])
+        ],
+        bens=[
+            (
+                "01",
+                "11",
+                "Apartamento residencial na Rua Sintética, 100, apto 51, São Paulo/SP, adquirido em 2015 com recursos próprios, matrícula 12345",
+                "105 - BRASIL",
+                dec("850000.00"),
+                dec("850000.00"),
+            ),
+            (
+                "04",
+                "02",
+                "Conta corrente e CDB no Banco Aurora",
+                "105 - BRASIL",
+                dec("62400.00"),
+                dec("78150.40"),
+            ),
+            (
+                "07",
+                "01",
+                "Conta em corretora nos Estados Unidos",
+                "249 - ESTADOS UNIDOS",
+                dec("410000.00"),
+                dec("455300.00"),
+            ),
+        ],
+        dividas=[
+            (
+                "11",
+                "Financiamento imobiliário junto à Austral Crédito, contrato sintético 999",
+                dec("410000.00"),
+                dec("382500.00"),
+                dec("41000.00"),
+            )
+        ],
+    )

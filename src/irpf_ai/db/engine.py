@@ -14,8 +14,5 @@ def create_db_engine(settings: Settings) -> AsyncEngine:
         pool_timeout=settings.postgres_connect_timeout_s,
         # Conexões ociosas são testadas antes do uso (o proxy do Railway derruba ociosas).
         pool_pre_ping=True,
-        connect_args={
-            "timeout": settings.postgres_connect_timeout_s,
-            "command_timeout": settings.postgres_command_timeout_s,
-        },
+        connect_args=settings.postgres_connect_args,
     )

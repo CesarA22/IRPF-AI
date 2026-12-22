@@ -1,0 +1,52 @@
+# Critérios de complexidade do contribuinte (#19), lidos por irpf_ai.checks.complexidade.
+# O escritório itera sobre pesos e critérios. Toda mudança sobe `versao`, que vai para a
+# auditoria de cada resposta do chatbot. Peso 0 deixa o critério fora do score ponderado,
+# mas ele continua disponível no ranking por critério.
+# Ids válidos: os de METRICAS em complexidade.py (cada um tem a sua definição lá).
+# `escala` (opcional): `linear` (valor / máximo, padrão) ou `log` (log10(1 + valor) /
+# log10(1 + máximo)), para métricas de cauda pesada não achatarem os demais dossiês.
+#
+# 2026-12-21.2 (#47, análise do Garimpo com o grafo de development):
+# - jurisdições contam só países estrangeiros (o Brasil não pontua);
+# - jurisdições e itens no exterior medem o mesmo eixo: peso 0,5 + 0,5 = 1;
+# - volume patrimonial em escala log;
+# - operações entre familiares deduplicam o mesmo evento (contraparte, data).
+versao: "2026-12-21.2"
+criterios:
+  - id: n_ativos_passivos
+    nome: "Ativos e passivos"
+    descricao: "Número total de itens de ativo e de passivo do dossiê, contando titular e dependentes."
+    peso: 1.0
+  - id: n_ativos
+    nome: "Ativos"
+    descricao: "Número de itens de ativo do dossiê."
+    peso: 0.0
+  - id: n_passivos
+    nome: "Passivos"
+    descricao: "Número de itens de passivo (dívidas e ônus) do dossiê."
+    peso: 0.0
+  - id: diversidade_tipos
+    nome: "Diversidade de tipos"
+    descricao: "Número de tipos de item distintos (conta, ações, participação, imóvel, exterior...)."
+    peso: 1.0
+  - id: naturezas_fatos
+    nome: "Naturezas de fatos fiscais"
+    descricao: "Número de naturezas distintas de fatos fiscais (rendimentos, DARFs, doações...)."
+    peso: 1.0
+  - id: jurisdicoes
+    nome: "Jurisdições"
+    descricao: "Número de países estrangeiros (fora do Brasil) onde estão os itens do dossiê."
+    peso: 0.5  # eixo exterior, junto com n_itens_exterior
+  - id: n_itens_exterior
+    nome: "Itens no exterior"
+    descricao: "Número de itens mantidos fora do Brasil."
+    peso: 0.5  # eixo exterior, junto com jurisdicoes
+  - id: volume_patrimonial
+    nome: "Volume patrimonial"
+    descricao: "Soma dos saldos dos ativos em 31/12 do ano-calendário, pelo custo declarado, em reais (no score, em escala logarítmica)."
+    peso: 1.0
+    escala: log
+  - id: operacoes_familiares
+    nome: "Operações entre familiares"
+    descricao: "Eventos (fatos fiscais e movimentos) com contraparte que é parente ou está no mesmo dossiê; o mesmo evento registrado duas vezes conta uma."
+    peso: 1.0

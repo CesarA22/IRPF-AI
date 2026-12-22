@@ -1,0 +1,37 @@
+# Grafo 1 (:Normativo) — relação (:TipoItem)-[:EXIGE {grupo, condicao}]->(:TipoDocumento)
+# Primeira versão: tabela 8 da nota técnica. origem=manual, status=aprovado.
+# grupo: documentos do mesmo grupo são alternativos (basta um); grupos diferentes são todos exigidos.
+# condicao: texto da condição; quando presente, a exigência só vale se a condição ocorrer
+# (consultas de completude sem regra própria ignoram exigências condicionais).
+exige:
+  - tipo_item: "TI-CONTA-APLICACAO"
+    documentos:
+      - {tipo_documento: "TD-INFORME-FINANCEIRO", grupo: "G1"}
+      - {tipo_documento: "TD-EXTRATO-BANCARIO", grupo: "G1"}
+  - tipo_item: "TI-ACOES-CUSTODIA"
+    documentos:
+      - {tipo_documento: "TD-POSICAO-CUSTODIA", grupo: "G1"}
+      - {tipo_documento: "TD-INFORME-FINANCEIRO", grupo: "G2"}
+  - tipo_item: "TI-PARTICIPACAO-SOCIETARIA"
+    documentos:
+      - {tipo_documento: "TD-BALANCO-PARTICIPACAO", grupo: "G1"}
+      - {tipo_documento: "TD-ATO-SOCIETARIO", grupo: "G2", condicao: "houve alteração societária no ano"}
+      - {tipo_documento: "TD-ATA-APROVACAO-LUCROS", grupo: "G3", condicao: "houve pagamento de lucros apurados até 2025"}
+  - tipo_item: "TI-IMOVEL"
+    documentos:
+      - {tipo_documento: "TD-ESCRITURA", grupo: "G1"}
+      - {tipo_documento: "TD-MATRICULA", grupo: "G1"}
+      - {tipo_documento: "TD-IPTU", grupo: "G1"}
+  - tipo_item: "TI-EMPRESTIMO-CONCEDIDO"
+    documentos:
+      - {tipo_documento: "TD-CONTRATO-MUTUO", grupo: "G1"}
+  - tipo_item: "TI-APLICACAO-EXTERIOR"
+    documentos:
+      - {tipo_documento: "TD-EXTRATO-EXTERIOR", grupo: "G1"}
+  - tipo_item: "TI-ENTIDADE-CONTROLADA-EXTERIOR"
+    documentos:
+      - {tipo_documento: "TD-DEMONSTRACOES-CONTROLADA", grupo: "G1"}
+  - tipo_item: "TI-DIVIDA-FINANCIAMENTO"
+    documentos:
+      - {tipo_documento: "TD-CONTRATO-FINANCIAMENTO", grupo: "G1"}
+      - {tipo_documento: "TD-EXTRATO-DIVIDA", grupo: "G2"}
