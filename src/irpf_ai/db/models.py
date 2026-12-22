@@ -1,5 +1,7 @@
 """Tabelas do Postgres (SQLAlchemy Core). Mudança aqui exige revisão nova do Alembic."""
 
+from typing import Any
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -18,10 +20,28 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
+
+def _nome_do_check(constraint: Any, table: Any) -> str:
+    """O nome do CHECK sem o prefixo `ck_<tabela>_`, se ele já veio completo (#89).
+
+    Uma migração que passa o nome inteiro (`ck_chat_audit_status_valido`) ganhava o prefixo de
+    novo da convenção: `ck_chat_audit_ck_chat_audit_status_valido`. Os modelos passam o nome
+    curto (`status_valido`), e os dois caminhos chegam ao mesmo nome final.
+
+    Registrada como o token `constraint_name`, no lugar do padrão: o SQLAlchemy só aplica a
+    convenção a um CHECK com nome explícito quando o padrão usa `%(constraint_name)s`. Com um
+    token de outro nome, o callback era ignorado e o modelo ficava com o nome curto puro.
+    """
+    nome = str(constraint.name)
+    prefixo = f"ck_{table.name}_"
+    return nome[len(prefixo) :] if nome.startswith(prefixo) else nome
+
+
 metadata = MetaData(
     naming_convention={
         "ix": "ix_%(table_name)s_%(column_0_name)s",
         "uq": "uq_%(table_name)s_%(column_0_name)s",
+        "constraint_name": _nome_do_check,
         "ck": "ck_%(table_name)s_%(constraint_name)s",
         "pk": "pk_%(table_name)s",
     }
