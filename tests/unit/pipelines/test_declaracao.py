@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from irpf_ai.pipelines.declaracao.parser import dinheiro, extrair
-from tests.unit.pipelines.declaracao_sintetica import brl, completa
+from tests.unit.pipelines.declaracao_sintetica import DeclaracaoSintetica, brl, completa
 
 
 def test_formato_monetario_ida_e_volta() -> None:
@@ -150,3 +152,108 @@ def test_cli_de_calibracao_nao_expoe_dado_pessoal(
     assert saida["por_status"] == {"ok": 1, "revisao": 1}
     for proibido in ("529.982.247-25", "Contribuinte Sint", "Lúmen", "Apartamento"):
         assert proibido not in texto
+
+
+# ------------------------------------------------- review 6450764270 do #72 (Lince)
+
+
+def _com_linhas(sint: DeclaracaoSintetica, troca: Callable[[list[str]], list[str]]) -> bytes:
+    linhas = troca(sint.linhas())
+    sint.linhas = lambda: linhas  # type: ignore[method-assign]
+    return sint.pdf()
+
+
+def test_cpf_de_beneficiario_de_pagamento_e_validado() -> None:
+    sint = completa()
+    sint.pagamentos.append(
+        ("21", "Pessoa sintética", "123.456.789-00", [Decimal("0.00"), Decimal("0.00")])
+    )
+    d = extrair(sint.pdf())
+    assert d.status == "revisao"
+    assert "CPF com dígito verificador inválido" in d.divergencias
+
+
+def test_item_incompleto_nao_vira_continuacao_da_discriminacao() -> None:
+    def bem_sem_um_saldo(linhas: list[str]) -> list[str]:
+        i = linhas.index("Localização (País): 249 - ESTADOS UNIDOS")
+        return [*linhas[: i + 1], "02 01 Bem incompleto 0,00", *linhas[i + 1 :]]
+
+    def divida_sem_valor_pago(linhas: list[str]) -> list[str]:
+        i = next(n for n, x in enumerate(linhas) if x.startswith("11 Financiamento"))
+        return [*linhas[: i + 1], "12 Dívida incompleta 0,00 0,00", *linhas[i + 1 :]]
+
+    for troca in (bem_sem_um_saldo, divida_sem_valor_pago):
+        d = extrair(_com_linhas(completa(), troca))
+        assert d.status == "revisao", troca.__name__
+        assert d.linhas_nao_lidas, troca.__name__
+    # a discriminação em várias linhas continua aceita (regressão)
+    assert extrair(completa().pdf()).bens[0].discriminacao.endswith("matrícula 12345")
+
+
+def test_titulo_desconhecido_depois_da_identificacao() -> None:
+    def outros(linhas: list[str]) -> list[str]:
+        i = linhas.index("Data de Nascimento: 01/01/1970")
+        return [
+            *linhas[: i + 1],
+            "RENDIMENTOS (OUTROS)",
+            "Aluguel sintético 1.234,56",
+            *linhas[i + 1 :],
+        ]
+
+    d = extrair(_com_linhas(completa(), outros))
+    assert d.status == "revisao"
+    assert d.linhas_nao_lidas.get("fora_de_ficha") == 1
+
+
+def test_valor_na_identificacao_vai_para_revisao() -> None:
+    def valor(linhas: list[str]) -> list[str]:
+        i = linhas.index("Data de Nascimento: 01/01/1970")
+        return [*linhas[: i + 1], "Rendimento sem título 9.999,99", *linhas[i + 1 :]]
+
+    d = extrair(_com_linhas(completa(), valor))
+    assert d.status == "revisao"
+    assert d.linhas_nao_lidas.get("identificacao") == 1
+
+
+def test_pdf_textual_sem_ficha_reconhecida_nao_e_ok() -> None:
+    sint = DeclaracaoSintetica()
+    pdf = _com_linhas(sint, lambda _: ["Um documento qualquer", "sem nenhuma ficha da declaração"])
+    d = extrair(pdf)
+    assert d.status == "revisao"
+    assert "nenhuma ficha reconhecida" in d.divergencias
+
+
+def test_dois_totais_na_mesma_ficha_vao_para_revisao() -> None:
+    def total_duplo(linhas: list[str]) -> list[str]:
+        i = next(n for n, x in enumerate(linhas) if x.startswith("TOTAL 1.322.400,00"))
+        return [*linhas[:i], "TOTAL 1,00", *linhas[i:]]
+
+    d = extrair(_com_linhas(completa(), total_duplo))
+    assert d.status == "revisao"
+    assert "bens: mais de um TOTAL" in d.divergencias
+
+
+def test_divergencia_nao_cita_montantes() -> None:
+    sint = completa()
+    sint.totais_adulterados["bens"] = [Decimal("777.77"), Decimal("888.88")]
+    d = extrair(sint.pdf())
+    assert d.status == "revisao"
+    assert not any(re.search(r"\d,\d{2}|\d\.\d{2}", x) for x in d.divergencias)
+
+
+def test_cli_nao_expoe_caminho_nem_erro_bruto(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from irpf_ai.pipelines.__main__ import main
+
+    pii = "Fulano de Tal 529.982.247-25"
+    with pytest.raises(SystemExit) as erro:
+        main(["declaracoes", "--pasta", str(tmp_path / pii)])
+    assert pii not in str(erro.value)
+    pasta = tmp_path / pii
+    pasta.mkdir()
+    (pasta / f"{pii}.pdf").write_bytes(b"isto nao e um pdf")
+    assert main(["declaracoes", "--pasta", str(pasta)]) == 0
+    saida = capsys.readouterr()
+    assert '"erro_leitura"' in saida.out
+    assert pii not in saida.out + saida.err

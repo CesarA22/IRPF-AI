@@ -35,7 +35,7 @@ FICHAS: dict[Ficha, re.Pattern[str]] = {
     "dividas": re.compile(r"^D[IÍ]VIDAS E [OÔ]NUS REAIS$"),
 }
 # Qualquer outro título em maiúsculas encerra a ficha corrente (fichas ainda não lidas).
-_OUTRO_TITULO = re.compile(r"^[A-ZÁÉÍÓÚÂÊÔÃÕÇ /,-]{12,}$")
+_OUTRO_TITULO = re.compile(r"^(?=.*[A-Z]{4})[A-ZÁÉÍÓÚÂÊÔÃÕÇ /,()º.-]{12,}$")
 # Cabeçalho e rodapé que se repetem em toda página.
 _IGNORAR = re.compile(
     r"^(P[aá]gina \d+ de \d+|NOME: .* CPF: .*|IMPOSTO SOBRE A RENDA - PESSOA F[IÍ]SICA)$"
@@ -61,6 +61,8 @@ _PAGAMENTO = re.compile(rf"^(\d{{2}})\s+(.+?)\s+({_CPF}|{_CNPJ})\s+((?:{_DINHEIR
 _BEM = re.compile(rf"^(\d{{2}})\s+(\d{{2}})\s+(.*?)\s*({_DINHEIRO})\s+({_DINHEIRO})$")
 _DIVIDA = re.compile(rf"^(\d{{2}})\s+(.*?)\s*({_DINHEIRO})\s+({_DINHEIRO})\s+({_DINHEIRO})$")
 _PAIS = re.compile(r"^Localiza[cç][aã]o \(Pa[ií]s\):\s*(\d{3})\s*-\s*(.+)$")
+_PREFIXO_ITEM = {"bens": re.compile(r"^\d{2}\s+\d{2}\b"), "dividas": re.compile(r"^\d{2}\b")}
+_TERMINA_EM_VALOR = re.compile(rf"{_DINHEIRO}$")
 _TOTAL = re.compile(rf"^TOTAL\s+((?:{_DINHEIRO}\s*)+)$")
 
 
@@ -187,6 +189,8 @@ def _ler_ficha(d: DeclaracaoExtraida, ficha: Ficha, linhas: list[Linha]) -> None
         if _COLUNAS.match(t):
             continue
         if m := _TOTAL.match(t):
+            if ficha in d.totais:  # qual total vale é ambíguo: revisão
+                d.divergencias.append(f"{ficha}: mais de um TOTAL")
             d.totais[ficha] = _valores(m.group(1))
             continue
         if ficha == "identificacao":
@@ -194,6 +198,8 @@ def _ler_ficha(d: DeclaracaoExtraida, ficha: Ficha, linhas: list[Linha]) -> None
                 d.cpf = m.group(1)
             elif m := _ID_NASC.match(t):
                 d.nascimento = m.group(1)
+            elif re.search(rf"{_DINHEIRO}|{_CNPJ}", t):
+                nao_lidas += 1  # dado financeiro não esperado na identificação
             continue  # demais campos cadastrais não são lidos (e nunca registrados)
         if ficha == "dependentes" and (m := _DEPENDENTE.match(t)):
             d.dependentes.append(Dependente(m[1], m[2], m[3], m[4], linha.pagina))
@@ -212,7 +218,12 @@ def _ler_ficha(d: DeclaracaoExtraida, ficha: Ficha, linhas: list[Linha]) -> None
             d.dividas.append(Divida(m[1], m[2], ant, atu, pago, linha.pagina))
         elif ficha == "bens" and d.bens and (m := _PAIS.match(t)):
             d.bens[-1].pais_codigo, d.bens[-1].pais_nome = m[1], m[2].strip()
-        elif ficha in ("bens", "dividas") and (d.bens if ficha == "bens" else d.dividas):
+        elif (
+            ficha in ("bens", "dividas")
+            and (d.bens if ficha == "bens" else d.dividas)
+            and not _PREFIXO_ITEM[ficha].match(t)
+            and not _TERMINA_EM_VALOR.search(t)
+        ):
             alvo = d.bens[-1] if ficha == "bens" else d.dividas[-1]
             alvo.discriminacao = f"{alvo.discriminacao} {t}".strip()  # discriminação continua
         else:
@@ -253,12 +264,11 @@ def validar(d: DeclaracaoExtraida) -> None:
         for campo, impresso in zip(campos, total, strict=True):
             soma = sum((getattr(i, campo) for i in itens), Decimal("0"))
             if soma != impresso:
-                d.divergencias.append(
-                    f"{ficha}.{campo}: soma dos itens {soma} difere do total impresso {impresso}"
-                )
+                d.divergencias.append(f"{ficha}.{campo}: soma dos itens difere do total impresso")
     if d.linhas_nao_lidas:
         d.divergencias.append(f"linhas não lidas: {d.linhas_nao_lidas}")
-    for cpf in [d.cpf, *(x.cpf for x in d.dependentes)]:
+    cpfs_pagamento = [p.documento for p in d.pagamentos if re.fullmatch(_CPF, p.documento)]
+    for cpf in [d.cpf, *(x.cpf for x in d.dependentes), *cpfs_pagamento]:
         if cpf is not None and not cpf_valido(cpf):
             d.divergencias.append("CPF com dígito verificador inválido")  # valor nunca citado
     if d.divergencias:
@@ -275,7 +285,10 @@ def extrair(pdf: bytes) -> DeclaracaoExtraida:
         if m := _EXERCICIO.search(linha.texto):
             d.exercicio, d.ano_calendario = int(m[1]), int(m[2])
             break
-    for ficha, grupo in _por_ficha(linhas).items():
+    grupos = _por_ficha(linhas)
+    if not any(f is not None for f in grupos):
+        d.divergencias.append("nenhuma ficha reconhecida")
+    for ficha, grupo in grupos.items():
         if ficha is not None:
             _ler_ficha(d, ficha, grupo)
         else:  # título não reconhecido não pode descartar dados em silêncio

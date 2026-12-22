@@ -217,11 +217,27 @@ def _etapa_declaracoes(args: argparse.Namespace) -> dict[str, Any]:
     texto da declaração na saída.
     """
     if not args.pasta.is_dir():
-        raise SystemExit(f"pasta inexistente: {args.pasta}")
-    resultados = []
-    for arquivo in sorted(args.pasta.glob("*.pdf")):
-        dados = arquivo.read_bytes()
-        d = declaracao.extrair(dados)
+        raise SystemExit("pasta de declarações inexistente")  # o caminho pode trazer PII
+    resultados: list[dict[str, Any]] = []
+    for n, arquivo in enumerate(sorted(args.pasta.glob("*.pdf")), start=1):
+        try:
+            dados = arquivo.read_bytes()
+        except OSError as e:
+            resultados.append(
+                {"arquivo": f"#{n}", "status": "erro_leitura", "erro": type(e).__name__}
+            )
+            continue
+        try:
+            d = declaracao.extrair(dados)
+        except Exception as e:  # PDF corrompido etc.: só o tipo, nunca a mensagem
+            resultados.append(
+                {
+                    "arquivo_sha256": sha256_bytes(dados)[:16],
+                    "status": "erro_leitura",
+                    "erro": type(e).__name__,
+                }
+            )
+            continue
         resultados.append(
             {
                 "arquivo_sha256": sha256_bytes(dados)[:16],
