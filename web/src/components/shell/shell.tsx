@@ -2,15 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
 import { focarNoDialogo } from "@/lib/foco";
 import { useAtalho } from "@/lib/hooks/use-atalho";
+import { useMedia } from "@/lib/hooks/use-media";
 import { BarraLateral } from "./barra-lateral";
 import { ContextoDoShell } from "./contexto";
 
 const CHAVE = "irpf:lateral";
 const EVENTO = "irpf:lateral";
+/** A partir daqui (breakpoint `lg`) a barra lateral é fixa; abaixo, é a gaveta. */
+const TELA_LARGA = "(min-width: 64rem)";
 
 function assinarPreferencia(avisar: () => void) {
   window.addEventListener(EVENTO, avisar);
@@ -35,6 +38,18 @@ export function Shell({ children }: { children: ReactNode }) {
   const lateralAberta = useSyncExternalStore(assinarPreferencia, lerPreferencia, () => true);
   const [menuAberto, setMenuAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
+  const telaLarga = useMedia(TELA_LARGA, true);
+
+  // A gaveta não existe na tela larga. Se a janela alarga com ela aberta, fecha de vez: um diálogo
+  // aberto e escondido por CSS deixaria a página inteira bloqueada, sem nada visível para fechar.
+  useEffect(() => {
+    const larga = window.matchMedia(TELA_LARGA);
+    const aoMudar = () => {
+      if (larga.matches) setMenuAberto(false);
+    };
+    larga.addEventListener("change", aoMudar);
+    return () => larga.removeEventListener("change", aoMudar);
+  }, []);
 
   const alternarLateral = useCallback(() => {
     try {
@@ -54,7 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
   });
   useAtalho({ tecla: "k", ctrl: true }, () => {
     // A busca mora na barra lateral: abre a barra (ou a gaveta) antes de focar o campo.
-    if (window.matchMedia("(min-width: 64rem)").matches) {
+    if (window.matchMedia(TELA_LARGA).matches) {
       if (!lerPreferencia()) alternarLateral();
     } else {
       setMenuAberto(true);
@@ -92,7 +107,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <Dialog.Root open={menuAberto} onOpenChange={setMenuAberto}>
+        <Dialog.Root open={menuAberto && !telaLarga} onOpenChange={setMenuAberto}>
           <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in lg:hidden" />
             <Dialog.Content
