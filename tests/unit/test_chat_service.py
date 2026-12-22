@@ -16,6 +16,7 @@ from irpf_ai.agents.contract import (
     DoneEvent,
     ErrorEvent,
     StatusEvent,
+    TitleEvent,
     TokenEvent,
     Turn,
 )
@@ -112,12 +113,16 @@ def _servico(
     )
 
 
-async def _coletar(servico: ChatService, pergunta: str = "quais ativos?") -> list[AgentEvent]:
+async def _coletar(
+    servico: ChatService, pergunta: str = "quais ativos?", *, com_titulo: bool = False
+) -> list[AgentEvent]:
+    """Eventos do stream. Sem `com_titulo`, tira o `title` provisório que abre todo 1º turno
+    (os testes daqui são de outros comportamentos; o título tem testes próprios)."""
     eventos = [
         e async for e in servico.stream(pergunta, conversation_id="conv-0001", request_id="req-1")
     ]
     await servico.aclose()
-    return eventos
+    return eventos if com_titulo else [e for e in eventos if not isinstance(e, TitleEvent)]
 
 
 async def test_fluxo_feliz_repassa_os_eventos_e_grava_depois() -> None:
@@ -214,6 +219,7 @@ async def test_desconexao_fecha_o_agente_e_registra() -> None:
     servico = _servico(agente, auditoria=auditoria)
 
     stream = servico.stream("pergunta", conversation_id="conv-0001", request_id="req-1")
+    assert (await anext(stream)).type == "title"  # o provisório abre o 1º turno
     assert (await anext(stream)).type == "status"
     await stream.aclose()  # o cliente foi embora no meio
     await servico.aclose()
@@ -303,8 +309,10 @@ async def test_envio_lento_seguido_de_evento_imediato_respeita_o_prazo() -> None
 
     recebidos: list[AgentEvent] = []
     async for evento in servico.stream("p", conversation_id="conv-0001", request_id="req-1"):
+        if isinstance(evento, TitleEvent):
+            continue
         recebidos.append(evento)
-        await asyncio.sleep(0.16)  # o "envio" do primeiro evento passa do teto
+        await asyncio.sleep(0.16)  # o "envio" do primeiro evento do agente passa do teto
     await servico.aclose()
 
     assert [e.type for e in recebidos] == ["status", "error"]
@@ -483,3 +491,147 @@ async def test_prazo_estourado_grava_erro_e_desconexao_grava_interrompida() -> N
     await stream.aclose()  # o cliente foi embora no meio
     await servico.aclose()
     assert conversas.concluidos == [("interrompida", None, False)]
+
+
+# ------------------------------------------------- título da conversa (#60)
+
+
+class _Titulador:
+    def __init__(self, *, novo: str | None = "Ativos no exterior", espera_s: float = 0.0) -> None:
+        self.novo = novo
+        self.espera_s = espera_s
+        self.gerados: list[tuple[list[str], str | None]] = []
+
+    def provisorio(self, pergunta: str) -> Any:
+        from irpf_ai.agents.titulo import Titulo
+
+        return Titulo(texto="Título provisório", provisorio=True, origem="regra")
+
+    async def gerar(self, perguntas: Sequence[str], atual: Any) -> Any:
+        from irpf_ai.agents.titulo import Titulo
+
+        self.gerados.append((list(perguntas), atual.texto if atual else None))
+        await asyncio.sleep(self.espera_s)
+        return Titulo(texto=self.novo, provisorio=False, origem="llm") if self.novo else None
+
+
+class _ConversasComTitulo(_Conversas):
+    def __init__(self, *, numero: int = 1, origem: str = "provisorio") -> None:
+        super().__init__()
+        self.numero, self.origem = numero, origem
+        self.titulos: list[tuple[str, str]] = []
+
+    async def abrir(self, **kwargs: Any) -> Any:
+        from irpf_ai.db.conversas import Abertura
+
+        return Abertura(
+            numero=self.numero,
+            perguntas=[f"p{i}" for i in range(1, self.numero)] + [kwargs["pergunta"]],
+            titulo=kwargs["titulo_provisorio"] if self.numero == 1 else "Título atual",
+            titulo_origem=self.origem,
+            resultado=None,
+        )
+
+    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+        self.titulos.append((titulo, origem))
+        return True
+
+
+def _servico_titulo(
+    agente: object, conversas: _ConversasComTitulo, titulador: _Titulador
+) -> ChatService:
+    return ChatService(
+        agente,  # type: ignore[arg-type]
+        sanitize=lambda texto: texto,
+        memory=NoMemory(),
+        audit=NoAudit(),
+        timeout_s=5,
+        agent_deadline_s=4,
+        conversas=conversas,  # type: ignore[arg-type]
+        titulador=titulador,  # type: ignore[arg-type]
+    )
+
+
+def _titulos(eventos: list[AgentEvent]) -> list[tuple[str, bool]]:
+    return [(e.title, e.provisional) for e in eventos if isinstance(e, TitleEvent)]
+
+
+@pytest.mark.parametrize(
+    "final", [DONE, ErrorEvent(code="fora_do_ar", message="x")], ids=["done", "error"]
+)
+async def test_primeiro_turno_abre_com_o_provisorio_e_definitivo_antes_do_final(
+    final: AgentEvent,
+) -> None:
+    conversas, titulador = _ConversasComTitulo(), _Titulador()
+    agente = _Agente([StatusEvent(stage="roteando"), final], espera_s=0.05)
+
+    eventos = await _coletar(_servico_titulo(agente, conversas, titulador), com_titulo=True)
+
+    assert isinstance(eventos[0], TitleEvent)
+    assert (eventos[0].title, eventos[0].provisional, eventos[0].source) == (
+        "Título provisório",
+        True,
+        "regra",
+    )
+    assert _titulos(eventos) == [("Título provisório", True), ("Ativos no exterior", False)]
+    posicao_definitivo = next(
+        i for i, e in enumerate(eventos) if isinstance(e, TitleEvent) and not e.provisional
+    )
+    assert posicao_definitivo == len(eventos) - 2  # logo antes do evento final, nunca depois
+    assert conversas.titulos == [("Ativos no exterior", "automatico")]
+
+
+async def test_definitivo_atrasado_so_e_gravado_depois_sem_evento() -> None:
+    conversas, titulador = _ConversasComTitulo(), _Titulador(espera_s=0.2)
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([DONE]), conversas, titulador), com_titulo=True
+    )
+
+    assert _titulos(eventos) == [("Título provisório", True)]  # (c) acerto de cache: só ele
+    assert conversas.titulos == [("Ativos no exterior", "automatico")]  # gravado no aclose
+
+
+async def test_terceiro_turno_reavalia_e_none_nao_emite_nem_grava() -> None:
+    conversas, titulador = _ConversasComTitulo(numero=3), _Titulador(novo=None)
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([DONE]), conversas, titulador), com_titulo=True
+    )
+
+    assert _titulos(eventos) == []
+    assert titulador.gerados == [(["p1", "p2", "quais ativos?"], "Título atual")]
+    assert conversas.titulos == []
+
+
+async def test_segundo_turno_nao_gera_titulo() -> None:
+    conversas, titulador = _ConversasComTitulo(numero=2), _Titulador()
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([DONE]), conversas, titulador), com_titulo=True
+    )
+
+    assert _titulos(eventos) == []
+    assert titulador.gerados == []
+
+
+async def test_titulo_manual_nunca_e_tocado() -> None:
+    conversas, titulador = _ConversasComTitulo(numero=1, origem="manual"), _Titulador()
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([DONE]), conversas, titulador), com_titulo=True
+    )
+
+    assert _titulos(eventos) == []
+    assert titulador.gerados == []
+
+
+async def test_title_vindo_do_agente_e_descartado() -> None:
+    falso = TitleEvent(title="do agente", provisional=False, source="llm")
+    conversas = _ConversasComTitulo(numero=2)
+
+    eventos = await _coletar(
+        _servico_titulo(_Agente([falso, DONE]), conversas, _Titulador()), com_titulo=True
+    )
+
+    assert eventos == [DONE]

@@ -29,9 +29,11 @@ class FeedbackRecord:
 
 def comentario_seguro(comentario: str | None, chave: SecretStr) -> str | None:
     """Pseudonimiza e só depois corta: cortar antes poderia deixar um CPF pela metade."""
-    if comentario is None or not comentario.strip():
+    # U+0000 (texto colado) não cabe em TEXT do Postgres: sairia sem linha de feedback.
+    texto = (comentario or "").replace("\x00", "").strip()
+    if not texto:
         return None
-    return pseudonimizar_texto(comentario.strip(), chave)[:MAX_COMENTARIO]
+    return pseudonimizar_texto(texto, chave)[:MAX_COMENTARIO]
 
 
 async def gravar_feedback(

@@ -1,6 +1,7 @@
 """O /v1/chat grava os turnos nas conversas (#59): Postgres real, schema exclusivo."""
 
 import json
+import time
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -95,8 +96,10 @@ def test_primeiro_turno_cria_a_conversa_e_grava_as_duas_mensagens(
     detalhe = client.get(f"/v1/conversas/{conversa}").json()
 
     assert detalhe["titulo_origem"] == "provisorio"
-    # Corte em palavra inteira: o pseudônimo (uma palavra longa) fica fora do título.
-    assert detalhe["titulo"] == "Quais ativos do..."
+    # Título provisório da regra do #60 (sem LLM nos testes): sem CPF e sem pseudônimo.
+    assert detalhe["titulo"]
+    assert CPF not in detalhe["titulo"]
+    assert "<cpf:" not in detalhe["titulo"]
     user, assistant = detalhe["mensagens"]
     assert (user["papel"], user["estado"]) == ("user", "respondida")
     assert user["turno_id"] == assistant["turno_id"] == resposta.headers["x-turno-id"]
@@ -192,3 +195,52 @@ def test_turno_pendente_da_409_e_vencido_e_retomado(
     retomado = client.post("/v1/chat", json=corpo)
     assert retomado.status_code == 200
     assert _eventos(retomado)[-1][0] == "done"
+
+
+class _Titulador:
+    def provisorio(self, pergunta: str) -> Any:
+        from irpf_ai.agents.titulo import Titulo
+
+        return Titulo(texto="Pergunta sobre ativos", provisorio=True, origem="regra")
+
+    async def gerar(self, perguntas: Any, atual: Any) -> Any:
+        from irpf_ai.agents.titulo import Titulo
+
+        return Titulo(texto="Ativos do titular", provisorio=False, origem="llm")
+
+
+def test_titulo_automatico_e_gravado_e_manual_nao_e_sobrescrito(
+    banco: Settings, agente: _Agente
+) -> None:
+    app = create_app(
+        banco,
+        answer_agent=agente,
+        chat_memory=NoMemory(),
+        chat_audit=NoAudit(),
+        chat_titulador=_Titulador(),
+    )
+    with TestClient(liberar_sessao(app)) as client:
+        resposta = client.post("/v1/chat", json={"question": "quais ativos?"})
+        conversa = resposta.headers["x-conversation-id"]
+        titulos = [d for nome, d in _eventos(resposta) if nome == "title"]
+        assert titulos[0] == {
+            "type": "title",
+            "title": "Pergunta sobre ativos",
+            "provisional": True,
+            "source": "regra",
+        }
+        # O definitivo pode ficar pronto só depois do done: aí é gravado em segundo plano e o
+        # cliente o vê ao reler a conversa (como o web faz depois de cada done).
+        limite = time.monotonic() + 5
+        titulo = client.get(f"/v1/conversas/{conversa}").json()["titulo"]
+        while titulo != "Ativos do titular" and time.monotonic() < limite:
+            time.sleep(0.05)
+            titulo = client.get(f"/v1/conversas/{conversa}").json()["titulo"]
+        assert titulo == "Ativos do titular"
+
+        client.patch(f"/v1/conversas/{conversa}", json={"titulo": "Meu título"})
+        for pergunta in ("segunda", "terceira"):  # o 3º turno reavalia, mas manual fica
+            client.post("/v1/chat", json={"question": pergunta, "conversation_id": conversa})
+        detalhe = client.get(f"/v1/conversas/{conversa}").json()
+
+    assert (detalhe["titulo"], detalhe["titulo_origem"]) == ("Meu título", "manual")

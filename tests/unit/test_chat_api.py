@@ -77,7 +77,8 @@ def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -
     assert len(response.headers["x-turno-id"]) == 32
     assert re.fullmatch(r"[0-9a-f]{32}", response.headers["x-conversation-id"])
     eventos = _eventos_sse(response.text)
-    assert [nome for nome, _ in eventos] == ["status", "verification", "token", "done"]
+    assert [nome for nome, _ in eventos] == ["title", "status", "verification", "token", "done"]
+    assert eventos[0][1]["provisional"] is True
     for nome, dados in eventos:
         assert dados["type"] == nome
         AGENT_EVENT_ADAPTER.validate_python(dados)  # cada frame é um evento do contrato
@@ -196,7 +197,8 @@ async def test_desconexao_do_cliente_cancela_o_agente() -> None:
 
     assert agente.cancelado.is_set()
     corpos = [m["body"] for m in enviados if m["type"] == "http.response.body" and m["body"]]
-    assert len(corpos) == 1  # só o status saiu antes da desconexão
+    assert corpos[0].startswith(b"event: title")  # o provisório sai antes do agente
+    assert len(corpos) <= 2  # nada do agente depois do status
 
 
 # ------------------------------------------------- revisão do Coruja no PR #43

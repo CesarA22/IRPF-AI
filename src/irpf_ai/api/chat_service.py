@@ -32,10 +32,12 @@ from irpf_ai.agents.contract import (
     CitationsEvent,
     DoneEvent,
     ErrorEvent,
+    TitleEvent,
     TokenEvent,
     Turn,
     VerificationEvent,
 )
+from irpf_ai.agents.titulo import Titulo
 from irpf_ai.core.logging import get_logger
 from irpf_ai.db.conversas import Abertura
 from irpf_ai.llm.errors import LLMQuotaError
@@ -146,6 +148,18 @@ class NoConversas:
         return False
 
 
+class Titulador(Protocol):
+    """Título da conversa (#60). Ver `irpf_ai.agents.titulo.TituladorAgente`."""
+
+    def provisorio(self, pergunta: str) -> Titulo: ...
+
+    async def gerar(self, perguntas: Sequence[str], atual: Titulo | None) -> Titulo | None: ...
+
+
+# Turnos em que o título é (re)avaliado: o 1º e o 3º (se o assunto mudou). Nunca com manual.
+TURNOS_DE_TITULO = frozenset({1, 3})
+
+
 @dataclass(frozen=True, slots=True)
 class TurnoAberto:
     """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele."""
@@ -160,8 +174,10 @@ class TurnoAberto:
     deadline_agente: float  # time.monotonic() do orçamento do agente
 
 
-def titulo_inicial(pergunta: str, limite: int = 60) -> str:
-    """Começo da pergunta, cortado em palavra inteira (o #60 troca por um título melhor)."""
+def titulo_inicial(pergunta: str, limite: int = 57) -> str:
+    """Começo da pergunta, cortado em palavra inteira (cabe nos 60 caracteres do Titulo).
+
+    Usado só quando não há Titulador (o #60 dá um título melhor)."""
     texto = " ".join(pergunta.split())
     if len(texto) <= limite:
         return texto or "Nova conversa"
@@ -248,8 +264,10 @@ class ChatService:
         timeout_s: float,
         agent_deadline_s: float,
         conversas: ConversaStore | None = None,
+        titulador: Titulador | None = None,
     ) -> None:
         self._agent = agent
+        self._titulador = titulador
         self._sanitize = sanitize
         self._memory = memory
         self._audit = audit
@@ -285,7 +303,7 @@ class ChatService:
             abertura = Abertura(
                 numero=1,
                 perguntas=[pergunta],
-                titulo=titulo_inicial(pergunta),
+                titulo=self._titulo_provisorio(pergunta),
                 titulo_origem="provisorio",
                 resultado=None,
             )
@@ -296,7 +314,7 @@ class ChatService:
                 turno_id=turno,
                 pergunta=pergunta,
                 request_id=request_id,
-                titulo_provisorio=titulo_inicial(pergunta),
+                titulo_provisorio=self._titulo_provisorio(pergunta),
             )
         return TurnoAberto(
             conversation_id=conversation_id,
@@ -339,8 +357,12 @@ class ChatService:
         deadline_agente = turno.deadline_agente
         final: AgentEvent | None = None
         status: OutcomeStatus = "error"
+        titulo: asyncio.Task[Titulo | None] | None = None
 
         def concluir() -> None:
+            if titulo is not None:
+                # O definitivo não ficou pronto antes do final: grava quando ficar, sem evento.
+                self._spawn(self._gravar_titulo_depois(turno, titulo))
             resultado = final.result if isinstance(final, DoneEvent) else None
             outcome = ChatOutcome(
                 request_id=request_id,
@@ -354,6 +376,13 @@ class ChatService:
             self._spawn(self._depois(outcome))
 
         try:
+            abertura = turno.abertura
+            if abertura.titulo_origem != "manual":
+                if abertura.numero == 1:
+                    # Primeiro evento do 1º turno: o provisório, antes de qualquer coisa do agente.
+                    yield TitleEvent(title=abertura.titulo, provisional=True, source="regra")
+                if self._titulador is not None and abertura.numero in TURNOS_DE_TITULO:
+                    titulo = asyncio.ensure_future(self._gerar_titulo(turno))
             history = await self._history(conversation_id, limite)
             request = AnswerRequest(
                 question=pergunta,
@@ -368,7 +397,12 @@ class ChatService:
                     evento = await _proximo(eventos, limite)
                     if evento is None:
                         break
+                    if isinstance(evento, TitleEvent):
+                        continue  # título é do ChatService, nunca do agente
                     if isinstance(evento, DoneEvent | ErrorEvent):
+                        if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
+                            yield pronto
+                        titulo = None
                         # Estado final fixado ANTES de emitir: nada depois o substitui.
                         final = evento
                         status = "done" if isinstance(evento, DoneEvent) else "error"
@@ -385,6 +419,9 @@ class ChatService:
             if final is None:
                 final = ERRO_SEM_RESPOSTA
                 await self._concluir_turno(turno, "erro", final.code, None)
+                if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
+                    yield pronto
+                titulo = None
                 yield final
         except (asyncio.CancelledError, GeneratorExit):
             status = "disconnected"  # cliente saiu (ou o servidor está encerrando)
@@ -399,6 +436,9 @@ class ChatService:
                 final = _erro_publico(exc)
                 status = "timeout" if final is ERRO_TEMPO else "error"
                 await self._concluir_turno(turno, "erro", final.code, None)
+                if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
+                    yield pronto
+                titulo = None
                 yield final
         finally:
             concluir()
@@ -418,6 +458,62 @@ class ChatService:
             # Memória fora do ar não derruba o chat: segue sem histórico.
             log.warning("chat_memoria_indisponivel", exc_info=exc)
             return []
+
+    def _titulo_provisorio(self, pergunta: str) -> str:
+        if self._titulador is None:
+            return titulo_inicial(pergunta)
+        try:
+            return self._titulador.provisorio(pergunta).texto
+        except Exception as exc:
+            log.warning("chat_titulo_provisorio_falhou", exc_info=exc)
+            return titulo_inicial(pergunta)
+
+    async def _gerar_titulo(self, turno: TurnoAberto) -> Titulo | None:
+        assert self._titulador is not None  # noqa: S101  # só é agendado com titulador
+        abertura = turno.abertura
+        provisorio = abertura.titulo_origem == "provisorio"
+        try:
+            atual = Titulo(
+                texto=abertura.titulo[:60],
+                provisorio=provisorio,
+                origem="regra" if provisorio else "llm",
+            )
+            return await self._titulador.gerar(abertura.perguntas, atual)
+        except Exception as exc:
+            # Sem título novo (LLM fora, sem crédito, prazo): fica o que está.
+            log.warning("chat_titulo_falhou", exc_info=exc)
+            return None
+
+    async def _titulo_pronto(
+        self, turno: TurnoAberto, tarefa: asyncio.Task[Titulo | None] | None
+    ) -> TitleEvent | None:
+        """O definitivo, se já ficou pronto: grava e devolve o evento (antes do final)."""
+        if tarefa is None or not tarefa.done() or tarefa.cancelled():
+            if tarefa is not None and not tarefa.done():
+                self._spawn(self._gravar_titulo_depois(turno, tarefa))
+            return None
+        novo = tarefa.result()
+        if novo is None or not await self._gravar_titulo(turno, novo):
+            return None
+        return TitleEvent(title=self._sanitize(novo.texto), provisional=False, source="llm")
+
+    async def _gravar_titulo_depois(
+        self, turno: TurnoAberto, tarefa: asyncio.Task[Titulo | None]
+    ) -> None:
+        novo = await tarefa
+        if novo is not None:
+            await self._gravar_titulo(turno, novo)
+
+    async def _gravar_titulo(self, turno: TurnoAberto, novo: Titulo) -> bool:
+        if self._conversas is None:
+            return True
+        try:
+            return await self._conversas.gravar_titulo(
+                turno.conversation_id, novo.texto, "automatico"
+            )
+        except Exception as exc:
+            log.error("chat_titulo_nao_gravado", exc_info=exc)
+            return False
 
     async def _concluir_turno(
         self,
