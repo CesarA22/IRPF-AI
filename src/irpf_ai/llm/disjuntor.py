@@ -1,4 +1,7 @@
-"""Disjuntor da explicação gerada pelo LLM (#14, prioridade da demo de 28/12).
+"""Disjuntor do provedor de LLM (#88), compartilhado pela explicação gerada e pelo título (#100).
+
+Uma instância por processo, montada no app e entregue aos dois: a cota esgotada vista por um
+vale para o outro.
 
 - **Fechado:** chama o LLM. Cota esgotada (ou configuração inválida) abre na hora; N falhas
   SEGUIDAS do provedor (timeout, rate limit, indisponível, requisição) abrem.
@@ -17,9 +20,10 @@ Estado em memória, por processo (a PoC roda uma instância da api por ambiente)
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from irpf_ai.core.logging import get_logger
-from irpf_ai.llm import (
+from irpf_ai.llm.errors import (
     LLMConfigError,
     LLMError,
     LLMQuotaError,
@@ -29,7 +33,10 @@ from irpf_ai.llm import (
     LLMUnavailableError,
 )
 
-log = get_logger("irpf_ai.agents.answer")
+if TYPE_CHECKING:
+    from irpf_ai.core.config import Settings
+
+log = get_logger("irpf_ai.llm")
 
 # Abrem na hora: não adianta tentar de novo antes de alguém agir (crédito, configuração).
 _ABREM_NA_HORA: tuple[type[LLMError], ...] = (LLMQuotaError, LLMConfigError)
@@ -46,6 +53,15 @@ _DO_PROVEDOR: tuple[type[LLMError], ...] = (
 class Bilhete:
     geracao: int
     sonda: bool
+
+
+def disjuntor_do_provedor(settings: "Settings", relogio: Callable[[], float]) -> "Disjuntor":
+    """O disjuntor com a pausa e o limite de falhas configurados (EXPLICACAO_DISJUNTOR_*)."""
+    return Disjuntor(
+        pausa_s=settings.explicacao_disjuntor_s,
+        falhas_para_abrir=settings.explicacao_disjuntor_falhas,
+        relogio=relogio,
+    )
 
 
 class Disjuntor:

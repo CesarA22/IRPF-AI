@@ -77,3 +77,28 @@ def test_explicacao_so_liga_com_a_openai_configurada(settings: Settings) -> None
     desligada = com_openai.model_copy(update={"explicacao_llm": "off"})
     with TestClient(create_app(desligada)) as client:
         assert client.app.state.answer_agent._gateway is None  # type: ignore[attr-defined]
+
+
+def test_disjuntor_compartilhado_e_titulo_llm_independente(settings: Settings) -> None:
+    """#100: o mesmo disjuntor no agente e no título; TITULO_LLM e EXPLICACAO_LLM separados."""
+    from pydantic import SecretStr
+
+    com_openai = settings.model_copy(update={"openai_api_key": SecretStr("sk-teste"),
+                                             "openai_model_fast": "modelo-rapido"})  # fmt: skip
+    with TestClient(create_app(com_openai)) as client:
+        estado = client.app.state  # type: ignore[attr-defined]
+        assert estado.answer_agent._disjuntor is estado.disjuntor_llm
+        assert estado.chat._titulador._disjuntor is estado.disjuntor_llm
+        assert estado.chat._titulador._gateway is not None
+
+    sem_explicacao = com_openai.model_copy(update={"explicacao_llm": "off"})
+    with TestClient(create_app(sem_explicacao)) as client:
+        estado = client.app.state  # type: ignore[attr-defined]
+        assert estado.answer_agent._gateway is None
+        assert estado.chat._titulador._gateway is not None  # o título segue ligado
+
+    sem_titulo = com_openai.model_copy(update={"titulo_llm": "off"})
+    with TestClient(create_app(sem_titulo)) as client:
+        estado = client.app.state  # type: ignore[attr-defined]
+        assert estado.chat._titulador._gateway is None
+        assert estado.answer_agent._gateway is not None  # a explicação segue ligada
