@@ -5,6 +5,7 @@ Rodar: `uvicorn irpf_ai.api.app:create_app --factory`.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,6 +31,7 @@ from irpf_ai.db.audit import PostgresChatAudit
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
+from irpf_ai.llm import OpenAIGateway, RedisLLMCache
 from irpf_ai.playground.app import montar_playground
 
 log = get_logger(__name__)
@@ -52,13 +54,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.db = create_db_engine(settings)
     # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
     agente_real: AgenteRespostas | None = None
+    gateway = _gateway_da_explicacao(settings, app.state.redis)
     agente: AnswerAgent | None = app.state.answer_agent
     if agente is None:
         if settings.answer_agent == "stub":
             agente = StubAnswerAgent()
         else:
             cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
-            agente = agente_real = AgenteRespostas(graph, settings, cache=cache)
+            agente = agente_real = AgenteRespostas(graph, settings, cache=cache, gateway=gateway)
     app.state.answer_agent = agente
     log.info("agente_de_respostas", implementacao=type(agente).__name__)
     memory = app.state.chat_memory or RedisConversationMemory(
@@ -79,6 +82,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.chat.aclose()
         if agente_real is not None:
             await agente_real.aguardar_segundo_plano()
+        if gateway is not None:
+            await gateway.aclose()  # fecha o cliente da OpenAI; o Redis é compartilhado
         await graph.close()
         await app.state.redis.aclose()
         await app.state.db.dispose()
@@ -91,6 +96,17 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
         await apply_migrations(graph, MigrationContext.from_settings(settings))
     except Exception:
         log.exception("migracoes_no_startup_falharam")
+
+
+def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | None:
+    """Gateway da explicação gerada (#14), só com a OpenAI configurada. Sem I/O aqui."""
+    if not settings.agent_explicacao or settings.answer_agent != "real":
+        return None
+    if settings.openai_api_key is None or not settings.openai_model_fast:
+        log.info("explicacao_desligada", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
+        return None
+    # RedisLLMCache sem owns_client: o cliente Redis é o da app e fecha no lifespan.
+    return OpenAIGateway(settings, cache=RedisLLMCache(redis))
 
 
 def _chat_service(

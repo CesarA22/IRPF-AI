@@ -59,3 +59,21 @@ async def test_check_do_agente_no_ready(settings: Settings) -> None:
     producao = settings.model_copy(update={"app_env": "production"})
     with pytest.raises(RuntimeError, match="fora de local/test"):
         await agent_check(StubAnswerAgent(), producao)()
+
+
+def test_explicacao_so_liga_com_a_openai_configurada(settings: Settings) -> None:
+    from pydantic import SecretStr
+
+    from irpf_ai.llm import OpenAIGateway
+
+    with TestClient(create_app(settings)) as client:  # sem OPENAI_*
+        assert client.app.state.answer_agent._gateway is None  # type: ignore[attr-defined]
+
+    com_openai = settings.model_copy(update={"openai_api_key": SecretStr("sk-teste"),
+                                             "openai_model_fast": "modelo-rapido"})  # fmt: skip
+    with TestClient(create_app(com_openai)) as client:
+        assert isinstance(client.app.state.answer_agent._gateway, OpenAIGateway)  # type: ignore[attr-defined]
+
+    desligada = com_openai.model_copy(update={"agent_explicacao": False})
+    with TestClient(create_app(desligada)) as client:
+        assert client.app.state.answer_agent._gateway is None  # type: ignore[attr-defined]
