@@ -1,0 +1,128 @@
+/**
+ * Tipos do contrato com a API (issues #59 e #60, ADR 0002).
+ *
+ * Escritos à mão a partir do contrato fechado com o Forja e o Sinapse. Quando o OpenAPI das
+ * rotas de conversa for publicado, este arquivo passa a ser gerado por `openapi-typescript`.
+ */
+
+export type TituloOrigem = "provisorio" | "automatico" | "manual";
+
+export interface ConversaResumo {
+  /** Hex de 32 caracteres: o mesmo `conversation_id` do chat. */
+  id: string;
+  titulo: string;
+  titulo_origem: TituloOrigem;
+  arquivada: boolean;
+  compartilhada: boolean;
+  /** ISO 8601 em UTC. */
+  criada_em: string;
+  /** Só muda com turno novo: renomear ou arquivar não reordena a lista. */
+  atualizada_em: string;
+  /** Só na busca, quando o termo casa no conteúdo. Já pseudonimizado. */
+  trecho?: string | null;
+}
+
+export interface PaginaConversas {
+  itens: ConversaResumo[];
+  proximo_cursor: string | null;
+}
+
+export type ValorJson = string | number | boolean | null | ValorJson[] | { [chave: string]: ValorJson };
+
+/** `rejeitado` nunca é citado (regra de produto 5), então não existe aqui. */
+export type StatusCitavel = "aprovado" | "proposto";
+export type OrigemElemento = "manual" | "llm" | "embedding" | "cypher";
+
+export interface Citacao {
+  /** `Label:chave`, com a chave estável do ADR 0001, ou `Consulta:<n>`. */
+  ref: string;
+  label: string;
+  /** null: nó sem ciclo de aprovação (Grafo 2 e consultas). */
+  status: StatusCitavel | null;
+  origem: OrigemElemento | null;
+  texto: string | null;
+  props: Record<string, ValorJson>;
+}
+
+export type Natureza = "fato_grafo" | "norma" | "orientacao_receita" | "interpretacao_escritorio";
+
+export interface Afirmacao {
+  texto: string;
+  citacoes: string[];
+  natureza: Natureza;
+  /** Fato renderizado por ferramenta (`codigo`) ou prosa do modelo (`llm`). */
+  origem: "codigo" | "llm";
+  confianca: number | null;
+  /** Ex.: `proposto`, `fora_de_vigencia`. */
+  sinalizacoes: string[];
+}
+
+export interface Tabela {
+  titulo: string;
+  colunas: string[];
+  linhas: string[][];
+  citacoes_por_linha: string[][];
+}
+
+export interface PassoVerificacao {
+  camada: 1 | 2 | 3;
+  regra: string;
+  ok: boolean;
+  detalhe: string | null;
+  refs: string[];
+}
+
+export type MotivoAbstencao =
+  | "sem_contexto"
+  | "citacao_invalida"
+  | "numero_divergente"
+  | "nao_sustentada"
+  | "fonte_nao_aprovada"
+  | "consulta_vazia"
+  | "fora_de_escopo"
+  | "entrada_com_pii"
+  | "prazo_esgotado";
+
+export type EstadoTurno = "pendente" | "respondida" | "erro" | "interrompida";
+
+interface MensagemBase {
+  id: string;
+  /** Hex de 32. A pergunta e a resposta do mesmo turno têm o mesmo valor. */
+  turno_id: string;
+  conteudo: string;
+  criada_em: string;
+  request_id: string;
+}
+
+export interface MensagemUsuario extends MensagemBase {
+  papel: "user";
+  estado: EstadoTurno;
+  erro_codigo: string | null;
+}
+
+export interface MensagemAssistente extends MensagemBase {
+  papel: "assistant";
+  afirmacoes: Afirmacao[];
+  citacoes: Citacao[];
+  tabelas: Tabela[];
+  verificacao: PassoVerificacao[];
+  confianca: number;
+  abstencao: MotivoAbstencao | null;
+}
+
+export type Mensagem = MensagemUsuario | MensagemAssistente;
+
+export interface Conversa extends ConversaResumo {
+  mensagens: Mensagem[];
+  compartilhamento: { token: string; criado_em: string } | null;
+}
+
+export interface Sessao {
+  usuario: string;
+  /** Vai no header `X-CSRF-Token` de toda mutação. Fica só em memória. */
+  csrf_token: string;
+}
+
+export interface CorpoErro {
+  error: { code: string; message: string; request_id?: string; details?: unknown[] };
+}
