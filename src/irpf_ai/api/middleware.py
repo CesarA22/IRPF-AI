@@ -3,6 +3,8 @@
 - Aceita `X-Request-ID` só se for seguro (sem cara de CPF/CNPJ); senão gera um UUID.
   Devolve no header e liga ao contexto do structlog.
 - Registra uma linha de acesso por requisição (rota-modelo, status, duração, interrupção).
+- Respostas de `/v1/sessao` (caminho exato) saem com `Cache-Control: no-store`, inclusive os
+  erros: o corpo do login e o da sessão atual trazem o csrf_token (#95).
 - Exceção não tratada: loga só tipo e local no código. Antes do início da resposta, responde
   500 padronizado; depois do início, avisa o servidor com `ResponseInterruptedError` para ele
   abortar a conexão (o cliente não pode achar que recebeu a resposta inteira).
@@ -24,6 +26,8 @@ from irpf_ai.core.security import parece_documento
 REQUEST_ID_HEADER = "X-Request-ID"
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _UNMATCHED_ROUTE = "<sem rota>"
+# Caminhos cujas respostas nunca vão para cache (navegador, proxy ou CDN), em qualquer status.
+SEM_CACHE = frozenset({"/v1/sessao"})
 
 log = get_logger(__name__)
 
@@ -59,6 +63,7 @@ class RequestContextMiddleware:
             return
 
         request_id = _incoming_request_id(scope) or uuid.uuid4().hex
+        sem_cache = scope.get("path") in SEM_CACHE
         scope.setdefault("state", {})["request_id"] = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
@@ -73,7 +78,10 @@ class RequestContextMiddleware:
             if message["type"] == "http.response.start":
                 response_started = True
                 status_code = message["status"]
-                MutableHeaders(scope=message).append(REQUEST_ID_HEADER, request_id)
+                headers = MutableHeaders(scope=message)
+                headers.append(REQUEST_ID_HEADER, request_id)
+                if sem_cache:
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         try:

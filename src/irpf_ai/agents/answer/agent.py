@@ -83,7 +83,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.4"
+AGENT_VERSION = "respostas-0.5"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -264,6 +264,7 @@ class AgenteRespostas:
                         fatos=claims,
                         restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
                         limiar=self._settings.agent_confidence_threshold,
+                        pode_chamar=lambda: self._disjuntor.valido(bilhete),
                     )
                 finally:
                     # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do
@@ -275,6 +276,7 @@ class AgenteRespostas:
                         erro=explicacao.erro if explicacao is not None else None,
                     )
                 t = marcar("explicacao", t)
+                latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
                 com_prosa = [*explicacao.claims, *claims]

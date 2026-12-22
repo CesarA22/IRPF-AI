@@ -54,6 +54,7 @@ _DATA = r"\d{2}/\d{2}/\d{4}"
 _DADO = re.compile(rf"{_DINHEIRO}|{_CPF}|{_CNPJ}|{_DATA}")
 _EXERCICIO = re.compile(r"EXERC[IÍ]CIO (\d{4})\s+ANO-CALEND[AÁ]RIO (\d{4})")
 _ID_CPF = re.compile(rf"^CPF:\s*({_CPF})$")
+_ID_NOME = re.compile(r"^Nome:\s*(.+)$")
 _ID_NASC = re.compile(rf"^Data de Nascimento:\s*({_DATA})$")
 _DEPENDENTE = re.compile(rf"^(\d{{2}})\s+(.+?)\s+({_DATA})\s+({_CPF})$")
 _RENDIMENTO = re.compile(rf"^(.+?)\s+({_CNPJ})\s+((?:{_DINHEIRO}\s*){{5}})$")
@@ -140,6 +141,9 @@ class DeclaracaoExtraida:
     ano_calendario: int | None = None
     cpf: str | None = None
     nascimento: str | None = None
+    # Só em memória, para a carga provar que o nome não sobrou em texto livre. Fora do repr
+    # e de qualquer saída.
+    nome: str | None = field(default=None, repr=False)
     dependentes: list[Dependente] = field(default_factory=list)
     rendimentos_pj: list[RendimentoPJ] = field(default_factory=list)
     pagamentos: list[Pagamento] = field(default_factory=list)
@@ -196,6 +200,8 @@ def _ler_ficha(d: DeclaracaoExtraida, ficha: Ficha, linhas: list[Linha]) -> None
         if ficha == "identificacao":
             if m := _ID_CPF.match(t):
                 d.cpf = m.group(1)
+            elif m := _ID_NOME.match(t):
+                d.nome = m.group(1).strip()
             elif m := _ID_NASC.match(t):
                 d.nascimento = m.group(1)
             elif re.search(rf"{_DINHEIRO}|{_CNPJ}", t):

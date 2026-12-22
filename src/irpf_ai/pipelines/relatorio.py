@@ -55,6 +55,11 @@ CONSULTAS: dict[str, str] = {
     "WHERE t.codigo = i.tipo_codigo } RETURN 'ItemPatrimonial' AS label, i.tipo_codigo AS codigo, "
     "count(*) AS n UNION ALL MATCH (d:Documento) WHERE NOT EXISTS { MATCH (t:TipoDocumento) "
     "WHERE t.codigo = d.tipo_codigo } RETURN 'Documento' AS label, d.tipo_codigo AS codigo, count(*) AS n",
+    # ADR 0003: toda carga de Dossie grava status explícito, num destes valores.
+    "dossies_sem_status": "MATCH (d:Dossie) WHERE d.status IS NULL OR NOT d.status IN "
+    "['aberto', 'em_analise', 'concluido', 'arquivado'] "
+    "RETURN coalesce(d.status, '(sem status)') AS status, count(*) AS n, "
+    "collect(d.id)[..5] AS exemplos ORDER BY status",
 }
 
 
@@ -118,6 +123,8 @@ def markdown(
         + _tabela(resultados["uso_tipos_documento"], ["codigo", "documentos"])
         + "\nCódigos usados no Grafo 2 sem tipo no Grafo 1:\n"
         + _tabela(resultados["codigos_sem_tipo"], ["label", "codigo", "n"]),
+        "## Dossiês sem status válido (aberto, em_analise, concluido ou arquivado)\n"
+        + _tabela(resultados.get("dossies_sem_status", []), ["status", "n", "exemplos"]),
         "## Custo de LLM\nEsta carga não chama LLM (parte 1 do #10). Embeddings, resolução por "
         "vetor e estruturação entram na parte 2, com o custo medido pelo gateway.\n",
     ]

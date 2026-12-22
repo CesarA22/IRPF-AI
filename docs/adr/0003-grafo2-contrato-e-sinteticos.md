@@ -1,7 +1,7 @@
 # ADR 0003: contrato do Grafo 2 e dossiês sintéticos
 
 - Status: aceito
-- Data: 2026-12-21
+- Data: 2026-12-21 (seção 4 em 2026-12-22, com o Sinapse)
 - Participantes: Garimpo (carga), Sinapse (ferramentas do #13 e métricas do #19)
 - Base: ADR 0001, nota técnica (tabelas 10 e 11, seções 6.3 e 6.5), issue #11
 
@@ -69,6 +69,46 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
   que roda no container da `api` via `railway ssh`, numa transação só. Production é recusado
   no pipeline e no executor. O pipeline também exige que as variáveis carregadas sejam as do
   destino (`APP_ENV == --env`), para que um plano de staging nunca saia com a chave de development.
+
+### 4. Pertencimento ao dossiê e declaração anterior (#18, #83)
+
+- **Status do `Dossie`**: `aberto`, `em_analise`, `concluido` ou `arquivado`. Toda carga de
+  `Dossie` grava o status de forma explícita; os sintéticos do #11 usam `aberto`. Rankings,
+  contagens e métricas consideram só os dossiês em análise (`aberto` e `em_analise`).
+  **Transição:** um `Dossie` sem status conta como `em_analise` (`coalesce`) só até a #87
+  fechar. Essa regra está explícita no código, com `TODO(#87)`, e o relatório de qualidade
+  aponta todo `Dossie` sem status válido.
+- **A declaração do exercício anterior não cria `Dossie`** (ver abaixo).
+- **Item do dossiê `d`**: `ItemPatrimonial` com `POSSUI` da titular ou de dependente de `d`
+  **e** pelo menos uma das vias abaixo, que se somam sem duplicar o item:
+  - (a) `Saldo` com `date(data).year = d.ano_calendario`;
+  - (b) `Movimento` com data dentro do ano-calendário de `d`;
+  - (c) `Documento` que `INTEGRA` `d` e `REFERE_SE_A` o item.
+
+  A regra está implementada em `irpf_ai/checks/escopo.py` (#83). As métricas de complexidade
+  usam o mesmo escopo, inclusive as operações entre familiares (C6): movimento fora do
+  ano-calendário do dossiê não conta.
+- **Item vendido no ano**: o item que existia em 31/12 do ano anterior e foi alienado no ano
+  tem `Movimento {tipo: 'alienacao'}` no ano ou `Saldo` de 31/12 do ano igual a 0. Com
+  qualquer um dos dois, entra também pelas vias (a) ou (b).
+- **Declaração anterior** (impressão do programa, lida sem LLM pelo parser do #18; ADR 0006):
+  - É um `Documento {tipo_codigo: 'TD-DECLARACAO-ANTERIOR', ano_calendario: d.ano_calendario - 1}`
+    que `INTEGRA` o dossiê em análise do mesmo titular (exercício seguinte), fica `EM_NOME_DE`
+    do titular e `REFERE_SE_A` cada item que declara.
+  - Por item, um `Saldo {data: 31/12 de d.ano_calendario - 1, fonte_dado: 'declaracao', base: 'custo'}`
+    com `EXTRAIDO_DE {pagina, confianca: 1.0}` para o documento.
+  - O item é o da pessoa casado por `identificador` (texto normalizado; ambiguidade aborta).
+    Sem par, entra como `ItemPatrimonial` novo da pessoa (`POSSUI` do titular).
+  - O saldo de 31/12 do ano anterior **não** conta como saldo no ano. O item que só existe na
+    declaração anterior entra no dossiê pela via (c) e é a pendência "item da declaração
+    anterior sem documento no ano".
+  - Se o saldo já existe (como o 31/12 do ano anterior dos sintéticos do #11), a carga não o
+    regrava: confere data, valor, base e fonte (diferença aborta) e só cria o `EXTRAIDO_DE`.
+  - A verificação de período (V11), quando for implementada, exclui esse documento: o
+    `ano_calendario` dele é o anterior por definição.
+- **Marca de carga**: o que a carga da declaração grava, nós e relações, leva
+  `carga = 'declaracao'`. O sintético do #11 não tem marca, e a varredura de cada carga toca
+  só o que é seu.
 
 ## Consequências
 

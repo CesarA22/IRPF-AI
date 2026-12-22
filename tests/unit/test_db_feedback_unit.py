@@ -37,3 +37,8 @@ async def test_avaliacao_invalida_e_recusada_antes_do_banco() -> None:
     )
     with pytest.raises(ValueError, match="correta"):
         await gravar_feedback(object(), feedback, chave=CHAVE)  # type: ignore[arg-type]
+
+
+def test_caractere_nulo_sai_do_comentario() -> None:
+    assert comentario_seguro("ok\x00 colado", CHAVE) == "ok colado"
+    assert comentario_seguro("\x00", CHAVE) is None

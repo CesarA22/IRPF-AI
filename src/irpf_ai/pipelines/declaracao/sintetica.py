@@ -1,8 +1,11 @@
 """PDF SINTÉTICO no layout da impressão da Declaração de Ajuste Anual (programa da Receita).
 
-Só para testes: dados inventados, CPFs sintéticos. Paginação com cabeçalho e rodapé
-repetidos, discriminação longa quebrada em várias linhas e totais impressos por ficha (que
-podem ser adulterados para testar a validação).
+Dados inventados, CPFs sintéticos. Paginação com cabeçalho e rodapé repetidos, discriminação
+longa quebrada em várias linhas e totais impressos por ficha (que podem ser adulterados para
+testar a validação). ``de_spec`` gera a declaração do exercício ANTERIOR de cada dossiê
+sintético do #11 (mesmas pessoas e empresas), para o Verificador conferir saldos de abertura.
+
+``reportlab`` é dependência de desenvolvimento: este módulo não entra na imagem da api.
 """
 
 from __future__ import annotations
@@ -12,7 +15,9 @@ import textwrap
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from reportlab.pdfgen import canvas
+from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
+
+from irpf_ai.pipelines.sinteticos import Spec, cnpj_sintetico, cpf_sintetico
 
 _A4 = (595.0, 842.0)
 
@@ -21,7 +26,7 @@ def brl(v: Decimal) -> str:
     inteiro, centavos = f"{v:.2f}".split(".")
     sinal = "-" if inteiro.startswith("-") else ""
     inteiro = inteiro.lstrip("-")
-    grupos = []
+    grupos: list[str] = []
     while inteiro:
         grupos.insert(0, inteiro[-3:])
         inteiro = inteiro[:-3]
@@ -110,7 +115,7 @@ class DeclaracaoSintetica:
             linhas[i : i + linhas_por_pagina] for i in range(0, len(linhas), linhas_por_pagina)
         ]
         buffer = io.BytesIO()
-        c = canvas.Canvas(buffer, pagesize=_A4)
+        c = canvas.Canvas(buffer, pagesize=_A4, invariant=True)  # bytes estáveis: mesmo hash
         for n, pagina in enumerate(paginas, start=1):
             c.setFont("Helvetica", 8)
             c.drawString(40, _A4[1] - 30, "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA")
@@ -187,3 +192,85 @@ def completa() -> DeclaracaoSintetica:
             )
         ],
     )
+
+
+# ------------------------------------------------- declaração anterior dos dossiês do #11
+
+
+def _cpf(chave: str) -> str:
+    c = cpf_sintetico(chave)
+    return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}"
+
+
+def _cnpj(chave: str) -> str:
+    c = cnpj_sintetico(chave)
+    return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
+
+
+# TipoItem do #11 -> (grupo, código) na ficha de bens; país ISO -> código e nome impressos.
+_BEM = {
+    "TI-IMOVEL": ("01", "11"),
+    "TI-ACOES-CUSTODIA": ("03", "01"),
+    "TI-PARTICIPACAO-SOCIETARIA": ("03", "02"),
+    "TI-ENTIDADE-CONTROLADA-EXTERIOR": ("03", "02"),
+    "TI-CONTA-APLICACAO": ("04", "02"),
+    "TI-EMPRESTIMO-CONCEDIDO": ("05", "01"),
+    "TI-APLICACAO-EXTERIOR": ("06", "01"),
+}
+_PAIS = {"BR": "105 - BRASIL", "US": "249 - ESTADOS UNIDOS", "KY": "137 - CAYMAN, ILHAS",
+         "PT": "607 - PORTUGAL", "CH": "767 - SUICA", "UY": "845 - URUGUAI",
+         "VG": "863 - VIRGENS, ILHAS (BRITANICAS)", "LU": "445 - LUXEMBURGO"}  # fmt: skip
+_DEPENDENTE = {"filho": ("21", "Filho(a) ou enteado(a) até 21 anos"), "conjuge": ("11", "Cônjuge")}
+
+
+def de_spec(spec: Spec) -> dict[str, DeclaracaoSintetica]:
+    """Declaração do exercício anterior de cada dossiê sintético (chave: id do dossiê).
+
+    Situação em 31/12 do ano-calendário anterior = saldo do ano anterior na especificação
+    (o saldo de abertura do dossiê); a do ano antes dele repete o valor. Item sem saldo
+    no ano anterior não existia e fica fora. Rendimentos de PJ e pagamentos repetem os do
+    dossiê (inventados, como todo o resto).
+    """
+    ac = spec.ano_calendario - 1
+    graus = {(p.de, p.para): p.grau for p in spec.parentescos}
+    saida: dict[str, DeclaracaoSintetica] = {}
+    for d in spec.dossies:
+        dec = DeclaracaoSintetica(
+            nome=spec.pessoas[d.titular],
+            cpf=_cpf(d.titular),
+            exercicio=spec.exercicio - 1,
+            ano_calendario=ac,
+        )
+        for dep in d.dependentes:
+            codigo, relacao = _DEPENDENTE[graus[(dep, d.titular)]]
+            dec.dependentes.append((codigo, relacao, "01/01/2010", _cpf(dep)))
+        for it in d.itens:
+            saldo = Decimal(str(it.saldos.get(ac, 0)))
+            if not saldo:
+                continue
+            if it.tipo == "TI-DIVIDA-FINANCIAMENTO":
+                dec.dividas.append(("11", it.identificador, saldo, saldo, Decimal("0")))
+                continue
+            grupo, codigo = _BEM[it.tipo]
+            dec.bens.append((grupo, codigo, it.identificador, _PAIS[it.pais], saldo, saldo))
+        for f in d.fatos:
+            if f.natureza == "rendimento_tributavel_pj" and f.contraparte:
+                valores = [Decimal(str(f.valor)), Decimal("0"), Decimal(str(f.imposto or 0))]
+                dec.rendimentos_pj.append(
+                    (
+                        spec.pessoas_juridicas[f.contraparte],
+                        _cnpj(f.contraparte),
+                        [*valores, Decimal("0"), Decimal("0")],
+                    )
+                )
+            elif f.natureza == "pagamento_dedutivel" and f.contraparte:
+                dec.pagamentos.append(
+                    (
+                        "10",
+                        spec.pessoas_juridicas[f.contraparte],
+                        _cnpj(f.contraparte),
+                        [Decimal(str(f.valor)), Decimal("0")],
+                    )
+                )
+        saida[d.id] = dec
+    return saida

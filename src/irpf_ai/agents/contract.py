@@ -353,6 +353,17 @@ class DoneEvent(_Model):
     result: AnswerResult
 
 
+class TitleEvent(_Model):
+    """Título da conversa (#60). Emitido só pelo ChatService, nunca pelo agente, e nunca
+    depois do done: o provisório (regra) no 1º turno, como primeiro evento; o definitivo
+    (LLM) se ficar pronto antes do evento final."""
+
+    type: Literal["title"] = "title"
+    title: NonEmpty
+    provisional: bool
+    source: Literal["regra", "llm"]
+
+
 class ErrorEvent(_Model):
     """Falha não recuperável. `message` sem PII nem detalhe interno."""
 
@@ -362,7 +373,13 @@ class ErrorEvent(_Model):
 
 
 AgentEvent = Annotated[
-    StatusEvent | CitationsEvent | VerificationEvent | TokenEvent | DoneEvent | ErrorEvent,
+    StatusEvent
+    | CitationsEvent
+    | VerificationEvent
+    | TokenEvent
+    | DoneEvent
+    | ErrorEvent
+    | TitleEvent,
     Field(discriminator="type"),
 ]
 AGENT_EVENT_ADAPTER: TypeAdapter[AgentEvent] = TypeAdapter(AgentEvent)

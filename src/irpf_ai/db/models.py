@@ -119,3 +119,70 @@ chat_feedback = Table(
     Column("autor", Text),  # usuário do basic auth do playground
     CheckConstraint("avaliacao IN ('correta', 'incorreta')", name="avaliacao_valida"),
 )
+
+# ----------------------------------------------------------------- conversas do chat (#59)
+# A interface lista, busca e reabre conversas. Todo texto já chega pseudonimizado (a pergunta
+# passa pelo ChatService; a resposta, pela mesma sanitização da auditoria).
+TITULO_ORIGENS = ("provisorio", "automatico", "manual")
+ESTADOS_TURNO = ("pendente", "respondida", "erro", "interrompida")
+
+conversas = Table(
+    "conversas",
+    metadata,
+    Column("id", Text, primary_key=True),  # o conversation_id do /v1/chat (hex de 32)
+    Column("titulo", Text, nullable=False),
+    Column("titulo_origem", Text, nullable=False),
+    Column("titulo_turno", Integer),  # turno que gerou o título automático atual
+    Column("arquivada", Boolean, nullable=False, server_default="false"),
+    Column("excluida_em", DateTime(timezone=True)),  # soft delete com desfazer
+    Column("criada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    # Só muda com turno novo: renomear, arquivar, compartilhar e restaurar não reordenam a lista.
+    Column("atualizada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint(
+        "titulo_origem IN ('provisorio', 'automatico', 'manual')", name="titulo_origem_valida"
+    ),
+    Index("ix_conversas_atualizada_em_id", "atualizada_em", "id"),
+)
+
+mensagens = Table(
+    "mensagens",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("conversa_id", Text, ForeignKey("conversas.id", ondelete="CASCADE"), nullable=False),
+    Column("turno_id", Text, nullable=False),
+    Column("papel", Text, nullable=False),
+    Column("conteudo", Text, nullable=False),
+    Column("estado", Text),  # só na do user: pendente, respondida, erro ou interrompida
+    Column("erro_codigo", Text),
+    Column("request_id", Text),
+    Column("tentativa", Text),  # tentativa corrente do turno: só ela conclui
+    # Só na do assistant: o AnswerResult inteiro do done, já sanitizado. A interface lê dele
+    # afirmações, citações, verificação, confiança, abstenção e tabelas; o reenvio idempotente
+    # de um turno reemite o done a partir dele.
+    Column("resultado", JSONB),
+    Column("criada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    CheckConstraint("papel IN ('user', 'assistant')", name="papel_valido"),
+    CheckConstraint(
+        "estado IS NULL OR estado IN ('pendente', 'respondida', 'erro', 'interrompida')",
+        name="estado_valido",
+    ),
+    UniqueConstraint("conversa_id", "turno_id", "papel", name="uq_mensagens_turno"),
+    Index("ix_mensagens_conversa_id_id", "conversa_id", "id"),
+)
+
+# Um link público ativo por conversa. O token (256 bits aleatórios) só dá leitura do snapshot
+# congelado no momento do compartilhar; revogar apaga a linha.
+compartilhamentos = Table(
+    "compartilhamentos",
+    metadata,
+    Column("token", Text, primary_key=True),
+    Column(
+        "conversa_id",
+        Text,
+        ForeignKey("conversas.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    ),
+    Column("criado_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("snapshot", JSONB, nullable=False),
+)

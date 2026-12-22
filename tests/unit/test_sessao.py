@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoMemory
+from irpf_ai.api.chat_service import NoConversas, NoMemory
 from irpf_ai.api.session import CSRF_HEADER, Sessao, get_session_store
 from irpf_ai.core.config import Settings
 
@@ -54,7 +54,9 @@ def _app(settings: Settings, store: _MemoriaSessoes, **extra: object) -> FastAPI
     config = settings.model_copy(
         update={"app_user": USUARIO, "app_password": SecretStr(SENHA), **extra}
     )
-    app = create_app(config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory())
+    app = create_app(
+        config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(), chat_conversas=NoConversas()
+    )
     app.dependency_overrides[get_session_store] = lambda: store
     return app
 
@@ -200,3 +202,44 @@ def test_codigos_de_erro_estaveis_para_o_web(client: TestClient, store: _Memoria
         codigo(client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"}))
         == "muitas_tentativas"
     )
+
+
+def test_toda_resposta_de_sessao_e_no_store(client: TestClient, store: _MemoriaSessoes) -> None:
+    """#95: login, sessão atual, logout e os erros (401, 403, 422, 429) nunca vão para cache.
+
+    O corpo do login e o do GET trazem o csrf_token; um cache intermediário não pode guardá-los.
+    """
+    respostas = {
+        "GET sem sessão (401)": client.get("/v1/sessao"),
+        "login inválido (422)": client.post("/v1/sessao", json={"usuario": USUARIO}),
+        "login errado (401)": client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"}),
+    }
+    respostas["login (200)"] = client.post("/v1/sessao", json={"usuario": USUARIO, "senha": SENHA})
+    csrf = respostas["login (200)"].json()["csrf_token"]
+    respostas["GET (200)"] = client.get("/v1/sessao")
+    respostas["logout sem CSRF (403)"] = client.delete("/v1/sessao")
+    respostas["logout (204)"] = client.delete("/v1/sessao", headers={"X-CSRF-Token": csrf})
+    for _ in range(store.max_falhas):
+        client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"})
+    respostas["bloqueado (429)"] = client.post(
+        "/v1/sessao", json={"usuario": USUARIO, "senha": SENHA}
+    )
+
+    status = {nome: r.status_code for nome, r in respostas.items()}
+    assert status == {
+        "GET sem sessão (401)": 401,
+        "login inválido (422)": 422,
+        "login errado (401)": 401,
+        "login (200)": 200,
+        "GET (200)": 200,
+        "logout sem CSRF (403)": 403,
+        "logout (204)": 204,
+        "bloqueado (429)": 429,
+    }
+    sem_no_store = [n for n, r in respostas.items() if r.headers.get("cache-control") != "no-store"]
+    assert sem_no_store == []
+
+
+def test_no_store_so_no_caminho_exato_da_sessao(client: TestClient) -> None:
+    assert "cache-control" not in client.get("/health").headers
+    assert "cache-control" not in client.get("/v1/sessao-x").headers  # 404, caminho parecido

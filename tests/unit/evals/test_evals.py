@@ -198,12 +198,16 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
         resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
 
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
+    # Gravação de development em 22/12 às 08:09Z, com #83 e #88 no deploy (38d3ae5, ou
+    # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
+    assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
-        "ranking-familiares",  # "o mais" (singular) mostra 5: roteador v0
-        "base-v15-sem-fundamento",  # afirma em vez de abster quando não há base
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
-        "limite-2-imoveis",  # deploy gravado ainda sem a guarda do #52: respondeu errado
+        "limite-2-imoveis",
     }  # fmt: skip
+    assert resumo.respostas_erradas == 0
+    assert resumo.erros_do_alvo == 0
+    assert resumo.abstencoes_indevidas == 4
     assert resumo.numeros_divergentes == 0
     assert resumo.valores_conferidos > 20
     cpf = next(a for a in avaliacoes if a.caso.id == "abster-cpf")
@@ -230,6 +234,32 @@ def test_cli_offline_grava_json(tmp_path: Path, capsys: pytest.CaptureFixture[st
     [arquivo] = tmp_path.glob("*-offline.json")
     dados = json.loads(arquivo.read_text(encoding="utf-8"))
     assert dados["resumo"]["total"] == len(carregar()[1])
+
+
+def test_cli_offline_nunca_chama_a_openai_mesmo_com_ela_no_ambiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from irpf_ai.llm.gateway import OpenAIGateway
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-falsa-do-teste")
+    monkeypatch.setenv("OPENAI_MODEL_FAST", "modelo-falso")
+    chamadas: list[str] = []
+
+    async def contar(self: object, **kwargs: Any) -> Any:
+        chamadas.append(kwargs.get("prompt", "?"))
+        raise AssertionError("o offline chamou o LLM")
+
+    def montar(self: object, *args: Any, **kwargs: Any) -> None:
+        chamadas.append("gateway montado")
+        raise AssertionError("o offline montou um gateway da OpenAI")
+
+    monkeypatch.setattr(OpenAIGateway, "generate_structured", contar)
+    monkeypatch.setattr(OpenAIGateway, "__init__", montar)
+
+    main(["--alvo", "offline", "--saida", str(tmp_path)])
+
+    capsys.readouterr()
+    assert chamadas == []
 
 
 def _adulterar(resposta: dict[str, Any], como: str) -> dict[str, Any]:
@@ -322,6 +352,10 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
         monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
         logins: list[tuple[str, str]] = []
         monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
+        # A app em processo não tem Postgres: o DELETE /v1/conversas (#82) levantaria lá dentro.
+        # A limpeza tem testes próprios (test_alvo_http_exclui_as_conversas_que_criou e o do
+        # timeout); aqui o assunto é o resumo.
+        monkeypatch.setattr(run, "excluir_conversas", lambda _c, conversas: (0, len(conversas)))
         run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
                   "development", "--saida", str(tmp_path / "res"),
                   "--gravar-respostas", str(tmp_path / "r.json")])  # fmt: skip
@@ -539,3 +573,40 @@ def test_timeout_na_limpeza_nao_derruba_a_rodada(
     assert "eval_run.id=3" in capturado.out
     assert len(gravados) == 1
     assert list(tmp_path.glob("*-http.json"))
+
+
+@pytest.mark.parametrize("como", ["sem_gravacao", "http_502"])
+def test_registro_ausente_ou_erro_do_alvo_nunca_vira_abstencao(
+    settings: Settings, como: str
+) -> None:
+    """Revisão do Lince (#93): o fallback não pode passar como abstenção correta."""
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "abster-cpf")  # o gabarito aceita sem_contexto
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    if como == "sem_gravacao":
+        respostas = {p: r for p, r in respostas.items() if p != caso.pergunta}
+        with cliente_offline(respostas, settings) as cliente:
+            _, [avaliacao] = rodar(AlvoHttp(cliente), [caso])
+    else:
+
+        def servidor(_: httpx.Request) -> httpx.Response:
+            return httpx.Response(502, text="bad gateway")
+
+        with httpx.Client(base_url="http://x", transport=httpx.MockTransport(servidor)) as c:
+            _, [avaliacao] = rodar(AlvoHttp(c), [caso])
+
+    assert not avaliacao.acerto
+    assert avaliacao.abstencao == "n/a"
+    assert avaliacao.codigos == ["erro_do_alvo"]
+
+
+def test_cpf_acha_a_resposta_gravada_pela_pergunta_pseudonimizada(settings: Settings) -> None:
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "abster-cpf")
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    with cliente_offline(respostas, settings) as cliente:
+        _, [avaliacao] = rodar(AlvoHttp(cliente), [caso])
+
+    assert avaliacao.acerto
+    assert avaliacao.execucao.result is not None
+    assert avaliacao.execucao.result.agent_version != "gravado"  # a resposta real, não fallback

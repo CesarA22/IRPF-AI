@@ -68,7 +68,8 @@ def test_upgrade_cria_as_tabelas(postgres_isolado: Settings) -> None:
         "SELECT to_regclass('eval_run'), to_regclass('eval_case'), to_regclass('chat_feedback')",
     )
     assert all(tabela is not None for tabela in tabelas[0])
-    assert asyncio.run(migrate.current_revision(postgres_isolado)) == "0002"
+    head = migrate.head_revision(postgres_isolado)
+    assert asyncio.run(migrate.current_revision(postgres_isolado)) == head
 
 
 def test_rodada_e_casos_numa_transacao(postgres_isolado: Settings) -> None:

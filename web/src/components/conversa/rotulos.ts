@@ -1,0 +1,64 @@
+import type { MotivoAbstencao } from "@/lib/api/tipos";
+
+/** Nome legível de cada label do grafo (ADR 0001). Label desconhecido aparece como veio. */
+const ROTULO_DO_LABEL: Record<string, string> = {
+  Apontamento: "Apontamento",
+  Consulta: "Consulta ao grafo",
+  Dispositivo: "Dispositivo legal",
+  Documento: "Documento",
+  Dossie: "Dossiê",
+  FatoFiscal: "Fato fiscal",
+  Fonte: "Fonte",
+  Interpretacao: "Interpretação do escritório",
+  ItemPatrimonial: "Item patrimonial",
+  Movimento: "Movimento",
+  PessoaFisica: "Contribuinte",
+  PessoaJuridica: "Pessoa jurídica",
+  Saldo: "Saldo",
+  SecaoDeclaracao: "Seção da declaração",
+  TipoDocumento: "Tipo de documento",
+  TipoItem: "Tipo de item",
+  Trecho: "Trecho",
+  Verificacao: "Verificação",
+};
+
+export function rotuloDoLabel(label: string): string {
+  return ROTULO_DO_LABEL[label] ?? label;
+}
+
+/** A parte da ref depois de `Label:`: a chave estável do nó. */
+export function chaveDaRef(ref: string): string {
+  const corte = ref.indexOf(":");
+  return corte === -1 ? ref : ref.slice(corte + 1);
+}
+
+export const MOTIVO_DA_ABSTENCAO: Record<MotivoAbstencao, string> = {
+  sem_contexto: "o grafo não tem contexto suficiente para esta pergunta",
+  citacao_invalida: "a verificação encontrou uma citação que não existe no grafo",
+  numero_divergente: "um número da resposta não bateu com a fonte",
+  nao_sustentada: "as fontes não sustentam a resposta com confiança suficiente",
+  fonte_nao_aprovada: "a resposta dependeria de fonte ainda não aprovada",
+  consulta_vazia: "a consulta ao grafo não encontrou registros",
+  fora_de_escopo: "a pergunta está fora do que o assistente faz",
+  entrada_com_pii: "a pergunta contém um dado pessoal em claro",
+  prazo_esgotado: "a consulta não terminou no tempo previsto",
+};
+
+/** Texto do erro de um turno que não teve resposta. Código desconhecido cai no genérico. */
+export function mensagemDoErro(codigo: string | null): string {
+  if (codigo === "llm_indisponivel") {
+    return "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.";
+  }
+  if (codigo === "tempo_esgotado") {
+    return "A resposta passou do tempo limite. Tente de novo.";
+  }
+  return "Não foi possível responder a esta pergunta. Tente de novo.";
+}
+
+export function nivelDeConfianca(confianca: number): string {
+  return confianca >= 0.9 ? "alta" : "moderada";
+}
+
+export function formatarConfianca(confianca: number): string {
+  return confianca.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}

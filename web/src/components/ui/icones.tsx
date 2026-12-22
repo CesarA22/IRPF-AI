@@ -1,0 +1,44 @@
+/**
+ * Conjunto fechado de ícones (web/DESIGN.md, seção 7). Um só traço e uma só grade para o app
+ * inteiro; ícone novo entra aqui, com nome pelo uso, e nunca é importado direto nas telas.
+ */
+import {
+  ArrowUp,
+  ArrowUpRight,
+  BookOpenText,
+  CircleCheck,
+  CircleHelp,
+  LogOut,
+  Menu,
+  PanelLeft,
+  Search,
+  SquarePen,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+
+interface PropsDoIcone {
+  className?: string;
+  tamanho?: 14 | 16 | 20;
+}
+
+function icone(Desenho: LucideIcon) {
+  function Icone({ className, tamanho = 16 }: PropsDoIcone) {
+    return <Desenho aria-hidden focusable={false} size={tamanho} strokeWidth={1.75} className={className} />;
+  }
+  return Icone;
+}
+
+export const IconeAjuda = icone(CircleHelp);
+export const IconeAlerta = icone(TriangleAlert);
+export const IconeBarraLateral = icone(PanelLeft);
+export const IconeBusca = icone(Search);
+export const IconeEnviar = icone(ArrowUp);
+export const IconeFechar = icone(X);
+export const IconeFontes = icone(BookOpenText);
+export const IconeMenu = icone(Menu);
+export const IconeNovaConversa = icone(SquarePen);
+export const IconeSair = icone(LogOut);
+export const IconeUsar = icone(ArrowUpRight);
+export const IconeVerificada = icone(CircleCheck);

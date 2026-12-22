@@ -1,0 +1,148 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { ID_ABSTENCAO, ID_DEMO, conversaDeExemplo } from "../../../mocks/dados.ts";
+import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { renderizar } from "@/test/render";
+import { AGORA } from "@/test/servidor";
+import { MensagemDoUsuario, Resposta } from "./mensagens";
+
+function respostaDe(id: string): MensagemAssistente {
+  const mensagem = conversaDeExemplo(id, AGORA)?.mensagens.find((m) => m.papel === "assistant");
+  if (!mensagem || mensagem.papel !== "assistant") throw new Error("fixture sem resposta");
+  return mensagem;
+}
+
+const pergunta = (extras: Partial<MensagemUsuario> = {}): MensagemUsuario => ({
+  id: 1,
+  turno_id: "0123456789abcdef0123456789abcdef",
+  papel: "user",
+  conteudo: "Quais pendências tem o dossiê CT-001?",
+  criada_em: AGORA.toISOString(),
+  request_id: "req-1",
+  estado: "respondida",
+  erro_codigo: null,
+  ...extras,
+});
+
+describe("Resposta", () => {
+  it("numera as fontes de cada afirmação e abre a fonte clicada", async () => {
+    const aoAbrirFontes = vi.fn();
+    renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
+
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
+    const marcadores = within(imovel).getAllByRole("button");
+    expect(marcadores.map((m) => m.textContent)).toEqual(["1", "3", "6", "+2"]);
+    expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item TI-IMOVEL");
+
+    await userEvent.click(marcadores[1]!);
+    expect(aoAbrirFontes).toHaveBeenLastCalledWith("TipoItem:TI-IMOVEL");
+  });
+
+  it("sinaliza a afirmação proposta e explica o que é proposto", () => {
+    renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
+    const cripto = screen.getByText(/“Criptoativo”/).closest("li")!;
+    expect(within(cripto).getByText("proposto")).toBeInTheDocument();
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
+    expect(within(imovel).queryByText("proposto")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Itens marcados como proposto ainda não foram aprovados pelo escritório."),
+    ).toBeInTheDocument();
+  });
+
+  it("mostra verificação, confiança e o total de fontes", async () => {
+    const aoAbrirFontes = vi.fn();
+    renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
+    expect(screen.getByText("Verificada")).toBeInTheDocument();
+    expect(screen.getByText(/Confiança alta/)).toHaveTextContent("Confiança alta 0,90");
+
+    await userEvent.click(screen.getByRole("button", { name: "9 fontes" }));
+    expect(aoAbrirFontes).toHaveBeenLastCalledWith();
+  });
+
+  it("oferece a tabela também como lista de rótulo e valor, para coluna estreita", () => {
+    renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
+    const lista = screen.getByRole("list", { name: "Tipos de ativo e contribuintes que os usam" });
+    const imovel = within(lista).getByText("Imóvel").closest("li")!;
+    expect(
+      within(imovel)
+        .getAllByRole("term")
+        .map((t) => t.textContent),
+    ).toEqual(["Código", "Natureza", "Status", "Itens", "Dossiês", "Quais"]);
+    expect(
+      within(imovel)
+        .getAllByRole("definition")
+        .map((d) => d.textContent),
+    ).toEqual(["TI-IMOVEL", "ativo", "aprovado", "7", "3", "CT-001, CT-002 e CT-004"]);
+    expect(within(imovel).getByRole("button", { name: "Fontes de Imóvel (5)" })).toBeInTheDocument();
+  });
+
+  it("renderiza a tabela e abre as fontes da linha, sem a consulta na frente", async () => {
+    const aoAbrirFontes = vi.fn();
+    renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
+    const tabela = screen.getByRole("table");
+    expect(
+      within(tabela)
+        .getAllByRole("columnheader")
+        .map((c) => c.textContent),
+    ).toEqual(["Tipo", "Código", "Natureza", "Status", "Itens", "Dossiês", "Quais", "Fontes"]);
+    expect(within(tabela).getAllByRole("row")).toHaveLength(5);
+
+    await userEvent.click(within(tabela).getByRole("button", { name: "Fontes de Imóvel (5)" }));
+    expect(aoAbrirFontes).toHaveBeenLastCalledWith("TipoItem:TI-IMOVEL");
+  });
+
+  it("destaca o marcador da fonte em foco", () => {
+    renderizar(
+      <Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco="TipoItem:TI-IMOVEL" aoAbrirFontes={vi.fn()} />,
+    );
+    const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
+    expect(within(imovel).getByRole("button", { name: /^Fonte 3/ })).toHaveClass("bg-accent");
+    expect(within(imovel).getByRole("button", { name: /^Fonte 1/ })).not.toHaveClass("bg-accent");
+  });
+
+  it("apresenta a abstenção com o motivo, sem selo de verificada", () => {
+    renderizar(<Resposta mensagem={respostaDe(ID_ABSTENCAO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
+    expect(screen.getByText("Não sei responder com segurança")).toBeInTheDocument();
+    expect(screen.getByText(/Motivo: a pergunta está fora do que o assistente faz\./)).toBeInTheDocument();
+    expect(screen.queryByText("Verificada")).not.toBeInTheDocument();
+  });
+
+  it("trata o texto da afirmação como texto, nunca como HTML", () => {
+    const mensagem = respostaDe(ID_DEMO);
+    const hostil = { ...mensagem.afirmacoes[0]!, texto: '<img src=x onerror="alert(1)"> <b>negrito</b>' };
+    const { container } = renderizar(
+      <Resposta mensagem={{ ...mensagem, afirmacoes: [hostil] }} refEmFoco={null} aoAbrirFontes={vi.fn()} />,
+    );
+    expect(container.querySelector("img, b")).toBeNull();
+    expect(screen.getByText(/<img src=x onerror=/)).toBeInTheDocument();
+  });
+});
+
+describe("MensagemDoUsuario", () => {
+  it("mostra a pergunta sem aviso quando houve resposta", () => {
+    renderizar(<MensagemDoUsuario mensagem={pergunta()} />);
+    expect(screen.getByText("Quais pendências tem o dossiê CT-001?")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("explica o erro llm_indisponivel em linguagem clara", () => {
+    renderizar(
+      <MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "llm_indisponivel" })} />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.",
+    );
+  });
+
+  it("usa a mensagem genérica para código desconhecido, sem mostrar o código", () => {
+    renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "erro_interno" })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Não foi possível responder a esta pergunta.");
+    expect(screen.getByRole("status")).not.toHaveTextContent("erro_interno");
+  });
+
+  it("avisa quando a resposta foi interrompida", () => {
+    renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "interrompida" })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("A resposta foi interrompida antes de terminar.");
+  });
+});

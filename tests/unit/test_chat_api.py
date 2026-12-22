@@ -1,6 +1,7 @@
 """Contrato SSE do `POST /v1/chat` e cancelamento quando o cliente desconecta."""
 
 import asyncio
+import itertools
 import json
 import re
 from collections.abc import AsyncIterator, Iterator
@@ -13,7 +14,7 @@ from starlette.types import Message
 from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent, AnswerRequest, StatusEvent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import ChatService, NoAudit, NoMemory
+from irpf_ai.api.chat_service import ChatService, NoAudit, NoConversas, NoMemory
 from irpf_ai.api.routers.chat import _frames
 from irpf_ai.api.sse import SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
@@ -21,6 +22,7 @@ from irpf_ai.core.security import pseudonimizar_texto
 from tests.conftest import liberar_sessao
 
 CPF = "529.982.247-25"
+CPF_SEM_PONTUACAO = "52998224725"
 _FRAME = re.compile(r"event: (?P<event>[a-z]+)\ndata: (?P<data>[^\n]+)")
 
 
@@ -57,7 +59,11 @@ def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]
     with TestClient(
         liberar_sessao(
             create_app(
-                settings, answer_agent=gravador, chat_memory=NoMemory(), chat_audit=NoAudit()
+                settings,
+                answer_agent=gravador,
+                chat_memory=NoMemory(),
+                chat_audit=NoAudit(),
+                chat_conversas=NoConversas(),
             )
         )
     ) as client:
@@ -69,10 +75,12 @@ def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "no-cache, no-transform"
+    assert len(response.headers["x-turno-id"]) == 32
     assert re.fullmatch(r"[0-9a-f]{32}", response.headers["x-conversation-id"])
     eventos = _eventos_sse(response.text)
-    assert [nome for nome, _ in eventos] == ["status", "verification", "token", "done"]
+    assert [nome for nome, _ in eventos] == ["title", "status", "verification", "token", "done"]
+    assert eventos[0][1]["provisional"] is True
     for nome, dados in eventos:
         assert dados["type"] == nome
         AGENT_EVENT_ADAPTER.validate_python(dados)  # cada frame é um evento do contrato
@@ -125,7 +133,11 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
     curto = settings.model_copy(update={"chat_max_question_chars": 10})
-    app = liberar_sessao(create_app(curto, chat_memory=NoMemory(), chat_audit=NoAudit()))
+    app = liberar_sessao(
+        create_app(
+            curto, chat_memory=NoMemory(), chat_audit=NoAudit(), chat_conversas=NoConversas()
+        )
+    )
     with TestClient(app) as client:
         response = client.post("/v1/chat", json={"question": "x" * 11})
     assert response.status_code == 422
@@ -187,7 +199,8 @@ async def test_desconexao_do_cliente_cancela_o_agente() -> None:
 
     assert agente.cancelado.is_set()
     corpos = [m["body"] for m in enviados if m["type"] == "http.response.body" and m["body"]]
-    assert len(corpos) == 1  # só o status saiu antes da desconexão
+    assert corpos[0].startswith(b"event: title")  # o provisório sai antes do agente
+    assert len(corpos) <= 2  # nada do agente depois do status
 
 
 # ------------------------------------------------- revisão do Coruja no PR #43
@@ -200,12 +213,16 @@ def test_nova_conversa_troca_id_com_cara_de_documento(
 
     rejeitado = "12345678901234aaaaaaaaaaaaaaaaaa"  # 14 dígitos seguidos: parece documento
     aceito = "abcdef0123456789abcdef0123456789"
-    gerados = iter([rejeitado, aceito])
+    turno = "fedcba9876543210fedcba9876543210"
+    # Conversa: rejeitado, aceito. Turno (também gerado aqui): rejeitado, turno, e o mesmo
+    # nas próximas perguntas.
+    gerados = itertools.chain([rejeitado, aceito, rejeitado], itertools.repeat(turno))
     monkeypatch.setattr(chat_router, "_novo_id", lambda: next(gerados))
 
     primeira = chat_client.post("/v1/chat", json={"question": "oi"})
     assert primeira.status_code == 200
     assert primeira.headers["x-conversation-id"] == aceito
+    assert primeira.headers["x-turno-id"] == turno
 
     segunda = chat_client.post("/v1/chat", json={"question": "e?", "conversation_id": aceito})
     assert segunda.status_code == 200
@@ -238,3 +255,12 @@ def test_pergunta_com_caractere_nulo_e_422(chat_client: TestClient) -> None:
 
     assert response.status_code == 422
     assert "documentos" not in response.text  # sem ecoar a entrada
+
+
+@pytest.mark.parametrize("turno_id", [CPF_SEM_PONTUACAO + "a" * 21, "1234567890123" + "b" * 19])
+def test_turno_id_com_cara_de_documento_e_recusado(chat_client: TestClient, turno_id: str) -> None:
+    resposta = chat_client.post("/v1/chat", json={"question": "oi", "turno_id": turno_id})
+
+    assert resposta.status_code == 422
+    assert CPF_SEM_PONTUACAO not in resposta.text
+    assert "x-turno-id" not in resposta.headers

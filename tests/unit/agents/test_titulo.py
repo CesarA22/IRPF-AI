@@ -16,6 +16,9 @@ from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
 PSEUDONIMO = "<cpf:" + "ab12" * 16 + ">"
 
 
+TRES_PERGUNTAS = ["Quais os 3 mais complexos?", "E por volume patrimonial?",
+                  "Quais documentos para participações societárias?"]  # fmt: skip
+
 # Pergunta como o chat a entrega ao titulador: pseudonimizada com a mesma função do app.
 CHAVE_CHAT = SecretStr("chave-de-teste-do-chat")
 
@@ -114,7 +117,7 @@ async def test_titulo_com_pii_do_llm_mantem_o_atual(devolvido: str) -> None:
     atual = Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
     fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
 
-    assert await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual) is None
+    assert await gerar_titulo(fake, perguntas=TRES_PERGUNTAS, atual=atual) is None
 
 
 async def test_sem_credito_cai_no_provisorio_e_nao_derruba_nada() -> None:
@@ -245,7 +248,7 @@ async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
     atual = Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
     fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo=LONGO, mudou_assunto=True)})
 
-    novo = await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual)
+    novo = await gerar_titulo(fake, perguntas=TRES_PERGUNTAS, atual=atual)
 
     assert novo == Titulo(texto="Documentos necessários para participações societárias",
                           provisorio=False, origem="llm")  # fmt: skip
@@ -260,3 +263,155 @@ async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
 )  # fmt: skip
 def test_aspas_saem_de_qualquer_palavra(bruto: str, esperado: str) -> None:
     assert validar(bruto) == esperado
+
+
+# ---------------- revisão do Coruja no #82: ao LLM vão só termos de assunto, nunca a pergunta
+
+COM_PII = ("Quais documentos de Fulana Fictícia, fulana.teste@example.invalid, "
+           "(11) 98765-4321, sobre imóveis do CT-001?")  # fmt: skip
+PII = ("Fulana", "Fictícia", "example.invalid", "@", "98765", "4321")
+
+
+async def test_primeiro_turno_manda_so_termos_de_assunto_ao_gateway() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Documentos de imóveis",
+                                                         mudou_assunto=True)})  # fmt: skip
+
+    await gerar_titulo(fake, perguntas=[do_chat(COM_PII)], atual=None)
+
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- documentos, imóveis, CT-001"
+    enviado = repr(chamada.variables) + (chamada.rendered.user if chamada.rendered else "")
+    assert not any(p in enviado for p in PII)
+
+
+async def test_terceiro_turno_manda_so_termos_das_tres_perguntas() -> None:
+    atual = Titulo(texto="Documentos de imóveis", provisorio=False, origem="llm")
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-002",
+                                                         mudou_assunto=True)})  # fmt: skip
+    perguntas = [do_chat(COM_PII), do_chat("e o telefone 21 99876-5432 da Fulana Fictícia?"),
+                 do_chat("Quais pendências do CT-002, fale com fulana@example.invalid")]  # fmt: skip
+
+    novo = await gerar_titulo(fake, perguntas=perguntas, atual=atual)
+
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- documentos, imóveis, CT-001\n- pendências, CT-002"
+    assert not any(p in repr(chamada.variables) for p in (*PII, "99876", "5432"))
+    assert novo is not None
+    assert novo.texto == "Pendências do dossiê CT-002"
+
+
+async def test_pergunta_sem_termo_de_assunto_nem_chama_o_llm() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("Oi, como vai a Fulana Fictícia?")],
+                           atual=None)  # fmt: skip
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["fale com fulana.teste@example.invalid", "ligue (11) 98765-4321", "ligue 11 3456-7890",
+     "+55 11 98765 4321"],
+)  # fmt: skip
+def test_redigir_tira_email_e_telefone(texto: str) -> None:
+    from irpf_ai.agents.titulo import redigir
+
+    limpo = redigir(texto)
+    assert "@" not in limpo
+    assert not any(ch.isdigit() for ch in limpo)
+
+
+# ------------------------------- revisão do Coruja (#85): telefone local que parece dois anos
+
+
+async def test_telefone_local_sem_assunto_nao_chega_ao_llm_nem_ao_titulo() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("Ligue para 2020 2025")], atual=None)
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+async def test_telefone_local_com_assunto_sai_dos_termos_e_do_titulo_atual() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Imóveis do dossiê CT-001",
+                                                         mudou_assunto=True)})  # fmt: skip
+    pergunta = do_chat("Imóveis do CT-001? Ligue para 2020 2025")
+    provisorio = titulo_provisorio(pergunta)
+
+    await gerar_titulo(fake, perguntas=[pergunta], atual=provisorio)
+
+    assert provisorio.texto == "Imóveis CT-001"
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- imóveis, CT-001"
+    assert chamada.variables["titulo_atual"] == "Imóveis CT-001"
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "termos"),
+    [("Rendimentos de 2025", ["rendimentos", "2025"]),
+     ("Declaração do exercício 2025/2026", ["declaração", "exercício", "2025/2026"]),
+     ("Bens de 2024-2025", ["bens", "2024-2025"]),
+     ("Bens ligue 2020-2025", ["bens"]),  # não consecutivos: telefone
+     ("Bens ligue 20202025", ["bens"]),
+     ("Bens ligue 92020 2025", ["bens"])],
+)  # fmt: skip
+def test_anos_fiscais_ficam_e_telefone_local_sai(pergunta: str, termos: list[str]) -> None:
+    from irpf_ai.agents.titulo import termos_de_assunto
+
+    assert termos_de_assunto(pergunta) == termos
+
+
+def test_titulo_do_llm_com_telefone_local_e_descartado() -> None:
+    assert validar("Imóveis de 2020 2025") is None
+    assert validar("Rendimentos de 2024-2025") == "Rendimentos de 2024-2025"
+
+
+# -------------------- revisão do Coruja (#85, rodada 2): a pista de contato prevalece
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Ligue para 2024-2025", "Ligue para 2020  2025", "telefone: 2024 2025",
+     "whatsapp 9 2024-2025", "Contato 2020.2025"],
+)  # fmt: skip
+async def test_contato_que_parece_ano_nao_chega_ao_llm(pergunta: str) -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat(pergunta)], atual=None)
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+def test_dois_espacos_entre_blocos_tambem_e_telefone() -> None:
+    from irpf_ai.agents.titulo import termos_de_assunto
+
+    assert termos_de_assunto("Bens 2020  2025") == ["bens"]
+    assert termos_de_assunto("Bens 2020 . 2025") == ["bens"]
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "titulo"),
+    [("IRPF de 2024 e 2025", "IRPF 2024 e 2025"),
+     ("Declaração do exercício 2025/2026", "Declaração exercício 2025/2026"),
+     ("Rendimentos de 2024-2025", "Rendimentos 2024-2025"),
+     ("Imóveis de 2023, 2024 e 2025", "Imóveis 2023 e 2024 e 2025")],
+)  # fmt: skip
+async def test_modelo_desligado_preserva_a_expressao_fiscal(pergunta: str, titulo: str) -> None:
+    """Sem gateway: os anos vizinhos ganham separador seguro e o título não vira genérico."""
+    t = await gerar_titulo(None, perguntas=[do_chat(pergunta)], atual=None)
+    assert t == Titulo(texto=titulo, provisorio=True, origem="regra")
+
+
+async def test_termos_vao_ao_llm_separados_por_virgula() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="IRPF de 2024 e 2025",
+                                                         mudou_assunto=True)})  # fmt: skip
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("IRPF de 2024 e 2025")], atual=None)
+
+    assert fake.calls[0].variables["termos"] == "- IRPF, 2024, 2025"
+    assert t is not None
+    assert t.texto == "IRPF de 2024 e 2025"
