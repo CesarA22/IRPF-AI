@@ -402,8 +402,8 @@ def _falhar(d: Any, erro: Any) -> None:
 
 
 def test_falhas_seguidas_do_provedor_abrem_e_recusa_nao_conta() -> None:
-    from irpf_ai.agents.answer.disjuntor import Disjuntor
     from irpf_ai.llm import LLMRefusalError, LLMSchemaError, LLMTimeoutError
+    from irpf_ai.llm.disjuntor import Disjuntor
 
     relogio = Relogio()
     d = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
@@ -417,8 +417,8 @@ def test_falhas_seguidas_do_provedor_abrem_e_recusa_nao_conta() -> None:
 
 def test_meio_aberto_libera_uma_sonda_e_a_falha_dela_reabre_na_hora() -> None:
     """Revisão do Lince (#88): uma tentativa só depois da pausa; uma falha basta para reabrir."""
-    from irpf_ai.agents.answer.disjuntor import Disjuntor
     from irpf_ai.llm import LLMTimeoutError
+    from irpf_ai.llm.disjuntor import Disjuntor
 
     relogio = Relogio()
     d = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
@@ -441,7 +441,7 @@ def test_meio_aberto_libera_uma_sonda_e_a_falha_dela_reabre_na_hora() -> None:
 
 
 def test_sonda_que_nao_chamou_libera_a_proxima() -> None:
-    from irpf_ai.agents.answer.disjuntor import Disjuntor
+    from irpf_ai.llm.disjuntor import Disjuntor
 
     relogio = Relogio()
     d = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
@@ -455,7 +455,7 @@ def test_sonda_que_nao_chamou_libera_a_proxima() -> None:
 
 def test_sucesso_antigo_nao_fecha_a_pausa_nova() -> None:
     """Revisão do Lince (#88): a chamada começou antes da abertura por cota de outra."""
-    from irpf_ai.agents.answer.disjuntor import Disjuntor
+    from irpf_ai.llm.disjuntor import Disjuntor
 
     d = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=Relogio())
     antiga = d.permitir()

@@ -3,6 +3,7 @@
 Rodar: `uvicorn irpf_ai.api.app:create_app --factory`.
 """
 
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -40,6 +41,7 @@ from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
 from irpf_ai.llm import OpenAIGateway, RedisLLMCache
+from irpf_ai.llm.disjuntor import disjuntor_do_provedor
 from irpf_ai.playground.app import montar_playground
 
 log = get_logger(__name__)
@@ -61,6 +63,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.db = create_db_engine(settings)
     # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
+    # Um disjuntor do provedor para a explicação e o título (#100): cota esgotada vista por um
+    # vale para o outro.
+    disjuntor = disjuntor_do_provedor(settings, time.monotonic)
+    app.state.disjuntor_llm = disjuntor
     agente_real: AgenteRespostas | None = None
     gateway = _gateway_da_explicacao(settings, app.state.redis)
     agente: AnswerAgent | None = app.state.answer_agent
@@ -69,7 +75,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             agente = StubAnswerAgent()
         else:
             cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
-            agente = agente_real = AgenteRespostas(graph, settings, cache=cache, gateway=gateway)
+            agente = agente_real = AgenteRespostas(
+                graph, settings, cache=cache, gateway=gateway, disjuntor=disjuntor
+            )
     app.state.answer_agent = agente
     log.info("agente_de_respostas", implementacao=type(agente).__name__)
     memory = app.state.chat_memory or RedisConversationMemory(
@@ -91,7 +99,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     titulador: Titulador | None = app.state.chat_titulador
     if titulador is None:
         gateway_titulo = _gateway_do_titulo(settings, app.state.redis)
-        titulador = TituladorAgente(gateway_titulo)
+        titulador = TituladorAgente(gateway_titulo, disjuntor=disjuntor)
     app.state.chat = _chat_service(settings, agente, memory, audit, conversas, titulador)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
@@ -123,6 +131,8 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
 
 def _gateway_do_titulo(settings: Settings, redis: Any) -> OpenAIGateway | None:
     """Gateway do título (#60), independente da explicação. Sem ele, o título fica na regra."""
+    if settings.titulo_llm == "off":
+        return None
     if settings.openai_api_key is None or not settings.openai_model_fast:
         return None
     # RedisLLMCache sem owns_client: o cliente Redis é o da app e fecha no lifespan.

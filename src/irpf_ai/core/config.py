@@ -131,8 +131,12 @@ class Settings(BaseSettings):
     # Explicação gerada pelo LLM sobre os fatos (#14). `off` deixa o agente 100% determinístico
     # (ex.: na demo). Com `on`, só liga com OPENAI_API_KEY e OPENAI_MODEL_FAST.
     explicacao_llm: Literal["on", "off"] = "on"
-    # Disjuntor: cota esgotada abre na hora; N falhas seguidas do provedor abrem. Aberto, o
-    # agente responde só com os fatos, sem chamar o LLM, por esta pausa.
+    # Título da conversa pelo LLM (#60/#100), decisão separada da explicação: `off` deixa o
+    # título só na regra determinística (termos de assunto).
+    titulo_llm: Literal["on", "off"] = "on"
+    # Disjuntor do PROVEDOR (explicação e título, #88/#100): cota esgotada abre na hora; N falhas
+    # seguidas abrem. Aberto, ninguém chama o LLM por esta pausa (resposta só com os fatos,
+    # título provisório).
     explicacao_disjuntor_s: float = Field(default=600.0, gt=0)
     explicacao_disjuntor_falhas: int = Field(default=3, ge=1)
     agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)

@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import parece_documento, pseudonimizar_texto
 from irpf_ai.llm import LLMError, LLMGateway, load_prompt
+from irpf_ai.llm.disjuntor import Disjuntor
 
 log = get_logger("irpf_ai.agents.titulo")
 
@@ -281,13 +282,28 @@ async def gerar_titulo(
     `perguntas` já chegam com o CPF pseudonimizado (o chat sanitiza antes de tudo). Ao modelo
     vão só os termos de assunto e os códigos permitidos de cada uma, nunca a pergunta.
     """
+    titulo, _, _ = await _gerar(
+        gateway, perguntas=perguntas, atual=atual, manual=manual, timeout_s=timeout_s
+    )
+    return titulo
+
+
+async def _gerar(
+    gateway: LLMGateway | None,
+    *,
+    perguntas: Sequence[str],
+    atual: Titulo | None,
+    manual: bool,
+    timeout_s: float,
+) -> tuple[Titulo | None, type[LLMError] | None, bool]:
+    """(título ou None, erro do LLM, se o LLM foi chamado): o desfecho vai para o disjuntor."""
     if manual or not perguntas:
-        return None
+        return None, None, False
     provisorio = titulo_provisorio(perguntas[0])
     # Termos separados por vírgula: anos vizinhos não formam algo com cara de telefone.
     linhas = [", ".join(t) for t in map(termos_de_assunto, perguntas[-3:]) if t]
     if gateway is None or not linhas:  # sem assunto reconhecível, nem chama o modelo
-        return provisorio if atual is None else None
+        return (provisorio if atual is None else None), None, False
     try:
         gerado = await gateway.generate_structured(
             prompt=load_prompt(*PROMPT_TITULO),
@@ -303,35 +319,58 @@ async def gerar_titulo(
         )
     except LLMError as exc:
         log.warning("titulo_llm_indisponivel", error_type=type(exc).__name__)
-        return provisorio if atual is None else None
+        return (provisorio if atual is None else None), type(exc), True
     valor = gerado.value
     if atual is not None and not atual.provisorio and not valor.mudou_assunto:
-        return None  # assunto igual: mantém o título do LLM já dado
+        return None, None, True  # assunto igual: mantém o título do LLM já dado
     texto = validar(valor.titulo)
     if texto is None:
         log.info("titulo_llm_descartado")
-        return provisorio if atual is None else None
+        return (provisorio if atual is None else None), None, True
     if atual is not None and texto == atual.texto and not atual.provisorio:
-        return None
-    return Titulo(texto=texto, provisorio=False, origem="llm")
+        return None, None, True
+    return Titulo(texto=texto, provisorio=False, origem="llm"), None, True
 
 
 class TituladorAgente:
     """Titulador que o chat (#59) injeta: provisório por regra e geração pelo LLM.
 
     Satisfaz o Protocol `Titulador` do ChatService: `provisorio(pergunta)` e
-    `await gerar(perguntas, atual)`. Sem gateway (ou sem crédito), só a regra.
+    `await gerar(perguntas, atual)`. Sem gateway (TITULO_LLM=off, sem OpenAI), só a regra.
+
+    Com `disjuntor` (o MESMO da explicação, #100): aberto, nenhuma chamada ao provedor, e o
+    título fica provisório; o chat volta a pedir enquanto ele for provisório, e o definitivo
+    sai quando o disjuntor fecha. O desfecho de cada chamada (cota, falha, sucesso) o alimenta.
     """
 
-    def __init__(self, gateway: LLMGateway | None, *, timeout_s: float = 3.0) -> None:
+    def __init__(
+        self,
+        gateway: LLMGateway | None,
+        *,
+        timeout_s: float = 3.0,
+        disjuntor: Disjuntor | None = None,
+    ) -> None:
         self._gateway = gateway
         self._timeout_s = timeout_s
+        self._disjuntor = disjuntor
 
     def provisorio(self, pergunta: str) -> Titulo:
         return titulo_provisorio(pergunta)
 
     async def gerar(self, perguntas: Sequence[str], atual: Titulo | None) -> Titulo | None:
         """Chamar só quando a origem não for manual (quem guarda sabe)."""
-        return await gerar_titulo(
-            self._gateway, perguntas=perguntas, atual=atual, timeout_s=self._timeout_s
-        )
+        bilhete = None
+        gateway = self._gateway
+        if gateway is not None and self._disjuntor is not None:
+            bilhete = self._disjuntor.permitir()
+            if bilhete is None:
+                gateway = None  # disjuntor aberto: só a regra, sem chamar o provedor
+        titulo, erro, chamou = None, None, False
+        try:
+            titulo, erro, chamou = await _gerar(
+                gateway, perguntas=perguntas, atual=atual, manual=False, timeout_s=self._timeout_s
+            )
+        finally:
+            if bilhete is not None and self._disjuntor is not None:
+                self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
+        return titulo

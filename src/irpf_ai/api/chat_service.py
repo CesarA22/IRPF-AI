@@ -399,7 +399,12 @@ class ChatService:
                 if abertura.numero == 1:
                     # Primeiro evento do 1º turno: o provisório, antes de qualquer coisa do agente.
                     yield TitleEvent(title=abertura.titulo, provisional=True, source="regra")
-                if self._titulador is not None and abertura.numero in TURNOS_DE_TITULO:
+                # Título ainda provisório (LLM fora ou disjuntor aberto, #100) é reavaliado em
+                # qualquer turno: o definitivo sai assim que o LLM voltar.
+                reavaliar = abertura.titulo_origem == "provisorio"
+                if self._titulador is not None and (
+                    abertura.numero in TURNOS_DE_TITULO or reavaliar
+                ):
                     titulo = asyncio.ensure_future(self._gerar_titulo(turno))
             history = await self._history(conversation_id, limite)
             request = AnswerRequest(
