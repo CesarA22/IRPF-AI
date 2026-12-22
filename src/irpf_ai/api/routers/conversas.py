@@ -129,6 +129,26 @@ def _resumo(linha: repo.ConversaLinha) -> dict[str, Any]:
     }
 
 
+def _mensagem(linha: dict[str, Any]) -> Mensagem:
+    """A mensagem do assistant guarda o AnswerResult do done; a interface lê dele os campos."""
+    campos = {
+        chave: linha.get(chave)
+        for chave in ("id", "turno_id", "papel", "conteudo", "criada_em", "request_id")
+    }
+    if linha.get("papel") == "user":
+        campos |= {"estado": linha.get("estado"), "erro_codigo": linha.get("erro_codigo")}
+    if (resultado := linha.get("resultado")) is not None:
+        campos |= {
+            "afirmacoes": resultado.get("claims", []),
+            "citacoes": resultado.get("citations", []),
+            "verificacao": resultado.get("verification", []),
+            "confianca": resultado.get("confidence"),
+            "abstencao": resultado.get("abstention_reason"),
+            "tabelas": resultado.get("tables", []),
+        }
+    return Mensagem.model_validate(campos)
+
+
 def _limpo(texto: str, settings: Settings) -> str:
     return pseudonimizar_texto(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
 
@@ -168,7 +188,7 @@ async def obter(
         raise _nao_encontrada()
     return ConversaDetalhe(
         **_resumo(completa.conversa),
-        mensagens=[Mensagem.model_validate(m) for m in completa.mensagens],
+        mensagens=[_mensagem(m) for m in completa.mensagens],
         compartilhamento=(
             Compartilhamento(**completa.compartilhamento) if completa.compartilhamento else None
         ),

@@ -29,11 +29,15 @@ from irpf_ai.agents.contract import (
     AnswerAgent,
     AnswerRequest,
     AnswerResult,
+    CitationsEvent,
     DoneEvent,
     ErrorEvent,
+    TokenEvent,
     Turn,
+    VerificationEvent,
 )
 from irpf_ai.core.logging import get_logger
+from irpf_ai.db.conversas import Abertura
 from irpf_ai.llm.errors import LLMQuotaError
 
 log = get_logger(__name__)
@@ -75,6 +79,94 @@ class ChatOutcome:
 
 class ChatAudit(Protocol):
     async def record(self, outcome: ChatOutcome) -> None: ...
+
+
+class ConversaStore(Protocol):
+    """Onde os turnos viram mensagens da conversa (#59). Ver `irpf_ai.db.conversas`."""
+
+    async def abrir(
+        self,
+        *,
+        conversa_id: str,
+        nova: bool,
+        turno_id: str,
+        pergunta: str,
+        request_id: str,
+        titulo_provisorio: str,
+    ) -> Abertura: ...
+
+    async def concluir(
+        self,
+        *,
+        conversa_id: str,
+        turno_id: str,
+        estado: str,
+        erro_codigo: str | None,
+        resultado: AnswerResult | None,
+        request_id: str,
+    ) -> None: ...
+
+    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool: ...
+
+
+class NoConversas:
+    """Sem gravação de conversas (testes): todo turno é o primeiro, nada é gravado."""
+
+    async def abrir(
+        self,
+        *,
+        conversa_id: str,
+        nova: bool,
+        turno_id: str,
+        pergunta: str,
+        request_id: str,
+        titulo_provisorio: str,
+    ) -> Abertura:
+        return Abertura(
+            numero=1,
+            perguntas=[pergunta],
+            titulo=titulo_provisorio,
+            titulo_origem="provisorio",
+            resultado=None,
+        )
+
+    async def concluir(
+        self,
+        *,
+        conversa_id: str,
+        turno_id: str,
+        estado: str,
+        erro_codigo: str | None,
+        resultado: AnswerResult | None,
+        request_id: str,
+    ) -> None:
+        return None
+
+    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+        return False
+
+
+@dataclass(frozen=True, slots=True)
+class TurnoAberto:
+    """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele."""
+
+    conversation_id: str
+    request_id: str
+    turno_id: str
+    pergunta: str
+    abertura: Abertura
+    inicio: float  # perf_counter da entrada
+    limite: float  # loop.time() do teto total
+    deadline_agente: float  # time.monotonic() do orçamento do agente
+
+
+def titulo_inicial(pergunta: str, limite: int = 60) -> str:
+    """Começo da pergunta, cortado em palavra inteira (o #60 troca por um título melhor)."""
+    texto = " ".join(pergunta.split())
+    if len(texto) <= limite:
+        return texto or "Nova conversa"
+    corte = texto[:limite].rsplit(" ", 1)[0] or texto[:limite]
+    return corte + "..."
 
 
 class NoMemory:
@@ -155,11 +247,13 @@ class ChatService:
         audit: ChatAudit,
         timeout_s: float,
         agent_deadline_s: float,
+        conversas: ConversaStore | None = None,
     ) -> None:
         self._agent = agent
         self._sanitize = sanitize
         self._memory = memory
         self._audit = audit
+        self._conversas = conversas
         self._timeout_s = timeout_s
         self._agent_deadline_s = agent_deadline_s
         self._background: set[asyncio.Task[None]] = set()
@@ -167,14 +261,82 @@ class ChatService:
         # rodam em ordem, e a leitura seguinte espera a anterior (só no mesmo processo).
         self._memoria_pendente: dict[str, asyncio.Task[None]] = {}
 
-    async def stream(
-        self, question: str, *, conversation_id: str, request_id: str
-    ) -> AsyncIterator[AgentEvent]:
+    async def iniciar(
+        self,
+        question: str,
+        *,
+        conversation_id: str,
+        nova: bool,
+        turno_id: str | None,
+        request_id: str,
+    ) -> TurnoAberto:
+        """Sanitiza a pergunta e abre o turno na conversa, antes do stream.
+
+        Levanta ConversaNaoEncontradaError (conversation_id inexistente ou excluída) e
+        TurnoEmAndamentoError (o mesmo turno_id ainda em andamento noutro stream).
+        """
         # Os dois prazos contam da entrada: o do agente (menor) nunca passa do teto total.
         inicio = time.perf_counter()
         limite = asyncio.get_running_loop().time() + self._timeout_s
         deadline_agente = time.monotonic() + self._agent_deadline_s
         pergunta = self._sanitize(question)
+        turno = turno_id or uuid.uuid4().hex
+        if self._conversas is None:
+            abertura = Abertura(
+                numero=1,
+                perguntas=[pergunta],
+                titulo=titulo_inicial(pergunta),
+                titulo_origem="provisorio",
+                resultado=None,
+            )
+        else:
+            abertura = await self._conversas.abrir(
+                conversa_id=conversation_id,
+                nova=nova,
+                turno_id=turno,
+                pergunta=pergunta,
+                request_id=request_id,
+                titulo_provisorio=titulo_inicial(pergunta),
+            )
+        return TurnoAberto(
+            conversation_id=conversation_id,
+            request_id=request_id,
+            turno_id=turno,
+            pergunta=pergunta,
+            abertura=abertura,
+            inicio=inicio,
+            limite=limite,
+            deadline_agente=deadline_agente,
+        )
+
+    async def stream(
+        self, question: str, *, conversation_id: str, request_id: str
+    ) -> AsyncIterator[AgentEvent]:
+        """Atalho: abre um turno novo e responde (conversa nova, sem turno_id)."""
+        turno = await self.iniciar(
+            question,
+            conversation_id=conversation_id,
+            nova=True,
+            turno_id=None,
+            request_id=request_id,
+        )
+        interno = self.stream_turno(turno)
+        try:
+            async for evento in interno:
+                yield evento
+        finally:
+            # Fechar este gerador (desconexão) fecha o interno, e com ele o agente.
+            await _fechar(interno)
+
+    async def stream_turno(self, turno: TurnoAberto) -> AsyncIterator[AgentEvent]:
+        if turno.abertura.resultado is not None:
+            # Reenvio de um turno já respondido: a resposta gravada, sem chamar o agente.
+            async for gravado in self._reemitir(turno.abertura.resultado):
+                yield gravado
+            return
+        conversation_id, request_id = turno.conversation_id, turno.request_id
+        inicio, limite, pergunta = turno.inicio, turno.limite, turno.pergunta
+        deadline_agente = turno.deadline_agente
         final: AgentEvent | None = None
         status: OutcomeStatus = "error"
 
@@ -214,14 +376,20 @@ class ChatService:
                         # A gravação fica pendente ANTES de o cliente receber o `done`: a
                         # próxima pergunta desta conversa já a encontra e espera por ela.
                         self._gravar_memoria(conversation_id, pergunta, evento.result)
+                        await self._concluir_turno(turno, "respondida", None, evento.result)
+                    elif isinstance(evento, ErrorEvent):
+                        await self._concluir_turno(turno, "erro", evento.code, None)
                     yield evento
             finally:
                 await _fechar_agente(eventos)
             if final is None:
                 final = ERRO_SEM_RESPOSTA
+                await self._concluir_turno(turno, "erro", final.code, None)
                 yield final
         except (asyncio.CancelledError, GeneratorExit):
             status = "disconnected"  # cliente saiu (ou o servidor está encerrando)
+            if final is None:
+                self._spawn(self._concluir_turno(turno, "interrompida", None, None))
             raise
         except Exception as exc:
             if final is not None:
@@ -230,6 +398,7 @@ class ChatService:
             else:
                 final = _erro_publico(exc)
                 status = "timeout" if final is ERRO_TEMPO else "error"
+                await self._concluir_turno(turno, "erro", final.code, None)
                 yield final
         finally:
             concluir()
@@ -249,6 +418,45 @@ class ChatService:
             # Memória fora do ar não derruba o chat: segue sem histórico.
             log.warning("chat_memoria_indisponivel", exc_info=exc)
             return []
+
+    async def _concluir_turno(
+        self,
+        turno: TurnoAberto,
+        estado: str,
+        erro_codigo: str | None,
+        resultado: AnswerResult | None,
+    ) -> None:
+        """Estado final do turno na conversa. Falha aqui não muda a resposta ao cliente."""
+        if self._conversas is None:
+            return
+        try:
+            await self._conversas.concluir(
+                conversa_id=turno.conversation_id,
+                turno_id=turno.turno_id,
+                estado=estado,
+                erro_codigo=erro_codigo,
+                resultado=resultado,
+                request_id=turno.request_id,
+            )
+        except Exception as exc:
+            log.error("chat_conversa_falhou", exc_info=exc)
+
+    async def _reemitir(self, gravado: dict[str, Any]) -> AsyncIterator[AgentEvent]:
+        try:
+            resultado = AnswerResult.model_validate(gravado)
+        except ValidationError:
+            log.error("chat_resposta_gravada_invalida")
+            yield ERRO_INTERNO
+            return
+        yield CitationsEvent(citations=resultado.citations)
+        yield VerificationEvent(
+            steps=resultado.verification,
+            confidence=resultado.confidence,
+            confidence_components=resultado.confidence_components,
+        )
+        if resultado.answer:
+            yield TokenEvent(text=resultado.answer)
+        yield DoneEvent(result=resultado)
 
     async def _depois(self, outcome: ChatOutcome) -> None:
         # A auditoria não entra na fila da memória: nenhuma leitura espera por ela.

@@ -38,7 +38,12 @@ class SSEResponse(StreamingResponse):
             status_code=status_code,
             media_type=SSE_MEDIA_TYPE,
             # Sem cache e sem buffer em proxy: cada evento sai na hora.
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **(headers or {})},
+            # no-transform: nenhum proxy no caminho comprime (e bufferiza) o stream.
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+                **(headers or {}),
+            },
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

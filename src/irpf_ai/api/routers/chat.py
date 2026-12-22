@@ -18,11 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent
 from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.deps import get_app_settings, get_chat_service
-from irpf_ai.api.errors import request_id_of
+from irpf_ai.api.errors import ApiError, ErrorResponse, request_id_of
 from irpf_ai.api.session import RESPOSTAS_MUTACAO, exigir_sessao_com_csrf
 from irpf_ai.api.sse import SSE_MEDIA_TYPE, SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import parece_documento
+from irpf_ai.db.conversas import ConversaNaoEncontradaError, TurnoEmAndamentoError
 
 # Exige sessão e, por ser POST, o X-CSRF-Token (#59).
 router = APIRouter(
@@ -33,6 +34,7 @@ router = APIRouter(
 )
 
 CONVERSATION_HEADER = "X-Conversation-ID"
+TURNO_HEADER = "X-Turno-ID"
 # Só ids que o próprio servidor emite (uuid4 em hex): nada de dado do cliente na chave.
 _CONVERSATION_ID = r"^[0-9a-f]{32}$"
 _MAX_TENTATIVAS_ID = 50
@@ -41,9 +43,12 @@ _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": "Stream SSE: status, citations, verification, token e, por fim, done ou error.",
         "content": {SSE_MEDIA_TYPE: {"schema": {"type": "string"}}},
         "headers": {
-            CONVERSATION_HEADER: {"description": "Id da conversa, para a próxima pergunta."}
+            CONVERSATION_HEADER: {"description": "Id da conversa, para a próxima pergunta."},
+            TURNO_HEADER: {"description": "Id do turno (o enviado em turno_id, ou um novo)."},
         },
-    }
+    },
+    404: {"model": ErrorResponse, "description": "conversation_id inexistente ou excluída."},
+    409: {"model": ErrorResponse, "description": "O mesmo turno_id ainda está em andamento."},
 }
 
 
@@ -65,6 +70,15 @@ class ChatRequest(BaseModel):
         default=None,
         pattern=_CONVERSATION_ID,
         description=f"Omitir na primeira pergunta; depois, o valor de `{CONVERSATION_HEADER}`.",
+    )
+    turno_id: str | None = Field(
+        default=None,
+        pattern=_CONVERSATION_ID,
+        description=(
+            "Hex de 32 gerado pelo cliente, único por conversa. Reenviar com o mesmo turno_id "
+            "não duplica a pergunta: se já há resposta, ela é reemitida; se deu erro ou foi "
+            f"interrompida, roda de novo. Devolvido em `{TURNO_HEADER}`."
+        ),
     )
 
 
@@ -93,8 +107,23 @@ async def chat(
         conversation_id = body.conversation_id
     request_id = request_id_of(request) or uuid.uuid4().hex
 
-    eventos = service.stream(question, conversation_id=conversation_id, request_id=request_id)
-    return SSEResponse(_frames(eventos), headers={CONVERSATION_HEADER: conversation_id})
+    # A conversa e o turno são abertos antes do stream: 404 e 409 saem como HTTP comum.
+    try:
+        turno = await service.iniciar(
+            question,
+            conversation_id=conversation_id,
+            nova=body.conversation_id is None,
+            turno_id=body.turno_id,
+            request_id=request_id,
+        )
+    except ConversaNaoEncontradaError:
+        raise ApiError(404, "conversa_nao_encontrada", "Conversa não encontrada.") from None
+    except TurnoEmAndamentoError:
+        raise ApiError(409, "turno_em_andamento", "Este turno ainda está em andamento.") from None
+    return SSEResponse(
+        _frames(service.stream_turno(turno)),
+        headers={CONVERSATION_HEADER: conversation_id, TURNO_HEADER: turno.turno_id},
+    )
 
 
 def _novo_id() -> str:

@@ -15,9 +15,12 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from irpf_ai.agents.contract import AnswerResult
 from irpf_ai.db.models import compartilhamentos, conversas, mensagens
+from irpf_ai.db.sanitizacao import Sanitizer, sanitizar_json
 
 DESFAZER_S = 30
 TRECHO_CARACTERES = 120
@@ -250,3 +253,223 @@ async def restaurar(engine: AsyncEngine, conversa_id: str) -> ConversaLinha | No
         if resultado.rowcount == 0:
             return None
         return await _devolver(conn, conversa_id)
+
+
+# ----------------------------------------------------------------- turnos do /v1/chat
+
+
+class ConversaNaoEncontradaError(Exception):
+    """conversation_id enviado que não existe (ou foi excluída)."""
+
+
+class TurnoEmAndamentoError(Exception):
+    """O mesmo turno_id ainda está sendo respondido noutro stream."""
+
+
+@dataclass(frozen=True, slots=True)
+class Abertura:
+    numero: int  # posição deste turno na conversa (1 = primeiro)
+    perguntas: list[str]  # perguntas da conversa até este turno, inclusive
+    titulo: str
+    titulo_origem: str
+    resultado: dict[str, Any] | None  # turno já respondido (reenvio): o AnswerResult gravado
+
+
+async def abrir_turno(
+    engine: AsyncEngine,
+    *,
+    conversa_id: str,
+    nova: bool,
+    turno_id: str,
+    pergunta: str,
+    request_id: str,
+    titulo_provisorio: str,
+    pendente_vence_s: float,
+) -> Abertura:
+    """Grava a pergunta como `pendente` (ou reaproveita o turno, se for reenvio).
+
+    A linha da conversa fica travada (FOR UPDATE) durante a abertura: turnos da mesma conversa
+    não se atropelam. Um turno `pendente` há mais de `pendente_vence_s` (o servidor caiu no
+    meio) pode ser retomado; antes disso, TurnoEmAndamentoError.
+    """
+    async with engine.begin() as conn:
+        if nova:
+            await conn.execute(
+                insert(conversas)
+                .values(id=conversa_id, titulo=titulo_provisorio, titulo_origem="provisorio")
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+        conversa = (
+            await conn.execute(
+                select(conversas.c.titulo, conversas.c.titulo_origem)
+                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .with_for_update()
+            )
+        ).first()
+        if conversa is None:
+            raise ConversaNaoEncontradaError
+        do_turno = and_(mensagens.c.conversa_id == conversa_id, mensagens.c.turno_id == turno_id)
+        existente = (
+            await conn.execute(
+                select(
+                    mensagens.c.estado,
+                    (
+                        mensagens.c.criada_em < func.now() - timedelta(seconds=pendente_vence_s)
+                    ).label("vencido"),
+                ).where(do_turno, mensagens.c.papel == "user")
+            )
+        ).first()
+        resultado: dict[str, Any] | None = None
+        if existente is None:
+            await conn.execute(
+                insert(mensagens).values(
+                    conversa_id=conversa_id,
+                    turno_id=turno_id,
+                    papel="user",
+                    conteudo=pergunta,
+                    estado="pendente",
+                    request_id=request_id,
+                )
+            )
+            # Turno novo: a conversa sobe na lista.
+            await conn.execute(
+                update(conversas)
+                .where(conversas.c.id == conversa_id)
+                .values(atualizada_em=func.now())
+            )
+        elif existente.estado == "respondida":
+            resultado = (
+                await conn.execute(
+                    select(mensagens.c.resultado).where(do_turno, mensagens.c.papel == "assistant")
+                )
+            ).scalar()
+        elif existente.estado == "pendente" and not existente.vencido:
+            raise TurnoEmAndamentoError
+        else:  # erro, interrompida ou pendente vencida: responde de novo, sem duplicar
+            await conn.execute(
+                update(mensagens)
+                .where(do_turno, mensagens.c.papel == "user")
+                .values(
+                    estado="pendente", erro_codigo=None, request_id=request_id, criada_em=func.now()
+                )
+            )
+        perguntas_turnos = (
+            await conn.execute(
+                select(mensagens.c.turno_id, mensagens.c.conteudo)
+                .where(mensagens.c.conversa_id == conversa_id, mensagens.c.papel == "user")
+                .order_by(mensagens.c.id)
+            )
+        ).all()
+    turnos = [t for t, _ in perguntas_turnos]
+    numero = turnos.index(turno_id) + 1
+    return Abertura(
+        numero=numero,
+        perguntas=[c for _, c in perguntas_turnos[:numero]],
+        titulo=conversa.titulo,
+        titulo_origem=conversa.titulo_origem,
+        resultado=resultado,
+    )
+
+
+async def concluir_turno(
+    engine: AsyncEngine,
+    *,
+    conversa_id: str,
+    turno_id: str,
+    estado: str,
+    erro_codigo: str | None,
+    resultado: dict[str, Any] | None,
+    request_id: str,
+) -> None:
+    """Estado final da pergunta; com resultado (done), grava a resposta do assistant."""
+    do_turno = and_(mensagens.c.conversa_id == conversa_id, mensagens.c.turno_id == turno_id)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(mensagens)
+            .where(do_turno, mensagens.c.papel == "user")
+            .values(estado=estado, erro_codigo=erro_codigo)
+        )
+        if resultado is not None:
+            valores = {
+                "conteudo": resultado.get("answer", ""),
+                "resultado": resultado,
+                "request_id": request_id,
+            }
+            await conn.execute(
+                insert(mensagens)
+                .values(conversa_id=conversa_id, turno_id=turno_id, papel="assistant", **valores)
+                .on_conflict_do_update(constraint="uq_mensagens_turno", set_=valores)
+            )
+
+
+async def gravar_titulo(engine: AsyncEngine, conversa_id: str, titulo: str, origem: str) -> bool:
+    """Grava o título se ninguém renomeou (origem manual nunca é sobrescrita)."""
+    async with engine.begin() as conn:
+        resultado = await conn.execute(
+            update(conversas)
+            .where(conversas.c.id == conversa_id, conversas.c.titulo_origem != "manual")
+            .values(titulo=titulo, titulo_origem=origem)
+        )
+    return bool(resultado.rowcount)
+
+
+class PostgresConversas:
+    """Gravação dos turnos do /v1/chat nas conversas, com o conteúdo sanitizado."""
+
+    def __init__(
+        self, engine: AsyncEngine, *, sanitize: Sanitizer, pendente_vence_s: float
+    ) -> None:
+        self._engine = engine
+        self._sanitize = sanitize
+        self._pendente_vence_s = pendente_vence_s
+
+    async def abrir(
+        self,
+        *,
+        conversa_id: str,
+        nova: bool,
+        turno_id: str,
+        pergunta: str,
+        request_id: str,
+        titulo_provisorio: str,
+    ) -> Abertura:
+        return await abrir_turno(
+            self._engine,
+            conversa_id=conversa_id,
+            nova=nova,
+            turno_id=turno_id,
+            pergunta=sanitizar_json(pergunta, self._sanitize),
+            request_id=request_id,
+            titulo_provisorio=sanitizar_json(titulo_provisorio, self._sanitize),
+            pendente_vence_s=self._pendente_vence_s,
+        )
+
+    async def concluir(
+        self,
+        *,
+        conversa_id: str,
+        turno_id: str,
+        estado: str,
+        erro_codigo: str | None,
+        resultado: AnswerResult | None,
+        request_id: str,
+    ) -> None:
+        dump = (
+            sanitizar_json(resultado.model_dump(mode="json"), self._sanitize)
+            if resultado is not None
+            else None
+        )
+        await concluir_turno(
+            self._engine,
+            conversa_id=conversa_id,
+            turno_id=turno_id,
+            estado=estado,
+            erro_codigo=erro_codigo,
+            resultado=dump,
+            request_id=request_id,
+        )
+
+    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+        return await gravar_titulo(
+            self._engine, conversa_id, sanitizar_json(titulo, self._sanitize), origem
+        )

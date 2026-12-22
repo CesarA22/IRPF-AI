@@ -154,12 +154,10 @@ mensagens = Table(
     Column("estado", Text),  # só na do user: pendente, respondida, erro ou interrompida
     Column("erro_codigo", Text),
     Column("request_id", Text),
-    Column("afirmacoes", JSONB),  # só na do assistant (claims do done)
-    Column("citacoes", JSONB),
-    Column("verificacao", JSONB),
-    Column("confianca", Float),
-    Column("abstencao", Text),
-    Column("tabelas", JSONB),
+    # Só na do assistant: o AnswerResult inteiro do done, já sanitizado. A interface lê dele
+    # afirmações, citações, verificação, confiança, abstenção e tabelas; o reenvio idempotente
+    # de um turno reemite o done a partir dele.
+    Column("resultado", JSONB),
     Column("criada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint("papel IN ('user', 'assistant')", name="papel_valido"),
     CheckConstraint(

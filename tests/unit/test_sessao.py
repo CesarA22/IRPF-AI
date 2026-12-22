@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoMemory
+from irpf_ai.api.chat_service import NoConversas, NoMemory
 from irpf_ai.api.session import CSRF_HEADER, Sessao, get_session_store
 from irpf_ai.core.config import Settings
 
@@ -54,7 +54,9 @@ def _app(settings: Settings, store: _MemoriaSessoes, **extra: object) -> FastAPI
     config = settings.model_copy(
         update={"app_user": USUARIO, "app_password": SecretStr(SENHA), **extra}
     )
-    app = create_app(config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory())
+    app = create_app(
+        config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(), chat_conversas=NoConversas()
+    )
     app.dependency_overrides[get_session_store] = lambda: store
     return app
 

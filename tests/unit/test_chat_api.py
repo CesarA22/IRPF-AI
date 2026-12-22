@@ -13,7 +13,7 @@ from starlette.types import Message
 from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent, AnswerRequest, StatusEvent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import ChatService, NoAudit, NoMemory
+from irpf_ai.api.chat_service import ChatService, NoAudit, NoConversas, NoMemory
 from irpf_ai.api.routers.chat import _frames
 from irpf_ai.api.sse import SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
@@ -57,7 +57,11 @@ def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]
     with TestClient(
         liberar_sessao(
             create_app(
-                settings, answer_agent=gravador, chat_memory=NoMemory(), chat_audit=NoAudit()
+                settings,
+                answer_agent=gravador,
+                chat_memory=NoMemory(),
+                chat_audit=NoAudit(),
+                chat_conversas=NoConversas(),
             )
         )
     ) as client:
@@ -69,7 +73,8 @@ def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "no-cache, no-transform"
+    assert len(response.headers["x-turno-id"]) == 32
     assert re.fullmatch(r"[0-9a-f]{32}", response.headers["x-conversation-id"])
     eventos = _eventos_sse(response.text)
     assert [nome for nome, _ in eventos] == ["status", "verification", "token", "done"]
@@ -125,7 +130,11 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
     curto = settings.model_copy(update={"chat_max_question_chars": 10})
-    app = liberar_sessao(create_app(curto, chat_memory=NoMemory(), chat_audit=NoAudit()))
+    app = liberar_sessao(
+        create_app(
+            curto, chat_memory=NoMemory(), chat_audit=NoAudit(), chat_conversas=NoConversas()
+        )
+    )
     with TestClient(app) as client:
         response = client.post("/v1/chat", json={"question": "x" * 11})
     assert response.status_code == 422

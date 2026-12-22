@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from irpf_ai.api.app import create_app
+from irpf_ai.api.chat_service import NoConversas
 from irpf_ai.core.config import Settings
 from tests.conftest import liberar_sessao
 from tests.integration.test_ferramentas_grafo import grafo_carregado  # noqa: F401 (fixture)
@@ -24,7 +25,9 @@ def test_app_responde_pelo_agente_real_e_ready_acusa_o_agente(
 ) -> None:
     assert integration_settings.answer_agent == "real"
     # Nada injetado além da sessão (o teste é do agente, não do login).
-    with TestClient(liberar_sessao(create_app(integration_settings))) as client:
+    with TestClient(
+        liberar_sessao(create_app(integration_settings, chat_conversas=NoConversas()))
+    ) as client:
         resposta = client.post(
             "/v1/chat",
             json={"question": "Quais tipos de ativo existem e quais contribuintes os usam?"},

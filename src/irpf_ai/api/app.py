@@ -15,7 +15,7 @@ from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
-from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
+from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversaStore, ConversationMemory
 from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
@@ -28,6 +28,7 @@ from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
 from irpf_ai.core.security import pseudonimizar_texto
 from irpf_ai.db.audit import PostgresChatAudit
+from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
@@ -71,7 +72,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     audit = app.state.chat_audit or PostgresChatAudit(
         app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
     )
-    app.state.chat = _chat_service(settings, agente, memory, audit)
+    conversas = app.state.chat_conversas or PostgresConversas(
+        app.state.db,
+        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        # Um turno pendente além do teto total (servidor caiu no meio) pode ser retomado.
+        pendente_vence_s=settings.chat_timeout_s + 5,
+    )
+    app.state.chat = _chat_service(settings, agente, memory, audit, conversas)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
@@ -110,7 +117,11 @@ def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | No
 
 
 def _chat_service(
-    settings: Settings, agent: AnswerAgent, memory: ConversationMemory, audit: ChatAudit
+    settings: Settings,
+    agent: AnswerAgent,
+    memory: ConversationMemory,
+    audit: ChatAudit,
+    conversas: ConversaStore,
 ) -> ChatService:
     chave = settings.pseudonimo_key
     return ChatService(
@@ -120,6 +131,7 @@ def _chat_service(
         audit=audit,
         timeout_s=settings.chat_timeout_s,
         agent_deadline_s=settings.agent_deadline_s,
+        conversas=conversas,
     )
 
 
@@ -129,6 +141,7 @@ def create_app(
     answer_agent: AnswerAgent | None = None,
     chat_memory: ConversationMemory | None = None,
     chat_audit: ChatAudit | None = None,
+    chat_conversas: ConversaStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
@@ -153,6 +166,7 @@ def create_app(
     # Memória em Redis e auditoria em Postgres por padrão; testes unitários injetam falsas.
     app.state.chat_memory = chat_memory
     app.state.chat_audit = chat_audit
+    app.state.chat_conversas = chat_conversas
 
     install_error_handlers(app)
     if settings.cors_origins:

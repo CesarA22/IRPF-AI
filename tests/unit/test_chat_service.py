@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 import pytest
 
@@ -405,3 +406,80 @@ async def test_gravacao_pendente_lenta_demais_estoura_o_prazo_sem_cancelar_a_gra
     assert eventos[-1].type == "error"
     assert eventos[-1].code == "tempo_esgotado"  # type: ignore[union-attr]
     assert memoria.dados["conv-a"][0].content == "primeira"  # a gravação não foi cancelada
+
+
+# ------------------------------------------------- turnos gravados na conversa (#59)
+
+
+class _Conversas:
+    """Store de conversas falsa: registra o que o serviço concluiu."""
+
+    def __init__(self) -> None:
+        self.concluidos: list[tuple[str, str | None, bool]] = []
+
+    async def abrir(self, **kwargs: Any) -> Any:
+        from irpf_ai.db.conversas import Abertura
+
+        return Abertura(
+            numero=1,
+            perguntas=[kwargs["pergunta"]],
+            titulo="t",
+            titulo_origem="provisorio",
+            resultado=None,
+        )
+
+    async def concluir(self, **kwargs: Any) -> None:
+        self.concluidos.append(
+            (kwargs["estado"], kwargs["erro_codigo"], kwargs["resultado"] is not None)
+        )
+
+    async def gravar_titulo(self, conversa_id: str, titulo: str, origem: str) -> bool:
+        return True
+
+
+def _servico_com_conversas(
+    agente: object, conversas: _Conversas, timeout_s: float = 5
+) -> ChatService:
+    return ChatService(
+        agente,  # type: ignore[arg-type]
+        sanitize=lambda texto: texto,
+        memory=NoMemory(),
+        audit=NoAudit(),
+        timeout_s=timeout_s,
+        agent_deadline_s=timeout_s * 0.8,
+        conversas=conversas,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("eventos", "esperado"),
+    [
+        ([DONE], ("respondida", None, True)),
+        ([ErrorEvent(code="fora_do_ar", message="x")], ("erro", "fora_do_ar", False)),
+        ([StatusEvent(stage="roteando")], ("erro", "agente_sem_resposta", False)),
+    ],
+)
+async def test_estado_final_do_turno_e_gravado_antes_do_evento_final(
+    eventos: list[AgentEvent], esperado: tuple[str, str | None, bool]
+) -> None:
+    conversas = _Conversas()
+
+    await _coletar(_servico_com_conversas(_Agente(eventos), conversas))
+
+    assert conversas.concluidos == [esperado]
+
+
+async def test_prazo_estourado_grava_erro_e_desconexao_grava_interrompida() -> None:
+    conversas = _Conversas()
+    await _coletar(_servico_com_conversas(_Agente([DONE], espera_s=5), conversas, timeout_s=0.1))
+    assert conversas.concluidos == [("erro", "tempo_esgotado", False)]
+
+    conversas = _Conversas()
+    servico = _servico_com_conversas(
+        _Agente([StatusEvent(stage="roteando"), DONE], espera_s=0.01), conversas
+    )
+    stream = servico.stream("p", conversation_id="c" * 32, request_id="r")
+    await anext(stream)
+    await stream.aclose()  # o cliente foi embora no meio
+    await servico.aclose()
+    assert conversas.concluidos == [("interrompida", None, False)]

@@ -50,12 +50,7 @@ def upgrade() -> None:
         sa.Column("estado", sa.Text(), nullable=True),
         sa.Column("erro_codigo", sa.Text(), nullable=True),
         sa.Column("request_id", sa.Text(), nullable=True),
-        sa.Column("afirmacoes", postgresql.JSONB(), nullable=True),
-        sa.Column("citacoes", postgresql.JSONB(), nullable=True),
-        sa.Column("verificacao", postgresql.JSONB(), nullable=True),
-        sa.Column("confianca", sa.Float(), nullable=True),
-        sa.Column("abstencao", sa.Text(), nullable=True),
-        sa.Column("tabelas", postgresql.JSONB(), nullable=True),
+        sa.Column("resultado", postgresql.JSONB(), nullable=True),
         _agora("criada_em"),
         sa.CheckConstraint("papel IN ('user', 'assistant')", name="ck_mensagens_papel_valido"),
         sa.CheckConstraint(
