@@ -46,8 +46,12 @@ _PARA_TRAS = re.compile(
 _CNPJ = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
 # "Rótulo:" que abre um campo. Não começa dentro de palavra nem do token "<cpf:...>".
 _MARCA = re.compile(r"(?<![<\w])([^\W\d_][^\W\d_ /.]*(?:[ /.]+[^\W\d_]+)*)\s*:")
-# Rótulo de identificador ("CNPJ:", "CPF/CNPJ:", "inscrita no CNPJ:"): fica dentro do campo.
-_IDENTIFICADOR = re.compile(r"(?:.* )?(?:CPF|CNPJ|MF)")
+# Rótulo de identificação da MESMA parte ("CNPJ:", "CPF/CNPJ:", "CNPJ/MF:", "inscrita no
+# CNPJ:", "portador do CPF:"): fica dentro do campo. Qualquer outra palavra antes do CPF/CNPJ
+# ("Administradora CNPJ:", "Fiador CPF:") abre o campo de outra parte.
+_IDENTIFICADOR = re.compile(
+    r"(?:(?:INSCRIT[OA]S?|PORTADOR(?:A|ES|AS)?) (?:NO|DO|SOB O) )?(?:CPF|CNPJ)(?: (?:CPF|CNPJ|MF))*"
+)
 
 
 @dataclass(frozen=True)
@@ -95,9 +99,20 @@ def _depois(regra: RegraTipo, trecho: str) -> str | None:
 
 
 def _em_aberto(regra: RegraTipo, linha_anterior: str) -> str | None:
-    """Rótulo deixado em aberto no fim da linha anterior, depois do último token dela."""
+    """Rótulo deixado em aberto na linha anterior: depois do último token dela E no fim do
+    texto. "DOADOR:" está em aberto; "MUTUANTE: Empresa, CNPJ ..." já foi preenchido."""
     tokens = list(TOKEN.finditer(linha_anterior))
-    return _antes(regra, linha_anterior[tokens[-1].end() :] if tokens else linha_anterior)
+    norm = normalizar(linha_anterior[tokens[-1].end() :] if tokens else linha_anterior)
+    abertos = [
+        (m.end(), p.nome)
+        for p in regra.papeis
+        for m in p.rotulos.finditer(norm)
+        if not _PARA_TRAS.search(norm[: m.start()])
+    ]
+    if not abertos:
+        return None
+    fim, nome = max(abertos)
+    return nome if fim == len(norm) else None
 
 
 def _campos(texto: str) -> list[tuple[str | None, str]]:

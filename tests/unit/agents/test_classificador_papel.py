@@ -211,3 +211,31 @@ def test_continuacao_legitima_do_campo_do_locatario() -> None:
 
 def test_cnpj_com_dv_invalido_nao_decide() -> None:
     assert _aluguel("Locatária: Empresa Sintética", f"CNPJ {CNPJ_DV_ERRADO}") == (3, 4, 9)
+
+
+# ---------------------------------------------------------------- rodada 2 do Coruja (#115)
+
+
+def test_rotulo_da_linha_de_cima_preenchido_por_empresa_nao_desce() -> None:
+    texto = (
+        f"MUTUANTE: Empresa Sintética Ltda., CNPJ {CNPJ_OK}\n"
+        f"{tk(TITULAR)}, na qualidade de testemunha"
+    )
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == []
+    assert _classificar("Contrato de mútuo\n" + texto).secoes == (11, 12)
+    # os rótulos realmente em aberto continuam valendo
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"DOADOR:\n{tk(TITULAR)}") == ["doador"]
+    texto = f"MUTUANTE: {tk(OUTRO)} e MUTUÁRIO:\n{tk(TITULAR)}"
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == ["mutuario"]
+
+
+def test_rotulo_de_terceiro_com_cpf_ou_cnpj_abre_outro_campo() -> None:
+    assert _aluguel("Locatário: não informado", f"Administradora CNPJ: {CNPJ_OK}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Fiador CPF: {tk(OUTRO)}") == (3, 4, 9)
+
+
+def test_rotulos_de_identificacao_da_mesma_parte_continuam_o_campo() -> None:
+    assert _aluguel("Locatária: Empresa Sintética", f"CPF/CNPJ: {CNPJ_OK}") == (3, 9)
+    assert _aluguel("Locatária: Empresa Sintética", f"CNPJ/MF: {CNPJ_OK}") == (3, 9)
+    assert _aluguel(f"Locatária: Empresa Sintética, inscrita no CNPJ: {CNPJ_OK}") == (3, 9)
+    assert _aluguel("Locatário: Fulano Sintético", f"CPF: {tk(OUTRO)}") == (4, 9)

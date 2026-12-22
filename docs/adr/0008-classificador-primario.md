@@ -75,7 +75,7 @@
    - **Escopo:** o Classificador só toca documentos com `recebido_via = 'ingestao'`. A declaração anterior (#80) já nasce tipada pela carga do Garimpo.
    - **Forma de gravação:** sempre `SET +=` (o nó tem propriedades do Forja, do Garimpo e do Sinapse).
 7. **Medição** (`evals/classificador/`):
-   - O conjunto de teste tem 43 cenários sintéticos, que cobrem os 31 tipos do seed, em 3 variantes cada:
+   - São três conjuntos sintéticos (seção 8), que cobrem os 31 tipos do seed: o **original do #111**, com 43 cenários (129 docs); o de **desenvolvimento**, com 51 cenários (153 docs); e o **holdout**, com 62 cenários (186 docs). Cada cenário gera 3 variantes:
      - limpo;
      - minúsculas e sem acento;
      - capa, com título quebrado na segunda página.
