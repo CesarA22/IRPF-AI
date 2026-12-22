@@ -1,0 +1,285 @@
+# Design system do IRPF AI (web)
+
+Interface de chat para consultores e advogados tributaristas. É uma ferramenta de trabalho: quem usa
+passa horas nela, lê respostas longas, confere números e precisa saber de onde cada afirmação saiu.
+
+Este documento é a regra. Os valores vivem em um lugar só, `src/styles/theme.css`, e o teste
+`src/styles/theme.test.ts` falha se a paleta perder contraste ou se o movimento sair do padrão.
+
+## 1. Princípios
+
+1. **O conteúdo manda.** A resposta e as fontes são o produto. A moldura (barras, painéis, botões) fica
+   quieta: cinza sobre cinza, sem disputar atenção.
+2. **Azul tem função.** O azul de marca marca a ação principal da tela. O azul de destaque marca o que leva
+   à fonte de uma afirmação. Fora disso, não há azul.
+3. **Hierarquia por tipografia e espaço, não por caixa.** Separar com espaço em branco e uma linha fina.
+   Borda com sombra em volta de tudo é proibido.
+4. **Densidade de ferramenta.** Texto de interface em 13 e 14 px, linhas de lista com 32 px, alinhamento
+   na grade de 4.
+5. **A confiança aparece, sem alarde.** Verificação, confiança e status de aprovação ficam sempre
+   visíveis, em texto pequeno. "Proposto" é sempre sinalizado. Abstenção é dita com clareza.
+6. **A cor nunca fala sozinha.** Todo estado tem texto ou ícone além da cor.
+
+## 2. Cor
+
+Tema escuro, único. Todas as cores são declaradas em OKLCH, o que mantém a luminosidade percebida
+previsível ao mudar o matiz. Os cinzas são levemente azulados: matiz 258, croma entre 0,004 e 0,022.
+
+### Superfícies (do fundo para a frente)
+
+| Token     | OKLCH                    | sRGB      | Uso                                                |
+| --------- | ------------------------ | --------- | -------------------------------------------------- |
+| `sunken`  | `oklch(0.155 0.012 258)` | `#090c11` | Barra lateral, fundo de campo de formulário        |
+| `canvas`  | `oklch(0.185 0.013 258)` | `#0f1319` | Fundo da conversa e do painel de fontes            |
+| `raised`  | `oklch(0.22 0.015 258)`  | `#161b22` | Composer, pergunta do usuário, cabeçalho de tabela |
+| `overlay` | `oklch(0.235 0.016 258)` | `#191e26` | Dicas, menus, diálogos                             |
+| `hover`   | `oklch(0.25 0.017 258)`  | `#1d222a` | Linha ou botão sob o ponteiro, selo neutro         |
+| `active`  | `oklch(0.29 0.02 258)`   | `#252c35` | Item selecionado ou pressionado                    |
+
+A profundidade vem da luminosidade: quanto mais à frente, mais claro. Não há sombra entre superfícies
+vizinhas.
+
+### Linhas
+
+| Token         | OKLCH                   | Uso                                                          |
+| ------------- | ----------------------- | ------------------------------------------------------------ |
+| `line-subtle` | `oklch(0.27 0.016 258)` | Divisórias: entre painéis, entre linhas de tabela e de lista |
+| `line`        | `oklch(0.33 0.018 258)` | Borda de superfície e de tecla                               |
+| `line-strong` | `oklch(0.53 0.022 258)` | Limite de controle de entrada (campo, composer): 3:1         |
+
+### Texto
+
+| Token         | OKLCH                    | Contraste sobre `canvas` | Uso                                   |
+| ------------- | ------------------------ | ------------------------ | ------------------------------------- |
+| `fg-strong`   | `oklch(0.975 0.004 258)` | 17,3:1                   | Títulos                               |
+| `fg`          | `oklch(0.925 0.008 258)` | 14,9:1                   | Texto corrido, respostas              |
+| `fg-muted`    | `oklch(0.76 0.018 258)`  | 8,7:1                    | Texto secundário, itens de lista      |
+| `fg-subtle`   | `oklch(0.67 0.02 258)`   | 6,2:1                    | Legendas, rótulos de grupo, metadados |
+| `fg-disabled` | `oklch(0.5 0.018 258)`   | 3,1:1                    | Só controle desabilitado e ornamento  |
+
+`fg-disabled` fica abaixo de AA de propósito e nunca carrega informação.
+
+### Azul de marca
+
+| Token          | OKLCH                    | Uso                                               |
+| -------------- | ------------------------ | ------------------------------------------------- |
+| `brand`        | `oklch(0.53 0.19 259)`   | Fundo da ação primária (enviar, entrar) e a marca |
+| `brand-hover`  | `oklch(0.56 0.19 259)`   | Sob o ponteiro                                    |
+| `brand-active` | `oklch(0.49 0.18 259)`   | Pressionado                                       |
+| `on-brand`     | `oklch(0.985 0.004 258)` | Texto e ícone sobre o azul de marca (5,2:1)       |
+
+Uma ação primária por tela. O azul de marca não é usado em texto: sobre o fundo escuro ele não alcança
+4,5:1.
+
+### Azul de destaque
+
+| Token           | OKLCH                   | Uso                                                |
+| --------------- | ----------------------- | -------------------------------------------------- |
+| `accent`        | `oklch(0.78 0.105 250)` | Links e marcadores de fonte (9,4:1 sobre `canvas`) |
+| `accent-strong` | `oklch(0.87 0.065 248)` | O mesmo, sob o ponteiro                            |
+| `accent-bg`     | `oklch(0.27 0.06 258)`  | Fundo do marcador de fonte e da fonte em foco      |
+| `accent-line`   | `oklch(0.42 0.11 258)`  | Fundo do marcador sob o ponteiro                   |
+| `focus`         | `oklch(0.72 0.14 255)`  | Anel de foco (7,5:1 sobre `canvas`)                |
+
+### Estados
+
+| Token          | OKLCH                  | Uso                                                     |
+| -------------- | ---------------------- | ------------------------------------------------------- |
+| `success`      | `oklch(0.78 0.13 155)` | "Verificada"                                            |
+| `warning`      | `oklch(0.82 0.12 82)`  | "Proposto": conteúdo ainda não aprovado pelo escritório |
+| `danger`       | `oklch(0.73 0.15 25)`  | Erro, pergunta sem resposta                             |
+| `danger-solid` | `oklch(0.55 0.2 27)`   | Fundo de ação destrutiva confirmada (excluir)           |
+
+Cada estado tem o fundo correspondente (`success-bg`, `warning-bg`, `danger-bg`) para selos. `scrim` é o
+véu atrás de gaveta e diálogo.
+
+### Contraste
+
+Os pares abaixo são os que o app usa. Todos estão no teste, com o mínimo de 4,5:1 para texto e de 3:1
+para limite de controle e anel de foco (WCAG 2.1 AA).
+
+| Par                            | Razão  |     | Par                             | Razão |
+| ------------------------------ | ------ | --- | ------------------------------- | ----- |
+| `fg` / `sunken`                | 15,7:1 |     | `on-brand` / `brand-hover`      | 4,6:1 |
+| `fg-muted` / `raised`          | 8,1:1  |     | `on-brand` / `brand-active`     | 6,2:1 |
+| `fg-subtle` / `raised`         | 5,8:1  |     | `accent` / `accent-bg`          | 7,6:1 |
+| `fg-subtle` / `overlay`        | 5,6:1  |     | `accent-strong` / `accent-line` | 5,8:1 |
+| `fg-muted` / `hover`           | 7,5:1  |     | `canvas` / `accent`             | 9,4:1 |
+| `fg-strong` / `active`         | 13,1:1 |     | `warning` / `warning-bg`        | 8,6:1 |
+| `success` / `canvas`           | 9,8:1  |     | `danger` / `canvas`             | 7,3:1 |
+| `line-strong` / `raised` (3:1) | 3,3:1  |     | `focus` / `raised` (3:1)        | 7,0:1 |
+
+## 3. Tipografia
+
+- **Texto:** IBM Plex Sans (400, 500, 600). Desenhada para interface e leitura longa, com algarismos
+  claros e acentuação completa do português.
+- **Números e códigos:** IBM Plex Mono (400, 500), sempre com algarismos tabulares. Usada em valores de
+  tabela, códigos do grafo (`TI-IMOVEL`, `CT-001`), chaves de fonte e teclas de atalho.
+
+As duas vêm por `next/font`, servidas pelo próprio domínio, sem requisição a terceiros.
+
+| Token  | Tamanho / linha | Uso                                           |
+| ------ | --------------- | --------------------------------------------- |
+| `2xs`  | 11 / 16         | Selos, marcadores de fonte, teclas            |
+| `xs`   | 12 / 16         | Legendas, rótulos de grupo, metadados         |
+| `sm`   | 13 / 20         | Barra lateral, tabelas, painel de fontes      |
+| `base` | 14 / 20         | Interface: botões, campos, título da conversa |
+| `md`   | 15 / 24         | Texto da conversa: pergunta e resposta        |
+| `lg`   | 16 / 24         | Campos em tela de toque (evita o zoom do iOS) |
+| `xl`   | 20 / 28         | Reservado para títulos de seção               |
+| `2xl`  | 24 / 32         | Título de página (login, nova conversa)       |
+
+Regras:
+
+- Três pesos: 400 no texto, 500 em rótulos e itens ativos, 600 em títulos. Nada de 700.
+- Toda altura de linha é múltipla de 4, para o ritmo vertical fechar na grade.
+- `tracking-tight` só em `2xl`. Sem caixa alta para rótulos.
+- Código do grafo no meio de uma frase vai em mono e não quebra no hífen (`TextoComCodigos`).
+- Número em coluna de tabela alinha à direita.
+
+## 4. Espaço e layout
+
+- **Escala de 4:** todo espaçamento é múltiplo de 4 px (`--spacing: 0.25rem`). Meio passo (2 px) só para
+  ajuste óptico dentro de um componente.
+- **Alturas de controle:** 28 (botão pequeno), 32 (padrão: botão, linha de lista, campo de busca), 40
+  (campo de formulário e todo alvo em tela de toque).
+- **Medidas:** barra lateral 280 px, painel de fontes 360 px, coluna de leitura até 800 px
+  (`max-w-reading`), formulário até 360 px (`max-w-form`).
+- **Breakpoints:** `sm` 640, `md` 768, `lg` 1024, `xl` 1280.
+
+| Largura     | Barra lateral            | Fontes                                   |
+| ----------- | ------------------------ | ---------------------------------------- |
+| ≥ 1280      | Fixa, recolhível         | Painel fixo ao lado da conversa          |
+| 1024 a 1279 | Fixa, recolhível         | Folha sobre a conversa, vinda da direita |
+| < 1024      | Gaveta, aberta pelo menu | Folha sobre a conversa                   |
+
+- Só a área de conteúdo rola. O documento tem sempre o tamanho exato da tela.
+- Tabela que não cabe rola de lado, com a borda esmaecendo do lado em que há mais colunas. Em coluna com
+  menos de 560 px (`@tabela`), cada linha vira um bloco de rótulo e valor: nada fica cortado no celular.
+- Todo contêiner que corta ou rola é `relative`. Sem isso, um filho `absolute` (o `sr-only`, por exemplo)
+  escapa do corte e estica o documento.
+
+## 5. Forma e elevação
+
+| Raio | Valor | Uso                                |
+| ---- | ----- | ---------------------------------- |
+| `xs` | 4 px  | Selos, marcadores de fonte, teclas |
+| `sm` | 6 px  | Botões, linhas de lista            |
+| `md` | 8 px  | Campos, tabelas                    |
+| `lg` | 12 px | Composer, pergunta do usuário      |
+
+Círculo só em avatar e em marcador de lista.
+
+**Elevação:** existe uma sombra, `shadow-overlay`, e ela só entra no que flutua sobre a tela: dica,
+gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
+luminosidade. Nenhum cartão tem sombra.
+
+## 6. Movimento
+
+O movimento explica uma mudança de estado. Se não explica nada, não existe.
+
+| Duração | Uso                                                                     |
+| ------- | ----------------------------------------------------------------------- |
+| 150 ms  | Cor sob o ponteiro, dica, saída de gaveta e de folha                    |
+| 200 ms  | Entrada de mensagem, troca de título (crossfade), véu                   |
+| 250 ms  | Mudança de layout: recolher a barra, abrir o painel, lista que reordena |
+
+- **Curvas:** `cubic-bezier(0.2, 0, 0, 1)` para entrada e movimento (desacelera ao chegar);
+  `cubic-bezier(0.4, 0, 1, 1)` para saída. Nada de mola com rebote.
+- **Só `opacity` e `transform`** em animação de entrada e saída. A exceção é a largura dos painéis fixos,
+  que precisa empurrar o conteúdo.
+- **Carregamento:** esqueleto com pulso de opacidade, na forma do conteúdo que vai chegar. Sem brilho
+  correndo e sem spinner de página.
+- **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion.
+- **Motion sob demanda:** use os componentes `m` (`import * as m from "motion/react-m"`), nunca
+  `motion.*`. O motor de animação é baixado depois da primeira pintura (`LazyMotion` em modo estrito,
+  em `src/app/provedores.tsx`), e `motion.*` o traria de volta para o JavaScript inicial.
+- **Títulos automáticos:** o provisório aparece em `fg-subtle` e troca pelo definitivo com crossfade.
+- **`prefers-reduced-motion`:** o CSS zera durações de transição e animação, e o Motion roda com
+  `reducedMotion="user"` (sobra só a opacidade). Nenhuma informação depende de animação.
+
+Os valores existem em dois lugares que o teste mantém iguais: `theme.css` (CSS) e `src/lib/motion.ts`
+(Motion, em segundos). Use `transicao.rapida`, `transicao.base`, `transicao.layout` e `transicao.saida`;
+não escreva duração solta.
+
+## 7. Ícones
+
+- Um conjunto só: Lucide, traço de 1,75 px, em 16 px (14 em linha de tabela, 20 em destaque de estado).
+- Ícone só entra por `src/components/ui/icones.tsx`, que é uma lista fechada com nome em português.
+  Precisa de um novo? Acrescente lá, com o significado. Não importe `lucide-react` direto na tela.
+- Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`).
+- Nenhum emoji na interface.
+
+## 8. Componentes
+
+| Componente      | Regra                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `Botao`         | `primario` (um por tela), `secundario` (padrão) e `quieto` (barras e listas)           |
+| `BotaoIcone`    | Sempre com `rotulo`; 32 px no mouse, 40 px no toque                                    |
+| `Campo`         | Rótulo sempre visível, acima do campo. Placeholder não substitui rótulo                |
+| `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
+| `Teclas`        | Atalho de teclado; some em tela de toque                                               |
+| `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
+| `Estado`        | Página inteira de erro ou vazio: título, explicação e uma saída                        |
+| `Marcadores`    | Fontes de uma afirmação, numeradas pela ordem na lista de fontes. Até 3, depois "+N"   |
+|                 | 18 px no mouse, com 6 px entre eles; 24 px no toque                                    |
+| `TabelaDeDados` | Tabela do agente: número à direita em mono, status em selo, fontes por linha           |
+| `PainelFontes`  | Lista plana de fontes, com divisórias. A fonte em foco ganha fundo e barra de destaque |
+| `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
+
+Sobre a resposta do assistente:
+
+- Não tem balão nem avatar: é texto na coluna de leitura. Só a pergunta do usuário tem fundo.
+- O rodapé diz "Verificada", o nível de confiança com o número e o total de fontes, em `xs`.
+- Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
+  e o motivo.
+- O texto que chega da API é renderizado como texto. Nada de HTML vindo do modelo.
+
+## 9. Acessibilidade
+
+- Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
+- Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
+- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta e folha.
+- Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
+  por tela, link "Pular para o conteúdo".
+- Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
+- Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
+- Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu.
+- Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
+  toque, o mínimo da WCAG 2.2 (2.5.8).
+
+## 10. Texto da interface
+
+- Português claro e sóbrio, na segunda pessoa ("Entre para continuar"). Sem exclamação, sem gíria, sem
+  humor.
+- Botão diz a ação: "Entrar", "Tentar de novo", "Nova conversa". Nunca "OK" ou "Clique aqui".
+- Erro diz o que houve e o que fazer: "Não foi possível carregar a conversa. Confira a conexão e tente de
+  novo."
+- Não mostre código de erro, rastro de pilha nem termo interno (Cypher, custo, nome de modelo).
+- Sentença com inicial maiúscula só na primeira palavra, inclusive em títulos e botões.
+- Número no formato brasileiro: `0,90`, `1.234,56`.
+
+## 11. O que NÃO fazer
+
+- Gradiente decorativo, principalmente roxo. O único gradiente permitido é o esmaecer funcional de uma
+  borda de rolagem, de uma cor de superfície para ela mesma transparente.
+- Blob, brilho (glow), vidro fosco, fundo com ruído ou ilustração genérica de IA.
+- Emoji na interface, em qualquer lugar.
+- Cartão com borda e sombra para agrupar tudo. Agrupe com espaço e uma linha.
+- Tema padrão de biblioteca (shadcn cru, cores padrão do Tailwind). O tema padrão do Tailwind nem é
+  importado: `bg-blue-500` não existe aqui.
+- Cor fora dos tokens, em `style` ou em valor arbitrário (`bg-[#123456]`).
+- Ícone de outro conjunto, ícone sem função ou ícone no lugar de um rótulo claro.
+- Duração ou curva de animação fora das três durações e das duas curvas. Mola com rebote. Animação em
+  laço que não seja o esqueleto.
+- Texto em azul de marca, cinza abaixo de 4,5:1 ou estado comunicado só por cor.
+- Caixa alta, texto centralizado em bloco longo, mais de um botão primário na mesma tela.
+- Spinner de tela inteira. Use o esqueleto.
+
+## 12. Como mudar um token
+
+1. Mude o valor em `src/styles/theme.css`. Se for duração ou curva, mude também em `src/lib/motion.ts`.
+2. Rode `pnpm test`: o teste da paleta confere OKLCH, gama sRGB, contraste dos pares e as durações.
+3. Se criar um par novo de texto e fundo, acrescente-o em `PARES_DE_TEXTO` no teste.
+4. Atualize a tabela deste documento.
+5. Rode `pnpm capturas` e olhe o resultado antes de abrir o PR.
