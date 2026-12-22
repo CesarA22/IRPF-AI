@@ -273,7 +273,13 @@ def _etapa_legislacao(args: argparse.Namespace) -> dict[str, Any]:
     pasta = _raiz_conhecimento(args.knowledge_dir) / "legislacao"
     if not pasta.is_dir():
         raise SystemExit("pasta legislacao/ ausente na pasta de conhecimento")
-    leis, faltam = legislacao.ler_pasta(pasta, legislacao.carregar_config())
+    cfg = legislacao.carregar_config()
+    try:
+        leis, faltam = legislacao.ler_pasta(pasta, cfg)
+        if args.carregar:  # o diagnóstico (dry-run) roda com o que houver
+            legislacao.exigir_conjunto_completo(leis, cfg)
+    except ValueError as e:
+        raise SystemExit(f"legislação não carregada: {e}") from None
     if not leis:
         raise SystemExit(f"nenhuma lei encontrada; faltam: {faltam}")
     plano = legislacao.plano_legislacao(leis, args.env)

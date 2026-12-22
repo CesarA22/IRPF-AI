@@ -25,7 +25,7 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict
 
 from irpf_ai.pipelines.carga import Comando, No, Rel, comandos_merge, guardas_dono, plano
-from irpf_ai.pipelines.extracao.legislacao import Dispositivo, dispositivos
+from irpf_ai.pipelines.extracao.legislacao import Dispositivo, dispositivos, normalizar
 
 CONFIG_PADRAO = Path("data/seed/fontes_legislacao.yaml")
 CARGA = "legislacao"
@@ -90,7 +90,7 @@ def _sem_acento(s: str) -> str:
 
 def identificar(html: bytes, numero: str) -> tuple[str, str, str]:
     """(urn, título, data AAAA-MM-DD) a partir do título "LEI Nº N, DE D DE MÊS DE AAAA"."""
-    texto = BeautifulSoup(html, "html.parser").get_text(" ")
+    texto = normalizar(BeautifulSoup(html, "html.parser").get_text(" "))
     for m in _TITULO.finditer(_sem_acento(texto)):
         if m[1].replace(".", "") == numero:
             mes = _MESES.get(m[3].lower())
@@ -119,6 +119,9 @@ def ler_pasta(pasta: Path, cfg: ConfigLegislacao) -> tuple[list[LeiLida], list[s
         html = arquivo.read_bytes()
         urn, titulo, data = identificar(html, lei.numero)
         rotulo = f"Lei nº {int(lei.numero):,}/{data[:4]}".replace(",", ".")
+        lista = dispositivos(html, urn, rotulo)
+        if not any(d.urn.endswith("_cpt") for d in lista):
+            raise ValueError(f"Lei {lei.numero}: nenhum artigo reconhecido no HTML")
         lidas.append(
             LeiLida(
                 numero=lei.numero,
@@ -128,7 +131,7 @@ def ler_pasta(pasta: Path, cfg: ConfigLegislacao) -> tuple[list[LeiLida], list[s
                 url=lei.url,
                 capturado_em=datetime.fromtimestamp(arquivo.stat().st_mtime, tz=UTC),
                 hash_origem=hashlib.sha256(html).hexdigest(),
-                dispositivos=[_como_dict(d) for d in dispositivos(html, urn, rotulo)],
+                dispositivos=[_como_dict(d) for d in lista],
             )
         )
     return lidas, faltam
@@ -192,6 +195,7 @@ def grafo(leis: list[LeiLida]) -> tuple[list[No], list[Rel]]:
                         "url": lei.url,
                         "hash_origem": lei.hash_origem,
                         "capturado_em": lei.capturado_em.isoformat(),
+                        "retirado_da_carga": None,  # de volta à carga: deixa de ser retirado
                         **marca,
                     },
                 )
@@ -235,10 +239,18 @@ def varredura(fontes: list[str], chaves: list[str]) -> list[Comando]:
         ),
         Comando(
             "MATCH (n:Dispositivo:Normativo {carga: $carga}) WHERE n.fonte_id IN $fontes "
-            "AND NOT n.id IN $chaves SET n.carga = null, n.retirado_da_carga = $versao_carga",
+            "AND NOT n.id IN $chaves SET n.carga = null, n.retirado_da_carga = $versao_carga, "
+            "n.situacao = 'retirado', n.ano_fim = 0",  # fora de qualquer vigência: não fundamenta
             {"carga": CARGA, "fontes": fontes, "chaves": chaves},
         ),
     ]
+
+
+def exigir_conjunto_completo(leis: list[LeiLida], cfg: ConfigLegislacao) -> None:
+    """A varredura e o ALTERA são globais: recarga parcial apagaria vínculos das leis ausentes."""
+    faltam = sorted({lei.numero for lei in cfg.leis} - {lei.numero for lei in leis})
+    if faltam:
+        raise ValueError(f"carga exige todas as leis configuradas; faltam: {faltam}")
 
 
 def plano_legislacao(leis: list[LeiLida], ambiente: str) -> dict[str, Any]:

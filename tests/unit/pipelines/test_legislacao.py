@@ -79,3 +79,76 @@ def test_titulos_ementa_e_assinatura_ficam_de_fora() -> None:
     textos = " ".join(d.texto for d in dispositivos(HTML, URN, ROTULO))
     for fora in ("CAPÍTULO I", "Altera a legislação", "Brasília, 26 de dezembro"):
         assert fora not in textos
+
+
+# ---------------------------------------------- review 6451035011 do #77 (Coruja)
+
+
+def _html(*paragrafos: str, titulo: str = "LEI Nº 9.250, DE 26 DE DEZEMBRO DE 1995") -> bytes:
+    corpo = "".join(f"<p>{p}</p>" for p in (titulo, *paragrafos))
+    return f'<html><head><meta charset="utf-8"></head><body>{corpo}</body></html>'.encode()
+
+
+def _urns(html: bytes) -> dict[str, object]:
+    return {d.urn: d for d in dispositivos(html, URN, ROTULO)}
+
+
+def test_ordinal_em_tag_e_sufixo_versus_separador() -> None:
+    d = _urns(
+        _html(
+            "Art. 6<sup>o</sup> Texto base.",
+            "Art. 6<sup>o</sup>-A. Texto novo.",
+            "Art. 1º - O titular declara.",
+        )
+    )
+    assert {f"{URN}!art6_cpt", f"{URN}!art6-A_cpt", f"{URN}!art1_cpt"} <= set(d)
+    assert "Texto base" in d[f"{URN}!art6_cpt"].texto  # type: ignore[attr-defined]
+    assert "Texto novo" in d[f"{URN}!art6-A_cpt"].texto  # type: ignore[attr-defined]
+    assert not any("art1-O" in u for u in d)
+
+
+def test_duas_redacoes_vigentes_do_mesmo_rotulo_abortam() -> None:
+    import pytest
+
+    from irpf_ai.pipelines.extracao.legislacao import ColisaoDeRedacaoError
+
+    with pytest.raises(ColisaoDeRedacaoError, match="art3_cpt"):
+        dispositivos(_html("Art. 3º Uma redação.", "Art. 3º Outra redação."), URN, ROTULO)
+
+
+def test_revogacao_reconhecida_sem_depender_de_numero_e_ano() -> None:
+    d = _urns(
+        _html(
+            "Art. 8 (Revogado pela Lei n<sup>o</sup> 14.754, de 2023)",
+            "Art. 9º Texto.",
+            "§ 1º (Revogado)",
+        )
+    )
+    art8 = d[f"{URN}!art8_cpt"]
+    par = d[f"{URN}!art9_par1"]
+    assert (art8.situacao, art8.ano_fim) == ("revogado", 2023)  # type: ignore[attr-defined]
+    assert par.situacao == "revogado"  # type: ignore[attr-defined]
+    assert par.ano_fim is None  # type: ignore[attr-defined]  # a carga aplica a regra conservadora
+
+
+def test_linha_do_tempo_de_tres_redacoes() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação A.</strike>",
+            "<strike>Art. 5º Redação B.</strike> (Redação dada pela Lei nº 14.754, de 2023)",
+            "Art. 5º Redação C. (Redação dada pela Lei nº 15.270, de 2025)",
+        )
+    )
+    a, b, c = d[f"{URN}!art5_cpt@redacao1"], d[f"{URN}!art5_cpt@redacao2"], d[f"{URN}!art5_cpt"]
+    assert (a.ano_inicio, a.ano_fim) == (None, 2023)  # type: ignore[attr-defined]
+    assert (b.ano_inicio, b.ano_fim) == (2024, 2025)  # type: ignore[attr-defined]
+    assert (c.ano_inicio, c.ano_fim, c.situacao) == (2026, None, "vigente")  # type: ignore[attr-defined]
+
+
+def test_titulo_com_ordinal_em_tag() -> None:
+    from irpf_ai.pipelines.legislacao import identificar
+
+    urn, _, data = identificar(
+        _html("Art. 1º Texto.", titulo="LEI N<sup>o</sup> 9.250, DE 26 DE DEZEMBRO DE 1995"), "9250"
+    )
+    assert (urn, data) == (URN, "1995-12-26")

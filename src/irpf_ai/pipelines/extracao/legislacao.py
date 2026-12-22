@@ -31,16 +31,29 @@ Situacao = Literal["vigente", "revogado", "redacao_anterior"]
 
 _ESPACO = re.compile(r"\s+")
 _ORD = r"(?:º|°|o)?"
-_ART = re.compile(rf"^Art\.\s*(\d+){_ORD}(?:\s*-\s*([A-Z]))?\s*[.\-\u2013\u2014]?\s*(.*)$")
-_PAR = re.compile(rf"^§\s*(\d+){_ORD}(?:\s*-\s*([A-Z]))?\s*[.\-\u2013\u2014]?\s*(.*)$")
+_ART = re.compile(rf"^Art\.\s*(\d+){_ORD}(?:-([A-Z])\b)?\s*[.\-\u2013\u2014]?\s*(.*)$")
+_PAR = re.compile(rf"^§\s*(\d+){_ORD}(?:-([A-Z])\b)?\s*[.\-\u2013\u2014]?\s*(.*)$")
 _PAR_UNICO = re.compile(r"^Par[aá]grafo [uú]nico\s*[.\-\u2013\u2014]?\s*(.*)$", re.IGNORECASE)
-_INC = re.compile(r"^([IVXLC]+)(?:\s*-\s*([A-Z]))?\s*[-\u2013\u2014]\s*(.*)$")
+_INC = re.compile(r"^([IVXLC]+)(?:-([A-Z])\b)?\s*[-\u2013\u2014]\s*(.*)$")
 _ALI = re.compile(r"^([a-z])\)\s*(.*)$")
 _ANOTACAO = re.compile(
     r"\((Reda[cç][aã]o dada|Inclu[ií]d[oa]|Acrescentad[oa]|Revogad[oa])\s+pel[ao]\s+"
     r"(?:Lei|Medida Provis[oó]ria|Lei Complementar)[^)]*?n[ºo°.]*\s*([\d.]+)[^)]*?(\d{4})\)",
     re.IGNORECASE,
 )
+_REVOGADO = re.compile(r"\(\s*Revogad[oa]\b([^)]*)\)", re.IGNORECASE)
+_ANO = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
+# Ordinal em tag separada (<sup>o</sup>) vira "6 o" no texto: junta de novo ("6º", "Nº").
+_ORDINAL_SOLTO = re.compile(r"(\d|\bN)\s+([oº°])(?=[\s.\-]|$)")
+_ANTES_DO_SUFIXO = re.compile(r"(\d[º°o])\s+-(?=[A-Z]\b)")
+
+
+def normalizar(texto: str) -> str:
+    texto = _ESPACO.sub(" ", texto).strip()
+    texto = _ORDINAL_SOLTO.sub(lambda m: f"{m[1]}º", texto)
+    return _ANTES_DO_SUFIXO.sub(r"\1-", texto)
+
+
 _ROMANOS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
 
@@ -83,14 +96,22 @@ class _Bruto:
 
 def _anotacoes(texto: str) -> list[Anotacao]:
     saida = []
+    for m in _REVOGADO.finditer(texto):  # independe de achar número e ano da lei
+        ano = _ANO.search(m.group(1))
+        numero = re.search(r"(\d[\d.]{2,})", m.group(1))
+        saida.append(
+            Anotacao(
+                "revogacao",
+                numero.group(1).replace(".", "") if numero else "",
+                int(ano[1]) if ano else 0,
+            )
+        )
     for m in _ANOTACAO.finditer(texto):
         palavra = m.group(1).lower()
-        tipo: Literal["redacao", "inclusao", "revogacao"] = (
-            "revogacao"
-            if palavra.startswith("revogad")
-            else "redacao"
-            if palavra.startswith("reda")
-            else "inclusao"
+        if palavra.startswith("revogad"):
+            continue  # tratada acima
+        tipo: Literal["redacao", "inclusao"] = (
+            "redacao" if palavra.startswith("reda") else "inclusao"
         )
         saida.append(Anotacao(tipo, m.group(2).replace(".", ""), int(m.group(3))))
     return saida
@@ -112,7 +133,7 @@ def _paragrafos(html: bytes | str) -> list[tuple[str, bool]]:
         lixo.decompose()
     saida = []
     for p in sopa.find_all("p"):
-        texto = _ESPACO.sub(" ", p.get_text(" ")).strip()
+        texto = normalizar(p.get_text(" "))
         if texto:
             saida.append((texto, _riscado(p)))
     return saida
@@ -157,8 +178,23 @@ def _brutos(paragrafos: list[tuple[str, bool]], rotulo_lei: str) -> list[_Bruto]
     return saida
 
 
+class ColisaoDeRedacaoError(ValueError):
+    """Duas redações vigentes do mesmo rótulo: o texto compilado é ambíguo, nada é gravado."""
+
+
+def _ano(v: _Bruto | None, tipos: tuple[str, ...]) -> int | None:
+    if v is None:
+        return None
+    return next((a.ano for a in v.anotacoes if a.tipo in tipos and a.ano), None)
+
+
 def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispositivo]:
-    """Dispositivos de uma lei, com redações anteriores e revogados marcados."""
+    """Dispositivos de uma lei, com redações anteriores e revogados marcados.
+
+    Linha do tempo por rótulo, na ordem do texto: cada versão começa no ano seguinte à sua
+    própria anotação de redação/inclusão e termina no ano da redação seguinte (ou da sua
+    revogação). Duas redações vigentes do mesmo rótulo levantam ``ColisaoDeRedacaoError``.
+    """
     por_frag: dict[str, list[_Bruto]] = {}
     for b in _brutos(_paragrafos(html), rotulo_lei):
         por_frag.setdefault(b.fragmento, []).append(b)
@@ -166,53 +202,32 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
     for frag, versoes in por_frag.items():
         urn = f"{urn_lei}!{frag}"
         atuais = [v for v in versoes if not v.riscado]
-        anteriores = [v for v in versoes if v.riscado]
-        nova = atuais[-1] if atuais else None
-        ano_nova = next(
-            (a.ano for a in (nova.anotacoes if nova else []) if a.tipo in ("redacao", "inclusao")),
-            None,
-        )
-        for n, v in enumerate(anteriores, start=1):
-            revogacao = next((a.ano for a in v.anotacoes if a.tipo == "revogacao"), None)
-            if nova is None and n == len(anteriores):  # riscado sem nova redação: revogado
-                saida.append(
-                    Dispositivo(
-                        urn,
-                        v.referencia,
-                        v.texto,
-                        "revogado",
-                        v.ordem,
-                        v.anotacoes,
-                        None,
-                        revogacao or ano_nova,
-                    )
-                )
-            else:
-                saida.append(
-                    Dispositivo(
-                        f"{urn}@redacao{n}",
-                        f"{v.referencia} (redação anterior)",
-                        v.texto,
-                        "redacao_anterior",
-                        v.ordem,
-                        v.anotacoes,
-                        None,
-                        ano_nova or revogacao,
-                    )
-                )
-        if nova is not None:
-            revogacao = next((a.ano for a in nova.anotacoes if a.tipo == "revogacao"), None)
-            situacao: Situacao = "revogado" if revogacao else "vigente"
+        if len(atuais) > 1:
+            raise ColisaoDeRedacaoError(f"{len(atuais)} redações vigentes para {frag}")
+        ordenadas = [v for v in versoes if v.riscado] + atuais
+        for i, v in enumerate(ordenadas):
+            seguinte = ordenadas[i + 1] if i + 1 < len(ordenadas) else None
+            inicio = _ano(v, ("redacao", "inclusao"))
+            fim = _ano(seguinte, ("redacao", "inclusao")) or _ano(v, ("revogacao",))
+            ultima = seguinte is None
+            revogada = any(a.tipo == "revogacao" for a in v.anotacoes)
+            situacao: Situacao = (
+                "redacao_anterior"
+                if not ultima
+                else "revogado"
+                if revogada or v.riscado
+                else "vigente"
+            )
             saida.append(
                 Dispositivo(
-                    urn,
-                    nova.referencia,
-                    nova.texto,
+                    urn if ultima else f"{urn}@redacao{i + 1}",
+                    v.referencia if ultima else f"{v.referencia} (redação anterior)",
+                    v.texto,
                     situacao,
-                    nova.ordem,
-                    nova.anotacoes,
-                    ano_inicio=ano_nova + 1 if ano_nova and not revogacao else None,
-                    ano_fim=revogacao,
+                    v.ordem,
+                    v.anotacoes,
+                    ano_inicio=inicio + 1 if inicio else None,
+                    ano_fim=fim,
                 )
             )
     return sorted(saida, key=lambda d: (d.ordem, d.urn))

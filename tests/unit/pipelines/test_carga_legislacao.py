@@ -93,3 +93,39 @@ def test_plano_com_dono_e_guardas(pasta: Path) -> None:
 
 def test_manifesto_classifica_a_pasta_de_legislacao() -> None:
     assert classificar("legislacao/l9250.htm") == "fonte_normativa"
+
+
+def test_lei_sem_artigos_e_conjunto_incompleto_sao_recusados(pasta: Path, tmp_path: Path) -> None:
+    from irpf_ai.pipelines.legislacao import exigir_conjunto_completo
+
+    vazia = tmp_path / "vazia"
+    vazia.mkdir()
+    (vazia / "l9250.htm").write_bytes(
+        b"<html><body><p>LEI N\xba 9.250, DE 26 DE DEZEMBRO DE 1995</p><p>Sem artigos.</p></body></html>"
+    )
+    with pytest.raises(ValueError, match="nenhum artigo"):
+        ler_pasta(vazia, CFG)
+    leis, faltam = ler_pasta(pasta, CFG)
+    assert faltam == ["7713"]
+    with pytest.raises(ValueError, match="faltam"):
+        exigir_conjunto_completo(leis, CFG)
+
+
+def test_cli_so_carrega_com_o_conjunto_completo(
+    pasta: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from irpf_ai.pipelines import __main__ as cli
+    from irpf_ai.pipelines import legislacao as mod
+
+    raiz = tmp_path / "conhecimento"
+    (raiz / "legislacao").mkdir(parents=True)
+    for arquivo in pasta.glob("*.htm"):
+        (raiz / "legislacao" / arquivo.name).write_bytes(arquivo.read_bytes())
+    monkeypatch.setattr(mod, "carregar_config", lambda *a: CFG)
+    enviados: list[object] = []
+    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a))
+    base = ["legislacao", "--knowledge-dir", str(raiz), "--data-dir", str(tmp_path / "d")]
+    assert cli.main(base) == 0  # diagnóstico roda com o que houver
+    with pytest.raises(SystemExit, match="faltam"):
+        cli.main([*base, "--carregar"])
+    assert enviados == []
