@@ -32,8 +32,17 @@ from irpf_ai.llm import (
 from irpf_ai.pipelines import fundamenta
 from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
-from irpf_ai.pipelines.comum import Unidade, agora, escrever_jsonl, hoje, ler_jsonl, ultimo_snapshot
+from irpf_ai.pipelines.comum import (
+    Unidade,
+    agora,
+    escrever_jsonl,
+    hoje,
+    ler_jsonl,
+    sha256_bytes,
+    ultimo_snapshot,
+)
 from irpf_ai.pipelines.config import CAMINHO_PADRAO, carregar_config
+from irpf_ai.pipelines.declaracao import parser as declaracao
 from irpf_ai.pipelines.extracao.receita import ARQUIVO_UNIDADES, extrair_receita
 from irpf_ai.pipelines.extracao.treinamento import (
     PROMPT_VISAO,
@@ -160,6 +169,13 @@ def _parser() -> argparse.ArgumentParser:
         "--aprovacao", action="store_true", help="markdown de aprovação gerado do grafo do --env"
     )
 
+    dc = sub.add_parser(
+        "declaracoes",
+        parents=[comum],
+        help="lê PDFs da Declaração de Ajuste Anual (sem LLM) e valida pelos totais; não carrega",
+    )
+    dc.add_argument("--pasta", type=Path, required=True)
+
     rl = sub.add_parser(
         "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
     )
@@ -192,6 +208,55 @@ def _etapa_fundamenta(args: argparse.Namespace) -> dict[str, Any]:
         )
         saida["aprovacao"] = str(destino)
     return saida
+
+
+def _etapa_declaracoes(args: argparse.Namespace) -> dict[str, Any]:
+    """Calibração do parser (#18): por arquivo, só status, contagens e divergências.
+
+    Arquivos identificados pelo sha256 (nome pode trazer dado pessoal); nada de CPF, nome ou
+    texto da declaração na saída.
+    """
+    if not args.pasta.is_dir():
+        raise SystemExit("pasta de declarações inexistente")  # o caminho pode trazer PII
+    resultados: list[dict[str, Any]] = []
+    for n, arquivo in enumerate(sorted(args.pasta.glob("*.pdf")), start=1):
+        try:
+            dados = arquivo.read_bytes()
+        except OSError as e:
+            resultados.append(
+                {"arquivo": f"#{n}", "status": "erro_leitura", "erro": type(e).__name__}
+            )
+            continue
+        try:
+            d = declaracao.extrair(dados)
+        except Exception as e:  # PDF corrompido etc.: só o tipo, nunca a mensagem
+            resultados.append(
+                {
+                    "arquivo_sha256": sha256_bytes(dados)[:16],
+                    "status": "erro_leitura",
+                    "erro": type(e).__name__,
+                }
+            )
+            continue
+        resultados.append(
+            {
+                "arquivo_sha256": sha256_bytes(dados)[:16],
+                "status": d.status,
+                "exercicio": d.exercicio,
+                "ano_calendario": d.ano_calendario,
+                "itens": {
+                    "dependentes": len(d.dependentes),
+                    "rendimentos_pj": len(d.rendimentos_pj),
+                    "pagamentos": len(d.pagamentos),
+                    "bens": len(d.bens),
+                    "dividas": len(d.dividas),
+                },
+                "divergencias": d.divergencias,
+                "paginas_sem_texto": d.paginas_sem_texto,
+            }
+        )
+    status = Counter(r["status"] for r in resultados)
+    return {"declaracoes": len(resultados), "por_status": dict(status), "resultados": resultados}
 
 
 def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
@@ -505,6 +570,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "carga": _etapa_carga,
         "relatorio": _etapa_relatorio,
         "fundamenta": _etapa_fundamenta,
+        "declaracoes": _etapa_declaracoes,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto
