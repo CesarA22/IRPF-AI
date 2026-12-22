@@ -178,7 +178,8 @@ async def test_titulador_do_chat_usa_regra_e_llm() -> None:
 def test_lexico_normalizado_e_sem_sobrenome_solto() -> None:
     from irpf_ai.agents.titulo import _lexico, _sem_acento
 
-    assunto, conectivos = _lexico()
+    assunto, conectivos, siglas = _lexico()
+    assert siglas <= assunto
     for palavra in assunto | conectivos:
         assert palavra == _sem_acento(palavra), palavra  # sem acento e minúscula
     assert "leao" not in assunto  # sobrenome comum; só "carne-leao"
@@ -194,3 +195,68 @@ def test_esquema_de_saida_aceito_no_modo_estrito() -> None:
     texto = json.dumps(to_strict_json_schema(TituloGerado))
     for proibido in ('"default"', '"minLength"', '"maxLength"'):
         assert proibido not in texto
+
+
+# ---------------------------------------------- formato uniforme (contrato com o Vitral)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "titulo"),
+    [("IMÓVEIS DO CLIENTE?", "Imóveis cliente"),
+     ("quais informes de irpf e Pgbl?", "Informes IRPF PGBL"),
+     ("pendências do ct-001", "Pendências CT-001"),
+     ("rendimentos tributáveis exclusiva definitiva previdência complementar alimentícia",
+      "Rendimentos tributáveis exclusiva definitiva previdência")],  # 60 chars, palavra inteira
+)  # fmt: skip
+def test_provisorio_em_caixa_de_frase_e_ate_60(pergunta: str, titulo: str) -> None:
+    t = titulo_provisorio(do_chat(pergunta))
+    assert t.texto == titulo
+    assert len(t.texto) <= 60
+    assert not t.texto.endswith(".")
+
+
+@pytest.mark.parametrize(
+    ("bruto", "esperado"),
+    [("Documentos Exigidos Por Item", "Documentos exigidos por item"),
+     ("DOCUMENTOS DO DOSSIÊ ct-001.", "Documentos do dossiê CT-001"),
+     ("informes de irpf, pgbl e darf", "Informes de IRPF, PGBL e DARF"),
+     ("“Ativos e passivos”", "Ativos e passivos")],
+)  # fmt: skip
+def test_titulo_do_llm_em_caixa_de_frase(bruto: str, esperado: str) -> None:
+    assert validar(bruto) == esperado
+
+
+# ------------------------------------------------ revisão do Coruja (#75): corte e aspas
+
+LONGO = "Documentos necessários para participações societárias estrangeiras"  # 66 caracteres
+
+
+def test_titulo_longo_do_llm_e_cortado_por_palavra_e_nao_descartado() -> None:
+    assert len(LONGO) == 66
+    assert validar(LONGO) == "Documentos necessários para participações societárias"
+    assert validar("Imóveis e ativos e passivos e dívidas e participações societárias") is None
+    # O corte não termina em conectivo e precisa deixar 3 palavras com assunto.
+    assert validar("Documentos exigidos para participações societárias estrangeiras") == (
+        "Documentos exigidos para participações societárias"
+    )
+
+
+async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
+    atual = Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo=LONGO, mudou_assunto=True)})
+
+    novo = await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual)
+
+    assert novo == Titulo(texto="Documentos necessários para participações societárias",
+                          provisorio=False, origem="llm")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("bruto", "esperado"),
+    [("Declaração de “irpf”", "Declaração de IRPF"),
+     ("“IRPF” e investimentos", "IRPF e investimentos"),
+     ("\"Ativos\", passivos e 'dívidas'", "Ativos, passivos e dívidas"),
+     ("Rendimentos «isentos» de IRPF", "Rendimentos isentos de IRPF")],
+)  # fmt: skip
+def test_aspas_saem_de_qualquer_palavra(bruto: str, esperado: str) -> None:
+    assert validar(bruto) == esperado

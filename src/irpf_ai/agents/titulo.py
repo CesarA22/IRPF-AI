@@ -43,15 +43,22 @@ _CODIGO = re.compile(r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|
 _NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
 _TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
 _PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
+# Aspas não entram no título (nem aos pares, nem soltas): saem de qualquer posição.
+_SEM_ASPAS = str.maketrans("", "", "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb")
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
 _CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
 
 
 @cache
-def _lexico() -> tuple[frozenset[str], frozenset[str]]:
+def _lexico() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """(assunto, conectivos, siglas), sem acento e em minúsculas."""
     dados = yaml.safe_load(LEXICO.read_text(encoding="utf-8"))
-    return frozenset(dados["assunto"].split()), frozenset(dados["conectivos"].split())
+    return (
+        frozenset(dados["assunto"].split()),
+        frozenset(dados["conectivos"].split()),
+        frozenset(dados["siglas"].split()),
+    )
 
 
 class Titulo(BaseModel):
@@ -100,19 +107,40 @@ def _primeira_maiuscula(texto: str) -> str:
     return texto[0].upper() + texto[1:]
 
 
+def _na_caixa(token: str) -> str:
+    """Caixa de frase uniforme (contrato com o Vitral): códigos e siglas em maiúsculas, o resto
+    em minúsculas. A primeira letra do título sobe depois, em `_primeira_maiuscula`."""
+    if codigo := _codigo(token):
+        return codigo
+    return token.upper() if _sem_acento(token) in _lexico()[2] else token.lower()
+
+
+def _ate_o_limite(palavras: Sequence[str]) -> str:
+    """Junta as palavras até `MAX_CARACTERES`, sem cortar palavra no meio."""
+    texto = ""
+    for palavra in palavras:
+        candidato = f"{texto} {palavra}" if texto else palavra
+        if len(candidato) > MAX_CARACTERES:
+            break
+        texto = candidato
+    return texto
+
+
 def titulo_provisorio(pergunta: str) -> Titulo:
     """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
-    assunto, _ = _lexico()
+    assunto = _lexico()[0]
     termos: list[str] = []
     for bruto in _TOKEN.findall(_PSEUDONIMO.sub(" ", pergunta)):
         token = bruto.strip(_PONTUACAO_DE_BORDA + "-")
-        termo = _codigo(token) or (token if _sem_acento(token) in assunto else None)
-        if termo is None or termo.lower() in (t.lower() for t in termos):
+        if not (_codigo(token) or _sem_acento(token) in assunto):
+            continue
+        termo = _na_caixa(token)
+        if termo.lower() in (t.lower() for t in termos):
             continue
         termos.append(termo)
         if len(termos) == MAX_PALAVRAS:
             break
-    texto = " ".join(termos)[:MAX_CARACTERES].strip()
+    texto = _ate_o_limite(termos)
     if not texto or not _texto_seguro(texto):
         texto = TITULO_VAZIO
     return Titulo(texto=_primeira_maiuscula(texto), provisorio=True, origem="regra")
@@ -122,28 +150,43 @@ def validar(titulo: str) -> str | None:
     """Título do LLM normalizado, ou None se não serve.
 
     Cada palavra tem de ser do léxico de assunto, conectivo, código permitido ou um único
-    número pequeno; 3 a 6 palavras com ao menos uma de assunto; texto completo seguro.
+    número pequeno; 3 a 6 palavras; texto completo seguro. Depois de validado e formatado, é
+    cortado por palavra inteira em `MAX_CARACTERES` (sem terminar em conectivo nem pontuação);
+    o que sobra precisa ter ao menos 3 palavras e um termo de assunto.
     """
-    assunto, conectivos = _lexico()
-    texto = " ".join(titulo.strip().strip(_PONTUACAO_DE_BORDA).split())
+    assunto, conectivos, _ = _lexico()
+    texto = " ".join(titulo.translate(_SEM_ASPAS).strip().strip(_PONTUACAO_DE_BORDA).split())
     palavras = texto.split()
-    if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS) or len(texto) > MAX_CARACTERES:
+    if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS):
         return None
-    de_assunto, numeros = 0, 0
+    numeros = 0
     for palavra in palavras:
         token = palavra.strip(_PONTUACAO_DE_BORDA)
         normal = _sem_acento(token)
-        if normal in assunto:
-            de_assunto += 1
-        elif normal in conectivos or _codigo(token):
+        if normal in assunto or normal in conectivos or _codigo(token):
             continue
-        elif _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
+        if _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
             numeros += 1
-        else:
-            return None
-    if de_assunto == 0 or not _texto_seguro(texto):
+            continue
         return None
-    return _primeira_maiuscula(texto)
+    if not _texto_seguro(texto):
+        return None
+    cortado = _ate_o_limite([_recaixa(p) for p in palavras]).split()
+    while cortado and _sem_acento(cortado[-1].strip(_PONTUACAO_DE_BORDA)) in conectivos:
+        cortado.pop()  # "Documentos necessários para" não é título
+    de_assunto = sum(_sem_acento(p.strip(_PONTUACAO_DE_BORDA)) in assunto for p in cortado)
+    if len(cortado) < MIN_PALAVRAS or de_assunto == 0:
+        return None
+    return _primeira_maiuscula(" ".join(cortado).rstrip(",;:"))
+
+
+def _recaixa(palavra: str) -> str:
+    """Caixa de frase no miolo da palavra, mantendo a pontuação de borda (ex.: vírgula)."""
+    miolo = palavra.strip(_PONTUACAO_DE_BORDA)
+    if not miolo:
+        return palavra
+    inicio = palavra.index(miolo)
+    return palavra[:inicio] + _na_caixa(miolo) + palavra[inicio + len(miolo) :]
 
 
 def deve_gerar(turno: int, *, manual: bool) -> bool:
