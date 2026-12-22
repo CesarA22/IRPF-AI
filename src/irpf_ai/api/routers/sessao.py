@@ -4,6 +4,7 @@ O login devolve o token CSRF no corpo e grava o cookie `irpf_sessao` (httpOnly, 
 SameSite=Lax). Toda mutação da API manda esse token no header `X-CSRF-Token`.
 """
 
+import ipaddress
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -49,6 +50,20 @@ class SessaoResponse(BaseModel):
 
 
 def _ip(request: Request) -> str:
+    """IP do cliente para o limite de login (#95).
+
+    Vale o `X-Real-IP`: no domínio público é a borda do Railway que o grava (a documentação
+    só garante este header como IP do cliente) e, pela rede privada, o repasse do web, que o
+    sobrescreve com o IP que recebeu da borda. Só um endereço IP sozinho é aceito (lista, nome
+    ou porta caem fora, assim como o header repetido). O `X-Forwarded-For` nunca é usado: o cliente escreve nele. Sem
+    `X-Real-IP` válido (uso local), o peer direto da conexão.
+    """
+    valores = request.headers.getlist("x-real-ip")
+    if len(valores) == 1:  # repetido (várias linhas) é tão suspeito quanto uma lista
+        try:
+            return ipaddress.ip_address(valores[0].strip()).compressed
+        except ValueError:
+            pass
     return request.client.host if request.client else "desconhecido"
 
 

@@ -243,3 +243,59 @@ def test_toda_resposta_de_sessao_e_no_store(client: TestClient, store: _MemoriaS
 def test_no_store_so_no_caminho_exato_da_sessao(client: TestClient) -> None:
     assert "cache-control" not in client.get("/health").headers
     assert "cache-control" not in client.get("/v1/sessao-x").headers  # 404, caminho parecido
+
+
+def _errar(client: TestClient, **headers: str) -> int:
+    resposta = client.post("/v1/sessao", json={"usuario": USUARIO, "senha": "x"}, headers=headers)
+    return resposta.status_code
+
+
+def test_limite_segue_o_x_real_ip_e_ignora_o_x_forwarded_for(
+    client: TestClient, store: _MemoriaSessoes
+) -> None:
+    """#95: o X-Forwarded-For é do cliente (forjável); o X-Real-IP vem da borda do Railway
+    ou do repasse do web, que o sobrescreve. Trocar o XFF a cada tentativa não escapa."""
+    for i in range(store.max_falhas):
+        assert (
+            _errar(client, **{"X-Real-IP": "203.0.113.7", "X-Forwarded-For": f"198.51.100.{i}"})
+            == 401
+        )
+
+    bloqueado = _errar(client, **{"X-Real-IP": "203.0.113.7", "X-Forwarded-For": "198.51.100.99"})
+    outra_rede = client.post(
+        "/v1/sessao",
+        json={"usuario": USUARIO, "senha": SENHA},
+        headers={"X-Real-IP": "203.0.113.8"},
+    )
+
+    assert bloqueado == 429
+    assert outra_rede.status_code == 200  # o bloqueio de uma rede não atinge outra
+    assert set(store.falhas) == {"203.0.113.7"}
+
+
+@pytest.mark.parametrize(
+    "valor", ["", "203.0.113.7, 198.51.100.1", "exemplo.invalid", "203.0.113.7:443", "999.1.1.1"]
+)
+def test_x_real_ip_invalido_cai_no_peer(
+    client: TestClient, store: _MemoriaSessoes, valor: str
+) -> None:
+    _errar(client, **{"X-Real-IP": valor})
+
+    assert set(store.falhas) == {"testclient"}  # o peer direto do TestClient
+
+
+def test_x_real_ip_ipv6_e_normalizado(client: TestClient, store: _MemoriaSessoes) -> None:
+    _errar(client, **{"X-Real-IP": "2001:DB8:0:0::1"})
+
+    assert set(store.falhas) == {"2001:db8::1"}
+
+
+def test_x_real_ip_repetido_cai_no_peer(client: TestClient, store: _MemoriaSessoes) -> None:
+    """Duas linhas de X-Real-IP valem o mesmo que uma lista: o peer (revisão do #106)."""
+    client.post(
+        "/v1/sessao",
+        json={"usuario": USUARIO, "senha": "x"},
+        headers=[("X-Real-IP", "203.0.113.7"), ("X-Real-IP", "203.0.113.8")],
+    )
+
+    assert set(store.falhas) == {"testclient"}
