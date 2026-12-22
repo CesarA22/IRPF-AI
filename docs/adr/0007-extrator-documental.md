@@ -54,6 +54,7 @@
      - armadilhas: DV inválido, soma que não fecha, total ausente, ano ou período fora do ano-calendário, vias divergentes, OCR ruim;
      - nos limpos: colunas de saldo em qualquer ordem, dado bancário no rótulo do produto, duas vias idênticas do recibo;
      - CPF e CNPJ derivados de chaves e mantidos só em memória.
+     - gabarito do Classificador (#92, ADR 0008): `secoes`, as seções em que o documento seria usado, pelo CENÁRIO que o gerou e nunca pelas regras do Classificador. A tabela, combinada com o Sinapse e dentro do `SUBSIDIA` do seed, é esta: informe PJ {3, 6, 8} e +5 com lucros; informe financeiro {11}, +5 com isentos, +6 com exclusivos e +8 com IRRF; DARF 0190 {8} e 4600/6015 {13}, com +12 quando o período é dezembro e o pagamento é em janeiro; recibo {9}. O DARF 0211 fica fora (`None`).
    - **Avaliador** (`pipelines/avaliacao_extrator.py`, `pipelines extrator-avaliar`): simula a ingestão (pdfplumber e pseudonimização com chave de avaliação) e mede o acerto por campo, contra a meta de 95% ou mais nos grupos numérico e de identificação. Cada armadilha precisa ir para revisão.
 
 ## Dados

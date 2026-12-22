@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from irpf_ai.pipelines.documentos_sinteticos import (
     DocSintetico,
     lote,
 )
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 
 
 @pytest.fixture(scope="module")
@@ -80,3 +82,45 @@ def test_sem_amostra_limpa_nao_ha_meta_e_cli_recusa_n_menor_que_1(
     for n in ("0", "-1"):
         with pytest.raises(SystemExit):
             cli.main(["extrator-avaliar", "--n", n, "--data-dir", str(tmp_path)])
+
+
+# ------------------------------- gabarito de seções para o Classificador (#92, ADR 0008)
+
+
+def test_secoes_do_gabarito_cabem_no_subsidia_do_seed() -> None:
+    subsidia = {t.codigo: set(t.subsidia) for t in carregar_seed(DIR_PADRAO).tipos_documento}
+    docs = [d for s in (7, 11, 23) for d in lote(10, semente=s)]
+    for d in docs:
+        if d.secoes is not None:
+            assert d.secoes == tuple(sorted(set(d.secoes))), d.nome
+            assert set(d.secoes) <= subsidia[d.tipo], (d.nome, d.secoes)
+
+
+def test_secoes_seguem_o_cenario_combinado() -> None:
+    docs = [d for s in (7, 11, 23, 31, 47) for d in lote(25, semente=s)]
+    dezembro_pago_em_janeiro = 0
+    for d in docs:
+        g = d.gabarito
+        if d.tipo == "TD-RECIBO-DESPESA-DEDUTIVEL":
+            assert d.secoes == (9,)
+        elif d.tipo == "TD-INFORME-RENDIMENTOS-PJ":
+            assert d.secoes is not None
+            assert {3, 6, 8} <= set(d.secoes)
+            assert (5 in d.secoes) == (g["lucros_dividendos"] > 0)
+        elif d.tipo == "TD-INFORME-FINANCEIRO":
+            assert d.secoes is not None
+            assert 11 in d.secoes
+            assert (5 in d.secoes) == (g["rendimentos_isentos"] > 0)
+            assert (6 in d.secoes) == (g["rendimentos_exclusivos"] > 0)
+        elif g["codigo_receita"] == "0211":
+            assert d.secoes is None  # fora do conjunto do Classificador
+        else:
+            assert d.secoes is not None
+            base = {"0190": 8, "4600": 13, "6015": 13}[str(g["codigo_receita"])]
+            periodo, pago = g["periodo_apuracao"], g["data_arrecadacao"]
+            assert isinstance(periodo, date)
+            assert isinstance(pago, date)
+            dezembro = periodo.month == 12 and (pago.year, pago.month) == (periodo.year + 1, 1)
+            assert set(d.secoes) == {base} | ({12} if dezembro else set())
+            dezembro_pago_em_janeiro += dezembro
+    assert dezembro_pago_em_janeiro > 0  # o cenário existe nas sementes

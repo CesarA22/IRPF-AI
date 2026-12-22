@@ -32,6 +32,30 @@ CODIGOS_DARF = ("0190", "4600", "6015", "0211")
 MILHARES = (".", " ")  # separador de milhar por documento (o espaço fino não sai no PDF)
 ARMADILHAS_INFORME = ("cnpj_dv", "cpf_dv", "irrf_maior", "ano", "ocr")
 ARMADILHAS_DARF = ("total_soma", "periodo_fora", "cpf_dv", "ocr")
+# Tabela cenário → seções combinada com o Sinapse (ADR 0008), dentro do SUBSIDIA do seed.
+# DARF: 0190 (carnê-leão) na 8; 4600 e 6015 na 13; 0211 (quota do exercício anterior) não
+# alimenta seção do ano e fica fora. Período de dezembro pago em janeiro soma a 12 (proposta
+# Rev3, p. 3, linha 12).
+SECOES_DARF: dict[str, frozenset[int]] = {
+    "0190": frozenset({8}), "4600": frozenset({13}), "6015": frozenset({13}),
+}  # fmt: skip
+
+
+def _secoes(*grupos: tuple[bool, int]) -> tuple[int, ...]:
+    return tuple(sorted({secao for presente, secao in grupos if presente}))
+
+
+def _secoes_darf(codigo: str, periodo: date, pago: date) -> tuple[int, ...] | None:
+    base = SECOES_DARF.get(codigo)
+    if base is None:
+        return None
+    dezembro_pago_em_janeiro = periodo.month == 12 and (pago.year, pago.month) == (
+        periodo.year + 1,
+        1,
+    )
+    return _secoes(*((True, s) for s in base), (dezembro_pago_em_janeiro, 12))
+
+
 ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "sem_total", "ano", "ocr")
 ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "vias_divergentes", "ocr")
 BANCOS = ("Banco Aurora S.A. (sintético)", "Boreal Corretora de Valores S.A. (sintética)",
@@ -50,6 +74,10 @@ class DocSintetico:
     armadilha: str | None = None
     ano_calendario: int = 2025
     confianca_ocr: float | None = None
+    # Gabarito do Classificador (#92): seções da declaração (secoes.yaml) em que o documento
+    # seria usado, pelo CENÁRIO que o gerou (nunca pelas regras do Classificador, para a
+    # avaliação não ficar circular). None: fora do conjunto do Classificador (DARF 0211).
+    secoes: tuple[int, ...] | None = None
 
     def pdf(self) -> bytes:
         buffer = io.BytesIO()
@@ -188,6 +216,7 @@ def informe_pj(rng: random.Random, i: int, ano: int, armadilha: str | None = Non
         armadilha=armadilha,
         ano_calendario=ano,
         confianca_ocr=0.8 if armadilha == "ocr" else None,
+        secoes=_secoes((True, 3), (True, 6), (irrf > 0 or irrf13 > 0, 8), (lucros > 0, 5)),
     )
 
 
@@ -278,6 +307,7 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
         armadilha=armadilha,
         ano_calendario=ano,
         confianca_ocr=0.8 if armadilha == "ocr" else None,
+        secoes=_secoes_darf(codigo, periodo, pago),
     )
 
 
@@ -354,6 +384,7 @@ def informe_financeiro(
         armadilha=armadilha,
         ano_calendario=ano,
         confianca_ocr=0.8 if armadilha == "ocr" else None,
+        secoes=_secoes((True, 11), (bool(isentos), 5), (liquido > 0, 6), (irrf > 0, 8)),
     )
 
 
@@ -429,6 +460,7 @@ def recibo(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -
         armadilha=armadilha,
         ano_calendario=ano,
         confianca_ocr=0.8 if armadilha == "ocr" else None,
+        secoes=(9,),
     )
 
 
