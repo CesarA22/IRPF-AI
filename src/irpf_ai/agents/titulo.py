@@ -39,7 +39,9 @@ TITULO_VAZIO = "Nova conversa"
 LEXICO = Path(__file__).with_name("titulo_lexico.yaml")
 
 # Códigos que podem aparecer: dossiê, verificação, tipo de item/documento e ano.
-_CODIGO = re.compile(r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|20)\d{2}")
+_CODIGO = re.compile(
+    r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|20)\d{2}-(?:19|20)\d{2}|(?:19|20)\d{2}"
+)
 _NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
 _TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
 _PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
@@ -48,6 +50,10 @@ _SEM_ASPAS = str.maketrans("", "", "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb")
 # Redigidos ANTES de qualquer extração ou chamada (a pergunta chega só com o CPF pseudonimizado).
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _TELEFONE = re.compile(r"(?:\+?55\s*)?\(?\b\d{2}\)?\s*9?\d{4}[-.\s]?\d{4}\b")
+# Telefone local, sem DDD: dois blocos de 4 dígitos (o 1º pode ter o 9 do celular) colados ou
+# separados por espaço, ponto ou hífen. "2020 2025" é telefone, não dois anos. Fica de fora só a
+# faixa de anos consecutivos com hífen ("2024-2025"); "2025/2026" nem casa (barra).
+_TELEFONE_LOCAL = re.compile(r"(?<![\d/-])(9?\d{4})([\s.-]?)(\d{4})(?![\d/-])")
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
 _CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
@@ -100,6 +106,8 @@ def _texto_seguro(texto: str) -> bool:
     """
     if _CONTATO.search(texto) or _PSEUDONIMO.search(texto) or parece_documento(texto):
         return False
+    if _sem_telefone_local(texto) != texto:  # "2020 2025" passaria como dois anos
+        return False
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         return False
     sem_codigos = _CODIGO.sub(" ", texto.upper())
@@ -129,9 +137,24 @@ def _ate_o_limite(palavras: Sequence[str]) -> str:
     return texto
 
 
+def _faixa_de_anos(m: re.Match[str]) -> bool:
+    inicio, separador, fim = m.groups()
+    return (
+        separador == "-"
+        and len(inicio) == 4
+        and inicio[:2] in ("19", "20")
+        and int(fim) == int(inicio) + 1
+    )
+
+
+def _sem_telefone_local(texto: str) -> str:
+    return _TELEFONE_LOCAL.sub(lambda m: m.group(0) if _faixa_de_anos(m) else " ", texto)
+
+
 def redigir(pergunta: str) -> str:
     """Tira pseudônimo, e-mail e telefone da pergunta (antes de extrair termos ou chamar o LLM)."""
-    return _TELEFONE.sub(" ", _EMAIL.sub(" ", _PSEUDONIMO.sub(" ", pergunta)))
+    sem_contato = _TELEFONE.sub(" ", _EMAIL.sub(" ", _PSEUDONIMO.sub(" ", pergunta)))
+    return _sem_telefone_local(sem_contato)
 
 
 def termos_de_assunto(pergunta: str, *, limite: int | None = None) -> list[str]:

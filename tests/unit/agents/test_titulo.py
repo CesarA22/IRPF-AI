@@ -321,3 +321,49 @@ def test_redigir_tira_email_e_telefone(texto: str) -> None:
     limpo = redigir(texto)
     assert "@" not in limpo
     assert not any(ch.isdigit() for ch in limpo)
+
+
+# ------------------------------- revisão do Coruja (#85): telefone local que parece dois anos
+
+
+async def test_telefone_local_sem_assunto_nao_chega_ao_llm_nem_ao_titulo() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("Ligue para 2020 2025")], atual=None)
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+async def test_telefone_local_com_assunto_sai_dos_termos_e_do_titulo_atual() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Imóveis do dossiê CT-001",
+                                                         mudou_assunto=True)})  # fmt: skip
+    pergunta = do_chat("Imóveis do CT-001? Ligue para 2020 2025")
+    provisorio = titulo_provisorio(pergunta)
+
+    await gerar_titulo(fake, perguntas=[pergunta], atual=provisorio)
+
+    assert provisorio.texto == "Imóveis CT-001"
+    [chamada] = fake.calls
+    assert chamada.variables["termos"] == "- imóveis CT-001"
+    assert chamada.variables["titulo_atual"] == "Imóveis CT-001"
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "termos"),
+    [("Rendimentos de 2025", ["rendimentos", "2025"]),
+     ("Declaração do exercício 2025/2026", ["declaração", "exercício", "2025", "2026"]),
+     ("Bens de 2024-2025", ["bens", "2024-2025"]),
+     ("Bens ligue 2020-2025", ["bens"]),  # não consecutivos: telefone
+     ("Bens ligue 20202025", ["bens"]),
+     ("Bens ligue 92020 2025", ["bens"])],
+)  # fmt: skip
+def test_anos_fiscais_ficam_e_telefone_local_sai(pergunta: str, termos: list[str]) -> None:
+    from irpf_ai.agents.titulo import termos_de_assunto
+
+    assert termos_de_assunto(pergunta) == termos
+
+
+def test_titulo_do_llm_com_telefone_local_e_descartado() -> None:
+    assert validar("Imóveis de 2020 2025") is None
+    assert validar("Rendimentos de 2024-2025") == "Rendimentos de 2024-2025"
