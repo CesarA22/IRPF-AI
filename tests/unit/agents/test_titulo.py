@@ -224,3 +224,39 @@ def test_provisorio_em_caixa_de_frase_e_ate_60(pergunta: str, titulo: str) -> No
 )  # fmt: skip
 def test_titulo_do_llm_em_caixa_de_frase(bruto: str, esperado: str) -> None:
     assert validar(bruto) == esperado
+
+
+# ------------------------------------------------ revisão do Coruja (#75): corte e aspas
+
+LONGO = "Documentos necessários para participações societárias estrangeiras"  # 66 caracteres
+
+
+def test_titulo_longo_do_llm_e_cortado_por_palavra_e_nao_descartado() -> None:
+    assert len(LONGO) == 66
+    assert validar(LONGO) == "Documentos necessários para participações societárias"
+    assert validar("Imóveis e ativos e passivos e dívidas e participações societárias") is None
+    # O corte não termina em conectivo e precisa deixar 3 palavras com assunto.
+    assert validar("Documentos exigidos para participações societárias estrangeiras") == (
+        "Documentos exigidos para participações societárias"
+    )
+
+
+async def test_terceiro_turno_troca_pelo_titulo_longo_cortado() -> None:
+    atual = Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo=LONGO, mudou_assunto=True)})
+
+    novo = await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual)
+
+    assert novo == Titulo(texto="Documentos necessários para participações societárias",
+                          provisorio=False, origem="llm")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("bruto", "esperado"),
+    [("Declaração de “irpf”", "Declaração de IRPF"),
+     ("“IRPF” e investimentos", "IRPF e investimentos"),
+     ("\"Ativos\", passivos e 'dívidas'", "Ativos, passivos e dívidas"),
+     ("Rendimentos «isentos» de IRPF", "Rendimentos isentos de IRPF")],
+)  # fmt: skip
+def test_aspas_saem_de_qualquer_palavra(bruto: str, esperado: str) -> None:
+    assert validar(bruto) == esperado

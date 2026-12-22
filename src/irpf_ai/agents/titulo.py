@@ -43,6 +43,8 @@ _CODIGO = re.compile(r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|
 _NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
 _TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
 _PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
+# Aspas não entram no título (nem aos pares, nem soltas): saem de qualquer posição.
+_SEM_ASPAS = str.maketrans("", "", "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb")
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
 _CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
@@ -148,28 +150,34 @@ def validar(titulo: str) -> str | None:
     """Título do LLM normalizado, ou None se não serve.
 
     Cada palavra tem de ser do léxico de assunto, conectivo, código permitido ou um único
-    número pequeno; 3 a 6 palavras com ao menos uma de assunto; texto completo seguro.
+    número pequeno; 3 a 6 palavras; texto completo seguro. Depois de validado e formatado, é
+    cortado por palavra inteira em `MAX_CARACTERES` (sem terminar em conectivo nem pontuação);
+    o que sobra precisa ter ao menos 3 palavras e um termo de assunto.
     """
     assunto, conectivos, _ = _lexico()
-    texto = " ".join(titulo.strip().strip(_PONTUACAO_DE_BORDA).split())
+    texto = " ".join(titulo.translate(_SEM_ASPAS).strip().strip(_PONTUACAO_DE_BORDA).split())
     palavras = texto.split()
-    if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS) or len(texto) > MAX_CARACTERES:
+    if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS):
         return None
-    de_assunto, numeros = 0, 0
+    numeros = 0
     for palavra in palavras:
         token = palavra.strip(_PONTUACAO_DE_BORDA)
         normal = _sem_acento(token)
-        if normal in assunto:
-            de_assunto += 1
-        elif normal in conectivos or _codigo(token):
+        if normal in assunto or normal in conectivos or _codigo(token):
             continue
-        elif _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
+        if _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
             numeros += 1
-        else:
-            return None
-    if de_assunto == 0 or not _texto_seguro(texto):
+            continue
         return None
-    return _primeira_maiuscula(" ".join(_recaixa(p) for p in palavras))
+    if not _texto_seguro(texto):
+        return None
+    cortado = _ate_o_limite([_recaixa(p) for p in palavras]).split()
+    while cortado and _sem_acento(cortado[-1].strip(_PONTUACAO_DE_BORDA)) in conectivos:
+        cortado.pop()  # "Documentos necessários para" não é título
+    de_assunto = sum(_sem_acento(p.strip(_PONTUACAO_DE_BORDA)) in assunto for p in cortado)
+    if len(cortado) < MIN_PALAVRAS or de_assunto == 0:
+        return None
+    return _primeira_maiuscula(" ".join(cortado).rstrip(",;:"))
 
 
 def _recaixa(palavra: str) -> str:
