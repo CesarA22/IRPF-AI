@@ -14,6 +14,12 @@ Modelo (decisão do Maestro, ADR 0003 seção 4 e ADR 0006): a declaração NÃO
   especificação aborta: dado real nunca entra como sintético). Nome de pessoa nunca entra.
 - Dono explícito ``carga = declaracao``, com ``escopo_carga = <dossiê>`` em todo nó desta
   carga: guardas antes, varredura só nesse escopo depois.
+- O mesmo PDF já recebido pela ingestão (#5: ``recebido_via = 'ingestao'``, sem ``carga``,
+  ligado ao mesmo dossiê) é aceito: o nó continua da ingestão, ganha só ``tipo_extraido`` e
+  ``escopo_carga``, e recebe os vínculos desta carga. ``tipo_codigo`` fica para o
+  Classificador (#92, ADR 0008). Documento ligado a outro dossiê aborta. O ``Documento`` desta
+  carga é gravado com ``SET +=``: o que a ingestão pôs nele depois (id, mime, recebido_em)
+  fica.
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ DONO = "declaracao"
 VERSAO_MAPEAMENTO = "1"
 MAPEAMENTO_PADRAO = Path("data/seed/declaracao/mapeamento.yaml")
 TIPO_DOCUMENTO = "TD-DECLARACAO-ANTERIOR"
+RECEBIDO_VIA_INGESTAO = "ingestao"  # o nó :Documento que a ingestão (#5) grava
 CHAVES_SINTETICAS = {"PessoaFisica": "id_sintetico"}
 # ADR 0003: status de Dossie em aberto|em_analise|concluido|arquivado. A declaração anterior
 # só entra em dossiê ainda em análise.
@@ -428,6 +435,13 @@ def _guardas(m: Mapeado) -> list[Comando]:
     pessoa = _prop("PessoaFisica", m.sintetico)
     comandos = [
         _guarda(
+            "OPTIONAL MATCH (:Documento {hash: $documento})-[r:INTEGRA]->(d:Dossie) "
+            "WHERE d.id <> $dossie AND coalesce(r.carga, '') <> $dono "
+            "RETURN count(d) AS colisoes",
+            {"documento": m.documento, "dossie": m.dossie, "dono": DONO},
+            "Documento ligado a outro dossiê",
+        ),
+        _guarda(
             f"OPTIONAL MATCH (p:PessoaFisica {{{pessoa}: $pessoa}})-[:TITULAR_DE]->"
             "(d:Dossie {id: $dossie}) WHERE coalesce(d.status, $transicao) IN $status "
             "AND coalesce(p.sintetico, false) = $sintetico "
@@ -441,7 +455,7 @@ def _guardas(m: Mapeado) -> list[Comando]:
                 "sintetico": m.sintetico,
             },  # TODO(#87): sem coalesce quando a #87 fechar
             "titular e dossiê em análise",
-        )
+        ),
     ]
     casados = [k for label, k in m.externos if label == "ItemPatrimonial"]
     if casados:
@@ -452,9 +466,20 @@ def _guardas(m: Mapeado) -> list[Comando]:
             {"valores": casados, "sintetico": m.sintetico},
             "item casado ausente ou do outro escopo",
         ))  # fmt: skip
+    comandos.append(_guarda(
+        "UNWIND $valores AS v MATCH (n:Documento {hash: v}) "
+        "WHERE NOT ((coalesce(n.carga, n.retirado_de, '') = $dono "
+        "AND coalesce(n.sintetico, false) = $sintetico) OR (n.carga IS NULL "
+        "AND n.retirado_de IS NULL AND coalesce(n.recebido_via, '') = $ingestao)) "
+        "RETURN count(n) AS colisoes",
+        {"valores": [m.documento], "dono": DONO, "sintetico": m.sintetico,
+         "ingestao": RECEBIDO_VIA_INGESTAO},
+        "Documento de outra origem",
+    ))  # fmt: skip
     proprios: dict[str, list[Any]] = defaultdict(list)
     for n in m.nos:
-        proprios[n.label].append(n.chave)
+        if n.label != "Documento":  # conferido acima: pode ser o da ingestão
+            proprios[n.label].append(n.chave)
     for label, valores in sorted(proprios.items()):
         comandos.append(_guarda(
             f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
@@ -487,6 +512,29 @@ def _comando_saldos(m: Mapeado) -> Comando:
          "dono": DONO},
         datas=("data",),
     )  # fmt: skip
+
+
+def _comandos_documento(m: Mapeado) -> list[Comando]:
+    """O ``Documento`` desta carga (criado com a marca, ou dela, ou retirado por ela) recebe as
+    propriedades com ``SET +=``; o da ingestão (sem dono) só ganha ``tipo_extraido`` e
+    ``escopo_carga``. As guardas já recusaram qualquer outro."""
+    props = next(n.props for n in m.nos if n.label == "Documento")
+    return [
+        Comando(
+            "MERGE (n:Documento {hash: $documento}) ON CREATE SET n.carga = $dono "
+            "WITH n WHERE n.carga = $dono OR (n.carga IS NULL AND n.retirado_de = $dono) "
+            "SET n += $props, n:Contribuinte, n.carga = $dono, n.versao_carga = $versao_carga "
+            "REMOVE n.retirado_de, n.retirado_da_carga",
+            {"documento": m.documento, "dono": DONO, "props": dict(props)},
+        ),
+        Comando(
+            "MATCH (n:Documento {hash: $documento}) WHERE n.carga IS NULL "
+            "AND n.retirado_de IS NULL AND n.recebido_via = $ingestao "
+            "SET n.tipo_extraido = $tipo, n.escopo_carga = $dossie",
+            {"documento": m.documento, "ingestao": RECEBIDO_VIA_INGESTAO,
+             "tipo": TIPO_DOCUMENTO, "dossie": m.dossie},
+        ),
+    ]  # fmt: skip
 
 
 def _varredura(m: Mapeado) -> list[Comando]:
@@ -526,12 +574,17 @@ def _varredura(m: Mapeado) -> list[Comando]:
 def plano_declaracao(m: Mapeado, ambiente: str) -> dict[str, Any]:
     comandos = [
         _comando_saldos(m),
+        *_comandos_documento(m),
         *comandos_merge(
-            m.nos,
+            [n for n in m.nos if n.label != "Documento"],
             m.rels,
             extras={"carga": DONO},
             chaves=CHAVES_SINTETICAS if m.sintetico else None,
-            externos=[*m.externos, *(("Saldo", s.chave) for s in m.saldos)],
+            externos=[
+                *m.externos,
+                *(("Saldo", s.chave) for s in m.saldos),
+                ("Documento", m.documento),
+            ],
             dono=DONO,
         ),
     ]

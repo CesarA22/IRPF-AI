@@ -22,6 +22,7 @@ from irpf_ai.pipelines.carga_remota import ColisaoError, executar
 from irpf_ai.pipelines.declaracao import parser
 from irpf_ai.pipelines.declaracao.carga import (
     DONO,
+    TIPO_DOCUMENTO,
     DossieAlvo,
     Mapeado,
     NaoCarregavelError,
@@ -283,3 +284,87 @@ def test_modo_real_nao_usa_pessoa_nem_dossie_sintetico(driver: Driver, conn: Neo
     with pytest.raises(ColisaoError, match="titular e dossiê em análise"):
         _executar(conn, plano_declaracao(real, "development"))
     assert (_retrato(driver), _da_declaracao(driver)) == antes
+
+
+# --------------------------------------- o mesmo PDF já veio pela ingestão (#5/#101, #91)
+
+# A forma que o INTEGRAR da ingestão grava (graph/documentos.py do #101): MERGE pelo hash,
+# atributos da ingestão só onde faltam, INTEGRA sem dono.
+_INGESTAO = """
+MERGE (d:Dossie {id: $dossie})
+MERGE (doc:Documento {hash: $hash})
+  ON CREATE SET doc:Contribuinte
+SET doc.id = coalesce(doc.id, 'ingestao-teste'),
+    doc.mime = coalesce(doc.mime, 'application/pdf'),
+    doc.paginas = coalesce(doc.paginas, 3),
+    doc.status = coalesce(doc.status, 'recebido'),
+    doc.recebido_via = coalesce(doc.recebido_via, 'ingestao'),
+    doc.recebido_em = coalesce(doc.recebido_em, datetime()),
+    doc.ano_calendario = coalesce(doc.ano_calendario, 2025)
+MERGE (doc)-[:INTEGRA]->(d)
+"""
+_DA_INGESTAO = {"id": "ingestao-teste", "mime": "application/pdf", "paginas": 3,
+                "status": "recebido", "recebido_via": "ingestao"}  # fmt: skip
+
+
+def _documento(driver: Driver, h: str) -> dict[str, Any]:
+    return dict(_um(driver, "MATCH (d:Documento {hash: $h}) RETURN d", {"h": h})["d"])
+
+
+def test_documento_que_veio_pela_ingestao_recebe_a_declaracao_sem_perder_nada(
+    driver: Driver, conn: Neo4jConn
+) -> None:
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
+    driver.execute_query(_INGESTAO, {"hash": m.documento, "dossie": "SINT-CT-001"})
+    _executar(conn, plano_declaracao(m, "development"))
+    doc = _documento(driver, m.documento)
+    assert {k: doc[k] for k in _DA_INGESTAO} == _DA_INGESTAO  # nada da ingestão se perdeu
+    assert "carga" not in doc  # o nó continua sendo da ingestão
+    assert (doc["tipo_extraido"], doc["escopo_carga"]) == (TIPO_DOCUMENTO, "SINT-CT-001")
+    assert "tipo_codigo" not in doc  # é do Classificador (#92, ADR 0008)
+    r = _um(
+        driver,
+        "MATCH (doc:Documento {hash: $h}) RETURN COUNT { (doc)-[:INTEGRA]->() } AS integra, "
+        "COUNT { (doc)-[:REFERE_SE_A {carga: $d}]->() } AS refere, "
+        "COUNT { (:Saldo)-[:EXTRAIDO_DE {carga: $d}]->(doc) } AS saldos",
+        {"h": m.documento, "d": DONO},
+    )
+    assert r["integra"] == 1  # o INTEGRA da ingestão, sem um segundo
+    assert r["refere"] > 0
+    assert r["refere"] == r["saldos"]
+    uma_vez = _retrato(driver), _da_declaracao(driver)
+    _executar(conn, plano_declaracao(m, "development"))  # de novo: nada duplica
+    driver.execute_query(_INGESTAO, {"hash": m.documento, "dossie": "SINT-CT-001"})  # reenvio
+    assert (_retrato(driver), _da_declaracao(driver)) == uma_vez
+    # outro PDF da declaração: o documento da ingestão fica no dossiê, sem os vínculos da carga
+    _executar(conn, plano_declaracao(_mapear(conn, _com_bem_extra()), "development"))
+    r = _um(
+        driver,
+        "MATCH (doc:Documento {hash: $h}) RETURN COUNT { (doc)-[:INTEGRA]->() } AS integra, "
+        "COUNT { (doc)-[{carga: $d}]-() } AS da_carga",
+        {"h": m.documento, "d": DONO},
+    )
+    assert (r["integra"], r["da_carga"]) == (1, 0)
+
+
+def test_documento_da_carga_que_depois_veio_pela_ingestao_mantem_os_dois(
+    driver: Driver, conn: Neo4jConn
+) -> None:
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
+    _executar(conn, plano_declaracao(m, "development"))
+    driver.execute_query(_INGESTAO, {"hash": m.documento, "dossie": "SINT-CT-001"})
+    _executar(conn, plano_declaracao(m, "development"))  # recarga não apaga o que a ingestão pôs
+    doc = _documento(driver, m.documento)
+    assert {k: doc[k] for k in _DA_INGESTAO} == _DA_INGESTAO
+    assert (doc["carga"], doc["tipo_codigo"]) == (DONO, TIPO_DOCUMENTO)
+
+
+def test_documento_da_ingestao_em_outro_dossie_aborta(driver: Driver, conn: Neo4jConn) -> None:
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
+    driver.execute_query(_INGESTAO, {"hash": m.documento, "dossie": "SINT-CT-003"})
+    with pytest.raises(ColisaoError, match="Documento ligado a outro dossiê"):
+        _executar(conn, plano_declaracao(m, "development"))
+    assert _da_declaracao(driver) == (0, 0)
