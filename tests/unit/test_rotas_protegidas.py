@@ -11,12 +11,15 @@ from fastapi.testclient import TestClient
 
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.routers.documents import exigir_token_ingestao
 from irpf_ai.api.session import exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
 
 # Rotas /v1 abertas de propósito, por (método, caminho): o login e o link compartilhado
 # público (#59, parte 3). Nada mais.
 V1_ABERTAS = {("POST", "/v1/sessao"), ("GET", "/v1/compartilhados/{token}")}
+# Rotas /v1 de serviço: autenticadas pelo token do n8n (INGEST_TOKEN), não pela sessão.
+V1_SERVICO = {("POST", "/v1/documents")}
 SEGUROS = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -52,6 +55,10 @@ def test_toda_rota_v1_exige_sessao_e_mutacao_exige_csrf(app: FastAPI) -> None:
     for caminho, metodos, chamadas in rotas_v1:
         for metodo in metodos:
             if (metodo, caminho) in V1_ABERTAS:
+                continue
+            if (metodo, caminho) in V1_SERVICO:
+                if exigir_token_ingestao not in chamadas:
+                    problemas.append(f"{metodo} {caminho} sem token de serviço")
                 continue
             if exigir_sessao not in chamadas:
                 problemas.append(f"{metodo} {caminho} sem sessão")
