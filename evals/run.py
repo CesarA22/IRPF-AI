@@ -1,7 +1,8 @@
 """Roda as perguntas-ouro contra um alvo e imprime o resumo em markdown (#16).
 
 ```bash
-# development: ponta a ponta no /v1/chat, de dentro do container da api
+# development: ponta a ponta no /v1/chat, de dentro do container da api (login no /v1/sessao
+# com APP_USER/APP_PASSWORD do ambiente; cookie e X-CSRF-Token só em memória)
 railway ssh -e development -s api -- sh -c "cd /app && python -m evals.run --alvo http --url http://127.0.0.1:$PORT"
 # de fora: a URL vem de EVALS_BASE_URL (ou --url) e o ambiente de APP_ENV (ou --ambiente);
 # gravando as respostas para o modo offline
@@ -37,6 +38,7 @@ from evals.alvos import (
     AlvoHttp,
     carregar_respostas,
     cliente_offline,
+    entrar,
     gravar_respostas,
     nome_de_ambiente,
 )
@@ -62,7 +64,9 @@ def rodar(alvo: Alvo, casos: Sequence[Caso]) -> tuple[Resumo, list[Avaliacao]]:
 
 
 def _url(argumento: str | None) -> str:
-    """Base do deploy: `--url`, `EVALS_BASE_URL` ou o domínio público do Railway (só em memória)."""
+    """Base do deploy, lida na hora e só em memória: `--url`, `EVALS_BASE_URL` ou o domínio
+    público do Railway. O domínio muda: no Railway, `EVALS_BASE_URL` deve ser referência a
+    `RAILWAY_PUBLIC_DOMAIN`, nunca um endereço copiado."""
     if argumento:
         return argumento.rstrip("/")
     if url := os.environ.get("EVALS_BASE_URL"):
@@ -71,6 +75,14 @@ def _url(argumento: str | None) -> str:
         return f"https://{dominio}"
     msg = "informe --url ou EVALS_BASE_URL (ou rode com `railway run -e <ambiente> -s api`)"
     raise SystemExit(msg)
+
+
+def _credenciais() -> tuple[str, str]:
+    """Usuário e senha do app (APP_USER/APP_PASSWORD, variáveis do Railway); só em memória."""
+    usuario, senha = os.environ.get("APP_USER"), os.environ.get("APP_PASSWORD")
+    if not usuario or not senha:
+        raise SystemExit("defina APP_USER e APP_PASSWORD (variáveis do ambiente) para o login")
+    return usuario, senha
 
 
 def _ambiente(argumento: str | None) -> str:
@@ -137,7 +149,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         cabecalho = f"offline (respostas gravadas de {args.respostas.name})"
     else:
         ambiente = _ambiente(args.ambiente)
+        usuario, senha = _credenciais()
         with httpx.Client(base_url=_url(args.url), timeout=args.timeout) as cliente:
+            entrar(cliente, usuario, senha)
             alvo = AlvoHttp(cliente)
             resumo, avaliacoes = rodar(alvo, casos)
         if args.gravar_respostas:

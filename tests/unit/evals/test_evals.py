@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import structlog
 from evals.alvos import AlvoHttp, carregar_respostas, cliente_offline, gravar_respostas
@@ -317,12 +318,60 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
     with cliente_offline(respostas, settings) as app_cliente:
         # O main abre `with httpx.Client(...)`: entrega o cliente da app já aberto, sem reabrir.
         monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
+        monkeypatch.setenv("APP_USER", "usuario-dos-evals")
+        monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
+        logins: list[tuple[str, str]] = []
+        monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
         run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
                   "development", "--saida", str(tmp_path / "res"),
                   "--gravar-respostas", str(tmp_path / "r.json")])  # fmt: skip
 
-    saida = capsys.readouterr().out
+    capturado = capsys.readouterr()
+    saida = capturado.out
+    assert logins == [("usuario-dos-evals", "senha-que-nao-pode-vazar")]
+    gravados = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.json")]
+    for texto in [saida, capturado.err, *gravados]:
+        assert "senha-que-nao-pode-vazar" not in texto
     assert "## Evals do chatbot · development · golden" in saida
     assert "exemplo.invalid" not in saida
     assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["origem"] == "development"
     assert "exemplo.invalid" not in (tmp_path / "r.json").read_text(encoding="utf-8")
+
+
+def test_login_manda_cookie_e_csrf_mesmo_em_http() -> None:
+    """O cookie vem com Secure; de dentro do container o alvo é http://127.0.0.1."""
+    from evals.alvos import entrar
+
+    vistos: list[httpx.Request] = []
+
+    def servidor(req: httpx.Request) -> httpx.Response:
+        vistos.append(req)
+        if req.url.path == "/v1/sessao":
+            return httpx.Response(
+                200, json={"usuario": "u", "csrf_token": "csrf-x"},
+                headers={"set-cookie": "irpf_sessao=tok-1; HttpOnly; Secure; SameSite=Lax; Path=/"},
+            )  # fmt: skip
+        return httpx.Response(200, json={})
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(servidor)
+    ) as c:
+        entrar(c, "u", "s")
+        c.post("/v1/chat", json={"question": "q"})
+
+    chat = vistos[-1]
+    assert "irpf_sessao=tok-1" in chat.headers["cookie"]
+    assert chat.headers["x-csrf-token"] == "csrf-x"
+
+
+def test_login_recusado_para_sem_vazar_credencial() -> None:
+    from evals.alvos import entrar
+
+    def servidor(_: httpx.Request) -> httpx.Response:
+        corpo = {"error": {"code": "credenciais_invalidas", "message": "senha-secreta?"}}
+        return httpx.Response(401, json=corpo)
+
+    with httpx.Client(base_url="http://x", transport=httpx.MockTransport(servidor)) as c,\
+            pytest.raises(SystemExit, match="HTTP 401, credenciais_invalidas") as erro:  # fmt: skip
+        entrar(c, "u", "senha-secreta")
+    assert "senha-secreta" not in str(erro.value)

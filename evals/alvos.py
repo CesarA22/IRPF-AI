@@ -24,7 +24,14 @@ from irpf_ai.agents.contract import (
     StatusEvent,
 )
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoMemory
+from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.session import (
+    COOKIE_SESSAO,
+    CSRF_HEADER,
+    Sessao,
+    exigir_sessao,
+    exigir_sessao_com_csrf,
+)
 from irpf_ai.core.config import Settings
 
 
@@ -118,7 +125,49 @@ def carregar_respostas(arquivo: Path) -> dict[str, Any]:
     return respostas
 
 
+# Sessão fixa da app EM PROCESSO do modo offline (não há login nem Redis ali). Nunca vale para
+# o alvo http, que entra de verdade no /v1/sessao.
+SESSAO_OFFLINE = Sessao(usuario="evals-offline", csrf_token="csrf-offline", token="offline")  # noqa: S106 (fixa e sem valor fora do processo)
+
+
 def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestClient:
-    """App real (SSE, ChatService, pseudonimização), agente que reproduz e memória nula."""
-    app = create_app(settings, answer_agent=AgenteGravado(respostas), chat_memory=NoMemory())
+    """App real (SSE, ChatService, pseudonimização), agente que reproduz, sem memória, sem
+    auditoria no Postgres e com a sessão liberada."""
+    app = create_app(
+        settings,
+        answer_agent=AgenteGravado(respostas),
+        chat_memory=NoMemory(),
+        chat_audit=NoAudit(),
+    )
+    app.dependency_overrides[exigir_sessao] = lambda: SESSAO_OFFLINE
+    app.dependency_overrides[exigir_sessao_com_csrf] = lambda: SESSAO_OFFLINE
     return TestClient(app)
+
+
+def _codigo_de_erro(resposta: httpx.Response) -> str:
+    """`error.code` estável da API (#59), sem copiar a mensagem nem o corpo inteiro."""
+    try:
+        codigo = resposta.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "sem código"
+    return codigo if isinstance(codigo, str) and codigo.isidentifier() else "sem código"
+
+
+def entrar(cliente: httpx.Client, usuario: str, senha: str) -> None:
+    """Login no /v1/sessao (#59): guarda o cookie de sessão e o token CSRF no cliente.
+
+    A credencial só passa por aqui, em memória: nunca é gravada, impressa nem logada. O cookie
+    vem com `Secure`; de dentro do container o alvo é `http://127.0.0.1`, onde o cookie jar não
+    o reenviaria, então ele segue explícito, só neste cliente.
+    """
+    resposta = cliente.post("/v1/sessao", json={"usuario": usuario, "senha": senha})
+    if resposta.status_code != 200:
+        codigo = _codigo_de_erro(resposta)  # estável: credenciais_invalidas, muitas_tentativas...
+        msg = f"login recusado no /v1/sessao (HTTP {resposta.status_code}, {codigo})"
+        raise SystemExit(msg)
+    token = resposta.cookies.get(COOKIE_SESSAO)
+    if not token:
+        raise SystemExit("o /v1/sessao não devolveu o cookie de sessão")
+    cliente.cookies.clear()
+    cliente.cookies.set(COOKIE_SESSAO, token)
+    cliente.headers[CSRF_HEADER] = resposta.json()["csrf_token"]
