@@ -125,5 +125,28 @@ jobs:
         run: |
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP" gitleaks
-      - name: gitleaks (histórico completo)
-        run: '"$RUNNER_TEMP/gitleaks" git . --redact --verbose --exit-code 1'
+      # Só os commits DESTE evento (#102). Com --all, um commit ruim numa branch qualquer
+      # reprovava o CI de todos os PRs. Cada commit que entra numa branch longa já passou pela
+      # varredura do próprio PR e é varrido de novo no push. Valores por env: nada de
+      # expressão do GitHub dentro do script.
+      - name: gitleaks (commits do evento)
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          HEAD_PR: ${{ github.event.pull_request.head.sha }}
+          ANTES: ${{ github.event.before }}
+          DEPOIS: ${{ github.event.after }}
+        run: |
+          case "$EVENTO" in
+            pull_request) intervalo="$BASE_PR..$HEAD_PR" ;;
+            push)
+              if [ -z "$ANTES" ] || [ "$ANTES" = "0000000000000000000000000000000000000000" ]; then
+                intervalo="$DEPOIS"
+              else
+                intervalo="$ANTES..$DEPOIS"
+              fi
+              ;;
+            *) intervalo="HEAD" ;;  # workflow_dispatch: o histórico do ref escolhido
+          esac
+          echo "gitleaks em: $intervalo"
+          "$RUNNER_TEMP/gitleaks" git . --redact --verbose --exit-code 1 --log-opts="$intervalo"
