@@ -306,17 +306,19 @@ def _feedback(reprovadas: Sequence[_Reprovada], n_fatos: int) -> str:
     )
 
 
-_DIGITOS_LONGOS = re.compile(r"\d(?:[\s().-]?\d){7,}")
+_CODIGO_PERMITIDO = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b")
 
 
 def _tem_dado_pessoal(texto: str) -> bool:
-    """Conservador: CPF, e-mail, número com cara de documento ou 8+ dígitos seguidos
-    (telefone, conta). Na dúvida, a frase não volta ao modelo."""
+    """Conservador: CPF, e-mail, número com cara de documento ou 8+ dígitos na frase, contados
+    fora dos códigos permitidos e SEM depender da pontuação entre eles (telefone com espaços ao
+    redor do hífen, blocos separados por dois espaços...). Na dúvida, não volta ao modelo."""
+    fora_dos_codigos = _CODIGO_PERMITIDO.sub(" ", texto)
     return (
         "@" in texto
         or pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0
         or parece_documento(texto)
-        or _DIGITOS_LONGOS.search(texto) is not None
+        or sum(ch.isdigit() for ch in fora_dos_codigos) >= 8
     )
 
 

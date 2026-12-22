@@ -761,3 +761,33 @@ async def test_recupera_depois_que_o_primeiro_juiz_reprova(settings: Settings) -
     assert len(fake.calls) == 4
     assert r.usage.calls == 4
     assert r.claims[0].origem == "llm"
+
+
+@pytest.mark.parametrize(
+    "frase",
+    ["Ligue (11) 98765 - 4321: 3 itens.", "Ligue 98765  4321: 3 itens.",
+     "Ligue 9 8 7 6 5 4 3 2 1: 3 itens.", "Ligue 11.98765.4321: 3 itens."],
+)  # fmt: skip
+async def test_telefone_sem_email_com_qualquer_pontuacao_nao_volta(
+    settings: Settings, frase: str
+) -> None:
+    """Revisão do Coruja (#94, rodada 2): conta os dígitos sem depender da pontuação."""
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(_gerada(frase, [2]),
+                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+        "agente.juiz": JUIZ_OK,
+    })  # fmt: skip
+
+    await rodar(_agente(settings, fake), requisicao())
+
+    segunda = fake.calls_for("agente.explicacao")[1]
+    enviado = repr(segunda.variables) + (segunda.rendered.user if segunda.rendered else "")
+    assert not any(p in enviado for p in ("98765", "4321", "9 8 7 6"))
+    assert "não pode voltar ao modelo" in str(segunda.variables["feedback"])
+
+
+def test_codigos_permitidos_nao_contam_como_digitos_de_contato() -> None:
+    from irpf_ai.agents.answer.explicacao import _tem_dado_pessoal
+
+    assert not _tem_dado_pessoal("SINT-CT-001, SINT-CT-002 e SINT-CT-003 têm 3 itens (V04).")
+    assert _tem_dado_pessoal("O CT-001 tem o telefone 98765 4321.")
