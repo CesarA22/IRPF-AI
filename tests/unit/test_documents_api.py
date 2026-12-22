@@ -208,3 +208,25 @@ def test_cpf_numerico_nos_metadados_vira_o_mesmo_token() -> None:
     assert saida["lista"] == [token, token, {"cpf": token}]
     assert saida["medidas"] == [2, 0.97, 48213, 2025, 123456789012, 52998224726, True]
     assert saida["zeros"] == pseudonimizar_documento("012.345.678-90", chave)
+
+
+def test_campo_de_cpf_completa_zeros_e_nao_deixa_numero_em_claro() -> None:
+    """Rodada 2 do #101: CPF 000.123.456-01 vira o número 12345601 na planilha."""
+    from irpf_ai.api.routers.documents import cpfs_numericos
+
+    chave = SecretStr("c" * 32)
+    token = pseudonimizar_documento("000.123.456-01", chave)
+    metadados = {
+        "linhas": [{"cpf": 12345601}, {"cpf": 12345601.0}, {"CPF_titular": "000.123.456-01"}],
+        "cpfs": [12345601, 999],  # lista sob um campo de CPF
+        "nr_cpf_dependente": 12,  # DV inválido em campo de CPF: mascarado, nunca em claro
+        "paginas": 12345601,  # fora de campo de CPF: 8 dígitos ficam (medida)
+    }
+
+    saida = cpfs_numericos(metadados, chave)
+
+    assert saida["linhas"][:2] == [{"cpf": token}, {"cpf": token}]
+    assert saida["linhas"][2] == {"CPF_titular": "000.123.456-01"}  # texto: fica para a sanitização
+    assert saida["cpfs"] == [token, "<cpf>"]
+    assert saida["nr_cpf_dependente"] == "<cpf>"
+    assert saida["paginas"] == 12345601

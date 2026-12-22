@@ -21,6 +21,7 @@ from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import (
+    CPF_MASK,
     cpf_valido,
     id_opaco,
     parece_documento,
@@ -32,6 +33,7 @@ from irpf_ai.db.documentos import (
     NovoDocumento,
     Pagina,
     descartar,
+    descartar_reserva_incompativel,
     liberar_para_extracao,
     registrar,
 )
@@ -63,8 +65,9 @@ RESPOSTAS: dict[int | str, dict[str, Any]] = {
         "model": ErrorResponse,
         "description": (
             "ingestao_indisponivel: INGEST_TOKEN não configurado no ambiente. "
-            "grafo_indisponivel: gravado no Postgres, mas o Neo4j falhou; reenvie o mesmo "
-            "documento (idempotente)."
+            "grafo_indisponivel: o Neo4j não respondeu, antes de gravar (nada gravado) ou "
+            "depois (texto gravado, ainda fora da fila de extração); reenvie o mesmo documento "
+            "(o reenvio é seguro e devolve o mesmo id)."
         ),
     },
 }
@@ -96,21 +99,33 @@ router = APIRouter(
 )
 
 
-def cpfs_numericos(valor: Any, chave: SecretStr | None) -> Any:
+def cpfs_numericos(valor: Any, chave: SecretStr | None, *, campo_cpf: bool = False) -> Any:
     """CPF que chegou como NÚMERO nos metadados (planilha: `52998224725` ou `52998224725.0`)
-    vira o mesmo token `<cpf:...>` do texto. Só inteiros (ou floats integrais) de 9 a 11
-    dígitos, completados com zeros à esquerda, e com DV válido: medidas comuns ficam."""
+    vira o mesmo token `<cpf:...>` do texto.
+
+    - Em campo cujo nome tem "cpf" (inclusive em listas e objetos dentro dele), todo número
+      inteiro de até 11 dígitos é completado com zeros à esquerda (o CPF `000.xxx.xxx-xx` vira
+      um número de 8 dígitos na planilha): com DV válido vira o token; sem, `<cpf>` (é um CPF
+      mal digitado, e não sai em claro).
+    - Fora deles, só números de 9 a 11 dígitos com DV válido: medidas comuns ficam.
+    """
     if isinstance(valor, bool):
         return valor
     if isinstance(valor, int) or (isinstance(valor, float) and valor.is_integer()):
         numero = int(valor)
-        if 10**8 <= numero < 10**11 and cpf_valido(digitos := f"{numero:011d}"):
+        if not 0 <= numero < 10**11:
+            return valor
+        digitos = f"{numero:011d}"
+        if cpf_valido(digitos) and (campo_cpf or numero >= 10**8):
             return f"<cpf:{pseudonimizar_cpf(digitos, chave)}>"
-        return valor
+        return CPF_MASK if campo_cpf else valor
     if isinstance(valor, dict):
-        return {k: cpfs_numericos(v, chave) for k, v in valor.items()}
+        return {
+            k: cpfs_numericos(v, chave, campo_cpf=campo_cpf or "cpf" in k.casefold())
+            for k, v in valor.items()
+        }
     if isinstance(valor, list):
-        return [cpfs_numericos(v, chave) for v in valor]
+        return [cpfs_numericos(v, chave, campo_cpf=campo_cpf) for v in valor]
     return valor
 
 
@@ -272,6 +287,11 @@ async def receber_documento(
     except Exception as exc:
         log.error("documento_grafo_falhou", etapa="conferencia", exc_info=exc)
         raise _grafo_indisponivel() from None
+    if len(set(dossies)) == 1:
+        # O grafo tem um dono só: uma reserva provisória (aguardando_grafo) de OUTRO dossiê
+        # para este hash nunca vai se confirmar e prenderia o arquivo. Ela sai; extrações já
+        # liberadas e páginas de um dossiê nunca vão para outro.
+        await descartar_reserva_incompativel(db, body.hash_sha256, dono=dossies[0])
     if any(dossie != body.dossie_id for dossie in dossies):
         raise _em_outro_dossie()
     try:

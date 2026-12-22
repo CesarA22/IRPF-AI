@@ -32,8 +32,10 @@ token configurado, a resposta é `503 ingestao_indisponivel`.
 Campos fora da tabela são recusados com 422. Se aparecer um CPF no texto, na origem ou nos
 metadados (inclusive nas chaves), ele é trocado pelo pseudônimo (`<cpf:...>`, HMAC) **antes**
 de qualquer gravação: com ou sem pontuação, encostado em letras (`informe52998224725.pdf`) e
-também como número nos metadados (`52998224725` ou `52998224725.0`, como sai de planilha). O
-resto do texto fica exatamente como veio. O caractere nulo (U+0000) é removido.
+também como número nos metadados (`52998224725` ou `52998224725.0`, como sai de planilha). Em
+campo cujo nome tem `cpf`, todo número é tratado como CPF, completado com zeros à esquerda
+(`000.123.456-01` chega como `12345601`); se o DV não bate, sai `<cpf>`. O resto do texto
+fica exatamente como veio. O caractere nulo (U+0000) é removido.
 
 ## Respostas
 
@@ -53,7 +55,9 @@ falha de rede, com espera; não repita em `401`, `409` nem `422`.
 ## O que acontece do lado da API
 
 1. O grafo é consultado primeiro: se o mesmo arquivo (hash) já está ligado a outro dossiê,
-   a resposta é 409 e nada é gravado.
+   a resposta é 409 e nada é gravado. Se havia uma reserva deste arquivo para um dossiê que o
+   grafo não confirma (um envio que pegou 503 antes de outra carga ligar o arquivo a outro
+   dossiê), ela é descartada, e o dono confirmado consegue enviar.
 2. O texto por página, a origem e os metadados (já pseudonimizados) vão para o Postgres
    (`documentos` e `documento_paginas`) numa transação.
 3. No Neo4j (Grafo 2), o documento vira `(:Documento:Contribuinte {hash, id, mime, paginas,

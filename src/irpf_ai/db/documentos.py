@@ -129,6 +129,23 @@ async def liberar_para_extracao(engine: AsyncEngine, documento_id: str) -> None:
         )
 
 
+async def descartar_reserva_incompativel(
+    engine: AsyncEngine, hash_sha256: str, *, dono: str
+) -> bool:
+    """O grafo confirmou `dono` como o único dossiê do arquivo: apaga a reserva deste hash que
+    seja de OUTRO dossiê e ainda esteja `aguardando_grafo` (nunca chegou ao grafo nem à fila).
+    Reservas do próprio dono e extrações liberadas ficam. True se apagou."""
+    async with engine.begin() as conn:
+        resultado = await conn.execute(
+            delete(documentos).where(
+                documentos.c.hash_sha256 == hash_sha256,
+                documentos.c.dossie_id != dono,
+                documentos.c.extracao_status == "aguardando_grafo",
+            )
+        )
+    return bool(resultado.rowcount)
+
+
 async def descartar(engine: AsyncEngine, documento_id: str) -> None:
     """Desfaz um registro que o grafo recusou (documento de outro dossiê, descoberto entre a
     conferência e a escrita). Só se ainda não foi ao grafo; as páginas vão junto (cascade)."""

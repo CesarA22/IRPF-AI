@@ -286,7 +286,7 @@ def test_cpf_numerico_ou_encostado_em_letras_tambem_sai(
         origem=f"drive/informe{CPF_DIGITOS}.pdf",
         metadados={
             f"DOC{CPF_DIGITOS}": "chave com CPF colado",
-            "linhas": [{"cpf": int(CPF_DIGITOS)}, {"cpf": float(CPF_DIGITOS)}, {"cpf": 2025}],
+            "linhas": [{"cpf": int(CPF_DIGITOS)}, {"cpf": float(CPF_DIGITOS)}, {"ano": 2025}],
             "medidas": {"paginas": 2, "bytes": 48213, "taxa": 0.97, "grande": 123456789012},
         },
         paginas=[{"numero": 1, "texto": "Recibo nº 1, DOC529982247-25, área 10m²"}],
@@ -303,9 +303,9 @@ def test_cpf_numerico_ou_encostado_em_letras_tambem_sai(
     assert "529982247-25" not in tudo
     assert origem.startswith("drive/informe<cpf:")
     dados = json.loads(metadados)
-    assert [linha["cpf"] for linha in dados["linhas"]][:2] == [dados["linhas"][0]["cpf"]] * 2
+    assert [linha["cpf"] for linha in dados["linhas"][:2]] == [dados["linhas"][0]["cpf"]] * 2
     assert dados["linhas"][0]["cpf"].startswith("<cpf:")
-    assert dados["linhas"][2]["cpf"] == 2025
+    assert dados["linhas"][2]["ano"] == 2025  # medida fora de campo de CPF
     assert dados["medidas"] == {"paginas": 2, "bytes": 48213, "taxa": 0.97, "grande": 123456789012}
     assert texto.startswith("Recibo nº 1, DOC<cpf:")
     assert texto.endswith(", área 10m²")
@@ -345,3 +345,76 @@ def test_extrator_le_o_documento_e_reserva_os_pendentes_sem_repetir(
     assert (primeira, segunda, marcado) == ([documento_id], [], True)
     assert depois is not None
     assert depois.extracao_status == "concluida"
+
+
+def test_cpf_com_zeros_a_esquerda_em_campo_de_cpf_nao_fica_no_jsonb(
+    client: TestClient, postgres_isolado: Settings, grafo: Any, ids: dict[str, str]
+) -> None:
+    corpo = _documento(
+        ids,
+        metadados={"linhas": [{"cpf": 12345601}, {"cpf": 12345601.0}, {"cpf": "000.123.456-01"}]},
+    )
+
+    assert client.post("/v1/documents", json=corpo, headers=AUTH).status_code == 202
+
+    [(metadados,)] = postgres_sql(postgres_isolado, "SELECT metadados::text FROM documentos")
+    cpfs = [linha["cpf"] for linha in json.loads(metadados)["linhas"]]
+    assert "12345601" not in metadados
+    assert len(set(cpfs)) == 1  # número, float e texto: o mesmo token
+    assert cpfs[0].startswith("<cpf:")
+
+
+def _carga_do_80(grafo: Any, hash_sha256: str, dossie: str) -> None:
+    grafo.execute_query(
+        "MERGE (d:Dossie:Contribuinte {id: $dossie}) "
+        "CREATE (:Documento:Contribuinte {hash: $hash, tipo_codigo: 'TD-INFORME'})-[:INTEGRA]->(d)",
+        {"hash": hash_sha256, "dossie": dossie},
+    )
+
+
+@pytest.mark.parametrize("a_reenvia_antes", [True, False], ids=["a_reenvia", "b_direto"])
+def test_reserva_presa_em_aguardando_grafo_e_reconciliada_quando_o_grafo_tem_outro_dono(
+    app: FastAPI,
+    client: TestClient,
+    postgres_isolado: Settings,
+    grafo: Any,
+    ids: dict[str, str],
+    a_reenvia_antes: bool,
+) -> None:
+    """503 na escrita para A; depois a carga do #80 liga o mesmo hash a B (rodada 2 do #101)."""
+    dossie_b = f"{ids['dossie']}-B"
+    app.dependency_overrides[get_graph] = lambda: _GrafoFora(na_leitura=False)
+    assert client.post("/v1/documents", json=_documento(ids), headers=AUTH).status_code == 503
+    app.dependency_overrides.clear()
+    assert [s for _, s in _status(postgres_isolado)] == ["aguardando_grafo"]
+    _carga_do_80(grafo, ids["hash"], dossie_b)
+    try:
+        if a_reenvia_antes:
+            a = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+            assert a.status_code == 409
+            assert _status(postgres_isolado) == []  # a reserva de A saiu
+
+        b = client.post("/v1/documents", json=_documento(ids, dossie_id=dossie_b), headers=AUTH)
+        a_depois = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+
+        assert b.status_code == 202
+        assert a_depois.status_code == 409  # A continua recusado
+        assert postgres_sql(
+            postgres_isolado, "SELECT dossie_id, extracao_status FROM documentos"
+        ) == [(dossie_b, "pendente")]
+        assert postgres_sql(
+            postgres_isolado,
+            "SELECT count(*) FROM documento_paginas p JOIN documentos d ON d.id = p.documento_id "
+            "WHERE d.dossie_id = :b",
+            {"b": dossie_b},
+        ) == [(2,)]
+        registros, _, _ = grafo.execute_query(
+            "MATCH (doc:Documento {hash: $hash})-[r:INTEGRA]->(d:Dossie) "
+            "RETURN collect(d.id) AS dossies, doc.id AS id, doc.tipo_codigo AS tipo",
+            ids,
+        )
+        assert [(r["dossies"], r["id"], r["tipo"]) for r in registros] == [
+            ([dossie_b], b.json()["id"], "TD-INFORME")
+        ]
+    finally:
+        grafo.execute_query("MATCH (d:Dossie {id: $id}) DETACH DELETE d", {"id": dossie_b})
