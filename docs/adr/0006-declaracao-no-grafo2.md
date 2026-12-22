@@ -44,7 +44,8 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
     - **Guardas:**
       - o titular precisa ser `TITULAR_DE` de um dossiê em análise;
       - os itens casados precisam existir;
-      - um nó desta carga não pode existir com outra origem, isto é, com marca alheia ou sem marca e nunca retirado por esta. É o caso, por exemplo, do mesmo PDF já ingerido por outra via;
+      - um nó desta carga não pode existir com outra origem, isto é, com marca alheia ou sem marca e nunca retirado por esta. A exceção é o `Documento` que a ingestão (#5) gravou antes, sem marca, com `recebido_via = 'ingestao'` (ver o item 13);
+      - o `Documento` não pode estar ligado (`INTEGRA` sem a marca desta carga) a outro dossiê;
       - a chave não pode existir no outro escopo (real ou sintético). A pessoa sintética do #11 também tem `id_pseudonimo`: por isso a consulta do dossiê e a guarda exigem o mesmo escopo na pessoa, no dossiê, nos dependentes, nos itens casados e nos saldos reutilizados;
       - um saldo de outra carga não pode ter outro valor.
     - **Varredura**, só nesse escopo:
@@ -56,6 +57,14 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
     - as varreduras do sintético apagam só nós e relações sem marca `carga` e sem `retirado_de`. Um item retirado por esta carga, que ficou por vínculo alheio, sobrevive à recarga do #11;
     - `comandos_merge` com `dono` regrava `r.carga` depois do `SET`, porque com `substituir` a marca se perdia.
 12. **Relatório de qualidade** aponta todo `Dossie` sem status, ou com status fora de `aberto`, `em_analise`, `concluido` e `arquivado` (decisão do #83).
+13. **O mesmo PDF que veio pela ingestão (#5/#101, #91).** A ingestão grava o `:Documento` pelo hash, sem marca, com `recebido_via = 'ingestao'`, e o liga ao dossiê. Se a declaração for carregada depois, a carga aceita esse nó, desde que ele esteja no mesmo dossiê:
+    - o nó continua sendo da ingestão. Ele ganha só `tipo_extraido = TD-DECLARACAO-ANTERIOR` e `escopo_carga`, para a varredura achar os vínculos desta carga. O `tipo_codigo` fica para o Classificador (#92, contrato no ADR 0008);
+    - os vínculos desta carga (`EM_NOME_DE`, `REFERE_SE_A` e o `EXTRAIDO_DE` dos saldos) levam a marca. O `INTEGRA` da ingestão vale, e não se cria um segundo;
+    - num PDF trocado, o nó da ingestão fica no dossiê, sem os vínculos desta carga.
+    - No caminho inverso, quando a carga veio primeiro e a ingestão recebeu o mesmo PDF depois, a ingestão só preenche o que falta e reaproveita o `INTEGRA` desta carga. Daí três regras:
+      - antes da varredura, o `INTEGRA` desta carga num documento já recebido pela ingestão neste dossiê (o atual ou o de um PDF anterior) perde a marca e a versão e passa a ser da ingestão. Assim, carga A, ingestão A e carga B tira de A só os vínculos desta carga, e A fica no dossiê com os metadados da ingestão. Voltar a A o retoma;
+      - o `Documento` desta carga é gravado com `SET +=` (e não `SET =`): id, mime e `recebido_em` da ingestão ficam na recarga. `tipo_extraido` sempre é gravado. `tipo_codigo` só é gravado se o documento não veio também pela ingestão, porque aí o tipo é do Classificador, que pode tê-lo corrigido;
+      - um documento recebido pela ingestão não muda de dossiê: qualquer `INTEGRA` para outro dossiê, mesmo o que esta carga criou, aborta ("Documento ligado a outro dossiê"). O nó da ingestão sem `INTEGRA` para o dossiê alvo também aborta ("Documento da ingestão fora do dossiê").
 
 ## Dados
 
