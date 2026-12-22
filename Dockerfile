@@ -42,7 +42,8 @@ WORKDIR /app
 USER app
 EXPOSE 8000
 
-# O Railway injeta PORT. Log de acesso fica a cargo do nosso middleware. Sem
-# --forwarded-allow-ips='*': com ele o uvicorn tomaria o 1º valor do X-Forwarded-For (que o
-# cliente escreve) como IP; o IP do cliente vem do X-Real-IP, lido no limite de login (#95).
-CMD ["sh", "-c", "exec uvicorn irpf_ai.api.app:create_app --factory --host 0.0.0.0 --port \"${PORT}\" --no-access-log"]
+# O Railway injeta PORT. Log de acesso fica a cargo do nosso middleware. --no-proxy-headers:
+# o uvicorn nunca troca o peer por um X-Forwarded-For (nem vindo de loopback); com
+# --forwarded-allow-ips='*' ele tomaria o 1º valor, que o cliente escreve. O IP do cliente
+# vem do X-Real-IP, lido no limite de login (#95).
+CMD ["sh", "-c", "exec uvicorn irpf_ai.api.app:create_app --factory --host 0.0.0.0 --port \"${PORT}\" --no-proxy-headers --no-access-log"]

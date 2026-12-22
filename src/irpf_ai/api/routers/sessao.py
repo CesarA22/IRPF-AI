@@ -55,14 +55,16 @@ def _ip(request: Request) -> str:
     Vale o `X-Real-IP`: no domínio público é a borda do Railway que o grava (a documentação
     só garante este header como IP do cliente) e, pela rede privada, o repasse do web, que o
     sobrescreve com o IP que recebeu da borda. Só um endereço IP sozinho é aceito (lista, nome
-    ou porta caem fora). O `X-Forwarded-For` nunca é usado: o cliente escreve nele. Sem
+    ou porta caem fora, assim como o header repetido). O `X-Forwarded-For` nunca é usado: o cliente escreve nele. Sem
     `X-Real-IP` válido (uso local), o peer direto da conexão.
     """
-    valor = request.headers.get("x-real-ip", "").strip()
-    try:
-        return ipaddress.ip_address(valor).compressed
-    except ValueError:
-        return request.client.host if request.client else "desconhecido"
+    valores = request.headers.getlist("x-real-ip")
+    if len(valores) == 1:  # repetido (várias linhas) é tão suspeito quanto uma lista
+        try:
+            return ipaddress.ip_address(valores[0].strip()).compressed
+        except ValueError:
+            pass
+    return request.client.host if request.client else "desconhecido"
 
 
 @router.post(

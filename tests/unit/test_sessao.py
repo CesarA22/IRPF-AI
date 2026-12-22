@@ -288,3 +288,14 @@ def test_x_real_ip_ipv6_e_normalizado(client: TestClient, store: _MemoriaSessoes
     _errar(client, **{"X-Real-IP": "2001:DB8:0:0::1"})
 
     assert set(store.falhas) == {"2001:db8::1"}
+
+
+def test_x_real_ip_repetido_cai_no_peer(client: TestClient, store: _MemoriaSessoes) -> None:
+    """Duas linhas de X-Real-IP valem o mesmo que uma lista: o peer (revisão do #106)."""
+    client.post(
+        "/v1/sessao",
+        json={"usuario": USUARIO, "senha": "x"},
+        headers=[("X-Real-IP", "203.0.113.7"), ("X-Real-IP", "203.0.113.8")],
+    )
+
+    assert set(store.falhas) == {"testclient"}
