@@ -1,0 +1,70 @@
+# Palavras que nunca contam como eco de nome no link público (#107): a resposta pode repeti-las
+# sem virar [nome]. Comparadas sem acento e em minúsculas (`publico._normal`). Os termos do
+# léxico de assunto do título (agents/titulo_lexico.yaml) também não contam.
+#
+# NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
+# "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
+# mascarado. Um teste barra os mais comuns.
+versao: "2026-12-22.1"
+
+# Vocabulário do Grafo 1: palavras dos nomes de TipoItem, TipoDocumento, SecaoDeclaracao e
+# Verificacao do seed (data/seed/ontologia, que a imagem da api não leva) e as relações do
+# grafo. Um teste confere que toda palavra desses nomes está aqui: ao mudar o seed, atualize.
+grafo1: >-
+  abertura acima acoes alimentando alimentandos alugueis anterior aplicacao aplicacoes
+  aprovacao apuracao arrecadacao ata atividade ativos ato atraso atualizacao balanco bancaria
+  bancario bens cadastrais cadastral capital carne carne-leao certidao cliente codigo
+  comprovante concedido confirmacao conta contrato contribuinte controlada controladas
+  corretagem custodia dados darf darfs declaracao dedutiveis dedutivel definitiva
+  demonstracoes demonstrativo dependente dependentes despesa despesas direitos divida dividas
+  doacao doacoes doador documentacao documento documentos donatario duplicidade e-cac
+  efetuadas efetuados emprestimo entidade entidades escritura exclusiva exercicio exterior
+  extrato financeira financeiras financeiros financiamento fiscal fisica fontes ganho ganhos
+  gare gcap identificacao imobiliaria imovel imposto informe informes instituicao instrumento
+  iptu isentos itcmd juridica lei lucros matricula mes mil mutuo nao nem nota obtido onus
+  pagadoras pagamentos pago participacao participacoes pendentes periodo pessoa plano posicao
+  previdencia privada reais recebidos recibo relacao relatorio renda rendimentos retencao
+  retido rural saldos saude sem sinalizacao societaria societario sujeitos suporte
+  titularidade totais tributacao tributaveis variavel
+  exige exigem exigencia exigencias subsidia subsidiam confronta confrontam fundamenta
+  fundamentam fundamentado fundamentada fundamento fundamentos fundamentacao declarado integra
+  interpretacao interpretacoes dispositivo dispositivos trecho trechos verificacao
+  verificacoes secao secoes apontamento apontamentos fato fatos movimento movimentos
+
+# Português comum que aparece em pergunta e resposta do chat: artigos, preposições e
+# contrações, pronomes, verbos, e bens e termos do dia a dia que o usuário usa no lugar do
+# nome técnico ("barco" para embarcação).
+comuns: >-
+  a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
+  ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
+  entre pelo pela pelos pelas até desde contra durante sob após perante conforme ou mas se pois
+  porém então enquanto embora num numa nuns numas dum duma
+  me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
+  fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
+  há tem têm temos tenho tinha tinham ter preciso precisa precisam pode podem poderia posso
+  quero gostaria deve devem deveria seria seriam será serão houve teve tiveram fez faz fazem
+  feito usa usam usar usou usaram usado usada usados usadas utiliza utilizam utilizar
+  utilizado aplica aplicam aplicar inclui incluem incluir entra entram entrar recebe recebem
+  receber paga pagam pagar pagou vende vendem vender vendeu comprou apresenta apresentam
+  apresentar envia enviar enviado entregar entregue considera considerar significa
+  ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
+  elas lhe lhes nele nela neles nelas deste desta destes destas desse dessa disso disto
+  daquele daquela nisso nisto qualquer quaisquer mesmo mesma mesmos mesmas próprio própria
+  meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá bom
+  boa dia tarde noite obrigado obrigada sim não ok agora também ainda já só todos todas tudo
+  algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
+  muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
+  faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
+  declarou declararam declarado declarada declarados declaradas informou informado possui
+  possuem possuía consta constam registrado registrada valor valores total totais soma ano
+  anos mês meses data datas relatório resumo detalhe detalhes contribuinte contribuintes
+  titular titulares dependente dependentes pessoa pessoas cliente clientes caso casos item
+  itens tipo tipos número números documento documentos certo errado favor
+  cpf cnpj nome telefone email e-mail mail id
+  pergunta perguntas resposta respostas informação informações situação motivo regra regras
+  critério critérios base forma vez vezes parte partes grupo grupos lugar maior menor
+  complexo complexa complexos complexas simples ambos ambas pelo menos primeiro primeira
+  barco barcos lancha lanchas iate iates moto motos motocicleta carro carros caminhão
+  caminhonete avião helicóptero casa casas sala salas loja lojas galpão fazenda fazendas sítio
+  chácara lote lotes sobrado garagem banco bancos corretora corretoras cartão crédito débito
+  consórcio seguro seguros ouro joia joias obra obras arte

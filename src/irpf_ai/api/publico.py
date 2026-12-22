@@ -8,7 +8,9 @@ Dois regimes, conforme quem escreveu o texto:
   nenhum, o trecho é omitido. A mensagem leva `resumida: true`.
 - **Escrito pelo sistema** (resposta e texto de citação, que vêm do grafo e do agente):
   saem e-mail, telefone, CPF e CNPJ. Pseudônimos e ids pessoais viram apelidos, e as palavras
-  em maiúscula que a própria pergunta trouxe fora do léxico (eco de um nome) viram `[nome]`.
+  que a própria pergunta trouxe fora do vocabulário conhecido (eco de um nome) viram `[nome]`.
+  O vocabulário conhecido é o léxico de assunto do título, o do Grafo 1 e o português comum
+  (`nao_nomes.yaml`).
 
 Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos locais ao
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
@@ -17,7 +19,11 @@ snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam
 import re
 import unicodedata
 from collections.abc import Iterable
+from functools import cache
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
 from irpf_ai.core.security import mascarar_pii, parece_documento
@@ -47,27 +53,7 @@ _CONTATO_COM_NUMERO = re.compile(
     re.IGNORECASE,
 )
 _PALAVRA = re.compile(r"[^\W\d_][\w'-]*", re.UNICODE)
-# Palavras comuns que não são nome: não contam como eco (senão "quais", "como" ou "faltam"
-# viravam [nome] na resposta). Comparadas na forma normalizada (`_normal`).
-_PALAVRAS_COMUNS = """
-a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
-ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
-me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
-fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
-há tem têm temos tenho tinha tinham ter preciso precisa pode poderia posso quero gostaria
-ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
-elas meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá bom
-boa dia tarde noite obrigado obrigada sim não ok agora também ainda já só todos todas tudo
-algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
-muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
-faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
-declarou declararam declarado declarada declarados declaradas informou informado possui
-possuem possuía consta constam registrado registrada valor valores total totais soma ano
-anos mês meses data datas relatório resumo detalhe detalhes contribuinte contribuintes
-titular titulares dependente dependentes pessoa pessoas cliente clientes caso casos item
-itens tipo tipos número números documento documentos certo errado favor por favor
-cpf cnpj nome telefone email e-mail mail pessoa id
-"""
+NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
 
 
 class _Apelidos:
@@ -99,20 +85,26 @@ def _normal(palavra: str) -> str:
     return "".join(c for c in sem_acento if not unicodedata.combining(c)).casefold()
 
 
-_COMUNS = frozenset(_normal(p) for p in _PALAVRAS_COMUNS.split())
+@cache
+def _nao_nomes() -> frozenset[str]:
+    """Vocabulário do Grafo 1 e português comum (`nao_nomes.yaml`), na forma normalizada:
+    nunca conta como eco de nome (senão "quais", "financiamento" ou "barco" viravam [nome])."""
+    dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
+    return frozenset(_normal(p) for chave in ("grafo1", "comuns") for p in dados[chave].split())
 
 
 def _ecos_de_nome(perguntas: Iterable[str]) -> set[str]:
     """Formas normalizadas das palavras das perguntas que não são termo de assunto, código nem
-    palavra comum: é o que um nome digitado pelo usuário (em qualquer caixa) vira, se a
-    resposta o repetir. Cada parte de um nome composto conta sozinha."""
+    vocabulário conhecido (`_nao_nomes`): é o que um nome digitado pelo usuário (em qualquer
+    caixa) vira, se a resposta o repetir. Cada parte de um nome composto conta sozinha."""
+    conhecidas = _nao_nomes()
     ecos: set[str] = set()
     for pergunta in perguntas:
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>").
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
         for palavra in _PALAVRA.findall(limpa):
             normal = _normal(palavra)
-            if len(normal) >= 3 and normal not in _COMUNS and not termos_de_assunto(palavra):
+            if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(palavra):
                 ecos.add(normal)
     return ecos
 

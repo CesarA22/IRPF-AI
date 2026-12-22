@@ -1,0 +1,49 @@
+"""Vocabulário que não conta como eco de nome no link público (#107)."""
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+from irpf_ai.api.publico import NAO_NOMES, _nao_nomes, _normal
+
+SEED = Path("data/seed/ontologia")
+NOMES_DO_GRAFO1 = [
+    ("tipos_item.yaml", "tipos_item"),
+    ("tipos_documento.yaml", "tipos_documento"),
+    ("secoes.yaml", "secoes"),
+    ("verificacoes.yaml", "verificacoes"),
+]
+# Nomes e sobrenomes brasileiros comuns: nenhum pode entrar no vocabulário, senão o eco dele
+# deixaria de ser mascarado. Inclui os nomes sintéticos dos testes.
+NOMES_DE_PESSOA = """
+silva santos oliveira souza sousa rodrigues ferreira alves pereira lima gomes costa ribeiro
+martins carvalho almeida lopes soares fernandes vieira barbosa rocha dias nascimento andrade
+moreira nunes marques machado mendes freitas cardoso ramos teixeira coelho pinto leao lobo
+cruz reis campos prado neves castro araujo monteiro moura cavalcanti batista
+maria joao jose ana paulo carlos pedro lucas augusto cesar mariana joaquim fulana fulano
+ficticia ficticio exemplo
+"""
+
+
+def _palavras(texto: str) -> set[str]:
+    return {_normal(p) for p in re.findall(r"[^\W\d_][\w'-]*", texto) if len(_normal(p)) >= 3}
+
+
+def test_toda_palavra_dos_nomes_do_grafo1_esta_no_vocabulario() -> None:
+    """A imagem da api não leva data/seed: o vocabulário é cópia. Ao mudar o seed, atualize."""
+    grafo1 = {
+        _normal(p) for p in yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))["grafo1"].split()
+    }
+    faltam: set[str] = set()
+    for arquivo, chave in NOMES_DO_GRAFO1:
+        for item in yaml.safe_load((SEED / arquivo).read_text(encoding="utf-8"))[chave]:
+            faltam |= _palavras(item["nome"]) - grafo1
+
+    assert faltam == set()
+
+
+@pytest.mark.parametrize("nome", NOMES_DE_PESSOA.split())
+def test_nome_de_pessoa_comum_fica_fora_do_vocabulario(nome: str) -> None:
+    assert nome not in _nao_nomes()

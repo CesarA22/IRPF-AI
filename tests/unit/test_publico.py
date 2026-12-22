@@ -2,7 +2,10 @@
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from irpf_ai.api.publico import PERGUNTA_OMITIDA, snapshot_publico, titulo_publico
 
@@ -158,3 +161,49 @@ def test_label_acompanha_a_ref_apelidada() -> None:
         "texto": None,
         "status": None,
     }
+
+
+# Os 7 falsos positivos da revisão do #99 (#107): termos do domínio e palavras comuns que a
+# pergunta trouxe e a resposta repetiu.
+FALSOS_POSITIVOS = [
+    ("Quais tipos de ativo existem e quais contribuintes os usam?", "Os contribuintes que usam"),
+    ("O mais complexo por operações entre familiares", "Operações entre familiares"),
+    ("Que documentos preciso para financiamento?", "Financiamento: contrato de financiamento"),
+    ("Quais documentos são exigidos para empréstimo concedido?", "Empréstimo concedido: mútuo"),
+    ("O que fundamenta a V4?", "Fundamenta a V4 o dispositivo"),
+    ("os 2 contribuintes mais complexos com pelo menos 2 imóveis", "Ordenados pelo número"),
+    ("Quais documentos são exigidos para barco?", "Não há tipo para barco"),
+]
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), FALSOS_POSITIVOS)
+def test_termo_do_dominio_ou_palavra_comum_nao_vira_nome(pergunta: str, resposta: str) -> None:
+    citacao = {"ref": "TipoItem:x", "label": "TipoItem", "texto": resposta}
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == resposta
+    assert assistente["citacoes"][0]["texto"] == resposta
+
+
+def test_respostas_gravadas_dos_evals_sem_nenhum_nome() -> None:
+    """As 41 respostas de evals/respostas/demo.json não citam pessoa por nome: 0 [nome]."""
+    gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
+    respostas = gravadas["respostas"]
+    assert len(respostas) == 41
+
+    for pergunta, resultado in respostas.items():
+        linhas = [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
+        texto = json.dumps(snapshot_publico("Conversa", linhas), ensure_ascii=False)
+        assert "[nome]" not in texto, pergunta
+
+
+def test_nome_continua_mascarado_ao_lado_de_termos_do_dominio() -> None:
+    pergunta = "Quais documentos são exigidos para o empréstimo concedido a Fulana Fictícia?"
+    resposta = "Fulana Fictícia tem empréstimo concedido; FULANA usa barco e financiamento."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == (
+        "[nome] [nome] tem empréstimo concedido; [nome] usa barco e financiamento."
+    )
