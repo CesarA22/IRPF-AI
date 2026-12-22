@@ -22,12 +22,15 @@ from irpf_ai.pipelines.carga import Comando, No, Rel, comandos_merge, plano
 
 DIR_PADRAO = Path("data/seed/ontologia")
 PRIVADO_PADRAO = Path("data/seed-privado/tipos_documento.yaml")
+# A pasta 5.x sai do manual interno do escritório (Treinamento DIRPF, slide 57): a Fonte do
+# seed público que a pasta cita em ``pasta_fonte``.
+FONTE_DA_PASTA = "cp:manual-interno"
 CONTROLE = "normativo-seed"
 # Dono explícito: só o que tem esta marca é gerido (e varrido) pelo seed. "origem manual" não
 # basta: outra carga manual (ex.: legislação) pode criar Fonte com a mesma origem.
 CARGA = "seed-nucleo"
 # Sobe quando muda o que o plano grava (não só o YAML): a versão nova regrava tudo.
-VERSAO_GERADOR = "3"
+VERSAO_GERADOR = "4"
 APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
 # Nos nós: estado atual. Um nó que voltou ao seed deixa de estar "retirado" (null remove).
 NO_DO_SEED = {**APROVADO, "retirado_do_seed": None}
@@ -164,6 +167,9 @@ def _props(modelo: BaseModel, sem: set[str]) -> dict[str, Any]:
 
 def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], list[Rel]]:
     pastas = pastas or {}
+    if pastas and FONTE_DA_PASTA not in {f.id for f in seed.fontes}:
+        msg = f"seed sem a Fonte {FONTE_DA_PASTA}, que as pastas privadas citam"
+        raise ValueError(msg)
     nos: list[No] = []
     rels: list[Rel] = []
     for s in seed.secoes:
@@ -174,6 +180,7 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
         props = {**_props(t, {"subsidia"}), **NO_DO_SEED}
         if t.codigo in pastas:
             props["pasta"] = pastas[t.codigo]
+            props["pasta_fonte"] = FONTE_DA_PASTA
         nos.append(No("TipoDocumento", t.codigo, props))
         rels += [
             Rel("SUBSIDIA", ("TipoDocumento", t.codigo), ("SecaoDeclaracao", n), APROVADO)
