@@ -122,9 +122,43 @@ def test_tipo_do_gabarito_fora_da_taxonomia_falha_alto() -> None:
         avaliacao.avaliar(CASOS, sem_darf)
 
 
+def _resultado(cenario: str, tipo: str | None, secoes: tuple[int, ...]) -> avaliacao.Resultado:
+    caso = next(c for c in CASOS if c.cenario.id == cenario)
+    c = _c(tipo, secoes)
+    return avaliacao.Resultado(caso, c, avaliacao.situacao(caso, c, _tax()))
+
+
+def test_precisao_por_secao_conta_toda_proposta_com_a_secao() -> None:
+    # Resultados construídos: não dependem das regras. A relação de DARFs está certa; o
+    # recibo escolar saiu como relação de DARFs (tipo errado) com as mesmas seções.
+    certa = _resultado("relacao-darfs", "TD-RELACAO-DARFS", (8, 13))
+    errada = _resultado("recibo-escola", "TD-RELACAO-DARFS", (8, 13))
+    assert (certa.situacao, errada.situacao) == ("exato", "errado")
+    linhas = {s: resto for s, *resto in avaliacao.por_secao([certa, errada])}
+    for s in (8, 13):
+        no_gabarito, propostas, acertos, _, _ = linhas[s]
+        assert (no_gabarito, propostas, acertos) == (1, 2, 1)
+    assert linhas[9][:3] == [1, 0, 0]
+    texto = avaliacao.relatorio([certa, errada], origem="teste")
+    assert "| 8 | 1 | 2 | 100,0% | 50,0% |" in texto
+
+
+def test_relatorio_diz_a_cobertura_da_pasta() -> None:
+    parcial = avaliacao.avaliar(CASOS, _tax({"TD-DARF": "P"}))
+    n_darf = sum(c.cenario.tipo == "TD-DARF" for c in CASOS)
+    texto = avaliacao.relatorio(parcial, origem="teste")
+    assert f"conferida em {n_darf} de {len(CASOS)} casos" in texto
+    assert "PARCIAL" in texto
+    assert "P\n" not in texto
+    total = avaliacao.relatorio(avaliacao.avaliar(CASOS, _tax(PASTAS)), origem="teste")
+    assert f"nos {len(CASOS)} casos" in total
+    nenhum = avaliacao.relatorio(avaliacao.avaliar(CASOS, _tax()), origem="teste")
+    assert "SEM seed privado" in nenhum
+
+
 def test_relatorio_por_secao_sem_pasta_nem_texto() -> None:
     resultados = avaliacao.avaliar(CASOS, _tax(PASTAS))
-    texto = avaliacao.relatorio(resultados, com_pastas=True, origem="teste")
+    texto = avaliacao.relatorio(resultados, origem="teste")
     for s in range(1, 15):
         assert f"\n| {s} | " in texto
     assert "PASTA-SECRETA" not in texto

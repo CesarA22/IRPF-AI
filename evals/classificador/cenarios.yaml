@@ -218,6 +218,16 @@ cenarios:
     extracao:
       status: ok
       campos: {natureza: instrucao, valor: 24000.00}
+  - id: relacao-mensalidades
+    tipo: TD-RECIBO-DESPESA-DEDUTIVEL
+    secoes: [9]
+    titulos: ["Relação de pagamentos de mensalidades escolares", "Demonstrativo de pagamentos educacionais"]
+    corpo: ["Escola Sintética", "Responsável financeiro: {token}", "Janeiro a dezembro de {ano}"]
+  - id: extrato-conta-emprestimo
+    tipo: TD-EXTRATO-DIVIDA
+    secoes: [12]
+    titulos: ["Extrato de conta de empréstimo", "Extrato do empréstimo pessoal"]
+    corpo: ["Banco Sintético S.A.", "Contratante: {token}", "Saldo devedor em 31/12/{ano}"]
   - id: informe-plano-saude
     tipo: TD-INFORME-PLANO-SAUDE
     secoes: [9]

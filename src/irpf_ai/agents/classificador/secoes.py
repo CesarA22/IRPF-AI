@@ -77,7 +77,7 @@ def _darf_dezembro_pago_depois(campos: Campos) -> str | None:
         isinstance(periodo, date)
         and isinstance(pago, date)
         and periodo.month == 12
-        and pago.year > periodo.year
+        and pago.year == periodo.year + 1
     ):
         return "período de dezembro pago no ano seguinte"
     return None

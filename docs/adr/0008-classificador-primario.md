@@ -18,7 +18,8 @@
 2. **Tipo** (`agents/classificador/classificador.py`):
    - Vale o layout que o Extrator reconheceu (`Extracao.tipo_codigo`), se o tipo existe na taxonomia aprovada.
    - Sem ele, valem as regras de título (`regras.yaml`). As regras olham só o cabeçalho: as 20 primeiras linhas não vazias, em maiúsculas, sem acento e só com letras, dígitos e espaço.
-   - Uma regra pode excluir um tipo. Exemplo: "Extrato do financiamento" não é extrato bancário.
+   - Uma regra pode excluir um tipo. Exemplo: "Extrato do financiamento" e "Extrato de conta de empréstimo" não são extrato bancário.
+   - Termo genérico exige contexto fiscal. "Relação de pagamentos" ou "de arrecadações" só é relação de DARFs com DARF, e-CAC ou Receita Federal por perto; "Relação de pagamentos de mensalidades escolares" não é. O DARF individual usa o mesmo critério na exclusão.
    - Mais de um tipo no título é ambiguidade, e a ambiguidade gera abstenção com os candidatos, nunca uma escolha. Isso vale também quando o título aponta outro tipo além do extraído.
    - Os padrões usam só termos genéricos e públicos: modelos da RFB, de bancos e de cartórios.
 3. **Seções** (`secoes.py`):
@@ -26,13 +27,14 @@
    - O título pode restringir as seções. Exemplo: a certidão de nascimento fica só na seção 2, e o acordo de alimentos fica na 2 e na 9.
    - Com a extração `ok`, os campos refinam as seções. Uma seção com regra de campo fica se há evidência e sai se não há. Se nenhuma seção sobra, volta o `SUBSIDIA` inteiro.
    - Restrição e refino nunca acrescentam seção fora do `SUBSIDIA`.
+   - Toda proposta tem ao menos uma seção. Um tipo cujo `SUBSIDIA` está só proposto ou rejeitado (ou cuja seção foi rejeitada) gera abstenção, com o tipo como candidato.
    - As regras v0 seguem a tabela de seções da proposta: a seção 8 inclui os informes com imposto retido, e a 12 inclui os DARFs e o carnê-leão de dezembro pagos em janeiro. Elas são hipóteses a validar com o ponto focal:
 
    | Tipo | Regra |
    |---|---|
    | Informe de PJ | 3 se rendimentos tributáveis > 0; 5 se lucros e dividendos > 0; 6 se 13º > 0; 8 se IRRF > 0 (inclusive o do 13º) |
    | Informe financeiro | 5 se isentos > 0; 6 se exclusivos > 0; 8 se IRRF > 0; 11 se algum saldo > 0 |
-   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é do ano seguinte. Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
+   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é do ano imediatamente seguinte (dois anos depois não conta). Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
 4. **Pasta.** A pasta vem do `TipoDocumento.pasta` do Grafo 1, que tem origem no seed privado. Ela nunca é gravada no git, no relatório nem no JSON da avaliação.
 5. **Proposta.**
    - A proposta sai sempre com `status=proposto`.
@@ -49,7 +51,7 @@
    - **Escopo:** o Classificador só toca documentos com `recebido_via = 'ingestao'`. A declaração anterior (#80) já nasce tipada pela carga do Garimpo.
    - **Forma de gravação:** sempre `SET +=` (o nó tem propriedades do Forja, do Garimpo e do Sinapse).
 7. **Medição** (`evals/classificador/`):
-   - O conjunto de teste tem 41 cenários sintéticos, que cobrem os 31 tipos do seed, em 3 variantes cada:
+   - O conjunto de teste tem 43 cenários sintéticos, que cobrem os 31 tipos do seed, em 3 variantes cada:
      - limpo;
      - minúsculas e sem acento;
      - capa, com título quebrado na segunda página.
@@ -63,28 +65,27 @@
    - Contam dois acertos:
      - o **estrito** conta só os exatos;
      - o **por cobertura** conta os exatos e os que cobrem: o consultor só desmarca seção.
-   - A proposta não define qual dos dois vale para a meta de 90% (critério a pactuar na fase F0), e o relatório mostra os dois.
+   - **A meta de 90% vale pelo acerto estrito** (decisão do Maestro em 22/12: a proposta fala nas "seções em que o documento foi usado na declaração entregue"). O relatório mostra os dois.
+   - A precisão por seção conta no denominador toda proposta que traz a seção, inclusive as de tipo errado.
+   - O relatório diz em quantos casos a pasta foi conferida (cobertura parcial do seed privado aparece como tal).
    - Comando: `uv run python -m evals.classificador`. Com `--grafo`, a avaliação usa a taxonomia do ambiente, com as pastas.
 
 ## Dados (seed versionado, sem seed privado; semente 7)
 
-Foram 123 documentos. O tipo saiu correto em 95,1% deles, e nenhuma proposta trouxe tipo errado ou seção faltando:
+Foram 129 documentos. O tipo saiu correto em 95,3% deles, e nenhuma proposta trouxe tipo errado ou seção faltando:
 
 | Recorte | Estrito | Cobertura |
 |---|---|---|
-| Casos típicos (99) | 100% | 100% |
+| Casos típicos (105) | 100% | 100% |
 | Casos de limite conhecido (24) | 0% | 75% |
-| Geral | **80,5%** | **95,1%** |
+| Geral | **81,4%** (meta estrita não atingida) | **95,3%** |
 
 Os casos de limite foram estes:
 
-1. **Uso parcial do `SUBSIDIA` (15 casos).** A seção depende do papel do titular no documento:
-   - mutuante ou mutuário;
-   - doador ou donatário;
-   - comprador ou vendedor;
-   - locador ou locatário.
-
-   O mesmo vale para o extrato do exterior (seção 4 ou 7) e para o informe com extração em revisão. A proposta cobre o gabarito, com seções a mais.
+1. **Seção a mais (18 casos), com a proposta cobrindo o gabarito:**
+   - 12 casos em que a seção depende do papel do titular no documento: mutuante ou mutuário, doador ou donatário, comprador ou vendedor, locador ou locatário;
+   - 3 do extrato do exterior (seção 4 ou 7);
+   - 3 do informe com extração em revisão, sem refino por campo.
 2. **Escritura de doação (3 casos).** A taxonomia a põe em `TD-ESCRITURA` e em `TD-INSTRUMENTO-DOACAO`, e o resultado é abstenção.
 3. **E-mail sem título (3 casos).** O resultado é abstenção, e o caso fica para as camadas 2 e 3.
 

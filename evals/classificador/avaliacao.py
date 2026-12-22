@@ -36,6 +36,7 @@ class Resultado:
     caso: Caso
     classificacao: Classificacao
     situacao: Situacao
+    com_pasta: bool = False  # o tipo do gabarito tem pasta cadastrada (seed privado)
 
     @property
     def esperadas(self) -> set[int]:
@@ -66,7 +67,8 @@ def avaliar(casos: Sequence[Caso], taxonomia: Taxonomia) -> list[Resultado]:
     resultados = []
     for caso in casos:
         c = classificador.classificar(caso.doc)
-        resultados.append(Resultado(caso, c, situacao(caso, c, taxonomia)))
+        com_pasta = taxonomia.tipos[caso.cenario.tipo].pasta is not None
+        resultados.append(Resultado(caso, c, situacao(caso, c, taxonomia), com_pasta))
     return resultados
 
 
@@ -102,19 +104,35 @@ def _razao(a: int, b: int) -> str:
 
 
 def por_secao(resultados: Sequence[Resultado]) -> list[tuple[int, int, int, int, int, int]]:
-    """(seção, docs no gabarito, docs propostos, acertos da seção, exatos, cobertos)."""
+    """(seção, docs no gabarito, docs propostos, acertos da seção, exatos, cobertos).
+
+    Toda proposta que traz a seção conta no denominador da precisão, inclusive a de tipo ou
+    pasta errados. O acerto da seção é ela estar no gabarito e na proposta.
+    """
     linhas = []
     for s in range(1, 15):
         com = [r for r in resultados if s in r.esperadas]
-        propostos = sum(s in r.propostas and r.situacao != "errado" for r in resultados)
-        acertos = sum(s in r.propostas and r.situacao != "errado" for r in com)
+        propostos = sum(s in r.propostas for r in resultados)
+        acertos = sum(s in r.propostas for r in com)
         exatos = sum(r.situacao == "exato" for r in com)
         cobertos = sum(r.situacao in ("exato", "cobre") for r in com)
         linhas.append((s, len(com), propostos, acertos, exatos, cobertos))
     return linhas
 
 
-def relatorio(resultados: Sequence[Resultado], *, com_pastas: bool, origem: str) -> str:
+def _linha_da_pasta(resultados: Sequence[Resultado]) -> str:
+    com = sum(r.com_pasta for r in resultados)
+    if com == 0:
+        return "SEM seed privado: a pasta não foi medida (esperada e proposta vazias)."
+    if com == len(resultados):
+        return f"conferida contra o TipoDocumento.pasta nos {com} casos."
+    return (
+        f"conferida em {com} de {len(resultados)} casos; nos demais, o tipo não tem pasta"
+        " cadastrada (cobertura PARCIAL do seed privado)."
+    )
+
+
+def relatorio(resultados: Sequence[Resultado], *, origem: str) -> str:
     geral = resumir(resultados)
     tipicos = resumir([r for r in resultados if r.caso.cenario.limite is None])
     limites = resumir([r for r in resultados if r.caso.cenario.limite is not None])
@@ -132,12 +150,7 @@ def relatorio(resultados: Sequence[Resultado], *, com_pastas: bool, origem: str)
         f"- Casos típicos: {tipicos.total}, estrito {_pct(tipicos.estrito)}, cobertura"
         f" {_pct(tipicos.cobertura)}. Casos de limite conhecido: {limites.total}, estrito"
         f" {_pct(limites.estrito)}, cobertura {_pct(limites.cobertura)}",
-        "- Pasta: "
-        + (
-            "conferida contra o TipoDocumento.pasta."
-            if com_pastas
-            else "SEM seed privado: a pasta não foi medida (esperada e proposta vazias)."
-        ),
+        "- Pasta: " + _linha_da_pasta(resultados),
         "",
         "### Por seção",
         "",

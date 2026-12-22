@@ -9,7 +9,12 @@ from typing import Any
 import pytest
 
 from irpf_ai.agents.classificador import regras, taxonomia
-from irpf_ai.agents.classificador.classificador import AMBIGUO, SEM_REGRA, Classificador
+from irpf_ai.agents.classificador.classificador import (
+    AMBIGUO,
+    SEM_REGRA,
+    SEM_SECAO,
+    Classificador,
+)
 from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar, Taxonomia
 from irpf_ai.agents.classificador.secoes import CODIGOS_GCAP_RV, CODIGOS_IMPOSTO_PAGO
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
@@ -86,6 +91,28 @@ def test_exclusao_retira_o_tipo_generico() -> None:
 def test_previdencia_no_nome_da_fonte_pagadora_nao_vira_ambiguidade() -> None:
     c = _classificar(INFORME_PJ + "Nome empresarial: Sintética Previdência Complementar S.A.\n")
     assert c.tipo_codigo == "TD-INFORME-RENDIMENTOS-PJ"
+
+
+@pytest.mark.parametrize(
+    ("titulo", "esperado"),
+    [
+        ("Consulta de pagamentos - e-CAC", "TD-RELACAO-DARFS"),
+        ("Relação de DARFs pagos no ano", "TD-RELACAO-DARFS"),
+        ("Receita Federal\nExtrato de arrecadações do contribuinte", "TD-RELACAO-DARFS"),
+        ("Extrato de conta corrente", "TD-EXTRATO-BANCARIO"),
+        ("Extrato de conta de empréstimo", "TD-EXTRATO-DIVIDA"),
+        ("Relação de pagamentos de mensalidades escolares", "TD-RECIBO-DESPESA-DEDUTIVEL"),
+        ("Extrato de pagamentos de benefício do INSS", None),
+    ],
+)
+def test_pagamentos_e_contas_genericos_exigem_contexto(titulo: str, esperado: str | None) -> None:
+    c = _classificar(titulo + "\nPeríodo 2025")
+    assert c.tipo_codigo == esperado
+
+
+def test_darf_individual_com_termo_de_relacao_generico_continua_darf() -> None:
+    c = _classificar("Documento de Arrecadação de Receitas Federais\nRelação de pagamentos de 2025")
+    assert c.tipo_codigo == "TD-DARF"
 
 
 def test_mais_de_um_tipo_no_titulo_e_abstencao_com_candidatos() -> None:
@@ -201,6 +228,13 @@ def test_darf_comum_vai_para_a_secao_8() -> None:
 def test_darf_de_dezembro_pago_em_janeiro_tambem_vai_para_a_12() -> None:
     assert _darf("0190", date(2025, 12, 31), date(2026, 1, 30)).secoes == (8, 12)
     assert _darf("6015", date(2025, 12, 31), date(2026, 1, 30)).secoes == (12, 13)
+    assert _darf("4600", date(2025, 12, 31), date(2026, 1, 31)).secoes == (12, 13)
+
+
+def test_darf_de_dezembro_pago_dois_anos_depois_nao_vai_para_a_12() -> None:
+    c = _darf("4600", date(2023, 12, 31), date(2025, 1, 31))
+    assert c.secoes == (13,)
+    assert "Seção 12 retirada: sem evidência nos campos extraídos." in c.justificativa
 
 
 def test_codigos_de_darf_sao_os_das_verificacoes_do_seed() -> None:
@@ -285,6 +319,32 @@ def test_restricao_do_titulo_nunca_sai_do_subsidia() -> None:
     )
     c = Classificador(so_9).classificar(_doc("Certidão de nascimento"))
     assert c.secoes == (9,)  # a restrição (2) não cabe no SUBSIDIA (9): fica o SUBSIDIA
+
+
+def _sem_secoes(codigo: str) -> Taxonomia:
+    tax = _tax()
+    t = tax.tipos[codigo]
+    return Taxonomia(
+        tipos={**tax.tipos, codigo: type(t)(t.codigo, t.nome, (), t.pasta)},
+        fora_do_escopo=tax.fora_do_escopo,
+    )
+
+
+def test_tipo_sem_secao_aprovada_e_abstencao_pelo_titulo() -> None:
+    c = Classificador(_sem_secoes("TD-IPTU")).classificar(_doc("Carnê do IPTU 2025"))
+    assert not c.proposta
+    assert c.abstencao == SEM_SECAO
+    assert c.secoes == ()
+    assert c.candidatos == ("TD-IPTU",)
+    assert c.fontes == ("TipoDocumento:TD-IPTU",)
+    assert c.confianca == 0.0
+
+
+def test_tipo_sem_secao_aprovada_e_abstencao_pelo_extrator() -> None:
+    doc = _doc("texto", tipo_extraido="TD-DARF", extracao_status="ok", campos={})
+    c = Classificador(_sem_secoes("TD-DARF")).classificar(doc)
+    assert c.abstencao == SEM_SECAO
+    assert c.candidatos == ("TD-DARF",)
 
 
 # ---------------------------------------------------------------- pasta e escopo

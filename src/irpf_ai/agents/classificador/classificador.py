@@ -32,6 +32,7 @@ CONFIANCA = {"extrator_ok": 0.95, "regra_titulo": 0.9, "extrator_revisao": 0.85}
 
 AMBIGUO = "mais de um tipo de documento casou: precisa revisão humana"
 SEM_REGRA = "nenhuma regra de título casou: precisa revisão humana"
+SEM_SECAO = "tipo sem seção aprovada no Grafo 1: precisa revisão humana"
 
 
 class Classificador:
@@ -67,6 +68,9 @@ class Classificador:
         achado: Achado | None,
     ) -> Classificacao:
         tipo = self._taxonomia.tipos[codigo]
+        if not tipo.secoes:
+            # Toda proposta tem ao menos uma seção; SUBSIDIA só proposto ou rejeitado não vale.
+            return self._abstencao(doc, SEM_SECAO, (codigo,))
         evidencias: tuple[Evidencia, ...] = () if achado is None else (achado.evidencia,)
         frases: list[str] = []
         if camada == "extrator":

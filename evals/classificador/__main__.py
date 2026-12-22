@@ -51,8 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         origem = "taxonomia do seed versionado"
     casos = sinteticos.gerar(sinteticos.carregar(), semente=args.semente)
     resultados = avaliacao.avaliar(casos, tax)
-    com_pastas = any(t.pasta for t in tax.tipos.values())
-    sys.stdout.write(avaliacao.relatorio(resultados, com_pastas=com_pastas, origem=origem))
+    sys.stdout.write(avaliacao.relatorio(resultados, origem=origem))
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         dados = [
