@@ -280,6 +280,9 @@ def test_contem_cpf_reconhece_variantes_com_dv_valido(texto: str, esperado: bool
     [
         ("titular <cpf:" + "01" * 32 + ">", False),  # o hexadecimal do token não é CPF
         ("DOC52998224725 valor", True),  # encostado em letras
+        ("DOC529982247-25 valor", True),  # grupos com hífen, encostado em letras
+        ("valor 529.982.247-25DE", True),
+        ("DOC529 982 247 25", True),
         ("CPF 529.982.247-24", True),  # canônico com DV inválido também conta
         ("CPF 529 982 247 25", True),
         ("CNPJ 11.222.333/0001-81 e 11222333000181", False),

@@ -44,29 +44,36 @@ def identificar(ls: list[Linha]) -> ModuleType | None:
     return None
 
 
+def _publicavel(nome: str, modulo: ModuleType) -> str:
+    """Só nomes do schema vão para os motivos: a chave de uma proposta pode trazer qualquer
+    coisa (até um identificador)."""
+    return nome if nome in modulo.Esquema.model_fields else "campo extra"
+
+
 def _schema(ext: Extracao, modulo: ModuleType) -> None:
     try:
         modulo.Esquema.model_validate({n: c.valor for n, c in ext.campos.items()})
     except ValidationError as erro:
         for e in erro.errors(include_input=False, include_url=False):
             nome = str(e["loc"][0]) if e["loc"] else "documento"
+            rotulo = _publicavel(nome, modulo)
             if e["type"] == "missing":
-                ext.revisar(f"campo obrigatório ausente: {nome}")
+                ext.revisar(f"campo obrigatório ausente: {rotulo}")
             elif e["type"] == "extra_forbidden":
-                ext.revisar(f"{nome}: campo fora do schema do tipo")
+                ext.revisar("campo extra fora do schema do tipo")
             elif e["type"] == "greater_than_equal":
-                ext.revisar(f"{nome}: valor negativo")
+                ext.revisar(f"{rotulo}: valor negativo")
             else:
-                ext.revisar(f"{nome}: tipo ou formato inválido")
+                ext.revisar(f"{rotulo}: tipo ou formato inválido")
             ext.campos.pop(nome, None)  # o conteúdo inválido não segue adiante
 
 
 def _conferir(ext: Extracao, doc: DocumentoEntrada) -> Extracao:
-    for nome, c in list(ext.campos.items()):  # trecho ou valor de proposta com CPF: fora
-        if resta_cpf_em_claro(c.trecho) or resta_cpf_em_claro(str(c.valor)):
-            ext.campos.pop(nome)
-            ext.revisar(f"{nome}: CPF em claro no trecho ou no valor")
     modulo = TIPOS[cast(str, ext.tipo_codigo)]
+    for nome, c in list(ext.campos.items()):  # trecho, valor ou chave com CPF: fora
+        if any(resta_cpf_em_claro(x) for x in (c.trecho, str(c.valor), nome)):
+            ext.campos.pop(nome)
+            ext.revisar(f"{_publicavel(nome, modulo)}: CPF em claro no trecho ou no valor")
     _schema(ext, modulo)
     modulo.validar(ext, doc.ano_calendario)
     for nome, c in ext.campos.items():

@@ -16,14 +16,15 @@
    - O valor fica no fim da linha. Quando o rótulo quebra em várias linhas, o valor está numa das seguintes, e a leitura para antes do próximo item.
      - O marcador de item vale com ou sem espaço depois do separador (`02.Contribuição`), sem confundir com dinheiro ou data.
      - O valor é lido inteiro (`18000,50` ou `18.000,50`, nunca o sufixo), com o sinal preservado (`-R$ 18.000,50`).
+     - Milhar separado por espaço (`18 000,50`) é ambíguo, porque um número do rótulo pode encostar no valor: não há leitura, e o documento vai para revisão. Um número do rótulo que não forma grupo (`DL - 1.025/69 10,00`) segue normal.
    - Repetições: o mesmo campo repetido com o mesmo valor (outra via) passa; com valor diferente, vai para revisão.
 2. **Proveniência por campo:**
    - a página;
    - o trecho, que é a linha de onde o valor saiu, já pseudonimizada;
    - a confiança: 1,0 para texto nativo, senão a do OCR da página.
 3. **Conferência em código**, sempre, nesta ordem:
-   - **CPF em claro**: antes de montar qualquer campo, o documento inteiro passa por `resta_cpf_em_claro` (`core/security.py`), que tira os tokens e confere o formato canônico, as variantes com DV válido e os 11 dígitos encostados em letras. Se sobrar CPF, o documento vai para revisão sem campos nem trechos e sem fallback. Campo de proposta com CPF no trecho ou no valor sai da extração;
-   - **schema Pydantic estrito por tipo** (`Esquema` em cada módulo): Decimal (não int) e não negativo, `date`, pseudônimo de 64 hex, CNPJ com DV e obrigatórios presentes. Campo inválido sai da extração e o motivo cita só o nome do campo. Vale para a saída determinística e para a proposta do LLM;
+   - **CPF em claro**: antes de montar qualquer campo, o documento inteiro passa por `resta_cpf_em_claro` (`core/security.py`), que tira os tokens e confere o formato canônico, as variantes com DV válido e os mesmos grupos (com ou sem separadores) encostados em letras, com fronteira só numérica. Se sobrar CPF, o documento vai para revisão sem campos nem trechos e sem fallback. Campo de proposta com CPF no trecho ou no valor sai da extração;
+   - **schema Pydantic estrito por tipo** (`Esquema` em cada módulo): Decimal (não int) e não negativo, `date`, pseudônimo de 64 hex, CNPJ com DV e obrigatórios presentes. Campo inválido sai da extração. O motivo cita só nomes do schema; um nome desconhecido aparece como "campo extra". Vale para a saída determinística e para a proposta do LLM;
    - **datas**: data que não existe (31/02) ou campo de data presente e ilegível vira revisão por campo; um erro inesperado num documento vira revisão, e o lote continua;
    - **coerência:** IRRF ≤ rendimento; IRRF do 13º ≤ 13º; total do DARF = principal + multa + juros; nenhum valor negativo;
    - **datas:** ano-calendário do documento igual ao informado na ingestão; período de apuração do DARF dentro do ano-calendário; vencimento e arrecadação não anteriores ao período.

@@ -312,3 +312,64 @@ def test_proposta_fora_do_schema_vai_para_revisao_sem_ecoar(
     assert motivo in ext.motivos
     assert not set(campos) & set(ext.campos)  # o inválido sai da extração
     assert all("529" not in m and "999" not in m for m in ext.motivos)
+
+
+# ---------------------------------------------------- review 6456417841 do #96
+
+
+@pytest.mark.parametrize(
+    "linha",
+    [
+        "05. Imposto sobre a renda retido na fonte DOC529982247-25 18.000,50",
+        "05. Imposto sobre a renda retido na fonte 529.982.247-25DE 18.000,50",
+        "05. Imposto sobre a renda retido na fonte DOC529 982 247 25 18.000,50",
+    ],
+)
+def test_cpf_agrupado_encostado_em_letras_vai_para_revisao_sem_fallback(linha: str) -> None:
+    chamadas: list[str] = []
+
+    def llm(doc: DocumentoEntrada) -> Extracao | None:
+        chamadas.append(doc.id)
+        return None
+
+    paginas = [p.replace("05. Imposto sobre a renda retido na fonte 18.000,50", linha)
+               for p in _informe()]  # fmt: skip
+    ext = extrair(_doc(paginas), fallback=llm)
+    assert (ext.status, ext.campos, chamadas) == ("revisao", {}, [])
+
+
+def test_milhar_separado_por_espaco_e_ambiguo_e_vai_para_revisao() -> None:
+    paginas = [p.replace("18.000,50", "18 000,50") for p in _informe()]
+    ext = extrair(_doc(paginas))
+    assert "imposto_retido" not in ext.campos  # nunca o sufixo 0,50
+    assert ext.status == "revisao"
+    darf = _darf(total="1 210,00").replace("1.000,00", "1 000,00")
+    ext = extrair(_doc([darf]))
+    assert "valor_principal" not in ext.campos
+    assert "valor_total" not in ext.campos
+    assert ext.status == "revisao"
+
+
+def test_numero_do_rotulo_nao_e_milhar_ambiguo() -> None:
+    texto = _darf().replace("09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69\n10,00",
+                            "09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69 10,00")  # fmt: skip
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("juros") == Decimal("10.00")
+
+
+def test_chave_de_proposta_nunca_vai_para_os_motivos() -> None:
+    from irpf_ai.agents.extrator.modelos import Campo
+
+    def llm(doc: DocumentoEntrada) -> Extracao:
+        e = Extracao(doc.id, "TD-DARF")
+        e.campos["ref-52998224725"] = Campo("x", 1, "proposta", 0.95)
+        e.campos["ref-ABC123"] = Campo("y", 1, "proposta", 0.95)
+        return e
+
+    ext = extrair(_doc(["Extrato qualquer"]), fallback=llm)
+    assert ext.status == "revisao"
+    texto = " ".join(ext.motivos)
+    assert "52998224725" not in texto
+    assert "ABC123" not in texto
+    assert "campo extra" in texto

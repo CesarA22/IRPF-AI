@@ -20,6 +20,9 @@ TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
 # Fronteira à esquerda: o valor nunca começa no meio de outro número ("18000,50" não vira
 # "0,50"). O sinal pode vir antes do "R$" ("-R$ 18.000,50") ou colado no número.
 _VALOR_FINAL = re.compile(rf"(?<![\d.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
+# Milhar separado por espaço ("18 000,50", "1 000,00"): o número logo antes pode ser do rótulo
+# ou do valor. Ambíguo: sem valor (o documento vai à revisão), nunca o sufixo ("000,50").
+_GRUPO_ANTES = re.compile(r"(?:^|[^\d./,])\d{1,3}\s$")
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,14 @@ def data_br(texto: str) -> date | None:
         return None
 
 
+def ambiguo(texto: str, inicio: int, numero: str) -> bool:
+    """O valor que começa em ``inicio`` pode ser o fim de um número com milhar separado por
+    espaço? Só quando a parte inteira começa com um grupo de 3 dígitos e há 1 a 3 dígitos
+    soltos logo antes ("18 000,50"); "1.025/69 0,00" (número do rótulo) não é ambíguo."""
+    inteiro = numero.lstrip("-").split(",")[0].split(".")[0]
+    return len(inteiro) == 3 and bool(_GRUPO_ANTES.search(texto[:inicio]))
+
+
 def valor_da_linha(
     ls: list[Linha], i: int, parar: Callable[[Linha], bool], alcance: int = 3
 ) -> tuple[Decimal, Linha] | None:
@@ -70,6 +81,8 @@ def valor_da_linha(
         if j > i and parar(ls[j]):
             return None
         if m := _VALOR_FINAL.search(ls[j].texto):
+            if ambiguo(ls[j].texto, m.start(), m.group(2)):
+                return None
             return dinheiro(m.group(2), negativo=m.group(1) is not None), ls[j]
     return None
 
