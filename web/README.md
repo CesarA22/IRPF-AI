@@ -104,5 +104,9 @@ captura.
 
 - Nenhum segredo no frontend. Não existe variável `NEXT_PUBLIC_*` neste projeto.
 - Texto que vem da API é renderizado como texto, nunca como HTML.
+- Formulário com dado sensível declara `method="post"` e só libera o botão depois da hidratação
+  (`useHidratado`): antes disso o navegador enviaria por GET, com os campos na URL.
+- Sair só é dado como concluído quando a API confirma. Se a chamada falha, a tela avisa que a sessão
+  pode continuar ativa.
 - Nada de dado pessoal em log, URL ou analytics.
 - A página pública de compartilhamento não mostra metadado interno (custo, Cypher).

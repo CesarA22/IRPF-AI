@@ -244,7 +244,9 @@ Sobre a resposta do assistente:
   por tela, link "Pular para o conteúdo".
 - Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
 - Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
-- Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu.
+- Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
+  sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por
+  CSS, ele deixaria a página bloqueada sem nada visível para fechar.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).
 
