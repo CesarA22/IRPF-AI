@@ -1,0 +1,217 @@
+"""Título automático da conversa pelo assunto (#60).
+
+O título é montado (ou aceito) por LISTA PERMITIDA: só palavras do léxico de assunto do IRPF
+(`titulo_lexico.yaml`), conectivos e códigos permitidos (dossiê CT-001, verificação V04,
+tipos TI-/TD-, ano). Nome de pessoa, telefone, e-mail e número de documento não têm formato
+fixo para um filtro reconhecer; com a lista permitida eles ficam de fora por construção. O
+texto completo ainda passa por uma checagem conservadora antes de sair.
+
+- `titulo_provisorio`: regra determinística, sem LLM. Termos de assunto da 1ª pergunta, até 6;
+  sem nenhum, "Nova conversa". Marcado como provisório.
+- `gerar_titulo`: modelo rápido via gateway, prompt versionado e `reasoning_effort="none"`.
+  Título fora da lista permitida é descartado. No 3º turno, só troca se o assunto mudou.
+  Erro do LLM (inclusive `LLMQuotaError`) nunca sobe: cai no provisório ou mantém o atual.
+- Título manual (renomeado pelo usuário) nunca é sobrescrito: `gerar_titulo` devolve None.
+
+Quem guarda o título e emite o evento SSE `title` é o chat (#59); aqui só se decide o texto.
+"""
+
+import re
+import unicodedata
+from collections.abc import Sequence
+from functools import cache
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from irpf_ai.core.logging import get_logger
+from irpf_ai.core.security import parece_documento, pseudonimizar_texto
+from irpf_ai.llm import LLMError, LLMGateway, load_prompt
+
+log = get_logger("irpf_ai.agents.titulo")
+
+PROMPT_TITULO = ("agente.titulo", "v1")
+MIN_PALAVRAS, MAX_PALAVRAS, MAX_CARACTERES = 3, 6, 60
+TITULO_VAZIO = "Nova conversa"
+
+LEXICO = Path(__file__).with_name("titulo_lexico.yaml")
+
+# Códigos que podem aparecer: dossiê, verificação, tipo de item/documento e ano.
+_CODIGO = re.compile(r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|20)\d{2}")
+_NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
+_TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
+_PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
+_PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
+_CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
+_CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
+
+
+@cache
+def _lexico() -> tuple[frozenset[str], frozenset[str]]:
+    dados = yaml.safe_load(LEXICO.read_text(encoding="utf-8"))
+    return frozenset(dados["assunto"].split()), frozenset(dados["conectivos"].split())
+
+
+class Titulo(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    texto: str = Field(min_length=1, max_length=MAX_CARACTERES)
+    provisorio: bool
+    origem: Literal["regra", "llm"]
+
+
+class TituloGerado(BaseModel):
+    """Saída do LLM. Sem `default` e sem limite de tamanho em texto (o modo estrito de
+    structured outputs pode recusar); o tamanho é conferido em `validar`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    titulo: str
+    mudou_assunto: bool
+
+
+def _sem_acento(palavra: str) -> str:
+    return unicodedata.normalize("NFKD", palavra).encode("ascii", "ignore").decode().lower()
+
+
+def _codigo(token: str) -> str | None:
+    """O código normalizado (maiúsculas), se o token for um código permitido."""
+    maiusculo = token.upper()
+    return maiusculo if _CODIGO.fullmatch(maiusculo) else None
+
+
+def _texto_seguro(texto: str) -> bool:
+    """Checagem conservadora do título pronto: sem contato, pseudônimo, CPF ou documento.
+
+    Fora dos códigos permitidos, aceita no máximo um dígito (o "3" de "Top 3"): fragmentos de
+    telefone ou de CNPJ separado por espaços não passam nem somados.
+    """
+    if _CONTATO.search(texto) or _PSEUDONIMO.search(texto) or parece_documento(texto):
+        return False
+    if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
+        return False
+    sem_codigos = _CODIGO.sub(" ", texto.upper())
+    return sum(ch.isdigit() for ch in sem_codigos) <= 1
+
+
+def _primeira_maiuscula(texto: str) -> str:
+    return texto[0].upper() + texto[1:]
+
+
+def titulo_provisorio(pergunta: str) -> Titulo:
+    """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
+    assunto, _ = _lexico()
+    termos: list[str] = []
+    for bruto in _TOKEN.findall(_PSEUDONIMO.sub(" ", pergunta)):
+        token = bruto.strip(_PONTUACAO_DE_BORDA + "-")
+        termo = _codigo(token) or (token if _sem_acento(token) in assunto else None)
+        if termo is None or termo.lower() in (t.lower() for t in termos):
+            continue
+        termos.append(termo)
+        if len(termos) == MAX_PALAVRAS:
+            break
+    texto = " ".join(termos)[:MAX_CARACTERES].strip()
+    if not texto or not _texto_seguro(texto):
+        texto = TITULO_VAZIO
+    return Titulo(texto=_primeira_maiuscula(texto), provisorio=True, origem="regra")
+
+
+def validar(titulo: str) -> str | None:
+    """Título do LLM normalizado, ou None se não serve.
+
+    Cada palavra tem de ser do léxico de assunto, conectivo, código permitido ou um único
+    número pequeno; 3 a 6 palavras com ao menos uma de assunto; texto completo seguro.
+    """
+    assunto, conectivos = _lexico()
+    texto = " ".join(titulo.strip().strip(_PONTUACAO_DE_BORDA).split())
+    palavras = texto.split()
+    if not (MIN_PALAVRAS <= len(palavras) <= MAX_PALAVRAS) or len(texto) > MAX_CARACTERES:
+        return None
+    de_assunto, numeros = 0, 0
+    for palavra in palavras:
+        token = palavra.strip(_PONTUACAO_DE_BORDA)
+        normal = _sem_acento(token)
+        if normal in assunto:
+            de_assunto += 1
+        elif normal in conectivos or _codigo(token):
+            continue
+        elif _NUMERO_PEQUENO.fullmatch(token) and numeros == 0:
+            numeros += 1
+        else:
+            return None
+    if de_assunto == 0 or not _texto_seguro(texto):
+        return None
+    return _primeira_maiuscula(texto)
+
+
+def deve_gerar(turno: int, *, manual: bool) -> bool:
+    """Gera no 1º turno completo e reavalia no 3º; título manual nunca é tocado."""
+    return not manual and turno in (1, 3)
+
+
+async def gerar_titulo(
+    gateway: LLMGateway | None,
+    *,
+    perguntas: Sequence[str],
+    atual: Titulo | None,
+    manual: bool = False,
+    timeout_s: float = 3.0,
+) -> Titulo | None:
+    """Novo título, ou None para manter o atual. Nunca levanta erro do LLM.
+
+    `perguntas` já chegam pseudonimizadas (o chat sanitiza antes de tudo).
+    """
+    if manual or not perguntas:
+        return None
+    provisorio = titulo_provisorio(perguntas[0])
+    if gateway is None:
+        return provisorio if atual is None else None
+    try:
+        gerado = await gateway.generate_structured(
+            prompt=load_prompt(*PROMPT_TITULO),
+            variables={
+                "titulo_atual": atual.texto if atual else "(nenhum)",
+                "perguntas": "\n".join(f"- {p}" for p in perguntas[-3:]),
+            },
+            schema=TituloGerado,
+            tier="fast",
+            max_output_tokens=40,
+            timeout_s=timeout_s,
+            reasoning_effort="none",
+        )
+    except LLMError as exc:
+        log.warning("titulo_llm_indisponivel", error_type=type(exc).__name__)
+        return provisorio if atual is None else None
+    valor = gerado.value
+    if atual is not None and not atual.provisorio and not valor.mudou_assunto:
+        return None  # assunto igual: mantém o título do LLM já dado
+    texto = validar(valor.titulo)
+    if texto is None:
+        log.info("titulo_llm_descartado")
+        return provisorio if atual is None else None
+    if atual is not None and texto == atual.texto and not atual.provisorio:
+        return None
+    return Titulo(texto=texto, provisorio=False, origem="llm")
+
+
+class TituladorAgente:
+    """Titulador que o chat (#59) injeta: provisório por regra e geração pelo LLM.
+
+    Satisfaz o Protocol `Titulador` do ChatService: `provisorio(pergunta)` e
+    `await gerar(perguntas, atual)`. Sem gateway (ou sem crédito), só a regra.
+    """
+
+    def __init__(self, gateway: LLMGateway | None, *, timeout_s: float = 3.0) -> None:
+        self._gateway = gateway
+        self._timeout_s = timeout_s
+
+    def provisorio(self, pergunta: str) -> Titulo:
+        return titulo_provisorio(pergunta)
+
+    async def gerar(self, perguntas: Sequence[str], atual: Titulo | None) -> Titulo | None:
+        """Chamar só quando a origem não for manual (quem guarda sabe)."""
+        return await gerar_titulo(
+            self._gateway, perguntas=perguntas, atual=atual, timeout_s=self._timeout_s
+        )

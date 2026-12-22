@@ -1,0 +1,196 @@
+import pytest
+from pydantic import SecretStr
+
+from irpf_ai.agents.titulo import (
+    TITULO_VAZIO,
+    Titulo,
+    TituloGerado,
+    deve_gerar,
+    gerar_titulo,
+    titulo_provisorio,
+    validar,
+)
+from irpf_ai.core.security import parece_documento, pseudonimizar_texto
+from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
+
+PSEUDONIMO = "<cpf:" + "ab12" * 16 + ">"
+
+
+# Pergunta como o chat a entrega ao titulador: pseudonimizada com a mesma função do app.
+CHAVE_CHAT = SecretStr("chave-de-teste-do-chat")
+
+
+def do_chat(pergunta: str) -> str:
+    return pseudonimizar_texto(pergunta, CHAVE_CHAT)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "titulo"),
+    [
+        ("Quais tipos de ativo existem e quais contribuintes os usam?",
+         "Tipos ativo contribuintes"),
+        ("O que falta no dossiê CT-001?", "Falta dossiê CT-001"),
+        ("o que falta no sint-ct-002 em 2026?", "Falta SINT-CT-002 2026"),
+        ("Quais documentos do CPF 123.456.789-09?", "Documentos"),  # vira <cpf:...> no chat
+        ("conta 12345678901234 do cliente", "Conta cliente"),  # número de documento some
+        ("?", TITULO_VAZIO),
+        ("Quem é você?", TITULO_VAZIO),
+        ("pergunta longa sobre imóveis ações quotas dívidas doações heranças aluguéis",
+         "Imóveis ações quotas dívidas doações heranças"),
+        # Revisão do Coruja (#68): nada de nome, telefone, e-mail ou CNPJ espaçado.
+        ("Quais documentos de Fulana Fictícia?", "Documentos"),
+        ("Quais imóveis da Fulana Fictícia da Silva?", "Imóveis"),
+        ("Documentos do CNPJ 12 345 678 0001 90", "Documentos"),
+        ("Pendências do contribuinte com telefone (11) 98765-4321", "Pendências contribuinte"),
+        ("Rendimentos de exemplo.teste@example.invalid", "Rendimentos"),
+        ("Fulana Fictícia", TITULO_VAZIO),
+    ],
+)  # fmt: skip
+def test_titulo_provisorio_so_com_termos_de_assunto(pergunta: str, titulo: str) -> None:
+    t = titulo_provisorio(do_chat(pergunta))
+    assert (t.texto, t.provisorio, t.origem) == (titulo, True, "regra")
+    assert len(t.texto.split()) <= 6
+    assert not parece_documento(t.texto)
+
+
+@pytest.mark.parametrize(
+    ("bruto", "esperado"),
+    [("Tipos de ativo dos contribuintes", "Tipos de ativo dos contribuintes"),
+     ("  \"complexidade dos dossiês.\" ", "Complexidade dos dossiês"),
+     ("Pendências do dossiê CT-001", "Pendências do dossiê CT-001"),
+     ("Top 3 em complexidade", "Top 3 em complexidade"),
+     ("Curto demais", None),  # 2 palavras
+     ("uma frase longa demais para ser um título curto", None),  # 9 palavras
+     ("de da do", None),  # nenhum termo de assunto
+     ("Documentos do CPF 123.456.789-09", None),
+     (f"Documentos do contribuinte {PSEUDONIMO}", None),
+     # Revisão do Coruja (#68): nome e contato são descartados mesmo vindo do modelo.
+     ("Dados de exemplo.teste@example.invalid", None),
+     ("Documentos de Fulana Fictícia", None),
+     ("Imóveis da fulana fictícia", None),
+     ("Contato (11) 98765-4321 do cliente", None),
+     ("Documentos do CNPJ 12 345 678 0001 90", None),
+     ("Rendimentos 11 98765 4321", None)],
+)  # fmt: skip
+def test_validar_titulo_do_llm(bruto: str, esperado: str | None) -> None:
+    assert validar(bruto) == esperado
+
+
+def test_deve_gerar_so_no_1o_e_3o_turnos_e_nunca_manual() -> None:
+    assert [deve_gerar(t, manual=False) for t in (1, 2, 3, 4)] == [True, False, True, False]
+    assert not deve_gerar(1, manual=True)
+
+
+async def test_titulo_do_llm_com_esforco_nenhum() -> None:
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Complexidade dos dossiês", mudou_assunto=True)}
+    )
+
+    t = await gerar_titulo(fake, perguntas=["Quais os 3 mais complexos?"], atual=None)
+
+    assert t == Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
+    assert fake.calls[0].reasoning_effort == "none"
+    assert fake.calls[0].tier == "fast"
+
+
+@pytest.mark.parametrize(
+    "devolvido",
+    ["CPF 123.456.789-09 do cliente", "Dados de exemplo.teste@example.invalid",
+     "Documentos de Fulana Fictícia"],
+)  # fmt: skip
+async def test_titulo_com_pii_do_llm_cai_no_provisorio_seguro(devolvido: str) -> None:
+    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
+    pergunta = do_chat("O que falta no dossiê CT-001 da Fulana Fictícia?")
+
+    t = await gerar_titulo(fake, perguntas=[pergunta], atual=None)
+
+    assert t == Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
+
+
+@pytest.mark.parametrize(
+    "devolvido", ["Dados de exemplo.teste@example.invalid", "Documentos de Fulana Fictícia"]
+)
+async def test_titulo_com_pii_do_llm_mantem_o_atual(devolvido: str) -> None:
+    atual = Titulo(texto="Falta dossiê CT-001", provisorio=True, origem="regra")
+    fake = FakeLLMGateway({"agente.titulo": {"titulo": devolvido, "mudou_assunto": True}})
+
+    assert await gerar_titulo(fake, perguntas=["a", "b", "c"], atual=atual) is None
+
+
+async def test_sem_credito_cai_no_provisorio_e_nao_derruba_nada() -> None:
+    fake = FakeLLMGateway({"agente.titulo": LLMQuotaError("sem crédito")})
+
+    primeiro = await gerar_titulo(fake, perguntas=["Quais seções existem?"], atual=None)
+    depois = await gerar_titulo(fake, perguntas=["Quais seções existem?", "e as verificações?"],
+                                atual=primeiro)  # fmt: skip
+
+    assert primeiro is not None
+    assert primeiro.provisorio
+    assert depois is None  # mantém o provisório; troca quando o LLM voltar
+
+
+async def test_titulo_manual_nunca_e_sobrescrito() -> None:
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Outro assunto qualquer aqui", mudou_assunto=True)}
+    )
+    manual = Titulo(texto="Meu título", provisorio=False, origem="llm")
+
+    assert await gerar_titulo(fake, perguntas=["x y z"], atual=manual, manual=True) is None
+    assert fake.calls == []
+
+
+async def test_terceiro_turno_so_troca_se_o_assunto_mudou() -> None:
+    atual = Titulo(texto="Complexidade dos dossiês", provisorio=False, origem="llm")
+    igual = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Complexidade dos dossiês",
+                                                          mudou_assunto=False)})  # fmt: skip
+    mudou = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Documentos exigidos por item",
+                                                          mudou_assunto=True)})  # fmt: skip
+    perguntas = ["Quais os 3 mais complexos?", "e por volume?", "Quais documentos para imóvel?"]
+
+    assert await gerar_titulo(igual, perguntas=perguntas, atual=atual) is None
+    novo = await gerar_titulo(mudou, perguntas=perguntas, atual=atual)
+    assert novo is not None
+    assert novo.texto == "Documentos exigidos por item"
+
+
+async def test_sem_gateway_so_o_provisorio() -> None:
+    assert (await gerar_titulo(None, perguntas=["Quais tipos de passivo?"], atual=None)) == (
+        Titulo(texto="Tipos passivo", provisorio=True, origem="regra")
+    )
+
+
+async def test_titulador_do_chat_usa_regra_e_llm() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+
+    fake = FakeLLMGateway(
+        {"agente.titulo": TituloGerado(titulo="Pendências do dossiê CT-001", mudou_assunto=True)}
+    )
+    titulador = TituladorAgente(fake)
+
+    provisorio = titulador.provisorio("O que falta no dossiê CT-001?")
+    gerado = await titulador.gerar(["O que falta no dossiê CT-001?"], provisorio)
+
+    assert (provisorio.texto, provisorio.origem) == ("Falta dossiê CT-001", "regra")
+    assert gerado == Titulo(texto="Pendências do dossiê CT-001", provisorio=False, origem="llm")
+    assert await TituladorAgente(None).gerar(["x y"], provisorio) is None
+
+
+def test_lexico_normalizado_e_sem_sobrenome_solto() -> None:
+    from irpf_ai.agents.titulo import _lexico, _sem_acento
+
+    assunto, conectivos = _lexico()
+    for palavra in assunto | conectivos:
+        assert palavra == _sem_acento(palavra), palavra  # sem acento e minúscula
+    assert "leao" not in assunto  # sobrenome comum; só "carne-leao"
+    assert not assunto & conectivos
+
+
+def test_esquema_de_saida_aceito_no_modo_estrito() -> None:
+    """Sem `default` nem limite de tamanho em texto no JSON Schema estrito que o SDK envia."""
+    import json
+
+    from openai.lib._pydantic import to_strict_json_schema
+
+    texto = json.dumps(to_strict_json_schema(TituloGerado))
+    for proibido in ('"default"', '"minLength"', '"maxLength"'):
+        assert proibido not in texto
