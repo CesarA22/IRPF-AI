@@ -1,5 +1,7 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SENHA_MOCK, USUARIO_MOCK } from "../../../mocks/handlers.ts";
 import { renderizar } from "@/test/render";
@@ -23,6 +25,26 @@ async function tentar(usuario: string, senha: string) {
 }
 
 describe("FormularioDeLogin", () => {
+  it("declara method post: um envio nativo do navegador nunca põe a senha na URL", () => {
+    const { container } = renderizar(<FormularioDeLogin />);
+    expect(container.querySelector("form")).toHaveAttribute("method", "post");
+  });
+
+  it("no HTML que vem do servidor o botão está desabilitado, até a tela responder", () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <FormularioDeLogin />
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/<form[^>]*method="post"/);
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Entrar<\/button>/);
+  });
+
+  it("depois de hidratada, a tela libera o botão", () => {
+    renderizar(<FormularioDeLogin />);
+    expect(screen.getByRole("button", { name: "Entrar" })).toBeEnabled();
+  });
+
   it("entra e vai para o início", async () => {
     renderizar(<FormularioDeLogin />);
     await tentar(USUARIO_MOCK, SENHA_MOCK);

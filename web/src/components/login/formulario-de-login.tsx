@@ -7,6 +7,7 @@ import { Campo } from "@/components/ui/campo";
 import { Marca } from "@/components/ui/marca";
 import { ErroApi } from "@/lib/api/cliente";
 import { useEntrar } from "@/lib/api/sessao";
+import { useHidratado } from "@/lib/hooks/use-hidratado";
 
 function mensagemDoErro(erro: unknown): string {
   if (erro instanceof ErroApi) {
@@ -23,6 +24,7 @@ function mensagemDoErro(erro: unknown): string {
 export function FormularioDeLogin() {
   const router = useRouter();
   const entrar = useEntrar();
+  const hidratado = useHidratado();
 
   function aoEnviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -40,7 +42,13 @@ export function FormularioDeLogin() {
         <h1 className="mt-10 text-2xl font-semibold tracking-tight text-fg-strong">Entrar</h1>
         <p className="mt-1 text-base text-fg-muted">Acesso restrito à equipe do escritório.</p>
 
-        <form onSubmit={aoEnviar} className="mt-8 flex flex-col gap-4">
+        {/*
+          O envio é feito por JavaScript (JSON para a API). Antes de a tela responder, o navegador
+          poderia enviar o formulário por conta própria: o botão desabilitado impede (inclusive o
+          Enter no campo) e, se ainda assim acontecer, `method="post"` leva os campos no corpo.
+          Sem ele o padrão é GET, com usuário e senha na URL, no histórico e nos logs.
+        */}
+        <form method="post" onSubmit={aoEnviar} className="mt-8 flex flex-col gap-4">
           <Campo
             rotulo="Usuário"
             name="usuario"
@@ -55,7 +63,7 @@ export function FormularioDeLogin() {
             <p role="alert" className="text-sm text-danger empty:hidden">
               {entrar.isError ? mensagemDoErro(entrar.error) : null}
             </p>
-            <Botao variante="primario" tamanho="lg" type="submit" disabled={entrar.isPending}>
+            <Botao variante="primario" tamanho="lg" type="submit" disabled={!hidratado || entrar.isPending}>
               {entrar.isPending ? "Entrando…" : "Entrar"}
             </Botao>
           </div>
