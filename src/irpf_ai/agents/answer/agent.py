@@ -31,8 +31,13 @@ from irpf_ai.agents.answer.context import (
     GraphReader,
     resolver_refs,
 )
-from irpf_ai.agents.answer.disjuntor import Disjuntor
-from irpf_ai.agents.answer.explicacao import PROMPT_VERSIONS, explicar, omitida
+from irpf_ai.agents.answer.disjuntor import Bilhete, Disjuntor
+from irpf_ai.agents.answer.explicacao import (
+    PROMPT_VERSIONS,
+    ResultadoExplicacao,
+    explicar,
+    omitida,
+)
 from irpf_ai.agents.answer.router import Decisao, rotear
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import (
@@ -239,25 +244,39 @@ class AgenteRespostas:
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
             usos: list[Usage] = []
             prompt_versions: dict[str, str] = {}
-            if self._usar_llm() and self._disjuntor.aberto():
+            bilhete: Bilhete | None = None
+            pausa = self._usar_llm() and self._disjuntor.aberto()
+            if not pausa and self._gateway is not None and self._usar_llm():
+                yield StatusEvent(stage="gerando")
+                # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta resposta
+                # estava suspensa, ela não chama o LLM.
+                bilhete = self._disjuntor.permitir()
+                pausa = bilhete is None
+            if pausa:
                 passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
                 explicacao_omitida = True
-            elif self._gateway is not None and self._usar_llm():
-                yield StatusEvent(stage="gerando")
-                explicacao = await explicar(
-                    self._gateway,
-                    pergunta=request.question,
-                    fatos=claims,
-                    restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
-                    limiar=self._settings.agent_confidence_threshold,
-                )
+            elif self._gateway is not None and self._usar_llm() and bilhete is not None:
+                explicacao: ResultadoExplicacao | None = None
+                try:
+                    explicacao = await explicar(
+                        self._gateway,
+                        pergunta=request.question,
+                        fatos=claims,
+                        restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                        limiar=self._settings.agent_confidence_threshold,
+                    )
+                finally:
+                    # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do
+                    # meio-aberto não pode ficar presa.
+                    self._disjuntor.concluir(
+                        bilhete,
+                        chamou=explicacao is not None
+                        and (bool(explicacao.usos) or explicacao.erro is not None),
+                        erro=explicacao.erro if explicacao is not None else None,
+                    )
                 t = marcar("explicacao", t)
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
-                if explicacao.erro is not None:
-                    self._disjuntor.registrar_falha(explicacao.erro)
-                elif explicacao.usos:
-                    self._disjuntor.registrar_sucesso()
                 com_prosa = [*explicacao.claims, *claims]
                 texto_com_prosa = self._texto(com_prosa, resultado.tabelas)
                 if _tem_cpf(texto_com_prosa, com_prosa, explicacao.passos):

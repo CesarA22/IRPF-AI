@@ -1,15 +1,22 @@
 """Disjuntor da explicação gerada pelo LLM (#14, prioridade da demo de 28/12).
 
-Depois de cota esgotada (ou configuração inválida), ou de N falhas SEGUIDAS do provedor, o
-agente para de chamar o LLM por `pausa_s` e responde só com os fatos, sem tentar a cada
-pergunta. Passada a pausa, a próxima pergunta tenta de novo (meio-aberto): sucesso fecha,
-falha reabre. Recusa e saída fora do esquema são problema da resposta do modelo, não do
-provedor: não contam nem zeram a sequência.
+- **Fechado:** chama o LLM. Cota esgotada (ou configuração inválida) abre na hora; N falhas
+  SEGUIDAS do provedor (timeout, rate limit, indisponível, requisição) abrem.
+- **Aberto:** por `pausa_s`, ninguém chama o LLM; o agente responde só com os fatos.
+- **Meio-aberto:** passada a pausa, UMA chamada (a sonda) é liberada. Sucesso fecha; qualquer
+  falha do provedor reabre na hora. Enquanto a sonda roda, as outras seguem só com os fatos.
+
+Cada abertura muda a GERAÇÃO. Quem vai chamar o LLM pede um bilhete (`permitir`) com a
+geração atual e devolve o resultado com ele (`concluir`): o desfecho de uma chamada que
+começou antes de uma abertura não mexe na pausa nova (um sucesso antigo não fecha a pausa
+aberta por cota). Recusa e saída fora do esquema são problema da resposta do modelo, não do
+provedor: não contam nem zeram a sequência (na sonda, mostram que o provedor respondeu).
 
 Estado em memória, por processo (a PoC roda uma instância da api por ambiente).
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from irpf_ai.core.logging import get_logger
 from irpf_ai.llm import (
@@ -26,13 +33,19 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Abrem na hora: não adianta tentar de novo antes de alguém agir (crédito, configuração).
 _ABREM_NA_HORA: tuple[type[LLMError], ...] = (LLMQuotaError, LLMConfigError)
-# Falhas do provedor: N seguidas abrem.
+# Falhas do provedor: N seguidas abrem (na sonda, uma basta).
 _DO_PROVEDOR: tuple[type[LLMError], ...] = (
     LLMTimeoutError,
     LLMRateLimitError,
     LLMUnavailableError,
     LLMRequestError,
 )
+
+
+@dataclass(frozen=True)
+class Bilhete:
+    geracao: int
+    sonda: bool
 
 
 class Disjuntor:
@@ -44,16 +57,44 @@ class Disjuntor:
         self._relogio = relogio
         self._falhas = 0
         self._aberto_ate: float | None = None
+        self._sondando = False
+        self._geracao = 0
 
     def aberto(self) -> bool:
-        return self._aberto_ate is not None and self._relogio() < self._aberto_ate
+        """Em pausa, ou com a sonda do meio-aberto em andamento."""
+        if self._aberto_ate is None:
+            return False
+        return self._sondando or self._relogio() < self._aberto_ate
 
-    def registrar_sucesso(self) -> None:
-        self._falhas = 0
-        self._aberto_ate = None
+    def permitir(self) -> Bilhete | None:
+        """Bilhete para chamar o LLM agora, ou None (responda só com os fatos)."""
+        if self._aberto_ate is None:
+            return Bilhete(self._geracao, sonda=False)
+        if self._sondando or self._relogio() < self._aberto_ate:
+            return None
+        self._sondando = True  # meio-aberto: esta é a única chamada liberada
+        return Bilhete(self._geracao, sonda=True)
 
-    def registrar_falha(self, erro: type[LLMError]) -> None:
-        if issubclass(erro, _ABREM_NA_HORA):
+    def concluir(
+        self, bilhete: Bilhete, *, chamou: bool, erro: type[LLMError] | None = None
+    ) -> None:
+        """Desfecho da chamada. `chamou=False`: o LLM nem foi chamado (sem tempo, cancelada)."""
+        if bilhete.geracao != self._geracao:
+            return  # começou antes de uma abertura: não mexe na pausa nova
+        if bilhete.sonda:
+            self._sondando = False
+            if not chamou:
+                return  # a sonda não aconteceu: a próxima pergunta sonda de novo
+            if erro is not None and issubclass(erro, _ABREM_NA_HORA + _DO_PROVEDOR):
+                self._abrir(f"sonda falhou ({erro.__name__})")
+            else:
+                self._fechar()
+            return
+        if not chamou:
+            return
+        if erro is None:
+            self._falhas = 0
+        elif issubclass(erro, _ABREM_NA_HORA):
             self._abrir(erro.__name__)
         elif issubclass(erro, _DO_PROVEDOR):
             self._falhas += 1
@@ -62,5 +103,12 @@ class Disjuntor:
 
     def _abrir(self, motivo: str) -> None:
         self._aberto_ate = self._relogio() + self._pausa_s
+        self._sondando = False
         self._falhas = 0
+        self._geracao += 1
         log.warning("explicacao_disjuntor_aberto", motivo=motivo, pausa_s=self._pausa_s)
+
+    def _fechar(self) -> None:
+        self._aberto_ate = None
+        self._falhas = 0
+        log.info("explicacao_disjuntor_fechado")
