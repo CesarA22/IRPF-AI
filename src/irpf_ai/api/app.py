@@ -27,7 +27,7 @@ from irpf_ai.api.chat_service import (
 from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
-from irpf_ai.api.routers import chat, conversas, health, sessao
+from irpf_ai.api.routers import chat, compartilhados, conversas, health, sessao
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
 from irpf_ai.cache.client import create_redis
@@ -226,6 +226,8 @@ def create_app(
     app.include_router(sessao.router)
     app.include_router(chat.router)
     app.include_router(conversas.router)
+    # A única rota /v1 sem sessão: o link público somente leitura.
+    app.include_router(compartilhados.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)
     return app

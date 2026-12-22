@@ -62,7 +62,19 @@ _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 class ChatRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"question": "Quais tipos de ativo existem e quais contribuintes os usam?"},
+                {
+                    "question": "E no exterior?",
+                    "conversation_id": "6f1c2a9e4b7d4c0e9a3f5b8d2e1c7a4f",
+                    "turno_id": "c4e8a2f6b0d94a7e8f1c3b5d7e9a0c2f",
+                },
+            ]
+        },
+    )
 
     question: str = Field(min_length=1, max_length=20000, description="Pergunta em texto livre.")
 

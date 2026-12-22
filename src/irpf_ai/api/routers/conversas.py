@@ -10,11 +10,13 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.config import JsonDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.contract import Citation, ClaimOut, Tabela, VerificationStep
 from irpf_ai.api.deps import get_app_settings, get_db
 from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.api.session import (
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
@@ -59,7 +61,33 @@ class ConversaItem(ConversaResumo):
     )
 
 
+# Fictício e de baixa entropia (o gitleaks lê o histórico); 43 caracteres, como os reais.
+TOKEN_EXEMPLO = "exemplo-de-token-do-link-publico-nao-real--"  # noqa: S105 (fictício)
+# Sem None nos exemplos: o FastAPI tira os nulos do /openapi.json servido, e um campo
+# obrigatório sumiria do exemplo que o Vitral usa.
+_ITEM_EXEMPLO: JsonDict = {
+    "id": "6f1c2a9e4b7d4c0e9a3f5b8d2e1c7a4f",
+    "titulo": "Ativos no exterior do titular",
+    "titulo_origem": "automatico",
+    "arquivada": False,
+    "compartilhada": False,
+    "criada_em": "2026-12-22T13:05:00Z",
+    "atualizada_em": "2026-12-22T13:07:12Z",
+}
+
+
 class ListaConversas(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "itens": [{**_ITEM_EXEMPLO, "trecho": "...contas no exterior em 31/12..."}],
+                    "proximo_cursor": "exemplo-de-cursor-opaco",
+                }
+            ]
+        }
+    )
+
     itens: list[ConversaItem]
     proximo_cursor: str | None
 
@@ -89,6 +117,43 @@ class Compartilhamento(BaseModel):
 
 
 class ConversaDetalhe(ConversaResumo):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    **_ITEM_EXEMPLO,
+                    "compartilhada": True,  # coerente com o link ativo do exemplo
+                    "mensagens": [
+                        {
+                            "id": 1,
+                            "turno_id": "a3d9c1e07b5f4e2d8c6a1b0f9e8d7c6b",
+                            "papel": "user",
+                            "conteudo": "Quais ativos no exterior o titular declarou?",
+                            "criada_em": "2026-12-22T13:05:00Z",
+                            "estado": "respondida",
+                        },
+                        {
+                            "id": 2,
+                            "turno_id": "a3d9c1e07b5f4e2d8c6a1b0f9e8d7c6b",
+                            "papel": "assistant",
+                            "conteudo": "O titular declarou 1 conta corrente no exterior.",
+                            "criada_em": "2026-12-22T13:05:03Z",
+                            "request_id": "0b7e5c2d9a4f4f1e8d3c6b5a2e1f0d9c",
+                            "citacoes": [
+                                {"ref": "TipoItem:06-01", "label": "TipoItem", "status": "aprovado"}
+                            ],
+                            "confianca": 0.92,
+                        },
+                    ],
+                    "compartilhamento": {
+                        "token": TOKEN_EXEMPLO,
+                        "criado_em": "2026-12-22T13:12:00Z",
+                    },
+                }
+            ]
+        }
+    )
+
     mensagens: list[Mensagem]
     compartilhamento: Compartilhamento | None
 
@@ -113,6 +178,14 @@ class AtualizarConversa(BaseModel):
 
 
 class Exclusao(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"excluida_em": "2026-12-22T13:10:00Z", "desfazer_ate": "2026-12-22T13:10:30Z"}
+            ]
+        }
+    )
+
     excluida_em: datetime
     desfazer_ate: datetime = Field(description="Até quando POST .../restaurar desfaz.")
 
@@ -242,3 +315,48 @@ async def restaurar(
     if linha is None:
         raise _nao_encontrada()
     return ConversaResumo(**_resumo(linha))
+
+
+class LinkCompartilhado(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "token": TOKEN_EXEMPLO,
+                    "criado_em": "2026-12-22T13:12:00Z",
+                }
+            ]
+        }
+    )
+
+    token: str = Field(description="Vai na URL pública que o web monta (/c/{token}).")
+    criado_em: datetime
+
+
+@router.post(
+    "/conversas/{conversa_id}/compartilhar",
+    summary="Criar (ou obter) o link público somente leitura",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def compartilhar(
+    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> LinkCompartilhado:
+    """Um link ativo por conversa; repetir devolve o mesmo. O conteúdo fica congelado no
+    momento do compartilhar: para atualizar, revogar e compartilhar de novo."""
+    link = await repo.compartilhar(db, conversa_id, snapshot_publico)
+    if link is None:
+        raise _nao_encontrada()
+    return LinkCompartilhado(token=link.token, criado_em=link.criado_em)
+
+
+@router.delete(
+    "/conversas/{conversa_id}/compartilhar",
+    status_code=204,
+    summary="Revogar o link público",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def revogar(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> None:
+    if not await repo.revogar(db, conversa_id):
+        raise _nao_encontrada()
