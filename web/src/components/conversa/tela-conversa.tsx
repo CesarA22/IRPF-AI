@@ -1,0 +1,156 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { BarraSuperior } from "@/components/shell/barra-superior";
+import { Botao, BotaoIcone } from "@/components/ui/botao";
+import { Esqueleto } from "@/components/ui/esqueleto";
+import { Estado } from "@/components/ui/estado";
+import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
+import { ErroApi } from "@/lib/api/cliente";
+import { useConversa } from "@/lib/api/conversas";
+import type { Conversa, MensagemAssistente } from "@/lib/api/tipos";
+import { Composer } from "./composer";
+import { MensagemDoUsuario, Resposta } from "./mensagens";
+import { PainelFontes } from "./painel-fontes";
+
+const LINK_BOTAO =
+  "inline-flex h-8 items-center rounded-sm border border-line bg-raised px-3 text-base font-medium text-fg transition-colors hover:bg-hover";
+
+export function ConversaCarregando() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <BarraSuperior titulo={<Esqueleto className="h-3.5 w-52" />} />
+      <div role="status" aria-label="Carregando conversa" className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="mx-auto flex w-full max-w-reading flex-col gap-8 px-4 py-6 md:px-6">
+          <Esqueleto className="h-11 w-3/5 self-end rounded-lg" />
+          <div className="flex flex-col gap-3">
+            <Esqueleto className="h-3.5 w-11/12" />
+            <Esqueleto className="h-3.5 w-4/5" />
+            <Esqueleto className="h-3.5 w-10/12" />
+            <Esqueleto className="mt-3 h-40 w-full rounded-md" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Painel de fontes: de qual resposta, e qual ref está em destaque. */
+interface FontesAbertas {
+  mensagemId: string;
+  ref: string | null;
+}
+
+interface Props {
+  id: string;
+  /** A conversa lida no servidor junto com a página. Sem ela, a tela busca no navegador. */
+  inicial?: Conversa | null;
+}
+
+export function TelaConversa({ id, inicial }: Props) {
+  const conversa = useConversa(id, inicial);
+  const [rascunho, setRascunho] = useState("");
+  const [fontes, setFontes] = useState<FontesAbertas | null>(null);
+
+  if (conversa.isPending) return <ConversaCarregando />;
+
+  if (conversa.isError) {
+    const naoEncontrada = conversa.error instanceof ErroApi && conversa.error.status === 404;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <BarraSuperior />
+        {naoEncontrada ? (
+          <Estado
+            titulo="Conversa não encontrada"
+            descricao="Ela pode ter sido excluída, ou o endereço está incompleto."
+          >
+            <Link href="/" className={LINK_BOTAO}>
+              Nova conversa
+            </Link>
+          </Estado>
+        ) : (
+          <Estado
+            titulo="Não foi possível carregar a conversa"
+            descricao="Confira a conexão e tente de novo. Nada foi perdido."
+          >
+            <Botao onClick={() => conversa.refetch()}>Tentar de novo</Botao>
+          </Estado>
+        )}
+      </div>
+    );
+  }
+
+  const { titulo, mensagens } = conversa.data;
+  const respostas = mensagens.filter((m): m is MensagemAssistente => m.papel === "assistant");
+  const comFontes = respostas.filter((m) => m.citacoes.length > 0);
+  const ultimaComFontes = comFontes.at(-1);
+  const respostaDoPainel = comFontes.find((m) => m.id === fontes?.mensagemId) ?? null;
+
+  function alternarFontes() {
+    if (respostaDoPainel) setFontes(null);
+    else if (ultimaComFontes) setFontes({ mensagemId: ultimaComFontes.id, ref: null });
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <BarraSuperior titulo={<h1 className="truncate text-base font-medium text-fg-strong">{titulo}</h1>}>
+          {ultimaComFontes ? (
+            <Botao
+              variante="quieto"
+              tamanho="sm"
+              aria-pressed={respostaDoPainel !== null}
+              onClick={alternarFontes}
+              className="aria-pressed:bg-active aria-pressed:text-fg max-sm:size-10 max-sm:px-0"
+            >
+              <IconeFontes />
+              <span className="max-sm:sr-only">Fontes</span>
+            </Botao>
+          ) : null}
+          <Link href="/" aria-label="Nova conversa" className="lg:hidden">
+            <BotaoIcone rotulo="Nova conversa" tabIndex={-1}>
+              <IconeNovaConversa />
+            </BotaoIcone>
+          </Link>
+        </BarraSuperior>
+
+        <main className="relative min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-reading flex-col gap-8 px-4 pt-4 pb-10 md:px-6">
+            {mensagens.map((mensagem) =>
+              mensagem.papel === "user" ? (
+                <MensagemDoUsuario key={mensagem.id} mensagem={mensagem} />
+              ) : (
+                <Resposta
+                  key={mensagem.id}
+                  mensagem={mensagem}
+                  refEmFoco={fontes?.mensagemId === mensagem.id ? fontes.ref : null}
+                  aoAbrirFontes={(ref) => setFontes({ mensagemId: mensagem.id, ref: ref ?? null })}
+                />
+              ),
+            )}
+          </div>
+        </main>
+
+        <div className="relative shrink-0 px-4 pb-3 md:px-6">
+          {/* A conversa some aos poucos atrás do campo, em vez de ser cortada. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-linear-to-t from-canvas to-canvas/0"
+          />
+          <div className="mx-auto w-full max-w-reading">
+            {/* O envio da pergunta (streaming do /v1/chat) entra na issue #62. */}
+            <Composer valor={rascunho} aoMudar={setRascunho} aoEnviar={() => undefined} />
+          </div>
+        </div>
+      </div>
+
+      <PainelFontes
+        aberto={respostaDoPainel !== null}
+        citacoes={respostaDoPainel?.citacoes ?? ultimaComFontes?.citacoes ?? []}
+        refEmFoco={fontes?.ref ?? null}
+        aoFechar={() => setFontes(null)}
+      />
+    </div>
+  );
+}
