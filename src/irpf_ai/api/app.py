@@ -13,7 +13,7 @@ from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
-from irpf_ai.api.chat_service import ChatService, ConversationMemory, NoAudit
+from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import RequestContextMiddleware
 from irpf_ai.api.routers import chat, health
@@ -22,6 +22,7 @@ from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
 from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.db.audit import PostgresChatAudit
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
@@ -53,7 +54,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     memory = app.state.chat_memory or RedisConversationMemory(
         app.state.redis, max_turns=settings.chat_memory_turns, ttl_s=settings.chat_memory_ttl_s
     )
-    app.state.chat = _chat_service(settings, agente, memory)
+    chave = settings.pseudonimo_key
+    audit = app.state.chat_audit or PostgresChatAudit(
+        app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
+    )
+    app.state.chat = _chat_service(settings, agente, memory, audit)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
@@ -79,14 +84,14 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
 
 
 def _chat_service(
-    settings: Settings, agent: AnswerAgent, memory: ConversationMemory
+    settings: Settings, agent: AnswerAgent, memory: ConversationMemory, audit: ChatAudit
 ) -> ChatService:
     chave = settings.pseudonimo_key
     return ChatService(
         agent,
         sanitize=lambda texto: pseudonimizar_texto(texto, chave),
         memory=memory,
-        audit=NoAudit(),  # Postgres na parte 4 do #6
+        audit=audit,
         timeout_s=settings.chat_timeout_s,
         agent_deadline_s=settings.agent_deadline_s,
     )
@@ -97,6 +102,7 @@ def create_app(
     *,
     answer_agent: AnswerAgent | None = None,
     chat_memory: ConversationMemory | None = None,
+    chat_audit: ChatAudit | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
@@ -114,8 +120,9 @@ def create_app(
     app.state.settings = settings
     # None: o lifespan monta o agente de ANSWER_AGENT (real por padrão). Testes injetam.
     app.state.answer_agent = answer_agent
-    # Memória em Redis por padrão; testes unitários injetam uma em memória.
+    # Memória em Redis e auditoria em Postgres por padrão; testes unitários injetam falsas.
     app.state.chat_memory = chat_memory
+    app.state.chat_audit = chat_audit
 
     install_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)

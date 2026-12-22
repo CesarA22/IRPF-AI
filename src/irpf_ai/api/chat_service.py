@@ -16,8 +16,9 @@ depois de cada espera.
 
 import asyncio
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from pydantic import ValidationError
@@ -67,6 +68,9 @@ class ChatOutcome:
     error_code: str | None
     result: AnswerResult | None
     latency_ms: float  # até o evento final (ou até a desconexão)
+    # Identidade da pergunta na auditoria. O request_id é correlação externa e pode repetir
+    # (o cliente escolhe o X-Request-ID); a idempotência é por este id interno.
+    evento_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 class ChatAudit(Protocol):

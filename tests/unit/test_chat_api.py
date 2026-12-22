@@ -53,7 +53,9 @@ def gravador() -> _Gravador:
 @pytest.fixture
 def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]:
     # Memória falsa: o resultado e a duração não dependem de um Redis local.
-    with TestClient(create_app(settings, answer_agent=gravador, chat_memory=NoMemory())) as client:
+    with TestClient(
+        create_app(settings, answer_agent=gravador, chat_memory=NoMemory(), chat_audit=NoAudit())
+    ) as client:
         yield client
 
 
@@ -118,7 +120,7 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
     curto = settings.model_copy(update={"chat_max_question_chars": 10})
-    with TestClient(create_app(curto, chat_memory=NoMemory())) as client:
+    with TestClient(create_app(curto, chat_memory=NoMemory(), chat_audit=NoAudit())) as client:
         response = client.post("/v1/chat", json={"question": "x" * 11})
     assert response.status_code == 422
 
@@ -223,3 +225,10 @@ def test_422_nao_devolve_chave_nem_valor_extra(
     (detalhe,) = response.json()["error"]["details"]
     assert detalhe["type"] == "extra_forbidden"
     assert detalhe["loc"] == ["body", "<campo_extra>"]
+
+
+def test_pergunta_com_caractere_nulo_e_422(chat_client: TestClient) -> None:
+    response = chat_client.post("/v1/chat", json={"question": "documentos\x00 do titular"})
+
+    assert response.status_code == 422
+    assert "documentos" not in response.text  # sem ecoar a entrada
