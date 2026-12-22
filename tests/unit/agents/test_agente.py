@@ -128,7 +128,7 @@ class FerramentaFalsa(Ferramenta[ParamsFalsos]):
         fatos = [
             Fato(texto="A ontologia tem 1 tipo de ativo; 1 aparece em ao menos um dossiê.",
                  citacoes=[c.ref]),
-            Fato(texto="«Imóvel» (TI-IMOVEL): 1 item em 1 dossiê: CT-001.",
+            Fato(texto="“Imóvel” (TI-IMOVEL): 1 item em 1 dossiê: CT-001.",
                  citacoes=[c.ref, "TipoItem:TI-IMOVEL", "Dossie:CT-001"],
                  sinalizacoes=["proposto"] if self.sinal_proposto else []),
         ]  # fmt: skip

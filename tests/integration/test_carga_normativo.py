@@ -242,3 +242,86 @@ def test_decisao_do_escritorio_sobrevive_a_recarga(
         plano_fundamenta(curadoria("Justificativa revista do q002."), "development"),
     )
     assert status() == {"rfb:q001": "aprovado", "rfb:q002": "proposto"}
+
+
+def test_legislacao_idempotente_e_revogado_fora_da_vigencia(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, tmp_path: Any
+) -> None:
+    from irpf_ai.pipelines.legislacao import ler_pasta, plano_legislacao
+    from tests.unit.pipelines.test_carga_legislacao import CFG, HTML_15270
+    from tests.unit.pipelines.test_legislacao import HTML
+
+    (tmp_path / "l9250.htm").write_bytes(HTML)
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)
+    leis, _ = ler_pasta(tmp_path, CFG)
+    plano = plano_legislacao(leis, "development")
+    primeira = _carregar(neo4j_exclusivo, plano)
+    segunda = _carregar(neo4j_exclusivo, plano)
+    assert primeira["contadores"]["nodes_created"] > 0
+    for contador in (
+        "nodes_created",
+        "relationships_created",
+        "nodes_deleted",
+        "relationships_deleted",
+    ):
+        assert segunda["contadores"][contador] == 0, contador
+    # mesma regra de vigência da ferramenta base_da_verificacao, para o ano de 2026
+    r = _um(
+        driver,
+        "MATCH (d:Dispositivo)-[:PERTENCE_A]->(:Fonte {tipo: 'lei'}) "
+        "WITH d, coalesce(d.ano_inicio, 2026) <= 2026 AND (d.ano_fim IS NULL OR d.ano_fim >= 2026) AS vale "
+        "RETURN collect(CASE WHEN vale THEN d.id END) AS vigentes, "
+        "collect(CASE WHEN NOT vale THEN d.id END) AS fora",
+    )
+    assert any(x.endswith("!art2_par3") for x in r["vigentes"])
+    assert any(x.endswith("!art2_par4") for x in r["fora"])  # revogado em 2023
+    assert any(x.endswith("!art2_par3@redacao1") for x in r["fora"])  # redação anterior
+
+
+def test_legislacao_retirar_e_reincluir_com_fundamenta_externo(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, tmp_path: Any
+) -> None:
+    from irpf_ai.pipelines.legislacao import ler_pasta, plano_legislacao
+    from tests.unit.pipelines.test_carga_legislacao import CFG, HTML_15270
+    from tests.unit.pipelines.test_legislacao import HTML
+
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    (tmp_path / "l9250.htm").write_bytes(HTML)
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)
+    leis, _ = ler_pasta(tmp_path, CFG)
+    _carregar(neo4j_exclusivo, plano_legislacao(leis, "development"))
+    art1 = "urn:lex:br:federal:lei:1995-12-26;9250!art1_cpt"
+    driver.execute_query(
+        "MATCH (d:Dispositivo {id: $d}), (v:Verificacao {codigo: 'V14'}) "
+        "CREATE (d)-[:FUNDAMENTA {status: 'aprovado', carga: 'curadoria'}]->(v)",
+        {"d": art1},
+    )
+    consulta = (
+        "MATCH (v:Verificacao {codigo: 'V14'})<-[:FUNDAMENTA]-(f:Dispositivo) "
+        "WHERE coalesce(f.ano_inicio, 2026) <= 2026 AND (f.ano_fim IS NULL OR f.ano_fim >= 2026) "
+        "RETURN collect(f.id) AS ids"
+    )
+    assert _um(driver, consulta)["ids"] == [art1]
+    sem_art1 = HTML.replace("<p>Art. 1º Texto do artigo primeiro.</p>".encode("cp1252"), b"")
+    (tmp_path / "l9250.htm").write_bytes(sem_art1)
+    _carregar(neo4j_exclusivo, plano_legislacao(ler_pasta(tmp_path, CFG)[0], "development"))
+    r = _um(
+        driver,
+        "MATCH (d:Dispositivo {id: $d}) RETURN d.situacao AS s, d.retirado_da_carga AS r, COUNT { (d)-[:FUNDAMENTA]->() } AS f",
+        {"d": art1},
+    )
+    assert (r["s"], r["r"] is not None, r["f"]) == (
+        "retirado",
+        True,
+        1,
+    )  # aresta externa preservada
+    assert _um(driver, consulta)["ids"] == []  # retirado não fundamenta
+    (tmp_path / "l9250.htm").write_bytes(HTML)  # reinclusão
+    _carregar(neo4j_exclusivo, plano_legislacao(ler_pasta(tmp_path, CFG)[0], "development"))
+    r = _um(
+        driver,
+        "MATCH (d:Dispositivo {id: $d}) RETURN d.situacao AS s, d.retirado_da_carga AS r, d.ano_fim AS fim",
+        {"d": art1},
+    )
+    assert (r["s"], r["r"], r["fim"]) == ("vigente", None, None)
+    assert _um(driver, consulta)["ids"] == [art1]

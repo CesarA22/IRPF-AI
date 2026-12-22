@@ -49,9 +49,13 @@ def resposta(result: AnswerResult) -> str:
         )
     linhas = []
     for claim in result.claims:
+        if claim.origem == "llm":
+            continue
         marca = " _(proposto)_" if "proposto" in claim.sinalizacoes else ""
         linhas.append(f"- {escapar(claim.texto)}{marca}")
-    partes = ["\n".join(linhas), *(_tabela(t) for t in result.tables)]
+    prosa = " ".join(escapar(c.texto) for c in result.claims if c.origem == "llm")
+    resumo = [f"**Resumo (IA, conferido):** {prosa}"] if prosa else []
+    partes = [*resumo, "\n".join(linhas), *(_tabela(t) for t in result.tables)]
     if any("proposto" in c.sinalizacoes for c in result.claims):
         partes.append("_Itens marcados como proposto ainda não foram aprovados pelo escritório._")
     return "\n\n".join(partes)

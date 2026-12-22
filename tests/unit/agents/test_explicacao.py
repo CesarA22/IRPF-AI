@@ -1,0 +1,318 @@
+import json
+from typing import Any
+
+import pytest
+
+from irpf_ai.agents.answer.agent import AGENT_VERSION
+from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.explicacao import (
+    PROMPT_VERSIONS,
+    AfirmacaoGerada,
+    ExplicacaoGerada,
+    Vereditos,
+    checar_camada_1,
+)
+from irpf_ai.agents.contract import AnswerResult, ClaimOut, StatusEvent
+from irpf_ai.core.config import Settings
+from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
+from tests.unit.agents.test_agente import (
+    FerramentaFalsa,
+    GrafoFalso,
+    RedisFalso,
+    requisicao,
+    resultado,
+    rodar,
+)
+
+# Fatos da FerramentaFalsa: F1 = contagem da ontologia, F2 = imóvel em CT-001.
+FATO_IMOVEL = "“Imóvel” (TI-IMOVEL): 1 item em 1 dossiê: CT-001."
+CPF_SINTETICO = ("529.982.247-25", "52998224725")  # válido, sintético
+
+
+def _agente(settings: Settings, gateway: Any, **kw: Any) -> Any:
+    from irpf_ai.agents.answer.agent import AgenteRespostas
+
+    f = FerramentaFalsa()
+    return AgenteRespostas(GrafoFalso(), settings, ferramentas={f.nome: f}, gateway=gateway, **kw)
+
+
+def _fake(
+    texto: str, fatos: list[int], veredito: str = "sustentada", **extra: Any
+) -> FakeLLMGateway:
+    gerada = ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto=texto, fatos=fatos)],
+                              abstencao=None)  # fmt: skip
+    return FakeLLMGateway({
+        "agente.explicacao": extra.get("explicacao", gerada),
+        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": veredito}]},
+    })  # fmt: skip
+
+
+def _fato(texto: str, *refs: str) -> ClaimOut:
+    return ClaimOut(texto=texto, citacoes=list(refs), natureza="fato_grafo", origem="codigo")
+
+
+def _sem_cpf(texto: str) -> bool:
+    return not any(c in texto for c in CPF_SINTETICO)
+
+
+# ---------------------------------------------------------------- camada 1 (código)
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "problema"),
+    [
+        ("O imóvel aparece em 1 dossiê, o CT-001.", [2], None),
+        ("O imóvel tem 1 item.", [2], None),
+        ("O imóvel aparece em 3 dossiês.", [2], "número diferente"),
+        ("O imóvel aparece em 10 dossiês.", [2], "número diferente"),  # "1" não casa com "10"
+        ("O imóvel aparece em 1 item.", [2], None),  # 1 antes de "item" e depois de "em"
+        ("O imóvel aparece em 1 lugar.", [2], "número diferente"),  # grandeza diferente
+        ("Há 1 lugar com imóvel.", [2], "número diferente"),
+        ("O imóvel aparece em 1.", [2], "número diferente"),  # contagem sem grandeza
+        ("O imóvel aparece no CT-00.", [2], "código fora"),
+        ("O imóvel aparece no CT-002.", [2], "código fora"),
+        ("O imóvel aparece em três dossiês.", [2], "por extenso"),
+        ("Há quatrocentos imóveis.", [2], "por extenso"),
+        ("O imóvel aparece em um dossiê, o CT-001.", [2], None),  # "um" é também artigo
+        ("O imóvel aparece em 1 dossiê.", [99], "fato inexistente"),
+        ("O imóvel aparece em 1 dossiê.", [1, 2], "único fato"),
+        ("O titular 529.982.247-25 tem 1 item.", [2], "dado pessoal"),
+        ("O titular x52998224725 tem 1 item.", [2], "não dá para conferir"),
+    ],
+)  # fmt: skip
+def test_camada_1_da_prosa(texto: str, fatos: list[int], problema: str | None) -> None:
+    base = [_fato("A ontologia tem 1 tipo de ativo.", "Consulta:1"),
+            _fato(FATO_IMOVEL, "Consulta:1", "TipoItem:TI-IMOVEL", "Dossie:CT-001")]  # fmt: skip
+    problemas = checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base)
+    if problema is None:
+        assert problemas == []
+    else:
+        assert any(problema in p for p in problemas), problemas
+    assert all(_sem_cpf(p) for p in problemas)  # diagnóstico neutro, sem valores
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos"),
+    [("O CT-001 tem 10 ativos.", [1]),  # valor de outra linha da mesma consulta
+     ("O CT-001 tem 10 ativos.", [1, 2]),
+     ("O CT-001 tem 10 ativos.", [2])],
+)  # fmt: skip
+def test_linhas_da_mesma_consulta_nao_se_misturam(texto: str, fatos: list[int]) -> None:
+    """Revisão do Lince (#73): Consulta:1 compartilhada não junta as linhas."""
+    base = [_fato("CT-001: 1 ativo.", "Consulta:1", "Dossie:CT-001"),
+            _fato("CT-002: 10 ativos.", "Consulta:1", "Dossie:CT-002")]  # fmt: skip
+    assert checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base)
+    assert not checar_camada_1(AfirmacaoGerada(texto="O CT-001 tem 1 ativo.", fatos=[1]), base)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["O pagamento foi em 03/02/2025.",  # dia e mês trocados
+     "O pagamento foi de -R$ 42,00 em 02/03/2025.",  # sinal
+     "O pagamento foi de R$ 42,00 em 2025.",  # data parcial
+     "Foram 10% dos itens.",  # unidade
+     "Foi o 10º item.",
+     "Foram 10 mil itens."],
+)  # fmt: skip
+def test_data_sinal_e_unidade_fazem_parte_do_valor(texto: str) -> None:
+    base = [_fato("O pagamento foi de R$ 42,00 em 02/03/2025; foram 10 itens.", "Consulta:1")]
+    assert checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base)
+    ok = "O pagamento foi de R$ 42,00 em 02/03/2025."
+    assert checar_camada_1(AfirmacaoGerada(texto=ok, fatos=[1]), base) == []
+
+
+# ------------------------------------------------------------------ agente com a prosa
+
+
+async def test_explicacao_aprovada_entra_antes_dos_fatos(settings: Settings) -> None:
+    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    eventos = await rodar(_agente(settings, fake), requisicao())
+
+    r = resultado(eventos)
+    assert [e.stage for e in eventos if isinstance(e, StatusEvent)][-1] == "gerando"
+    assert r.claims[0].origem == "llm"
+    assert r.claims[0].citacoes == ["Consulta:1", "TipoItem:TI-IMOVEL", "Dossie:CT-001"]
+    assert r.claims[0].confianca == 0.9
+    assert r.confidence == 0.9
+    assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")
+    assert r.prompt_versions == PROMPT_VERSIONS
+    assert r.usage.calls == 2  # explicação + juiz
+    assert fake.calls[1].reasoning_effort == "none"  # juiz rápido
+    assert all(not c.cache for c in fake.calls)  # saída bruta não vai ao cache do gateway
+    assert any(p.regra == "juiz" and p.ok for p in r.verification)
+    # O juiz recebe só o fato apontado (F2), não o F1 da mesma consulta.
+    juiz = str(fake.calls[1].variables["afirmacoes"])
+    assert FATO_IMOVEL in juiz
+    assert "ontologia" not in juiz
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "veredito"),
+    [("O imóvel aparece em 3 dossiês.", [2], "sustentada"),  # número inventado
+     ("O imóvel aparece em 1 dossiê.", [99], "sustentada"),  # fato inventado
+     ("O imóvel é o ativo mais valioso do CT-001.", [2], "parcial")],  # sentido
+)  # fmt: skip
+async def test_frase_reprovada_sai_e_os_fatos_ficam(
+    settings: Settings, texto: str, fatos: list[int], veredito: str
+) -> None:
+    r = resultado(await rodar(_agente(settings, _fake(texto, fatos, veredito)), requisicao()))
+
+    assert not r.abstained
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert r.confidence == 1.0
+    assert "**Resumo:**" not in r.answer
+
+
+@pytest.mark.parametrize(
+    "explicacao",
+    [
+        # texto reprovado com o CPF só em dígitos
+        ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto="O titular 52998224725 tem 1 item.",
+                                                     fatos=[2])], abstencao=None),
+        # fato inventado, com o CPF formatado no texto
+        ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto="Imóvel de 529.982.247-25.",
+                                                     fatos=[99])], abstencao=None),
+        # motivo de abstenção do modelo com o CPF
+        ExplicacaoGerada(afirmacoes=[], abstencao="não há dados do CPF 529.982.247-25"),
+    ],
+)  # fmt: skip
+async def test_cpf_do_modelo_nunca_vai_para_trilha_eventos_ou_cache(
+    settings: Settings, explicacao: ExplicacaoGerada
+) -> None:
+    """Revisão do Lince (#73): a trilha não copia texto do modelo."""
+    redis = RedisFalso()
+    fake = FakeLLMGateway({"agente.explicacao": explicacao})
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    eventos = await rodar(ag, requisicao())
+    await ag.aguardar_segundo_plano()
+
+    assert all(_sem_cpf(e.model_dump_json()) for e in eventos)
+    assert all(_sem_cpf(v.decode()) for v in redis.dados.values())
+    assert all(not c.cache for c in fake.calls)
+    assert not resultado(eventos).abstained  # os fatos seguem
+
+
+def test_veredito_do_juiz_nao_tem_texto_livre() -> None:
+    """A justificativa do juiz (texto livre do modelo) não existe mais: só o veredito."""
+    assert set(Vereditos.model_json_schema()["$defs"]["Veredito"]["properties"]) == {
+        "indice", "veredito"
+    }  # fmt: skip
+
+
+async def test_prosa_abaixo_do_limiar_sai_e_o_score_e_dos_fatos(settings: Settings) -> None:
+    """Revisão do Lince (#73): limiar 0,95 e prosa de 0,9 não podem dar resposta de 0,9."""
+    redis = RedisFalso()
+    exigente = settings.model_copy(update={"agent_confidence_threshold": 0.95})
+    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    ag = _agente(exigente, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert r.confidence == 1.0
+    assert not any(k.startswith("e0.") for k in r.confidence_components)
+    assert any("abaixo do limiar" in (p.detalhe or "") for p in r.verification)
+    [gravado] = redis.dados.values()
+    assert all(c["origem"] == "codigo" for c in json.loads(gravado)["result"]["claims"])
+
+
+async def test_acerto_de_cache_nao_repete_o_consumo(settings: Settings) -> None:
+    """Revisão do Lince (#73): o hit não herda o `usage` da resposta original (ADR 0002 §7)."""
+    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    ag = _agente(settings, fake, cache=CacheRespostas(RedisFalso(), ttl_s=60))
+
+    primeira = resultado(await rodar(ag, requisicao(rid="r1")))
+    await ag.aguardar_segundo_plano()
+    segunda = resultado(await rodar(ag, requisicao(rid="r2")))
+
+    assert primeira.usage.calls == 2
+    assert segunda.cache.hit
+    assert segunda.cache.origin_request_id == "r1"
+    assert segunda.usage.calls == 0
+    assert segunda.claims == primeira.claims  # a evidência vale
+    assert len(fake.calls) == 2
+
+
+async def test_sem_credito_responde_com_os_fatos_e_nao_grava_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert not r.abstained
+    assert all(c.origem == "codigo" for c in r.claims)
+    passo = next(p for p in r.verification if p.regra == "explicacao")
+    assert "serviço de IA indisponível" in (passo.detalhe or "")
+    assert redis.dados == {}  # quando o LLM voltar, a pergunta ganha a explicação
+
+
+async def test_frase_reprovada_pelo_juiz_vai_para_o_cache(settings: Settings) -> None:
+    """Reprovar é decisão, não acaso: a resposta só com os fatos pode ir ao cache."""
+    redis = RedisFalso()
+    fake = _fake("O imóvel é o ativo mais valioso do CT-001.", [2], "parcial")
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert len(redis.dados) == 1
+
+
+async def test_sem_tempo_nem_chama_o_llm(settings: Settings) -> None:
+    fake = _fake("O imóvel aparece em 1 dossiê.", [2])
+
+    r = resultado(await rodar(_agente(settings, fake), requisicao(prazo_s=1.0)))
+
+    assert fake.calls == []
+    assert not r.abstained
+    assert any(p.regra == "explicacao" and "sem tempo" in (p.detalhe or "")
+               for p in r.verification)  # fmt: skip
+
+
+async def test_sem_gateway_nada_muda(settings: Settings) -> None:
+    r = resultado(await rodar(_agente(settings, None), requisicao()))
+    assert r.prompt_versions == {}
+    assert r.agent_version == AGENT_VERSION
+    assert isinstance(r, AnswerResult)
+
+
+@pytest.mark.parametrize("modelo", [ExplicacaoGerada, Vereditos])
+def test_esquemas_de_saida_aceitos_no_modo_estrito(modelo: type[Any]) -> None:
+    """Sem `default` nem limite de tamanho em texto no JSON Schema estrito que o SDK envia."""
+    from openai.lib._pydantic import to_strict_json_schema
+
+    texto = json.dumps(to_strict_json_schema(modelo))
+    for proibido in ('"default"', '"minLength"', '"maxLength"'):
+        assert proibido not in texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [("O tipo Imóvel aparece em 5 itens.", False),  # caso do Lince: "em" não basta
+     ("O tipo Imóvel aparece em 6 dossiês.", False),
+     ("O tipo Imóvel tem 5 itens.", False),
+     ("O tipo Imóvel tem 6 itens em 5 dossiês.", True),
+     ("O tipo Imóvel aparece em 5 dossiês.", True)],
+)  # fmt: skip
+def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
+    """Revisão do Lince (#73, rodada 2): valor e grandeza em código, antes do juiz."""
+    base = [_fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1")]
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base) == []) is ok
+
+
+async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Settings) -> None:
+    redis = RedisFalso()
+    fake = _fake("O imóvel aparece em 1 lugar.", [2])  # juiz diria "sustentada"
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+
+    r = resultado(await rodar(ag, requisicao()))
+    await ag.aguardar_segundo_plano()
+
+    assert "**Resumo:**" not in r.answer
+    assert len(fake.calls) == 1  # reprovada na camada 1: o juiz nem é chamado
+    assert all("1 lugar" not in v.decode() for v in redis.dados.values())

@@ -31,6 +31,7 @@ from irpf_ai.agents.answer.context import (
     GraphReader,
     resolver_refs,
 )
+from irpf_ai.agents.answer.explicacao import PROMPT_VERSIONS, explicar
 from irpf_ai.agents.answer.router import Decisao, rotear
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import (
@@ -49,6 +50,7 @@ from irpf_ai.agents.contract import (
     CitationsEvent,
     ClaimOut,
     DoneEvent,
+    ModelUsage,
     Natureza,
     OrigemElemento,
     QueryRun,
@@ -56,6 +58,7 @@ from irpf_ai.agents.contract import (
     StatusEvent,
     Tabela,
     TokenEvent,
+    UsageSummary,
     VerificationEvent,
     VerificationStep,
 )
@@ -68,12 +71,13 @@ from irpf_ai.checks.filtros import (
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.llm import LLMGateway, Usage
 
 log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.2"
+AGENT_VERSION = "respostas-0.4"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -129,7 +133,9 @@ class AgenteRespostas:
         cache: CacheRespostas | None = None,
         ferramentas: Mapping[str, Ferramenta[Any]] = FERRAMENTAS,
         relogio: Callable[[], float] = time.monotonic,
+        gateway: LLMGateway | None = None,
     ) -> None:
+        self._gateway = gateway  # None: sem explicação gerada (resposta só com os fatos)
         self._grafo = grafo
         self._settings = settings
         self._cache = cache if settings.agent_cache_enabled else None
@@ -145,6 +151,7 @@ class AgenteRespostas:
         rota: list[Route] = []
         versao_carga: str | None = None
         chave: str | None = None
+        explicacao_omitida = False
 
         def marcar(etapa: str, desde: float) -> float:
             agora = self._relogio()
@@ -167,7 +174,7 @@ class AgenteRespostas:
             # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a
             # responder como se não houvesse limite.
             if soltos := quantificadores_soltos(request.question):
-                raise _Abstencao("nao_sustentada", f"{_LIMITE} («{soltos[0]}»)")
+                raise _Abstencao("nao_sustentada", f"{_LIMITE} (“{soltos[0]}”)")
             filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
@@ -220,6 +227,43 @@ class AgenteRespostas:
             if confianca < self._settings.agent_confidence_threshold:
                 raise _Abstencao("nao_sustentada")
 
+            # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
+            # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
+            usos: list[Usage] = []
+            prompt_versions: dict[str, str] = {}
+            if self._gateway is not None:
+                yield StatusEvent(stage="gerando")
+                explicacao = await explicar(
+                    self._gateway,
+                    pergunta=request.question,
+                    fatos=claims,
+                    restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                    limiar=self._settings.agent_confidence_threshold,
+                )
+                t = marcar("explicacao", t)
+                usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
+                explicacao_omitida = explicacao.transitoria
+                com_prosa = [*explicacao.claims, *claims]
+                texto_com_prosa = self._texto(com_prosa, resultado.tabelas)
+                if _tem_cpf(texto_com_prosa, com_prosa, explicacao.passos):
+                    # Defesa: a camada 1 já reprova CPF na frase. Se escapar, sai a explicação
+                    # inteira (sem copiar nada dela para a trilha) e ficam os fatos.
+                    passos.append(_explicacao_descartada())
+                else:
+                    claims, texto = com_prosa, texto_com_prosa
+                    passos += explicacao.passos
+                    componentes |= explicacao.componentes
+                    # Cada frase que ficou já passou no limiar; o mínimo é recalculado com elas.
+                    confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
+                    componentes["min"] = confianca
+
+            # Última guarda antes de qualquer evento com conteúdo e da gravação no cache: CPF em
+            # QUALQUER campo que sai, inclusive a trilha de verificação.
+            if _tem_cpf(texto, claims, tabelas, citacoes, passos):
+                raise _Abstencao("entrada_com_pii", "os dados encontrados contêm um CPF em claro")
+            if confianca < self._settings.agent_confidence_threshold:
+                raise _Abstencao("nao_sustentada")
+
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = AnswerResult(
                 answer=texto,
@@ -231,7 +275,9 @@ class AgenteRespostas:
                 confidence=confianca,
                 confidence_components=componentes,
                 route=list(rota),
+                usage=_uso(usos),
                 latency_ms=latencia,
+                prompt_versions=prompt_versions,
                 versao_carga=versao_carga,
                 agent_version=AGENT_VERSION,
             )
@@ -240,7 +286,11 @@ class AgenteRespostas:
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
-        if not result.abstained and chave is not None and self._cache is not None:
+        # Resposta sem a explicação por causa passageira (LLM indisponível ou sem tempo) não vai
+        # para o cache: quando o LLM voltar, a mesma pergunta ganha a explicação. Frase reprovada
+        # pelas camadas 1/2 é decisão, não acaso: essa resposta pode ir.
+        cacheavel = not result.abstained and not explicacao_omitida
+        if cacheavel and chave is not None and self._cache is not None:
             entrada = EntradaCache(
                 request_id=request.request_id, result=result, build=self._settings.git_commit
             )
@@ -402,11 +452,13 @@ class AgenteRespostas:
 
     @staticmethod
     def _texto(claims: Sequence[ClaimOut], tabelas: Sequence[Any]) -> str:
+        prosa = " ".join(c.texto for c in claims if c.origem == "llm")
         linhas = [
             f"- {c.texto}" + (" _(proposto)_" if "proposto" in c.sinalizacoes else "")
             for c in claims
+            if c.origem == "codigo"
         ]
-        partes = ["\n".join(linhas)]
+        partes = ([f"**Resumo:** {prosa}"] if prosa else []) + ["\n".join(linhas)]
         partes += [t.markdown() for t in tabelas]
         if any("proposto" in c.sinalizacoes for c in claims):
             partes.append(
@@ -463,11 +515,16 @@ class AgenteRespostas:
     async def _reemitir(
         self, entrada: EntradaCache, latencia: dict[str, float]
     ) -> AsyncIterator[AgentEvent]:
-        """Acerto de cache: a evidência vale (a chave inclui `versao_carga`); consumo é o atual."""
+        """Acerto de cache: a evidência vale (a chave inclui `versao_carga`); consumo é o atual.
+
+        Sem chamada nova ao LLM no acerto, o `usage` é zero (ADR 0002, seção 7): o consumo da
+        resposta original fica na auditoria da requisição de origem (`origin_request_id`).
+        """
         result = entrada.result.model_copy(
             update={
                 "cache": CacheInfo(hit=True, origin_request_id=entrada.request_id),
                 "latency_ms": dict(latencia),
+                "usage": UsageSummary(),
             }
         )
         async for evento in self._emitir(result):
@@ -481,7 +538,7 @@ class AgenteRespostas:
             pergunta,
             versao_carga=versao_carga,
             agent_version=AGENT_VERSION,
-            prompt_versions={},
+            prompt_versions=PROMPT_VERSIONS if self._gateway is not None else {},
             build=self._settings.git_commit,
         )
 
@@ -562,7 +619,7 @@ def _conferir_limite(
     conferencias = conferir(filtros, _linhas_mostradas(resultado, executadas))
     violadas = [c for c in conferencias if c.coluna is not None and c.violacoes]
     sem_coluna = [c for c in conferencias if c.coluna is None]
-    trechos = ", ".join(f"«{c.filtro.trecho}»" for c in conferencias)
+    trechos = ", ".join(f"“{c.filtro.trecho}”" for c in conferencias)
     if violadas:
         c = violadas[0]
         detalhe = (f"{len(c.violacoes)} linha(s) não atendem {c.filtro.trecho!r} "
@@ -577,6 +634,35 @@ def _conferir_limite(
     passo = VerificationStep(camada=1, regra="limite_da_pergunta", ok=True,
                              detalhe=f"todas as linhas atendem {trechos}")  # fmt: skip
     return passo, None
+
+
+_MARGEM_EMISSAO_S = 0.3  # tempo reservado para emitir a resposta depois da explicação
+
+
+def _explicacao_descartada() -> VerificationStep:
+    return VerificationStep(
+        camada=1, regra="explicacao", ok=True,
+        detalhe="explicação descartada: dado pessoal na prosa gerada",
+    )  # fmt: skip
+
+
+def _uso(usos: Sequence[Usage]) -> UsageSummary:
+    """Consumo das chamadas de LLM desta resposta, somado por modelo (custo None se sem preço)."""
+    por_modelo: dict[str, list[Usage]] = {}
+    for u in usos:
+        por_modelo.setdefault(u.model, []).append(u)
+    return UsageSummary.of(
+        ModelUsage(
+            model=modelo,
+            calls=sum(1 for u in lista if not u.cached),
+            input_tokens=sum(u.input_tokens for u in lista),
+            cached_input_tokens=sum(u.cached_input_tokens for u in lista),
+            output_tokens=sum(u.output_tokens for u in lista),
+            cost_usd=None if any(u.cost_usd is None for u in lista)
+            else sum(u.cost_usd or 0.0 for u in lista),
+        )
+        for modelo, lista in por_modelo.items()
+    )  # fmt: skip
 
 
 def _refs_usadas(resultado: ResultadoFerramenta) -> list[str]:

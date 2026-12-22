@@ -38,7 +38,7 @@ def test_app_responde_pelo_agente_real_e_ready_acusa_o_agente(
     result = final["result"]
     assert isinstance(result, dict)
     assert result["abstained"] is False
-    assert "«Imóvel» (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in result["answer"]
+    assert "“Imóvel” (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002." in result["answer"]
     assert result["agent_version"] != "stub-0"
     assert next(e["stage"] for e in eventos if e["type"] == "status") == "roteando"
     assert ready.json()["checks"]["agente"] == "ok"

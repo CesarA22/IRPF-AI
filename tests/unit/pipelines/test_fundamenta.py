@@ -84,3 +84,18 @@ def test_markdown_de_aprovacao() -> None:
     assert "- [ ] Aprovar  [ ] Rejeitar: **Q** (`rfb:q`, status `proposto`)" in texto
     assert "Sem vínculo: V14." in texto
     assert "sem validação do especialista" in texto
+
+
+def test_aceita_dispositivo_de_lei_com_urn_lexml() -> None:
+    c = Curadoria.model_validate(
+        {
+            "vinculos": [
+                _v(
+                    "V14",
+                    "urn:lex:br:federal:lei:2025-11-26;15270!art1_cpt",
+                    url="https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15270.htm",
+                )
+            ]
+        }
+    )
+    assert c.vinculos[0].verificacao == "V14"

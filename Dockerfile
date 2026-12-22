@@ -29,6 +29,9 @@ RUN groupadd --system --gid 10001 app \
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 # Prompts versionados (lidos de ./prompts relativo ao WORKDIR).
 COPY --chown=app:app prompts /app/prompts
+# Harness de evals (#16): roda dentro da api para alcançar o /v1/chat e o Postgres internos
+# (railway ssh ... sh -c "cd /app && python -m evals.run --alvo http --url http://127.0.0.1:$PORT").
+COPY --chown=app:app evals /app/evals
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

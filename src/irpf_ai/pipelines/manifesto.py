@@ -59,7 +59,9 @@ _REGRAS: list[tuple[Classificacao, re.Pattern[str]]] = [
     ("caso_interno", re.compile(r"\.(eml|msg)$|e-?mails?\b|(^|/)casos?([ _-]|/|$)")),
     (
         "fonte_normativa",
-        re.compile(r"(^|/)conhecimento/|treinamento|manual|roteiro|perguntas? e respostas|\blei\b"),
+        re.compile(
+            r"(^|/)(conhecimento|legislacao)/|treinamento|manual|roteiro|perguntas? e respostas|\blei\b"
+        ),
     ),
     ("documento_projeto", re.compile(r"proposta|arquitetura|grafos_de_conhecimento|nota tecnica")),
 ]

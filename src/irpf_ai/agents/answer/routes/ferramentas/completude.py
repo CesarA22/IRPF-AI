@@ -138,7 +138,7 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
             aceitos = [f"{nome} ({cod})" for cod, nome in pares(p["aceitos"])]
             fatos.append(
                 Fato(
-                    texto=f"No dossiê {dossie}, o item «{txt(p['item'])}» "
+                    texto=f"No dossiê {dossie}, o item “{txt(p['item'])}” "
                     f"({txt(p['tipo'])}) está sem documento do grupo {txt(p['grupo'])}; "
                     f"aceitos: {lista_pt(aceitos)}.",
                     citacoes=[c, *refs_linha],
