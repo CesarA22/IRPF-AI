@@ -35,6 +35,7 @@ from irpf_ai.agents.answer.routes.tools import (
     plural,
 )
 from irpf_ai.checks import complexidade
+from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE
 
 # ---------------------------------------------------------------------- tipos de ativo
 
@@ -43,17 +44,18 @@ class ParamsTipos(Params):
     natureza: Literal["ativo", "passivo"] | None = None
 
 
-CYPHER_TIPOS = """
+CYPHER_TIPOS = f"""
 MATCH (ti:TipoItem:Normativo)
 WHERE coalesce(ti.status, 'proposto') <> 'rejeitado'
   AND ($natureza IS NULL OR ti.natureza = $natureza)
 RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,
   coalesce(ti.status, 'proposto') AS status,
-  COLLECT {
+  COLLECT {{
     MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)
-          -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})
+          -[:POSSUI]->(i:ItemPatrimonial {{tipo_codigo: ti.codigo}})
+    WHERE {DOSSIE_EM_ANALISE} AND {ITEM_DO_DOSSIE}
     RETURN DISTINCT [d.id, i.id]
-  } AS usos
+  }} AS usos
 ORDER BY tipo_codigo
 """
 

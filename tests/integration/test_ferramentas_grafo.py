@@ -146,6 +146,8 @@ CREATE
      valor: 300000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
   (i4)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-4', data: date('2026-12-31'),
      valor: 80000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i6)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-6', data: date('2026-12-31'),
+     valor: 1000.0, moeda: 'USD', base: 'custo', fonte_dado: 'declaracao'}),
   (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
      ano_calendario: 2026}),
   (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
@@ -598,3 +600,59 @@ async def test_agente_responde_as_perguntas_da_demo_ponta_a_ponta(
     assert r.confidence >= settings.agent_confidence_threshold
     assert all(p.ok for p in r.verification)
     assert r.latency_ms["total"] < 8000
+
+
+# ------------------------------------------- 2 dossiês por pessoa (decisão do Maestro, ADR 0003)
+
+
+def _segundo_dossie_da_ana(status: str) -> tuple[str, str]:
+    """Ana (titular do CT-001, ano 2026) ganha o CT-009 do ano 2025, com um imóvel de 2025."""
+    aplicar = (
+        "MATCH (a:PessoaFisica:TesteFerramentas {id_pseudonimo: 'aaaa'}) "
+        "CREATE (d9:Dossie:Contribuinte:TesteFerramentas {id: 'CT-009', exercicio: 2026, "
+        f"ano_calendario: 2025, status: '{status}'}}), (a)-[:TITULAR_DE]->(d9), "
+        "(i9:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-9', tipo_codigo: 'TI-IMOVEL', "
+        "natureza: 'ativo', identificador: 'Terreno fictício', pais: 'BR'}), "
+        "(a)-[:POSSUI {percentual: 100.0}]->(i9), "
+        "(i9)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-9', "
+        "data: date('2025-12-31'), valor: 70000.0, moeda: 'BRL', base: 'custo', "
+        "fonte_dado: 'declaracao'})"
+    )
+    desfazer = "MATCH (n:TesteFerramentas) WHERE n.id IN ['CT-009', 'IT-9', 'SA-9'] DETACH DELETE n"
+    return aplicar, desfazer
+
+
+async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    """O item é da pessoa, mas pertence ao dossiê do ano dele: CT-001 não herda o IT-9."""
+    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("em_andamento")):
+        ct1 = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
+        ct9 = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
+        tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
+
+    assert [x["item_id"] for x in ct1.consultas[0].linhas] == ["IT-2", "IT-3", "IT-4"]
+    assert [(x["item_id"], x["grupo"]) for x in ct9.consultas[0].linhas] == [("IT-9", "G1")]
+    imovel = next(x for x in tipos.consultas[0].linhas if x["tipo_codigo"] == "TI-IMOVEL")
+    assert imovel["n_itens"] == 3
+    assert imovel["contribuintes"] == ["CT-001", "CT-002", "CT-009"]
+    por_dossie = {x["dossie"]: x["n_ativos_passivos"] for x in ranking.consultas[0].linhas}
+    assert por_dossie["CT-001"] == 4  # sem o IT-9, que é de 2025
+    assert por_dossie["CT-009"] == 1
+
+
+async def test_dossie_fora_de_analise_nao_entra_em_contagem_nem_ranking(
+    leitor: Leitor, neo4j_conn: Neo4jConn
+) -> None:
+    """Contagens e ranking só contam dossiês em análise; a pergunta direta continua valendo."""
+    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("referencia")):
+        tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
+        direto = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
+
+    imovel = next(x for x in tipos.consultas[0].linhas if x["tipo_codigo"] == "TI-IMOVEL")
+    assert imovel["n_itens"] == 2
+    assert imovel["contribuintes"] == ["CT-001", "CT-002"]
+    assert "CT-009" not in {x["dossie"] for x in ranking.consultas[0].linhas}
+    assert [x["item_id"] for x in direto.consultas[0].linhas] == ["IT-9"]
