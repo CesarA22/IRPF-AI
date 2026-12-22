@@ -35,8 +35,56 @@ test.describe("sessão", () => {
 
     await page.getByRole("button", { name: "Sair" }).click();
     await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(401);
     await page.goto("/");
     await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("sem JavaScript, o envio do login nunca põe a senha na URL", async ({ page }) => {
+    // O HTML chegou e os scripts não (rede lenta ou falha): a tela ainda não responde.
+    await page.route("**/_next/static/**/*.js", (rota) => rota.abort());
+    const urls: string[] = [];
+    page.on("request", (pedido) => urls.push(pedido.url()));
+
+    await page.goto("/login");
+    const formulario = page.locator("form");
+    await expect(formulario).toHaveAttribute("method", "post");
+    await expect(page.getByRole("button", { name: "Entrar" })).toBeDisabled();
+
+    // Com o botão desabilitado, o Enter no campo não envia nada.
+    await page.getByLabel("Usuário").fill(USUARIO_MOCK);
+    await page.getByLabel("Senha").fill(SENHA_MOCK);
+    await page.getByLabel("Senha").press("Enter");
+    await expect(page).toHaveURL(/\/login$/);
+
+    // Mesmo que algo force o envio nativo, os campos vão no corpo, e não na URL.
+    const envio = page.waitForRequest((pedido) => pedido.method() === "POST");
+    await formulario.evaluate((form: HTMLFormElement) => form.submit());
+    expect(new URL((await envio).url()).search).toBe("");
+    expect(urls.filter((url) => url.includes(SENHA_MOCK) || url.includes("senha="))).toEqual([]);
+  });
+
+  test("se a saída falha, o app avisa e não finge que saiu; a nova tentativa conclui", async ({ page }) => {
+    await entrar(page);
+    await page.route("**/api/v1/sessao", (rota) =>
+      rota.request().method() === "DELETE"
+        ? rota.fulfill({
+            status: 502,
+            json: { error: { code: "api_indisponivel", message: "API indisponível." } },
+          })
+        : rota.fallback(),
+    );
+
+    await page.getByRole("button", { name: "Sair" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Não foi possível sair" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(200);
+    expect(await violacoes(page)).toEqual([]);
+
+    await page.unroute("**/api/v1/sessao");
+    await page.getByRole("button", { name: "Tentar de novo" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(401);
   });
 
   test("sessão vencida no meio do uso leva ao login", async ({ page, context }) => {
@@ -120,6 +168,24 @@ test.describe("conversas", () => {
     await page.keyboard.press("Control+Shift+O");
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("textbox", { name: "Pergunta" })).toBeFocused();
+  });
+
+  test("alargar a janela com o menu aberto fecha a gaveta e a tela segue utilizável", async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.getByRole("button", { name: "Abrir menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible();
+
+    await page.setViewportSize({ width: 1330, height: 900 });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    await campo.click({ timeout: 5_000 });
+    await expect(campo).toBeFocused();
+    await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
+
+    // De volta à largura estreita, a gaveta não reabre sozinha.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(page.getByRole("button", { name: "Abrir menu" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("a barra lateral recolhe e a escolha vale depois de recarregar", async ({ page }) => {
