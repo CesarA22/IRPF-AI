@@ -80,6 +80,10 @@ class Resultado:
         }
 
     def atingiu_meta(self) -> bool:
+        """Sem amostra limpa de algum tipo avaliado, não há meta a declarar."""
+        tipos = set(self.por_grupo) | set(self.armadilhas)
+        if not tipos or any(not self.por_grupo.get(t) for t in tipos):
+            return False
         grupos_ok = all(p.taxa >= META for g in self.por_grupo.values() for p in g.values())
         armadilhas_ok = all(all(d.values()) for d in self.armadilhas.values())
         return grupos_ok and armadilhas_ok

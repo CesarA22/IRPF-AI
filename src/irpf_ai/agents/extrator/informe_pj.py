@@ -1,8 +1,8 @@
 """Comprovante de Rendimentos Pagos e de Imposto sobre a Renda Retido na Fonte (modelo da RFB).
 
 Layout conhecido: quadros numerados (1. Fonte pagadora, 2. Beneficiário, 3. Tributáveis,
-4. Isentos, 5. Tributação exclusiva...) e linhas ``01.`` a ``0n.`` com o valor no fim (ou na
-linha seguinte, quando o rótulo quebra). A posição no quadro identifica o campo; o rótulo
+4. Isentos, 5. Tributação exclusiva...) e linhas ``01.`` a ``0n.`` com o valor no fim (ou numa
+das seguintes, quando o rótulo quebra). A posição no quadro identifica o campo; o rótulo
 pode variar entre emissores.
 """
 
@@ -11,17 +11,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from irpf_ai.agents.extrator.leitura import (
-    CNPJ,
-    CPF_CRU,
-    TOKEN_CPF,
-    Linha,
-    campo,
-    digitos,
-    valor_da_linha,
-)
-from irpf_ai.agents.extrator.modelos import Extracao
-from irpf_ai.core.security import cnpj_valido
+from pydantic import BaseModel, ConfigDict
+
+from irpf_ai.agents.extrator.leitura import CNPJ, TOKEN_CPF, Linha, campo, digitos, valor_da_linha
+from irpf_ai.agents.extrator.modelos import Ano, Cnpj, Dinheiro, Extracao, Pseudonimo, Texto
 
 TIPO = "TD-INFORME-RENDIMENTOS-PJ"
 TITULO = re.compile(r"COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETID[OA]")
@@ -37,7 +30,9 @@ _QUADROS = {
     "7": "INFORMACOES COMPLEMENTARES",
     "8": "RESPONSAVEL PELAS INFORMACOES",
 }
-_ITEM = re.compile(r"^(\d{2})\s*[.\-)]?\s+\S")
+# "01." "01 -" "01)" "02.Contribuição": dois dígitos, separador (ou espaço) e texto. Nunca
+# dinheiro ("10,00", "10.000,00") nem data ("05/03/2025").
+_ITEM = re.compile(r"^(\d{2})(?:\s*[.\-)]\s*|\s+)(?=[^\d\s])")
 _ANO = re.compile(r"ANO[- ]CALENDARIO(?: DE)?:?\s*(\d{4})")
 _NOME_EMPRESARIAL = re.compile(r"NOME EMPRESARIAL:?\s*(.*)$", re.IGNORECASE)
 
@@ -52,10 +47,27 @@ CAMPOS: dict[tuple[str, str], str] = {
     ("5", "01"): "decimo_terceiro",
     ("5", "02"): "irrf_decimo_terceiro",
 }
-OBRIGATORIOS = ("ano_calendario", "fonte_cnpj", "beneficiario", "rendimentos_tributaveis",
-                "imposto_retido")  # fmt: skip
 NUMERICOS = tuple(CAMPOS.values())
 IDENTIFICACAO = ("ano_calendario", "fonte_cnpj", "beneficiario")
+
+
+class Esquema(BaseModel):
+    """Schema estrito: tipos exatos (Decimal, não int), formatos e obrigatórios."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    ano_calendario: Ano
+    fonte_cnpj: Cnpj
+    fonte_nome: Texto | None = None
+    beneficiario: Pseudonimo
+    rendimentos_tributaveis: Dinheiro
+    contribuicao_previdenciaria: Dinheiro | None = None
+    previdencia_complementar: Dinheiro | None = None
+    pensao_alimenticia: Dinheiro | None = None
+    imposto_retido: Dinheiro
+    lucros_dividendos: Dinheiro | None = None
+    decimo_terceiro: Dinheiro | None = None
+    irrf_decimo_terceiro: Dinheiro | None = None
 
 
 def _quadro(linha: Linha) -> str | None:
@@ -77,55 +89,37 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
         if (q := _quadro(linha)) is not None:
             atual = q
             continue
-        if "ano_calendario" not in ext.campos and (m := _ANO.search(linha.chave)):
-            ext.campos["ano_calendario"] = campo(int(m.group(1)), linha)
-        if (
-            atual in (None, "1")
-            and "fonte_cnpj" not in ext.campos
-            and (m := re.search(CNPJ, linha.texto))
-        ):
-            ext.campos["fonte_cnpj"] = campo(digitos(m.group(0)), linha)
-        if (
-            atual == "1"
-            and "fonte_nome" not in ext.campos
-            and (m := _NOME_EMPRESARIAL.search(linha.texto))
-        ):
+        if m := _ANO.search(linha.chave):
+            ext.registrar("ano_calendario", campo(int(m.group(1)), linha))
+        if atual in (None, "1") and (m := re.search(CNPJ, linha.texto)):
+            ext.registrar("fonte_cnpj", campo(digitos(m.group(0)), linha))
+        if atual == "1" and (m := _NOME_EMPRESARIAL.search(linha.texto)):
             nome, origem = m.group(1).strip(), linha
-            if not nome and i + 1 < len(ls) and _quadro(ls[i + 1]) is None:
+            if not nome and i + 1 < len(ls) and not _fronteira(ls[i + 1]):
                 i += 1
                 nome, origem = ls[i].texto, ls[i]
             if nome:
-                ext.campos["fonte_nome"] = campo(nome, origem)
-        if atual == "2" and "beneficiario" not in ext.campos:
-            if m := TOKEN_CPF.search(linha.texto):
-                ext.campos["beneficiario"] = campo(m.group(1), linha)
-            elif CPF_CRU.search(linha.texto) and "CPF" in linha.chave:
-                ext.revisar("CPF do beneficiário não pseudonimizado (dígito verificador inválido)")
+                ext.registrar("fonte_nome", campo(nome, origem))
+        if atual == "2" and (m := TOKEN_CPF.search(linha.texto)):
+            ext.registrar("beneficiario", campo(m.group(1), linha))
         if atual in ("3", "4", "5") and (m := _ITEM.match(linha.texto)):
             nome_campo = CAMPOS.get((atual, m.group(1)))
-            if nome_campo and nome_campo not in ext.campos:
-                achado = valor_da_linha(ls, i, _fronteira)
-                if achado is None:
-                    ext.revisar(f"{nome_campo}: valor não encontrado na linha")
-                else:
-                    ext.campos[nome_campo] = campo(achado[0], achado[1])
-                    i = ls.index(achado[1], i)
+            if nome_campo is None:
+                continue
+            achado = valor_da_linha(ls, i, _fronteira)
+            if achado is None:
+                ext.revisar(f"{nome_campo}: valor não encontrado na linha")
+            else:
+                ext.registrar(nome_campo, campo(achado[0], achado[1]))
+                i = ls.index(achado[1], i)
 
 
 def validar(ext: Extracao, ano_esperado: int | None) -> None:
-    """Conferências em código: identificadores, coerência dos valores e ano-calendário."""
-    for nome in OBRIGATORIOS:
-        if nome not in ext.campos:
-            ext.revisar(f"campo obrigatório ausente: {nome}")
-    cnpj = ext.valor("fonte_cnpj")
-    if isinstance(cnpj, str) and not cnpj_valido(cnpj):
-        ext.revisar("CNPJ da fonte pagadora com dígito verificador inválido")
+    """Coerência, em código (o schema já conferiu tipos, formatos e obrigatórios)."""
     ano = ext.valor("ano_calendario")
     if isinstance(ano, int) and ano_esperado is not None and ano != ano_esperado:
         ext.revisar("ano-calendário do documento diferente do informado na ingestão")
     valores = {n: ext.valor(n) for n in NUMERICOS}
-    if any(isinstance(v, Decimal) and v < 0 for v in valores.values()):
-        ext.revisar("valor negativo")
     pares = (("imposto_retido", "rendimentos_tributaveis"),
              ("irrf_decimo_terceiro", "decimo_terceiro"))  # fmt: skip
     for parcela, base in pares:

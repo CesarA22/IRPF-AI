@@ -99,8 +99,12 @@ def test_cnpj_de_outro_quadro_nao_vira_fonte_pagadora() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "ano_ingestao", "motivo"),
     [
-        ({"cnpj": CNPJ_FMT[:-1] + str((int(CNPJ_FMT[-1]) + 1) % 10)}, 2025, "CNPJ da fonte"),
-        ({"benef": "529.982.247-24"}, 2025, "CPF do beneficiário não pseudonimizado"),
+        (
+            {"cnpj": CNPJ_FMT[:-1] + str((int(CNPJ_FMT[-1]) + 1) % 10)},
+            2025,
+            "fonte_cnpj: tipo ou formato inválido",
+        ),
+        ({"benef": "529.982.247-24"}, 2025, "CPF em claro ou com dígito verificador inválido"),
         ({"irrf": "130.000,00"}, 2025, "imposto_retido maior que rendimentos_tributaveis"),
         ({"ano": 2024}, 2025, "ano-calendário do documento diferente"),
     ],
@@ -164,7 +168,7 @@ def test_darf_campos_e_juros_na_linha_seguinte() -> None:
     [
         ({"total": "1.220,00"}, "valor total diferente"),
         ({"periodo": "31/03/2024"}, "fora do ano-calendário"),
-        ({"contrib": "529.982.247-24"}, "CPF do contribuinte não pseudonimizado"),
+        ({"contrib": "529.982.247-24"}, "CPF em claro ou com dígito verificador inválido"),
     ],
 )
 def test_darf_duvidoso_vai_para_revisao(kwargs: dict[str, str], motivo: str) -> None:
@@ -197,3 +201,114 @@ def test_proposta_do_fallback_passa_pelas_mesmas_conferencias() -> None:
     assert ext.status == "revisao"
     assert "valor total diferente de principal + multa + juros" in ext.motivos
     assert "campo obrigatório ausente: contribuinte" in ext.motivos
+
+
+# ---------------------------------------------------- review 6456050631 do #96
+
+
+@pytest.mark.parametrize(
+    ("trocar", "por"),
+    [
+        ("05. Imposto sobre a renda retido na fonte 18.000,50",
+         "05. Imposto sobre a renda retido na fonte DOC52998224725 18.000,50"),
+        (f"CPF: {TOKEN} Nome", f"CPF: {TOKEN} 529.982.247-24 Nome"),
+    ],
+)  # fmt: skip
+def test_cpf_em_claro_em_qualquer_linha_vai_para_revisao_sem_campos(trocar: str, por: str) -> None:
+    paginas = [p.replace(trocar, por) for p in _informe()]
+    ext = extrair(_doc(paginas))
+    assert ext.status == "revisao"
+    assert ext.campos == {}  # nenhum valor ou trecho montado
+    assert ext.motivos == ["CPF em claro ou com dígito verificador inválido no documento"]
+
+
+def test_valor_inteiro_sem_milhar_e_sinal_preservado() -> None:
+    paginas = [p.replace("18.000,50", "18000,50") for p in _informe()]
+    assert extrair(_doc(paginas)).valor("imposto_retido") == Decimal("18000.50")
+    negativo = [p.replace("05. Imposto sobre a renda retido na fonte 18.000,50",
+                          "05. Imposto sobre a renda retido na fonte -R$ 18.000,50") for p in _informe()]  # fmt: skip
+    ext = extrair(_doc(negativo))
+    assert ext.status == "revisao"
+    assert "imposto_retido: valor negativo" in ext.motivos
+
+
+def test_darf_valores_sem_milhar_e_multa_negativa() -> None:
+    texto = _darf(total="1210,00").replace("1.000,00", "1000,00")
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert (ext.valor("valor_principal"), ext.valor("valor_total")) == (
+        Decimal("1000.00"),
+        Decimal("1210.00"),
+    )
+    negativa = _darf(total="790,00").replace(
+        "08 VALOR DA MULTA 200,00", "08 VALOR DA MULTA -200,00"
+    )
+    ext = extrair(_doc([negativa]))
+    assert ext.status == "revisao"
+    assert "multa: valor negativo" in ext.motivos
+
+
+def test_data_inexistente_vira_revisao_e_o_lote_continua() -> None:
+    ruim = extrair(_doc([_darf(periodo="31/02/2025")]))
+    assert ruim.status == "revisao"
+    assert "periodo_apuracao: data ilegível" in ruim.motivos
+    vencimento = extrair(_doc([_darf().replace("30/04/2025", "99/99/2025")]))
+    assert "data_vencimento: data ilegível" in vencimento.motivos
+    assert extrair(_doc([_darf()])).status == "ok"  # o próximo documento segue normal
+
+
+def test_marcador_sem_espaco_nao_empresta_o_valor_do_item_seguinte() -> None:
+    paginas = [p.replace("01. Total dos rendimentos (inclusive férias) 120.000,00",
+                         "01. Total dos rendimentos (inclusive férias)")
+                .replace("02. Contribuição", "02.Contribuição") for p in _informe()]  # fmt: skip
+    ext = extrair(_doc(paginas))
+    assert "rendimentos_tributaveis" not in ext.campos
+    assert ext.valor("contribuicao_previdenciaria") == Decimal("9000.00")
+    assert ext.status == "revisao"
+    darf_vazio = (
+        _darf()
+        .replace("07 VALOR DO PRINCIPAL 1.000,00", "07 VALOR DO PRINCIPAL")
+        .replace("08 VALOR DA MULTA", "08.VALOR DA MULTA")
+    )
+    ext = extrair(_doc([darf_vazio]))
+    assert "valor_principal" not in ext.campos
+    assert ext.valor("multa") == Decimal("200.00")
+    assert ext.status == "revisao"
+
+
+def test_repeticao_divergente_vai_para_revisao_e_via_identica_passa() -> None:
+    paginas = _informe()
+    paginas[0] += "\n05. Imposto sobre a renda retido na fonte 17.000,00"
+    ext = extrair(_doc(paginas))
+    assert "imposto_retido: ocorrências com valores diferentes" in ext.motivos
+    assert extrair(_doc([_darf(), _darf()])).status == "ok"  # duas vias iguais
+    outra = _darf(total="1.310,00").replace("1.000,00", "1.100,00")
+    ext = extrair(_doc([_darf(), outra]))
+    assert ext.status == "revisao"
+    assert "valor_principal: ocorrências com valores diferentes" in ext.motivos
+
+
+@pytest.mark.parametrize(
+    ("campos", "motivo"),
+    [
+        ({"valor_principal": 100, "valor_total": 999}, "valor_principal: tipo ou formato inválido"),
+        ({"periodo_apuracao": "31/03/2024"}, "periodo_apuracao: tipo ou formato inválido"),
+        ({"contribuinte": "52998224725"}, "contribuinte: CPF em claro no trecho ou no valor"),
+    ],
+)
+def test_proposta_fora_do_schema_vai_para_revisao_sem_ecoar(
+    campos: dict[str, object], motivo: str
+) -> None:
+    from irpf_ai.agents.extrator.modelos import Campo
+
+    def llm(doc: DocumentoEntrada) -> Extracao:
+        e = Extracao(doc.id, "TD-DARF")
+        for nome, valor in campos.items():
+            e.campos[nome] = Campo(valor, 1, "proposta do LLM", 0.95)  # type: ignore[arg-type]
+        return e
+
+    ext = extrair(_doc(["Extrato qualquer"]), fallback=llm)
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos
+    assert not set(campos) & set(ext.campos)  # o inválido sai da extração
+    assert all("529" not in m and "999" not in m for m in ext.motivos)

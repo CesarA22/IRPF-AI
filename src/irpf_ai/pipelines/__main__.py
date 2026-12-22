@@ -208,7 +208,7 @@ def _parser() -> argparse.ArgumentParser:
         parents=[comum],
         help="mede o Extrator (#91) em documentos SINTÉTICOS com gabarito; não toca banco",
     )
-    ea.add_argument("--n", type=int, default=30, help="documentos limpos por tipo")
+    ea.add_argument("--n", type=_positivo, default=30, help="documentos limpos por tipo (≥ 1)")
     ea.add_argument("--semente", type=int, default=7)
     ea.add_argument("--ano", type=int, default=2025)
     ea.add_argument("--saida", type=Path, default=None, help="padrão: data/cache/")
@@ -429,6 +429,13 @@ def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(texto, encoding="utf-8")
     return {"relatorio": str(destino)}
+
+
+def _positivo(valor: str) -> int:
+    n = int(valor)
+    if n < 1:
+        raise argparse.ArgumentTypeError("precisa ser 1 ou mais")
+    return n
 
 
 def _tamanho_chunk(valor: str) -> int:

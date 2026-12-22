@@ -141,6 +141,24 @@ def contem_cpf(texto: str) -> bool:
     )
 
 
+_TOKEN_PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]{64}>")
+_CPF_CANONICO = re.compile(r"(?<![0-9])[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}(?![0-9])")
+_ONZE_DIGITOS = re.compile(r"(?<![0-9])[0-9]{11}(?![0-9])")
+
+
+def resta_cpf_em_claro(texto: str) -> bool:
+    """Sobrou CPF em texto já pseudonimizado? Os tokens ``<cpf:HEX64>`` saem antes (o
+    hexadecimal não é CPF). Conta o formato canônico mesmo com DV inválido, qualquer variante
+    de ``contem_cpf`` e 11 dígitos com fronteira só numérica e DV válido (encostados em
+    letras, que a fronteira alfanumérica de ``contem_cpf`` deixa passar)."""
+    resto = _ascii(_TOKEN_PSEUDONIMO.sub(" ", texto))
+    return (
+        bool(_CPF_CANONICO.search(resto))
+        or contem_cpf(resto)
+        or any(cpf_valido(x) for x in _ONZE_DIGITOS.findall(resto))
+    )
+
+
 def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     """Troca cada CPF válido do texto por `<cpf:HEX64>` (HEX64 = `pseudonimizar_cpf`).
 

@@ -11,13 +11,15 @@ from decimal import Decimal
 
 from irpf_ai.agents.extrator.modelos import Campo, DocumentoEntrada
 
-DINHEIRO = r"-?\d{1,3}(?:\.\d{3})*,\d{2}"
+# Valor monetário inteiro: com separador de milhar ("18.000,50") ou sem ("18000,50").
+NUMERO = r"(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}"
+DINHEIRO = rf"-?{NUMERO}"
 CNPJ = r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"
 DATA = r"\d{2}/\d{2}/\d{4}"
 TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
-# CPF que a ingestão NÃO trocou (DV inválido) ainda aparece em dígitos: vai para revisão.
-CPF_CRU = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
-_VALOR_FINAL = re.compile(rf"(?:R\$\s*)?({DINHEIRO})\s*$")
+# Fronteira à esquerda: o valor nunca começa no meio de outro número ("18000,50" não vira
+# "0,50"). O sinal pode vir antes do "R$" ("-R$ 18.000,50") ou colado no número.
+_VALOR_FINAL = re.compile(rf"(?<![\d.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
 
 
 @dataclass(frozen=True)
@@ -44,13 +46,18 @@ def linhas(doc: DocumentoEntrada) -> list[Linha]:
     return saida
 
 
-def dinheiro(texto: str) -> Decimal:
-    return Decimal(texto.replace(".", "").replace(",", "."))
+def dinheiro(texto: str, negativo: bool = False) -> Decimal:
+    valor = Decimal(texto.replace(".", "").replace(",", "."))
+    return -abs(valor) if negativo else valor
 
 
-def data_br(texto: str) -> date:
-    d, m, a = (int(x) for x in texto.split("/"))
-    return date(a, m, d)
+def data_br(texto: str) -> date | None:
+    """``dd/mm/aaaa`` → data; ``None`` se não existir (31/02): o chamador manda à revisão."""
+    try:
+        d, m, a = (int(x) for x in texto.split("/"))
+        return date(a, m, d)
+    except ValueError:
+        return None
 
 
 def valor_da_linha(
@@ -63,7 +70,7 @@ def valor_da_linha(
         if j > i and parar(ls[j]):
             return None
         if m := _VALOR_FINAL.search(ls[j].texto):
-            return dinheiro(m.group(1)), ls[j]
+            return dinheiro(m.group(2), negativo=m.group(1) is not None), ls[j]
     return None
 
 

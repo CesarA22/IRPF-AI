@@ -63,3 +63,14 @@ def test_cli_extrator_avaliar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     resultado = json.loads("".join(saida))
     assert resultado["atingiu_meta"] is True
     assert (tmp_path / "cache" / "avaliacao-extrator.md").exists()
+
+
+def test_sem_amostra_limpa_nao_ha_meta_e_cli_recusa_n_menor_que_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from irpf_ai.pipelines import __main__ as cli
+
+    assert avaliar(lote(0)).atingiu_meta() is False  # só armadilhas: nada a declarar
+    for n in ("0", "-1"):
+        with pytest.raises(SystemExit):
+            cli.main(["extrator-avaliar", "--n", n, "--data-dir", str(tmp_path)])

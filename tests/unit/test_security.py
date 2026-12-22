@@ -16,6 +16,7 @@ from irpf_ai.core.security import (
     parece_documento,
     pseudonimizar_cpf,
     pseudonimizar_texto,
+    resta_cpf_em_claro,
 )
 
 CHAVE = SecretStr("chave-de-teste-com-pelo-menos-32-caracteres")
@@ -272,3 +273,18 @@ def test_hash_e_ids_comuns_ficam_intactos(texto: str) -> None:
 )
 def test_contem_cpf_reconhece_variantes_com_dv_valido(texto: str, esperado: bool) -> None:
     assert contem_cpf(texto) is esperado
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("titular <cpf:" + "01" * 32 + ">", False),  # o hexadecimal do token não é CPF
+        ("DOC52998224725 valor", True),  # encostado em letras
+        ("CPF 529.982.247-24", True),  # canônico com DV inválido também conta
+        ("CPF 529 982 247 25", True),
+        ("CNPJ 11.222.333/0001-81 e 11222333000181", False),
+        ("contrato 12345678901", False),
+    ],
+)
+def test_resta_cpf_em_claro(texto: str, esperado: bool) -> None:
+    assert resta_cpf_em_claro(texto) is esperado
