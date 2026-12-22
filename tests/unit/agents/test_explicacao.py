@@ -235,7 +235,7 @@ async def test_acerto_de_cache_nao_repete_o_consumo(settings: Settings) -> None:
     assert len(fake.calls) == 2
 
 
-async def test_sem_credito_responde_com_os_fatos_e_nao_grava_cache(settings: Settings) -> None:
+async def test_sem_credito_responde_com_os_fatos_e_grava_marcado(settings: Settings) -> None:
     redis = RedisFalso()
     fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
     ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
@@ -247,7 +247,8 @@ async def test_sem_credito_responde_com_os_fatos_e_nao_grava_cache(settings: Set
     assert all(c.origem == "codigo" for c in r.claims)
     passo = next(p for p in r.verification if p.regra == "explicacao")
     assert "serviço de IA indisponível" in (passo.detalhe or "")
-    assert redis.dados == {}  # quando o LLM voltar, a pergunta ganha a explicação
+    [gravado] = redis.dados.values()
+    assert json.loads(gravado)["explicacao_omitida"] is True  # recalculada quando o LLM voltar
 
 
 async def test_frase_reprovada_pelo_juiz_vai_para_o_cache(settings: Settings) -> None:
@@ -316,3 +317,106 @@ async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Setti
     assert "**Resumo:**" not in r.answer
     assert len(fake.calls) == 1  # reprovada na camada 1: o juiz nem é chamado
     assert all("1 lugar" not in v.decode() for v in redis.dados.values())
+
+
+# --------------------------------------------- disjuntor e EXPLICACAO_LLM (prioridade da demo)
+
+
+class Relogio:
+    def __init__(self) -> None:
+        self.agora = 1000.0
+
+    def __call__(self) -> float:
+        return self.agora
+
+
+def _req(relogio: Relogio, rid: str = "r1") -> Any:
+    from irpf_ai.agents.contract import AnswerRequest
+
+    return AnswerRequest(question=PERGUNTA_DEMO, request_id=rid, deadline=relogio() + 8.0)
+
+
+PERGUNTA_DEMO = "Quais tipos de ativo existem e quais contribuintes os usam?"
+JUIZ_SUSTENTADA = {"vereditos": [{"indice": 0, "veredito": "sustentada"}]}
+
+
+def _gerada_ok() -> ExplicacaoGerada:
+    return ExplicacaoGerada(
+        afirmacoes=[AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê, o CT-001.", fatos=[2])],
+        abstencao=None,
+    )
+
+
+async def test_cota_esgotada_abre_o_disjuntor_e_a_proxima_nao_chama_o_gateway(
+    settings: Settings,
+) -> None:
+    relogio = Relogio()
+    fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
+    ag = _agente(settings, fake, relogio=relogio)
+
+    resultado(await rodar(ag, _req(relogio, "r1")))
+    segunda = resultado(await rodar(ag, _req(relogio, "r2")))
+
+    assert len(fake.calls) == 1  # a 2ª resposta nem tenta
+    assert not segunda.abstained
+    assert any("em pausa" in (p.detalhe or "") for p in segunda.verification)
+    assert segunda.usage.calls == 0
+
+    relogio.agora += settings.explicacao_disjuntor_s + 1  # passada a pausa, tenta de novo
+    resultado(await rodar(ag, _req(relogio, "r3")))
+    assert len(fake.calls) == 2
+
+
+async def test_resposta_marcada_e_servida_com_o_disjuntor_aberto_e_refeita_depois(
+    settings: Settings,
+) -> None:
+    relogio = Relogio()
+    sem_credito = {"ativo": True}
+
+    def explicacao(_: Any) -> Any:
+        if sem_credito["ativo"]:
+            raise LLMQuotaError("sem crédito")
+        return _gerada_ok()
+
+    fake = FakeLLMGateway({"agente.explicacao": explicacao, "agente.juiz": JUIZ_SUSTENTADA})
+    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(RedisFalso(), ttl_s=600))
+
+    resultado(await rodar(ag, _req(relogio, "r1")))
+    await ag.aguardar_segundo_plano()
+    enquanto_fora = resultado(await rodar(ag, _req(relogio, "r2")))
+    assert enquanto_fora.cache.hit  # disjuntor aberto: serve a resposta só com os fatos
+
+    sem_credito["ativo"] = False
+    relogio.agora += settings.explicacao_disjuntor_s + 1
+    depois = resultado(await rodar(ag, _req(relogio, "r3")))
+    assert not depois.cache.hit  # o LLM voltou: recalcula e ganha a explicação
+    assert depois.claims[0].origem == "llm"
+
+
+async def test_falhas_seguidas_do_provedor_abrem_e_recusa_nao_conta(settings: Settings) -> None:
+    from irpf_ai.agents.answer.disjuntor import Disjuntor
+    from irpf_ai.llm import LLMRefusalError, LLMSchemaError, LLMTimeoutError
+
+    relogio = Relogio()
+    d = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
+    for erro in (LLMTimeoutError, LLMSchemaError, LLMTimeoutError, LLMRefusalError):
+        d.registrar_falha(erro)
+    assert not d.aberto()  # 2 do provedor; esquema e recusa não contam
+    d.registrar_falha(LLMTimeoutError)
+    assert d.aberto()
+    relogio.agora += 61
+    assert not d.aberto()
+    d.registrar_sucesso()
+    d.registrar_falha(LLMTimeoutError)
+    assert not d.aberto()  # o sucesso zerou a sequência
+
+
+async def test_explicacao_llm_off_nunca_chama_o_gateway(settings: Settings) -> None:
+    desligada = settings.model_copy(update={"explicacao_llm": "off"})
+    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+
+    r = resultado(await rodar(_agente(desligada, fake), requisicao()))
+
+    assert fake.calls == []
+    assert all(c.origem == "codigo" for c in r.claims)
+    assert r.prompt_versions == {}

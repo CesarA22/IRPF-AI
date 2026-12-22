@@ -74,6 +74,6 @@ def test_explicacao_so_liga_com_a_openai_configurada(settings: Settings) -> None
     with TestClient(create_app(com_openai)) as client:
         assert isinstance(client.app.state.answer_agent._gateway, OpenAIGateway)  # type: ignore[attr-defined]
 
-    desligada = com_openai.model_copy(update={"agent_explicacao": False})
+    desligada = com_openai.model_copy(update={"explicacao_llm": "off"})
     with TestClient(create_app(desligada)) as client:
         assert client.app.state.answer_agent._gateway is None  # type: ignore[attr-defined]
