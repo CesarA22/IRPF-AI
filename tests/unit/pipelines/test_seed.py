@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from irpf_ai.pipelines.carga import No, validar
 from irpf_ai.pipelines.seed import (
     DIR_PADRAO,
+    FONTE_DA_PASTA,
     Seed,
     carregar_pastas,
     carregar_seed,
@@ -89,6 +90,11 @@ def test_pasta_privada_entra_so_no_grafo(seed: Seed, tmp_path: Path) -> None:
     nos, _ = grafo(seed, pastas)
     escritura = next(n for n in nos if n.chave == "TD-ESCRITURA")
     assert escritura.props["pasta"] == "5.9"
+    # a pasta cita a Fonte de onde veio: o manual interno do escritório (seed público)
+    assert escritura.props["pasta_fonte"] == FONTE_DA_PASTA == "cp:manual-interno"
+    assert any(n.label == "Fonte" and n.chave == FONTE_DA_PASTA for n in nos)
+    sem_pasta = next(n for n in nos if n.chave == "TD-DARF")
+    assert "pasta_fonte" not in sem_pasta.props
     plano = plano_seed(seed, "development", pastas)
     assert plano["versao_carga"] != plano_seed(seed, "development")["versao_carga"]
     assert all("pasta" not in t.model_dump() for t in seed.tipos_documento)
