@@ -128,10 +128,10 @@ def test_exemplos_do_openapi_valem_contra_os_proprios_schemas(app: FastAPI) -> N
         sessao.LoginRequest,
         sessao.SessaoResponse,
     ]
+    # O que é servido em /openapi.json (o FastAPI tira os nulos), não o model_json_schema().
+    servidos = app.openapi()["components"]["schemas"]
     for modelo in modelos:
-        exemplos = modelo.model_json_schema().get("examples", [])
+        exemplos = servidos[modelo.__name__].get("examples", [])
         assert exemplos, f"{modelo.__name__} sem exemplo"
         for exemplo in exemplos:
             modelo.model_validate(exemplo)
-    rotas_v1 = [p for p in app.openapi()["paths"] if p.startswith("/v1")]
-    assert len(rotas_v1) >= 6

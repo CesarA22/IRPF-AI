@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from irpf_ai.agents.contract import Citation, ClaimOut, Tabela, VerificationStep
 from irpf_ai.api.deps import get_app_settings, get_db
 from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.api.session import (
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
@@ -60,6 +61,10 @@ class ConversaItem(ConversaResumo):
     )
 
 
+# Fictício e de baixa entropia (o gitleaks lê o histórico); 43 caracteres, como os reais.
+TOKEN_EXEMPLO = "exemplo-de-token-do-link-publico-nao-real--"  # noqa: S105 (fictício)
+# Sem None nos exemplos: o FastAPI tira os nulos do /openapi.json servido, e um campo
+# obrigatório sumiria do exemplo que o Vitral usa.
 _ITEM_EXEMPLO: JsonDict = {
     "id": "6f1c2a9e4b7d4c0e9a3f5b8d2e1c7a4f",
     "titulo": "Ativos no exterior do titular",
@@ -77,7 +82,7 @@ class ListaConversas(BaseModel):
             "examples": [
                 {
                     "itens": [{**_ITEM_EXEMPLO, "trecho": "...contas no exterior em 31/12..."}],
-                    "proximo_cursor": None,
+                    "proximo_cursor": "exemplo-de-cursor-opaco",
                 }
             ]
         }
@@ -139,7 +144,10 @@ class ConversaDetalhe(ConversaResumo):
                             "confianca": 0.92,
                         },
                     ],
-                    "compartilhamento": None,
+                    "compartilhamento": {
+                        "token": TOKEN_EXEMPLO,
+                        "criado_em": "2026-12-22T13:12:00Z",
+                    },
                 }
             ]
         }
@@ -313,7 +321,7 @@ class LinkCompartilhado(BaseModel):
         json_schema_extra={
             "examples": [
                 {
-                    "token": "exemplo-de-token-nao-real",
+                    "token": TOKEN_EXEMPLO,
                     "criado_em": "2026-12-22T13:12:00Z",
                 }
             ]
@@ -335,7 +343,7 @@ async def compartilhar(
 ) -> LinkCompartilhado:
     """Um link ativo por conversa; repetir devolve o mesmo. O conteúdo fica congelado no
     momento do compartilhar: para atualizar, revogar e compartilhar de novo."""
-    link = await repo.compartilhar(db, conversa_id)
+    link = await repo.compartilhar(db, conversa_id, snapshot_publico)
     if link is None:
         raise _nao_encontrada()
     return LinkCompartilhado(token=link.token, criado_em=link.criado_em)

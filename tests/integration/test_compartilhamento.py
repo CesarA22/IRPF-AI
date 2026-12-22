@@ -26,13 +26,16 @@ pytestmark = pytest.mark.integration
 
 CPF = "529.982.247-25"
 REF = "Documento:abc"
+NOME, EMAIL, FONE = "Mariana Lopes", "mariana@exemplo.invalid", "(11) 98765-4321"
+ID_PESSOA = "a1" * 32  # id_pseudonimo sintético
+REF_PESSOA = f"PessoaFisica:{ID_PESSOA}"
 
 
 class _Agente:
     async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
         yield DoneEvent(
             result=AnswerResult(
-                answer=f"O informe do titular {CPF} foi encontrado.",
+                answer=f"O informe de Mariana, titular {CPF}, foi encontrado. Contato: {EMAIL}.",
                 claims=[
                     ClaimOut(
                         texto="Informe encontrado.",
@@ -41,7 +44,10 @@ class _Agente:
                         origem="codigo",
                     )
                 ],
-                citations=[Citation(ref=REF, label="Documento", texto=f"Titular {CPF}, 2025")],
+                citations=[
+                    Citation(ref=REF, label="Documento", texto=f"Titular {CPF}, 2025, {EMAIL}"),
+                    Citation(ref=REF_PESSOA, label="PessoaFisica", texto="Lopes"),
+                ],
                 confidence=0.9,
                 agent_version="teste",
                 route=["ferramenta"],
@@ -79,13 +85,15 @@ def _publico(app: FastAPI, cliente: TestClient, token: str) -> Any:
 
 
 def _conversa(logado: TestClient) -> str:
-    resposta = logado.post("/v1/chat", json={"question": f"cadê o informe do {CPF}?"})
+    pergunta = f"cadê o informe da {NOME} ({CPF}), {EMAIL}, {FONE}?"
+    resposta = logado.post("/v1/chat", json={"question": pergunta})
     conversa: str = resposta.headers["x-conversation-id"]
     return conversa
 
 
 def test_link_publico_congelado_sem_cpf_e_sem_internos(app: FastAPI, logado: TestClient) -> None:
     conversa = _conversa(logado)
+    logado.patch(f"/v1/conversas/{conversa}", json={"titulo": f"IR da {NOME}, {EMAIL}"})
 
     link = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()
     de_novo = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()
@@ -100,13 +108,38 @@ def test_link_publico_congelado_sem_cpf_e_sem_internos(app: FastAPI, logado: Tes
     corpo = publico.json()
     assert [m["papel"] for m in corpo["mensagens"]] == ["user", "assistant"]  # congelado
     texto = publico.text
-    for proibido in (CPF, "52998224725", "<cpf:", "request_id", "cypher", "usage", "verification"):
-        assert proibido not in texto
-    assert "[CPF]" in corpo["mensagens"][1]["conteudo"]
+    proibidos = (CPF, "52998224725", "<cpf:", ID_PESSOA, "Mariana", "Lopes", EMAIL, "98765")
+    for proibido in (*proibidos, "request_id", "cypher", "usage", "verification"):
+        assert proibido not in texto, proibido
+    assert corpo["titulo"] == "Informe"  # o manual tinha nome: sai o título de regra
+    assert corpo["mensagens"][0] | {"criada_em": None} == {
+        "papel": "user",
+        "conteudo": "Pergunta sobre informe",
+        "resumida": True,
+        "criada_em": None,
+        "citacoes": [],
+    }
+    assert corpo["mensagens"][1]["conteudo"] == (
+        "O informe de [nome], titular [CPF], foi encontrado. Contato: [e-mail]."
+    )
     assert corpo["mensagens"][1]["citacoes"] == [
-        {"ref": REF, "label": "Documento", "texto": "Titular [CPF], 2025", "status": None}
+        {
+            "ref": REF,
+            "label": "Documento",
+            "texto": "Titular [CPF], 2025, [e-mail]",
+            "status": None,
+        },
+        {
+            "ref": "PessoaFisica:pessoa-2",  # pessoa-1 é o CPF da pergunta; esta é outra pessoa
+            "label": "PessoaFisica",
+            "texto": "[nome]",
+            "status": None,
+        },
     ]
     detalhe = logado.get(f"/v1/conversas/{conversa}").json()
+    # A conversa privada não muda: o título manual e a pergunta original continuam lá.
+    assert detalhe["titulo"].startswith("IR da Mariana")
+    assert NOME in detalhe["mensagens"][0]["conteudo"]
     assert detalhe["compartilhada"] is True
     assert detalhe["compartilhamento"]["token"] == link["token"]
 

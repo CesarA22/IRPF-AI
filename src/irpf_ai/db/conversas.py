@@ -10,9 +10,9 @@
 import base64
 import binascii
 import json
-import re
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -525,39 +525,9 @@ class PostgresConversas:
 
 # ----------------------------------------------------------------- compartilhamento (#59)
 
-_PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>")
-CPF_PUBLICO = "[CPF]"
-
-
-def _publico(texto: str | None) -> str | None:
-    """No link público nem o pseudônimo aparece: `<cpf:...>` vira `[CPF]`."""
-    return _PSEUDONIMO.sub(CPF_PUBLICO, texto) if texto is not None else None
-
-
-def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
-    """O que o link público mostra: título, papel, conteúdo, data e as citações (ref, label,
-    texto, status). Sem custo, Cypher, verificação, request_id nem ids internos."""
-    mensagens_publicas = []
-    for linha in linhas:
-        resultado = linha.get("resultado") or {}
-        citacoes = [
-            {
-                "ref": c.get("ref"),
-                "label": c.get("label"),
-                "texto": _publico(c.get("texto")),
-                "status": c.get("status"),
-            }
-            for c in resultado.get("citations", [])
-        ]
-        mensagens_publicas.append(
-            {
-                "papel": linha["papel"],
-                "conteudo": _publico(linha["conteudo"]),
-                "criada_em": linha["criada_em"].isoformat(),
-                "citacoes": citacoes,
-            }
-        )
-    return {"titulo": _publico(titulo), "mensagens": mensagens_publicas}
+# Monta o snapshot público a partir do título e das mensagens (a política de texto público
+# fica em `irpf_ai.api.publico`; o repositório não decide o que é seguro mostrar).
+MontarSnapshot = Callable[[str, list[dict[str, Any]]], dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,7 +536,9 @@ class Link:
     criado_em: datetime
 
 
-async def compartilhar(engine: AsyncEngine, conversa_id: str) -> Link | None:
+async def compartilhar(
+    engine: AsyncEngine, conversa_id: str, montar: MontarSnapshot
+) -> Link | None:
     """Um link ativo por conversa: devolve o existente ou cria um com o snapshot CONGELADO
     agora (mensagens novas não aparecem; para atualizar, revogar e compartilhar de novo)."""
     async with engine.begin() as conn:
@@ -599,7 +571,7 @@ async def compartilhar(engine: AsyncEngine, conversa_id: str) -> Link | None:
             .where(or_(mensagens.c.papel == "assistant", mensagens.c.estado == "respondida"))
             .order_by(mensagens.c.id)
         )
-        snapshot = snapshot_publico(conversa.titulo, [dict(m._mapping) for m in linhas])
+        snapshot = montar(conversa.titulo, [dict(m._mapping) for m in linhas])
         criado = (
             await conn.execute(
                 insert(compartilhamentos)

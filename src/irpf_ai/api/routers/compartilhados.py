@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.api.deps import get_db
@@ -33,6 +33,13 @@ class CitacaoPublica(BaseModel):
 class MensagemPublica(BaseModel):
     papel: Literal["user", "assistant"]
     conteudo: str
+    resumida: bool = Field(
+        default=False,
+        description=(
+            "Pergunta do usuário: no link público sai só a versão segura (termos de assunto e "
+            "códigos) ou a indicação de omitida, nunca o texto digitado."
+        ),
+    )
     criada_em: datetime
     citacoes: list[CitacaoPublica]
 
@@ -47,7 +54,8 @@ class Compartilhado(BaseModel):
                     "mensagens": [
                         {
                             "papel": "user",
-                            "conteudo": "Quais ativos no exterior o titular [CPF] declarou?",
+                            "conteudo": "Pergunta sobre ativos, exterior",
+                            "resumida": True,
                             "criada_em": "2026-12-22T13:05:00Z",
                             "citacoes": [],
                         },
@@ -59,7 +67,7 @@ class Compartilhado(BaseModel):
                                 {
                                     "ref": "TipoItem:06-01",
                                     "label": "TipoItem",
-                                    "texto": None,
+                                    "texto": "Conta corrente no exterior",
                                     "status": "aprovado",
                                 }
                             ],
