@@ -402,3 +402,135 @@ def test_chave_de_proposta_nunca_vai_para_os_motivos() -> None:
     assert "52998224725" not in texto
     assert "ABC123" not in texto
     assert "campo extra" in texto
+
+
+# --------------------------------------------------------- informe financeiro
+
+
+def _financeiro(total_atual: str = "57.345,67", cnpj: str = CNPJ_FMT) -> str:
+    return "\n".join([
+        "INFORME DE RENDIMENTOS FINANCEIROS",
+        "Ano-calendário: 2025",
+        f"Instituição: Banco Sintético S.A. CNPJ: {cnpj}",
+        f"Cliente: Titular Sintético CPF: {TOKEN}",
+        "1 - SALDOS EM 31/12 (BENS E DIREITOS)",
+        "Produto Saldo em 31/12/2024 Saldo em 31/12/2025",
+        "Conta corrente 1.234,56 2.345,67",
+        "Poupança R$ 10.000,00 R$ 10.000,00",
+        "CDB 40.000,00 45.000,00",
+        f"Total 51.234,56 {total_atual}",
+        "2 - RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
+        "Rendimentos de poupança 500,00",
+        "Total 500,00",
+        "3 - RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA/DEFINITIVA",
+        "Rendimento líquido de aplicações financeiras 4.250,00",
+        "Imposto de renda retido na fonte 750,00",
+    ])  # fmt: skip
+
+
+def test_informe_financeiro_saldos_por_produto_sem_acento_na_chave() -> None:
+    ext = extrair(_doc([_financeiro()]))
+    assert (ext.tipo_codigo, ext.status) == ("TD-INFORME-FINANCEIRO", "ok"), ext.motivos
+    assert ext.valor("saldo:poupanca:atual") == Decimal("10000.00")  # "Poupança" → poupanca
+    assert ext.valor("saldo:conta_corrente:anterior") == Decimal("1234.56")
+    assert ext.valor("saldo:cdb:atual") == Decimal("45000.00")
+    assert ext.valor("rendimentos_isentos") == Decimal("500.00")
+    assert ext.valor("rendimentos_exclusivos") == Decimal("4250.00")
+    assert ext.campos["rendimentos_exclusivos"].trecho.startswith("Rendimento líquido")
+    assert ext.valor("irrf") == Decimal("750.00")
+    assert ext.valor("beneficiario") == "ab" * 32
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "motivo"),
+    [
+        ({"total_atual": "57.445,67"}, "soma dos produtos difere do total impresso"),
+        (
+            {"cnpj": CNPJ_FMT[:-1] + str((int(CNPJ_FMT[-1]) + 1) % 10)},
+            "fonte_cnpj: tipo ou formato inválido",
+        ),
+    ],
+)
+def test_informe_financeiro_duvidoso_vai_para_revisao(kwargs: dict[str, str], motivo: str) -> None:
+    ext = extrair(_doc([_financeiro(**kwargs)]))
+    assert ext.status == "revisao"
+    assert any(motivo in m for m in ext.motivos), ext.motivos
+
+
+# ----------------------------------------------------------------------- recibo
+
+TOKEN_PAG = "<cpf:" + "01" * 32 + ">"  # hexadecimal com dígitos: não pode parecer CPF cru
+TOKEN_PAC = "<cpf:" + "cd" * 32 + ">"
+TOKEN_PRE = "<cpf:" + "ef" * 32 + ">"
+
+
+def test_recibo_de_profissional_pessoa_fisica() -> None:
+    texto = "\n".join([
+        "RECIBO",
+        f"Recebi de Pagador Sintético, CPF {TOKEN_PAG}, a importância de",
+        f"R$ 1.200,00, referente a consulta médica, em favor do paciente Paciente Sintético, CPF {TOKEN_PAC}.",
+        "São Paulo, 10/03/2025.",
+        f"Dra. Prestadora Sintética - CRM 12345/SP - CPF {TOKEN_PRE}",
+    ])  # fmt: skip
+    ext = extrair(_doc([texto]))
+    assert (ext.tipo_codigo, ext.status) == ("TD-RECIBO-DESPESA-DEDUTIVEL", "ok"), ext.motivos
+    assert ext.valor("pagador") == "01" * 32
+    assert ext.valor("beneficiario") == "cd" * 32
+    assert ext.valor("prestador") == "ef" * 32
+    assert ext.valor("valor") == Decimal("1200.00")
+    assert ext.valor("data") == date(2025, 3, 10)
+    assert ext.valor("natureza") == "saude"
+    assert ext.campos["valor"].trecho.startswith("R$ 1.200,00")
+
+
+def test_recibo_de_escola_e_beneficiario_igual_ao_pagador() -> None:
+    texto = "\n".join([
+        "RECIBO DE MENSALIDADE",
+        f"Escola Sintética Ltda. - CNPJ {CNPJ_FMT}",
+        f"Recebemos de Responsável Sintético, CPF {TOKEN_PAG}, a quantia de",
+        "R$ 2.300,00 referente à mensalidade escolar de março.",
+        "Data do pagamento: 05/03/2025",
+    ])  # fmt: skip
+    ext = extrair(_doc([texto]))
+    assert ext.status == "ok", ext.motivos
+    assert (ext.valor("prestador"), ext.valor("natureza")) == (CNPJ, "instrucao")
+    assert ext.valor("beneficiario") == ext.valor("pagador") == "01" * 32
+
+
+@pytest.mark.parametrize(
+    ("troca", "motivo"),
+    [
+        (("consulta médica", "serviços prestados"), "campo obrigatório ausente: natureza"),
+        (("10/03/2025", "10/03/2024"), "fora do ano-calendário"),
+        ((TOKEN_PRE, "529.982.247-24"), "CPF em claro ou com dígito verificador inválido"),
+    ],
+)
+def test_recibo_duvidoso_vai_para_revisao(troca: tuple[str, str], motivo: str) -> None:
+    texto = "\n".join([
+        "RECIBO",
+        f"Recebi de Pagador Sintético, CPF {TOKEN_PAG}, a importância de",
+        "R$ 1.200,00, referente a consulta médica.",
+        "São Paulo, 10/03/2025.",
+        f"Dra. Prestadora Sintética - CRM 12345/SP - CPF {TOKEN_PRE}",
+    ]).replace(*troca)  # fmt: skip
+    ext = extrair(_doc([texto]))
+    assert ext.status == "revisao"
+    assert any(motivo in m for m in ext.motivos), ext.motivos
+
+
+def test_financeiro_e_recibo_leem_milhar_com_espaco() -> None:
+    ext = extrair(
+        _doc([_financeiro().replace("CDB 40.000,00 45.000,00", "CDB 40 000,00 45 000,00")])
+    )
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("saldo:cdb:atual") == Decimal("45000.00")
+    recibo = "\n".join([
+        "RECIBO",
+        f"Recebi de Pagador Sintético, CPF {TOKEN_PAG}, a importância de",
+        "R$ 1 200,00, referente a consulta médica.",
+        "São Paulo, 10/03/2025.",
+        f"Dra. Prestadora Sintética - CRM 12345/SP - CPF {TOKEN_PRE}",
+    ])  # fmt: skip
+    ext = extrair(_doc([recibo]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("valor") == Decimal("1200.00")

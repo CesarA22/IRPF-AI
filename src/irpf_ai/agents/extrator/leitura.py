@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -104,3 +105,25 @@ def campo(valor: object, linha: Linha) -> Campo:
 
 def digitos(texto: str) -> str:
     return re.sub(r"\D", "", texto)
+
+
+@dataclass(frozen=True)
+class TextoCorrido:
+    """As linhas unidas por espaço, para frases que quebram (recibo); cada posição do texto
+    volta para a sua linha (página e trecho da proveniência)."""
+
+    texto: str
+    inicios: list[int]
+    ls: list[Linha]
+
+    @classmethod
+    def de(cls, ls: list[Linha]) -> TextoCorrido:
+        inicios, pos = [], 0
+        for linha in ls:
+            inicios.append(pos)
+            pos += len(linha.texto) + 1
+        return cls(" ".join(linha.texto for linha in ls), inicios, ls)
+
+    def linha_em(self, posicao: int) -> Linha:
+        i = max(0, bisect_right(self.inicios, posicao) - 1)
+        return self.ls[i]

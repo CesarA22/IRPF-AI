@@ -22,7 +22,9 @@ from irpf_ai.core.security import cnpj_valido
 # Abaixo disto o campo é duvidoso e o documento vai para revisão (não para carga).
 LIMIAR_CONFIANCA = 0.90
 
-TipoExtraido = Literal["TD-INFORME-RENDIMENTOS-PJ", "TD-DARF"]
+TipoExtraido = Literal[
+    "TD-INFORME-RENDIMENTOS-PJ", "TD-DARF", "TD-INFORME-FINANCEIRO", "TD-RECIBO-DESPESA-DEDUTIVEL"
+]
 Valor = str | int | Decimal | date
 
 

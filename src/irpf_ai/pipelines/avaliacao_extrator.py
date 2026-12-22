@@ -17,7 +17,7 @@ from typing import Any
 import pdfplumber
 from pydantic import SecretStr
 
-from irpf_ai.agents.extrator import darf, informe_pj
+from irpf_ai.agents.extrator import darf, informe_financeiro, informe_pj, recibo
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, PaginaEntrada
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
@@ -25,10 +25,15 @@ from irpf_ai.pipelines.documentos_sinteticos import DocSintetico
 
 CHAVE_AVALIACAO = SecretStr("avaliacao-extrator-sintetico-" + "0" * 32)
 META = 0.95
-GRUPOS = {
+GRUPOS: dict[str, dict[str, tuple[str, ...]]] = {
     "TD-INFORME-RENDIMENTOS-PJ": {"numerico": informe_pj.NUMERICOS,
                                   "identificacao": informe_pj.IDENTIFICACAO},
     "TD-DARF": {"numerico": darf.NUMERICOS, "identificacao": darf.IDENTIFICACAO},
+    # saldos por produto ("saldo:<produto>:<ano>") entram como numéricos pelo prefixo
+    "TD-INFORME-FINANCEIRO": {"numerico": informe_financeiro.FIXOS_NUMERICOS,
+                              "identificacao": informe_financeiro.IDENTIFICACAO},
+    "TD-RECIBO-DESPESA-DEDUTIVEL": {"numerico": recibo.NUMERICOS,
+                                    "identificacao": recibo.IDENTIFICACAO},
 }  # fmt: skip
 
 
@@ -105,8 +110,9 @@ def avaliar(docs: list[DocSintetico]) -> Resultado:
         for nome, valor in esperado.items():
             ok = ext.tipo_codigo == doc.tipo and ext.valor(nome) == valor
             r.por_campo[doc.tipo].setdefault(nome, Placar()).somar(ok)
-            if nome in grupo_de:
-                r.por_grupo[doc.tipo].setdefault(grupo_de[nome], Placar()).somar(ok)
+            grupo = grupo_de.get(nome, "numerico" if nome.startswith("saldo") else None)
+            if grupo is not None:
+                r.por_grupo[doc.tipo].setdefault(grupo, Placar()).somar(ok)
     return r
 
 

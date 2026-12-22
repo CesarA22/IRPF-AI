@@ -10,7 +10,9 @@ import pytest
 from irpf_ai.pipelines.avaliacao_extrator import CHAVE_AVALIACAO, META, avaliar, ingerir, markdown
 from irpf_ai.pipelines.documentos_sinteticos import (
     ARMADILHAS_DARF,
+    ARMADILHAS_FINANCEIRO,
     ARMADILHAS_INFORME,
+    ARMADILHAS_RECIBO,
     DocSintetico,
     lote,
 )
@@ -31,6 +33,10 @@ def test_meta_por_grupo_e_armadilhas_em_revisao(docs: list[DocSintetico]) -> Non
         ARMADILHAS_INFORME
     )
     assert set(res["por_tipo"]["TD-DARF"]["armadilhas_detectadas"]) == set(ARMADILHAS_DARF)
+    financeiro = res["por_tipo"]["TD-INFORME-FINANCEIRO"]["armadilhas_detectadas"]
+    assert set(financeiro) == set(ARMADILHAS_FINANCEIRO)
+    recibos = res["por_tipo"]["TD-RECIBO-DESPESA-DEDUTIVEL"]["armadilhas_detectadas"]
+    assert set(recibos) == set(ARMADILHAS_RECIBO)
     assert r.atingiu_meta()
 
 

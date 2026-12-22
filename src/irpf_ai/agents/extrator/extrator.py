@@ -19,7 +19,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
-from irpf_ai.agents.extrator import darf, informe_pj
+from irpf_ai.agents.extrator import darf, informe_financeiro, informe_pj, recibo
 from irpf_ai.agents.extrator.leitura import Linha, linhas
 from irpf_ai.agents.extrator.modelos import (
     LIMIAR_CONFIANCA,
@@ -29,14 +29,14 @@ from irpf_ai.agents.extrator.modelos import (
 )
 from irpf_ai.core.security import resta_cpf_em_claro
 
-# Ordem de reconhecimento pelo título: do mais específico ao mais genérico.
-ORDEM: tuple[ModuleType, ...] = (informe_pj, darf)
+# Ordem de reconhecimento pelo título: do mais específico ao mais genérico ("RECIBO").
+ORDEM: tuple[ModuleType, ...] = (informe_pj, informe_financeiro, darf, recibo)
 TIPOS: dict[str, ModuleType] = {m.TIPO: m for m in ORDEM}
 Fallback = Callable[[DocumentoEntrada], Extracao | None]
 
 
 def identificar(ls: list[Linha]) -> ModuleType | None:
-    """Pelo título, nas primeiras linhas, na ``ORDEM``."""
+    """Pelo título, nas primeiras linhas, na ``ORDEM`` (do mais específico ao genérico)."""
     cabecalho = " ".join(linha.chave for linha in ls[:15])
     for modulo in ORDEM:
         if modulo.TITULO.search(cabecalho):
