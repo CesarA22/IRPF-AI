@@ -461,6 +461,7 @@ def test_sucesso_antigo_nao_fecha_a_pausa_nova() -> None:
     _falhar(d, LLMQuotaError)  # outra resposta esgota a cota e abre
     d.concluir(antiga, chamou=True)  # a antiga termina com sucesso
     assert d.aberto()
+    assert d.permitir() is None  # C, durante a pausa, segue só com os fatos
 
 
 async def test_resposta_suspensa_no_gerando_nao_chama_depois_da_abertura(
@@ -493,3 +494,22 @@ async def test_explicacao_llm_off_nunca_chama_o_gateway(settings: Settings) -> N
     assert fake.calls == []
     assert all(c.origem == "codigo" for c in r.claims)
     assert r.prompt_versions == {}
+
+
+async def test_sonda_que_falha_reabre_e_a_seguinte_usa_o_cache_marcado(settings: Settings) -> None:
+    """Revisão do Coruja (#88): cota em t=0, sonda falha em t=61; em t=62 vem do cache."""
+    relogio = Relogio()
+    fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
+    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(RedisFalso(), ttl_s=9999))
+
+    resultado(await rodar(ag, _req(relogio, "r1")))
+    await ag.aguardar_segundo_plano()
+    relogio.agora += settings.explicacao_disjuntor_s + 1
+    sonda = resultado(await rodar(ag, _req(relogio, "r2")))
+    await ag.aguardar_segundo_plano()
+    relogio.agora += 1
+    seguinte = resultado(await rodar(ag, _req(relogio, "r3")))
+
+    assert not sonda.cache.hit  # a sonda recalculou (e falhou)
+    assert seguinte.cache.hit  # reabriu pela pausa inteira: serve o marcado
+    assert len(fake.calls) == 2
