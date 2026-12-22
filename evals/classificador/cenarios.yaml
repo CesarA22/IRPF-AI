@@ -1,0 +1,276 @@
+# Conjunto de teste SINTÉTICO do Classificador primário (#92).
+#
+# O gabarito de cada cenário vem do CENÁRIO que gerou o documento: as seções em que ele
+# seria usado na declaração, numeradas como em data/seed/ontologia/secoes.yaml. Elas foram
+# escritas a partir da proposta e da descrição de cada seção, nunca a partir das regras do
+# Classificador, para a avaliação não ficar circular. A pasta esperada é a do tipo no seed
+# privado, lida na hora da avaliação. Ela nunca é gravada aqui.
+#
+# Placeholders: {token} é o pseudônimo de CPF que a ingestão gera (<cpf:HEX64> inventado);
+# {empresa} é uma empresa sintética; {ano} é o ano-calendário; {ano_seguinte} é ano+1.
+#
+# `extracao` simula a saída do Extrator (#91). Nos tipos que ele lê, a extração traz o
+# status e os campos com os nomes de lá. `limite` marca um caso que mede um limite conhecido
+# da camada 1, com o motivo. Os motivos são três:
+#   - ambiguidade da taxonomia;
+#   - documento sem título;
+#   - uso parcial do SUBSIDIA, que só os campos ou o papel do titular revelariam.
+# O relatório mostra esses casos à parte, mas eles contam no total.
+cenarios:
+  - id: declaracao-anterior
+    tipo: TD-DECLARACAO-ANTERIOR
+    secoes: [1, 2, 11, 12]
+    titulos:
+      - "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA | DECLARAÇÃO DE AJUSTE ANUAL"
+      - "RECIBO DE ENTREGA DA DECLARAÇÃO DE AJUSTE ANUAL DO IRPF"
+    corpo: ["Exercício {ano_seguinte} Ano-calendário {ano}", "CPF {token}", "Bens e direitos", "Dívidas e ônus reais"]
+  - id: confirmacao-cadastral
+    tipo: TD-CONFIRMACAO-CADASTRAL
+    secoes: [1, 2]
+    titulos: ["Confirmação de dados cadastrais", "Atualização cadastral do cliente"]
+    corpo: ["Cliente: {token}", "Endereço: Rua Sintética, 100", "Título de eleitor: confirmar", "Cônjuge e dependentes"]
+  - id: certidao-nascimento-dependente
+    tipo: TD-DOCUMENTO-DEPENDENTE
+    secoes: [2]
+    titulos: ["Certidão de Nascimento", "CERTIDÃO DE NASCIMENTO - 2ª via"]
+    corpo: ["Registro civil das pessoas naturais", "Nome: Criança Sintética", "Filiação: {token}"]
+  - id: acordo-de-alimentos
+    tipo: TD-DOCUMENTO-DEPENDENTE
+    secoes: [2, 9]
+    titulos: ["Acordo de alimentos homologado", "Sentença - Ação de alimentos"]
+    corpo: ["Vara de família sintética", "Alimentante: {token}", "Pensão mensal de 20% dos rendimentos"]
+  - id: informe-pj-salario
+    tipo: TD-INFORME-RENDIMENTOS-PJ
+    secoes: [3, 6, 8]
+    titulos:
+      - "COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE"
+      - "Comprovante de Rendimentos Pagos e de Imposto sobre a Renda Retido na Fonte"
+    corpo:
+      - "Ano-calendário de {ano}"
+      - "1. Fonte pagadora pessoa jurídica"
+      - "Nome empresarial: {empresa}"
+      - "2. Pessoa física beneficiária dos rendimentos"
+      - "CPF: {token}"
+      - "3. Rendimentos tributáveis, deduções e imposto sobre a renda retido na fonte"
+      - "01. Total dos rendimentos (inclusive férias)"
+      - "02. Contribuição previdenciária oficial"
+      - "03. Contribuição a entidades de previdência complementar"
+      - "05. Imposto sobre a renda retido na fonte"
+    extracao:
+      status: ok
+      campos: {rendimentos_tributaveis: 150000.00, imposto_retido: 25000.00, decimo_terceiro: 12000.00, irrf_decimo_terceiro: 1800.00}
+  - id: informe-pj-dividendos
+    tipo: TD-INFORME-RENDIMENTOS-PJ
+    secoes: [5]
+    titulos: ["COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE"]
+    corpo: ["Ano-calendário de {ano}", "Nome empresarial: {empresa}", "4. Rendimentos isentos e não tributáveis", "05. Lucros e dividendos"]
+    extracao:
+      status: ok
+      campos: {rendimentos_tributaveis: 0, imposto_retido: 0, lucros_dividendos: 80000.00}
+  - id: informe-pj-em-revisao
+    tipo: TD-INFORME-RENDIMENTOS-PJ
+    secoes: [3, 8]
+    limite: "extração em revisão: sem refino das seções por campo"
+    titulos: ["Comprovante de Rendimentos Pagos e de Imposto sobre a Renda Retido na Fonte"]
+    corpo: ["Ano-calendário de {ano}", "Nome empresarial: {empresa}", "3. Rendimentos tributáveis", "4. Rendimentos isentos", "5. Tributação exclusiva"]
+    extracao: {status: revisao, campos: {}}
+  - id: relatorio-fontes-pagadoras
+    tipo: TD-RELATORIO-FONTES-PAGADORAS
+    secoes: [3, 8]
+    titulos: ["Relatório de fontes pagadoras - e-CAC", "Rendimentos informados por fontes pagadoras"]
+    corpo: ["Contribuinte: {token}", "Ano-calendário {ano}", "Fonte: {empresa}", "Rendimento e imposto retido declarados em DIRF/eSocial"]
+  - id: informe-financeiro-completo
+    tipo: TD-INFORME-FINANCEIRO
+    secoes: [5, 6, 8, 11]
+    titulos: ["Informe de Rendimentos Financeiros", "INFORME ANUAL DE RENDIMENTOS DE APLICAÇÕES FINANCEIRAS"]
+    corpo: ["Banco Sintético S.A.", "Titular: {token}", "Ano-calendário {ano}", "Poupança, CDB e LCI", "Saldos em 31/12"]
+    extracao:
+      status: ok
+      campos: {rendimentos_isentos: 1200.50, rendimentos_exclusivos: 3400.00, irrf: 510.00, "saldo_total:anterior": 50000.00, "saldo_total:atual": 61000.00}
+  - id: informe-financeiro-so-saldo
+    tipo: TD-INFORME-FINANCEIRO
+    secoes: [11]
+    titulos: ["Informe de Rendimentos Financeiros"]
+    corpo: ["Banco Sintético S.A.", "Titular: {token}", "Conta corrente sem rendimentos", "Saldo em 31/12"]
+    extracao:
+      status: ok
+      campos: {rendimentos_isentos: 0, rendimentos_exclusivos: 0, irrf: 0, "saldo:conta_corrente:atual": 2300.00}
+  - id: extrato-bancario
+    tipo: TD-EXTRATO-BANCARIO
+    secoes: [11]
+    titulos: ["Extrato de conta corrente", "EXTRATO DE CONTA POUPANÇA"]
+    corpo: ["Agência 0001 Conta 12345-6", "Titular: {token}", "Saldo em 31/12/{ano}"]
+  - id: posicao-custodia
+    tipo: TD-POSICAO-CUSTODIA
+    secoes: [11, 13]
+    titulos: ["Posição de custódia em 31/12", "Extrato de custódia - B3"]
+    corpo: ["Corretora Sintética S.A.", "Investidor: {token}", "Ativo Quantidade Custo médio"]
+  - id: balanco-participacao
+    tipo: TD-BALANCO-PARTICIPACAO
+    secoes: [11]
+    titulos: ["Balanço patrimonial em 31/12", "Demonstrações contábeis do exercício"]
+    corpo: ["{empresa}", "Capital social", "Patrimônio líquido", "Participação do sócio {token}"]
+  - id: alteracao-contratual
+    tipo: TD-ATO-SOCIETARIO
+    secoes: [11]
+    titulos: ["3ª Alteração Contratual", "Instrumento particular de cessão de quotas"]
+    corpo: ["{empresa}", "Sócio: {token}", "Aumento do capital social", "Quotas cedidas"]
+  - id: ata-lucros
+    tipo: TD-ATA-APROVACAO-LUCROS
+    secoes: [5, 11]
+    titulos: ["Ata de reunião de sócios para aprovação de distribuição de lucros", "ATA DE ASSEMBLEIA - DISTRIBUIÇÃO DE LUCROS"]
+    corpo: ["{empresa}", "Lucros apurados até {ano}", "Sócio: {token}", "Forma de pagamento parcelada"]
+  - id: escritura-venda
+    tipo: TD-ESCRITURA
+    secoes: [11, 13]
+    titulos: ["Escritura pública de venda e compra", "ESCRITURA DE COMPRA E VENDA"]
+    corpo: ["Tabelionato de notas sintético", "Outorgante vendedor: {token}", "Imóvel: apartamento sintético", "Valor da venda"]
+  - id: matricula
+    tipo: TD-MATRICULA
+    secoes: [11]
+    titulos: ["Certidão de inteiro teor da matrícula", "Oficial de Registro de Imóveis - Certidão"]
+    corpo: ["Matrícula nº 12.345", "Proprietário: {token}", "Registro anterior"]
+  - id: iptu
+    tipo: TD-IPTU
+    secoes: [11]
+    titulos: ["Carnê do IPTU {ano}", "Imposto Predial e Territorial Urbano - Certidão de dados cadastrais"]
+    corpo: ["Inscrição imobiliária 000.111.222", "Contribuinte: {token}", "Endereço do imóvel"]
+  - id: contrato-mutuo
+    tipo: TD-CONTRATO-MUTUO
+    secoes: [11]
+    limite: "uso parcial: o titular é o mutuante (crédito, seção 11), não o mutuário"
+    titulos: ["Contrato particular de mútuo", "INSTRUMENTO PARTICULAR DE MÚTUO"]
+    corpo: ["Mutuante: {token}", "Mutuária: {empresa}", "Valor emprestado e prazo"]
+  - id: contrato-financiamento
+    tipo: TD-CONTRATO-FINANCIAMENTO
+    secoes: [12]
+    titulos: ["Contrato de financiamento imobiliário", "Cédula de crédito bancário"]
+    corpo: ["Credor: Banco Sintético S.A.", "Devedor: {token}", "Valor contratado"]
+  - id: extrato-divida
+    tipo: TD-EXTRATO-DIVIDA
+    secoes: [12]
+    titulos: ["Extrato do financiamento", "Declaração de saldo devedor"]
+    corpo: ["Credor: Banco Sintético S.A.", "Devedor: {token}", "Saldo devedor em 31/12/{ano}"]
+  - id: extrato-exterior
+    tipo: TD-EXTRATO-EXTERIOR
+    secoes: [7, 11]
+    limite: "uso parcial: aplicação financeira (Lei 14.754, seção 7), sem rendimento da seção 4"
+    titulos: ["Annual account statement", "Brokerage statement - December {ano}"]
+    corpo: ["Sintetic Bank Ltd.", "Account holder: {token}", "Currency: USD", "Dividends and interest"]
+  - id: demonstracoes-controlada
+    tipo: TD-DEMONSTRACOES-CONTROLADA
+    secoes: [7, 11]
+    titulos: ["Financial statements - {ano}", "Demonstrações financeiras da entidade controlada no exterior"]
+    corpo: ["Sintetic Holdings Ltd.", "Country: KY", "Net income for the year", "Shareholder: {token}"]
+  - id: relacao-darfs
+    tipo: TD-RELACAO-DARFS
+    secoes: [8, 13]
+    titulos: ["Consulta de pagamentos - e-CAC", "Relação de DARFs pagos no ano"]
+    corpo: ["Contribuinte: {token}", "Código 0190 - carnê-leão", "Código 4600 - ganho de capital", "Código 6015 - renda variável"]
+  - id: darf-carne-leao
+    tipo: TD-DARF
+    secoes: [8]
+    titulos: ["DARF | Documento de Arrecadação de Receitas Federais", "Comprovante de arrecadação - DARF"]
+    corpo: ["02 Período de apuração 31/03/{ano}", "03 CPF {token}", "04 Código da receita 0190", "07 Valor do principal"]
+    extracao:
+      status: ok
+      campos: {codigo_receita: "0190", periodo_apuracao: 2025-03-31, data_arrecadacao: 2025-04-30}
+  - id: darf-ganho-capital
+    tipo: TD-DARF
+    secoes: [13]
+    titulos: ["DOCUMENTO DE ARRECADAÇÃO DE RECEITAS FEDERAIS"]
+    corpo: ["02 Período de apuração 31/05/{ano}", "03 CPF {token}", "04 Código da receita 4600"]
+    extracao:
+      status: ok
+      campos: {codigo_receita: "4600", periodo_apuracao: 2025-05-31, data_arrecadacao: 2025-06-30}
+  - id: darf-dezembro-pago-em-janeiro
+    tipo: TD-DARF
+    secoes: [8, 12]
+    titulos: ["Documento de Arrecadação de Receitas Federais"]
+    corpo: ["02 Período de apuração 31/12/{ano}", "03 CPF {token}", "04 Código da receita 0190", "Data de arrecadação 29/01/{ano_seguinte}"]
+    extracao:
+      status: ok
+      campos: {codigo_receita: "0190", periodo_apuracao: 2025-12-31, data_arrecadacao: 2026-01-29}
+  - id: carne-leao
+    tipo: TD-COMPROVANTE-CARNE-LEAO
+    secoes: [4, 8]
+    titulos: ["Demonstrativo de apuração do carnê-leão", "Carnê-leão: recolhimento mensal obrigatório"]
+    corpo: ["Contribuinte: {token}", "Rendimentos de pessoa física e do exterior", "Imposto devido"]
+  - id: informe-alugueis
+    tipo: TD-INFORME-ALUGUEIS
+    secoes: [4]
+    limite: "uso parcial: o titular é locador com locatários pessoas físicas"
+    titulos: ["Informe anual de aluguéis", "Demonstrativo de rendimentos de locação"]
+    corpo: ["Imobiliária Sintética Ltda.", "Locador: {token}", "Aluguéis recebidos e taxa de administração"]
+  - id: recibo-medico
+    tipo: TD-RECIBO-DESPESA-DEDUTIVEL
+    secoes: [9]
+    titulos: ["Recibo de consulta médica", "RECIBO - honorários médicos"]
+    corpo: ["Recebi de {token}", "Paciente: dependente", "Valor R$ 450,00"]
+    extracao:
+      status: ok
+      campos: {natureza: saude, valor: 450.00}
+  - id: recibo-escola
+    tipo: TD-RECIBO-DESPESA-DEDUTIVEL
+    secoes: [9]
+    titulos: ["Declaração de pagamento de mensalidades escolares", "Recibo de mensalidade escolar"]
+    corpo: ["Escola Sintética", "Responsável financeiro: {token}", "Ano letivo {ano}"]
+    extracao:
+      status: ok
+      campos: {natureza: instrucao, valor: 24000.00}
+  - id: informe-plano-saude
+    tipo: TD-INFORME-PLANO-SAUDE
+    secoes: [9]
+    titulos: ["Informe anual para imposto de renda - plano de saúde", "Demonstrativo de pagamentos à operadora de planos de saúde"]
+    corpo: ["Operadora Sintética de Saúde S.A.", "Titular: {token}", "Valores pagos por beneficiário", "Reembolsos"]
+  - id: informe-previdencia
+    tipo: TD-INFORME-PREVIDENCIA
+    secoes: [6, 9]
+    titulos: ["Informe de contribuições - previdência complementar", "Extrato anual PGBL e VGBL"]
+    corpo: ["Entidade Sintética de Previdência S.A.", "Participante: {token}", "Contribuições e resgates do ano"]
+  - id: instrumento-doacao
+    tipo: TD-INSTRUMENTO-DOACAO
+    secoes: [10]
+    limite: "uso parcial: o titular é o doador (seção 10), não o donatário"
+    titulos: ["Contrato de doação", "Instrumento particular de doação"]
+    corpo: ["Doador: {token}", "Donatário: filho sintético", "Bem doado: quotas sintéticas", "Valor atribuído"]
+  - id: itcmd
+    tipo: TD-ITCMD-GARE
+    secoes: [10]
+    titulos: ["Declaração de ITCMD - doação", "GARE - ICMS/ITCMD"]
+    corpo: ["Doador: {token}", "Base de cálculo", "Imposto recolhido"]
+  - id: gcap
+    tipo: TD-DEMONSTRATIVO-GCAP
+    secoes: [13]
+    titulos: ["Demonstrativo de apuração dos ganhos de capital", "GCAP {ano}"]
+    corpo: ["Contribuinte: {token}", "Bem alienado", "Custo de aquisição e ganho"]
+  - id: nota-corretagem
+    tipo: TD-NOTA-CORRETAGEM
+    secoes: [13]
+    titulos: ["Nota de corretagem", "NOTA DE NEGOCIAÇÃO"]
+    corpo: ["Corretora Sintética S.A.", "Cliente: {token}", "Data pregão 15/08/{ano}", "Resumo dos negócios"]
+  - id: atividade-rural
+    tipo: TD-DOCUMENTO-ATIVIDADE-RURAL
+    secoes: [14]
+    titulos: ["Livro caixa da atividade rural", "Nota fiscal de produtor"]
+    corpo: ["Produtor: {token}", "Imóvel rural sintético", "Receitas e despesas do ano"]
+
+  # ---------------------------------------------------------------- limites conhecidos
+  - id: escritura-de-doacao
+    tipo: TD-INSTRUMENTO-DOACAO
+    secoes: [5]
+    limite: "ambiguidade da taxonomia: escritura de doação é TD-ESCRITURA e TD-INSTRUMENTO-DOACAO"
+    titulos: ["Escritura pública de doação"]
+    corpo: ["Doador: parente sintético", "Donatário: {token}", "Imóvel doado"]
+  - id: escritura-compra
+    tipo: TD-ESCRITURA
+    secoes: [11]
+    limite: "uso parcial: o titular é o comprador (sem ganho de capital, seção 13)"
+    titulos: ["Escritura pública de compra e venda"]
+    corpo: ["Outorgado comprador: {token}", "Imóvel: casa sintética", "Valor da compra"]
+  - id: confirmacao-sem-titulo
+    tipo: TD-CONFIRMACAO-CADASTRAL
+    secoes: [1]
+    limite: "sem título: e-mail do cliente, para as camadas 2 e 3"
+    titulos: ["Olá, seguem meus dados atualizados"]
+    corpo: ["Mudei de endereço em agosto", "Novo telefone para contato", "Abraços, {token}"]

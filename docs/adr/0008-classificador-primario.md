@@ -1,0 +1,103 @@
+# ADR 0008: Classificador primário v0 (#92), camada 1 determinística
+
+- Status: proposto
+- Data: 2026-12-22
+- Participantes: Sinapse. Contrato do `:Documento` combinado com o Garimpo (#91) e coerente com o #101 do Forja.
+- Contexto: o Marco 1 (10/01/2027) pede o Classificador primário sobre o conjunto de teste. O Classificador atribui cada documento a:
+  - um `TipoDocumento`;
+  - uma ou mais `SecaoDeclaracao`, via `SUBSIDIA`;
+  - uma pasta 5.x.
+
+  Ele propõe, e o consultor confirma. A meta da proposta é ≥ 90% de classificação primária correta, com relatório por seção.
+
+## Decisões
+
+1. **Camadas.** Esta é a camada 1, só com código determinístico. As camadas 2 e 3 entram em PR próprio e só atuam onde a camada 1 se abstém:
+   - camada 2: busca vetorial nas descrições de `TipoDocumento`, quando houver embeddings;
+   - camada 3: LLM com structured outputs, entre candidatos fechados, pelo disjuntor do provedor e com `CLASSIFICADOR_LLM=on|off`.
+2. **Tipo** (`agents/classificador/classificador.py`):
+   - Vale o layout que o Extrator reconheceu (`Extracao.tipo_codigo`), se o tipo existe na taxonomia aprovada.
+   - Sem ele, valem as regras de título (`regras.yaml`). As regras olham só o cabeçalho: as 20 primeiras linhas não vazias, em maiúsculas, sem acento e só com letras, dígitos e espaço.
+   - Uma regra pode excluir um tipo. Exemplo: "Extrato do financiamento" não é extrato bancário.
+   - Mais de um tipo no título é ambiguidade, e a ambiguidade gera abstenção com os candidatos, nunca uma escolha. Isso vale também quando o título aponta outro tipo além do extraído.
+   - Os padrões usam só termos genéricos e públicos: modelos da RFB, de bancos e de cartórios.
+3. **Seções** (`secoes.py`):
+   - A base é o `SUBSIDIA` aprovado do tipo.
+   - O título pode restringir as seções. Exemplo: a certidão de nascimento fica só na seção 2, e o acordo de alimentos fica na 2 e na 9.
+   - Com a extração `ok`, os campos refinam as seções. Uma seção com regra de campo fica se há evidência e sai se não há. Se nenhuma seção sobra, volta o `SUBSIDIA` inteiro.
+   - Restrição e refino nunca acrescentam seção fora do `SUBSIDIA`.
+   - As regras v0 (hipóteses a validar com o ponto focal) são estas:
+
+   | Tipo | Regra |
+   |---|---|
+   | Informe de PJ | 3 se rendimentos tributáveis > 0; 5 se lucros e dividendos > 0; 6 se 13º > 0; 8 se IRRF > 0 (inclusive o do 13º) |
+   | Informe financeiro | 5 se isentos > 0; 6 se exclusivos > 0; 8 se IRRF > 0; 11 se algum saldo > 0 |
+   | DARF | 13 se o código é 4600 ou 6015 (os do seed, de fonte pública); 8 se é outro código; 12 se o período é de dezembro e o pagamento é do ano seguinte |
+4. **Pasta.** A pasta vem do `TipoDocumento.pasta` do Grafo 1, que tem origem no seed privado. Ela nunca é gravada no git, no relatório nem no JSON da avaliação.
+5. **Proposta.**
+   - A proposta sai sempre com `status=proposto`.
+   - A justificativa é feita de frases fixas.
+   - As fontes são refs `Label:chave` (ADR 0002), por exemplo `TipoDocumento:TD-DARF` e `SecaoDeclaracao:8`.
+   - A evidência é o par página e linha da regra que casou.
+   - Nenhum trecho do documento entra na proposta: mesmo pseudonimizado, o texto carrega nome, endereço e valores.
+   - A confiança é ordinal por camada na v0: 0,95 para Extrator com extração `ok`, 0,90 para título e 0,85 para Extrator em revisão. A calibração virá das confirmações.
+   - Seção fora do escopo (14) aparece sinalizada.
+6. **Contrato do `:Documento`** (gravação no próximo PR, junto do endpoint de confirmação):
+   - **Extrator:** grava só `tipo_extraido`, `extracao_status` e `extraido_em`.
+   - **Classificador, na proposta:** grava `tipo_codigo`, `secoes`, `pasta`, `classificacao_status` (`proposto`, `confirmado` ou `corrigido`), `classificacao_camada`, `classificacao_confianca` e `classificado_em`.
+   - **Classificador, na confirmação:** grava `confirmado_por` e `confirmado_em`. Numa correção, preserva `tipo_proposto` e `secoes_propostas`, para a métrica de aceite.
+   - **Escopo:** o Classificador só toca documentos com `recebido_via = 'ingestao'`. A declaração anterior (#80) já nasce tipada pela carga do Garimpo.
+   - **Forma de gravação:** sempre `SET +=` (o nó tem propriedades do Forja, do Garimpo e do Sinapse).
+7. **Medição** (`evals/classificador/`):
+   - O conjunto de teste tem 41 cenários sintéticos, que cobrem os 31 tipos do seed, em 3 variantes cada:
+     - limpo;
+     - minúsculas e sem acento;
+     - capa, com título quebrado na segunda página.
+   - O gabarito vem do cenário, nunca das regras, para a avaliação não ficar circular. Ele traz as seções em que o documento seria usado e a pasta do tipo.
+   - Cada documento cai numa destas situações:
+     - **exato:** tipo, pasta e seções iguais ao gabarito;
+     - **cobre:** todas as seções do gabarito estão na proposta, com alguma a mais;
+     - **seção faltando**;
+     - **errado**;
+     - **abstenção**.
+   - Contam dois acertos:
+     - o **estrito** conta só os exatos;
+     - o **por cobertura** conta os exatos e os que cobrem: o consultor só desmarca seção.
+   - A proposta não define qual dos dois vale para a meta de 90% (critério a pactuar na fase F0), e o relatório mostra os dois.
+   - Comando: `uv run python -m evals.classificador`. Com `--grafo`, a avaliação usa a taxonomia do ambiente, com as pastas.
+
+## Dados (seed versionado, sem seed privado; semente 7)
+
+Foram 123 documentos. O tipo saiu correto em 95,1% deles, e nenhuma proposta trouxe tipo errado ou seção faltando:
+
+| Recorte | Estrito | Cobertura |
+|---|---|---|
+| Casos típicos (99) | 100% | 100% |
+| Casos de limite conhecido (24) | 0% | 75% |
+| Geral | **80,5%** | **95,1%** |
+
+Os casos de limite foram estes:
+
+1. **Uso parcial do `SUBSIDIA` (15 casos).** A seção depende do papel do titular no documento:
+   - mutuante ou mutuário;
+   - doador ou donatário;
+   - comprador ou vendedor;
+   - locador ou locatário.
+
+   O mesmo vale para o extrato do exterior (seção 4 ou 7) e para o informe com extração em revisão. A proposta cobre o gabarito, com seções a mais.
+2. **Escritura de doação (3 casos).** A taxonomia a põe em `TD-ESCRITURA` e em `TD-INSTRUMENTO-DOACAO`, e o resultado é abstenção.
+3. **E-mail sem título (3 casos).** O resultado é abstenção, e o caso fica para as camadas 2 e 3.
+
+O número mede as regras contra cenários escritos para elas, e não o mundo real. O acerto real virá:
+
+- dos PDFs sintéticos do Garimpo, passando pelo Extrator, com as seções do cenário no gabarito do `DocSintetico`;
+- das declarações anonimizadas.
+
+## Próximos passos
+
+1. Gravar a proposta no `:Documento` e criar o endpoint de confirmação ou correção (`confirmado_por`), com a métrica de aceite por seção.
+2. Implementar o **papel do titular**:
+   - o pseudônimo do titular do dossiê é comparado em código com os rótulos do documento (vendedor, comprador, doador, donatário, mutuante, mutuário, locador e locatário);
+   - isso resolve a maior parte do uso parcial, sem LLM.
+3. Implementar as camadas 2 e 3 para a abstenção.
+4. Levar ao escritório a sobreposição da escritura de doação (relações ambíguas viram uma só, decisão de 21/12).

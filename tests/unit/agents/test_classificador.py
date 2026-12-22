@@ -1,0 +1,335 @@
+"""Classificador primário v0 (#92): camada 1 determinística, seções e abstenção."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from irpf_ai.agents.classificador import regras, taxonomia
+from irpf_ai.agents.classificador.classificador import AMBIGUO, SEM_REGRA, Classificador
+from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar, Taxonomia
+from irpf_ai.agents.classificador.secoes import CODIGOS_GCAP_RV
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
+
+SEED = carregar_seed(DIR_PADRAO)
+# Pastas inventadas para o teste: a estrutura real fica só no seed privado.
+PASTAS = {t.codigo: f"P-{i:02d}" for i, t in enumerate(SEED.tipos_documento, start=1)}
+TOKEN = "<cpf:" + "a1" * 32 + ">"
+
+INFORME_PJ = (
+    "Ministério da Fazenda\n"
+    "Comprovante de Rendimentos Pagos e de\n"
+    "Imposto sobre a Renda Retido na Fonte\n"
+    "Ano-calendário de 2025\n"
+    f"2. Pessoa física beneficiária: {TOKEN} Fulana Sintética\n"
+)
+DARF = "Receita Federal\nDARF\nDocumento de Arrecadação de Receitas Federais\n04 Código 0190\n"
+
+
+def _tax() -> Taxonomia:
+    return taxonomia.de_seed(SEED, PASTAS)
+
+
+def _doc(*paginas: str, **kw: Any) -> DocumentoParaClassificar:
+    return DocumentoParaClassificar(id="doc-1", paginas=paginas, **kw)
+
+
+def _classificar(*paginas: str, **kw: Any) -> Any:
+    return Classificador(_tax()).classificar(_doc(*paginas, **kw))
+
+
+# ---------------------------------------------------------------- tipo pelo título
+
+
+def test_titulo_quebrado_em_duas_linhas_reconhece_o_informe_pj() -> None:
+    c = _classificar(INFORME_PJ)
+    assert c.proposta
+    assert c.status == "proposto"
+    assert c.tipo_codigo == "TD-INFORME-RENDIMENTOS-PJ"
+    assert c.camada == "regra_titulo"
+    assert c.secoes == (3, 5, 6, 8)  # SUBSIDIA inteiro: sem extração, sem refino
+    assert c.pasta == PASTAS["TD-INFORME-RENDIMENTOS-PJ"]
+    assert c.evidencias[0].pagina == 1
+    assert c.evidencias[0].linha == 2
+    assert c.fontes == (
+        "TipoDocumento:TD-INFORME-RENDIMENTOS-PJ",
+        "SecaoDeclaracao:3",
+        "SecaoDeclaracao:5",
+        "SecaoDeclaracao:6",
+        "SecaoDeclaracao:8",
+    )
+
+
+def test_caixa_acento_e_pontuacao_nao_importam() -> None:
+    c = _classificar("NOTA DE CORRETAGEM nº 123\nPregão 10/05/2025")
+    assert c.tipo_codigo == "TD-NOTA-CORRETAGEM"
+    c = _classificar("demonstrativo de apuração do carnê-leão\njaneiro")
+    assert c.tipo_codigo == "TD-COMPROVANTE-CARNE-LEAO"
+
+
+def test_titulo_na_segunda_pagina_depois_da_capa() -> None:
+    c = _classificar("Banco Sintético S.A.\nDocumento confidencial", "Extrato de conta corrente\n")
+    assert c.tipo_codigo == "TD-EXTRATO-BANCARIO"
+    assert (c.evidencias[0].pagina, c.evidencias[0].linha) == (2, 1)
+
+
+def test_exclusao_retira_o_tipo_generico() -> None:
+    c = _classificar("Extrato do financiamento\nSaldo devedor em 31/12/2025")
+    assert c.tipo_codigo == "TD-EXTRATO-DIVIDA"
+    c = _classificar("Relação de DARFs pagos\nDocumento de Arrecadação de Receitas Federais")
+    assert c.tipo_codigo == "TD-RELACAO-DARFS"
+
+
+def test_previdencia_no_nome_da_fonte_pagadora_nao_vira_ambiguidade() -> None:
+    c = _classificar(INFORME_PJ + "Nome empresarial: Sintética Previdência Complementar S.A.\n")
+    assert c.tipo_codigo == "TD-INFORME-RENDIMENTOS-PJ"
+
+
+def test_mais_de_um_tipo_no_titulo_e_abstencao_com_candidatos() -> None:
+    c = _classificar("Escritura pública de doação\nImóvel sintético")
+    assert not c.proposta
+    assert c.abstencao == AMBIGUO
+    assert c.tipo_codigo is None
+    assert c.secoes == ()
+    assert c.pasta is None
+    assert c.candidatos == ("TD-ESCRITURA", "TD-INSTRUMENTO-DOACAO")
+    assert c.fontes == ("TipoDocumento:TD-ESCRITURA", "TipoDocumento:TD-INSTRUMENTO-DOACAO")
+
+
+def test_sem_titulo_conhecido_e_abstencao() -> None:
+    c = _classificar("Prezado cliente,\nsegue o documento solicitado.")
+    assert c.abstencao == SEM_REGRA
+    assert c.candidatos == ()
+    assert c.camada == "nenhuma"
+
+
+def test_titulo_fora_do_cabecalho_nao_conta() -> None:
+    linhas = "\n".join(f"linha {n}" for n in range(30))
+    assert _classificar(linhas + "\nNota de corretagem").abstencao == SEM_REGRA
+
+
+def test_documento_vazio_e_abstencao() -> None:
+    assert _classificar("", "  \n").abstencao == SEM_REGRA
+
+
+def test_tipo_fora_da_taxonomia_aprovada_nao_e_proposto() -> None:
+    tax = _tax()
+    sem_nota = Taxonomia(
+        tipos={k: v for k, v in tax.tipos.items() if k != "TD-NOTA-CORRETAGEM"},
+        fora_do_escopo=tax.fora_do_escopo,
+    )
+    c = Classificador(sem_nota).classificar(_doc("Nota de corretagem"))
+    assert c.abstencao == SEM_REGRA
+
+
+def test_proposta_nao_carrega_texto_do_documento() -> None:
+    c = _classificar(INFORME_PJ)
+    tudo = " ".join((*c.justificativa, *c.fontes, *(e.regra for e in c.evidencias)))
+    for proibido in ("Fulana", "a1a1", "cpf:", "2025"):
+        assert proibido not in tudo
+
+
+# ---------------------------------------------------------------- Extrator
+
+
+def test_tipo_do_extrator_com_extracao_ok_refina_as_secoes() -> None:
+    campos = {
+        "rendimentos_tributaveis": Decimal("120000.00"),
+        "imposto_retido": Decimal("18000.00"),
+        "decimo_terceiro": Decimal("0.00"),
+    }
+    c = _classificar(
+        INFORME_PJ, tipo_extraido="TD-INFORME-RENDIMENTOS-PJ", extracao_status="ok", campos=campos
+    )
+    assert c.camada == "extrator"
+    assert c.confianca == 0.95
+    assert c.secoes == (3, 8)
+    assert "Seção 5 retirada: sem evidência nos campos extraídos." in c.justificativa
+    assert "Seção 3: campo rendimentos_tributaveis maior que zero." in c.justificativa
+    assert c.fontes[1:] == ("SecaoDeclaracao:3", "SecaoDeclaracao:8")
+
+
+def test_extracao_em_revisao_nao_refina() -> None:
+    c = _classificar(
+        INFORME_PJ,
+        tipo_extraido="TD-INFORME-RENDIMENTOS-PJ",
+        extracao_status="revisao",
+        campos={"rendimentos_tributaveis": Decimal("1.00")},
+    )
+    assert c.camada == "extrator"
+    assert c.confianca == 0.85
+    assert c.secoes == (3, 5, 6, 8)
+
+
+def test_extrator_sem_titulo_reconhecido_pelas_regras_ainda_vale() -> None:
+    c = _classificar("texto sem título", tipo_extraido="TD-DARF", extracao_status="ok", campos={})
+    assert c.tipo_codigo == "TD-DARF"
+    assert c.secoes == (8, 12, 13)
+
+
+def test_regra_apontando_outro_tipo_alem_do_extraido_e_abstencao() -> None:
+    c = _classificar("Nota de corretagem", tipo_extraido="TD-DARF", extracao_status="ok")
+    assert c.abstencao == AMBIGUO
+    assert c.candidatos == ("TD-DARF", "TD-NOTA-CORRETAGEM")
+
+
+def test_tipo_extraido_desconhecido_cai_nas_regras() -> None:
+    c = _classificar(DARF, tipo_extraido="TD-INEXISTENTE", extracao_status="ok")
+    assert c.camada == "regra_titulo"
+    assert c.tipo_codigo == "TD-DARF"
+
+
+# ---------------------------------------------------------------- seções por campo
+
+
+def _darf(codigo: str, periodo: date, pago: date) -> Any:
+    campos = {"codigo_receita": codigo, "periodo_apuracao": periodo, "data_arrecadacao": pago}
+    return _classificar(DARF, tipo_extraido="TD-DARF", extracao_status="ok", campos=campos)
+
+
+def test_darf_de_ganho_de_capital_vai_so_para_a_secao_13() -> None:
+    assert _darf("4600", date(2025, 5, 31), date(2025, 6, 30)).secoes == (13,)
+
+
+def test_darf_comum_vai_para_a_secao_8() -> None:
+    assert _darf("0190", date(2025, 3, 31), date(2025, 4, 30)).secoes == (8,)
+
+
+def test_darf_de_dezembro_pago_em_janeiro_tambem_vai_para_a_12() -> None:
+    assert _darf("0190", date(2025, 12, 31), date(2026, 1, 30)).secoes == (8, 12)
+    assert _darf("6015", date(2025, 12, 31), date(2026, 1, 30)).secoes == (12, 13)
+
+
+def test_codigos_de_gcap_sao_os_da_verificacao_do_seed() -> None:
+    gcap = [v for v in SEED.verificacoes if "TD-DEMONSTRATIVO-GCAP" in v.confronta]
+    assert gcap
+    assert all(set(v.codigos_receita) == CODIGOS_GCAP_RV for v in gcap)
+
+
+def test_informe_financeiro_por_campo() -> None:
+    campos = {
+        "rendimentos_isentos": Decimal("0"),
+        "rendimentos_exclusivos": Decimal("350.10"),
+        "irrf": Decimal("52.50"),
+        "saldo_total:atual": Decimal("10000.00"),
+        "saldo:cdb:anterior": Decimal("0"),
+    }
+    c = _classificar(
+        "Informe de rendimentos financeiros",
+        tipo_extraido="TD-INFORME-FINANCEIRO",
+        extracao_status="ok",
+        campos=campos,
+    )
+    assert c.secoes == (6, 8, 11)
+
+
+def test_sem_evidencia_em_nenhuma_secao_fica_o_subsidia() -> None:
+    campos = {"rendimentos_tributaveis": Decimal("0"), "lucros_dividendos": Decimal("0")}
+    c = _classificar(
+        INFORME_PJ, tipo_extraido="TD-INFORME-RENDIMENTOS-PJ", extracao_status="ok", campos=campos
+    )
+    assert c.secoes == (3, 5, 6, 8)
+
+
+def test_recibo_fica_na_secao_9_sem_regra_de_campo() -> None:
+    campos = {"natureza": "saude", "valor": Decimal("300.00")}
+    c = _classificar(
+        "Recibo de consulta médica",
+        tipo_extraido="TD-RECIBO-DESPESA-DEDUTIVEL",
+        extracao_status="ok",
+        campos=campos,
+    )
+    assert c.secoes == (9,)
+
+
+@pytest.mark.parametrize("valor", [True, "100", None])
+def test_valor_que_nao_e_numero_nao_e_evidencia(valor: Any) -> None:
+    campos = {"lucros_dividendos": valor, "rendimentos_tributaveis": Decimal("10")}
+    c = _classificar(
+        INFORME_PJ, tipo_extraido="TD-INFORME-RENDIMENTOS-PJ", extracao_status="ok", campos=campos
+    )
+    assert 5 not in c.secoes
+
+
+def test_titulo_restringe_as_secoes_do_subsidia() -> None:
+    c = _classificar("Certidão de nascimento\nRegistro civil")
+    assert c.tipo_codigo == "TD-DOCUMENTO-DEPENDENTE"
+    assert c.secoes == (2,)
+    assert any("restringe" in f for f in c.justificativa)
+    c = _classificar("Acordo de alimentos homologado\nVara de família")
+    assert c.secoes == (2, 9)
+
+
+def test_restricao_do_titulo_nunca_sai_do_subsidia() -> None:
+    tax = _tax()
+    dep = tax.tipos["TD-DOCUMENTO-DEPENDENTE"]
+    so_9 = Taxonomia(
+        tipos={**tax.tipos, dep.codigo: type(dep)(dep.codigo, dep.nome, (9,), dep.pasta)},
+        fora_do_escopo=tax.fora_do_escopo,
+    )
+    c = Classificador(so_9).classificar(_doc("Certidão de nascimento"))
+    assert c.secoes == (9,)  # a restrição (2) não cabe no SUBSIDIA (9): fica o SUBSIDIA
+
+
+# ---------------------------------------------------------------- pasta e escopo
+
+
+def test_sem_seed_privado_a_pasta_fica_vazia_e_dita() -> None:
+    c = Classificador(taxonomia.de_seed(SEED)).classificar(_doc(DARF))
+    assert c.pasta is None
+    assert "Pasta não cadastrada para o tipo no Grafo 1." in c.justificativa
+
+
+def test_atividade_rural_e_sinalizada_fora_do_escopo() -> None:
+    c = _classificar("Livro caixa da atividade rural\n2025")
+    assert c.tipo_codigo == "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    assert c.secoes == (14,)
+    assert c.fora_do_escopo
+    assert any("fora do escopo" in f for f in c.justificativa)
+
+
+# ---------------------------------------------------------------- regras e taxonomia
+
+
+def test_toda_regra_aponta_um_tipo_do_seed_e_todo_tipo_tem_regra() -> None:
+    codigos = {t.codigo for t in SEED.tipos_documento}
+    nas_regras = {r.codigo for r in regras.carregar().tipos}
+    assert nas_regras == codigos
+
+
+def test_normalizar() -> None:
+    assert regras.normalizar("Carnê-Leão — 31/12, Nº 5") == "CARNE LEAO 31 12 NO 5"
+
+
+class _Grafo:
+    def __init__(self, tipos: list[dict[str, Any]], fora: list[int]) -> None:
+        self._tipos, self._fora = tipos, fora
+        self.consultas: list[str] = []
+
+    async def read(self, cypher: str) -> list[Any]:
+        self.consultas.append(cypher)
+        if "TipoDocumento" in cypher:
+            return self._tipos
+        return [{"numero": n} for n in self._fora]
+
+
+async def test_taxonomia_do_grafo_le_so_aprovados_e_a_pasta() -> None:
+    grafo = _Grafo(
+        [
+            {"codigo": "TD-DARF", "nome": "DARF", "pasta": "P-9", "secoes": [13, 8, 12]},
+            {"codigo": "TD-IPTU", "nome": "IPTU", "pasta": None, "secoes": []},
+        ],
+        [14],
+    )
+    tax = await taxonomia.do_grafo(grafo)
+    assert tax.tipos["TD-DARF"].secoes == (8, 12, 13)
+    assert tax.tipos["TD-DARF"].pasta == "P-9"
+    assert tax.tipos["TD-IPTU"].pasta is None
+    assert tax.tipos["TD-IPTU"].secoes == ()
+    assert tax.fora_do_escopo == frozenset({14})
+    consulta = grafo.consultas[0]
+    assert "td.status = 'aprovado'" in consulta
+    assert "r.status = 'aprovado'" in consulta

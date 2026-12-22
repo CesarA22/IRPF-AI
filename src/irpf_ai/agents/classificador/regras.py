@@ -1,0 +1,131 @@
+"""Camada 1 do Classificador: o tipo pelo título, com as regras de ``regras.yaml``.
+
+A comparação é sobre o cabeçalho normalizado (maiúsculas, sem acento, só letras, dígitos e
+espaço simples). Nenhum trecho do documento sai daqui: o resultado diz só QUAL regra casou e
+em que página e linha.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+import yaml
+
+from irpf_ai.agents.classificador.modelos import Evidencia
+
+REGRAS = Path(__file__).with_name("regras.yaml")
+_NAO_ALFANUMERICO = re.compile(r"[^A-Z0-9]+")
+
+
+@dataclass(frozen=True)
+class Titulo:
+    padrao: re.Pattern[str]
+    secoes: tuple[int, ...] | None  # restrição ao SUBSIDIA; None = todas
+
+
+@dataclass(frozen=True)
+class RegraTipo:
+    codigo: str
+    titulos: tuple[Titulo, ...]
+    exclui: tuple[re.Pattern[str], ...]
+
+
+@dataclass(frozen=True)
+class Achado:
+    evidencia: Evidencia
+    secoes: tuple[int, ...] | None
+
+
+@dataclass(frozen=True)
+class Regras:
+    versao: str
+    linhas_cabecalho: int
+    tipos: tuple[RegraTipo, ...]
+
+
+@dataclass(frozen=True)
+class LinhaCabecalho:
+    pagina: int
+    linha: int
+    texto: str  # normalizado
+
+
+def normalizar(texto: str) -> str:
+    sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return _NAO_ALFANUMERICO.sub(" ", sem_acento.upper()).strip()
+
+
+def _titulo(item: str | dict[str, object]) -> Titulo:
+    if isinstance(item, str):
+        return Titulo(re.compile(item), None)
+    secoes = item.get("secoes")
+    return Titulo(
+        re.compile(str(item["padrao"])),
+        tuple(sorted(int(str(n)) for n in secoes)) if isinstance(secoes, list) else None,
+    )
+
+
+@cache
+def carregar(caminho: Path = REGRAS) -> Regras:
+    dados = yaml.safe_load(caminho.read_text(encoding="utf-8"))
+    tipos = tuple(
+        RegraTipo(
+            codigo=codigo,
+            titulos=tuple(_titulo(t) for t in regra["titulos"]),
+            exclui=tuple(re.compile(p) for p in regra.get("exclui") or ()),
+        )
+        for codigo, regra in dados["tipos"].items()
+    )
+    return Regras(str(dados["versao"]), int(dados["linhas_cabecalho"]), tipos)
+
+
+def cabecalho(paginas: tuple[str, ...], limite: int) -> list[LinhaCabecalho]:
+    """As primeiras ``limite`` linhas não vazias do documento, normalizadas."""
+    linhas: list[LinhaCabecalho] = []
+    for p, texto in enumerate(paginas, start=1):
+        for n, bruta in enumerate(texto.splitlines(), start=1):
+            norm = normalizar(bruta)
+            if norm:
+                linhas.append(LinhaCabecalho(p, n, norm))
+                if len(linhas) == limite:
+                    return linhas
+    return linhas
+
+
+def _linha_do_offset(linhas: list[LinhaCabecalho], offset: int) -> LinhaCabecalho:
+    inicio = 0
+    for linha in linhas:
+        fim = inicio + len(linha.texto)
+        if offset <= fim:
+            return linha
+        inicio = fim + 1  # o espaço da junção
+    return linhas[-1]
+
+
+def candidatos(paginas: tuple[str, ...], regras: Regras | None = None) -> dict[str, Achado]:
+    """``{codigo: achado}`` dos tipos cujo título casa e que nenhuma exclusão retira.
+
+    O cabeçalho é juntado por espaço, para valer o título quebrado em duas linhas. O achado
+    é a primeira regra do tipo que casa (página e linha do início do casamento).
+    """
+    regras = regras or carregar()
+    linhas = cabecalho(paginas, regras.linhas_cabecalho)
+    if not linhas:
+        return {}
+    junto = " ".join(linha.texto for linha in linhas)
+    achados: dict[str, Achado] = {}
+    for tipo in regras.tipos:
+        if any(e.search(junto) for e in tipo.exclui):
+            continue
+        for i, titulo in enumerate(tipo.titulos, start=1):
+            m = titulo.padrao.search(junto)
+            if m is not None:
+                onde = _linha_do_offset(linhas, m.start())
+                evidencia = Evidencia(onde.pagina, onde.linha, f"{tipo.codigo}/titulo-{i}")
+                achados[tipo.codigo] = Achado(evidencia, titulo.secoes)
+                break
+    return achados
