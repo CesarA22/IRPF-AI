@@ -55,6 +55,19 @@ indicada em `CAPTURAS_DIR`.
 
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
 
+## Deploy
+
+O serviço sobe com `pnpm build` e `pnpm start`. O `next start` escuta na porta da variável `PORT`.
+
+- **Node:** 24. O `devEngines` do `package.json` fixa a versão que o pnpm baixa, e o `engines`
+  repete o major para a ferramenta que só lê esse campo. O CI roda na mesma versão.
+- **Variável:** só `API_INTERNAL_URL`, o endereço da API na rede privada, sem barra no fim.
+- **Verificação de saúde:** `GET /healthz` responde 200 com `{"status":"ok"}`, sem sessão e sem
+  chamar a API. É o caminho para o healthcheck da hospedagem. Ele diz que o web está de pé, e não
+  que a API responde: uma queda da API não pode fazer a hospedagem reiniciar o web.
+- **Antes de liberar o acesso** em um ambiente novo, faça as duas conferências de "IP do cliente",
+  em "Como o web fala com a API".
+
 ## Estrutura
 
 ```
@@ -63,6 +76,7 @@ src/
     (app)/             telas com o shell: nova conversa e /conversas/[id]
     login/             login
     api/[...path]/     repasse do navegador para a API
+    healthz/           verificação de saúde para a hospedagem
   components/
     ui/                primitivos do design system (botão, campo, selo, ícones)
     shell/             barra lateral, barra superior, lista de conversas
@@ -71,7 +85,7 @@ src/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
     hooks/
-  server/proxy-api.ts  regras do repasse para a API
+  server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
   styles/theme.css     tokens do design system (fonte única)
   proxy.ts             sem cookie de sessão, leva ao login
 mocks/                 dados sintéticos, handlers MSW e a API de mock
