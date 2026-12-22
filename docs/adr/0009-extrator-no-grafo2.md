@@ -1,0 +1,51 @@
+# ADR 0009: extração da ingestão no Grafo 2
+
+- Status: aceito
+- Data: 2026-12-22
+- Participantes: Garimpo (Extrator e carga), Sinapse (Verificador, ferramentas do chat e Classificador), Forja (ingestão, #5/#101)
+- Base: ADR 0003 (contrato do Grafo 2), ADR 0007 (Extrator), ADR 0008 (Classificador), issue #91
+
+## Contexto
+
+A ingestão (#5) grava o documento no Postgres, com o texto por página já pseudonimizado, e o nó `:Documento` no grafo. Depois disso, coloca o documento na fila (`extracao_status = 'pendente'`). O Extrator (ADR 0007) lê os layouts conhecidos com proveniência por campo. Falta ligar as duas pontas: ler a fila, extrair e gravar os fatos no Grafo 2, onde o Verificador e as ferramentas do chat os consomem.
+
+## Decisão
+
+1. **Execução.** `python -m irpf_ai.pipelines.extrator_processar --env <ambiente>` roda DENTRO do container da `api` (`railway ssh -e <ambiente> -s api -- python -m irpf_ai.pipelines.extrator_processar --env <ambiente>`). Assim, a carga sempre usa o código mesclado da imagem. O ponto de entrada é próprio, e não um subcomando de `irpf_ai.pipelines`, porque a imagem só tem as dependências principais e o CLI de pipelines importa as de desenvolvimento (`bs4`, por exemplo). Ele aceita só development e staging e recusa um `APP_ENV` diferente do `--env`. Para cada documento reservado (`reservar_pendentes`, `FOR UPDATE SKIP LOCKED`):
+   1. lê as páginas (`obter`) e os membros do dossiê no grafo;
+   2. extrai; o ano-calendário vem da ingestão ou, sem ele, do dossiê;
+   3. confere a pessoa (item 3);
+   4. chama o gancho do Classificador (item 6);
+   5. grava numa transação e marca `concluida`. Uma falha marca `erro` e o lote continua. O log leva só contagens e o id do documento.
+2. **Só `status = ok` gera fatos.** Com `revisao`, só o `:Documento` é atualizado, e os fatos de uma extração anterior do mesmo documento são retirados.
+3. **Pessoa fora do dossiê.** O pseudônimo do beneficiário (informes), do pagador e do beneficiário (recibo) ou do contribuinte (DARF) precisa ser o do titular ou de um dependente do dossiê que o documento `INTEGRA`. Isso é conferido em código; se não for, vai para revisão ("pessoa fora do dossiê"). Os membros vêm de `graph.membros.membros_do_dossie`, a função única combinada com o Sinapse e usada também pelo papel do titular (#115). Documento sem dossiê, ou com mais de um, também vai para revisão.
+4. **Fatos.** `(Dossie)-[:CONTEM]->(FatoFiscal {fonte_dado: 'documento'})-[:EXTRAIDO_DE]->(Documento)`, com o vocabulário de natureza dos dossiês sintéticos. Fato zerado ou ausente não vira nó.
+
+   | Tipo | `natureza` | `valor` / `imposto` | Outras propriedades |
+   |---|---|---|---|
+   | Informe PJ | `rendimento_tributavel_pj` | rendimentos tributáveis / IRRF | contribuição previdenciária, previdência complementar, pensão |
+   | Informe PJ | `lucros_dividendos` | lucros e dividendos | |
+   | Informe PJ | `rendimento_exclusivo`, `codigo = '13o'` | 13º / IRRF do 13º | |
+   | Informe financeiro | `rendimento_isento` | total dos isentos | |
+   | Informe financeiro | `rendimento_exclusivo` | total dos exclusivos / IRRF | |
+   | DARF | `imposto_pago_darf`, `codigo` = código da receita | valor total | `periodo` AAAA-MM, `data_pagamento`, principal, multa, juros, vencimento |
+   | Recibo | `pagamento_dedutivel`, `especie` saúde ou instrução | valor | `data_pagamento`, pseudônimos do beneficiário e do prestador pessoa física |
+
+   - `contraparte_cnpj` vai como propriedade. Já a relação `CONTRAPARTE` só aponta para uma `PessoaJuridica` que já existe no grafo: a carga não cria entidade de outra carga.
+   - No v0, o informe financeiro tem só os totais de isentos e de exclusivos, sem o rendimento por aplicação. Por isso, o `codigo` por produto pedido pelo Sinapse fica para quando o Extrator ler as parcelas.
+5. **Proveniência sem texto.** O `EXTRAIDO_DE` leva:
+   - `campo`, `pagina` e `confianca` do campo principal, e a menor confiança entre os campos usados;
+   - as listas `campos`, `paginas`, `confiancas` e `trechos_sha256`.
+
+   O trecho em si NÃO vai ao grafo. As linhas de identificação, de recibo e de conta trazem nome de pessoa ou dado bancário, e nome nunca entra no Grafo 2 (ADR 0006). O texto pseudonimizado fica no Postgres (`documento_paginas`), e o hash permite conferir a linha.
+6. **Gancho do Classificador (ADR 0008).** No mesmo laço, logo depois da extração, o pipeline chama `classificar(extracao, membros)`. O Classificador grava a proposta dele no `:Documento` (`tipo_codigo`, `secoes`, `pasta`, `classificacao_*`), com `SET +=` e só nos documentos com `recebido_via = 'ingestao'`. Até o PR de gravação do Sinapse entrar, o gancho fica sem chamada.
+7. **`:Documento`.** Recebe só `SET +=` de `tipo_extraido`, `extracao_status` (`ok` ou `revisao`), `extracao_motivos` (frases fixas), `extracao_metodo`, `extracao_versao` e `extraido_em`. O `tipo_codigo` é do Classificador.
+8. **Dono e escopo.** Os fatos e as relações levam `carga = 'extrator'`, e os fatos, `escopo_carga = <hash do documento>`. A guarda aborta se faltar o `:Documento` ou se um id de fato já for de outra carga. A varredura retira só os fatos e as relações deste documento que saíram. A `CargaControle` é `extrator:<hash[:16]>`. Antes da escrita, o plano confere que não sobrou CPF em claro em nenhum valor.
+9. **Saldos do informe financeiro: próximo PR (3c).** Foi combinado com o Sinapse um casamento estrito, em código. O saldo liga ao `ItemPatrimonial` só quando exatamente UM item dos membros tem os dígitos do CNPJ da instituição no identificador e o produto é compatível. Ficam dois `Saldo` (31/12 anterior e atual), com `fonte_dado = 'documento'`, sempre separados do saldo da declaração. A `base` depende do produto: conta, poupança e renda fixa usam `custo`; fundos, ações e previdência usam `mercado`. Sem casamento único, o saldo fica como dado do documento, sem item novo, porque um item novo duplicaria o da declaração e inflaria a contagem de ativos.
+10. **Métricas e evals.** O Sinapse restringiu a complexidade (C3, C6) aos fatos da declaração (`coalesce(f.fonte_dado, 'declaracao')`, #122), antes da primeira carga. A primeira carga em development roda com evals antes e depois, registrados na #16.
+
+## Consequências
+
+- O Verificador consome fatos de documento separados dos da declaração (`fonte_dado`), cada um com a página e a confiança do campo de origem.
+- A extração roda em lote, chamada à mão ou por um agendador. A automação, com cron ou uma tarefa na `api`, é decisão do Forja/Maestro, e o comando não muda.
+- Reextrair um documento é seguro: ele volta para a fila (`marcar_extracao(..., 'pendente')`) e a nova carga substitui a anterior.

@@ -27,7 +27,7 @@ from typing import Any, Literal
 from irpf_ai.pipelines import carga_remota
 
 LOTE = 500
-CAMPOS_DATA = ("data", "data_pagamento")
+CAMPOS_DATA = ("data", "data_pagamento", "data_vencimento")
 
 Grafo = Literal["Contribuinte", "Normativo"]
 

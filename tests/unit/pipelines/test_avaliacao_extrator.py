@@ -112,6 +112,7 @@ def test_secoes_seguem_o_cenario_combinado() -> None:
             assert 11 in d.secoes
             assert (5 in d.secoes) == (g["rendimentos_isentos"] > 0)
             assert (6 in d.secoes) == (g["rendimentos_exclusivos"] > 0)
+            assert (8 in d.secoes) == (g["irrf"] > 0)  # sugestão do Lince no #120
         elif g["codigo_receita"] == "0211":
             assert d.secoes is None  # fora do conjunto do Classificador
         else:

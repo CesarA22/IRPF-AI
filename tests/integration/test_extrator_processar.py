@@ -1,0 +1,190 @@
+"""Fila da ingestão (Postgres real) → Extrator → Grafo 2 (Neo4j real), #91 parte 3 (ADR 0009).
+
+Documentos SINTÉTICOS do gerador, registrados como a ingestão (#5) registra: texto já
+pseudonimizado, nó :Documento pelo INTEGRAR do #101 e liberação para a fila.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from neo4j import Driver, GraphDatabase
+from pydantic import SecretStr
+
+from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_documento
+from irpf_ai.db import documentos, migrate
+from irpf_ai.db.engine import create_db_engine
+from irpf_ai.graph.client import GraphClient
+from irpf_ai.graph.documentos import INTEGRAR
+from irpf_ai.pipelines.documentos_sinteticos import DocSintetico, lote
+from irpf_ai.pipelines.extrator_processar import executor_local, processar
+from tests.integration.conftest import Neo4jConn, postgres_sql
+
+pytestmark = pytest.mark.integration
+
+DOCS = [d for d in lote(2, semente=11) if d.esperado == "ok"]
+
+
+def _primeiro(tipo: str) -> DocSintetico:
+    return next(d for d in DOCS if d.tipo == tipo)
+
+
+@pytest.fixture
+def settings(postgres_isolado: Settings, neo4j_exclusivo: Neo4jConn) -> Settings:
+    """Postgres num schema exclusivo e Neo4j descartável só deste módulo."""
+    migrate.upgrade(postgres_isolado)
+    return postgres_isolado.model_copy(update={
+        "neo4j_uri": neo4j_exclusivo.uri, "neo4j_username": neo4j_exclusivo.username,
+        "neo4j_password": SecretStr(neo4j_exclusivo.password),
+    })  # fmt: skip
+
+
+@pytest.fixture
+def dossie() -> str:
+    return f"SINT-CT-T{uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture
+def driver(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth) as d:
+        yield d
+        d.execute_query("MATCH (n:Contribuinte) DETACH DELETE n")
+        d.execute_query("MATCH (c:CargaControle) WHERE c.id STARTS WITH 'extrator:' DELETE c")
+
+
+def _membro(driver: Driver, settings: Settings, dossie: str, cpf: str, cnpj: str | None) -> None:
+    driver.execute_query(
+        "MERGE (d:Dossie:Contribuinte {id: $d}) SET d.status = 'em_analise', "
+        "d.ano_calendario = 2025, d.sintetico = true "
+        "MERGE (p:PessoaFisica:Contribuinte {id_pseudonimo: $p}) SET p.teste_extrator = $d "
+        "MERGE (p)-[:TITULAR_DE]->(d)",
+        {"d": dossie, "p": pseudonimizar_cpf(cpf, settings.pseudonimo_key)},
+    )
+    if cnpj:
+        driver.execute_query(
+            "MERGE (j:PessoaJuridica:Contribuinte {cnpj: $c}) SET j.teste_extrator = $d",
+            {"c": cnpj, "d": dossie},
+        )
+
+
+def _registrar(settings: Settings, driver: Driver, doc: DocSintetico, dossie: str) -> str:
+    h = hashlib.sha256(f"{dossie}/{doc.nome}".encode()).hexdigest()
+    paginas = [
+        documentos.Pagina(n, pseudonimizar_documento("\n".join(p), settings.pseudonimo_key), None)
+        for n, p in enumerate(doc.paginas, start=1)
+    ]
+
+    async def gravar() -> str:
+        engine = create_db_engine(settings)
+        try:
+            reg = await documentos.registrar(engine, documentos.NovoDocumento(
+                id=uuid.uuid4().hex, hash_sha256=h, dossie_id=dossie, origem="teste/sintetico",
+                mime="application/pdf", ano_calendario=2025, metadados={}, paginas=paginas,
+            ))  # fmt: skip
+            driver.execute_query(INTEGRAR, {"id": reg.id, "hash": h, "dossie_id": dossie,
+                                            "mime": "application/pdf", "paginas": len(paginas),
+                                            "ano_calendario": 2025})  # fmt: skip
+            driver.execute_query(
+                "MATCH (n:Documento {hash: $h}) SET n.teste_extrator = $d", {"h": h, "d": dossie}
+            )
+            await documentos.liberar_para_extracao(engine, reg.id)
+            return reg.id
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(gravar())
+
+
+def _processar(settings: Settings) -> dict[str, Any]:
+    async def rodar() -> dict[str, Any]:
+        engine = create_db_engine(settings)
+        graph = GraphClient.from_settings(settings)
+        try:
+            return await processar(engine, graph, ambiente="test",
+                                   executar_plano=executor_local(settings), limite=10)  # fmt: skip
+        finally:
+            await graph.close()
+            await engine.dispose()
+
+    return asyncio.run(rodar())
+
+
+def _um(driver: Driver, cypher: str, params: dict[str, Any]) -> Any:
+    registros, _, _ = driver.execute_query(cypher, params)
+    return registros[0]
+
+
+def _fatos(driver: Driver, dossie: str) -> Any:
+    return _um(
+        driver,
+        "MATCH (d:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal {fonte_dado: 'documento'}) "
+        "OPTIONAL MATCH (f)-[e:EXTRAIDO_DE]->(doc:Documento) "
+        "OPTIONAL MATCH (f)-[c:CONTRAPARTE]->(:PessoaJuridica) "
+        "RETURN count(DISTINCT f) AS fatos, count(DISTINCT e) AS extraido, "
+        "count(DISTINCT c) AS contraparte, collect(DISTINCT f.natureza) AS naturezas, "
+        "[x IN collect(DISTINCT keys(e)) WHERE 'trecho' IN x] AS com_trecho",
+        {"d": dossie},
+    )
+
+
+def test_fila_ate_o_grafo_idempotente_e_reextracao_em_revisao_retira_os_fatos(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    doc = _primeiro("TD-INFORME-RENDIMENTOS-PJ")
+    _membro(driver, settings, dossie, doc.cpfs["beneficiario"], str(doc.gabarito["fonte_cnpj"]))
+    documento_id = _registrar(settings, driver, doc, dossie)
+
+    assert _processar(settings) == {"reservados": 1, "ok": 1, "revisao": 0, "erro": 0}
+    r = _fatos(driver, dossie)
+    esperados = 3 if doc.gabarito["lucros_dividendos"] > 0 else 2
+    assert (r["fatos"], r["extraido"], r["contraparte"]) == (esperados, esperados, esperados)
+    assert "rendimento_tributavel_pj" in r["naturezas"]
+    assert r["com_trecho"] == []  # proveniência sem texto
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert (d["extracao_status"], d["tipo_extraido"]) == ("ok", "TD-INFORME-RENDIMENTOS-PJ")
+    assert d["recebido_via"] == "ingestao"  # nada da ingestão se perdeu
+    assert "tipo_codigo" not in d  # é do Classificador
+    status = postgres_sql(settings, "SELECT extracao_status FROM documentos WHERE id = :i",
+                          {"i": documento_id})  # fmt: skip
+    assert status == [("concluida",)]
+
+    def de_novo() -> dict[str, Any]:
+        asyncio.run(_marcar(settings, documento_id, "pendente"))
+        return _processar(settings)
+
+    antes = _fatos(driver, dossie)
+    assert de_novo()["ok"] == 1
+    assert _fatos(driver, dossie) == antes  # nada duplica
+    # o titular deixa de ser membro: a nova extração vai para revisão e retira os fatos
+    driver.execute_query(
+        "MATCH (:PessoaFisica {teste_extrator: $d})-[t:TITULAR_DE]->() DELETE t", {"d": dossie}
+    )
+    assert de_novo()["revisao"] == 1
+    assert _fatos(driver, dossie)["fatos"] == 0
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert (d["extracao_status"], d["extracao_motivos"]) == ("revisao", ["pessoa fora do dossiê"])
+
+
+async def _marcar(settings: Settings, documento_id: str, status: documentos.ExtracaoStatus) -> None:
+    engine = create_db_engine(settings)
+    try:
+        await documentos.marcar_extracao(engine, documento_id, status)
+    finally:
+        await engine.dispose()
+
+
+def test_tipos_do_lote_e_pessoa_de_fora(settings: Settings, driver: Driver, dossie: str) -> None:
+    darf, recibo = _primeiro("TD-DARF"), _primeiro("TD-RECIBO-DESPESA-DEDUTIVEL")
+    _membro(driver, settings, dossie, darf.cpfs["contribuinte"], None)
+    _registrar(settings, driver, darf, dossie)
+    _registrar(settings, driver, recibo, dossie)  # o pagador do recibo não é do dossiê
+    assert _processar(settings) == {"reservados": 2, "ok": 1, "revisao": 1, "erro": 0}
+    r = _fatos(driver, dossie)
+    assert (r["fatos"], r["naturezas"]) == (1, ["imposto_pago_darf"])

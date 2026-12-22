@@ -1,0 +1,160 @@
+"""Fila da ingestão (#5) → Extrator (#91) → Grafo 2 (ADR 0009).
+
+Roda DENTRO do container da ``api`` (``railway ssh -e <ambiente> -s api -- python -m
+irpf_ai.pipelines.extrator_processar --env <ambiente>``), portanto sempre com o código mesclado
+da imagem. Ponto de entrada próprio, e não o CLI de ``irpf_ai.pipelines``, porque a imagem só
+tem as dependências principais (o CLI importa as de desenvolvimento). Por documento reservado (``reservar_pendentes``, com ``FOR UPDATE SKIP LOCKED``):
+
+1. lê as páginas já pseudonimizadas (``obter``) e os membros do dossiê no grafo;
+2. extrai (o ano-calendário vem da ingestão ou, sem ele, do dossiê);
+3. pessoa fora do dossiê → revisão;
+4. gancho do Classificador (#92, ADR 0008): chamado no mesmo laço, com a ``Extracao`` e os
+   membros. Ele grava a proposta no ``:Documento``. Até o PR de gravação do Sinapse entrar,
+   não há chamada (``classificar=None``);
+5. grava no Grafo 2 numa transação (``plano_extracao``) e marca ``concluida``. Uma falha
+   marca ``erro`` e o lote continua. O log não leva texto, CPF nem valor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import structlog
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from irpf_ai.agents.extrator.extrator import extrair
+from irpf_ai.agents.extrator.grafo import ExecutarPlano, fora_do_dossie, mapear, plano_extracao
+from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
+from irpf_ai.core.config import Settings
+from irpf_ai.db import documentos
+from irpf_ai.db.engine import create_db_engine
+from irpf_ai.graph.client import GraphClient
+from irpf_ai.graph.membros import DossieAmbiguoError, Membros, membros_do_dossie
+
+log = structlog.get_logger(__name__)
+
+Classificar = Callable[[Extracao, Membros | None], Awaitable[None]]
+
+
+def _entrada(doc: documentos.DocumentoGravado, membros: Membros | None) -> DocumentoEntrada:
+    ano = doc.ano_calendario if doc.ano_calendario is not None else (
+        membros.ano_calendario if membros else None
+    )  # fmt: skip
+    paginas = [PaginaEntrada(p.numero, p.texto, p.confianca_ocr) for p in doc.paginas]
+    return DocumentoEntrada(doc.id, doc.hash_sha256, paginas, ano)
+
+
+async def processar_um(
+    engine: AsyncEngine,
+    graph: GraphClient,
+    documento_id: str,
+    *,
+    ambiente: str,
+    executar_plano: ExecutarPlano,
+    classificar: Classificar | None = None,
+) -> str:
+    """Status do grafo (``ok`` ou ``revisao``) do documento, ou ``erro``."""
+    try:
+        doc = await documentos.obter(engine, documento_id)
+        if doc is None:
+            return "erro"
+        try:
+            membros = await membros_do_dossie(graph, doc.hash_sha256)
+        except DossieAmbiguoError:
+            membros = None
+        ext = extrair(_entrada(doc, membros))
+        if membros is None:
+            ext.revisar("documento sem um dossiê único no grafo")
+        elif ext.status == "ok" and fora_do_dossie(ext, membros):
+            ext.revisar("pessoa fora do dossiê")
+        if classificar is not None:
+            await classificar(ext, membros)
+        plano_carga = plano_extracao(mapear(ext, documento=doc.hash_sha256, membros=membros),
+                                     ambiente)  # fmt: skip
+        await asyncio.to_thread(executar_plano, plano_carga)
+        await documentos.marcar_extracao(engine, documento_id, "concluida")
+        return ext.status
+    except Exception:  # um documento com problema não derruba o lote
+        log.exception("extracao_falhou", documento_id=documento_id)
+        await documentos.marcar_extracao(engine, documento_id, "erro")
+        return "erro"
+
+
+async def processar(
+    engine: AsyncEngine,
+    graph: GraphClient,
+    *,
+    ambiente: str,
+    executar_plano: ExecutarPlano,
+    limite: int = 20,
+    classificar: Classificar | None = None,
+) -> dict[str, Any]:
+    """Um lote da fila. Saída sem PII: só contagens por status."""
+    ids = await documentos.reservar_pendentes(engine, limite)
+    contagem: Counter[str] = Counter()
+    for documento_id in ids:
+        contagem[await processar_um(engine, graph, documento_id, ambiente=ambiente,
+                                    executar_plano=executar_plano,
+                                    classificar=classificar)] += 1  # fmt: skip
+    resumo = {"reservados": len(ids), **{k: contagem.get(k, 0) for k in ("ok", "revisao", "erro")}}
+    log.info("extracao_lote", **resumo)
+    return resumo
+
+
+def executor_local(settings: Settings) -> ExecutarPlano:
+    """Executa o plano no Neo4j das configurações, numa transação (o mesmo executor das
+    outras cargas: guardas abortam antes de escrever)."""
+    from irpf_ai.pipelines import carga_remota
+
+    def executar(plano_carga: dict[str, Any]) -> Any:
+        return carga_remota.executar(
+            plano_carga,
+            uri=settings.neo4j_uri,
+            usuario=settings.neo4j_username,
+            senha=settings.neo4j_password.get_secret_value(),
+            banco=settings.neo4j_database,
+        )
+
+    return executar
+
+
+async def rodar(settings: Settings, limite: int) -> dict[str, Any]:
+    engine = create_db_engine(settings)
+    graph = GraphClient.from_settings(settings)
+    try:
+        return await processar(engine, graph, ambiente=settings.app_env,
+                               executar_plano=executor_local(settings), limite=limite)  # fmt: skip
+    finally:
+        await graph.close()
+        await engine.dispose()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Um lote da fila. Só no container do ``--env`` e nunca em production."""
+    from irpf_ai.core.config import get_settings
+
+    parser = argparse.ArgumentParser(prog="python -m irpf_ai.pipelines.extrator_processar")
+    parser.add_argument("--env", required=True, choices=["development", "staging"])
+    parser.add_argument("--limite", type=int, default=20)
+    args = parser.parse_args(argv)
+    if args.limite < 1:
+        parser.error("--limite precisa ser 1 ou mais")
+    settings = get_settings()
+    if settings.app_env != args.env:
+        sys.stderr.write(
+            f"recusado: APP_ENV é {settings.app_env!r}, rode no container de {args.env}\n"
+        )
+        return 2
+    resumo = asyncio.run(rodar(settings, args.limite))
+    sys.stdout.write(json.dumps({"env": args.env, **resumo}, ensure_ascii=False) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
