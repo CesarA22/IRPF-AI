@@ -375,3 +375,44 @@ def test_login_recusado_para_sem_vazar_credencial() -> None:
             pytest.raises(SystemExit, match="HTTP 401, credenciais_invalidas") as erro:  # fmt: skip
         entrar(c, "u", "senha-secreta")
     assert "senha-secreta" not in str(erro.value)
+
+
+# --------------------------------------------------------- rodada no Postgres (#16, parte 2)
+
+
+def test_registro_da_rodada_espelha_o_resumo_e_os_casos(settings: Settings) -> None:
+    from evals.banco import registro_da_rodada
+
+    versao, casos = carregar()
+    with cliente_offline(carregar_respostas(RESPOSTAS_PADRAO), settings) as cliente:
+        resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
+
+    r = registro_da_rodada(alvo="offline", ambiente="local", golden=versao, resumo=resumo,
+                           avaliacoes=avaliacoes)  # fmt: skip
+
+    assert (r.total, r.acertos, r.p95_ms) == (resumo.total, resumo.acertos, resumo.p95_ms)
+    assert r.resumo["respostas_erradas"] == resumo.respostas_erradas
+    assert [c.caso_id for c in r.casos] == [c.id for c in casos]
+    assert {c.abstencao for c in r.casos} <= {"correta", "motivo_errado", "faltou", "indevida",
+                                              "n/a"}  # fmt: skip
+    assert r.agent_version is not None
+    assert r.versao_carga is not None
+    assert "http" not in json.dumps(r.resumo)  # nada de endereço
+
+
+def test_cli_grava_no_banco_so_com_a_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import evals.run as run
+
+    gravados: list[Any] = []
+    monkeypatch.setattr(run, "gravar_no_banco", lambda _s, r: gravados.append(r) or 7)
+    monkeypatch.setattr(run, "get_settings", lambda: None)
+
+    run.main(["--alvo", "offline", "--saida", str(tmp_path)])
+    assert gravados == []
+    run.main(["--alvo", "offline", "--saida", str(tmp_path), "--gravar-no-banco"])
+
+    [registro] = gravados
+    assert (registro.alvo, registro.ambiente) == ("offline", "local")
+    assert "eval_run.id=7" in capsys.readouterr().out

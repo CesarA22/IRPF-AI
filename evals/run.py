@@ -12,8 +12,9 @@ railway run -e development -s api -- uv run python -m evals.run --alvo http \\
 uv run python -m evals.run --alvo offline
 ```
 
-Os resultados por caso vão em JSON para `evals/resultados/` (fora do git). A gravação no
-Postgres entra com a migração dos evals (#6, parte 4).
+Os resultados por caso vão em JSON para `evals/resultados/` (fora do git). Com
+`--gravar-no-banco`, a rodada e os casos vão também para o Postgres (`eval_run`/`eval_case`,
+banco do `DATABASE_URL` do ambiente), numa transação só.
 
 O endereço do deploy NUNCA é gravado nem impresso (o repo é público): a gravação e o cabeçalho
 do resumo levam só o nome do ambiente.
@@ -43,8 +44,9 @@ from evals.alvos import (
     nome_de_ambiente,
 )
 from evals.avaliar import Avaliacao, Resumo, avaliar, markdown, resumir
+from evals.banco import gravar_no_banco, registro_da_rodada
 from evals.casos import PASTA_GOLDEN, Caso, carregar
-from irpf_ai.core.config import Settings
+from irpf_ai.core.config import Settings, get_settings
 
 SAIDA_PADRAO = Path(__file__).with_name("resultados")
 RESPOSTAS_PADRAO = Path(__file__).with_name("respostas") / "demo.json"
@@ -133,6 +135,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gravar-respostas", type=Path,
                         help="(http) grava as respostas reais para o modo offline")  # fmt: skip
     parser.add_argument("--timeout", type=float, default=20.0)
+    parser.add_argument("--gravar-no-banco", action="store_true",
+                        help="grava a rodada no Postgres do ambiente (DATABASE_URL)")  # fmt: skip
     args = parser.parse_args(argv)
 
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -147,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with cliente_app as cliente:
             resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
         cabecalho = f"offline (respostas gravadas de {args.respostas.name})"
+        ambiente = "local"
     else:
         ambiente = _ambiente(args.ambiente)
         usuario, senha = _credenciais()
@@ -160,6 +165,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     arquivo = _gravar(args.saida, args.alvo, versao, resumo, avaliacoes)
     sys.stdout.write(markdown(resumo, avaliacoes, cabecalho=f"{cabecalho} · golden {versao}"))
     sys.stdout.write(f"\nResultados por caso: {arquivo}\n")
+    if args.gravar_no_banco:
+        registro = registro_da_rodada(
+            alvo=args.alvo, ambiente=ambiente, golden=versao, resumo=resumo, avaliacoes=avaliacoes
+        )
+        run_id = gravar_no_banco(get_settings(), registro)
+        sys.stdout.write(f"Rodada gravada no Postgres: eval_run.id={run_id}\n")
     return 0 if resumo.acertos == resumo.total else 1
 
 
