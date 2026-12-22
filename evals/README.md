@@ -1,4 +1,36 @@
 # evals
 
-Harness de avaliação do chatbot (issue #16): perguntas-ouro, acerto, latência e abstenção.
-Roda contra o deploy de development, nunca no CI (o CI não tem segredos).
+Harness de avaliação do chatbot (issue #16): perguntas-ouro, acerto, citação, abstenção,
+latência e custo.
+
+- `golden/*.yaml`: perguntas-ouro (com o Garimpo) sobre os dossiês sintéticos (#11) e o seed
+  do Grafo 1 (#9). Cada caso diz se a resposta deve se abster (e por quê), a ferramenta
+  esperada, trechos que precisam aparecer e refs que precisam ser citadas.
+- `run.py`: roda os casos contra um alvo e imprime o resumo em markdown; os resultados por caso
+  vão em JSON para `evals/resultados/` (fora do git).
+
+## Rodar
+
+```bash
+# development: ponta a ponta no /v1/chat do deploy (a URL vem do Railway)
+railway run -e development -s api -- uv run python -m evals.run --alvo http
+
+# offline (CI): app em processo com agente roteirizado; exercita SSE, contrato e pontuação
+uv run python -m evals.run --alvo offline
+```
+
+O modo offline também roda nos testes unitários (`tests/unit/evals`), como regressão do
+pipeline. Nada aqui chama a OpenAI de verdade sem crédito e sem o alvo `http`.
+
+## Métricas e metas
+
+| Métrica | Meta |
+|---|---|
+| Acerto (ferramenta, trechos e citações esperadas) | — |
+| Abstenção correta / indevida / faltando | todas corretas, 0 indevida |
+| Afirmações com citação válida | 100% |
+| Números divergentes (camada 1) | 0 |
+| Latência p50 / p95 (cliente, ponta a ponta) | ≤ 3 s / ≤ 8 s |
+| Custo da rodada | registrado (None se algum modelo não tem preço) |
+
+A gravação no Postgres entra com a migração da auditoria (#6, parte 4).

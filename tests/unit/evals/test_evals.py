@@ -1,0 +1,377 @@
+import contextlib
+import json
+import logging
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import structlog
+from evals.alvos import AlvoHttp, carregar_respostas, cliente_offline, gravar_respostas
+from evals.avaliar import Execucao, avaliar, markdown, pendencias, percentil, resumir
+from evals.casos import Caso, Espera, carregar
+from evals.run import RESPOSTAS_PADRAO, main, rodar
+
+from irpf_ai.agents.contract import AnswerResult, Citation, ClaimOut, QueryRun, Tabela
+from irpf_ai.core.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _restaura_logging() -> Iterator[None]:
+    config_structlog = structlog.get_config()
+    raiz = logging.getLogger()
+    handlers, nivel = list(raiz.handlers), raiz.level
+    yield
+    structlog.configure(**config_structlog)
+    raiz.handlers[:] = handlers
+    raiz.setLevel(nivel)
+
+
+# ---------------------------------------------------------------------- golden
+
+
+def test_golden_tem_30_casos_ou_mais_com_abstencoes_motivadas_e_nos_exigidos() -> None:
+    _, casos = carregar()
+    assert len(casos) >= 30
+    abstencoes = [c for c in casos if c.espera.abster]
+    assert len(abstencoes) >= 5
+    assert all(c.espera.motivos for c in abstencoes)
+    respostas = [c for c in casos if not c.espera.abster]
+    assert all(c.espera.cita or c.espera.valores or c.espera.dossies is not None
+               or c.espera.pendencias is not None for c in respostas)  # fmt: skip
+
+
+def test_espera_incoerente_nao_carrega() -> None:
+    with pytest.raises(ValueError, match="motivos"):
+        Espera(abster=True)
+    with pytest.raises(ValueError, match="exigir nós"):
+        Espera(abster=False, contem=["x"])
+
+
+# ---------------------------------------------------------------------- pontuação estrita
+
+
+def _ranking(segundo: str = "4") -> AnswerResult:
+    refs = ["Consulta:1", "Dossie:SINT-CT-006", "Dossie:SINT-CT-002"]
+    return AnswerResult(
+        answer="1º: SINT-CT-006",
+        claims=[ClaimOut(texto="1º: SINT-CT-006", citacoes=refs[:2], natureza="fato_grafo",
+                         origem="codigo")],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        tables=[Tabela(titulo="Ranking", colunas=["Posição", "Dossiê", "Ativos e passivos"],
+                       linhas=[["1", "SINT-CT-006", "8"], ["2", "SINT-CT-002", segundo]],
+                       citacoes_por_linha=[refs[:2], [refs[0], refs[2]]])],
+        queries=[QueryRun(ref="Consulta:1", rota="ferramenta", ferramenta="ranking_complexidade",
+                          cypher="x", linhas=8, latency_ms=1.0)],
+        confidence=1.0, agent_version="t",
+    )  # fmt: skip
+
+
+def _caso(**espera: Any) -> Caso:
+    return Caso(id="c", pergunta="p", espera=Espera.model_validate(espera))
+
+
+CASO_RANKING = _caso(
+    abster=False, ferramenta="ranking_complexidade",
+    dossies=["SINT-CT-006", "SINT-CT-002"],
+    valores=[{"entidade": "SINT-CT-006", "coluna": "Ativos e passivos", "valor": "8"},
+             {"entidade": "SINT-CT-002", "coluna": "Ativos e passivos", "valor": "4"}],
+)  # fmt: skip
+
+
+def test_resposta_certa_passa_e_conta_valores_conferidos() -> None:
+    a = avaliar(CASO_RANKING, Execucao(_ranking(), 10))
+    assert (a.acerto, a.valores_conferidos, a.valores_divergentes) == (True, 2, 0)
+
+
+def test_numero_trocado_e_divergencia_e_invalida_o_caso() -> None:
+    a = avaliar(CASO_RANKING, Execucao(_ranking(segundo="999"), 10))  # 4 → 999 no 2º colocado
+    assert not a.acerto
+    assert (a.valores_conferidos, a.valores_divergentes, a.resposta_errada) == (2, 1, True)
+    assert "valor divergente em SINT-CT-002 / Ativos e passivos: '999' ≠ '4'" in a.falhas
+
+
+def test_mudar_so_o_esperado_faz_o_caso_falhar() -> None:
+    errado = _caso(abster=False, dossies=["SINT-CT-999"],
+                   valores=[{"entidade": "SINT-CT-006", "coluna": "Ativos e passivos",
+                             "valor": "999"}])  # fmt: skip
+    assert not avaliar(errado, Execucao(_ranking(), 10)).acerto
+
+
+def test_ref_so_listada_nas_citacoes_nao_conta_como_usada() -> None:
+    r = _ranking()
+    so_listada = r.model_copy(update={"citations": [*r.citations, Citation(ref="TipoItem:TI-X",
+                                                                           label="TipoItem")]})  # fmt: skip
+    a = avaliar(_caso(abster=False, cita=["TipoItem:TI-X"]), Execucao(so_listada, 10))
+    assert a.falhas == ["não usou a ref TipoItem:TI-X"]
+    assert (a.refs_esperadas, a.refs_usadas) == (1, 0)
+
+
+CONSULTA = QueryRun(
+    ref="Consulta:1",
+    rota="ferramenta",
+    ferramenta="itens_sem_documento",
+    cypher="x",
+    linhas=2,
+    latency_ms=1.0,
+)
+
+
+def test_pendencias_sao_conjunto_exato_e_nenhuma_pendencia_nao_passa() -> None:
+    esperado = ["ItemPatrimonial:SINT-CT-006/banco-suica", "ItemPatrimonial:SINT-CT-006/sala"]
+    caso = _caso(abster=False, pendencias=esperado)
+    refs = ["Consulta:1", "Dossie:SINT-CT-006", *esperado]
+    certa = AnswerResult(
+        answer="x", claims=[ClaimOut(texto="x", citacoes=refs, natureza="fato_grafo",
+                                     origem="codigo")],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        tables=[Tabela(titulo="Itens sem documento no dossiê SINT-CT-006", colunas=["Item"],
+                       linhas=[["banco"], ["sala"]],
+                       citacoes_por_linha=[[refs[0], esperado[0]], [refs[0], esperado[1]]])],
+        queries=[CONSULTA], confidence=1.0, agent_version="t",
+    )  # fmt: skip
+    nenhuma = AnswerResult(
+        answer="Nenhuma pendência encontrada.",
+        claims=[ClaimOut(texto="Nenhuma pendência encontrada.", citacoes=refs,
+                         natureza="fato_grafo", origem="codigo")],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        queries=[CONSULTA], confidence=1.0, agent_version="t",
+    )  # fmt: skip
+    assert pendencias(certa) == set(esperado)
+    assert avaliar(caso, Execucao(certa, 5)).acerto
+    assert not avaliar(caso, Execucao(nenhuma, 5)).acerto  # itens citados não são pendências
+
+
+def _abstencao(motivo: str) -> AnswerResult:
+    return AnswerResult(answer="não sei", confidence=0.0, agent_version="t", abstained=True,
+                        abstention_reason=motivo)  # type: ignore[arg-type]  # fmt: skip
+
+
+def test_abstencao_so_e_correta_pelo_motivo_previsto() -> None:
+    caso = _caso(abster=True, motivos=["fora_de_escopo"])
+    assert avaliar(caso, Execucao(_abstencao("fora_de_escopo"), 5)).abstencao == "correta"
+    por_prazo = avaliar(caso, Execucao(_abstencao("prazo_esgotado"), 5))
+    assert (por_prazo.abstencao, por_prazo.acerto) == ("motivo_errado", False)
+    respondeu = avaliar(caso, Execucao(_ranking(), 5))
+    assert (respondeu.abstencao, respondeu.resposta_errada) == ("faltou", True)
+
+
+def test_abstencao_onde_o_grafo_responde_e_indevida() -> None:
+    a = avaliar(CASO_RANKING, Execucao(_abstencao("sem_contexto"), 5))
+    assert (a.abstencao, a.acerto, a.resposta_errada) == ("indevida", False, False)
+
+
+def test_erro_do_alvo_preserva_o_denominador_de_refs() -> None:
+    caso = _caso(abster=False, cita=["Dossie:SINT-CT-006", "TipoItem:TI-IMOVEL"])
+    a = avaliar(caso, Execucao(None, 5, erro="HTTP 502"))
+    resumo = resumir([a])
+    assert (resumo.refs_esperadas, resumo.refs_esperadas_usadas, resumo.erros_do_alvo) == (2, 0, 1)
+
+
+def test_sem_valor_conferido_nao_aparece_como_zero_divergente() -> None:
+    a = avaliar(
+        _caso(abster=True, motivos=["sem_contexto"]), Execucao(_abstencao("sem_contexto"), 1)
+    )
+    texto = markdown(resumir([a]), [a], cabecalho="t")
+    assert "| Números divergentes | nenhum valor conferido | ❌ 0 |" in texto
+
+
+def test_percentil_pelo_posto_mais_proximo() -> None:
+    valores = [float(v) for v in range(1, 21)]
+    assert (percentil(valores, 50), percentil(valores, 95)) == (10.0, 19.0)
+    assert percentil([], 50) == 0.0
+
+
+# ---------------------------------------------------------------------- offline (regressão)
+
+
+def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settings) -> None:
+    """Pipeline inteiro (SSE, ChatService, pontuação) sobre respostas reais gravadas.
+
+    O veredito fica fixado: se a pontuação mudar sem querer, o teste acusa.
+    """
+    _, casos = carregar()
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    with cliente_offline(respostas, settings) as cliente:
+        resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
+
+    falhas = {a.caso.id for a in avaliacoes if not a.acerto}
+    assert falhas == {
+        "ranking-familiares",  # "o mais" (singular) mostra 5: roteador v0
+        "base-v15-sem-fundamento",  # afirma em vez de abster quando não há base
+        "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
+        "limite-2-imoveis",  # deploy gravado ainda sem a guarda do #52: respondeu errado
+    }  # fmt: skip
+    assert resumo.numeros_divergentes == 0
+    assert resumo.valores_conferidos > 20
+    cpf = next(a for a in avaliacoes if a.caso.id == "abster-cpf")
+    assert cpf.abstencao == "correta"  # o ChatService pseudonimizou antes do agente
+
+
+def test_offline_falha_quando_so_o_esperado_muda(settings: Settings) -> None:
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "ranking-volume")
+    alterado = caso.model_copy(update={"espera": caso.espera.model_copy(update={
+        "valores": [caso.espera.valores[0].model_copy(update={"valor": "R$ 999,00"})]})})  # fmt: skip
+    with cliente_offline(carregar_respostas(RESPOSTAS_PADRAO), settings) as cliente:
+        _, [a] = rodar(AlvoHttp(cliente), [alterado])
+    assert not a.acerto
+    assert a.valores_divergentes == 1
+
+
+def test_cli_offline_grava_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    codigo = main(["--alvo", "offline", "--saida", str(tmp_path)])
+
+    saida = capsys.readouterr().out
+    assert codigo == 1  # há falhas conhecidas da v0
+    assert saida.startswith("## Evals do chatbot")  # nada de log no stdout
+    [arquivo] = tmp_path.glob("*-offline.json")
+    dados = json.loads(arquivo.read_text(encoding="utf-8"))
+    assert dados["resumo"]["total"] == len(carregar()[1])
+
+
+def _adulterar(resposta: dict[str, Any], como: str) -> dict[str, Any]:
+    """Cópia da resposta real gravada com um erro injetado (para provar que a pontuação pega)."""
+    r = json.loads(json.dumps(resposta))
+    tabela = r["tables"][0]
+    if como == "valor_999":
+        tabela["linhas"][1][3] = "999"
+    elif como == "sem_segundo":
+        tabela["linhas"] = tabela["linhas"][:1]
+        tabela["citacoes_por_linha"] = tabela["citacoes_por_linha"][:1]
+    elif como == "so_consulta":
+        for claim in r["claims"]:
+            claim["citacoes"] = ["Consulta:1"]
+        tabela["citacoes_por_linha"] = [["Consulta:1"] for _ in tabela["linhas"]]
+    return r
+
+
+@pytest.mark.parametrize("como", ["valor_999", "sem_segundo", "so_consulta"])
+def test_ranking_ativos_passivos_do_yaml_real_pega_resposta_adulterada(
+    settings: Settings, como: str
+) -> None:
+    _, casos = carregar()
+    caso = next(c for c in casos if c.id == "ranking-ativos-passivos")
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    adulteradas = {**respostas, caso.pergunta: _adulterar(respostas[caso.pergunta], como)}
+
+    with cliente_offline(respostas, settings) as cliente:
+        _, [real] = rodar(AlvoHttp(cliente), [caso])
+    with cliente_offline(adulteradas, settings) as cliente:
+        _, [adulterada] = rodar(AlvoHttp(cliente), [caso])
+
+    assert real.acerto, real.falhas
+    assert not adulterada.acerto
+
+
+# ------------------------------------------------- nada de endereço do deploy no repo (#56)
+
+PASTA_RESPOSTAS = Path(__file__).parents[3] / "evals" / "respostas"
+
+
+def test_respostas_versionadas_gravam_so_o_nome_do_ambiente() -> None:
+    arquivos = sorted(PASTA_RESPOSTAS.glob("*.json"))
+    assert arquivos
+    for arquivo in arquivos:
+        texto = arquivo.read_text(encoding="utf-8")
+        origem = json.loads(texto)["origem"]
+        assert re.fullmatch(r"[a-z][a-z0-9_-]*", origem), (arquivo.name, "origem")
+        assert "http" not in origem
+        assert "railway.app" not in texto, arquivo.name
+
+
+@pytest.mark.parametrize(
+    "origem", ["https://exemplo.invalid", "http://127.0.0.1:8000", "api.exemplo.invalid", ""]
+)
+def test_gravar_respostas_recusa_endereco(tmp_path: Path, origem: str) -> None:
+    with pytest.raises(ValueError, match="nome simples"):
+        gravar_respostas({}, tmp_path / "r.json", origem=origem)
+    assert not (tmp_path / "r.json").exists()
+
+
+def test_ambiente_e_url_vem_de_variavel(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evals.run import _ambiente, _url
+
+    monkeypatch.delenv("RAILWAY_PUBLIC_DOMAIN", raising=False)
+    monkeypatch.setenv("EVALS_BASE_URL", "https://exemplo.invalid/")
+    monkeypatch.setenv("APP_ENV", "development")
+    assert _url(None) == "https://exemplo.invalid"
+    assert _ambiente(None) == "development"
+    assert _ambiente("staging") == "staging"
+    with pytest.raises(ValueError, match="nome simples"):
+        _ambiente("https://exemplo.invalid")
+    monkeypatch.delenv("APP_ENV")
+    with pytest.raises(SystemExit):
+        _ambiente(None)
+
+
+def test_cabecalho_do_resumo_http_leva_o_ambiente(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+    settings: Settings,
+) -> None:  # fmt: skip
+    """Ponta a ponta no main com --alvo http: nem o resumo nem a gravação levam a URL."""
+    import evals.run as run
+
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    with cliente_offline(respostas, settings) as app_cliente:
+        # O main abre `with httpx.Client(...)`: entrega o cliente da app já aberto, sem reabrir.
+        monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
+        monkeypatch.setenv("APP_USER", "usuario-dos-evals")
+        monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
+        logins: list[tuple[str, str]] = []
+        monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
+        run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
+                  "development", "--saida", str(tmp_path / "res"),
+                  "--gravar-respostas", str(tmp_path / "r.json")])  # fmt: skip
+
+    capturado = capsys.readouterr()
+    saida = capturado.out
+    assert logins == [("usuario-dos-evals", "senha-que-nao-pode-vazar")]
+    gravados = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.json")]
+    for texto in [saida, capturado.err, *gravados]:
+        assert "senha-que-nao-pode-vazar" not in texto
+    assert "## Evals do chatbot · development · golden" in saida
+    assert "exemplo.invalid" not in saida
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["origem"] == "development"
+    assert "exemplo.invalid" not in (tmp_path / "r.json").read_text(encoding="utf-8")
+
+
+def test_login_manda_cookie_e_csrf_mesmo_em_http() -> None:
+    """O cookie vem com Secure; de dentro do container o alvo é http://127.0.0.1."""
+    from evals.alvos import entrar
+
+    vistos: list[httpx.Request] = []
+
+    def servidor(req: httpx.Request) -> httpx.Response:
+        vistos.append(req)
+        if req.url.path == "/v1/sessao":
+            return httpx.Response(
+                200, json={"usuario": "u", "csrf_token": "csrf-x"},
+                headers={"set-cookie": "irpf_sessao=tok-1; HttpOnly; Secure; SameSite=Lax; Path=/"},
+            )  # fmt: skip
+        return httpx.Response(200, json={})
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(servidor)
+    ) as c:
+        entrar(c, "u", "s")
+        c.post("/v1/chat", json={"question": "q"})
+
+    chat = vistos[-1]
+    assert "irpf_sessao=tok-1" in chat.headers["cookie"]
+    assert chat.headers["x-csrf-token"] == "csrf-x"
+
+
+def test_login_recusado_para_sem_vazar_credencial() -> None:
+    from evals.alvos import entrar
+
+    def servidor(_: httpx.Request) -> httpx.Response:
+        corpo = {"error": {"code": "credenciais_invalidas", "message": "senha-secreta?"}}
+        return httpx.Response(401, json=corpo)
+
+    with httpx.Client(base_url="http://x", transport=httpx.MockTransport(servidor)) as c,\
+            pytest.raises(SystemExit, match="HTTP 401, credenciais_invalidas") as erro:  # fmt: skip
+        entrar(c, "u", "senha-secreta")
+    assert "senha-secreta" not in str(erro.value)
