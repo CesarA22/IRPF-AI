@@ -40,10 +40,12 @@ LEXICO = Path(__file__).with_name("titulo_lexico.yaml")
 
 # Códigos que podem aparecer: dossiê, verificação, tipo de item/documento e ano.
 _CODIGO = re.compile(
-    r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*|(?:19|20)\d{2}-(?:19|20)\d{2}|(?:19|20)\d{2}"
+    r"(?:SINT-)?CT-\d{3}|V\d{2}|T[ID]-[A-Z]+(?:-[A-Z]+)*"
+    r"|(?:19|20)\d{2}[-/](?:19|20)\d{2}|(?:19|20)\d{2}"
 )
 _NUMERO_PEQUENO = re.compile(r"[1-9]")  # "Top 3 ..." no título do LLM (no máximo um)
-_TOKEN = re.compile(r"[\w@.+-]+", re.UNICODE)
+# "2025/2026" (exercício/ano-calendário) é um token só; o resto quebra na barra.
+_TOKEN = re.compile(r"(?:19|20)\d{2}/(?:19|20)\d{2}|[\w@.+-]+", re.UNICODE)
 _PONTUACAO_DE_BORDA = ".,;:!?()[]{}\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
 # Aspas não entram no título (nem aos pares, nem soltas): saem de qualquer posição.
 _SEM_ASPAS = str.maketrans("", "", "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb")
@@ -53,7 +55,14 @@ _TELEFONE = re.compile(r"(?:\+?55\s*)?\(?\b\d{2}\)?\s*9?\d{4}[-.\s]?\d{4}\b")
 # Telefone local, sem DDD: dois blocos de 4 dígitos (o 1º pode ter o 9 do celular) colados ou
 # separados por espaço, ponto ou hífen. "2020 2025" é telefone, não dois anos. Fica de fora só a
 # faixa de anos consecutivos com hífen ("2024-2025"); "2025/2026" nem casa (barra).
-_TELEFONE_LOCAL = re.compile(r"(?<![\d/-])(9?\d{4})([\s.-]?)(\d{4})(?![\d/-])")
+_TELEFONE_LOCAL = re.compile(r"(?<![\d/-])(9?\d{4})([\s.-]*)(\d{4})(?![\d/-])")
+# Pista de contato na pergunta: aí QUALQUER sequência com 8+ dígitos é telefone (inclusive a
+# que pareceria faixa de anos, "Ligue para 2024-2025").
+_PISTA_DE_CONTATO = re.compile(
+    r"\b(?:lig\w*|telefon\w*|tel|fone|celular|cel|whats\w*|zap|contat\w*|ramal|n[uú]mero)\b",
+    re.IGNORECASE,
+)
+_DIGITOS_DE_CONTATO = re.compile(r"\+?\(?\d[\d\s().-]{6,}\d")
 _PSEUDONIMO = re.compile(r"<cpf:[0-9a-f]+>|PessoaFisica:[0-9a-f]+", re.IGNORECASE)
 _CONTATO = re.compile(r"@|https?:|www\.|\.(?:com|br|net|org|invalid)\b", re.IGNORECASE)
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-no-titulo-descartada")
@@ -151,9 +160,21 @@ def _sem_telefone_local(texto: str) -> str:
     return _TELEFONE_LOCAL.sub(lambda m: m.group(0) if _faixa_de_anos(m) else " ", texto)
 
 
+def _sem_digitos_de_contato(texto: str) -> str:
+    return _DIGITOS_DE_CONTATO.sub(
+        lambda m: " " if sum(ch.isdigit() for ch in m.group(0)) >= 8 else m.group(0), texto
+    )
+
+
 def redigir(pergunta: str) -> str:
-    """Tira pseudônimo, e-mail e telefone da pergunta (antes de extrair termos ou chamar o LLM)."""
+    """Tira pseudônimo, e-mail e telefone da pergunta (antes de extrair termos ou chamar o LLM).
+
+    Com pista de contato ("ligue", "telefone", "whatsapp"...), a indicação de contato prevalece:
+    toda sequência com 8 dígitos ou mais sai, mesmo que pareça faixa de anos.
+    """
     sem_contato = _TELEFONE.sub(" ", _EMAIL.sub(" ", _PSEUDONIMO.sub(" ", pergunta)))
+    if _PISTA_DE_CONTATO.search(sem_contato):
+        sem_contato = _sem_digitos_de_contato(sem_contato)
     return _sem_telefone_local(sem_contato)
 
 
@@ -175,9 +196,25 @@ def termos_de_assunto(pergunta: str, *, limite: int | None = None) -> list[str]:
     return termos
 
 
+def _e_ano(termo: str) -> bool:
+    return bool(re.fullmatch(r"(?:19|20)\d{2}", termo))
+
+
+def _com_separador_entre_anos(termos: Sequence[str]) -> list[str]:
+    """Anos vizinhos ganham um " e " ("IRPF 2024 e 2025"): juntos, "2024 2025" teria cara de
+    telefone e o título seria descartado pela checagem final."""
+    saida: list[str] = []
+    for termo in termos:
+        if saida and _e_ano(termo) and _e_ano(saida[-1]):
+            saida.append("e")
+        saida.append(termo)
+    return saida
+
+
 def titulo_provisorio(pergunta: str) -> Titulo:
     """Termos de assunto e códigos da pergunta (já pseudonimizada), até 6; senão genérico."""
-    texto = _ate_o_limite(termos_de_assunto(pergunta, limite=MAX_PALAVRAS))
+    termos = _com_separador_entre_anos(termos_de_assunto(pergunta, limite=MAX_PALAVRAS))
+    texto = _ate_o_limite(termos[:MAX_PALAVRAS])
     if not texto or not _texto_seguro(texto):
         texto = TITULO_VAZIO
     return Titulo(texto=_primeira_maiuscula(texto), provisorio=True, origem="regra")
@@ -247,7 +284,8 @@ async def gerar_titulo(
     if manual or not perguntas:
         return None
     provisorio = titulo_provisorio(perguntas[0])
-    linhas = [" ".join(t) for t in map(termos_de_assunto, perguntas[-3:]) if t]
+    # Termos separados por vírgula: anos vizinhos não formam algo com cara de telefone.
+    linhas = [", ".join(t) for t in map(termos_de_assunto, perguntas[-3:]) if t]
     if gateway is None or not linhas:  # sem assunto reconhecível, nem chama o modelo
         return provisorio if atual is None else None
     try:

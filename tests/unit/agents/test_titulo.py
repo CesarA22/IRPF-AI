@@ -279,7 +279,7 @@ async def test_primeiro_turno_manda_so_termos_de_assunto_ao_gateway() -> None:
     await gerar_titulo(fake, perguntas=[do_chat(COM_PII)], atual=None)
 
     [chamada] = fake.calls
-    assert chamada.variables["termos"] == "- documentos imóveis CT-001"
+    assert chamada.variables["termos"] == "- documentos, imóveis, CT-001"
     enviado = repr(chamada.variables) + (chamada.rendered.user if chamada.rendered else "")
     assert not any(p in enviado for p in PII)
 
@@ -294,7 +294,7 @@ async def test_terceiro_turno_manda_so_termos_das_tres_perguntas() -> None:
     novo = await gerar_titulo(fake, perguntas=perguntas, atual=atual)
 
     [chamada] = fake.calls
-    assert chamada.variables["termos"] == "- documentos imóveis CT-001\n- pendências CT-002"
+    assert chamada.variables["termos"] == "- documentos, imóveis, CT-001\n- pendências, CT-002"
     assert not any(p in repr(chamada.variables) for p in (*PII, "99876", "5432"))
     assert novo is not None
     assert novo.texto == "Pendências do dossiê CT-002"
@@ -345,14 +345,14 @@ async def test_telefone_local_com_assunto_sai_dos_termos_e_do_titulo_atual() -> 
 
     assert provisorio.texto == "Imóveis CT-001"
     [chamada] = fake.calls
-    assert chamada.variables["termos"] == "- imóveis CT-001"
+    assert chamada.variables["termos"] == "- imóveis, CT-001"
     assert chamada.variables["titulo_atual"] == "Imóveis CT-001"
 
 
 @pytest.mark.parametrize(
     ("pergunta", "termos"),
     [("Rendimentos de 2025", ["rendimentos", "2025"]),
-     ("Declaração do exercício 2025/2026", ["declaração", "exercício", "2025", "2026"]),
+     ("Declaração do exercício 2025/2026", ["declaração", "exercício", "2025/2026"]),
      ("Bens de 2024-2025", ["bens", "2024-2025"]),
      ("Bens ligue 2020-2025", ["bens"]),  # não consecutivos: telefone
      ("Bens ligue 20202025", ["bens"]),
@@ -367,3 +367,51 @@ def test_anos_fiscais_ficam_e_telefone_local_sai(pergunta: str, termos: list[str
 def test_titulo_do_llm_com_telefone_local_e_descartado() -> None:
     assert validar("Imóveis de 2020 2025") is None
     assert validar("Rendimentos de 2024-2025") == "Rendimentos de 2024-2025"
+
+
+# -------------------- revisão do Coruja (#85, rodada 2): a pista de contato prevalece
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Ligue para 2024-2025", "Ligue para 2020  2025", "telefone: 2024 2025",
+     "whatsapp 9 2024-2025", "Contato 2020.2025"],
+)  # fmt: skip
+async def test_contato_que_parece_ano_nao_chega_ao_llm(pergunta: str) -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="x y z", mudou_assunto=True)})
+
+    t = await gerar_titulo(fake, perguntas=[do_chat(pergunta)], atual=None)
+
+    assert fake.calls == []
+    assert t == Titulo(texto=TITULO_VAZIO, provisorio=True, origem="regra")
+
+
+def test_dois_espacos_entre_blocos_tambem_e_telefone() -> None:
+    from irpf_ai.agents.titulo import termos_de_assunto
+
+    assert termos_de_assunto("Bens 2020  2025") == ["bens"]
+    assert termos_de_assunto("Bens 2020 . 2025") == ["bens"]
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "titulo"),
+    [("IRPF de 2024 e 2025", "IRPF 2024 e 2025"),
+     ("Declaração do exercício 2025/2026", "Declaração exercício 2025/2026"),
+     ("Rendimentos de 2024-2025", "Rendimentos 2024-2025"),
+     ("Imóveis de 2023, 2024 e 2025", "Imóveis 2023 e 2024 e 2025")],
+)  # fmt: skip
+async def test_modelo_desligado_preserva_a_expressao_fiscal(pergunta: str, titulo: str) -> None:
+    """Sem gateway: os anos vizinhos ganham separador seguro e o título não vira genérico."""
+    t = await gerar_titulo(None, perguntas=[do_chat(pergunta)], atual=None)
+    assert t == Titulo(texto=titulo, provisorio=True, origem="regra")
+
+
+async def test_termos_vao_ao_llm_separados_por_virgula() -> None:
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="IRPF de 2024 e 2025",
+                                                         mudou_assunto=True)})  # fmt: skip
+
+    t = await gerar_titulo(fake, perguntas=[do_chat("IRPF de 2024 e 2025")], atual=None)
+
+    assert fake.calls[0].variables["termos"] == "- IRPF, 2024, 2025"
+    assert t is not None
+    assert t.texto == "IRPF de 2024 e 2025"
