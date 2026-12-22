@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+from irpf_ai.pipelines.extracao.legislacao import dispositivos, romano
+
+URN = "urn:lex:br:federal:lei:1995-12-26;9250"
+ROTULO = "Lei nº 9.250/1995"
+
+# HTML SINTÉTICO no formato do texto compilado do planalto (windows-1252, <p>, <strike>).
+HTML = """<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252"></head>
+<body>
+<p>LEI Nº 9.250, DE 26 DE DEZEMBRO DE 1995.</p>
+<p>Altera a legislação do imposto de renda das pessoas físicas e dá outras providências.</p>
+<p>CAPÍTULO I</p>
+<p>Art. 1º Texto do artigo primeiro.</p>
+<p>Art. 2º Texto do caput do artigo segundo:</p>
+<p>I - primeiro inciso;</p>
+<p>II - segundo inciso, com alíneas:</p>
+<p>a) alínea a;</p>
+<p>b) alínea b.</p>
+<p>§ 1º Parágrafo primeiro do artigo segundo.</p>
+<p>§ 2º Parágrafo segundo, com incisos:</p>
+<p>I - inciso do parágrafo.</p>
+<p><strike>§ 3º Redação antiga do parágrafo terceiro.</strike></p>
+<p>§ 3º Redação nova do parágrafo terceiro. <a href="x">(Redação dada pela Lei nº 15.270, de 2025)</a></p>
+<p><strike>§ 4º Parágrafo que deixou de existir.</strike> <a href="x">(Revogado pela Lei nº 14.754, de 2023)</a></p>
+<p>Art. 6º-A Artigo incluído com letra. <a href="x">(Incluído pela Lei nº 15.270, de 2025)</a></p>
+<p>Parágrafo único. Parágrafo único do artigo 6º-A.</p>
+<p>Brasília, 26 de dezembro de 1995.</p>
+</body></html>""".encode("cp1252")
+
+
+def _por_urn() -> dict[str, object]:
+    return {d.urn: d for d in dispositivos(HTML, URN, ROTULO)}
+
+
+def test_romanos() -> None:
+    assert [romano(x) for x in ("I", "IV", "IX", "XIV", "XL", "XCIX")] == [1, 4, 9, 14, 40, 99]
+
+
+def test_hierarquia_e_urn_lexml() -> None:
+    d = _por_urn()
+    esperadas = {
+        f"{URN}!art1_cpt",
+        f"{URN}!art2_cpt",
+        f"{URN}!art2_cpt_inc1",
+        f"{URN}!art2_cpt_inc2",
+        f"{URN}!art2_cpt_inc2_ali1",
+        f"{URN}!art2_cpt_inc2_ali2",
+        f"{URN}!art2_par1",
+        f"{URN}!art2_par2",
+        f"{URN}!art2_par2_inc1",
+        f"{URN}!art2_par3",
+        f"{URN}!art2_par3@redacao1",
+        f"{URN}!art2_par4",
+        f"{URN}!art6-A_cpt",
+        f"{URN}!art6-A_par1u",
+    }
+    assert set(d) == esperadas
+    ali = d[f"{URN}!art2_cpt_inc2_ali1"]
+    assert ali.referencia == "Lei nº 9.250/1995, art. 2º, II, a"  # type: ignore[attr-defined]
+
+
+def test_redacao_anterior_revogado_e_vigencia() -> None:
+    d = _por_urn()
+    atual = d[f"{URN}!art2_par3"]
+    anterior = d[f"{URN}!art2_par3@redacao1"]
+    revogado = d[f"{URN}!art2_par4"]
+    incluido = d[f"{URN}!art6-A_cpt"]
+    assert (atual.situacao, atual.ano_inicio, atual.ano_fim) == ("vigente", 2026, None)  # type: ignore[attr-defined]
+    assert (anterior.situacao, anterior.ano_fim) == ("redacao_anterior", 2025)  # type: ignore[attr-defined]
+    assert "Redação antiga" in anterior.texto  # type: ignore[attr-defined]
+    assert (revogado.situacao, revogado.ano_fim) == ("revogado", 2023)  # type: ignore[attr-defined]
+    assert (incluido.situacao, incluido.ano_inicio) == ("vigente", 2026)  # type: ignore[attr-defined]
+    assert [a.lei_numero for a in incluido.anotacoes] == ["15270"]  # type: ignore[attr-defined]
+    assert d[f"{URN}!art1_cpt"].ano_inicio is None  # type: ignore[attr-defined]
+
+
+def test_titulos_ementa_e_assinatura_ficam_de_fora() -> None:
+    textos = " ".join(d.texto for d in dispositivos(HTML, URN, ROTULO))
+    for fora in ("CAPÍTULO I", "Altera a legislação", "Brasília, 26 de dezembro"):
+        assert fora not in textos
+
+
+# ---------------------------------------------- review 6451035011 do #77 (Coruja)
+
+
+def _html(*paragrafos: str, titulo: str = "LEI Nº 9.250, DE 26 DE DEZEMBRO DE 1995") -> bytes:
+    corpo = "".join(f"<p>{p}</p>" for p in (titulo, *paragrafos))
+    return f'<html><head><meta charset="utf-8"></head><body>{corpo}</body></html>'.encode()
+
+
+def _urns(html: bytes) -> dict[str, object]:
+    return {d.urn: d for d in dispositivos(html, URN, ROTULO)}
+
+
+def test_ordinal_em_tag_e_sufixo_versus_separador() -> None:
+    d = _urns(
+        _html(
+            "Art. 6<sup>o</sup> Texto base.",
+            "Art. 6<sup>o</sup>-A. Texto novo.",
+            "Art. 1º - O titular declara.",
+        )
+    )
+    assert {f"{URN}!art6_cpt", f"{URN}!art6-A_cpt", f"{URN}!art1_cpt"} <= set(d)
+    assert "Texto base" in d[f"{URN}!art6_cpt"].texto  # type: ignore[attr-defined]
+    assert "Texto novo" in d[f"{URN}!art6-A_cpt"].texto  # type: ignore[attr-defined]
+    assert not any("art1-O" in u for u in d)
+
+
+def test_duas_redacoes_vigentes_do_mesmo_rotulo_abortam() -> None:
+    import pytest
+
+    from irpf_ai.pipelines.extracao.legislacao import ColisaoDeRedacaoError
+
+    with pytest.raises(ColisaoDeRedacaoError, match="art3_cpt"):
+        dispositivos(_html("Art. 3º Uma redação.", "Art. 3º Outra redação."), URN, ROTULO)
+
+
+def test_revogacao_reconhecida_sem_depender_de_numero_e_ano() -> None:
+    d = _urns(
+        _html(
+            "Art. 8 (Revogado pela Lei n<sup>o</sup> 14.754, de 2023)",
+            "Art. 9º Texto.",
+            "§ 1º (Revogado)",
+        )
+    )
+    art8 = d[f"{URN}!art8_cpt"]
+    par = d[f"{URN}!art9_par1"]
+    assert (art8.situacao, art8.ano_fim) == ("revogado", 2023)  # type: ignore[attr-defined]
+    assert par.situacao == "revogado"  # type: ignore[attr-defined]
+    assert par.ano_fim is None  # type: ignore[attr-defined]  # a carga aplica a regra conservadora
+
+
+def test_linha_do_tempo_de_tres_redacoes() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação A.</strike>",
+            "<strike>Art. 5º Redação B.</strike> (Redação dada pela Lei nº 14.754, de 2023)",
+            "Art. 5º Redação C. (Redação dada pela Lei nº 15.270, de 2025)",
+        )
+    )
+    a, b, c = d[f"{URN}!art5_cpt@redacao1"], d[f"{URN}!art5_cpt@redacao2"], d[f"{URN}!art5_cpt"]
+    assert (a.ano_inicio, a.ano_fim) == (None, 2023)  # type: ignore[attr-defined]
+    assert (b.ano_inicio, b.ano_fim) == (2024, 2025)  # type: ignore[attr-defined]
+    assert (c.ano_inicio, c.ano_fim, c.situacao) == (2026, None, "vigente")  # type: ignore[attr-defined]
+
+
+def test_titulo_com_ordinal_em_tag() -> None:
+    from irpf_ai.pipelines.legislacao import identificar
+
+    urn, _, data = identificar(
+        _html("Art. 1º Texto.", titulo="LEI N<sup>o</sup> 9.250, DE 26 DE DEZEMBRO DE 1995"), "9250"
+    )
+    assert (urn, data) == (URN, "1995-12-26")
+
+
+# ---------------------------------------------- review 6451143503 do #77 (Coruja)
+
+
+def test_normalizacao_so_mexe_em_ordinal_de_rotulo_e_de_numero_de_lei() -> None:
+    from irpf_ai.pipelines.extracao.legislacao import normalizar
+
+    assert normalizar("Art. 3º Em 2025 o limite é maior.") == "Art. 3º Em 2025 o limite é maior."
+    assert normalizar("Art. 6 o -A. Texto.") == "Art. 6º-A. Texto."
+    assert normalizar("§ 2 o Texto.") == "§ 2º Texto."
+    assert (
+        normalizar("(Redação dada pela Lei n o 15.270, de 2025)")
+        == "(Redação dada pela Lei nº 15.270, de 2025)"
+    )
+    assert normalizar("LEI N o 9.250, DE") == "LEI Nº 9.250, DE"
+    assert normalizar("o artigo 10 o prevê") == "o artigo 10 o prevê"
+
+
+def test_anotacao_com_ordinal_em_tag_minusculo() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação antiga.</strike>",
+            "Art. 5º Em 2025 o limite muda. (Redação dada pela Lei n<sup>o</sup> 15.270, de 2025)",
+            "Art. 6º-A Incluído. (Incluído pela Lei n<sup>o</sup> 15.270, de 2025)",
+        )
+    )
+    atual = d[f"{URN}!art5_cpt"]
+    assert "Em 2025 o limite" in atual.texto  # type: ignore[attr-defined]
+    assert atual.ano_inicio == 2026  # type: ignore[attr-defined]
+    assert d[f"{URN}!art6-A_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
+    assert [a.lei_numero for a in atual.anotacoes] == ["15270"]  # type: ignore[attr-defined]
+
+
+def test_riscado_com_ordinal_em_tag_na_anotacao_nao_gera_falsa_colisao() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação A.</strike>",
+            "<strike>Art. 5º Redação B.</strike> (Redação dada pela Lei N<sup>o</sup> 14.754, de 2023)",
+            "Art. 5º Redação C. (Redação dada pela Lei N<sup>o</sup> 15.270, de 2025)",
+        )
+    )
+    assert d[f"{URN}!art5_cpt@redacao2"].ano_inicio == 2024  # type: ignore[attr-defined]
+    assert d[f"{URN}!art5_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
