@@ -501,3 +501,101 @@ async def test_cota_vista_pela_explicacao_vale_para_o_titulo(settings: Settings)
     assert titulo.calls == []  # a cota esgotada na explicação já abriu para o título
     assert t is not None
     assert t.provisorio
+
+
+# ------------------------------------------------------------ revisão do Coruja (#104)
+
+
+class _GatewayComCache(FakeLLMGateway):
+    """Marca como acerto de cache (sem requisição ao provedor) as chamadas de número dado."""
+
+    def __init__(self, respostas: object, *, do_cache: set[int]) -> None:
+        super().__init__(respostas)  # type: ignore[arg-type]
+        self.do_cache = do_cache
+        self.n = 0
+
+    async def generate_structured(self, **kw: object) -> object:  # type: ignore[override]
+        self.n += 1
+        resultado = await super().generate_structured(**kw)  # type: ignore[arg-type]
+        if self.n in self.do_cache:
+            from irpf_ai.llm.types import StructuredResult
+
+            usage = resultado.usage.model_copy(update={"cached": True, "attempts": 0})
+            return StructuredResult(value=resultado.value, usage=usage)
+        return resultado
+
+
+def _sequencia_titulo(*itens: object) -> object:
+    restantes = list(itens)
+
+    def responder(_: object) -> object:
+        valor = restantes.pop(0)
+        if isinstance(valor, Exception):
+            raise valor
+        return valor
+
+    return responder
+
+
+async def test_acerto_de_cache_nao_zera_a_sequencia_de_falhas() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=_Relogio())
+    ok = TituloGerado(titulo="Documentos de imóveis", mudou_assunto=True)
+    fake = _GatewayComCache(
+        {"agente.titulo": _sequencia_titulo(LLMUnavailableError("503"),
+                                            LLMUnavailableError("503"), ok,
+                                            LLMUnavailableError("503"))},
+        do_cache={3},
+    )  # fmt: skip
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    perguntas = [do_chat("Quais documentos para imóveis?")]
+
+    for _ in range(4):
+        await titulador.gerar(perguntas, None)
+
+    assert disjuntor.aberto()  # 3 falhas do provedor seguidas; o cache não as zerou
+
+
+async def test_acerto_de_cache_na_sonda_nao_fecha_o_disjuntor() -> None:
+    from irpf_ai.agents.titulo import TituladorAgente
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = _Relogio()
+    disjuntor = Disjuntor(pausa_s=60, falhas_para_abrir=3, relogio=relogio)
+    ok = TituloGerado(titulo="Documentos de imóveis", mudou_assunto=True)
+    fake = _GatewayComCache(
+        {"agente.titulo": _sequencia_titulo(LLMQuotaError("sem crédito"), ok,
+                                            LLMUnavailableError("503"))},
+        do_cache={2},
+    )  # fmt: skip
+    titulador = TituladorAgente(fake, disjuntor=disjuntor)
+    perguntas = [do_chat("Quais documentos para imóveis?")]
+
+    await titulador.gerar(perguntas, None)  # abre por cota
+    relogio.agora += 61
+    await titulador.gerar(perguntas, None)  # sonda respondida pelo cache: nada aprendido
+    await titulador.gerar(perguntas, None)  # nova sonda, de verdade, falha: reabre na hora
+
+    assert disjuntor.aberto()
+    assert fake.n == 3
+
+
+async def test_continuacoes_sem_termos_nao_apagam_o_assunto_da_conversa() -> None:
+    """O assunto só na 1ª pergunta e três continuações sem termos: o definitivo ainda sai."""
+    from irpf_ai.agents.titulo import TituladorAgente
+
+    fake = FakeLLMGateway({"agente.titulo": TituloGerado(titulo="Imóveis do dossiê CT-001",
+                                                         mudou_assunto=True)})  # fmt: skip
+    titulador = TituladorAgente(fake)
+    perguntas = [do_chat(p) for p in ("Quais imóveis do CT-001?", "E daí?", "Por quê?",
+                                      "Ok, e então?")]  # fmt: skip
+    atual = Titulo(texto="Imóveis CT-001", provisorio=True, origem="regra")
+
+    novo = await titulador.gerar(perguntas, atual)
+
+    assert novo == Titulo(texto="Imóveis do dossiê CT-001", provisorio=False, origem="llm")
+    assert fake.calls[0].variables["termos"] == "- imóveis, CT-001"

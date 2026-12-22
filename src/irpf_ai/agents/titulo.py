@@ -300,8 +300,10 @@ async def _gerar(
     if manual or not perguntas:
         return None, None, False
     provisorio = titulo_provisorio(perguntas[0])
-    # Termos separados por vírgula: anos vizinhos não formam algo com cara de telefone.
-    linhas = [", ".join(t) for t in map(termos_de_assunto, perguntas[-3:]) if t]
+    # As 3 perguntas mais recentes QUE TÊM termos de assunto (continuações como "e daí?" não
+    # apagam o assunto da conversa). Termos separados por vírgula: anos vizinhos não formam
+    # algo com cara de telefone.
+    linhas = [", ".join(t) for t in map(termos_de_assunto, perguntas) if t][-3:]
     if gateway is None or not linhas:  # sem assunto reconhecível, nem chama o modelo
         return (provisorio if atual is None else None), None, False
     try:
@@ -320,16 +322,19 @@ async def _gerar(
     except LLMError as exc:
         log.warning("titulo_llm_indisponivel", error_type=type(exc).__name__)
         return (provisorio if atual is None else None), type(exc), True
+    # Acerto de cache do gateway não falou com o provedor: não serve de sonda nem de sucesso
+    # para o disjuntor.
+    chamou = not gerado.usage.cached and gerado.usage.attempts > 0
     valor = gerado.value
     if atual is not None and not atual.provisorio and not valor.mudou_assunto:
-        return None, None, True  # assunto igual: mantém o título do LLM já dado
+        return None, None, chamou  # assunto igual: mantém o título do LLM já dado
     texto = validar(valor.titulo)
     if texto is None:
         log.info("titulo_llm_descartado")
-        return (provisorio if atual is None else None), None, True
+        return (provisorio if atual is None else None), None, chamou
     if atual is not None and texto == atual.texto and not atual.provisorio:
-        return None, None, True
-    return Titulo(texto=texto, provisorio=False, origem="llm"), None, True
+        return None, None, chamou
+    return Titulo(texto=texto, provisorio=False, origem="llm"), None, chamou
 
 
 class TituladorAgente:
