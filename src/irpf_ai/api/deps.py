@@ -1,6 +1,7 @@
 """Dependências compartilhadas dos routers (FastAPI `Depends`)."""
 
 from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.readiness import Check, agent_check, dependency_checks
@@ -31,3 +32,8 @@ def get_ready_checks(request: Request) -> dict[str, Check]:
 def get_chat_service(request: Request) -> ChatService:
     service: ChatService = request.app.state.chat
     return service
+
+
+def get_db(request: Request) -> AsyncEngine:
+    engine: AsyncEngine = request.app.state.db
+    return engine
