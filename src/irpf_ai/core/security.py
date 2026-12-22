@@ -279,7 +279,8 @@ def mascarar_pii(texto: str) -> str:
     def encostado(match: re.Match[str]) -> str:  # só com DV válido: não corrompe hashes
         return CPF_MASK if cpf_valido(match.group(0)) else match.group(0)
 
-    return _CPF_FRONTEIRA_NUMERICA.sub(encostado, texto)
+    # Fora dos tokens: o hexadecimal de um <cpf:HEX64> pode ter 11 dígitos com DV válido.
+    return _fora_dos_tokens(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(encostado, parte))
 
 
 def parece_documento(texto: str) -> bool:

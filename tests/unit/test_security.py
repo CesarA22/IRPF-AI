@@ -312,3 +312,15 @@ def test_segunda_passada_nao_corrompe_tokens_nem_cnpj() -> None:
     texto = f"{token} CNPJ 11.222.333/0001-81 11222333000181 R$ 123 456,78"
     assert pseudonimizar_texto(texto, CHAVE) == texto
     assert not contem_cpf(texto)
+
+
+def test_mascara_de_logs_nao_toca_o_hexadecimal_de_token() -> None:
+    # 11 dígitos com DV válido isolados entre letras, dentro do hexadecimal de um token
+    token = "<cpf:a52998224725" + "b" * 52 + ">"
+    assert len(token) == len("<cpf:>") + 64
+    texto = f"titular {token} e DOC529982247-25"
+    mascarado = mascarar_pii(texto)
+    assert token in mascarado  # o token fica como está
+    assert "DOC529982247-25" not in mascarado  # o CPF em claro, fora do token, é mascarado
+    assert pseudonimizar_texto(token, CHAVE) == token
+    assert not contem_cpf(token)
