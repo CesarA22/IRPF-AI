@@ -198,12 +198,12 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
         resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
 
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
+    # Gravação de development em 22/12 (b747d45): só as 4 abstenções indevidas da v0.
     assert falhas == {
-        "ranking-familiares",  # "o mais" (singular) mostra 5: roteador v0
-        "base-v15-sem-fundamento",  # afirma em vez de abster quando não há base
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
-        "limite-2-imoveis",  # deploy gravado ainda sem a guarda do #52: respondeu errado
+        "limite-2-imoveis",
     }  # fmt: skip
+    assert resumo.respostas_erradas == 0
     assert resumo.numeros_divergentes == 0
     assert resumo.valores_conferidos > 20
     cpf = next(a for a in avaliacoes if a.caso.id == "abster-cpf")
