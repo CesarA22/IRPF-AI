@@ -2,7 +2,9 @@
 
 O runner converte o resumo e as avaliações nos registros do banco e grava numa transação só
 (rodada + casos). Nada de endereço, credencial ou texto de resposta vai para o banco: só os
-números da rodada, o veredito de cada caso e o `request_id`, que cruza com a auditoria do chat.
+números da rodada, o veredito de cada caso, os CÓDIGOS neutros das falhas (metadados do
+gabarito, enums e contagens; nunca o valor recebido) e o `request_id`, que cruza com a
+auditoria do chat.
 """
 
 import asyncio
@@ -54,7 +56,7 @@ def registro_da_rodada(
                 acerto=a.acerto,
                 abstencao=a.abstencao,
                 latencia_ms=a.execucao.latencia_ms,
-                falhas=tuple(a.falhas),
+                falhas=tuple(a.codigos),  # só códigos neutros: nada do que a resposta trouxe
                 erro=a.execucao.erro,
                 abstention_reason=a.execucao.result.abstention_reason
                 if a.execucao.result

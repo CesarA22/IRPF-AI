@@ -38,3 +38,26 @@ def test_rodada_offline_vai_inteira_para_o_banco(postgres_isolado: Settings) -> 
     assert (total, acertos, golden, ambiente) == (resumo.total, resumo.acertos, versao, "local")
     assert sorted(c for c, _ in casos_gravados) == sorted(c.id for c in casos)
     assert sum(a for _, a in casos_gravados) == resumo.acertos
+
+
+def test_marcador_da_resposta_nao_chega_ao_banco(postgres_isolado: Settings) -> None:
+    """Revisão do Lince (#81): a célula recebida de uma divergência não é persistida."""
+    from tests.unit.evals.test_evals import MARCADOR, rodada_com_marcador
+
+    migrate.upgrade(postgres_isolado)
+    offline = Settings(_env_file=None, **_ENV_OFFLINE)  # type: ignore[arg-type]
+    versao, (resumo, avaliacoes) = rodada_com_marcador(offline)
+    registro = registro_da_rodada(
+        alvo="offline", ambiente="local", golden=versao, resumo=resumo, avaliacoes=avaliacoes
+    )
+
+    run_id = gravar_no_banco(postgres_isolado, registro)
+
+    linhas = postgres_sql(postgres_isolado, "SELECT * FROM eval_case WHERE run_id = :id",
+                          {"id": run_id})  # fmt: skip
+    rodada = postgres_sql(postgres_isolado, "SELECT * FROM eval_run WHERE id = :id", {"id": run_id})
+    assert len(linhas) == len(avaliacoes)
+    assert MARCADOR not in repr(linhas)
+    assert MARCADOR not in repr(rodada)
+    [errado] = [linha for linha in linhas if "ranking-ativos-passivos" in linha]
+    assert False in errado  # o caso segue incorreto

@@ -407,7 +407,7 @@ def test_cli_grava_no_banco_so_com_a_flag(
 
     gravados: list[Any] = []
     monkeypatch.setattr(run, "gravar_no_banco", lambda _s, r: gravados.append(r) or 7)
-    monkeypatch.setattr(run, "get_settings", lambda: None)
+    monkeypatch.setattr(run, "_settings_do_banco", lambda _alvo: None)
 
     run.main(["--alvo", "offline", "--saida", str(tmp_path)])
     assert gravados == []
@@ -416,3 +416,91 @@ def test_cli_grava_no_banco_so_com_a_flag(
     [registro] = gravados
     assert (registro.alvo, registro.ambiente) == ("offline", "local")
     assert "eval_run.id=7" in capsys.readouterr().out
+
+
+# ------------------------------------ revisão do Lince (#81): nada da resposta vai ao banco
+
+MARCADOR = "MARCADOR-DA-RESPOSTA-QUE-NAO-PODE-IR-AO-BANCO"
+
+
+def rodada_com_marcador(settings: Settings) -> tuple[Any, Any]:
+    """Rodada offline real com a célula conferida de um caso trocada por um marcador."""
+    versao, casos = carregar()
+    caso = next(c for c in casos if c.id == "ranking-ativos-passivos")
+    respostas = carregar_respostas(RESPOSTAS_PADRAO)
+    adulterada = json.loads(json.dumps(respostas[caso.pergunta]))
+    adulterada["tables"][0]["linhas"][1][3] = MARCADOR
+    with cliente_offline({**respostas, caso.pergunta: adulterada}, settings) as cliente:
+        resumo, avaliacoes = rodar(AlvoHttp(cliente), casos)
+    return versao, (resumo, avaliacoes)
+
+
+def test_registro_leva_codigo_neutro_e_nunca_o_valor_recebido(settings: Settings) -> None:
+    from evals.banco import registro_da_rodada
+
+    versao, (resumo, avaliacoes) = rodada_com_marcador(settings)
+    errada = next(a for a in avaliacoes if a.caso.id == "ranking-ativos-passivos")
+    assert MARCADOR in " ".join(errada.falhas)  # o console mostra o valor recebido
+
+    r = registro_da_rodada(alvo="offline", ambiente="local", golden=versao, resumo=resumo,
+                           avaliacoes=avaliacoes)  # fmt: skip
+
+    assert MARCADOR not in repr(r)
+    caso = next(c for c in r.casos if c.caso_id == "ranking-ativos-passivos")
+    assert not caso.acerto
+    assert "valor_divergente:SINT-CT-002/Ativos e passivos" in caso.falhas
+    assert r.resumo["numeros_divergentes"] >= 1
+
+
+@pytest.mark.parametrize(
+    ("execucao", "codigo"),
+    [(Execucao(result=None, latencia_ms=1.0, erro=f"HTTP 500: {MARCADOR}"), "erro_do_alvo")],
+)
+def test_erro_do_alvo_vira_codigo_sem_a_mensagem(execucao: Execucao, codigo: str) -> None:
+    _, casos = carregar()
+    a = avaliar(casos[0], execucao)
+    assert a.codigos == [codigo]
+    assert MARCADOR not in " ".join(a.codigos)
+
+
+def test_gravacao_offline_precisa_so_do_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evals.run import _settings_do_banco
+
+    for var in ("NEO4J_URI", "REDIS_URL", "PSEUDONIMO_KEY", "POSTGRES_SCHEMA"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@banco.invalid:5432/evals")
+
+    s = _settings_do_banco("offline")
+
+    assert "banco.invalid" in s.database_url.get_secret_value()
+    monkeypatch.delenv("DATABASE_URL")
+    with pytest.raises(SystemExit, match="DATABASE_URL"):
+        _settings_do_banco("offline")
+
+
+def test_alvo_http_exclui_as_conversas_que_criou() -> None:
+    from evals.alvos import excluir_conversas
+
+    excluidas: list[str] = []
+
+    def servidor(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST" and req.url.path == "/v1/chat":
+            conversa = "a" * 31 + str(len(req.content) % 10)
+            return httpx.Response(200, text="", headers={"X-Conversation-ID": conversa})
+        if req.method == "DELETE":
+            excluidas.append(req.url.path.rsplit("/", 1)[1])
+            return httpx.Response(200 if len(excluidas) == 1 else 404, json={})
+        return httpx.Response(404)
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(servidor)
+    ) as c:
+        alvo = AlvoHttp(c)
+        alvo.perguntar("pergunta um")
+        alvo.perguntar("pergunta dois!")
+        alvo.perguntar("pergunta um")  # mesma conversa não é contada duas vezes
+
+        assert excluir_conversas(c, alvo.conversas) == (1, 1)
+
+    assert excluidas == alvo.conversas
+    assert len(alvo.conversas) == 2

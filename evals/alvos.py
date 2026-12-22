@@ -8,7 +8,7 @@ servidor por um `TestClient` e o agente por um que REPRODUZ respostas reais grav
 import json
 import re
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +25,7 @@ from irpf_ai.agents.contract import (
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
     CSRF_HEADER,
@@ -67,10 +68,14 @@ class AlvoHttp:
     def __init__(self, cliente: httpx.Client) -> None:
         self.cliente = cliente
         self.gravadas: dict[str, Any] = {}
+        self.conversas: list[str] = []  # criadas pelos evals (uma por pergunta), para excluir
 
     def perguntar(self, pergunta: str) -> Execucao:
         inicio = time.perf_counter()
         resposta = self.cliente.post("/v1/chat", json={"question": pergunta})
+        conversa = resposta.headers.get(CONVERSATION_HEADER)
+        if conversa and conversa not in self.conversas:
+            self.conversas.append(conversa)
         execucao = execucao_de(resposta, round((time.perf_counter() - inicio) * 1000, 1))
         if execucao.result is not None:
             self.gravadas[pergunta] = execucao.result.model_dump(mode="json")
@@ -87,6 +92,19 @@ def nome_de_ambiente(nome: str) -> str:
         msg = "ambiente deve ser um nome simples (ex.: development), nunca um endereço"
         raise ValueError(msg)
     return nome
+
+
+def excluir_conversas(cliente: httpx.Client, conversas: Sequence[str]) -> tuple[int, int]:
+    """Exclui as conversas que os evals criaram, para não poluir a lista do usuário (#82).
+
+    Devolve (excluídas, não excluídas). Deploy sem a API de conversas responde 404/405: nada a
+    limpar ali. Os ids não são impressos nem gravados.
+    """
+    excluidas = 0
+    for conversa in conversas:
+        if cliente.delete(f"/v1/conversas/{conversa}").status_code in (200, 204):
+            excluidas += 1
+    return excluidas, len(conversas) - excluidas
 
 
 def gravar_respostas(gravadas: Mapping[str, Any], arquivo: Path, *, origem: str) -> None:

@@ -40,6 +40,7 @@ from evals.alvos import (
     carregar_respostas,
     cliente_offline,
     entrar,
+    excluir_conversas,
     gravar_respostas,
     nome_de_ambiente,
 )
@@ -77,6 +78,20 @@ def _url(argumento: str | None) -> str:
         return f"https://{dominio}"
     msg = "informe --url ou EVALS_BASE_URL (ou rode com `railway run -e <ambiente> -s api`)"
     raise SystemExit(msg)
+
+
+def _settings_do_banco(alvo: str) -> Settings:
+    """No alvo http (dentro do container) o ambiente da API está completo. No offline basta o
+    Postgres (DATABASE_URL e, opcional, POSTGRES_SCHEMA); o resto vem do ambiente fixo offline."""
+    if alvo == "http":
+        return get_settings()
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise SystemExit("--gravar-no-banco precisa de DATABASE_URL")
+    extra = {"database_url": url}
+    if schema := os.environ.get("POSTGRES_SCHEMA"):
+        extra["postgres_schema"] = schema
+    return Settings(_env_file=None, **{**_ENV_OFFLINE, **extra})  # type: ignore[arg-type]
 
 
 def _credenciais() -> tuple[str, str]:
@@ -159,6 +174,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             entrar(cliente, usuario, senha)
             alvo = AlvoHttp(cliente)
             resumo, avaliacoes = rodar(alvo, casos)
+            excluidas, restantes = excluir_conversas(cliente, alvo.conversas)
+        sys.stderr.write(f"Conversas criadas pelos evals: {excluidas} excluídas"
+                         + (f", {restantes} não excluídas\n" if restantes else "\n"))  # fmt: skip
         if args.gravar_respostas:
             gravar_respostas(alvo.gravadas, args.gravar_respostas, origem=ambiente)
         cabecalho = ambiente
@@ -169,7 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         registro = registro_da_rodada(
             alvo=args.alvo, ambiente=ambiente, golden=versao, resumo=resumo, avaliacoes=avaliacoes
         )
-        run_id = gravar_no_banco(get_settings(), registro)
+        run_id = gravar_no_banco(_settings_do_banco(args.alvo), registro)
         sys.stdout.write(f"Rodada gravada no Postgres: eval_run.id={run_id}\n")
     return 0 if resumo.acertos == resumo.total else 1
 
