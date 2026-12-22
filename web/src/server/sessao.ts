@@ -22,9 +22,12 @@ export function ehCookieDeSessao(setCookie: string): boolean {
   return igual > 0 && setCookie.slice(0, igual).trim() === COOKIE_DE_SESSAO;
 }
 
-const ROTAS_PUBLICAS = [/^\/login$/, /^\/c\/[^/]+$/, /^\/icon\.svg$/];
+const ROTAS_PUBLICAS = [/^\/login$/, /^\/c\/[^/]+$/, /^\/icon\.svg$/, /^\/healthz$/];
 
-/** Telas e arquivos que abrem sem cookie de sessão: o login, a página compartilhada e o ícone. */
+/**
+ * Telas e arquivos que abrem sem cookie de sessão: o login, a página compartilhada, o ícone e a
+ * verificação de saúde da hospedagem.
+ */
 export function rotaPublica(caminho: string): boolean {
   return ROTAS_PUBLICAS.some((rota) => rota.test(caminho));
 }
