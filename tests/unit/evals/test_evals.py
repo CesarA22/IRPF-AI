@@ -348,6 +348,10 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
         monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
         logins: list[tuple[str, str]] = []
         monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
+        # A app em processo não tem Postgres: o DELETE /v1/conversas (#82) levantaria lá dentro.
+        # A limpeza tem testes próprios (test_alvo_http_exclui_as_conversas_que_criou e o do
+        # timeout); aqui o assunto é o resumo.
+        monkeypatch.setattr(run, "excluir_conversas", lambda _c, conversas: (0, len(conversas)))
         run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
                   "development", "--saida", str(tmp_path / "res"),
                   "--gravar-respostas", str(tmp_path / "r.json")])  # fmt: skip
