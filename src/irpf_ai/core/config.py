@@ -128,9 +128,13 @@ class Settings(BaseSettings):
     # --- agente de respostas (#13, ADR 0002). `stub` (abstém sempre, sem grafo) só em local
     # e test: fora disso, a app não sobe com ele, para nunca responder com o stub sem querer.
     answer_agent: Literal["real", "stub"] = "real"
-    # Explicação gerada pelo LLM sobre os fatos (#14). Só liga com OPENAI_API_KEY e
-    # OPENAI_MODEL_FAST; sem crédito, cada resposta tenta uma vez e segue só com os fatos.
-    agent_explicacao: bool = True
+    # Explicação gerada pelo LLM sobre os fatos (#14). `off` deixa o agente 100% determinístico
+    # (ex.: na demo). Com `on`, só liga com OPENAI_API_KEY e OPENAI_MODEL_FAST.
+    explicacao_llm: Literal["on", "off"] = "on"
+    # Disjuntor: cota esgotada abre na hora; N falhas seguidas do provedor abrem. Aberto, o
+    # agente responde só com os fatos, sem chamar o LLM, por esta pausa.
+    explicacao_disjuntor_s: float = Field(default=600.0, gt=0)
+    explicacao_disjuntor_falhas: int = Field(default=3, ge=1)
     agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
     agent_query_timeout_s: float = Field(default=3.0, gt=0)
     agent_cache_enabled: bool = True

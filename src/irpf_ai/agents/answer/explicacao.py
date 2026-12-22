@@ -110,8 +110,10 @@ class ResultadoExplicacao:
     componentes: dict[str, float] = field(default_factory=dict)
     usos: list[Usage] = field(default_factory=list)
     prompt_versions: dict[str, str] = field(default_factory=dict)
-    # Omitida por causa passageira (LLM indisponível, sem tempo): a resposta não vai ao cache.
+    # Omitida por causa passageira (LLM indisponível, sem tempo): no cache, a resposta fica
+    # marcada e é recalculada quando o LLM voltar.
     transitoria: bool = False
+    erro: type[LLMError] | None = None  # erro do LLM, para o disjuntor do agente
 
 
 @dataclass(frozen=True)
@@ -214,7 +216,7 @@ async def explicar(
     """Gera, verifica e devolve só as frases aprovadas. Nunca levanta exceção do LLM."""
     resultado = ResultadoExplicacao()
     if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
-        resultado.passos.append(_omitida("sem tempo no prazo da resposta"))
+        resultado.passos.append(omitida("sem tempo no prazo da resposta"))
         resultado.transitoria = True
         return resultado
     resultado.prompt_versions = dict(PROMPT_VERSIONS)
@@ -225,13 +227,14 @@ async def explicar(
             if candidatas and restante_s() >= ORCAMENTO_JUIZ_S:
                 await _camada_2(gateway, candidatas, fatos, restante_s, limiar, resultado)
             elif candidatas:
-                resultado.passos.append(_omitida("sem tempo para o juiz conferir o sentido"))
+                resultado.passos.append(omitida("sem tempo para o juiz conferir o sentido"))
                 resultado.transitoria = True
         except LLMError as exc:
             log.warning("explicacao_indisponivel", error_type=type(exc).__name__)
+            resultado.erro = type(exc)
             resultado.claims.clear()
             resultado.componentes.clear()
-            resultado.passos.append(_omitida(f"serviço de IA indisponível ({type(exc).__name__})"))
+            resultado.passos.append(omitida(f"serviço de IA indisponível ({type(exc).__name__})"))
             resultado.transitoria = True
     resultado.usos = list(uso.calls)
     return resultado
@@ -256,7 +259,7 @@ def _camada_1(
     gerada: ExplicacaoGerada, fatos: Sequence[ClaimOut], resultado: ResultadoExplicacao
 ) -> list[AfirmacaoGerada]:
     if not gerada.afirmacoes:
-        resultado.passos.append(_omitida("o modelo se absteve: os fatos não bastavam"))
+        resultado.passos.append(omitida("o modelo se absteve: os fatos não bastavam"))
         return []
     aprovadas = []
     for i, afirmacao in enumerate(gerada.afirmacoes):
@@ -323,7 +326,7 @@ async def _camada_2(
         )  # fmt: skip
 
 
-def _omitida(motivo: str) -> VerificationStep:
+def omitida(motivo: str) -> VerificationStep:
     """A explicação ficou de fora; os fatos verificados seguem valendo."""
     return VerificationStep(
         camada=2, regra="explicacao", ok=True, detalhe=f"explicação omitida: {motivo}"

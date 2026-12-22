@@ -32,6 +32,9 @@ class EntradaCache(BaseModel):
     request_id: str  # requisição que produziu a resposta
     result: AnswerResult
     build: str = ""  # commit do build que gravou (conferido de novo na leitura)
+    # Resposta só com os fatos porque o LLM estava indisponível: servida enquanto ele estiver
+    # fora (ou desligado); com ele de volta, é recalculada para ganhar a explicação.
+    explicacao_omitida: bool = False
 
 
 def chave(
