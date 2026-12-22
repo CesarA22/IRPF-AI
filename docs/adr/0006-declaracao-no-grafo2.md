@@ -1,60 +1,74 @@
-# ADR 0006: Declaração de Ajuste Anual no Grafo 2 (#18, parte 2)
+# ADR 0006: Declaração do exercício anterior no Grafo 2 (#18, parte 2)
 
 - Status: proposto
 - Data: 2026-12-22
-- Contexto: issue #18. O parser determinístico (#72) já lê a impressão da declaração e a valida pelos totais. Esta parte leva ao Grafo 2 as declarações com status `ok`. A declaração do exercício anterior passa a servir de referência para o Verificador conferir saldos de abertura (V09).
+- Contexto: issue #18. O parser determinístico (#72) lê a impressão da declaração e valida pelos totais. Esta parte leva ao Grafo 2 as declarações com status `ok`, como **referência de saldos de abertura** (V09) do dossiê em análise. A regra de pertencimento ao dossiê está no ADR 0003, seção 4, combinada com o Sinapse (#83).
+
+## Histórico
+
+A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração. Esse dossiê foi carregado em development antes do merge. Como cada pessoa sintética passou a ter dois dossiês, as ferramentas do agente somaram os dois e os evals do chat caíram de 37/41 para 22/41. A carga foi retirada de development, que voltou a 2.663 nós e 6.782 relações, e o Maestro decidiu o modelo abaixo. Regra que vale daqui em diante: carga em development só a partir de código já mesclado em `dev`.
 
 ## Decisões
 
-1. **Só `ok` carrega.** `revisao` e `sem_texto` levantam `NaoCarregavelError` antes de qualquer plano. A CLI responde, por arquivo, `carregado: false` e o motivo, sem CPF, nome nem valor.
-2. **Um `Dossie` por titular e exercício**, com id `DEC-<exercício>-<pessoa>`, `status = referencia` e `origem = declaracao`. A pessoa é o id sintético do #11 ou os 16 primeiros caracteres do pseudônimo. Uma retificadora do mesmo titular e exercício substitui a anterior: o último PDF carregado vence. O arquivo vira um `Documento` (`TD-DECLARACAO-ANTERIOR`, chave = sha256 do PDF) que `INTEGRA` o dossiê e fica `EM_NOME_DE` do titular.
-3. **Pessoas:**
-   - A pessoa física entra pelo HMAC do CPF (`id_pseudonimo`).
-   - No modo sintético (`--sinteticas`), a chave é o id estável do #11 (`SINT-PF-<chave>`). Todo CPF precisa ser de uma pessoa de `dossies.yaml`, senão a declaração é recusada: assim, dado real nunca entra marcado como sintético.
-   - O nome de pessoa física nunca entra; o beneficiário PF de um pagamento entra só pelo pseudônimo.
-   - Do dependente fica só o código da relação, em `DEPENDENTE_EM {codigo}`. A data de nascimento fica de fora.
-4. **Guarda de PII antes do plano:**
-   - Nenhum texto que iria para o grafo pode conter CPF, nem formatado nem em 11 dígitos com DV válido.
-   - Nenhum texto pode conter o nome do titular, completo ou primeiro mais último nome. O nome é lido pelo parser só em memória (fora do `repr`).
-   - Sem nome lido, a declaração é recusada, porque não há como provar a ausência.
-5. **Vocabulário por tabela versionada** (`data/seed/declaracao/mapeamento.yaml`, conteúdo público):
-   - O grupo e o código da ficha de bens viram `TipoItem` pela regra mais específica (exterior > código > grupo).
-   - Bem sem tipo no núcleo entra com `tipo_codigo` nulo e é contado como candidato a tipo novo. Não se inventa tipo.
-   - Toda dívida é `TI-DIVIDA-FINANCIAMENTO` (passivo).
-   - País: o código e o nome impressos precisam concordar com a tabela. Desacordo ou código ausente recusa a declaração.
-6. **Saldos dos dois anos** (31/12 do ano-calendário anterior e do atual), com `base = custo` e `fonte_dado = declaracao`, iguais aos do #11 e aos que `checks/complexidade` filtra. O "base=declarado" do pedido é este `fonte_dado`. `EXTRAIDO_DE {pagina, confianca: 1.0}` liga cada saldo e cada fato ao documento; a confiança é 1,0 porque o texto vem do programa, não de OCR.
-7. **Fatos fiscais:**
-   - `rendimento_tributavel_pj`: valor, imposto retido, previdência e 13º, com `CONTRAPARTE` para a PJ.
-   - `pagamento_dedutivel`: código da Receita e parcela não dedutível, com `CONTRAPARTE` para a PJ ou para a PF por pseudônimo.
-   - `pagamento_divida`: valor pago no ano, quando maior que zero.
-   - A dívida também é `ItemPatrimonial` passivo com os dois saldos, como no #11, para entrar nas métricas de complexidade.
-8. **Chaves por conteúdo, não por ordem:**
-   - O item usa grupo, código e o hash da discriminação.
-   - O rendimento usa o CNPJ da fonte.
-   - O pagamento usa o código mais a chave do grafo da contraparte (CNPJ ou pseudônimo, nunca o CPF).
-   - Repetição ganha sufixo.
-   - Retirar um bem não renumera os outros, e um vínculo externo nunca passa a apontar para outro item.
-9. **Dono explícito `carga = declaracao`**, com guardas e varredura só dentro do dossiê:
-   - Aborta se um nó desta carga já existe com outra origem: marca de outra carga, ou sem marca e nunca retirado por esta. É o caso, por exemplo, do mesmo PDF já ingerido por outra via.
-   - Aborta se a mesma chave existe no outro escopo (real ou sintético).
-   - Pessoas e empresas são compartilhadas: `MERGE ... ON CREATE` e nunca são regravadas. Se outra carga (o #11) assumir uma delas, a marca sai.
-   - Nó que saiu da declaração perde as relações desta carga. Se ainda tem vínculo de outra carga, fica sem a marca (`retirado_de`); senão, é apagado. Na reinclusão, o `SET =` limpa as marcas de retirada.
-10. **Convivência com o #11:**
-    - As varreduras do sintético passam a apagar só nós e relações sem marca `carga` (o #11 não tem marca).
-    - `comandos_merge` com `dono` regrava `r.carga` depois do `SET`, que com `substituir` a apagava.
+1. **Só `ok` carrega.** `revisao` e `sem_texto` levantam `NaoCarregavelError` antes de qualquer leitura ou plano. A CLI responde, por arquivo, `carregado: false` e o motivo, sem CPF, nome nem valor.
+2. **A declaração não cria `Dossie`.** Ela é um `Documento` com `tipo_codigo = TD-DECLARACAO-ANTERIOR`, chave igual ao sha256 do PDF e `ano_calendario` igual ao da declaração (o anterior ao do dossiê). O documento `INTEGRA` o **dossiê em análise** do mesmo titular, fica `EM_NOME_DE` dele e `REFERE_SE_A` cada item que declara.
+   - O dossiê é lido do grafo antes do plano, numa consulta só de leitura: o titular é `TITULAR_DE`, com `ano_calendario` igual ao da declaração + 1.
+   - Nenhum dossiê, ou mais de um, recusa a declaração.
+   - O status do dossiê precisa ser `aberto` ou `em_analise`, nos valores do ADR 0003. Uma guarda no plano confere de novo na hora da escrita.
+3. **Itens.**
+   - Cada bem e cada dívida casa com um `ItemPatrimonial` da titular ou de dependente do dossiê pelo `identificador` normalizado: letras e dígitos, sem acento, em maiúsculas.
+   - Ambiguidade aborta, e também natureza diferente (bem com passivo, ou o contrário) e dois itens da declaração no mesmo item.
+   - Sem par, o item vira `ItemPatrimonial` novo da pessoa (`POSSUI` do titular), com tipo pela tabela versionada.
+   - Pela regra (c) do ADR 0003, esse item entra no dossiê pelo documento. É a pendência "item da declaração anterior sem documento no ano".
+   - Os itens da própria carga nunca entram no casamento, para que uma recarga não case um item consigo mesmo.
+4. **Saldo de 31/12 do ano da declaração**, com `fonte_dado = declaracao` e `base = custo`. Cada saldo tem um `EXTRAIDO_DE {pagina, confianca: 1.0}`; a confiança é 1,0 porque o texto vem do programa. O saldo de 31/12 do ano anterior a esse (a primeira coluna da ficha) não entra, porque não tem uso na verificação. O id do saldo segue o do #11 (`<item>/saldo/<data>/declaracao`). Há três casos:
+   - **o saldo não existe:** é criado com a marca desta carga;
+   - **é desta carga:** é regravado;
+   - **é de outra carga** (o 31/12/2025 dos sintéticos do #11): não é regravado. Uma guarda confere data, valor, base e fonte, e qualquer diferença aborta. O saldo só ganha o `EXTRAIDO_DE`.
+5. **Fora do modelo por ora:** os fatos fiscais (rendimentos, pagamentos) e os dependentes da declaração anterior. Eles não são do ano do dossiê. Fontes pagadoras do ano anterior podem servir ao V01/V08 depois, com modelagem própria.
+6. **Pessoas.**
+   - A pessoa é encontrada pelo HMAC do CPF (`id_pseudonimo`).
+   - No modo sintético (`--sinteticas`), ela é encontrada pelo id estável do #11 (`SINT-PF-<chave>`). Um CPF fora de `dossies.yaml` recusa a declaração, para que dado real nunca entre como sintético.
+   - Nome de pessoa nunca entra.
+7. **Guarda de PII antes do plano:**
+   - nenhum texto que iria para o grafo pode conter CPF, nem formatado nem em 11 dígitos com DV válido;
+   - nenhum texto pode conter o nome do titular, completo ou primeiro mais último nome. O nome é lido pelo parser só em memória, fora do `repr`;
+   - sem nome lido, a declaração é recusada.
+8. **Vocabulário em tabela versionada** (`data/seed/declaracao/mapeamento.yaml`, conteúdo público):
+   - grupo e código viram `TipoItem` pela regra mais específica: exterior pesa mais que código, que pesa mais que grupo;
+   - item sem tipo no núcleo fica com `tipo_codigo` nulo e é candidato a tipo novo;
+   - toda dívida é `TI-DIVIDA-FINANCIAMENTO`;
+   - país: o código e o nome impressos precisam concordar com a tabela, senão a declaração é recusada.
+9. **Chaves por conteúdo** para os itens novos: dossiê, grupo, código e o hash da discriminação, com sufixo em caso de repetição. Retirar um bem não renumera os outros.
+10. **Dono explícito.** Tudo o que a carga grava leva `carga = declaracao`, e todo nó leva `escopo_carga = <dossiê>`.
+    - **Guardas:**
+      - o titular precisa ser `TITULAR_DE` de um dossiê em análise;
+      - os itens casados precisam existir;
+      - um nó desta carga não pode existir com outra origem, isto é, com marca alheia ou sem marca e nunca retirado por esta. É o caso, por exemplo, do mesmo PDF já ingerido por outra via;
+      - a chave não pode existir no outro escopo (real ou sintético);
+      - um saldo de outra carga não pode ter outro valor.
+    - **Varredura**, só nesse escopo:
+      - o nó que saiu perde as relações desta carga;
+      - se ainda tem vínculo de outra carga, fica sem a marca (`retirado_de`); senão, é apagado;
+      - na reinclusão, as marcas de retirada somem.
+    - `CargaControle` `declaracao:<dossiê>`.
+11. **Convivência com o #11** (mudança mínima em `pipelines/carga.py`):
+    - as varreduras do sintético apagam só nós e relações sem marca `carga`;
+    - `comandos_merge` com `dono` regrava `r.carga` depois do `SET`, porque com `substituir` a marca se perdia.
+12. **Relatório de qualidade** aponta todo `Dossie` sem status, ou com status fora de `aberto`, `em_analise`, `concluido` e `arquivado` (decisão do #83).
 
 ## Dados
 
-As 8 declarações sintéticas de exercício anterior geradas a partir dos dossiês do #11 (`declaracoes --sinteticas --gerar`) saem todas com status `ok`. Elas resultam em:
+As 8 declarações sintéticas de exercício anterior geradas a partir dos dossiês do #11 (`declaracoes --sinteticas --gerar`) saem todas com status `ok`. Elas casam os 27 itens que tinham saldo em 31/12/2025, sem nenhum item novo, e geram:
 
-- nós: 8 `Dossie`, 8 `Documento`, 27 `ItemPatrimonial`, 54 `Saldo` e 6 `FatoFiscal`;
-- relações: 60 `EXTRAIDO_DE`, 54 `TEM_SALDO`, 27 `POSSUI` e 27 `REFERE_SE_A`, além das demais.
+- nós: 8 `Documento`; os 27 saldos já existiam no #11 e só ganham a origem;
+- relações: 8 `INTEGRA`, 8 `EM_NOME_DE`, 27 `REFERE_SE_A`, 27 `EXTRAIDO_DE` e 27 `TEM_SALDO`. O `TEM_SALDO` não é recriado quando o #11 já o tem.
 
-Dois itens ficam sem `TipoItem`: são participações no exterior (grupo 03), em que não dá para inferir controle pelo código.
+Num Neo4j 5 de teste, depois do #11, duas declarações acrescentam exatamente 2 nós (os documentos) e nenhum `Dossie`. A recarga da declaração ou do #11 não muda nada.
 
 ## Consequências
 
-- O Verificador encontra a declaração anterior pelo titular: o `TITULAR_DE` da mesma pessoa leva ao dossiê do exercício e ao `DEC-` do exercício anterior.
-- No modo real, o id do dossiê depende do pseudônimo, portanto da chave do ambiente. Por isso cada ambiente monta o seu plano.
-- Pessoa ou empresa criada só por uma declaração que depois é retirada pode ficar órfã. O relatório de qualidade aponta órfãos.
-- A tabela de países e as regras de bens são uma proposta: elas se calibram com as 16 declarações anonimizadas e com o escritório.
+- O Verificador encontra a declaração anterior no próprio dossiê em análise, pelo `INTEGRA`, e o saldo de abertura pelo item. Não existe segundo dossiê por pessoa.
+- A verificação de período (V11) não deve apontar o documento por ter `ano_calendario` = AC − 1: é o anterior por definição. A combinação foi feita com o Sinapse.
+- A carga depende do dossiê em análise já existir. Sem ele, a declaração é recusada com motivo, sem chute.
+- A tabela de países e as regras de bens são uma proposta: elas se calibram com as 16 declarações anonimizadas e com o escritório. O casamento por identificador exato também é calibrado; por ora, item sem par entra como item novo, de forma auditável.

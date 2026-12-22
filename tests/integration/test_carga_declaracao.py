@@ -1,7 +1,8 @@
-"""Declaração (PDF sintético) → parser → plano → Neo4j 5 real, de ponta a ponta (#18).
+"""Declaração anterior (PDF sintético) → parser → dossiê em análise → Neo4j 5 real (#18).
 
-Convive com a carga sintética do #11: cada uma só apaga o que é seu. A limpeza toca só o
-sintético e o que leva a marca da declaração.
+Modelo do ADR 0003 seção 4: a declaração não cria Dossie. Ela é um Documento que INTEGRA o
+dossiê em análise do mesmo titular (os SINT-CT do #11), com o saldo de 31/12 do ano anterior
+nos itens da pessoa. As duas cargas convivem: cada uma só apaga o que é seu.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -21,12 +23,15 @@ from irpf_ai.pipelines.declaracao import parser
 from irpf_ai.pipelines.declaracao.carga import (
     DONO,
     Mapeado,
+    alvo_da_consulta,
     carregar_mapeamento,
+    chave_titular,
+    consulta_alvo,
     ids_sinteticos,
     mapear,
     plano_declaracao,
 )
-from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, completa, de_spec
+from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, de_spec
 from irpf_ai.pipelines.sinteticos import (
     CONTROLE,
     SPEC_PADRAO,
@@ -42,6 +47,7 @@ CHAVE = SecretStr("chave-de-teste-a-" + "x" * 32)
 SPEC = carregar_spec(SPEC_PADRAO)
 IDS = ids_sinteticos(SPEC)
 MAPA = carregar_mapeamento()
+CONTA = "SINT-CT-001/conta-aurora"
 
 
 def _pseudo(cpf: str) -> str:
@@ -68,14 +74,11 @@ def driver(neo4j_conn: Neo4jConn) -> Iterator[Driver]:
         _limpar(d)
 
 
-def _carregar(conn: Neo4jConn, plano: dict[str, Any]) -> Any:
+def _executar(conn: Neo4jConn, plano: dict[str, Any]) -> Any:
     return executar(
-        copy.deepcopy(plano),
-        uri=conn.uri,
-        usuario=conn.username,
-        senha=conn.password,
+        copy.deepcopy(plano), uri=conn.uri, usuario=conn.username, senha=conn.password,
         banco="neo4j",
-    )
+    )  # fmt: skip
 
 
 def _um(driver: Driver, cypher: str, params: dict[str, Any] | None = None) -> Any:
@@ -83,22 +86,32 @@ def _um(driver: Driver, cypher: str, params: dict[str, Any] | None = None) -> An
     return registros[0]
 
 
-def _mapear(dec: DeclaracaoSintetica, sintetica: bool = True) -> Mapeado:
+def _sinteticos(conn: Neo4jConn) -> dict[str, Any]:
+    plano = plano_sintetico(gerar(SPEC, _pseudo), "development")
+    _executar(conn, plano)
+    return plano
+
+
+def _mapear(conn: Neo4jConn, dec: DeclaracaoSintetica) -> Mapeado:
+    """Como a CLI: lê o dossiê em análise do grafo (só leitura) e mapeia."""
     pdf = dec.pdf()
     d = parser.extrair(pdf)
-    return mapear(
-        d,
-        hashlib.sha256(pdf).hexdigest(),
-        pseudonimizar=_pseudo,
-        mapeamento=MAPA,
-        sinteticos=IDS if sintetica else None,
+    assert d.cpf is not None
+    assert d.ano_calendario is not None
+    titular = chave_titular(d.cpf, _pseudo, IDS)
+    lido = _executar(
+        conn, {"ambiente": "development", **consulta_alvo(titular, d.ano_calendario + 1)}
     )
+    alvo = alvo_da_consulta(lido["resultados"]["alvo"])
+    return mapear(d, hashlib.sha256(pdf).hexdigest(), mapeamento=MAPA, alvo=alvo,
+                  titular=titular, sintetico=True)  # fmt: skip
 
 
-def _retrato(driver: Driver) -> tuple[Any, Any]:
+def _retrato(driver: Driver) -> tuple[Any, Any, Any]:
     nos = _um(driver, "MATCH (n:Contribuinte) RETURN count(n) AS n")["n"]
     rels = _um(driver, "MATCH (:Contribuinte)-[r]->(:Contribuinte) RETURN count(r) AS n")["n"]
-    return nos, rels
+    dossies = _um(driver, "MATCH (d:Dossie) RETURN count(d) AS n")["n"]
+    return nos, rels, dossies
 
 
 def _da_declaracao(driver: Driver) -> tuple[Any, Any]:
@@ -107,108 +120,120 @@ def _da_declaracao(driver: Driver) -> tuple[Any, Any]:
     return nos, rels
 
 
-def test_ponta_a_ponta_idempotente_e_convive_com_o_11(
+def _com_bem_extra(ct: str = "CT-001") -> DeclaracaoSintetica:
+    dec = copy.deepcopy(de_spec(SPEC)[ct])
+    dec.bens.append(("02", "01", "Veículo sintético vendido em 2026", "105 - BRASIL",
+                     Decimal("40000.00"), Decimal("40000.00")))  # fmt: skip
+    return dec
+
+
+def test_ponta_a_ponta_no_dossie_em_analise_idempotente_e_convive_com_o_11(
     driver: Driver, neo4j_conn: Neo4jConn
 ) -> None:
-    sint = plano_sintetico(gerar(SPEC, _pseudo), "development")
-    _carregar(neo4j_conn, sint)
+    sint = _sinteticos(neo4j_conn)
     so_11 = _retrato(driver)
-    decs = de_spec(SPEC)
-    planos = [plano_declaracao(_mapear(decs[k]), "development") for k in ("CT-001", "CT-003")]
+    saldo_11 = dict(_um(driver, "MATCH (s:Saldo {id: $s}) RETURN s",
+                        {"s": f"{CONTA}/saldo/2025-12-31/declaracao"})["s"])  # fmt: skip
+    planos = [plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)[k]), "development")
+              for k in ("CT-001", "CT-003")]  # fmt: skip
     for p in planos:
-        _carregar(neo4j_conn, p)
+        _executar(neo4j_conn, p)
     uma_vez, da_decl = _retrato(driver), _da_declaracao(driver)
+    assert uma_vez[2] == so_11[2] == 8  # nenhum Dossie novo
+    assert uma_vez[0] == so_11[0] + 2  # só os 2 Documentos: os saldos de 31/12/2025 já existiam
     for p in planos:  # de novo: nada duplica
-        _carregar(neo4j_conn, p)
+        _executar(neo4j_conn, p)
     assert _retrato(driver) == uma_vez
-    _carregar(neo4j_conn, sint)  # o #11 recarregado não apaga a declaração
+    _executar(neo4j_conn, sint)  # o #11 recarregado não apaga as relações da declaração
     assert _retrato(driver) == uma_vez
     assert _da_declaracao(driver) == da_decl
-    # mesmo titular nos dois dossiês: a declaração anterior vira referência de abertura
     r = _um(
         driver,
-        "MATCH (p:PessoaFisica {id_sintetico: 'SINT-PF-alfa'})-[:TITULAR_DE]->(d:Dossie) "
-        "RETURN collect(d.id) AS dossies, count(p) AS n",
+        "MATCH (doc:Documento {tipo_codigo: 'TD-DECLARACAO-ANTERIOR'})-[:INTEGRA]->"
+        "(d:Dossie {id: 'SINT-CT-001'}) "
+        "MATCH (doc)-[:REFERE_SE_A]->(i:ItemPatrimonial {id: $i})-[:TEM_SALDO]->"
+        "(s:Saldo {data: date('2025-12-31'), fonte_dado: 'declaracao'})-[e:EXTRAIDO_DE]->(doc) "
+        "RETURN doc.ano_calendario AS ac, s AS s, e.pagina AS pagina, e.confianca AS c",
+        {"i": CONTA},
     )
-    assert sorted(r["dossies"]) == ["SINT-CT-001", "SINT-DEC-2026-alfa"]
-    abertura = _um(
-        driver,
-        "MATCH (:Dossie {id: 'SINT-DEC-2026-alfa'})<-[:INTEGRA]-(doc:Documento)"
-        "-[:REFERE_SE_A]->(i:ItemPatrimonial)-[:TEM_SALDO]->(s:Saldo {data: date('2025-12-31')}) "
-        "MATCH (s)-[e:EXTRAIDO_DE]->(doc) "
-        "WHERE i.identificador STARTS WITH 'Conta corrente' "
-        "RETURN s.valor AS valor, s.fonte_dado AS fonte, e.pagina AS pagina, e.confianca AS c",
-    )
-    assert (abertura["valor"], abertura["fonte"], abertura["c"]) == (62400.0, "declaracao", 1.0)
-    assert abertura["pagina"] >= 1
-    # e a declaração recarregada não mexe no #11
-    assert so_11[0] < uma_vez[0]
-    assert _um(driver, "MATCH (n:Contribuinte {sintetico: true}) WHERE n.carga IS NULL "
-                       "RETURN count(n) AS n")["n"] == so_11[0]  # fmt: skip
+    assert (r["ac"], r["c"]) == (2025, 1.0)
+    assert r["pagina"] >= 1
+    assert dict(r["s"]) == saldo_11  # o saldo do #11 não foi regravado, só ganhou a origem
 
 
-def test_bem_retirado_sai_mas_vinculo_externo_fica_e_reinclusao_restaura(
+def test_item_so_da_declaracao_entra_sai_e_fica_se_tiver_vinculo_externo(
     driver: Driver, neo4j_conn: Neo4jConn
 ) -> None:
-    dec = de_spec(SPEC)["CT-001"]
-    m = _mapear(dec)
-    _carregar(neo4j_conn, plano_declaracao(m, "development"))
-    itens = {n.props["identificador"]: n.chave for n in m.nos if n.label == "ItemPatrimonial"}
-    conta = next(v for k, v in itens.items() if k.startswith("Conta corrente"))
-    imovel = next(v for k, v in itens.items() if k.startswith("Apartamento"))
+    _sinteticos(neo4j_conn)
+    m = _mapear(neo4j_conn, _com_bem_extra())
+    _executar(neo4j_conn, plano_declaracao(m, "development"))
+    novo = next(n.chave for n in m.nos if n.label == "ItemPatrimonial")
+    r = _um(
+        driver,
+        "MATCH (p:PessoaFisica {id_sintetico: 'SINT-PF-alfa'})-[:POSSUI]->(i:ItemPatrimonial {id: $i})"
+        "<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(:Dossie {id: 'SINT-CT-001'}) "
+        "RETURN i.carga AS carga, COUNT { (i)-[:TEM_SALDO]->() } AS saldos",
+        {"i": novo},
+    )
+    assert (r["carga"], r["saldos"]) == (DONO, 1)
+    # um mapeamento novo não pode casar o item desta carga com ele mesmo
+    assert _mapear(neo4j_conn, _com_bem_extra()).itens_novos == 1
     driver.execute_query(  # vínculo de outra carga (ex.: documento do cliente)
         "MATCH (i:ItemPatrimonial {id: $i}) "
         "CREATE (:Documento:Contribuinte {hash: 'externo-teste', teste_declaracao: true})"
         "-[:REFERE_SE_A]->(i)",
-        {"i": imovel},
+        {"i": novo},
     )
-    sem_dois = copy.deepcopy(dec)
-    sem_dois.bens = [b for b in dec.bens if not b[2].startswith(("Conta corrente", "Apartamento"))]
-    _carregar(neo4j_conn, plano_declaracao(_mapear(sem_dois), "development"))
-    assert _um(driver, "MATCH (n) WHERE n.id STARTS WITH $i RETURN count(n) AS n",
-               {"i": conta})["n"] == 0  # fmt: skip
+    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)["CT-001"]),
+                                           "development"))  # fmt: skip
     r = _um(
         driver,
         "MATCH (i:ItemPatrimonial {id: $i}) RETURN i.carga AS carga, i.retirado_de AS de, "
         "COUNT { (i)-[:TEM_SALDO]->() } AS saldos, COUNT { (i)--() } AS rels",
-        {"i": imovel},
+        {"i": novo},
     )
     assert (r["carga"], r["de"], r["saldos"], r["rels"]) == (None, DONO, 0, 1)
-    outros = [v for k, v in itens.items() if v not in (conta, imovel)]
-    assert _um(driver, "MATCH (i:ItemPatrimonial {carga: $d}) WHERE i.id IN $ids "
-                       "RETURN count(i) AS n", {"d": DONO, "ids": outros})["n"] == len(outros)  # fmt: skip
-    _carregar(neo4j_conn, plano_declaracao(m, "development"))  # reinclusão
+    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, _com_bem_extra()), "development"))
     r = _um(
         driver,
         "MATCH (i:ItemPatrimonial {id: $i}) RETURN i.carga AS carga, i.retirado_de AS de, "
-        "i.retirado_da_carga AS rc, COUNT { (i)-[:TEM_SALDO]->() } AS saldos",
-        {"i": imovel},
+        "COUNT { (i)-[:TEM_SALDO]->() } AS saldos",
+        {"i": novo},
     )
-    assert (r["carga"], r["de"], r["rc"], r["saldos"]) == (DONO, None, None, 2)
+    assert (r["carga"], r["de"], r["saldos"]) == (DONO, None, 1)
+    driver.execute_query("MATCH (d:Documento {hash: 'externo-teste'}) DETACH DELETE d")
+    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)["CT-001"]),
+                                           "development"))  # fmt: skip
+    assert _um(driver, "MATCH (n) WHERE n.id STARTS WITH $i RETURN count(n) AS n",
+               {"i": novo})["n"] == 0  # fmt: skip
 
 
-def test_documento_de_outra_origem_aborta_sem_gravar(driver: Driver, neo4j_conn: Neo4jConn) -> None:
-    m = _mapear(completa(), sintetica=False)
-    driver.execute_query(  # o mesmo PDF já entrou por outra via (ex.: ingestão)
-        "CREATE (:Documento:Contribuinte {hash: $h, teste_declaracao: true, tipo_codigo: 'X'})",
-        {"h": m.documento},
+def test_saldo_de_outra_carga_com_outro_valor_aborta_sem_gravar(
+    driver: Driver, neo4j_conn: Neo4jConn
+) -> None:
+    _sinteticos(neo4j_conn)
+    m = _mapear(neo4j_conn, de_spec(SPEC)["CT-001"])
+    driver.execute_query(
+        "MATCH (s:Saldo {id: $s}) SET s.valor = 1.0", {"s": f"{CONTA}/saldo/2025-12-31/declaracao"}
     )
-    with pytest.raises(ColisaoError, match="Documento de outra origem"):
-        _carregar(neo4j_conn, plano_declaracao(m, "development"))
-    assert _um(driver, "MATCH (d:Documento {hash: $h}) RETURN d.tipo_codigo AS t",
-               {"h": m.documento})["t"] == "X"  # fmt: skip
+    with pytest.raises(ColisaoError, match="Saldo de outra carga com outro valor"):
+        _executar(neo4j_conn, plano_declaracao(m, "development"))
     assert _da_declaracao(driver) == (0, 0)
 
 
-def test_sintetico_com_pessoa_real_de_mesmo_pseudonimo_aborta(
+def test_documento_de_outra_origem_e_dossie_fora_de_analise_abortam(
     driver: Driver, neo4j_conn: Neo4jConn
 ) -> None:
-    m = _mapear(de_spec(SPEC)["CT-001"])
-    titular = next(n for n in m.compartilhados if n.chave == "SINT-PF-alfa")
-    driver.execute_query(
-        "CREATE (:PessoaFisica:Contribuinte {id_pseudonimo: $p, teste_declaracao: true})",
-        {"p": titular.props["id_pseudonimo"]},
+    _sinteticos(neo4j_conn)
+    m = _mapear(neo4j_conn, de_spec(SPEC)["CT-001"])
+    driver.execute_query(  # o mesmo PDF já entrou por outra via (ex.: ingestão)
+        "CREATE (:Documento:Contribuinte {hash: $h, teste_declaracao: true, sintetico: true})",
+        {"h": m.documento},
     )
-    with pytest.raises(ColisaoError, match="real ou sintético"):
-        _carregar(neo4j_conn, plano_declaracao(m, "development"))
+    with pytest.raises(ColisaoError, match="Documento de outra origem"):
+        _executar(neo4j_conn, plano_declaracao(m, "development"))
+    driver.execute_query("MATCH (d:Documento {hash: $h}) DETACH DELETE d", {"h": m.documento})
+    driver.execute_query("MATCH (d:Dossie {id: 'SINT-CT-001'}) SET d.status = 'concluido'")
+    with pytest.raises(ColisaoError, match="titular e dossiê em análise"):
+        _executar(neo4j_conn, plano_declaracao(m, "development"))
     assert _da_declaracao(driver) == (0, 0)

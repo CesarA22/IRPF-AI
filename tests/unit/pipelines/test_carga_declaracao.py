@@ -1,10 +1,14 @@
-"""Declaração lida pelo parser → plano do Grafo 2 (#18 parte 2). Sem Neo4j e sem OpenAI."""
+"""Declaração do exercício anterior → dossiê em análise no Grafo 2 (#18 parte 2).
+
+Sem Neo4j e sem OpenAI. Modelo do ADR 0003 seção 4: a declaração não cria Dossie; é um
+Documento que INTEGRA o dossiê em análise, com o saldo de 31/12 nos itens da pessoa.
+"""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
-from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,8 +18,14 @@ import pytest
 from irpf_ai.pipelines.declaracao import parser
 from irpf_ai.pipelines.declaracao.carga import (
     DONO,
+    DossieAlvo,
+    ItemExistente,
     NaoCarregavelError,
+    alvo_da_consulta,
     carregar_mapeamento,
+    chave_identificador,
+    chave_titular,
+    consulta_alvo,
     ids_sinteticos,
     mapear,
     pais_iso,
@@ -23,14 +33,27 @@ from irpf_ai.pipelines.declaracao.carga import (
     tipo_item,
 )
 from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, completa, de_spec
-from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec
+from irpf_ai.pipelines.sinteticos import PASSIVOS, SPEC_PADRAO, carregar_spec
 
 MAPA = carregar_mapeamento()
 SPEC = carregar_spec(SPEC_PADRAO)
+IDS = ids_sinteticos(SPEC)
 
 
 def _pseudo(chave: str = "a") -> Any:
     return lambda cpf: hashlib.sha256(f"{chave}|{cpf}".encode()).hexdigest()
+
+
+def _alvo_do_spec(ct: str, status: str | None = "aberto") -> DossieAlvo:
+    """O que ``consulta_alvo`` devolveria do grafo depois da carga do #11."""
+    d = next(x for x in SPEC.dossies if x.id == ct)
+    itens: dict[str, list[ItemExistente]] = {}
+    for it in d.itens:
+        natureza = "passivo" if it.tipo in PASSIVOS else "ativo"
+        itens.setdefault(chave_identificador(it.identificador), []).append(
+            ItemExistente(f"SINT-{ct}/{it.chave}", natureza)
+        )
+    return DossieAlvo(f"SINT-{ct}", SPEC.ano_calendario, status, itens)
 
 
 def _ler(dec: DeclaracaoSintetica) -> tuple[parser.DeclaracaoExtraida, str]:
@@ -38,9 +61,20 @@ def _ler(dec: DeclaracaoSintetica) -> tuple[parser.DeclaracaoExtraida, str]:
     return parser.extrair(pdf), hashlib.sha256(pdf).hexdigest()
 
 
-def _mapear(dec: DeclaracaoSintetica, **kw: Any) -> Any:
+def _sintetica(ct: str = "CT-001", dec: DeclaracaoSintetica | None = None, **kw: Any) -> Any:
+    d, h = _ler(dec or de_spec(SPEC)[ct])
+    assert d.cpf is not None
+    titular = chave_titular(d.cpf, _pseudo(), IDS)
+    alvo = kw.pop("alvo", None) or _alvo_do_spec(ct)
+    return mapear(d, h, mapeamento=MAPA, alvo=alvo, titular=titular, sintetico=True, **kw)
+
+
+def _real(dec: DeclaracaoSintetica, alvo: DossieAlvo | None = None) -> Any:
     d, h = _ler(dec)
-    return mapear(d, h, pseudonimizar=kw.pop("pseudonimizar", _pseudo()), mapeamento=MAPA, **kw)
+    assert d.cpf is not None
+    titular = chave_titular(d.cpf, _pseudo(), None)
+    alvo = alvo or DossieAlvo("DOS-REAL-1", 2026, "em_analise", {})
+    return mapear(d, h, mapeamento=MAPA, alvo=alvo, titular=titular, sintetico=False)
 
 
 # --------------------------------------------------------------------- portão
@@ -51,66 +85,110 @@ def test_revisao_e_sem_texto_nunca_carregam() -> None:
     dec.totais_adulterados["bens"] = [Decimal("1.00"), Decimal("2.00")]
     d, h = _ler(dec)
     assert d.status == "revisao"
+    alvo = DossieAlvo("DOS-REAL-1", 2026, "em_analise", {})
+    titular = ("id_pseudonimo", "p")
     with pytest.raises(NaoCarregavelError, match="só declaração 'ok'"):
-        mapear(d, h, pseudonimizar=_pseudo(), mapeamento=MAPA)
+        mapear(d, h, mapeamento=MAPA, alvo=alvo, titular=titular, sintetico=False)
     vazia = parser.DeclaracaoExtraida(status="sem_texto")
     with pytest.raises(NaoCarregavelError, match="sem_texto"):
-        mapear(vazia, h, pseudonimizar=_pseudo(), mapeamento=MAPA)
+        mapear(vazia, h, mapeamento=MAPA, alvo=alvo, titular=titular, sintetico=False)
 
 
 def test_sem_nome_lido_nao_carrega() -> None:
     d, h = _ler(completa())
     d.nome = None
+    alvo = DossieAlvo("DOS-REAL-1", 2026, "em_analise", {})
     with pytest.raises(NaoCarregavelError, match="nome do titular não lido"):
-        mapear(d, h, pseudonimizar=_pseudo(), mapeamento=MAPA)
+        mapear(d, h, mapeamento=MAPA, alvo=alvo, titular=("id_pseudonimo", "p"), sintetico=False)
+
+
+@pytest.mark.parametrize(
+    ("alvo", "erro"),
+    [
+        (DossieAlvo("DOS-1", 2025, "em_analise", {}), "ano-calendário seguinte"),
+        (DossieAlvo("DOS-1", 2026, "concluido", {}), "status 'concluido'"),
+        (DossieAlvo("DOS-1", 2026, None, {}), "status None"),
+    ],
+)
+def test_so_entra_em_dossie_em_analise_do_ano_seguinte(alvo: DossieAlvo, erro: str) -> None:
+    with pytest.raises(NaoCarregavelError, match=erro):
+        _real(completa(), alvo)
 
 
 # ----------------------------------------------------------------- mapeamento
 
 
-def test_mapeamento_da_declaracao_completa() -> None:
-    m = _mapear(completa())
-    assert m.dossie.startswith("DEC-2026-")
-    assert not m.sintetico
-    rotulos = Counter(n.label for n in m.nos)
-    assert rotulos == {"Dossie": 1, "Documento": 1, "ItemPatrimonial": 4, "Saldo": 8,
-                       "FatoFiscal": 4}  # fmt: skip
-    itens = {n.chave: n.props for n in m.nos if n.label == "ItemPatrimonial"}
-    assert [i["tipo_codigo"] for i in itens.values()] == [
-        "TI-IMOVEL", "TI-CONTA-APLICACAO", "TI-APLICACAO-EXTERIOR", "TI-DIVIDA-FINANCIAMENTO",
-    ]  # fmt: skip
-    assert [i.get("pais") for i in itens.values()] == ["BR", "BR", "US", None]
-    divida = next(k for k in itens if "/divida/11-" in k)
-    assert itens[divida]["natureza"] == "passivo"
-    saldos = {n.chave: n.props for n in m.nos if n.label == "Saldo"}
-    conta_id = next(k for k, v in itens.items() if v["identificador"].startswith("Conta corrente"))
-    conta = saldos[f"{conta_id}/saldo/2025-12-31/declaracao"]
-    assert (conta["valor"], conta["base"], conta["fonte_dado"]) == (78150.40, "custo", "declaracao")
-    assert f"{conta_id}/saldo/2024-12-31/declaracao" in saldos
-    origem = [r for r in m.rels if r.tipo == "EXTRAIDO_DE"]
-    assert len(origem) == 8 + 4  # cada saldo e cada fato, com página e confiança 1,0
-    assert all(r.props["confianca"] == 1.0 and r.props["pagina"] >= 1 for r in origem)
+def test_nao_cria_dossie_e_integra_o_dossie_em_analise() -> None:
+    m = _sintetica()
+    assert m.dossie == "SINT-CT-001"
+    assert not any(n.label in ("Dossie", "FatoFiscal", "PessoaFisica") for n in m.nos)
     doc = next(n for n in m.nos if n.label == "Documento")
     assert doc.props["tipo_codigo"] == "TD-DECLARACAO-ANTERIOR"
-    fatos = Counter(n.props["natureza"] for n in m.nos if n.label == "FatoFiscal")
-    assert fatos == {"rendimento_tributavel_pj": 2, "pagamento_dedutivel": 1,
-                     "pagamento_divida": 1}  # fmt: skip
-    assert {n.label for n in m.compartilhados} == {"PessoaFisica", "PessoaJuridica"}
-    assert Counter(n.label for n in m.compartilhados)["PessoaFisica"] == 2  # titular + dependente
+    assert doc.props["ano_calendario"] == 2025  # o anterior, por definição
+    rels = {(r.tipo, r.de, r.para) for r in m.rels}
+    assert ("INTEGRA", ("Documento", m.documento), ("Dossie", "SINT-CT-001")) in rels
+    assert m.titular == ("PessoaFisica", "SINT-PF-alfa")
 
 
-def test_beneficiario_pessoa_fisica_entra_so_por_pseudonimo() -> None:
+def test_itens_casados_por_identificador_ganham_o_saldo_de_31_12_anterior() -> None:
+    m = _sintetica()
+    assert (m.itens_casados, m.itens_novos) == (3, 0)
+    casados = {k for label, k in m.externos if label == "ItemPatrimonial"}
+    assert casados == {
+        "SINT-CT-001/quotas-beta",
+        "SINT-CT-001/conta-aurora",
+        "SINT-CT-001/apartamento-sp",
+    }
+    saldos = {s.chave: s.props for s in m.saldos}
+    conta = saldos["SINT-CT-001/conta-aurora/saldo/2025-12-31/declaracao"]
+    assert (conta["valor"], conta["base"], conta["fonte_dado"]) == (62400.0, "custo", "declaracao")
+    assert all(s["data"] == "2025-12-31" for s in saldos.values())  # só 31/12 do ano anterior
+    origem = [r for r in m.rels if r.tipo == "EXTRAIDO_DE"]
+    assert len(origem) == len(saldos)
+    assert all(r.props["confianca"] == 1.0 and r.props["pagina"] >= 1 for r in origem)
+    assert {r.para[1] for r in m.rels if r.tipo == "REFERE_SE_A"} == casados
+
+
+def test_item_so_da_declaracao_anterior_vira_item_novo_da_pessoa() -> None:
+    dec = copy.deepcopy(de_spec(SPEC)["CT-001"])
+    veiculo = ("02", "01", "Veículo sintético vendido em 2026", "105 - BRASIL",
+               Decimal("40000.00"), Decimal("40000.00"))  # fmt: skip
+    dec.bens.append(veiculo)
+    m = _sintetica(dec=dec)
+    assert (m.itens_casados, m.itens_novos, m.itens_sem_tipo) == (3, 1, 1)
+    novo = next(n for n in m.nos if n.label == "ItemPatrimonial")
+    assert novo.chave.startswith("SINT-CT-001/declaracao-anterior/bem/0201-")
+    assert novo.props["natureza"] == "ativo"
+    assert "tipo_codigo" not in novo.props  # sem TipoItem no núcleo: candidato
+    assert novo.props["escopo_carga"] == "SINT-CT-001"
+    assert novo.props["sintetico"] is True
+    possui = [(r.de, r.para[1]) for r in m.rels if r.tipo == "POSSUI"]
+    assert possui == [(("PessoaFisica", "SINT-PF-alfa"), novo.chave)]
+
+
+def test_divida_casa_com_passivo_e_ambiguidade_ou_natureza_diferente_abortam() -> None:
+    m = _sintetica("CT-003")
+    assert m.itens_novos == 0
+    assert any(s.chave.startswith("SINT-CT-003/") for s in m.saldos)
+    alvo = _alvo_do_spec("CT-001")
+    chave = chave_identificador("Conta corrente e CDB no Banco Aurora")
+    duplo = dict(alvo.itens) | {chave: [*alvo.itens[chave], ItemExistente("SINT-X/outro", "ativo")]}
+    with pytest.raises(NaoCarregavelError, match="ambíguo"):
+        _sintetica(alvo=DossieAlvo(alvo.id, alvo.ano_calendario, alvo.status, duplo))
+    trocado = dict(alvo.itens) | {chave: [ItemExistente("SINT-X/passivo", "passivo")]}
+    with pytest.raises(NaoCarregavelError, match="natureza"):
+        _sintetica(alvo=DossieAlvo(alvo.id, alvo.ano_calendario, alvo.status, trocado))
+
+
+def test_chaves_por_conteudo_nao_renumeram() -> None:
     dec = completa()
-    dec.pagamentos = [("10", "Dra. Sintética Exemplo", "111.444.777-35",
-                       [Decimal("3200.00"), Decimal("0.00")])]  # fmt: skip
-    m = _mapear(dec)
-    bruto = json.dumps([[n.props for n in [*m.nos, *m.compartilhados]],
-                        [r.props for r in m.rels]], ensure_ascii=False)  # fmt: skip
-    assert "Sintética Exemplo" not in bruto
-    contraparte = next(
-        r for r in m.rels if r.tipo == "CONTRAPARTE" and "/fato/pagamento/" in str(r.de[1])
-    )
-    assert contraparte.para[0] == "PessoaFisica"
+    a = {n.chave for n in _real(dec).nos if n.label == "ItemPatrimonial"}
+    dec.bens = dec.bens[1:]
+    b = {n.chave for n in _real(dec).nos if n.label == "ItemPatrimonial"}
+    assert b < a
+    dec.bens = [dec.bens[0], dec.bens[0]]
+    ids = [n.chave for n in _real(dec).nos if n.label == "ItemPatrimonial"]
+    assert len(set(ids)) == len(ids)
 
 
 def test_regras_de_tipo_e_pais() -> None:
@@ -143,20 +221,19 @@ def test_cpf_ou_nome_em_claro_abortam(discriminacao: str) -> None:
     g, c, _, pais, a, b = dec.bens[0]
     dec.bens[0] = (g, c, discriminacao, pais, a, b)
     with pytest.raises(NaoCarregavelError, match="em claro"):
-        _mapear(dec)
+        _real(dec)
 
 
 def test_cnpj_e_numeros_que_nao_sao_cpf_passam() -> None:
     dec = completa()
     g, c, _, pais, a, b = dec.bens[0]
     dec.bens[0] = (g, c, "Quotas da empresa 11222333000181, contrato 12345678901", pais, a, b)
-    _mapear(dec)  # 12345678901 tem DV inválido; CNPJ tem 14 dígitos
+    _real(dec)  # 12345678901 tem DV inválido; CNPJ tem 14 dígitos
 
 
 def test_plano_nao_carrega_cpf_nem_nome() -> None:
     dec = completa()
-    pl = plano_declaracao(_mapear(dec), "development")
-    bruto = json.dumps(pl, ensure_ascii=False)
+    bruto = json.dumps(plano_declaracao(_real(dec), "development"), ensure_ascii=False)
     for cpf in (dec.cpf, *(x[3] for x in dec.dependentes)):
         assert cpf not in bruto
         assert cpf.replace(".", "").replace("-", "") not in bruto
@@ -166,64 +243,75 @@ def test_plano_nao_carrega_cpf_nem_nome() -> None:
 # ------------------------------------------------------------------- sintético
 
 
-def test_modo_sintetico_usa_id_estavel_do_11() -> None:
-    decs = de_spec(SPEC)
-    m = _mapear(decs["CT-001"], sinteticos=ids_sinteticos(SPEC))
-    assert m.sintetico
-    assert m.dossie == "SINT-DEC-2026-alfa"
-    pessoas = {n.chave: n.props for n in m.compartilhados if n.label == "PessoaFisica"}
-    assert set(pessoas) == {"SINT-PF-alfa", "SINT-PF-alfa-filho"}
-    assert all(p["sintetico"] for p in pessoas.values())
-    outra_chave = _mapear(
-        decs["CT-001"], sinteticos=ids_sinteticos(SPEC), pseudonimizar=_pseudo("b")
-    )
-    assert outra_chave.versao_carga == m.versao_carga  # independe da PSEUDONIMO_KEY
-
-
 def test_modo_sintetico_recusa_cpf_fora_da_especificacao() -> None:
     with pytest.raises(NaoCarregavelError, match="fora da especificação"):
-        _mapear(completa(), sinteticos=ids_sinteticos(SPEC))
+        chave_titular("529.982.247-25", _pseudo(), IDS)
 
 
-def test_todas_as_declaracoes_sinteticas_mapeiam() -> None:
-    ids = ids_sinteticos(SPEC)
-    for dossie, dec in de_spec(SPEC).items():
-        m = _mapear(dec, sinteticos=ids)
-        assert m.dossie.startswith("SINT-DEC-2026-"), dossie
+def test_versao_independe_da_chave_e_muda_com_o_conteudo() -> None:
+    d, _ = _ler(de_spec(SPEC)["CT-001"])
+    assert d.cpf is not None
+    titulares = [chave_titular(d.cpf, _pseudo(k), IDS) for k in "ab"]
+    assert titulares[0] == titulares[1] == ("id_sintetico", "SINT-PF-alfa")
+    a = _sintetica()
+    dec = copy.deepcopy(de_spec(SPEC)["CT-001"])
+    dec.bens = dec.bens[:2]
+    assert _sintetica(dec=dec).versao_carga != a.versao_carga
 
 
-# ----------------------------------------------------------------------- plano
+def test_todas_as_declaracoes_sinteticas_casam_todos_os_itens() -> None:
+    for ct, dec in de_spec(SPEC).items():
+        m = _sintetica(ct, dec=dec)
+        assert m.itens_novos == 0, ct
+        assert m.itens_casados == len(m.saldos), ct
 
 
-def test_plano_guardas_antes_e_varredura_no_escopo_do_dossie() -> None:
-    m = _mapear(completa())
+# ------------------------------------------------------------- alvo e plano
+
+
+def test_consulta_do_alvo_e_so_leitura_e_sem_cpf() -> None:
+    c = consulta_alvo(("id_sintetico", "SINT-PF-alfa"), 2026)
+    assert c["modo"] == "consulta"
+    cypher = c["consultas"][0]["cypher"]
+    assert not any(p in cypher for p in ("MERGE", "CREATE", "SET ", "DELETE"))
+    assert "{id_sintetico: $pessoa}" in cypher
+    with pytest.raises(NaoCarregavelError, match="nenhum dossiê"):
+        alvo_da_consulta([])
+    with pytest.raises(NaoCarregavelError, match="mais de um"):
+        alvo_da_consulta([{"dossie": "a"}, {"dossie": "b"}])
+    item = {"id": "x", "natureza": "ativo", "identificador": "Conta Á"}
+    linha = {"dossie": "SINT-CT-001", "ano_calendario": 2026, "status": "aberto", "itens": [item]}
+    assert alvo_da_consulta([linha]).itens == {"CONTA A": [ItemExistente("x", "ativo")]}
+
+
+def test_plano_guardas_antes_saldo_sem_sobrescrever_e_varredura_no_escopo() -> None:
+    m = _sintetica()
     cmds = plano_declaracao(m, "development")["comandos"]
     guardas = [c for c in cmds if c["guarda"]]
-    assert guardas
     assert all(c["guarda"] for c in cmds[: len(guardas)])
-    assert cmds[-1]["params"]["controle"] == f"{DONO}:{m.dossie}"
-    varredura = [
-        c
-        for c in cmds
-        if not c["guarda"] and ("retirado" in c["cypher"] or "<> $versao_carga" in c["cypher"])
-    ]
-    assert len(varredura) == 4
-    assert all(c["params"]["prefixo"] == f"{m.dossie}/" for c in varredura)
-    merges = [c for c in cmds if "MERGE" in c["cypher"] and "CargaControle" not in c["cypher"]]
-    assert all("carga" in c["cypher"] or "$dono" in str(c["params"]) for c in merges)
-
-
-def test_versao_muda_com_o_conteudo() -> None:
-    a = _mapear(completa())
-    dec = completa()
-    dec.bens = dec.bens[:2]
-    assert _mapear(dec).versao_carga != a.versao_carga
+    alvos = " | ".join(c["params"]["alvo"] for c in guardas)
+    for esperado in (
+        "titular e dossiê em análise",
+        "item casado ausente",
+        "Documento de outra origem",
+        "Saldo de outra carga com outro valor",
+    ):
+        assert esperado in alvos
+    saldo = next(c for c in cmds if c["cypher"].startswith("UNWIND $linhas AS l MERGE (n:Saldo"))
+    assert "WHERE n.carga = $dono" in saldo["cypher"]  # o de outra carga fica como está
+    assert cmds[-1]["params"]["controle"] == f"{DONO}:SINT-CT-001"
+    varredura = [c for c in cmds if not c["guarda"] and "escopo_carga" in c["cypher"]]
+    assert varredura
+    assert all(c["params"]["dossie"] == "SINT-CT-001" for c in varredura)
+    assert not any("MERGE (n:Dossie" in c["cypher"] for c in cmds)
 
 
 # ------------------------------------------------------------------------- CLI
 
 
-def test_cli_carrega_so_as_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_carrega_so_as_ok_no_dossie_lido_do_grafo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from irpf_ai.pipelines import __main__ as cli
 
     pasta = tmp_path / "decl"
@@ -232,11 +320,17 @@ def test_cli_carrega_so_as_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     ruim = completa()
     ruim.totais_adulterados["bens"] = [Decimal("1.00"), Decimal("2.00")]
     (pasta / "b.pdf").write_bytes(ruim.pdf())
-    enviados: list[dict[str, Any]] = []
+    escritas: list[dict[str, Any]] = []
+
+    def railway(plano: dict[str, Any], env: str) -> dict[str, Any]:
+        if plano.get("modo") == "consulta":
+            linha = {"dossie": "DOS-REAL-1", "ano_calendario": 2026, "status": "em_analise"}
+            return {"resultados": {"alvo": [{**linha, "itens": []}]}}
+        escritas.append(plano)
+        return {"ok": True}
+
     monkeypatch.setattr(cli, "_pseudonimizador", lambda env: _pseudo())
-    monkeypatch.setattr(
-        cli, "executar_no_railway", lambda plano, env: enviados.append(plano) or {"ok": True}
-    )
+    monkeypatch.setattr(cli, "executar_no_railway", railway)
     saida: list[str] = []
     monkeypatch.setattr(cli.sys.stdout, "write", saida.append)
     base = ["declaracoes", "--env", "development", "--pasta", str(pasta)]
@@ -244,20 +338,11 @@ def test_cli_carrega_so_as_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     resultado = json.loads("".join(saida))
     por_status = {r["status"]: r for r in resultado["resultados"]}
     assert por_status["ok"]["carga"]["carregado"] is True
-    assert por_status["revisao"]["carga"] == {"carregado": False, "recusa": "status revisao: "
-                                              "só declaração 'ok' carrega"}  # fmt: skip
-    assert len(enviados) == 1
+    assert por_status["ok"]["carga"]["dossie"] == "DOS-REAL-1"
+    assert por_status["revisao"]["carga"] == {
+        "carregado": False,
+        "recusa": "status revisao: só declaração 'ok' carrega",
+    }
+    assert len(escritas) == 1
     with pytest.raises(SystemExit, match="production"):
         cli.main(["declaracoes", "--env", "production", *base[3:], "--carregar"])
-
-
-def test_chaves_por_conteudo_nao_renumeram_nem_carregam_cpf() -> None:
-    dec = completa()
-    a = {n.chave for n in _mapear(dec).nos if n.label == "ItemPatrimonial"}
-    dec.bens = dec.bens[1:]  # sai o primeiro bem
-    b = {n.chave for n in _mapear(dec).nos if n.label == "ItemPatrimonial"}
-    assert b < a  # os que ficaram mantêm a chave
-    dec.bens = [dec.bens[0], dec.bens[0]]  # repetido: sufixo, sem colisão
-    dec.totais_adulterados = {}
-    ids = [n.chave for n in _mapear(dec).nos if n.label == "ItemPatrimonial"]
-    assert len(set(ids)) == len(ids)

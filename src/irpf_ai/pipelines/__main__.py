@@ -189,7 +189,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     dc.add_argument("--spec", type=Path, default=SPEC_PADRAO)
     dc.add_argument(
-        "--plano", action="store_true", help="mapeia e valida (guardas de PII); grava o plano"
+        "--plano",
+        action="store_true",
+        help="lê o dossiê em análise no grafo (só leitura), mapeia e valida; grava o plano",
     )
     dc.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
 
@@ -350,15 +352,25 @@ def _carregar_declaracao(
     mapeamento: carga_declaracao.Mapeamento,
     sinteticos: dict[str, str] | None,
 ) -> dict[str, Any]:
-    """Só 'ok' vai ao grafo; recusa explicada sem CPF, nome ou valor."""
+    """Só 'ok' vai ao grafo, no dossiê em análise do titular (lido do grafo, só leitura);
+    recusa explicada sem CPF, nome ou valor."""
     pdf_hash = sha256_bytes(pdf)
     try:
+        if d.status != "ok" or d.cpf is None or d.ano_calendario is None:
+            raise carga_declaracao.NaoCarregavelError(
+                f"status {d.status}: só declaração 'ok' carrega"
+            )
+        titular = carga_declaracao.chave_titular(d.cpf, pseudonimizar, sinteticos)
+        consulta = carga_declaracao.consulta_alvo(titular, d.ano_calendario + 1)
+        lido = executar_no_railway({"ambiente": args.env, **consulta}, args.env)
+        alvo = carga_declaracao.alvo_da_consulta(lido["resultados"]["alvo"])
         m = carga_declaracao.mapear(
             d,
             pdf_hash,
-            pseudonimizar=pseudonimizar,
             mapeamento=mapeamento,
-            sinteticos=sinteticos,
+            alvo=alvo,
+            titular=titular,
+            sintetico=sinteticos is not None,
         )
     except carga_declaracao.NaoCarregavelError as e:
         return {"carregado": False, "recusa": str(e)}
@@ -369,7 +381,10 @@ def _carregar_declaracao(
     saida: dict[str, Any] = {
         "dossie": m.dossie,
         "versao_carga": m.versao_carga,
-        "nos": dict(sorted(Counter(n.label for n in m.nos).items())),
+        "documento": m.documento[:16],
+        "itens_casados": m.itens_casados,
+        "itens_novos": m.itens_novos,
+        "saldos": len(m.saldos),
         "relacoes": dict(sorted(Counter(r.tipo for r in m.rels).items())),
         "itens_sem_tipo": m.itens_sem_tipo,
         "plano": str(destino),

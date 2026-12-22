@@ -1,14 +1,19 @@
-"""Declaração lida pelo parser (#18) → Grafo 2 (:Contribuinte). Determinístico, sem LLM.
+"""Declaração do exercício ANTERIOR (lida pelo parser do #18) → Grafo 2. Determinístico, sem LLM.
 
+Modelo (decisão do Maestro, ADR 0003 seção 4 e ADR 0006): a declaração NÃO cria ``Dossie``.
+
+- Ela é um ``Documento`` ``TD-DECLARACAO-ANTERIOR`` que ``INTEGRA`` o dossiê em análise do
+  mesmo titular (ano-calendário seguinte), fica ``EM_NOME_DE`` dele e ``REFERE_SE_A`` cada item
+  que declara.
+- Por item, ``Saldo`` de 31/12 do ano da declaração (``fonte_dado=declaracao``,
+  ``base=custo``) com ``EXTRAIDO_DE`` (página, confiança 1,0). O item é o da pessoa casado por
+  ``identificador``; sem par, vira ``ItemPatrimonial`` novo da pessoa.
 - Só ``status == "ok"`` carrega: ``revisao`` e ``sem_texto`` levantam ``NaoCarregavelError``.
-- Um ``Dossie`` por titular e exercício (``DEC-<exercício>-<pessoa>``): a declaração do
-  exercício anterior fica como referência para o Verificador (saldos de abertura, V09).
-- Pessoas físicas pelo HMAC do CPF (``id_pseudonimo``). No modo sintético, pelo id estável do
-  #11 (``SINT-PF-<chave>``): todo CPF precisa ser de uma pessoa da especificação, senão aborta
-  (é assim que dado real nunca entra marcado como sintético). Nome de pessoa física nunca entra.
-- Aborta se sobrar CPF ou o nome do titular em qualquer texto que iria para o grafo.
-- Dono explícito ``carga = declaracao``: guardas antes, varredura só dentro do dossiê depois
-  (ADR 0006). Pessoas e empresas são compartilhadas: criadas se faltarem, nunca regravadas.
+  Também aborta se sobrar CPF ou o nome do titular em texto que iria para o grafo.
+- Pessoa pelo HMAC do CPF; no modo sintético, pelo id estável do #11 (CPF fora da
+  especificação aborta: dado real nunca entra como sintético). Nome de pessoa nunca entra.
+- Dono explícito ``carga = declaracao``, com ``escopo_carga = <dossiê>`` em todo nó desta
+  carga: guardas antes, varredura só nesse escopo depois.
 """
 
 from __future__ import annotations
@@ -37,6 +42,9 @@ VERSAO_MAPEAMENTO = "1"
 MAPEAMENTO_PADRAO = Path("data/seed/declaracao/mapeamento.yaml")
 TIPO_DOCUMENTO = "TD-DECLARACAO-ANTERIOR"
 CHAVES_SINTETICAS = {"PessoaFisica": "id_sintetico"}
+# ADR 0003: status de Dossie em aberto|em_analise|concluido|arquivado. A declaração anterior
+# só entra em dossiê ainda em análise.
+STATUS_EM_ANALISE = ("aberto", "em_analise")
 # Propriedades geradas pelo código (ids, hashes, pseudônimos): fora da varredura de PII.
 _GERADAS = frozenset({"id", "hash", "id_pseudonimo", "id_sintetico", "cnpj", "tipo_codigo"})
 
@@ -142,15 +150,41 @@ def verificar_pii(nos: Iterable[No], rels: Iterable[Rel], nome: str) -> None:
 
 
 @dataclass(frozen=True)
+class ItemExistente:
+    id: str
+    natureza: str
+
+
+@dataclass(frozen=True)
+class DossieAlvo:
+    """Dossiê em análise do titular, lido do grafo antes do plano (``consulta_alvo``)."""
+
+    id: str
+    ano_calendario: int
+    status: str | None
+    # identificador normalizado (``chave_identificador``) → itens da titular e dependentes
+    itens: Mapping[str, list[ItemExistente]]
+
+
+@dataclass(frozen=True)
 class Mapeado:
     dossie: str
     documento: str
     versao_carga: str
     sintetico: bool
-    nos: list[No]  # desta carga (dono)
-    compartilhados: list[No]  # pessoas e empresas: criadas se faltarem, nunca regravadas
+    titular: tuple[str, str]
+    nos: list[No]  # Documento e itens novos (desta carga)
+    saldos: list[No]  # desta carga, ou de outra com o mesmo valor (só ganha EXTRAIDO_DE)
+    externos: list[tuple[str, str]]  # dossiê, titular e itens casados: nunca gravados
     rels: list[Rel]
+    itens_casados: int
+    itens_novos: int
     itens_sem_tipo: int
+
+
+def chave_identificador(texto: str) -> str:
+    """Casamento de item por identificador: só letras e dígitos, sem acento, maiúsculas."""
+    return _palavras(texto)
 
 
 def _valor(v: Decimal) -> float:
@@ -161,163 +195,111 @@ def _resumo(texto: str) -> str:
     return hashlib.sha256(_palavras(texto).encode()).hexdigest()[:10]
 
 
-def _digitos(doc: str) -> str:
-    return re.sub(r"\D", "", doc)
+def chave_titular(
+    cpf: str, pseudonimizar: Callable[[str], str], sinteticos: Mapping[str, str] | None
+) -> tuple[str, str]:
+    """(propriedade, valor) da PessoaFisica no grafo. Nunca o CPF."""
+    digitos = normalizar_cpf(cpf)
+    if sinteticos is None:
+        return ("id_pseudonimo", pseudonimizar(digitos))
+    sid = sinteticos.get(digitos)
+    if sid is None:
+        raise NaoCarregavelError(
+            "modo sintético: CPF fora da especificação do #11 (pode ser dado real)"
+        )
+    return ("id_sintetico", sid)
 
 
 class _Mapeador:
     def __init__(
-        self,
-        d: DeclaracaoExtraida,
-        pdf_hash: str,
-        pseudonimizar: Callable[[str], str],
-        m: Mapeamento,
-        sinteticos: Mapping[str, str] | None,
-    ) -> None:
-        self.d, self.m, self.doc = d, m, pdf_hash
-        self.pseudonimizar, self.sinteticos = pseudonimizar, sinteticos
+        self, d: DeclaracaoExtraida, pdf_hash: str, m: Mapeamento, alvo: DossieAlvo,
+        titular: tuple[str, str], sintetico: bool,
+    ) -> None:  # fmt: skip
+        self.d, self.m, self.doc, self.alvo = d, m, pdf_hash, alvo
+        self.titular = titular
+        self.marca: dict[str, Any] = {"escopo_carga": alvo.id}
+        if sintetico:
+            self.marca["sintetico"] = True
         self.nos: list[No] = []
-        self.pessoas: dict[str, No] = {}
-        self.empresas: dict[str, No] = {}
+        self.saldos: list[No] = []
+        self.externos: list[tuple[str, str]] = [("Dossie", alvo.id), titular]
         self.rels: list[Rel] = []
-        self.sem_tipo = 0
         self.vistos: Counter[str] = Counter()
-        self.dossie: tuple[str, str] = ("Dossie", "")
-        self.titular: tuple[str, str] = ("PessoaFisica", "")
-
-    def pessoa(self, cpf: str) -> tuple[str, str]:
-        digitos = normalizar_cpf(cpf)
-        pseudo = self.pseudonimizar(digitos)
-        props: dict[str, Any] = {"id_pseudonimo": pseudo}
-        if self.sinteticos is None:
-            chave = pseudo
-        else:
-            sid = self.sinteticos.get(digitos)
-            if sid is None:
-                raise NaoCarregavelError(
-                    "modo sintético: CPF fora da especificação do #11 (pode ser dado real)"
-                )
-            chave = sid
-            props |= {"id_sintetico": sid, "sintetico": True}
-        self.pessoas.setdefault(chave, No("PessoaFisica", chave, props))
-        return ("PessoaFisica", chave)
-
-    def empresa(self, cnpj: str, nome: str) -> tuple[str, str]:
-        chave = _digitos(cnpj)
-        props: dict[str, Any] = {"cnpj": chave, "nome": nome}
-        if self.sinteticos is not None:
-            props["sintetico"] = True
-        self.empresas.setdefault(chave, No("PessoaJuridica", chave, props))
-        return ("PessoaJuridica", chave)
-
-    def no(self, label: str, chave: str, props: dict[str, Any]) -> tuple[str, str]:
-        self.nos.append(No(label, chave, {k: v for k, v in props.items() if v is not None}))
-        return (label, chave)
-
-    def origem(self, de: tuple[str, str], pagina: int) -> None:
-        props = {"pagina": pagina, "confianca": 1.0}  # texto do programa, não OCR
-        self.rels.append(Rel("EXTRAIDO_DE", de, ("Documento", self.doc), props))
-
-    def saldo(self, item: tuple[str, str], ano: int, valor: Decimal, pagina: int) -> None:
-        data = f"{ano}-12-31"
-        sid = f"{item[1]}/saldo/{data}/declaracao"
-        props = {"id": sid, "data": data, "valor": _valor(valor), "moeda": "BRL",
-                 "base": "custo", "fonte_dado": "declaracao"}  # fmt: skip
-        ref = self.no("Saldo", sid, props)
-        self.rels.append(Rel("TEM_SALDO", item, ref))
-        self.origem(ref, pagina)
-
-    def fato(self, fid: str, props: dict[str, Any], pagina: int) -> tuple[str, str]:
-        ref = self.no("FatoFiscal", fid, {"id": fid, **props})
-        self.rels.append(Rel("CONTEM", self.dossie, ref))
-        self.rels.append(Rel("BENEFICIARIO", ref, self.titular))
-        self.origem(ref, pagina)
-        return ref
+        self.casados = self.novos = self.sem_tipo = 0
 
     def unico(self, base: str) -> str:
-        """Chave por conteúdo, não por ordem: retirar um item não renumera os outros (e um
-        vínculo externo nunca passa a apontar para outro item). Repetição ganha sufixo."""
+        """Chave por conteúdo, não por ordem: retirar um item não renumera os outros."""
         self.vistos[base] += 1
         return base if self.vistos[base] == 1 else f"{base}-{self.vistos[base]}"
 
-    def mapear(self) -> tuple[str, int]:
-        d = self.d
-        if d.exercicio is None or d.ano_calendario is None or d.cpf is None:
-            raise NaoCarregavelError("identificação incompleta")
-        ac = d.ano_calendario
-        self.titular = self.pessoa(d.cpf)
-        pessoa = str(self.titular[1])
-        sufixo = (
-            pessoa.removeprefix(f"{PREFIXO}PF-") if self.sinteticos is not None else pessoa[:16]
-        )
-        prefixo = PREFIXO if self.sinteticos is not None else ""
-        did = f"{prefixo}DEC-{d.exercicio}-{sufixo}"
-        dossie_props = {"id": did, "exercicio": d.exercicio, "ano_calendario": ac,
-                        "status": "referencia", "origem": "declaracao"}  # fmt: skip
-        self.dossie = self.no("Dossie", did, dossie_props)
-        self.rels.append(Rel("TITULAR_DE", self.titular, self.dossie))
-        doc_props = {"hash": self.doc, "tipo_codigo": TIPO_DOCUMENTO, "ano_calendario": ac,
-                     "exercicio": d.exercicio,
-                     "descricao": f"Declaração de Ajuste Anual do exercício {d.exercicio}"}  # fmt: skip
-        doc = self.no("Documento", self.doc, doc_props)
-        self.rels += [Rel("INTEGRA", doc, self.dossie), Rel("EM_NOME_DE", doc, self.titular)]
-        for dep in d.dependentes:
-            self.rels.append(Rel("DEPENDENTE_EM", self.pessoa(dep.cpf), self.dossie,
-                                 {"codigo": dep.codigo}))  # fmt: skip
+    def item(
+        self, identificador: str, natureza: str, base_id: str, props: dict[str, Any]
+    ) -> tuple[str, str]:
+        candidatos = self.alvo.itens.get(chave_identificador(identificador), [])
+        if len(candidatos) > 1:
+            raise NaoCarregavelError("identificador ambíguo entre os itens da pessoa")
+        if candidatos:
+            existente = candidatos[0]
+            if existente.natureza != natureza:
+                raise NaoCarregavelError("item casado por identificador com natureza diferente")
+            ref = ("ItemPatrimonial", existente.id)
+            if ref in self.externos:
+                raise NaoCarregavelError("dois itens da declaração casam com o mesmo item")
+            self.externos.append(ref)
+            self.casados += 1
+            return ref
+        iid = self.unico(base_id)
+        todas = {"id": iid, "natureza": natureza, "identificador": identificador, **props}
+        self.nos.append(No("ItemPatrimonial", iid, {k: v for k, v in todas.items()
+                                                       if v is not None} | self.marca))  # fmt: skip
+        self.rels.append(Rel("POSSUI", self.titular, ("ItemPatrimonial", iid),
+                             {"percentual": 100.0}))  # fmt: skip
+        self.novos += 1
+        return ("ItemPatrimonial", iid)
+
+    def saldo(self, item: tuple[str, str], valor: Decimal, pagina: int) -> None:
+        data = f"{self.d.ano_calendario}-12-31"
+        sid = f"{item[1]}/saldo/{data}/declaracao"
+        props = {"id": sid, "data": data, "valor": _valor(valor), "moeda": "BRL",
+                 "base": "custo", "fonte_dado": "declaracao", **self.marca}  # fmt: skip
+        self.saldos.append(No("Saldo", sid, props))
+        ref = ("Saldo", sid)
+        doc = ("Documento", self.doc)
+        self.rels += [
+            Rel("TEM_SALDO", item, ref),
+            Rel("EXTRAIDO_DE", ref, doc, {"pagina": pagina, "confianca": 1.0}),
+            Rel("REFERE_SE_A", doc, item),
+        ]
+
+    def mapear(self) -> None:
+        d, did = self.d, self.alvo.id
+        doc_props = {"hash": self.doc, "tipo_codigo": TIPO_DOCUMENTO,
+                     "ano_calendario": d.ano_calendario, "exercicio": d.exercicio,
+                     "descricao": f"Declaração de Ajuste Anual do exercício {d.exercicio}",
+                     **self.marca}  # fmt: skip
+        self.nos.append(No("Documento", self.doc, doc_props))
+        doc = ("Documento", self.doc)
+        self.rels += [Rel("INTEGRA", doc, ("Dossie", did)), Rel("EM_NOME_DE", doc, self.titular)]
+        base = f"{did}/declaracao-anterior"
         for b in d.bens:
             iso = pais_iso(self.m, b.pais_codigo, b.pais_nome)
             tipo = tipo_item(self.m, b.grupo, b.codigo, exterior=iso != "BR")
-            self.sem_tipo += tipo is None
-            iid = self.unico(f"{did}/bem/{b.grupo}{b.codigo}-{_resumo(b.discriminacao)}")
-            item = self.no("ItemPatrimonial", iid, {
-                "id": iid, "tipo_codigo": tipo, "natureza": "ativo", "identificador":
-                b.discriminacao, "pais": iso, "grupo_receita": b.grupo, "codigo_receita": b.codigo,
-            })  # fmt: skip
-            self.rels.append(Rel("POSSUI", self.titular, item, {"percentual": 100.0}))
-            self.rels.append(Rel("REFERE_SE_A", doc, item))
-            self.saldo(item, ac - 1, b.saldo_anterior, b.pagina)
-            self.saldo(item, ac, b.saldo_atual, b.pagina)
+            ref = self.item(b.discriminacao, "ativo",
+                            f"{base}/bem/{b.grupo}{b.codigo}-{_resumo(b.discriminacao)}",
+                            {"tipo_codigo": tipo, "pais": iso, "grupo_receita": b.grupo,
+                             "codigo_receita": b.codigo})  # fmt: skip
+            self.sem_tipo += tipo is None and ref[1].startswith(base)
+            self.saldo(ref, b.saldo_atual, b.pagina)
         for dv in d.dividas:
-            iid = self.unico(f"{did}/divida/{dv.codigo}-{_resumo(dv.discriminacao)}")
-            item = self.no("ItemPatrimonial", iid, {
-                "id": iid, "tipo_codigo": self.m.dividas, "natureza": "passivo",
-                "identificador": dv.discriminacao, "codigo_receita": dv.codigo,
-            })  # fmt: skip
-            self.rels.append(Rel("POSSUI", self.titular, item, {"percentual": 100.0}))
-            self.rels.append(Rel("REFERE_SE_A", doc, item))
-            self.saldo(item, ac - 1, dv.saldo_anterior, dv.pagina)
-            self.saldo(item, ac, dv.saldo_atual, dv.pagina)
-            if dv.pago_no_ano:
-                self.fato(f"{iid}/pago", {"natureza": "pagamento_divida",
-                                          "valor": _valor(dv.pago_no_ano)}, dv.pagina)  # fmt: skip
-        for r in d.rendimentos_pj:
-            fid = self.unico(f"{did}/fato/rendimento-pj/{_digitos(r.cnpj)}")
-            ref = self.fato(fid, {
-                "natureza": "rendimento_tributavel_pj", "valor": _valor(r.rendimentos),
-                "imposto": _valor(r.imposto_retido),
-                "contribuicao_previdenciaria": _valor(r.previdencia),
-                "decimo_terceiro": _valor(r.decimo_terceiro),
-                "imposto_decimo_terceiro": _valor(r.irrf_decimo_terceiro),
-            }, r.pagina)  # fmt: skip
-            self.rels.append(Rel("CONTRAPARTE", ref, self.empresa(r.cnpj, r.fonte)))
-        for p in d.pagamentos:
-            pf = len(_digitos(p.documento)) == 11  # nome de pessoa física nunca entra
-            parte = self.pessoa(p.documento) if pf else self.empresa(p.documento, p.beneficiario)
-            # Contraparte pela chave do grafo (CNPJ ou pseudônimo), nunca pelo CPF.
-            fid = self.unico(f"{did}/fato/pagamento/{p.codigo}-{_resumo(str(parte[1]))}")
-            ref = self.fato(fid, {
-                "natureza": "pagamento_dedutivel", "codigo": p.codigo, "valor": _valor(p.valor_pago),
-                "parcela_nao_dedutivel": _valor(p.parcela_nao_dedutivel),
-            }, p.pagina)  # fmt: skip
-            self.rels.append(Rel("CONTRAPARTE", ref, parte))
-        return did, self.sem_tipo
+            ref = self.item(dv.discriminacao, "passivo",
+                            f"{base}/divida/{dv.codigo}-{_resumo(dv.discriminacao)}",
+                            {"tipo_codigo": self.m.dividas, "codigo_receita": dv.codigo})  # fmt: skip
+            self.saldo(ref, dv.saldo_atual, dv.pagina)
 
 
-def _versao(nos: list[No], rels: list[Rel], sintetico: bool) -> str:
-    """Hash do conteúdo, sem o pseudônimo (que muda com a chave do ambiente)."""
-    conteudo = [
-        [n.label, n.chave, {k: v for k, v in n.props.items() if k != "id_pseudonimo"}] for n in nos
-    ] + [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
+def _versao(m: _Mapeador, sintetico: bool) -> str:
+    conteudo: list[list[Any]] = [[n.label, n.chave, dict(n.props)] for n in [*m.nos, *m.saldos]]
+    conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in m.rels]
     bruto = json.dumps([VERSAO_MAPEAMENTO, sintetico, conteudo], sort_keys=True, default=str)
     return "decl-" + hashlib.sha256(bruto.encode()).hexdigest()[:12]
 
@@ -326,11 +308,13 @@ def mapear(
     d: DeclaracaoExtraida,
     pdf_hash: str,
     *,
-    pseudonimizar: Callable[[str], str],
     mapeamento: Mapeamento,
-    sinteticos: Mapping[str, str] | None = None,
+    alvo: DossieAlvo,
+    titular: tuple[str, str],
+    sintetico: bool,
 ) -> Mapeado:
-    """Declaração ``ok`` → nós e relações. Aborta antes de qualquer escrita se algo falhar."""
+    """Declaração ``ok`` → nós e relações no dossiê em análise. Aborta antes de qualquer escrita
+    se algo falhar. ``titular`` é a chave da pessoa no grafo (``chave_titular``)."""
     if d.status != "ok":
         raise NaoCarregavelError(f"status {d.status}: só declaração 'ok' carrega")
     if d.exercicio is None or d.ano_calendario is None or d.cpf is None:
@@ -339,20 +323,69 @@ def mapear(
         raise NaoCarregavelError(
             "nome do titular não lido: sem ele não há como provar que não sobrou em claro"
         )
-    mp = _Mapeador(d, pdf_hash, pseudonimizar, mapeamento, sinteticos)
-    dossie, sem_tipo = mp.mapear()
-    compartilhados = [*mp.pessoas.values(), *mp.empresas.values()]
-    verificar_pii([*mp.nos, *compartilhados], mp.rels, d.nome)
-    nos_versao = [*mp.nos, *compartilhados]
+    if alvo.ano_calendario != d.ano_calendario + 1:
+        raise NaoCarregavelError("o dossiê em análise não é do ano-calendário seguinte")
+    if alvo.status not in STATUS_EM_ANALISE:
+        raise NaoCarregavelError(f"dossiê com status {alvo.status!r}: só {STATUS_EM_ANALISE}")
+    ref_titular = ("PessoaFisica", titular[1])
+    mp = _Mapeador(d, pdf_hash, mapeamento, alvo, ref_titular, sintetico)
+    mp.mapear()
+    verificar_pii([*mp.nos, *mp.saldos], mp.rels, d.nome)
     return Mapeado(
-        dossie=dossie,
+        dossie=alvo.id,
         documento=pdf_hash,
-        versao_carga=_versao(nos_versao, mp.rels, sinteticos is not None),
-        sintetico=sinteticos is not None,
+        versao_carga=_versao(mp, sintetico),
+        sintetico=sintetico,
+        titular=ref_titular,
         nos=mp.nos,
-        compartilhados=compartilhados,
+        saldos=mp.saldos,
+        externos=mp.externos,
         rels=mp.rels,
-        itens_sem_tipo=sem_tipo,
+        itens_casados=mp.casados,
+        itens_novos=mp.novos,
+        itens_sem_tipo=mp.sem_tipo,
+    )
+
+
+# ------------------------------------------------------------- dossiê em análise
+
+
+def consulta_alvo(titular: tuple[str, str], ano_calendario: int) -> dict[str, Any]:
+    """Plano de leitura: dossiês do titular no ano-calendário e os itens da titular e dos
+    dependentes (menos os desta carga, que ela recria)."""
+    prop = titular[0] if titular[0] in ("id_pseudonimo", "id_sintetico") else "id_pseudonimo"
+    cypher = (
+        f"MATCH (p:PessoaFisica {{{prop}: $pessoa}})-[:TITULAR_DE]->(d:Dossie) "
+        "WHERE d.ano_calendario = $ac "
+        "OPTIONAL MATCH (q:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) "
+        "OPTIONAL MATCH (q)-[:POSSUI]->(i:ItemPatrimonial) "
+        "WHERE coalesce(i.carga, i.retirado_de, '') <> $dono "
+        "WITH d, collect(DISTINCT CASE WHEN i IS NULL THEN null ELSE "
+        "{id: i.id, natureza: i.natureza, identificador: i.identificador} END) AS itens "
+        "RETURN d.id AS dossie, d.ano_calendario AS ano_calendario, d.status AS status, "
+        "itens ORDER BY dossie"
+    )
+    return {
+        "modo": "consulta",
+        "consultas": [{"nome": "alvo", "cypher": cypher,
+                       "params": {"pessoa": titular[1], "ac": ano_calendario, "dono": DONO}}],
+    }  # fmt: skip
+
+
+def alvo_da_consulta(linhas: list[dict[str, Any]]) -> DossieAlvo:
+    if not linhas:
+        raise NaoCarregavelError("nenhum dossiê em análise do titular no ano-calendário seguinte")
+    if len(linhas) > 1:
+        raise NaoCarregavelError("mais de um dossiê do titular no ano-calendário seguinte")
+    itens: dict[str, list[ItemExistente]] = defaultdict(list)
+    for i in linhas[0]["itens"]:
+        if i and i.get("identificador"):
+            itens[chave_identificador(i["identificador"])].append(
+                ItemExistente(i["id"], i.get("natureza") or "")
+            )
+    linha = linhas[0]
+    return DossieAlvo(
+        linha["dossie"], int(linha["ano_calendario"]), linha.get("status"), dict(itens)
     )
 
 
@@ -363,68 +396,82 @@ def _prop(label: str, sintetico: bool) -> str:
     return (CHAVES_SINTETICAS if sintetico else {}).get(label, CHAVES[label][1])
 
 
+def _guarda(cypher: str, params: dict[str, Any], alvo: str) -> Comando:
+    return Comando(cypher, {**params, "alvo": alvo}, guarda=True)
+
+
 def _guardas(m: Mapeado) -> list[Comando]:
-    """Antes de escrever: (1) nó desta carga com outra origem (marca de outra carga, ou sem
-    marca e nunca retirado por esta) aborta; (2) real ou sintético com a mesma chave aborta."""
-    comandos: list[Comando] = []
+    """Antes de escrever, aborta se:
+    - o titular não é TITULAR_DE do dossiê em análise, ou algum item casado sumiu;
+    - um nó desta carga já existe com outra origem (marca alheia, ou sem marca e nunca
+      retirado por esta), ou do outro escopo (real ou sintético);
+    - um saldo de outra carga com a mesma chave difere em data, valor, base ou fonte."""
+    pessoa = _prop("PessoaFisica", m.sintetico)
+    comandos = [
+        _guarda(
+            f"OPTIONAL MATCH (p:PessoaFisica {{{pessoa}: $pessoa}})-[:TITULAR_DE]->"
+            "(d:Dossie {id: $dossie}) WHERE d.status IN $status "
+            "WITH count(d) AS n RETURN CASE WHEN n = 1 THEN 0 ELSE 1 END AS colisoes",
+            {"pessoa": m.titular[1], "dossie": m.dossie, "status": list(STATUS_EM_ANALISE)},
+            "titular e dossiê em análise",
+        )
+    ]
+    casados = [k for label, k in m.externos if label == "ItemPatrimonial"]
+    if casados:
+        comandos.append(_guarda(
+            "UNWIND $valores AS v OPTIONAL MATCH (n:ItemPatrimonial {id: v}) "
+            "WITH v, n WHERE n IS NULL RETURN count(v) AS colisoes",
+            {"valores": casados}, "item casado ausente",
+        ))  # fmt: skip
     proprios: dict[str, list[Any]] = defaultdict(list)
     for n in m.nos:
         proprios[n.label].append(n.chave)
     for label, valores in sorted(proprios.items()):
-        comandos.append(Comando(
+        comandos.append(_guarda(
             f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
-            "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono RETURN count(n) AS colisoes",
-            {"valores": valores, "dono": DONO, "alvo": f"{label} de outra origem"},
-            guarda=True,
+            "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono "
+            "OR coalesce(n.sintetico, false) <> $sintetico RETURN count(n) AS colisoes",
+            {"valores": valores, "dono": DONO, "sintetico": m.sintetico},
+            f"{label} de outra origem",
         ))  # fmt: skip
-    escopo: dict[tuple[str, str], list[Any]] = defaultdict(list)
-    for n in [*m.nos, *m.compartilhados]:
-        escopo[(n.label, _prop(n.label, m.sintetico))].append(n.chave)
-        if n.label == "PessoaFisica":
-            escopo[("PessoaFisica", "id_pseudonimo")].append(n.props["id_pseudonimo"])
-    for (label, prop), valores in sorted(escopo.items()):
-        comandos.append(Comando(
-            f"UNWIND $valores AS v MATCH (n:{label} {{{prop}: v}}) "
-            "WHERE coalesce(n.sintetico, false) <> $sintetico RETURN count(n) AS colisoes",
-            {"valores": valores, "sintetico": m.sintetico,
-             "alvo": f"{label}.{prop} do outro escopo (real ou sintético)"},
-            guarda=True,
-        ))  # fmt: skip
+    comandos.append(_guarda(
+        "UNWIND $linhas AS l MATCH (n:Saldo {id: l.id}) "
+        "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono AND (n.data <> date(l.data) "
+        "OR n.valor <> l.valor OR coalesce(n.base, '') <> l.base "
+        "OR coalesce(n.fonte_dado, '') <> l.fonte_dado "
+        "OR coalesce(n.sintetico, false) <> $sintetico) RETURN count(n) AS colisoes",
+        {"linhas": [dict(s.props) for s in m.saldos], "dono": DONO, "sintetico": m.sintetico},
+        "Saldo de outra carga com outro valor",
+    ))  # fmt: skip
     return comandos
 
 
-def _compartilhados(m: Mapeado) -> list[Comando]:
-    """Pessoas e empresas: ``ON CREATE`` só. Se já existem (do #11 ou de outra declaração),
-    nada muda nelas; a marca ``carga`` de quem criou some se outra carga as assumir."""
-    por_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for n in m.compartilhados:
-        por_label[n.label].append({"chave": n.chave, "props": dict(n.props)})
-    return [
-        Comando(
-            f"UNWIND $linhas AS l MERGE (n:{label} {{{_prop(label, m.sintetico)}: l.chave}}) "
-            "ON CREATE SET n += l.props, n:Contribuinte, n.carga = $dono, "
-            "n.versao_carga = $versao_carga",
-            {"linhas": linhas, "dono": DONO},
-        )
-        for label, linhas in sorted(por_label.items())
-    ]
+def _comando_saldos(m: Mapeado) -> Comando:
+    """Saldo que não existe é criado com a marca; o desta carga (ou retirado por ela) é
+    regravado; o de outra carga, já conferido pela guarda, fica como está."""
+    return Comando(
+        "UNWIND $linhas AS l MERGE (n:Saldo {id: l.chave}) "
+        "ON CREATE SET n.carga = $dono "
+        "WITH n, l WHERE n.carga = $dono OR (n.carga IS NULL AND n.retirado_de = $dono) "
+        "SET n = l.props, n:Contribuinte, n.carga = $dono, n.versao_carga = $versao_carga",
+        {"linhas": [{"chave": s.chave, "props": dict(s.props)} for s in m.saldos],
+         "dono": DONO},
+        datas=("data",),
+    )  # fmt: skip
 
 
 def _varredura(m: Mapeado) -> list[Comando]:
-    """Só dentro deste dossiê e só o que é desta carga. Nó que saiu da declaração perde as
-    relações desta carga; se sobrar vínculo de outra carga, fica sem a marca (``retirado_de``),
-    senão é apagado. Depois, relações desta carga que esta versão não regravou."""
-    escopo = {"dono": DONO, "dossie": m.dossie, "prefixo": f"{m.dossie}/",
-              "documento": m.documento}  # fmt: skip
-    ids = [n.chave for n in m.nos if n.label != "Documento"]
+    """Só no escopo desta carga neste dossiê (``escopo_carga``) e só o que é dela. Nó que saiu
+    perde as relações desta carga; se sobrar vínculo de outra carga, fica sem a marca
+    (``retirado_de``), senão é apagado. Depois, relações desta carga não regravadas."""
+    escopo = {"dono": DONO, "dossie": m.dossie}
+    ids = [n.chave for n in [*m.nos, *m.saldos] if n.label != "Documento"]
     return [
         Comando(
-            "MATCH (n:Contribuinte {carga: $dono}) "
-            "WHERE (NOT n:Documento AND (n.id = $dossie OR n.id STARTS WITH $prefixo) "
-            "AND NOT n.id IN $ids) OR (n:Documento AND n.hash <> $documento AND "
-            "EXISTS { (n)-[:INTEGRA {carga: $dono}]->(:Dossie {id: $dossie}) }) "
+            "MATCH (n:Contribuinte {carga: $dono, escopo_carga: $dossie}) "
+            "WHERE NOT ((n:Documento AND n.hash = $documento) OR n.id IN $ids) "
             "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
-            {**escopo, "ids": ids},
+            {**escopo, "ids": ids, "documento": m.documento},
         ),
         Comando(
             "MATCH (n:Contribuinte {retirado_da_carga: $versao_carga, retirado_de: $dono})"
@@ -437,27 +484,22 @@ def _varredura(m: Mapeado) -> list[Comando]:
             dict(escopo),
         ),
         Comando(
-            "MATCH (x:Contribuinte) WHERE x.id = $dossie OR x.id STARTS WITH $prefixo "
-            "OR x.hash = $documento "
-            "MATCH (x)-[r {carga: $dono}]-() WHERE r.versao_carga <> $versao_carga "
-            "WITH DISTINCT r DELETE r",
+            "MATCH (x:Contribuinte {escopo_carga: $dossie})-[r {carga: $dono}]-() "
+            "WHERE r.versao_carga <> $versao_carga WITH DISTINCT r DELETE r",
             dict(escopo),
         ),
     ]
 
 
 def plano_declaracao(m: Mapeado, ambiente: str) -> dict[str, Any]:
-    extras: dict[str, Any] = {"carga": DONO}
-    if m.sintetico:
-        extras["sintetico"] = True
     comandos = [
-        *_compartilhados(m),
+        _comando_saldos(m),
         *comandos_merge(
             m.nos,
             m.rels,
-            extras=extras,
+            extras={"carga": DONO},
             chaves=CHAVES_SINTETICAS if m.sintetico else None,
-            externos=[(n.label, n.chave) for n in m.compartilhados],
+            externos=[*m.externos, *(("Saldo", s.chave) for s in m.saldos)],
             dono=DONO,
         ),
     ]

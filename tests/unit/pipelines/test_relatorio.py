@@ -45,8 +45,10 @@ def test_markdown_aponta_lacunas_de_cobertura() -> None:
         {"codigo": "V01", "nome": "x", "tipos_documento": 2, "fundamentos": 0},
     ]
     vazio["uso_tipos_item"] = [{"codigo": "TI-IMOVEL", "itens": 5}, {"codigo": "TI-X", "itens": 0}]
+    vazio["dossies_sem_status"] = [{"status": "(sem status)", "n": 1, "exemplos": ["DOS-9"]}]
     texto = markdown(vazio, "development", datetime(2026, 12, 21, tzinfo=UTC))
     assert "Seções em escopo sem nenhum Dispositivo: 10." in texto  # a 14 está fora de escopo
     assert "Sem dispositivo que as fundamente (FUNDAMENTA): V01." in texto
     assert "Tipos de item sem uso: TI-X." in texto
+    assert "| (sem status) | 1 | ['DOS-9'] |" in texto
     assert "_nenhum_" in texto
