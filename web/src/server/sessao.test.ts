@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { cookieDeSessao, ehCookieDeSessao, rotaPublica, saltosConfiaveis } from "./sessao";
+import { cookieDeSessao, ehCookieDeSessao, rotaPublica } from "./sessao";
 
 describe("cookieDeSessao", () => {
   it.each([
@@ -47,21 +47,5 @@ describe("rotaPublica", () => {
     "/c/abc/def",
   ])("%s exige sessão", (caminho) => {
     expect(rotaPublica(caminho)).toBe(false);
-  });
-});
-
-describe("saltosConfiaveis", () => {
-  it.each([
-    [undefined, 1],
-    ["", 1],
-    ["1", 1],
-    ["2", 2],
-    // Valor inválido não derruba o app nem amplia a confiança: vale o padrão.
-    ["0", 1],
-    ["-1", 1],
-    ["1.5", 1],
-    ["dois", 1],
-  ])("%j -> %i", (valor, esperado) => {
-    expect(saltosConfiaveis(valor)).toBe(esperado);
   });
 });

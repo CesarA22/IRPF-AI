@@ -10,11 +10,13 @@
  * - só os headers das duas listas atravessam, na ida e na volta;
  * - de cookie, só o de sessão: na ida vai só `irpf_sessao`, e na volta só o `Set-Cookie` dele;
  * - o corpo é lido em pedaços e a leitura para ao passar do teto, com ou sem `Content-Length`;
- * - toda resposta sai com `Cache-Control`: o da API, ou `no-store` se ela não mandar;
- * - o IP do cliente vai num `X-Forwarded-For` de um único valor, o que o proxy confiável
- *   acrescentou. O que o cliente escrever no header é descartado.
+ * - toda resposta produzida aqui sai com `Cache-Control`: o da API, ou `no-store` se ela não
+ *   mandar. (Método que a rota não exporta nem chega aqui: o Next responde um 405 vazio.)
+ * - o IP do cliente é o que a borda informou no `X-Real-IP`, e vai à API sobrescrito. O que o
+ *   navegador escrever em `X-Real-IP` ou `X-Forwarded-For` não passa (ver `ip-do-cliente.ts`).
  */
-import { conferirCadeia, cookieDeSessao, ehCookieDeSessao, ipDoCliente } from "./sessao";
+import { levarIpDoCliente } from "./ip-do-cliente";
+import { cookieDeSessao, ehCookieDeSessao } from "./sessao";
 
 const ROTAS_PERMITIDAS = ["v1/sessao", "v1/conversas", "v1/chat", "v1/compartilhados"] as const;
 const METODOS = new Set(["GET", "POST", "PATCH", "DELETE"]);
@@ -39,8 +41,6 @@ const PRAZO_MS = 120_000;
 interface Dependencias {
   /** `API_INTERNAL_URL`, sem barra no fim. Lida em runtime, a cada requisição. */
   apiUrl: string | undefined;
-  /** Proxies confiáveis na frente do web (`TRUSTED_PROXY_HOPS`). Padrão: 1. */
-  saltosConfiaveis?: number;
   fetch?: typeof fetch;
 }
 
@@ -94,7 +94,7 @@ async function lerCorpo(request: Request): Promise<Uint8Array<ArrayBuffer> | Res
 export async function repassar(
   request: Request,
   segmentos: readonly string[],
-  { apiUrl, saltosConfiaveis = 1, fetch: buscar = fetch }: Dependencias,
+  { apiUrl, fetch: buscar = fetch }: Dependencias,
 ): Promise<Response> {
   if (!METODOS.has(request.method)) {
     return erro(405, "method_not_allowed", "Método não permitido.");
@@ -116,9 +116,7 @@ export async function repassar(
   }
   const sessao = cookieDeSessao(request.headers.get("cookie"));
   if (sessao !== null) headers.set("cookie", sessao);
-  conferirCadeia(request.headers.get("x-forwarded-for"), saltosConfiaveis);
-  const ip = ipDoCliente(request.headers.get("x-forwarded-for"), saltosConfiaveis);
-  if (ip !== null) headers.set("x-forwarded-for", ip);
+  levarIpDoCliente(request.headers, headers);
 
   let resposta: Response;
   try {

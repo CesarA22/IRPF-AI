@@ -1,7 +1,6 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LIMITE_DO_CORPO, repassar } from "./proxy-api";
-import { esquecerCadeiasVistas } from "./sessao";
 
 const API = "http://api.interna:8000";
 
@@ -18,11 +17,6 @@ function apiFalsa(resposta: Response = Response.json({ ok: true })) {
   };
   return { buscar, recebido };
 }
-
-beforeEach(() => {
-  esquecerCadeiasVistas();
-  vi.spyOn(console, "warn").mockImplementation(() => undefined);
-});
 
 describe("repassar", () => {
   it("repassa caminho, query, método, corpo e só os headers permitidos", async () => {
@@ -71,50 +65,29 @@ describe("repassar", () => {
     expect(recebido().headers.has("cookie")).toBe(false);
   });
 
-  it.each([
-    [2, "1.2.3.4, 198.51.100.4, 203.0.113.7", "198.51.100.4"],
-    [3, "1.2.3.4, 198.51.100.4, 203.0.113.7", "1.2.3.4"],
-    // Cadeia mais curta que o número de saltos: não há IP confiável, então não manda nenhum.
-    [2, "203.0.113.7", null],
-  ])(
-    "com %i saltos confiáveis e a cadeia %j, o IP do cliente é %j",
-    async (saltosConfiaveis, cadeia, esperado) => {
-      const { buscar, recebido } = apiFalsa();
-      await repassar(pedido("/api/v1/sessao", { headers: { "x-forwarded-for": cadeia } }), ["v1", "sessao"], {
-        apiUrl: API,
-        fetch: buscar,
-        saltosConfiaveis,
-      });
-      expect(recebido().headers.get("x-forwarded-for")).toBe(esperado);
-    },
-  );
-
-  it("avisa no log, sem IP, quando a cadeia não tem o tamanho configurado; uma vez por tamanho", async () => {
-    const { buscar } = apiFalsa();
-    const pedir = (cadeia: string) =>
-      repassar(pedido("/api/v1/sessao", { headers: { "x-forwarded-for": cadeia } }), ["v1", "sessao"], {
-        apiUrl: API,
-        fetch: buscar,
-      });
-
-    await pedir("203.0.113.7");
-    expect(console.warn).not.toHaveBeenCalled();
-
-    await pedir("198.51.100.4, 203.0.113.7");
-    await pedir("198.51.100.9, 203.0.113.8");
-    expect(console.warn).toHaveBeenCalledExactlyOnceWith(
-      "proxy_api: X-Forwarded-For chegou com 2 valores e TRUSTED_PROXY_HOPS é 1",
-    );
-  });
-
-  it("manda no X-Forwarded-For só o IP que a borda acrescentou", async () => {
+  it("manda à API o IP do cliente que a borda informou no X-Real-IP, e só ele", async () => {
     const { buscar, recebido } = apiFalsa();
     await repassar(
-      pedido("/api/v1/sessao", { headers: { "x-forwarded-for": "1.2.3.4, 10.0.0.9 , 203.0.113.7" } }),
+      pedido("/api/v1/sessao", {
+        // O X-Forwarded-For pode ter sido escrito pelo navegador: nada dele passa.
+        headers: { "x-real-ip": "203.0.113.7", "x-forwarded-for": "1.2.3.4, 9.9.9.9" },
+      }),
       ["v1", "sessao"],
       { apiUrl: API, fetch: buscar },
     );
+    expect(recebido().headers.get("x-real-ip")).toBe("203.0.113.7");
     expect(recebido().headers.get("x-forwarded-for")).toBe("203.0.113.7");
+  });
+
+  it.each([
+    ["sem X-Real-IP", { "x-forwarded-for": "1.2.3.4" }],
+    ["com X-Real-IP que não é um IP", { "x-real-ip": "localhost", "x-forwarded-for": "1.2.3.4" }],
+    ["com mais de um valor no X-Real-IP", { "x-real-ip": "1.2.3.4, 203.0.113.7" }],
+  ])("%s, não manda IP nenhum: a API fica com quem conectou", async (_caso, headers) => {
+    const { buscar, recebido } = apiFalsa();
+    await repassar(pedido("/api/v1/sessao", { headers }), ["v1", "sessao"], { apiUrl: API, fetch: buscar });
+    expect(recebido().headers.has("x-real-ip")).toBe(false);
+    expect(recebido().headers.has("x-forwarded-for")).toBe(false);
   });
 
   it.each([

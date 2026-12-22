@@ -24,7 +24,8 @@ describe("lerConversa", () => {
       apiUrl: API,
       pedido: pedido({
         cookie: "tema=escuro; irpf_sessao=abc; rastreio=xyz",
-        "x-forwarded-for": "1.2.3.4, 203.0.113.7",
+        "x-real-ip": "203.0.113.7",
+        "x-forwarded-for": "1.2.3.4, 9.9.9.9",
         authorization: "Bearer segredo",
       }),
       fetch: buscar,
@@ -37,20 +38,20 @@ describe("lerConversa", () => {
       accept: "application/json",
       cookie: "irpf_sessao=abc",
       "x-forwarded-for": "203.0.113.7",
+      "x-real-ip": "203.0.113.7",
     });
     expect(init.cache).toBe("no-store");
     expect(init.redirect).toBe("manual");
   });
 
-  it("com dois saltos confiáveis, manda o IP certo da cadeia", async () => {
+  it("sem X-Real-IP, não manda IP nenhum, mesmo que venha um X-Forwarded-For", async () => {
     const { buscar, recebido } = apiFalsa();
     await lerConversa(ID, {
       apiUrl: API,
-      pedido: pedido({ cookie: "irpf_sessao=abc", "x-forwarded-for": "1.2.3.4, 198.51.100.4, 203.0.113.7" }),
+      pedido: pedido({ cookie: "irpf_sessao=abc", "x-forwarded-for": "1.2.3.4" }),
       fetch: buscar,
-      saltosConfiaveis: 2,
     });
-    expect(recebido().headers["x-forwarded-for"]).toBe("198.51.100.4");
+    expect(recebido().headers).toEqual({ accept: "application/json", cookie: "irpf_sessao=abc" });
   });
 
   it("sem cookie de sessão, nem chama a API", async () => {
