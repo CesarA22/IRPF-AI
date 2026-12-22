@@ -4,9 +4,11 @@ Por documento:
 1. **Tipo.** Vem do layout que o Extrator reconheceu, quando ele existe na taxonomia
    aprovada. Sem ele, vem das regras de título (``regras.yaml``). Se as regras apontam outro
    tipo além do extraído, ou mais de um tipo, há ambiguidade: abstenção com os candidatos.
-2. **Seções.** O ``SUBSIDIA`` aprovado do tipo. O título pode restringi-lo (certidão de
-   nascimento: só a seção 2), e os campos o refinam quando a extração saiu ``ok``
-   (``secoes.py``). Nenhuma das duas acrescenta seção fora do ``SUBSIDIA``.
+2. **Seções.** O ``SUBSIDIA`` aprovado do tipo, restringido nesta ordem:
+   - pelo título (certidão de nascimento: só a seção 2);
+   - pelo papel dos membros do dossiê no documento (comprador: só a 11; ``papel.py``);
+   - pelos campos, quando a extração saiu ``ok`` (``secoes.py``).
+   Nenhuma etapa acrescenta seção fora do ``SUBSIDIA``.
 3. **Pasta.** O ``TipoDocumento.pasta`` do Grafo 1, que vem do seed privado.
 
 Tudo sai ``status=proposto`` até a confirmação do consultor. A justificativa é feita de
@@ -16,6 +18,7 @@ As camadas 2 (busca vetorial) e 3 (LLM) entram nos casos que aqui terminam em ab
 
 from __future__ import annotations
 
+from irpf_ai.agents.classificador import papel as papel_do_titular
 from irpf_ai.agents.classificador import regras as regras_titulo
 from irpf_ai.agents.classificador.modelos import (
     Camada,
@@ -39,6 +42,7 @@ class Classificador:
     def __init__(self, taxonomia: Taxonomia, regras: Regras | None = None) -> None:
         self._taxonomia = taxonomia
         self._regras = regras or regras_titulo.carregar()
+        self._por_tipo = {r.codigo: r for r in self._regras.tipos}
 
     def classificar(self, doc: DocumentoParaClassificar) -> Classificacao:
         tipos = self._taxonomia.tipos
@@ -92,6 +96,18 @@ class Classificador:
         if restritas and restritas != secoes:
             secoes = restritas
             frases.append(f"Título restringe as seções à regra {evidencias[0].regra}.")
+        regra = self._por_tipo.get(codigo)
+        papeis = papel_do_titular.detectar(doc.paginas, doc.membros, regra) if regra else []
+        if papeis:
+            do_papel = set().union(*(p.secoes for p in papeis))
+            nomes = ", ".join(p.papel for p in papeis)
+            restritas = tuple(n for n in secoes if n in do_papel)
+            if restritas:
+                secoes = restritas
+                frases.append(f"Papel do titular ou dependente no documento: {nomes}.")
+            else:
+                frases.append(f"Papel ({nomes}) sem seção no SUBSIDIA: seções mantidas.")
+            evidencias = (*evidencias, *(p.evidencia for p in papeis))
         if ok:
             secoes, motivos = refinar(codigo, secoes, doc.campos)
             frases.extend(motivos)

@@ -12,7 +12,7 @@ from evals.classificador import avaliacao, sinteticos
 
 from irpf_ai.agents.classificador import taxonomia
 from irpf_ai.agents.classificador.modelos import Classificacao
-from irpf_ai.core.security import contem_cpf, parece_documento
+from irpf_ai.core.security import cnpj_valido, contem_cpf, parece_documento
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 
 SEED = carregar_seed(DIR_PADRAO)
@@ -44,12 +44,16 @@ def test_todo_tipo_do_seed_tem_cenario() -> None:
 
 
 def test_texto_sintetico_sem_cpf_nem_documento_em_claro() -> None:
-    """Fora o pseudônimo (64 hex, como a ingestão entrega), nenhum identificador."""
+    """Fora o pseudônimo (64 hex, como a ingestão entrega) e o CNPJ sintético de empresa
+    fictícia (a ingestão não pseudonimiza CNPJ), nenhum identificador."""
     for caso in CASOS:
         for pagina in caso.doc.paginas:
             tokens = re.findall(r"<cpf:([^>]*)>", pagina)
             assert all(re.fullmatch(r"[0-9a-f]{64}", t) for t in tokens), caso.id
             fora = re.sub(r"<cpf:[0-9a-f]{64}>", " ", pagina)
+            cnpjs = re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", fora)
+            assert all(cnpj_valido(c) for c in cnpjs), caso.id
+            fora = re.sub(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", " ", fora)
             assert not contem_cpf(fora), caso.id
             assert not parece_documento(fora), caso.id
             assert "{" not in pagina, caso.id  # placeholder esquecido

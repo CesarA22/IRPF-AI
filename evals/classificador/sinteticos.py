@@ -6,8 +6,10 @@ Cada cenário de ``cenarios.yaml`` gera três variantes:
 - ``capa``: uma página de capa e, na segunda página, uma linha de endereço antes do título,
   que vem quebrado em duas linhas.
 
-O pseudônimo é um ``<cpf:HEX64>`` inventado a partir da semente: nenhum CPF, nem mesmo
-sintético, aparece no texto.
+Placeholders dos cenários: ``{token}`` é o titular do dossiê; ``{dependente}``, um dependente
+(os dois são os ``membros``); ``{outro}``, uma pessoa física de fora do dossiê; ``{cnpj}``, um
+CNPJ sintético válido. O pseudônimo é um ``<cpf:HEX64>`` inventado a partir da semente: nenhum
+CPF, nem mesmo sintético, aparece no texto.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from typing import Any
 import yaml
 
 from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar, Valor
+from irpf_ai.pipelines.sinteticos import cnpj_sintetico
 
 CENARIOS = Path(__file__).with_name("cenarios.yaml")
 VARIANTES = ("limpo", "caixa", "capa")
@@ -100,11 +103,27 @@ def _quebrado(titulo: str) -> list[str]:
 def _documento(
     c: Cenario, variante: str, n: int, semente: int, ano: int
 ) -> DocumentoParaClassificar:
-    token = "<cpf:" + hashlib.sha256(f"{semente}:{c.id}".encode()).hexdigest() + ">"
+    def pseudonimo(papel: str) -> str:
+        return hashlib.sha256(f"{semente}:{c.id}:{papel}".encode()).hexdigest()
+
+    titular, dependente, outro = (
+        pseudonimo("titular"),
+        pseudonimo("dependente"),
+        pseudonimo("outro"),
+    )
+    cnpj = cnpj_sintetico(f"{semente}:{c.id}")
     empresa = EMPRESAS[n % len(EMPRESAS)]
 
     def preencher(linha: str) -> str:
-        return linha.format(token=token, empresa=empresa, ano=ano, ano_seguinte=ano + 1)
+        return linha.format(
+            token=f"<cpf:{titular}>",
+            dependente=f"<cpf:{dependente}>",
+            outro=f"<cpf:{outro}>",
+            cnpj=f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}",
+            empresa=empresa,
+            ano=ano,
+            ano_seguinte=ano + 1,
+        )
 
     corpo = [preencher(linha) for linha in c.corpo]
     if variante == "limpo":
@@ -124,6 +143,7 @@ def _documento(
         tipo_extraido=c.tipo if status else None,
         extracao_status="ok" if status == "ok" else ("revisao" if status else None),
         campos=dict(c.campos),
+        membros=frozenset({titular, dependente}),
     )
 
 

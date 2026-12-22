@@ -25,6 +25,30 @@
 3. **Seções** (`secoes.py`):
    - A base é o `SUBSIDIA` aprovado do tipo.
    - O título pode restringir as seções. Exemplo: a certidão de nascimento fica só na seção 2, e o acordo de alimentos fica na 2 e na 9.
+   - **Papel do titular** (`papel.py`, decisão do Maestro em 22/12: antes das camadas 2 e 3). O Classificador recebe os `id_pseudonimo` dos membros do dossiê (titular e dependentes) e procura o token `<cpf:HEX64>` de cada um no texto, que a ingestão já pseudonimizou com o mesmo HMAC.
+     - O rótulo do papel é procurado nesta ordem:
+       1. antes do token, na linha, desde o token anterior;
+       2. depois do token, só se ele qualifica o membro ("doravante denominado MUTUÁRIO", "na qualidade de DOADOR");
+       3. no fim da linha anterior, depois do último token dela, se o token abre a linha e o rótulo ficou em aberto ("DOADOR:").
+     - Rótulo solto depois do token apresenta a parte seguinte e não conta. Rótulo já ligado a outra pessoa na linha de cima não desce.
+     - Papéis v0 (`regras.yaml`, seções dentro do `SUBSIDIA`):
+
+       | Tipo | Papel | Seções |
+       |---|---|---|
+       | Escritura | vendedor; comprador | 11, 13; 11 |
+       | Contrato de mútuo | mutuante; mutuário | 11; 12 |
+       | Instrumento de doação | doador; donatário | 10; 5 |
+       | Informe de aluguéis | locador; locatário | 3, 4 e 9; 9 |
+
+     - No informe de aluguéis, o **campo** do locatário decide a seção do locador:
+       - o campo vai do rótulo ao próximo rótulo de campo, e a linha seguinte o continua quando não abre outro campo;
+       - pseudônimo de CPF de fora do dossiê leva à seção 4, e CNPJ com dígito verificador válido, à 3;
+       - identificador da administradora ou do fiador não conta;
+       - a 9 (taxa de administração, conforme a tabela de seções da proposta) fica, e a dúvida está registrada na #112.
+     - Dois membros em papéis diferentes somam as seções: numa doação do titular ao dependente, a proposta vai para a 5 e a 10.
+     - A evidência é o papel, a página e a linha; o token e o texto não saem.
+     - Tudo é comparação em código, sem LLM.
+   - A ordem é: `SUBSIDIA`, título, papel, campos.
    - Com a extração `ok`, os campos refinam as seções. Uma seção com regra de campo fica se há evidência e sai se não há. Se nenhuma seção sobra, volta o `SUBSIDIA` inteiro.
    - Restrição e refino nunca acrescentam seção fora do `SUBSIDIA`.
    - Toda proposta tem ao menos uma seção. Um tipo cujo `SUBSIDIA` está só proposto ou rejeitado (ou cuja seção foi rejeitada) gera abstenção, com o tipo como candidato.
@@ -97,8 +121,7 @@ O número mede as regras contra cenários escritos para elas, e não o mundo rea
 ## Próximos passos
 
 1. Gravar a proposta no `:Documento` e criar o endpoint de confirmação ou correção (`confirmado_por`), com a métrica de aceite por seção.
-2. Implementar o **papel do titular**:
-   - o pseudônimo do titular do dossiê é comparado em código com os rótulos do documento (vendedor, comprador, doador, donatário, mutuante, mutuário, locador e locatário);
-   - isso resolve a maior parte do uso parcial, sem LLM.
-3. Implementar as camadas 2 e 3 para a abstenção.
-4. Levar ao escritório a sobreposição da escritura de doação (relações ambíguas viram uma só, decisão de 21/12).
+2. Implementar as camadas 2 e 3 para a abstenção.
+3. Levar ao escritório (#112):
+   - a sobreposição da escritura de doação (relações ambíguas viram uma só, decisão de 21/12);
+   - a confirmação das seções por papel e das regras por campo.

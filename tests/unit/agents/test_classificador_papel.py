@@ -1,0 +1,213 @@
+"""Papel do titular no documento (#92): pseudônimo dos membros contra os rótulos, sem LLM."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from irpf_ai.agents.classificador import papel, regras, taxonomia
+from irpf_ai.agents.classificador.classificador import Classificador
+from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
+
+SEED = carregar_seed(DIR_PADRAO)
+TITULAR, DEPENDENTE, OUTRO = "a" * 64, "b" * 64, "c" * 64
+MEMBROS = frozenset({TITULAR, DEPENDENTE})
+
+
+def tk(h: str) -> str:
+    return f"<cpf:{h}>"
+
+
+def _regra(codigo: str) -> regras.RegraTipo:
+    return next(r for r in regras.carregar().tipos if r.codigo == codigo)
+
+
+def _papeis(codigo: str, texto: str, membros: frozenset[str] = MEMBROS) -> list[str]:
+    return [p.papel for p in papel.detectar((texto,), membros, _regra(codigo))]
+
+
+def _classificar(*paginas: str, membros: frozenset[str] = MEMBROS, **kw: Any) -> Any:
+    doc = DocumentoParaClassificar(id="d", paginas=paginas, membros=membros, **kw)
+    return Classificador(taxonomia.de_seed(SEED)).classificar(doc)
+
+
+# ---------------------------------------------------------------- onde está o rótulo
+
+
+def test_rotulo_antes_do_token() -> None:
+    texto = f"Outorgante vendedor: {tk(OUTRO)}\nOutorgado comprador: {tk(TITULAR)}"
+    assert _papeis("TD-ESCRITURA", texto) == ["comprador"]
+
+
+def test_dois_tokens_na_mesma_linha_usam_o_trecho_de_cada_um() -> None:
+    texto = f"Outorgante vendedor: {tk(TITULAR)} e outorgado comprador: {tk(OUTRO)}"
+    assert _papeis("TD-ESCRITURA", texto) == ["vendedor"]
+    texto = f"Outorgante vendedor: {tk(OUTRO)} e outorgado comprador: {tk(TITULAR)}"
+    assert _papeis("TD-ESCRITURA", texto) == ["comprador"]
+
+
+def test_rotulo_depois_do_token_doravante_denominado() -> None:
+    texto = (
+        f"{tk(OUTRO)}, brasileiro, doravante denominado MUTUANTE, e "
+        f"{tk(TITULAR)}, brasileira, doravante denominada MUTUÁRIA"
+    )
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == ["mutuario"]
+
+
+def test_doravante_da_linha_de_cima_e_da_parte_anterior() -> None:
+    texto = (
+        f"{tk(OUTRO)}, brasileiro, doravante denominado MUTUANTE, e\n"
+        f"{tk(TITULAR)}, brasileira, residente nesta capital"
+    )
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == []
+
+
+def test_rotulo_na_linha_de_cima() -> None:
+    texto = f"DOADOR:\n{tk(TITULAR)}, brasileiro\nDONATÁRIO:\n{tk(OUTRO)}, solteiro"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["doador"]
+
+
+def test_linha_de_cima_so_vale_se_o_token_abre_a_linha() -> None:
+    texto = f"DOADOR:\nRecebido de {tk(TITULAR)} o valor combinado"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == []
+
+
+def test_token_de_fora_do_dossie_e_ignorado() -> None:
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"Doador: {tk(OUTRO)}") == []
+
+
+def test_sem_membros_nao_ha_papel() -> None:
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"Doador: {tk(TITULAR)}", frozenset()) == []
+
+
+def test_dependente_tambem_e_membro_e_os_papeis_somam() -> None:
+    texto = f"Doador: {tk(TITULAR)}\nDonatária: {tk(DEPENDENTE)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["doador", "donatario"]
+    c = _classificar("Recibo de doação\n" + texto)
+    assert c.secoes == (5, 10)
+
+
+def test_caixa_e_acento_nao_importam() -> None:
+    assert _papeis("TD-CONTRATO-MUTUO", f"mutuaria: {tk(TITULAR)}") == ["mutuario"]
+
+
+# ---------------------------------------------------------------- seções
+
+
+def test_papel_restringe_as_secoes_com_evidencia_e_frase_fixa() -> None:
+    c = _classificar(
+        f"Escritura pública de compra e venda\nOutorgado comprador: {tk(TITULAR)}\nFulano Sintético"
+    )
+    assert c.tipo_codigo == "TD-ESCRITURA"
+    assert c.secoes == (11,)
+    assert "Papel do titular ou dependente no documento: comprador." in c.justificativa
+    regra_papel = [e for e in c.evidencias if e.regra.endswith("papel-comprador")]
+    assert [(e.pagina, e.linha) for e in regra_papel] == [(1, 2)]
+    tudo = " ".join((*c.justificativa, *c.fontes, *(e.regra for e in c.evidencias)))
+    assert "Fulano" not in tudo
+    assert "aaaa" not in tudo
+
+
+def test_sem_papel_achado_fica_o_subsidia() -> None:
+    c = _classificar(f"Escritura pública de compra e venda\nAs partes: {tk(TITULAR)}")
+    assert c.secoes == (11, 13)
+
+
+def test_locador_com_locatario_pf_ou_pj_e_taxa_na_9() -> None:
+    pf = f"Informe anual de aluguéis\nLocador: {tk(TITULAR)}\nLocatário: {tk(OUTRO)}"
+    assert _classificar(pf).secoes == (4, 9)
+    pj = (
+        f"Informe anual de aluguéis\nLocador: {tk(TITULAR)}\nLocatária: Empresa Sintética\n"
+        "CNPJ 11.222.333/0001-81"
+    )
+    assert _classificar(pj).secoes == (3, 9)
+    sem_contraparte = f"Informe anual de aluguéis\nLocador: {tk(TITULAR)}"
+    assert _classificar(sem_contraparte).secoes == (3, 4, 9)
+
+
+def test_locatario_membro_nao_conta_como_contraparte_pf() -> None:
+    texto = f"Informe anual de aluguéis\nLocador: {tk(TITULAR)}\nLocatário: {tk(DEPENDENTE)}"
+    c = _classificar(texto)
+    # o dependente locatário é membro: papel locatário (9) e o locador sem contraparte decidida
+    assert c.secoes == (3, 4, 9)
+
+
+def test_locatario_titular_fica_so_na_9() -> None:
+    texto = f"Informe anual de aluguéis pagos\nLocatário: {tk(TITULAR)}\nLocador: {tk(OUTRO)}"
+    assert _classificar(texto).secoes == (9,)
+
+
+def test_papel_com_secao_fora_do_subsidia_mantem_as_secoes() -> None:
+    tax = taxonomia.de_seed(SEED)
+    t = tax.tipos["TD-CONTRATO-MUTUO"]
+    so_12 = type(tax)(
+        {**tax.tipos, t.codigo: type(t)(t.codigo, t.nome, (12,), None)}, tax.fora_do_escopo
+    )
+    doc = DocumentoParaClassificar(
+        id="d", paginas=(f"Contrato de mútuo\nMutuante: {tk(TITULAR)}",), membros=MEMBROS
+    )
+    c = Classificador(so_12).classificar(doc)
+    assert c.secoes == (12,)
+    assert "Papel (mutuante) sem seção no SUBSIDIA: seções mantidas." in c.justificativa
+
+
+def test_papeis_das_regras_ficam_dentro_do_subsidia() -> None:
+    subsidia = {t.codigo: set(t.subsidia) for t in SEED.tipos_documento}
+    for r in regras.carregar().tipos:
+        for p in r.papeis:
+            assert set(p.secoes) <= subsidia[r.codigo], (r.codigo, p.nome)
+            if p.contraparte is not None:
+                assert set(p.contraparte.pf) | set(p.contraparte.pj) <= set(p.secoes)
+
+
+# ---------------------------------------------------------------- rodada 1 do Coruja (#115)
+
+
+def test_rotulo_depois_do_token_que_apresenta_a_proxima_parte_nao_conta() -> None:
+    texto = f"MUTUANTE:\n{tk(TITULAR)} e MUTUÁRIO: {tk(OUTRO)}"
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == ["mutuante"]
+    assert _classificar("Contrato de mútuo\n" + texto).secoes == (11,)
+    texto = f"VENDEDOR:\n{tk(TITULAR)} e COMPRADOR: {tk(OUTRO)}"
+    assert _papeis("TD-ESCRITURA", texto) == ["vendedor"]
+    assert _classificar("Escritura pública de compra e venda\n" + texto).secoes == (11, 13)
+
+
+def test_qualificacao_depois_do_token_conta() -> None:
+    texto = f"{tk(TITULAR)}, na qualidade de DOADOR, e {tk(OUTRO)}, na qualidade de DONATÁRIO"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["doador"]
+
+
+def test_rotulo_da_linha_de_cima_ja_ligado_a_outra_pessoa_nao_desce() -> None:
+    texto = f"DOADOR: {tk(OUTRO)}\n{tk(TITULAR)}, na qualidade de testemunha"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == []
+    assert _classificar("Contrato de doação\n" + texto).secoes == (5, 10)
+
+
+def test_rotulo_em_aberto_depois_do_ultimo_token_da_linha_de_cima() -> None:
+    texto = f"MUTUANTE: {tk(OUTRO)} e MUTUÁRIO:\n{tk(TITULAR)}, brasileira"
+    assert _papeis("TD-CONTRATO-MUTUO", texto) == ["mutuario"]
+
+
+CNPJ_OK = "11.222.333/0001-81"
+CNPJ_DV_ERRADO = "11.222.333/0001-00"
+
+
+def _aluguel(*linhas: str) -> tuple[int, ...]:
+    texto = "\n".join(("Informe anual de aluguéis", f"Locador: {tk(TITULAR)}", *linhas))
+    return _classificar(texto).secoes
+
+
+def test_identificador_da_administradora_ou_do_fiador_nao_decide_o_locatario() -> None:
+    assert _aluguel("Locatário: não informado", f"Administradora: CNPJ {CNPJ_OK}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Fiador: {tk(OUTRO)}") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)}   Fiador: CNPJ {CNPJ_OK}") == (4, 9)
+
+
+def test_continuacao_legitima_do_campo_do_locatario() -> None:
+    assert _aluguel("Locatária: Empresa Sintética", f"CNPJ {CNPJ_OK}") == (3, 9)
+    assert _aluguel("Locatária: Empresa Sintética", f"CNPJ: {CNPJ_OK}") == (3, 9)
+    assert _aluguel("LOCATÁRIO", f"{tk(OUTRO)}, brasileiro") == (4, 9)
+
+
+def test_cnpj_com_dv_invalido_nao_decide() -> None:
+    assert _aluguel("Locatária: Empresa Sintética", f"CNPJ {CNPJ_DV_ERRADO}") == (3, 4, 9)
