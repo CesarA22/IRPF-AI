@@ -5,37 +5,17 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFechar } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
-import type { Citacao, ValorJson } from "@/lib/api/tipos";
+import type { Citacao } from "@/lib/api/tipos";
 import { cx } from "@/lib/cx";
 import { focarNoDialogo } from "@/lib/foco";
 import { useMedia } from "@/lib/hooks/use-media";
-import { chaveDaRef, rotuloDoLabel } from "./rotulos";
-
-const MAX_PROPS = 5;
-/** Já aparecem no título da fonte, então não se repetem na lista de propriedades. */
-const PROPS_OCULTAS = new Set(["nome", "codigo", "id", "ferramenta"]);
-
-function propriedades(props: Record<string, ValorJson>): [string, string][] {
-  return Object.entries(props)
-    .filter(([nome, valor]) => !PROPS_OCULTAS.has(nome) && valor !== null && typeof valor !== "object")
-    .slice(0, MAX_PROPS)
-    .map(([nome, valor]) => [nome.replaceAll("_", " "), String(valor)]);
-}
-
-/** Título da fonte: o nome do nó; consulta ao grafo não tem nome, mostra a ferramenta. */
-function tituloDaFonte(citacao: Citacao): { titulo: string; chave: string | null; mono: boolean } {
-  const chave = chaveDaRef(citacao.ref);
-  if (typeof citacao.props.nome === "string") return { titulo: citacao.props.nome, chave, mono: false };
-  if (typeof citacao.props.ferramenta === "string") {
-    return { titulo: citacao.props.ferramenta, chave: null, mono: true };
-  }
-  return { titulo: chave, chave: null, mono: true };
-}
+import { descreverFonte } from "./fonte";
+import { rotuloDoLabel } from "./rotulos";
+import { TextoComCodigos } from "./texto-com-codigos";
 
 function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; emFoco: boolean }) {
   const item = useRef<HTMLLIElement>(null);
-  const { titulo, chave, mono } = tituloDaFonte(citacao);
-  const props = propriedades(citacao.props);
+  const { titulo, chave, mono, descricao, propriedades } = descreverFonte(citacao);
 
   useEffect(() => {
     if (emFoco) item.current?.scrollIntoView({ block: "nearest" });
@@ -67,17 +47,24 @@ function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; 
             <Selo tom={citacao.status === "proposto" ? "aviso" : "neutro"}>{citacao.status}</Selo>
           ) : null}
         </div>
-        <h3 className={cx("mt-0.5 text-sm font-medium break-words text-fg", mono && "font-mono")}>
+        <h3 className={cx("mt-0.5 text-sm font-medium wrap-anywhere text-fg", mono && "font-mono")}>
           {titulo}
         </h3>
-        {chave ? <p className="font-mono text-xs break-all text-fg-subtle">{chave}</p> : null}
-        {citacao.texto ? <p className="mt-1.5 text-sm text-fg-muted">{citacao.texto}</p> : null}
-        {props.length > 0 || citacao.origem ? (
+        {chave ? <p className="font-mono text-xs wrap-anywhere text-fg-subtle">{chave}</p> : null}
+        {descricao ? <p className="mt-1.5 text-sm wrap-anywhere text-fg-muted">{descricao}</p> : null}
+        {propriedades.length > 0 || citacao.origem ? (
           <dl className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
-            {props.map(([nomeDaProp, valor]) => (
-              <div key={nomeDaProp} className="flex gap-1.5">
-                <dt className="text-fg-subtle">{nomeDaProp}</dt>
-                <dd className="font-mono break-all text-fg-muted">{valor}</dd>
+            {/* Quebra entre palavras e, se um código não couber, onde der: nunca no meio de uma palavra à toa. */}
+            {propriedades.map(({ nome, rotulo, valor, prosa }) => (
+              <div key={nome} className={cx("flex min-w-0 gap-1.5", prosa && "basis-full")}>
+                <dt className="shrink-0 text-fg-subtle">{rotulo}</dt>
+                {prosa ? (
+                  <dd className="min-w-0 wrap-anywhere text-fg-muted">
+                    <TextoComCodigos texto={valor} />
+                  </dd>
+                ) : (
+                  <dd className="min-w-0 font-mono wrap-anywhere text-fg-muted">{valor}</dd>
+                )}
               </div>
             ))}
             {citacao.origem ? (
