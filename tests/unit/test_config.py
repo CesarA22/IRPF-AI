@@ -77,8 +77,25 @@ def test_commit_vem_do_railway(env: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(("app_env", "expected"), [("local", False), ("development", True)])
 def test_logs_json_fora_do_local(env: pytest.MonkeyPatch, app_env: str, expected: bool) -> None:
     env.setenv("APP_ENV", app_env)
+    env.setenv("APP_USER", "usuario")
+    env.setenv("APP_PASSWORD", "senha-de-teste")
     env.delenv("LOG_JSON")
     assert Settings(_env_file=None).use_json_logs is expected  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("app_env", ["development", "staging", "production"])
+@pytest.mark.parametrize(("usuario", "senha"), [(None, "x"), ("u", None), ("u", "")])
+def test_acesso_obrigatorio_nos_ambientes_do_railway(
+    env: pytest.MonkeyPatch, app_env: str, usuario: str | None, senha: str | None
+) -> None:
+    env.setenv("APP_ENV", app_env)
+    for nome, valor in (("APP_USER", usuario), ("APP_PASSWORD", senha)):
+        if valor is None:
+            env.delenv(nome, raising=False)
+        else:
+            env.setenv(nome, valor)
+    with pytest.raises(ValidationError, match="APP_USER e APP_PASSWORD"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("missing", REQUIRED)

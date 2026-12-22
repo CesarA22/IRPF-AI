@@ -129,6 +129,11 @@ class Settings(BaseSettings):
     agent_cache_enabled: bool = True
     agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
 
+    # --- acesso à API: HTTP Basic em tudo, menos /health, /ready e o /playground (que tem o
+    # dele). Obrigatório fora de local/test: a app não sobe sem estas variáveis.
+    app_user: str | None = None
+    app_password: SecretStr | None = None
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None
@@ -156,6 +161,14 @@ class Settings(BaseSettings):
     def _stub_so_em_local_ou_teste(self) -> Self:
         if self.answer_agent == "stub" and self.app_env not in ("local", "test"):
             msg = "ANSWER_AGENT=stub só é permitido com APP_ENV local ou test"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _acesso_obrigatorio_fora_de_local(self) -> Self:
+        senha = self.app_password.get_secret_value() if self.app_password else ""
+        if self.app_env not in ("local", "test") and not (self.app_user and senha):
+            msg = "APP_USER e APP_PASSWORD são obrigatórios fora de local/test"
             raise ValueError(msg)
         return self
 

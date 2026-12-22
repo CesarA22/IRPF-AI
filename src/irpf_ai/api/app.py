@@ -13,6 +13,7 @@ from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
+from irpf_ai.api.auth import BasicAuthMiddleware
 from irpf_ai.api.chat_service import ChatService, ConversationMemory, NoAudit
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import RequestContextMiddleware
@@ -118,6 +119,15 @@ def create_app(
     app.state.chat_memory = chat_memory
 
     install_error_handlers(app)
+    if settings.app_user and settings.app_password:
+        # Antes do RequestContextMiddleware: este fica por fora e o 401 já sai com request_id.
+        app.add_middleware(
+            BasicAuthMiddleware,
+            usuario=settings.app_user,
+            senha=settings.app_password.get_secret_value(),
+        )
+    else:
+        log.warning("acesso_aberto", motivo="APP_USER/APP_PASSWORD ausentes (só local/test)")
     app.add_middleware(RequestContextMiddleware)
 
     app.include_router(health.router)
