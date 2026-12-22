@@ -15,6 +15,7 @@ from irpf_ai.core.security import (
     normalizar_cpf,
     parece_documento,
     pseudonimizar_cpf,
+    pseudonimizar_documento,
     pseudonimizar_texto,
     resta_cpf_em_claro,
 )
@@ -342,6 +343,7 @@ def test_hash_hex_longo_com_cpf_valido_dentro_nao_e_reprocessado(sha: str) -> No
     texto = f"arquivo {sha} recebido; hash={sha}; ({sha})"
     assert mascarar_pii(texto) == texto
     assert pseudonimizar_texto(texto, CHAVE) == texto
+    assert pseudonimizar_documento(texto, CHAVE) == texto  # a ingestão (#5) também
     assert not contem_cpf(texto)
     assert not resta_cpf_em_claro(texto)
 
@@ -367,7 +369,7 @@ def test_hash_e_cpf_em_claro_no_mesmo_texto() -> None:
     mascarado = mascarar_pii(texto)
     assert mascarado.startswith(sha)  # o hash fica
     assert CPF_PONTUADO not in mascarado  # o CPF em claro sai
-    pseudo = pseudonimizar_texto(texto, CHAVE)
-    assert pseudo.startswith(sha)
-    assert f"<cpf:{PSEUDONIMO_ESPERADO}>" in pseudo
+    for pseudo in (pseudonimizar_texto(texto, CHAVE), pseudonimizar_documento(texto, CHAVE)):
+        assert pseudo.startswith(sha)
+        assert f"<cpf:{PSEUDONIMO_ESPERADO}>" in pseudo
     assert contem_cpf(texto)

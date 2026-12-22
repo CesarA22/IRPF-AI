@@ -192,6 +192,19 @@ def test_tokens_cnpj_e_digitos_comuns_nao_mudam() -> None:
     assert pseudonimizar_documento(token, chave) == token  # já pseudonimizado: fica
 
 
+def test_ingestao_preserva_hash_hexadecimal_com_cpf_valido_dentro() -> None:  # #108
+    chave = SecretStr("c" * 32)
+    sha = "a" + "52998224725" + "b" * 52  # sha256 com 11 dígitos de DV válido entre letras
+    texto = f"Autenticação {sha} nº 1º; titular DOC529.982.247-25"
+
+    saida = pseudonimizar_documento(texto, chave)
+
+    assert saida.startswith(f"Autenticação {sha} nº 1º; titular DOC<cpf:")  # o hash fica
+    assert "529.982.247-25" not in saida  # o CPF em claro, fora do hash, sai
+    largo = f"{sha} CPF ５２９.９８２.２４７-２５"  # noqa: RUF001 (força a normalização)
+    assert pseudonimizar_documento(largo, chave).startswith(f"{sha} CPF <cpf:")
+
+
 def test_cpf_numerico_nos_metadados_vira_o_mesmo_token() -> None:
     from irpf_ai.api.routers.documents import cpfs_numericos
 
