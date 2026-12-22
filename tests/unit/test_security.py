@@ -324,3 +324,50 @@ def test_mascara_de_logs_nao_toca_o_hexadecimal_de_token() -> None:
     assert "DOC529982247-25" not in mascarado  # o CPF em claro, fora do token, é mascarado
     assert pseudonimizar_texto(token, CHAVE) == token
     assert not contem_cpf(token)
+
+
+# ------------------------------- hashes hexadecimais longos ficam intactos (#108)
+
+_HASHES_COM_CPF = [
+    "a" + CPF + "b" * 52,  # sha256 em minúsculas, 11 dígitos com DV válido entre letras
+    ("A" + CPF + "B" * 52).upper(),  # o mesmo em maiúsculas
+    "ff" + CPF + "e" * 27,  # md5 (32)
+    "c" + CPF + "d" * 28,  # sha1 (40)
+]
+
+
+@pytest.mark.parametrize("sha", _HASHES_COM_CPF)
+def test_hash_hex_longo_com_cpf_valido_dentro_nao_e_reprocessado(sha: str) -> None:
+    assert len(sha) >= 32
+    texto = f"arquivo {sha} recebido; hash={sha}; ({sha})"
+    assert mascarar_pii(texto) == texto
+    assert pseudonimizar_texto(texto, CHAVE) == texto
+    assert not contem_cpf(texto)
+    assert not resta_cpf_em_claro(texto)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "DEADBEEF52998224725",  # hex curto colado: não tem cara de hash, é CPF
+        "abc" + CPF + "d" * 17,  # 31 caracteres: abaixo do tamanho de hash
+        "x" + "a" * 40 + CPF,  # a sequência hex começa encostada no "x": não é hash
+    ],
+)
+def test_cpf_colado_em_hex_curto_continua_detectado(texto: str) -> None:
+    assert contem_cpf(texto)
+    assert resta_cpf_em_claro(texto)
+    assert CPF not in mascarar_pii(texto)
+    assert CPF not in pseudonimizar_texto(texto, CHAVE)
+
+
+def test_hash_e_cpf_em_claro_no_mesmo_texto() -> None:
+    sha = "a" + CPF + "b" * 52
+    texto = f"{sha} titular DOC{CPF_PONTUADO}"
+    mascarado = mascarar_pii(texto)
+    assert mascarado.startswith(sha)  # o hash fica
+    assert CPF_PONTUADO not in mascarado  # o CPF em claro sai
+    pseudo = pseudonimizar_texto(texto, CHAVE)
+    assert pseudo.startswith(sha)
+    assert f"<cpf:{PSEUDONIMO_ESPERADO}>" in pseudo
+    assert contem_cpf(texto)
