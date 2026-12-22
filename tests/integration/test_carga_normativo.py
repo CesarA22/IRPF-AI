@@ -242,3 +242,37 @@ def test_decisao_do_escritorio_sobrevive_a_recarga(
         plano_fundamenta(curadoria("Justificativa revista do q002."), "development"),
     )
     assert status() == {"rfb:q001": "aprovado", "rfb:q002": "proposto"}
+
+
+def test_legislacao_idempotente_e_revogado_fora_da_vigencia(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, tmp_path: Any
+) -> None:
+    from irpf_ai.pipelines.legislacao import ler_pasta, plano_legislacao
+    from tests.unit.pipelines.test_carga_legislacao import CFG, HTML_15270
+    from tests.unit.pipelines.test_legislacao import HTML
+
+    (tmp_path / "l9250.htm").write_bytes(HTML)
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)
+    leis, _ = ler_pasta(tmp_path, CFG)
+    plano = plano_legislacao(leis, "development")
+    primeira = _carregar(neo4j_exclusivo, plano)
+    segunda = _carregar(neo4j_exclusivo, plano)
+    assert primeira["contadores"]["nodes_created"] > 0
+    for contador in (
+        "nodes_created",
+        "relationships_created",
+        "nodes_deleted",
+        "relationships_deleted",
+    ):
+        assert segunda["contadores"][contador] == 0, contador
+    # mesma regra de vigência da ferramenta base_da_verificacao, para o ano de 2026
+    r = _um(
+        driver,
+        "MATCH (d:Dispositivo)-[:PERTENCE_A]->(:Fonte {tipo: 'lei'}) "
+        "WITH d, coalesce(d.ano_inicio, 2026) <= 2026 AND (d.ano_fim IS NULL OR d.ano_fim >= 2026) AS vale "
+        "RETURN collect(CASE WHEN vale THEN d.id END) AS vigentes, "
+        "collect(CASE WHEN NOT vale THEN d.id END) AS fora",
+    )
+    assert any(x.endswith("!art2_par3") for x in r["vigentes"])
+    assert any(x.endswith("!art2_par4") for x in r["fora"])  # revogado em 2023
+    assert any(x.endswith("!art2_par3@redacao1") for x in r["fora"])  # redação anterior

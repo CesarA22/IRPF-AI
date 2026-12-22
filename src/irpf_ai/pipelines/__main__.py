@@ -29,7 +29,7 @@ from irpf_ai.llm import (
     load_prompt,
     track_usage,
 )
-from irpf_ai.pipelines import fundamenta
+from irpf_ai.pipelines import fundamenta, legislacao
 from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.coleta.crawler import BuscadorEducado, Escopo, coletar, novo_cliente
 from irpf_ai.pipelines.comum import (
@@ -176,6 +176,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     dc.add_argument("--pasta", type=Path, required=True)
 
+    lx = sub.add_parser(
+        "legislacao",
+        parents=[comum],
+        help="leis compiladas salvas em <KNOWLEDGE_DIR>/legislacao → Grafo 1 (sem LLM)",
+    )
+    lx.add_argument("--knowledge-dir", default=os.environ.get("KNOWLEDGE_DIR"))
+    lx.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
+
     rl = sub.add_parser(
         "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
     )
@@ -257,6 +265,35 @@ def _etapa_declaracoes(args: argparse.Namespace) -> dict[str, Any]:
         )
     status = Counter(r["status"] for r in resultados)
     return {"declaracoes": len(resultados), "por_status": dict(status), "resultados": resultados}
+
+
+def _etapa_legislacao(args: argparse.Namespace) -> dict[str, Any]:
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    pasta = _raiz_conhecimento(args.knowledge_dir) / "legislacao"
+    if not pasta.is_dir():
+        raise SystemExit("pasta legislacao/ ausente na pasta de conhecimento")
+    leis, faltam = legislacao.ler_pasta(pasta, legislacao.carregar_config())
+    if not leis:
+        raise SystemExit(f"nenhuma lei encontrada; faltam: {faltam}")
+    plano = legislacao.plano_legislacao(leis, args.env)
+    saida: dict[str, Any] = {
+        "versao_carga": plano["versao_carga"],
+        "leis": {
+            lei.numero: {
+                "urn": lei.urn,
+                "dispositivos": len(lei.dispositivos),
+                "por_situacao": dict(Counter(d["situacao"] for d in lei.dispositivos)),
+            }
+            for lei in leis
+        },
+        "faltam": faltam,
+        "carregado": False,
+    }
+    if args.carregar:
+        saida["carga"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    return saida
 
 
 def _etapa_relatorio(args: argparse.Namespace) -> dict[str, Any]:
@@ -571,6 +608,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "relatorio": _etapa_relatorio,
         "fundamenta": _etapa_fundamenta,
         "declaracoes": _etapa_declaracoes,
+        "legislacao": _etapa_legislacao,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto

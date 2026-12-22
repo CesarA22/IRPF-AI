@@ -1,0 +1,18 @@
+# Legislação básica do Grafo 1 (#74): texto compilado oficial do planalto.gov.br.
+# O planalto recusa conexão do nosso cliente; por decisão do Maestro (opção A, 21/12), os
+# HTMLs são salvos no navegador em "<KNOWLEDGE_DIR>/legislacao/" e o pipeline lê de lá,
+# registrando a URL de origem abaixo, a data de captura (mtime do arquivo) e o hash.
+# A data de publicação e a URN LexML saem do título do próprio HTML.
+leis:
+  - numero: "7713"
+    url: "https://www.planalto.gov.br/ccivil_03/leis/l7713compilada.htm"
+    arquivo: "*7713*.htm*"
+  - numero: "9250"
+    url: "https://www.planalto.gov.br/ccivil_03/leis/l9250.htm"
+    arquivo: "*9250*.htm*"
+  - numero: "14754"
+    url: "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14754.htm"
+    arquivo: "*14754*.htm*"
+  - numero: "15270"
+    url: "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/lei/l15270.htm"
+    arquivo: "*15270*.htm*"

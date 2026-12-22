@@ -32,14 +32,15 @@ ARQUIVO_PADRAO = Path("data/seed/curadoria/fundamenta.yaml")
 CARGA = "curadoria-fundamenta"
 CONTROLE = "curadoria-fundamenta"
 MAXIMO_POR_VERIFICACAO = 3
-_URL_PUBLICA = r"^https://www\.gov\.br/receitafederal/"
+# Fontes públicas: Receita (Manual MIR, Perguntão) e legislação compilada do planalto (#74).
+_URL_PUBLICA = r"^https://www\.(gov\.br/receitafederal|planalto\.gov\.br/ccivil_03)/"
 
 
 class Vinculo(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     verificacao: str = Field(pattern=r"^V(0[1-9]|1[0-5])$")
-    dispositivo: str = Field(pattern=r"^rfb:")  # só fonte pública da Receita
+    dispositivo: str = Field(pattern=r"^(rfb:|urn:lex:br:federal:)")  # só fonte pública
     url: str = Field(pattern=_URL_PUBLICA)
     justificativa: str = Field(min_length=10, max_length=200, pattern=r"^[^\n]+$")
 

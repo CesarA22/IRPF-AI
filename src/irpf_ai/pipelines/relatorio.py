@@ -39,6 +39,12 @@ CONSULTAS: dict[str, str] = {
     "RETURN 'nó' AS elemento, [l IN labels(n) WHERE l <> 'Normativo'][0] AS tipo, count(*) AS n "
     "UNION ALL MATCH (:Normativo)-[r]->(:Normativo) WHERE r.status = 'proposto' "
     "RETURN 'relação' AS elemento, type(r) AS tipo, count(*) AS n",
+    "legislacao": "MATCH (f:Fonte {tipo: 'lei'}) "
+    "RETURN f.id AS lei, COUNT { (:Dispositivo {situacao: 'vigente'})-[:PERTENCE_A]->(f) } AS vigentes, "
+    "COUNT { (d:Dispositivo)-[:PERTENCE_A]->(f) WHERE d.situacao = 'revogado' } AS revogados, "
+    "COUNT { (d:Dispositivo)-[:PERTENCE_A]->(f) WHERE d.situacao = 'redacao_anterior' } "
+    "AS redacoes_anteriores, COUNT { (d:Dispositivo)-[:PERTENCE_A]->(f) WHERE d.id ENDS WITH '_cpt' "
+    "AND d.situacao = 'vigente' } AS artigos ORDER BY lei",
     "uso_tipos_item": "MATCH (t:TipoItem) "
     "RETURN t.codigo AS codigo, COUNT { MATCH (i:ItemPatrimonial) WHERE i.tipo_codigo = t.codigo } "
     "AS itens ORDER BY itens DESC, codigo",
@@ -101,6 +107,11 @@ def markdown(
         f"{', '.join(v['codigo'] for v in sem_fundamento) or 'nenhuma'}.\n",
         "## Propostas pendentes de aprovação (status = proposto)\n"
         + _tabela(resultados["propostas"], ["elemento", "tipo", "n"]),
+        "## Legislação (dispositivos por lei e situação)\n"
+        + _tabela(
+            resultados.get("legislacao", []),
+            ["lei", "artigos", "vigentes", "revogados", "redacoes_anteriores"],
+        ),
         "## Evolução da ontologia: uso dos tipos do seed pelo Grafo 2\n"
         + _tabela(resultados["uso_tipos_item"], ["codigo", "itens"])
         + f"\nTipos de item sem uso: {', '.join(nao_usados_ti) or 'nenhum'}.\n\n"
