@@ -28,6 +28,7 @@ EMPRESAS = ("Lúmen Tecnologia Ltda. (sintética)", "Vértice Serviços Ltda. (s
             "Beta Participações Ltda. (sintética)", "Ômega Comércio Ltda. (sintética)",
             "Aurora Indústria S.A. (sintética)")  # fmt: skip
 CODIGOS_DARF = ("0190", "4600", "6015", "0211")
+MILHARES = (".", " ")  # separador de milhar por documento (o espaço fino não sai no PDF)
 ARMADILHAS_INFORME = ("cnpj_dv", "cpf_dv", "irrf_maior", "ano", "ocr")
 ARMADILHAS_DARF = ("total_soma", "periodo_fora", "cpf_dv", "ocr")
 
@@ -59,13 +60,13 @@ class DocSintetico:
         return buffer.getvalue()
 
 
-def brl(v: Decimal) -> str:
+def brl(v: Decimal, milhar: str = ".") -> str:
     inteiro, centavos = f"{v:.2f}".split(".")
     grupos: list[str] = []
     while inteiro:
         grupos.insert(0, inteiro[-3:])
         inteiro = inteiro[:-3]
-    return f"{'.'.join(grupos)},{centavos}"
+    return f"{milhar.join(grupos)},{centavos}"
 
 
 def _fmt_cpf(c: str) -> str:
@@ -84,9 +85,11 @@ def _reais(rng: random.Random, minimo: int, maximo: int) -> Decimal:
     return Decimal(rng.randint(minimo * 100, maximo * 100)) / 100
 
 
-def _item(numero: str, rotulo: str, valor: Decimal, variante: int, largura: int = 70) -> list[str]:
+def _item(
+    numero: str, rotulo: str, valor: Decimal, variante: int, largura: int = 70, milhar: str = "."
+) -> list[str]:
     sep = {0: ".", 1: " -", 2: ")"}[variante % 3]
-    texto_valor = ("R$ " if variante == 1 else "") + brl(valor)
+    texto_valor = ("R$ " if variante == 1 else "") + brl(valor, milhar)
     linha = f"{numero}{sep} {rotulo}"
     if variante == 2 and len(linha) > largura:  # rótulo quebrado: o valor vai na última linha
         partes = textwrap.wrap(linha, largura)
@@ -99,6 +102,7 @@ def _item(numero: str, rotulo: str, valor: Decimal, variante: int, largura: int 
 
 def informe_pj(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
     variante = rng.randrange(3)
+    milhar = rng.choice(MILHARES)
     cnpj = cnpj_sintetico(f"extrator-fonte-{i}")
     cpf = cpf_sintetico(f"extrator-beneficiario-{i}")
     impresso_cnpj = _dv_errado(cnpj) if armadilha == "cnpj_dv" else cnpj
@@ -129,31 +133,31 @@ def informe_pj(rng: random.Random, i: int, ano: int, armadilha: str | None = Non
         f"CPF: {_fmt_cpf(impresso_cpf)} Nome Completo: Beneficiário Sintético {i}",
         "Natureza do Rendimento: Rendimento do trabalho assalariado",
         "3. RENDIMENTOS TRIBUTÁVEIS, DEDUÇÕES E IMPOSTO SOBRE A RENDA RETIDO NA FONTE",
-        *_item("01", "Total dos rendimentos (inclusive férias)", rend, variante),
-        *_item("02", "Contribuição previdenciária oficial", prev, variante),
+        *_item("01", "Total dos rendimentos (inclusive férias)", rend, variante, milhar=milhar),
+        *_item("02", "Contribuição previdenciária oficial", prev, variante, milhar=milhar),
         *_item("03", "Contribuições a entidades de previdência complementar, pública ou privada, "
-               "e a fundos de aposentadoria programada individual (Fapi)", compl, variante),
-        *_item("04", "Pensão alimentícia (preencher também o quadro 7)", pensao, variante),
-        *_item("05", "Imposto sobre a renda retido na fonte", irrf, variante),
+               "e a fundos de aposentadoria programada individual (Fapi)", compl, variante, milhar=milhar),
+        *_item("04", "Pensão alimentícia (preencher também o quadro 7)", pensao, variante, milhar=milhar),
+        *_item("05", "Imposto sobre a renda retido na fonte", irrf, variante, milhar=milhar),
     ]  # fmt: skip
     p2 = [
         "4. RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
         *_item("01", "Parcela isenta dos proventos de aposentadoria, reserva remunerada, "
-               "reforma e pensão (65 anos ou mais)", zero, variante),
-        *_item("02", "Parcela isenta do 13º salário de aposentadoria (65 anos ou mais)", zero, variante),
-        *_item("03", "Diárias e ajudas de custo", zero, variante),
-        *_item("04", "Pensão e proventos de aposentadoria ou reforma por moléstia grave", zero, variante),
+               "reforma e pensão (65 anos ou mais)", zero, variante, milhar=milhar),
+        *_item("02", "Parcela isenta do 13º salário de aposentadoria (65 anos ou mais)", zero, variante, milhar=milhar),
+        *_item("03", "Diárias e ajudas de custo", zero, variante, milhar=milhar),
+        *_item("04", "Pensão e proventos de aposentadoria ou reforma por moléstia grave", zero, variante, milhar=milhar),
         *_item("05", "Lucros e dividendos, apurados a partir de 1996, pagos por pessoa jurídica",
-               lucros, variante),
+               lucros, variante, milhar=milhar),
         *_item("06", "Valores pagos ao titular ou sócio da microempresa ou empresa de pequeno "
-               "porte, exceto pro labore, aluguéis ou serviços prestados", zero, variante),
-        *_item("07", "Indenizações por rescisão de contrato de trabalho", zero, variante),
-        *_item("08", "Juros de mora recebidos, devidos pelo atraso no pagamento", zero, variante),
-        *_item("09", "Outros", zero, variante),
+               "porte, exceto pro labore, aluguéis ou serviços prestados", zero, variante, milhar=milhar),
+        *_item("07", "Indenizações por rescisão de contrato de trabalho", zero, variante, milhar=milhar),
+        *_item("08", "Juros de mora recebidos, devidos pelo atraso no pagamento", zero, variante, milhar=milhar),
+        *_item("09", "Outros", zero, variante, milhar=milhar),
         "5. RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA (RENDIMENTO LÍQUIDO)",
-        *_item("01", "Décimo terceiro salário", decimo, variante),
-        *_item("02", "Imposto sobre a renda retido na fonte sobre 13º salário", irrf13, variante),
-        *_item("03", "Outros", zero, variante),
+        *_item("01", "Décimo terceiro salário", decimo, variante, milhar=milhar),
+        *_item("02", "Imposto sobre a renda retido na fonte sobre 13º salário", irrf13, variante, milhar=milhar),
+        *_item("03", "Outros", zero, variante, milhar=milhar),
         "6. RENDIMENTOS RECEBIDOS ACUMULADAMENTE",
         "Sem informações.",
         "7. INFORMAÇÕES COMPLEMENTARES",
@@ -195,6 +199,7 @@ def d(x: date) -> str:
 
 def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
     variante = rng.randrange(2)
+    milhar = rng.choice(MILHARES)
     cpf = cpf_sintetico(f"extrator-contribuinte-{i}")
     impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
     codigo = rng.choice(CODIGOS_DARF)
@@ -224,10 +229,10 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
             f"04 CÓDIGO DA RECEITA {codigo}",
             "05 NÚMERO DE REFERÊNCIA",
             f"06 DATA DE VENCIMENTO {d(vencimento)}",
-            f"07 VALOR DO PRINCIPAL {brl(principal)}",
-            f"08 VALOR DA MULTA {brl(multa)}",
-            f"09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69 {brl(juros)}",
-            f"10 VALOR TOTAL {brl(impresso_total)}",
+            f"07 VALOR DO PRINCIPAL {brl(principal, milhar)}",
+            f"08 VALOR DA MULTA {brl(multa, milhar)}",
+            f"09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69 {brl(juros, milhar)}",
+            f"10 VALOR TOTAL {brl(impresso_total, milhar)}",
         ]
     else:
         corpo = [
@@ -237,11 +242,11 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
             f"04 - Código da Receita: {codigo}",
             "05 - Número de Referência:",
             f"06 - Data de Vencimento: {d(vencimento)}",
-            f"07 - Valor do Principal: R$ {brl(principal)}",
-            f"08 - Valor da Multa: R$ {brl(multa)}",
+            f"07 - Valor do Principal: R$ {brl(principal, milhar)}",
+            f"08 - Valor da Multa: R$ {brl(multa, milhar)}",
             "09 - Valor dos Juros e/ou Encargos",
-            f"DL - 1.025/69: R$ {brl(juros)}",
-            f"10 - Valor Total: R$ {brl(impresso_total)}",
+            f"DL - 1.025/69: R$ {brl(juros, milhar)}",
+            f"10 - Valor Total: R$ {brl(impresso_total, milhar)}",
         ]
     pagina = [
         "MINISTÉRIO DA FAZENDA",

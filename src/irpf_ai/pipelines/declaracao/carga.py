@@ -32,7 +32,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from irpf_ai.core.security import contem_cpf, cpf_valido, normalizar_cpf
+from irpf_ai.core.security import normalizar_cpf, resta_cpf_em_claro
 from irpf_ai.pipelines.carga import CHAVES, Comando, No, Rel, comandos_merge, plano
 from irpf_ai.pipelines.declaracao.parser import DeclaracaoExtraida
 from irpf_ai.pipelines.sinteticos import PREFIXO, Spec, cpf_sintetico
@@ -124,11 +124,7 @@ def tipo_item(m: Mapeamento, grupo: str, codigo: str, exterior: bool) -> str | N
 # ----------------------------------------------------------------------- PII
 
 
-# Formato canônico recusa mesmo com DV inválido; as demais variantes, com DV válido.
-_CPF_FORMATADO = re.compile(r"\d{3}\.\d{3}\.\d{3}-\d{2}")
-# 11 dígitos com fronteira só numérica: pega o CPF encostado em letras ("DOC" + 11 dígitos),
-# que a fronteira alfanumérica de ``contem_cpf`` deixa passar.
-_ONZE_DIGITOS = re.compile(r"(?<!\d)\d{11}(?!\d)")
+# CPF: só o detector central (core.security.resta_cpf_em_claro), o mesmo do Extrator e do chat.
 
 
 def _textos(nos: Iterable[No], rels: Iterable[Rel]) -> Iterable[str]:
@@ -157,11 +153,7 @@ def verificar_pii(nos: Iterable[No], rels: Iterable[Rel], nome: str) -> None:
     alvos = {" ".join(tokens), f"{tokens[0]} {tokens[-1]}", _palavras(nome)}
     padroes = [re.compile(rf"(?<![A-Z0-9]){re.escape(a)}(?![A-Z0-9])") for a in alvos]
     for texto in _textos(nos, rels):
-        if (
-            _CPF_FORMATADO.search(texto)
-            or contem_cpf(texto)
-            or any(cpf_valido(x) for x in _ONZE_DIGITOS.findall(_sem_acento(texto)))
-        ):
+        if resta_cpf_em_claro(texto):
             raise NaoCarregavelError("CPF em claro em texto que iria para o grafo")
         if any(p.search(_palavras(texto)) for p in padroes):
             raise NaoCarregavelError("nome do titular em claro em texto que iria para o grafo")

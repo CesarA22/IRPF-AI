@@ -338,16 +338,45 @@ def test_cpf_agrupado_encostado_em_letras_vai_para_revisao_sem_fallback(linha: s
     assert (ext.status, ext.campos, chamadas) == ("revisao", {}, [])
 
 
-def test_milhar_separado_por_espaco_e_ambiguo_e_vai_para_revisao() -> None:
-    paginas = [p.replace("18.000,50", "18 000,50") for p in _informe()]
+@pytest.mark.parametrize("separador", [" ", "\u2009", "\u202f", "\u00a0"])
+def test_milhar_com_espaco_e_reconhecido(separador: str) -> None:
+    paginas = [p.replace("18.000,50", f"18{separador}000,50") for p in _informe()]
     ext = extrair(_doc(paginas))
-    assert "imposto_retido" not in ext.campos  # nunca o sufixo 0,50
-    assert ext.status == "revisao"
-    darf = _darf(total="1 210,00").replace("1.000,00", "1 000,00")
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("imposto_retido") == Decimal("18000.50")  # nunca o sufixo 0,50
+    darf = _darf(total=f"1{separador}210,00").replace("1.000,00", f"1{separador}000,00")
     ext = extrair(_doc([darf]))
-    assert "valor_principal" not in ext.campos
-    assert "valor_total" not in ext.campos
+    assert ext.status == "ok", ext.motivos
+    assert (ext.valor("valor_principal"), ext.valor("valor_total")) == (
+        Decimal("1000.00"), Decimal("1210.00"))  # fmt: skip
+
+
+def test_milhar_com_espaco_grudado_em_numero_do_rotulo_e_ambiguo() -> None:
+    linha = "05. Imposto sobre a renda retido na fonte ref. 3/69 100 000,00"
+    paginas = [p.replace("05. Imposto sobre a renda retido na fonte 18.000,50", linha)
+               for p in _informe()]  # fmt: skip
+    ext = extrair(_doc(paginas))
+    assert "imposto_retido" not in ext.campos  # "69 100 000,00" ou "100 000,00"? revisão
     assert ext.status == "revisao"
+
+
+def test_darf_cada_parcela_contra_o_total_impresso() -> None:
+    zerado = _darf(total="210,00").replace("1.000,00", "0,00")
+    ext = extrair(_doc([zerado]))
+    assert "valor principal zerado" in ext.motivos
+    maior = _darf(total="1.210,00").replace(
+        "08 VALOR DA MULTA 200,00", "08 VALOR DA MULTA 1.300,00"
+    )
+    ext = extrair(_doc([maior]))
+    assert "multa maior que o valor total" in ext.motivos
+
+
+def test_juros_na_mesma_linha_do_rotulo_do_decreto_lei() -> None:
+    texto = _darf().replace("09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69\n10,00",
+                            "09 VALOR DOS JUROS E/OU ENCARGOS DL - 1.025/69 10,00")  # fmt: skip
+    ext = extrair(_doc([texto]))
+    assert ext.valor("juros") == Decimal("10.00")
+    assert ext.campos["juros"].trecho.endswith("DL - 1.025/69 10,00")  # trecho original
 
 
 def test_numero_do_rotulo_nao_e_milhar_ambiguo() -> None:

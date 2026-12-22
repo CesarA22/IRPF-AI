@@ -11,8 +11,9 @@ from decimal import Decimal
 
 from irpf_ai.agents.extrator.modelos import Campo, DocumentoEntrada
 
-# Valor monetário inteiro: com separador de milhar ("18.000,50") ou sem ("18000,50").
-NUMERO = r"(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}"
+# Valor monetário inteiro, padrão brasileiro: milhar com ponto ("18.000,50"), com espaço
+# ("18 000,50"; espaço fino e NBSP já chegam como espaço) ou sem separador ("18000,50").
+NUMERO = r"(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+|\d+),\d{2}"
 DINHEIRO = rf"-?{NUMERO}"
 CNPJ = r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"
 DATA = r"\d{2}/\d{2}/\d{4}"
@@ -20,9 +21,11 @@ TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
 # Fronteira à esquerda: o valor nunca começa no meio de outro número ("18000,50" não vira
 # "0,50"). O sinal pode vir antes do "R$" ("-R$ 18.000,50") ou colado no número.
 _VALOR_FINAL = re.compile(rf"(?<![\d.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
-# Milhar separado por espaço ("18 000,50", "1 000,00"): o número logo antes pode ser do rótulo
-# ou do valor. Ambíguo: sem valor (o documento vai à revisão), nunca o sufixo ("000,50").
-_GRUPO_ANTES = re.compile(r"(?:^|[^\d./,])\d{1,3}\s$")
+# O agrupamento por espaço pega sempre o maior número bem formado mais à esquerda. Ele só é
+# inequívoco se começa solto (início, espaço ou "R$"): "fonte 18 000,50" é 18.000,50 e
+# "1.025/69 1 234,56" é 1.234,56; em "1.025/69 100 000,00" ele começa grudado em "/" e o "69"
+# pode ser do rótulo: ambíguo.
+_ANTES_DE_AGRUPADO = re.compile(r"(?:^|\s|R\$)$")
 
 
 @dataclass(frozen=True)
@@ -50,7 +53,7 @@ def linhas(doc: DocumentoEntrada) -> list[Linha]:
 
 
 def dinheiro(texto: str, negativo: bool = False) -> Decimal:
-    valor = Decimal(texto.replace(".", "").replace(",", "."))
+    valor = Decimal(re.sub(r"[.\s]", "", texto).replace(",", "."))
     return -abs(valor) if negativo else valor
 
 
@@ -64,24 +67,32 @@ def data_br(texto: str) -> date | None:
 
 
 def ambiguo(texto: str, inicio: int, numero: str) -> bool:
-    """O valor que começa em ``inicio`` pode ser o fim de um número com milhar separado por
-    espaço? Só quando a parte inteira começa com um grupo de 3 dígitos e há 1 a 3 dígitos
-    soltos logo antes ("18 000,50"); "1.025/69 0,00" (número do rótulo) não é ambíguo."""
-    inteiro = numero.lstrip("-").split(",")[0].split(".")[0]
-    return len(inteiro) == 3 and bool(_GRUPO_ANTES.search(texto[:inicio]))
+    """O valor (que começa em ``inicio``) usa espaço como milhar sem um contexto que separe
+    o rótulo do número? Então pode ter engolido um número do rótulo: sem valor, revisão."""
+    if " " not in numero:
+        return False
+    antes = re.sub(r"-\s*$", "", texto[:inicio])
+    return _ANTES_DE_AGRUPADO.search(antes) is None
 
 
 def valor_da_linha(
-    ls: list[Linha], i: int, parar: Callable[[Linha], bool], alcance: int = 3
+    ls: list[Linha],
+    i: int,
+    parar: Callable[[Linha], bool],
+    alcance: int = 3,
+    rotulos: re.Pattern[str] | None = None,
 ) -> tuple[Decimal, Linha] | None:
     """Valor no fim da linha ``i``; com rótulo quebrado, o fim de uma das próximas linhas
     (até ``alcance``), parando antes de qualquer linha em que ``parar`` seja verdadeiro (o
-    próximo item ou quadro). Não consome nada: o chamador vê qual linha foi usada."""
+    próximo item ou quadro). ``rotulos``: trechos numéricos conhecidos do layout (ex.:
+    "DL - 1.025/69"), tirados antes da busca para não se juntarem ao valor. Não consome nada:
+    o chamador vê qual linha foi usada (e o trecho da proveniência é a linha original)."""
     for j in range(i, min(i + 1 + alcance, len(ls))):
         if j > i and parar(ls[j]):
             return None
-        if m := _VALOR_FINAL.search(ls[j].texto):
-            if ambiguo(ls[j].texto, m.start(), m.group(2)):
+        texto = rotulos.sub(" ", ls[j].texto) if rotulos else ls[j].texto
+        if m := _VALOR_FINAL.search(texto):
+            if ambiguo(texto, m.start(2), m.group(2)):
                 return None
             return dinheiro(m.group(2), negativo=m.group(1) is not None), ls[j]
     return None

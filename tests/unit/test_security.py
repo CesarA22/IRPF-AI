@@ -291,3 +291,24 @@ def test_contem_cpf_reconhece_variantes_com_dv_valido(texto: str, esperado: bool
 )
 def test_resta_cpf_em_claro(texto: str, esperado: bool) -> None:
     assert resta_cpf_em_claro(texto) is esperado
+
+
+# ----------------------------------------- regra central: CPF encostado em letras (#91)
+
+
+@pytest.mark.parametrize("texto", ["DOC529982247-25", "529.982.247-25DE", "DOC529 982 247 25",
+                                   "DOC52998224725"])  # fmt: skip
+def test_cpf_encostado_em_letras_e_pseudonimizado_mascarado_e_detectado(texto: str) -> None:
+    pseudo = pseudonimizar_texto(f"ref {texto} fim", CHAVE)
+    assert "<cpf:" + pseudonimizar_cpf("52998224725", CHAVE) + ">" in pseudo
+    assert "529" not in pseudo.replace(pseudonimizar_cpf("52998224725", CHAVE), "")
+    assert "529" not in mascarar_pii(f"ref {texto} fim")
+    assert contem_cpf(texto)
+    assert resta_cpf_em_claro(texto)
+
+
+def test_segunda_passada_nao_corrompe_tokens_nem_cnpj() -> None:
+    token = "<cpf:" + "1" * 11 + "0" * 53 + ">"  # hexadecimal com 11 dígitos seguidos
+    texto = f"{token} CNPJ 11.222.333/0001-81 11222333000181 R$ 123 456,78"
+    assert pseudonimizar_texto(texto, CHAVE) == texto
+    assert not contem_cpf(texto)

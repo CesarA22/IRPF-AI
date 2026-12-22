@@ -32,6 +32,8 @@ TITULO = re.compile(r"DOCUMENTO DE ARRECADACAO DE RECEITAS FEDERAIS|\bDARF\b")
 
 # Marcadores 01 a 11 (01 e 11 só delimitam): "07 VALOR", "08.VALOR", "09 - Valor".
 _NUMERADO = re.compile(r"^(0[1-9]|1[01])(?:\s*[.\-)]\s*|\s+)(?=[^\d\s])(.*)$")
+# Números que são do rótulo do formulário (Decreto-Lei 1.025/1969), nunca do valor.
+_ROTULOS_NUMERICOS = re.compile(r"DL\s*-?\s*1\.025/69:?", re.IGNORECASE)
 _ARRECADACAO = re.compile(r"DATA (?:DE |DA )?ARRECADACAO:?\s*(\S*)")
 _DATAS = {"02": "periodo_apuracao", "06": "data_vencimento"}
 _VALORES = {"07": "valor_principal", "08": "multa", "09": "juros", "10": "valor_total"}
@@ -89,7 +91,7 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
             if c := re.search(r"(?<!\d)(\d{4})(?!\d)", resto):
                 ext.registrar("codigo_receita", campo(c.group(1), linha))
         elif numero in _VALORES:
-            achado = valor_da_linha(ls, i, _marcador)
+            achado = valor_da_linha(ls, i, _marcador, rotulos=_ROTULOS_NUMERICOS)
             if achado is None:
                 ext.revisar(f"{_VALORES[numero]}: valor não encontrado na linha")
             else:
@@ -100,6 +102,13 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
 def validar(ext: Extracao, ano_esperado: int | None) -> None:
     """Coerência, em código (o schema já conferiu tipos, formatos e obrigatórios)."""
     principal, multa, juros, total = (ext.valor(n) for n in NUMERICOS)
+    # Cada parcela contra o total impresso: a soma não pode "fechar" com um valor truncado.
+    if isinstance(principal, Decimal) and principal == 0:
+        ext.revisar("valor principal zerado")
+    if isinstance(total, Decimal):
+        for nome, v in zip(NUMERICOS[:3], (principal, multa, juros), strict=True):
+            if isinstance(v, Decimal) and v > total:
+                ext.revisar(f"{nome} maior que o valor total")
     if isinstance(principal, Decimal) and isinstance(total, Decimal):
         soma = sum((v for v in (principal, multa, juros) if isinstance(v, Decimal)), Decimal(0))
         if soma != total:
