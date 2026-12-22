@@ -100,6 +100,12 @@ def carregar_config(caminho: Path = CONFIG_PADRAO) -> ConfigComplexidade:
 
 # ---------------------------------------------------------------------- dados por dossiê
 
+# A complexidade mede o dossiê pela DECLARAÇÃO (a referência), como o volume patrimonial já
+# faz com o Saldo: fato extraído de documento (`fonte_dado = 'documento'`, carga do Extrator,
+# #91) não muda C3 nem C6. Fato sem `fonte_dado` (declaração do #80 e dossiês sintéticos)
+# conta como declaração.
+FATO_DA_DECLARACAO = "coalesce(f.fonte_dado, 'declaracao') = 'declaracao'"
+
 # Uma linha por dossiê, com os nós crus; as métricas são calculadas em `calcular`.
 CYPHER_DADOS = f"""
 MATCH (d:Dossie:Contribuinte)
@@ -122,12 +128,14 @@ RETURN d.id AS dossie,
     RETURN DISTINCT {{id: s.id, valor: s.valor}}
   }} AS saldos,
   COLLECT {{
-    MATCH (d)-[:CONTEM]->(f:FatoFiscal) RETURN DISTINCT {{id: f.id, natureza: f.natureza}}
+    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE {FATO_DA_DECLARACAO}
+    RETURN DISTINCT {{id: f.id, natureza: f.natureza}}
   }} AS fatos,
   COLLECT {{
     MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)
-    WHERE EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
-       OR EXISTS {{ (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+    WHERE {FATO_DA_DECLARACAO}
+      AND (EXISTS {{ (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }}
+       OR EXISTS {{ (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }})
     RETURN {{ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,
             data: toString(f.data_pagamento)}} AS op
     UNION
