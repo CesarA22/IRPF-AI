@@ -11,6 +11,7 @@ são feitas em código (regra 1 do produto).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
@@ -126,4 +127,58 @@ def refinar(
             frases.append(f"Seção {secao}: {motivo}.")
     if not ficam:
         return subsidia, ["Nenhuma seção com evidência nos campos: ficam todas as do SUBSIDIA."]
+    return tuple(ficam), frases
+
+
+# ------------------------------------------------- evidência no TEXTO (sem extração)
+
+# Código de receita com rótulo antes ("CÓDIGO DA RECEITA 6015", "COD 4600", "RECEITA 0190") ou
+# com a descrição depois ("0190 IRPF CARNÊ-LEÃO"), no texto normalizado. Número solto não conta.
+_CODIGO_NO_TEXTO = re.compile(
+    r"\b(?:COD(?:IGO)?(?: DA RECEITA)?|RECEITA)\s+(\d{4})\b|\b(\d{4})\s+(?:IRPF|CARNE LEAO)\b"
+)
+# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e uma data
+# de janeiro ("30 01 2026"): dezembro pago no ano seguinte.
+_PA_DEZEMBRO = re.compile(r"\b(?:PA|PERIODO DE APURACAO)\s+(?:\d{2}\s+)?12\s+(\d{4})\b")
+_DATA_JANEIRO = re.compile(r"\b\d{2}\s+01\s+(\d{4})\b")
+
+TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")
+
+
+def refinar_por_texto(
+    tipo: str, subsidia: tuple[int, ...], texto_normalizado: str
+) -> tuple[tuple[int, ...], list[str]]:
+    """Seções do DARF ou da relação de DARFs pelos códigos de receita escritos no texto,
+    quando não há campos extraídos. Mesma semântica de ``refinar``: só retira seções."""
+    if tipo not in TIPOS_POR_TEXTO:
+        return subsidia, []
+    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(texto_normalizado)}
+    if not codigos:
+        return subsidia, []
+    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
+    anos_jan = {int(a) for a in _DATA_JANEIRO.findall(texto_normalizado)}
+    evidencia = {
+        8: "código de receita de carnê-leão ou imposto complementar no texto"
+        if codigos & CODIGOS_IMPOSTO_PAGO
+        else None,
+        13: "código de receita de ganho de capital ou renda variável no texto"
+        if codigos & CODIGOS_GCAP_RV
+        else None,
+        12: "período de dezembro pago no ano seguinte, no texto"
+        if any(a + 1 in anos_jan for a in anos_pa)
+        else None,
+    }
+    ficam: list[int] = []
+    frases: list[str] = []
+    for secao in subsidia:
+        motivo = evidencia.get(secao, "")
+        if motivo == "":  # sem regra de texto para a seção: fica
+            ficam.append(secao)
+        elif motivo is None:
+            frases.append(f"Seção {secao} retirada: sem evidência no texto.")
+        else:
+            ficam.append(secao)
+            frases.append(f"Seção {secao}: {motivo}.")
+    if not ficam:
+        return subsidia, ["Nenhuma seção com evidência no texto: ficam todas as do SUBSIDIA."]
     return tuple(ficam), frases

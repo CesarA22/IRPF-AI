@@ -416,3 +416,71 @@ async def test_taxonomia_do_grafo_le_so_aprovados_e_a_pasta() -> None:
     consulta = grafo.consultas[0]
     assert "td.status = 'aprovado'" in consulta
     assert "r.status = 'aprovado'" in consulta
+
+
+# ---------------------------------------------------------------- lote 2 (regras-2)
+
+
+def test_token_nao_estica_a_distancia_dos_padroes() -> None:
+    longo = " ".join(f"<cpf:{c * 64}>" for c in "abcdef")
+    c = _classificar(f"Vara de família e sucessões\nPartes: {longo}\nAcordo de pensão alimentícia")
+    assert c.tipo_codigo == "TD-DOCUMENTO-DEPENDENTE"
+    assert c.secoes == (2, 9)
+
+
+def test_titulo_no_topo_vence_tipo_citado_no_corpo() -> None:
+    corpo = "\n".join(f"cláusula {n}" for n in range(6))
+    texto = (
+        "Contrato de financiamento imobiliário\n"
+        f"{corpo}\nimóvel da matrícula 12.345 do Registro de Imóveis da comarca"
+    )
+    c = _classificar(texto)
+    assert c.tipo_codigo == "TD-CONTRATO-FINANCIAMENTO"
+    assert c.confianca == 0.8
+    assert any("outros tipos só casam mais abaixo" in f for f in c.justificativa)
+
+
+def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
+    c = _classificar("Escritura pública de doação\nImóvel sintético")
+    assert c.abstencao == AMBIGUO
+
+
+@pytest.mark.parametrize(
+    ("texto", "secoes"),
+    [
+        (
+            "Comprovante de arrecadação\nCódigo da receita 6015 Período de apuração 31/08/2025",
+            (13,),
+        ),
+        ("Documento de Arrecadação de Receitas Federais\n0190 IRPF carnê-leão", (8,)),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025 pago em 30/01/2026",
+            (8, 12),
+        ),
+        ("Documento de Arrecadação de Receitas Federais\nValor 4600,00", (8, 12, 13)),
+    ],
+)
+def test_codigo_de_receita_no_texto_sem_extracao(texto: str, secoes: tuple[int, ...]) -> None:
+    c = _classificar(texto)
+    assert c.tipo_codigo == "TD-DARF"
+    assert c.secoes == secoes
+
+
+def test_relacao_de_darfs_pelos_codigos_no_texto() -> None:
+    texto = "Relação de DARFs pagos\nCód 6015 PA 03/2025\nCód 6015 PA 08/2025"
+    assert _classificar(texto).secoes == (13,)
+
+
+@pytest.mark.parametrize(
+    ("texto", "nao_e"),
+    [
+        ("Demonstrativo de apuração do carnê-leão\nDedução IPTU pago pelo locador", "TD-IPTU"),
+        ("Contrato particular de doação\nO donatário recolherá o ITCMD devido", "TD-ITCMD-GARE"),
+        ("Demonstrativo de ganhos de capital\nPlataforma de criptoativos", "TD-POSICAO-CUSTODIA"),
+        ("Certidão de nascimento\nMatrícula 000000 01 55 2025", "TD-MATRICULA"),
+    ],
+)
+def test_mencao_no_corpo_nao_vira_tipo(texto: str, nao_e: str) -> None:
+    c = _classificar(texto)
+    assert c.tipo_codigo != nao_e
+    assert nao_e not in c.candidatos

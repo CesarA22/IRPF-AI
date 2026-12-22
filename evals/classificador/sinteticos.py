@@ -28,6 +28,8 @@ from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar, Valor
 from irpf_ai.pipelines.sinteticos import cnpj_sintetico
 
 CENARIOS = Path(__file__).with_name("cenarios.yaml")
+# Lote 2: escrito à parte, sem acesso às regras (desenvolvimento; pode ser olhado caso a caso).
+CENARIOS_LOTE2 = Path(__file__).with_name("cenarios_lote2.yaml")
 VARIANTES = ("limpo", "caixa", "capa")
 EMPRESAS = ("Lúmen Tecnologia Ltda. (sintética)", "Vértice Serviços Ltda. (sintética)",
             "Beta Participações Ltda. (sintética)", "Ômega Comércio Ltda. (sintética)")  # fmt: skip

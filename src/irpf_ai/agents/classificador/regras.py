@@ -20,6 +20,9 @@ from irpf_ai.agents.classificador.modelos import Evidencia
 
 REGRAS = Path(__file__).with_name("regras.yaml")
 _NAO_ALFANUMERICO = re.compile(r"[^A-Z0-9]+")
+# O pseudônimo (64 hex) vira só "CPF" antes de normalizar: não pode esticar as janelas de
+# distância dos padrões nem formar palavra por acaso.
+_TOKEN = re.compile(r"<cpf:[0-9a-f]{64}>")
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,7 @@ class RegraTipo:
 class Achado:
     evidencia: Evidencia
     secoes: tuple[int, ...] | None
+    ordem: int = 0  # índice, no cabeçalho, da linha onde o título começa (0 = a primeira)
 
 
 @dataclass(frozen=True)
@@ -131,7 +135,7 @@ def cabecalho(paginas: tuple[str, ...], limite: int) -> list[LinhaCabecalho]:
     linhas: list[LinhaCabecalho] = []
     for p, texto in enumerate(paginas, start=1):
         for n, bruta in enumerate(texto.splitlines(), start=1):
-            norm = normalizar(bruta)
+            norm = normalizar(_TOKEN.sub(" CPF ", bruta))
             if norm:
                 linhas.append(LinhaCabecalho(p, n, norm))
                 if len(linhas) == limite:
@@ -139,14 +143,15 @@ def cabecalho(paginas: tuple[str, ...], limite: int) -> list[LinhaCabecalho]:
     return linhas
 
 
-def _linha_do_offset(linhas: list[LinhaCabecalho], offset: int) -> LinhaCabecalho:
+def _linha_do_offset(linhas: list[LinhaCabecalho], offset: int) -> int:
+    """Índice, no cabeçalho, da linha que contém o offset do texto juntado."""
     inicio = 0
-    for linha in linhas:
+    for i, linha in enumerate(linhas):
         fim = inicio + len(linha.texto)
         if offset <= fim:
-            return linha
+            return i
         inicio = fim + 1  # o espaço da junção
-    return linhas[-1]
+    return len(linhas) - 1
 
 
 def candidatos(paginas: tuple[str, ...], regras: Regras | None = None) -> dict[str, Achado]:
@@ -167,8 +172,9 @@ def candidatos(paginas: tuple[str, ...], regras: Regras | None = None) -> dict[s
         for i, titulo in enumerate(tipo.titulos, start=1):
             m = titulo.padrao.search(junto)
             if m is not None:
-                onde = _linha_do_offset(linhas, m.start())
+                ordem = _linha_do_offset(linhas, m.start())
+                onde = linhas[ordem]
                 evidencia = Evidencia(onde.pagina, onde.linha, f"{tipo.codigo}/titulo-{i}")
-                achados[tipo.codigo] = Achado(evidencia, titulo.secoes)
+                achados[tipo.codigo] = Achado(evidencia, titulo.secoes, ordem)
                 break
     return achados

@@ -28,10 +28,20 @@ from irpf_ai.agents.classificador.modelos import (
     Taxonomia,
 )
 from irpf_ai.agents.classificador.regras import Achado, Regras
-from irpf_ai.agents.classificador.secoes import refinar
+from irpf_ai.agents.classificador.secoes import refinar, refinar_por_texto
 
 # Ordinal por camada na v0; a calibração vem das confirmações do consultor.
-CONFIANCA = {"extrator_ok": 0.95, "regra_titulo": 0.9, "extrator_revisao": 0.85}
+CONFIANCA = {
+    "extrator_ok": 0.95,
+    "regra_titulo": 0.9,
+    "extrator_revisao": 0.85,
+    "titulo_no_topo": 0.8,
+}
+# Desempate por posição: um tipo cujo título começa nas primeiras linhas do cabeçalho vence os
+# que só casam bem mais abaixo (o corpo cita outros documentos: a escritura cita a matrícula,
+# a certidão de matrícula cita a escritura). Na mesma região, continua a abstenção.
+TOPO = 3  # linhas do topo do cabeçalho
+FOLGA = 3  # linhas de distância mínima até o próximo candidato
 
 AMBIGUO = "mais de um tipo de documento casou: precisa revisão humana"
 SEM_REGRA = "nenhuma regra de título casou: precisa revisão humana"
@@ -61,6 +71,10 @@ class Classificador:
             ((codigo, achado),) = achados.items()
             return self._proposta(doc, codigo, "regra_titulo", achado)
         if achados:
+            topo = _no_topo(achados)
+            if topo is not None:
+                outros = sorted(set(achados) - {topo})
+                return self._proposta(doc, topo, "regra_titulo", achados[topo], abaixo=outros)
             return self._abstencao(doc, AMBIGUO, tuple(sorted(achados)))
         return self._abstencao(doc, SEM_REGRA, ())
 
@@ -70,6 +84,7 @@ class Classificador:
         codigo: str,
         camada: Camada,
         achado: Achado | None,
+        abaixo: list[str] | None = None,
     ) -> Classificacao:
         tipo = self._taxonomia.tipos[codigo]
         if not tipo.secoes:
@@ -86,10 +101,16 @@ class Classificador:
             )
         else:
             ok = False  # sem extração confiável, nada de refino por campo
-            confianca = CONFIANCA["regra_titulo"]
+            confianca = CONFIANCA["titulo_no_topo" if abaixo else "regra_titulo"]
         if achado is not None:
             e = achado.evidencia
             frases.append(f"Título pela regra {e.regra}, página {e.pagina}, linha {e.linha}.")
+        if abaixo:
+            frases.append(
+                "Título no topo do documento; outros tipos só casam mais abaixo, no corpo: "
+                + ", ".join(abaixo)
+                + "."
+            )
         frases.append("Seções pelo SUBSIDIA aprovado do tipo no Grafo 1.")
         secoes = tipo.secoes
         restritas = tuple(n for n in secoes if achado and achado.secoes and n in achado.secoes)
@@ -110,6 +131,10 @@ class Classificador:
             evidencias = (*evidencias, *(p.evidencia for p in papeis))
         if ok:
             secoes, motivos = refinar(codigo, secoes, doc.campos)
+            frases.extend(motivos)
+        else:
+            texto = regras_titulo.normalizar(" ".join(doc.paginas))
+            secoes, motivos = refinar_por_texto(codigo, secoes, texto)
             frases.extend(motivos)
         if tipo.pasta:
             frases.append("Pasta pelo TipoDocumento no Grafo 1.")
@@ -148,3 +173,12 @@ class Classificador:
             candidatos=candidatos,
             abstencao=motivo,
         )
+
+
+def _no_topo(achados: dict[str, Achado]) -> str | None:
+    """O tipo cujo título está no topo, se os demais só casam bem mais abaixo."""
+    ordem = sorted(achados.items(), key=lambda par: par[1].ordem)
+    (codigo, primeiro), (_, segundo) = ordem[0], ordem[1]
+    if primeiro.ordem < TOPO and segundo.ordem >= primeiro.ordem + FOLGA:
+        return codigo
+    return None
