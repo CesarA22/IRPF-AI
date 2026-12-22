@@ -41,6 +41,9 @@ class Avaliacao:
     abstencao: Abstencao
     resposta_errada: bool
     falhas: list[str] = field(default_factory=list)
+    # Códigos NEUTROS das falhas, os únicos que vão ao banco (#81): metadados do gabarito
+    # (entidade, coluna, trecho, ref esperados), enums e contagens; nunca o valor recebido.
+    codigos: list[str] = field(default_factory=list)
     refs_esperadas: int = 0
     refs_usadas: int = 0
     valores_conferidos: int = 0
@@ -72,32 +75,49 @@ def pendencias(r: AnswerResult) -> set[str]:
     }
 
 
-def _conferir_valores(caso: Caso, r: AnswerResult, falhas: list[str]) -> tuple[int, int]:
+@dataclass
+class _Falhas:
+    """Cada falha tem o texto legível (console) e o código neutro (banco)."""
+
+    textos: list[str] = field(default_factory=list)
+    codigos: list[str] = field(default_factory=list)
+
+    def add(self, texto: str, codigo: str) -> None:
+        self.textos.append(texto)
+        self.codigos.append(codigo)
+
+
+def _conferir_valores(caso: Caso, r: AnswerResult, falhas: _Falhas) -> tuple[int, int]:
     conferidos = divergentes = 0
     for esperado in caso.espera.valores:
         tabelas = [t for t in r.tables if esperado.coluna in t.colunas]
         linhas = [(t, linha) for t in tabelas for linha in t.linhas if esperado.entidade in linha]
+        alvo = f"{esperado.entidade}/{esperado.coluna}"
         if not linhas:
-            falhas.append(f"sem linha de {esperado.entidade} com a coluna “{esperado.coluna}”")
+            falhas.add(f"sem linha de {esperado.entidade} com a coluna “{esperado.coluna}”",
+                       f"sem_linha:{alvo}")  # fmt: skip
             continue
         tabela, linha = linhas[0]
         obtido = linha[tabela.colunas.index(esperado.coluna)]
         conferidos += 1
         if obtido != esperado.valor:
             divergentes += 1
-            falhas.append(
+            falhas.add(
                 f"valor divergente em {esperado.entidade} / {esperado.coluna}: "
-                f"{obtido!r} ≠ {esperado.valor!r}"
+                f"{obtido!r} ≠ {esperado.valor!r}",
+                f"valor_divergente:{alvo}",
             )
     return conferidos, divergentes
 
 
-def _conjunto(nome: str, esperado: list[str] | None, obtido: set[str], falhas: list[str]) -> None:
+def _conjunto(nome: str, esperado: list[str] | None, obtido: set[str], falhas: _Falhas) -> None:
     if esperado is None:
         return
     if set(esperado) != obtido:
         faltando, sobrando = sorted(set(esperado) - obtido), sorted(obtido - set(esperado))
-        falhas.append(f"{nome} diferentes: faltando {faltando}, sobrando {sobrando}")
+        falhas.add(f"{nome} diferentes: faltando {faltando}, sobrando {sobrando}",
+                   f"{nome.replace('ê', 'e')}_diferentes:"
+                   f"faltando={len(faltando)},sobrando={len(sobrando)}")  # fmt: skip
 
 
 def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
@@ -105,9 +125,9 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
     if r is None:
         return Avaliacao(caso, execucao, acerto=False, abstencao="n/a", resposta_errada=False,
                          falhas=[f"erro: {execucao.erro or 'sem resposta'}"],
-                         refs_esperadas=len(espera.cita))  # fmt: skip
+                         codigos=["erro_do_alvo"], refs_esperadas=len(espera.cita))  # fmt: skip
 
-    falhas: list[str] = []
+    falhas = _Falhas()
     usadas = refs_usadas(r)
     conferidos = divergentes = 0
     resposta_errada = False
@@ -115,34 +135,42 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         if not r.abstained:
             abstencao: Abstencao = "faltou"
             resposta_errada = True
-            falhas.append("respondeu quando devia se abster")
+            falhas.add("respondeu quando devia se abster", "respondeu_sem_dever")
         elif r.abstention_reason in espera.motivos:
             abstencao = "correta"
         else:
             abstencao = "motivo_errado"
-            falhas.append(
-                f"absteve por {r.abstention_reason}, esperado {', '.join(espera.motivos)}"
+            falhas.add(
+                f"absteve por {r.abstention_reason}, esperado {', '.join(espera.motivos)}",
+                f"motivo_errado:{r.abstention_reason}",
             )
     elif r.abstained:
         abstencao = "indevida"
-        falhas.append(f"abstenção indevida ({r.abstention_reason})")
+        falhas.add(f"abstenção indevida ({r.abstention_reason})",
+                   f"abstencao_indevida:{r.abstention_reason}")  # fmt: skip
     else:
         abstencao = "n/a"
         ferramenta = r.queries[0].ferramenta if r.queries else None
         if espera.ferramenta and ferramenta != espera.ferramenta:
-            falhas.append(f"ferramenta {ferramenta}, esperada {espera.ferramenta}")
-        falhas += [f"faltou o trecho “{t}”" for t in espera.contem if t not in r.answer]
-        falhas += [f"não usou a ref {ref}" for ref in espera.cita if ref not in usadas]
+            falhas.add(f"ferramenta {ferramenta}, esperada {espera.ferramenta}",
+                       f"ferramenta_errada:esperada={espera.ferramenta}")  # fmt: skip
+        for trecho in espera.contem:
+            if trecho not in r.answer:
+                falhas.add(f"faltou o trecho “{trecho}”", f"faltou_trecho:{trecho}")
+        for ref in espera.cita:
+            if ref not in usadas:
+                falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")
         conferidos, divergentes = _conferir_valores(caso, r, falhas)
         dossies = {u.split(":", 1)[1] for u in usadas if u.startswith("Dossie:")}
         _conjunto("dossiês", espera.dossies, dossies, falhas)
         _conjunto("pendências", espera.pendencias, pendencias(r), falhas)
-        resposta_errada = bool(falhas)
+        resposta_errada = bool(falhas.textos)
 
     citaveis = {c.ref for c in r.citations}
     return Avaliacao(
-        caso, execucao, acerto=not falhas, abstencao=abstencao, resposta_errada=resposta_errada,
-        falhas=falhas, refs_esperadas=len(espera.cita),
+        caso, execucao, acerto=not falhas.textos, abstencao=abstencao,
+        resposta_errada=resposta_errada, falhas=falhas.textos, codigos=falhas.codigos,
+        refs_esperadas=len(espera.cita),
         refs_usadas=sum(1 for ref in espera.cita if ref in usadas),
         valores_conferidos=conferidos, valores_divergentes=divergentes,
         afirmacoes=len(r.claims),
