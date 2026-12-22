@@ -195,16 +195,15 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     return _fora_dos_tokens(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
 
 
-_TOKEN_CPF = re.compile(r"<cpf:[0-9a-f]{64}>")
-
-
 def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:
     """Como `pseudonimizar_texto`, mas preserva o texto fora dos CPFs (sem NFKC).
 
-    Para texto de documento (OCR) que o Extrator ainda vai ler: `nº`, `1º` e `m²` ficam como
-    vieram. Se, depois da troca, a normalização ainda revelar um CPF válido (dígitos não ASCII,
-    por exemplo de largura total), a página inteira passa por `pseudonimizar_texto`: na
-    dúvida, perde formatação, nunca privacidade.
+    Para texto de documento (OCR), origem e metadados da ingestão (#5), que o Extrator ainda
+    vai ler: `nº`, `1º` e `m²` ficam como vieram. Duas passadas: a fronteira alfanumérica de
+    `_CPF` e, fora dos tokens já gerados, a fronteira só numérica (CPF encostado em letras,
+    como num nome de arquivo). Se, depois disso, a normalização ainda revelar um CPF válido
+    (dígitos não ASCII, por exemplo de largura total), o texto inteiro é normalizado e passa
+    pelas mesmas duas passadas: na dúvida, perde formatação, nunca privacidade.
     """
 
     def trocar(match: re.Match[str]) -> str:
@@ -213,12 +212,22 @@ def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:
             return valor
         return f"<cpf:{pseudonimizar_cpf(valor, chave)}>"
 
-    trocado = _CPF.sub(trocar, texto) if any(c.isdigit() for c in texto) else texto
+    def duas_passadas(valor: str) -> str:
+        if not any(c.isdigit() for c in valor):
+            return valor
+        valor = _CPF.sub(trocar, valor)
+        return _fora_dos_tokens(valor, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
+
+    trocado = duas_passadas(texto)
     if trocado.isascii():
         return trocado
-    restante = _ascii(_TOKEN_CPF.sub(" ", trocado))
-    if any(cpf_valido(m.group(0)) for m in _CPF.finditer(restante)):
-        return pseudonimizar_texto(texto, chave)
+    restante = _ascii(_TOKEN_PSEUDONIMO.sub(" ", trocado))
+    if any(
+        cpf_valido(m.group(0))
+        for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA)
+        for m in padrao.finditer(restante)
+    ):
+        return duas_passadas(_ascii(texto))
     return trocado
 
 

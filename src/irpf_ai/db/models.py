@@ -202,11 +202,12 @@ documentos = Table(
     Column("total_paginas", Integer, nullable=False),
     Column("recebido_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
     # Fila da extração (#91): o Extrator reserva os pendentes e marca o resultado.
-    Column("extracao_status", Text, nullable=False, server_default="pendente"),
+    # aguardando_grafo até o Neo4j confirmar o nó; só então pendente (o Extrator lê só estes).
+    Column("extracao_status", Text, nullable=False, server_default="aguardando_grafo"),
     Column("extracao_atualizada_em", DateTime(timezone=True)),
     UniqueConstraint("hash_sha256", name="uq_documentos_hash_sha256"),
     CheckConstraint(
-        "extracao_status IN ('pendente', 'em_andamento', 'concluida', 'erro')",
+        "extracao_status IN ('aguardando_grafo', 'pendente', 'em_andamento', 'concluida', 'erro')",
         name="extracao_status_valido",
     ),
     Index("ix_documentos_dossie_id", "dossie_id"),

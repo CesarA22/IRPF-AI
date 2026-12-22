@@ -13,18 +13,31 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.api.deps import get_app_settings, get_db, get_graph
 from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
-from irpf_ai.core.security import id_opaco, parece_documento, pseudonimizar_documento
-from irpf_ai.db.documentos import DocumentoEmOutroDossieError, NovoDocumento, Pagina, registrar
+from irpf_ai.core.security import (
+    cpf_valido,
+    id_opaco,
+    parece_documento,
+    pseudonimizar_cpf,
+    pseudonimizar_documento,
+)
+from irpf_ai.db.documentos import (
+    DocumentoEmOutroDossieError,
+    NovoDocumento,
+    Pagina,
+    descartar,
+    liberar_para_extracao,
+    registrar,
+)
 from irpf_ai.db.sanitizacao import sanitizar_json
 from irpf_ai.graph.client import GraphClient
-from irpf_ai.graph.documentos import integrar_documento
+from irpf_ai.graph.documentos import dossies_do_documento, integrar_documento
 
 log = get_logger(__name__)
 
@@ -81,6 +94,39 @@ router = APIRouter(
     dependencies=[Depends(exigir_token_ingestao)],
     responses={401: RESPOSTAS[401], 503: RESPOSTAS[503]},
 )
+
+
+def cpfs_numericos(valor: Any, chave: SecretStr | None) -> Any:
+    """CPF que chegou como NÚMERO nos metadados (planilha: `52998224725` ou `52998224725.0`)
+    vira o mesmo token `<cpf:...>` do texto. Só inteiros (ou floats integrais) de 9 a 11
+    dígitos, completados com zeros à esquerda, e com DV válido: medidas comuns ficam."""
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, int) or (isinstance(valor, float) and valor.is_integer()):
+        numero = int(valor)
+        if 10**8 <= numero < 10**11 and cpf_valido(digitos := f"{numero:011d}"):
+            return f"<cpf:{pseudonimizar_cpf(digitos, chave)}>"
+        return valor
+    if isinstance(valor, dict):
+        return {k: cpfs_numericos(v, chave) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [cpfs_numericos(v, chave) for v in valor]
+    return valor
+
+
+def _em_outro_dossie() -> ApiError:
+    return ApiError(
+        409, "documento_em_outro_dossie", "Este arquivo já foi recebido para outro dossiê."
+    )
+
+
+def _grafo_indisponivel() -> ApiError:
+    return ApiError(
+        503,
+        "grafo_indisponivel",
+        "O grafo não respondeu. Reenvie o mesmo documento (o reenvio é seguro).",
+        headers={"Retry-After": "30"},
+    )
 
 
 class PaginaIn(BaseModel):
@@ -213,21 +259,28 @@ async def receber_documento(
         origem=sanitizar_json(body.origem, sanitize),
         mime=body.mime,
         ano_calendario=body.ano_calendario,
-        metadados=sanitizar_json(body.metadados, sanitize),
+        metadados=sanitizar_json(cpfs_numericos(body.metadados, chave), sanitize),
         paginas=[
             Pagina(p.numero, sanitizar_json(p.texto, sanitize), p.confianca_ocr)
             for p in sorted(body.paginas, key=lambda p: p.numero)
         ],
     )
+    # Titularidade no grafo ANTES de gravar: a carga do #80 também liga Documento a Dossie,
+    # sem linha no Postgres. Documento de outro dossiê: 409, sem linha, pendência nem vínculo.
+    try:
+        dossies = await dossies_do_documento(graph, body.hash_sha256)
+    except Exception as exc:
+        log.error("documento_grafo_falhou", etapa="conferencia", exc_info=exc)
+        raise _grafo_indisponivel() from None
+    if any(dossie != body.dossie_id for dossie in dossies):
+        raise _em_outro_dossie()
     try:
         registro = await registrar(db, novo)
     except DocumentoEmOutroDossieError:
-        raise ApiError(
-            409, "documento_em_outro_dossie", "Este arquivo já foi recebido para outro dossiê."
-        ) from None
+        raise _em_outro_dossie() from None
     try:
         # Também no reenvio: refaz a escrita (MERGE) se o Neo4j tinha falhado da outra vez.
-        await integrar_documento(
+        integrado = await integrar_documento(
             graph,
             id=registro.id,
             hash_sha256=body.hash_sha256,
@@ -237,13 +290,15 @@ async def receber_documento(
             ano_calendario=registro.ano_calendario,
         )
     except Exception as exc:
-        log.error("documento_grafo_falhou", documento_id=registro.id, exc_info=exc)
-        raise ApiError(
-            503,
-            "grafo_indisponivel",
-            "Documento gravado, mas o grafo não respondeu. Reenvie o mesmo documento.",
-            headers={"Retry-After": "30"},
-        ) from None
+        log.error("documento_grafo_falhou", etapa="escrita", documento_id=registro.id, exc_info=exc)
+        raise _grafo_indisponivel() from None
+    if not integrado:
+        # Outro dossiê ganhou o documento entre a conferência e a escrita: nada fica.
+        if registro.novo:
+            await descartar(db, registro.id)
+        raise _em_outro_dossie()
+    # Só agora o Extrator (#91) o vê; reenvio de extração já feita não volta à fila.
+    await liberar_para_extracao(db, registro.id)
     log.info(
         "documento_recebido",
         documento_id=registro.id,

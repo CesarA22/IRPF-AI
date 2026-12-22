@@ -34,12 +34,16 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column(
-            "extracao_status", sa.Text(), server_default=sa.text("'pendente'"), nullable=False
+            "extracao_status",
+            sa.Text(),
+            server_default=sa.text("'aguardando_grafo'"),
+            nullable=False,
         ),
         sa.Column("extracao_atualizada_em", sa.DateTime(timezone=True), nullable=True),
         # op.f(): nome final, sem o prefixo repetido pela naming convention (#89).
         sa.CheckConstraint(
-            "extracao_status IN ('pendente', 'em_andamento', 'concluida', 'erro')",
+            "extracao_status IN "
+            "('aguardando_grafo', 'pendente', 'em_andamento', 'concluida', 'erro')",
             name=op.f("ck_documentos_extracao_status_valido"),
         ),
         sa.PrimaryKeyConstraint("id", name="pk_documentos"),

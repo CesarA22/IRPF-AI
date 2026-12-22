@@ -162,3 +162,49 @@ def test_pseudonimizar_documento_com_digitos_largos_cai_na_normalizacao() -> Non
 
     assert saida == pseudonimizar_texto(largo, chave)
     assert "<cpf:" in saida
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "informe52998224725.pdf",
+        "DOC529982247-25",
+        "529.982.247-25DE",
+        "DOC52998224725",
+        "Recibo 529.982.247-25 nº 1",
+    ],
+)
+def test_cpf_encostado_em_letras_tambem_vira_token(texto: str) -> None:
+    saida = pseudonimizar_documento(texto, SecretStr("c" * 32))
+
+    assert "52998224725" not in saida.replace(".", "").replace("-", "")
+    assert "<cpf:" in saida
+
+
+def test_tokens_cnpj_e_digitos_comuns_nao_mudam() -> None:
+    chave = SecretStr("c" * 32)
+    token = pseudonimizar_documento("529.982.247-25", chave)
+    texto = f"{token} CNPJ 11.222.333/0001-81 e 11222333000181, conta 12345678909X? não: 1234-5"
+
+    assert pseudonimizar_documento(texto, chave).startswith(
+        f"{token} CNPJ 11.222.333/0001-81 e 11222333000181"
+    )
+    assert pseudonimizar_documento(token, chave) == token  # já pseudonimizado: fica
+
+
+def test_cpf_numerico_nos_metadados_vira_o_mesmo_token() -> None:
+    from irpf_ai.api.routers.documents import cpfs_numericos
+
+    chave = SecretStr("c" * 32)
+    token = pseudonimizar_documento("529.982.247-25", chave)
+    metadados = {
+        "lista": [52998224725, 52998224725.0, {"cpf": 52998224725}],
+        "medidas": [2, 0.97, 48213, 2025, 123456789012, 52998224726, True],
+        "zeros": 1234567890,  # 012.345.678-90: DV válido com zero à esquerda
+    }
+
+    saida = cpfs_numericos(metadados, chave)
+
+    assert saida["lista"] == [token, token, {"cpf": token}]
+    assert saida["medidas"] == [2, 0.97, 48213, 2025, 123456789012, 52998224726, True]
+    assert saida["zeros"] == pseudonimizar_documento("012.345.678-90", chave)

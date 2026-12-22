@@ -31,8 +31,9 @@ token configurado, a resposta é `503 ingestao_indisponivel`.
 
 Campos fora da tabela são recusados com 422. Se aparecer um CPF no texto, na origem ou nos
 metadados (inclusive nas chaves), ele é trocado pelo pseudônimo (`<cpf:...>`, HMAC) **antes**
-de qualquer gravação; o resto do texto fica exatamente como veio. O caractere nulo (U+0000)
-é removido.
+de qualquer gravação: com ou sem pontuação, encostado em letras (`informe52998224725.pdf`) e
+também como número nos metadados (`52998224725` ou `52998224725.0`, como sai de planilha). O
+resto do texto fica exatamente como veio. O caractere nulo (U+0000) é removido.
 
 ## Respostas
 
@@ -41,24 +42,30 @@ de qualquer gravação; o resto do texto fica exatamente como veio. O caractere 
 | `202` | Primeiro envio deste hash | `{id, hash_sha256, dossie_id, paginas, status: "recebido"}` |
 | `200` | Reenvio do mesmo hash para o mesmo dossiê | O mesmo `id`, com `status: "existente"`. Nada é regravado. |
 | `401 token_invalido` | Token ausente ou errado | Erro padrão (`error.code`, `error.message`, `error.request_id`) |
-| `409 documento_em_outro_dossie` | O mesmo arquivo já veio para outro dossiê | Erro padrão. Nada é gravado. |
+| `409 documento_em_outro_dossie` | O mesmo arquivo já veio para outro dossiê, pela ingestão ou por uma carga do grafo | Erro padrão. Nada é gravado. |
 | `422` | Campo inválido; `paginas_demais` acima do teto | Erro padrão, com `details` |
 | `503 ingestao_indisponivel` | Ambiente sem `INGEST_TOKEN` | Erro padrão |
-| `503 grafo_indisponivel` | Texto gravado, mas o Neo4j não respondeu | Erro padrão, com `Retry-After: 30`. **Reenvie o mesmo documento**: o reenvio completa o grafo e devolve o mesmo `id`. |
+| `503 grafo_indisponivel` | O Neo4j não respondeu, antes de gravar (nada gravado) ou depois (texto gravado, ainda fora da fila de extração) | Erro padrão, com `Retry-After: 30`. **Reenvie o mesmo documento**: o reenvio completa o grafo e devolve o mesmo `id`. |
 
 Para o n8n, a regra de repetição é simples: reenviar é sempre seguro. Repita em `503` e em
 falha de rede, com espera; não repita em `401`, `409` nem `422`.
 
 ## O que acontece do lado da API
 
-1. O texto por página, a origem e os metadados (já pseudonimizados) vão para o Postgres
+1. O grafo é consultado primeiro: se o mesmo arquivo (hash) já está ligado a outro dossiê,
+   a resposta é 409 e nada é gravado.
+2. O texto por página, a origem e os metadados (já pseudonimizados) vão para o Postgres
    (`documentos` e `documento_paginas`) numa transação.
-2. No Neo4j (Grafo 2), o documento vira `(:Documento:Contribuinte {hash, id, mime, paginas,
+3. No Neo4j (Grafo 2), o documento vira `(:Documento:Contribuinte {hash, id, mime, paginas,
    status: 'recebido', ano_calendario})-[:INTEGRA]->(:Dossie:Contribuinte {id})`. O dossiê é
    criado se ainda não existir. O tipo do documento (`tipo_codigo`) fica para o Classificador.
-3. O log registra `documento_recebido` com id, dossiê, número de páginas e latência. Nenhum
+   Se o nó já existe no mesmo dossiê (carga do grafo), os dados dele ficam e a ingestão só
+   preenche o que falta.
+4. O log registra `documento_recebido` com id, dossiê, número de páginas e latência. Nenhum
    texto, origem ou metadado vai para o log.
-4. O documento entra na fila da extração com `extracao_status = 'pendente'`. O Extrator
+5. O documento nasce com `extracao_status = 'aguardando_grafo'` e só passa a `'pendente'`
+   (a fila da extração) depois que o grafo confirma o nó; um reenvio não devolve à fila uma
+   extração já em andamento ou concluída. O Extrator
    (#91) reserva os pendentes (`irpf_ai.db.documentos.reservar_pendentes`, com `FOR UPDATE
    SKIP LOCKED`), lê com `obter` e marca o resultado com `marcar_extracao`.
 

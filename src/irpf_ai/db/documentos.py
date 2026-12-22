@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -67,6 +67,7 @@ async def registrar(engine: AsyncEngine, doc: NovoDocumento) -> Registro:
                     ano_calendario=doc.ano_calendario,
                     metadados=doc.metadados,
                     total_paginas=len(doc.paginas),
+                    extracao_status="aguardando_grafo",
                 )
                 .on_conflict_do_nothing(index_elements=["hash_sha256"])
                 .returning(documentos.c.id)
@@ -114,9 +115,35 @@ async def registrar(engine: AsyncEngine, doc: NovoDocumento) -> Registro:
     )
 
 
+async def liberar_para_extracao(engine: AsyncEngine, documento_id: str) -> None:
+    """O grafo confirmou o nó: `aguardando_grafo` vira `pendente`. Qualquer outro estado
+    (uma extração já em andamento ou concluída, num reenvio) fica como está."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(documentos)
+            .where(
+                documentos.c.id == documento_id,
+                documentos.c.extracao_status == "aguardando_grafo",
+            )
+            .values(extracao_status="pendente", extracao_atualizada_em=func.now())
+        )
+
+
+async def descartar(engine: AsyncEngine, documento_id: str) -> None:
+    """Desfaz um registro que o grafo recusou (documento de outro dossiê, descoberto entre a
+    conferência e a escrita). Só se ainda não foi ao grafo; as páginas vão junto (cascade)."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            delete(documentos).where(
+                documentos.c.id == documento_id,
+                documentos.c.extracao_status == "aguardando_grafo",
+            )
+        )
+
+
 # ------------------------------------------------- leitura para o Extrator (#91)
 
-ExtracaoStatus = Literal["pendente", "em_andamento", "concluida", "erro"]
+ExtracaoStatus = Literal["aguardando_grafo", "pendente", "em_andamento", "concluida", "erro"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -144,32 +144,171 @@ def test_mesmo_arquivo_em_outro_dossie_e_409_sem_gravar(
 
 
 class _GrafoFora:
+    """Neo4j que cai: na conferência (antes de gravar) ou só na escrita (depois)."""
+
+    def __init__(self, *, na_leitura: bool) -> None:
+        self.na_leitura = na_leitura
+
+    async def read(self, *args: Any, **kwargs: Any) -> list[Any]:
+        if self.na_leitura:
+            raise ConnectionError("neo4j fora")
+        return []
+
     async def write(self, *args: Any, **kwargs: Any) -> list[Any]:
         raise ConnectionError("neo4j fora")
 
 
-def test_grafo_fora_da_503_e_o_reenvio_completa_com_o_mesmo_id(
+def _status(settings: Settings) -> list[Any]:
+    return postgres_sql(settings, "SELECT id, extracao_status FROM documentos")
+
+
+def test_grafo_fora_na_conferencia_da_503_sem_gravar_nada(
     app: FastAPI, client: TestClient, postgres_isolado: Settings, grafo: Any, ids: dict[str, str]
 ) -> None:
-    app.dependency_overrides[get_graph] = lambda: _GrafoFora()
+    app.dependency_overrides[get_graph] = lambda: _GrafoFora(na_leitura=True)
     falhou = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
     app.dependency_overrides.clear()
 
     assert falhou.status_code == 503
     assert falhou.json()["error"]["code"] == "grafo_indisponivel"
+    assert _status(postgres_isolado) == []
+
+
+def test_grafo_fora_na_escrita_espera_o_grafo_e_o_reenvio_completa(
+    app: FastAPI, client: TestClient, postgres_isolado: Settings, grafo: Any, ids: dict[str, str]
+) -> None:
+    import asyncio
+
+    from irpf_ai.db.documentos import marcar_extracao, reservar_pendentes
+    from irpf_ai.db.engine import create_db_engine
+
+    async def no_banco(acao: str, documento_id: str = "") -> Any:
+        engine = create_db_engine(postgres_isolado)
+        try:
+            if acao == "reservar":
+                return await reservar_pendentes(engine, limite=10)
+            return await marcar_extracao(engine, documento_id, "concluida")
+        finally:
+            await engine.dispose()
+
+    app.dependency_overrides[get_graph] = lambda: _GrafoFora(na_leitura=False)
+    falhou = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+    app.dependency_overrides.clear()
+
+    assert falhou.status_code == 503
     assert falhou.headers["retry-after"] == "30"
-    [(documento_id,)] = postgres_sql(postgres_isolado, "SELECT id FROM documentos")
+    [(documento_id, status)] = _status(postgres_isolado)
+    assert status == "aguardando_grafo"
+    assert asyncio.run(no_banco("reservar")) == []  # o Extrator ainda não o vê
 
     reenvio = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
 
     assert reenvio.status_code == 200
     assert reenvio.json()["id"] == documento_id
+    assert _status(postgres_isolado) == [(documento_id, "pendente")]
     registros, _, _ = grafo.execute_query(
         "MATCH (doc:Documento {hash: $hash})-[:INTEGRA]->(:Dossie {id: $dossie}) "
         "RETURN doc.id AS id",
         ids,
     )
     assert [r["id"] for r in registros] == [documento_id]
+    # Extração concluída: um reenvio não a devolve à fila.
+    asyncio.run(no_banco("marcar", documento_id))
+    client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+    assert _status(postgres_isolado) == [(documento_id, "concluida")]
+
+
+@pytest.mark.parametrize("dossie_antigo", ["SINT-CT-901", "CT-OUTRO"], ids=["sintetico", "real"])
+def test_documento_da_carga_ligado_a_outro_dossie_e_409_sem_nada_novo(
+    client: TestClient,
+    postgres_isolado: Settings,
+    grafo: Any,
+    ids: dict[str, str],
+    dossie_antigo: str,
+) -> None:
+    """O #80 cria Documento com INTEGRA sem linha no Postgres: a titularidade vem do grafo."""
+    grafo.execute_query(
+        "CREATE (:Documento:Contribuinte {hash: $hash, tipo_codigo: 'TD-INFORME'})"
+        "-[:INTEGRA]->(:Dossie:Contribuinte {id: $antigo})",
+        {"hash": ids["hash"], "antigo": dossie_antigo},
+    )
+    try:
+        resposta = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+
+        assert resposta.status_code == 409
+        assert resposta.json()["error"]["code"] == "documento_em_outro_dossie"
+        assert _status(postgres_isolado) == []
+        registros, _, _ = grafo.execute_query(
+            "MATCH (doc:Documento {hash: $hash})-[r:INTEGRA]->(d:Dossie) "
+            "RETURN collect(d.id) AS dossies, doc.id AS id",
+            ids,
+        )
+        assert [(r["dossies"], r["id"]) for r in registros] == [([dossie_antigo], None)]
+    finally:
+        grafo.execute_query("MATCH (d:Dossie {id: $id}) DETACH DELETE d", {"id": dossie_antigo})
+
+
+def test_documento_da_carga_no_mesmo_dossie_preserva_e_completa(
+    client: TestClient, grafo: Any, ids: dict[str, str]
+) -> None:
+    grafo.execute_query(
+        "CREATE (:Documento:Contribuinte {hash: $hash, tipo_codigo: 'TD-INFORME', "
+        "status: 'da_carga'})-[:INTEGRA]->(:Dossie:Contribuinte {id: $dossie, status: 'aberto'})",
+        ids,
+    )
+
+    resposta = client.post("/v1/documents", json=_documento(ids), headers=AUTH)
+
+    assert resposta.status_code == 202
+    registros, _, _ = grafo.execute_query(
+        "MATCH (doc:Documento {hash: $hash})-[r:INTEGRA]->(d:Dossie {id: $dossie}) "
+        "RETURN doc.id AS id, doc.tipo_codigo AS tipo, doc.status AS status, doc.mime AS mime, "
+        "d.status AS status_dossie, count(r) AS n",
+        ids,
+    )
+    assert [dict(r) for r in registros] == [
+        {
+            "id": resposta.json()["id"],  # preenchido: o #80 não grava id
+            "tipo": "TD-INFORME",  # dados da carga preservados
+            "status": "da_carga",
+            "mime": "application/pdf",
+            "status_dossie": "aberto",
+            "n": 1,
+        }
+    ]
+
+
+def test_cpf_numerico_ou_encostado_em_letras_tambem_sai(
+    client: TestClient, postgres_isolado: Settings, grafo: Any, ids: dict[str, str]
+) -> None:
+    corpo = _documento(
+        ids,
+        origem=f"drive/informe{CPF_DIGITOS}.pdf",
+        metadados={
+            f"DOC{CPF_DIGITOS}": "chave com CPF colado",
+            "linhas": [{"cpf": int(CPF_DIGITOS)}, {"cpf": float(CPF_DIGITOS)}, {"cpf": 2025}],
+            "medidas": {"paginas": 2, "bytes": 48213, "taxa": 0.97, "grande": 123456789012},
+        },
+        paginas=[{"numero": 1, "texto": "Recibo nº 1, DOC529982247-25, área 10m²"}],
+    )
+
+    assert client.post("/v1/documents", json=corpo, headers=AUTH).status_code == 202
+
+    [(origem, metadados)] = postgres_sql(
+        postgres_isolado, "SELECT origem, metadados::text FROM documentos"
+    )
+    [(texto,)] = postgres_sql(postgres_isolado, "SELECT texto FROM documento_paginas")
+    tudo = f"{origem} {metadados} {texto}"
+    assert CPF_DIGITOS not in tudo
+    assert "529982247-25" not in tudo
+    assert origem.startswith("drive/informe<cpf:")
+    dados = json.loads(metadados)
+    assert [linha["cpf"] for linha in dados["linhas"]][:2] == [dados["linhas"][0]["cpf"]] * 2
+    assert dados["linhas"][0]["cpf"].startswith("<cpf:")
+    assert dados["linhas"][2]["cpf"] == 2025
+    assert dados["medidas"] == {"paginas": 2, "bytes": 48213, "taxa": 0.97, "grande": 123456789012}
+    assert texto.startswith("Recibo nº 1, DOC<cpf:")
+    assert texto.endswith(", área 10m²")
 
 
 def test_extrator_le_o_documento_e_reserva_os_pendentes_sem_repetir(
