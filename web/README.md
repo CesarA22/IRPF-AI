@@ -34,6 +34,13 @@ Login do mock: usuário `consultor`, senha `irpf-demo`. Essas credenciais só ex
 **Com uma API de verdade**, aponte `API_INTERNAL_URL` para ela. A URL vem sempre do ambiente: nunca
 escreva endereço de deploy em arquivo versionado.
 
+### Variáveis de ambiente
+
+| Variável             | Para quê                                                             | Padrão |
+| -------------------- | -------------------------------------------------------------------- | ------ |
+| `API_INTERNAL_URL`   | Endereço da API na rede privada, sem barra no fim                    | nenhum |
+| `TRUSTED_PROXY_HOPS` | Quantos proxies confiáveis há na frente do web (ver "IP do cliente") | `1`    |
+
 ## Scripts
 
 | Comando          | O que faz                                                                         |
@@ -88,6 +95,20 @@ e2e/                   Playwright: fluxos e capturas
   `v1/compartilhados` saem pelo domínio do web, e só os headers de uma lista fechada atravessam. O corpo
   é repassado em stream, para o SSE do `/v1/chat` chegar evento a evento. É um route handler, e não um
   `rewrites()`, porque a compressão do Next segura a resposta repassada por rewrite (medido).
+- **Cookies:** de cookie, o repasse leva à API só o `irpf_sessao`, e devolve ao navegador só o
+  `Set-Cookie` dele.
+- **Cache:** toda resposta do repasse sai com `Cache-Control`. Vale o da API; se ela não mandar, o
+  repasse responde `no-store`.
+- **IP do cliente:** a API limita tentativas de login por IP, então o repasse precisa dizer o IP certo.
+  Ele manda um `X-Forwarded-For` de um valor só: o que o proxy confiável acrescentou, contando da
+  direita (`TRUSTED_PROXY_HOPS`). O que o cliente escrever no header é descartado.
+  **No primeiro deploy de cada ambiente, confira**, logo depois de subir e antes de liberar o acesso:
+  faça uma requisição comum a `/api/v1/sessao` (sem mandar esse header) e olhe o log do web. Sem
+  aviso, o padrão está certo. Se aparecer `X-Forwarded-For chegou com N valores e TRUSTED_PROXY_HOPS
+é 1`, ajuste a variável para N. O aviso sai uma vez por tamanho de cadeia, por processo, e mais
+  tarde pode vir de um cliente atrás de proxy próprio: por isso a conferência é logo no início.
+  Valor menor que o real faz todos os usuários parecerem um IP só (um erro de senha bloqueia todos);
+  valor maior que o real aceita IP escrito pelo cliente.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
