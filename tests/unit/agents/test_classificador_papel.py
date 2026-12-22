@@ -239,3 +239,57 @@ def test_rotulos_de_identificacao_da_mesma_parte_continuam_o_campo() -> None:
     assert _aluguel("Locatária: Empresa Sintética", f"CNPJ/MF: {CNPJ_OK}") == (3, 9)
     assert _aluguel(f"Locatária: Empresa Sintética, inscrita no CNPJ: {CNPJ_OK}") == (3, 9)
     assert _aluguel("Locatário: Fulano Sintético", f"CPF: {tk(OUTRO)}") == (4, 9)
+
+
+# ---------------------------------------------------------------- #123: rótulos de terceiros
+
+
+def test_terceiro_na_linha_seguinte_nao_decide_o_locatario_nao_informado() -> None:
+    # Sem identificação do locatário, ficam (3, 4, 9): nunca uma só, por rótulo de terceiro.
+    assert _aluguel("Locatário: não informado", f"Fiador — {tk(OUTRO)}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Fiador {tk(OUTRO)}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Administradora - CNPJ {CNPJ_OK}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Imobiliária Sintética CNPJ {CNPJ_OK}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel("Locatário: não informado", f"{tk(OUTRO)}, brasileiro") == (3, 4, 9)
+
+
+def test_campo_de_terceiro_com_o_nome_da_contraparte_nao_e_o_da_contraparte() -> None:
+    assert _aluguel("Locatário: não informado", f"Representante do locatário: {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel(f"Procurador da locatária: Escritório Sintético, CNPJ {CNPJ_OK}") == (3, 4, 9)
+
+
+def test_terceiro_no_mesmo_campo_corta_o_valor_da_contraparte() -> None:
+    assert _aluguel(f"Locatário: não informado - Administradora Sintética CNPJ {CNPJ_OK}") == (
+        3,
+        4,
+        9,
+    )
+    # o que vem antes do terceiro continua valendo
+    assert _aluguel(f"Locatário: {tk(OUTRO)} - fiador: Empresa Sintética CNPJ {CNPJ_OK}") == (4, 9)
+
+
+def test_membro_com_rotulo_de_terceiro_nao_tem_papel() -> None:
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Representante do locador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: {tk(OUTRO)}   Fiador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: Empresa Sintética Fiador {tk(TITULAR)}") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"Procurador do doador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"{tk(TITULAR)}, na qualidade de procurador") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"FIADOR:\n{tk(TITULAR)}, brasileiro") == []
+    texto = "Contrato de doação\n" + f"Procurador do doador: {tk(TITULAR)}"
+    assert _classificar(texto).secoes == (5, 10)  # sem papel: o SUBSIDIA inteiro
+
+
+def test_parte_com_terceiro_depois_continua_com_o_papel() -> None:
+    texto = f"Doador: {tk(TITULAR)}, representado por seu procurador {tk(OUTRO)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["doador"]
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: {tk(TITULAR)}   Fiador: {tk(OUTRO)}") == [
+        "locador"
+    ]

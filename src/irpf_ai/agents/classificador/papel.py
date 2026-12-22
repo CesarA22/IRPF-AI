@@ -18,11 +18,21 @@ Para cada ocorrência de um membro, o rótulo do papel vem do primeiro lugar ond
 Um rótulo depois de "doravante denominado" (ou "denominada", "designado", "chamado", "na
 qualidade de", "na condição de") qualifica a parte de ANTES dele: só vale no passo 2.
 
+Rótulo de TERCEIRO (fiador, avalista, procurador, representante, administradora, imobiliária,
+corretor, testemunha, interveniente, anuente; #123) conta como rótulo nos três passos, mas
+não dá papel: o membro com esse rótulo fica sem papel. "Representante do locador" e
+"procurador do doador" são rótulos de terceiro, não do locador nem do doador.
+
 A contraparte (por exemplo, o locatário no informe de aluguéis) é lida só no CAMPO dela:
 - do rótulo ("Locatário:") até o próximo rótulo de campo na linha;
-- se o campo não traz identificador, a linha seguinte o continua, desde que não abra outro
-  campo ("CNPJ ..." continua; "Administradora:" ou "Fiador:" não);
+- o campo termina no primeiro rótulo de terceiro, com ou sem dois-pontos ("Locatário: não
+  informado - Administradora X, CNPJ ..." não decide nada), e campo cujo rótulo é de
+  terceiro ("Representante do locatário:") não é o da contraparte;
+- se o campo não traz identificador nem diz que ele falta ("não informado"), a linha
+  seguinte o continua, desde que não abra outro campo ("CNPJ ..." continua; "Administradora:"
+  ou "Fiador — X" não);
 - CNPJ só conta com dígito verificador válido.
+Sem identificação da contraparte, ficam todas as seções do papel: nunca uma só por chute.
 
 Membros em papéis diferentes (por exemplo, uma doação entre titular e dependente) somam as
 seções dos papéis. O resultado diz só o papel, a página e a linha: nunca o texto.
@@ -52,6 +62,18 @@ _MARCA = re.compile(r"(?<![<\w])([^\W\d_][^\W\d_ /.]*(?:[ /.]+[^\W\d_]+)*)\s*:")
 _IDENTIFICADOR = re.compile(
     r"(?:(?:INSCRIT[OA]S?|PORTADOR(?:A|ES|AS)?) (?:NO|DO|SOB O) )?(?:CPF|CNPJ)(?: (?:CPF|CNPJ|MF))*"
 )
+# Rótulo de terceiro (#123). Vale no texto normalizado e no bruto (sem distinguir caixa).
+_TERMOS_DE_TERCEIRO = (
+    r"FIADOR(?:A|ES|AS)?|AVALISTAS?|PROCURADOR(?:A|ES|AS)?|REPRESENTANTES?|"
+    r"ADMINISTRADOR(?:A|ES|AS)?|IMOBILI[AÁ]RIAS?|CORRETOR(?:A|ES|AS)?|TESTEMUNHAS?|"
+    r"INTERVENIENTES?|ANUENTES?"
+)
+_TERCEIRO = re.compile(rf"\b(?:{_TERMOS_DE_TERCEIRO})\b", re.IGNORECASE)
+# "REPRESENTANTE DO" antes de um rótulo de papel: o rótulo inteiro é do terceiro.
+_DE_TERCEIRO = re.compile(rf"\b(?:{_TERMOS_DE_TERCEIRO})(?: LEGAL)? D[AEO]S?\s*$")
+# Campo que diz que a contraparte não está identificada: a linha de baixo não o continua.
+_AUSENTE = re.compile(r"\b(?:N[AÃ]O|SEM|NENHUM[AO]?)\b", re.IGNORECASE)
+TERCEIRO = "<terceiro>"  # nome reservado: nunca é papel do regras.yaml
 
 
 @dataclass(frozen=True)
@@ -78,13 +100,16 @@ def _linhas(paginas: tuple[str, ...]) -> list[_Linha]:
 
 
 def _rotulos(regra: RegraTipo, trecho: str) -> list[tuple[int, str, bool]]:
-    """(posição, papel, qualifica_a_parte_anterior) de cada rótulo no trecho normalizado."""
+    """(posição, papel, qualifica_a_parte_anterior) de cada rótulo no trecho normalizado. O
+    rótulo de terceiro entra com o nome ``TERCEIRO``."""
     norm = normalizar(trecho)
-    return sorted(
-        (m.start(), p.nome, bool(_PARA_TRAS.search(norm[: m.start()])))
+    achados = [
+        (m.start(), TERCEIRO if _DE_TERCEIRO.search(norm[: m.start()]) else p.nome)
         for p in regra.papeis
         for m in p.rotulos.finditer(norm)
-    )
+    ]
+    achados += [(m.start(), TERCEIRO) for m in _TERCEIRO.finditer(norm)]
+    return sorted((pos, nome, bool(_PARA_TRAS.search(norm[:pos]))) for pos, nome in set(achados))
 
 
 def _antes(regra: RegraTipo, trecho: str) -> str | None:
@@ -104,11 +129,12 @@ def _em_aberto(regra: RegraTipo, linha_anterior: str) -> str | None:
     tokens = list(TOKEN.finditer(linha_anterior))
     norm = normalizar(linha_anterior[tokens[-1].end() :] if tokens else linha_anterior)
     abertos = [
-        (m.end(), p.nome)
+        (m.end(), TERCEIRO if _DE_TERCEIRO.search(norm[: m.start()]) else p.nome)
         for p in regra.papeis
         for m in p.rotulos.finditer(norm)
         if not _PARA_TRAS.search(norm[: m.start()])
     ]
+    abertos += [(m.end(), TERCEIRO) for m in _TERCEIRO.finditer(norm)]
     if not abertos:
         return None
     fim, nome = max(abertos)
@@ -139,6 +165,12 @@ def _identificadores(valor: str, membros: frozenset[str]) -> tuple[bool, bool]:
     return pf, pj
 
 
+def _ate_terceiro(valor: str) -> tuple[str, bool]:
+    """O valor até o primeiro rótulo de terceiro, e se ele foi cortado ali."""
+    m = _TERCEIRO.search(valor)
+    return (valor, False) if m is None else (valor[: m.start()], True)
+
+
 def _contraparte(c: Contraparte, linhas: list[_Linha], membros: frozenset[str]) -> set[int]:
     """Seções que a outra parte decide, lidas só no campo dela: pf se ela tem pseudônimo de
     CPF de fora do dossiê, pj se tem CNPJ válido."""
@@ -149,13 +181,22 @@ def _contraparte(c: Contraparte, linhas: list[_Linha], membros: frozenset[str]) 
             sozinho = rotulo is None and c.rotulos.fullmatch(normalizar(valor)) is not None
             if not sozinho and (rotulo is None or not c.rotulos.search(rotulo)):
                 continue
+            if rotulo is not None and _TERCEIRO.search(rotulo):
+                continue  # "Representante do locatário:" é campo do terceiro
             if sozinho:
                 valor = ""
-            ultimo = k == len(campos) - 1
-            if ultimo and not any(_identificadores(valor, membros)) and i + 1 < len(linhas):
+            valor, cortado = _ate_terceiro(valor)
+            continua = (
+                k == len(campos) - 1
+                and not cortado
+                and not _AUSENTE.search(valor)
+                and not any(_identificadores(valor, membros))
+                and i + 1 < len(linhas)
+            )
+            if continua:
                 seguinte = _campos(linhas[i + 1].texto)
                 if seguinte and seguinte[0][0] is None:  # continua o campo, sem abrir outro
-                    valor = f"{valor} {seguinte[0][1]}"
+                    valor = f"{valor} {_ate_terceiro(seguinte[0][1])[0]}"
             pf, pj = _identificadores(valor, membros)
             if pf:
                 secoes.update(c.pf)
@@ -185,8 +226,8 @@ def detectar(
                 nome = _depois(regra, linha.texto[m.end() : fim])
             if nome is None and j == 0 and not normalizar(linha.texto[: m.start()]) and i > 0:
                 nome = _em_aberto(regra, linhas[i - 1].texto)
-            if nome is None or nome in achados:
-                continue
+            if nome is None or nome == TERCEIRO or nome in achados:
+                continue  # sem rótulo, rótulo de terceiro ou papel já achado
             papel = por_nome[nome]
             secoes = set(papel.secoes)
             if papel.contraparte is not None:
