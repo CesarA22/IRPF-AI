@@ -23,9 +23,13 @@ TOKEN_CPF = re.compile(r"<cpf:([0-9a-f]{64})>")
 # "0,50") nem encostado numa letra ("7S0,00" não vira "0,00"). O sinal pode vir antes do "R$"
 # ("-R$ 18.000,50") ou colado no número.
 _VALOR_FINAL = re.compile(rf"(?<![\dA-Za-z.,])(-)?\s*(?:R\$\s*)?({DINHEIRO})\s*$")
-# Token com cara de dinheiro (dígitos e ",dd"), solto à esquerda: com letra misturada aos
-# dígitos ("7S0,00", "1.2O5,25", "750,0O"), é OCR corrompido e nunca é número.
-_TOKEN_MONETARIO = re.compile(r"(?<![^\s:$(])([0-9A-Za-z.\-]*),([0-9A-Za-z]{1,2})(?![0-9A-Za-z])")
+# Vírgula decimal: o que vem depois dela num valor (dois caracteres, dígitos ou não).
+_DECIMAIS = re.compile(r",([0-9A-Za-z]{1,2})(?![0-9A-Za-z])")
+_PEDACO_FINAL = re.compile(r"[0-9A-Za-z]+$")
+# Letras que o OCR troca por dígito. Sozinha, numa posição de grupo, uma delas conta como
+# grupo ("Z 932,93" é "2 932,93" ilegível). Duas ou mais letras sem dígito ("DI", "BB") são
+# palavra do rótulo e encerram o trecho; um só dígito trocado nunca produz isso.
+PARECIDAS_COM_DIGITO = frozenset("OoQDIlZzSsGgBbTA")
 # O agrupamento por espaço pega sempre o maior número bem formado mais à esquerda. Ele só é
 # inequívoco se começa solto (início, espaço, "R$" ou o ":" que fecha o rótulo): "fonte 18 000,50"
 # e "fonte:18 000,50" são 18.000,50, e "1.025/69 1 234,56" é 1.234,56; em "1.025/69 100 000,00"
@@ -90,12 +94,38 @@ class ValorIlegivelError(ValueError):
     """Token com cara de dinheiro e letra misturada aos dígitos (OCR corrompido)."""
 
 
+def _grupo(pedaco: str) -> bool:
+    return any(c.isdigit() for c in pedaco) or (len(pedaco) == 1 and pedaco in PARECIDAS_COM_DIGITO)
+
+
+def grupos_antes_da_virgula(texto: str, virgula: int) -> list[str]:
+    """O MAIOR trecho contíguo de grupos antes da vírgula decimal, da esquerda para a direita.
+
+    Grupo: pedaço alfanumérico inteiro (não um pedaço de palavra) com dígito, ou uma letra só
+    parecida com dígito. Entre dois grupos, um separador de milhar: ponto ou espaço (o espaço
+    fino e o NBSP já chegam como espaço)."""
+    grupos: list[str] = []
+    fim = virgula
+    while (m := _PEDACO_FINAL.search(texto, 0, fim)) is not None:
+        inicio = m.start()
+        if (inicio > 0 and texto[inicio - 1].isalnum()) or not _grupo(m.group(0)):
+            break  # pedaço de palavra ("aplicação" → "o") ou palavra do rótulo
+        grupos.append(m.group(0))
+        if inicio == 0 or texto[inicio - 1] not in " .":
+            break
+        fim = inicio - 1
+    return grupos[::-1]
+
+
 def corrompido(texto: str) -> bool:
-    """Há token com cara de dinheiro e letra misturada aos dígitos? Então o token inteiro é
-    ilegível: o chamador manda à revisão, sem campo, e nunca aproveita um sufixo."""
-    for m in _TOKEN_MONETARIO.finditer(texto):
-        inteiro, decimais = m.groups()
-        if any(c.isdigit() for c in inteiro) and any(c.isalpha() for c in inteiro + decimais):
+    """Algum valor da linha tem letra em qualquer grupo do trecho antes da vírgula decimal ou
+    nos decimais ("7S0,00", "1.2O5,25", "2O 932,93", "1 2O0 000,00", "750,0O")? Então o valor
+    INTEIRO é ilegível: o chamador manda à revisão, sem campo, e nunca devolve só os grupos
+    finais."""
+    for m in _DECIMAIS.finditer(texto):
+        trecho = "".join(grupos_antes_da_virgula(texto, m.start())) + m.group(1)
+        tem_grupo = trecho != m.group(1)
+        if tem_grupo and any(c.isdigit() for c in trecho) and any(c.isalpha() for c in trecho):
             return True
     return False
 

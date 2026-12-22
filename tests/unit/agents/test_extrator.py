@@ -5,10 +5,12 @@ O texto chega como a ingestão (#5) entrega: CPF válido já trocado por ``<cpf:
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from pydantic import SecretStr
 
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.modelos import (
@@ -18,9 +20,12 @@ from irpf_ai.agents.extrator.modelos import (
     Extracao,
     PaginaEntrada,
 )
+from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.pipelines.documentos_sinteticos import DocSintetico, brl, lote
 from irpf_ai.pipelines.sinteticos import cnpj_sintetico
 
 TOKEN = "<cpf:" + "ab" * 32 + ">"
+CHAVE_PROPRIEDADE = SecretStr("chave-de-teste-do-extrator-" + "y" * 32)
 CNPJ = cnpj_sintetico("teste-extrator")
 CNPJ_FMT = f"{CNPJ[:2]}.{CNPJ[2:5]}.{CNPJ[5:8]}/{CNPJ[8:12]}-{CNPJ[12:]}"
 
@@ -617,10 +622,10 @@ def test_financeiro_colunas_invertidas_sao_mapeadas_pela_data() -> None:  # 3
 def _financeiro_duas_paginas(total_exclusivos: str | None) -> DocumentoEntrada:
     p1 = (
         _financeiro()
-        .replace("Rendimento líquido de aplicações financeiras 4.250,00", "Fundo A 300,00")
+        .replace("Rendimento líquido de aplicações financeiras 4.250,00", "Fundo Alfa 300,00")
         .replace(_IRRF_LINHA, "")
     )
-    p2 = "\n".join(["Fundo B 100,00", *([total_exclusivos] if total_exclusivos else [])])
+    p2 = "\n".join(["Fundo Beta 100,00", *([total_exclusivos] if total_exclusivos else [])])
     return DocumentoEntrada("doc-1", "h" * 64, [PaginaEntrada(1, p1, None), PaginaEntrada(2, p2, 0.65)],
                             2025)  # fmt: skip
 
@@ -816,3 +821,107 @@ def test_financeiro_itens_numerados_nos_quadros_2_e_3_e_quarto_quadro_fora() -> 
     assert ext.valor("rendimentos_isentos") == Decimal("500.00")
     assert ext.valor("rendimentos_exclusivos") == Decimal("4250.00")  # o quarto quadro não soma
     assert ext.valor("irrf") == Decimal("750.00")
+
+
+# ------------------------------------ rodada 4 (dirigida): milhar com OCR corrompido
+
+_OCR = {"0": "O", "1": "l", "2": "Z", "3": "B", "4": "A", "5": "S", "6": "G", "7": "T",
+        "8": "B", "9": "g"}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("linha", "corrompida"),
+    [
+        ("Rendimento líquido de aplicações financeiras 4.250,00",
+         "Rendimento líquido de aplicações financeiras 2O 932,93"),
+        (_IRRF_LINHA, "Imposto de renda retido na fonte R$ 1O 000,00"),
+        (_IRRF_LINHA, "Imposto de renda retido na fonte 1 2O0 000,00"),
+        (_CDB, "CDB 40.000,00 Z 932,93"),
+    ],
+)  # fmt: skip
+def test_grupo_de_milhar_corrompido_antes_do_espaco_vai_para_revisao(
+    linha: str, corrompida: str
+) -> None:
+    ext = extrair(_doc([_financeiro().replace(linha, corrompida)], ocr=0.98))
+    assert ext.status == "revisao"
+    assert any("valor ilegível" in m for m in ext.motivos), ext.motivos
+    pj = "\n".join(_informe(irrf="R$ 4O 765,13"))
+    ext = extrair(_doc([pj], ocr=0.98))
+    assert ext.status == "revisao"
+    assert "imposto_retido" not in ext.campos
+
+
+@pytest.mark.parametrize("valor", ["20 932,93", "20.932,93", "R$ 20 932,93"])
+def test_controles_de_milhar_valido_e_rotulos_continuam_lidos(valor: str) -> None:
+    ext = extrair(
+        _doc([_financeiro().replace(_IRRF_LINHA, f"Imposto de renda retido na fonte {valor}")])
+    )
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("irrf") == Decimal("20932.93")
+    produtos = (
+        _financeiro()
+        .replace("Produto Saldo", "Produto Saldo")
+        .replace(_CDB, "Fundo DI 40 000,00 45 000,00")
+    )
+    ext = extrair(_doc([produtos]))
+    assert ext.status == "ok", ext.motivos  # "DI" é nome de produto, não grupo de milhar
+    assert ext.valor("saldo:fundo_di:atual") == Decimal("45000.00")
+    assert extrair(_doc([_darf()])).status == "ok"  # "DL - 1.025/69" continua rótulo
+
+
+def _entrada(doc: DocSintetico, paginas: list[list[str]]) -> DocumentoEntrada:
+    return DocumentoEntrada(
+        doc.nome, "h" * 64,
+        [PaginaEntrada(n, pseudonimizar_texto("\n".join(p), CHAVE_PROPRIEDADE), doc.confianca_ocr)
+         for n, p in enumerate(paginas, start=1)],
+        doc.ano_calendario,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("semente", [7, 11, 23])
+def test_propriedade_erro_de_ocr_em_cada_posicao_de_cada_valor_vai_para_revisao(
+    semente: int,
+) -> None:
+    """Para cada valor do gerador, na linha de onde o campo saiu (proveniência), trocar CADA
+    dígito pela letra que o OCR confunde dá sempre revisão e nunca ``ok`` com outro valor
+    (ponto ou espaço como milhar)."""
+    casos = 0
+    for doc in lote(3, semente=semente):
+        if doc.esperado != "ok":
+            continue
+        base = extrair(_entrada(doc, doc.paginas))
+        assert base.status == "ok", doc.nome
+        for nome, valor in doc.gabarito.items():
+            if not isinstance(valor, Decimal) or nome not in base.campos:
+                continue
+            c = base.campos[nome]
+            p = c.pagina - 1
+            i = next(  # a linha crua cuja versão lida (pseudonimizada, NFKC) é o trecho
+                j for j, linha in enumerate(doc.paginas[p])
+                if " ".join(pseudonimizar_texto(linha, CHAVE_PROPRIEDADE).split()) == c.trecho
+            )  # fmt: skip
+            for alvo in {brl(valor, "."), brl(valor, " ")}:
+                padrao = re.compile(rf"(?<![\d.,])(?<!\d ){re.escape(alvo)}(?!\d)")
+                if (m := padrao.search(doc.paginas[p][i])) is None:
+                    continue
+                for k, ch in enumerate(alvo):
+                    if not ch.isdigit():
+                        continue
+                    paginas = [list(x) for x in doc.paginas]
+                    linha = paginas[p][i]
+                    paginas[p][i] = linha[: m.start() + k] + _OCR[ch] + linha[m.start() + k + 1 :]
+                    ext = extrair(_entrada(doc, paginas))
+                    assert ext.status == "revisao", (doc.nome, nome, paginas[p][i])
+                    assert ext.valor(nome) in (None, valor), (doc.nome, nome, paginas[p][i])
+                    casos += 1
+    assert casos > 300, casos
+
+
+def test_letra_solta_antes_de_grupo_de_milhar_e_ambigua_e_vai_para_revisao() -> None:
+    # "Fundo A 300,00" pode ser "Fundo 4 300,00" com o 4 lido como A: na dúvida, revisão.
+    texto = _financeiro().replace(
+        "Rendimento líquido de aplicações financeiras 4.250,00", "Fundo A 300,00"
+    )
+    ext = extrair(_doc([texto]))
+    assert ext.status == "revisao"
+    assert "rendimentos_exclusivos" not in ext.campos
