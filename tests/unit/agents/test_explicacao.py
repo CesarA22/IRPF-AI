@@ -627,7 +627,7 @@ async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> Non
 
 
 def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
-    fatos = [_fato(f"«Tipo {i}» (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
+    fatos = [_fato(f"“Tipo {i}” (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
                    "Consulta:1", f"Dossie:SINT-CT-{i:03d}") for i in range(1, 301)]  # fmt: skip
     frases = [AfirmacaoGerada(texto=f"O tipo {i} tem {i} itens.", fatos=[i]) for i in (1, 150, 300)]
 
