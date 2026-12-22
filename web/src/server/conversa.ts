@@ -1,26 +1,18 @@
 import "server-only";
 import { headers } from "next/headers";
 import type { Conversa } from "@/lib/api/tipos";
-import { ipDoCliente } from "./proxy-api";
+import { cookieDeSessao, ipDoCliente, saltosConfiaveis } from "./sessao";
 
-const COOKIE_DE_SESSAO = "irpf_sessao";
 const ID_VALIDO = /^[0-9a-f]{32}$/;
 /** A página não espera a API além disto: passa do prazo, o navegador busca por conta própria. */
 const PRAZO_MS = 5_000;
-
-/** O par `irpf_sessao=valor` como veio no header, sem decodificar nem recodificar o valor. */
-export function cookieDeSessao(cookie: string | null): string | null {
-  const par = (cookie ?? "")
-    .split(";")
-    .map((parte) => parte.trim())
-    .find((parte) => parte.startsWith(`${COOKIE_DE_SESSAO}=`));
-  return par && par.length > COOKIE_DE_SESSAO.length + 1 ? par : null;
-}
 
 interface Dependencias {
   apiUrl: string | undefined;
   /** Headers da requisição da página. */
   pedido: Pick<Headers, "get">;
+  /** Proxies confiáveis na frente do web (`TRUSTED_PROXY_HOPS`). Padrão: 1. */
+  saltosConfiaveis?: number;
   fetch?: typeof fetch;
 }
 
@@ -35,14 +27,14 @@ interface Dependencias {
  */
 export async function lerConversa(
   id: string,
-  { apiUrl, pedido, fetch: buscar = fetch }: Dependencias,
+  { apiUrl, pedido, saltosConfiaveis: saltos = 1, fetch: buscar = fetch }: Dependencias,
 ): Promise<Conversa | "sem_sessao" | null> {
   const sessao = cookieDeSessao(pedido.get("cookie"));
   if (sessao === null) return "sem_sessao";
   if (!apiUrl || !ID_VALIDO.test(id)) return null;
 
   const cabecalhos = new Headers({ accept: "application/json", cookie: sessao });
-  const ip = ipDoCliente(pedido.get("x-forwarded-for"));
+  const ip = ipDoCliente(pedido.get("x-forwarded-for"), saltos);
   if (ip !== null) cabecalhos.set("x-forwarded-for", ip);
 
   try {
@@ -62,5 +54,9 @@ export async function lerConversa(
 
 /** A mesma leitura, com os headers da requisição atual. Só pode ser chamada dentro de um Suspense. */
 export async function lerConversaDaPagina(id: string): Promise<Conversa | "sem_sessao" | null> {
-  return lerConversa(id, { apiUrl: process.env.API_INTERNAL_URL, pedido: await headers() });
+  return lerConversa(id, {
+    apiUrl: process.env.API_INTERNAL_URL,
+    pedido: await headers(),
+    saltosConfiaveis: saltosConfiaveis(process.env.TRUSTED_PROXY_HOPS),
+  });
 }

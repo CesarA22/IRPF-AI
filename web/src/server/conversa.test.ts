@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { cookieDeSessao, lerConversa } from "./conversa";
+import { lerConversa } from "./conversa";
 
 const API = "http://api.interna:8000";
 const ID = "a1f0c3d2e4b5a6978877f6e5d4c3b2a1";
@@ -16,20 +16,6 @@ function apiFalsa(resposta: Response = Response.json(CONVERSA)) {
   };
   return { buscar, recebido };
 }
-
-describe("cookieDeSessao", () => {
-  it.each([
-    ["irpf_sessao=abc", "irpf_sessao=abc"],
-    ["tema=escuro; irpf_sessao=a%3Db==; outro=1", "irpf_sessao=a%3Db=="],
-    ["irpf_sessao_antiga=zzz; irpf_sessao=abc", "irpf_sessao=abc"],
-    ["irpf_sessao=", null],
-    ["outro=1", null],
-    ["", null],
-    [null, null],
-  ])("%j -> %j", (header, esperado) => {
-    expect(cookieDeSessao(header)).toBe(esperado);
-  });
-});
 
 describe("lerConversa", () => {
   it("busca a conversa com a sessão de quem pediu, e só com ela", async () => {
@@ -54,6 +40,17 @@ describe("lerConversa", () => {
     });
     expect(init.cache).toBe("no-store");
     expect(init.redirect).toBe("manual");
+  });
+
+  it("com dois saltos confiáveis, manda o IP certo da cadeia", async () => {
+    const { buscar, recebido } = apiFalsa();
+    await lerConversa(ID, {
+      apiUrl: API,
+      pedido: pedido({ cookie: "irpf_sessao=abc", "x-forwarded-for": "1.2.3.4, 198.51.100.4, 203.0.113.7" }),
+      fetch: buscar,
+      saltosConfiaveis: 2,
+    });
+    expect(recebido().headers["x-forwarded-for"]).toBe("198.51.100.4");
   });
 
   it("sem cookie de sessão, nem chama a API", async () => {
