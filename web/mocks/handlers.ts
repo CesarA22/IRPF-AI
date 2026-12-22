@@ -57,7 +57,8 @@ export function criarHandlers({
         { usuario: USUARIO_MOCK, csrf_token: CSRF_MOCK },
         {
           headers: {
-            "Set-Cookie": `${COOKIE}=${VALOR_DO_COOKIE}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`,
+            // Cookie de sessão, sem Max-Age: a validade é do servidor.
+            "Set-Cookie": `${COOKIE}=${VALOR_DO_COOKIE}; HttpOnly; Secure; SameSite=Lax; Path=/`,
           },
         },
       );
@@ -84,7 +85,10 @@ export function criarHandlers({
       const busca = new URL(request.url).searchParams;
       const arquivadas = busca.get("arquivadas") === "true";
       const q = (busca.get("q") ?? "").trim().toLowerCase();
-      const limite = Math.min(Math.max(Number(busca.get("limite") ?? 20) || 20, 1), 100);
+      const limite = Number(busca.get("limite") ?? 20);
+      if (!Number.isInteger(limite) || limite < 1 || limite > 100) {
+        return erro(422, "validation_error", "Requisição inválida.");
+      }
       const cursor = busca.get("cursor");
       if (cursor !== null && !/^\d+$/.test(cursor)) return erro(422, "cursor_invalido", "Cursor inválido.");
       const inicio = Number(cursor ?? 0);

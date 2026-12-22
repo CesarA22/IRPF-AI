@@ -38,7 +38,7 @@ export function ConversaCarregando() {
 
 /** Painel de fontes: de qual resposta, e qual ref está em destaque. */
 interface FontesAbertas {
-  mensagemId: string;
+  mensagemId: number;
   ref: string | null;
 }
 

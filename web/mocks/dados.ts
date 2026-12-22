@@ -240,7 +240,24 @@ function respostaDaDemo(): Pick<
 const ABSTENCAO_FORA_DE_ESCOPO =
   "Não calculo imposto nem preencho ou transmito a declaração: verifico a documentação e a ontologia. Precisa de revisão humana.";
 
+const SO_DO_ASSISTENTE = {
+  afirmacoes: null,
+  citacoes: null,
+  verificacao: null,
+  confianca: null,
+  abstencao: null,
+  tabelas: null,
+};
+const SO_DO_USUARIO = { estado: null, erro_codigo: null };
+
+/** A API manda todos os campos nas duas mensagens, com `null` no que não é do papel. */
+function comoNaApi(mensagem: Mensagem): Mensagem {
+  return mensagem.papel === "user" ? { ...SO_DO_ASSISTENTE, ...mensagem } : { ...SO_DO_USUARIO, ...mensagem };
+}
+
 function mensagensDe(resumo: ConversaResumo): Mensagem[] {
+  // Na API o id da mensagem é um inteiro. Aqui ele sai do id da conversa, para ser estável.
+  const serie = Number.parseInt(resumo.id.slice(0, 7), 16) * 10;
   const pergunta = new Date(new Date(resumo.atualizada_em).getTime() - 4_000).toISOString();
   const base = {
     turno_id: `${resumo.id.slice(0, 30)}a0`,
@@ -252,7 +269,7 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
     return [
       {
         ...base,
-        id: `${resumo.id.slice(0, 30)}01`,
+        id: serie + 1,
         papel: "user",
         conteudo: "Quais tipos de ativo existem e quais contribuintes os usam?",
         estado: "respondida",
@@ -261,7 +278,7 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
       {
         ...base,
         ...respostaDaDemo(),
-        id: `${resumo.id.slice(0, 30)}02`,
+        id: serie + 2,
         papel: "assistant",
         criada_em: resumo.atualizada_em,
         verificacao: [
@@ -280,7 +297,7 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
     return [
       {
         ...base,
-        id: `${resumo.id.slice(0, 30)}01`,
+        id: serie + 1,
         papel: "user",
         conteudo: "Quais pendências tem o dossiê CT-001?",
         estado: "erro",
@@ -292,7 +309,7 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
   return [
     {
       ...base,
-      id: `${resumo.id.slice(0, 30)}01`,
+      id: serie + 1,
       papel: "user",
       conteudo:
         resumo.id === ID_ABSTENCAO
@@ -303,7 +320,7 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
     },
     {
       ...base,
-      id: `${resumo.id.slice(0, 30)}02`,
+      id: serie + 2,
       papel: "assistant",
       criada_em: resumo.atualizada_em,
       conteudo: ABSTENCAO_FORA_DE_ESCOPO,
@@ -322,7 +339,7 @@ export function conversaDeExemplo(id: string, agora: Date): Conversa | null {
   if (!resumo) return null;
   return {
     ...resumo,
-    mensagens: mensagensDe(resumo),
+    mensagens: mensagensDe(resumo).map(comoNaApi),
     compartilhamento: resumo.compartilhada
       ? { token: "mock-token-somente-leitura", criado_em: resumo.atualizada_em }
       : null,

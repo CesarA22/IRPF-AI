@@ -85,13 +85,17 @@ export type MotivoAbstencao =
 
 export type EstadoTurno = "pendente" | "respondida" | "erro" | "interrompida";
 
+/**
+ * A API manda todos os campos nas duas mensagens, com `null` no que não é do papel. Os tipos abaixo
+ * descrevem só o que vale em cada papel: decida sempre por `papel`, nunca pela presença de um campo.
+ */
 interface MensagemBase {
-  id: string;
+  id: number;
   /** Hex de 32. A pergunta e a resposta do mesmo turno têm o mesmo valor. */
   turno_id: string;
   conteudo: string;
   criada_em: string;
-  request_id: string;
+  request_id: string | null;
 }
 
 export interface MensagemUsuario extends MensagemBase {

@@ -23,6 +23,7 @@ const HEADERS_DE_VOLTA = [
   "x-accel-buffering",
   "x-conversation-id",
   "x-request-id",
+  "x-turno-id",
 ];
 
 /** A pergunta tem teto de 20 mil caracteres na API; 64 KiB cobre com folga. */

@@ -106,6 +106,7 @@ describe("repassar", () => {
     const headers = new Headers({
       "content-type": "application/json",
       "x-conversation-id": "a".repeat(32),
+      "x-turno-id": "b".repeat(32),
       "x-request-id": "req-1",
       "retry-after": "30",
       server: "uvicorn",
@@ -131,6 +132,7 @@ describe("repassar", () => {
       "outro=1; Path=/",
     ]);
     expect(resposta.headers.get("x-conversation-id")).toBe("a".repeat(32));
+    expect(resposta.headers.get("x-turno-id")).toBe("b".repeat(32));
     expect(resposta.headers.get("retry-after")).toBe("30");
     expect(resposta.headers.get("server")).toBeNull();
     expect(resposta.headers.get("x-custo-usd")).toBeNull();

@@ -14,7 +14,7 @@ function respostaDe(id: string): MensagemAssistente {
 }
 
 const pergunta = (extras: Partial<MensagemUsuario> = {}): MensagemUsuario => ({
-  id: "m1",
+  id: 1,
   turno_id: "0123456789abcdef0123456789abcdef",
   papel: "user",
   conteudo: "Quais pendências tem o dossiê CT-001?",
