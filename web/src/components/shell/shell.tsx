@@ -1,0 +1,131 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { Dialog } from "radix-ui";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cx } from "@/lib/cx";
+import { focarNoDialogo } from "@/lib/foco";
+import { useAtalho } from "@/lib/hooks/use-atalho";
+import { useMedia } from "@/lib/hooks/use-media";
+import { BarraLateral } from "./barra-lateral";
+import { ContextoDoShell } from "./contexto";
+
+const CHAVE = "irpf:lateral";
+const EVENTO = "irpf:lateral";
+/** A partir daqui (breakpoint `lg`) a barra lateral é fixa; abaixo, é a gaveta. */
+const TELA_LARGA = "(min-width: 64rem)";
+
+function assinarPreferencia(avisar: () => void) {
+  window.addEventListener(EVENTO, avisar);
+  window.addEventListener("storage", avisar);
+  return () => {
+    window.removeEventListener(EVENTO, avisar);
+    window.removeEventListener("storage", avisar);
+  };
+}
+
+function lerPreferencia(): boolean {
+  try {
+    return window.localStorage.getItem(CHAVE) !== "recolhida";
+  } catch {
+    return true; // storage bloqueado: a barra fica aberta e a preferência não é guardada
+  }
+}
+
+/** Estrutura do app: barra lateral recolhível (gaveta no celular) e a área de conteúdo. */
+export function Shell({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const lateralAberta = useSyncExternalStore(assinarPreferencia, lerPreferencia, () => true);
+  const [menuAberto, setMenuAberto] = useState(false);
+  const [buscaAberta, setBuscaAberta] = useState(false);
+  const telaLarga = useMedia(TELA_LARGA, true);
+
+  // A gaveta não existe na tela larga. Se a janela alarga com ela aberta, fecha de vez: um diálogo
+  // aberto e escondido por CSS deixaria a página inteira bloqueada, sem nada visível para fechar.
+  useEffect(() => {
+    const larga = window.matchMedia(TELA_LARGA);
+    const aoMudar = () => {
+      if (larga.matches) setMenuAberto(false);
+    };
+    larga.addEventListener("change", aoMudar);
+    return () => larga.removeEventListener("change", aoMudar);
+  }, []);
+
+  const alternarLateral = useCallback(() => {
+    try {
+      window.localStorage.setItem(CHAVE, lerPreferencia() ? "recolhida" : "aberta");
+    } catch {
+      return;
+    }
+    window.dispatchEvent(new Event(EVENTO));
+  }, []);
+
+  const abrirMenu = useCallback(() => setMenuAberto(true), []);
+  const fecharMenu = useCallback(() => setMenuAberto(false), []);
+
+  useAtalho({ tecla: "o", ctrl: true, shift: true }, () => {
+    setMenuAberto(false);
+    router.push("/");
+  });
+  useAtalho({ tecla: "k", ctrl: true }, () => {
+    // A busca mora na barra lateral: abre a barra (ou a gaveta) antes de focar o campo.
+    if (window.matchMedia(TELA_LARGA).matches) {
+      if (!lerPreferencia()) alternarLateral();
+    } else {
+      setMenuAberto(true);
+    }
+    setBuscaAberta(true);
+  });
+
+  const controles = useMemo(
+    () => ({ lateralAberta, alternarLateral, abrirMenu }),
+    [lateralAberta, alternarLateral, abrirMenu],
+  );
+  const busca = { aberta: buscaAberta, aoMudar: setBuscaAberta };
+
+  return (
+    <ContextoDoShell value={controles}>
+      <div className="relative flex h-dvh overflow-hidden">
+        <a
+          href="#conteudo"
+          className="sr-only z-50 rounded-sm bg-overlay px-3 py-2 text-sm text-fg focus-visible:not-sr-only focus-visible:absolute focus-visible:top-2 focus-visible:left-2"
+        >
+          Pular para o conteúdo
+        </a>
+
+        <aside
+          aria-label="Barra lateral"
+          inert={!lateralAberta}
+          className={cx(
+            // O miolo fica preso à direita: ao recolher, a barra desliza para fora com a borda.
+            "relative hidden shrink-0 justify-end overflow-hidden bg-sunken transition-[width,visibility] duration-250 lg:flex",
+            lateralAberta ? "w-70" : "invisible w-0",
+          )}
+        >
+          <div className="h-full w-70 shrink-0 border-r border-line-subtle">
+            <BarraLateral recolhivel busca={busca} />
+          </div>
+        </aside>
+
+        <Dialog.Root open={menuAberto && !telaLarga} onOpenChange={setMenuAberto}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in lg:hidden" />
+            <Dialog.Content
+              aria-describedby={undefined}
+              tabIndex={-1}
+              onOpenAutoFocus={focarNoDialogo}
+              className="fixed inset-y-0 left-0 z-50 w-[min(20rem,86vw)] border-r border-line-subtle bg-sunken shadow-overlay outline-none data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in lg:hidden"
+            >
+              <Dialog.Title className="sr-only">Menu</Dialog.Title>
+              <BarraLateral busca={busca} aoNavegar={fecharMenu} aoFechar={fecharMenu} />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+
+        <div id="conteudo" className="flex min-w-0 flex-1 flex-col">
+          {children}
+        </div>
+      </div>
+    </ContextoDoShell>
+  );
+}

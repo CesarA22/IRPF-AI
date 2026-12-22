@@ -1,0 +1,272 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { ID_DEMO } from "../mocks/dados.ts";
+import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
+import { abrirConversa, entrar, fixarRelogio } from "./apoio.ts";
+
+/** Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela como está. */
+async function violacoes(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
+}
+
+const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
+
+test.describe("sessão", () => {
+  test("sem sessão, o app leva ao login", async ({ page }) => {
+    await page.goto(`/conversas/${ID_DEMO}`);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
+  });
+
+  test("login: recusa credencial errada, entra com a certa e sai", async ({ page }) => {
+    await fixarRelogio(page);
+    await page.goto("/login");
+    await page.getByLabel("Usuário").fill(USUARIO_MOCK);
+    await page.getByLabel("Senha").fill("errada");
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Usuário ou senha incorretos." })).toBeVisible();
+    expect(await violacoes(page)).toEqual([]);
+
+    await page.getByLabel("Senha").fill(SENHA_MOCK);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
+    await expect(page.getByText(USUARIO_MOCK, { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Sair" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(401);
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("sem JavaScript, o envio do login nunca põe a senha na URL", async ({ page }) => {
+    // O HTML chegou e os scripts não (rede lenta ou falha): a tela ainda não responde.
+    await page.route("**/_next/static/**/*.js", (rota) => rota.abort());
+    const urls: string[] = [];
+    page.on("request", (pedido) => urls.push(pedido.url()));
+
+    await page.goto("/login");
+    const formulario = page.locator("form");
+    await expect(formulario).toHaveAttribute("method", "post");
+    await expect(page.getByRole("button", { name: "Entrar" })).toBeDisabled();
+
+    // Com o botão desabilitado, o Enter no campo não envia nada.
+    await page.getByLabel("Usuário").fill(USUARIO_MOCK);
+    await page.getByLabel("Senha").fill(SENHA_MOCK);
+    await page.getByLabel("Senha").press("Enter");
+    await expect(page).toHaveURL(/\/login$/);
+
+    // Mesmo que algo force o envio nativo, os campos vão no corpo, e não na URL.
+    const envio = page.waitForRequest((pedido) => pedido.method() === "POST");
+    await formulario.evaluate((form: HTMLFormElement) => form.submit());
+    expect(new URL((await envio).url()).search).toBe("");
+    expect(urls.filter((url) => url.includes(SENHA_MOCK) || url.includes("senha="))).toEqual([]);
+  });
+
+  test("se a saída falha, o app avisa e não finge que saiu; a nova tentativa conclui", async ({ page }) => {
+    await entrar(page);
+    await page.route("**/api/v1/sessao", (rota) =>
+      rota.request().method() === "DELETE"
+        ? rota.fulfill({
+            status: 502,
+            json: { error: { code: "api_indisponivel", message: "API indisponível." } },
+          })
+        : rota.fallback(),
+    );
+
+    await page.getByRole("button", { name: "Sair" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Não foi possível sair" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(200);
+    expect(await violacoes(page)).toEqual([]);
+
+    await page.unroute("**/api/v1/sessao");
+    await page.getByRole("button", { name: "Tentar de novo" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.get("/api/v1/sessao")).status()).toBe(401);
+  });
+
+  test("sessão vencida no meio do uso leva ao login", async ({ page, context }) => {
+    await entrar(page);
+    // O cookie continua lá, mas a API não o aceita mais (sessão de 12 h vencida ou revogada).
+    await context.addCookies([{ name: "irpf_sessao", value: "vencida", url: page.url() }]);
+    await page.goto(`/conversas/${ID_DEMO}`);
+    await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
+test.describe("conversas", () => {
+  test.beforeEach(async ({ page }) => {
+    await entrar(page);
+  });
+
+  test("a conversa já vem no HTML da página, antes de o JavaScript rodar", async ({ page }) => {
+    // Mesmos cookies da sessão do navegador, sem executar script nenhum.
+    const html = await (await page.request.get(`/conversas/${ID_DEMO}`)).text();
+    expect(html).toContain("Tipos de ativo por contribuinte");
+    expect(html).toContain("Quais tipos de ativo existem e quais contribuintes os usam?");
+    expect(html).toContain("TI-CONTA-APLICACAO");
+  });
+
+  test("a barra lateral agrupa por data e abre a conversa", async ({ page }) => {
+    const lista = page.getByRole("navigation", { name: "Conversas" });
+    await expect(lista.getByRole("heading")).toHaveText([
+      "Hoje",
+      "Ontem",
+      "Últimos 7 dias",
+      "Últimos 30 dias",
+      "Anteriores",
+    ]);
+    expect(await violacoes(page)).toEqual([]);
+
+    await lista.getByRole("link", { name: "Tipos de ativo por contribuinte" }).click();
+    await expect(page).toHaveURL(new RegExp(`/conversas/${ID_DEMO}$`));
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" }),
+    ).toBeVisible();
+    await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  test("cada citação leva à fonte no painel", async ({ page }) => {
+    await abrirConversa(page, ID_DEMO);
+    await expect(page.getByRole("table")).toBeVisible();
+    await expect(fontes(page)).toBeHidden();
+
+    await page.getByRole("button", { name: "Fonte 3: Tipo de item TI-IMOVEL" }).first().click();
+    await expect(fontes(page)).toBeVisible();
+    const emFoco = fontes(page).locator('li[aria-current="true"]');
+    await expect(emFoco).toHaveCount(1);
+    await expect(emFoco.getByRole("heading", { name: "Imóvel" })).toBeVisible();
+    await expect(emFoco).toBeInViewport();
+    expect(await violacoes(page)).toEqual([]);
+
+    await fontes(page).getByRole("button", { name: "Fechar fontes" }).click();
+    await expect(fontes(page)).toBeHidden();
+  });
+
+  test("teclado: Ctrl+K busca pelo título, Esc fecha, Ctrl+Shift+O abre nova conversa", async ({ page }) => {
+    await abrirConversa(page, ID_DEMO);
+    const lista = page.getByRole("navigation", { name: "Conversas" });
+
+    await page.keyboard.press("Control+k");
+    const busca = page.getByRole("searchbox", { name: "Buscar conversas pelo título" });
+    await expect(busca).toBeFocused();
+    await busca.fill("imóvel");
+    await expect(lista.getByRole("link")).toHaveText([
+      "Documentos exigidos para imóvel",
+      "Ganho de capital na alienação de imóvel",
+    ]);
+
+    await page.keyboard.press("Escape");
+    await expect(busca).toBeHidden();
+    await expect(lista.getByRole("link")).toHaveCount(14);
+
+    await page.keyboard.press("Control+Shift+O");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("textbox", { name: "Pergunta" })).toBeFocused();
+  });
+
+  test("alargar a janela com o menu aberto fecha a gaveta e a tela segue utilizável", async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.getByRole("button", { name: "Abrir menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible();
+
+    await page.setViewportSize({ width: 1330, height: 900 });
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    await campo.click({ timeout: 5_000 });
+    await expect(campo).toBeFocused();
+    await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
+
+    // De volta à largura estreita, a gaveta não reabre sozinha.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(page.getByRole("button", { name: "Abrir menu" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("a barra lateral recolhe e a escolha vale depois de recarregar", async ({ page }) => {
+    const barra = page.getByRole("complementary", { name: "Barra lateral" });
+    await expect(barra).toBeVisible();
+    await page.getByRole("button", { name: "Recolher barra lateral" }).click();
+    await expect(page.getByRole("button", { name: "Abrir barra lateral" })).toBeVisible();
+    await expect(barra).toHaveAttribute("inert");
+
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Abrir barra lateral" })).toBeVisible();
+    await page.getByRole("button", { name: "Abrir barra lateral" }).click();
+    await expect(page.getByRole("button", { name: "Recolher barra lateral" })).toBeVisible();
+  });
+
+  test("um exemplo preenche o campo da pergunta", async ({ page }) => {
+    await page.getByRole("button", { name: "Que documentos são exigidos para um imóvel?" }).click();
+    await expect(page.getByRole("textbox", { name: "Pergunta" })).toHaveValue(
+      "Que documentos são exigidos para um imóvel?",
+    );
+    await expect(page.getByRole("button", { name: "Enviar pergunta" })).toBeEnabled();
+  });
+
+  test("conversa inexistente e abstenção têm tela própria", async ({ page }) => {
+    await page.goto(`/conversas/${"0".repeat(32)}`);
+    await expect(page.getByRole("heading", { name: "Conversa não encontrada" })).toBeVisible();
+
+    await page
+      .getByRole("navigation", { name: "Conversas" })
+      .getByRole("link", { name: "Cálculo do imposto devido" })
+      .click();
+    await expect(page.getByText("Não sei responder com segurança")).toBeVisible();
+    await expect(page.getByText(/Motivo: a pergunta está fora do que o assistente faz\./)).toBeVisible();
+    expect(await violacoes(page)).toEqual([]);
+  });
+});
+
+test.describe("celular", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("a página não rola nem estoura a largura; o menu é uma gaveta", async ({ page }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+
+    // Só a conversa rola: o documento tem exatamente o tamanho da tela.
+    const medidas = await page.evaluate(() => ({
+      largura: [document.documentElement.scrollWidth, window.innerWidth],
+      altura: [document.documentElement.scrollHeight, window.innerHeight],
+    }));
+    expect(medidas.largura[0]).toBe(medidas.largura[1]);
+    expect(medidas.altura[0]).toBe(medidas.altura[1]);
+    expect(medidas.largura[1]).toBe(390);
+
+    // Em coluna estreita a tabela vira lista de rótulo e valor: nenhuma coluna fica cortada.
+    await expect(page.getByRole("table")).toBeHidden();
+    const linhas = page.getByRole("list", { name: "Tipos de ativo e contribuintes que os usam" });
+    await expect(linhas.getByRole("listitem")).toHaveCount(4);
+    await expect(linhas.getByRole("listitem").first()).toContainText("TI-CONTA-APLICACAO");
+
+    await expect(async () => {
+      await page.getByRole("button", { name: "Abrir menu" }).click();
+      await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    const menu = page.getByRole("dialog", { name: "Menu" });
+    await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
+    expect(await violacoes(page)).toEqual([]);
+
+    await menu.getByRole("link", { name: "Cálculo do imposto devido" }).click();
+    await expect(menu).toBeHidden();
+    await expect(page.getByText("Não sei responder com segurança")).toBeVisible();
+  });
+
+  test("as fontes abrem como folha sobre a conversa", async ({ page }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    await expect(async () => {
+      await page.getByRole("button", { name: "Fontes", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: /^Fontes/ })).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await expect(page.getByRole("dialog", { name: /^Fontes/ }).getByRole("listitem")).toHaveCount(9);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+  });
+});
