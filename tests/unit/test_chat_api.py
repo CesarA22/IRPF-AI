@@ -18,6 +18,7 @@ from irpf_ai.api.routers.chat import _frames
 from irpf_ai.api.sse import SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_texto
+from tests.conftest import liberar_sessao
 
 CPF = "529.982.247-25"
 _FRAME = re.compile(r"event: (?P<event>[a-z]+)\ndata: (?P<data>[^\n]+)")
@@ -54,7 +55,11 @@ def gravador() -> _Gravador:
 def chat_client(settings: Settings, gravador: _Gravador) -> Iterator[TestClient]:
     # Memória falsa: o resultado e a duração não dependem de um Redis local.
     with TestClient(
-        create_app(settings, answer_agent=gravador, chat_memory=NoMemory(), chat_audit=NoAudit())
+        liberar_sessao(
+            create_app(
+                settings, answer_agent=gravador, chat_memory=NoMemory(), chat_audit=NoAudit()
+            )
+        )
     ) as client:
         yield client
 
@@ -120,7 +125,8 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:
     curto = settings.model_copy(update={"chat_max_question_chars": 10})
-    with TestClient(create_app(curto, chat_memory=NoMemory(), chat_audit=NoAudit())) as client:
+    app = liberar_sessao(create_app(curto, chat_memory=NoMemory(), chat_audit=NoAudit()))
+    with TestClient(app) as client:
         response = client.post("/v1/chat", json={"question": "x" * 11})
     assert response.status_code == 422
 

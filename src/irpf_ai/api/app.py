@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from irpf_ai import __version__
 from irpf_ai.agents.answer.agent import AgenteRespostas
@@ -14,9 +15,12 @@ from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
+from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
-from irpf_ai.api.middleware import RequestContextMiddleware
-from irpf_ai.api.routers import chat, health
+from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from irpf_ai.api.routers import chat, health, sessao
+from irpf_ai.api.routers.chat import CONVERSATION_HEADER
+from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
 from irpf_ai.cache.client import create_redis
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
@@ -39,6 +43,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     graph = GraphClient.from_settings(settings)
     app.state.graph = graph
     app.state.redis = create_redis(settings)
+    app.state.sessions = RedisSessionStore(
+        app.state.redis,
+        ttl_s=settings.session_ttl_s,
+        max_falhas=settings.login_max_falhas,
+        janela_s=settings.login_janela_s,
+    )
     app.state.db = create_db_engine(settings)
     # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
     agente_real: AgenteRespostas | None = None
@@ -116,6 +126,10 @@ def create_app(
         version=__version__,
         description="API da PoC DIRPF (Choaib & Paiva / K&F).",
         lifespan=lifespan,
+        # A documentação padrão é pública; a nossa exige sessão (api/docs.py).
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
     app.state.settings = settings
     # None: o lifespan monta o agente de ANSWER_AGENT (real por padrão). Testes injetam.
@@ -125,10 +139,23 @@ def create_app(
     app.state.chat_audit = chat_audit
 
     install_error_handlers(app)
+    if settings.cors_origins:
+        # Defesa extra: o web chega pelo proxy do Next.js (mesmo site); CORS só para as
+        # origens do serviço web deste ambiente, com cookie.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Content-Type", CSRF_HEADER, REQUEST_ID_HEADER],
+            expose_headers=[CONVERSATION_HEADER, REQUEST_ID_HEADER],
+        )
     app.add_middleware(RequestContextMiddleware)
 
+    instalar_documentacao(app)
     app.include_router(health.router)
     # Routers de negócio entram sob o prefixo /v1.
+    app.include_router(sessao.router)
     app.include_router(chat.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from irpf_ai import __version__
 from irpf_ai.api.app import create_app
 from irpf_ai.core.config import Settings
+from tests.conftest import liberar_sessao
 
 
 def test_health(client: TestClient) -> None:
@@ -38,7 +39,10 @@ def test_descarta_request_id_invalido(client: TestClient) -> None:
     assert len(response.headers["X-Request-ID"]) == 32
 
 
-def test_openapi_publicada(client: TestClient) -> None:
+def test_openapi_so_com_sessao(client: TestClient) -> None:
+    assert client.get("/openapi.json").status_code == 401  # o schema não é público
+
+    liberar_sessao(client.app)  # type: ignore[arg-type]
     response = client.get("/openapi.json")
     assert response.status_code == 200
     assert "/health" in response.json()["paths"]

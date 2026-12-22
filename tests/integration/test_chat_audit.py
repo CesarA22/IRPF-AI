@@ -23,6 +23,7 @@ from irpf_ai.api.chat_service import ChatOutcome, NoMemory
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from irpf_ai.db.audit import PostgresChatAudit
+from tests.conftest import liberar_sessao
 from tests.integration.conftest import postgres_sql
 
 pytestmark = pytest.mark.integration
@@ -130,7 +131,9 @@ def test_chat_grava_a_auditoria_sem_cpf_e_sem_caractere_nulo(postgres_isolado: S
     migrate.upgrade(postgres_isolado)
 
     with TestClient(
-        create_app(postgres_isolado, answer_agent=_AgenteSujo(), chat_memory=NoMemory())
+        liberar_sessao(
+            create_app(postgres_isolado, answer_agent=_AgenteSujo(), chat_memory=NoMemory())
+        )
     ) as client:
         response = client.post("/v1/chat", json={"question": f"documentos do {CPF}"})
         assert response.status_code == 200
@@ -157,7 +160,9 @@ def test_mesmo_x_request_id_em_duas_perguntas_gera_duas_linhas(postgres_isolado:
     migrate.upgrade(postgres_isolado)
 
     with TestClient(
-        create_app(postgres_isolado, answer_agent=StubAnswerAgent(), chat_memory=NoMemory())
+        liberar_sessao(
+            create_app(postgres_isolado, answer_agent=StubAnswerAgent(), chat_memory=NoMemory())
+        )
     ) as client:
         for pergunta in ("primeira", "segunda"):
             resposta = client.post(

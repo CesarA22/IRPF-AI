@@ -19,11 +19,18 @@ from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent
 from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.deps import get_app_settings, get_chat_service
 from irpf_ai.api.errors import request_id_of
+from irpf_ai.api.session import RESPOSTAS_MUTACAO, exigir_sessao_com_csrf
 from irpf_ai.api.sse import SSE_MEDIA_TYPE, SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import parece_documento
 
-router = APIRouter(prefix="/v1", tags=["chat"])
+# Exige sessão e, por ser POST, o X-CSRF-Token (#59).
+router = APIRouter(
+    prefix="/v1",
+    tags=["chat"],
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses=RESPOSTAS_MUTACAO,
+)
 
 CONVERSATION_HEADER = "X-Conversation-ID"
 # Só ids que o próprio servidor emite (uuid4 em hex): nada de dado do cliente na chave.
