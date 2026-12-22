@@ -43,14 +43,18 @@ _ANOTACAO = re.compile(
 )
 _REVOGADO = re.compile(r"\(\s*Revogad[oa]\b([^)]*)\)", re.IGNORECASE)
 _ANO = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
-# Ordinal em tag separada (<sup>o</sup>) vira "6 o" no texto: junta de novo ("6º", "Nº").
-_ORDINAL_SOLTO = re.compile(r"(\d|\bN)\s+([oº°])(?=[\s.\-]|$)")
-_ANTES_DO_SUFIXO = re.compile(r"(\d[º°o])\s+-(?=[A-Z]\b)")
+# Ordinal em tag separada (<sup>o</sup>) vira "6 o" no texto. Junta de novo SÓ onde é
+# ordinal com certeza: no rótulo ("Art. 6 o", "§ 2 o") e no número de lei ("Lei n o 15.270");
+# "Em 2025 o limite" fica como está.
+_ORDINAL_ROTULO = re.compile(r"^((?:Art\.|§)\s*\d+)\s+[oº°](?=[\s.\-]|$)")
+_ORDINAL_NUMERO = re.compile(r"\b([Nn])\s+[oº°](?=\s*\d)")
+_ANTES_DO_SUFIXO = re.compile(r"^((?:Art\.|§)\s*\d+[º°o]?)\s+-(?=[A-Z]\b)")
 
 
 def normalizar(texto: str) -> str:
     texto = _ESPACO.sub(" ", texto).strip()
-    texto = _ORDINAL_SOLTO.sub(lambda m: f"{m[1]}º", texto)
+    texto = _ORDINAL_ROTULO.sub(r"\1º", texto)
+    texto = _ORDINAL_NUMERO.sub(r"\1º", texto)
     return _ANTES_DO_SUFIXO.sub(r"\1-", texto)
 
 
@@ -118,12 +122,14 @@ def _anotacoes(texto: str) -> list[Anotacao]:
 
 
 def _riscado(p: Tag) -> bool:
-    """Parágrafo cujo texto (fora das anotações) está todo dentro de strike/s/del."""
-    total = _ESPACO.sub(" ", p.get_text(" ")).strip()
-    riscado = " ".join(
-        _ESPACO.sub(" ", x.get_text(" ")).strip() for x in p.find_all(["strike", "s", "del"])
-    )
-    sem_anotacao = _ANOTACAO.sub("", total).strip()
+    """Parágrafo cujo texto (fora das anotações) está todo dentro de strike/s/del.
+
+    Os dois lados são normalizados como o texto do parágrafo (ordinal em tag), senão a
+    anotação não é reconhecida e o riscado parece menor do que é (falsa colisão).
+    """
+    total = normalizar(p.get_text(" "))
+    riscado = " ".join(normalizar(x.get_text(" ")) for x in p.find_all(["strike", "s", "del"]))
+    sem_anotacao = _REVOGADO.sub("", _ANOTACAO.sub("", total)).strip()
     return bool(riscado) and len(riscado) >= 0.8 * len(sem_anotacao)
 
 

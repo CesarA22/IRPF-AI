@@ -152,3 +152,47 @@ def test_titulo_com_ordinal_em_tag() -> None:
         _html("Art. 1º Texto.", titulo="LEI N<sup>o</sup> 9.250, DE 26 DE DEZEMBRO DE 1995"), "9250"
     )
     assert (urn, data) == (URN, "1995-12-26")
+
+
+# ---------------------------------------------- review 6451143503 do #77 (Coruja)
+
+
+def test_normalizacao_so_mexe_em_ordinal_de_rotulo_e_de_numero_de_lei() -> None:
+    from irpf_ai.pipelines.extracao.legislacao import normalizar
+
+    assert normalizar("Art. 3º Em 2025 o limite é maior.") == "Art. 3º Em 2025 o limite é maior."
+    assert normalizar("Art. 6 o -A. Texto.") == "Art. 6º-A. Texto."
+    assert normalizar("§ 2 o Texto.") == "§ 2º Texto."
+    assert (
+        normalizar("(Redação dada pela Lei n o 15.270, de 2025)")
+        == "(Redação dada pela Lei nº 15.270, de 2025)"
+    )
+    assert normalizar("LEI N o 9.250, DE") == "LEI Nº 9.250, DE"
+    assert normalizar("o artigo 10 o prevê") == "o artigo 10 o prevê"
+
+
+def test_anotacao_com_ordinal_em_tag_minusculo() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação antiga.</strike>",
+            "Art. 5º Em 2025 o limite muda. (Redação dada pela Lei n<sup>o</sup> 15.270, de 2025)",
+            "Art. 6º-A Incluído. (Incluído pela Lei n<sup>o</sup> 15.270, de 2025)",
+        )
+    )
+    atual = d[f"{URN}!art5_cpt"]
+    assert "Em 2025 o limite" in atual.texto  # type: ignore[attr-defined]
+    assert atual.ano_inicio == 2026  # type: ignore[attr-defined]
+    assert d[f"{URN}!art6-A_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
+    assert [a.lei_numero for a in atual.anotacoes] == ["15270"]  # type: ignore[attr-defined]
+
+
+def test_riscado_com_ordinal_em_tag_na_anotacao_nao_gera_falsa_colisao() -> None:
+    d = _urns(
+        _html(
+            "<strike>Art. 5º Redação A.</strike>",
+            "<strike>Art. 5º Redação B.</strike> (Redação dada pela Lei N<sup>o</sup> 14.754, de 2023)",
+            "Art. 5º Redação C. (Redação dada pela Lei N<sup>o</sup> 15.270, de 2025)",
+        )
+    )
+    assert d[f"{URN}!art5_cpt@redacao2"].ano_inicio == 2024  # type: ignore[attr-defined]
+    assert d[f"{URN}!art5_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
