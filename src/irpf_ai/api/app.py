@@ -15,11 +15,18 @@ from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
-from irpf_ai.api.chat_service import ChatAudit, ChatService, ConversationMemory
+from irpf_ai.agents.titulo import TituladorAgente
+from irpf_ai.api.chat_service import (
+    ChatAudit,
+    ChatService,
+    ConversaStore,
+    ConversationMemory,
+    Titulador,
+)
 from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
-from irpf_ai.api.routers import chat, health, sessao
+from irpf_ai.api.routers import chat, conversas, health, sessao
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
 from irpf_ai.cache.client import create_redis
@@ -28,6 +35,7 @@ from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
 from irpf_ai.core.security import pseudonimizar_texto
 from irpf_ai.db.audit import PostgresChatAudit
+from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
@@ -71,7 +79,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     audit = app.state.chat_audit or PostgresChatAudit(
         app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
     )
-    app.state.chat = _chat_service(settings, agente, memory, audit)
+    conversas = app.state.chat_conversas or PostgresConversas(
+        app.state.db,
+        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        # Um turno pendente além do teto total (servidor caiu no meio) pode ser retomado.
+        pendente_vence_s=settings.chat_timeout_s + 5,
+    )
+    # Título da conversa (#60): regra sempre; LLM só com a OpenAI configurada (sem I/O aqui).
+    # Titulador injetado (testes, evals offline): nenhum gateway é montado.
+    gateway_titulo: OpenAIGateway | None = None
+    titulador: Titulador | None = app.state.chat_titulador
+    if titulador is None:
+        gateway_titulo = _gateway_do_titulo(settings, app.state.redis)
+        titulador = TituladorAgente(gateway_titulo)
+    app.state.chat = _chat_service(settings, agente, memory, audit, conversas, titulador)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
     try:
@@ -80,6 +101,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Primeiro o chat (auditoria e memória pendentes usam os pools), depois as gravações
         # de cache do agente que montamos aqui (injetado não tem o que esperar), e os pools.
         await app.state.chat.aclose()
+        if gateway_titulo is not None:
+            await gateway_titulo.aclose()
         if agente_real is not None:
             await agente_real.aguardar_segundo_plano()
         if gateway is not None:
@@ -98,6 +121,14 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
         log.exception("migracoes_no_startup_falharam")
 
 
+def _gateway_do_titulo(settings: Settings, redis: Any) -> OpenAIGateway | None:
+    """Gateway do título (#60), independente da explicação. Sem ele, o título fica na regra."""
+    if settings.openai_api_key is None or not settings.openai_model_fast:
+        return None
+    # RedisLLMCache sem owns_client: o cliente Redis é o da app e fecha no lifespan.
+    return OpenAIGateway(settings, cache=RedisLLMCache(redis))
+
+
 def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | None:
     """Gateway da explicação gerada (#14), só com a OpenAI configurada. Sem I/O aqui."""
     if settings.explicacao_llm == "off" or settings.answer_agent != "real":
@@ -110,7 +141,12 @@ def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | No
 
 
 def _chat_service(
-    settings: Settings, agent: AnswerAgent, memory: ConversationMemory, audit: ChatAudit
+    settings: Settings,
+    agent: AnswerAgent,
+    memory: ConversationMemory,
+    audit: ChatAudit,
+    conversas: ConversaStore,
+    titulador: Titulador,
 ) -> ChatService:
     chave = settings.pseudonimo_key
     return ChatService(
@@ -120,6 +156,8 @@ def _chat_service(
         audit=audit,
         timeout_s=settings.chat_timeout_s,
         agent_deadline_s=settings.agent_deadline_s,
+        conversas=conversas,
+        titulador=titulador,
     )
 
 
@@ -129,6 +167,8 @@ def create_app(
     answer_agent: AnswerAgent | None = None,
     chat_memory: ConversationMemory | None = None,
     chat_audit: ChatAudit | None = None,
+    chat_conversas: ConversaStore | None = None,
+    chat_titulador: Titulador | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
@@ -153,6 +193,8 @@ def create_app(
     # Memória em Redis e auditoria em Postgres por padrão; testes unitários injetam falsas.
     app.state.chat_memory = chat_memory
     app.state.chat_audit = chat_audit
+    app.state.chat_conversas = chat_conversas
+    app.state.chat_titulador = chat_titulador
 
     install_error_handlers(app)
     if settings.cors_origins:
@@ -173,6 +215,7 @@ def create_app(
     # Routers de negócio entram sob o prefixo /v1.
     app.include_router(sessao.router)
     app.include_router(chat.router)
+    app.include_router(conversas.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)
     return app

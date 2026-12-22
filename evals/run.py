@@ -58,6 +58,7 @@ _ENV_OFFLINE = {
     "neo4j_password": "offline", "redis_url": "redis://localhost:6379/0",
     "database_url": "postgresql://offline:offline@localhost:5432/offline",
     "pseudonimo_key": "chave-offline-dos-evals-com-32-caracteres",
+    "openai_api_key": None,  # vence o ambiente: o offline nunca fala com a OpenAI
 }  # fmt: skip
 
 

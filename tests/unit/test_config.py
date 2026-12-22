@@ -19,7 +19,10 @@ REQUIRED = [
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     for key, value in TEST_ENV.items():
-        monkeypatch.setenv(key.upper(), str(value))
+        if value is None:
+            monkeypatch.delenv(key.upper(), raising=False)
+        else:
+            monkeypatch.setenv(key.upper(), str(value))
     return monkeypatch
 
 

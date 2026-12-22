@@ -232,6 +232,32 @@ def test_cli_offline_grava_json(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert dados["resumo"]["total"] == len(carregar()[1])
 
 
+def test_cli_offline_nunca_chama_a_openai_mesmo_com_ela_no_ambiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from irpf_ai.llm.gateway import OpenAIGateway
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-falsa-do-teste")
+    monkeypatch.setenv("OPENAI_MODEL_FAST", "modelo-falso")
+    chamadas: list[str] = []
+
+    async def contar(self: object, **kwargs: Any) -> Any:
+        chamadas.append(kwargs.get("prompt", "?"))
+        raise AssertionError("o offline chamou o LLM")
+
+    def montar(self: object, *args: Any, **kwargs: Any) -> None:
+        chamadas.append("gateway montado")
+        raise AssertionError("o offline montou um gateway da OpenAI")
+
+    monkeypatch.setattr(OpenAIGateway, "generate_structured", contar)
+    monkeypatch.setattr(OpenAIGateway, "__init__", montar)
+
+    main(["--alvo", "offline", "--saida", str(tmp_path)])
+
+    capsys.readouterr()
+    assert chamadas == []
+
+
 def _adulterar(resposta: dict[str, Any], como: str) -> dict[str, Any]:
     """Cópia da resposta real gravada com um erro injetado (para provar que a pontuação pega)."""
     r = json.loads(json.dumps(resposta))
@@ -322,6 +348,10 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
         monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
         logins: list[tuple[str, str]] = []
         monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
+        # A app em processo não tem Postgres: o DELETE /v1/conversas (#82) levantaria lá dentro.
+        # A limpeza tem testes próprios (test_alvo_http_exclui_as_conversas_que_criou e o do
+        # timeout); aqui o assunto é o resumo.
+        monkeypatch.setattr(run, "excluir_conversas", lambda _c, conversas: (0, len(conversas)))
         run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
                   "development", "--saida", str(tmp_path / "res"),
                   "--gravar-respostas", str(tmp_path / "r.json")])  # fmt: skip
