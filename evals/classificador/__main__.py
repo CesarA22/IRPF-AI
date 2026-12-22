@@ -7,7 +7,10 @@ uv run python -m evals.classificador
 railway ssh -e development -s api -- sh -c "cd /app && python -m evals.classificador --grafo"
 ```
 
-O JSON por caso (``--json``) traz só ids, códigos e seções: nunca a pasta nem o texto.
+O relatório mostra sempre três conjuntos: o original do #111 e o holdout (congelados em
+``conjuntos/``) e o de desenvolvimento (``cenarios.yaml``). A meta vale só no holdout, que
+aparece apenas agregado. O JSON por caso (``--json``) é só do desenvolvimento e traz ids,
+códigos e seções: nunca a pasta nem o texto.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import json
 import sys
 from pathlib import Path
 
-from evals.classificador import avaliacao, sinteticos
+from evals.classificador import avaliacao, conjuntos, sinteticos
 from irpf_ai.agents.classificador import taxonomia
 from irpf_ai.agents.classificador.modelos import Taxonomia
 from irpf_ai.pipelines.seed import DIR_PADRAO, PRIVADO_PADRAO, carregar_pastas, carregar_seed
@@ -51,7 +54,19 @@ def main(argv: list[str] | None = None) -> int:
         origem = "taxonomia do seed versionado"
     casos = sinteticos.gerar(sinteticos.carregar(), semente=args.semente)
     resultados = avaliacao.avaliar(casos, tax)
-    sys.stdout.write(avaliacao.relatorio(resultados, origem=origem))
+    _, original = conjuntos.carregar(conjuntos.ORIGINAL)
+    holdout = None
+    if conjuntos.HOLDOUT.is_file():
+        _, casos_holdout = conjuntos.carregar(conjuntos.HOLDOUT)
+        holdout = avaliacao.avaliar(casos_holdout, tax)
+    sys.stdout.write(
+        avaliacao.relatorio(
+            original=avaliacao.avaliar(original, tax),
+            desenvolvimento=resultados,
+            holdout=holdout,
+            origem=origem,
+        )
+    )
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         dados = [

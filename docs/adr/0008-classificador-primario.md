@@ -92,36 +92,52 @@
    - **A meta de 90% vale pelo acerto estrito** (decisão do Maestro em 22/12: a proposta fala nas "seções em que o documento foi usado na declaração entregue"). O relatório mostra os dois.
    - A precisão por seção conta no denominador toda proposta que traz a seção, inclusive as de tipo errado.
    - O relatório diz em quantos casos a pasta foi conferida (cobertura parcial do seed privado aparece como tal).
+8. **Integridade da métrica** (regras do Maestro em 22/12, `conjuntos.py`):
+   - **Toda mudança de gabarito** vai em commit próprio, com a justificativa caso a caso (por que o anterior estava errado), e é revisada à parte. Regerar um conjunto congelado conta como mudança de gabarito.
+   - **Três conjuntos, sempre no relatório:**
+     - **original do #111** (`conjuntos/original_pr111.json`, congelado): gerador, cenários e gabarito do squash `b735838`, só com os membros do dossiê acrescentados;
+     - **desenvolvimento** (`cenarios.yaml`): cresce com o trabalho e pode ser olhado caso a caso;
+     - **holdout** (`conjuntos/holdout.json`, congelado).
+   - **O holdout:**
+     - os cenários (`conjuntos/holdout_cenarios.yaml`, 62, dois por tipo) foram escritos por um agente separado, sem acesso às regras, aos cenários de desenvolvimento nem aos testes, só com a taxonomia pública do seed;
+     - o gabarito traz a justificativa de cada caso;
+     - as variantes saíram da semente própria 20270110.
+   - **A meta só é declarada atingida com ≥ 90% de acerto estrito no holdout.**
+   - O holdout aparece só agregado (resumo e tabela por seção). Ajustar regra por causa de um caso dele o invalida, e aí é preciso escrever outro, à parte.
    - Comando: `uv run python -m evals.classificador`. Com `--grafo`, a avaliação usa a taxonomia do ambiente, com as pastas.
 
-## Dados (seed versionado, sem seed privado; semente 7)
+## Dados (seed versionado, sem seed privado)
 
-Foram 129 documentos. O tipo saiu correto em 95,3% deles, e nenhuma proposta trouxe tipo errado ou seção faltando:
+| Conjunto | Docs | Estrito | Cobertura | Tipo correto | Propostas erradas | Abstenções |
+|---|---:|---:|---:|---:|---:|---:|
+| Original do #111 (congelado) | 129 | 88,4% | 95,3% | 95,3% | 0 | 6 |
+| Desenvolvimento (cenarios.yaml) | 153 | 92,2% | 96,1% | 96,1% | 0 | 6 |
+| **Holdout (congelado)** | 186 | **45,2%** | 53,2% | 58,1% | 12 | 66 |
 
-| Recorte | Estrito | Cobertura |
-|---|---|---|
-| Casos típicos (105) | 100% | 100% |
-| Casos de limite conhecido (24) | 0% | 75% |
-| Geral | **81,4%** (meta estrita não atingida) | **95,3%** |
+**A meta não foi atingida.** No #111, a camada 1 tinha 81,4% de acerto estrito; com o papel do titular, o mesmo conjunto (congelado) chega a 88,4%.
 
-Os casos de limite foram estes:
+O holdout mostra o que os outros dois escondiam: as regras de título foram escritas junto com os cenários de desenvolvimento e acompanham o vocabulário deles. Com um texto escrito por outro autor:
 
-1. **Seção a mais (18 casos), com a proposta cobrindo o gabarito:**
-   - 12 casos em que a seção depende do papel do titular no documento: mutuante ou mutuário, doador ou donatário, comprador ou vendedor, locador ou locatário;
-   - 3 do extrato do exterior (seção 4 ou 7);
-   - 3 do informe com extração em revisão, sem refino por campo.
-2. **Escritura de doação (3 casos).** A taxonomia a põe em `TD-ESCRITURA` e em `TD-INSTRUMENTO-DOACAO`, e o resultado é abstenção.
-3. **E-mail sem título (3 casos).** O resultado é abstenção, e o caso fica para as camadas 2 e 3.
+- 35% dos documentos ficam sem regra ou ambíguos (abstenção);
+- 6,5% saem com tipo errado.
 
-O número mede as regras contra cenários escritos para elas, e não o mundo real. O acerto real virá:
+Parte da diferença vem do próprio gabarito do holdout, e não do Classificador. O autor marcou o que observou ao escrevê-lo, e isso é registrado aqui sem olhar o resultado caso a caso:
 
-- dos PDFs sintéticos do Garimpo, passando pelo Extrator, com as seções do cenário no gabarito do `DocSintetico`;
-- das declarações anonimizadas.
+- 5 cenários (15 documentos) têm seção fora do `SUBSIDIA` do tipo, e nenhuma regra os alcança;
+- o autor seguiu convenções que divergem da tabela de seções da proposta:
+  - o IRRF de tributação exclusiva fica fora da 8;
+  - o DARF de renda variável fica só na 13;
+  - nenhum DARF vai para a 12.
+
+  Essas convenções vão para o escritório (#112), e uma eventual mudança no gabarito do holdout segue a regra do commit próprio.
+
+O que vem do mundo real (as 16 declarações) continua sendo a medida final.
 
 ## Próximos passos
 
 1. Gravar a proposta no `:Documento` e criar o endpoint de confirmação ou correção (`confirmado_por`), com a métrica de aceite por seção.
-2. Implementar as camadas 2 e 3 para a abstenção.
-3. Levar ao escritório (#112):
+2. Melhorar a camada 1 sem olhar o holdout: um novo lote de cenários de desenvolvimento escrito à parte (outro autor, sem acesso às regras) entra em `cenarios.yaml`, e o holdout congelado mede o resultado.
+3. Implementar as camadas 2 e 3 para a abstenção.
+4. Levar ao escritório (#112):
    - a sobreposição da escritura de doação (relações ambíguas viram uma só, decisão de 21/12);
    - a confirmação das seções por papel e das regras por campo.

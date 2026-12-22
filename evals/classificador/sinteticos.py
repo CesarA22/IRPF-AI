@@ -86,6 +86,17 @@ def carregar(caminho: Path = CENARIOS) -> list[Cenario]:
     return cenarios
 
 
+def _campo(v: Valor, ano: int) -> Valor:
+    """Placeholders de ano também valem nos campos de texto; data ISO vira ``date``."""
+    if not isinstance(v, str):
+        return v
+    texto = v.replace("{ano_seguinte}", str(ano + 1)).replace("{ano}", str(ano))
+    try:
+        return date.fromisoformat(texto) if len(texto) == 10 and texto[4] == "-" else texto
+    except ValueError:
+        return texto
+
+
 def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
 
@@ -142,7 +153,7 @@ def _documento(
         paginas=tuple(paginas),
         tipo_extraido=c.tipo if status else None,
         extracao_status="ok" if status == "ok" else ("revisao" if status else None),
-        campos=dict(c.campos),
+        campos={k: _campo(v, ano) for k, v in c.campos},
         membros=frozenset({titular, dependente}),
     )
 
