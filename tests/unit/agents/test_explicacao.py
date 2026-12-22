@@ -25,7 +25,7 @@ from tests.unit.agents.test_agente import (
 )
 
 # Fatos da FerramentaFalsa: F1 = contagem da ontologia, F2 = imóvel em CT-001.
-FATO_IMOVEL = "«Imóvel» (TI-IMOVEL): 1 item em 1 dossiê: CT-001."
+FATO_IMOVEL = "“Imóvel” (TI-IMOVEL): 1 item em 1 dossiê: CT-001."
 CPF_SINTETICO = ("529.982.247-25", "52998224725")  # válido, sintético
 
 
@@ -301,7 +301,7 @@ def test_esquemas_de_saida_aceitos_no_modo_estrito(modelo: type[Any]) -> None:
 )  # fmt: skip
 def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
     """Revisão do Lince (#73, rodada 2): valor e grandeza em código, antes do juiz."""
-    base = [_fato("«Imóvel» (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1")]
+    base = [_fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1")]
     assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base) == []) is ok
 
 
