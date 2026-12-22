@@ -32,7 +32,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from irpf_ai.core.security import cpf_valido, normalizar_cpf
+from irpf_ai.core.security import contem_cpf, normalizar_cpf
 from irpf_ai.pipelines.carga import CHAVES, Comando, No, Rel, comandos_merge, plano
 from irpf_ai.pipelines.declaracao.parser import DeclaracaoExtraida
 from irpf_ai.pipelines.sinteticos import PREFIXO, Spec, cpf_sintetico
@@ -124,8 +124,8 @@ def tipo_item(m: Mapeamento, grupo: str, codigo: str, exterior: bool) -> str | N
 # ----------------------------------------------------------------------- PII
 
 
+# Formato canônico recusa mesmo com DV inválido; as demais variantes, com DV válido.
 _CPF_FORMATADO = re.compile(r"\d{3}\.\d{3}\.\d{3}-\d{2}")
-_ONZE_DIGITOS = re.compile(r"(?<!\d)\d{11}(?!\d)")
 
 
 def _textos(nos: Iterable[No], rels: Iterable[Rel]) -> Iterable[str]:
@@ -135,14 +135,25 @@ def _textos(nos: Iterable[No], rels: Iterable[Rel]) -> Iterable[str]:
                 yield v
 
 
+def _palavras_do_nome(nome: str) -> list[str]:
+    """Palavras com pelo menos duas letras: máscara (``***``), iniciais soltas e números não
+    servem para provar que o nome não sobrou."""
+    return [t for t in _palavras(nome).split() if sum(c.isalpha() for c in t) >= 2]
+
+
 def verificar_pii(nos: Iterable[No], rels: Iterable[Rel], nome: str) -> None:
-    """Nenhum CPF (formatado ou em 11 dígitos válidos) e nem o nome do titular (completo ou
-    primeiro + último) em texto que iria para o grafo."""
-    tokens = _palavras(nome).split()
-    alvos = {" ".join(tokens)} | ({f"{tokens[0]} {tokens[-1]}"} if len(tokens) > 1 else set())
-    padroes = [re.compile(rf"(?<![A-Z0-9]){re.escape(a)}(?![A-Z0-9])") for a in alvos if a]
+    """Nenhum CPF (formato canônico, ou qualquer variante com DV válido) e nem o nome do
+    titular (completo ou primeiro + último) em texto que iria para o grafo. Nome sem palavras
+    utilizáveis (ex.: coberto por asteriscos) recusa: não há como provar a ausência."""
+    tokens = _palavras_do_nome(nome)
+    if not tokens:
+        raise NaoCarregavelError(
+            "nome do titular sem palavras utilizáveis: não há como provar que não sobrou em claro"
+        )
+    alvos = {" ".join(tokens), f"{tokens[0]} {tokens[-1]}"}
+    padroes = [re.compile(rf"(?<![A-Z0-9]){re.escape(a)}(?![A-Z0-9])") for a in alvos]
     for texto in _textos(nos, rels):
-        if _CPF_FORMATADO.search(texto) or any(cpf_valido(x) for x in _ONZE_DIGITOS.findall(texto)):
+        if _CPF_FORMATADO.search(texto) or contem_cpf(texto):
             raise NaoCarregavelError("CPF em claro em texto que iria para o grafo")
         if any(p.search(_palavras(texto)) for p in padroes):
             raise NaoCarregavelError("nome do titular em claro em texto que iria para o grafo")
@@ -352,16 +363,20 @@ def mapear(
 # ------------------------------------------------------------- dossiê em análise
 
 
-def consulta_alvo(titular: tuple[str, str], ano_calendario: int) -> dict[str, Any]:
+def consulta_alvo(titular: tuple[str, str], ano_calendario: int, sintetico: bool) -> dict[str, Any]:
     """Plano de leitura: dossiês do titular no ano-calendário e os itens da titular e dos
-    dependentes (menos os desta carga, que ela recria)."""
+    dependentes (menos os desta carga, que ela recria). Pessoa, dossiê e itens só do mesmo
+    escopo (real ou sintético): a pessoa sintética do #11 também tem ``id_pseudonimo``."""
     prop = titular[0] if titular[0] in ("id_pseudonimo", "id_sintetico") else "id_pseudonimo"
     cypher = (
         f"MATCH (p:PessoaFisica {{{prop}: $pessoa}})-[:TITULAR_DE]->(d:Dossie) "
-        "WHERE d.ano_calendario = $ac "
+        "WHERE d.ano_calendario = $ac AND coalesce(p.sintetico, false) = $sintetico "
+        "AND coalesce(d.sintetico, false) = $sintetico "
         "OPTIONAL MATCH (q:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) "
+        "WHERE coalesce(q.sintetico, false) = $sintetico "
         "OPTIONAL MATCH (q)-[:POSSUI]->(i:ItemPatrimonial) "
         "WHERE coalesce(i.carga, i.retirado_de, '') <> $dono "
+        "AND coalesce(i.sintetico, false) = $sintetico "
         "WITH d, collect(DISTINCT CASE WHEN i IS NULL THEN null ELSE "
         "{id: i.id, natureza: i.natureza, identificador: i.identificador} END) AS itens "
         "RETURN d.id AS dossie, d.ano_calendario AS ano_calendario, d.status AS status, "
@@ -370,7 +385,8 @@ def consulta_alvo(titular: tuple[str, str], ano_calendario: int) -> dict[str, An
     return {
         "modo": "consulta",
         "consultas": [{"nome": "alvo", "cypher": cypher,
-                       "params": {"pessoa": titular[1], "ac": ano_calendario, "dono": DONO}}],
+                       "params": {"pessoa": titular[1], "ac": ano_calendario, "dono": DONO,
+                                  "sintetico": sintetico}}],
     }  # fmt: skip
 
 
@@ -404,7 +420,8 @@ def _guarda(cypher: str, params: dict[str, Any], alvo: str) -> Comando:
 
 def _guardas(m: Mapeado) -> list[Comando]:
     """Antes de escrever, aborta se:
-    - o titular não é TITULAR_DE do dossiê em análise, ou algum item casado sumiu;
+    - o titular não é TITULAR_DE do dossiê em análise, ou algum item casado sumiu, ou
+      pessoa, dossiê, item ou saldo reutilizado é do outro escopo (real ou sintético);
     - um nó desta carga já existe com outra origem (marca alheia, ou sem marca e nunca
       retirado por esta), ou do outro escopo (real ou sintético);
     - um saldo de outra carga com a mesma chave difere em data, valor, base ou fonte."""
@@ -413,12 +430,15 @@ def _guardas(m: Mapeado) -> list[Comando]:
         _guarda(
             f"OPTIONAL MATCH (p:PessoaFisica {{{pessoa}: $pessoa}})-[:TITULAR_DE]->"
             "(d:Dossie {id: $dossie}) WHERE coalesce(d.status, $transicao) IN $status "
+            "AND coalesce(p.sintetico, false) = $sintetico "
+            "AND coalesce(d.sintetico, false) = $sintetico "
             "WITH count(d) AS n RETURN CASE WHEN n = 1 THEN 0 ELSE 1 END AS colisoes",
             {
                 "pessoa": m.titular[1],
                 "dossie": m.dossie,
                 "status": list(STATUS_EM_ANALISE),
                 "transicao": STATUS_TRANSICAO,
+                "sintetico": m.sintetico,
             },  # TODO(#87): sem coalesce quando a #87 fechar
             "titular e dossiê em análise",
         )
@@ -427,8 +447,10 @@ def _guardas(m: Mapeado) -> list[Comando]:
     if casados:
         comandos.append(_guarda(
             "UNWIND $valores AS v OPTIONAL MATCH (n:ItemPatrimonial {id: v}) "
-            "WITH v, n WHERE n IS NULL RETURN count(v) AS colisoes",
-            {"valores": casados}, "item casado ausente",
+            "WITH v, n WHERE n IS NULL OR coalesce(n.sintetico, false) <> $sintetico "
+            "RETURN count(v) AS colisoes",
+            {"valores": casados, "sintetico": m.sintetico},
+            "item casado ausente ou do outro escopo",
         ))  # fmt: skip
     proprios: dict[str, list[Any]] = defaultdict(list)
     for n in m.nos:
@@ -443,10 +465,10 @@ def _guardas(m: Mapeado) -> list[Comando]:
         ))  # fmt: skip
     comandos.append(_guarda(
         "UNWIND $linhas AS l MATCH (n:Saldo {id: l.id}) "
-        "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono AND (n.data <> date(l.data) "
+        "WHERE coalesce(n.sintetico, false) <> $sintetico "
+        "OR (coalesce(n.carga, n.retirado_de, '') <> $dono AND (n.data <> date(l.data) "
         "OR n.valor <> l.valor OR coalesce(n.base, '') <> l.base "
-        "OR coalesce(n.fonte_dado, '') <> l.fonte_dado "
-        "OR coalesce(n.sintetico, false) <> $sintetico) RETURN count(n) AS colisoes",
+        "OR coalesce(n.fonte_dado, '') <> l.fonte_dado)) RETURN count(n) AS colisoes",
         {"linhas": [dict(s.props) for s in m.saldos], "dono": DONO, "sintetico": m.sintetico},
         "Saldo de outra carga com outro valor",
     ))  # fmt: skip
@@ -476,7 +498,10 @@ def _varredura(m: Mapeado) -> list[Comando]:
     return [
         Comando(
             "MATCH (n:Contribuinte {carga: $dono, escopo_carga: $dossie}) "
-            "WHERE NOT ((n:Documento AND n.hash = $documento) OR n.id IN $ids) "
+            # Booleano por label: Documento não tem id (n.id IN $ids daria null e o
+            # documento antigo escaparia da retirada).
+            "WHERE CASE WHEN n:Documento THEN n.hash <> $documento "
+            "ELSE NOT coalesce(n.id IN $ids, false) END "
             "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
             {**escopo, "ids": ids, "documento": m.documento},
         ),

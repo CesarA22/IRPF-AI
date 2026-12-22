@@ -9,6 +9,7 @@ from pydantic import SecretStr
 from irpf_ai.core.security import (
     DocumentoInvalidoError,
     cnpj_valido,
+    contem_cpf,
     cpf_valido,
     mascarar_pii,
     normalizar_cpf,
@@ -254,3 +255,20 @@ def test_digito_nao_ascii_nao_quebra_nem_vaza() -> None:
 )
 def test_hash_e_ids_comuns_ficam_intactos(texto: str) -> None:
     assert mascarar_pii(texto) == texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("titular 529.982.247-25", True),
+        ("titular 529 982 247 25", True),
+        ("titular 529982247-25", True),
+        ("titular 52998224725", True),
+        ("CPF52998224725", True),
+        ("contrato 12345678901", False),  # DV inválido
+        ("CNPJ 11222333000181", False),  # 14 dígitos
+        ("sem número", False),
+    ],
+)
+def test_contem_cpf_reconhece_variantes_com_dv_valido(texto: str, esperado: bool) -> None:
+    assert contem_cpf(texto) is esperado

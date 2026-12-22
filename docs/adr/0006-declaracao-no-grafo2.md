@@ -31,9 +31,9 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
    - No modo sintético (`--sinteticas`), ela é encontrada pelo id estável do #11 (`SINT-PF-<chave>`). Um CPF fora de `dossies.yaml` recusa a declaração, para que dado real nunca entre como sintético.
    - Nome de pessoa nunca entra.
 7. **Guarda de PII antes do plano:**
-   - nenhum texto que iria para o grafo pode conter CPF, nem formatado nem em 11 dígitos com DV válido;
+   - nenhum texto que iria para o grafo pode conter CPF: o formato canônico recusa sempre, e as demais variantes (grupos com espaço, só o hífen antes do DV, sem separador) recusam com DV válido. O reconhecimento é o mesmo de `core/security.py` (`contem_cpf`);
    - nenhum texto pode conter o nome do titular, completo ou primeiro mais último nome. O nome é lido pelo parser só em memória, fora do `repr`;
-   - sem nome lido, a declaração é recusada.
+   - sem nome lido, ou com nome sem palavras utilizáveis (como um nome coberto por asteriscos), a declaração é recusada, porque não há como provar a ausência.
 8. **Vocabulário em tabela versionada** (`data/seed/declaracao/mapeamento.yaml`, conteúdo público):
    - grupo e código viram `TipoItem` pela regra mais específica: exterior pesa mais que código, que pesa mais que grupo;
    - item sem tipo no núcleo fica com `tipo_codigo` nulo e é candidato a tipo novo;
@@ -45,15 +45,15 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
       - o titular precisa ser `TITULAR_DE` de um dossiê em análise;
       - os itens casados precisam existir;
       - um nó desta carga não pode existir com outra origem, isto é, com marca alheia ou sem marca e nunca retirado por esta. É o caso, por exemplo, do mesmo PDF já ingerido por outra via;
-      - a chave não pode existir no outro escopo (real ou sintético);
+      - a chave não pode existir no outro escopo (real ou sintético). A pessoa sintética do #11 também tem `id_pseudonimo`: por isso a consulta do dossiê e a guarda exigem o mesmo escopo na pessoa, no dossiê, nos dependentes, nos itens casados e nos saldos reutilizados;
       - um saldo de outra carga não pode ter outro valor.
     - **Varredura**, só nesse escopo:
-      - o nó que saiu perde as relações desta carga;
+      - o nó que saiu perde as relações desta carga, inclusive o `Documento` de um PDF trocado (o predicado é booleano por label, porque `Documento` não tem `id`);
       - se ainda tem vínculo de outra carga, fica sem a marca (`retirado_de`); senão, é apagado;
       - na reinclusão, as marcas de retirada somem.
     - `CargaControle` `declaracao:<dossiê>`.
 11. **Convivência com o #11** (mudança mínima em `pipelines/carga.py`):
-    - as varreduras do sintético apagam só nós e relações sem marca `carga`;
+    - as varreduras do sintético apagam só nós e relações sem marca `carga` e sem `retirado_de`. Um item retirado por esta carga, que ficou por vínculo alheio, sobrevive à recarga do #11;
     - `comandos_merge` com `dono` regrava `r.carga` depois do `SET`, porque com `substituir` a marca se perdia.
 12. **Relatório de qualidade** aponta todo `Dossie` sem status, ou com status fora de `aberto`, `em_analise`, `concluido` e `arquivado` (decisão do #83).
 

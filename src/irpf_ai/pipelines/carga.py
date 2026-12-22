@@ -318,14 +318,16 @@ def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) 
     """Antes dos merges: apaga o sintético cuja chave não está no plano (inclusive nós de
     versões anteriores gravados por outra chave, como o HMAC de uma chave já rotacionada).
 
-    Nó sintético com marca ``carga`` é de OUTRA carga (ex.: declaração sintética, #18) e fica:
-    o sintético do #11 não tem marca."""
+    Nó sintético com marca ``carga``, ou retirado por outra carga (``retirado_de``, que fica
+    por vínculo alheio), é de OUTRA carga (ex.: declaração sintética, #18) e fica: o
+    sintético do #11 não tem marca."""
     por_label: dict[str, list[Any]] = defaultdict(list)
     for n in nos:
         por_label[n.label].append(n.chave)
     comandos = [
         Comando(
-            "MATCH (n:Contribuinte {sintetico: true}) WHERE n.carga IS NULL "
+            "MATCH (n:Contribuinte {sintetico: true}) "
+            "WHERE n.carga IS NULL AND n.retirado_de IS NULL "
             "AND NOT any(l IN labels(n) WHERE l IN $labels) DETACH DELETE n",
             {"labels": sorted(por_label)},
         )
@@ -334,7 +336,8 @@ def varredura_sintetica_por_chaves(nos: list[No], *, chaves: Mapping[str, str]) 
         prop = _chave(label, chaves)
         comandos.append(
             Comando(
-                f"MATCH (n:{label}:Contribuinte {{sintetico: true}}) WHERE n.carga IS NULL "
+                f"MATCH (n:{label}:Contribuinte {{sintetico: true}}) "
+                "WHERE n.carga IS NULL AND n.retirado_de IS NULL "
                 f"AND (n.{prop} IS NULL OR NOT n.{prop} IN $chaves) DETACH DELETE n",
                 {"chaves": lista},
             )

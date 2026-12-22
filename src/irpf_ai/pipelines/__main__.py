@@ -361,7 +361,9 @@ def _carregar_declaracao(
                 f"status {d.status}: só declaração 'ok' carrega"
             )
         titular = carga_declaracao.chave_titular(d.cpf, pseudonimizar, sinteticos)
-        consulta = carga_declaracao.consulta_alvo(titular, d.ano_calendario + 1)
+        consulta = carga_declaracao.consulta_alvo(
+            titular, d.ano_calendario + 1, sintetico=sinteticos is not None
+        )
         lido = executar_no_railway({"ambiente": args.env, **consulta}, args.env)
         alvo = carga_declaracao.alvo_da_consulta(lido["resultados"]["alvo"])
         m = carga_declaracao.mapear(

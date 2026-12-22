@@ -22,7 +22,9 @@ from irpf_ai.pipelines.carga_remota import ColisaoError, executar
 from irpf_ai.pipelines.declaracao import parser
 from irpf_ai.pipelines.declaracao.carga import (
     DONO,
+    DossieAlvo,
     Mapeado,
+    NaoCarregavelError,
     alvo_da_consulta,
     carregar_mapeamento,
     chave_titular,
@@ -55,11 +57,9 @@ def _pseudo(cpf: str) -> str:
 
 
 def _limpar(driver: Driver) -> None:
-    driver.execute_query(
-        "MATCH (n:Contribuinte) WHERE n.sintetico = true OR n.carga = $dono "
-        "OR n.retirado_de = $dono OR n.teste_declaracao = true DETACH DELETE n",
-        {"dono": DONO},
-    )
+    """Só no Neo4j exclusivo do módulo (``neo4j_exclusivo``): o banco compartilhado nunca é
+    tocado (a fixture confere uma sentinela lá)."""
+    driver.execute_query("MATCH (n:Contribuinte) DETACH DELETE n")
     driver.execute_query(
         "MATCH (c:CargaControle) WHERE c.id = $c OR c.id STARTS WITH $d DELETE c",
         {"c": CONTROLE, "d": f"{DONO}:"},
@@ -67,8 +67,13 @@ def _limpar(driver: Driver) -> None:
 
 
 @pytest.fixture
-def driver(neo4j_conn: Neo4jConn) -> Iterator[Driver]:
-    with GraphDatabase.driver(neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)) as d:
+def conn(neo4j_exclusivo: Neo4jConn) -> Neo4jConn:
+    return neo4j_exclusivo
+
+
+@pytest.fixture
+def driver(conn: Neo4jConn) -> Iterator[Driver]:
+    with GraphDatabase.driver(conn.uri, auth=(conn.username, conn.password)) as d:
         _limpar(d)
         yield d
         _limpar(d)
@@ -92,19 +97,18 @@ def _sinteticos(conn: Neo4jConn) -> dict[str, Any]:
     return plano
 
 
-def _mapear(conn: Neo4jConn, dec: DeclaracaoSintetica) -> Mapeado:
+def _mapear(conn: Neo4jConn, dec: DeclaracaoSintetica, sintetico: bool = True) -> Mapeado:
     """Como a CLI: lê o dossiê em análise do grafo (só leitura) e mapeia."""
     pdf = dec.pdf()
     d = parser.extrair(pdf)
     assert d.cpf is not None
     assert d.ano_calendario is not None
-    titular = chave_titular(d.cpf, _pseudo, IDS)
-    lido = _executar(
-        conn, {"ambiente": "development", **consulta_alvo(titular, d.ano_calendario + 1)}
-    )
+    titular = chave_titular(d.cpf, _pseudo, IDS if sintetico else None)
+    consulta = consulta_alvo(titular, d.ano_calendario + 1, sintetico=sintetico)
+    lido = _executar(conn, {"ambiente": "development", **consulta})
     alvo = alvo_da_consulta(lido["resultados"]["alvo"])
     return mapear(d, hashlib.sha256(pdf).hexdigest(), mapeamento=MAPA, alvo=alvo,
-                  titular=titular, sintetico=True)  # fmt: skip
+                  titular=titular, sintetico=sintetico)  # fmt: skip
 
 
 def _retrato(driver: Driver) -> tuple[Any, Any, Any]:
@@ -128,23 +132,23 @@ def _com_bem_extra(ct: str = "CT-001") -> DeclaracaoSintetica:
 
 
 def test_ponta_a_ponta_no_dossie_em_analise_idempotente_e_convive_com_o_11(
-    driver: Driver, neo4j_conn: Neo4jConn
+    driver: Driver, conn: Neo4jConn
 ) -> None:
-    sint = _sinteticos(neo4j_conn)
+    sint = _sinteticos(conn)
     so_11 = _retrato(driver)
     saldo_11 = dict(_um(driver, "MATCH (s:Saldo {id: $s}) RETURN s",
                         {"s": f"{CONTA}/saldo/2025-12-31/declaracao"})["s"])  # fmt: skip
-    planos = [plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)[k]), "development")
+    planos = [plano_declaracao(_mapear(conn, de_spec(SPEC)[k]), "development")
               for k in ("CT-001", "CT-003")]  # fmt: skip
     for p in planos:
-        _executar(neo4j_conn, p)
+        _executar(conn, p)
     uma_vez, da_decl = _retrato(driver), _da_declaracao(driver)
     assert uma_vez[2] == so_11[2] == 8  # nenhum Dossie novo
     assert uma_vez[0] == so_11[0] + 2  # só os 2 Documentos: os saldos de 31/12/2025 já existiam
     for p in planos:  # de novo: nada duplica
-        _executar(neo4j_conn, p)
+        _executar(conn, p)
     assert _retrato(driver) == uma_vez
-    _executar(neo4j_conn, sint)  # o #11 recarregado não apaga as relações da declaração
+    _executar(conn, sint)  # o #11 recarregado não apaga as relações da declaração
     assert _retrato(driver) == uma_vez
     assert _da_declaracao(driver) == da_decl
     r = _um(
@@ -162,11 +166,11 @@ def test_ponta_a_ponta_no_dossie_em_analise_idempotente_e_convive_com_o_11(
 
 
 def test_item_so_da_declaracao_entra_sai_e_fica_se_tiver_vinculo_externo(
-    driver: Driver, neo4j_conn: Neo4jConn
+    driver: Driver, conn: Neo4jConn
 ) -> None:
-    _sinteticos(neo4j_conn)
-    m = _mapear(neo4j_conn, _com_bem_extra())
-    _executar(neo4j_conn, plano_declaracao(m, "development"))
+    _sinteticos(conn)
+    m = _mapear(conn, _com_bem_extra())
+    _executar(conn, plano_declaracao(m, "development"))
     novo = next(n.chave for n in m.nos if n.label == "ItemPatrimonial")
     r = _um(
         driver,
@@ -177,14 +181,14 @@ def test_item_so_da_declaracao_entra_sai_e_fica_se_tiver_vinculo_externo(
     )
     assert (r["carga"], r["saldos"]) == (DONO, 1)
     # um mapeamento novo não pode casar o item desta carga com ele mesmo
-    assert _mapear(neo4j_conn, _com_bem_extra()).itens_novos == 1
+    assert _mapear(conn, _com_bem_extra()).itens_novos == 1
     driver.execute_query(  # vínculo de outra carga (ex.: documento do cliente)
         "MATCH (i:ItemPatrimonial {id: $i}) "
         "CREATE (:Documento:Contribuinte {hash: 'externo-teste', teste_declaracao: true})"
         "-[:REFERE_SE_A]->(i)",
         {"i": novo},
     )
-    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)["CT-001"]),
+    _executar(conn, plano_declaracao(_mapear(conn, de_spec(SPEC)["CT-001"]),
                                            "development"))  # fmt: skip
     r = _um(
         driver,
@@ -193,7 +197,11 @@ def test_item_so_da_declaracao_entra_sai_e_fica_se_tiver_vinculo_externo(
         {"i": novo},
     )
     assert (r["carga"], r["de"], r["saldos"], r["rels"]) == (None, DONO, 0, 1)
-    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, _com_bem_extra()), "development"))
+    _sinteticos(conn)  # o #11 recarregado não apaga o item retirado nem o vínculo alheio
+    r = _um(driver, "MATCH (i:ItemPatrimonial {id: $i}) RETURN COUNT { (i)--() } AS rels",
+            {"i": novo})  # fmt: skip
+    assert r["rels"] == 1
+    _executar(conn, plano_declaracao(_mapear(conn, _com_bem_extra()), "development"))
     r = _um(
         driver,
         "MATCH (i:ItemPatrimonial {id: $i}) RETURN i.carga AS carga, i.retirado_de AS de, "
@@ -202,38 +210,76 @@ def test_item_so_da_declaracao_entra_sai_e_fica_se_tiver_vinculo_externo(
     )
     assert (r["carga"], r["de"], r["saldos"]) == (DONO, None, 1)
     driver.execute_query("MATCH (d:Documento {hash: 'externo-teste'}) DETACH DELETE d")
-    _executar(neo4j_conn, plano_declaracao(_mapear(neo4j_conn, de_spec(SPEC)["CT-001"]),
+    _executar(conn, plano_declaracao(_mapear(conn, de_spec(SPEC)["CT-001"]),
                                            "development"))  # fmt: skip
     assert _um(driver, "MATCH (n) WHERE n.id STARTS WITH $i RETURN count(n) AS n",
                {"i": novo})["n"] == 0  # fmt: skip
 
 
 def test_saldo_de_outra_carga_com_outro_valor_aborta_sem_gravar(
-    driver: Driver, neo4j_conn: Neo4jConn
+    driver: Driver, conn: Neo4jConn
 ) -> None:
-    _sinteticos(neo4j_conn)
-    m = _mapear(neo4j_conn, de_spec(SPEC)["CT-001"])
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
     driver.execute_query(
         "MATCH (s:Saldo {id: $s}) SET s.valor = 1.0", {"s": f"{CONTA}/saldo/2025-12-31/declaracao"}
     )
     with pytest.raises(ColisaoError, match="Saldo de outra carga com outro valor"):
-        _executar(neo4j_conn, plano_declaracao(m, "development"))
+        _executar(conn, plano_declaracao(m, "development"))
     assert _da_declaracao(driver) == (0, 0)
 
 
 def test_documento_de_outra_origem_e_dossie_fora_de_analise_abortam(
-    driver: Driver, neo4j_conn: Neo4jConn
+    driver: Driver, conn: Neo4jConn
 ) -> None:
-    _sinteticos(neo4j_conn)
-    m = _mapear(neo4j_conn, de_spec(SPEC)["CT-001"])
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
     driver.execute_query(  # o mesmo PDF já entrou por outra via (ex.: ingestão)
         "CREATE (:Documento:Contribuinte {hash: $h, teste_declaracao: true, sintetico: true})",
         {"h": m.documento},
     )
     with pytest.raises(ColisaoError, match="Documento de outra origem"):
-        _executar(neo4j_conn, plano_declaracao(m, "development"))
+        _executar(conn, plano_declaracao(m, "development"))
     driver.execute_query("MATCH (d:Documento {hash: $h}) DETACH DELETE d", {"h": m.documento})
     driver.execute_query("MATCH (d:Dossie {id: 'SINT-CT-001'}) SET d.status = 'concluido'")
     with pytest.raises(ColisaoError, match="titular e dossiê em análise"):
-        _executar(neo4j_conn, plano_declaracao(m, "development"))
+        _executar(conn, plano_declaracao(m, "development"))
     assert _da_declaracao(driver) == (0, 0)
+
+
+def test_troca_de_pdf_deixa_um_documento_e_apaga_o_antigo(driver: Driver, conn: Neo4jConn) -> None:
+    _sinteticos(conn)
+    a, b = de_spec(SPEC)["CT-001"], _com_bem_extra()
+    hashes = []
+    for dec in (a, b, a):
+        m = _mapear(conn, dec)
+        hashes.append(m.documento)
+        _executar(conn, plano_declaracao(m, "development"))
+    docs = _um(
+        driver,
+        "MATCH (d:Documento {tipo_codigo: 'TD-DECLARACAO-ANTERIOR'}) "
+        "RETURN collect(d.hash) AS hashes, count(d) AS n",
+    )
+    assert (docs["n"], docs["hashes"]) == (1, [hashes[0]])  # o de B saiu, sem órfão
+    assert hashes[0] != hashes[1]
+
+
+def test_modo_real_nao_usa_pessoa_nem_dossie_sintetico(driver: Driver, conn: Neo4jConn) -> None:
+    _sinteticos(conn)
+    m = _mapear(conn, de_spec(SPEC)["CT-001"])
+    _executar(conn, plano_declaracao(m, "development"))
+    antes = _retrato(driver), _da_declaracao(driver)
+    # o HMAC do titular é o mesmo da pessoa sintética: a leitura não a encontra no modo real
+    with pytest.raises(NaoCarregavelError, match="nenhum dossiê"):
+        _mapear(conn, _com_bem_extra(), sintetico=False)
+    # e a guarda transacional recusa um plano real montado contra o dossiê sintético
+    pdf = _com_bem_extra().pdf()
+    d = parser.extrair(pdf)
+    assert d.cpf is not None
+    titular = chave_titular(d.cpf, _pseudo, None)
+    alvo = DossieAlvo("SINT-CT-001", SPEC.ano_calendario, "aberto", {})
+    real = mapear(d, hashlib.sha256(pdf).hexdigest(), mapeamento=MAPA, alvo=alvo,
+                  titular=titular, sintetico=False)  # fmt: skip
+    with pytest.raises(ColisaoError, match="titular e dossiê em análise"):
+        _executar(conn, plano_declaracao(real, "development"))
+    assert (_retrato(driver), _da_declaracao(driver)) == antes

@@ -130,6 +130,15 @@ def pseudonimizar_cpf(cpf: str, chave: SecretStr | None = None) -> str:
     return hmac.new(chave.get_secret_value().encode("utf-8"), mensagem, hashlib.sha256).hexdigest()
 
 
+def contem_cpf(texto: str) -> bool:
+    """Há CPF válido no texto, em qualquer variante que ``pseudonimizar_texto`` reconhece
+    (pontos, espaços, só o hífen, sem separador). Para guardas antes de gravar texto livre."""
+    texto = _ascii(texto)
+    return any(c.isdigit() for c in texto) and any(
+        cpf_valido(m.group(0)) for m in _CPF.finditer(texto)
+    )
+
+
 def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     """Troca cada CPF válido do texto por `<cpf:HEX64>` (HEX64 = `pseudonimizar_cpf`).
 

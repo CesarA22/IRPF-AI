@@ -217,6 +217,9 @@ def test_regras_de_tipo_e_pais() -> None:
     [
         "Apartamento recebido de 111.444.777-35 em 2015",
         "Conta conjunta com titular 11144477735 no Banco Aurora",
+        "Imóvel em condomínio com 111 444 777 35, matrícula 9",  # grupos com espaço
+        "Conta conjunta com 111444777-35 no Banco Aurora",  # só o hífen antes do DV
+        "Cotas com CPF111.444.777/35",
         "Apartamento em nome de Contribuinte Sintético, matrícula 1",
         "Quotas de CONTRIBUINTE SINTETICO na Beta",
     ],
@@ -226,6 +229,16 @@ def test_cpf_ou_nome_em_claro_abortam(discriminacao: str) -> None:
     g, c, _, pais, a, b = dec.bens[0]
     dec.bens[0] = (g, c, discriminacao, pais, a, b)
     with pytest.raises(NaoCarregavelError, match="em claro"):
+        _real(dec)
+
+
+@pytest.mark.parametrize("mascarado", ["*** ***", "X. Y.", "123 456"])
+def test_nome_sem_palavras_utilizaveis_recusa(mascarado: str) -> None:
+    dec = completa()
+    dec.nome = mascarado
+    g, c, _, pais, a, b = dec.bens[0]
+    dec.bens[0] = (g, c, "Apartamento de Contribuinte Sintético", pais, a, b)
+    with pytest.raises(NaoCarregavelError, match="sem palavras utilizáveis"):
         _real(dec)
 
 
@@ -275,9 +288,12 @@ def test_todas_as_declaracoes_sinteticas_casam_todos_os_itens() -> None:
 
 
 def test_consulta_do_alvo_e_so_leitura_e_sem_cpf() -> None:
-    c = consulta_alvo(("id_sintetico", "SINT-PF-alfa"), 2026)
+    c = consulta_alvo(("id_sintetico", "SINT-PF-alfa"), 2026, sintetico=True)
     assert c["modo"] == "consulta"
+    assert c["consultas"][0]["params"]["sintetico"] is True
     cypher = c["consultas"][0]["cypher"]
+    for no in ("p", "d", "q", "i"):  # pessoa, dossiê, dependentes e itens do mesmo escopo
+        assert f"coalesce({no}.sintetico, false) = $sintetico" in cypher
     assert not any(p in cypher for p in ("MERGE", "CREATE", "SET ", "DELETE"))
     assert "{id_sintetico: $pessoa}" in cypher
     with pytest.raises(NaoCarregavelError, match="nenhum dossiê"):
@@ -297,11 +313,16 @@ def test_plano_guardas_antes_saldo_sem_sobrescrever_e_varredura_no_escopo() -> N
     alvos = " | ".join(c["params"]["alvo"] for c in guardas)
     for esperado in (
         "titular e dossiê em análise",
-        "item casado ausente",
+        "item casado ausente ou do outro escopo",
         "Documento de outra origem",
         "Saldo de outra carga com outro valor",
     ):
         assert esperado in alvos
+    titular = next(c for c in guardas if c["params"]["alvo"] == "titular e dossiê em análise")
+    assert "coalesce(p.sintetico, false) = $sintetico" in titular["cypher"]
+    assert "coalesce(d.sintetico, false) = $sintetico" in titular["cypher"]
+    retirada = next(c for c in cmds if "SET n.carga = null" in c["cypher"])
+    assert "CASE WHEN n:Documento THEN n.hash <> $documento" in retirada["cypher"]
     saldo = next(c for c in cmds if c["cypher"].startswith("UNWIND $linhas AS l MERGE (n:Saldo"))
     assert "WHERE n.carga = $dono" in saldo["cypher"]  # o de outra carga fica como está
     assert cmds[-1]["params"]["controle"] == f"{DONO}:SINT-CT-001"
