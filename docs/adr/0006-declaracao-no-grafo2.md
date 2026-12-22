@@ -14,7 +14,7 @@ A primeira versão do PR #80 criava um `Dossie` próprio para cada declaração.
 2. **A declaração não cria `Dossie`.** Ela é um `Documento` com `tipo_codigo = TD-DECLARACAO-ANTERIOR`, chave igual ao sha256 do PDF e `ano_calendario` igual ao da declaração (o anterior ao do dossiê). O documento `INTEGRA` o **dossiê em análise** do mesmo titular, fica `EM_NOME_DE` dele e `REFERE_SE_A` cada item que declara.
    - O dossiê é lido do grafo antes do plano, numa consulta só de leitura: o titular é `TITULAR_DE`, com `ano_calendario` igual ao da declaração + 1.
    - Nenhum dossiê, ou mais de um, recusa a declaração.
-   - O status do dossiê precisa ser `aberto` ou `em_analise`, nos valores do ADR 0003. Uma guarda no plano confere de novo na hora da escrita.
+   - O status do dossiê precisa ser `aberto` ou `em_analise`, nos valores do ADR 0003. Na transição, um dossiê sem status conta como `em_analise` (`coalesce`, `TODO(#87)`). Uma guarda no plano confere de novo na hora da escrita.
 3. **Itens.**
    - Cada bem e cada dívida casa com um `ItemPatrimonial` da titular ou de dependente do dossiê pelo `identificador` normalizado: letras e dígitos, sem acento, em maiúsculas.
    - Ambiguidade aborta, e também natureza diferente (bem com passivo, ou o contrário) e dois itens da declaração no mesmo item.

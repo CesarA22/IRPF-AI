@@ -45,6 +45,8 @@ CHAVES_SINTETICAS = {"PessoaFisica": "id_sintetico"}
 # ADR 0003: status de Dossie em aberto|em_analise|concluido|arquivado. A declaração anterior
 # só entra em dossiê ainda em análise.
 STATUS_EM_ANALISE = ("aberto", "em_analise")
+# TODO(#87): transição. Dossie sem status conta como em_analise até toda carga gravar status.
+STATUS_TRANSICAO = "em_analise"
 # Propriedades geradas pelo código (ids, hashes, pseudônimos): fora da varredura de PII.
 _GERADAS = frozenset({"id", "hash", "id_pseudonimo", "id_sintetico", "cnpj", "tipo_codigo"})
 
@@ -325,7 +327,7 @@ def mapear(
         )
     if alvo.ano_calendario != d.ano_calendario + 1:
         raise NaoCarregavelError("o dossiê em análise não é do ano-calendário seguinte")
-    if alvo.status not in STATUS_EM_ANALISE:
+    if (alvo.status or STATUS_TRANSICAO) not in STATUS_EM_ANALISE:  # TODO(#87)
         raise NaoCarregavelError(f"dossiê com status {alvo.status!r}: só {STATUS_EM_ANALISE}")
     ref_titular = ("PessoaFisica", titular[1])
     mp = _Mapeador(d, pdf_hash, mapeamento, alvo, ref_titular, sintetico)
@@ -410,9 +412,14 @@ def _guardas(m: Mapeado) -> list[Comando]:
     comandos = [
         _guarda(
             f"OPTIONAL MATCH (p:PessoaFisica {{{pessoa}: $pessoa}})-[:TITULAR_DE]->"
-            "(d:Dossie {id: $dossie}) WHERE d.status IN $status "
+            "(d:Dossie {id: $dossie}) WHERE coalesce(d.status, $transicao) IN $status "
             "WITH count(d) AS n RETURN CASE WHEN n = 1 THEN 0 ELSE 1 END AS colisoes",
-            {"pessoa": m.titular[1], "dossie": m.dossie, "status": list(STATUS_EM_ANALISE)},
+            {
+                "pessoa": m.titular[1],
+                "dossie": m.dossie,
+                "status": list(STATUS_EM_ANALISE),
+                "transicao": STATUS_TRANSICAO,
+            },  # TODO(#87): sem coalesce quando a #87 fechar
             "titular e dossiê em análise",
         )
     ]

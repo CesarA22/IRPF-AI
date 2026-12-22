@@ -107,12 +107,17 @@ def test_sem_nome_lido_nao_carrega() -> None:
     [
         (DossieAlvo("DOS-1", 2025, "em_analise", {}), "ano-calendário seguinte"),
         (DossieAlvo("DOS-1", 2026, "concluido", {}), "status 'concluido'"),
-        (DossieAlvo("DOS-1", 2026, None, {}), "status None"),
+        (DossieAlvo("DOS-1", 2026, "arquivado", {}), "status 'arquivado'"),
     ],
 )
 def test_so_entra_em_dossie_em_analise_do_ano_seguinte(alvo: DossieAlvo, erro: str) -> None:
     with pytest.raises(NaoCarregavelError, match=erro):
         _real(completa(), alvo)
+
+
+def test_dossie_sem_status_conta_como_em_analise_na_transicao() -> None:
+    # TODO(#87): vira recusa quando toda carga de Dossie gravar status.
+    assert _real(completa(), DossieAlvo("DOS-1", 2026, None, {})).dossie == "DOS-1"
 
 
 # ----------------------------------------------------------------- mapeamento
