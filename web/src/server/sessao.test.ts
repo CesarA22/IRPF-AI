@@ -31,7 +31,7 @@ describe("ehCookieDeSessao", () => {
 });
 
 describe("rotaPublica", () => {
-  it.each(["/login", "/c/abc123", "/icon.svg"])("%s abre sem sessão", (caminho) => {
+  it.each(["/login", "/c/abc123", "/icon.svg", "/healthz"])("%s abre sem sessão", (caminho) => {
     expect(rotaPublica(caminho)).toBe(true);
   });
 
@@ -45,6 +45,8 @@ describe("rotaPublica", () => {
     "/qualquer.png",
     "/c",
     "/c/abc/def",
+    "/healthzz",
+    "/healthz/extra",
   ])("%s exige sessão", (caminho) => {
     expect(rotaPublica(caminho)).toBe(false);
   });
