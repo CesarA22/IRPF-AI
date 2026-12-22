@@ -4,9 +4,12 @@ import re
 
 import pytest
 from alembic import command
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
+from irpf_ai.db.models import metadata
 from tests.integration.conftest import postgres_sql
 
 pytestmark = pytest.mark.integration
@@ -50,7 +53,8 @@ def test_banco_antigo_e_renomeado_e_a_revisao_e_idempotente(postgres_isolado: Se
     assert {t for t, _ in dobrados} == {"chat_audit", "eval_run", "chat_feedback"}
 
     migrate.upgrade(postgres_isolado)
-    migrate.upgrade(postgres_isolado)  # de novo: nada muda
+    command.stamp(config, "0004")  # roda o SQL da 0005 de novo, sobre os nomes já certos
+    migrate.upgrade(postgres_isolado)  # nada muda
 
     nomes = _nomes(postgres_isolado)
     assert [n for _, n in nomes if DOBRADO.match(n)] == []
@@ -64,4 +68,27 @@ def test_convencao_nao_repete_o_prefixo_mesmo_antes_da_0005(postgres_isolado: Se
     nomes = _nomes(postgres_isolado)
 
     assert [n for _, n in nomes if DOBRADO.match(n)] == []
-    assert CERTOS <= nomes
+    assert nomes >= CERTOS
+
+
+def test_checks_dos_modelos_batem_com_os_do_banco_migrado(postgres_isolado: Settings) -> None:
+    """Os modelos passam o nome curto e a 0001/0002 o completo: os dois chegam ao mesmo nome."""
+    migrate.upgrade(postgres_isolado)
+    banco = {
+        (tabela, nome)
+        for tabela, nome in postgres_sql(
+            postgres_isolado,
+            "SELECT t.relname, c.conname FROM pg_constraint c "
+            "JOIN pg_class t ON t.oid = c.conrelid "
+            "JOIN pg_namespace n ON n.oid = t.relnamespace "
+            "WHERE n.nspname = current_schema() AND c.contype = 'c'",
+        )
+    }
+
+    modelos = set()
+    for tabela in metadata.sorted_tables:
+        ddl = str(CreateTable(tabela).compile(dialect=postgresql.dialect()))
+        modelos |= {(tabela.name, nome) for nome in re.findall(r"CONSTRAINT (\w+) CHECK", ddl)}
+
+    assert len(modelos) == 8
+    assert modelos == banco
