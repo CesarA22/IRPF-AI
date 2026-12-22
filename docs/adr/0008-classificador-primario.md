@@ -26,13 +26,13 @@
    - O título pode restringir as seções. Exemplo: a certidão de nascimento fica só na seção 2, e o acordo de alimentos fica na 2 e na 9.
    - Com a extração `ok`, os campos refinam as seções. Uma seção com regra de campo fica se há evidência e sai se não há. Se nenhuma seção sobra, volta o `SUBSIDIA` inteiro.
    - Restrição e refino nunca acrescentam seção fora do `SUBSIDIA`.
-   - As regras v0 (hipóteses a validar com o ponto focal) são estas:
+   - As regras v0 seguem a tabela de seções da proposta: a seção 8 inclui os informes com imposto retido, e a 12 inclui os DARFs e o carnê-leão de dezembro pagos em janeiro. Elas são hipóteses a validar com o ponto focal:
 
    | Tipo | Regra |
    |---|---|
    | Informe de PJ | 3 se rendimentos tributáveis > 0; 5 se lucros e dividendos > 0; 6 se 13º > 0; 8 se IRRF > 0 (inclusive o do 13º) |
    | Informe financeiro | 5 se isentos > 0; 6 se exclusivos > 0; 8 se IRRF > 0; 11 se algum saldo > 0 |
-   | DARF | 13 se o código é 4600 ou 6015 (os do seed, de fonte pública); 8 se é outro código; 12 se o período é de dezembro e o pagamento é do ano seguinte |
+   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é do ano seguinte. Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
 4. **Pasta.** A pasta vem do `TipoDocumento.pasta` do Grafo 1, que tem origem no seed privado. Ela nunca é gravada no git, no relatório nem no JSON da avaliação.
 5. **Proposta.**
    - A proposta sai sempre com `status=proposto`.

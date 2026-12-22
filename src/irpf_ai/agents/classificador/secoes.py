@@ -20,10 +20,13 @@ from irpf_ai.agents.classificador.modelos import Valor
 Campos = Mapping[str, Valor]
 Regra = Callable[[Campos], str | None]
 
-# DARF de ganho de capital (4600) e de renda variável (6015): os códigos da verificação de
-# GCAP do seed (data/seed/ontologia/verificacoes.yaml, fonte pública, #8). 8523 e 0211
-# aguardam fonte pública e ficam fora até entrarem lá.
+# Códigos de DARF das verificações do seed (data/seed/ontologia/verificacoes.yaml, só com fonte
+# pública, #8). Ganho de capital (4600) e renda variável (6015) vão para a seção 13, como os
+# códigos da V05. Carnê-leão (0190) e imposto complementar (0246) vão para a 8, o restante da
+# V03. Código fora das duas listas não é evidência de seção: 0211 (quota do exercício
+# anterior) não alimenta seção do ano, e 8523 aguarda fonte pública no seed.
 CODIGOS_GCAP_RV = frozenset({"4600", "6015"})
+CODIGOS_IMPOSTO_PAGO = frozenset({"0190", "0246"})
 
 
 def _positivo(campos: Campos, nome: str) -> bool:
@@ -63,9 +66,8 @@ def _darf_gcap_rv(campos: Campos) -> str | None:
 
 
 def _darf_imposto_pago(campos: Campos) -> str | None:
-    codigo = _codigo(campos)
-    if codigo is not None and codigo not in CODIGOS_GCAP_RV:
-        return "código de receita de imposto pago fora de ganho de capital e renda variável"
+    if _codigo(campos) in CODIGOS_IMPOSTO_PAGO:
+        return "código de receita de carnê-leão ou imposto complementar"
     return None
 
 

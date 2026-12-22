@@ -11,7 +11,7 @@ import pytest
 from irpf_ai.agents.classificador import regras, taxonomia
 from irpf_ai.agents.classificador.classificador import AMBIGUO, SEM_REGRA, Classificador
 from irpf_ai.agents.classificador.modelos import DocumentoParaClassificar, Taxonomia
-from irpf_ai.agents.classificador.secoes import CODIGOS_GCAP_RV
+from irpf_ai.agents.classificador.secoes import CODIGOS_GCAP_RV, CODIGOS_IMPOSTO_PAGO
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 
 SEED = carregar_seed(DIR_PADRAO)
@@ -203,10 +203,23 @@ def test_darf_de_dezembro_pago_em_janeiro_tambem_vai_para_a_12() -> None:
     assert _darf("6015", date(2025, 12, 31), date(2026, 1, 30)).secoes == (12, 13)
 
 
-def test_codigos_de_gcap_sao_os_da_verificacao_do_seed() -> None:
+def test_codigos_de_darf_sao_os_das_verificacoes_do_seed() -> None:
     gcap = [v for v in SEED.verificacoes if "TD-DEMONSTRATIVO-GCAP" in v.confronta]
     assert gcap
     assert all(set(v.codigos_receita) == CODIGOS_GCAP_RV for v in gcap)
+    do_darf = set().union(
+        *(v.codigos_receita for v in SEED.verificacoes if "TD-DARF" in v.confronta)
+    )
+    assert do_darf == CODIGOS_GCAP_RV | CODIGOS_IMPOSTO_PAGO
+    assert not CODIGOS_GCAP_RV & CODIGOS_IMPOSTO_PAGO
+
+
+def test_darf_de_codigo_fora_das_verificacoes_nao_e_evidencia() -> None:
+    # 0211 (quota do exercício anterior) não alimenta seção do ano: sem evidência, o
+    # consultor vê o SUBSIDIA inteiro, em vez de uma seção inventada.
+    c = _darf("0211", date(2025, 3, 31), date(2025, 4, 30))
+    assert c.secoes == (8, 12, 13)
+    assert "Nenhuma seção com evidência nos campos: ficam todas as do SUBSIDIA." in c.justificativa
 
 
 def test_informe_financeiro_por_campo() -> None:
