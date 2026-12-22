@@ -70,6 +70,7 @@ const PARES_DE_TEXTO: [string, string][] = [
   ["warning", "canvas"],
   ["warning", "warning-bg"], // selo "proposto"
   ["danger", "canvas"],
+  ["danger", "sunken"],
   ["danger", "raised"],
   ["danger", "danger-bg"],
 ];

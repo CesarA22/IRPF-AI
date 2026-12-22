@@ -3,17 +3,10 @@
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
-import {
-  IconeBarraLateral,
-  IconeBusca,
-  IconeFechar,
-  IconeNovaConversa,
-  IconeSair,
-} from "@/components/ui/icones";
-import { Esqueleto } from "@/components/ui/esqueleto";
+import { IconeBarraLateral, IconeBusca, IconeFechar, IconeNovaConversa } from "@/components/ui/icones";
 import { Marca } from "@/components/ui/marca";
 import { Teclas } from "@/components/ui/tecla";
-import { useSair, useSessao } from "@/lib/api/sessao";
+import { Conta } from "./conta";
 import { useShell } from "./contexto";
 import { ListaCarregando, ListaConversas } from "./lista-conversas";
 
@@ -98,36 +91,6 @@ export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }:
       </nav>
 
       <Conta />
-    </div>
-  );
-}
-
-function Conta() {
-  const sessao = useSessao();
-  const sair = useSair();
-  const usuario = sessao.data?.usuario;
-
-  return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-t border-line-subtle pr-2 pl-4">
-      {usuario ? (
-        <>
-          <span
-            aria-hidden
-            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-bg text-xs font-medium text-accent-strong uppercase"
-          >
-            {usuario.slice(0, 1)}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">{usuario}</span>
-          <BotaoIcone rotulo="Sair" disabled={sair.isPending} onClick={() => sair.mutate()}>
-            <IconeSair />
-          </BotaoIcone>
-        </>
-      ) : (
-        <>
-          <Esqueleto className="size-6 rounded-full" />
-          <Esqueleto className="h-3 w-24" />
-        </>
-      )}
     </div>
   );
 }

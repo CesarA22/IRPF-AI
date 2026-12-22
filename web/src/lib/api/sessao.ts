@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, definirCsrf, irParaLogin, lerSessao } from "./cliente";
+import { api, definirCsrf, irParaLogin, lerSessao, sessaoExpirou } from "./cliente";
 import type { Sessao } from "./tipos";
 
 const CHAVE_SESSAO = ["sessao"] as const;
@@ -27,14 +27,26 @@ export function useEntrar() {
   });
 }
 
+/**
+ * Encerra a sessão. Só vai ao login quando a API confirma a saída, ou quando responde que a sessão
+ * já não existe (401). Em falha de rede ou erro do servidor a sessão pode continuar valendo: a
+ * mutação termina em erro e quem chamou avisa e oferece nova tentativa.
+ */
 export function useSair() {
   const queryClient = useQueryClient();
+  const concluir = () => {
+    definirCsrf(null);
+    queryClient.clear();
+    irParaLogin();
+  };
   return useMutation({
-    mutationFn: () => api<void>("/v1/sessao", { method: "DELETE" }),
-    onSettled: () => {
-      definirCsrf(null);
-      queryClient.clear();
-      irParaLogin();
+    mutationFn: async () => {
+      try {
+        await api<void>("/v1/sessao", { method: "DELETE" });
+      } catch (erro) {
+        if (!sessaoExpirou(erro)) throw erro;
+      }
     },
+    onSuccess: concluir,
   });
 }
