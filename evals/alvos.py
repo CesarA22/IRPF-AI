@@ -8,7 +8,7 @@ servidor por um `TestClient` e o agente por um que REPRODUZ respostas reais grav
 import json
 import re
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,6 +21,7 @@ from irpf_ai.agents.contract import (
     AnswerRequest,
     AnswerResult,
     DoneEvent,
+    ErrorEvent,
     StatusEvent,
 )
 from irpf_ai.agents.titulo import TituladorAgente
@@ -35,6 +36,7 @@ from irpf_ai.api.session import (
     exigir_sessao_com_csrf,
 )
 from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_texto
 
 
 class Alvo(Protocol):
@@ -129,25 +131,26 @@ def gravar_respostas(gravadas: Mapping[str, Any], arquivo: Path, *, origem: str)
 
 
 class AgenteGravado:
-    """Reproduz respostas reais gravadas (pela pergunta que chega ao agente).
+    """Reproduz respostas reais gravadas, achadas pela pergunta como ela chega ao agente.
 
-    Pergunta sem gravação, inclusive a que o ChatService alterou ao pseudonimizar um CPF, vira
-    abstenção `sem_contexto`, como o agente real faz com pergunta fora do catálogo.
+    As gravações são indexadas pela pergunta JÁ pseudonimizada com o mesmo `sanitize` do
+    ChatService offline, como o agente real a recebe (o caso do CPF acha a resposta gravada).
+    Pergunta sem gravação é ERRO DO ALVO (evento `error`), nunca abstenção: um registro ausente
+    não pode passar como "abstenção correta" (revisão do Lince no #93).
     """
 
-    def __init__(self, respostas: Mapping[str, Any]) -> None:
-        self.respostas = dict(respostas)
+    def __init__(
+        self, respostas: Mapping[str, Any], *, sanitize: Callable[[str], str] = lambda t: t
+    ) -> None:
+        self.respostas = {sanitize(pergunta): r for pergunta, r in respostas.items()}
 
     async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
         yield StatusEvent(stage="roteando")
         gravada = self.respostas.get(request.question)
         if gravada is None:
-            result = AnswerResult(answer="Não sei / precisa revisão humana.", confidence=0.0,
-                                  agent_version="gravado", abstained=True,
-                                  abstention_reason="sem_contexto")  # fmt: skip
-        else:
-            result = AnswerResult.model_validate(gravada)
-        yield DoneEvent(result=result)
+            yield ErrorEvent(code="sem_gravacao", message="Pergunta sem resposta gravada.")
+            return
+        yield DoneEvent(result=AnswerResult.model_validate(gravada))
 
 
 def carregar_respostas(arquivo: Path) -> dict[str, Any]:
@@ -166,7 +169,9 @@ def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestCli
     auditoria no Postgres e com a sessão liberada."""
     app = create_app(
         settings,
-        answer_agent=AgenteGravado(respostas),
+        answer_agent=AgenteGravado(
+            respostas, sanitize=lambda t: pseudonimizar_texto(t, settings.pseudonimo_key)
+        ),
         chat_memory=NoMemory(),
         chat_audit=NoAudit(),
         chat_conversas=NoConversas(),  # sem Postgres: as conversas (#59) não são gravadas
