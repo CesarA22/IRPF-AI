@@ -31,7 +31,13 @@ from irpf_ai.agents.answer.context import (
     GraphReader,
     resolver_refs,
 )
-from irpf_ai.agents.answer.explicacao import PROMPT_VERSIONS, explicar
+from irpf_ai.agents.answer.disjuntor import Bilhete, Disjuntor
+from irpf_ai.agents.answer.explicacao import (
+    PROMPT_VERSIONS,
+    ResultadoExplicacao,
+    explicar,
+    omitida,
+)
 from irpf_ai.agents.answer.router import Decisao, rotear
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import (
@@ -136,6 +142,11 @@ class AgenteRespostas:
         gateway: LLMGateway | None = None,
     ) -> None:
         self._gateway = gateway  # None: sem explicação gerada (resposta só com os fatos)
+        self._disjuntor = Disjuntor(
+            pausa_s=settings.explicacao_disjuntor_s,
+            falhas_para_abrir=settings.explicacao_disjuntor_falhas,
+            relogio=relogio,
+        )
         self._grafo = grafo
         self._settings = settings
         self._cache = cache if settings.agent_cache_enabled else None
@@ -190,6 +201,8 @@ class AgenteRespostas:
                     and entrada.build == self._settings.git_commit
                     and not entrada.result.abstained
                     and entrada.result.confidence >= self._settings.agent_confidence_threshold
+                    # Só com os fatos por falta do LLM, e ele já voltou: recalcula.
+                    and not (entrada.explicacao_omitida and self._explicacao_disponivel())
                 ):
                     latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
                     async for evento in self._reemitir(entrada, latencia):
@@ -231,15 +244,36 @@ class AgenteRespostas:
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
             usos: list[Usage] = []
             prompt_versions: dict[str, str] = {}
-            if self._gateway is not None:
+            bilhete: Bilhete | None = None
+            pausa = self._usar_llm() and self._disjuntor.aberto()
+            if not pausa and self._gateway is not None and self._usar_llm():
                 yield StatusEvent(stage="gerando")
-                explicacao = await explicar(
-                    self._gateway,
-                    pergunta=request.question,
-                    fatos=claims,
-                    restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
-                    limiar=self._settings.agent_confidence_threshold,
-                )
+                # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta resposta
+                # estava suspensa, ela não chama o LLM.
+                bilhete = self._disjuntor.permitir()
+                pausa = bilhete is None
+            if pausa:
+                passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
+                explicacao_omitida = True
+            elif self._gateway is not None and self._usar_llm() and bilhete is not None:
+                explicacao: ResultadoExplicacao | None = None
+                try:
+                    explicacao = await explicar(
+                        self._gateway,
+                        pergunta=request.question,
+                        fatos=claims,
+                        restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                        limiar=self._settings.agent_confidence_threshold,
+                    )
+                finally:
+                    # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do
+                    # meio-aberto não pode ficar presa.
+                    self._disjuntor.concluir(
+                        bilhete,
+                        chamou=explicacao is not None
+                        and (bool(explicacao.usos) or explicacao.erro is not None),
+                        erro=explicacao.erro if explicacao is not None else None,
+                    )
                 t = marcar("explicacao", t)
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
@@ -286,13 +320,15 @@ class AgenteRespostas:
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
-        # Resposta sem a explicação por causa passageira (LLM indisponível ou sem tempo) não vai
-        # para o cache: quando o LLM voltar, a mesma pergunta ganha a explicação. Frase reprovada
-        # pelas camadas 1/2 é decisão, não acaso: essa resposta pode ir.
-        cacheavel = not result.abstained and not explicacao_omitida
-        if cacheavel and chave is not None and self._cache is not None:
+        # A resposta sem a explicação por causa passageira (LLM indisponível, disjuntor aberto,
+        # sem tempo) também vai, MARCADA: é servida enquanto o LLM estiver fora e recalculada
+        # quando ele voltar. Frase reprovada pelas camadas 1/2 é decisão: vai sem marca.
+        if not result.abstained and chave is not None and self._cache is not None:
             entrada = EntradaCache(
-                request_id=request.request_id, result=result, build=self._settings.git_commit
+                request_id=request.request_id,
+                result=result,
+                build=self._settings.git_commit,
+                explicacao_omitida=explicacao_omitida,
             )
             self._em_segundo_plano(self._cache.gravar(chave, entrada))
         async for evento in self._emitir(result):
@@ -512,6 +548,13 @@ class AgenteRespostas:
             yield TokenEvent(text=result.answer[i : i + _PEDACO_TOKEN])
         yield DoneEvent(result=result)
 
+    def _usar_llm(self) -> bool:
+        """Explicação gerada ligada: há gateway e EXPLICACAO_LLM=on."""
+        return self._gateway is not None and self._settings.explicacao_llm == "on"
+
+    def _explicacao_disponivel(self) -> bool:
+        return self._usar_llm() and not self._disjuntor.aberto()
+
     async def _reemitir(
         self, entrada: EntradaCache, latencia: dict[str, float]
     ) -> AsyncIterator[AgentEvent]:
@@ -538,7 +581,7 @@ class AgenteRespostas:
             pergunta,
             versao_carga=versao_carga,
             agent_version=AGENT_VERSION,
-            prompt_versions=PROMPT_VERSIONS if self._gateway is not None else {},
+            prompt_versions=PROMPT_VERSIONS if self._usar_llm() else {},
             build=self._settings.git_commit,
         )
 

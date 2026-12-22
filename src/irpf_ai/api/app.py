@@ -100,7 +100,7 @@ async def _migrate_best_effort(graph: GraphClient, settings: Settings) -> None:
 
 def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | None:
     """Gateway da explicação gerada (#14), só com a OpenAI configurada. Sem I/O aqui."""
-    if not settings.agent_explicacao or settings.answer_agent != "real":
+    if settings.explicacao_llm == "off" or settings.answer_agent != "real":
         return None
     if settings.openai_api_key is None or not settings.openai_model_fast:
         log.info("explicacao_desligada", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
