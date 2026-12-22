@@ -16,8 +16,13 @@ on:
 permissions:
   contents: read
 
+# PR: um grupo por PR, e um push novo no PR cancela o CI anterior. Push e workflow_dispatch: um
+# grupo por commit, então cada squash nas branches longas tem o seu CI do web completo e nunca é
+# cancelado (o mesmo do ci.yml). Num grupo por branch não bastaria tirar o
+# cancel-in-progress: o GitHub guarda só uma execução pendente por grupo e troca a pendente pela
+# mais nova (#117).
 concurrency:
-  group: web-${{ github.ref }}
+  group: web-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
