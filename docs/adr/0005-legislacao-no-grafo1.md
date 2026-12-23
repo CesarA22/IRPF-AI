@@ -45,8 +45,14 @@ por decisão do Maestro (opção A), o HTML é salvo no navegador em
    Os blocos citados entre aspas (o texto novo de outra lei) e as linhas só com pontos
    (`Art. 10. .....`) ficam de fora. Os dispositivos alterados vêm do texto compilado da lei
    alterada (a 9.250 traz os arts. 6º-A e 16-A, incluídos pela 15.270, com vigência), ligados
-   pelo `ALTERA {tipo: inclusao, ano: 2025}` das anotações quando as duas leis estão
-   carregadas. A mesma regra corrigiu a 14.754: os parágrafos citados de outras leis nos
+   pelo `ALTERA {tipo: inclusao, ano: 2025}` das anotações. O `ALTERA` só nasce quando a lei
+   alterada e a alteradora estão NO MESMO LOTE (a alteradora é procurada entre as leis da
+   carga atual); depois, as cargas parciais o preservam. Carregar cada lei num lote separado,
+   a partir do banco vazio, não cria `ALTERA`.
+   O bloco citado abre no parágrafo que começa com aspas e fecha na aspa depois de pontuação,
+   na aspa seguida de "(NR)"/"(AC)" ou na aspa sozinha, com pontuação final opcional. Bloco
+   sem fecho reconhecido (nova abertura com o bloco aberto, ou aberto até o fim) aborta a
+   leitura antes do plano: os artigos próprios depois dele nunca se perdem em silêncio. A mesma regra corrigiu a 14.754: os parágrafos citados de outras leis nos
    arts. 41 a 43 deixaram de ser atribuídos a ela. O parser de lei alteradora, para normas sem
    texto compilado, fica para uma issue.
 

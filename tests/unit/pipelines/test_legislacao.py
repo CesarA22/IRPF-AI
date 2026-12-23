@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from irpf_ai.pipelines.extracao.legislacao import dispositivos, romano
+import pytest
+
+from irpf_ai.pipelines.extracao.legislacao import CitacaoAbertaError, dispositivos, romano
 
 URN = "urn:lex:br:federal:lei:1995-12-26;9250"
 ROTULO = "Lei nº 9.250/1995"
@@ -221,3 +223,41 @@ def test_lei_alteradora_so_tem_os_proprios_artigos() -> None:
     urn = "urn:lex:br:federal:lei:2025-11-26;15270"
     ds = {d.urn.split("!")[1] for d in dispositivos(HTML_ALTERADORA, urn, "Lei nº 15.270/2025")}
     assert ds == {"art1_cpt", "art2_cpt", "art3_cpt", "art3_par1u"}  # sem colisão nem citado
+
+
+def _alteradora(*meio: str) -> bytes:
+    corpo = "".join(f"<p>{p}</p>" for p in ("Art. 1º Abertura.", *meio, "Art. 2º Próprio.",
+                                            "Art. 3º Próprio."))  # fmt: skip
+    return (
+        f"<html><body><p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>{corpo}</body></html>".encode(
+            "cp1252"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "meio",
+    [
+        ("“Art. 16-A. Citação.” (NR).",),  # pontuação depois da marca
+        ("“Art. 16-A. Citação.” (<span>NR</span>)",),  # marca em tag: "( NR )"
+        ("“Art. 16-A. Citação.", "”"),  # aspa curva sozinha no próprio parágrafo
+        ('"Art. 16-A. Citação.', '"'),  # aspas retas, a de fecho sozinha
+        ("“Art. 16-A. Citação com termo “Receita”.", "§ 1º Segue citado.” (NR)"),
+    ],
+)
+def test_artigos_proprios_depois_da_citacao_ficam(meio: tuple[str, ...]) -> None:
+    urn = "urn:lex:br:federal:lei:2025-11-26;15270"
+    ds = {d.urn.split("!")[1] for d in dispositivos(_alteradora(*meio), urn, "L")}
+    assert ds == {"art1_cpt", "art2_cpt", "art3_cpt"}
+
+
+@pytest.mark.parametrize(
+    "meio",
+    [
+        ("“Art. 16-A. Citação sem fecho.",),  # aberta até o fim da lei
+        ("“Art. 16-A. Fecho não reconhecido”", "“Art. 16-B. Outra citação.” (NR)"),
+    ],
+)
+def test_citacao_aberta_aborta_a_leitura(meio: tuple[str, ...]) -> None:
+    with pytest.raises(CitacaoAbertaError):
+        dispositivos(_alteradora(*meio), "urn:lex:br:federal:lei:2025-11-26;15270", "L")

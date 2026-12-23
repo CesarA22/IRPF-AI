@@ -140,28 +140,49 @@ def _riscado(p: Tag) -> bool:
 
 
 _ABRE_CITACAO = re.compile(r'^[“"]')
-_FECHA_CITACAO = re.compile(r'[”"]\s*(?:\((?:NR|AC)\)\s*)?[”"]?\s*$')
-_SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°]+\s*\.?\s*)?[.…\s]{5,}$")
+_MARCA = r"\(\s*(?:NR|AC)\s*\)"  # "(NR)", também "( NR )" quando a marca vem em tag
+# Fecho de citação no FIM do parágrafo: aspa depois de pontuação (".”", ". ”", "....” (NR)"),
+# aspa seguida da marca ("texto” (NR)") ou aspa sozinha; pontuação final opcional ("(NR).").
+# Termo citado no meio do texto ("denominada “Receita”.") não fecha: a aspa vem depois de letra.
+_FECHA_CITACAO = re.compile(
+    rf"(?:[.;:…)\]]\s*[”\"]\s*(?:{_MARCA})?|[”\"]\s*{_MARCA}|^[”\"])\s*[.;,]?\s*$"
+)
+_SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°.]+\s*\.?\s*)?[.…\s]{5,}$")
+
+
+class CitacaoAbertaError(ValueError):
+    """Bloco citado sem fecho reconhecido: os artigos próprios depois dele se perderiam. A
+    leitura aborta antes de qualquer plano (nada é gravado)."""
 
 
 def _fora_das_citacoes(paragrafos: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
     """Tira os blocos citados (texto de outra lei, numa lei alteradora) e as linhas só com
-    pontos. Um bloco abre no parágrafo que começa com aspas e fecha no que termina com elas
-    (com ou sem "(NR)"); pode ocupar um parágrafo só."""
+    pontos. Um bloco abre no parágrafo que começa com aspas e fecha no que termina com o fecho
+    (``_FECHA_CITACAO``); pode ocupar um parágrafo só. Nova abertura com o bloco aberto, ou
+    bloco aberto no fim da lei, levantam ``CitacaoAbertaError``: nunca se descarta em silêncio
+    o que vem depois."""
     saida: list[tuple[str, bool]] = []
-    dentro = False
+    aberta = False
     for texto, riscado in paragrafos:
-        if not dentro and _ABRE_CITACAO.match(texto):
-            dentro = True
-        if dentro:
-            if _FECHA_CITACAO.search(texto) and not (
-                _ABRE_CITACAO.match(texto) and len(texto) == 1
-            ):
-                dentro = False
+        if aberta:
+            # a aspa curva de abertura não é ambígua: outro bloco começou sem o fecho do atual;
+            # a aspa reta pode ser o fecho ('"' sozinha, '" (NR)'), então vale o fecho antes
+            if texto.startswith("“"):
+                raise CitacaoAbertaError("citação aberta antes de fechar a anterior")
+            if _FECHA_CITACAO.search(texto):
+                aberta = False
+            elif _ABRE_CITACAO.match(texto):
+                raise CitacaoAbertaError("citação aberta antes de fechar a anterior")
+            continue
+        if _ABRE_CITACAO.match(texto):
+            resto = texto[1:]  # bloco de um parágrafo só: o fecho está no mesmo parágrafo
+            aberta = not (resto.strip() and _FECHA_CITACAO.search(resto))
             continue
         if _SO_PONTOS.match(texto):
             continue
         saida.append((texto, riscado))
+    if aberta:
+        raise CitacaoAbertaError("citação sem fecho reconhecido até o fim da lei")
     return saida
 
 

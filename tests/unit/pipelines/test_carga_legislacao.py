@@ -129,3 +129,25 @@ def test_cli_carrega_as_leis_presentes(
     assert enviados == []
     assert cli.main([*base, "--carregar"]) == 0  # a 7.713 falta: carrega as presentes
     assert len(enviados) == 1
+
+
+def test_citacao_aberta_recusa_a_carga_sem_escrever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from irpf_ai.pipelines import __main__ as cli
+    from irpf_ai.pipelines import legislacao as mod
+
+    raiz = tmp_path / "conhecimento"
+    (raiz / "legislacao").mkdir(parents=True)
+    (raiz / "legislacao" / "L15270.htm").write_bytes(
+        "<html><body><p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>"
+        "<p>Art. 1º Abertura.</p><p>“Art. 16-A. Citação sem fecho.</p>"
+        "<p>Art. 2º Próprio.</p></body></html>".encode("cp1252")
+    )
+    monkeypatch.setattr(mod, "carregar_config", lambda *a: CFG)
+    enviados: list[object] = []
+    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a) or {})
+    base = ["legislacao", "--knowledge-dir", str(raiz), "--data-dir", str(tmp_path / "d")]
+    with pytest.raises(SystemExit, match="citação"):
+        cli.main([*base, "--carregar"])
+    assert enviados == []  # nada vai para o banco
