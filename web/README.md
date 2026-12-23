@@ -276,37 +276,59 @@ do shell do app.
      espaços (espaço, tabulação, espaço que não quebra, espaço fino, preenchimento em branco,
      quebra de linha) lida como um espaço só, que é como o navegador a mostra.
   2. A unidade é a **sequência inteira** de algarismos ligados por nada ou por até três
-     separadores seguidos: espaço, ponto, hífen, barra, barra invertida, sublinhado. Não importa a
-     pontuação nem o dígito verificador (CPF digitado errado é dado pessoal).
+     separadores seguidos: espaço, ponto, hífen, barra, barra invertida, sublinhado, asterisco,
+     til e crase. Os três últimos são as marcas do markdown, que ficam na tela quando ele não as
+     lê como formatação (`12**.345**.678/0001-00`). Não importa a pontuação nem o dígito
+     verificador (CPF digitado errado é dado pessoal).
   3. Toda sequência com **11 dígitos ou mais** sai: 11 vira `[CPF]`, 14 vira `[CNPJ]`, qualquer
      outro tamanho vira `[número]`. Um CPF seguido de um ano forma 15 dígitos e sai inteiro. Com
      menos de 11, fica como veio: data, ano, e valor em reais (a vírgula não é separador).
+  4. O que já chega trocado (`[CPF]`, `[CNPJ]`, `[número]` ou o pseudônimo `<cpf:…>`) **vale por
+     algarismo**: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira
+     `[número]` (`12.[número]`, `[CPF] 2024`). Rótulo sem algarismo ligado fica como está.
 
   O pseudônimo `<cpf:…>` também vira `[CPF]`. Onde a regra é aplicada:
-  - no título, na pergunta e nas fontes, que a página mostra como vieram (`compartilhadoDe`);
-  - na resposta, **depois** de o markdown ser interpretado (`rehypeSemNumero`). Procurar no
-    markdown não basta: `529\.982…`, `529&period;982…`, `529&#32;&#32;982…` e `**529**.982…`
-    só viram um CPF na tela. O texto de cada bloco (parágrafo, item, célula, título) é juntado
-    através do negrito, do itálico, do código e do link. Se tiver número longo, o trecho vira
-    texto simples: perde a formatação, e não mostra o dado. Atributo com número longo (endereço
-    de link, dica, id de nota) sai inteiro, e o link fica na página só como texto;
+  - no título, na pergunta e nas fontes, que são texto simples e a página mostra como vieram
+    (`compartilhadoDe`);
+  - na resposta, **uma vez só, no servidor, na árvore do markdown já interpretado**
+    (`rehypeSemNumero`), antes de existir HTML. Nada é trocado no markdown cru: `529\.982…`,
+    `529&period;982…`, `529&#32;&#32;982…` e `**529**.982…` só viram um CPF na tela, e trocar um
+    pedaço antes parte o número (`**12**.345.678/0001-00` ficava `12.[número]`). A unidade é o
+    **bloco** (parágrafo, título, item de lista, célula, bloco de código): o texto visível dele é
+    montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra
+    vale para esse texto inteiro. O bloco que tem algo a trocar vira **texto simples, inteiro**:
+    perde a formatação, e não sobra pedaço do número. Atributo com número longo (endereço de
+    link, lido sem a codificação de URL; dica; id de nota) sai inteiro, e o link fica na página
+    só como texto;
   - no número que o navegador escreve antes do item de uma lista numerada, que aparece na tela e
     não está no texto: ele conta como começo do item. Se completa um número longo (`529.` e
     `982.247-25`), o texto sai e a lista vira lista de marcadores.
+
+  **O markdown da resposta só existe no servidor.** Ele sai de `compartilhadoDe` como a API
+  mandou, sem conferência, e só o `MarkdownPublico` o lê. Os dois componentes da página
+  (`markdown-publico.tsx` e `conversa-compartilhada.tsx`) importam `server-only`: usá-los em
+  componente de cliente quebra o build. Não passe o `conteudo` de uma resposta a um componente de
+  cliente nem o use como texto (descrição, resumo): ele iria para o navegador sem máscara. O e2e
+  confere que o markdown cru não está no HTML nem no que a página embute para o navegador.
 
   Blocos diferentes não são emendados: o número de uma célula não se junta ao da célula ao lado,
   nem o de um item ao do item seguinte, senão uma tabela de anos viraria `[número]`.
 
   **O que a regra esconde a mais, de propósito** (só aqui, no retrato público; na conversa, CNPJ e
   números aparecem como sempre): telefone com DDD, período escrito como `01/01/2026 - 31/12/2026`,
-  anos seguidos sem vírgula, número de processo, linha digitável, e o endereço de link com muitos
-  números. Na dúvida, esconde.
+  anos seguidos sem vírgula, número de processo, linha digitável, a conta com 11 algarismos ou
+  mais ligados por asterisco (`123456 * 789012`), o ano escrito logo depois de um `[CPF]`, e o
+  endereço de link com muitos números. O bloco que perde um número perde também o negrito, o
+  itálico e os links dele. Na dúvida, esconde.
 
   **Os casos** estão em `src/test/retrato-publico.casos.json`, com o que cada um tem de esconder
-  e de mostrar. São os mesmos da API. O teste de componente passa cada caso pela renderização
-  sozinha e pelo caminho inteiro, e o e2e abre todos no build de produção, com e sem JavaScript,
-  conferindo `innerText`, `textContent`, o HTML e o texto com os números de lista. **Ao mexer
-  nesse caminho, acrescente o caso ao arquivo e teste o HTML renderizado**, e não o objeto.
+  e de mostrar e o **texto exato de cada bloco** (`blocos`): é ele que pega o pedaço de número
+  que sobra ao lado do rótulo. São os mesmos da API. O teste de componente passa cada caso pela
+  renderização sozinha e pelo caminho inteiro, e varre o número partido por negrito, itálico,
+  código, riscado e link em todo ponto, comparando a página com a regra escrita de outro jeito
+  (`pelaRegra`). O e2e abre todos no build de produção, com e sem JavaScript, e confere bloco a
+  bloco o HTML inicial do servidor, o `textContent` e o `innerText`. **Ao mexer nesse caminho,
+  acrescente o caso ao arquivo, com os blocos, e teste o HTML renderizado**, e não o objeto.
 
 - **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
   a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
