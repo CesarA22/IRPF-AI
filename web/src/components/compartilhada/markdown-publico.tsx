@@ -5,6 +5,7 @@ import { Celula } from "@/components/conversa/celula";
 import { TextoComCodigos } from "@/components/conversa/texto-com-codigos";
 import { Selo } from "@/components/ui/selo";
 import { cx } from "@/lib/cx";
+import { rehypeSemCpf } from "./sem-cpf";
 import { rehypeTabelas, type TipoDeCelula } from "./tabelas";
 
 /** O texto corrido com os códigos do grafo em mono, como na conversa. */
@@ -166,15 +167,19 @@ const COMPONENTES: Components = {
   },
 };
 
+/** A ordem importa: o CPF sai da árvore antes de qualquer passo ler o texto dela. */
+const PASSOS = [rehypeSemCpf, rehypeTabelas];
+
 /**
  * A resposta do link público: o markdown que a API guardou, com listas e tabelas. Renderizado no
  * servidor. HTML dentro do texto não é interpretado (aparece como texto), imagem não é carregada
- * e só endereço da web vira link, que abre em outra aba sem levar a origem.
+ * e só endereço da web vira link, que abre em outra aba sem levar a origem. CPF e pseudônimo de
+ * CPF saem do texto já interpretado (`rehypeSemCpf`), e não do markdown.
  */
 export function MarkdownPublico({ texto }: { texto: string }) {
   return (
     <div className="flex flex-col gap-3 text-md break-words text-fg">
-      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeTabelas]} components={COMPONENTES}>
+      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={PASSOS} components={COMPONENTES}>
         {texto}
       </Markdown>
     </div>

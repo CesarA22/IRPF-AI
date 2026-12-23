@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { CPF_PUBLICO, compartilhadoDe, lerCompartilhado } from "./compartilhado";
+import { CPF_PUBLICO } from "@/lib/publico/cpf";
+import { compartilhadoDe, lerCompartilhado } from "./compartilhado";
 
 const API = "http://api.interna:8000";
 const TOKEN = "link_publico_de_exemplo_somente_leitura_001";

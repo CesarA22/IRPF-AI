@@ -74,20 +74,39 @@ function cpfValido(digitos: string): boolean {
 }
 
 /**
+ * Onde estão os CPFs válidos de um texto que já passou por `emAscii`: início e fim de cada um,
+ * em ordem. Token já gerado e hash longo não contam.
+ */
+export function cpfsEm(normal: string): [number, number][] {
+  if (!/[0-9]/.test(normal)) return [];
+  const achados: [number, number][] = [];
+  let base = 0;
+  normal.split(PROTEGIDO).forEach((parte, n) => {
+    if (n % 2 === 0) {
+      for (const achado of parte.matchAll(CPF)) {
+        if (cpfValido(achado[0].replace(/[^0-9]/g, ""))) {
+          achados.push([base + achado.index, base + achado.index + achado[0].length]);
+        }
+      }
+    }
+    base += parte.length;
+  });
+  return achados;
+}
+
+/**
  * O texto como a API o guarda, com cada CPF válido trocado pelo que `substituto` devolver para
  * os onze dígitos dele. O resto do texto sai como a API o deixa (`emAscii`).
  */
 export function trocarCpfs(texto: string, substituto: (digitos: string) => string): string {
   const normal = emAscii(texto);
-  if (!/[0-9]/.test(normal)) return normal;
-  const trocar = (achado: string) => {
-    const digitos = achado.replace(/[^0-9]/g, "");
-    return cpfValido(digitos) ? substituto(digitos) : achado;
-  };
-  return normal
-    .split(PROTEGIDO)
-    .map((parte, n) => (n % 2 === 1 ? parte : parte.replace(CPF, trocar)))
-    .join("");
+  let saida = "";
+  let posicao = 0;
+  for (const [inicio, fim] of cpfsEm(normal)) {
+    saida += normal.slice(posicao, inicio) + substituto(normal.slice(inicio, fim).replace(/[^0-9]/g, ""));
+    posicao = fim;
+  }
+  return saida + normal.slice(posicao);
 }
 
 /** O que fica no lugar de um CPF no navegador. Tem a forma do token da API, sem o número. */

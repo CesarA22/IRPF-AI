@@ -2,16 +2,13 @@ import "server-only";
 import { headers } from "next/headers";
 import { cache } from "react";
 import type { CitacaoPublica, Compartilhado, MensagemPublica } from "@/lib/api/tipos";
-import { emAscii, trocarCpfs } from "@/lib/chat/cpf";
+import { semCpf } from "@/lib/publico/cpf";
 import { levarIpDoCliente } from "./ip-do-cliente";
 
 /** O token do link: 256 bits aleatórios em base64 de URL, 43 caracteres. */
 const TOKEN_VALIDO = /^[A-Za-z0-9_-]{43}$/;
 /** A página não espera a API além disto. */
 const PRAZO_MS = 5_000;
-/** O que a API põe no lugar de um CPF no link público. */
-export const CPF_PUBLICO = "[CPF]";
-const TOKEN_DE_CPF = /<cpf:[^<>\s]*>/gi;
 
 /**
  * - `ok`: a conversa, já limpa para a tela.
@@ -27,17 +24,6 @@ interface Dependencias {
   /** Headers da requisição da página. */
   pedido: Pick<Headers, "get">;
   fetch?: typeof fetch;
-}
-
-/**
- * Última barreira contra CPF no link público. A API já entrega o texto sem ele; se algum passar
- * (em claro ou como pseudônimo `<cpf:…>`), sai aqui, antes de chegar ao HTML. Sem CPF no texto,
- * ele segue exatamente como a API mandou.
- */
-function semCpf(texto: string): string {
-  const semToken = texto.replace(TOKEN_DE_CPF, CPF_PUBLICO);
-  const oculto = trocarCpfs(semToken, () => CPF_PUBLICO);
-  return oculto === emAscii(semToken) ? semToken : oculto;
 }
 
 const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
@@ -73,6 +59,11 @@ function mensagemPublica(bruta: unknown): MensagemPublica | null {
 /**
  * A resposta da API, campo a campo. Só passa o que é do contrato público: um campo a mais (custo,
  * consulta ao grafo, id interno) não chega à página nem ao HTML. Fora do contrato, null.
+ *
+ * Todo texto passa por `semCpf`: a API já o entrega sem CPF, e se algum escapar (em claro ou como
+ * pseudônimo `<cpf:…>`) ele sai aqui. Isto vale para o texto que a página mostra como veio
+ * (título, pergunta, fontes). A resposta é markdown, e o que conta nela é o texto depois de
+ * interpretado: essa parte é do `rehypeSemCpf`, na renderização.
  */
 export function compartilhadoDe(bruto: unknown): Compartilhado | null {
   if (!ehObjeto(bruto) || typeof bruto.titulo !== "string" || !ehData(bruto.compartilhado_em)) return null;
