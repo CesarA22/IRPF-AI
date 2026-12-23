@@ -487,6 +487,25 @@ describe("Conversador: pergunta com CPF", () => {
     expect(temCpf(noCache(queryClient))).toBe(false);
   });
 
+  it("o turno que o Conversador entrega não tem o número, em andamento ou parado; o reenvio manda o original", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 20 }));
+    const { conversador } = montar();
+    const id = conversador.enviar(`Pendências do CPF ${CPF}?`, ID_DEMO) ?? "";
+    expect(conversador.turno(id)).toMatchObject({ fase: "pendente" });
+    expect(temCpf([conversador.turno(id), conversador.daConversa(ID_DEMO)])).toBe(false);
+
+    await verificando(conversador, id);
+    conversador.parar(id);
+    await naFase(conversador, id, "interrompida");
+    expect(temCpf([conversador.turno(id), conversador.daConversa(ID_DEMO)])).toBe(false);
+
+    expect(conversador.tentarDeNovo(id)).toBe(id);
+    await sair(conversador, id);
+    // A API recebeu o número de novo, e não a marca do navegador: o texto é o da primeira tentativa.
+    expect((await daApi(id))?.conteudo).toMatch(/^Pendências do CPF <cpf:[0-9a-f]{64}>\?$/);
+    expect(await naApi(ID_DEMO, id)).toEqual(["user:respondida", "assistant"]);
+  });
+
   it("tentar de novo manda o mesmo texto: a API reconhece o turno, sem turno_divergente", async () => {
     const { conversador, queryClient } = montar();
     await carregarConversa(queryClient, ID_DEMO);
@@ -680,6 +699,34 @@ describe("Conversador: título que fica pronto depois do final", () => {
     expect(esperas).not.toContain(RELEITURA_DO_TITULO_MS);
   });
 
+  it("3º turno de conversa com título automático, sem evento de título: a releitura também é marcada", async () => {
+    const { conversador, queryClient, esperas } = montar();
+    const conversa = await carregarConversa(queryClient, ID_DEMO);
+    expect(conversa.mensagens.filter((m) => m.papel === "user")).toHaveLength(1);
+    await carregarLista(queryClient);
+
+    await sair(conversador, conversador.enviar("Segunda pergunta?", ID_DEMO) ?? "");
+    await aguardar(() => expect(queryClient.isFetching()).toBe(0));
+    expect(esperas).not.toContain(RELEITURA_DO_TITULO_MS);
+
+    // No 3º turno a API pode trocar o título por mudança de assunto, e gravá-lo depois do final.
+    await sair(conversador, conversador.enviar("Terceira pergunta?", ID_DEMO) ?? "");
+    await aguardar(() => expect(esperas).toContain(RELEITURA_DO_TITULO_MS));
+  });
+
+  it("título que a pessoa escreveu nunca pede a releitura extra", async () => {
+    const MANUAL = "a7b6c9d8e0f1a25d4e3dfcebdac9b8a7";
+    const { conversador, queryClient, esperas } = montar();
+    const conversa = await carregarConversa(queryClient, MANUAL);
+    expect(conversa.titulo_origem).toBe("manual");
+    for (const pergunta of ["Segunda pergunta?", "Terceira pergunta?"]) {
+      await sair(conversador, conversador.enviar(pergunta, MANUAL) ?? "");
+      await aguardar(() => expect(queryClient.isFetching()).toBe(0));
+    }
+    await pausa(30);
+    expect(esperas).not.toContain(RELEITURA_DO_TITULO_MS);
+  });
+
   it("encerrar desiste da releitura que estava marcada", async () => {
     const { conversador, queryClient, esperas } = montar({
       esperar: (ms, signal) =>
@@ -700,9 +747,55 @@ describe("Conversador: título que fica pronto depois do final", () => {
   });
 });
 
+describe("Conversador: encerrar", () => {
+  it("dentro do aviso da resposta: a tentativa que terminava não repõe nada no cache", async () => {
+    const { conversador, queryClient, esperas } = montar();
+    await carregarLista(queryClient);
+    const invalidar = vi.spyOn(queryClient, "invalidateQueries");
+    let id = "";
+    conversador.assinar(() => {
+      if (conversador.turno(id)?.fase !== "respondida") return;
+      conversador.encerrar();
+      queryClient.clear();
+      invalidar.mockClear();
+    });
+    id = conversador.enviar(PERGUNTA, null) ?? "";
+    await aguardar(() => expect(conversador.turno(id)).toBeNull());
+    await pausa(60);
+
+    expect(queryClient.getQueryCache().getAll()).toEqual([]);
+    expect(invalidar).not.toHaveBeenCalled();
+    expect(esperas).not.toContain(RELEITURA_DO_TITULO_MS);
+  });
+
+  it("no meio da verificação: nada é relido nem marcado para depois, e o Conversador segue servindo", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 20 }));
+    const { conversador, queryClient, esperas } = montar();
+    await carregarLista(queryClient);
+    const antes = idsDaLista(queryClient);
+    const id = conversador.enviar(PERGUNTA, null) ?? "";
+    await verificando(conversador, id);
+    const invalidar = vi.spyOn(queryClient, "invalidateQueries");
+    const gravar = vi.spyOn(queryClient, "setQueryData");
+
+    conversador.encerrar();
+    await pausa(80);
+    expect(invalidar).not.toHaveBeenCalled();
+    expect(gravar).not.toHaveBeenCalled();
+    expect(esperas).not.toContain(RELEITURA_DO_TITULO_MS);
+    expect(idsDaLista(queryClient)?.length).toBe((antes?.length ?? 0) + 1);
+
+    // O mesmo Conversador volta a ser usado (o React monta, desmonta e monta de novo em desenvolvimento).
+    const outro = conversador.enviar(PERGUNTA, ID_DEMO) ?? "";
+    await sair(conversador, outro);
+    expect(await naApi(ID_DEMO, outro)).toEqual(["user:respondida", "assistant"]);
+    expect(invalidar).toHaveBeenCalled();
+  });
+});
+
 describe("Conversador: a conversa da primeira pergunta", () => {
-  const quedaAntesDosCabecalhos = () => {
-    const doMock = handlers();
+  const quedaAntesDosCabecalhos = (intervaloDoChatMs = 0) => {
+    const doMock = handlers("sempre", { intervaloDoChatMs });
     servidor.resetHandlers(...doMock);
     servidor.use(
       http.post(
@@ -717,6 +810,88 @@ describe("Conversador: a conversa da primeira pergunta", () => {
     );
   };
   const todas = async () => (await api<PaginaConversas>("/v1/conversas?limite=100")).itens.map((c) => c.id);
+
+  it("conversa recuperada que já tem outra pergunta em andamento: a primeira cede, e nenhuma some", async () => {
+    quedaAntesDosCabecalhos(30);
+    // A pausa da retomada fica presa até o teste soltar.
+    let naPausa = (): void => undefined;
+    let soltar = (): void => undefined;
+    const chegou = new Promise<void>((resolver) => (naPausa = resolver));
+    const solta = new Promise<void>((resolver) => (soltar = resolver));
+    const { conversador, queryClient } = montar({
+      async esperar(ms, signal) {
+        if (ms === PAUSA_DA_RETOMADA_MS) {
+          naPausa();
+          await solta;
+        } else await pausa(5);
+        signal.throwIfAborted();
+      },
+    });
+    const antes = await todas();
+    const um = conversador.enviar("Primeira pergunta?", null) ?? "";
+    await chegou;
+
+    // A conversa foi criada sem o navegador saber. A lista é relida, a pessoa abre a conversa e
+    // pergunta de novo, com a primeira pergunta ainda esperando para tentar de novo.
+    const criada = (await todas()).find((c) => !antes.includes(c)) ?? "";
+    await carregarConversa(queryClient, criada);
+    const dois = conversador.enviar("Segunda pergunta?", criada) ?? "";
+    const donos: (string | undefined)[] = [];
+    conversador.assinar(() => donos.push(conversador.daConversa(criada)?.turnoId));
+    const perguntas = () =>
+      mensagensVisiveis(
+        queryClient.getQueryData<Conversa>(chaves.conversa(criada))?.mensagens ?? [],
+        conversador.daConversa(criada),
+        criada,
+      )
+        .filter((m) => m.papel === "user")
+        .map((m) => `${m.conteudo} (${m.estado})`);
+    await verificando(conversador, dois);
+
+    soltar();
+    await aguardar(() => expect(conversador.turno(um)).toBeNull());
+    // A segunda pergunta nunca deixou de ser o turno da conversa, e cada pergunta aparece uma vez.
+    expect(donos).not.toContain(um);
+    expect(emAndamento(conversador.daConversa(criada))).toBe(true);
+    expect(perguntas()).toEqual(["Primeira pergunta? (interrompida)", "Segunda pergunta? (pendente)"]);
+
+    await sair(conversador, dois);
+    expect(await naApi(criada, dois)).toEqual(["user:respondida", "assistant"]);
+    expect(await naApi(criada, um)).toEqual(["user:interrompida"]);
+    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
+  });
+
+  it("conversa recuperada que tem um turno parado: ele dá lugar à primeira pergunta, que é retomada", async () => {
+    quedaAntesDosCabecalhos();
+    let naPausa = (): void => undefined;
+    let soltar = (): void => undefined;
+    const chegou = new Promise<void>((resolver) => (naPausa = resolver));
+    const solta = new Promise<void>((resolver) => (soltar = resolver));
+    const { conversador, queryClient } = montar({
+      async esperar(ms, signal) {
+        if (ms === PAUSA_DA_RETOMADA_MS) {
+          naPausa();
+          await solta;
+        } else await pausa(5);
+        signal.throwIfAborted();
+      },
+    });
+    const antes = await todas();
+    const um = conversador.enviar("Primeira pergunta?", null) ?? "";
+    await chegou;
+    const criada = (await todas()).find((c) => !antes.includes(c)) ?? "";
+    await carregarConversa(queryClient, criada);
+    const dois = conversador.enviar("Segunda pergunta? #llm_indisponivel", criada) ?? "";
+    await naFase(conversador, dois, "erro");
+
+    soltar();
+    await sair(conversador, um);
+    expect(conversador.turno(dois)).toBeNull();
+    expect(conversador.daConversa(criada)).toBeNull();
+    expect(await naApi(criada, um)).toEqual(["user:respondida", "assistant"]);
+    expect(await naApi(criada, dois)).toEqual(["user:erro"]);
+    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
+  });
 
   it("o relógio do navegador adiantado não impede de achar a conversa criada", async () => {
     quedaAntesDosCabecalhos();

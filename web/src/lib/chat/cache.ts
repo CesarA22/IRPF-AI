@@ -212,13 +212,36 @@ export function reler(queryClient: QueryClient, conversaId: string | null, { con
   });
 }
 
-/** Pelo que o cache sabe, a conversa ainda está com o título provisório. */
-export function comTituloProvisorio(queryClient: QueryClient, conversaId: string): boolean {
-  const provisorio = (c: { id: string; titulo_origem: TituloOrigem }) =>
-    c.id === conversaId && c.titulo_origem === "provisorio";
+/**
+ * Turnos em que a API gera o título de novo mesmo com um automático no lugar (o assunto pode ter
+ * mudado). Espelha `TURNOS_DE_TITULO` do `chat_service.py`: se mudar lá, muda aqui.
+ */
+const TURNOS_DE_TITULO: ReadonlySet<number> = new Set([1, 3]);
+
+/**
+ * O título da conversa ainda pode mudar por causa deste turno, sem evento: quando o definitivo
+ * não fica pronto até o final, a API o grava depois. Vale para o título provisório, em qualquer
+ * turno, e para o automático nos turnos em que a API o reavalia. O título que a pessoa escreveu
+ * não muda, e o definitivo que chegou neste turno é o que vale.
+ */
+export function tituloPodeChegarDepois(queryClient: QueryClient, turno: Turno): boolean {
+  const { conversaId, turnoId } = turno;
+  if (conversaId === null) return false;
+  if (turno.titulo !== null && !turno.titulo.provisorio) return false;
   const conversa = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
-  if (conversa && provisorio(conversa)) return true;
-  return queryClient
-    .getQueriesData<Listas>(LISTAS)
-    .some(([, lista]) => lista?.pages.some((pagina) => pagina.itens.some(provisorio)));
+  const origens = new Set<TituloOrigem>(
+    queryClient
+      .getQueriesData<Listas>(LISTAS)
+      .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
+      .filter((c) => c.id === conversaId)
+      .map((c) => c.titulo_origem),
+  );
+  if (conversa) origens.add(conversa.titulo_origem);
+  if (origens.has("manual")) return false;
+  if (origens.has("provisorio")) return true;
+  // O número do turno só é conhecido com a conversa no cache.
+  if (!conversa || !origens.has("automatico")) return false;
+  const turnos = [...new Set(conversa.mensagens.filter((m) => m.papel === "user").map((m) => m.turno_id))];
+  const posicao = turnos.indexOf(turnoId);
+  return TURNOS_DE_TITULO.has(posicao === -1 ? turnos.length + 1 : posicao + 1);
 }

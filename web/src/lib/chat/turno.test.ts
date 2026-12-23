@@ -383,10 +383,11 @@ describe("pergunta com CPF", () => {
     avancar(turno, FIM),
   ];
 
-  it("o turno guarda a pergunta original só para enviar, e outra, sem o CPF, para o histórico", () => {
+  it("o turno só guarda a pergunta sem o CPF: é ele que chega às telas, inteiro", () => {
     for (const turno of emCadaFase(comCpf())) {
-      expect(turno.perguntaOriginal, turno.fase).toBe(ESCRITA);
       expect(turno.pergunta, turno.fase).toBe(SEM_CPF);
+      const tudo = JSON.stringify(turno);
+      expect(tudo.includes(CPF) || tudo.includes(SO_DIGITOS), turno.fase).toBe(false);
     }
   });
 

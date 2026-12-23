@@ -77,6 +77,37 @@ describe("ProvedorDoChat", () => {
     await waitFor(() => expect(result.current.turno).toBeNull(), COM_FOLGA);
   });
 
+  it("os hooks não entregam a pergunta original: com CPF, o retorno inteiro não tem o número", async () => {
+    /** CPF sintético, com dígito verificador válido: o mesmo dos testes da API. */
+    const CPF = "529.982.247-25";
+    const temCpf = (valor: unknown) => {
+      const tudo = JSON.stringify(valor);
+      return tudo.includes(CPF) || tudo.includes(CPF.replace(/\D/g, ""));
+    };
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 20 }));
+    const { result } = montar(() => {
+      const conversador = useConversador();
+      const [turnoId, definirTurnoId] = useState<string | null>(null);
+      return {
+        conversador,
+        peloId: useTurno(turnoId),
+        pelaConversa: useTurnoDaConversa(ID_DEMO),
+        enviar: () => definirTurnoId(conversador.enviar(`Pendências do CPF ${CPF}?`, ID_DEMO)),
+      };
+    });
+
+    act(() => result.current.enviar());
+    expect(result.current.peloId).toMatchObject({ fase: "pendente" });
+    expect(result.current.pelaConversa).toBe(result.current.peloId);
+    expect(temCpf([result.current.peloId, result.current.pelaConversa])).toBe(false);
+
+    const id = result.current.peloId?.turnoId ?? "";
+    await act(() => verificando(result.current.conversador, id));
+    act(() => result.current.conversador.parar(id));
+    await waitFor(() => expect(result.current.peloId).toMatchObject({ fase: "interrompida" }), COM_FOLGA);
+    expect(temCpf([result.current.peloId, result.current.pelaConversa])).toBe(false);
+  });
+
   it("ao desmontar, interrompe o que estava em andamento", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 20 }));
     const { result, unmount } = montar(() => useConversador());

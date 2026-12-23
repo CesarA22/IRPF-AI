@@ -17,12 +17,12 @@ import { abrirTurno, type TurnoAberto } from "./abrir-turno";
 import {
   TITULO_DA_CONVERSA_NOVA,
   aplicarTitulo,
-  comTituloProvisorio,
   gravarTurno,
   inserirNaLista,
   reler,
   restaurarListas,
   subirNaLista,
+  tituloPodeChegarDepois,
   type FotoDasListas,
 } from "./cache";
 import { erroDaFalha, pedeOutroTurnoId, turnoEmAndamento, type ErroDoTurno } from "./erros";
@@ -43,7 +43,7 @@ const RETOMADAS_AUTOMATICAS = 1;
 
 /**
  * Se o título definitivo não fica pronto até o final do turno, a API o grava depois, sem evento.
- * O turno que termina com o título ainda provisório pede mais uma releitura, passada esta espera.
+ * O turno em que isso pode acontecer pede mais uma releitura, passada esta espera.
  */
 export const RELEITURA_DO_TITULO_MS = 5000;
 
@@ -54,6 +54,11 @@ const CONVERSAS_RECENTES = 5;
 interface Execucao {
   /** Para o pedido desta tentativa. */
   controle: AbortController;
+  /**
+   * A vida do Conversador em que a tentativa começou. Depois de `encerrar`, a tentativa não
+   * mexe mais em nada: nem no turno, nem no cache, nem marca releitura.
+   */
+  vida: AbortSignal;
   /** A API abriu o turno nesta tentativa. */
   aceita: boolean;
   /** O turno como esta tentativa o deixou: é o desfecho dela, mesmo que outra já tenha começado. */
@@ -62,6 +67,12 @@ interface Execucao {
 
 interface Registro {
   turno: Turno;
+  /**
+   * A pergunta como a pessoa escreveu. Só serve para enviar e reenviar: a API compara o texto das
+   * tentativas de um turno. Fica só aqui, e nunca vai para o turno que as telas recebem, para o
+   * cache, para log ou para URL.
+   */
+  perguntaOriginal: string;
   /** A conversa nasce com este turno. */
   nova: boolean;
   /** A conversa nova já entrou na lista. */
@@ -72,7 +83,8 @@ interface Registro {
   execucao: Execucao | null;
 }
 
-type Desfecho = "final" | "queda" | ErroDoTurno;
+/** `cedeu`: a conversa do turno já tinha outra pergunta em andamento, e ele parou. */
+type Desfecho = "final" | "queda" | "cedeu" | ErroDoTurno;
 
 export interface OpcoesDoConversador {
   queryClient: QueryClient;
@@ -173,10 +185,7 @@ export class Conversador {
     if (!texto) return null;
     const anterior = conversaId === null ? undefined : this.registroDaConversa(conversaId);
     if (anterior && emAndamento(anterior.turno)) return null;
-    if (anterior) {
-      gravarTurno(this.queryClient, anterior.turno, { nova: anterior.nova });
-      this.registros.delete(anterior.turno.turnoId);
-    }
+    if (anterior) this.darLugar(anterior);
 
     this.ordem += 1;
     const turno = novoTurno({
@@ -188,6 +197,7 @@ export class Conversador {
     });
     const registro: Registro = {
       turno,
+      perguntaOriginal: texto,
       nova: conversaId === null,
       naLista: false,
       aberto: false,
@@ -256,6 +266,12 @@ export class Conversador {
     return undefined;
   }
 
+  /** O turno parado sai daqui, e a pergunta dele fica na conversa do cache, como parou. */
+  private darLugar(parado: Registro): void {
+    gravarTurno(this.queryClient, parado.turno, { nova: parado.nova });
+    this.registros.delete(parado.turno.turnoId);
+  }
+
   /** Um ouvinte que lança não prende o turno nem cala os outros ouvintes. */
   private avisar(): void {
     for (const ouvinte of [...this.ouvintes]) {
@@ -269,15 +285,23 @@ export class Conversador {
 
   /** Começa uma tentativa. Ela nasce antes do aviso: quem escuta já pode parar ou descartar o turno. */
   private iniciar(registro: Registro): void {
-    const execucao: Execucao = { controle: new AbortController(), aceita: false, turno: registro.turno };
+    const execucao: Execucao = {
+      controle: new AbortController(),
+      vida: this.vida.signal,
+      aceita: false,
+      turno: registro.turno,
+    };
     registro.execucao = execucao;
     this.avisar();
     void this.executar(registro, execucao);
   }
 
-  /** Só a tentativa em curso mexe no turno: a que já deu lugar a outra não muda mais nada. */
+  /**
+   * Só a tentativa em curso mexe no turno: a que já deu lugar a outra, ou que ficou para trás
+   * num `encerrar`, não muda mais nada.
+   */
   private despachar(registro: Registro, execucao: Execucao, acao: AcaoDoTurno): void {
-    if (registro.execucao !== execucao) return;
+    if (registro.execucao !== execucao || execucao.vida.aborted) return;
     const seguinte = avancar(registro.turno, acao);
     if (seguinte === registro.turno) return;
     registro.turno = seguinte;
@@ -300,7 +324,7 @@ export class Conversador {
       }
       for (let quedas = 0; ; quedas += 1) {
         const desfecho = await this.tentar(registro, execucao);
-        if (desfecho === "final") break;
+        if (desfecho === "final" || desfecho === "cedeu") break;
         if (desfecho !== "queda") {
           this.despachar(registro, execucao, { tipo: "falhou", erro: desfecho });
           break;
@@ -329,8 +353,8 @@ export class Conversador {
   private async tentar(registro: Registro, execucao: Execucao): Promise<Desfecho> {
     const { signal } = execucao.controle;
     try {
-      await this.adotarConversa(registro, execucao);
-      const aberto = await this.abrirQuandoDer(execucao.turno, signal);
+      if (await this.adotarConversa(registro, execucao)) return "cedeu";
+      const aberto = await this.abrirQuandoDer(registro, execucao);
       execucao.aceita = true;
       registro.aberto = true;
       this.despachar(registro, execucao, { tipo: "aberto", conversaId: aberto.conversaId });
@@ -354,10 +378,14 @@ export class Conversador {
    * dos cabeçalhos, a conversa pode ter sido criada sem o navegador saber, e reenviar sem o id
    * criaria outra. Antes de reenviar, o turno é procurado nas conversas mais recentes. A que foi
    * excluída no meio da busca é pulada.
+   *
+   * A conversa achada pode já ter outro turno desta aba: a pessoa a abriu pela lista e perguntou
+   * de novo. Cada conversa tem um turno local só. Se o outro está parado, dá lugar a este, como em
+   * `enviar`. Se está em andamento, é este que cede (e a função devolve true).
    */
-  private async adotarConversa(registro: Registro, execucao: Execucao): Promise<void> {
+  private async adotarConversa(registro: Registro, execucao: Execucao): Promise<boolean> {
     const { turno } = execucao;
-    if (turno.conversaId !== null || turno.tentativa === 1) return;
+    if (turno.conversaId !== null || turno.tentativa === 1) return false;
     const { signal } = execucao.controle;
     const recentes = await api<PaginaConversas>(
       `/v1/conversas?arquivadas=false&limite=${CONVERSAS_RECENTES}`,
@@ -365,23 +393,48 @@ export class Conversador {
     );
     for (const resumo of recentes.itens) {
       const conversa = await lerSeExistir(resumo.id, signal);
-      if (conversa?.mensagens.some((mensagem) => mensagem.turno_id === turno.turnoId)) {
-        registro.aberto = true;
-        this.despachar(registro, execucao, { tipo: "aberto", conversaId: resumo.id });
-        return;
+      if (!conversa?.mensagens.some((mensagem) => mensagem.turno_id === turno.turnoId)) continue;
+      const ocupante = this.registroDaConversa(resumo.id);
+      if (ocupante && emAndamento(ocupante.turno)) {
+        this.ceder(registro, execucao, resumo.id);
+        return true;
       }
+      if (ocupante) this.darLugar(ocupante);
+      registro.aberto = true;
+      this.despachar(registro, execucao, { tipo: "aberto", conversaId: resumo.id });
+      return false;
     }
+    return false;
+  }
+
+  /**
+   * A conversa deste turno já tem outra pergunta em andamento. Ele para como interrompido e sai
+   * daqui sem nunca ter sido o turno da conversa: a pergunta fica no histórico dela, como a API a
+   * guardou, e a que está em andamento segue na tela.
+   */
+  private ceder(registro: Registro, execucao: Execucao, conversaId: string): void {
+    if (registro.execucao !== execucao || execucao.vida.aborted) return;
+    const parado = avancar({ ...registro.turno, conversaId }, { tipo: "interrompido", motivo: "conexao" });
+    const acompanhado = this.registros.get(parado.turnoId) === registro;
+    this.registros.delete(parado.turnoId);
+    registro.turno = parado;
+    execucao.turno = parado;
+    // Sem criar a conversa no cache: se ela não está lá, a releitura a traz com a pergunta.
+    gravarTurno(this.queryClient, parado, { nova: false });
+    if (acompanhado) this.avisar();
   }
 
   /** Abre o turno, esperando enquanto a API disser que o pedido anterior dele ainda não terminou. */
-  private async abrirQuandoDer(turno: Turno, signal: AbortSignal): Promise<TurnoAberto> {
+  private async abrirQuandoDer(registro: Registro, execucao: Execucao): Promise<TurnoAberto> {
+    const { signal } = execucao.controle;
+    const { conversaId, turnoId } = execucao.turno;
     for (let n = 0; ; n += 1) {
       try {
         return await abrirTurno({
           // A pergunta como a pessoa escreveu: é a API que troca o CPF pelo token dela.
-          pergunta: turno.perguntaOriginal,
-          conversaId: turno.conversaId,
-          turnoId: turno.turnoId,
+          pergunta: registro.perguntaOriginal,
+          conversaId,
+          turnoId,
           signal,
         });
       } catch (falha) {
@@ -395,6 +448,8 @@ export class Conversador {
   private receber(registro: Registro, execucao: Execucao, evento: EventoChat): void {
     if (registro.execucao !== execucao) return;
     this.despachar(registro, execucao, { tipo: "evento", evento });
+    // Quem escuta pode ter encerrado tudo dentro do aviso.
+    if (execucao.vida.aborted) return;
     const { conversaId, inicio } = execucao.turno;
     if (conversaId === null) return;
     if (registro.nova && !registro.naLista) {
@@ -415,11 +470,13 @@ export class Conversador {
 
   /**
    * Acerta o cache com o desfecho e pede a releitura do que o turno mudou na API. O desfecho é o
-   * desta tentativa: outra já pode ter começado no mesmo turno.
+   * desta tentativa: outra já pode ter começado no mesmo turno. Depois de `encerrar`, não faz
+   * nada: a aba saiu desta sessão, e o cache pode nem ser mais o dela.
    */
   private async concluir(registro: Registro, execucao: Execucao, foto: FotoDasListas | null): Promise<void> {
     const { queryClient } = this;
-    const { turno } = execucao;
+    const { turno, vida } = execucao;
+    if (vida.aborted) return;
     if (turno.fase === "erro") {
       // A subida só é desfeita se a API nunca abriu o turno: aí a conversa não subiu de verdade.
       if (foto && !execucao.aceita) restaurarListas(queryClient, foto);
@@ -431,24 +488,28 @@ export class Conversador {
     if (turno.fase === "respondida" && turno.conversaId !== null) {
       // Uma leitura da conversa em curso traria o turno ainda pendente e apagaria a resposta.
       await queryClient.cancelQueries({ queryKey: chaves.conversa(turno.conversaId) });
+      if (vida.aborted) return;
       gravarTurno(queryClient, turno, { nova: registro.nova });
       if (this.registros.get(turno.turnoId) === registro && registro.turno === turno) {
         this.registros.delete(turno.turnoId);
         this.avisar();
       }
     }
+    // O aviso acima pode ter encerrado tudo.
+    if (vida.aborted) return;
     reler(queryClient, turno.conversaId, { conversaJa: turno.fase !== "interrompida" });
-    if (execucao.aceita && turno.conversaId !== null && comTituloProvisorio(queryClient, turno.conversaId)) {
-      void this.relerOTituloDepois(turno.conversaId);
+    if (execucao.aceita && turno.conversaId !== null && tituloPodeChegarDepois(queryClient, turno)) {
+      void this.relerOTituloDepois(turno.conversaId, vida);
     }
   }
 
-  private async relerOTituloDepois(conversaId: string): Promise<void> {
+  /** `vida` é a da tentativa que marcou a releitura: `encerrar` desiste dela. */
+  private async relerOTituloDepois(conversaId: string, vida: AbortSignal): Promise<void> {
     try {
-      await this.esperar(RELEITURA_DO_TITULO_MS, this.vida.signal);
+      await this.esperar(RELEITURA_DO_TITULO_MS, vida);
     } catch {
-      return; // o Conversador foi encerrado
+      return;
     }
-    reler(this.queryClient, conversaId);
+    if (!vida.aborted) reler(this.queryClient, conversaId);
   }
 }
