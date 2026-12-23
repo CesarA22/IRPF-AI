@@ -291,7 +291,12 @@ def detectar(
             if nome is None:
                 nome = _depois(regra, linha.texto[m.end() : fim])
             if nome is None and j == 0 and not normalizar(linha.texto[: m.start()]) and i > 0:
-                nome = _em_aberto(regra, linhas[i - 1].texto)
+                anterior = linhas[i - 1].texto
+                # rótulo em três linhas: "Representante do" / "locatário:" / "T"
+                aberto = _terceiro_em_aberto(linhas[i - 2].texto) if i > 1 else None
+                if aberto is not None and TOKEN.search(anterior) is None:
+                    anterior = f"{aberto} {anterior}"
+                nome = _em_aberto(regra, anterior)
             if nome is None or nome == TERCEIRO or nome in achados:
                 continue  # sem rótulo, rótulo de terceiro ou papel já achado
             papel = por_nome[nome]

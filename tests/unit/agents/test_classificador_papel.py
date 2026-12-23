@@ -386,3 +386,16 @@ def test_nome_de_terceiro_no_cabecalho_nao_continua_na_linha_de_baixo() -> None:
     assert _classificar(texto + f"\nLocatário: {tk(OUTRO)}").secoes == (4, 9)
     texto = f"Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocatário: {tk(TITULAR)}"
     assert _classificar(texto).secoes == (9,)
+
+
+# ---------------------------------------------------------------- acompanhamento do #129
+
+
+def test_rotulo_de_terceiro_em_tres_linhas_nao_da_papel() -> None:
+    texto = f"Informe de aluguéis\nRepresentante do\nlocatário:\n{tk(TITULAR)}"
+    c = _classificar(texto)
+    assert c.secoes == (3, 4, 9)
+    assert not any("papel" in e.regra for e in c.evidencias)
+    # o rótulo em aberto legítimo, sem terceiro em cima, continua valendo
+    texto = f"Informe de aluguéis\nImobiliária Sintética Ltda.\nLocatário:\n{tk(TITULAR)}"
+    assert _classificar(texto).secoes == (9,)
