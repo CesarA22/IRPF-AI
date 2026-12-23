@@ -234,3 +234,32 @@ async def test_inconclusivo_da_v01_cita_o_informe_em_revisao(leitor: GraphClient
     )
     assert r["ref"] in achado.documentos
     assert achado.motivo
+
+
+# ------------------------------------------------------------------------------- V05
+
+SUPRESSOES = yaml.safe_load(Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8"))[
+    "supressoes"
+]
+
+
+async def test_v05_aponta_o_ganho_sem_apuracao_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    """As duas supressões da V05 no gabarito (GCAP e DARF do ganho do terreno) são do mesmo alvo
+    e viram UM achado, pendente, com os dois tipos. O DARF 6015 com nota de corretagem, as
+    linhas 6015 da relação do e-CAC e os comprovantes da V10 (0190/0246) não são apontados."""
+    from irpf_ai.checks.verificador.regras.v05 import V05
+
+    v05 = [s for s in SUPRESSOES if s["verificacao"] == "V05"]
+    esperado: dict[tuple[str, str], set[str]] = {}
+    for s in v05:
+        esperado.setdefault((s["dossie"], s["alvo"]), set()).add(
+            f"TipoDocumento:{s['documento_tipo']}"
+        )
+    assert len(v05) == 2 and len(esperado) == 1  # o gabarito tem os dois no mesmo alvo
+
+    achados = {(d, a.alvo): a for d in DOSSIES for a in await V05().avaliar(leitor, d)}
+
+    assert set(achados) == set(esperado)
+    for chave, a in achados.items():
+        assert (a.situacao, set(a.refs)) == ("pendente", esperado[chave])
+        assert a.status_grafo1 == ("aprovado",)
