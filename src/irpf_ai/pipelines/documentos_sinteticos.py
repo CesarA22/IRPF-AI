@@ -259,6 +259,23 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
     juros = (principal * Decimal("0.01")).quantize(Decimal("0.01")) if atrasado else Decimal("0.00")
     total = principal + multa + juros
     impresso_total = total + Decimal("10.00") if armadilha == "total_soma" else total
+    return darf_fixo(
+        i, codigo=codigo, periodo=periodo, vencimento=vencimento, pago=pago,
+        principal=principal, multa=multa, juros=juros, cpf=impresso_cpf, ano=ano,
+        variante=variante, milhar=milhar, impresso_total=impresso_total, armadilha=armadilha,
+    )  # fmt: skip
+
+
+def darf_fixo(
+    i: int, *, codigo: str, periodo: date, vencimento: date, pago: date, principal: Decimal,
+    multa: Decimal, juros: Decimal, cpf: str, ano: int, variante: int = 0, milhar: str = ".",
+    impresso_total: Decimal | None = None, armadilha: str | None = None, nome: str | None = None,
+) -> DocSintetico:  # fmt: skip
+    """DARF com os valores dados (o layout de ``darf``, sem sorteio): para casos controlados,
+    como os da V10 no e-CAC sintético (#132)."""
+    impresso_cpf = cpf
+    total = principal + multa + juros
+    impresso_total = total if impresso_total is None else impresso_total
     if variante == 0:
         corpo = [
             "01 NOME / TELEFONE Contribuinte Sintético " + str(i) + " / (11) 0000-0000",
@@ -301,7 +318,7 @@ def darf(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> 
         "valor_total": impresso_total, "data_arrecadacao": pago,
     }  # fmt: skip
     return DocSintetico(
-        nome=f"darf-{i:03d}",
+        nome=nome or f"darf-{i:03d}",
         tipo="TD-DARF",
         paginas=[pagina],
         gabarito=gabarito,

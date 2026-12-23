@@ -48,7 +48,7 @@ def test_casos_por_verificacao_e_situacao() -> None:
     contagem = Counter((c["verificacao"], c["situacao"]) for c in casos)
     assert contagem == {
         ("V01", "pendente"): 2, ("V01", "inconclusivo"): 1, ("V08", "divergente"): 2,
-        ("V03", "pendente"): 2, ("V03", "inconclusivo"): 2,
+        ("V03", "pendente"): 2, ("V03", "inconclusivo"): 2, ("V10", "divergente"): 4,
     }  # fmt: skip
 
 
@@ -65,7 +65,9 @@ def test_cada_consulta_passa_pelo_extrator_e_cada_alvo_e_um_fato_esperado(
         revisao = consulta.doc.nome.startswith("ecac-informe-revisao")
         assert ext.status == ("revisao" if revisao else "ok"), (consulta.doc.nome, ext.motivos)
         m = mapear(ext, documento=consulta.hash, membros=membros)
-        assert {n.props["fonte_dado"] for n in m.nos} <= {"ecac"}
+        # o comprovante de DARF da V10 é recebido (documento); o resto é o esperado do e-CAC
+        fonte = "documento" if consulta.doc.tipo == "TD-DARF" else "ecac"
+        assert {n.props["fonte_dado"] for n in m.nos} <= {fonte}
         ids |= {f"FatoFiscal:{n.chave}" for n in m.nos}
     assert alvos <= ids
 
@@ -97,3 +99,19 @@ def test_fonte_omitida_fica_fora_do_relatorio_e_e_validada() -> None:
         ecac.gerar_consultas(SPEC, com_omitida("CT-007", "freela-vertice"))
     with pytest.raises(ValueError, match="sem relatório"):  # a única fonte do CT-001
         ecac.gerar_consultas(SPEC, com_omitida("CT-001", "prolabore-beta"))
+
+
+def test_comprovantes_da_v10_saem_do_extrator_com_os_valores_do_caso(feitas: list[Any]) -> None:
+    """Os DARFs dos casos da V10 (#132) são lidos pelo Extrator com o código, o período, o
+    vencimento e o pagamento do ecac.yaml; a relação mostra o que o caso diz."""
+    darfs = {c.doc.nome: (ext, c) for c, ext, _ in feitas if c.doc.tipo == "TD-DARF"}
+    assert len(darfs) == len(CASOS.darfs.v10)
+    for x in CASOS.darfs.v10:
+        ext, _ = darfs[f"ecac-darf-{x.caso}-{x.dossie}"]
+        assert ext.status == "ok", ext.motivos
+        assert ext.valor("codigo_receita") == x.codigo
+        assert ext.valor("periodo_apuracao").strftime("%Y-%m") == x.periodo  # type: ignore[union-attr]
+        assert (ext.valor("data_vencimento"), ext.valor("data_arrecadacao")) == (
+            x.vencimento, x.data_pagamento
+        )  # fmt: skip
+        assert ext.valor("valor_total") == x.principal + x.multa + x.juros

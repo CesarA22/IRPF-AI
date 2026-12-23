@@ -22,10 +22,10 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.grafo import fora_do_dossie, mapear, plano_extracao
@@ -110,10 +110,42 @@ class _Fontes(_Modelo):
     omitidas: list[FonteOmitida] = []
 
 
+class DarfV10(_Modelo):
+    """Caso da V10 (#132): uma linha da relação e o comprovante dela (um DARF em PDF, lido pelo
+    Extrator). ``codigo_relacao``/``periodo_relacao``: o que a relação mostra quando difere do
+    comprovante (REDARF); ``controle`` não pode virar apontamento."""
+
+    dossie: str
+    caso: Literal["atraso", "codigo", "periodo", "controle"]
+    codigo: str
+    periodo: str = Field(pattern=r"^\d{4}-\d{2}$")
+    principal: Decimal
+    multa: Decimal = Decimal("0")
+    juros: Decimal = Decimal("0")
+    vencimento: date
+    data_pagamento: date
+    codigo_relacao: str | None = None
+    periodo_relacao: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    nota: str
+
+    @model_validator(mode="after")
+    def _coerente(self) -> DarfV10:
+        redarf = {"codigo": self.codigo_relacao, "periodo": self.periodo_relacao}
+        for caso, valor in redarf.items():
+            proprio = getattr(self, caso)
+            if (self.caso == caso) != (valor is not None and valor != proprio):
+                raise ValueError(f"{self.dossie}: caso {self.caso} e {caso}_relacao incoerentes")
+        atrasado = self.data_pagamento > self.vencimento
+        if (self.caso == "atraso") != atrasado:
+            raise ValueError(f"{self.dossie}: só o caso atraso paga depois do vencimento")
+        return self
+
+
 class _Darfs(_Modelo):
     extras: list[DarfExtra] = []
     duplicados: list[DarfDuplicado] = []
     identicos: list[DarfIdentico] = []
+    v10: list[DarfV10] = []
 
 
 class EcacSpec(_Modelo):
@@ -219,10 +251,17 @@ def _consultas_do_dossie(spec: Spec, ecac: EcacSpec, d: DossieSpec) -> list[Cons
             continue
         valor, periodo = Decimal(str(f.valor)), _periodo(f.periodo)
         linhas_darf.append((numero_darf(rng), f.codigo, periodo, f.data_pagamento, valor))
+        original = len(linhas_darf)
         for dup in (x for x in ecac.darfs.duplicados if (x.dossie, x.fato) == (d.id, f.chave)):
             linhas_darf.append((numero_darf(rng), f.codigo, periodo, dup.data_pagamento, valor))
             casos_darf.append({"linha": len(linhas_darf), "verificacao": "V03",
                                "situacao": "pendente", "nota": dup.nota,
+                               "recebido": f"FatoFiscal:{_did(d)}/fato/{f.chave}"})  # fmt: skip
+            # V10: a guia COM comprovante tem outra do mesmo código, período e valor (a sem
+            # comprovante é da V03: nenhum alvo cai nas duas)
+            casos_darf.append({"linha": original, "verificacao": "V10", "situacao": "divergente",
+                               "tipo": "duplicidade", "nota": "DARF pago em duplicidade: há outra"
+                               " guia do mesmo código, período e valor na relação",
                                "recebido": f"FatoFiscal:{_did(d)}/fato/{f.chave}"})  # fmt: skip
         for idem in (x for x in ecac.darfs.identicos if (x.dossie, x.fato) == (d.id, f.chave)):
             linhas_darf.append((numero_darf(rng), f.codigo, periodo, f.data_pagamento, valor))
@@ -235,6 +274,14 @@ def _consultas_do_dossie(spec: Spec, ecac: EcacSpec, d: DossieSpec) -> list[Cons
                             darf.data_pagamento, darf.valor))  # fmt: skip
         casos_darf.append({"linha": len(linhas_darf), "verificacao": "V03",
                            "situacao": "pendente", "nota": darf.nota})  # fmt: skip
+    for k, x in enumerate(e for e in ecac.darfs.v10 if e.dossie == d.id):
+        total = x.principal + x.multa + x.juros
+        linhas_darf.append((numero_darf(rng), x.codigo_relacao or x.codigo,
+                            _periodo(x.periodo_relacao or x.periodo), x.data_pagamento, total))  # fmt: skip
+        if x.caso != "controle":
+            casos_darf.append({"linha": len(linhas_darf), "verificacao": "V10",
+                               "situacao": "divergente", "tipo": x.caso, "nota": x.nota})  # fmt: skip
+        consultas.append(_comprovante_darf(spec, d, x, k))
     if linhas_darf:
         doc = DocSintetico(
             nome=f"ecac-darfs-{d.id}", tipo="TD-RELACAO-DARFS",
@@ -283,6 +330,21 @@ def _informe_em_revisao(spec: Spec, d: DossieSpec, x: FonteExtra) -> Consulta:
     return Consulta(_did(d), d.titular, doc)
 
 
+def _comprovante_darf(spec: Spec, d: DossieSpec, x: DarfV10, k: int) -> Consulta:
+    """O comprovante do caso da V10: DARF em PDF do titular, lido pelo Extrator (a carga entra
+    pelo caminho da ingestão, como o informe em revisão)."""
+    from irpf_ai.pipelines.documentos_sinteticos import darf_fixo
+
+    cpf = cpf_sintetico(d.titular)
+    doc = darf_fixo(
+        980 + k, codigo=x.codigo, periodo=_periodo(x.periodo), vencimento=x.vencimento,
+        pago=x.data_pagamento, principal=x.principal, multa=x.multa, juros=x.juros, cpf=cpf,
+        ano=spec.ano_calendario, nome=f"ecac-darf-{x.caso}-{d.id}",
+    )  # fmt: skip
+    doc.cpfs = {"contribuinte": cpf}
+    return Consulta(_did(d), d.titular, doc)
+
+
 def _trocar(linha: str, doc: DocSintetico, cpf: str, cnpj: str) -> str:
     """O informe sintético genérico passa a ser do titular e da fonte do caso."""
     from irpf_ai.pipelines.documentos_sinteticos import _fmt_cnpj, _fmt_cpf
@@ -307,7 +369,7 @@ def gabarito(consultas: list[Consulta], ecac: EcacSpec) -> dict[str, Any]:
                 "alvo": caso.get("alvo") or c.alvo(caso["linha"]),
                 "documento": f"Documento:{c.hash}",
             }  # fmt: skip
-            item |= {k: caso[k] for k in ("recebido", "mesmo_caso_de") if k in caso}
+            item |= {k: caso[k] for k in ("tipo", "recebido", "mesmo_caso_de") if k in caso}
             casos.append({**item, "nota": caso["nota"]})
     return {"versao_ecac": ecac.versao, "casos": casos}
 
