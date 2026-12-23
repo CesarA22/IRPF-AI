@@ -310,8 +310,9 @@ def mapear(
 ) -> FatosMapeados:
     """Fatos, saldos e propriedades do ``:Documento``. Aborta (``PiiNoGrafoError``) antes de
     qualquer escrita se sobrar CPF em claro em algo que iria para o grafo. Documento de outro
-    ano (``divergencia_periodo``) não gera fato nem saldo no dossiê. ``itens``: os do dossiê
-    (``ITENS_DO_DOSSIE``), para o casamento dos saldos do informe financeiro."""
+    ano (``divergencia_periodo``) não gera fato nem saldo no dossiê. ``itens``: os bens do
+    BENEFICIÁRIO do informe (``ITENS_DO_BENEFICIARIO``), para o casamento dos saldos do
+    informe financeiro; o bem de outro membro do dossiê nunca recebe o saldo."""
     nos: list[No] = []
     rels: list[Rel] = []
     contrapartes: list[dict[str, str]] = []
