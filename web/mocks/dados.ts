@@ -3,6 +3,7 @@
  * os dossiês CT-00x e os códigos TI-... são os do seed sintético do repositório.
  * O formato segue o contrato das issues #59 e #60 (src/lib/api/tipos.ts).
  */
+import casosDoRetrato from "../src/test/retrato-publico.casos.json" with { type: "json" };
 import type {
   Afirmacao,
   Citacao,
@@ -650,49 +651,45 @@ export function compartilhadoDeExemplo(token: string, agora: Date): Compartilhad
 
 /** CPF de teste: válido pelos dígitos verificadores e de ninguém. */
 export const CPF_DE_TESTE = "529.982.247-25";
-/** Um pseudônimo de CPF com a forma do que a API gera. Não sai de CPF nenhum. */
-export const PSEUDONIMO_DE_TESTE = `<cpf:${"9f2c".repeat(16)}>`;
 
 /**
- * Um retrato que a API NÃO deveria entregar: o CPF de teste e um pseudônimo de CPF escritos de
- * modo que só aparecem depois de o markdown ser interpretado (pontuação escapada, entidade,
- * negrito no meio). Existe para o e2e provar, no build de verdade, que a página pública não os
- * mostra mesmo assim. Não pertence a nenhuma conversa da lista.
+ * Um retrato que a API NÃO deveria entregar: CPF, CNPJ, números longos e um pseudônimo de CPF, no
+ * título, na pergunta, nas fontes e em uma resposta para cada caso de `retrato-publico.casos.json`
+ * (os mesmos casos da API). Existe para o e2e provar, no build de verdade e sem JavaScript, que a
+ * página pública não os mostra mesmo assim. Não pertence a nenhuma conversa da lista.
  */
 export function compartilhadoHostil(agora: Date): Compartilhado {
   const [a, b, c, d] = CPF_DE_TESTE.split(/[.-]/);
-  const miolo = PSEUDONIMO_DE_TESTE.slice(1, -1);
   const instante = new Date(agora.getTime() - DIA).toISOString();
   return {
-    titulo: "Titulares do dossiê CT-001",
+    titulo: `Titular ${a}  ${b}  ${c}  ${d}`,
     compartilhado_em: instante,
     mensagens: [
       {
         papel: "user",
-        conteudo: "Pergunta sobre titulares, dossiê",
+        conteudo: `Pergunta sobre o titular ${a}\u2009${b}\u2009${c}\u2009${d}\ne o dossiê`,
         resumida: true,
         criada_em: instante,
         citacoes: [],
       },
-      {
-        papel: "assistant",
-        conteudo: [
-          `- Titular com a pontuação escapada: ${a}\\.${b}\\.${c}\\-${d}.`,
-          `- Titular com entidades: ${a}&period;${b}&period;${c}&#45;${d}.`,
-          `- Titular com negrito no meio: **${a}**.${b}.${c}-${d}.`,
-          `- Titular com o pseudônimo: &lt;${miolo}&gt;.`,
-          "",
-          "**Titulares do dossiê**",
-          "",
-          "| Dossiê | Documento |",
-          "|---|---|",
-          `| CT-001 | ${a}\\.${b}\\.${c}\\-${d} |`,
-          `| CT-002 | \\<${miolo}\\> |`,
-        ].join("\n"),
+      ...casosDoRetrato.casos.map((caso, n) => ({
+        papel: "assistant" as const,
+        conteudo: caso.markdown,
         resumida: false,
         criada_em: instante,
-        citacoes: [{ ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null }],
-      },
+        citacoes:
+          n === 0
+            ? [
+                { ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null },
+                {
+                  ref: `Documento:${a}${b}${c}${d} 2024`,
+                  label: "Documento",
+                  texto: `Informe de ${a}\u00a0\u00a0${b}\t${c}\u200b${d}`,
+                  status: null,
+                },
+              ]
+            : [],
+      })),
     ],
   };
 }

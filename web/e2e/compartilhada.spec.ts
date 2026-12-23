@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CPF_DE_TESTE, PSEUDONIMO_DE_TESTE, TOKEN_COMPARTILHADO, TOKEN_HOSTIL } from "../mocks/dados.ts";
+import { TOKEN_COMPARTILHADO, TOKEN_HOSTIL } from "../mocks/dados.ts";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
+import { CASOS, junto, lidoComNumeros, ROTULOS } from "../src/test/retrato-publico.ts";
 import { conferirCabecalhos, entrar, violacoes } from "./apoio.ts";
 
 const LINK = `/c/${TOKEN_COMPARTILHADO}`;
@@ -164,38 +165,112 @@ test.describe("link público", () => {
     await expect.poll(() => tabela.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     expect(await violacoes(page)).toEqual([]);
   });
-
-  test("CPF e pseudônimo que só aparecem depois do markdown: não chegam ao HTML nem à tela", async ({
-    page,
-    request,
-  }) => {
-    const digitos = CPF_DE_TESTE.replace(/\D/g, "");
-    const pseudonimo = PSEUDONIMO_DE_TESTE.slice(1, -1);
-    /** Só letras, algarismos e dois-pontos: como o olho junta o que o HTML separa. */
-    const junto = (texto: string) => texto.normalize("NFKC").replace(/[^0-9a-z:]/gi, "");
-
-    // O HTML que o servidor manda, com o que vai embutido para o navegador: é o que um leitor
-    // sem JavaScript, um robô ou a opção "ver código-fonte" recebem.
-    const resposta = await request.get(`/c/${TOKEN_HOSTIL}`);
-    expect(resposta.status()).toBe(200);
-    const html = await resposta.text();
-    expect(junto(html)).not.toContain(digitos);
-    expect(junto(html)).not.toContain(pseudonimo);
-    expect(html).not.toMatch(/cpf:/i);
-
-    await page.goto(`/c/${TOKEN_HOSTIL}`);
-    const resposta1 = page.getByRole("article", { name: "Resposta do assistente" });
-    await expect(resposta1.getByRole("listitem")).toHaveText([
-      "Titular com a pontuação escapada: [CPF].",
-      "Titular com entidades: [CPF].",
-      "Titular com negrito no meio: [CPF].",
-      "Titular com o pseudônimo: [CPF].",
-    ]);
-    const tabela = page.getByRole("region", { name: "Titulares do dossiê" });
-    await expect(tabela.getByRole("cell")).toHaveText(["CT-001", "[CPF]", "CT-002", "[CPF]"]);
-    const lido = (await page.locator("body").textContent()) ?? "";
-    expect(junto(lido)).not.toContain(digitos);
-    expect(lido).not.toMatch(/cpf:/i);
-    expect(await violacoes(page)).toEqual([]);
-  });
 });
+
+/** O que se confere em cada resposta do retrato hostil, lido no navegador. */
+interface Visto {
+  innerText: string;
+  textContent: string;
+  html: string;
+  /** O texto com o número que o navegador escreve antes de cada item de lista numerada. */
+  lido: string;
+  listasNumeradas: number;
+}
+
+function decodificado(html: string): string {
+  try {
+    return decodeURIComponent(html);
+  } catch {
+    return html;
+  }
+}
+
+for (const comJavaScript of [false, true]) {
+  test.describe(`link público com dado que a API deixou passar, ${comJavaScript ? "com" : "sem"} JavaScript`, () => {
+    test.use({ javaScriptEnabled: comJavaScript });
+
+    test("CPF, CNPJ e número longo não chegam ao HTML nem ao que se lê", async ({ page, request }) => {
+      const escondidos = [...new Set(CASOS.flatMap((caso) => caso.esconde))];
+      expect(escondidos.length).toBeGreaterThan(8);
+
+      // O HTML de produção, com o que vai embutido para o navegador: é o que um leitor sem
+      // JavaScript, um robô ou a opção "ver código-fonte" recebem.
+      const resposta = await request.get(`/c/${TOKEN_HOSTIL}`);
+      expect(resposta.status()).toBe(200);
+      const fonte = await resposta.text();
+      for (const dado of escondidos) expect(junto(fonte), dado).not.toContain(dado);
+      expect(fonte).not.toMatch(/cpf:/i);
+
+      await page.goto(`/c/${TOKEN_HOSTIL}`);
+      // A prova de que o navegador rodou, ou não, os scripts que a página traz.
+      expect(fonte).toContain("__next_f");
+      const rodou = await page.evaluate(() => "__next_f" in window);
+      expect(rodou).toBe(comJavaScript);
+
+      // Título, pergunta e fontes: texto que a página mostra como veio.
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Titular [CPF]");
+      await expect(page).toHaveTitle(/Titular \[CPF\]/);
+      await expect(page.getByText("Pergunta sobre o titular [CPF]")).toHaveCount(1);
+      await expect(page.getByText("Informe de [CPF]")).toHaveCount(1);
+
+      // A página inteira, como o navegador a lê: innerText (o que está na tela), textContent
+      // (tudo o que está no HTML) e o texto com os números de lista.
+      const corpo = page.locator("body");
+      const pagina = [
+        await corpo.evaluate((no) => (no as HTMLElement).innerText),
+        (await corpo.textContent()) ?? "",
+        await corpo.evaluate(lidoComNumeros),
+      ];
+      for (const lida of pagina) {
+        for (const dado of escondidos) expect(junto(lida), dado).not.toContain(dado);
+        expect(lida).not.toMatch(/cpf:/i);
+      }
+
+      // Uma resposta para cada caso, na ordem do arquivo.
+      const respostas = page.getByRole("article", { name: "Resposta do assistente" });
+      await expect(respostas).toHaveCount(CASOS.length);
+      const vistos: Visto[] = [];
+      for (const [n] of CASOS.entries()) {
+        const artigo = respostas.nth(n);
+        vistos.push({
+          ...(await artigo.evaluate((no) => ({
+            innerText: (no as HTMLElement).innerText,
+            textContent: no.textContent ?? "",
+            html: no.outerHTML,
+            listasNumeradas: no.querySelectorAll("ol").length,
+          }))),
+          lido: await artigo.evaluate(lidoComNumeros),
+        });
+      }
+      CASOS.forEach((caso, n) => {
+        const visto = vistos[n];
+        if (visto === undefined) throw new Error(`sem a resposta do caso ${caso.id}`);
+        for (const onde of [
+          visto.innerText,
+          visto.textContent,
+          visto.lido,
+          visto.html,
+          decodificado(visto.html),
+        ]) {
+          for (const dado of caso.esconde) expect(junto(onde), caso.id).not.toContain(dado);
+        }
+        for (const trecho of caso.mostra) expect(visto.innerText, caso.id).toContain(trecho);
+        const rotulos = ROTULOS.filter((rotulo) => visto.innerText.includes(rotulo));
+        if (caso.grupo === "fica") expect(rotulos, caso.id).toEqual([]);
+        else if (caso.grupo !== "atributo") expect(rotulos, caso.id).not.toEqual([]);
+        if (caso.grupo === "lista") expect(visto.listasNumeradas, caso.id).toBe(0);
+      });
+
+      // Os casos da reprodução: os grupos do CPF separados por espaços seguidos, em célula.
+      const celulas = respostas.nth(
+        CASOS.findIndex((caso) => caso.id === "cpf_em_celula_com_espacos_seguidos"),
+      );
+      await expect(celulas.getByRole("cell")).toHaveText(["CT-001", "[CPF]", "CT-002", "[CPF]"]);
+      expect(await celulas.getByRole("table").evaluate((no) => (no as HTMLElement).innerText)).not.toMatch(
+        /[0-9]{3}\s+[0-9]{3}/,
+      );
+
+      if (comJavaScript) expect(await violacoes(page)).toEqual([]);
+    });
+  });
+}
