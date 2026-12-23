@@ -1015,3 +1015,68 @@ def test_relacao_de_darfs_duvidosa_vai_para_revisao(troca: tuple[str, str], moti
     ext = extrair(_doc([_relacao().replace(*troca)]))
     assert ext.status == "revisao"
     assert motivo in ext.motivos, ext.motivos
+
+
+# ------------------------------------------------- e-CAC: rodada 1 do Lince no #138
+
+_D1 = "01 07.01.26123.4567890-1 0190 31/03/2025 30/04/2025 1.000,00"
+_D2 = "02 07.01.26123.4567891-3 0190 31/03/2025 30/04/2025 500,00"
+
+
+def test_relacao_com_o_mesmo_numero_em_duas_linhas_vai_para_revisao() -> None:  # item 1
+    repetido = _D2.replace("07.01.26123.4567891-3", "07.01.26123.4567890-1")
+    ext = extrair(_doc([_relacao(_D1, repetido)]))
+    assert ext.status == "revisao"
+    assert "linhas: número de documento repetido" in ext.motivos
+    # controle: mesmo código, período e valor, números diferentes, é duplicidade (V03)
+    igual = _D2.replace("500,00", "1.000,00")
+    ext = extrair(_doc([_relacao(_D1, igual, total="Total 2.000,00")]))
+    assert ext.status == "ok", ext.motivos
+    assert ext.valor("valor_total:01") == ext.valor("valor_total:02")
+
+
+def test_relacao_que_cruza_o_ano_vai_para_revisao() -> None:  # item 2
+    texto = (
+        _relacao()
+        .replace("31/12/2025", "31/12/2026")
+        .replace("30/04/2025 500,00", "15/01/2026 500,00")
+    )
+    ext = extrair(_doc([texto]))
+    assert ext.status == "revisao"
+    assert "período de arrecadação fora de um ano-calendário" in ext.motivos
+    # controle: apuração de dezembro paga em janeiro, na relação do ano do pagamento
+    dezembro = _relacao("01 07.01.26123.4567890-1 0190 31/12/2024 30/01/2025 1.000,00", _D2)
+    assert extrair(_doc([dezembro])).status == "ok"
+
+
+@pytest.mark.parametrize(
+    ("texto", "motivo"),
+    [
+        (_fontes(f"01 {CNPJ_FMT}", f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00",
+                 total="Total 100.000,00 20.000,00 8.333,33 500,00"),
+         "linhas: linha fora do formato"),
+        (_relacao("01 07.01.26123.4567890-1 0190", _D2, total="Total 500,00"),
+         "linhas: linha fora do formato"),
+    ],
+)  # fmt: skip
+def test_linha_truncada_nunca_some_do_esperado(texto: str, motivo: str) -> None:  # item 3
+    ext = extrair(_doc([texto]))
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos, ext.motivos
+
+
+def test_proposta_da_relacao_sem_os_campos_da_linha_vai_para_revisao() -> None:  # sugestão 4
+    def llm(_doc: DocumentoEntrada) -> Extracao:
+        e = Extracao("doc-1", "TD-RELACAO-DARFS")
+        for nome, valor in [
+            ("ano_calendario", 2025), ("contribuinte", "ab" * 32),
+            ("arrecadacao_inicio", date(2025, 1, 1)), ("arrecadacao_fim", date(2025, 12, 31)),
+            ("codigo_receita:01", "0190"), ("valor_total:01", Decimal("10.00")),
+            ("total:valor_total", Decimal("10.00")),
+        ]:  # fmt: skip
+            e.campos[nome] = Campo(valor, 1, "linha", 1.0)
+        return e
+
+    ext = extrair(_doc(["Extrato qualquer"]), fallback=llm)
+    assert ext.status == "revisao"
+    assert "linhas: linha incompleta" in ext.motivos

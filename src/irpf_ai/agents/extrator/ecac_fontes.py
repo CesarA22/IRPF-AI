@@ -42,6 +42,7 @@ _DINAMICO = re.compile(
     r"^(?:fonte_cnpj|rendimento|irrf|decimo_terceiro|irrf_decimo_terceiro):\d{2}$"
 )
 _TOTAL = re.compile(r"^total:(?:rendimento|irrf|decimo_terceiro|irrf_decimo_terceiro)$")
+_NUMERADA = re.compile(r"^\d{2}\s")  # candidata a linha da tabela, mesmo truncada
 LINHAS = "linhas"  # rótulo fixo dos campos por linha nos motivos
 
 IDENTIFICACAO = ("ano_calendario", "beneficiario")
@@ -75,7 +76,9 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
         m = _LINHA.match(linha.texto)
         total = chave(linha.texto).startswith("TOTAL")
         if m is None and not total:
-            if PARECE_VALOR.search(linha.texto) and not TOKEN_CPF.search(linha.texto):
+            if _NUMERADA.match(linha.texto):  # linha da tabela truncada: nunca some do esperado
+                ext.revisar(f"{LINHAS}: linha fora do formato")
+            elif PARECE_VALOR.search(linha.texto) and not TOKEN_CPF.search(linha.texto):
                 ext.revisar(f"{LINHAS}: linha com valor fora do formato")
             continue
         trecho = m.group(3) if m else linha.texto[len("Total") :]
@@ -108,7 +111,8 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
 
 
 def linhas_de(ext: Extracao) -> list[str]:
-    return sorted({n.split(":")[1] for n in ext.campos if n.startswith("fonte_cnpj:")})
+    """Todas as linhas com algum campo (também as da proposta do fallback)."""
+    return sorted({n.split(":")[1] for n in ext.campos if _DINAMICO.match(n)})
 
 
 def validar(ext: Extracao, ano_esperado: int | None) -> None:
@@ -120,6 +124,9 @@ def validar(ext: Extracao, ano_esperado: int | None) -> None:
     if not linhas:
         ext.revisar("nenhuma fonte pagadora encontrada")
     for numero in linhas:
+        if any(f"{c}:{numero}" not in ext.campos for c in ("fonte_cnpj", *COLUNAS)):
+            ext.revisar(f"{LINHAS}: linha incompleta")
+            continue
         cnpj = ext.valor(f"fonte_cnpj:{numero}")
         if not (isinstance(cnpj, str) and re.fullmatch(r"\d{14}", cnpj) and cnpj_valido(cnpj)):
             ext.campos.pop(f"fonte_cnpj:{numero}", None)

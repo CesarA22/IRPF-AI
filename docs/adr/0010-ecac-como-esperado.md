@@ -28,7 +28,11 @@ Para isso, o Grafo 2 precisa do que a Receita "espera" ver, separado do que foi 
      - total ausente ou que não fecha (também na proposta do fallback);
      - IRRF maior que o rendimento;
      - arrecadação fora do período da relação;
-     - período de apuração posterior à arrecadação.
+     - período de apuração posterior à arrecadação;
+     - linha numerada da tabela fora do formato, mesmo sem valor nenhum (uma linha truncada nunca some do esperado);
+     - o mesmo número de documento em duas linhas (não é outro DARF);
+     - período de arrecadação que cruza o ano: o contrato admite um ano por documento, e a apuração de dezembro paga em janeiro entra na relação do ano do pagamento;
+     - na proposta do fallback, linha sem todos os campos e tipos, com a mesma unicidade e coerência.
    - DARFs iguais com números diferentes ficam como duas linhas: duplicidade é assunto da V03.
 3. **Esperado no Grafo 2.** Cada linha vira `(Dossie)-[:CONTEM]->(FatoFiscal {fonte_dado: 'ecac'})-[:EXTRAIDO_DE]->(Documento)`, no mesmo formato, dono e escopo do ADR 0009 (proveniência sem texto, pessoa do dossiê, ano divergente). O id é `<dossie>/documento/<hash16>/linha-NN`.
    - Fontes: `rendimento_tributavel_pj`, com o rendimento e o IRRF, mais `rendimento_exclusivo_pj` com `codigo = '13o'` para o 13º. Ambos levam `contraparte_cnpj` e `ano_calendario`.

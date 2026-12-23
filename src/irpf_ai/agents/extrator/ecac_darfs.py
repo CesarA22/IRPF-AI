@@ -42,6 +42,9 @@ _LINHA = re.compile(rf"^(\d{{2}})\s+(\d[\d.\-]{{8,}}\d)\s+(\d{{4}})\s+({DATA})\s
 _DINAMICO = re.compile(
     r"^(?:numero_documento|codigo_receita|periodo_apuracao|data_arrecadacao|valor_total):\d{2}$"
 )
+_NUMERADA = re.compile(r"^\d{2}\s")  # candidata a linha da tabela, mesmo truncada
+CAMPOS_LINHA = ("numero_documento", "codigo_receita", "periodo_apuracao", "data_arrecadacao",
+                "valor_total")  # fmt: skip
 LINHAS = "linhas"
 
 IDENTIFICACAO = ("ano_calendario", "contribuinte")
@@ -74,12 +77,15 @@ def _data(ext: Extracao, nome: str, texto: str, linha: Linha) -> bool:
 
 def extrair(ls: list[Linha], ext: Extracao) -> None:
     vistos: set[str] = set()
+    numeros: set[str] = set()
     for linha in ls:
         if m := _PERIODO.search(linha.chave):
             inicio, fim = data_br(m.group(1)), data_br(m.group(2))
             if inicio is None or fim is None:
                 ext.revisar("período de arrecadação ilegível")
                 continue
+            if inicio.year != fim.year:  # o contrato admite um ano por documento
+                ext.revisar("período de arrecadação fora de um ano-calendário")
             ext.registrar("arrecadacao_inicio", campo(inicio, linha))
             ext.registrar("arrecadacao_fim", campo(fim, linha))
             ext.registrar("ano_calendario", campo(inicio.year, linha))
@@ -90,7 +96,9 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
         total = chave(linha.texto).startswith("TOTAL")
         m = _LINHA.match(linha.texto)
         if m is None and not total:
-            if PARECE_VALOR.search(linha.texto) and not TOKEN_CPF.search(linha.texto):
+            if _NUMERADA.match(linha.texto):  # linha da tabela truncada: nunca some do esperado
+                ext.revisar(f"{LINHAS}: linha fora do formato")
+            elif PARECE_VALOR.search(linha.texto) and not TOKEN_CPF.search(linha.texto):
                 ext.revisar(f"{LINHAS}: linha com valor fora do formato")
             continue
         trecho = m.group(6) if m else linha.texto[len("Total") :]
@@ -111,12 +119,16 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
             continue
         if m is None:  # só o total chega aqui sem a linha
             continue
-        numero = m.group(1)
+        numero, documento = m.group(1), digitos(m.group(2))
         if numero in vistos:
             ext.revisar(f"{LINHAS}: linha repetida")
             continue
+        if documento in numeros:  # o mesmo comprovante em duas linhas não é outro DARF
+            ext.revisar(f"{LINHAS}: número de documento repetido")
+            continue
         vistos.add(numero)
-        ext.registrar(f"numero_documento:{numero}", campo(digitos(m.group(2)), linha), LINHAS)
+        numeros.add(documento)
+        ext.registrar(f"numero_documento:{numero}", campo(documento, linha), LINHAS)
         ext.registrar(f"codigo_receita:{numero}", campo(m.group(3), linha), LINHAS)
         _data(ext, f"periodo_apuracao:{numero}", m.group(4), linha)
         _data(ext, f"data_arrecadacao:{numero}", m.group(5), linha)
@@ -124,7 +136,8 @@ def extrair(ls: list[Linha], ext: Extracao) -> None:
 
 
 def linhas_de(ext: Extracao) -> list[str]:
-    return sorted({n.split(":")[1] for n in ext.campos if n.startswith("valor_total:")})
+    """Todas as linhas com algum campo (também as da proposta do fallback)."""
+    return sorted({n.split(":")[1] for n in ext.campos if _DINAMICO.match(n)})
 
 
 def validar(ext: Extracao, ano_esperado: int | None) -> None:
@@ -136,7 +149,17 @@ def validar(ext: Extracao, ano_esperado: int | None) -> None:
     if not linhas:
         ext.revisar("nenhum DARF encontrado na relação")
     inicio, fim = ext.valor("arrecadacao_inicio"), ext.valor("arrecadacao_fim")
+    if isinstance(inicio, date) and isinstance(fim, date) and inicio.year != fim.year:
+        ext.revisar("período de arrecadação fora de um ano-calendário")
+    numeros: list[object] = []
     for n in linhas:
+        if any(f"{c}:{n}" not in ext.campos for c in CAMPOS_LINHA):
+            ext.revisar(f"{LINHAS}: linha incompleta")
+            continue
+        documento = ext.valor(f"numero_documento:{n}")
+        if not (isinstance(documento, str) and re.fullmatch(r"\d{10,}", documento)):
+            ext.revisar(f"{LINHAS}: número de documento inválido")
+        numeros.append(documento)
         valor = ext.valor(f"valor_total:{n}")
         periodo, pago = ext.valor(f"periodo_apuracao:{n}"), ext.valor(f"data_arrecadacao:{n}")
         codigo = ext.valor(f"codigo_receita:{n}")
@@ -150,6 +173,8 @@ def validar(ext: Extracao, ano_esperado: int | None) -> None:
             ext.revisar(f"{LINHAS}: período de apuração posterior à arrecadação")
         if isinstance(inicio, date) and isinstance(fim, date) and not inicio <= pago <= fim:
             ext.revisar(f"{LINHAS}: arrecadação fora do período da relação")
+    if len(numeros) != len(set(map(str, numeros))):  # também na proposta do fallback
+        ext.revisar(f"{LINHAS}: número de documento repetido")
     total = ext.valor("total:valor_total")
     parcelas = [ext.valor(f"valor_total:{n}") for n in linhas]
     if not isinstance(total, Decimal):
