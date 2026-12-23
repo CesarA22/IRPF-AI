@@ -762,7 +762,18 @@ DELIMITADORES = [
     ("/", "/"), (":", ""), ("", ":"), ("\u00b4", "\u00b4"),
 ]  # fmt: skip
 LIGADOS = ["{}-confirmado", "confirmado-{}", "titular\u2014{}", "{}\u2014 confirmado", "{}\u2010ok"]
-NOMES_SINTETICOS = [("Fulana Ficticia", "fulana"), ("Ana D'Ávila", "ávila")]
+# (nome da pergunta, forma que a resposta usa): a palavra que não é comum sozinha, e o nome
+# feito de palavras comuns em sequência (regra 3 do Maestro na rodada 3 do #194).
+NOMES_SINTETICOS = [
+    ("Fulana Ficticia", "fulana"),
+    ("Ana D'Ávila", "ávila"),
+    ("Fulano Salas", "fulano-salas"),
+    ("Custódia Fontes", "custódia-fontes"),
+    ("Custódia Fontes", "custódia fontes"),
+    ("Custódia Fontes", "Custódia Fontes"),
+]
+# Códigos reais do seed com palavra comum que também é parte de nome: ficam como vieram.
+CODIGOS_SEGUROS = ["TI-IMOVEL", "CT-004", "TI-ACOES-CUSTODIA", "TD-RELATORIO-FONTES-PAGADORAS"]
 
 
 def _formas(palavra: str) -> list[str]:
@@ -776,14 +787,92 @@ def test_nome_cercado_por_qualquer_delimitador_mascara_em_todo_o_json(
 ) -> None:
     pergunta = f"Quais informes da titular {nome} faltam?"
     for forma in _formas(palavra):
-        resposta = f"A titular {forma} tem 2 informes; códigos TI-IMOVEL e CT-004."
+        resposta = f"A titular {forma} tem 2 informes; códigos {', '.join(CODIGOS_SEGUROS)}."
         citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
         snapshot = snapshot_publico(
             f"Informes de {forma}", [_user(pergunta), _assistant(resposta, [citacao])]
         )
-        tudo = _normal(json.dumps(snapshot, ensure_ascii=False))
+        tudo = json.dumps(snapshot, ensure_ascii=False)
+        for campo in (
+            snapshot["mensagens"][1]["conteudo"],
+            snapshot["mensagens"][1]["citacoes"][0]["texto"],
+        ):
+            for codigo in CODIGOS_SEGUROS:  # os códigos seguros ficam como vieram
+                assert codigo in campo, (forma, codigo)
+        for codigo in CODIGOS_SEGUROS:
+            tudo = tudo.replace(codigo, "")
         for parte in _partes_do_nome(nome):
-            assert parte not in tudo, (forma, parte)
-        conteudo = snapshot["mensagens"][1]["conteudo"]
-        assert "TI-IMOVEL" in conteudo, forma  # os códigos seguros ficam como vieram
-        assert "CT-004" in conteudo, forma
+            assert parte not in _normal(tudo), (forma, parte)
+
+
+# ------------ rodada 3 do #194 (Lince em 4f20ba4; regras do Maestro)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperada"),
+    [
+        # composta com uma parte que não é palavra comum: a composta INTEIRA sai
+        ("Quais informes do titular Fulano Salas?", "O titular fulano-salas tem 2 informes.",
+         "O titular [nome] tem 2 informes."),
+        ("Quais informes do titular Fulano Salas?", "Os informes de salas-fulano chegaram.",
+         "Os informes de [nome] chegaram."),
+        # sequência de 2+ partes do nome, na ordem, por espaço ou hífen, em qualquer caixa
+        ("Quais informes da titular Custódia Fontes?", "A titular custódia-fontes tem 2 informes.",
+         "A titular [nome] tem 2 informes."),
+        ("Quais informes da titular Custódia Fontes?", "Os informes de custódia fontes chegaram.",
+         "Os informes de [nome] chegaram."),
+        ("Quais informes da titular Custódia Fontes?", "Os informes de CUSTÓDIA-FONTES chegaram.",
+         "Os informes de [nome] chegaram."),
+        ("Quais informes da titular Maria Custódia Fontes?", "Os informes de maria fontes.",
+         "Os informes de [nome]."),
+        # palavra comum sozinha, sem pista e sem vizinho mascarado, fica
+        ("Quais informes do titular Fulano Salas e da dependente Beltrana Casas?",
+         "Duas salas e três casas têm seguro.", "Duas salas e três casas têm seguro."),
+        ("Quais informes da titular Custódia Fontes?",
+         "A posição de custódia está nas fontes pagadoras.",
+         "A posição de custódia está nas fontes pagadoras."),
+    ],
+)  # fmt: skip
+def test_composta_e_sequencia_do_nome_em_resposta_e_citacao(
+    pergunta: str, resposta: str, esperada: str
+) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assert snapshot["mensagens"][1]["conteudo"] == esperada
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperada
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais informes da titular Custódia Fontes?",
+        "Quais informes da titular Ações Custódia?",
+        "Quais documentos do titular Relatório Fontes Pagadoras?",
+        "Quais informes do titular Fulano Salas?",
+    ],
+)
+def test_codigos_do_dominio_nunca_recebem_mascara(pergunta: str) -> None:
+    resposta = (
+        "Faltam TI-ACOES-CUSTODIA e TD-RELATORIO-FONTES-PAGADORAS; o DARF 0190 e a V08 também."
+    )
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico(
+        "Pendências de TI-ACOES-CUSTODIA", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == resposta
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == resposta
+    assert "TI-ACOES-CUSTODIA" in snapshot["titulo"]
+
+
+def test_codigo_parecido_fora_da_lista_nao_e_liberado_pelo_formato() -> None:
+    """Nada de liberar por formato: maiúscula com hífen que não é código do seed é conferida."""
+    pergunta = "Quais informes do titular Fulano Salas?"
+    resposta = "O documento TD-FULANO-SALAS e o FULANO-SALAS chegaram."
+
+    snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == "O documento [nome] e o [nome] chegaram."

@@ -183,6 +183,25 @@ def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list
     return cobertas
 
 
+@cache
+def _codigos_do_dominio() -> frozenset[str]:
+    """Códigos do seed (TipoDocumento, TipoItem, Verificacao e DARF), comparados contra o token
+    ORIGINAL inteiro: nunca recebem máscara (rodada 3 do #194). Nada é liberado pelo formato."""
+    dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
+    return frozenset(dados["codigos_do_dominio"].split())
+
+
+def _protegido(texto: str, m: re.Match[str]) -> bool:
+    """A palavra achada em `m` é, no texto original, um código do domínio inteiro."""
+    return texto[m.start() : m.end()] in _codigos_do_dominio()
+
+
+def _partes(palavra: str) -> list[str]:
+    """As partes de 3+ letras de uma palavra, na forma de comparação: a própria palavra simples,
+    ou as partes da composta por hífen ou apóstrofo (a elisão "d'" fica de fora)."""
+    return [n for parte in _PARTE.findall(palavra) if len(n := _normal(parte)) >= 3]
+
+
 def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
     """(Grafo 1 e substantivos comuns, que podem compor um nome; palavras funcionais, que não
     podem)."""
@@ -284,6 +303,9 @@ class _Ecos:
 
     desconhecidas: frozenset[str]
     do_vocabulario: frozenset[str]
+    # Os nomes da pergunta com 2+ partes, na ordem ("custodia", "fontes"): a sequência deles
+    # na resposta sai inteira, mesmo que cada parte seja palavra comum (rodada 3 do #194).
+    sequencias: frozenset[tuple[str, ...]] = frozenset()
 
 
 def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
@@ -399,17 +421,52 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     return no_nome
 
 
+def _sequencias_do_nome(
+    palavras: list[tuple[re.Match[str], int]], no_nome: set[int]
+) -> set[tuple[str, ...]]:
+    """As partes de cada nome da pergunta com 2+ partes, na ordem. Um nome são as palavras de
+    `no_nome` seguidas na mesma corrida, ou ligadas por conectivo ("Fulano de Salas")."""
+    saida: set[tuple[str, ...]] = set()
+    grupo: list[str] = []
+    anterior: int | None = None
+    for k in sorted(no_nome):
+        if (
+            anterior is not None
+            and palavras[k][1] == palavras[anterior][1]
+            and (
+                k == anterior + 1
+                or (
+                    k == anterior + 2
+                    and _normal(palavras[k - 1][0].group(0)) in _CONECTIVOS_DE_NOME
+                )
+            )
+        ):
+            grupo += _partes(palavras[k][0].group(0))
+        else:
+            if len(grupo) >= 2:
+                saida.add(tuple(grupo))
+            grupo = _partes(palavras[k][0].group(0))
+        anterior = k
+    if len(grupo) >= 2:
+        saida.add(tuple(grupo))
+    return saida
+
+
 def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     """O que um nome digitado pelo usuário (em qualquer caixa, com ou sem acento) vira, se a
     resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
     desconhecidas: set[str] = set()
     do_vocabulario: set[str] = set()
+    sequencias: set[tuple[str, ...]] = set()
     conhecidas = _nao_nomes()
     for pergunta in perguntas:
-        # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>").
+        # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>"). Código do
+        # domínio não é nome: sai da pergunta e corta a corrida.
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
-        palavras = _corridas(limpa)
-        for k in _nomes_na_pergunta(palavras):
+        palavras = [(m, c) for m, c in _corridas(limpa) if not _protegido(limpa, m)]
+        no_nome = _nomes_na_pergunta(palavras)
+        sequencias |= _sequencias_do_nome(palavras, no_nome)
+        for k in no_nome:
             palavra = palavras[k][0].group(0)
             normal = _normal(palavra)
             if len(normal) < 3:
@@ -423,21 +480,56 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
             normal = _normal(m.group(0))
             if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
                 desconhecidas |= {p for p in _partes_de_nome(normal) if p not in conhecidas}
-    return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
+    return _Ecos(
+        frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas), frozenset(sequencias)
+    )
 
 
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
 
 
-def _parte_e_eco(parte: str, ecos: _Ecos) -> bool:
-    """A parte de uma palavra composta repete um nome da pergunta: a desconhecida, sempre; a do
-    vocabulário, com inicial maiúscula."""
-    normal = _normal(parte)
-    if len(normal) < 3:
-        return False
-    return normal in ecos.desconhecidas or (
-        normal in ecos.do_vocabulario and _inicial_maiuscula(parte)
-    )
+def _sequencia_do_nome_na_resposta(
+    palavras: list[tuple[re.Match[str], int]],
+    normais: list[str],
+    partes_de: list[list[str]],
+    protegido: list[bool],
+    ecos: _Ecos,
+) -> dict[int, bool]:
+    """As palavras da resposta que formam uma sequência de 2+ partes de um nome da pergunta, na
+    ordem, ligadas por hífen, espaço ou conectivo; o valor diz se a palavra CONTINUA a sequência
+    (o texto desde a palavra anterior some no mesmo [nome])."""
+    entradas = [(k, n) for k in range(len(palavras)) if not protegido[k] for n in partes_de[k]]
+
+    def ligadas(i: int) -> bool:
+        a, b = entradas[i][0], entradas[i + 1][0]
+        if a == b:
+            return True
+        if palavras[a][1] != palavras[b][1]:
+            return False
+        return b == a + 1 or (b == a + 2 and normais[a + 1] in _CONECTIVOS_DE_NOME)
+
+    achadas: dict[int, bool] = {}
+    for sequencia in ecos.sequencias:
+        i = 0
+        while i < len(entradas):
+            if entradas[i][1] not in sequencia:
+                i += 1
+                continue
+            posicao, j = sequencia.index(entradas[i][1]), i
+            while j + 1 < len(entradas) and ligadas(j):
+                seguinte = [
+                    p for p in range(posicao + 1, len(sequencia))
+                    if sequencia[p] == entradas[j + 1][1]
+                ]  # fmt: skip
+                if not seguinte:
+                    break
+                posicao, j = seguinte[0], j + 1
+            if j > i:
+                ks = sorted({entradas[x][0] for x in range(i, j + 1)})
+                achadas.setdefault(ks[0], False)
+                achadas.update(dict.fromkeys(ks[1:], True))
+            i = j + 1
+    return achadas
 
 
 def _sem_ecos(texto: str, ecos: _Ecos) -> str:
@@ -453,7 +545,17 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
 
     Ficam de fora a expressão exata de várias palavras, em qualquer caixa ("Imposto de Renda",
     "Fontes Pagadoras", "Receita Federal"; decisão do Maestro na rodada 5), as palavras
-    funcionais (artigo, preposição, verbo), as siglas e os códigos (TI-IMOVEL, CT-001)."""
+    funcionais (artigo, preposição, verbo), as siglas e os códigos (TI-IMOVEL, CT-001).
+
+    Rodada 3 do #194 (regras do Maestro), nas palavras compostas por hífen ou apóstrofo:
+    - o código do domínio (lista exata do seed, contra o token original) nunca sai;
+    - a composta sai INTEIRA quando uma parte é nome da pergunta que não é palavra comum
+      ("fulano-salas"), e também quando uma parte comum do nome tem maiúscula ou está em
+      posição de nome (depois de pista ou ao lado de um token mascarado);
+    - a sequência de 2+ partes de um nome da pergunta, na ordem, ligadas por espaço, hífen ou
+      conectivo, em qualquer caixa, sai inteira como um [nome] só, mesmo que cada parte seja
+      palavra comum ("custódia-fontes", "custódia fontes");
+    - a palavra comum sozinha, sem pista e sem vizinho mascarado, fica ("duas salas")."""
     listas = _listas()
     funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
     siglas = listas["siglas"]
@@ -461,6 +563,21 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     normais = [_normal(m.group(0)) for m, _ in palavras]
     total = len(palavras)
     exatas = _em_expressao_exata(palavras, normais)
+    protegido = [_protegido(texto, m) for m, _ in palavras]
+    partes_de = [_partes(m.group(0)) for m, _ in palavras]
+    composta = [len(partes_de[k]) > 1 or normais[k] not in partes_de[k] for k in range(total)]
+
+    def parte_desconhecida(k: int) -> bool:
+        return composta[k] and any(n in ecos.desconhecidas for n in partes_de[k])
+
+    def parte_do_vocabulario(k: int) -> bool:
+        return composta[k] and any(n in ecos.do_vocabulario for n in partes_de[k])
+
+    def parte_com_maiuscula(k: int) -> bool:
+        return composta[k] and any(
+            _inicial_maiuscula(parte) and _normal(parte) in ecos.do_vocabulario
+            for parte in _PARTE.findall(palavras[k][0].group(0))
+        )
 
     def juntas(a: int, b: int) -> bool:
         return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
@@ -471,7 +588,8 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     def maiuscula(k: int) -> bool:
         palavra = palavras[k][0].group(0)
         return (
-            _inicial_maiuscula(palavra)
+            not protegido[k]
+            and _inicial_maiuscula(palavra)
             and not any(c.isdigit() for c in palavra)
             and _CODIGO.fullmatch(palavra) is None
             and not (palavra.isupper() and normais[k] in siglas)
@@ -489,14 +607,21 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
 
     sai = [False] * total
     for k in range(total):
-        if normais[k] in ecos.desconhecidas:
+        if protegido[k]:
+            continue
+        if normais[k] in ecos.desconhecidas or parte_desconhecida(k):
             sai[k] = True
         elif em_expressao(k):
             continue
         elif normais[k] in ecos.do_vocabulario:
             sai[k] = maiuscula(k) or depois_de_pista(k)
+        elif parte_do_vocabulario(k):
+            sai[k] = parte_com_maiuscula(k) or depois_de_pista(k)
         else:
             sai[k] = maiuscula(k) and depois_de_pista(k)
+    continua = _sequencia_do_nome_na_resposta(palavras, normais, partes_de, protegido, ecos)
+    for k in continua:
+        sai[k] = True
     for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
         sai[k] = True
     mudou = True
@@ -509,32 +634,15 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
                 or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
                 or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
             )
-            nome = maiuscula(k) or normais[k] in ecos.do_vocabulario
-            if not sai[k] and vizinha and nome and not em_expressao(k):
+            nome = maiuscula(k) or normais[k] in ecos.do_vocabulario or parte_do_vocabulario(k)
+            if not sai[k] and vizinha and nome and not em_expressao(k) and not protegido[k]:
                 sai[k] = mudou = True
-
-    # A palavra composta que não saiu inteira é conferida por partes (decisão do Maestro): em
-    # "fulana-confirmado", a parte que é eco de nome sai; o resto da palavra fica.
-    partes_que_saem: dict[int, list[tuple[int, int]]] = {}
-    for k, (m, _) in enumerate(palavras):
-        palavra = m.group(0)
-        if sai[k] or ("-" not in palavra and "'" not in palavra):
-            continue
-        trechos = [
-            (m.start() + parte.start(), m.start() + parte.end())
-            for parte in _PARTE.finditer(palavra)
-            if _parte_e_eco(parte.group(0), ecos)
-        ]
-        if trechos:
-            partes_que_saem[k] = trechos
 
     partes: list[str] = []
     fim = 0
     for k, (m, _) in enumerate(palavras):
-        if k in partes_que_saem:
-            for inicio, final in partes_que_saem[k]:
-                partes += [texto[fim:inicio], "[nome]"]
-                fim = final
+        if sai[k] and continua.get(k):
+            fim = m.end()  # a sequência do nome é um [nome] só
             continue
         if sai[k]:
             elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
@@ -619,7 +727,11 @@ def titulo_publico(
     pergunta, sem as palavras de nome."""
 
     def sem_nome(texto: str) -> bool:
-        palavras = _PALAVRA.findall(_canonico(texto))
+        palavras = [
+            m.group(0)
+            for m in _PALAVRA.finditer(_canonico(texto))
+            if not _protegido(texto, m)  # código do domínio não é nome (rodada 3 do #194)
+        ]
         return not any(_normal(p) in nomes for w in palavras for p in (w, *_PARTE.findall(w)))
 
     if (seguro := validar(titulo)) is not None and sem_nome(seguro):
