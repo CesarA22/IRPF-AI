@@ -22,6 +22,7 @@ from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.regras.v02 import CONSULTA as V02_CONSULTA
 from irpf_ai.checks.verificador.regras.v02 import V02
 from irpf_ai.checks.verificador.regras.v04 import V04
+from irpf_ai.checks.verificador.regras.v11 import V11
 from irpf_ai.core.security import pseudonimizar_cpf
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines.carga_remota import executar
@@ -235,3 +236,79 @@ async def test_tipo_que_sai_da_v04_entra_na_v02(
         acoes = {r["tipo_documento"] for r in linhas if r["tipo_item"] == "TI-ACOES-CUSTODIA"}
         assert acoes == {"TD-INFORME-FINANCEIRO"}
     assert {alvo for _, alvo in await _todos(V02(), leitor)} == antes
+
+
+async def test_v11_aponta_as_divergencias_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    achados = await _todos(V11(), leitor)
+    esperadas = {
+        (d["dossie"], d["alvo"]): d for d in GABARITO["divergencias"] if d["verificacao"] == "V11"
+    }
+    assert set(achados) == set(esperadas)
+    for chave, d in esperadas.items():
+        a = achados[chave]
+        assert a.situacao == "divergente"
+        assert d["documento"] in a.documentos
+        if d["tipo"] == "periodo":
+            (v,) = a.valores
+            assert (v.declarado, v.no_documento) == (d["ano_esperado"], d["ano_no_documento"])
+            assert not v.confere
+        else:
+            assert "dona do item" in a.explicacao
+        assert "cpf" not in a.explicacao.lower()
+
+
+# ------------------------------------------------------- rodada 1 do Coruja no #143
+
+DECL = "d" * 64
+POUPANCA = ("SINT-CT-003", "ItemPatrimonial:SINT-CT-003/poupanca-aurora")
+
+
+@contextmanager
+def _declaracao_pela_ingestao(driver: Driver, **extra: Any) -> Iterator[None]:
+    """A declaração anterior do titular do SINT-CT-003, chegada pela ingestão antes da
+    classificação (só o tipo da carga especializada, ADR 0006), referindo um bem da cônjuge
+    (dependente do dossiê)."""
+    driver.execute_query(
+        """
+        MATCH (d:Dossie {id: 'SINT-CT-003'})<-[:TITULAR_DE]-(t:PessoaFisica)
+        MATCH (d)<-[:DEPENDENTE_EM]-(c:PessoaFisica)
+        CREATE (i:ItemPatrimonial:Contribuinte {id: 'SINT-CT-003/teste-bem-da-conjuge',
+                tipo_codigo: 'TI-CONTA-APLICACAO'})
+        CREATE (c)-[:POSSUI]->(i)
+        CREATE (doc:Documento:Contribuinte {hash: $h, recebido_via: 'ingestao',
+                tipo_extraido: 'TD-DECLARACAO-ANTERIOR', tipo_extraido_por: 'declaracao',
+                ano_calendario: d.ano_calendario - 1})
+        SET doc += $extra
+        CREATE (doc)-[:INTEGRA]->(d), (doc)-[:EM_NOME_DE]->(t), (doc)-[:REFERE_SE_A]->(i)
+        """,
+        {"h": DECL, "extra": extra},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (n) WHERE (n:Documento AND n.hash = $h) "
+            "OR (n:ItemPatrimonial AND n.id = 'SINT-CT-003/teste-bem-da-conjuge') DETACH DELETE n",
+            {"h": DECL},
+        )
+
+
+async def test_v11_declaracao_pela_ingestao_com_bem_da_dependente_nao_diverge(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    with _declaracao_pela_ingestao(grafo_sintetico):
+        achados = {a.alvo: a for a in await V11().avaliar(leitor, "SINT-CT-003")}
+    # só o do gabarito: o informe da poupança do titular em nome da cônjuge
+    assert set(achados) == {POUPANCA[1]}
+
+
+async def test_v11_declaracao_com_tipo_corrigido_pelo_consultor_compara_o_ano(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    with _declaracao_pela_ingestao(grafo_sintetico, tipo_codigo="TD-INFORME-FINANCEIRO"):
+        achados = {a.alvo: a for a in await V11().avaliar(leitor, "SINT-CT-003")}
+    corrigido = achados["ItemPatrimonial:SINT-CT-003/teste-bem-da-conjuge"]
+    (v,) = corrigido.valores
+    assert (v.declarado, v.no_documento) == (2026, 2025)
+    assert "dona do item" in corrigido.explicacao  # informe em nome de quem não é a dona
+    assert POUPANCA[1] in achados
