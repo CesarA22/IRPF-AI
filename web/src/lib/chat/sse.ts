@@ -17,7 +17,8 @@ const CR = 13;
 
 /**
  * Entrega um bloco por evento, conforme a especificação do formato:
- * - a linha termina em LF, CR ou CR LF, e o par pode chegar dividido entre dois pedaços;
+ * - a linha termina em LF, CR ou CR LF. O CR encerra a linha assim que chega; se o LF do par vier
+ *   no pedaço seguinte, ele é ignorado;
  * - várias linhas `data:` do mesmo evento são unidas com quebra de linha;
  * - comentário (linha que começa com dois-pontos), campo desconhecido e evento sem `data` são
  *   ignorados;
@@ -33,17 +34,24 @@ export async function* lerSse(corpo: ReadableStream<Uint8Array>): AsyncGenerator
   let pendente = "";
   let evento = "";
   let dados: string[] = [];
+  /** O pedaço anterior acabou em CR: um LF no começo do próximo é a outra metade do par. */
+  let pularLf = false;
 
   /** Consome as linhas completas de `pendente` e entrega os eventos que elas encerram. */
-  function* eventosProntos(fim: boolean): Generator<BlocoSse, void, undefined> {
+  function* eventosProntos(): Generator<BlocoSse, void, undefined> {
     let inicio = 0;
-    for (let i = 0; i < pendente.length; i += 1) {
+    if (pularLf && pendente.length > 0) {
+      if (pendente.charCodeAt(0) === LF) inicio = 1;
+      pularLf = false;
+    }
+    for (let i = inicio; i < pendente.length; i += 1) {
       const codigo = pendente.charCodeAt(i);
       if (codigo !== LF && codigo !== CR) continue;
-      // CR no fim do pedaço: o LF do par pode estar no próximo. No fim do stream, não há próximo.
-      if (codigo === CR && i + 1 === pendente.length && !fim) break;
       const linha = pendente.slice(inicio, i);
-      if (codigo === CR && pendente.charCodeAt(i + 1) === LF) i += 1;
+      if (codigo === CR) {
+        if (i + 1 === pendente.length) pularLf = true;
+        else if (pendente.charCodeAt(i + 1) === LF) i += 1;
+      }
       inicio = i + 1;
 
       if (linha === "") {
@@ -66,12 +74,10 @@ export async function* lerSse(corpo: ReadableStream<Uint8Array>): AsyncGenerator
   try {
     for (;;) {
       const { done, value } = await leitor.read();
-      if (done) {
-        yield* eventosProntos(true);
-        return;
-      }
+      // No fim não sobra linha completa: o que ficou em `pendente` é um evento sem a linha em branco.
+      if (done) return;
       pendente += decodificador.decode(value, { stream: true });
-      yield* eventosProntos(false);
+      yield* eventosProntos();
     }
   } finally {
     // Depois de uma falha de leitura o cancelamento também falha: não há mais o que liberar.

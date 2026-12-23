@@ -56,6 +56,31 @@ describe("lerSse", () => {
     ]);
   });
 
+  it("entrega o evento encerrado por CR sem esperar o próximo pedaço", async () => {
+    let controle!: ReadableStreamDefaultController<Uint8Array>;
+    const origem = new ReadableStream<Uint8Array>({ start: (c) => void (controle = c) });
+    const leitura = lerSse(origem);
+
+    // A origem continua aberta: o evento precisa sair já, sem outro byte.
+    controle.enqueue(codificador.encode("data: teste\r\r"));
+    await expect(leitura.next()).resolves.toEqual({
+      done: false,
+      value: { evento: "message", dados: "teste" },
+    });
+
+    // O LF que completa o par chega no pedaço seguinte e não conta como linha em branco.
+    controle.enqueue(codificador.encode("\ndata: um\r"));
+    controle.enqueue(codificador.encode("\ndata: dois\r"));
+    controle.enqueue(codificador.encode("\n\r"));
+    await expect(leitura.next()).resolves.toEqual({
+      done: false,
+      value: { evento: "message", dados: "um\ndois" },
+    });
+
+    controle.close();
+    await expect(leitura.next()).resolves.toEqual({ done: true, value: undefined });
+  });
+
   it("junta várias linhas de data com quebra de linha e tira só um espaço depois dos dois-pontos", async () => {
     expect(await todos(corpo(["data: um\ndata:  dois\ndata:tres\n\n"]))).toEqual([
       { evento: "message", dados: "um\n dois\ntres" },
