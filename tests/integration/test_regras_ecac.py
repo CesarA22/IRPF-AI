@@ -329,3 +329,26 @@ async def test_v05_no_motor_o_status_do_td_darf_decide_o_darf_e_o_gcap_do_ganho_
     assert DARF_TESTE not in _alvos(todos)
     [ganho] = [r for r in rejeitado.apontamentos if r.achado.alvo == GANHO_CT008]
     assert ganho.achado.refs == ("TipoDocumento:TD-DEMONSTRATIVO-GCAP",)
+
+
+# ------------------------------------------------- invariante entre regras (#132, (b))
+
+
+async def test_nenhum_alvo_em_duas_regras_nos_sint_ct(leitor: GraphClient) -> None:
+    """TODAS as regras registradas sobre os 8 SINT-CT (seed, sintéticos e e-CAC): nenhum alvo
+    em duas regras, fora a única exceção de ``alvos_repetidos`` (o inconclusivo de período da
+    V02/V04 com a V11). É a invariante que o Farol conferia à mão no smoke."""
+    import irpf_ai.checks.verificador.regras  # noqa: F401  (registra todas)
+    from irpf_ai.checks.verificador.contrato import REGRAS
+    from tests.unit.checks.test_invariantes_regras import alvos_repetidos
+
+    assert {"V03", "V10"} <= set(REGRAS)
+    repetidos = {}
+    for dossie in DOSSIES:
+        achados = {codigo: await regra.avaliar(leitor, dossie) for codigo, regra in REGRAS.items()}
+        for codigo, lista in achados.items():
+            alvos = [a.alvo for a in lista]
+            assert len(alvos) == len(set(alvos)), f"{codigo} com dois achados no mesmo alvo"
+        if r := alvos_repetidos(achados):
+            repetidos[dossie] = r
+    assert repetidos == {}
