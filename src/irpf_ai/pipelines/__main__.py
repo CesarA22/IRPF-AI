@@ -473,7 +473,7 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
     tokens e o custo, SEM chamar o provedor. Com ``--carregar``: vetoriza tudo, grava em lotes
     e testa a rota vetorial com uma pergunta."""
     from irpf_ai.core.security import pseudonimizar_texto
-    from irpf_ai.llm.errors import LLMError
+    from irpf_ai.llm.errors import LLMEmbeddingDimensionError, LLMError
     from irpf_ai.llm.gateway import get_gateway
     from irpf_ai.llm.usage import estimate_cost
     from irpf_ai.pipelines import embeddings
@@ -532,6 +532,11 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit(
             f"embeddings não rodou: dimensão inesperada (lote {e.lote}, esperado {e.esperado},"
             f" recebido {list(e.recebido)}); nada gravado"
+        ) from None
+    except LLMEmbeddingDimensionError as e:  # a pergunta da rota: o gateway já diz o lote
+        raise SystemExit(
+            f"embeddings não rodou: dimensão inesperada na pergunta da rota (lote {e.lote},"
+            f" esperado {e.esperado}, recebido {list(e.recebido)}); nada gravado"
         ) from None
     except LLMError as e:  # sem encadear: o erro do SDK pode repetir o texto enviado
         raise SystemExit(

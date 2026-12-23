@@ -266,3 +266,35 @@ async def test_dimensao_errada_do_provedor_chega_com_lote_e_dimensoes() -> None:
         await emb.vetorizar(_Dim(), lista, dimensoes=DIM)  # type: ignore[arg-type]
     assert (erro.value.lote, erro.value.esperado, erro.value.recebido) == (2, DIM, (DIM - 1,))
     assert erro.value.__cause__ is None
+
+
+@pytest.mark.parametrize("pendente", [True, False])
+def test_dimensao_errada_na_pergunta_da_rota_diz_lote_e_dimensoes(
+    monkeypatch: pytest.MonkeyPatch, pendente: bool
+) -> None:
+    """Revisão do Lince (#195, rodada 2): a dimensão errada na pergunta da rota chega ao
+    diagnóstico com o lote e as dimensões, também sem nó pendente, e nada é gravado."""
+    from irpf_ai.llm.errors import LLMEmbeddingDimensionError
+
+    class _PerguntaErrada:
+        def __init__(self) -> None:
+            self.chamadas = 0
+
+        async def embed(self, texts: Any, **_: Any) -> Any:
+            self.chamadas += 1
+            if len(texts) == 1 and texts[0] == emb.PERGUNTA_PADRAO:
+                raise LLMEmbeddingDimensionError(lote=1, esperado=DIM, recebido=(DIM - 1,))
+            return await FakeLLMGateway(embedding_dimensions=DIM).embed(texts)
+
+        async def aclose(self) -> None:
+            return None
+
+    cli, planos, _ = _cli(monkeypatch, gateway=_PerguntaErrada())
+    if not pendente:
+        monkeypatch.setattr(emb, "pendentes", lambda *_a, **_k: ([], {}))
+    with pytest.raises(SystemExit) as erro:
+        cli.main(["embeddings", "--env", "development", "--carregar"])
+    assert f"lote 1, esperado {DIM}, recebido [{DIM - 1}]" in str(erro.value)
+    assert "pergunta" in str(erro.value)
+    assert erro.value.__cause__ is None
+    assert _escritas(planos) == []
