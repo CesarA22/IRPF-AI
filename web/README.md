@@ -222,7 +222,17 @@ e2e/                   Playwright: fluxos e capturas
       a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
       a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
       escrever a pergunta seguinte, que só sai quando a resposta chega.
-    - Parar, tentar de novo na conversa e a tela de sessão expirada entram no PR seguinte da #62.
+    - **Parar.** Com uma resposta em andamento, o botão de enviar vira o de parar, e `Esc` no campo
+      faz o mesmo. Na conversa, a pergunta fica com o aviso "Você interrompeu esta resposta." (sem
+      cor de erro: foi uma escolha) e com **Tentar de novo**, que repete o mesmo turno no mesmo
+      lugar e leva o foco ao campo. Na conversa nova, a pergunta continua no campo, e enviar de novo repete o turno.
+    - **Tentar de novo** aparece só quando a repetição pode resolver (`reenviavel`, em `turno.ts`):
+      interrupção, queda de conexão e erro que a API aceita reenviar.
+    - **Foco.** Quem chega à conversa pelo envio da primeira pergunta continua com o foco no campo,
+      mesmo que a resposta tenha terminado antes de a página montar: a tela inicial avisa a da
+      conversa por `useChegada`, e o aviso vale para uma chegada.
+    - Erros com ação própria, a tela de sessão expirada e a apresentação dos tokens `<cpf:...>`
+      entram no PR seguinte da #62.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
