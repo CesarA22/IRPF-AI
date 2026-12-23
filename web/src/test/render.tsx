@@ -3,6 +3,7 @@ import { render, type RenderResult } from "@testing-library/react";
 import { MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
 import type { ReactElement } from "react";
+import { ProvedorDoChat } from "@/lib/chat/provedor";
 
 /** Renderiza com os provedores do app, sem repetição de consulta e sem animação. */
 export function renderizar(elemento: ReactElement): RenderResult {
@@ -12,7 +13,9 @@ export function renderizar(elemento: ReactElement): RenderResult {
   return render(
     <QueryClientProvider client={queryClient}>
       <MotionConfig reducedMotion="always" transition={{ duration: 0 }}>
-        <Tooltip.Provider>{elemento}</Tooltip.Provider>
+        <Tooltip.Provider>
+          <ProvedorDoChat>{elemento}</ProvedorDoChat>
+        </Tooltip.Provider>
       </MotionConfig>
     </QueryClientProvider>,
   );

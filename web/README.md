@@ -214,6 +214,15 @@ e2e/                   Playwright: fluxos e capturas
       leitura da lista terminar (a releitura e o desfazer da subida): a leitura segue e a página
       chega, mas nada mais é gravado nem relido por conta do turno.
     - Sessão expirada leva ao login. Conversa excluída e pedido inválido não têm nova tentativa.
+  - **Nas telas.** O campo da pergunta envia com Enter e pelo botão.
+    - **Conversa nova** (`tela-nova-conversa.tsx`): a pergunta fica no campo até a API devolver a
+      conversa, e aí a tela vai para a página dela, onde o turno segue. Se o envio falha antes
+      disso, o motivo aparece sob o campo; enviar o mesmo texto de novo repete o mesmo turno.
+    - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
+      a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
+      a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
+      escrever a pergunta seguinte, que só sai quando a resposta chega.
+    - Parar, tentar de novo na conversa e a tela de sessão expirada entram no PR seguinte da #62.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 

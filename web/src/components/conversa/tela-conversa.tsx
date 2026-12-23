@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
@@ -9,7 +9,10 @@ import { Estado } from "@/components/ui/estado";
 import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
-import type { Conversa, MensagemAssistente } from "@/lib/api/tipos";
+import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
+import { useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
+import { emAndamento, mensagensVisiveis } from "@/lib/chat/turno";
+import { Andamento } from "./andamento";
 import { Composer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
 import { PainelFontes } from "./painel-fontes";
@@ -36,9 +39,22 @@ export function ConversaCarregando() {
   );
 }
 
+/**
+ * A chave de uma mensagem na tela. O id não serve: a mensagem do turno local tem um id provisório,
+ * que a releitura troca pelo da API. O turno e o papel não mudam, e a mensagem segue montada.
+ */
+const chaveDe = (mensagem: Mensagem) => `${mensagem.turno_id}:${mensagem.papel}`;
+
+/** A parte do elemento que está dentro da área de rolagem. */
+function aparece(elemento: HTMLElement, area: HTMLElement): boolean {
+  const dele = elemento.getBoundingClientRect();
+  const dela = area.getBoundingClientRect();
+  return dele.bottom > dela.top && dele.top < dela.bottom;
+}
+
 /** Painel de fontes: de qual resposta, e qual ref está em destaque. */
 interface FontesAbertas {
-  mensagemId: number;
+  chave: string;
   ref: string | null;
 }
 
@@ -50,8 +66,34 @@ interface Props {
 
 export function TelaConversa({ id, inicial }: Props) {
   const conversa = useConversa(id, inicial);
+  const conversador = useConversador();
+  const turno = useTurnoDaConversa(id);
   const [rascunho, setRascunho] = useState("");
   const [fontes, setFontes] = useState<FontesAbertas | null>(null);
+  /**
+   * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que já estava em andamento
+   * na chegada (a primeira pergunta, enviada da tela inicial).
+   */
+  const [acompanhado, setAcompanhado] = useState(() => {
+    const chegou = conversador.daConversa(id);
+    return emAndamento(chegou) ? (chegou?.turnoId ?? null) : null;
+  });
+  // Quem chega com a pergunta em andamento estava escrevendo: o foco continua no campo.
+  const [chegouPerguntando] = useState(acompanhado !== null);
+  const area = useRef<HTMLElement>(null);
+  const pergunta = useRef<HTMLDivElement>(null);
+
+  const mensagens = mensagensVisiveis(conversa.data?.mensagens ?? [], turno);
+  const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
+
+  // A pergunta enviada sobe para o alto da área de leitura, e de novo quando a resposta chega,
+  // para ela ser lida do começo. Se a pessoa rolou para outro ponto enquanto esperava, fica lá.
+  useEffect(() => {
+    const elemento = pergunta.current;
+    if (!elemento || !area.current) return;
+    if (respondido && !aparece(elemento, area.current)) return;
+    elemento.scrollIntoView({ block: "start" });
+  }, [acompanhado, respondido]);
 
   if (conversa.isPending) return <ConversaCarregando />;
 
@@ -81,15 +123,22 @@ export function TelaConversa({ id, inicial }: Props) {
     );
   }
 
-  const { titulo, mensagens } = conversa.data;
+  const { titulo } = conversa.data;
   const respostas = mensagens.filter((m): m is MensagemAssistente => m.papel === "assistant");
   const comFontes = respostas.filter((m) => m.citacoes.length > 0);
   const ultimaComFontes = comFontes.at(-1);
-  const respostaDoPainel = comFontes.find((m) => m.id === fontes?.mensagemId) ?? null;
+  const respostaDoPainel = comFontes.find((m) => chaveDe(m) === fontes?.chave) ?? null;
 
   function alternarFontes() {
     if (respostaDoPainel) setFontes(null);
-    else if (ultimaComFontes) setFontes({ mensagemId: ultimaComFontes.id, ref: null });
+    else if (ultimaComFontes) setFontes({ chave: chaveDe(ultimaComFontes), ref: null });
+  }
+
+  function enviar(texto: string) {
+    const turnoId = conversador.enviar(texto, id);
+    if (turnoId === null) return;
+    setRascunho("");
+    setAcompanhado(turnoId);
   }
 
   return (
@@ -115,20 +164,32 @@ export function TelaConversa({ id, inicial }: Props) {
           </Link>
         </BarraSuperior>
 
-        <main className="relative min-h-0 flex-1 overflow-y-auto">
+        {/* scroll-smooth: a rolagem até a pergunta desliza, menos para quem pede menos movimento. */}
+        <main ref={area} className="relative min-h-0 flex-1 overflow-y-auto scroll-smooth">
           <div className="mx-auto flex w-full max-w-reading flex-col gap-8 px-4 pt-4 pb-10 md:px-6">
-            {mensagens.map((mensagem) =>
-              mensagem.papel === "user" ? (
-                <MensagemDoUsuario key={mensagem.id} mensagem={mensagem} />
+            {mensagens.map((mensagem) => {
+              const chave = chaveDe(mensagem);
+              // Só o que chega nesta visita entra com movimento; o que já estava, não.
+              const chegando = mensagem.turno_id === acompanhado ? "animate-fade-in" : undefined;
+              return mensagem.papel === "user" ? (
+                <div
+                  key={chave}
+                  ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
+                  className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
+                >
+                  <MensagemDoUsuario mensagem={mensagem} />
+                </div>
               ) : (
-                <Resposta
-                  key={mensagem.id}
-                  mensagem={mensagem}
-                  refEmFoco={fontes?.mensagemId === mensagem.id ? fontes.ref : null}
-                  aoAbrirFontes={(ref) => setFontes({ mensagemId: mensagem.id, ref: ref ?? null })}
-                />
-              ),
-            )}
+                <div key={chave} className={chegando}>
+                  <Resposta
+                    mensagem={mensagem}
+                    refEmFoco={fontes?.chave === chave ? fontes.ref : null}
+                    aoAbrirFontes={(ref) => setFontes({ chave, ref: ref ?? null })}
+                  />
+                </div>
+              );
+            })}
+            <Andamento turno={turno} />
           </div>
         </main>
 
@@ -139,8 +200,13 @@ export function TelaConversa({ id, inicial }: Props) {
             className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-linear-to-t from-canvas to-canvas/0"
           />
           <div className="mx-auto w-full max-w-reading">
-            {/* O envio da pergunta (streaming do /v1/chat) entra na issue #62. */}
-            <Composer valor={rascunho} aoMudar={setRascunho} aoEnviar={() => undefined} />
+            <Composer
+              valor={rascunho}
+              aoMudar={setRascunho}
+              aoEnviar={enviar}
+              ocupado={emAndamento(turno)}
+              focarAoAbrir={chegouPerguntando}
+            />
           </div>
         </div>
       </div>
