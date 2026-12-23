@@ -9,6 +9,9 @@
 - Loggers de cliente HTTP (httpx) só a partir de WARNING: em INFO logam a URL completa.
 - Protocolo do driver Neo4j (`neo4j.io`) só a partir de WARNING, mesmo com a aplicação em
   DEBUG: em DEBUG ele escreve cada `RUN` com os parâmetros (conteúdo de documentos).
+- Notificações do servidor Neo4j (`neo4j.notifications`) viram o evento `neo4j_notificacao` com
+  só os campos seguros (status GQL, descrição, severidade, classificação, posição), lidos um a
+  um; nunca o texto da consulta, os parâmetros nem o `str()` do objeto do driver (#44).
 - Último passo antes de renderizar: `mask_pii` troca CPF/CNPJ por `<cpf>`/`<cnpj>` em qualquer
   valor (inclusive aninhado) e esconde campos sensíveis pelo nome (senha, token, cpf...).
 """
@@ -30,6 +33,7 @@ from types import TracebackType
 from typing import Any
 
 import structlog
+from neo4j import GqlStatusObject
 from pydantic import BaseModel, SecretBytes, SecretStr
 from structlog.typing import EventDict, Processor, WrappedLogger
 
@@ -230,6 +234,72 @@ class StdlibStructureFilter(logging.Filter):
         return True
 
 
+NEO4J_NOTIFICACOES = "neo4j.notifications"
+_CAMPOS_NOTIFICACAO = "_irpf_neo4j_notificacao"  # atributo do registro, só deste filtro
+_MAX_DESCRICAO = 500
+
+
+def _texto_curto(valor: object, limite: int = 80) -> str | None:
+    return valor[:limite] if isinstance(valor, str) and valor else None
+
+
+def _campos_da_notificacao(notificacao: GqlStatusObject) -> dict[str, str | int]:
+    """Os campos conhecidos e seguros, um a um. A descrição do servidor cita labels e
+    propriedades (é o que ajuda a achar um nome digitado errado), nunca valores; ainda assim
+    passa pelo `mask_pii` com o resto do evento."""
+    campos: dict[str, str | int | None] = {
+        "neo4j_gql_status": _texto_curto(notificacao.gql_status, 16),
+        "neo4j_descricao": _texto_curto(notificacao.status_description, _MAX_DESCRICAO),
+        "neo4j_severidade": _texto_curto(notificacao.raw_severity),
+        "neo4j_classificacao": _texto_curto(notificacao.raw_classification),
+    }
+    posicao = notificacao.position
+    if posicao is not None:
+        for nome, valor in (("linha", posicao.line), ("coluna", posicao.column),
+                            ("offset", posicao.offset)):  # fmt: skip
+            if isinstance(valor, int) and not isinstance(valor, bool):
+                campos[f"neo4j_{nome}"] = valor
+    return {k: v for k, v in campos.items() if v is not None}
+
+
+class Neo4jNotificationFilter(logging.Filter):
+    """Trata o `neo4j.notifications` ANTES da regra geral do `StdlibStructureFilter`.
+
+    O driver loga `"Received notification from DBMS server: %s"` com um `NotificationPrinter`,
+    cujo `str()` traz o texto da consulta. Aqui a mensagem vira `neo4j_notificacao`, sem
+    argumentos, e os campos seguros vão num atributo privado do registro, que
+    `_notificacao_neo4j` põe no evento. Argumento desconhecido (o driver mudou): o evento sai
+    sem campos, nunca com o texto do objeto.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != NEO4J_NOTIFICACOES or hasattr(record, "_logger"):
+            return True
+        campos: dict[str, str | int] = {}
+        try:
+            args = record.args
+            argumento = args[0] if isinstance(args, tuple) and args else None
+            notificacao = getattr(argumento, "notification", None)
+            if isinstance(notificacao, GqlStatusObject):
+                campos = _campos_da_notificacao(notificacao)
+        except Exception:
+            campos = {}
+        record.msg = "neo4j_notificacao"
+        record.args = ()
+        setattr(record, _CAMPOS_NOTIFICACAO, campos)
+        return True
+
+
+def _notificacao_neo4j(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+    """Põe no evento os campos que o `Neo4jNotificationFilter` separou (só nesse logger)."""
+    record = event_dict.get("_record")
+    if isinstance(record, logging.LogRecord) and record.name == NEO4J_NOTIFICACOES:
+        campos = getattr(record, _CAMPOS_NOTIFICACAO, None)
+        if isinstance(campos, dict):
+            event_dict.update(campos)
+    return event_dict
+
+
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -264,10 +334,12 @@ def configure_logging(
         structlog.processors.JSONRenderer() if json_logs else structlog.dev.ConsoleRenderer()
     )
     handler = logging.StreamHandler(sys.stdout)
+    handler.addFilter(Neo4jNotificationFilter())  # antes da regra geral
     handler.addFilter(StdlibStructureFilter())
     handler.setFormatter(
         structlog.stdlib.ProcessorFormatter(
-            foreign_pre_chain=shared,
+            # Os campos da notificação entram antes do `mask_pii` (que está em `shared`).
+            foreign_pre_chain=[_notificacao_neo4j, *shared],
             processors=[structlog.stdlib.ProcessorFormatter.remove_processors_meta, renderer],
         )
     )
