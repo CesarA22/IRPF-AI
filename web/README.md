@@ -134,14 +134,24 @@ captura.
 ## Segurança
 
 - Nenhum segredo no frontend. Não existe variável `NEXT_PUBLIC_*` neste projeto.
-- **Cabeçalhos de segurança** (`src/server/seguranca.ts`), em toda resposta:
-  - `Content-Security-Policy` com um nonce novo a cada requisição, gerado no `src/proxy.ts`. Script e
-    folha de estilo só valem com o nonce: não há `'unsafe-inline'` nem `'unsafe-eval'` em produção.
-    Imagem, fonte e chamada de rede, só do próprio domínio. `frame-ancestors 'none'` impede embutir
-    a página em outro site. As respostas do repasse `/api` saem com `default-src 'none'`.
-  - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+- **Cabeçalhos de segurança** (`src/server/seguranca.ts`):
+  - Em toda resposta: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
     `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` desligando os recursos do
     aparelho e `Strict-Transport-Security` de dois anos, sem `includeSubDomains`.
+  - A `Content-Security-Policy` depende do caminho:
+
+    | Caminho                      | Política                                                      |
+    | ---------------------------- | ------------------------------------------------------------- |
+    | Telas (tudo o mais)          | Com um nonce novo a cada requisição, gerado no `src/proxy.ts` |
+    | `/api/*` (repasse)           | `default-src 'none'; frame-ancestors 'none'`                  |
+    | `/_next/*` (arquivos do app) | Nenhuma: só os cabeçalhos fixos acima                         |
+
+  - Na política das telas, em produção:
+    - script só roda com o nonce, ou carregado por um script que o tem (`'strict-dynamic'`);
+    - `<style>` inline só vale com o nonce; folha de estilo em arquivo vale se for do próprio domínio;
+    - não há `'unsafe-inline'` nem `'unsafe-eval'`;
+    - imagem, fonte e chamada de rede, só do próprio domínio;
+    - `frame-ancestors 'none'` impede embutir a página em outro site.
 - **Toda tela é renderizada na requisição.** O nonce não existe no build, então não há página
   pré-renderizada (`cacheComponents` fica desligado). Não religue sem trocar a política: o HTML
   gerado no build sai sem nonce e o navegador bloqueia todos os scripts.
@@ -150,6 +160,10 @@ captura.
   bloqueio da política no console reprova o teste.
 - No `pnpm dev` a política libera `'unsafe-eval'` e estilo inline, que o próprio Next exige em
   desenvolvimento.
+- **Script estranho ao conferir no navegador.** Programa de segurança que inspeciona HTTPS na máquina
+  (VPN ou antivírus) pode injetar um script próprio na página, com um caminho longo e aleatório no
+  nosso domínio. Ele aparece na aba de rede e pode deixar no console um erro de tipo MIME vindo de
+  `/login`. Não é do app: o HTML servido não tem esse script (confira com `curl`).
 - Texto que vem da API é renderizado como texto, nunca como HTML.
 - Formulário com dado sensível declara `method="post"` e só libera o botão depois da hidratação
   (`useHidratado`): antes disso o navegador enviaria por GET, com os campos na URL.
