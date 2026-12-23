@@ -88,6 +88,11 @@ class _Fato:
     fonte_dado: str = FONTE_DADO
 
 
+# Sufixo do fato do 13º de uma linha do relatório de fontes do e-CAC: ``linha-NN`` é o
+# rendimento tributável e ``linha-NN-13o`` o 13º da mesma fonte (o checklist junta os dois).
+SUFIXO_13O = "-13o"
+
+
 def _extras(*nomes: str) -> tuple[tuple[str, str], ...]:
     return tuple((n, n) for n in nomes)
 
@@ -132,7 +137,7 @@ def _fatos_ecac(ext: Extracao) -> tuple[_Fato, ...]:
                 _Fato(f"linha-{n}", "rendimento_tributavel_pj", f"rendimento:{n}",
                       imposto=f"irrf:{n}", contraparte=f"fonte_cnpj:{n}",
                       fonte_dado=FONTE_DADO_ECAC),
-                _Fato(f"linha-{n}-13o", "rendimento_exclusivo_pj", f"decimo_terceiro:{n}",
+                _Fato(f"linha-{n}{SUFIXO_13O}", "rendimento_exclusivo_pj", f"decimo_terceiro:{n}",
                       imposto=f"irrf_decimo_terceiro:{n}", codigo="13o",
                       contraparte=f"fonte_cnpj:{n}", fonte_dado=FONTE_DADO_ECAC),
             ]  # fmt: skip
