@@ -266,8 +266,23 @@ do shell do app.
   `[CPF]`. A página mostra as máscaras e não tenta desfazê-las.
 - **O que não aparece.** Campo de pergunta, barra lateral, dado da conta e link para dentro do app.
   Do retrato, só os campos do contrato chegam ao HTML (`compartilhadoDe`): um campo a mais na
-  resposta da API (custo, consulta ao grafo, id interno) fica de fora. Um CPF que escapasse da API,
-  em claro ou como pseudônimo `<cpf:…>`, viraria `[CPF]` ali também.
+  resposta da API (custo, consulta ao grafo, id interno) fica de fora.
+- **CPF: a última barreira é sobre o texto que a pessoa lê.** A API já entrega o retrato sem CPF.
+  O web confere de novo (`lib/publico/cpf.ts`), e troca por `[CPF]` o CPF válido, com ou sem
+  pontuação, e o pseudônimo `<cpf:…>`:
+  - no título, na pergunta e nas fontes, que a página mostra como vieram (`compartilhadoDe`);
+  - na resposta, **depois** de o markdown ser interpretado (`rehypeSemCpf`). Procurar no markdown
+    não basta: `529\.982…`, `529&period;982…` e `**529**.982…` só viram um CPF na tela. O texto
+    de cada bloco (parágrafo, item, célula, título) é juntado através do negrito, do itálico, do
+    código e do link. Se tiver CPF, o trecho vira texto simples: perde a formatação, e não mostra
+    o dado. Atributo com CPF (endereço de link, id de nota) sai inteiro.
+
+  A busca é a da API, feita sem os caracteres que não ocupam lugar na tela (largura zero, hífen
+  invisível, marca combinante) e com qualquer traço valendo como hífen. Blocos diferentes não são
+  emendados: o número de uma célula não se junta ao da célula ao lado, senão uma tabela de
+  números viraria CPF. **Ao mexer nesse caminho, teste o HTML renderizado**
+  (`sem-cpf.test.tsx` e o e2e do retrato hostil), e não o objeto.
+
 - **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
   a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
   vai no caminho do pedido à API; fora do formato (43 caracteres de base64 de URL), ele nem sai do
@@ -282,7 +297,9 @@ do shell do app.
 - **Cabeçalhos.** Além dos fixos e da política de conteúdo com nonce: `Referrer-Policy: no-referrer`
   (o endereço carrega o token, que é a chave de leitura) e `Cache-Control: no-store` (o link
   revogado para de abrir na hora).
-- **Sem JavaScript** a página funciona inteira: as fontes abrem com `details`.
+- **Sem JavaScript**, a conversa de um link válido funciona inteira: as fontes abrem com
+  `details`. A página de link não encontrado responde o mesmo 404, mas o texto dela é montado no
+  navegador (é como o Next entrega o `notFound()`): sem JavaScript, ela fica em branco.
 
 ## Mocks
 
@@ -308,7 +325,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
   retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos
   públicos. Qualquer outro token, no formato ou fora dele, recebe o mesmo 404
-  `compartilhamento_nao_encontrado`.
+  `compartilhamento_nao_encontrado`. A exceção é `TOKEN_HOSTIL`: um retrato que a API não
+  entregaria, com o CPF de teste escondido no markdown, para o e2e provar a barreira do web.
 
 Uma marca no texto da pergunta escolhe o roteiro:
 
