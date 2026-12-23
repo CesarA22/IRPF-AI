@@ -190,10 +190,15 @@ e2e/                   Playwright: fluxos e capturas
     - **Primeira pergunta.** Se o pedido caiu antes dos cabeçalhos, a conversa pode ter sido criada
       sem o navegador saber. Antes de reenviar, o turno é procurado nas cinco conversas mais
       recentes. Se for achado, o reenvio vai com o id da conversa e nenhuma outra é criada. Se a
-      conversa achada já tem outra pergunta desta aba em andamento, a primeira cede: para como
-      interrompida e fica no histórico da conversa, sem esconder a que está sendo respondida.
+      conversa achada já tem outra pergunta desta aba em andamento, a primeira cede: deixa de ser
+      acompanhada, sem esconder a que está sendo respondida. No histórico fica o que a API tem
+      dela, na leitura que a achou: a resposta, se a API já tinha respondido, ou a pergunta como
+      interrompida, se ainda estava pendente.
     - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
       cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
+    - **A resposta que a API guardou vale mais que o turno parado.** Se a conversa relida já traz a
+      resposta de um turno que a aba deu por interrompido ou com erro (a resposta se perdeu só no
+      caminho de volta), é a resposta que aparece, e o turno parado não a apaga do cache.
     - **Cada tentativa responde por si.** O que uma tentativa desfaz ou relê depende do desfecho
       dela, mesmo que outra já tenha começado no mesmo turno. Quem escuta os avisos pode parar,
       descartar ou tentar de novo dentro do próprio aviso, e um ouvinte que lança não prende o
@@ -205,7 +210,9 @@ e2e/                   Playwright: fluxos e capturas
       provisório, ou sem título novo num turno em que a API o reavalia (o 1º e o 3º). Título que a
       pessoa escreveu nunca pede essa releitura.
     - **Encerrar** (a aba sai da sessão) vale também para a tentativa que estava terminando: ela
-      não grava mais nada no cache e não marca releitura.
+      não grava mais nada no cache e não marca releitura. Vale ainda para o que esperava uma
+      leitura da lista terminar (a releitura e o desfazer da subida): a leitura segue e a página
+      chega, mas nada mais é gravado nem relido por conta do turno.
     - Sessão expirada leva ao login. Conversa excluída e pedido inválido não têm nova tentativa.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.

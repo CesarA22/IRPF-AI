@@ -220,6 +220,10 @@ export function mensagensDoTurno(turno: Turno, guardada?: MensagemUsuario): Mens
  * As mensagens que a tela mostra: as da conversa e, no fim, as do turno local. Nenhum turno
  * aparece duas vezes. Se a conversa já tem a pergunta do mesmo `turno_id` (a API a guardou, e a
  * tela a está reenviando), a pergunta é a da API, com o estado do turno local.
+ *
+ * O turno que parou em erro ou interrupção não vale mais que a resposta que a conversa já tem
+ * dele: a API o terminou sem esta aba ver (a resposta se perdeu no caminho de volta), e o que ela
+ * guardou é o que aparece. Uma nova tentativa, enquanto anda, volta a aparecer no lugar.
  */
 export function mensagensVisiveis(
   daConversa: Mensagem[],
@@ -227,6 +231,10 @@ export function mensagensVisiveis(
   conversaId?: string,
 ): Mensagem[] {
   if (turno === null || (conversaId !== undefined && turno.conversaId !== conversaId)) return daConversa;
+  const parado = turno.fase === "erro" || turno.fase === "interrompida";
+  if (parado && daConversa.some((m) => m.papel === "assistant" && m.turno_id === turno.turnoId)) {
+    return daConversa;
+  }
   const guardada = daConversa.find(
     (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === turno.turnoId,
   );

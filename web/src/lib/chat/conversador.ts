@@ -17,6 +17,7 @@ import { abrirTurno, type TurnoAberto } from "./abrir-turno";
 import {
   TITULO_DA_CONVERSA_NOVA,
   aplicarTitulo,
+  gravarLeitura,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -320,7 +321,8 @@ export class Conversador {
       // API fará ao abri-lo.
       const { conversaId, inicio } = execucao.turno;
       if (!registro.aberto && conversaId !== null) {
-        foto = await subirNaLista(this.queryClient, conversaId, inicio);
+        foto = await subirNaLista(this.queryClient, conversaId, inicio, execucao.vida);
+        signal.throwIfAborted();
       }
       for (let quedas = 0; ; quedas += 1) {
         const desfecho = await this.tentar(registro, execucao);
@@ -393,10 +395,12 @@ export class Conversador {
     );
     for (const resumo of recentes.itens) {
       const conversa = await lerSeExistir(resumo.id, signal);
+      // Parado, descartado ou encerrado durante a leitura: nada do que segue mexe em outro turno.
+      signal.throwIfAborted();
       if (!conversa?.mensagens.some((mensagem) => mensagem.turno_id === turno.turnoId)) continue;
       const ocupante = this.registroDaConversa(resumo.id);
       if (ocupante && emAndamento(ocupante.turno)) {
-        this.ceder(registro, execucao, resumo.id);
+        this.ceder(registro, execucao, conversa);
         return true;
       }
       if (ocupante) this.darLugar(ocupante);
@@ -408,19 +412,24 @@ export class Conversador {
   }
 
   /**
-   * A conversa deste turno já tem outra pergunta em andamento. Ele para como interrompido e sai
-   * daqui sem nunca ter sido o turno da conversa: a pergunta fica no histórico dela, como a API a
-   * guardou, e a que está em andamento segue na tela.
+   * A conversa deste turno já tem outra pergunta em andamento. Ele deixa de ser acompanhado e sai
+   * daqui sem nunca ter sido o turno da conversa, e a pergunta em andamento segue na tela.
+   *
+   * O que fica no histórico é o que a API tem dele, na leitura que acabou de achá-lo: se ela já
+   * tinha respondido (a resposta se perdeu só no caminho de volta), a resposta fica. Só a pergunta
+   * que a API ainda dá como pendente passa a aparecer como interrompida.
    */
-  private ceder(registro: Registro, execucao: Execucao, conversaId: string): void {
+  private ceder(registro: Registro, execucao: Execucao, lida: Conversa): void {
     if (registro.execucao !== execucao || execucao.vida.aborted) return;
-    const parado = avancar({ ...registro.turno, conversaId }, { tipo: "interrompido", motivo: "conexao" });
+    const parado = avancar(
+      { ...registro.turno, conversaId: lida.id },
+      { tipo: "interrompido", motivo: "conexao" },
+    );
     const acompanhado = this.registros.get(parado.turnoId) === registro;
     this.registros.delete(parado.turnoId);
     registro.turno = parado;
     execucao.turno = parado;
-    // Sem criar a conversa no cache: se ela não está lá, a releitura a traz com a pergunta.
-    gravarTurno(this.queryClient, parado, { nova: false });
+    gravarLeitura(this.queryClient, lida, parado.turnoId);
     if (acompanhado) this.avisar();
   }
 
@@ -479,7 +488,7 @@ export class Conversador {
     if (vida.aborted) return;
     if (turno.fase === "erro") {
       // A subida só é desfeita se a API nunca abriu o turno: aí a conversa não subiu de verdade.
-      if (foto && !execucao.aceita) restaurarListas(queryClient, foto);
+      if (foto && !execucao.aceita) restaurarListas(queryClient, foto, vida);
       if (turno.erro.saida === "entrar") {
         this.aoExpirarSessao();
         return;
@@ -497,7 +506,7 @@ export class Conversador {
     }
     // O aviso acima pode ter encerrado tudo.
     if (vida.aborted) return;
-    reler(queryClient, turno.conversaId, { conversaJa: turno.fase !== "interrompida" });
+    reler(queryClient, turno.conversaId, { conversaJa: turno.fase !== "interrompida", vida });
     if (execucao.aceita && turno.conversaId !== null && tituloPodeChegarDepois(queryClient, turno)) {
       void this.relerOTituloDepois(turno.conversaId, vida);
     }
@@ -510,6 +519,6 @@ export class Conversador {
     } catch {
       return;
     }
-    if (!vida.aborted) reler(this.queryClient, conversaId);
+    reler(this.queryClient, conversaId, { vida });
   }
 }

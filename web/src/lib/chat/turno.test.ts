@@ -335,6 +335,37 @@ describe("mensagensVisiveis", () => {
     expect(visiveis[2]).toEqual({ ...noServidor[0], estado: "pendente", erro_codigo: null });
   });
 
+  describe("a conversa já tem a resposta do turno que a aba deu por parado (a API terminou sem ela ver)", () => {
+    const noServidor = mensagensDoTurno(avancar(pendente(), FIM)).map((m) => ({ ...m, id: 4810 + m.id }));
+    const conversa = [...doServidor, ...noServidor];
+    const parados = [
+      avancar(pendente(), { tipo: "interrompido", motivo: "conexao" }),
+      avancar(pendente(), { tipo: "interrompido", motivo: "usuario" }),
+      avancar(pendente(), ERRO),
+    ];
+
+    it("o turno parado não esconde a resposta: vale o que a conversa tem", () => {
+      for (const turno of parados) {
+        expect(mensagensVisiveis(conversa, turno), turno.fase).toBe(conversa);
+      }
+    });
+
+    it("a nova tentativa, enquanto anda, aparece no lugar da resposta", () => {
+      for (const parado of parados) {
+        const visiveis = mensagensVisiveis(conversa, avancar(parado, { tipo: "reenviado" }));
+        expect(visiveis.map((m) => m.papel)).toEqual(["user", "assistant", "user"]);
+        expect(visiveis[2]).toMatchObject({ id: noServidor[0]?.id, estado: "pendente" });
+      }
+    });
+
+    it("sem a resposta na conversa, o turno parado segue aparecendo como parou", () => {
+      const soAPergunta = [...doServidor, { ...noServidor[0]!, estado: "pendente" as const }];
+      const visiveis = mensagensVisiveis(soAPergunta, parados[0]!);
+      expect(visiveis.map((m) => m.papel)).toEqual(["user", "assistant", "user"]);
+      expect(visiveis[2]).toMatchObject({ estado: "interrompida" });
+    });
+  });
+
   it("respondido, a resposta local entra no lugar da que o servidor tinha do mesmo turno", () => {
     const noServidor = mensagensDoTurno(avancar(pendente(), FIM)).map((m) => ({ ...m, id: 4810 + m.id }));
     const visiveis = mensagensVisiveis([...doServidor, ...noServidor], avancar(pendente(), FIM));
