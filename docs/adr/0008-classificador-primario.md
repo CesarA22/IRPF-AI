@@ -32,7 +32,7 @@
        2. depois do token, só se ele qualifica o membro ("doravante denominado MUTUÁRIO", "na qualidade de DOADOR");
        3. no fim da linha anterior, depois do último token dela, se o token abre a linha e o rótulo ficou em aberto ("DOADOR:").
      - Rótulo solto depois do token apresenta a parte seguinte e não conta. Rótulo já ligado a outra pessoa na linha de cima não desce.
-     - Rótulo de terceiro (fiador, avalista, procurador, representante, administradora, imobiliária, corretor, testemunha, interveniente, anuente; #123) conta como rótulo, mas não dá papel. "Representante do locador" e "procurador do doador" são rótulos de terceiro.
+     - Rótulo de terceiro (fiador, avalista, procurador, representante, administradora, imobiliária, corretor, testemunha, interveniente, anuente; #123) conta como rótulo, mas não dá papel. Com um termo de terceiro até quatro palavras antes, o rótulo de papel inteiro é de terceiro ("representante legal da empresa locatária"), também quando ele fica em aberto na linha de cima. Quem vem depois de "representado por" ou "na pessoa de" representa a parte e não tem o papel dela.
      - Papéis v0 (`regras.yaml`, seções dentro do `SUBSIDIA`):
 
        | Tipo | Papel | Seções |
@@ -45,8 +45,9 @@
      - No informe de aluguéis, o **campo** do locatário decide a seção do locador:
        - o campo vai do rótulo ao próximo rótulo de campo, e a linha seguinte o continua quando não abre outro campo;
        - pseudônimo de CPF de fora do dossiê leva à seção 4, e CNPJ com dígito verificador válido, à 3;
-       - o campo termina no primeiro rótulo de terceiro, mesmo sem dois-pontos, e campo com rótulo de terceiro ("Representante do locatário:") não é o do locatário;
-       - campo que diz que o locatário falta ("não informado") não puxa a linha de baixo;
+       - campo que diz que o locatário falta ("não informado") não decide nada;
+       - o campo termina no primeiro rótulo de terceiro, mesmo sem dois-pontos ("representada por" inclusive), e o identificador qualificado logo depois como terceiro ("X (fiador)") não conta;
+       - campo com rótulo de terceiro ("Representante do locatário:") não é o do locatário, nem quando o rótulo quebra de linha;
        - sem identificação do locatário, ficam a 3, a 4 e a 9: nunca uma só por rótulo de terceiro;
        - a 9 (taxa de administração, conforme a tabela de seções da proposta) fica, e a dúvida está registrada na #112.
      - Dois membros em papéis diferentes somam as seções: numa doação do titular ao dependente, a proposta vai para a 5 e a 10.
@@ -62,7 +63,7 @@
    |---|---|
    | Informe de PJ | 3 se rendimentos tributáveis > 0; 5 se lucros e dividendos > 0; 6 se 13º > 0; 8 se IRRF > 0 (inclusive o do 13º) |
    | Informe financeiro | 5 se isentos > 0; 6 se exclusivos > 0; 8 se IRRF > 0; 11 se algum saldo > 0 |
-   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é em janeiro do ano seguinte (fevereiro em diante não conta, como no gabarito do #120; no texto sem extração, só data com rótulo de pagamento, porque o vencimento do carnê-leão de dezembro cai em janeiro). Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
+   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é em janeiro do ano seguinte (fevereiro em diante não conta, como no gabarito do #120; no texto sem extração, vale a data de arrecadação explícita e, sem ela, a de pagamento; prazo, limite, vencimento e agendamento não contam, porque o vencimento do carnê-leão de dezembro cai em janeiro; e todas as liquidações precisam ser de janeiro). Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
 4. **Pasta.** A pasta vem do `TipoDocumento.pasta` do Grafo 1, que tem origem no seed privado. Ela nunca é gravada no git, no relatório nem no JSON da avaliação.
 5. **Proposta.**
    - A proposta sai sempre com `status=proposto`.
@@ -118,11 +119,12 @@
 |---|---:|---:|---:|---:|---:|---:|
 | Original do #111 (congelado) | 129 | 88,4% | 95,3% | 95,3% | 0 | 6 |
 | Desenvolvimento (lotes 1 e 2) | 432 | 80,1% | 90,5% | 98,1% | 0 | 8 |
-| **Holdout (congelado)** | 186 | **62,9%** | 73,7% | 81,2% | 11 | 24 |
+| **Holdout (congelado)** | 186 | **61,8%** | 72,6% | 80,1% | 11 | 26 |
 
 **A meta não foi atingida, e as 11 propostas erradas do holdout continuaram 11.**
 
 - O que mudou: fim do desempate por posição; título só nas 12 primeiras linhas; saída dos padrões que nunca decidiram um documento do próprio tipo e casavam no corpo de outros; DARF de dezembro na 12 só pago em janeiro; rótulos de terceiros no papel (#123).
+- Na rodada 1 do Coruja (#129), os padrões genéricos de uma frase passaram a exigir contexto: comprovantes de pagamento (fiscal), plano familiar (saúde), extrato mensal (conta), instituição de pagamento (extrato), plano de benefícios (previdência), confirmação de dados (IR ou cadastro) e CCB (crédito). Isso não custou nada no desenvolvimento e custou duas propostas certas no holdout (62,9% → 61,8%, 24 → 26 abstenções). É a troca que o princípio pede: um PIX, um plano de telefonia ou um extrato do INSS deixam de receber tipo com confiança 0,9.
 - Contrafactual no desenvolvimento (o tipo verdadeiro sem regra, como um layout desconhecido): os chutes caíram de 9 para 3 em 432. Os 3 que sobram são a escritura de doação (#112).
 - PDFs sintéticos do Extrator (#120), sementes 7, 11 e 31: 100% exatos. Antes, os informes de PJ abstinham pelo campo de previdência e 4 DARFs de dezembro pagos em fevereiro ou março recebiam a 12 (Lince).
 - No holdout, as abstenções foram de 22 para 24 e o estrito ficou igual. Os erros que restam ali não vêm dos mecanismos que o desenvolvimento mostra, e só um conjunto novo, olhável caso a caso, ou o gabarito real das 16 declarações mostra de onde vêm.
