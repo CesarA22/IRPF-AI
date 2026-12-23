@@ -6,7 +6,7 @@
 # Sem caso: cada fato rendimento_tributavel_pj com contraparte vira uma linha do relatório
 # (a mesma fonte é somada) e cada imposto_pago_darf de código da V03 vira uma linha da relação,
 # com o comprovante do dossiê.
-versao: 2
+versao: 3
 fontes:
   # V01 pendente: fonte no relatório sem informe recebido.
   extras:
@@ -38,3 +38,23 @@ darfs:
   identicos:
     - {dossie: CT-004, fato: carne-leao,
        nota: "duas linhas iguais na relação e um comprovante: não dá para casar"}
+  # V10 (#132): cada caso é uma linha da relação e o comprovante dela (DARF em PDF, lido pelo
+  # Extrator). Códigos 0190/0246 (fora da V05) e períodos de 2026 (o ano do dossiê, fora da
+  # V11). A duplicidade da V10 é a guia COM comprovante do duplicado do CT-008 acima.
+  v10:
+    # pago depois do vencimento, com multa e juros no comprovante
+    - {dossie: CT-002, caso: atraso, codigo: "0190", periodo: "2026-07", principal: 1200.00,
+       multa: 23.76, juros: 12.00, vencimento: 2026-08-31, data_pagamento: 2026-09-15,
+       nota: "carnê-leão pago depois do vencimento"}
+    # CONTROLE: pago no próprio dia do vencimento, não pode virar apontamento
+    - {dossie: CT-002, caso: controle, codigo: "0190", periodo: "2026-08", principal: 1200.00,
+       vencimento: 2026-09-30, data_pagamento: 2026-09-30,
+       nota: "pago no dia do vencimento: confere"}
+    # código divergente (REDARF): a relação mostra outro código que o comprovante
+    - {dossie: CT-003, caso: codigo, codigo: "0190", codigo_relacao: "0246", periodo: "2026-06",
+       principal: 980.00, vencimento: 2026-07-31, data_pagamento: 2026-07-30,
+       nota: "relação com o código 0246; o comprovante é do 0190"}
+    # período divergente (REDARF): a relação mostra outro período de apuração
+    - {dossie: CT-003, caso: periodo, codigo: "0246", periodo: "2026-03",
+       periodo_relacao: "2026-02", principal: 2150.00, vencimento: 2026-04-30,
+       data_pagamento: 2026-04-29, nota: "relação com o período 02/2026; o comprovante é de 03/2026"}
