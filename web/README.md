@@ -262,28 +262,51 @@ do shell do app.
   pede nada à API.
 - **O que aparece.** O retrato que a API congelou ao compartilhar, como ele veio: a pergunta resumida
   (ou a indicação de omitida), a resposta em markdown com tabelas e as fontes por tipo de nó (a
-  chave, o trecho citado e o selo de proposto). Nome de pessoa chega como `[nome]` e CPF como
-  `[CPF]`. A página mostra as máscaras e não tenta desfazê-las.
+  chave, o trecho citado e o selo de proposto). Nome de pessoa chega como `[nome]`, e documento
+  como `[CPF]`, `[CNPJ]` ou `[número]`. A página mostra as máscaras e não tenta desfazê-las.
 - **O que não aparece.** Campo de pergunta, barra lateral, dado da conta e link para dentro do app.
   Do retrato, só os campos do contrato chegam ao HTML (`compartilhadoDe`): um campo a mais na
   resposta da API (custo, consulta ao grafo, id interno) fica de fora.
-- **CPF: a última barreira é sobre o texto que a pessoa lê.** A API já entrega o retrato sem CPF.
-  O web confere de novo (`lib/publico/cpf.ts`), e troca por `[CPF]` o CPF válido, com ou sem
-  pontuação, e o pseudônimo `<cpf:…>`:
-  - no título, na pergunta e nas fontes, que a página mostra como vieram (`compartilhadoDe`);
-  - na resposta, **depois** de o markdown ser interpretado (`rehypeSemCpf`). Procurar no markdown
-    não basta: `529\.982…`, `529&period;982…` e `**529**.982…` só viram um CPF na tela. O texto
-    de cada bloco (parágrafo, item, célula, título) é juntado através do negrito, do itálico, do
-    código e do link. Se tiver CPF, o trecho vira texto simples: perde a formatação, e não mostra
-    o dado. Atributo com CPF (endereço de link, id de nota) sai inteiro.
+- **CPF, CNPJ e número longo: a última barreira é sobre o texto que a pessoa lê.** A API já
+  entrega o retrato sem eles. O web confere de novo (`lib/publico/numeros.ts`), com a mesma regra
+  da API (#193):
+  1. A busca é no texto **visível normalizado**, e não nas variações de formato: compatibilidade
+     Unicode (NFKC), algarismo de qualquer escrita, sem o que não ocupa lugar na tela (largura
+     zero, hífen invisível, marca combinante, caractere de controle), e com toda sequência de
+     espaços (espaço, tabulação, espaço que não quebra, espaço fino, preenchimento em branco,
+     quebra de linha) lida como um espaço só, que é como o navegador a mostra.
+  2. A unidade é a **sequência inteira** de algarismos ligados por nada ou por até três
+     separadores seguidos: espaço, ponto, hífen, barra, barra invertida, sublinhado. Não importa a
+     pontuação nem o dígito verificador (CPF digitado errado é dado pessoal).
+  3. Toda sequência com **11 dígitos ou mais** sai: 11 vira `[CPF]`, 14 vira `[CNPJ]`, qualquer
+     outro tamanho vira `[número]`. Um CPF seguido de um ano forma 15 dígitos e sai inteiro. Com
+     menos de 11, fica como veio: data, ano, e valor em reais (a vírgula não é separador).
 
-  A busca é a da API, feita sem os caracteres que não ocupam lugar na tela (largura zero, hífen
-  invisível, marca combinante, caractere de controle), com qualquer traço valendo como hífen e com
-  o preenchimento em branco (coreano, braille vazio) valendo como espaço. A regra do que é CPF não
-  muda: no máximo um separador entre os grupos. Blocos diferentes não são emendados: o número de
-  uma célula não se junta ao da célula ao lado, senão uma tabela de números viraria CPF.
-  **Ao mexer nesse caminho, teste o HTML renderizado** (`sem-cpf.test.tsx` e o e2e do retrato
-  hostil), e não o objeto.
+  O pseudônimo `<cpf:…>` também vira `[CPF]`. Onde a regra é aplicada:
+  - no título, na pergunta e nas fontes, que a página mostra como vieram (`compartilhadoDe`);
+  - na resposta, **depois** de o markdown ser interpretado (`rehypeSemNumero`). Procurar no
+    markdown não basta: `529\.982…`, `529&period;982…`, `529&#32;&#32;982…` e `**529**.982…`
+    só viram um CPF na tela. O texto de cada bloco (parágrafo, item, célula, título) é juntado
+    através do negrito, do itálico, do código e do link. Se tiver número longo, o trecho vira
+    texto simples: perde a formatação, e não mostra o dado. Atributo com número longo (endereço
+    de link, dica, id de nota) sai inteiro, e o link fica na página só como texto;
+  - no número que o navegador escreve antes do item de uma lista numerada, que aparece na tela e
+    não está no texto: ele conta como começo do item. Se completa um número longo (`529.` e
+    `982.247-25`), o texto sai e a lista vira lista de marcadores.
+
+  Blocos diferentes não são emendados: o número de uma célula não se junta ao da célula ao lado,
+  nem o de um item ao do item seguinte, senão uma tabela de anos viraria `[número]`.
+
+  **O que a regra esconde a mais, de propósito** (só aqui, no retrato público; na conversa, CNPJ e
+  números aparecem como sempre): telefone com DDD, período escrito como `01/01/2026 - 31/12/2026`,
+  anos seguidos sem vírgula, número de processo, linha digitável, e o endereço de link com muitos
+  números. Na dúvida, esconde.
+
+  **Os casos** estão em `src/test/retrato-publico.casos.json`, com o que cada um tem de esconder
+  e de mostrar. São os mesmos da API. O teste de componente passa cada caso pela renderização
+  sozinha e pelo caminho inteiro, e o e2e abre todos no build de produção, com e sem JavaScript,
+  conferindo `innerText`, `textContent`, o HTML e o texto com os números de lista. **Ao mexer
+  nesse caminho, acrescente o caso ao arquivo e teste o HTML renderizado**, e não o objeto.
 
 - **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
   a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
