@@ -1,14 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, entrar, fixarRelogio } from "./apoio.ts";
-
-/** Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela como está. */
-async function violacoes(page: Page): Promise<string[]> {
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
-}
+import { abrirConversa, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -268,7 +261,9 @@ test.describe("conversas", () => {
 
     await page.keyboard.press("Escape");
     await expect(busca).toBeHidden();
-    await expect(lista.getByRole("link")).toHaveCount(14);
+    // A lista volta inteira: reaparece o que a busca tinha escondido. (Sem contar os itens: o
+    // teste do envio cria conversas no mesmo mock.)
+    await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
 
     await page.keyboard.press("Control+Shift+O");
     await expect(page).toHaveURL(/\/$/);
