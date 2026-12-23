@@ -168,9 +168,12 @@ e2e/                   Playwright: fluxos e capturas
     conversa sobe ao topo da lista ao enviar, a conversa nova entra na lista, o título do evento
     `title` vale na lista e na conversa aberta, e o turno respondido entra na conversa no lugar do
     que ela já tinha do mesmo `turno_id`.
-    - Se a API recusar o pedido, a subida é desfeita só na lista que ainda está como a subida a
-      deixou. A que mudou enquanto o pedido estava no ar (carregou outra página, foi relida) fica
-      como está e é relida.
+    - Se a API recusar o pedido, a subida é desfeita na lista que ainda começa pelas páginas que a
+      subida deixou: a ordem de antes volta na hora, e as páginas carregadas depois ficam. A lista
+      que mudou de outro jeito (foi relida, recebeu outra conversa) fica como está e é relida.
+    - Se a lista está no meio de uma leitura, o acerto se repete quando ela termina. A leitura da
+      página seguinte grava de novo a ordem com que começou, com a página nova no fim; reler antes
+      disso cancelaria a leitura, e a página se perderia.
     - O título que a pessoa deu nunca é trocado, e o definitivo só dá lugar a outro definitivo.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.

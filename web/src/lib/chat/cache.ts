@@ -4,7 +4,13 @@
  * As leituras continuam sendo a verdade: quando o turno termina, a lista e a conversa são
  * invalidadas e relidas. O que está aqui só evita que a tela fique parada até lá.
  */
-import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import {
+  replaceEqualDeep,
+  type InfiniteData,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas, TituloOrigem } from "@/lib/api/tipos";
 import { mensagensVisiveis, type Turno } from "./turno";
@@ -14,8 +20,15 @@ type Listas = InfiniteData<PaginaConversas, string | null>;
 /** Todas as listas de conversas: ativas e arquivadas. */
 const LISTAS = { queryKey: ["conversas"] } as const;
 
-/** O que `subirNaLista` fez em cada lista que mudou: como ela era e como ficou. */
-export type FotoDasListas = { chave: QueryKey; antes: Listas; depois: Listas }[];
+/** O que `subirNaLista` fez em uma lista: como ela era e como ficou. */
+interface Subida {
+  chave: QueryKey;
+  antes: Listas;
+  depois: Listas;
+}
+
+/** Uma entrada para cada lista que `subirNaLista` mudou. */
+export type FotoDasListas = Subida[];
 
 function comItens(
   lista: Listas,
@@ -56,15 +69,60 @@ export async function subirNaLista(
   return foto;
 }
 
+const iguais = (a: unknown, b: unknown) => replaceEqualDeep(a, b) === a;
+
 /**
- * Desfaz `subirNaLista`. Só volta a ser a de antes a lista que ainda é a que a subida deixou. A
- * que mudou nesse meio-tempo (carregou outra página, foi relida, recebeu outra conversa) fica como
- * está e é relida: pôr a foto por cima apagaria o que chegou depois dela.
+ * Tira a subida de uma lista, se ela ainda começa pelas páginas que a subida deixou: as de antes
+ * voltam ao lugar, e as páginas que chegaram depois ficam. Devolve false quando a lista mudou de
+ * outro jeito (foi relida, recebeu outra conversa): pôr as páginas de antes apagaria o que chegou.
+ */
+function tirarASubida(queryClient: QueryClient, { chave, antes, depois }: Subida): boolean {
+  const atual = queryClient.getQueryData<Listas>(chave);
+  const subidas = depois.pages.length;
+  if (!atual || atual.pages.length < subidas) return false;
+  if (!depois.pages.every((pagina, n) => iguais(atual.pages[n], pagina))) return false;
+  queryClient.setQueryData<Listas>(chave, {
+    pages: [...antes.pages, ...atual.pages.slice(subidas)],
+    pageParams: [...antes.pageParams, ...atual.pageParams.slice(subidas)],
+  });
+  return true;
+}
+
+/** Chama `depois` quando a leitura em curso da consulta terminar: bem, com erro ou cancelada. */
+function aoFimDaLeitura(queryClient: QueryClient, consulta: Query, depois: () => void): void {
+  const largar = queryClient.getQueryCache().subscribe((evento) => {
+    if (evento.query !== consulta) return;
+    if (evento.type === "removed") return largar();
+    if (consulta.state.fetchStatus !== "idle") return;
+    largar();
+    depois();
+  });
+}
+
+/**
+ * Desfaz `subirNaLista`: a API recusou o pedido, e a conversa não subiu de verdade.
+ *
+ * - A lista que ainda começa pelas páginas que a subida deixou volta à ordem de antes na hora. As
+ *   páginas que ela carregou depois da subida ficam.
+ * - A lista que mudou de outro jeito fica como está e é relida.
+ * - Se a lista está no meio de uma leitura, o acerto se repete quando a leitura termina. A leitura
+ *   da página seguinte começou com a ordem que a subida deixou e, ao terminar, grava essa ordem de
+ *   novo, com a página nova no fim. Reler antes disso cancelaria a leitura, e a página se perderia.
  */
 export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas): void {
-  for (const { chave, antes, depois } of foto) {
-    if (queryClient.getQueryData(chave) === depois) queryClient.setQueryData(chave, antes);
-    else void queryClient.invalidateQueries({ queryKey: chave, exact: true });
+  for (const subida of foto) {
+    const consulta = queryClient.getQueryCache().find({ queryKey: subida.chave, exact: true });
+    if (!consulta) continue;
+    const reler = () => void queryClient.invalidateQueries({ queryKey: subida.chave, exact: true });
+    const desfeita = tirarASubida(queryClient, subida);
+    if (consulta.state.fetchStatus === "idle") {
+      if (!desfeita) reler();
+      continue;
+    }
+    aoFimDaLeitura(queryClient, consulta, () => {
+      tirarASubida(queryClient, subida);
+      if (!desfeita) reler();
+    });
   }
 }
 

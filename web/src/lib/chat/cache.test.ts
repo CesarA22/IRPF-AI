@@ -107,54 +107,6 @@ describe("subirNaLista", () => {
     expect(cliente.getQueryState(chaves.lista(true))?.isInvalidated).toBe(false);
   });
 
-  it("desfazer não apaga a página que a lista carregou durante o pedido: a lista é relida", async () => {
-    // A ordem que a API tem: o pedido foi recusado, e nada mudou nela.
-    const naApi = [
-      [resumo("a"), resumo("b")],
-      [resumo("c"), resumo("d")],
-    ];
-    const cliente = new QueryClient();
-    const observador = new InfiniteQueryObserver(cliente, {
-      queryKey: chaves.lista(false),
-      queryFn: ({ pageParam }): Promise<PaginaConversas> => {
-        const n = Number(pageParam ?? 0);
-        return Promise.resolve({
-          itens: naApi[n] ?? [],
-          proximo_cursor: n + 1 < naApi.length ? String(n + 1) : null,
-        });
-      },
-      initialPageParam: null as string | null,
-      getNextPageParam: (pagina: PaginaConversas) => pagina.proximo_cursor,
-    });
-    const largar = observador.subscribe(() => undefined);
-    try {
-      await vi.waitFor(() => expect(ids(cliente)).toEqual([["a", "b"]]));
-
-      const foto = await subirNaLista(cliente, "b", AGORA);
-      expect(ids(cliente)).toEqual([["b", "a"]]);
-      await observador.fetchNextPage();
-      expect(ids(cliente)).toEqual([
-        ["b", "a"],
-        ["c", "d"],
-      ]);
-
-      restaurarListas(cliente, foto);
-      // A página que chegou depois da foto continua na lista...
-      expect(ids(cliente)?.[1]).toEqual(["c", "d"]);
-      // ...e a releitura traz a ordem da API, sem a subida.
-      await vi.waitFor(() =>
-        expect(ids(cliente)).toEqual([
-          ["a", "b"],
-          ["c", "d"],
-        ]),
-      );
-      const lista = cliente.getQueryData<Listas>(chaves.lista(false));
-      expect(lista?.pages[0]?.itens[1]).toMatchObject({ id: "b", atualizada_em: "2026-12-20T10:00:00.000Z" });
-    } finally {
-      largar();
-    }
-  });
-
   it("desfazer não sobrescreve a lista que foi relida durante o pedido", async () => {
     const cliente = clienteCom(paginas([resumo("a"), resumo("b")]));
     const foto = await subirNaLista(cliente, "b", AGORA);
@@ -203,6 +155,216 @@ describe("subirNaLista e a primeira carga", () => {
     await carga;
     expect(cancelada).toBe(false);
     expect(ids(cliente)).toEqual([["a", "b"]]);
+  });
+});
+
+describe("restaurarListas com a lista paginada de verdade", () => {
+  const DATA_NA_API = "2026-12-20T10:00:00.000Z";
+
+  /**
+   * A lista como a tela a lê: um `InfiniteQueryObserver` sobre uma API de duas páginas, em que
+   * nada mudou (o pedido foi recusado). Com `segurar` ligado, cada leitura espera ser solta.
+   */
+  function listaObservada() {
+    const naApi = [
+      [resumo("a"), resumo("b")],
+      [resumo("c"), resumo("d")],
+    ];
+    const cliente = new QueryClient();
+    const leituras = { segurar: false, presas: [] as (() => void)[] };
+    const observador = new InfiniteQueryObserver(cliente, {
+      queryKey: chaves.lista(false),
+      queryFn: async ({ pageParam }): Promise<PaginaConversas> => {
+        if (leituras.segurar) await new Promise<void>((soltar) => leituras.presas.push(soltar));
+        const n = Number(pageParam ?? 0);
+        return { itens: naApi[n] ?? [], proximo_cursor: n + 1 < naApi.length ? String(n + 1) : null };
+      },
+      initialPageParam: null as string | null,
+      getNextPageParam: (pagina: PaginaConversas) => pagina.proximo_cursor,
+    });
+    const largar = observador.subscribe(() => undefined);
+    const soltar = () => {
+      leituras.segurar = false;
+      for (const presa of leituras.presas.splice(0)) presa();
+    };
+    const emVoo = () => vi.waitFor(() => expect(leituras.presas).toHaveLength(1));
+    return { cliente, observador, leituras, largar, soltar, emVoo };
+  }
+
+  const dataDe = (cliente: QueryClient, id: string) =>
+    cliente
+      .getQueryData<Listas>(chaves.lista(false))
+      ?.pages.flatMap((pagina) => pagina.itens)
+      .find((c) => c.id === id)?.atualizada_em;
+  const invalidada = (cliente: QueryClient) => cliente.getQueryState(chaves.lista(false))?.isInvalidated;
+  const pausa = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
+
+  it("a página que chegou durante o pedido fica, e a ordem volta a ser a de antes", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      expect(ids(lista.cliente)).toEqual([["b", "a"]]);
+      await lista.observador.fetchNextPage();
+      expect(ids(lista.cliente)).toEqual([
+        ["b", "a"],
+        ["c", "d"],
+      ]);
+
+      restaurarListas(lista.cliente, foto);
+      expect(ids(lista.cliente)).toEqual([
+        ["a", "b"],
+        ["c", "d"],
+      ]);
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("a página que ainda estava em voo chega depois da recusa: ela fica, e a ordem continua a de antes", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.leituras.segurar = true;
+      const pagina = lista.observador.fetchNextPage();
+      await lista.emVoo();
+
+      restaurarListas(lista.cliente, foto);
+      // A ordem volta na hora, sem esperar a página.
+      expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+
+      lista.soltar();
+      const resultado = await pagina;
+      const esperado = [
+        ["a", "b"],
+        ["c", "d"],
+      ];
+      expect(ids(lista.cliente)).toEqual(esperado);
+      expect(resultado.data?.pages.map((p) => p.itens.map((c) => c.id))).toEqual(esperado);
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+      // E fica assim: nada volta a pôr a subida.
+      await pausa(30);
+      expect(ids(lista.cliente)).toEqual(esperado);
+      expect(lista.observador.getCurrentResult().data?.pageParams).toEqual([null, "1"]);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("a leitura da página seguinte é cancelada depois da recusa: a ordem continua a de antes", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.leituras.segurar = true;
+      void lista.observador.fetchNextPage();
+      await lista.emVoo();
+
+      restaurarListas(lista.cliente, foto);
+      await lista.cliente.cancelQueries({ queryKey: chaves.lista(false) });
+      lista.soltar();
+      await pausa(30);
+      expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("uma releitura inteira em voo traz a ordem da API, e o desfazer não a refaz", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.leituras.segurar = true;
+      const releitura = lista.observador.refetch();
+      await lista.emVoo();
+
+      restaurarListas(lista.cliente, foto);
+      expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+      lista.soltar();
+      await releitura;
+      expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+      expect(invalidada(lista.cliente)).toBe(false);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("a tela sai da lista com a página seguinte em voo: a ordem continua a de antes", async () => {
+    const lista = listaObservada();
+    await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+    const foto = await subirNaLista(lista.cliente, "b", AGORA);
+    lista.leituras.segurar = true;
+    void lista.observador.fetchNextPage();
+    await lista.emVoo();
+
+    restaurarListas(lista.cliente, foto);
+    // Sem ninguém olhando, a leitura segue até o fim e grava o que trouxe.
+    lista.largar();
+    lista.soltar();
+    await vi.waitFor(() => expect(lista.cliente.isFetching()).toBe(0));
+    await pausa(30);
+    expect(ids(lista.cliente)?.[0]).toEqual(["a", "b"]);
+    expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+  });
+
+  it("novo envio antes de a página em voo terminar: a segunda subida vale, sobre a ordem de antes", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.leituras.segurar = true;
+      void lista.observador.fetchNextPage();
+      await lista.emVoo();
+      restaurarListas(lista.cliente, foto);
+
+      // A pessoa tenta de novo na mesma hora, com o relógio parado: a subida é igual à primeira.
+      const outraFoto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.soltar();
+      await pausa(30);
+      expect(ids(lista.cliente)).toEqual([["b", "a"]]);
+      expect(dataDe(lista.cliente, "b")).toBe(AGORA);
+
+      restaurarListas(lista.cliente, outraFoto);
+      expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("lista que mudou de outro jeito, com a página seguinte em voo: a página chega e a lista é relida", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      // Outro turno pôs uma conversa nova na lista enquanto o pedido estava no ar.
+      inserirNaLista(lista.cliente, resumo("nova"));
+      lista.leituras.segurar = true;
+      const pagina = lista.observador.fetchNextPage();
+      await lista.emVoo();
+
+      restaurarListas(lista.cliente, foto);
+      // Pôr as páginas de antes por cima apagaria a conversa nova: a lista fica como está...
+      expect(ids(lista.cliente)).toEqual([["nova", "b", "a"]]);
+
+      lista.soltar();
+      await pagina;
+      // ...e, quando a página chega, é relida inteira: a ordem é a da API, com as duas páginas.
+      await vi.waitFor(() =>
+        expect(ids(lista.cliente)).toEqual([
+          ["a", "b"],
+          ["c", "d"],
+        ]),
+      );
+      expect(dataDe(lista.cliente, "b")).toBe(DATA_NA_API);
+    } finally {
+      lista.largar();
+    }
   });
 });
 
