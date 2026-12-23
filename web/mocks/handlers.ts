@@ -7,9 +7,17 @@
  * respondidos pelo `POST /v1/chat` aparecem depois na lista e no `GET /v1/conversas/{id}`.
  */
 import { http, HttpResponse, type RequestHandler } from "msw";
-import type { Conversa, ConversaResumo, EstadoTurno, Mensagem } from "../src/lib/api/tipos.ts";
+import type {
+  Conversa,
+  ConversaResumo,
+  EstadoTurno,
+  Mensagem,
+  MensagemAssistente,
+  MensagemUsuario,
+} from "../src/lib/api/tipos.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
 import { comoNaApi, conversaDeExemplo, conversasDeExemplo } from "./dados.ts";
+import { criarPseudonimizador } from "./pseudonimo.ts";
 
 export const USUARIO_MOCK = "consultor";
 export const SENHA_MOCK = "irpf-demo";
@@ -64,8 +72,43 @@ export function criarHandlers({
   /** Conversas criadas ou que ganharam turno nesta instância. As demais saem de `dados.ts`. */
   const alteradas = new Map<string, Conversa>();
   const turnos = new Map<string, Turno>();
+  const pseudonimizar = criarPseudonimizador();
 
   const conversaDe = (id: string) => alteradas.get(id) ?? conversaDeExemplo(id, agora());
+
+  /**
+   * O turno que a conversa guarda. Os das conversas de exemplo só existem como mensagens: na
+   * primeira vez, o registro sai delas, com a resposta gravada, para o reenvio e o 409 valerem
+   * também para eles.
+   */
+  function turnoGuardado(conversa: Conversa, turnoId: string): Turno | undefined {
+    const chave = `${conversa.id}:${turnoId}`;
+    const registrado = turnos.get(chave);
+    if (registrado) return registrado;
+    const doTurno = conversa.mensagens.filter((m) => m.turno_id === turnoId);
+    const pergunta = doTurno.find((m): m is MensagemUsuario => m.papel === "user");
+    if (!pergunta) return undefined;
+    const resposta = doTurno.find((m): m is MensagemAssistente => m.papel === "assistant");
+    const turno: Turno = {
+      pergunta: pergunta.conteudo,
+      estado: pergunta.estado,
+      erroCodigo: pergunta.erro_codigo,
+      tentativas: 1,
+      resultado: resposta
+        ? {
+            answer: resposta.conteudo,
+            claims: resposta.afirmacoes,
+            citations: resposta.citacoes,
+            tables: resposta.tabelas,
+            verification: resposta.verificacao,
+            confidence: resposta.confianca,
+            abstention_reason: resposta.abstencao,
+          }
+        : null,
+    };
+    turnos.set(chave, turno);
+    return turno;
+  }
 
   function resumos(): ConversaResumo[] {
     const daqui = [...alteradas.values()].map((conversa) => {
@@ -213,8 +256,10 @@ export function criarHandlers({
       ) {
         return invalida();
       }
-      const pergunta = corpo.question.trim();
-      if (!pergunta || pergunta.length > MAXIMO_DA_PERGUNTA || pergunta.includes("\u0000")) return invalida();
+      const crua = corpo.question.trim();
+      if (!crua || crua.length > MAXIMO_DA_PERGUNTA || crua.includes("\u0000")) return invalida();
+      // Como a API: o CPF sai da pergunta antes de ela ser comparada, guardada ou virar título.
+      const pergunta = pseudonimizar(crua);
 
       // A conversa e o turno são abertos antes do stream: 404 e 409 saem como HTTP comum.
       const nova = corpo.conversation_id === undefined || corpo.conversation_id === null;
@@ -224,7 +269,7 @@ export function criarHandlers({
       if (!nova && conversa === null) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
 
       const chave = `${conversaId}:${turnoId}`;
-      const existente = turnos.get(chave);
+      const existente = conversa ? turnoGuardado(conversa, turnoId) : undefined;
       if (existente && existente.pergunta !== pergunta) {
         return erro(409, "turno_divergente", "Este turno_id já foi usado com outra pergunta.");
       }
@@ -283,23 +328,33 @@ export function criarHandlers({
       gravarTurno(aberta, turnoId, turno);
 
       const plano = roteiro(pergunta, { primeiroTurno, tentativa: turno.tentativas });
+      /** O desfecho do roteiro vai para a conversa uma vez só; depois disso nada o desfaz. */
+      function gravarDesfecho(): void {
+        if (turno.estado !== "pendente") return;
+        if (plano.resultado) {
+          turno.estado = "respondida";
+          turno.resultado = plano.resultado;
+        } else if (plano.erro) {
+          turno.estado = "erro";
+          turno.erroCodigo = plano.erro;
+        } else return; // roteiro sem final: a conexão fecha no meio
+        gravarTurno(aberta, turnoId, turno);
+      }
       const corpoDoStream = transmitir(plano.eventos, {
         intervaloMs: intervaloDoChatMs,
         antesDeEmitir(evento) {
+          // A API grava o desfecho ANTES de emitir o título definitivo e o evento final: o cliente
+          // que sai em qualquer um dos dois encontra o turno já concluído.
+          const tituloDefinitivo = evento.type === "title" && evento.provisional === false;
+          if (tituloDefinitivo || evento.type === "done" || evento.type === "error") gravarDesfecho();
           if (evento.type === "title") {
             aberta.titulo = String(evento.title);
             aberta.titulo_origem = evento.provisional ? "provisorio" : "automatico";
-          } else if (evento.type === "done") {
-            turno.estado = "respondida";
-            turno.resultado = plano.resultado;
-            gravarTurno(aberta, turnoId, turno);
-          } else if (evento.type === "error") {
-            turno.estado = "erro";
-            turno.erroCodigo = String(evento.code);
-            gravarTurno(aberta, turnoId, turno);
           }
         },
         aoInterromper() {
+          // O cliente saiu antes do desfecho. Depois dele, a saída não muda mais nada.
+          if (turno.estado !== "pendente") return;
           turno.estado = "interrompida";
           gravarTurno(aberta, turnoId, turno);
         },

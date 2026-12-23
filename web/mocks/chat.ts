@@ -225,9 +225,9 @@ export function roteiro(pergunta: string, { primeiroTurno, tentativa }: Contexto
 interface Transmissao {
   /** Pausa entre um evento e o seguinte. Zero nos testes de unidade. */
   intervaloMs: number;
-  /** Chamado logo antes de cada evento sair (a API grava o estado final antes de emitir). */
+  /** Chamado logo antes de cada evento sair: é onde o handler grava o que a API grava antes de emitir. */
   antesDeEmitir: (evento: EventoDeMock) => void;
-  /** A conexão fechou sem evento final: o cliente saiu, ou o roteiro acabou antes dele. */
+  /** A conexão fechou antes de o evento final sair: o cliente saiu, ou o roteiro acabou sem ele. */
   aoInterromper: () => void;
 }
 
