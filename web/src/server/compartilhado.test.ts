@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { CPF_PUBLICO } from "@/lib/publico/cpf";
+import { CPF_PUBLICO } from "@/lib/publico/numeros";
 import { compartilhadoDe, lerCompartilhado } from "./compartilhado";
 
 const API = "http://api.interna:8000";
@@ -248,12 +248,50 @@ describe("compartilhadoDe", () => {
     expect(lida?.mensagens[0]?.citacoes[1]?.label).toBe(`Pessoa ${CPF_PUBLICO}`);
   });
 
-  it("número com cara de CPF e dígito verificador errado não é CPF: fica como veio", () => {
-    const conteudo = "Protocolo 529.982.247-26 e valor de R$ 11.215.400,00.";
+  it("CNPJ, número longo e CPF com dígito verificador errado também saem; valor em reais fica", () => {
+    const lida = compartilhadoDe({
+      titulo: "Fonte pagadora 12.345.678/0001-00",
+      compartilhado_em: CONVERSA.compartilhado_em,
+      mensagens: [
+        {
+          papel: "user",
+          conteudo: "Pergunta sobre o protocolo 529  982  247  26\ne o processo 0001234-56.2026.8.26.0100",
+          resumida: true,
+          criada_em: "2026-12-22T13:05:00Z",
+          citacoes: [],
+        },
+        {
+          papel: "assistant",
+          conteudo: "Protocolo 529.982.247-26, CPF 52998224725 2024 e valor de R$ 1.234.567,89.",
+          criada_em: "2026-12-22T13:05:03Z",
+          citacoes: [
+            {
+              ref: "Darf:85810000001-2 34560385202-6",
+              label: "CNPJ 12345678000100",
+              texto: null,
+              status: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(lida?.titulo).toBe("Fonte pagadora [CNPJ]");
+    expect(lida?.mensagens[0]?.conteudo).toBe("Pergunta sobre o protocolo [CPF]\ne o processo [número]");
+    expect(lida?.mensagens[1]?.conteudo).toBe("Protocolo [CPF], CPF [número] e valor de R$ 1.234.567,89.");
+    expect(lida?.mensagens[1]?.citacoes[0]).toMatchObject({ ref: "Darf:[número]", label: "CNPJ [CNPJ]" });
+  });
+
+  it("na pergunta, que é texto corrido, a quebra de linha liga; na resposta, que é markdown, separa", () => {
+    const conteudo = "- 2024\n- 2025\n- 2026";
     const lida = compartilhadoDe({
       ...CONVERSA,
-      mensagens: [{ papel: "assistant", conteudo, criada_em: "2026-12-22T13:05:03Z", citacoes: [] }],
+      mensagens: [
+        { papel: "user", conteudo, resumida: true, criada_em: "2026-12-22T13:05:00Z", citacoes: [] },
+        { papel: "assistant", conteudo, criada_em: "2026-12-22T13:05:03Z", citacoes: [] },
+      ],
     });
-    expect(lida?.mensagens[0]?.conteudo).toBe(conteudo);
+    expect(lida?.mensagens[0]?.conteudo).toBe("- [número]");
+    // Itens de lista são blocos diferentes: quem confere a resposta é a renderização.
+    expect(lida?.mensagens[1]?.conteudo).toBe(conteudo);
   });
 });

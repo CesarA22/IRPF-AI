@@ -38,8 +38,9 @@ function Resposta({ mensagem }: { mensagem: MensagemPublica }) {
 
 /**
  * A conversa de um link público: só leitura. Mostra o retrato que a API congelou ao compartilhar,
- * como ele veio (perguntas resumidas, `[nome]` e `[CPF]` no lugar de dado pessoal). Não tem campo
- * de pergunta, barra lateral nem dado da conta, e não busca nada no navegador.
+ * como ele veio (perguntas resumidas, `[nome]`, `[CPF]`, `[CNPJ]` e `[número]` no lugar de nome,
+ * documento e número longo). Não tem campo de pergunta, barra lateral nem dado da conta, e não
+ * busca nada no navegador.
  */
 export function ConversaCompartilhada({ conversa }: { conversa: Compartilhado }) {
   return (
@@ -57,7 +58,7 @@ export function ConversaCompartilhada({ conversa }: { conversa: Compartilhado })
           </p>
           <p className="text-sm text-fg-muted">
             Esta é uma cópia da conversa como ela estava ao ser compartilhada. As perguntas aparecem
-            resumidas, e nomes e documentos pessoais foram ocultados.
+            resumidas, e nomes, documentos e números longos foram ocultados.
           </p>
         </header>
         {conversa.mensagens.length === 0 ? (

@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { cache } from "react";
 import type { CitacaoPublica, Compartilhado, MensagemPublica } from "@/lib/api/tipos";
-import { semCpf } from "@/lib/publico/cpf";
+import { semNumero } from "@/lib/publico/numeros";
 import { levarIpDoCliente } from "./ip-do-cliente";
 
 /** O token do link: 256 bits aleatórios em base64 de URL, 43 caracteres. */
@@ -34,9 +34,9 @@ const ehData = (valor: unknown): valor is string =>
 function citacaoPublica(bruta: unknown): CitacaoPublica | null {
   if (!ehObjeto(bruta) || typeof bruta.ref !== "string" || typeof bruta.label !== "string") return null;
   return {
-    ref: semCpf(bruta.ref),
-    label: semCpf(bruta.label),
-    texto: typeof bruta.texto === "string" ? semCpf(bruta.texto) : null,
+    ref: semNumero(bruta.ref),
+    label: semNumero(bruta.label),
+    texto: typeof bruta.texto === "string" ? semNumero(bruta.texto) : null,
     status: bruta.status === "aprovado" || bruta.status === "proposto" ? bruta.status : null,
   };
 }
@@ -49,7 +49,9 @@ function mensagemPublica(bruta: unknown): MensagemPublica | null {
   if (citacoes.includes(null)) return null;
   return {
     papel: bruta.papel,
-    conteudo: semCpf(bruta.conteudo),
+    // A pergunta é texto corrido. A resposta é markdown: nela a quebra de linha pode separar
+    // blocos, e o que a pessoa lê é conferido de novo depois de interpretado (`rehypeSemNumero`).
+    conteudo: semNumero(bruta.conteudo, { corrido: bruta.papel === "user" }),
     resumida: bruta.resumida === true,
     criada_em: bruta.criada_em,
     citacoes: citacoes as CitacaoPublica[],
@@ -60,10 +62,10 @@ function mensagemPublica(bruta: unknown): MensagemPublica | null {
  * A resposta da API, campo a campo. Só passa o que é do contrato público: um campo a mais (custo,
  * consulta ao grafo, id interno) não chega à página nem ao HTML. Fora do contrato, null.
  *
- * Todo texto passa por `semCpf`: a API já o entrega sem CPF, e se algum escapar (em claro ou como
- * pseudônimo `<cpf:…>`) ele sai aqui. Isto vale para o texto que a página mostra como veio
- * (título, pergunta, fontes). A resposta é markdown, e o que conta nela é o texto depois de
- * interpretado: essa parte é do `rehypeSemCpf`, na renderização.
+ * Todo texto passa por `semNumero`: a API já o entrega sem CPF, CNPJ nem número longo, e se algum
+ * escapar (em claro ou como pseudônimo `<cpf:…>`) ele sai aqui. Isto vale para o texto que a
+ * página mostra como veio (título, pergunta, fontes). A resposta é markdown, e o que conta nela é
+ * o texto depois de interpretado: essa parte é do `rehypeSemNumero`, na renderização.
  */
 export function compartilhadoDe(bruto: unknown): Compartilhado | null {
   if (!ehObjeto(bruto) || typeof bruto.titulo !== "string" || !ehData(bruto.compartilhado_em)) return null;
@@ -71,7 +73,7 @@ export function compartilhadoDe(bruto: unknown): Compartilhado | null {
   const mensagens = bruto.mensagens.map(mensagemPublica);
   if (mensagens.includes(null)) return null;
   return {
-    titulo: semCpf(bruto.titulo),
+    titulo: semNumero(bruto.titulo),
     compartilhado_em: bruto.compartilhado_em,
     mensagens: mensagens as MensagemPublica[],
   };
