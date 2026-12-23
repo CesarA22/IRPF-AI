@@ -136,7 +136,34 @@ def test_proposto_so_passa_com_a_marca_em_toda_afirmacao_que_o_cita() -> None:
     assert sem_marca.codigos == [f"proposto_como_aprovado:{DISPOSITIVO}"]
     nao_usou = avaliar(_caso(abster=False, propostos=["Dispositivo:outro"]),
                        Execucao(_base(["proposto"]), 10))  # fmt: skip
-    assert nao_usou.falhas == ["não usou a ref Dispositivo:outro"]
+    assert nao_usou.falhas == ["não usou a ref Dispositivo:outro numa afirmação"]
+
+
+def _em_tabela(r: AnswerResult, *, sem_afirmacao: bool) -> AnswerResult:
+    tabela = Tabela(titulo="Base", colunas=["Fundamento"], linhas=[["lei X, art. 1"]],
+                    citacoes_por_linha=[["Consulta:1", DISPOSITIVO]])  # fmt: skip
+    claims = [] if sem_afirmacao else r.claims
+    return r.model_copy(update={"tables": [tabela], "claims": claims})
+
+
+@pytest.mark.parametrize("sem_afirmacao", [True, False])
+def test_proposto_numa_tabela_falha_porque_a_linha_nao_leva_a_marca(sem_afirmacao: bool) -> None:
+    """Coruja (#187, 1): a ref só (ou também) numa linha de tabela apareceria como aprovada."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    a = avaliar(caso, Execucao(_em_tabela(_base(["proposto"]), sem_afirmacao=sem_afirmacao), 10))
+    assert not a.acerto
+    assert f"proposto_em_tabela:{DISPOSITIVO}" in a.codigos
+    assert (f"nao_usou_ref:{DISPOSITIVO}" in a.codigos) is sem_afirmacao
+
+
+def test_refs_esperadas_somam_cita_e_propostos_inclusive_no_erro_do_alvo() -> None:
+    """Coruja (#187, 2): a contagem de refs vê os propostos (sem repetir o que está nos dois)."""
+    caso = _caso(abster=False, cita=["Verificacao:V15", DISPOSITIVO],
+                 propostos=[DISPOSITIVO, "Dispositivo:outro"])  # fmt: skip
+    a = avaliar(caso, Execucao(_base(["proposto"]), 10))
+    assert (a.refs_esperadas, a.refs_usadas) == (3, 2)
+    erro = avaliar(caso, Execucao(None, 10, erro="timeout"))
+    assert erro.refs_esperadas == 3
 
 
 CONSULTA = QueryRun(
