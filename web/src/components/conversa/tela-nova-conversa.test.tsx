@@ -102,7 +102,7 @@ describe("TelaNovaConversa", () => {
     noShell(<TelaNovaConversa />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("alert", undefined, COM_FOLGA)).toHaveTextContent(
       "Não foi possível enviar a pergunta. Envie de novo.",
     );
     expect(campo()).toHaveValue(PERGUNTA);
@@ -121,7 +121,7 @@ describe("TelaNovaConversa", () => {
     const enviados = turnosEnviados();
     noShell(<TelaNovaConversa />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
-    await screen.findByRole("alert");
+    await screen.findByRole("alert", undefined, COM_FOLGA);
 
     await teclado.type(campo(), " E os mais simples?{Enter}");
     await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
@@ -134,7 +134,7 @@ describe("TelaNovaConversa", () => {
     noShell(<TelaNovaConversa />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("alert", undefined, COM_FOLGA)).toHaveTextContent(
       "Muitas perguntas em pouco tempo. Envie de novo em 30 s.",
     );
   });
@@ -146,7 +146,11 @@ describe("TelaNovaConversa", () => {
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
 
-    const aviso = await screen.findByText("O envio foi interrompido. A pergunta continua aqui.");
+    const aviso = await screen.findByText(
+      "O envio foi interrompido. A pergunta continua aqui.",
+      undefined,
+      COM_FOLGA,
+    );
     expect(aviso).toHaveRole("status");
     expect(aviso).not.toHaveClass("text-danger");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

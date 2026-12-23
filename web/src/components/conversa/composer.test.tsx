@@ -1,6 +1,7 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { createEvent, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
+import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { renderizar } from "@/test/render";
 import { Composer } from "./composer";
@@ -85,6 +86,46 @@ describe("Composer", () => {
       expect(aoParar).toHaveBeenCalledTimes(2);
       expect(screen.getByLabelText("Pergunta")).toHaveValue("E os imóveis?");
       expect(aoEnviar).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Como nas telas, no navegador: parar tira o composer do estado ocupado ainda dentro do clique
+     * (o aviso do turno chega antes de o navegador executar a ação padrão do botão).
+     */
+    function QueParaNaHora({ aoEnviar }: { aoEnviar: (pergunta: string) => void }) {
+      const [valor, setValor] = useState("Rascunho da pergunta seguinte");
+      const [ocupado, setOcupado] = useState(true);
+      return (
+        <Composer
+          valor={valor}
+          aoMudar={setValor}
+          aoEnviar={aoEnviar}
+          ocupado={ocupado}
+          aoParar={() => flushSync(() => setOcupado(false))}
+        />
+      );
+    }
+
+    it("o clique em parar não envia o que está escrito no campo", async () => {
+      // O botão volta a ser o de enviar dentro do próprio clique. Sem cancelar a ação padrão, o
+      // navegador submete o formulário com o botão já no papel novo, e o rascunho sai sozinho.
+      const aoEnviar = vi.fn();
+      renderizar(<QueParaNaHora aoEnviar={aoEnviar} />);
+      await userEvent.click(screen.getByRole("button", { name: "Parar resposta" }));
+
+      expect(screen.getByRole("button", { name: "Enviar pergunta" })).toBeEnabled();
+      expect(aoEnviar).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Pergunta")).toHaveValue("Rascunho da pergunta seguinte");
+    });
+
+    it("o clique em parar cancela a ação padrão do botão, inclusive no segundo de um clique duplo", () => {
+      renderizar(<ComEstado aoEnviar={vi.fn()} ocupado aoParar={vi.fn()} />);
+      const botao = screen.getByRole("button", { name: "Parar resposta" });
+      for (const detail of [1, 2]) {
+        const clique = createEvent.click(botao, { detail });
+        fireEvent(botao, clique);
+        expect(clique.defaultPrevented).toBe(true);
+      }
     });
 
     it("o segundo clique de um clique duplo não interrompe o que acabou de ser enviado", async () => {

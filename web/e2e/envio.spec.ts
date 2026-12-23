@@ -7,6 +7,7 @@ const PRIMEIRA = "Quais são os cinco dossiês mais complexos?";
 const SEGUNDA = "E quais itens estão sem documento?";
 const TERCEIRA = "Quais dossiês têm bens no exterior?";
 const QUARTA = "E em quantas jurisdições?";
+const RASCUNHO = "E quais deles têm conta em corretora?";
 
 /**
  * Segura o `POST /v1/chat` no navegador até o teste soltar: parar deixa de depender de quanto o
@@ -88,7 +89,16 @@ test.describe("envio da pergunta", () => {
     const conversa = page.getByRole("main");
     const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
     const parar = page.getByRole("button", { name: "Parar resposta" });
+    const enviar = page.getByRole("button", { name: "Enviar pergunta" });
     const tentar = conversa.getByRole("button", { name: "Tentar de novo" });
+    const interrompido = page.getByText("O envio foi interrompido. A pergunta continua aqui.");
+    // Três interrupções, duas respostas inteiras e duas varreduras de acessibilidade no mesmo fluxo.
+    test.slow();
+    // Cada pergunta que sai do navegador, inclusive a que é cancelada antes de chegar ao mock.
+    let envios = 0;
+    page.on("request", (pedido) => {
+      if (pedido.method() === "POST" && new URL(pedido.url()).pathname === "/api/v1/chat") envios += 1;
+    });
 
     // Na tela inicial: Esc interrompe o primeiro envio, e a pergunta continua no campo.
     let soltar = await segurarOChat(page);
@@ -96,26 +106,45 @@ test.describe("envio da pergunta", () => {
     await campo.press("Enter");
     await expect(parar).toBeVisible();
     await campo.press("Escape");
-    await expect(page.getByText("O envio foi interrompido. A pergunta continua aqui.")).toBeVisible();
+    await expect(interrompido).toBeVisible();
     await expect(campo).toHaveValue(TERCEIRA);
     await expect(page).toHaveURL(/\/$/);
     expect(await violacoes(page)).toEqual([]);
+
+    // O clique em parar, com o texto ainda no campo, interrompe e não envia de novo: o botão
+    // volta a ser o de enviar dentro do próprio clique, e o formulário não pode ser submetido.
+    await enviar.click();
+    await expect(parar).toBeVisible();
+    // O clique só vem com o pedido já na rede: antes de reenviar a primeira pergunta, a tela
+    // ainda consulta as conversas recentes.
+    await expect.poll(() => envios).toBe(2);
+    await parar.click();
+    await expect(interrompido).toBeVisible();
+    await expect(enviar).toBeEnabled();
+    expect(envios).toBe(2);
     await soltar();
 
-    await page.getByRole("button", { name: "Enviar pergunta" }).click();
+    await enviar.click();
     await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
     await expect(respostas).toHaveCount(1);
     // Quem enviou pelo botão também chega à conversa com o foco no campo.
     await expect(campo).toBeFocused();
+    expect(envios).toBe(3);
 
-    // Na conversa: o botão interrompe, a pergunta fica com o aviso e com a nova tentativa.
+    // Na conversa: o botão interrompe, a pergunta fica com o aviso e com a nova tentativa. O
+    // rascunho da pergunta seguinte, escrito durante a espera, continua no campo e não é enviado.
     soltar = await segurarOChat(page);
     await campo.fill(QUARTA);
     await campo.press("Enter");
+    await expect(parar).toBeVisible();
+    await expect.poll(() => envios).toBe(4);
+    await campo.fill(RASCUNHO);
     await parar.click();
     await expect(conversa.getByText("Você interrompeu esta resposta.")).toBeVisible();
     await expect(page.getByRole("status", { name: "Andamento da resposta" })).toBeEmpty();
+    await expect(campo).toHaveValue(RASCUNHO);
     await expect(respostas).toHaveCount(1);
+    expect(envios).toBe(4);
     expect(await violacoes(page)).toEqual([]);
     await soltar();
 
@@ -125,6 +154,9 @@ test.describe("envio da pergunta", () => {
     await expect(respostas).toHaveCount(2);
     await expect(tentar).toHaveCount(0);
     await expect(conversa.getByText(QUARTA)).toHaveCount(1);
+    // Só a nova tentativa saiu: o rascunho segue no campo, à espera de quem o escreveu.
+    await expect(campo).toHaveValue(RASCUNHO);
+    expect(envios).toBe(5);
   });
 
   test("com o serviço de IA fora do ar, a pergunta fica na conversa com o motivo", async ({ page }) => {

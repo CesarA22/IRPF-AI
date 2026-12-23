@@ -89,6 +89,9 @@ export function Composer({
   }
 
   function parar(evento: MouseEvent<HTMLButtonElement>) {
+    // Parar devolve o botão ao papel de enviar ainda dentro do clique. Sem cancelar a ação padrão,
+    // o navegador submeteria o formulário com o botão já como enviar, e o rascunho sairia sozinho.
+    evento.preventDefault();
     // O segundo clique de um clique duplo no enviar cai no parar, que tomou o lugar dele: não conta.
     if (evento.detail > 1) return;
     aoParar?.();

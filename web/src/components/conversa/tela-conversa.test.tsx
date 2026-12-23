@@ -207,14 +207,17 @@ describe("TelaConversa: enviar uma pergunta", () => {
     soltar();
     await teclado.type(campo(), "E agora? #llm_indisponivel{Enter}");
 
-    expect(await screen.findByText(/O serviço de IA está indisponível no momento\./)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/O serviço de IA está indisponível no momento\./, undefined, COM_FOLGA),
+    ).toBeInTheDocument();
     expect(andamento()).toBeEmptyDOMElement();
     expect(respostas()).toHaveLength(1);
     await teclado.type(campo(), SEGUNDA);
     expect(botao()).toBeEnabled();
   });
 
-  describe("parar e tentar de novo", () => {
+  // Vários passos por teste, cada um com a sua folga, e a retomada automática espera 1 s de verdade.
+  describe("parar e tentar de novo", { timeout: 20_000 }, () => {
     const tentar = () => screen.getByRole("button", { name: "Tentar de novo" });
 
     it("parar: a pergunta fica com o aviso, sem alarme, e tentar de novo responde no mesmo lugar", async () => {
@@ -222,7 +225,7 @@ describe("TelaConversa: enviar uma pergunta", () => {
       await teclado.type(campo(), `${SEGUNDA}{Enter}`);
       await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
 
-      const aviso = await screen.findByText("Você interrompeu esta resposta.");
+      const aviso = await screen.findByText("Você interrompeu esta resposta.", undefined, COM_FOLGA);
       expect(aviso).not.toHaveClass("text-danger");
       expect(andamento()).toBeEmptyDOMElement();
       expect(botao()).toBeInTheDocument();
@@ -242,7 +245,9 @@ describe("TelaConversa: enviar uma pergunta", () => {
       await aberta();
       await teclado.type(campo(), `${SEGUNDA}{Enter}`);
       await teclado.type(campo(), "{Escape}");
-      expect(await screen.findByText("Você interrompeu esta resposta.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("Você interrompeu esta resposta.", undefined, COM_FOLGA),
+      ).toBeInTheDocument();
     });
 
     it("conexão que cai: avisa, e tentar de novo responde quando a rede volta", async () => {
@@ -266,7 +271,11 @@ describe("TelaConversa: enviar uma pergunta", () => {
       await teclado.type(campo(), "E agora? #resposta_nao_gravada{Enter}");
 
       expect(
-        await screen.findByText("Não foi possível responder a esta pergunta. Tente de novo."),
+        await screen.findByText(
+          "Não foi possível responder a esta pergunta. Tente de novo.",
+          undefined,
+          COM_FOLGA,
+        ),
       ).toBeInTheDocument();
       await teclado.click(tentar());
       await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
