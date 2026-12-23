@@ -56,7 +56,8 @@ MERGE (a:Apontamento {id: ap.id})
   ON CREATE SET a:Contribuinte, a.criado_em = datetime(), a.decisao = 'aberto'
 SET a.verificacao_codigo = ap.verificacao, a.dossie_id = $dossie, a.alvo = ap.alvo,
     a.situacao = ap.situacao, a.explicacao = ap.explicacao, a.refs = ap.refs,
-    a.base_legal = ap.base_legal, a.valores_json = ap.valores_json,
+    a.base_legal = ap.base_legal, a.base_legal_pendente = ap.base_legal_pendente,
+    a.base_legal_proposta = ap.base_legal_proposta, a.valores_json = ap.valores_json,
     a.versao_carga = $versao_carga, a.versao_regra = ap.versao_regra,
     a.vigente = true, a.encerrado_em = null, a.motivo_encerramento = null,
     a.atualizado_em = datetime()
@@ -99,6 +100,8 @@ def _parametros(r: Resultado) -> dict[str, Any]:
         "explicacao": a.explicacao,
         "refs": list(a.citacoes),
         "base_legal": list(r.base_legal),
+        "base_legal_pendente": r.base_legal_pendente,
+        "base_legal_proposta": list(r.base_legal_proposta),
         "valores_json": json.dumps(
             [v.model_dump(mode="json") for v in a.valores], ensure_ascii=False, sort_keys=True
         ),

@@ -56,6 +56,7 @@ class Verificacao(_Modelo):
     tipo: str
     status: Literal["aprovado", "proposto"]
     base_legal: tuple[str, ...]  # Dispositivo:/Interpretacao: pelo FUNDAMENTA aprovado
+    base_legal_proposta: tuple[str, ...] = ()  # FUNDAMENTA só proposto: sinalizado, nunca base
     implementada: bool
     vigente: bool  # no ano-calendário do dossiê (sem vigência própria, sempre)
     versao_regra: str | None
@@ -74,6 +75,14 @@ class Resultado(_Modelo):
     base_legal: tuple[str, ...]
     versao_regra: str
     sinalizacoes: tuple[str, ...]
+    # A base legal não é pré-condição (decisão do Maestro): sem FUNDAMENTA aprovado, o
+    # apontamento sai normal, com base_legal vazia e base_legal_pendente; a proposta aparece
+    # listada à parte, nunca como base aprovada.
+    base_legal_pendente: bool = False
+    base_legal_proposta: tuple[str, ...] = ()
+    # Por que o achado não virou apontamento: o elemento ESTRUTURAL (Verificacao, CONFRONTA,
+    # EXIGE, TipoItem, TipoDocumento) que não está aprovado. Vazio no apontamento.
+    motivos: tuple[str, ...] = ()
 
 
 class Relatorio(_Modelo):
@@ -114,6 +123,27 @@ async def status_normativo(
     volta `proposto`."""
     itens = await resolver_refs(leitor, refs, timeout_s=timeout_s)
     return {ref: item.status or PROPOSTO for ref, item in itens.items()}
+
+
+def _motivos(
+    verificacao: Verificacao,
+    achado: Achado,
+    normativas: list[str],
+    status: Mapping[str, str],
+) -> tuple[str, ...]:
+    """Os elementos estruturais que não estão aprovados, para o relatório da rodada."""
+    motivos: list[str] = []
+    if verificacao.status != "aprovado":
+        motivos.append(f"Verificacao:{verificacao.codigo} {verificacao.status}")
+    for s in dict.fromkeys(achado.status_grafo1):
+        if s != "aprovado":
+            motivos.append(f"vínculo do Grafo 1 usado pela regra {s}")
+    for ref in normativas:
+        if ref not in status:
+            motivos.append(f"{ref} ausente do Grafo 1")
+        elif status[ref] != "aprovado":
+            motivos.append(f"{ref} {status[ref]}")
+    return tuple(motivos)
 
 
 def _vigente(ano: int | None, inicio: object, fim: object) -> bool:
@@ -157,6 +187,7 @@ async def rodar(
             tipo=str(v["tipo"]),
             status="aprovado" if v["status"] == "aprovado" else PROPOSTO,
             base_legal=tuple(str(r) for r in v["base_legal"]),
+            base_legal_proposta=tuple(str(r) for r in v.get("base_legal_proposta") or ()),
             implementada=regra is not None,
             vigente=_vigente(ano, v["ano_inicio"], v["ano_fim"]),
             versao_regra=regra.versao if regra is not None else None,
@@ -179,11 +210,13 @@ async def rodar(
         "apontamento": [], "sinalizado": [], "rejeitado": [], "inconclusivo": []
     }  # fmt: skip
     for verificacao, regra, achado in achados:
+        normativas = refs_normativas(achado.citacoes)
         estados = [
             verificacao.status,
             *achado.status_grafo1,
-            *(status.get(r, PROPOSTO) for r in refs_normativas(achado.citacoes)),
+            *(status.get(r, PROPOSTO) for r in normativas),
         ]
+        motivos = _motivos(verificacao, achado, normativas, status)
         sinal: tuple[str, ...]
         if REJEITADO in estados:
             onde, sinal = "rejeitado", (REJEITADO,)
@@ -201,6 +234,9 @@ async def rodar(
                 base_legal=verificacao.base_legal,
                 versao_regra=regra.versao,
                 sinalizacoes=sinal,
+                base_legal_pendente=not verificacao.base_legal,
+                base_legal_proposta=verificacao.base_legal_proposta,
+                motivos=motivos if onde != "apontamento" else (),
             )
         )
 

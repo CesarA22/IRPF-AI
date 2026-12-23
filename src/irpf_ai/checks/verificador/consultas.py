@@ -25,6 +25,18 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo,
       AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
     RETURN CASE WHEN f:Dispositivo THEN 'Dispositivo:' ELSE 'Interpretacao:' END + f.id AS ref
     ORDER BY ref
-  } AS base_legal
+  } AS base_legal,
+  COLLECT {
+    // a base só proposta (nó ou vínculo): aparece sinalizada, nunca como base aprovada
+    MATCH (v)<-[r:FUNDAMENTA]-(f:Normativo)
+    WHERE $ano IS NOT NULL AND (f:Dispositivo OR f:Interpretacao)
+      AND coalesce(f.status, 'proposto') <> 'rejeitado'
+      AND coalesce(r.status, 'proposto') <> 'rejeitado'
+      AND NOT (f.status = 'aprovado' AND r.status = 'aprovado')
+      AND coalesce(f.situacao, '') <> 'retirado'
+      AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
+    RETURN CASE WHEN f:Dispositivo THEN 'Dispositivo:' ELSE 'Interpretacao:' END + f.id AS ref
+    ORDER BY ref
+  } AS base_legal_proposta
 ORDER BY codigo
 """

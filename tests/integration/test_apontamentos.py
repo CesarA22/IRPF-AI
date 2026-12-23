@@ -469,3 +469,56 @@ async def test_decisao_concorrente_com_encerramento_nao_grava_no_encerrado(
         "consultor",
     )
     assert await decisoes.precisao(cliente) == antes
+
+
+# --------------------------------- base legal pendente (decisão do Maestro sobre a aprovação)
+
+
+async def test_fundamenta_so_proposto_vai_para_a_proposta_e_nunca_para_a_base(
+    cliente: GraphClient, dossie: str
+) -> None:
+    marca = uuid.uuid4().hex[:8]
+    ids = {k: f"teste-ap-{marca}-{k}" for k in ("ok", "vinculo", "no", "rejeitado")}
+    await cliente.write(
+        "CREATE (v:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+        " tipo: 'completude', status: 'aprovado'}),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $ok, status: 'aprovado'})"
+        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $vinculo, status: 'aprovado'})"
+        "   -[:FUNDAMENTA {status: 'proposto'}]->(v),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $no, status: 'proposto'})"
+        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $rejeitado, status: 'rejeitado'})"
+        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v)",
+        ids,
+    )
+    relatorio = await rodar(cliente, dossie, regras={"V97": _SemNormativo()})
+    v97 = next(v for v in relatorio.verificacoes if v.codigo == "V97")
+    assert v97.base_legal == (f"Dispositivo:{ids['ok']}",)
+    assert v97.base_legal_proposta == tuple(
+        sorted(f"Dispositivo:{ids[k]}" for k in ("vinculo", "no"))
+    )  # o rejeitado não aparece
+
+
+async def test_base_legal_pendente_vai_ao_no_e_volta_na_listagem(
+    cliente: GraphClient, dossie: str
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    relatorio = await _relatorio(dossie, alvo)
+    pendente = relatorio.apontamentos[0].model_copy(
+        update={
+            "base_legal": (),
+            "base_legal_pendente": True,
+            "base_legal_proposta": ("Dispositivo:lei-x-art-1",),
+        }
+    )
+    await gravar(cliente, relatorio.model_copy(update={"apontamentos": (pendente,)}))
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert (ap["base_legal"], ap["base_legal_pendente"], ap["base_legal_proposta"]) == (
+        [],
+        True,
+        ["Dispositivo:lei-x-art-1"],
+    )
+    await gravar(cliente, relatorio)  # a mesma rodada, agora com a base aprovada
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert (ap["base_legal_pendente"], ap["base_legal_proposta"]) == (False, [])

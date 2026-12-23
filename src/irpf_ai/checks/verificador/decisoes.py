@@ -26,6 +26,8 @@ RETURN d.id AS dossie, COLLECT {
   WHERE a.vigente OR NOT $so_vigentes
   RETURN a {
     .id, .verificacao_codigo, .alvo, .situacao, .explicacao, .refs, .base_legal,
+    base_legal_pendente: coalesce(a.base_legal_pendente, size(coalesce(a.base_legal, [])) = 0),
+    base_legal_proposta: coalesce(a.base_legal_proposta, []),
     .valores_json, .versao_carga, .versao_regra, .vigente, .motivo_encerramento, .decisao,
     .motivo_decisao, .confirmado_por,
     encerrado_em: toString(a.encerrado_em), decidido_em: toString(a.decidido_em),

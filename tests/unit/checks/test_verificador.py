@@ -396,3 +396,57 @@ async def test_ref_normativa_so_na_comparacao_tem_o_status_resolvido(
         "rejeitados": relatorio.rejeitados,
     }
     assert {k: len(v) for k, v in resultados.items()} == {k: int(k == destino) for k in resultados}
+
+
+# ------------------------------- aprovação no motor (decisão do Maestro, base legal pendente)
+
+
+async def test_sem_base_legal_aprovada_o_apontamento_sai_com_a_base_pendente() -> None:
+    verificacao = _verificacao("V02") | {"base_legal_proposta": ["Dispositivo:lei-x-art-1"]}
+    relatorio = await rodar(
+        Leitor([verificacao]), DOSSIE, regras=_regras(_achado()), resolver=APROVADOS
+    )
+    (r,) = relatorio.apontamentos  # a base legal não é pré-condição
+    assert r.base_legal == ()
+    assert r.base_legal_pendente is True
+    assert r.base_legal_proposta == ("Dispositivo:lei-x-art-1",)  # listada, nunca como base
+    assert r.sinalizacoes == ()
+    assert r.motivos == ()
+
+
+async def test_com_base_legal_aprovada_nao_ha_pendencia_de_base() -> None:
+    relatorio = await rodar(
+        Leitor([_verificacao("V02", base=("Dispositivo:lei-y-art-2",))]),
+        DOSSIE,
+        regras=_regras(_achado()),
+        resolver=APROVADOS,
+    )
+    (r,) = relatorio.apontamentos
+    assert (r.base_legal, r.base_legal_pendente) == (("Dispositivo:lei-y-art-2",), False)
+
+
+@pytest.mark.parametrize(
+    ("verificacao", "achado", "resolver", "destino", "motivo"),
+    [
+        ("proposto", {}, APROVADOS, "sinalizados", "Verificacao:V02 proposto"),
+        ("aprovado", {"status_grafo1": ("aprovado", "proposto")}, APROVADOS, "sinalizados",
+         "vínculo do Grafo 1 usado pela regra proposto"),
+        ("aprovado", {}, _resolver({"TipoDocumento:TD-ESCRITURA": "proposto"}), "sinalizados",
+         "TipoDocumento:TD-ESCRITURA proposto"),
+        ("aprovado", {}, _resolver({}), "sinalizados", "TipoDocumento:TD-ESCRITURA ausente"),
+        ("aprovado", {}, _resolver({"TipoDocumento:TD-ESCRITURA": "rejeitado"}), "rejeitados",
+         "TipoDocumento:TD-ESCRITURA rejeitado"),
+    ],
+)  # fmt: skip
+async def test_elemento_estrutural_nao_aprovado_nao_aponta_e_diz_o_motivo(
+    verificacao: str, achado: dict[str, Any], resolver: Any, destino: str, motivo: str
+) -> None:
+    relatorio = await rodar(
+        Leitor([_verificacao("V02", status=verificacao)]),
+        DOSSIE,
+        regras=_regras(_achado(**achado)),
+        resolver=resolver,
+    )
+    assert relatorio.apontamentos == ()
+    (r,) = getattr(relatorio, destino)
+    assert any(m.startswith(motivo) for m in r.motivos), r.motivos
