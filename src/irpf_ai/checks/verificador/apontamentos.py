@@ -4,7 +4,8 @@
 - **Idempotente** por dossiê, verificação e alvo (`id` = sha256 dos três, `motor.id_apontamento`):
   rodar de novo atualiza o mesmo nó, sem duplicar.
 - **Evidência do próprio dossiê**: toda ref `Documento:<hash>` de um apontamento (em
-  `documentos` ou em `refs`) precisa INTEGRAR o dossiê. Se alguma for de outro dossiê ou não
+  `documentos`, em `refs` ou num lado de valor comparado: `Achado.citacoes`) precisa INTEGRAR
+  o dossiê. Se alguma for de outro dossiê ou não
   existir, a gravação inteira é recusada (`EvidenciaForaDoDossieError`) antes de mudar
   qualquer coisa: a rodada anterior fica como estava.
 - **Vigência**: numa rodada, o apontamento de uma verificação avaliada que não se repetiu (o
@@ -14,10 +15,10 @@
   vigência fica como está. Nada se apaga: a decisão humana e a trilha ficam.
 - **Decisão humana preservada**: `decisao` nasce `aberto` e só a API de confirmação a muda.
   Uma rodada nunca a sobrescreve.
-- **Rastreabilidade**: `refs` (tudo o que a regra citou), `base_legal` (FUNDAMENTA aprovado),
-  `FUNDAMENTADO_EM` para os documentos confrontados, e as versões (`versao_carga` do motor,
-  `versao_regra`). Os valores comparados vão em `valores_json` (propriedade do Neo4j não
-  guarda lista de mapas).
+- **Rastreabilidade**: `refs` (tudo o que a regra citou, `Achado.citacoes`), `base_legal`
+  (FUNDAMENTA aprovado), `FUNDAMENTADO_EM` para os documentos confrontados (`documentos` e os
+  dos valores) e as versões (`versao_carga` do motor, `versao_regra`). Os valores comparados
+  vão em `valores_json` (propriedade do Neo4j não guarda lista de mapas).
 """
 
 import json
@@ -96,13 +97,13 @@ def _parametros(r: Resultado) -> dict[str, Any]:
         "alvo": a.alvo,
         "situacao": a.situacao,
         "explicacao": a.explicacao,
-        "refs": list(dict.fromkeys([a.alvo, *a.refs, *a.documentos])),
+        "refs": list(a.citacoes),
         "base_legal": list(r.base_legal),
         "valores_json": json.dumps(
             [v.model_dump(mode="json") for v in a.valores], ensure_ascii=False, sort_keys=True
         ),
         "versao_regra": r.versao_regra,
-        "documentos": [d.removeprefix(_DOCUMENTO) for d in a.documentos],
+        "documentos": [d.removeprefix(_DOCUMENTO) for d in a.documentos_confrontados],
     }
 
 

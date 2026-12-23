@@ -61,7 +61,10 @@ class _Regra:
 
 
 def _achado(
-    alvo: str, documentos: tuple[str, ...] = (HASH_DO_DOSSIE,), refs: tuple[str, ...] = ()
+    alvo: str,
+    documentos: tuple[str, ...] = (HASH_DO_DOSSIE,),
+    refs: tuple[str, ...] = (),
+    ref_documento: str = "Saldo:informe",
 ) -> Achado:
     return Achado(
         verificacao="V02",
@@ -77,7 +80,7 @@ def _achado(
                 declarado="78150.40",
                 no_documento="81234.56",
                 ref_declarado="Saldo:declarado",
-                ref_documento="Saldo:informe",
+                ref_documento=ref_documento,
             ),
         ),
         status_grafo1=("aprovado",),
@@ -198,29 +201,56 @@ async def test_verificacao_que_nao_rodou_nao_encerra_os_apontamentos_dela(
 
 
 @pytest.mark.parametrize(
-    ("documentos", "refs"),
+    ("documentos", "refs", "ref_documento"),
     [
-        ((HASH_DO_DOSSIE, HASH_DE_OUTRO), ()),  # misto, em documentos
-        ((HASH_DO_DOSSIE,), (f"Documento:{HASH_DE_OUTRO}",)),  # misto, só em refs
-        ((HASH_DE_OUTRO,), ()),  # só alheio
-        (("c3" * 32,), ()),  # documento que não existe
+        ((HASH_DO_DOSSIE, HASH_DE_OUTRO), (), "Saldo:informe"),  # misto, em documentos
+        ((HASH_DO_DOSSIE,), (f"Documento:{HASH_DE_OUTRO}",), "Saldo:informe"),  # misto, em refs
+        ((HASH_DE_OUTRO,), (), "Saldo:informe"),  # só alheio
+        (("c3" * 32,), (), "Saldo:informe"),  # documento que não existe
+        ((HASH_DO_DOSSIE,), (), f"Documento:{HASH_DE_OUTRO}"),  # alheio só no valor comparado
     ],
-    ids=["misto-documentos", "misto-refs", "so-alheio", "inexistente"],
+    ids=["misto-documentos", "misto-refs", "so-alheio", "inexistente", "so-no-valor"],
 )
 async def test_evidencia_fora_do_dossie_recusa_e_preserva_a_rodada_anterior(
-    cliente: GraphClient, dossie: str, documentos: tuple[str, ...], refs: tuple[str, ...]
+    cliente: GraphClient,
+    dossie: str,
+    documentos: tuple[str, ...],
+    refs: tuple[str, ...],
+    ref_documento: str,
 ) -> None:
     alvo = f"ItemPatrimonial:{dossie}/conta"
     await gravar(cliente, await _relatorio(dossie, alvo))
     antes = await _apontamentos(cliente, dossie)
 
     with pytest.raises(EvidenciaForaDoDossieError):
-        await gravar(cliente, await _relatorio(dossie, alvo, documentos=documentos, refs=refs))
+        await gravar(
+            cliente,
+            await _relatorio(
+                dossie, alvo, documentos=documentos, refs=refs, ref_documento=ref_documento
+            ),
+        )
 
     depois = await _apontamentos(cliente, dossie)
     assert depois == antes
     assert depois[0]["documentos"] == [HASH_DO_DOSSIE]
     assert f"Documento:{HASH_DE_OUTRO}" not in depois[0]["refs"]
+    assert HASH_DE_OUTRO not in depois[0]["valores_json"]
+
+
+async def test_documento_do_dossie_so_no_valor_e_citado_e_fundamenta(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """O documento citado só num lado da comparação é evidência: entra em refs e vira
+    FUNDAMENTADO_EM, como os de `documentos`."""
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    ref = f"Documento:{HASH_DO_DOSSIE}"
+
+    await gravar(cliente, await _relatorio(dossie, alvo, documentos=(), ref_documento=ref))
+
+    [ap] = await _apontamentos(cliente, dossie)
+    assert ap["documentos"] == [HASH_DO_DOSSIE]
+    assert ref in ap["refs"]
+    assert "Saldo:declarado" in ap["refs"]
 
 
 async def test_pendencia_por_documento_faltante_pode_vir_sem_documento(

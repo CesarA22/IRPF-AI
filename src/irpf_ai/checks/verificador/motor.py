@@ -2,8 +2,9 @@
 
 Para cada `Verificacao` do Grafo 1 aprovada ou proposta e vigente no ano-calendário do
 dossiê, a regra registrada com o mesmo código é avaliada. O motor, e só ele, decide o destino
-de cada achado, pelo status da verificação, pelo das refs do Grafo 1 que o achado cita
-(resolvido aqui, em lote) e pelo `status_grafo1` que a regra informa (relações como EXIGE):
+de cada achado, pelo status da verificação, pelo das refs do Grafo 1 que o achado cita em
+qualquer lugar (`Achado.citacoes`, inclusive os lados dos valores comparados; resolvido aqui,
+em lote) e pelo `status_grafo1` que a regra informa (relações como EXIGE):
 
 - **apontamento**: tudo aprovado. É o que se grava no Grafo 2 e vira pendência para o humano
   confirmar ou descartar;
@@ -29,7 +30,7 @@ from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.checks.verificador import consultas
 from irpf_ai.checks.verificador.contrato import REGRAS, Achado, LeitorGrafo, Regra
 
-VERSAO_MOTOR = "verificador-v0.2"
+VERSAO_MOTOR = "verificador-v0.3"
 PROPOSTO: Literal["proposto"] = "proposto"
 REJEITADO: Literal["rejeitado"] = "rejeitado"
 
@@ -171,7 +172,7 @@ async def rodar(
             alvos.add(achado.alvo)
             achados.append((verificacao, regra, achado))
 
-    citadas = sorted({r for _, _, a in achados for r in refs_normativas((a.alvo, *a.refs))})
+    citadas = sorted({r for _, _, a in achados for r in refs_normativas(a.citacoes)})
     status = await resolver(leitor, citadas, timeout_s) if citadas else {}
 
     destino: dict[str, list[Resultado]] = {
@@ -181,7 +182,7 @@ async def rodar(
         estados = [
             verificacao.status,
             *achado.status_grafo1,
-            *(status.get(r, PROPOSTO) for r in refs_normativas((achado.alvo, *achado.refs))),
+            *(status.get(r, PROPOSTO) for r in refs_normativas(achado.citacoes)),
         ]
         sinal: tuple[str, ...]
         if REJEITADO in estados:

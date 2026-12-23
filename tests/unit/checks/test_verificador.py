@@ -343,3 +343,56 @@ async def test_verificacao_rejeitada_nao_roda_e_vai_para_o_encerramento() -> Non
 
     assert relatorio.verificacoes_rejeitadas == ("V02",)
     assert relatorio.verificacoes == relatorio.apontamentos == ()
+
+
+# --------------------------------------------------------------------------- rodada 2 do Lince
+
+
+def _valor(ref_declarado: str, ref_documento: str) -> ValorComparado:
+    return ValorComparado(
+        campo="saldo",
+        unidade="BRL",
+        declarado=Decimal("10"),
+        no_documento=Decimal("12"),
+        ref_declarado=ref_declarado,
+        ref_documento=ref_documento,
+    )
+
+
+def test_citacoes_juntam_alvo_refs_documentos_e_os_dois_lados_de_cada_valor() -> None:
+    doc_a, doc_b = f"Documento:{'a' * 64}", f"Documento:{'b' * 64}"
+    achado = _achado(
+        situacao="divergente",
+        documentos=(doc_a,),
+        valores=(_valor("TipoDocumento:TD-ESCRITURA", doc_b), _valor("Saldo:x", doc_a)),
+    )
+
+    assert achado.citacoes == (ITEM, "TipoDocumento:TD-ESCRITURA", doc_a, doc_b, "Saldo:x")
+    assert achado.documentos_confrontados == (doc_a, doc_b)
+
+
+@pytest.mark.parametrize(
+    ("status", "destino"),
+    [("proposto", "sinalizados"), ("rejeitado", "rejeitados"), ("aprovado", "apontamentos")],
+)
+@pytest.mark.parametrize("lado", ["ref_declarado", "ref_documento"])
+async def test_ref_normativa_so_na_comparacao_tem_o_status_resolvido(
+    status: str, destino: str, lado: str
+) -> None:
+    """A ref do Grafo 1 citada só num lado do valor comparado passa pela mesma resolução."""
+    refs = {"ref_declarado": "Saldo:x", "ref_documento": "Saldo:y"} | {lado: "TipoDocumento:TD-V"}
+    achado = _achado(situacao="divergente", refs=(), status_grafo1=(), valores=(_valor(**refs),))
+
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]),
+        DOSSIE,
+        regras=_regras(achado),
+        resolver=_resolver({"TipoDocumento:TD-V": status}),
+    )
+
+    resultados = {
+        "apontamentos": relatorio.apontamentos,
+        "sinalizados": relatorio.sinalizados,
+        "rejeitados": relatorio.rejeitados,
+    }
+    assert {k: len(v) for k, v in resultados.items()} == {k: int(k == destino) for k in resultados}

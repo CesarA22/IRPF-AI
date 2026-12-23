@@ -25,6 +25,7 @@ StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
 CODIGO = re.compile(r"V\d{2}")
 # Ref no formato `Label:chave` (ADR 0001 e 0002).
 REF = r"^[A-Z][A-Za-z]+:\S+$"
+_DOC = "Documento:"
 
 
 class _Modelo(BaseModel):
@@ -69,6 +70,21 @@ class Achado(_Modelo):
     refs: tuple[str, ...] = ()  # tudo o que foi citado (TipoDocumento esperado, TipoItem...)
     valores: tuple[ValorComparado, ...] = ()
     status_grafo1: tuple[StatusGrafo1, ...] = ()  # dos elementos do Grafo 1 que a regra usou
+
+    @property
+    def citacoes(self) -> tuple[str, ...]:
+        """TUDO o que o achado cita, sem repetição e em ordem estável: o alvo, as refs, os
+        documentos e os dois lados de cada valor comparado. É a coleção única que o motor usa
+        para o status do Grafo 1 e a gravação, para o pertencimento ao dossiê e as `refs`."""
+        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
+        return tuple(dict.fromkeys((self.alvo, *self.refs, *self.documentos, *lados)))
+
+    @property
+    def documentos_confrontados(self) -> tuple[str, ...]:
+        """Os `Documento:` de `documentos` e os de cada lado dos valores (viram
+        FUNDAMENTADO_EM)."""
+        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
+        return tuple(r for r in dict.fromkeys((*self.documentos, *lados)) if r.startswith(_DOC))
 
     @model_validator(mode="after")
     def _coerente(self) -> "Achado":
