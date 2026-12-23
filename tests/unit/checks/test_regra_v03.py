@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, LiteralString
 
+import pytest
+
 from irpf_ai.checks.verificador.regras.v03 import V03
 
 RELACAO = "r" * 64
@@ -30,9 +32,11 @@ class _Leitor:
         *,
         codigos: tuple[str, ...] = ("0190", "0246", "4600", "6015"),
         status: tuple[str, str] = ("aprovado", "aprovado"),
+        ancora: list[list[str]] | None = None,
     ) -> None:
         self.linha = {
             "codigos": list(codigos),
+            "ancora": [["aprovado", "aprovado"]] if ancora is None else ancora,
             "confrontados": [{"tipo": "TD-DARF", "status": list(status)}],
             "esperados": esperados,
             "recebidos": recebidos,
@@ -119,3 +123,106 @@ async def test_sem_v03_no_grafo_nao_ha_achado() -> None:
             return []
 
     assert await V03().avaliar(_Vazio([], []), "D") == []
+
+
+# ---------------------------------------------------------- rodada 1 do Lince (#156)
+
+
+def _valores(*vs: str, base: str = "esperado") -> list[dict[str, Any]]:
+    f = _esperado if base == "esperado" else _comprovante
+    return [f(n, valor=v) for n, v in enumerate(vs, start=1)]
+
+
+async def test_comprovante_compartilhado_pela_tolerancia_deixa_as_duas_inconclusivas() -> None:
+    # 100,01 é compatível com 100,00 e com 100,02, mas cobre uma só
+    for ordem in (("100.00", "100.02"), ("100.02", "100.00")):
+        achados = await _avaliar(_valores(*ordem), _valores("100.01", base="comprovante"))
+        assert [a.situacao for a in achados] == ["inconclusivo", "inconclusivo"], ordem
+
+
+async def test_tolerancia_nao_e_transitiva() -> None:
+    # 100,02 só é compatível com 100,01: só 100,00 fica pendente, nas duas ordens
+    for ordem in (("100.00", "100.01"), ("100.01", "100.00")):
+        achados = await _avaliar(_valores(*ordem), _valores("100.02", base="comprovante"))
+        assert [(a.situacao, a.alvo) for a in achados] == [
+            ("pendente", f"FatoFiscal:D/documento/rel/linha-0{ordem.index('100.00') + 1}")
+        ], ordem
+
+
+async def test_inconclusivo_cita_so_os_candidatos_restantes() -> None:
+    linhas = [_esperado(1, data="2026-06-10"), _esperado(2, data="2026-06-20"),
+              _esperado(3, data="2026-06-20"), _esperado(4, data="2026-06-30")]  # fmt: skip
+    recebidos = [_comprovante(1, data="2026-06-10"), _comprovante(2, data="2026-06-20")]
+    achados = await _avaliar(linhas, recebidos)
+    assert [a.alvo.rsplit("-", 1)[-1] for a in achados] == ["02", "03", "04"]
+    for a in achados:
+        assert a.situacao == "inconclusivo"
+        assert a.refs == ("FatoFiscal:D/fato/darf-2",)  # o do dia 10 já casou
+        assert a.motivo is not None
+        assert "datas" not in a.motivo
+
+
+@pytest.mark.parametrize(
+    ("ancora", "esperado"),
+    [
+        ([["proposto", "aprovado"]], ("aprovado", "proposto")),
+        ([["aprovado", "proposto"]], ("aprovado", "proposto")),
+        ([], ("aprovado", "proposto")),  # âncora ausente conta como proposta
+    ],
+)
+async def test_ancora_da_relacao_vai_no_status(
+    ancora: list[list[str]], esperado: tuple[str, ...]
+) -> None:
+    (a,) = await _avaliar([_esperado(1)], [], ancora=ancora)
+    assert a.status_grafo1 == esperado
+
+
+@pytest.mark.parametrize("ancora", [[["rejeitado", "aprovado"]], [["aprovado", "rejeitado"]]])
+async def test_ancora_rejeitada_nao_aponta(ancora: list[list[str]]) -> None:
+    assert await _avaliar([_esperado(1)], [], ancora=ancora) == []
+
+
+@pytest.mark.parametrize(
+    ("ancora", "destino"),
+    [
+        ([["aprovado", "aprovado"]], "apontamentos"),
+        ([["proposto", "aprovado"]], "sinalizados"),
+        ([["aprovado", "rejeitado"]], None),
+    ],
+)
+async def test_motor_respeita_a_ancora_da_relacao(
+    ancora: list[list[str]], destino: str | None
+) -> None:
+    from irpf_ai.checks.verificador.motor import rodar
+
+    class _LeitorMotor(_Leitor):
+        async def read(
+            self,
+            cypher: LiteralString,
+            params: Mapping[str, Any] | None = None,
+            *,
+            timeout_s: float | None = None,
+        ) -> list[Any]:
+            if "RETURN d.id AS id" in cypher:
+                return [{"id": "D", "ano_calendario": 2026}]
+            if "MATCH (v:Verificacao" in cypher and "codigos_receita" not in cypher:
+                return [{"codigo": "V03", "nome": "x", "tipo": "completude",
+                         "status": "aprovado", "base_legal": [], "ano_inicio": None,
+                         "ano_fim": None}]  # fmt: skip
+            return [self.linha]
+
+    async def aprovado(_leitor: Any, refs: list[str], _timeout_s: float) -> Mapping[str, str]:
+        return dict.fromkeys(refs, "aprovado")
+
+    relatorio = await rodar(
+        _LeitorMotor([_esperado(1)], [], ancora=ancora),
+        "D",
+        regras={"V03": V03()},
+        resolver=aprovado,
+    )
+    total = len(relatorio.apontamentos) + len(relatorio.sinalizados)
+    if destino is None:
+        assert total == 0  # rejeição nunca vira pendência
+    else:
+        assert len(getattr(relatorio, destino)) == 1
+        assert total == 1
