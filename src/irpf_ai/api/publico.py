@@ -10,15 +10,19 @@ Dois regimes, conforme quem escreveu o texto:
   saem e-mail, telefone, CPF e CNPJ. Pseudônimos e ids pessoais viram apelidos, e as palavras
   que a própria pergunta trouxe fora do vocabulário conhecido (eco de um nome) viram `[nome]`.
   O vocabulário conhecido é o léxico de assunto do título, o do Grafo 1 e o português comum
-  (`nao_nomes.yaml`).
+  (`nao_nomes.yaml`). Dentro de um nome composto da pergunta (depois de "titular", ao lado de
+  uma palavra desconhecida ou em sequência com maiúscula), até palavra do vocabulário é nome:
+  sai da resposta, a não ser que esteja ao lado de outro termo do domínio ("fontes pagadoras").
 
 Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos locais ao
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
 """
 
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -86,27 +90,162 @@ def _normal(palavra: str) -> str:
 
 
 @cache
-def _nao_nomes() -> frozenset[str]:
-    """Vocabulário do Grafo 1 e português comum (`nao_nomes.yaml`), na forma normalizada:
-    nunca conta como eco de nome (senão "quais", "financiamento" ou "barco" viravam [nome])."""
+def _listas() -> dict[str, frozenset[str]]:
+    """As listas de `nao_nomes.yaml` (grafo1, comuns, pistas_de_pessoa), normalizadas."""
     dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
-    return frozenset(_normal(p) for chave in ("grafo1", "comuns") for p in dados[chave].split())
+    chaves = ("grafo1", "comuns", "pistas_de_pessoa")
+    return {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
 
 
-def _ecos_de_nome(perguntas: Iterable[str]) -> set[str]:
-    """Formas normalizadas das palavras das perguntas que não são termo de assunto, código nem
-    vocabulário conhecido (`_nao_nomes`): é o que um nome digitado pelo usuário (em qualquer
-    caixa) vira, se a resposta o repetir. Cada parte de um nome composto conta sozinha."""
+def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
+    """(Grafo 1, português comum)."""
+    listas = _listas()
+    return listas["grafo1"], listas["comuns"]
+
+
+def _nao_nomes() -> frozenset[str]:
+    """Vocabulário que sozinho nunca conta como eco de nome (senão "quais", "financiamento" ou
+    "barco" viravam [nome]). Dentro de um nome composto, conta (`_nomes_na_pergunta`)."""
+    grafo1, comuns = _vocabulario()
+    return grafo1 | comuns
+
+
+_PALAVRAS_DE_UM_NOME = 4
+
+
+@dataclass(frozen=True)
+class _Ecos:
+    """O que a resposta não pode repetir.
+
+    `desconhecidas`: palavras da pergunta fora do vocabulário e do léxico; saem sempre.
+    `do_vocabulario`: palavras do vocabulário que, na pergunta, faziam parte de um nome
+    ("Custódia Fontes"); saem, a não ser que a resposta as use ao lado de outro termo do
+    domínio ("fontes pagadoras").
+    """
+
+    desconhecidas: frozenset[str]
+    do_vocabulario: frozenset[str]
+
+
+def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
+    """Palavras do texto com o número da corrida: palavras separadas só por espaço ficam na
+    mesma corrida; pontuação, número ou marcador entre elas abre outra."""
+    saida: list[tuple[re.Match[str], int]] = []
+    corrida, fim = 0, None
+    for m in _PALAVRA.finditer(texto):
+        if fim is not None and texto[fim : m.start()].strip():
+            corrida += 1
+        saida.append((m, corrida))
+        fim = m.end()
+    return saida
+
+
+def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
+    """Posições das palavras que formam nome composto: as que seguem uma pista de pessoa, as
+    vizinhas de uma palavra desconhecida e as em sequência de 2+ com inicial maiúscula. Só
+    palavras sem dígito e fora do português comum (conectivo, verbo, pronome) entram."""
+    grafo1, comuns = _vocabulario()
+    pistas = _listas()["pistas_de_pessoa"]
+    normais = [_normal(m.group(0)) for m, _ in palavras]
+
+    def pode_ser_nome(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            not any(c.isdigit() for c in palavra)
+            and normais[k] not in comuns
+            and normais[k] not in pistas
+        )
+
+    def desconhecida(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            len(normais[k]) >= 3
+            and normais[k] not in grafo1 | comuns
+            and not termos_de_assunto(palavra)
+        )
+
+    def estender(k: int, passo: int, limite: int) -> set[int]:
+        achadas: set[int] = set()
+        j = k + passo
+        while (
+            0 <= j < len(palavras)
+            and palavras[j][1] == palavras[k][1]
+            and pode_ser_nome(j)
+            and len(achadas) < limite
+        ):
+            achadas.add(j)
+            j += passo
+        return achadas
+
+    no_nome: set[int] = set()
+    for k in range(len(palavras)):
+        if normais[k] in pistas:
+            no_nome |= estender(k, 1, _PALAVRAS_DE_UM_NOME)
+        elif desconhecida(k):
+            no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
+    maiusculas = [
+        k for k in range(len(palavras)) if palavras[k][0].group(0)[0].isupper() and pode_ser_nome(k)
+    ]
+    for a, b in itertools.pairwise(maiusculas):
+        if b == a + 1 and palavras[a][1] == palavras[b][1]:
+            no_nome |= {a, b}
+    return no_nome
+
+
+def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
+    """O que um nome digitado pelo usuário (em qualquer caixa, com ou sem acento) vira, se a
+    resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
+    desconhecidas: set[str] = set()
+    do_vocabulario: set[str] = set()
     conhecidas = _nao_nomes()
-    ecos: set[str] = set()
     for pergunta in perguntas:
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>").
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
-        for palavra in _PALAVRA.findall(limpa):
+        palavras = _corridas(limpa)
+        for k in _nomes_na_pergunta(palavras):
+            palavra = palavras[k][0].group(0)
             normal = _normal(palavra)
-            if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(palavra):
-                ecos.add(normal)
-    return ecos
+            if len(normal) < 3:
+                continue
+            if normal in conhecidas or termos_de_assunto(palavra):
+                do_vocabulario.add(normal)
+            else:
+                desconhecidas.add(normal)
+        for m, _ in palavras:
+            normal = _normal(m.group(0))
+            if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
+                desconhecidas.add(normal)
+    return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
+
+
+def _sem_ecos(texto: str, ecos: _Ecos) -> str:
+    """Troca por [nome] cada eco: a palavra desconhecida sempre; a do vocabulário que formava
+    um nome, a não ser que esteja ao lado de outro termo do domínio na mesma corrida."""
+    grafo1, comuns = _vocabulario()
+    palavras = _corridas(texto)
+    normais = [_normal(m.group(0)) for m, _ in palavras]
+
+    def termo_do_dominio(j: int) -> bool:
+        # "não" e "sem" também estão nos nomes do seed, mas não fazem contexto fiscal.
+        if normais[j] in ecos.do_vocabulario or normais[j] in comuns:
+            return False
+        return normais[j] in grafo1 or bool(termos_de_assunto(palavras[j][0].group(0)))
+
+    def sai(k: int) -> bool:
+        if normais[k] in ecos.desconhecidas:
+            return True
+        if normais[k] not in ecos.do_vocabulario:
+            return False
+        vizinhas = [j for j in (k - 1, k + 1) if 0 <= j < len(palavras)]
+        return not any(palavras[j][1] == palavras[k][1] and termo_do_dominio(j) for j in vizinhas)
+
+    partes: list[str] = []
+    fim = 0
+    for k, (m, _) in enumerate(palavras):
+        if sai(k):
+            partes += [texto[fim : m.start()], "[nome]"]
+            fim = m.end()
+    return "".join(partes) + texto[fim:]
 
 
 def _numero_de_contato(m: re.Match[str]) -> str:
@@ -126,7 +265,7 @@ def _telefone_local(m: re.Match[str]) -> str:
     return "[telefone]"
 
 
-def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> str | None:
+def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: _Ecos) -> str | None:
     """Resposta ou texto de citação, sem contato, documento, pseudônimo nem eco de nome."""
     if texto is None:
         return None
@@ -149,16 +288,12 @@ def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> 
     saida = _TELEFONE.sub("[telefone]", saida)
     saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
     saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    if ecos:
-        saida = _PALAVRA.sub(
-            lambda m: "[nome]" if _normal(m.group(0)) in ecos else m.group(0), saida
-        )
+    if ecos.desconhecidas or ecos.do_vocabulario:
+        saida = _sem_ecos(saida, ecos)
     return saida
 
 
-def _citacao_publica(
-    citacao: dict[str, Any], apelidos: _Apelidos, ecos: set[str]
-) -> dict[str, Any]:
+def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:
     original = str(citacao.get("ref", ""))
     ref = ref_publica(original, apelidos)
     return {
@@ -170,22 +305,33 @@ def _citacao_publica(
     }
 
 
-def pergunta_publica(texto: str) -> tuple[str, bool]:
-    """(versão segura, resumida). Só termos de assunto e códigos; sem nenhum, omitida."""
-    termos = termos_de_assunto(texto)
+def pergunta_publica(texto: str, nomes: frozenset[str] = frozenset()) -> tuple[str, bool]:
+    """(versão segura, resumida). Só termos de assunto e códigos; sem nenhum, omitida. Termo
+    que na conversa fazia parte de um nome ("Custódia Fontes") não entra."""
+    termos = [t for t in termos_de_assunto(texto) if _normal(t) not in nomes]
     if not termos:
         return PERGUNTA_OMITIDA, True
     return "Pergunta sobre " + ", ".join(termos), True
 
 
-def titulo_publico(titulo: str, primeira_pergunta: str | None) -> str:
+def titulo_publico(
+    titulo: str, primeira_pergunta: str | None, nomes: frozenset[str] = frozenset()
+) -> str:
     """O título só sai se passar na validação do título automático (léxico, conectivos,
-    códigos); senão, o título de regra da primeira pergunta."""
-    if (seguro := validar(titulo)) is not None:
+    códigos) e não tiver palavra de um nome da conversa; senão, o título de regra da primeira
+    pergunta, sem as palavras de nome."""
+
+    def sem_nome(texto: str) -> bool:
+        return not any(_normal(p) in nomes for p in _PALAVRA.findall(texto))
+
+    if (seguro := validar(titulo)) is not None and sem_nome(seguro):
         return seguro
     if primeira_pergunta is None:
         return TITULO_VAZIO
-    return titulo_provisorio(primeira_pergunta).texto
+    if sem_nome(provisorio := titulo_provisorio(primeira_pergunta).texto):
+        return provisorio
+    termos = [t for t in termos_de_assunto(primeira_pergunta) if _normal(t) not in nomes]
+    return titulo_provisorio(" ".join(termos)).texto
 
 
 def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
@@ -202,10 +348,11 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
         for achado in _ID_PESSOAL.finditer(linha["conteudo"]):
             apelidos.de(achado.group(1))
     ecos = _ecos_de_nome(perguntas)
+    nomes = ecos.desconhecidas | ecos.do_vocabulario
     mensagens_publicas = []
     for linha in linhas:
         if linha["papel"] == "user":
-            conteudo, resumida = pergunta_publica(linha["conteudo"])
+            conteudo, resumida = pergunta_publica(linha["conteudo"], nomes)
             citacoes: list[dict[str, Any]] = []
         else:
             conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos) or ""
@@ -224,6 +371,6 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             }
         )
     return {
-        "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None),
+        "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None, nomes),
         "mensagens": mensagens_publicas,
     }

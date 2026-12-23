@@ -234,3 +234,59 @@ def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
     )
     assert resposta["conteudo"] == esperado
     assert resposta["citacoes"][0]["texto"] == esperado
+
+
+class _AgenteSobrenome:
+    """Repete o nome da titular, que é todo do vocabulário (rodada 1 do Coruja no #125)."""
+
+    def __init__(self, nome: str) -> None:
+        self.texto = f"A titular {nome} não tem informe das fontes pagadoras do financiamento."
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=self.texto,
+                claims=[
+                    ClaimOut(texto="ok", citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto=self.texto)],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "nome"),
+    [
+        ("Quais informes da titular fulana fontes faltam para o financiamento?", "FULANA FONTES"),
+        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
+    ],
+    ids=["fulana-fontes", "custodia-fontes"],
+)
+def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
+    postgres_isolado: Settings, pergunta: str, nome: str
+) -> None:
+    migrate.upgrade(postgres_isolado)
+    app = create_app(
+        postgres_isolado,
+        answer_agent=_AgenteSobrenome(nome),
+        chat_memory=NoMemory(),
+        chat_audit=NoAudit(),
+    )
+    with TestClient(liberar_sessao(app)) as logado:
+        conversa = logado.post("/v1/chat", json={"question": pergunta}).headers["x-conversation-id"]
+        token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+        publico = _publico(app, logado, token)
+
+    gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+    for texto in (publico.text, str(gravado)):
+        dobrado = texto.casefold()
+        for proibido in ("fulana", "custódia", "custodia"):
+            assert proibido not in dobrado, proibido
+        assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
+    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."
+    resposta = publico.json()["mensagens"][1]
+    assert resposta["conteudo"] == esperado
+    assert resposta["citacoes"][0]["texto"] == esperado

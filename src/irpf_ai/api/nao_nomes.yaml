@@ -5,7 +5,15 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-22.1"
+versao: "2026-12-23.1"
+
+# Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
+# seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
+# de um termo do domínio ("fontes pagadoras" fica).
+pistas_de_pessoa: >-
+  titular contribuinte cliente dependente declarante cônjuge esposa esposo marido mulher
+  companheiro companheira filho filha pai mãe sócio sócia herdeiro herdeira inventariante
+  alimentando alimentanda sr sra senhor senhora dona dr dra
 
 # Vocabulário do Grafo 1: palavras dos nomes de TipoItem, TipoDocumento, SecaoDeclaracao e
 # Verificacao do seed (data/seed/ontologia, que a imagem da api não leva) e as relações do
@@ -47,6 +55,7 @@ comuns: >-
   utilizado aplica aplicam aplicar inclui incluem incluir entra entram entrar recebe recebem
   receber paga pagam pagar pagou vende vendem vender vendeu comprou apresenta apresentam
   apresentar envia enviar enviado entregar entregue considera considerar significa
+  preencha preencher preenche preenchido preenchida preenchimento devido devida devidos devidas
   ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
   elas lhe lhes nele nela neles nelas deste desta destes destas desse dessa disso disto
   daquele daquela nisso nisto qualquer quaisquer mesmo mesma mesmos mesmas próprio própria

@@ -207,3 +207,73 @@ def test_nome_continua_mascarado_ao_lado_de_termos_do_dominio() -> None:
     assert snapshot["mensagens"][1]["conteudo"] == (
         "[nome] [nome] tem empréstimo concedido; [nome] usa barco e financiamento."
     )
+
+
+# Rodada 1 do Coruja no #125: sobrenome que também é termo do domínio ("Fontes") e nome todo
+# do vocabulário ("Custódia Fontes"). Saem como nome; o uso fiscal ("fontes pagadoras") fica.
+SOBRENOMES_DO_DOMINIO = [
+    ("Quais informes da titular fulana fontes faltam para o financiamento?", "Fulana Fontes"),
+    ("quais informes da titular custódia fontes faltam?", "CUSTÓDIA FONTES"),
+    ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
+    ("Quais informes de Custódia Fontes faltam?", "custodia fontes"),
+]
+
+
+@pytest.mark.parametrize(("pergunta", "nome"), SOBRENOMES_DO_DOMINIO)
+def test_nome_composto_do_vocabulario_sai_e_o_termo_fiscal_fica(pergunta: str, nome: str) -> None:
+    resposta = f"A titular {nome} não tem informe das fontes pagadoras do financiamento."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+def test_sobrenome_sozinho_depois_da_pista_de_pessoa_sai() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Quais informes da titular Fontes faltam?"), _assistant("A titular FONTES tem 2 fontes pagadoras.")],
+    )  # fmt: skip
+
+    assert snapshot["mensagens"][1]["conteudo"] == "A titular [nome] tem 2 fontes pagadoras."
+
+
+def test_verbo_da_pergunta_de_um_turno_nao_vira_nome_em_outro() -> None:
+    """Os ecos valem para a conversa inteira: "Preencha" de um turno, na citação de outro."""
+    snapshot = snapshot_publico(
+        "Conversa",
+        [
+            _user("Preencha a declaração do CT-002"),
+            _assistant("Preencha a seção 11.", [{"ref": "a", "label": "Secao", "texto": "Preencha a seção 11."}]),
+            _user("O que fundamenta a V4?"),
+            _assistant("Fundamenta a V4 o dispositivo.", [{"ref": "b", "label": "Verificacao", "texto": "Preencha conforme a V4."}]),
+        ],
+    )  # fmt: skip
+
+    assert "[nome]" not in json.dumps(snapshot, ensure_ascii=False)
+
+
+def test_respostas_gravadas_juntas_numa_conversa_sem_nenhum_nome() -> None:
+    gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
+    linhas = []
+    for pergunta, resultado in gravadas["respostas"].items():
+        linhas += [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
+
+    assert "[nome]" not in json.dumps(snapshot_publico("Conversa", linhas), ensure_ascii=False)
+
+
+def test_termo_do_lexico_que_e_parte_de_nome_sai_do_resumo_e_do_titulo() -> None:
+    """ "custódia" está no léxico de assunto, mas aqui é o nome da titular."""
+    pergunta = "quais informes da titular custodia fontes faltam?"
+    snapshot = snapshot_publico(
+        "Informes custódia", [_user(pergunta), _assistant("A titular Custódia Fontes.")]
+    )
+
+    texto = json.dumps(snapshot, ensure_ascii=False).casefold()
+    assert "custodia" not in texto
+    assert "custódia" not in texto
+    assert snapshot["titulo"] == "Informes faltam"
+    assert snapshot["mensagens"][0]["conteudo"] == "Pergunta sobre informes, faltam"
