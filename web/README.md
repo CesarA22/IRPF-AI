@@ -84,7 +84,7 @@ src/
     login/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
-    chat/              cliente do /v1/chat: leitor do stream, eventos, estado do turno, cache
+    chat/              o chat: leitor do stream, eventos, estado do turno, cache, Conversador
     hooks/
   server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
   styles/theme.css     tokens do design system (fonte única)
@@ -175,6 +175,31 @@ e2e/                   Playwright: fluxos e capturas
       página seguinte grava de novo a ordem com que começou, com a página nova no fim; reler antes
       disso cancelaria a leitura, e a página se perderia.
     - O título que a pessoa deu nunca é trocado, e o definitivo só dá lugar a outro definitivo.
+  - **Conversador (`conversador.ts`).** Guarda os turnos que a aba abriu, fala com a API e mantém o
+    cache em dia. Fica acima das telas (`ProvedorDoChat`): trocar de conversa não interrompe um
+    turno. Cada conversa tem um turno em andamento por vez.
+    - As ações são `enviar`, `parar` (o turno fica na tela como interrompido), `tentarDeNovo` e
+      `descartar`. As telas leem com `useTurnoDaConversa(id)` e `useTurno(turnoId)`.
+    - **O que vai para a API** é a pergunta como a pessoa escreveu. Na tela e no cache fica a versão
+      sem CPF, até a da API chegar.
+    - **Retomada sem duplicar.** Toda nova tentativa manda a mesma conversa e o mesmo `turno_id`.
+      Enquanto a API responde 409 `turno_em_andamento`, o Conversador espera e pede de novo (seis
+      esperas, 20 s ao todo). Se a conexão cai no meio, ele tenta de novo sozinho uma vez. Depois
+      disso o turno fica interrompido, e a decisão é da pessoa.
+    - **Primeira pergunta.** Se o pedido caiu antes dos cabeçalhos, a conversa pode ter sido criada
+      sem o navegador saber. Antes de reenviar, o turno é procurado nas cinco conversas mais
+      recentes. Se for achado, o reenvio vai com o id da conversa e nenhuma outra é criada.
+    - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
+      cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
+    - **Cada tentativa responde por si.** O que uma tentativa desfaz ou relê depende do desfecho
+      dela, mesmo que outra já tenha começado no mesmo turno. Quem escuta os avisos pode parar,
+      descartar ou tentar de novo dentro do próprio aviso, e um ouvinte que lança não prende o
+      turno.
+    - Ao terminar, a lista e a conversa são relidas: a API é a verdade sobre o que o turno deixou.
+      A releitura espera a leitura que estiver em curso, para não cancelar a página que ela traz.
+      Se o turno termina com o título ainda provisório, a lista é relida mais uma vez depois de
+      5 s: a API grava o título definitivo sem avisar quando ele não fica pronto até o final.
+    - Sessão expirada leva ao login. Conversa excluída e pedido inválido não têm nova tentativa.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
