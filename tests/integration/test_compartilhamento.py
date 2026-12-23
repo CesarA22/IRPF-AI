@@ -1,5 +1,6 @@
 """Link público somente leitura de uma conversa (#59, parte 3), contra um Postgres real."""
 
+import re
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -230,7 +231,7 @@ def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
             assert proibido not in dobrado, proibido
     resposta = publico.json()["mensagens"][1]
     esperado = (
-        "O informe de [nome] [nome] foi encontrado. "
+        "O informe de [nome] foi encontrado. "
         "Central: [telefone]. Atendimento: [telefone]. Ano-calendário 2024-2025."
     )
     assert resposta["conteudo"] == esperado
@@ -316,8 +317,10 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
         for proibido in proibidos:
             assert proibido not in dobrado, proibido
         assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
-    # As palavras do nome viram [nome]; o conectivo do nome fica ("[nome] das [nome]").
+    # As palavras do nome viram [nome], e as seguidas juntam num token só (#183); o conectivo do
+    # nome fica ("[nome] das [nome]").
     partes = " ".join(p if _normal(p) in _CONECTIVOS else "[nome]" for p in nome.split())
+    partes = re.sub(r"\[nome\](?: \[nome\])+", "[nome]", partes)
     esperado = f"A titular {partes} não tem informe das fontes pagadoras do financiamento."
     mensagens = publico.json()["mensagens"]
     assert mensagens[1]["conteudo"] == esperado

@@ -124,8 +124,8 @@ def test_eco_de_nome_em_qualquer_caixa_e_sem_acento() -> None:
             ],
         )
         assistente = snapshot["mensagens"][1]
-        assert assistente["conteudo"] == "O informe de [nome] [nome] foi encontrado."
-        assert assistente["citacoes"][0]["texto"] == "O informe de [nome] [nome] foi encontrado."
+        assert assistente["conteudo"] == "O informe de [nome] foi encontrado."
+        assert assistente["citacoes"][0]["texto"] == "O informe de [nome] foi encontrado."
         assert "fulana" not in json.dumps(snapshot, ensure_ascii=False).casefold()
 
 
@@ -227,7 +227,7 @@ def test_nome_continua_mascarado_ao_lado_de_termos_do_dominio() -> None:
     snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
 
     assert snapshot["mensagens"][1]["conteudo"] == (
-        "[nome] [nome] tem empréstimo concedido; [nome] usa barco e financiamento."
+        "[nome] tem empréstimo concedido; [nome] usa barco e financiamento."
     )
 
 
@@ -248,7 +248,7 @@ def test_nome_composto_do_vocabulario_sai_e_o_termo_fiscal_fica(pergunta: str, n
 
     snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
 
-    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."
+    esperado = "A titular [nome] não tem informe das fontes pagadoras do financiamento."
     assistente = snapshot["mensagens"][1]
     assert assistente["conteudo"] == esperado
     assert assistente["citacoes"][0]["texto"] == esperado
@@ -323,7 +323,7 @@ def test_pista_de_pessoa_com_rotulo_abreviacao_ou_aspas(pergunta: str) -> None:
         "Informes custódia", [_user(pergunta), _assistant(resposta, [citacao])]
     )
 
-    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras."
+    esperado = "A titular [nome] não tem informe das fontes pagadoras."
     assistente = snapshot["mensagens"][1]
     assert assistente["conteudo"] == esperado
     assert assistente["citacoes"][0]["texto"] == esperado
@@ -366,19 +366,19 @@ def test_maiuscula_fora_de_expressao_fiscal_continua_nome() -> None:
         [_user("Quais informes de Custódia Fontes faltam?"), _assistant("Custódia Fontes: 2 fontes pagadoras.")],
     )  # fmt: skip
 
-    assert snapshot["mensagens"][1]["conteudo"] == "[nome] [nome]: 2 fontes pagadoras."
+    assert snapshot["mensagens"][1]["conteudo"] == "[nome]: 2 fontes pagadoras."
 
 
 # Achado do Farol no #125: sobrenome que é substantivo comum ("Salas", "Casas", "Seguro").
 SOBRENOMES_COMUNS = [
     ("Quais informes do titular Fulano Salas faltam?", "O titular Fulano Salas tem 2 informes.",
-     "O titular [nome] [nome] tem 2 informes."),
+     "O titular [nome] tem 2 informes."),
     ("Quais informes da titular Beltrana Casas faltam?", "A titular Beltrana Casas tem 2 informes.",
-     "A titular [nome] [nome] tem 2 informes."),
+     "A titular [nome] tem 2 informes."),
     ("Quais informes do sr. Seguro faltam?", "O sr. Seguro tem 2 informes.",
      "O sr. [nome] tem 2 informes."),
     ("Quais informes de Beltrana Salas faltam?", "Beltrana Salas tem 2 informes.",
-     "[nome] [nome] tem 2 informes."),
+     "[nome] tem 2 informes."),
 ]  # fmt: skip
 
 
@@ -479,7 +479,7 @@ def test_uso_comum_das_mesmas_palavras_fica() -> None:
     )  # fmt: skip
 
     assert snapshot["mensagens"][1]["conteudo"] == (
-        "O titular [nome] [nome] tem 2 informes. Duas salas e três casas têm seguro."
+        "O titular [nome] tem 2 informes. Duas salas e três casas têm seguro."
     )
 
 
@@ -495,7 +495,7 @@ def test_lugar_instituicao_e_sigla_ficam_e_empresa_sai() -> None:
     )
 
     assert snapshot["mensagens"][1]["conteudo"] == (
-        "Carteira na [nome] [nome]; sala em Belo Horizonte/MG; Manual da Receita Federal; "
+        "Carteira na [nome]; sala em Belo Horizonte/MG; Manual da Receita Federal; "
         "Todo DARF da relação."
     )
 
@@ -559,7 +559,7 @@ PARTICULAS_DO_FAROL = [
     ("Quais informes do sr. Fulano do Banco faltam?", "O sr. Fulano do Banco tem 2 informes.",
      "O sr. [nome] do [nome] tem 2 informes."),
     ("Quais informes do titular Fulano Casas e Salas faltam?", "O titular Fulano Casas e Salas tem 2 informes.",
-     "O titular [nome] [nome] e [nome] tem 2 informes."),
+     "O titular [nome] e [nome] tem 2 informes."),
     ("Quais informes do titular Fulano de Salas faltam?", "O TITULAR FULANO DE SALAS TEM 2 INFORMES.",
      "O TITULAR [nome] DE [nome] TEM 2 INFORMES."),
     ("quais informes do titular fulano de salas faltam?", "o titular fulano de salas tem 2 informes.",
@@ -588,7 +588,7 @@ DECISOES_DA_RODADA_5 = [
     ("Qual a situação do dossiê de Seguro?", "O dossiê de Seguro tem 2 informes.",
      "O dossiê de [nome] tem 2 informes."),
     ("Quais informes de Custódia Banco faltam?", "Custódia Banco tem 2 informes.",
-     "[nome] [nome] tem 2 informes."),
+     "[nome] tem 2 informes."),
     ("Quanto vou pagar de IR este ano?", "O IR do ano depende do ajuste.",
      "O IR do ano depende do ajuste."),
 ]  # fmt: skip
@@ -639,3 +639,30 @@ def test_inicio_de_frase_e_expressao_exata(pergunta: str, resposta: str, esperad
     assistente = snapshot["mensagens"][1]
     assert assistente["conteudo"] == esperado
     assert assistente["citacoes"][0]["texto"] == esperado
+
+
+# ---------------------------------------- nome composto num token só (#183)
+
+
+@pytest.mark.parametrize(
+    ("nome", "esperado"),
+    [
+        ("Maria Clara Souza", "A titular [nome] tem 2 informes."),
+        ("Ana Beatriz Moura Lima", "A titular [nome] tem 2 informes."),
+        # o conectivo separa: os tokens só se juntam quando o que os separa é espaço
+        ("Joana da Silveira", "A titular [nome] da [nome] tem 2 informes."),
+    ],
+)
+def test_partes_seguidas_do_nome_viram_um_token_e_nenhuma_fica_em_claro(
+    nome: str, esperado: str
+) -> None:
+    pergunta = f"Quais informes da titular {nome} faltam?"
+    resposta = f"A titular {nome} tem 2 informes."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    conteudo = snapshot["mensagens"][1]["conteudo"]
+    assert conteudo == esperado
+    for parte in nome.split():
+        if parte != "da":
+            assert parte not in json.dumps(snapshot, ensure_ascii=False)
