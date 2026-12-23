@@ -82,6 +82,41 @@ test.describe("saúde", () => {
   });
 });
 
+test.describe("cursor", () => {
+  test("o que responde ao clique mostra a mão, e o desabilitado mostra que não responde", async ({
+    page,
+  }) => {
+    await fixarRelogio(page);
+    await page.goto("/login");
+    // Depois de a página ficar interativa, o botão do formulário está habilitado.
+    await expect(page.getByRole("button", { name: "Entrar" })).toHaveCSS("cursor", "pointer");
+
+    await entrar(page);
+    const enviar = page.getByRole("button", { name: "Enviar pergunta" });
+    await expect(enviar).toBeDisabled();
+    await expect(enviar).toHaveCSS("cursor", "not-allowed");
+    // O desabilitado recebe o ponteiro: sem isso, o cursor que aparece é o do que está atrás dele.
+    await expect(enviar).not.toHaveCSS("pointer-events", "none");
+
+    const exemplo = page.getByRole("button", { name: "Que documentos são exigidos para um imóvel?" });
+    await expect(exemplo).toHaveCSS("cursor", "pointer");
+    await exemplo.click();
+    await expect(enviar).toBeEnabled();
+    await expect(enviar).toHaveCSS("cursor", "pointer");
+
+    await expect(page.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toHaveCSS(
+      "cursor",
+      "pointer",
+    );
+    await expect(page.getByRole("button", { name: "Recolher barra lateral" })).toHaveCSS("cursor", "pointer");
+    // Texto que não é clicável segue com o cursor de texto ou o padrão.
+    await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).not.toHaveCSS(
+      "cursor",
+      "pointer",
+    );
+  });
+});
+
 test.describe("sessão", () => {
   test("sem sessão, o app leva ao login", async ({ page }) => {
     await page.goto(`/conversas/${ID_DEMO}`);
