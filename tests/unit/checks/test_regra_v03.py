@@ -374,3 +374,33 @@ async def test_conferir_acima_do_limite_tambem_cita_quem_cobre() -> None:
     a = await _conferir(linhas, comprovantes)
     assert {c.desfecho for c in a.linhas} == {"coberta"}
     assert all(len(c.comprovantes) == 1 for c in a.linhas)
+
+
+async def test_ambiguidade_do_redarf_tem_texto_neutro_nos_dois_sentidos() -> None:
+    # revisão do Coruja (#190, item 4): 1 linha e 2 candidatos REDARF (nenhum bate no código),
+    # e 2 linhas para 1 candidato. A V03 se abstém sem afirmar o que confere.
+    um_dois = await _avaliar(
+        [_esperado(1, codigo="0246")], [_comprovante(1), _comprovante(2, codigo="4600")]
+    )
+    dois_um = await _avaliar(
+        [_esperado(1, codigo="0246"), _esperado(2, codigo="4600")], [_comprovante(1)]
+    )
+    for achados in (um_dois, dois_um):
+        assert achados
+        for a in achados:
+            assert a.situacao == "inconclusivo"
+            assert "código, período e valor" not in a.explicacao
+            assert "faltam" not in (a.motivo or "")
+
+
+def test_versao_da_v03_muda_com_o_redarf() -> None:
+    assert V03.versao == "v03-0.4"  # contrato.py: a versão muda quando muda o que aponta
+
+
+def test_checklist_nao_promete_apontamento_da_v10() -> None:
+    from irpf_ai.agents.orquestrador import checklist
+
+    situacao, motivo = checklist.DESFECHO_V03["redarf"]
+    assert situacao == "recebido"
+    assert motivo is not None
+    assert "aponta" not in motivo

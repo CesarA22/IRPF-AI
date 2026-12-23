@@ -216,10 +216,13 @@ DESFECHO_V03: Mapping[str, tuple[Situacao, str | None]] = {
     "ambigua": ("a_conferir", "há comprovante compatível, mas não se sabe de qual linha é"),
     "sem_valor": ("a_conferir", "linha da relação sem valor total legível"),
     "fora_da_v03": ("a_conferir", "código de receita fora dos códigos da V03"),
-    # o comprovante é do mesmo pagamento (valor e data), com outro código ou período: veio
+    # o comprovante é do mesmo pagamento (valor e data), com outro código ou período: veio. Só
+    # a diferença é descrita; se ela vira apontamento é decisão do motor (o vínculo da V10 pode
+    # estar proposto ou rejeitado)
     "redarf": (
         "recebido",
-        "comprovante com código ou período diferente do da relação: a V10 aponta",
+        "comprovante do mesmo pagamento (valor e data) com código ou período diferente do da"
+        " relação",
     ),
 }
 V01_SEM_AVALIACAO = "a V01 não avalia as fontes: rejeitada no Grafo 1 (ou um vínculo dela)"

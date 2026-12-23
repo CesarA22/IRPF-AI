@@ -146,7 +146,7 @@ async def conferir(leitor: LeitorGrafo, dossie: str) -> Avaliacao | None:
 @registrar
 class V03:
     codigo: ClassVar[str] = "V03"
-    versao: ClassVar[str] = "v03-0.3"
+    versao: ClassVar[str] = "v03-0.4"  # 0.4: estágio REDARF (a linha 'redarf' é da V10)
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         avaliacao = await conferir(leitor, dossie)
@@ -194,14 +194,15 @@ class V03:
         comum["documentos"] = tuple(sorted({*comum["documentos"], *docs}))
         return Achado(
             situacao="inconclusivo",
+            # neutro de propósito: vale para o casamento por código e período e para o do
+            # mesmo pagamento com outro código ou período (REDARF), sem afirmar o que bate
             motivo=(
-                "comprovantes compatíveis não bastam para todas as linhas e nada decide qual"
-                " linha cada um cobre: casar seria chute"
+                "há mais de um casamento possível entre as linhas e os comprovantes, e nada"
+                " decide qual: casar seria chute"
             ),
             explicacao=(
                 f"DARF da relação do e-CAC (código {linha.codigo}, período {linha.periodo}):"
-                " há comprovante compatível em código, período e valor, mas não dá para saber"
-                " de qual linha ele é."
+                " há comprovante que pode ser o desta linha, mas não dá para decidir qual é."
             ),
             refs=tuple(f"FatoFiscal:{c.id}" for c in candidatos),
             **comum,

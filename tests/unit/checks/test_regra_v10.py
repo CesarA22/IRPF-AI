@@ -92,3 +92,40 @@ async def test_ancora_rejeitada_ou_sem_tipo_nao_aponta() -> None:
     assert await _v10([_esperado(1)], [atrasado], ancora=[["rejeitado", "aprovado"]]) == []
     (a,) = await _v10([_esperado(1)], [atrasado], ancora=[])  # ausente: proposto (sinaliza)
     assert "proposto" in a.status_grafo1
+
+
+async def test_segunda_via_com_o_mesmo_numero_nao_e_duplicidade() -> None:
+    # revisão do Coruja (#190, item 1): a mesma guia em duas relações (segunda via), com dois
+    # comprovantes, é UM pagamento; dois números distintos continuam sendo duplicidade
+    numero = "11.22.33333.4444444-5"
+    linhas = [_esperado(1, numero=numero),
+              _esperado(2, numero=numero, relacao="s" * 64)]  # fmt: skip
+    comps = [_comprovante(1), _comprovante(2)]
+    assert await _v10(linhas, comps) == []
+    outra = [_esperado(1, numero=numero), _esperado(2, numero="99.88.77777.6666666-5")]
+    assert {a.situacao for a in await _v10(outra, comps)} == {"divergente"}
+
+
+async def test_duplicidade_cita_a_relacao_de_onde_saiu_a_irma() -> None:
+    # item 2: guias de números distintos em duas relações; FUNDAMENTADO_EM cita as duas
+    segunda = "s" * 64
+    linhas = [_esperado(1, numero="1"), _esperado(2, numero="2", relacao=segunda)]
+    (a, b) = await _v10(linhas, [_comprovante(1), _comprovante(2)])
+    for achado in (a, b):
+        assert {f"Documento:{RELACAO}", f"Documento:{segunda}"} <= set(achado.documentos)
+        assert len(achado.documentos) == len(set(achado.documentos))
+
+
+async def test_atraso_so_com_todas_as_alternativas_comprovadas() -> None:
+    # item 3: dois comprovantes igualmente possíveis, um sem vencimento e o outro vencido
+    sem_venc, vencido = _comprovante(1), _comprovante(2, vencimento="2026-06-01")
+    (a,) = await _v10([_esperado(1)], [sem_venc, vencido])
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_ATRASO)
+    (a,) = await _v10([_esperado(1)], [vencido, sem_venc])  # a ordem não muda nada
+    assert a.situacao == "inconclusivo"
+    # com uma duplicidade comprovada, ela basta, sem atribuir atraso nem data
+    linhas = [_esperado(1, numero="1"), _esperado(2, numero="2", data="2026-06-30")]
+    for achado in await _v10(linhas, [sem_venc, vencido]):
+        assert "duplicidade" in achado.explicacao
+        assert "vencimento" not in achado.explicacao
+        assert "None" not in achado.explicacao

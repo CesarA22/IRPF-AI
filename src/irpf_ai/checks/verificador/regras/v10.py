@@ -69,8 +69,18 @@ def _brl(v: Decimal | None) -> str:
     )
 
 
+def _mesma_guia(a: Linha, b: Linha) -> bool:
+    """Duas linhas com o mesmo número de arrecadação são a mesma guia (segunda via ou outra
+    relação), não um pagamento em duplicidade (ADR 0010)."""
+    return a.numero is not None and a.numero == b.numero
+
+
 def _problemas(c: Casado, irmas: list[Casado]) -> tuple[list[str], bool]:
-    """As causas (frases montadas em código) e se o atraso ficou indeciso."""
+    """As causas (frases montadas em código) e se o atraso ficou indeciso.
+
+    Atraso só é afirmado se TODOS os comprovantes que podem ser o da linha o comprovam; se um
+    indica atraso e outro não permite decidir (ou confere), é indeciso. A data só é citada
+    quando a evidência é uma só (o mesmo pagamento e o mesmo vencimento em todos)."""
     x, partes = c.linha, []
     if irmas:
         partes.append(
@@ -85,21 +95,24 @@ def _problemas(c: Casado, irmas: list[Casado]) -> tuple[list[str], bool]:
             partes.append(
                 f"período de apuração divergente: relação {x.periodo}, comprovante {comp.periodo}"
             )
-    atrasos = [a for a in (_atraso(x, comp) for comp in c.comprovantes) if a is not None]
-    indeciso = bool(atrasos) and any(atrasos) and not all(atrasos)
-    if atrasos and all(atrasos):
-        comp = c.comprovantes[0]
-        partes.append(
-            f"pagamento depois do vencimento: pago em {x.data or comp.data}, vencimento em"
-            f" {comp.vencimento}"
-        )
+    atrasos = [_atraso(x, comp) for comp in c.comprovantes]
+    indeciso = any(a is True for a in atrasos) and not all(a is True for a in atrasos)
+    if atrasos and all(a is True for a in atrasos):
+        datas = {(x.data or comp.data, comp.vencimento) for comp in c.comprovantes}
+        if len(datas) == 1:
+            ((pago, vencimento),) = datas
+            partes.append(
+                f"pagamento depois do vencimento: pago em {pago}, vencimento em {vencimento}"
+            )
+        else:
+            partes.append("pagamento depois do vencimento em todos os comprovantes possíveis")
     return partes, indeciso
 
 
 @registrar
 class V10:
     codigo: ClassVar[str] = "V10"
-    versao: ClassVar[str] = "v10-0.1"
+    versao: ClassVar[str] = "v10-0.1"  # primeira versão (a revisão do #190 entra antes do merge)
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(
@@ -139,9 +152,9 @@ class V10:
             if c.desfecho not in ("coberta", "redarf") or c.linha.valor is None:
                 continue  # sem comprovante, ambígua ou sem valor: é da V03
             chave = (c.linha.codigo, c.linha.periodo, c.linha.valor)
-            irmas = [y for y in grupos[chave] if y is not c]
+            irmas = [y for y in grupos[chave] if y is not c and not _mesma_guia(y.linha, c.linha)]
             partes, indeciso = _problemas(c, irmas)
-            if partes:
+            if partes:  # o atraso indeciso nunca é causa: a duplicidade comprovada basta
                 achados.append(self._achado(c, irmas, partes, tuple(tipos), status))
             elif indeciso:
                 achados.append(self._inconclusivo(c, tuple(tipos), status))
@@ -149,9 +162,13 @@ class V10:
 
     @staticmethod
     def _comum(
-        c: Casado, tipos: tuple[str, ...], status: tuple[StatusGrafo1, ...]
-    ) -> dict[str, Any]:
+        c: Casado, tipos: tuple[str, ...], status: tuple[StatusGrafo1, ...],
+        irmas: list[Casado] | None = None,
+    ) -> dict[str, Any]:  # fmt: skip
+        """Documentos citados (viram FUNDAMENTADO_EM): a relação da linha, os comprovantes e,
+        na duplicidade, a relação de cada linha irmã, sem repetição."""
         hashes = {c.linha.documento, *(x.documento for x in c.comprovantes)}
+        hashes |= {y.linha.documento for y in irmas or []}
         return {
             "verificacao": "V10",
             "alvo": f"FatoFiscal:{c.linha.id}",
@@ -187,7 +204,7 @@ class V10:
                 *(f"FatoFiscal:{y.linha.id}" for y in irmas),
             ),
             valores=valores,
-            **self._comum(c, tipos, status),
+            **self._comum(c, tipos, status, irmas),
         )
 
     def _inconclusivo(
