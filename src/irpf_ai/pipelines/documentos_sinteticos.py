@@ -469,6 +469,50 @@ def recibo(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -
 
 # ------------------------------------------------------------- consultas do e-CAC (#132)
 
+COLUNAS_FONTES = ("rendimento", "irrf", "decimo_terceiro", "irrf_decimo_terceiro")
+
+
+def pagina_fontes(
+    ano: int,
+    rotulo: str,
+    cpf: str,
+    linhas: list[tuple[str, tuple[Decimal, ...]]],
+    totais: tuple[Decimal, ...] | None = None,
+) -> list[str]:
+    """Página do relatório de fontes pagadoras: ``linhas`` = (CNPJ, 4 valores) em ordem."""
+    soma = tuple(sum((v[i] for _, v in linhas), Decimal(0)) for i in range(4))
+    return [
+        "Receita Federal do Brasil - e-CAC",
+        "RENDIMENTOS INFORMADOS POR FONTES PAGADORAS",
+        f"Ano-calendário: {ano}",
+        f"Beneficiário: {rotulo} CPF {_fmt_cpf(cpf)}",
+        "Linha CNPJ da fonte pagadora Rendimento tributável IRRF 13º salário IRRF sobre o 13º",
+        *(f"{k:02d} {_fmt_cnpj(cnpj)} " + " ".join(brl(v) for v in valores)
+          for k, (cnpj, valores) in enumerate(linhas, start=1)),
+        "Total " + " ".join(brl(v) for v in (totais or soma)),
+    ]  # fmt: skip
+
+
+def pagina_darfs(
+    ano: int,
+    rotulo: str,
+    cpf: str,
+    linhas: list[tuple[str, str, date, date, Decimal]],
+    total: Decimal | None = None,
+) -> list[str]:
+    """Página da relação de DARFs: ``linhas`` = (número, código, período, pago, valor)."""
+    soma = sum((v for *_, v in linhas), Decimal(0))
+    return [
+        "Receita Federal do Brasil - e-CAC",
+        "RELAÇÃO DE PAGAMENTOS - DOCUMENTOS DE ARRECADAÇÃO",
+        f"Contribuinte: {rotulo} CPF {_fmt_cpf(cpf)}",
+        f"Período de arrecadação: 01/01/{ano} a 31/12/{ano}",
+        "Linha Número do documento Código Período de apuração Arrecadação Valor total",
+        *(f"{k:02d} {numero} {codigo} {d(periodo)} {d(pago)} {brl(valor)}"
+          for k, (numero, codigo, periodo, pago, valor) in enumerate(linhas, start=1)),
+        f"Total {brl(total if total is not None else soma)}",
+    ]  # fmt: skip
+
 
 def relatorio_fontes(
     rng: random.Random, i: int, ano: int, armadilha: str | None = None

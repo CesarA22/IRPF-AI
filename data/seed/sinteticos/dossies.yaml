@@ -200,7 +200,7 @@ dossies:
         documentos: [TD-EXTRATO-BANCARIO]
     fatos:
       - {chave: alugueis-lisboa, natureza: rendimento_tributavel_pf_exterior, valor: 98400.00, documentos: [TD-COMPROVANTE-CARNE-LEAO]}
-      - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, data_pagamento: 2026-12-30, documentos: [TD-DARF]}
+      - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, periodo: "2026-11", data_pagamento: 2026-12-30, documentos: [TD-DARF]}
       - {chave: doacao-quotas, natureza: doacao_efetuada, valor: 150000.00, data_pagamento: 2026-04-10, contraparte: eduardo, documentos: [TD-INSTRUMENTO-DOACAO, TD-ITCMD-GARE]}
 
   # Filho da CT-004: recebeu as quotas doadas.

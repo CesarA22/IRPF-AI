@@ -203,6 +203,14 @@ def _parser() -> argparse.ArgumentParser:
     lx.add_argument("--knowledge-dir", default=os.environ.get("KNOWLEDGE_DIR"))
     lx.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
 
+    ec = sub.add_parser(
+        "ecac-sinteticos",
+        parents=[comum],
+        help="consultas SINTÉTICAS do e-CAC dos SINT-CT e gabarito do Verificador (#132)",
+    )
+    ec.add_argument("--carregar", action="store_true", help="executa no Neo4j do --env")
+    ec.add_argument("--gabarito", type=Path, default=None, help="padrão: data/seed/sinteticos/")
+
     ea = sub.add_parser(
         "extrator-avaliar",
         parents=[comum],
@@ -404,6 +412,36 @@ def _carregar_declaracao(
     }
     if args.carregar:
         saida["resultado"] = executar_no_railway(plano, args.env)
+        saida["carregado"] = True
+    return saida
+
+
+def _etapa_ecac_sinteticos(args: argparse.Namespace) -> dict[str, Any]:
+    """Consultas do e-CAC dos SINT-CT pelo caminho do Extrator (ADR 0010). O gabarito não
+    depende da chave; os planos, sim (pseudônimos do ambiente)."""
+    from irpf_ai.core.security import pseudonimizar_texto
+    from irpf_ai.pipelines import ecac_sinteticos as ecac
+
+    if args.carregar and args.env == "production":
+        raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
+    spec, casos = carregar_spec(SPEC_PADRAO), ecac.carregar_ecac()
+    consultas = ecac.gerar_consultas(spec, casos)
+    destino = args.gabarito or ecac.GABARITO_ECAC
+    destino.write_text(
+        ecac.gabarito_yaml(ecac.gabarito(consultas, casos)), encoding="utf-8", newline="\n"
+    )
+    saida: dict[str, Any] = {"consultas": len(consultas), "gabarito": str(destino),
+                             "carregado": False}  # fmt: skip
+    if args.carregar:
+        chave = _pseudonimizador(args.env)
+        settings = get_settings()
+        planos, feitas = ecac.planos_ecac(
+            spec, casos, args.env,
+            pseudonimizar_texto=lambda t: pseudonimizar_texto(t, settings.pseudonimo_key),
+            pseudonimizar_cpf=chave,
+        )  # fmt: skip
+        saida["extracoes"] = dict(Counter(ext.status for _, ext, _ in feitas))
+        saida["cargas"] = [executar_no_railway(p, args.env)["contadores"] for p in planos]
         saida["carregado"] = True
     return saida
 
@@ -743,6 +781,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "declaracoes": _etapa_declaracoes,
         "legislacao": _etapa_legislacao,
         "extrator-avaliar": _etapa_extrator_avaliar,
+        "ecac-sinteticos": _etapa_ecac_sinteticos,
     }
     resultado = etapas[args.etapa](args)
     if not resultado:  # --resumo já escreveu o texto
