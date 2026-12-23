@@ -73,6 +73,14 @@ class DivergenciaFonte(_Modelo):
     nota: str
 
 
+class FonteOmitida(_Modelo):
+    """Fato recebido (informe da fonte) que o relatório do e-CAC NÃO traz."""
+
+    dossie: str
+    fato: str
+    nota: str
+
+
 class DarfExtra(_Modelo):
     dossie: str
     codigo: str
@@ -99,6 +107,7 @@ class _Fontes(_Modelo):
     extras: list[FonteExtra] = []
     em_revisao: list[FonteExtra] = []
     divergencias: list[DivergenciaFonte] = []
+    omitidas: list[FonteOmitida] = []
 
 
 class _Darfs(_Modelo):
@@ -151,7 +160,17 @@ def _consultas_do_dossie(spec: Spec, ecac: EcacSpec, d: DossieSpec) -> list[Cons
     # ---- relatório de fontes pagadoras
     fontes: dict[str, list[Decimal]] = {}
     origem: dict[str, list[str]] = {}
+    omitidas = [o for o in ecac.fontes.omitidas if o.dossie == d.id]
+    for o in omitidas:
+        f = next((x for x in d.fatos if x.chave == o.fato), None)
+        recebido = f is not None and any(
+            doc.tipo == "TD-INFORME-RENDIMENTOS-PJ" and not doc.suprimido for doc in f.documentos
+        )
+        if f is None or f.natureza != "rendimento_tributavel_pj" or not recebido:
+            raise ValueError(f"{d.id}: omitida {o.fato} não é rendimento PJ com informe recebido")
     for f in d.fatos:
+        if any(o.fato == f.chave for o in omitidas):
+            continue  # o relatório não traz esta fonte; o informe dela chega mesmo assim
         if f.natureza == "rendimento_tributavel_pj" and f.contraparte in spec.pessoas_juridicas:
             soma = fontes.setdefault(f.contraparte, [_ZERO, _ZERO])
             div = next((x for x in ecac.fontes.divergencias
@@ -181,7 +200,12 @@ def _consultas_do_dossie(spec: Spec, ecac: EcacSpec, d: DossieSpec) -> list[Cons
         c = Consulta(_did(d), d.titular, doc)
         for n, chave in enumerate(chaves, start=1):
             c.casos += _casos_fonte(ecac, d, chave, n, origem.get(chave, []))
+        for o in omitidas:  # alvo no fato RECEBIDO: não há linha esperada para ele
+            c.casos.append({"alvo": f"FatoFiscal:{_did(d)}/fato/{o.fato}", "verificacao": "V08",
+                            "situacao": "divergente", "nota": o.nota})  # fmt: skip
         consultas.append(c)
+    elif omitidas:
+        raise ValueError(f"{d.id}: fonte omitida sem relatório (sem esperado não há caso)")
     for revisao in [e for e in ecac.fontes.em_revisao if e.dossie == d.id]:
         consultas.append(_informe_em_revisao(spec, d, revisao))
     # ---- relação de DARFs
@@ -279,7 +303,8 @@ def gabarito(consultas: list[Consulta], ecac: EcacSpec) -> dict[str, Any]:
         for caso in c.casos:
             item: dict[str, Any] = {
                 "dossie": c.dossie, "verificacao": caso["verificacao"],
-                "situacao": caso["situacao"], "alvo": c.alvo(caso["linha"]),
+                "situacao": caso["situacao"],
+                "alvo": caso.get("alvo") or c.alvo(caso["linha"]),
                 "documento": f"Documento:{c.hash}",
             }  # fmt: skip
             item |= {k: caso[k] for k in ("recebido", "mesmo_caso_de") if k in caso}
@@ -291,7 +316,8 @@ def gabarito_yaml(g: dict[str, Any]) -> str:
     cabecalho = (
         "# GERADO por `pipelines ecac-sinteticos` a partir de ecac.yaml e dossies.yaml. Não\n"
         "# edite à mão. Casos do e-CAC para o Verificador (#132, ADR 0010): alvo = o fato\n"
-        "# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido.\n"
+        "# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido. Fonte\n"
+        "# ausente do relatório: não há esperado, o alvo é o fato recebido.\n"
     )
     return cabecalho + yaml.safe_dump(g, allow_unicode=True, sort_keys=False, width=100)
 

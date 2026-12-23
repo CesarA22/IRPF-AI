@@ -46,9 +46,9 @@ Para isso, o Grafo 2 precisa do que a Receita "espera" ver, separado do que foi 
 5. **Sintéticos.** O gerador (`pipelines/documentos_sinteticos`) traz os dois relatórios com gabarito por linha e armadilhas, medidos pelo `extrator-avaliar`. Por enquanto, eles ficam fora do conjunto do Classificador (`secoes = None`).
    - A carga sintética (`pipelines ecac-sinteticos`, `pipelines/ecac_sinteticos.py`) gera o relatório de fontes e a relação de DARFs de cada SINT-CT a partir dos fatos de `dossies.yaml` e dos casos de `ecac.yaml`. O caminho é o da ingestão: PDF determinístico, texto pseudonimizado com a chave do ambiente, `extrair` e `plano_extracao`. O Grafo 2 fica igual ao que o worker gravaria, e a medição do Verificador roda offline, no CI.
    - Os `:Documento` levam `carga = 'ecac-sintetico'`, para a recarga do #11 não os apagar. Os fatos são do Extrator.
-   - `gabarito_ecac.yaml` é gerado e não depende da chave. Cada caso traz o alvo (o fato esperado), a situação e, quando há, o recebido (o fato do #11). São 8 casos:
+   - `gabarito_ecac.yaml` é gerado e não depende da chave. Cada caso traz o alvo (o fato esperado), a situação e, quando há, o recebido (o fato do #11). Quando a fonte não aparece no relatório, não há esperado, e o alvo é o próprio fato recebido. São 9 casos (`versao_ecac: 2`):
      - V01: 2 pendentes, um deles o mesmo caso da supressão freela-vertice do `gabarito.yaml` (marcado em `mesmo_caso_de`), e 1 inconclusivo, o informe da fonte em revisão por OCR;
-     - V08: 1 divergente (IRRF);
+     - V08: 2 divergentes, o IRRF do CT-003 e o informe do CT-005 (`salario-vertice`) de uma fonte que o relatório não traz (`fontes.omitidas`; combinado com o Forja, a regra só vale quando o dossiê tem relatório ok do ano);
      - V03: 2 pendentes (DARF sem comprovante e a segunda guia de um DARF duplicado) e 2 inconclusivos (duas linhas iguais e um só comprovante).
    - Para a V03 casar pelo período, o fato `carne-leao` do CT-004 ganhou `periodo: "2026-11"` em `dossies.yaml`, e a versão da carga do #11 muda.
 
