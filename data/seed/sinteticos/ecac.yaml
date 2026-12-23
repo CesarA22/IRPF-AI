@@ -1,0 +1,35 @@
+# Consultas SINTÉTICAS do e-CAC para os dossiês de dossies.yaml (#132, ADR 0010): o relatório
+# de fontes pagadoras e a relação de DARFs de cada titular, derivados dos fatos do dossiê, com
+# casos controlados para o Verificador. Nada aqui é dado real; CPF e CNPJ saem da chave, em
+# memória. O gabarito gerado (gabarito_ecac.yaml) traz cada caso com o alvo e a situação.
+#
+# Sem caso: cada fato rendimento_tributavel_pj com contraparte vira uma linha do relatório
+# (a mesma fonte é somada) e cada imposto_pago_darf de código da V03 vira uma linha da relação,
+# com o comprovante do dossiê.
+versao: 1
+fontes:
+  # V01 pendente: fonte no relatório sem informe recebido.
+  extras:
+    - {dossie: CT-002, contraparte: omega, valor: 12000.00, imposto: 180.00,
+       nota: "fonte no relatório do e-CAC sem informe recebido"}
+  # V01 inconclusivo: o informe da fonte chega, mas ilegível (a extração fica em revisão).
+  em_revisao:
+    - {dossie: CT-005, contraparte: omega, valor: 8000.00, imposto: 120.00,
+       nota: "informe recebido, mas ilegível: extração em revisão"}
+  # V08 divergente: o relatório traz outro valor que o informe recebido.
+  divergencias:
+    - {dossie: CT-003, fato: salario-lumen, imposto: 34900.00,
+       nota: "IRRF do relatório do e-CAC diferente do informe"}
+darfs:
+  # V03 pendente: DARF pago sem comprovante recebido.
+  extras:
+    - {dossie: CT-001, codigo: "0190", periodo: "2026-05", valor: 1830.00,
+       data_pagamento: 2026-06-30, nota: "DARF da relação sem comprovante"}
+  # V03 pendente: pago duas vezes em datas diferentes; a outra guia não tem comprovante.
+  duplicados:
+    - {dossie: CT-008, fato: darf-renda-variavel, data_pagamento: 2026-04-10,
+       nota: "DARF pago em duplicidade: a segunda guia sem comprovante"}
+  # V03 inconclusivo: duas linhas iguais (inclusive a data) e um comprovante só.
+  identicos:
+    - {dossie: CT-004, fato: carne-leao,
+       nota: "duas linhas iguais na relação e um comprovante: não dá para casar"}
