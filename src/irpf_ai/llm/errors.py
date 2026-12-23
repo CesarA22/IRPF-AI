@@ -48,3 +48,15 @@ class LLMRefusalError(LLMError):
 
 class LLMSchemaError(LLMError):
     """A resposta não veio no schema pedido (incompleta ou inválida)."""
+
+
+class LLMEmbeddingDimensionError(LLMSchemaError):
+    """Lote de embeddings com quantidade, índices ou dimensão inesperados (critério da #10). Só
+    números, nunca texto: o lote do provedor (1, 2, ...), a dimensão esperada e as recebidas."""
+
+    def __init__(self, *, lote: int, esperado: int, recebido: tuple[int, ...]) -> None:
+        self.lote, self.esperado, self.recebido = lote, esperado, recebido
+        super().__init__(
+            f"lote {lote} do provedor com embeddings de dimensão {list(recebido)}, esperado"
+            f" {esperado} (ou índices e quantidade inesperados)"
+        )
