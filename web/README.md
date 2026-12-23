@@ -53,6 +53,11 @@ O `e2e` e as `capturas` usam o build de produção: rode `pnpm build` antes. Na 
 navegador com `pnpm exec playwright install chromium`. As capturas saem em `.capturas/`, ou na pasta
 indicada em `CAPTURAS_DIR`.
 
+O `e2e` sobe a API de mock e o app em portas livres, escolhidas a cada execução, e nunca reaproveita
+um servidor que já estava no ar: duas execuções na mesma máquina (em worktrees diferentes) não se
+cruzam, e um serviço de outro projeto numa porta comum não atrapalha. Para fixar as portas, use
+`E2E_PORTA_WEB` e `E2E_PORTA_MOCK`; se a porta fixada estiver ocupada, a execução falha logo.
+
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
 
 ## Deploy
