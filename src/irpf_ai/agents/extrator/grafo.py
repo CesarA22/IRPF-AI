@@ -341,7 +341,7 @@ def mapear(
             no = _saldo(ext, s, base, documento, membros)
             nos.append(no)
             ref = ("Saldo", str(no.chave))
-            usados = [(n, ext.campos[n]) for n in s.campos if n in ext.campos]
+            usados = [(pub, ext.campos[n]) for pub, n in s.campos if n in ext.campos]
             rels.append(Rel("EXTRAIDO_DE", ref, ("Documento", documento), _proveniencia(usados)))
             if s.item is not None:
                 rels.append(Rel("TEM_SALDO", ("ItemPatrimonial", s.item), ref))
@@ -384,6 +384,14 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
     """Uma transação: guardas, o ``:Documento``, os fatos, as contrapartes e a varredura."""
     escopo = {"documento": m.documento, "dono": DONO}
     antes = [
+        # Trava de escrita do :Documento ANTES de ler a autoria (aqui e no SET do tipo): uma
+        # carga concorrente que o assumiu espera ou é vista já gravada, nunca no meio.
+        _guarda(
+            "MATCH (n:Documento {hash: $documento}) SET n.trava_extrator = true "
+            "REMOVE n.trava_extrator RETURN 0 AS colisoes",
+            {"documento": m.documento},
+            "trava do Documento",
+        ),
         _guarda(
             "OPTIONAL MATCH (n:Documento {hash: $documento}) "
             "RETURN CASE WHEN n IS NULL THEN 1 ELSE 0 END AS colisoes",

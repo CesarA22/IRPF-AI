@@ -141,6 +141,7 @@ def test_plano_tem_guardas_dono_e_varredura_so_do_documento() -> None:
     comandos = p["comandos"]
     guardas = [c for c in comandos if c.get("guarda")]
     assert [c["params"]["alvo"] for c in guardas] == [
+        "trava do Documento",  # antes de qualquer leitura da autoria
         "Documento ausente no grafo",
         "FatoFiscal ou Saldo de outra carga",
         "Documento lido por outra carga especializada",  # autoria conferida na transação

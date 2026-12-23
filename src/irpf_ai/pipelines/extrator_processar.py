@@ -45,7 +45,7 @@ from irpf_ai.agents.extrator.grafo import (
     plano_extracao,
 )
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
-from irpf_ai.agents.extrator.saldos import ITENS_DO_DOSSIE, ItemDoDossie, itens_de
+from irpf_ai.agents.extrator.saldos import ITENS_DO_BENEFICIARIO, ItemDoDossie, itens_de
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
 from irpf_ai.db.engine import create_db_engine
@@ -115,7 +115,10 @@ async def processar_um(
             await classificar(ext, membros)
         itens: tuple[ItemDoDossie, ...] = ()
         if ext.status == "ok" and ext.tipo_codigo == informe_financeiro.TIPO:
-            registros = await graph.read(ITENS_DO_DOSSIE, {"hash": doc.hash_sha256})
+            registros = await graph.read(
+                ITENS_DO_BENEFICIARIO,
+                {"hash": doc.hash_sha256, "beneficiario": str(ext.valor("beneficiario"))},
+            )
             itens = itens_de([dict(r) for r in registros])
         mapeados = mapear(ext, documento=doc.hash_sha256, membros=membros, itens=itens)
         plano_carga = plano_extracao(mapeados, ambiente)

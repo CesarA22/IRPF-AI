@@ -28,17 +28,24 @@ from typing import Any, LiteralString
 from irpf_ai.agents.extrator import informe_financeiro
 from irpf_ai.agents.extrator.modelos import Extracao
 
-# Itens ativos dos membros do dossiê que o documento INTEGRA (titular e dependentes).
-ITENS_DO_DOSSIE: LiteralString = """
+# Itens ativos do BENEFICIÁRIO do informe (o pseudônimo já comprovado como membro do dossiê
+# que o documento INTEGRA). O bem de outro membro nunca recebe o saldo: o informe do
+# dependente não atualiza a conta do titular.
+ITENS_DO_BENEFICIARIO: LiteralString = """
 MATCH (:Documento {hash: $hash})-[:INTEGRA]->(d:Dossie)
-MATCH (p:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d)
+MATCH (p:PessoaFisica {id_pseudonimo: $beneficiario})-[:TITULAR_DE|DEPENDENTE_EM]->(d)
 MATCH (p)-[:POSSUI]->(i:ItemPatrimonial)
 WHERE coalesce(i.natureza, 'ativo') = 'ativo'
 RETURN DISTINCT i.id AS id, i.identificador AS identificador, i.tipo_codigo AS tipo_codigo,
        i.grupo_receita AS grupo_receita, i.codigo_receita AS codigo_receita
 """
 
-_CNPJ = re.compile(r"(?<!\d)(\d{2})\.?(\d{3})\.?(\d{3})/?(\d{4})-?(\d{2})(?!\d)")
+# CNPJ escrito como CNPJ: com a pontuação completa em qualquer lugar, ou depois do rótulo
+# "CNPJ" (com ou sem pontuação). 14 dígitos soltos ("conta 11222333000181") não contam.
+_CNPJ_FORMATADO = re.compile(r"(?<!\d)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}(?!\d)")
+_CNPJ_ROTULADO = re.compile(
+    r"\bCNPJ\W{0,5}(\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2})(?!\d)", re.IGNORECASE
+)
 TIPO_CONTA = "TI-CONTA-APLICACAO"
 
 
@@ -76,6 +83,12 @@ PRODUTOS: dict[str, _Produto] = {
     "cra": _p("custo", _ISENTOS),
 }
 _FUNDO = _p("mercado", ("07", None))
+# Fundos com nome público fixo. Outro rótulo de fundo, ou de produto, é texto livre da linha
+# (pode trazer nome): nunca vai para o grafo, vira um código opaco pela ordem no documento.
+FUNDOS = frozenset(
+    {"fundo_di", "fundo_renda_fixa", "fundo_acoes", "fundo_multimercado", "fundo_cambial",
+     "fundo_imobiliario"}
+)  # fmt: skip
 
 
 def produto(chave: str) -> _Produto | None:
@@ -86,8 +99,26 @@ def produto(chave: str) -> _Produto | None:
     return _FUNDO if chave == "fundo" or chave.startswith("fundo_") else None
 
 
+def codigos_publicos(chaves: list[str]) -> dict[str, str]:
+    """Chave do informe → código que vai para o grafo: o próprio, se é produto ou fundo de
+    nome público fixo; senão ``fundo-N`` ou ``outro-N``, pela ordem no documento (estável na
+    reextração do mesmo documento e sem nada do texto da linha)."""
+    saida: dict[str, str] = {}
+    contagem = {"fundo": 0, "outro": 0}
+    for chave in chaves:
+        if chave in PRODUTOS or chave in FUNDOS:
+            saida[chave] = chave
+            continue
+        tipo = "fundo" if produto(chave) is not None else "outro"
+        contagem[tipo] += 1
+        saida[chave] = f"{tipo}-{contagem[tipo]}"
+    return saida
+
+
 def cnpjs(texto: str) -> set[str]:
-    return {"".join(m.groups()) for m in _CNPJ.finditer(texto)}
+    achados = {m.group(0) for m in _CNPJ_FORMATADO.finditer(texto)}
+    achados |= {m.group(1) for m in _CNPJ_ROTULADO.finditer(texto)}
+    return {re.sub(r"\D", "", c) for c in achados}
 
 
 def compativel(item: ItemDoDossie, p: _Produto) -> bool:
@@ -100,14 +131,16 @@ def compativel(item: ItemDoDossie, p: _Produto) -> bool:
 
 @dataclass(frozen=True)
 class SaldoLido:
-    produto: str
+    produto: str  # código público (``codigos_publicos``), nunca o rótulo livre da linha
     coluna: str  # anterior | atual
     data: str  # AAAA-12-31
     valor: Decimal
     base: str | None  # None: produto desconhecido
     item: str | None  # id do ItemPatrimonial casado, ou None
     casamento: str  # item | sem_item | ambiguo | produto_desconhecido
-    campos: tuple[str, ...]  # o campo do saldo e o CNPJ da instituição (proveniência)
+    # (nome público, nome do campo na extração), o valor primeiro: o saldo, o CNPJ da
+    # instituição (casamento), o ano (as datas) e o beneficiário (o dono do bem)
+    campos: tuple[tuple[str, str], ...]
 
 
 def itens_de(registros: list[dict[str, Any]]) -> tuple[ItemDoDossie, ...]:
@@ -131,7 +164,8 @@ def saldos(ext: Extracao, itens: tuple[ItemDoDossie, ...]) -> list[SaldoLido]:
     instituicao = ext.valor("fonte_cnpj")
     if not isinstance(ano, int):
         return []
-    produtos = sorted({n.split(":")[1] for n in ext.campos if n.startswith("saldo:")})
+    produtos = list(dict.fromkeys(n.split(":")[1] for n in ext.campos if n.startswith("saldo:")))
+    codigos = codigos_publicos(produtos)
     datas = {"anterior": f"{ano - 1}-12-31", "atual": f"{ano}-12-31"}
     candidatos: dict[str, list[str]] = {}
     for chave in produtos:
@@ -161,19 +195,23 @@ def saldos(ext: Extracao, itens: tuple[ItemDoDossie, ...]) -> list[SaldoLido]:
             item, casamento = None, "ambiguo" if ids else "sem_item"
         for coluna, data in datas.items():
             nome = f"saldo:{chave}:{coluna}"
+            publico = f"saldo:{codigos[chave]}:{coluna}"
             valor = ext.valor(nome)
             if not isinstance(valor, Decimal):
                 continue
             saida.append(
                 SaldoLido(
-                    produto=chave,
+                    produto=codigos[chave],
                     coluna=coluna,
                     data=data,
                     valor=valor,
                     base=p.base if p else None,
                     item=item,
                     casamento=casamento,
-                    campos=(nome, "fonte_cnpj"),
+                    campos=(
+                        (publico, nome),
+                        *((c, c) for c in ("fonte_cnpj", "ano_calendario", "beneficiario")),
+                    ),
                 )
             )
     return saida
