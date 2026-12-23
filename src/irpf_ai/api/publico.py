@@ -303,9 +303,12 @@ class _Ecos:
 
     desconhecidas: frozenset[str]
     do_vocabulario: frozenset[str]
-    # Os nomes da pergunta com 2+ partes, na ordem ("custodia", "fontes"): a sequência deles
-    # na resposta sai inteira, mesmo que cada parte seja palavra comum (rodada 3 do #194).
-    sequencias: frozenset[tuple[str, ...]] = frozenset()
+
+    @property
+    def partes_de_nome(self) -> frozenset[str]:
+        """Toda parte de nome ecoada das perguntas: no retrato público, vira [nome] mesmo que
+        seja palavra comum (rodada dirigida do #194)."""
+        return self.desconhecidas | self.do_vocabulario
 
 
 def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
@@ -421,52 +424,18 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     return no_nome
 
 
-def _sequencias_do_nome(
-    palavras: list[tuple[re.Match[str], int]], no_nome: set[int]
-) -> set[tuple[str, ...]]:
-    """As partes de cada nome da pergunta com 2+ partes, na ordem. Um nome são as palavras de
-    `no_nome` seguidas na mesma corrida, ou ligadas por conectivo ("Fulano de Salas")."""
-    saida: set[tuple[str, ...]] = set()
-    grupo: list[str] = []
-    anterior: int | None = None
-    for k in sorted(no_nome):
-        if (
-            anterior is not None
-            and palavras[k][1] == palavras[anterior][1]
-            and (
-                k == anterior + 1
-                or (
-                    k == anterior + 2
-                    and _normal(palavras[k - 1][0].group(0)) in _CONECTIVOS_DE_NOME
-                )
-            )
-        ):
-            grupo += _partes(palavras[k][0].group(0))
-        else:
-            if len(grupo) >= 2:
-                saida.add(tuple(grupo))
-            grupo = _partes(palavras[k][0].group(0))
-        anterior = k
-    if len(grupo) >= 2:
-        saida.add(tuple(grupo))
-    return saida
-
-
 def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     """O que um nome digitado pelo usuário (em qualquer caixa, com ou sem acento) vira, se a
     resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
     desconhecidas: set[str] = set()
     do_vocabulario: set[str] = set()
-    sequencias: set[tuple[str, ...]] = set()
     conhecidas = _nao_nomes()
     for pergunta in perguntas:
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>"). Código do
         # domínio não é nome: sai da pergunta e corta a corrida.
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
         palavras = [(m, c) for m, c in _corridas(limpa) if not _protegido(limpa, m)]
-        no_nome = _nomes_na_pergunta(palavras)
-        sequencias |= _sequencias_do_nome(palavras, no_nome)
-        for k in no_nome:
+        for k in _nomes_na_pergunta(palavras):
             palavra = palavras[k][0].group(0)
             normal = _normal(palavra)
             if len(normal) < 3:
@@ -480,114 +449,62 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
             normal = _normal(m.group(0))
             if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
                 desconhecidas |= {p for p in _partes_de_nome(normal) if p not in conhecidas}
-    return _Ecos(
-        frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas), frozenset(sequencias)
-    )
+    return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
 
 
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
 
 
-def _sequencia_do_nome_na_resposta(
-    palavras: list[tuple[re.Match[str], int]],
-    partes_de: list[list[str]],
-    protegido: list[bool],
-    ecos: _Ecos,
-) -> dict[int, bool]:
-    """As palavras da resposta que formam uma sequência de 2+ partes de um nome da pergunta, na
-    ordem, ligadas só por hífen ou espaço (o conectivo separa, como na #183). O valor diz se a
-    palavra CONTINUA a sequência: o texto desde a palavra anterior some no mesmo [nome]; a que
-    começa por elisão ("d'Ávila") não continua, e a elisão fica visível ("[nome] d'[nome]")."""
-    entradas = [(k, n) for k in range(len(palavras)) if not protegido[k] for n in partes_de[k]]
-
-    def ligadas(i: int) -> bool:
-        a, b = entradas[i][0], entradas[i + 1][0]
-        if a == b:
-            return True
-        return b == a + 1 and palavras[a][1] == palavras[b][1]
-
-    achadas: dict[int, bool] = {}
-    for sequencia in ecos.sequencias:
-        i = 0
-        while i < len(entradas):
-            if entradas[i][1] not in sequencia:
-                i += 1
-                continue
-            posicao, j = sequencia.index(entradas[i][1]), i
-            while j + 1 < len(entradas) and ligadas(j):
-                seguinte = [
-                    p for p in range(posicao + 1, len(sequencia))
-                    if sequencia[p] == entradas[j + 1][1]
-                ]  # fmt: skip
-                if not seguinte:
-                    break
-                posicao, j = seguinte[0], j + 1
-            if j > i:
-                ks = sorted({entradas[x][0] for x in range(i, j + 1)})
-                achadas.setdefault(ks[0], False)
-                for k in ks[1:]:
-                    achadas[k] = _ELISAO.match(palavras[k][0].group(0)) is None
-            i = j + 1
-    return achadas
+# Marcadores que o próprio retrato escreve: a palavra dentro deles não é texto do usuário.
+_MARCADOR = re.compile(
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]|<(?:cpf|cnpj)>", re.IGNORECASE
+)
+_MARCADOR_DE_NOME = "[nome]"
 
 
-def _sem_ecos(texto: str, ecos: _Ecos) -> str:
-    """Troca por [nome] o que pode ser nome. Regra da rodada 4 do #125 (decisão do Maestro):
-    na dúvida, mascara.
+def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
+    """Troca por [nome] o que pode ser nome. Na dúvida, mascara.
 
-    - Palavra desconhecida que a pergunta trouxe: sempre.
-    - Palavra do vocabulário que, na pergunta, era parte de um nome: com maiúscula, sempre; em
-      minúsculas, só em posição de nome (depois de pista de pessoa ou ao lado de um token
-      mascarado). Fora disso, é uso comum ("duas salas", "fontes pagadoras").
-    - Qualquer palavra com maiúscula, mesmo do vocabulário, depois de pista de pessoa, ao lado
-      de um token mascarado ou em sequência de 2+ com maiúscula.
+    Regra do retrato público (rodada dirigida do #194, decisão do Maestro, ADR 0013):
+    - **Eco**: toda palavra que, na forma de comparação (NFKC, casefold, sem acento, variantes
+      de apóstrofo, hífen e espaço), é igual a uma parte de nome ecoada das perguntas da
+      conversa vira [nome], MESMO QUE SEJA PALAVRA COMUM. A palavra composta (hífen ou
+      apóstrofo) com uma parte assim sai inteira ("fulano-salas"; a elisão fica: "d'[nome]").
+      Vale com hífen, U+2011, meia-risca, travessão, crase e colado a um [nome] gravado.
+    - **Código do domínio** (lista exata do seed, contra o token original inteiro) e marcador
+      já escrito pelo retrato ("[nome]", "[CPF]", "[pessoa-1]"...) nunca saem.
 
-    Ficam de fora a expressão exata de várias palavras, em qualquer caixa ("Imposto de Renda",
-    "Fontes Pagadoras", "Receita Federal"; decisão do Maestro na rodada 5), as palavras
-    funcionais (artigo, preposição, verbo), as siglas e os códigos (TI-IMOVEL, CT-001).
-
-    Rodada 3 do #194 (regras do Maestro), nas palavras compostas por hífen ou apóstrofo:
-    - o código do domínio (lista exata do seed, contra o token original) nunca sai;
-    - a composta sai INTEIRA quando uma parte é nome da pergunta que não é palavra comum
-      ("fulano-salas"), e também quando uma parte comum do nome tem maiúscula ou está em
-      posição de nome (depois de pista ou ao lado de um token mascarado);
-    - a sequência de 2+ partes de um nome da pergunta, na ordem, ligadas por espaço ou hífen,
-      em qualquer caixa, sai inteira como um [nome] só, mesmo que cada parte seja
-      palavra comum ("custódia-fontes", "custódia fontes");
-    - a palavra comum sozinha, sem pista e sem vizinho mascarado, fica ("duas salas")."""
+    Além dos ecos, fora do título e do resumo da pergunta (`so_ecos`), sai o que tem forma de
+    nome (#125): palavra com maiúscula depois de pista de pessoa, sequência de 2+ palavras com
+    maiúscula e a palavra com maiúscula ao lado de um token mascarado (o [nome] já gravado
+    conta). Nessas, ficam de fora a expressão exata ("Imposto de Renda", "Receita Federal"),
+    as palavras funcionais, as siglas e os códigos."""
     listas = _listas()
     funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
     siglas = listas["siglas"]
+    nomes = ecos.partes_de_nome
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
     total = len(palavras)
     exatas = _em_expressao_exata(palavras, normais)
-    protegido = [_protegido(texto, m) for m, _ in palavras]
-    partes_de = [_partes(m.group(0)) for m, _ in palavras]
-    composta = [len(partes_de[k]) > 1 or normais[k] not in partes_de[k] for k in range(total)]
+    marcadores = [(m.start(), m.end()) for m in _MARCADOR.finditer(texto)]
 
-    def parte_desconhecida(k: int) -> bool:
-        return composta[k] and any(n in ecos.desconhecidas for n in partes_de[k])
+    def no_marcador(m: re.Match[str]) -> bool:
+        return any(a <= m.start() and m.end() <= b for a, b in marcadores)
 
-    def parte_do_vocabulario(k: int) -> bool:
-        return composta[k] and any(n in ecos.do_vocabulario for n in partes_de[k])
+    intocada = [_protegido(texto, m) or no_marcador(m) for m, _ in palavras]
 
-    def parte_com_maiuscula(k: int) -> bool:
-        return composta[k] and any(
-            _inicial_maiuscula(parte) and _normal(parte) in ecos.do_vocabulario
-            for parte in _PARTE.findall(palavras[k][0].group(0))
-        )
+    def eco(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return normais[k] in nomes or any(n in nomes for n in _partes(palavra))
 
     def juntas(a: int, b: int) -> bool:
         return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
 
-    def em_expressao(k: int) -> bool:
-        return k in exatas
-
     def maiuscula(k: int) -> bool:
         palavra = palavras[k][0].group(0)
         return (
-            not protegido[k]
+            not intocada[k]
             and _inicial_maiuscula(palavra)
             and not any(c.isdigit() for c in palavra)
             and _CODIGO.fullmatch(palavra) is None
@@ -604,45 +521,38 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
             and _ligada_a_pista(palavras[k - 1][0], palavras[k][0], juntas(k - 1, k))
         )
 
-    sai = [False] * total
-    for k in range(total):
-        if protegido[k]:
-            continue
-        if normais[k] in ecos.desconhecidas or parte_desconhecida(k):
-            sai[k] = True
-        elif em_expressao(k):
-            continue
-        elif normais[k] in ecos.do_vocabulario:
-            sai[k] = maiuscula(k) or depois_de_pista(k)
-        elif parte_do_vocabulario(k):
-            sai[k] = parte_com_maiuscula(k) or depois_de_pista(k)
-        else:
-            sai[k] = maiuscula(k) and depois_de_pista(k)
-    continua = _sequencia_do_nome_na_resposta(palavras, partes_de, protegido, ecos)
-    for k in continua:
-        sai[k] = True
-    for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
-        sai[k] = True
-    mudou = True
-    while mudou:  # ao lado de um nome: o nome continua
-        mudou = False
+    def ao_lado_de_nome_gravado(k: int) -> bool:
+        """Só espaço entre a palavra e um [nome] já gravado (a mesma vizinhança de `juntas`)."""
+        m = palavras[k][0]
+        antes = texto[: m.start()].rstrip(" \t")
+        depois = texto[m.end() :].lstrip(" \t")
+        return (antes.endswith(_MARCADOR_DE_NOME) and antes != texto[: m.start()]) or (
+            depois.startswith(_MARCADOR_DE_NOME) and depois != texto[m.end() :]
+        )
+
+    sai = [not intocada[k] and eco(k) for k in range(total)]
+    if not so_ecos:
         for k in range(total):
-            vizinha = (
-                (juntas(k - 1, k) and sai[k - 1])
-                or (juntas(k, k + 1) and sai[k + 1])
-                or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
-                or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
-            )
-            nome = maiuscula(k) or normais[k] in ecos.do_vocabulario or parte_do_vocabulario(k)
-            if not sai[k] and vizinha and nome and not em_expressao(k) and not protegido[k]:
-                sai[k] = mudou = True
+            sai[k] = sai[k] or (maiuscula(k) and depois_de_pista(k))
+        for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
+            sai[k] = True
+        mudou = True
+        while mudou:  # ao lado de um nome: o nome continua
+            mudou = False
+            for k in range(total):
+                vizinha = (
+                    (juntas(k - 1, k) and sai[k - 1])
+                    or (juntas(k, k + 1) and sai[k + 1])
+                    or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
+                    or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
+                    or ao_lado_de_nome_gravado(k)
+                )
+                if not sai[k] and vizinha and maiuscula(k):
+                    sai[k] = mudou = True
 
     partes: list[str] = []
     fim = 0
     for k, (m, _) in enumerate(palavras):
-        if sai[k] and continua.get(k):
-            fim = m.end()  # a sequência do nome é um [nome] só
-            continue
         if sai[k]:
             elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
             # A elisão sai como estava no texto (o apóstrofo original), não na forma canônica.
@@ -671,8 +581,12 @@ def _telefone_local(m: re.Match[str]) -> str:
     return "[telefone]"
 
 
-def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: _Ecos) -> str | None:
-    """Resposta ou texto de citação, sem contato, documento, pseudônimo nem eco de nome."""
+def texto_do_sistema(
+    texto: str | None, apelidos: _Apelidos, ecos: _Ecos, *, so_ecos: bool = False
+) -> str | None:
+    """Resposta ou texto de citação, sem contato, documento, pseudônimo nem eco de nome. Só
+    SUBSTITUI por marcadores. Com `so_ecos` (título e resumo da pergunta), o nome sai só como
+    eco das perguntas, sem as regras de forma de nome (a caixa de título não é nome)."""
     if texto is None:
         return None
 
@@ -694,7 +608,7 @@ def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: _Ecos) -> str
     saida = _TELEFONE.sub("[telefone]", saida)
     saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
     saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    return _sem_ecos(saida, ecos)
+    return _sem_ecos(saida, ecos, so_ecos=so_ecos)
 
 
 def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:
@@ -761,7 +675,8 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
     mensagens_publicas = []
     for linha in linhas:
         if linha["papel"] == "user":
-            conteudo, resumida = pergunta_publica(linha["conteudo"], nomes)
+            resumo, resumida = pergunta_publica(linha["conteudo"], nomes)
+            conteudo = texto_do_sistema(resumo, apelidos, ecos, so_ecos=True) or ""
             citacoes: list[dict[str, Any]] = []
         else:
             conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos) or ""
@@ -779,35 +694,34 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
                 "citacoes": citacoes,
             }
         )
+    titulo_seguro = titulo_publico(titulo, perguntas[0] if perguntas else None, nomes)
     return {
-        "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None, nomes),
+        "titulo": texto_do_sistema(titulo_seguro, apelidos, ecos, so_ecos=True) or "",
         "mensagens": mensagens_publicas,
     }
 
 
 def retrato_vigente(snapshot: dict[str, Any], perguntas: list[str]) -> dict[str, Any]:
-    """O retrato GRAVADO, passado pela máscara VIGENTE na leitura (decisão do Maestro, #194): o
-    retrato é congelado na criação, e um link criado antes de uma correção de privacidade não
-    pode continuar saindo com o vazamento antigo. Como a projeção do #177, o gravado não muda;
-    o que sai pela API passa sempre pela máscara atual.
+    """O retrato GRAVADO, passado pela máscara VIGENTE na leitura (decisão do Maestro, #194; ADR
+    0013): o retrato é congelado na criação, e um link criado antes de uma correção de
+    privacidade não pode continuar saindo com o vazamento antigo. Como a projeção do #177, o
+    gravado não muda.
 
-    `perguntas` são as perguntas da conversa (os ecos de nome vêm delas, e o retrato guarda só
-    o resumo). Todo texto passa de novo pela máscara de texto do sistema: a resposta, o texto
-    das citações e o resumo da pergunta; o título, pela regra do título. As refs, o label, o
-    status e as datas ficam como estão. No retrato que o `snapshot_publico` vigente monta, a
-    máscara não muda nada (um teste confere), então o link novo sai igual ao gravado."""
+    A leitura só SUBSTITUI por marcadores: nunca regenera nem troca conteúdo. O título gravado
+    sai como está, só mascarado. As `perguntas` (todas as da conversa, também as de turnos fora
+    do retrato) servem só como FONTE DE ECOS de nome, nunca como conteúdo. Ref, label, status
+    e datas ficam como estão. No retrato que o `snapshot_publico` vigente monta, a leitura não
+    muda nada (um teste confere em todos os casos do retrato)."""
     ecos = _ecos_de_nome(perguntas)
-    nomes = ecos.desconhecidas | ecos.do_vocabulario
     apelidos = _Apelidos()  # o gravado já traz os apelidos; nenhum id pessoal é conhecido aqui
     mensagens = []
     for mensagem in snapshot.get("mensagens", []):
+        do_usuario = mensagem.get("papel") == "user"
         citacoes = [
             {**citacao, "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos)}
             for citacao in mensagem.get("citacoes", [])
         ]
-        conteudo = texto_do_sistema(mensagem.get("conteudo"), apelidos, ecos) or ""
-        mensagens.append({**mensagem, "conteudo": conteudo, "citacoes": citacoes})
-    titulo = titulo_publico(
-        str(snapshot.get("titulo", "")), perguntas[0] if perguntas else None, nomes
-    )
-    return {**snapshot, "titulo": titulo, "mensagens": mensagens}
+        conteudo = texto_do_sistema(mensagem.get("conteudo"), apelidos, ecos, so_ecos=do_usuario)
+        mensagens.append({**mensagem, "conteudo": conteudo or "", "citacoes": citacoes})
+    titulo = texto_do_sistema(str(snapshot.get("titulo", "")), apelidos, ecos, so_ecos=True)
+    return {**snapshot, "titulo": titulo or "", "mensagens": mensagens}

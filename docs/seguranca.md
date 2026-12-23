@@ -85,6 +85,21 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
 - Erro no formato `{"error": {code, message, request_id, details}}`, sem stack trace.
 - 422 não devolve o valor enviado (`input`), que pode conter CPF.
 
+## Link público (retrato da conversa)
+
+O retrato público de uma conversa (`api/publico.py`, ADR 0013) só mostra o título, as perguntas resumidas, as respostas e as citações. Não leva custo, Cypher, verificação nem id interno, e passa por estas máscaras:
+- **Ids pessoais** (pseudônimo de CPF, `PessoaFisica:<hex>`) viram apelido (`[pessoa-1]`) ou `[CPF]`. Documento, e-mail e telefone viram marcador.
+- **Nome:** toda palavra igual a uma parte de nome ecoada das perguntas da conversa vira `[nome]`, mesmo que seja palavra comum.
+  - A comparação ignora caixa, acento e as variantes de apóstrofo, hífen e espaço.
+  - A palavra composta com uma parte assim sai inteira.
+  - Os códigos do domínio (lista exata do seed) nunca são mascarados.
+  - A palavra com forma de nome (maiúscula depois de pista de pessoa, sequência de maiúsculas) também sai.
+- **Leitura:** o retrato é congelado na criação, mas o `GET /v1/compartilhados/{token}` aplica a máscara **vigente** ao retrato gravado.
+  - A leitura só substitui por marcadores, nunca regenera conteúdo.
+  - As perguntas da conversa servem só de fonte de ecos, inclusive as que ficaram fora do retrato.
+  - O gravado não muda.
+- Vale só no link público: o chat privado mostra o texto como é.
+
 ## Segredos
 
 - Só em **variáveis do Railway** (por ambiente). Nunca em arquivo, código, commit, issue, PR,

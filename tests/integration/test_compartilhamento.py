@@ -16,6 +16,7 @@ from irpf_ai.agents.contract import (
     Citation,
     ClaimOut,
     DoneEvent,
+    ErrorEvent,
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
@@ -294,7 +295,7 @@ class _AgenteSobrenome:
         "e-salas",
     ],
 )
-def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
+def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
     postgres_isolado: Settings, pergunta: str, nome: str
 ) -> None:
     migrate.upgrade(postgres_isolado)
@@ -310,19 +311,20 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
         publico = _publico(app, logado, token)
 
     gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
-    # Cada palavra do nome fica fora (sem acento e em qualquer caixa); "fontes" só em
-    # "fontes pagadoras", o uso fiscal.
-    proibidos = {_normal(p) for p in nome.split()} - {"fontes", *_CONECTIVOS}
+    # Cada palavra do nome fica fora (sem acento e em qualquer caixa), também no termo fiscal:
+    # numa conversa sobre Custódia Fontes, "fontes pagadoras" vira "[nome] pagadoras" (rodada
+    # dirigida do #194, ADR 0013).
+    proibidos = {_normal(p) for p in nome.split()} - set(_CONECTIVOS)
     for texto in (publico.text, str(gravado)):
         dobrado = _normal(texto)
         for proibido in proibidos:
             assert proibido not in dobrado, proibido
-        assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
     # As palavras do nome viram [nome], e as seguidas juntam num token só (#183); o conectivo do
     # nome fica ("[nome] das [nome]").
     partes = " ".join(p if _normal(p) in _CONECTIVOS else "[nome]" for p in nome.split())
     partes = re.sub(r"\[nome\](?: \[nome\])+", "[nome]", partes)
-    esperado = f"A titular {partes} não tem informe das fontes pagadoras do financiamento."
+    fontes = "[nome]" if "fontes" in _normal(nome) else "fontes"  # só se alguém se chama Fontes
+    esperado = f"A titular {partes} não tem informe das {fontes} pagadoras do financiamento."
     mensagens = publico.json()["mensagens"]
     assert mensagens[1]["conteudo"] == esperado
     assert mensagens[1]["citacoes"][0]["texto"] == esperado
@@ -369,3 +371,54 @@ def test_retrato_gravado_com_mascara_antiga_sai_mascarado_na_leitura(
     assert corpo["mensagens"][1]["conteudo"] == "A titular `d\u2019[nome]` e [nome]."
     (ainda,) = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
     assert json.loads(ainda[0]) == antigo  # o gravado não muda
+
+
+class _AgenteDarf:
+    """A pergunta do CT-004 termina em erro (fica fora do retrato); a do DARF é respondida."""
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        if "CT-004" in request.question:
+            yield ErrorEvent(code="falha_de_teste", message="Falhou.")
+            return
+        yield DoneEvent(
+            result=AnswerResult(
+                answer="Falta o DARF de 2025.",
+                claims=[
+                    ClaimOut(texto="ok", citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto="DARF de 2025")],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+def test_leitura_nao_traz_ao_titulo_turno_fora_do_retrato(postgres_isolado: Settings) -> None:
+    """Achado do Lince em d272c62: a leitura regenerava o título com a primeira pergunta
+    privada, de um turno em erro. O título gravado sai como está; a pergunta fora do retrato
+    serve só de fonte de ecos, também depois de novos turnos."""
+    migrate.upgrade(postgres_isolado)
+    app = create_app(
+        postgres_isolado, answer_agent=_AgenteDarf(), chat_memory=NoMemory(), chat_audit=NoAudit()
+    )
+    with TestClient(liberar_sessao(app)) as logado:
+        primeira = logado.post("/v1/chat", json={"question": "Quais os documentos do CT-004?"})
+        conversa = primeira.headers["x-conversation-id"]
+        logado.post(
+            "/v1/chat", json={"question": "O que falta de DARF?", "conversation_id": conversa}
+        )
+        logado.patch(f"/v1/conversas/{conversa}", json={"titulo": "Falta DARF"})
+        token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+        (gravado,) = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+        logo = _publico(app, logado, token)
+        logado.post("/v1/chat", json={"question": "E o CT-004 agora?", "conversation_id": conversa})
+        depois = _publico(app, logado, token)
+
+    retrato = json.loads(gravado[0])
+    assert "CT-004" not in gravado[0]
+    for publico in (logo, depois):
+        assert publico.status_code == 200
+        assert publico.json()["titulo"] == retrato["titulo"]
+        assert "CT-004" not in publico.text
+        assert len(publico.json()["mensagens"]) == len(retrato["mensagens"])
