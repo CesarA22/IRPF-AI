@@ -518,3 +518,32 @@ def test_reenvio_de_resposta_gravada_antes_da_162_sai_neutro_e_completo_com_toke
     ]
     bruto = postgres_sql(banco, "SELECT resultado::text FROM mensagens WHERE papel = 'assistant'")
     assert "LLMQuotaError" in repr(bruto)  # o gravado não é reescrito
+
+
+# --------------------------------------------- ordem por turno, com duas abas (#182)
+
+
+def test_conversa_e_retrato_publico_saem_por_turno_com_duas_abas(
+    client: TestClient, agente: _Agente
+) -> None:
+    """1ª pergunta interrompida (aba 1), outra respondida (aba 2), a 1ª retomada: a resposta da
+    1ª sai logo depois dela, não depois da 2ª. Pela ordem do id, saía A, B, resposta B, resposta A."""
+    turno_a, turno_b = "a1" * 16, "b2" * 16
+    agente.falhar = True
+    primeira = client.post("/v1/chat", json={"question": "pergunta A", "turno_id": turno_a})
+    conversa = primeira.headers["x-conversation-id"]
+    agente.falhar = False
+    client.post("/v1/chat", json={"question": "pergunta B", "conversation_id": conversa,
+                                  "turno_id": turno_b})  # fmt: skip
+    retomada = client.post("/v1/chat", json={"question": "pergunta A", "conversation_id": conversa,
+                                             "turno_id": turno_a})  # fmt: skip
+    assert _eventos(retomada)[-1][0] == "done"
+
+    mensagens = client.get(f"/v1/conversas/{conversa}").json()["mensagens"]
+    token = client.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+    retrato = client.get(f"/v1/compartilhados/{token}").json()
+
+    assert [(m["turno_id"], m["papel"]) for m in mensagens] == [
+        (turno_a, "user"), (turno_a, "assistant"), (turno_b, "user"), (turno_b, "assistant"),
+    ]  # fmt: skip
+    assert [m["papel"] for m in retrato["mensagens"]] == ["user", "assistant", "user", "assistant"]
