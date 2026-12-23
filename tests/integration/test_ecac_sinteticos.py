@@ -72,6 +72,15 @@ def test_gabarito_do_ecac_existe_no_grafo_e_a_carga_e_idempotente(
     g = yaml.safe_load(ecac.GABARITO_ECAC.read_text(encoding="utf-8"))
     for caso in g["casos"]:
         alvo, documento = caso["alvo"].split(":", 1)[1], caso["documento"].split(":", 1)[1]
+        if "/fato/" in alvo:  # fonte ausente do relatório: o alvo é o recebido do #11
+            registros, _, _ = driver.execute_query(
+                "MATCH (d:Dossie {id: $dossie})-[:CONTEM]->(f:FatoFiscal {id: $alvo}) "
+                "WHERE f.fonte_dado IS NULL MATCH (doc:Documento {hash: $doc})-[:INTEGRA]->(d) "
+                "RETURN count(f) AS n",
+                {"dossie": caso["dossie"], "alvo": alvo, "doc": documento},
+            )
+            assert registros[0]["n"] == 1, caso
+            continue
         registros, _, _ = driver.execute_query(
             "MATCH (d:Dossie {id: $dossie})-[:CONTEM]->(f:FatoFiscal {id: $alvo, fonte_dado: 'ecac'})"
             "-[:EXTRAIDO_DE]->(doc:Documento {hash: $doc})-[:INTEGRA]->(d) RETURN count(f) AS n",

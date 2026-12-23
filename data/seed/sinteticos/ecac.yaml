@@ -6,7 +6,7 @@
 # Sem caso: cada fato rendimento_tributavel_pj com contraparte vira uma linha do relatório
 # (a mesma fonte é somada) e cada imposto_pago_darf de código da V03 vira uma linha da relação,
 # com o comprovante do dossiê.
-versao: 1
+versao: 2
 fontes:
   # V01 pendente: fonte no relatório sem informe recebido.
   extras:
@@ -20,6 +20,11 @@ fontes:
   divergencias:
     - {dossie: CT-003, fato: salario-lumen, imposto: 34900.00,
        nota: "IRRF do relatório do e-CAC diferente do informe"}
+  # V08 divergente: informe recebido de uma fonte que o relatório do e-CAC não traz (o alvo é
+  # o fato recebido). O relatório continua existindo pela outra fonte do dossiê.
+  omitidas:
+    - {dossie: CT-005, fato: salario-vertice,
+       nota: "informe recebido de fonte ausente do relatório do e-CAC"}
 darfs:
   # V03 pendente: DARF pago sem comprovante recebido.
   extras:

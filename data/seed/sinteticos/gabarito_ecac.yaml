@@ -1,7 +1,8 @@
 # GERADO por `pipelines ecac-sinteticos` a partir de ecac.yaml e dossies.yaml. Não
 # edite à mão. Casos do e-CAC para o Verificador (#132, ADR 0010): alvo = o fato
-# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido.
-versao_ecac: 1
+# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido. Fonte
+# ausente do relatório: não há esperado, o alvo é o fato recebido.
+versao_ecac: 2
 casos:
 - dossie: SINT-CT-001
   verificacao: V03
@@ -39,9 +40,15 @@ casos:
 - dossie: SINT-CT-005
   verificacao: V01
   situacao: inconclusivo
-  alvo: FatoFiscal:SINT-CT-005/documento/b6faee14527fd5ce/linha-01
-  documento: Documento:b6faee14527fd5cec251e21b833bb88c52afd616f7f84f0365a57fe487795483
+  alvo: FatoFiscal:SINT-CT-005/documento/91abfcb3a812fe8a/linha-01
+  documento: Documento:91abfcb3a812fe8a54c8d171c17325f48cd566835bb01afe85f0e5c23f9d1de5
   nota: 'informe recebido, mas ilegível: extração em revisão'
+- dossie: SINT-CT-005
+  verificacao: V08
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-005/fato/salario-vertice
+  documento: Documento:91abfcb3a812fe8a54c8d171c17325f48cd566835bb01afe85f0e5c23f9d1de5
+  nota: informe recebido de fonte ausente do relatório do e-CAC
 - dossie: SINT-CT-007
   verificacao: V01
   situacao: pendente

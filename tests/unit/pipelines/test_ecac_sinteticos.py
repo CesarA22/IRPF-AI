@@ -47,7 +47,7 @@ def test_casos_por_verificacao_e_situacao() -> None:
     casos = ecac.gabarito(ecac.gerar_consultas(SPEC, CASOS), CASOS)["casos"]
     contagem = Counter((c["verificacao"], c["situacao"]) for c in casos)
     assert contagem == {
-        ("V01", "pendente"): 2, ("V01", "inconclusivo"): 1, ("V08", "divergente"): 1,
+        ("V01", "pendente"): 2, ("V01", "inconclusivo"): 1, ("V08", "divergente"): 2,
         ("V03", "pendente"): 2, ("V03", "inconclusivo"): 2,
     }  # fmt: skip
 
@@ -55,7 +55,11 @@ def test_casos_por_verificacao_e_situacao() -> None:
 def test_cada_consulta_passa_pelo_extrator_e_cada_alvo_e_um_fato_esperado(
     feitas: list[Any],
 ) -> None:
-    alvos = {c["alvo"] for c in ecac.gabarito([f[0] for f in feitas], CASOS)["casos"]}
+    casos = ecac.gabarito([f[0] for f in feitas], CASOS)["casos"]
+    # fonte ausente do relatório: sem esperado, o alvo é o fato recebido do #11
+    recebidos = {c["alvo"] for c in casos if "/fato/" in c["alvo"]}
+    assert recebidos == {"FatoFiscal:SINT-CT-005/fato/salario-vertice"}
+    alvos = {c["alvo"] for c in casos} - recebidos
     ids: set[str] = set()
     for consulta, ext, membros in feitas:
         revisao = consulta.doc.nome.startswith("ecac-informe-revisao")
@@ -72,3 +76,24 @@ def test_planos_mudam_com_a_chave_mas_os_ids_nao(feitas: list[Any]) -> None:
     a = {m.pseudonimos for _, _, m in feitas}
     b = {m.pseudonimos for _, _, m in outras}
     assert a != b
+
+
+def test_fonte_omitida_fica_fora_do_relatorio_e_e_validada() -> None:
+    from irpf_ai.pipelines.sinteticos import cnpj_sintetico
+
+    consultas = ecac.gerar_consultas(SPEC, CASOS)
+    relatorio = next(c for c in consultas if c.doc.nome == "ecac-fontes-CT-005")
+    texto = "\n".join("\n".join(p) for p in relatorio.doc.paginas)
+    digitos = re.sub(r"\D", "", texto)
+    assert cnpj_sintetico("vertice") not in digitos  # a fonte do informe recebido some
+    assert cnpj_sintetico("omega") in digitos  # o relatório segue pela outra fonte
+
+    def com_omitida(dossie: str, fato: str) -> Any:
+        bruto = CASOS.model_dump()
+        bruto["fontes"]["omitidas"] = [{"dossie": dossie, "fato": fato, "nota": "teste"}]
+        return type(CASOS).model_validate(bruto)
+
+    with pytest.raises(ValueError, match="informe recebido"):  # o informe dele é suprimido
+        ecac.gerar_consultas(SPEC, com_omitida("CT-007", "freela-vertice"))
+    with pytest.raises(ValueError, match="sem relatório"):  # a única fonte do CT-001
+        ecac.gerar_consultas(SPEC, com_omitida("CT-001", "prolabore-beta"))
