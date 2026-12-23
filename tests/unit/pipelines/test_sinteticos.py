@@ -166,8 +166,13 @@ def test_executor_converte_datas() -> None:
 def test_spec_recusa_supressao_sem_gabarito(tmp_path: Path) -> None:
     from irpf_ai.pipelines.sinteticos import DocSpec
 
-    with pytest.raises(ValueError, match="verificacao e nota"):
+    with pytest.raises(ValueError, match="precisa de nota"):
         DocSpec(tipo="TD-ESCRITURA", suprimido=True)
+    with pytest.raises(ValueError, match="supressão medida precisa de verificacao"):
+        DocSpec(tipo="TD-ESCRITURA", suprimido=True, nota="x")
+    with pytest.raises(ValueError, match="medido=false"):
+        DocSpec(tipo="TD-ESCRITURA", suprimido=True, nota="x", verificacao="V02", medido=False)
+    assert not DocSpec(tipo="TD-ESCRITURA", suprimido=True, nota="x", medido=False).medido
 
 
 def test_identidade_nao_depende_da_chave_do_ambiente(gerado: Gerado) -> None:
@@ -231,4 +236,21 @@ def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
         assert str(e["alvo"]).split(":", 1)[1].startswith(e["dossie"]), e
     for d in gab["divergencias"]:
         assert d["documento"] in refs, d
-    assert [o["alvo"] for o in gab["outros"]] == ["Dossie:SINT-CT-006"]
+    assert sorted(o["alvo"] for o in gab["outros"]) == [
+        "Dossie:SINT-CT-006", "FatoFiscal:SINT-CT-002/fato/lucros-cayman",
+    ]  # fmt: skip
+
+
+def test_v02_e_medida_so_sobre_itens_e_a_supressao_fora_do_gabarito_medido(
+    gerado: Gerado,
+) -> None:
+    """Decisão do Maestro (#132): a V02 aponta itens. lucros-cayman (um fato) sai do gabarito
+    medido para "outros", sem verificação: a causa é medida no item holding-cayman."""
+    gab = gerado.gabarito
+    v02 = [s for s in gab["supressoes"] if s["verificacao"] == "V02"]
+    assert v02
+    assert all(s["alvo"].startswith("ItemPatrimonial:") for s in v02)
+    assert any(s["alvo"] == "ItemPatrimonial:SINT-CT-002/holding-cayman" for s in v02)
+    fora = next(o for o in gab["outros"] if o["alvo"].endswith("/lucros-cayman"))
+    assert (fora["verificacao"], fora["medido"]) == (None, False)
+    assert fora["nota"].startswith("sem verificação de fato que confronte as demonstrações")
