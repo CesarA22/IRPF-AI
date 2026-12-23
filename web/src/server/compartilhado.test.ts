@@ -1,0 +1,258 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { CPF_PUBLICO, compartilhadoDe, lerCompartilhado } from "./compartilhado";
+
+const API = "http://api.interna:8000";
+const TOKEN = "link_publico_de_exemplo_somente_leitura_001";
+const CPF = "529.982.247-25";
+const PSEUDONIMO = `<cpf:${"ab".repeat(32)}>`;
+
+const CONVERSA = {
+  titulo: "Tipos de ativo por contribuinte",
+  compartilhado_em: "2026-12-22T13:12:00Z",
+  mensagens: [
+    {
+      papel: "user",
+      conteudo: "Pergunta sobre tipos, ativo",
+      resumida: true,
+      criada_em: "2026-12-22T13:05:00Z",
+      citacoes: [],
+    },
+    {
+      papel: "assistant",
+      conteudo: "- 1º: “Imóvel” (TI-IMOVEL), do titular [nome] [nome].",
+      resumida: false,
+      criada_em: "2026-12-22T13:05:03Z",
+      citacoes: [{ ref: "TipoItem:TI-IMOVEL", label: "TipoItem", texto: null, status: "aprovado" }],
+    },
+  ],
+};
+
+const pedido = (headers: Record<string, string> = {}) => new Headers(headers);
+
+function apiFalsa(resposta: () => Response | Promise<Response> = () => Response.json(CONVERSA)) {
+  const buscar = vi.fn<typeof fetch>(async () => resposta());
+  const recebido = () => {
+    const [url, init] = buscar.mock.calls[0]!;
+    return { url: String(url), init: init!, headers: Object.fromEntries(new Headers(init!.headers)) };
+  };
+  return { buscar, recebido };
+}
+
+const ler = (token: string, buscar: typeof fetch, headers?: Record<string, string>) =>
+  lerCompartilhado(token, { apiUrl: API, pedido: pedido(headers), fetch: buscar });
+
+describe("lerCompartilhado", () => {
+  it("busca o link na API sem cookie: nada da sessão de quem abre vai junto", async () => {
+    const { buscar, recebido } = apiFalsa();
+    const leitura = await ler(TOKEN, buscar, {
+      cookie: "tema=escuro; irpf_sessao=abc",
+      authorization: "Bearer segredo",
+      "x-csrf-token": "csrf",
+      "x-real-ip": "203.0.113.7",
+      "x-forwarded-for": "1.2.3.4, 9.9.9.9",
+    });
+
+    expect(leitura).toEqual({ estado: "ok", conversa: CONVERSA });
+    const { url, init, headers } = recebido();
+    expect(url).toBe(`${API}/v1/compartilhados/${TOKEN}`);
+    expect(headers).toEqual({
+      accept: "application/json",
+      "x-forwarded-for": "203.0.113.7",
+      "x-real-ip": "203.0.113.7",
+    });
+    expect(init.cache).toBe("no-store");
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init.method).toBeUndefined();
+  });
+
+  it.each([
+    ["vazio", ""],
+    ["curto", "abc"],
+    ["com 42 caracteres", TOKEN.slice(1)],
+    ["com 44 caracteres", `${TOKEN}A`],
+    ["com ponto", `${TOKEN.slice(1)}.`],
+    ["com barra", `${TOKEN.slice(1)}/`],
+    ["com barra codificada", `${TOKEN.slice(3)}%2F`],
+    ["com interrogação", `${TOKEN.slice(1)}?`],
+    ["com quebra de linha no fim", `${TOKEN}\n`],
+    ["com espaço", `${TOKEN.slice(1)} `],
+    ["com letra acentuada", `${TOKEN.slice(1)}é`],
+    ["que sobe de pasta", "../conversas/a1f0c3d2e4b5a6978877f6e5d4c3b2a1"],
+    ["que aponta outra rota", "..%2F..%2Fv1%2Fsessao"],
+  ])("token %s não sai daqui: link não encontrado, sem pedido à API", async (_nome, token) => {
+    const { buscar } = apiFalsa();
+    expect(await ler(token, buscar)).toEqual({ estado: "nao_encontrado" });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  it("o 404 da API e o token fora do formato dão o mesmo resultado", async () => {
+    const naoEncontrado = () =>
+      Response.json(
+        {
+          error: {
+            code: "compartilhamento_nao_encontrado",
+            message: "Link não encontrado.",
+            request_id: "r1",
+          },
+        },
+        { status: 404 },
+      );
+    const revogado = await ler(TOKEN, apiFalsa(naoEncontrado).buscar);
+    const malformado = await ler("abc", apiFalsa().buscar);
+    expect(revogado).toEqual({ estado: "nao_encontrado" });
+    expect(revogado).toEqual(malformado);
+  });
+
+  it.each([
+    ["500", () => new Response("erro", { status: 500 })],
+    ["401", () => Response.json({ error: { code: "sessao_necessaria" } }, { status: 401 })],
+    ["429", () => new Response(null, { status: 429 })],
+    [
+      "redirecionamento",
+      () => new Response(null, { status: 302, headers: { location: "https://exemplo.invalid/" } }),
+    ],
+    ["204", () => new Response(null, { status: 204 })],
+    ["200 que não é JSON", () => new Response("<html></html>", { status: 200 })],
+    ["200 fora do contrato", () => Response.json({ titulo: "Sem mensagens" })],
+    [
+      "falha de rede",
+      () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+    [
+      "prazo estourado",
+      () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+    ],
+  ])("%s: indisponível, e não “não encontrado”", async (_nome, resposta) => {
+    expect(await ler(TOKEN, apiFalsa(resposta).buscar)).toEqual({ estado: "indisponivel" });
+  });
+
+  it("sem o endereço da API, indisponível", async () => {
+    const { buscar } = apiFalsa();
+    expect(await lerCompartilhado(TOKEN, { apiUrl: undefined, pedido: pedido(), fetch: buscar })).toEqual({
+      estado: "indisponivel",
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe("compartilhadoDe", () => {
+  it("só passa o que é do contrato público: campo a mais não chega à página", () => {
+    const comSobras = {
+      ...CONVERSA,
+      id: "a1f0c3d2e4b5a6978877f6e5d4c3b2a1",
+      custo_usd: 0.0123,
+      request_id: "req-1",
+      mensagens: CONVERSA.mensagens.map((m) => ({
+        ...m,
+        id: 17,
+        turno_id: "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        request_id: "req-1",
+        cypher: "MATCH (n) RETURN n",
+        verificacao: [{ camada: 1, regra: "citacao_existe", ok: true }],
+        confianca: 0.9,
+        citacoes: m.citacoes.map((c) => ({
+          ...c,
+          origem: "manual",
+          props: { nome: "Imóvel", cypher: "MATCH (n)" },
+        })),
+      })),
+    };
+    expect(compartilhadoDe(comSobras)).toEqual(CONVERSA);
+  });
+
+  it("campos opcionais ausentes ganham o padrão do contrato", () => {
+    const enxuta = {
+      ...CONVERSA,
+      mensagens: [
+        {
+          papel: "assistant",
+          conteudo: "Resposta.",
+          criada_em: "2026-12-22T13:05:03Z",
+          citacoes: [{ ref: "Dossie:CT-001", label: "Dossie" }],
+        },
+      ],
+    };
+    expect(compartilhadoDe(enxuta)?.mensagens[0]).toEqual({
+      papel: "assistant",
+      conteudo: "Resposta.",
+      resumida: false,
+      criada_em: "2026-12-22T13:05:03Z",
+      citacoes: [{ ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null }],
+    });
+  });
+
+  it.each([
+    ["não é objeto", "texto"],
+    ["nulo", null],
+    ["lista", [CONVERSA]],
+    ["sem título", { ...CONVERSA, titulo: undefined }],
+    ["data inválida", { ...CONVERSA, compartilhado_em: "ontem" }],
+    ["mensagens que não são lista", { ...CONVERSA, mensagens: {} }],
+    ["papel desconhecido", { ...CONVERSA, mensagens: [{ ...CONVERSA.mensagens[0], papel: "system" }] }],
+    ["conteúdo que não é texto", { ...CONVERSA, mensagens: [{ ...CONVERSA.mensagens[0], conteudo: 7 }] }],
+    ["mensagem sem data", { ...CONVERSA, mensagens: [{ ...CONVERSA.mensagens[0], criada_em: null }] }],
+    [
+      "citações que não são lista",
+      { ...CONVERSA, mensagens: [{ ...CONVERSA.mensagens[1], citacoes: null }] },
+    ],
+    [
+      "citação sem ref",
+      { ...CONVERSA, mensagens: [{ ...CONVERSA.mensagens[1], citacoes: [{ label: "Dossie" }] }] },
+    ],
+  ])("fora do contrato (%s): null", (_nome, bruto) => {
+    expect(compartilhadoDe(bruto)).toBeNull();
+  });
+
+  it("o texto sem CPF segue exatamente como a API mandou", () => {
+    const lida = compartilhadoDe(CONVERSA);
+    expect(lida).toEqual(CONVERSA);
+    // Nada de normalização: o ordinal e as aspas continuam os mesmos.
+    expect(lida?.mensagens[1]?.conteudo).toBe(CONVERSA.mensagens[1]?.conteudo);
+  });
+
+  it("CPF que escapar da API não chega à página: em claro ou como pseudônimo, vira [CPF]", () => {
+    const comCpf = {
+      titulo: `Dossiê do CPF ${CPF}`,
+      compartilhado_em: CONVERSA.compartilhado_em,
+      mensagens: [
+        {
+          papel: "assistant",
+          conteudo: `O titular ${PSEUDONIMO} (CPF ${CPF}, ou ${CPF.replace(/\D/g, "")}) declarou 1 imóvel.`,
+          criada_em: "2026-12-22T13:05:03Z",
+          citacoes: [
+            { ref: `Documento:${PSEUDONIMO}`, label: "Documento", texto: `Informe de ${CPF}`, status: null },
+            { ref: "Pessoa:1", label: `Pessoa ${CPF}`, texto: null, status: null },
+          ],
+        },
+      ],
+    };
+    const lida = compartilhadoDe(comCpf);
+    const tudo = JSON.stringify(lida);
+    expect(tudo).not.toMatch(/529|<cpf:/);
+    expect(lida?.titulo).toBe(`Dossiê do CPF ${CPF_PUBLICO}`);
+    expect(lida?.mensagens[0]?.conteudo).toBe(
+      `O titular ${CPF_PUBLICO} (CPF ${CPF_PUBLICO}, ou ${CPF_PUBLICO}) declarou 1 imóvel.`,
+    );
+    expect(lida?.mensagens[0]?.citacoes[0]).toMatchObject({
+      ref: `Documento:${CPF_PUBLICO}`,
+      texto: `Informe de ${CPF_PUBLICO}`,
+    });
+    // Todo texto que vai ao HTML passa pela barreira, inclusive o rótulo do nó.
+    expect(lida?.mensagens[0]?.citacoes[1]?.label).toBe(`Pessoa ${CPF_PUBLICO}`);
+  });
+
+  it("número com cara de CPF e dígito verificador errado não é CPF: fica como veio", () => {
+    const conteudo = "Protocolo 529.982.247-26 e valor de R$ 11.215.400,00.";
+    const lida = compartilhadoDe({
+      ...CONVERSA,
+      mensagens: [{ papel: "assistant", conteudo, criada_em: "2026-12-22T13:05:03Z", citacoes: [] }],
+    });
+    expect(lida?.mensagens[0]?.conteudo).toBe(conteudo);
+  });
+});
