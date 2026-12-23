@@ -343,6 +343,7 @@ export function criarHandlers({
       }
       const corpoDoStream = transmitir(plano.eventos, {
         intervaloMs: intervaloDoChatMs,
+        sinal: request.signal,
         antesDeEmitir(evento) {
           // A API grava o desfecho ANTES de emitir o título definitivo e o evento final: o cliente
           // que sai em qualquer um dos dois encontra o turno já concluído.

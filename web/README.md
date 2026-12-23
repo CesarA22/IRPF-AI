@@ -253,6 +253,9 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real.
 - O desfecho do turno é gravado antes do título definitivo e do evento final. Quem sai antes disso
   deixa o turno interrompido; quem sai depois encontra a resposta gravada.
+- O mock sabe que o cliente saiu de dois jeitos: por HTTP, pelo fechamento da conexão; dentro do
+  processo (nos testes), também pelo sinal do pedido. Assim o pedido cancelado que só depois
+  chega ao handler deixa o turno interrompido, e não pendente para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
 
 Uma marca no texto da pergunta escolhe o roteiro:

@@ -205,6 +205,12 @@ interface Transmissao {
   antesDeEmitir: (evento: EventoDeMock) => void;
   /** A conexão fechou antes de o evento final sair: o cliente saiu, ou o roteiro acabou sem ele. */
   aoInterromper: () => void;
+  /**
+   * O sinal do pedido. Por HTTP, quem avisa que o cliente saiu é o fechamento da conexão, que
+   * cancela o stream. Dentro do processo (nos testes) o pedido pode ser cancelado antes de a
+   * resposta chegar a ele: aí ninguém lê nem cancela o stream, e só o sinal conta que ele saiu.
+   */
+  sinal?: AbortSignal;
 }
 
 /** O corpo `text/event-stream`: um evento por leitura, na ordem. */
@@ -219,6 +225,9 @@ export function transmitir(eventos: EventoDeMock[], opcoes: Transmissao): Readab
     encerrado = true;
     if (!finalEmitido) opcoes.aoInterromper();
   }
+
+  if (opcoes.sinal?.aborted) encerrar();
+  else opcoes.sinal?.addEventListener("abort", encerrar, { once: true });
 
   return new ReadableStream<Uint8Array>({
     async pull(controle) {
