@@ -8,7 +8,11 @@ Dois regimes, conforme quem escreveu o texto:
   nenhum, o trecho é omitido. A mensagem leva `resumida: true`.
 - **Escrito pelo sistema** (resposta e texto de citação, que vêm do grafo e do agente):
   saem e-mail, telefone, CPF e CNPJ. Pseudônimos e ids pessoais viram apelidos, e as palavras
-  em maiúscula que a própria pergunta trouxe fora do léxico (eco de um nome) viram `[nome]`.
+  que a própria pergunta trouxe fora do vocabulário conhecido (eco de um nome) viram `[nome]`.
+  O vocabulário conhecido é o léxico de assunto do título, o do Grafo 1 e o português comum
+  (`nao_nomes.yaml`). Dentro de um nome composto da pergunta (depois de "titular", ao lado de
+  uma palavra desconhecida ou em sequência com maiúscula), até palavra do vocabulário é nome:
+  sai da resposta, a não ser que esteja ao lado de outro termo do domínio ("fontes pagadoras").
 
 Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos locais ao
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
@@ -17,7 +21,12 @@ snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam
 import re
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
 from irpf_ai.core.security import mascarar_pii, parece_documento
@@ -46,28 +55,8 @@ _CONTATO_COM_NUMERO = re.compile(
     r"atendimento|sac|ramal|fax|ouvidoria)\b[^\d\n.;\[\]]{0,20})(\+?\(?\d[\d\s().-]{6,}\d)",
     re.IGNORECASE,
 )
-_PALAVRA = re.compile(r"[^\W\d_][\w'-]*", re.UNICODE)
-# Palavras comuns que não são nome: não contam como eco (senão "quais", "como" ou "faltam"
-# viravam [nome] na resposta). Comparadas na forma normalizada (`_normal`).
-_PALAVRAS_COMUNS = """
-a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
-ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
-me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
-fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
-há tem têm temos tenho tinha tinham ter preciso precisa pode poderia posso quero gostaria
-ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
-elas meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá bom
-boa dia tarde noite obrigado obrigada sim não ok agora também ainda já só todos todas tudo
-algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
-muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
-faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
-declarou declararam declarado declarada declarados declaradas informou informado possui
-possuem possuía consta constam registrado registrada valor valores total totais soma ano
-anos mês meses data datas relatório resumo detalhe detalhes contribuinte contribuintes
-titular titulares dependente dependentes pessoa pessoas cliente clientes caso casos item
-itens tipo tipos número números documento documentos certo errado favor por favor
-cpf cnpj nome telefone email e-mail mail pessoa id
-"""
+_PALAVRA = re.compile(r"[^\W\d_][\w'\u2019-]*", re.UNICODE)
+NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
 
 
 class _Apelidos:
@@ -99,22 +88,379 @@ def _normal(palavra: str) -> str:
     return "".join(c for c in sem_acento if not unicodedata.combining(c)).casefold()
 
 
-_COMUNS = frozenset(_normal(p) for p in _PALAVRAS_COMUNS.split())
+@cache
+def _listas() -> dict[str, frozenset[str]]:
+    """As listas de `nao_nomes.yaml`, normalizadas; as expressões como "palavra palavra"
+    (`expressoes` junta as fiscais e as conhecidas)."""
+    dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
+    chaves = (
+        "grafo1", "funcionais", "substantivos", "bens", "pistas_de_pessoa", "siglas",
+        "marcadores_de_empresa",
+    )  # fmt: skip
+    listas = {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
+    for chave in ("expressoes_fiscais", "expressoes_conhecidas"):
+        listas[chave] = frozenset(" ".join(_normal(p) for p in e.split()) for e in dados[chave])
+    listas["expressoes"] = listas["expressoes_fiscais"] | listas["expressoes_conhecidas"]
+    return listas
 
 
-def _ecos_de_nome(perguntas: Iterable[str]) -> set[str]:
-    """Formas normalizadas das palavras das perguntas que não são termo de assunto, código nem
-    palavra comum: é o que um nome digitado pelo usuário (em qualquer caixa) vira, se a
-    resposta o repetir. Cada parte de um nome composto conta sozinha."""
-    ecos: set[str] = set()
+@cache
+def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
+    """As expressões de 2+ palavras que, inteiras e em qualquer caixa, não são nome: as
+    fiscais e as conhecidas de duas palavras, as compostas e os nomes do Grafo 1."""
+    dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
+    chaves = (
+        "expressoes_fiscais",
+        "expressoes_conhecidas",
+        "expressoes_compostas",
+        "nomes_do_grafo1",
+    )
+    return frozenset(
+        tuple(_normal(p) for p in _PALAVRA.findall(e)) for c in chaves for e in dados[c]
+    )
+
+
+def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
+    """Posições cobertas por uma expressão exata (a mais longa primeiro, na mesma corrida)."""
+    expressoes = _expressoes_exatas()
+    maior = max((len(e) for e in expressoes), default=0)
+    cobertas: set[int] = set()
+    k = 0
+    while k < len(palavras):
+        for n in range(min(maior, len(palavras) - k), 1, -1):
+            trecho = range(k, k + n)
+            mesma = all(palavras[j][1] == palavras[k][1] for j in trecho)
+            if mesma and tuple(normais[k : k + n]) in expressoes:
+                cobertas |= set(trecho)
+                k += n
+                break
+        else:
+            k += 1
+    return cobertas
+
+
+def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
+    """(Grafo 1 e substantivos comuns, que podem compor um nome; palavras funcionais, que não
+    podem)."""
+    listas = _listas()
+    return listas["grafo1"] | listas["substantivos"] | listas["bens"], listas["funcionais"]
+
+
+def _nao_nomes() -> frozenset[str]:
+    """Vocabulário que sozinho nunca conta como eco de nome (senão "quais", "financiamento" ou
+    "barco" viravam [nome]). Dentro de um nome composto, os substantivos e o Grafo 1 contam
+    (`_nomes_na_pergunta`); as palavras funcionais, nunca."""
+    nominais, funcionais = _vocabulario()
+    return nominais | funcionais
+
+
+_PALAVRAS_DE_UM_NOME = 4
+# Entre a pista e o nome pode haver rótulo, travessão ou abertura de aspas ("titular: Fulana",
+# "titular “Fulana”"); depois de abreviação, o ponto ("sra. Fulana"). Ponto final, não.
+_ENTRE_PISTA_E_NOME = re.compile(r"\s*[:,\u2013\u2014-]?\s*[\"\u201c\u00ab'\u2018\u201e]?\s*")
+_ABREVIACOES = frozenset({"sr", "sra", "srta", "dr", "dra"})
+# Código (TI-IMOVEL, SINT-CT-001, V04): maiúscula de código não é nome.
+_CODIGO = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
+
+
+# Conectivos de nome: "Custódia das Fontes", "Fulano de Salas", "Beltrana e Casas".
+_CONECTIVOS_DE_NOME = frozenset({"de", "da", "das", "do", "dos", "e"})
+_ELISAO = re.compile(r"[dD]['\u2019](?=\w)")  # "d'Ávila": o "d'" é conectivo
+
+
+def _inicial_maiuscula(palavra: str) -> bool:
+    """Inicial maiúscula, contando a palavra depois da elisão ("d'Ávila")."""
+    if (elisao := _ELISAO.match(palavra)) is not None:
+        palavra = palavra[elisao.end() :]
+    return palavra[:1].isupper()
+
+
+def _inicio_de_frase(m: re.Match[str]) -> bool:
+    """A palavra abre o texto ou uma frase (depois de ponto, interrogação, exclamação, dois-
+    pontos ou quebra de linha, com ou sem aspas e parênteses no meio)."""
+    antes = m.string[: m.start()].rstrip().rstrip("\"\u201c\u00ab'\u2018(").rstrip()
+    return not antes or antes[-1] in ".!?:\n"
+
+
+def _sequencias_com_maiuscula(
+    palavras: list[tuple[re.Match[str], int]], normais: list[str], elegivel: list[bool]
+) -> set[int]:
+    """Posições das palavras elegíveis com maiúscula de uma sequência de 2+, seguidas ou
+    ligadas por conectivo (de, da, das, do, dos, e), na mesma corrida. A sequência é UM
+    candidato a nome (rodada 5 do #125): voltam todas as palavras com maiúscula dela; o
+    conectivo fica visível. A expressão exata ("Imposto de Renda", "Receita Federal") não
+    chega aqui: quem chama já a tira de `elegivel`, e o que sobra ao redor dela segue a regra
+    ("Manual" de "Manual da Receita Federal" fica sozinho). Marcador de empresa não isenta
+    ("Custódia Banco" sai inteira, decisão do Maestro)."""
+    total = len(palavras)
+
+    def junto(a: int, b: int) -> bool:
+        return b < total and palavras[a][1] == palavras[b][1]
+
+    achadas: set[int] = set()
+    k = 0
+    while k < total:
+        if not elegivel[k]:
+            k += 1
+            continue
+        grupo, j = [k], k
+        while True:
+            if junto(j, j + 1) and elegivel[j + 1]:
+                j += 1
+            elif junto(j, j + 2) and normais[j + 1] in _CONECTIVOS_DE_NOME and elegivel[j + 2]:
+                j += 2
+            else:
+                break
+            grupo.append(j)
+        if len(grupo) >= 2:
+            achadas |= set(grupo)
+        k = j + 1
+    return achadas
+
+
+def _ligada_a_pista(pista: re.Match[str], seguinte: re.Match[str], mesma_corrida: bool) -> bool:
+    """A palavra `seguinte` começa o nome anunciado pela `pista`, mesmo com rótulo ou aspas."""
+    if mesma_corrida:
+        return True
+    entre = pista.string[pista.end() : seguinte.start()]
+    if _normal(pista.group(0)) in _ABREVIACOES and entre.startswith("."):
+        entre = entre[1:]
+    return _ENTRE_PISTA_E_NOME.fullmatch(entre) is not None
+
+
+@dataclass(frozen=True)
+class _Ecos:
+    """O que a resposta não pode repetir.
+
+    `desconhecidas`: palavras da pergunta fora do vocabulário e do léxico; saem sempre.
+    `do_vocabulario`: palavras do vocabulário que, na pergunta, faziam parte de um nome
+    ("Custódia Fontes"); saem, a não ser que a resposta as use ao lado de outro termo do
+    domínio ("fontes pagadoras").
+    """
+
+    desconhecidas: frozenset[str]
+    do_vocabulario: frozenset[str]
+
+
+def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
+    """Palavras do texto com o número da corrida: palavras separadas só por espaço ficam na
+    mesma corrida; pontuação, número ou marcador entre elas abre outra."""
+    saida: list[tuple[re.Match[str], int]] = []
+    corrida, fim = 0, None
+    for m in _PALAVRA.finditer(texto):
+        if fim is not None and texto[fim : m.start()].strip():
+            corrida += 1
+        saida.append((m, corrida))
+        fim = m.end()
+    return saida
+
+
+def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
+    """Posições das palavras que formam nome composto: as que seguem uma pista de pessoa (mesmo
+    depois de rótulo, abreviação ou aspas), as vizinhas de uma palavra desconhecida e as em
+    sequência de 2+ com inicial maiúscula, fora das expressões fiscais. Só palavras sem dígito
+    e que não sejam funcionais (conectivo, verbo, pronome) entram; substantivo comum entra
+    ("Fulano Salas", "sr. Seguro")."""
+    nominais, funcionais = _vocabulario()
+    grafo1, bens = _listas()["grafo1"], _listas()["bens"]
+    pistas = _listas()["pistas_de_pessoa"]
+    normais = [_normal(m.group(0)) for m, _ in palavras]
+    # Dentro de expressão exata ("Imposto de Renda", "Bens e Direitos"), nunca é nome.
+    exatas = _em_expressao_exata(palavras, normais)
+
+    def pode_ser_nome(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            not any(c.isdigit() for c in palavra)
+            and normais[k] not in funcionais
+            and normais[k] not in pistas
+            and k not in exatas
+        )
+
+    def desconhecida(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            len(normais[k]) >= 3
+            and normais[k] not in nominais | funcionais
+            and not termos_de_assunto(palavra)
+        )
+
+    def estender(k: int, passo: int, limite: int) -> set[int]:
+        achadas: set[int] = set()
+        j = k + passo
+        while (
+            0 <= j < len(palavras)
+            and palavras[j][1] == palavras[k][1]
+            and pode_ser_nome(j)
+            and len(achadas) < limite
+        ):
+            achadas.add(j)
+            j += passo
+        return achadas
+
+    no_nome: set[int] = set()
+    for k in range(len(palavras)):
+        if normais[k] in pistas:
+            j = k + 1
+            ligada = j < len(palavras) and _ligada_a_pista(
+                palavras[k][0], palavras[j][0], palavras[j][1] == palavras[k][1]
+            )
+            if ligada and pode_ser_nome(j):
+                no_nome |= {j} | estender(j, 1, _PALAVRAS_DE_UM_NOME - 1)
+        elif desconhecida(k):
+            no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
+    elegivel = [
+        _inicial_maiuscula(palavras[k][0].group(0)) and pode_ser_nome(k)
+        for k in range(len(palavras))
+    ]
+    no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)
+
+    def termo_do_dominio(k: int) -> bool:
+        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
+
+    # Maiúscula sem pista (decisões do Maestro na rodada 5; como na base): no meio da frase,
+    # qualquer palavra do vocabulário ("informes de Salas", "dossiê de Seguro"); no início de
+    # frase, onde toda palavra tem maiúscula, só o bem do dia a dia que não é termo do domínio
+    # ("Salas tem informes?", "Seguro tem pendência?"; "Financiamento precisa..." fica).
+    # Siglas e códigos ficam de fora.
+    siglas = _listas()["siglas"]
+    for k in range(len(palavras)):
+        palavra = palavras[k][0].group(0)
+        sigla = palavra.isupper() and normais[k] in siglas
+        codigo = _CODIGO.fullmatch(palavra) is not None
+        if not elegivel[k] or sigla or codigo:
+            continue
+        if not _inicio_de_frase(palavras[k][0]) or (normais[k] in bens and not termo_do_dominio(k)):
+            no_nome.add(k)
+
+    # O nome atravessa a partícula ("fulano de salas", "Fulano do Banco"), a partir de uma
+    # palavra que já é nome. Em minúsculas, não atravessa para termo do domínio ("titular
+    # fulana do dossiê" não faz do dossiê um nome).
+    mudou = True
+    while mudou:
+        mudou = False
+        for k in sorted(no_nome):
+            j = k + 2
+            if (
+                j < len(palavras)
+                and j not in no_nome
+                and normais[k + 1] in _CONECTIVOS_DE_NOME
+                and palavras[k][1] == palavras[k + 1][1] == palavras[j][1]
+                and pode_ser_nome(j)
+                and (elegivel[j] or not termo_do_dominio(j))
+            ):
+                no_nome.add(j)
+                mudou = True
+    return no_nome
+
+
+def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
+    """O que um nome digitado pelo usuário (em qualquer caixa, com ou sem acento) vira, se a
+    resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
+    desconhecidas: set[str] = set()
+    do_vocabulario: set[str] = set()
+    conhecidas = _nao_nomes()
     for pergunta in perguntas:
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>").
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
-        for palavra in _PALAVRA.findall(limpa):
+        palavras = _corridas(limpa)
+        for k in _nomes_na_pergunta(palavras):
+            palavra = palavras[k][0].group(0)
             normal = _normal(palavra)
-            if len(normal) >= 3 and normal not in _COMUNS and not termos_de_assunto(palavra):
-                ecos.add(normal)
-    return ecos
+            if len(normal) < 3:
+                continue
+            if normal in conhecidas or termos_de_assunto(palavra):
+                do_vocabulario.add(normal)
+            else:
+                desconhecidas.add(normal)
+        for m, _ in palavras:
+            normal = _normal(m.group(0))
+            if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
+                desconhecidas.add(normal)
+    return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
+
+
+def _sem_ecos(texto: str, ecos: _Ecos) -> str:
+    """Troca por [nome] o que pode ser nome. Regra da rodada 4 do #125 (decisão do Maestro):
+    na dúvida, mascara.
+
+    - Palavra desconhecida que a pergunta trouxe: sempre.
+    - Palavra do vocabulário que, na pergunta, era parte de um nome: com maiúscula, sempre; em
+      minúsculas, só em posição de nome (depois de pista de pessoa ou ao lado de um token
+      mascarado). Fora disso, é uso comum ("duas salas", "fontes pagadoras").
+    - Qualquer palavra com maiúscula, mesmo do vocabulário, depois de pista de pessoa, ao lado
+      de um token mascarado ou em sequência de 2+ com maiúscula.
+
+    Ficam de fora a expressão exata de várias palavras, em qualquer caixa ("Imposto de Renda",
+    "Fontes Pagadoras", "Receita Federal"; decisão do Maestro na rodada 5), as palavras
+    funcionais (artigo, preposição, verbo), as siglas e os códigos (TI-IMOVEL, CT-001)."""
+    listas = _listas()
+    funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
+    siglas = listas["siglas"]
+    palavras = _corridas(texto)
+    normais = [_normal(m.group(0)) for m, _ in palavras]
+    total = len(palavras)
+    exatas = _em_expressao_exata(palavras, normais)
+
+    def juntas(a: int, b: int) -> bool:
+        return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
+
+    def em_expressao(k: int) -> bool:
+        return k in exatas
+
+    def maiuscula(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            _inicial_maiuscula(palavra)
+            and not any(c.isdigit() for c in palavra)
+            and _CODIGO.fullmatch(palavra) is None
+            and not (palavra.isupper() and normais[k] in siglas)
+            and normais[k] not in funcionais
+            and normais[k] not in pistas
+            and k not in exatas
+        )
+
+    def depois_de_pista(k: int) -> bool:
+        return (
+            k > 0
+            and normais[k - 1] in pistas
+            and _ligada_a_pista(palavras[k - 1][0], palavras[k][0], juntas(k - 1, k))
+        )
+
+    sai = [False] * total
+    for k in range(total):
+        if normais[k] in ecos.desconhecidas:
+            sai[k] = True
+        elif em_expressao(k):
+            continue
+        elif normais[k] in ecos.do_vocabulario:
+            sai[k] = maiuscula(k) or depois_de_pista(k)
+        else:
+            sai[k] = maiuscula(k) and depois_de_pista(k)
+    for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
+        sai[k] = True
+    mudou = True
+    while mudou:  # ao lado de um nome: o nome continua
+        mudou = False
+        for k in range(total):
+            vizinha = (
+                (juntas(k - 1, k) and sai[k - 1])
+                or (juntas(k, k + 1) and sai[k + 1])
+                or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
+                or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
+            )
+            nome = maiuscula(k) or normais[k] in ecos.do_vocabulario
+            if not sai[k] and vizinha and nome and not em_expressao(k):
+                sai[k] = mudou = True
+
+    partes: list[str] = []
+    fim = 0
+    for k, (m, _) in enumerate(palavras):
+        if sai[k]:
+            elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
+            partes += [texto[fim : m.start()], elisao.group(0) if elisao else "", "[nome]"]
+            fim = m.end()
+    return "".join(partes) + texto[fim:]
 
 
 def _numero_de_contato(m: re.Match[str]) -> str:
@@ -134,7 +480,7 @@ def _telefone_local(m: re.Match[str]) -> str:
     return "[telefone]"
 
 
-def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> str | None:
+def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: _Ecos) -> str | None:
     """Resposta ou texto de citação, sem contato, documento, pseudônimo nem eco de nome."""
     if texto is None:
         return None
@@ -157,16 +503,10 @@ def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: set[str]) -> 
     saida = _TELEFONE.sub("[telefone]", saida)
     saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
     saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    if ecos:
-        saida = _PALAVRA.sub(
-            lambda m: "[nome]" if _normal(m.group(0)) in ecos else m.group(0), saida
-        )
-    return saida
+    return _sem_ecos(saida, ecos)
 
 
-def _citacao_publica(
-    citacao: dict[str, Any], apelidos: _Apelidos, ecos: set[str]
-) -> dict[str, Any]:
+def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:
     original = str(citacao.get("ref", ""))
     ref = ref_publica(original, apelidos)
     return {
@@ -178,22 +518,33 @@ def _citacao_publica(
     }
 
 
-def pergunta_publica(texto: str) -> tuple[str, bool]:
-    """(versão segura, resumida). Só termos de assunto e códigos; sem nenhum, omitida."""
-    termos = termos_de_assunto(texto)
+def pergunta_publica(texto: str, nomes: frozenset[str] = frozenset()) -> tuple[str, bool]:
+    """(versão segura, resumida). Só termos de assunto e códigos; sem nenhum, omitida. Termo
+    que na conversa fazia parte de um nome ("Custódia Fontes") não entra."""
+    termos = [t for t in termos_de_assunto(texto) if _normal(t) not in nomes]
     if not termos:
         return PERGUNTA_OMITIDA, True
     return "Pergunta sobre " + ", ".join(termos), True
 
 
-def titulo_publico(titulo: str, primeira_pergunta: str | None) -> str:
+def titulo_publico(
+    titulo: str, primeira_pergunta: str | None, nomes: frozenset[str] = frozenset()
+) -> str:
     """O título só sai se passar na validação do título automático (léxico, conectivos,
-    códigos); senão, o título de regra da primeira pergunta."""
-    if (seguro := validar(titulo)) is not None:
+    códigos) e não tiver palavra de um nome da conversa; senão, o título de regra da primeira
+    pergunta, sem as palavras de nome."""
+
+    def sem_nome(texto: str) -> bool:
+        return not any(_normal(p) in nomes for p in _PALAVRA.findall(texto))
+
+    if (seguro := validar(titulo)) is not None and sem_nome(seguro):
         return seguro
     if primeira_pergunta is None:
         return TITULO_VAZIO
-    return titulo_provisorio(primeira_pergunta).texto
+    if sem_nome(provisorio := titulo_provisorio(primeira_pergunta).texto):
+        return provisorio
+    termos = [t for t in termos_de_assunto(primeira_pergunta) if _normal(t) not in nomes]
+    return titulo_provisorio(" ".join(termos)).texto
 
 
 def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
@@ -210,10 +561,11 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
         for achado in _ID_PESSOAL.finditer(linha["conteudo"]):
             apelidos.de(achado.group(1))
     ecos = _ecos_de_nome(perguntas)
+    nomes = ecos.desconhecidas | ecos.do_vocabulario
     mensagens_publicas = []
     for linha in linhas:
         if linha["papel"] == "user":
-            conteudo, resumida = pergunta_publica(linha["conteudo"])
+            conteudo, resumida = pergunta_publica(linha["conteudo"], nomes)
             citacoes: list[dict[str, Any]] = []
         else:
             conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos) or ""
@@ -232,6 +584,6 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             }
         )
     return {
-        "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None),
+        "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None, nomes),
         "mensagens": mensagens_publicas,
     }
