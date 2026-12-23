@@ -350,6 +350,7 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
         monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
         monkeypatch.setenv("APP_USER", "usuario-dos-evals")
         monkeypatch.setenv("APP_PASSWORD", "senha-que-nao-pode-vazar")
+        monkeypatch.setenv("EVALS_TOKEN", "token-dos-evals-que-nao-pode-vazar")
         logins: list[tuple[str, str]] = []
         monkeypatch.setattr(run, "entrar", lambda _c, u, s: logins.append((u, s)))
         # A app em processo não tem Postgres: o DELETE /v1/conversas (#82) levantaria lá dentro.
@@ -366,6 +367,7 @@ def test_cabecalho_do_resumo_http_leva_o_ambiente(
     gravados = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.json")]
     for texto in [saida, capturado.err, *gravados]:
         assert "senha-que-nao-pode-vazar" not in texto
+        assert "token-dos-evals-que-nao-pode-vazar" not in texto
     assert "## Evals do chatbot · development · golden" in saida
     assert "exemplo.invalid" not in saida
     assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["origem"] == "development"
@@ -560,6 +562,7 @@ def test_timeout_na_limpeza_nao_derruba_a_rodada(
         monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
         monkeypatch.setenv("APP_USER", "u")
         monkeypatch.setenv("APP_PASSWORD", "s")
+        monkeypatch.setenv("EVALS_TOKEN", "t" * 32)
         monkeypatch.setattr(run, "entrar", lambda *_: None)
         monkeypatch.setattr(run, "_settings_do_banco", lambda _alvo: None)
         monkeypatch.setattr(run, "gravar_no_banco", lambda _s, r: gravados.append(r) or 3)
@@ -610,3 +613,127 @@ def test_cpf_acha_a_resposta_gravada_pela_pergunta_pseudonimizada(settings: Sett
     assert avaliacao.acerto
     assert avaliacao.execucao.result is not None
     assert avaliacao.execucao.result.agent_version != "gravado"  # a resposta real, não fallback
+
+
+# ------------------------------------------------- perfil público do done (#137)
+
+
+def test_alvo_http_sem_evals_token_para_antes_de_perguntar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import evals.run as run
+
+    monkeypatch.setenv("APP_USER", "u")
+    monkeypatch.setenv("APP_PASSWORD", "s")
+    monkeypatch.delenv("EVALS_TOKEN", raising=False)
+    monkeypatch.setattr(run.httpx, "Client", lambda **_: pytest.fail("abriu o cliente"))
+
+    with pytest.raises(SystemExit, match="EVALS_TOKEN"):
+        run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
+                  "development"])  # fmt: skip
+
+
+def test_alvo_http_manda_o_token_dos_evals(monkeypatch: pytest.MonkeyPatch) -> None:
+    import evals.run as run
+
+    monkeypatch.setenv("APP_USER", "u")
+    monkeypatch.setenv("APP_PASSWORD", "s")
+    monkeypatch.setenv("EVALS_TOKEN", "t" * 40)
+    abertos: list[dict[str, Any]] = []
+
+    def cliente(**kwargs: Any) -> Any:
+        abertos.append(kwargs)
+        raise SystemExit(0)  # o assunto é só o cliente aberto
+
+    monkeypatch.setattr(run.httpx, "Client", cliente)
+    with pytest.raises(SystemExit):
+        run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
+                  "development"])  # fmt: skip
+
+    assert abertos[0]["headers"] == {"X-Evals-Token": "t" * 40}
+
+
+def test_done_no_perfil_publico_e_erro_do_alvo_nunca_resposta() -> None:
+    from evals.alvos import execucao_de
+
+    publico = {"type": "done", "result": {
+        "answer": "Não sei.", "claims": [], "citations": [], "tables": [], "verification": [],
+        "confidence": 0.0, "abstained": True, "abstention_reason": "sem_contexto"}}  # fmt: skip
+    resposta = httpx.Response(200, text=f"event: done\ndata: {json.dumps(publico)}\n\n")
+
+    execucao = execucao_de(resposta, 12.0)
+
+    assert execucao.result is None
+    assert execucao.erro is not None
+    assert "EVALS_TOKEN" in execucao.erro
+
+
+def _rodar_http_gravando(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, arquivo: Path, saida: Path,
+    *, token_do_cliente: str | None,
+) -> tuple[int, list[list[str]]]:  # fmt: skip
+    """main --alvo http --gravar-respostas sobre a app em processo. `token_do_cliente` troca o
+    token que o cliente manda (None: o certo, o que a app espera)."""
+    import evals.run as run
+
+    limpezas: list[list[str]] = []
+    with cliente_offline(carregar_respostas(RESPOSTAS_PADRAO), settings) as app_cliente:
+        if token_do_cliente is not None:
+            app_cliente.headers["X-Evals-Token"] = token_do_cliente
+        monkeypatch.setattr(run.httpx, "Client", lambda **_: contextlib.nullcontext(app_cliente))
+        monkeypatch.setenv("APP_USER", "u")
+        monkeypatch.setenv("APP_PASSWORD", "s")
+        monkeypatch.setenv("EVALS_TOKEN", "t" * 32)
+        monkeypatch.setattr(run, "entrar", lambda *_: None)
+        monkeypatch.setattr(
+            run, "excluir_conversas", lambda _c, cs: limpezas.append(list(cs)) or (len(cs), 0)
+        )
+        codigo = run.main(["--alvo", "http", "--url", "https://exemplo.invalid", "--ambiente",
+                           "development", "--saida", str(saida),
+                           "--gravar-respostas", str(arquivo)])  # fmt: skip
+    return codigo, limpezas
+
+
+def test_token_diferente_da_api_nao_apaga_a_gravacao_anterior(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+    settings: Settings,
+) -> None:  # fmt: skip
+    arquivo = tmp_path / "demo.json"
+    arquivo.write_bytes(RESPOSTAS_PADRAO.read_bytes())
+    antes = arquivo.read_bytes()
+
+    codigo, limpezas = _rodar_http_gravando(
+        monkeypatch, settings, arquivo, tmp_path / "res", token_do_cliente="outro" * 8
+    )
+
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert arquivo.read_bytes() == antes  # o offline continua com as respostas de antes
+    assert "Respostas NÃO gravadas" in capturado.err
+    assert "EVALS_TOKEN" in capturado.err
+    for texto in (capturado.out, capturado.err):
+        assert "outro" * 8 not in texto
+        assert "t" * 32 not in texto
+    assert "## Evals do chatbot · development" in capturado.out  # o resumo sai igual
+    [resultados] = list((tmp_path / "res").glob("*-http.json"))
+    casos = json.loads(resultados.read_text(encoding="utf-8"))["casos"]
+    assert casos
+    assert all(c["erro"] for c in casos)
+    assert len(limpezas) == 1  # a limpeza das conversas criadas roda mesmo assim
+
+
+def test_perfil_completo_regrava_as_respostas(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+    settings: Settings,
+) -> None:  # fmt: skip
+    arquivo = tmp_path / "demo.json"
+    arquivo.write_text('{"origem": "antiga", "respostas": {}}\n', encoding="utf-8")
+
+    _rodar_http_gravando(monkeypatch, settings, arquivo, tmp_path / "res", token_do_cliente=None)
+
+    gravado = json.loads(arquivo.read_text(encoding="utf-8"))
+    [resultados] = list((tmp_path / "res").glob("*-http.json"))
+    assert json.loads(resultados.read_text(encoding="utf-8"))["resumo"]["erros_do_alvo"] == 0
+    assert gravado["origem"] == "development"
+    assert len(gravado["respostas"]) == len(carregar_respostas(RESPOSTAS_PADRAO))
+    assert "NÃO gravadas" not in capsys.readouterr().err

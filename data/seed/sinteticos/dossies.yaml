@@ -126,7 +126,7 @@ dossies:
         documentos: [TD-CONTRATO-FINANCIAMENTO, TD-EXTRATO-DIVIDA]
     fatos:
       - {chave: rendimentos-eua, natureza: aplicacao_exterior_14754, valor: 21800.00, documentos: [TD-EXTRATO-EXTERIOR]}
-      - {chave: lucros-cayman, natureza: lucro_controlada_exterior, valor: 96000.00, documentos: [{tipo: TD-DEMONSTRACOES-CONTROLADA, suprimido: true, verificacao: V02, nota: "lucro da controlada sem demonstrações"}]}
+      - {chave: lucros-cayman, natureza: lucro_controlada_exterior, valor: 96000.00, documentos: [{tipo: TD-DEMONSTRACOES-CONTROLADA, suprimido: true, medido: false, nota: "sem verificação de fato que confronte as demonstrações; a causa é medida no item holding-cayman (V02)"}]}
       - {chave: dividendos-acoes, natureza: lucros_dividendos, valor: 7400.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
 
   # Assalariado com imóvel financiado; informe da conta em nome da cônjuge.
@@ -200,7 +200,7 @@ dossies:
         documentos: [TD-EXTRATO-BANCARIO]
     fatos:
       - {chave: alugueis-lisboa, natureza: rendimento_tributavel_pf_exterior, valor: 98400.00, documentos: [TD-COMPROVANTE-CARNE-LEAO]}
-      - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, data_pagamento: 2026-12-30, documentos: [TD-DARF]}
+      - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, periodo: "2026-11", data_pagamento: 2026-12-30, documentos: [TD-DARF]}
       - {chave: doacao-quotas, natureza: doacao_efetuada, valor: 150000.00, data_pagamento: 2026-04-10, contraparte: eduardo, documentos: [TD-INSTRUMENTO-DOACAO, TD-ITCMD-GARE]}
 
   # Filho da CT-004: recebeu as quotas doadas.

@@ -23,7 +23,12 @@ from irpf_ai.core.security import cnpj_valido
 LIMIAR_CONFIANCA = 0.90
 
 TipoExtraido = Literal[
-    "TD-INFORME-RENDIMENTOS-PJ", "TD-DARF", "TD-INFORME-FINANCEIRO", "TD-RECIBO-DESPESA-DEDUTIVEL"
+    "TD-INFORME-RENDIMENTOS-PJ",
+    "TD-DARF",
+    "TD-INFORME-FINANCEIRO",
+    "TD-RECIBO-DESPESA-DEDUTIVEL",
+    "TD-RELATORIO-FONTES-PAGADORAS",
+    "TD-RELACAO-DARFS",
 ]
 Valor = str | int | Decimal | date
 

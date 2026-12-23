@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from irpf_ai.pipelines.extracao.legislacao import dispositivos, romano
+import pytest
+
+from irpf_ai.pipelines.extracao.legislacao import CitacaoAbertaError, dispositivos, romano
 
 URN = "urn:lex:br:federal:lei:1995-12-26;9250"
 ROTULO = "Lei nº 9.250/1995"
@@ -196,3 +198,72 @@ def test_riscado_com_ordinal_em_tag_na_anotacao_nao_gera_falsa_colisao() -> None
     )
     assert d[f"{URN}!art5_cpt@redacao2"].ano_inicio == 2024  # type: ignore[attr-defined]
     assert d[f"{URN}!art5_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
+
+
+# Lei ALTERADORA sintética (formato da Lei nº 15.270/2025): artigos próprios e blocos citados
+# com o texto novo de outra lei, entre aspas, que NÃO viram dispositivo desta lei (ADR 0005).
+HTML_ALTERADORA = """<html><body>
+<p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>
+<p>Art. 1º Esta Lei altera a Lei nº 9.250, de 26 de dezembro de 1995.</p>
+<p>Art. 2º A Lei nº 9.250, de 26 de dezembro de 1995, passa a vigorar com as seguintes alterações:</p>
+<p>“ Art. 3º-A . Artigo novo citado, primeiro bloco.</p>
+<p>§ 1º Parágrafo do artigo citado.</p>
+<p>Art. 6º-A . Outro artigo citado no mesmo bloco.</p>
+<p>§ 1º Mesmo rótulo de parágrafo, ainda dentro das aspas.”</p>
+<p>“Art. 10. ...................................................................</p>
+<p>.................................................................................. ” (NR)</p>
+<p>“Art. 16-A . Bloco de um parágrafo só.” (NR)</p>
+<p>Art. 3º Esta Lei entra em vigor na data de sua publicação.</p>
+<p>Parágrafo único. Parágrafo próprio da lei alteradora.</p>
+<p>Brasília, 26 de novembro de 2025.</p>
+</body></html>""".encode("cp1252")
+
+
+def test_lei_alteradora_so_tem_os_proprios_artigos() -> None:
+    urn = "urn:lex:br:federal:lei:2025-11-26;15270"
+    ds = {d.urn.split("!")[1] for d in dispositivos(HTML_ALTERADORA, urn, "Lei nº 15.270/2025")}
+    assert ds == {"art1_cpt", "art2_cpt", "art3_cpt", "art3_par1u"}  # sem colisão nem citado
+
+
+def _alteradora(*meio: str) -> bytes:
+    corpo = "".join(f"<p>{p}</p>" for p in ("Art. 1º Abertura.", *meio, "Art. 2º Próprio.",
+                                            "Art. 3º Próprio."))  # fmt: skip
+    return (
+        f"<html><body><p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>{corpo}</body></html>".encode(
+            "cp1252"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "meio",
+    [
+        ("“Art. 16-A. Citação.” (NR).",),  # pontuação depois da marca
+        ("“Art. 16-A. Citação.” (<span>NR</span>)",),  # marca em tag: "( NR )"
+        ("“Art. 16-A. Citação.", "”"),  # aspa curva sozinha no próprio parágrafo
+        ('"Art. 16-A. Citação.', '"'),  # aspas retas, a de fecho sozinha
+        ('"Art. 16-A. Citação.', '" (NR)'),  # aspa reta sozinha com a marca
+        ('"Art. 16-A. Citação.', '" ( NR ).'),  # com a marca em tag e ponto final
+        ('"Art. 16-A. Citação." (NR)', '"Art. 16-B. Outra." (NR)'),  # dois blocos fechados
+        ("“Art. 16-A. Citação com termo “Receita”.", "§ 1º Segue citado.” (NR)"),
+    ],
+)
+def test_artigos_proprios_depois_da_citacao_ficam(meio: tuple[str, ...]) -> None:
+    urn = "urn:lex:br:federal:lei:2025-11-26;15270"
+    ds = {d.urn.split("!")[1] for d in dispositivos(_alteradora(*meio), urn, "L")}
+    assert ds == {"art1_cpt", "art2_cpt", "art3_cpt"}
+
+
+@pytest.mark.parametrize(
+    "meio",
+    [
+        ("“Art. 16-A. Citação sem fecho.",),  # aberta até o fim da lei
+        ("“Art. 16-A. Fecho não reconhecido”", "“Art. 16-B. Outra citação.” (NR)"),
+        # aspas retas: o fecho no fim do SEGUNDO bloco não fecha o primeiro (art. 2º no meio)
+        ('"Art. 16-A. Citação"', "Art. 2-A Próprio.", '"Art. 16-B. Outra citação." (NR)'),
+        ('"Art. 16-A. Citação', "Art. 2-A Próprio.", '"Art. 16-B. Outra citação." (NR)'),
+    ],
+)
+def test_citacao_aberta_aborta_a_leitura(meio: tuple[str, ...]) -> None:
+    with pytest.raises(CitacaoAbertaError):
+        dispositivos(_alteradora(*meio), "urn:lex:br:federal:lei:2025-11-26;15270", "L")

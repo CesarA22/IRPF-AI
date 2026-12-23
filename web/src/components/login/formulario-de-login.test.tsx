@@ -16,12 +16,16 @@ beforeEach(() => {
   servidor.use(...handlers()); // contador de tentativas zerado a cada teste
 });
 
+// Sem pausa entre as teclas: com seis tentativas seguidas, a pausa padrão estoura o prazo do teste
+// em máquina carregada.
+const teclado = userEvent.setup({ delay: null });
+
 async function tentar(usuario: string, senha: string) {
-  await userEvent.clear(screen.getByLabelText("Usuário"));
-  await userEvent.type(screen.getByLabelText("Usuário"), usuario);
-  await userEvent.clear(screen.getByLabelText("Senha"));
-  await userEvent.type(screen.getByLabelText("Senha"), senha);
-  await userEvent.click(screen.getByRole("button", { name: "Entrar" }));
+  await teclado.clear(screen.getByLabelText("Usuário"));
+  await teclado.type(screen.getByLabelText("Usuário"), usuario);
+  await teclado.clear(screen.getByLabelText("Senha"));
+  await teclado.type(screen.getByLabelText("Senha"), senha);
+  await teclado.click(screen.getByRole("button", { name: "Entrar" }));
 }
 
 describe("FormularioDeLogin", () => {

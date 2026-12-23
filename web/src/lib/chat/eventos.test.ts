@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { reemissao, roteiro } from "../../../mocks/chat.ts";
 import { EventoInvalido, lerEvento } from "./eventos";
 
 const bloco = (dados: unknown, evento = "message") => ({ evento, dados: JSON.stringify(dados) });
@@ -51,7 +52,7 @@ describe("lerEvento", () => {
     ).toEqual({ type: "verification", steps: [passo], confidence: 0.9 });
   });
 
-  it("no done, descarta o metadado interno: consulta Cypher, custo e versões de prompt", () => {
+  it("no done, descarta o que não é do perfil público, se chegar: Cypher, custo e versões de prompt", () => {
     const evento = lerEvento(
       bloco({
         type: "done",
@@ -118,5 +119,46 @@ describe("lerEvento", () => {
     } catch (erro) {
       expect(String(erro)).not.toContain("valor");
     }
+  });
+});
+
+describe("o done do mock", () => {
+  // A lista permitida da API (api/perfil_publico.py, #137). O mock não manda nada além dela.
+  const PERFIL_PUBLICO = [
+    "abstained",
+    "abstention_reason",
+    "answer",
+    "citations",
+    "claims",
+    "confidence",
+    "tables",
+    "verification",
+  ];
+  const camposDoDone = (eventos: { type: string }[]) => {
+    const fim = eventos.at(-1) as { type: string; result?: Record<string, unknown> } | undefined;
+    expect(fim?.type).toBe("done");
+    return Object.keys(fim?.result ?? {}).sort();
+  };
+
+  it("sai no perfil público da API, na resposta e na abstenção", () => {
+    const resposta = roteiro("Quais tipos de ativo existem?", { primeiroTurno: true, tentativa: 1 });
+    const abstencao = roteiro("Quanto de imposto vou pagar?", { primeiroTurno: false, tentativa: 1 });
+    expect(camposDoDone(resposta.eventos)).toEqual(PERFIL_PUBLICO);
+    expect(camposDoDone(abstencao.eventos)).toEqual(PERFIL_PUBLICO);
+    expect(abstencao.eventos.at(-1)).toMatchObject({ result: { abstained: true } });
+    expect(resposta.eventos.at(-1)).toMatchObject({ result: { abstained: false } });
+  });
+
+  it("a reemissão de um turno já respondido também", () => {
+    const { resultado } = roteiro("Quais tipos de ativo existem?", { primeiroTurno: false, tentativa: 1 });
+    if (resultado === null) throw new Error("o roteiro deveria ter respondido");
+    expect(camposDoDone(reemissao(resultado))).toEqual(PERFIL_PUBLICO);
+  });
+
+  it("nenhum evento do stream leva metadado interno", () => {
+    const { eventos } = roteiro("Quais tipos de ativo existem?", { primeiroTurno: true, tentativa: 1 });
+    expect(JSON.stringify(eventos)).not.toMatch(
+      /cypher|MATCH \(|cost_usd|prompt_versions|agent_version|latency_ms/,
+    );
   });
 });

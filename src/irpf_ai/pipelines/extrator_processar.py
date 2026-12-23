@@ -11,8 +11,8 @@ tem as dependências principais (o CLI importa as de desenvolvimento). Por docum
    dossiê → revisão, sem fatos; documento de outro ano que o do dossiê → ``:Documento``
    com ``divergencia_periodo = true`` e sem fatos (decisão do Maestro, para a V11);
 4. gancho do Classificador (#92, ADR 0008): chamado no mesmo laço, com a ``Extracao`` e os
-   membros. Ele grava a proposta no ``:Documento``. Até o PR de gravação do Sinapse entrar,
-   não há chamada (``classificar=None``);
+   membros (``agents.classificador.gravacao.gancho``). Ele grava a proposta ou a abstenção
+   no ``:Documento``; um erro dele fica no gancho e não derruba a extração;
 5. grava no Grafo 2 numa transação (``plano_extracao``) e marca ``concluida``. Uma falha
    marca ``erro`` e o lote continua; se nem a marcação der certo, o id sai em ``a_recuperar``
    (ficou ``em_andamento``). O log leva só o id e o tipo do erro: sem mensagem, traceback,
@@ -32,6 +32,8 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from irpf_ai.agents.classificador.gravacao import gancho
+from irpf_ai.agents.extrator import informe_financeiro
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.grafo import (
     DONO,
@@ -43,6 +45,7 @@ from irpf_ai.agents.extrator.grafo import (
     plano_extracao,
 )
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
+from irpf_ai.agents.extrator.saldos import ITENS_DO_BENEFICIARIO, ItemDoDossie, itens_de
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
 from irpf_ai.db.engine import create_db_engine
@@ -110,8 +113,15 @@ async def processar_um(
             ext.revisar("pessoa fora do dossiê")
         if classificar is not None:
             await classificar(ext, membros)
-        plano_carga = plano_extracao(mapear(ext, documento=doc.hash_sha256, membros=membros),
-                                     ambiente)  # fmt: skip
+        itens: tuple[ItemDoDossie, ...] = ()
+        if ext.status == "ok" and ext.tipo_codigo == informe_financeiro.TIPO:
+            registros = await graph.read(
+                ITENS_DO_BENEFICIARIO,
+                {"hash": doc.hash_sha256, "beneficiario": str(ext.valor("beneficiario"))},
+            )
+            itens = itens_de([dict(r) for r in registros])
+        mapeados = mapear(ext, documento=doc.hash_sha256, membros=membros, itens=itens)
+        plano_carga = plano_extracao(mapeados, ambiente)
         await asyncio.to_thread(executar_plano, plano_carga)
     except Exception as erro:  # um documento com problema não derruba o lote
         log.error("extracao_falhou", documento_id=documento_id, erro=type(erro).__name__)
@@ -175,7 +185,8 @@ async def rodar(settings: Settings, limite: int) -> dict[str, Any]:
     graph = GraphClient.from_settings(settings)
     try:
         return await processar(engine, graph, ambiente=settings.app_env,
-                               executar_plano=executor_local(settings), limite=limite)  # fmt: skip
+                               executar_plano=executor_local(settings), limite=limite,
+                               classificar=gancho(engine, graph))  # fmt: skip
     finally:
         await graph.close()
         await engine.dispose()

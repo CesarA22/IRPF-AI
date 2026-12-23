@@ -146,6 +146,8 @@ def test_reenvio_do_mesmo_turno_reemite_sem_chamar_o_agente(
     assert agente.chamadas == 1
     assert [nome for nome, _ in _eventos(reenvio)] == ["citations", "verification", "token", "done"]
     assert _eventos(reenvio)[-1][1]["result"]["claims"][0]["citacoes"] == [REF]
+    # A resposta gravada é reemitida no perfil público, como a original (#137).
+    assert "agent_version" not in _eventos(reenvio)[-1][1]["result"]
     assert postgres_sql(banco, "SELECT count(*) FROM mensagens") == [(2,)]
 
 
@@ -364,3 +366,92 @@ def test_titulo_de_geracao_antiga_nao_substitui_o_mais_recente(banco: Settings) 
     assert postgres_sql(banco, "SELECT titulo, titulo_origem, titulo_turno FROM conversas") == [
         ("Meu", "manual", 3)
     ]
+
+
+# ------------------------------------- conversa com id gerado pelo cliente (#141)
+
+CONVERSA_DO_CLIENTE = "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4"  # gerado pelo navegador (hex de 32)
+TURNO_INICIAL = "c" * 32
+
+
+def _primeira(client: TestClient, **extra: Any) -> Any:
+    corpo = {"question": "oi", "conversation_id": CONVERSA_DO_CLIENTE, "nova_conversa": True,
+             "turno_id": TURNO_INICIAL} | extra  # fmt: skip
+    return client.post("/v1/chat", json=corpo)
+
+
+def _conversas(banco: Settings) -> list[Any]:
+    return postgres_sql(banco, "SELECT id FROM conversas ORDER BY id")
+
+
+def test_primeira_pergunta_cria_a_conversa_com_o_id_do_cliente(
+    client: TestClient, banco: Settings
+) -> None:
+    resposta = _primeira(client)
+
+    assert resposta.status_code == 200
+    assert resposta.headers["x-conversation-id"] == CONVERSA_DO_CLIENTE
+    assert resposta.headers["x-turno-id"] == TURNO_INICIAL
+    assert _conversas(banco) == [(CONVERSA_DO_CLIENTE,)]
+    seguinte = client.post(
+        "/v1/chat", json={"question": "e agora?", "conversation_id": CONVERSA_DO_CLIENTE}
+    )
+    assert seguinte.status_code == 200
+    assert postgres_sql(banco, "SELECT count(*) FROM mensagens WHERE papel = 'user'") == [(2,)]
+
+
+def test_reenvio_da_primeira_depois_da_queda_nao_duplica_a_conversa(
+    client: TestClient, agente: _Agente, banco: Settings
+) -> None:
+    """A rede cai antes dos cabeçalhos: o servidor respondeu, o navegador não soube. O
+    reenvio com o mesmo id e o mesmo turno reemite a resposta, sem outra conversa."""
+    _primeira(client)
+
+    reenvio = _primeira(client)
+
+    assert reenvio.status_code == 200
+    assert agente.chamadas == 1
+    assert _eventos(reenvio)[-1][0] == "done"
+    assert _conversas(banco) == [(CONVERSA_DO_CLIENTE,)]
+    assert postgres_sql(banco, "SELECT count(*) FROM mensagens") == [(2,)]
+
+
+def test_reenvio_da_primeira_que_falhou_responde_de_novo_no_mesmo_lugar(
+    client: TestClient, agente: _Agente, banco: Settings
+) -> None:
+    agente.falhar = True
+    assert _eventos(_primeira(client))[-1][0] == "error"
+    agente.falhar = False
+
+    reenvio = _primeira(client)
+
+    assert _eventos(reenvio)[-1][0] == "done"
+    assert agente.chamadas == 2
+    assert _conversas(banco) == [(CONVERSA_DO_CLIENTE,)]
+    assert postgres_sql(banco, "SELECT count(*) FROM mensagens WHERE papel = 'user'") == [(1,)]
+
+
+def test_id_do_cliente_ja_usado_com_outro_turno_inicial_e_409(
+    client: TestClient, agente: _Agente, banco: Settings
+) -> None:
+    _primeira(client)
+
+    outro_turno = _primeira(client, turno_id="d" * 32)
+    outra_pergunta = _primeira(client, question="outra")
+
+    assert outro_turno.status_code == 409
+    assert outro_turno.json()["error"]["code"] == "conversa_existente"
+    assert outra_pergunta.status_code == 409
+    assert outra_pergunta.json()["error"]["code"] == "turno_divergente"
+    assert agente.chamadas == 1
+    assert postgres_sql(banco, "SELECT count(*) FROM mensagens") == [(2,)]
+
+
+def test_id_do_cliente_de_conversa_excluida_e_404(client: TestClient, banco: Settings) -> None:
+    _primeira(client)
+    assert client.delete(f"/v1/conversas/{CONVERSA_DO_CLIENTE}").status_code in (200, 204)
+
+    resposta = _primeira(client)
+
+    assert resposta.status_code == 404
+    assert resposta.json()["error"]["code"] == "conversa_nao_encontrada"

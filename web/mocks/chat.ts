@@ -2,8 +2,9 @@
  * O stream do `POST /v1/chat` de mock: os mesmos eventos, na mesma ordem e com o mesmo formato
  * que a API manda (ADR 0002, PR #82 e o que foi conferido em development em 22/12/2026).
  *
- * O `done` leva também o metadado interno que a API manda (consultas com Cypher, custo, versões
- * de prompt), de propósito: é assim que os testes garantem que o cliente não guarda nada disso.
+ * O `done` sai no perfil público, como na API desde o #137: sem as consultas com Cypher, sem
+ * custo, sem versões de prompt. O que o cliente faz com um `done` que traga mais do que isso é
+ * testado direto na leitura do evento (`src/lib/chat/eventos.test.ts`).
  *
  * Roteiros de teste, escolhidos por uma marca no texto da pergunta (só existem no mock):
  * - `#llm_indisponivel` e `#tempo_esgotado`: o turno termina em `error` com esse código;
@@ -53,45 +54,20 @@ export function eventoDeErro(codigo: string): EventoDeMock {
   return { type: "error", code: codigo, message: MENSAGENS_DE_ERRO[codigo] ?? "Erro interno." };
 }
 
-/** O `AnswerResult` inteiro, como a API manda no `done`: a parte pública mais o metadado interno. */
-export function resultadoCompleto(publico: ResultadoPublico): Record<string, unknown> {
-  const consultas = publico.citations
-    .filter((citacao) => citacao.label === "Consulta")
-    .map((citacao) => ({
-      ref: citacao.ref,
-      rota: "ferramenta",
-      ferramenta: citacao.props.ferramenta ?? null,
-      cypher: "MATCH (t:TipoItem) OPTIONAL MATCH (i:ItemPatrimonial)-[:DO_TIPO]->(t) RETURN t, count(i)",
-      params: {},
-      filtros: {},
-      derivacao: citacao.props.derivacao ?? null,
-      linhas: citacao.props.linhas ?? 0,
-      truncado: false,
-      latency_ms: 41.5,
-    }));
+/**
+ * O `result` do `done`, no perfil público da API (#137): a lista permitida de
+ * `api/perfil_publico.py`, e nada além dela.
+ */
+export function resultadoNoDone(publico: ResultadoPublico): Record<string, unknown> {
   return {
-    ...publico,
-    queries: consultas,
-    confidence_components: publico.abstention_reason
-      ? {}
-      : { sustentacao: 1, fonte: publico.confidence, pergunta: 1 },
-    route: publico.abstention_reason ? [] : ["ferramenta"],
-    usage: {
-      calls: 1,
-      input_tokens: 812,
-      cached_input_tokens: 0,
-      output_tokens: 96,
-      cost_usd: 0.00042,
-      by_model: [
-        { model: "modelo-de-mock", calls: 1, input_tokens: 812, output_tokens: 96, cost_usd: 0.00042 },
-      ],
-    },
-    latency_ms: { roteador: 12.1, grafo: 41.5, verificacao: 8.3, total: 78.4 },
-    prompt_versions: { roteador: "2", explicacao: "1" },
-    versao_carga: "sintetica-2026-12",
-    agent_version: "respostas-0.4",
+    answer: publico.answer,
+    claims: publico.claims,
+    citations: publico.citations,
+    tables: publico.tables,
+    verification: publico.verification,
+    confidence: publico.confidence,
     abstained: publico.abstention_reason !== null,
-    cache: { hit: false, origin_request_id: null },
+    abstention_reason: publico.abstention_reason,
   };
 }
 
@@ -166,7 +142,7 @@ export function reemissao(resultado: ResultadoPublico): EventoDeMock[] {
       confidence_components: {},
     },
     ...(resultado.answer ? [{ type: "token", text: resultado.answer }] : []),
-    { type: "done", result: resultadoCompleto(resultado) },
+    { type: "done", result: resultadoNoDone(resultado) },
   ];
 }
 
@@ -218,7 +194,7 @@ export function roteiro(pergunta: string, { primeiroTurno, tentativa }: Contexto
   if (primeiroTurno) {
     eventos.push({ type: "title", title: tituloDefinitivo(pergunta), provisional: false, source: "llm" });
   }
-  eventos.push({ type: "done", result: resultadoCompleto(resultado) });
+  eventos.push({ type: "done", result: resultadoNoDone(resultado) });
   return { eventos, resultado, erro: null };
 }
 

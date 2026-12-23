@@ -41,6 +41,37 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /*
+   * O preflight do Tailwind 4 deixa o botão com o cursor padrão. O que responde ao clique mostra a
+   * mão. O :where mantém a regra sem peso, para uma classe `cursor-*` valer sobre ela.
+   */
+  :where(
+    button,
+    summary,
+    select,
+    label[for],
+    a[href],
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"]
+  ) {
+    cursor: pointer;
+  }
+
+  /* O desabilitado mostra que não responde. Vale também para os itens que o Radix desabilita. */
+  :where(button, select, input, textarea):disabled,
+  [aria-disabled="true"],
+  [data-disabled] {
+    cursor: not-allowed;
+  }
+
   /* Números e códigos: algarismos tabulares, para colunas alinharem. */
   code,
   kbd,

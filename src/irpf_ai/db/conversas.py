@@ -273,6 +273,10 @@ class TurnoDivergenteError(Exception):
     """O turno_id já existe com outra pergunta: reenvio só vale para a mesma pergunta."""
 
 
+class ConversaExistenteError(Exception):
+    """Id de conversa nova (gerado pelo cliente, #141) que já existe com outro turno inicial."""
+
+
 @dataclass(frozen=True, slots=True)
 class Abertura:
     numero: int  # posição deste turno na conversa (1 = primeiro)
@@ -293,8 +297,14 @@ async def abrir_turno(
     request_id: str,
     titulo_provisorio: str,
     pendente_vence_s: float,
+    exigir_turno_inicial: bool = False,
 ) -> Abertura:
     """Grava a pergunta como `pendente` (ou reaproveita o turno, se for reenvio).
+
+    `nova` cria a conversa se ela ainda não existe. Com `exigir_turno_inicial` (id gerado pelo
+    cliente na primeira pergunta, #141), uma conversa que JÁ existia só é aceita se o turno
+    inicial dela for este `turno_id`: é o reenvio da primeira pergunta (a rede caiu antes dos
+    cabeçalhos). Com outro turno inicial, ConversaExistenteError.
 
     A linha da conversa fica travada (FOR UPDATE) durante a abertura: turnos da mesma conversa
     não se atropelam. Um turno `pendente` há mais de `pendente_vence_s` (o servidor caiu no
@@ -305,12 +315,16 @@ async def abrir_turno(
     tentativa vencida que termina depois da retomada não sobrescreve nada.
     """
     async with engine.begin() as conn:
+        criada = False
         if nova:
-            await conn.execute(
-                insert(conversas)
-                .values(id=conversa_id, titulo=titulo_provisorio, titulo_origem="provisorio")
-                .on_conflict_do_nothing(index_elements=["id"])
-            )
+            criada = (
+                await conn.execute(
+                    insert(conversas)
+                    .values(id=conversa_id, titulo=titulo_provisorio, titulo_origem="provisorio")
+                    .on_conflict_do_nothing(index_elements=["id"])
+                    .returning(conversas.c.id)
+                )
+            ).first() is not None
         conversa = (
             await conn.execute(
                 select(conversas.c.titulo, conversas.c.titulo_origem)
@@ -320,6 +334,17 @@ async def abrir_turno(
         ).first()
         if conversa is None:
             raise ConversaNaoEncontradaError
+        if exigir_turno_inicial and not criada:
+            inicial = (
+                await conn.execute(
+                    select(mensagens.c.turno_id)
+                    .where(mensagens.c.conversa_id == conversa_id, mensagens.c.papel == "user")
+                    .order_by(mensagens.c.id)
+                    .limit(1)
+                )
+            ).scalar()
+            if inicial != turno_id:
+                raise ConversaExistenteError
         do_turno = and_(mensagens.c.conversa_id == conversa_id, mensagens.c.turno_id == turno_id)
         existente = (
             await conn.execute(
@@ -476,11 +501,13 @@ class PostgresConversas:
         pergunta: str,
         request_id: str,
         titulo_provisorio: str,
+        exigir_turno_inicial: bool = False,
     ) -> Abertura:
         return await abrir_turno(
             self._engine,
             conversa_id=conversa_id,
             nova=nova,
+            exigir_turno_inicial=exigir_turno_inicial,
             turno_id=turno_id,
             pergunta=sanitizar_json(pergunta, self._sanitize),
             request_id=request_id,

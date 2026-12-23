@@ -11,6 +11,12 @@ Redação no texto compilado:
   REDAÇÃO ANTERIOR: vira Dispositivo próprio (``<urn>@redacao<n>``), ``situacao`` =
   ``redacao_anterior``;
 - texto riscado sem nova redação é dispositivo REVOGADO (``situacao`` = ``revogado``).
+Lei ALTERADORA (ex.: Lei nº 15.270/2025): só os artigos próprios dela viram dispositivo. Os
+blocos citados entre aspas (o texto novo de outra lei, de "“" até "”") e as linhas só com
+pontos ("Art. 10. ......") ficam de fora; os dispositivos alterados vêm do texto compilado da
+lei alterada, ligados pelo ALTERA das anotações (ADR 0005). O parser de lei alteradora, para
+normas sem texto compilado, fica para depois.
+
 Anotações ``(Redação dada / Incluído / Revogado pela Lei nº N, de AAAA)`` dão a vigência em
 ano-calendário pela anterioridade do imposto de renda: a regra de uma lei de AAAA vale a
 partir de AAAA+1 (``ano_inicio``) e a que ela substitui ou revoga vale até AAAA (``ano_fim``).
@@ -133,6 +139,57 @@ def _riscado(p: Tag) -> bool:
     return bool(riscado) and len(riscado) >= 0.8 * len(sem_anotacao)
 
 
+_ABRE_CITACAO = re.compile(r'^[“"]')
+_MARCA = r"\(\s*(?:NR|AC)\s*\)"  # "(NR)", também "( NR )" quando a marca vem em tag
+# Fecho de citação no FIM do parágrafo: aspa depois de pontuação (".”", ". ”", "....” (NR)"),
+# aspa seguida da marca ("texto” (NR)") ou aspa sozinha; pontuação final opcional ("(NR).").
+# Termo citado no meio do texto ("denominada “Receita”.") não fecha: a aspa vem depois de letra.
+_FECHA_CITACAO = re.compile(
+    rf"(?:[.;:…)\]]\s*[”\"]\s*(?:{_MARCA})?|[”\"]\s*{_MARCA}|^[”\"])\s*[.;,]?\s*$"
+)
+# Aspa reta SOZINHA como fecho, com marca e pontuação opcionais ('"', '" (NR)', '" (NR).').
+_FECHO_ISOLADO = re.compile(rf'"\s*(?:{_MARCA})?\s*[.;,]?\s*')
+_SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°.]+\s*\.?\s*)?[.…\s]{5,}$")
+
+
+class CitacaoAbertaError(ValueError):
+    """Bloco citado sem fecho reconhecido: os artigos próprios depois dele se perderiam. A
+    leitura aborta antes de qualquer plano (nada é gravado)."""
+
+
+def _fora_das_citacoes(paragrafos: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """Tira os blocos citados (texto de outra lei, numa lei alteradora) e as linhas só com
+    pontos. Um bloco abre no parágrafo que começa com aspas e fecha no que termina com o fecho
+    (``_FECHA_CITACAO``); pode ocupar um parágrafo só. Nova abertura com o bloco aberto, ou
+    bloco aberto no fim da lei, levantam ``CitacaoAbertaError``: nunca se descarta em silêncio
+    o que vem depois."""
+    saida: list[tuple[str, bool]] = []
+    aberta = False
+    for texto, riscado in paragrafos:
+        if aberta:
+            # Parágrafo que começa com aspa, com o bloco aberto: a curva é sempre nova abertura;
+            # a reta só fecha se for o delimitador SOZINHO (fullmatch), senão é outro bloco que
+            # começou sem o fecho do atual (o fecho no fim dele não fecha este).
+            if _ABRE_CITACAO.match(texto):
+                if texto.startswith('"') and _FECHO_ISOLADO.fullmatch(texto):
+                    aberta = False
+                    continue
+                raise CitacaoAbertaError("citação aberta antes de fechar a anterior")
+            if _FECHA_CITACAO.search(texto):
+                aberta = False
+            continue
+        if _ABRE_CITACAO.match(texto):
+            resto = texto[1:]  # bloco de um parágrafo só: o fecho está no mesmo parágrafo
+            aberta = not (resto.strip() and _FECHA_CITACAO.search(resto))
+            continue
+        if _SO_PONTOS.match(texto):
+            continue
+        saida.append((texto, riscado))
+    if aberta:
+        raise CitacaoAbertaError("citação sem fecho reconhecido até o fim da lei")
+    return saida
+
+
 def _paragrafos(html: bytes | str) -> list[tuple[str, bool]]:
     sopa = BeautifulSoup(html, "html.parser")
     for lixo in sopa(["script", "style", "head"]):
@@ -202,7 +259,7 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
     revogação). Duas redações vigentes do mesmo rótulo levantam ``ColisaoDeRedacaoError``.
     """
     por_frag: dict[str, list[_Bruto]] = {}
-    for b in _brutos(_paragrafos(html), rotulo_lei):
+    for b in _brutos(_fora_das_citacoes(_paragrafos(html)), rotulo_lei):
         por_frag.setdefault(b.fragmento, []).append(b)
     saida: list[Dispositivo] = []
     for frag, versoes in por_frag.items():

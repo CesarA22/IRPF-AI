@@ -15,6 +15,7 @@ from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent, AnswerReque
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import ChatService, NoAudit, NoConversas, NoMemory
+from irpf_ai.api.perfil_publico import ResultadoPublico
 from irpf_ai.api.routers.chat import _frames
 from irpf_ai.api.sse import SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
@@ -81,13 +82,13 @@ def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -
     eventos = _eventos_sse(response.text)
     assert [nome for nome, _ in eventos] == ["title", "status", "verification", "token", "done"]
     assert eventos[0][1]["provisional"] is True
-    for nome, dados in eventos:
+    for nome, dados in eventos[:-1]:
         assert dados["type"] == nome
         AGENT_EVENT_ADAPTER.validate_python(dados)  # cada frame é um evento do contrato
     done = eventos[-1][1]["result"]
+    ResultadoPublico.model_validate(done)  # o done vai no perfil público (#137)
     assert done["abstained"] is True
-    assert {"confidence", "route", "latency_ms", "usage"} <= done.keys()
-    assert "cost_usd" in done["usage"]
+    assert not {"route", "latency_ms", "usage", "queries", "prompt_versions"} & done.keys()
 
 
 def test_conversa_continua_com_o_mesmo_id(chat_client: TestClient) -> None:
@@ -121,6 +122,21 @@ def test_cpf_da_pergunta_chega_pseudonimizado_ao_agente(
         {"question": "oi", "conversation_id": "52998224725"},
         {"question": "oi", "conversation_id": "x" * 32},
         {"question": "oi", "extra": 1},
+        # nova_conversa (#141) exige os dois ids gerados pelo cliente, no formato do servidor
+        {"question": "oi", "nova_conversa": True, "turno_id": "a" * 32},
+        {"question": "oi", "nova_conversa": True, "conversation_id": "a" * 32},
+        {
+            "question": "oi",
+            "nova_conversa": True,
+            "turno_id": "a" * 32,
+            "conversation_id": "A" * 32,
+        },
+        {
+            "question": "oi",
+            "nova_conversa": True,
+            "turno_id": "a" * 32,
+            "conversation_id": "52998224725" + "a" * 21,
+        },
     ],
 )
 def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[str, Any]) -> None:
@@ -129,6 +145,21 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
     assert "52998224725" not in response.text
+
+
+def test_nova_conversa_com_o_id_do_cliente_devolve_o_mesmo_id(chat_client: TestClient) -> None:
+    conversa, turno = "f1e2d3c4b5a6" * 2 + "f1e2d3c4", "e" * 32
+    response = chat_client.post(
+        "/v1/chat",
+        json={"question": "oi", "conversation_id": conversa, "nova_conversa": True,
+              "turno_id": turno},
+    )  # fmt: skip
+
+    assert response.status_code == 200
+    assert (response.headers["x-conversation-id"], response.headers["x-turno-id"]) == (
+        conversa,
+        turno,
+    )
 
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:

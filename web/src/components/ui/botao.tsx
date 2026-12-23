@@ -7,14 +7,15 @@ type Variante = "primario" | "secundario" | "quieto";
 type Tamanho = "sm" | "md" | "lg";
 
 const BASE =
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-sm font-medium whitespace-nowrap transition-colors select-none disabled:pointer-events-none";
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-sm font-medium whitespace-nowrap transition-colors select-none";
 
 const VARIANTES: Record<Variante, string> = {
   primario:
-    "bg-brand text-on-brand hover:bg-brand-hover active:bg-brand-active disabled:bg-active disabled:text-fg-disabled",
+    "bg-brand text-on-brand enabled:hover:bg-brand-hover enabled:active:bg-brand-active disabled:bg-active disabled:text-fg-disabled",
   secundario:
-    "border border-line bg-raised text-fg hover:bg-hover active:bg-active disabled:text-fg-disabled",
-  quieto: "text-fg-muted hover:bg-hover hover:text-fg active:bg-active disabled:text-fg-disabled",
+    "border border-line bg-raised text-fg enabled:hover:bg-hover enabled:active:bg-active disabled:text-fg-disabled",
+  quieto:
+    "text-fg-muted enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-active disabled:text-fg-disabled",
 };
 
 const TAMANHOS: Record<Tamanho, string> = {

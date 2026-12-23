@@ -5,6 +5,7 @@ import { LazyMotion, MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
+import { ProvedorDoChat } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
 
 /** Sessão vencida (12 h) ou revogada: a tela não tem mais o que mostrar, então vai ao login. */
@@ -48,7 +49,8 @@ export function Provedores({ children, nonce }: { children: ReactNode; nonce?: s
         {/* strict: só os componentes `m` (leves) são aceitos; `motion.*` traria o motor inteiro. */}
         <LazyMotion features={carregarAnimacoes} strict>
           <Tooltip.Provider delayDuration={400} skipDelayDuration={150}>
-            {children}
+            {/* Acima das telas: a pergunta enviada segue quando a pessoa troca de conversa. */}
+            <ProvedorDoChat>{children}</ProvedorDoChat>
           </Tooltip.Provider>
         </LazyMotion>
       </MotionConfig>

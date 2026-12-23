@@ -90,7 +90,6 @@ describe("abrirTurno", () => {
     const fim = eventos.at(-1);
     const texto = eventos.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("");
     expect(fim?.type === "done" && fim.result.answer).toBe(texto);
-    expect(JSON.stringify(eventos)).not.toMatch(/cypher|cost_usd|prompt_versions/);
   });
 
   it("para no evento final: o que vier depois dele não é entregue", async () => {

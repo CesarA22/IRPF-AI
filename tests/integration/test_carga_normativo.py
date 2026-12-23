@@ -325,3 +325,36 @@ def test_legislacao_retirar_e_reincluir_com_fundamenta_externo(
     )
     assert (r["s"], r["r"], r["fim"]) == ("vigente", None, None)
     assert _um(driver, consulta)["ids"] == [art1]
+
+
+def test_carga_parcial_nao_toca_a_lei_ausente_nem_o_altera_dela(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, tmp_path: Any
+) -> None:
+    from irpf_ai.pipelines.legislacao import ler_pasta, plano_legislacao
+    from tests.unit.pipelines.test_carga_legislacao import CFG, HTML_15270
+    from tests.unit.pipelines.test_legislacao import HTML
+
+    (tmp_path / "l9250.htm").write_bytes(HTML)
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)
+    _carregar(neo4j_exclusivo, plano_legislacao(ler_pasta(tmp_path, CFG)[0], "development"))
+    altera = (
+        "MATCH (:Fonte {id: 'urn:lex:br:federal:lei:2025-11-26;15270'})-[r:ALTERA]->(d:Dispositivo) "
+        "RETURN count(r) AS n"
+    )
+    com_as_duas = _um(driver, altera)["n"]
+    assert com_as_duas > 0  # "(Incluído pela Lei nº 15.270, de 2025)" no texto compilado
+    (tmp_path / "L15270.htm").unlink()  # a alteradora some desta carga: a 9.250 sozinha
+    _carregar(neo4j_exclusivo, plano_legislacao(ler_pasta(tmp_path, CFG)[0], "development"))
+    assert _um(driver, altera)["n"] == com_as_duas  # o ALTERA da lei ausente fica
+    disp_15270 = (
+        "MATCH (d:Dispositivo {fonte_id: 'urn:lex:br:federal:lei:2025-11-26;15270'}) "
+        "RETURN count(d) AS n, collect(DISTINCT d.situacao) AS s"
+    )
+    r = _um(driver, disp_15270)
+    assert (r["n"] > 0, r["s"]) == (True, ["vigente"])  # a lei ausente não é retirada
+    (tmp_path / "l9250.htm").unlink()
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)  # agora só a 15.270
+    _carregar(neo4j_exclusivo, plano_legislacao(ler_pasta(tmp_path, CFG)[0], "development"))
+    r = _um(driver, "MATCH (d:Dispositivo {fonte_id: 'urn:lex:br:federal:lei:1995-12-26;9250'}) "
+                    "RETURN collect(DISTINCT d.situacao) AS s")  # fmt: skip
+    assert "retirado" not in r["s"]

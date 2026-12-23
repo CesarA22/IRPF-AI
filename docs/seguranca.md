@@ -54,6 +54,24 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
 - O log de acesso usa a **rota-modelo** (`/v1/documents/{id}`), nunca o path cru.
   `X-Request-ID` com cara de documento (11 ou mais dígitos) é descartado.
 - Clientes HTTP (`httpx`) só logam a partir de WARNING, porque em INFO logam a URL completa.
+- O protocolo do driver Neo4j (`neo4j.io`) só loga a partir de WARNING, porque em DEBUG
+  escreve cada `RUN` com os parâmetros.
+- **Notificações do servidor Neo4j** (`neo4j.notifications`, ex.: label ou propriedade que não
+  existe) têm tratamento próprio, antes da regra geral (#44). O driver loga um objeto cujo
+  texto traz a consulta inteira. Um filtro dedicado troca a mensagem pelo evento
+  `neo4j_notificacao` e lê do `GqlStatusObject`, um a um, só os campos conhecidos:
+  - `neo4j_gql_status`;
+  - `neo4j_descricao`, a descrição do servidor, SÓ para a lista fechada de status que citam
+    apenas um nome do esquema: label (01N50), tipo de relação (01N51) e propriedade (01N52) que
+    não existem. A descrição é mascarada inteira e só depois cortada em 500 caracteres. Nos
+    demais status (ex.: 03N90, produto cartesiano; 03N91; 01N63), a descrição traz o padrão
+    da consulta com literais e fica de fora;
+  - `neo4j_severidade` e `neo4j_classificacao`;
+  - `neo4j_linha`, `neo4j_coluna` e `neo4j_offset`.
+
+  O texto da consulta, os parâmetros e o `str()`/`repr()` do objeto nunca saem. Se o driver
+  mudar o objeto, o evento sai sem campos. Só esse logger ganha os campos; nos demais, objeto
+  desconhecido continua virando o rótulo do tipo.
 - O mascaramento é uma rede de proteção, não autorização: **não logue** payloads, textos de
   documento, perguntas ou respostas do chat. Para isso existe a auditoria no Postgres (#6), com
   o conteúdo pseudonimizado.

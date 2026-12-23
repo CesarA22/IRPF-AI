@@ -225,11 +225,15 @@ def versao_carga(leis: list[LeiLida]) -> str:
 
 
 def varredura(fontes: list[str], chaves: list[str]) -> list[Comando]:
-    """Depois dos merges, só o que é desta carga (como no #55)."""
+    """Depois dos merges, só o que é desta carga (como no #55) e só das leis PRESENTES nesta
+    carga (carga parcial, ADR 0005): relação desta carga só sai quando as DUAS pontas são de
+    leis presentes. O ALTERA de uma lei alteradora ausente, e tudo da lei ausente, fica."""
     return [
         Comando(
-            "MATCH (n:Normativo)-[r]-() WHERE r.carga = $carga AND r.versao_carga <> $versao_carga "
-            "AND (n.fonte_id IN $fontes OR n.id IN $fontes) DELETE r",
+            "MATCH (n:Normativo)-[r]-(m:Normativo) WHERE r.carga = $carga "
+            "AND r.versao_carga <> $versao_carga "
+            "AND (n.fonte_id IN $fontes OR n.id IN $fontes) "
+            "AND (m.fonte_id IN $fontes OR m.id IN $fontes) WITH DISTINCT r DELETE r",
             {"carga": CARGA, "fontes": fontes},
         ),
         Comando(
@@ -244,13 +248,6 @@ def varredura(fontes: list[str], chaves: list[str]) -> list[Comando]:
             {"carga": CARGA, "fontes": fontes, "chaves": chaves},
         ),
     ]
-
-
-def exigir_conjunto_completo(leis: list[LeiLida], cfg: ConfigLegislacao) -> None:
-    """A varredura e o ALTERA são globais: recarga parcial apagaria vínculos das leis ausentes."""
-    faltam = sorted({lei.numero for lei in cfg.leis} - {lei.numero for lei in leis})
-    if faltam:
-        raise ValueError(f"carga exige todas as leis configuradas; faltam: {faltam}")
 
 
 def plano_legislacao(leis: list[LeiLida], ambiente: str) -> dict[str, Any]:

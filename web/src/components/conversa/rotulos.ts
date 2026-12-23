@@ -1,4 +1,5 @@
 import type { MotivoAbstencao } from "@/lib/api/tipos";
+import type { Turno } from "@/lib/chat/turno";
 
 /** Nome legível de cada label do grafo (ADR 0001). Label desconhecido aparece como veio. */
 const ROTULO_DO_LABEL: Record<string, string> = {
@@ -77,4 +78,45 @@ export function nivelDeConfianca(confianca: number): string {
 
 export function formatarConfianca(confianca: number): string {
   return confianca.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Nome de cada etapa que a API informa enquanto trabalha (evento `status`). */
+const ROTULO_DA_ETAPA: Record<string, string> = {
+  roteando: "Entendendo a pergunta",
+  consultando_grafo: "Consultando o grafo",
+  verificando: "Verificando as fontes",
+  gerando: "Redigindo a explicação",
+};
+
+/**
+ * O que a tela diz enquanto o turno anda. Só a etapa: o texto fica retido até a verificação
+ * terminar (ADR 0002). Etapa que a tela não conhece cai no genérico.
+ */
+export function rotuloDoAndamento(turno: Turno): string {
+  if (turno.fase === "verificando") return ROTULO_DA_ETAPA[turno.etapa] ?? "Preparando a resposta";
+  if (turno.fase === "recebendo") return "Recebendo a resposta";
+  return turno.tentativa > 1 ? "Tentando de novo" : "Enviando a pergunta";
+}
+
+/**
+ * Por que a primeira pergunta não saiu, para a tela de conversa nova: ali ainda não há conversa
+ * onde mostrar o erro, e a pergunta continua no campo. null quando não há o que dizer (o turno
+ * anda, foi respondido, ou a sessão venceu e a tela vai ao login).
+ */
+export function mensagemDoEnvio(turno: Turno): string | null {
+  if (turno.fase === "interrompida") {
+    return turno.motivo === "conexao"
+      ? "Sem conexão com o servidor. A pergunta continua aqui: envie de novo."
+      : "O envio foi interrompido. A pergunta continua aqui.";
+  }
+  if (turno.fase !== "erro") return null;
+  const { codigo, saida, tentarEmSegundos } = turno.erro;
+  if (saida === "entrar") return null;
+  if (tentarEmSegundos !== null) {
+    return `Muitas perguntas em pouco tempo. Envie de novo em ${tentarEmSegundos} s.`;
+  }
+  if (saida === "nenhuma")
+    return "A pergunta não pôde ser enviada como está. Revise o texto e envie de novo.";
+  if (codigo === "llm_indisponivel") return mensagemDoErro(codigo);
+  return "Não foi possível enviar a pergunta. Envie de novo.";
 }

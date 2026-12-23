@@ -1,24 +1,34 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { IconeEnviar } from "@/components/ui/icones";
 import { Teclas } from "@/components/ui/tecla";
 
 const ALTURA_MAXIMA = 200;
+
+/** O lembrete que fica sob o campo quando não há nada mais urgente a dizer. */
+export function LembreteDoComposer() {
+  return <p>Toda resposta cita as fontes e passa por verificação. Na dúvida, o assistente se abstém.</p>;
+}
 
 interface Props {
   valor: string;
   aoMudar: (valor: string) => void;
   /** Recebe a pergunta já sem espaços nas pontas. */
   aoEnviar: (pergunta: string) => void;
+  /** Há uma pergunta sendo respondida: dá para escrever a próxima, mas não para enviar. */
+  ocupado?: boolean;
+  /** O que aparece sob o campo, no lugar do lembrete: o andamento do envio ou o motivo da falha. */
+  aviso?: ReactNode;
   focarAoAbrir?: boolean;
 }
 
 /** Campo da pergunta. Enter envia; Shift+Enter quebra a linha; cresce até um teto e rola. */
-export function Composer({ valor, aoMudar, aoEnviar, focarAoAbrir = false }: Props) {
+export function Composer({ valor, aoMudar, aoEnviar, ocupado = false, aviso, focarAoAbrir = false }: Props) {
   const id = useId();
   const campo = useRef<HTMLTextAreaElement>(null);
   const pergunta = valor.trim();
+  const podeEnviar = pergunta !== "" && !ocupado;
 
   useLayoutEffect(() => {
     const elemento = campo.current;
@@ -29,7 +39,7 @@ export function Composer({ valor, aoMudar, aoEnviar, focarAoAbrir = false }: Pro
 
   function enviar(evento?: FormEvent) {
     evento?.preventDefault();
-    if (pergunta) aoEnviar(pergunta);
+    if (podeEnviar) aoEnviar(pergunta);
   }
 
   function aoPressionar(evento: KeyboardEvent<HTMLTextAreaElement>) {
@@ -70,17 +80,17 @@ export function Composer({ valor, aoMudar, aoEnviar, focarAoAbrir = false }: Pro
           </p>
           <button
             type="submit"
-            disabled={!pergunta}
+            disabled={!podeEnviar}
             aria-label="Enviar pergunta"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm bg-brand text-on-brand transition-colors hover:bg-brand-hover active:bg-brand-active disabled:bg-active disabled:text-fg-disabled pointer-coarse:size-10"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm bg-brand text-on-brand transition-colors enabled:hover:bg-brand-hover enabled:active:bg-brand-active disabled:bg-active disabled:text-fg-disabled pointer-coarse:size-10"
           >
             <IconeEnviar />
           </button>
         </div>
       </form>
-      <p className="mt-2 text-center text-xs text-fg-subtle">
-        Toda resposta cita as fontes e passa por verificação. Na dúvida, o assistente se abstém.
-      </p>
+      <div className="mt-2 flex min-h-4 flex-col items-center text-center text-xs text-fg-subtle">
+        {aviso ?? <LembreteDoComposer />}
+      </div>
     </div>
   );
 }

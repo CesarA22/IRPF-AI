@@ -3,86 +3,17 @@
  * cada CPF válido vira `<cpf:HEX64>`, com ou sem pontuação, e o mesmo CPF dá sempre o mesmo token.
  * Número com cara de CPF e dígito verificador errado não é CPF e fica como veio.
  *
+ * A busca do CPF é a mesma que o navegador usa para não mostrar o número (`src/lib/chat/cpf.ts`).
+ *
  * Não há chave real aqui: a chave é sorteada a cada instância do mock e nunca sai da memória. O
  * token é estável enquanto a instância vive, e dele não se volta ao número.
  */
 import { createHmac, randomBytes } from "node:crypto";
-
-/** Tokens já gerados e hashes hexadecimais longos: nunca são CPF, e ficam como estão. */
-const PROTEGIDO = /(<cpf:[0-9a-f]{64}>|(?<![0-9a-z])[0-9a-f]{32,}(?![0-9a-z]))/i;
-const CPF = /(?<![0-9])[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{2}(?![0-9])/g;
-
-const DECIMAL = /\p{Nd}/u;
-
-/**
- * Dígitos que não são decimais e que a normalização de compatibilidade não troca (etíopes,
- * circulados, dingbats, kharoshthi, rumi, brahmi): primeiro, último e o valor do primeiro.
- * Tirados dos dados Unicode que a API usa (`unicodedata.digit`).
- */
-const OUTROS_DIGITOS: readonly (readonly [number, number, number])[] = [
-  [0x1369, 0x1371, 1],
-  [0x19da, 0x19da, 1],
-  [0x24f5, 0x24fd, 1],
-  [0x24ff, 0x24ff, 0],
-  [0x2776, 0x277e, 1],
-  [0x2780, 0x2788, 1],
-  [0x278a, 0x2792, 1],
-  [0x10a40, 0x10a43, 1],
-  [0x10e60, 0x10e68, 1],
-  [0x11052, 0x1105a, 1],
-];
-
-/** O valor do caractere como algarismo, em qualquer escrita. null se ele não é um algarismo. */
-function valorDoDigito(caractere: string): number | null {
-  const codigo = caractere.codePointAt(0) ?? 0;
-  if (DECIMAL.test(caractere)) {
-    // Os decimais de cada escrita ocupam dez posições seguidas, do zero ao nove (o Unicode garante).
-    let zero = codigo;
-    while (DECIMAL.test(String.fromCodePoint(zero - 1))) zero -= 1;
-    return (codigo - zero) % 10;
-  }
-  const faixa = OUTROS_DIGITOS.find(([primeiro, ultimo]) => codigo >= primeiro && codigo <= ultimo);
-  return faixa ? faixa[2] + codigo - faixa[0] : null;
-}
-
-/**
- * Como o `_ascii` da API: compatibilidade Unicode (NFKC) e, depois, os algarismos de qualquer
- * escrita em ASCII. Sem isso, um CPF com um único algarismo arábico-índico passaria em claro.
- */
-export function emAscii(texto: string): string {
-  if (!/\P{ASCII}/u.test(texto)) return texto;
-  return texto.normalize("NFKC").replace(/\P{ASCII}/gu, (caractere) => {
-    const valor = valorDoDigito(caractere);
-    return valor === null ? caractere : String(valor);
-  });
-}
-
-function digitoVerificador(base: string): string {
-  const peso = base.length + 1;
-  const soma = [...base].reduce((total, digito, i) => total + Number(digito) * (peso - i), 0);
-  const resto = soma % 11;
-  return resto < 2 ? "0" : String(11 - resto);
-}
-
-function cpfValido(digitos: string): boolean {
-  if (digitos.length !== 11 || /^(.)\1{10}$/.test(digitos)) return false;
-  const primeiro = digitoVerificador(digitos.slice(0, 9));
-  return digitos.slice(9) === primeiro + digitoVerificador(digitos.slice(0, 9) + primeiro);
-}
+import { trocarCpfs } from "../src/lib/chat/cpf.ts";
 
 export function criarPseudonimizador(): (texto: string) => string {
   const chave = randomBytes(32);
-  const trocar = (achado: string) => {
-    const digitos = achado.replace(/[^0-9]/g, "");
-    if (!cpfValido(digitos)) return achado;
-    return `<cpf:${createHmac("sha256", chave).update(`cpf:${digitos}`).digest("hex")}>`;
-  };
-  return (texto) => {
-    const normal = emAscii(texto);
-    if (!/[0-9]/.test(normal)) return normal;
-    return normal
-      .split(PROTEGIDO)
-      .map((parte, n) => (n % 2 === 1 ? parte : parte.replace(CPF, trocar)))
-      .join("");
-  };
+  const token = (digitos: string) =>
+    `<cpf:${createHmac("sha256", chave).update(`cpf:${digitos}`).digest("hex")}>`;
+  return (texto) => trocarCpfs(texto, token);
 }

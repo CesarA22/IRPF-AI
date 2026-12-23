@@ -1,14 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, entrar, fixarRelogio } from "./apoio.ts";
-
-/** Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela como está. */
-async function violacoes(page: Page): Promise<string[]> {
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-  return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
-}
+import { abrirConversa, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -79,6 +72,41 @@ test.describe("saúde", () => {
     expect(resposta.status()).toBe(200);
     expect(resposta.headers()["cache-control"]).toBe("no-store");
     expect(await resposta.json()).toEqual({ status: "ok" });
+  });
+});
+
+test.describe("cursor", () => {
+  test("o que responde ao clique mostra a mão, e o desabilitado mostra que não responde", async ({
+    page,
+  }) => {
+    await fixarRelogio(page);
+    await page.goto("/login");
+    // Depois de a página ficar interativa, o botão do formulário está habilitado.
+    await expect(page.getByRole("button", { name: "Entrar" })).toHaveCSS("cursor", "pointer");
+
+    await entrar(page);
+    const enviar = page.getByRole("button", { name: "Enviar pergunta" });
+    await expect(enviar).toBeDisabled();
+    await expect(enviar).toHaveCSS("cursor", "not-allowed");
+    // O desabilitado recebe o ponteiro: sem isso, o cursor que aparece é o do que está atrás dele.
+    await expect(enviar).not.toHaveCSS("pointer-events", "none");
+
+    const exemplo = page.getByRole("button", { name: "Que documentos são exigidos para um imóvel?" });
+    await expect(exemplo).toHaveCSS("cursor", "pointer");
+    await exemplo.click();
+    await expect(enviar).toBeEnabled();
+    await expect(enviar).toHaveCSS("cursor", "pointer");
+
+    await expect(page.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toHaveCSS(
+      "cursor",
+      "pointer",
+    );
+    await expect(page.getByRole("button", { name: "Recolher barra lateral" })).toHaveCSS("cursor", "pointer");
+    // Texto que não é clicável segue com o cursor de texto ou o padrão.
+    await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).not.toHaveCSS(
+      "cursor",
+      "pointer",
+    );
   });
 });
 
@@ -233,7 +261,9 @@ test.describe("conversas", () => {
 
     await page.keyboard.press("Escape");
     await expect(busca).toBeHidden();
-    await expect(lista.getByRole("link")).toHaveCount(14);
+    // A lista volta inteira: reaparece o que a busca tinha escondido. (Sem contar os itens: o
+    // teste do envio cria conversas no mesmo mock.)
+    await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
 
     await page.keyboard.press("Control+Shift+O");
     await expect(page).toHaveURL(/\/$/);
