@@ -6,6 +6,8 @@
 import type {
   Afirmacao,
   Citacao,
+  CitacaoPublica,
+  Compartilhado,
   Conversa,
   ConversaResumo,
   Mensagem,
@@ -20,6 +22,10 @@ const DIA = 24 * HORA;
 export const ID_DEMO = "a1f0c3d2e4b5a6978877f6e5d4c3b2a1";
 export const ID_ABSTENCAO = "b2e1d4c3f5a6b7089988a7f6e5d4c3b2";
 export const ID_ERRO = "c3d2e5f4a6b7c8190a99b8a7f6e5d4c3";
+/** A conversa de exemplo que tem link público. */
+export const ID_COMPARTILHADA = "d4e3f6a5b7c8d92a1b0ac9b8a7f6e5d4";
+/** O token do link dela. Tem o formato da API (43 caracteres de base64 de URL) e nenhum segredo. */
+export const TOKEN_COMPARTILHADO = "link_publico_de_exemplo_somente_leitura_001";
 
 interface Semente {
   id: string;
@@ -36,7 +42,7 @@ const SEMENTES: Semente[] = [
   { id: ID_ABSTENCAO, titulo: "Cálculo do imposto devido", idade: 50 * MINUTO },
   { id: ID_ERRO, titulo: "Pendências do dossiê CT-001", idade: 3 * HORA, origem: "provisorio" },
   {
-    id: "d4e3f6a5b7c8d92a1b0ac9b8a7f6e5d4",
+    id: ID_COMPARTILHADA,
     titulo: "Ranking de complexidade dos dossiês",
     idade: DIA + 2 * HORA,
     compartilhada: true,
@@ -224,8 +230,13 @@ export function respostaDaDemo(): Pick<
     ]),
   };
 
-  // O mesmo markdown que o agente monta: afirmações em lista, tabela e a nota de proposto.
-  const conteudo = [
+  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, tabela) };
+}
+
+/** O mesmo markdown que o agente monta: afirmações em lista, tabela e a nota de proposto. */
+function markdownDaResposta(afirmacoes: Afirmacao[], tabela: Tabela): string {
+  const temProposto = afirmacoes.some((a) => a.sinalizacoes.includes("proposto"));
+  return [
     afirmacoes
       .map((a) => `- ${a.texto}${a.sinalizacoes.includes("proposto") ? " _(proposto)_" : ""}`)
       .join("\n"),
@@ -236,10 +247,176 @@ export function respostaDaDemo(): Pick<
       `|${tabela.colunas.map(() => "---").join("|")}|`,
       ...tabela.linhas.map((l) => `| ${l.join(" | ")} |`),
     ].join("\n"),
-    "_Itens marcados como proposto ainda não foram aprovados pelo escritório._",
+    ...(temProposto ? ["_Itens marcados como proposto ainda não foram aprovados pelo escritório._"] : []),
   ].join("\n\n");
+}
 
-  return { afirmacoes, citacoes, tabelas: [tabela], conteudo };
+// ------------------------------------------------------------- resposta do ranking
+
+interface Colocado {
+  dossie: string;
+  /** Titular sintético. No link público, o nome dele sai como `[nome]`. */
+  titular: string;
+  score: string;
+  itens: number;
+  tipos: number;
+  naturezas: number;
+  jurisdicoes: number;
+  exterior: number;
+  volume: string;
+  familiares: number;
+  /** Itens patrimoniais citados do dossiê. */
+  citados: string[];
+}
+
+const RANKING: Colocado[] = [
+  {
+    dossie: "CT-004",
+    titular: "Davi Duarte (sintético)",
+    score: "5,0000",
+    itens: 8,
+    tipos: 6,
+    naturezas: 4,
+    jurisdicoes: 3,
+    exterior: 3,
+    volume: "R$ 11.215.400,00",
+    familiares: 1,
+    citados: ["apto-moema", "conta-zurique"],
+  },
+  {
+    dossie: "CT-002",
+    titular: "Bruna Barros (sintética)",
+    score: "4,1346",
+    itens: 6,
+    tipos: 4,
+    naturezas: 3,
+    jurisdicoes: 2,
+    exterior: 2,
+    volume: "R$ 4.870.150,00",
+    familiares: 0,
+    citados: ["acoes-boreal"],
+  },
+  {
+    dossie: "CT-001",
+    titular: "Ana Almeida (sintética)",
+    score: "2,9807",
+    itens: 5,
+    tipos: 3,
+    naturezas: 3,
+    jurisdicoes: 1,
+    exterior: 0,
+    volume: "R$ 2.310.000,00",
+    familiares: 2,
+    citados: ["casa-campinas"],
+  },
+  {
+    dossie: "CT-003",
+    titular: "Caio Castro (sintético)",
+    score: "1,7520",
+    itens: 3,
+    tipos: 2,
+    naturezas: 2,
+    jurisdicoes: 1,
+    exterior: 0,
+    volume: "R$ 640.900,00",
+    familiares: 0,
+    citados: [],
+  },
+];
+
+export function respostaDoRanking(): Pick<
+  Extract<Mensagem, { papel: "assistant" }>,
+  "afirmacoes" | "citacoes" | "tabelas" | "conteudo"
+> {
+  const refsDe = (c: Colocado) => [
+    `Dossie:${c.dossie}`,
+    ...c.citados.map((i) => `ItemPatrimonial:${c.dossie}/${i}`),
+  ];
+  const citacoes: Citacao[] = [
+    {
+      ref: "Consulta:1",
+      label: "Consulta",
+      status: null,
+      origem: null,
+      texto: null,
+      props: {
+        ferramenta: "dossies_mais_complexos",
+        linhas: RANKING.length,
+        derivacao: "score calculado em código a partir dos critérios de complexidade",
+      },
+    },
+    ...RANKING.flatMap<Citacao>((c) => [
+      {
+        ref: `Dossie:${c.dossie}`,
+        label: "Dossie",
+        status: null,
+        origem: null,
+        texto: null,
+        props: { id: c.dossie, exercicio: 2027, ano_calendario: 2026 },
+      },
+      ...c.citados.map<Citacao>((item) => ({
+        ref: `ItemPatrimonial:${c.dossie}/${item}`,
+        label: "ItemPatrimonial",
+        status: null,
+        origem: null,
+        texto: null,
+        props: { id: `${c.dossie}/${item}` },
+      })),
+    ]),
+  ];
+
+  const afirmacoes: Afirmacao[] = [
+    {
+      texto:
+        "Critério: score ponderado, a soma de peso vezes o termo normalizado de cada critério entre os dossiês.",
+      citacoes: ["Consulta:1"],
+      natureza: "fato_grafo",
+      origem: "codigo",
+      confianca: 1,
+      sinalizacoes: [],
+    },
+    ...RANKING.map<Afirmacao>((c, n) => ({
+      texto: `${n + 1}o: ${c.dossie} (${c.titular}), com score ponderado igual a ${c.score}.`,
+      citacoes: ["Consulta:1", ...refsDe(c)],
+      natureza: "fato_grafo",
+      origem: "codigo",
+      confianca: 1,
+      sinalizacoes: [],
+    })),
+  ];
+
+  const tabela: Tabela = {
+    titulo: `Dossiês mais complexos por score ponderado (top ${RANKING.length})`,
+    colunas: [
+      "Posição",
+      "Dossiê",
+      "Titular",
+      "Score ponderado",
+      "Ativos e passivos",
+      "Diversidade de tipos",
+      "Naturezas de fatos fiscais",
+      "Jurisdições",
+      "Itens no exterior",
+      "Volume patrimonial",
+      "Operações entre familiares",
+    ],
+    linhas: RANKING.map((c, n) => [
+      String(n + 1),
+      c.dossie,
+      c.titular,
+      c.score,
+      String(c.itens),
+      String(c.tipos),
+      String(c.naturezas),
+      String(c.jurisdicoes),
+      String(c.exterior),
+      c.volume,
+      String(c.familiares),
+    ]),
+    citacoes_por_linha: RANKING.map((c) => ["Consulta:1", ...refsDe(c)]),
+  };
+
+  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, tabela) };
 }
 
 export const ABSTENCAO_FORA_DE_ESCOPO =
@@ -260,6 +437,9 @@ export function comoNaApi(mensagem: Mensagem): Mensagem {
   return mensagem.papel === "user" ? { ...SO_DO_ASSISTENTE, ...mensagem } : { ...SO_DO_USUARIO, ...mensagem };
 }
 
+const PERGUNTA_DA_DEMO = "Quais tipos de ativo existem e quais contribuintes os usam?";
+const PERGUNTA_DO_RANKING = "Quais são os dossiês mais complexos?";
+
 function mensagensDe(resumo: ConversaResumo): Mensagem[] {
   // Na API o id da mensagem é um inteiro. Aqui ele sai do id da conversa, para ser estável.
   const serie = Number.parseInt(resumo.id.slice(0, 7), 16) * 10;
@@ -270,13 +450,20 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
     request_id: `req-${resumo.id.slice(0, 8)}`,
   };
 
+  const verificacao = (score: string): Extract<Mensagem, { papel: "assistant" }>["verificacao"] => [
+    { camada: 1, regra: "citacao_existe", ok: true, detalhe: null, refs: [] },
+    { camada: 1, regra: "valor_bate", ok: true, detalhe: null, refs: ["Consulta:1"] },
+    { camada: 1, regra: "cpf_em_claro", ok: true, detalhe: null, refs: [] },
+    { camada: 3, regra: "score", ok: true, detalhe: `min(s·f·p) = ${score}`, refs: [] },
+  ];
+
   if (resumo.id === ID_DEMO) {
     return [
       {
         ...base,
         id: serie + 1,
         papel: "user",
-        conteudo: "Quais tipos de ativo existem e quais contribuintes os usam?",
+        conteudo: PERGUNTA_DA_DEMO,
         estado: "respondida",
         erro_codigo: null,
       },
@@ -286,12 +473,52 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
         id: serie + 2,
         papel: "assistant",
         criada_em: resumo.atualizada_em,
-        verificacao: [
-          { camada: 1, regra: "citacao_existe", ok: true, detalhe: null, refs: [] },
-          { camada: 1, regra: "valor_bate", ok: true, detalhe: null, refs: ["Consulta:1"] },
-          { camada: 1, regra: "cpf_em_claro", ok: true, detalhe: null, refs: [] },
-          { camada: 3, regra: "score", ok: true, detalhe: "min(s·f·p) = 0,90", refs: [] },
-        ],
+        verificacao: verificacao("0,90"),
+        confianca: 0.9,
+        abstencao: null,
+      },
+    ];
+  }
+
+  if (resumo.id === ID_COMPARTILHADA) {
+    // Duas perguntas: o ranking (tabela larga, nomes de titular) e os tipos de ativo (proposto).
+    const antes = (ms: number) => new Date(new Date(resumo.atualizada_em).getTime() - ms).toISOString();
+    const segundo = { ...base, turno_id: `${resumo.id.slice(0, 30)}a1` };
+    return [
+      {
+        ...base,
+        id: serie + 1,
+        papel: "user",
+        criada_em: antes(3 * MINUTO + 4_000),
+        conteudo: PERGUNTA_DO_RANKING,
+        estado: "respondida",
+        erro_codigo: null,
+      },
+      {
+        ...base,
+        ...respostaDoRanking(),
+        id: serie + 2,
+        papel: "assistant",
+        criada_em: antes(3 * MINUTO),
+        verificacao: verificacao("1,00"),
+        confianca: 1,
+        abstencao: null,
+      },
+      {
+        ...segundo,
+        id: serie + 3,
+        papel: "user",
+        conteudo: PERGUNTA_DA_DEMO,
+        estado: "respondida",
+        erro_codigo: null,
+      },
+      {
+        ...segundo,
+        ...respostaDaDemo(),
+        id: serie + 4,
+        papel: "assistant",
+        criada_em: resumo.atualizada_em,
+        verificacao: verificacao("0,90"),
         confianca: 0.9,
         abstencao: null,
       },
@@ -346,7 +573,75 @@ export function conversaDeExemplo(id: string, agora: Date): Conversa | null {
     ...resumo,
     mensagens: mensagensDe(resumo).map(comoNaApi),
     compartilhamento: resumo.compartilhada
-      ? { token: "mock-token-somente-leitura", criado_em: resumo.atualizada_em }
+      ? { token: TOKEN_COMPARTILHADO, criado_em: resumo.atualizada_em }
       : null,
+  };
+}
+
+// ------------------------------------------------------------------- link público
+
+/** O que a API mostra no lugar da pergunta sem termo de assunto. */
+export const PERGUNTA_OMITIDA = "(pergunta omitida no link público)";
+
+/**
+ * A versão pública das perguntas de exemplo, como a API as resume: só os termos de assunto, nunca
+ * o texto digitado. Pergunta que não está aqui sai como omitida.
+ */
+const PERGUNTA_PUBLICA: Record<string, string> = {
+  [PERGUNTA_DA_DEMO]: "Pergunta sobre tipos, ativo, contribuintes",
+  [PERGUNTA_DO_RANKING]: "Pergunta sobre dossiês, mais, complexos",
+};
+
+/** Os nomes dos titulares de exemplo, palavra por palavra: no link público cada uma vira `[nome]`. */
+const NOMES_DE_TITULAR = new RegExp(
+  `(?<![\\p{L}\\p{N}])(${[...new Set(RANKING.flatMap((c) => c.titular.replace(/ \(.*$/, "").split(" ")))].join("|")})(?![\\p{L}\\p{N}])`,
+  "gu",
+);
+const TOKEN_DE_CPF = /<cpf:[0-9a-f]+>/gi;
+
+/** O texto do sistema como a API o publica: sem nome de pessoa e sem pseudônimo de CPF. */
+function textoPublico(texto: string): string {
+  return texto.replace(TOKEN_DE_CPF, "[CPF]").replace(NOMES_DE_TITULAR, "[nome]");
+}
+
+function citacaoPublica(citacao: Citacao): CitacaoPublica {
+  return {
+    ref: citacao.ref,
+    label: citacao.label,
+    texto: citacao.texto === null ? null : textoPublico(citacao.texto),
+    status: citacao.status,
+  };
+}
+
+/**
+ * O retrato público da conversa compartilhada de exemplo (`GET /v1/compartilhados/{token}`), ou
+ * null para qualquer outro token. Segue a política da API: a pergunta sai resumida, a resposta e
+ * as citações saem sem dado pessoal, e nada interno (verificação, afirmações, propriedades do nó,
+ * ids, `request_id`) entra.
+ */
+export function compartilhadoDeExemplo(token: string, agora: Date): Compartilhado | null {
+  if (token !== TOKEN_COMPARTILHADO) return null;
+  const conversa = conversaDeExemplo(ID_COMPARTILHADA, agora);
+  if (!conversa?.compartilhamento) return null;
+  return {
+    titulo: conversa.titulo,
+    compartilhado_em: conversa.compartilhamento.criado_em,
+    mensagens: conversa.mensagens.map((mensagem) =>
+      mensagem.papel === "user"
+        ? {
+            papel: "user",
+            conteudo: PERGUNTA_PUBLICA[mensagem.conteudo] ?? PERGUNTA_OMITIDA,
+            resumida: true,
+            criada_em: mensagem.criada_em,
+            citacoes: [],
+          }
+        : {
+            papel: "assistant",
+            conteudo: textoPublico(mensagem.conteudo),
+            resumida: false,
+            criada_em: mensagem.criada_em,
+            citacoes: mensagem.citacoes.map(citacaoPublica),
+          },
+    ),
   };
 }

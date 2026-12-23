@@ -16,7 +16,7 @@ import type {
   MensagemUsuario,
 } from "../src/lib/api/tipos.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
-import { comoNaApi, conversaDeExemplo, conversasDeExemplo } from "./dados.ts";
+import { comoNaApi, compartilhadoDeExemplo, conversaDeExemplo, conversasDeExemplo } from "./dados.ts";
 import { criarPseudonimizador } from "./pseudonimo.ts";
 
 export const USUARIO_MOCK = "consultor";
@@ -30,6 +30,8 @@ const MAXIMO_DA_PERGUNTA = 2000;
 const HEX_32 = /^[0-9a-f]{32}$/;
 /** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
 const PARECE_DOCUMENTO = /[0-9]{11}/;
+/** O token do link público: 256 bits em base64 de URL. */
+const TOKEN_DO_LINK = /^[A-Za-z0-9_-]{43}$/;
 const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
 /** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
 const TEXTOS_DE_VERDADEIRO = new Set(["1", "on", "t", "true", "y", "yes"]);
@@ -263,6 +265,16 @@ export function criarHandlers({
       return conversa
         ? HttpResponse.json(conversa)
         : erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+    }),
+
+    // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.
+    http.get("*/v1/compartilhados/:token", ({ params }) => {
+      const token = String(params.token);
+      const conversa = TOKEN_DO_LINK.test(token) ? compartilhadoDeExemplo(token, agora()) : null;
+      if (conversa === null) return erro(404, "compartilhamento_nao_encontrado", "Link não encontrado.");
+      return HttpResponse.json(conversa, {
+        headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" },
+      });
     }),
 
     http.post("*/v1/chat", async ({ request, cookies }) => {
