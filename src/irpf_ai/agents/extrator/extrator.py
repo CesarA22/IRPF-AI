@@ -19,7 +19,14 @@ from typing import cast
 
 from pydantic import ValidationError
 
-from irpf_ai.agents.extrator import darf, informe_financeiro, informe_pj, recibo
+from irpf_ai.agents.extrator import (
+    darf,
+    ecac_darfs,
+    ecac_fontes,
+    informe_financeiro,
+    informe_pj,
+    recibo,
+)
 from irpf_ai.agents.extrator.leitura import Linha, linhas
 from irpf_ai.agents.extrator.modelos import (
     LIMIAR_CONFIANCA,
@@ -30,7 +37,10 @@ from irpf_ai.agents.extrator.modelos import (
 from irpf_ai.core.security import resta_cpf_em_claro
 
 # Ordem de reconhecimento pelo título: do mais específico ao mais genérico ("RECIBO").
-ORDEM: tuple[ModuleType, ...] = (informe_pj, informe_financeiro, darf, recibo)
+# As consultas do e-CAC vêm antes do DARF: o cabeçalho da relação também diz "DARF".
+ORDEM: tuple[ModuleType, ...] = (
+    informe_pj, informe_financeiro, ecac_fontes, ecac_darfs, darf, recibo,
+)  # fmt: skip
 TIPOS: dict[str, ModuleType] = {m.TIPO: m for m in ORDEM}
 Fallback = Callable[[DocumentoEntrada], Extracao | None]
 

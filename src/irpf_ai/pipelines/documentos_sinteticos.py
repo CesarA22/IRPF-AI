@@ -22,6 +22,7 @@ from typing import Literal
 from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
 
 from irpf_ai.agents.extrator.informe_financeiro import chave_produto
+from irpf_ai.core.security import contem_cpf
 from irpf_ai.pipelines.sinteticos import cnpj_sintetico, cpf_sintetico
 
 _A4 = (595.0, 842.0)
@@ -58,6 +59,8 @@ def _secoes_darf(codigo: str, periodo: date, pago: date) -> tuple[int, ...] | No
 
 ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "sem_total", "ano", "ocr")
 ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "vias_divergentes", "ocr")
+ARMADILHAS_FONTES = ("cpf_dv", "cnpj_dv", "total", "irrf_maior", "ano", "ocr")
+ARMADILHAS_RELACAO = ("cpf_dv", "total", "arrecadacao_fora", "ocr")
 BANCOS = ("Banco Aurora S.A. (sintético)", "Boreal Corretora de Valores S.A. (sintética)",
           "Banco Austral S.A. (sintético)")  # fmt: skip
 PRODUTOS = ("Conta corrente", "Poupança", "CDB", "LCI", "Fundo DI", "Tesouro Direto")
@@ -464,6 +467,116 @@ def recibo(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -
     )
 
 
+# ------------------------------------------------------------- consultas do e-CAC (#132)
+
+
+def relatorio_fontes(
+    rng: random.Random, i: int, ano: int, armadilha: str | None = None
+) -> DocSintetico:
+    """Rendimentos informados por fontes pagadoras (e-CAC): uma linha por fonte e o total."""
+    cpf = cpf_sintetico(f"extrator-ecac-beneficiario-{i}")
+    impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
+    impresso_ano = ano - 1 if armadilha == "ano" else ano
+    gabarito: dict[str, str | int | Decimal | date] = {"ano_calendario": impresso_ano}
+    linhas: list[str] = []
+    totais = [Decimal(0)] * 4
+    for k in range(1, rng.randint(1, 4) + 1):
+        cnpj = cnpj_sintetico(f"extrator-ecac-fonte-{i}-{k}")
+        impresso = _dv_errado(cnpj) if armadilha == "cnpj_dv" and k == 1 else cnpj
+        rend = _reais(rng, 1_000, 400_000)
+        irrf = (rend * Decimal(rng.randint(0, 27)) / 100).quantize(Decimal("0.01"))
+        if armadilha == "irrf_maior" and k == 1:
+            irrf = rend + Decimal("10.00")
+        decimo = (rend / 12).quantize(Decimal("0.01")) if rng.random() < 0.7 else Decimal("0.00")
+        irrf13 = (decimo * Decimal(rng.randint(0, 20)) / 100).quantize(Decimal("0.01"))
+        n = f"{k:02d}"
+        valores = (rend, irrf, decimo, irrf13)
+        linhas.append(f"{n} {_fmt_cnpj(impresso)} " + " ".join(brl(v) for v in valores))
+        gabarito[f"fonte_cnpj:{n}"] = impresso
+        for coluna, v in zip(("rendimento", "irrf", "decimo_terceiro", "irrf_decimo_terceiro"),
+                             valores, strict=True):  # fmt: skip
+            gabarito[f"{coluna}:{n}"] = v
+        totais = [t + v for t, v in zip(totais, valores, strict=True)]
+    impresso_totais = list(totais)
+    if armadilha == "total":
+        impresso_totais[0] += Decimal("100.00")
+    for coluna, v in zip(("rendimento", "irrf", "decimo_terceiro", "irrf_decimo_terceiro"),
+                         impresso_totais, strict=True):  # fmt: skip
+        gabarito[f"total:{coluna}"] = v
+    pagina = [
+        "Receita Federal do Brasil - e-CAC",
+        "RENDIMENTOS INFORMADOS POR FONTES PAGADORAS",
+        f"Ano-calendário: {impresso_ano}",
+        f"Beneficiário: Titular Sintético {i} CPF {_fmt_cpf(impresso_cpf)}",
+        "Linha CNPJ da fonte pagadora Rendimento tributável IRRF 13º salário IRRF sobre o 13º",
+        *linhas,
+        "Total " + " ".join(brl(v) for v in impresso_totais),
+    ]
+    return DocSintetico(
+        nome=f"ecac-fontes-{i:03d}", tipo="TD-RELATORIO-FONTES-PAGADORAS", paginas=[pagina],
+        gabarito=gabarito, cpfs={"beneficiario": impresso_cpf},
+        esperado="revisao" if armadilha else "ok", armadilha=armadilha, ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None, secoes=None,
+    )  # fmt: skip
+
+
+def numero_darf(rng: random.Random) -> str:
+    """Número do documento de arrecadação (17 dígitos) que não tem cara de CPF."""
+    while True:
+        d = "".join(str(rng.randint(0, 9)) for _ in range(17))
+        numero = f"{d[:2]}.{d[2:4]}.{d[4:9]}.{d[9:16]}-{d[16]}"
+        if not contem_cpf(numero):
+            return numero
+
+
+def relacao_darfs(
+    rng: random.Random, i: int, ano: int, armadilha: str | None = None
+) -> DocSintetico:
+    """Relação de DARFs pagos no ano (e-CAC): uma linha por DARF, só com o valor total."""
+    cpf = cpf_sintetico(f"extrator-ecac-contribuinte-{i}")
+    impresso_cpf = _dv_errado(cpf) if armadilha == "cpf_dv" else cpf
+    gabarito: dict[str, str | int | Decimal | date] = {
+        "ano_calendario": ano, "arrecadacao_inicio": date(ano, 1, 1),
+        "arrecadacao_fim": date(ano, 12, 31),
+    }  # fmt: skip
+    linhas: list[str] = []
+    total = Decimal(0)
+    for k in range(1, rng.randint(1, 5) + 1):
+        mes = rng.randint(1, 11)
+        periodo = _fim_do_mes(ano, mes)
+        pago = periodo + timedelta(days=rng.randint(5, 30))
+        if armadilha == "arrecadacao_fora" and k == 1:
+            pago = date(ano + 1, 1, 15)
+        codigo = rng.choice(CODIGOS_DARF)
+        valor = _reais(rng, 50, 80_000)
+        numero = numero_darf(rng)
+        n = f"{k:02d}"
+        linhas.append(f"{n} {numero} {codigo} {d(periodo)} {d(pago)} {brl(valor)}")
+        gabarito |= {
+            f"numero_documento:{n}": numero.replace(".", "").replace("-", ""),
+            f"codigo_receita:{n}": codigo, f"periodo_apuracao:{n}": periodo,
+            f"data_arrecadacao:{n}": pago, f"valor_total:{n}": valor,
+        }  # fmt: skip
+        total += valor
+    impresso_total = total + Decimal("100.00") if armadilha == "total" else total
+    gabarito["total:valor_total"] = impresso_total
+    pagina = [
+        "Receita Federal do Brasil - e-CAC",
+        "RELAÇÃO DE PAGAMENTOS - DOCUMENTOS DE ARRECADAÇÃO",
+        f"Contribuinte: Contribuinte Sintético {i} CPF {_fmt_cpf(impresso_cpf)}",
+        f"Período de arrecadação: 01/01/{ano} a 31/12/{ano}",
+        "Linha Número do documento Código Período de apuração Arrecadação Valor total",
+        *linhas,
+        f"Total {brl(impresso_total)}",
+    ]
+    return DocSintetico(
+        nome=f"ecac-darfs-{i:03d}", tipo="TD-RELACAO-DARFS", paginas=[pagina], gabarito=gabarito,
+        cpfs={"contribuinte": impresso_cpf}, esperado="revisao" if armadilha else "ok",
+        armadilha=armadilha, ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None, secoes=None,
+    )  # fmt: skip
+
+
 def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetico]:
     """``n_por_tipo`` documentos limpos de cada tipo e uma armadilha de cada espécie."""
     rng = random.Random(semente)  # noqa: S311  (dado sintético reprodutível, não criptografia)
@@ -475,4 +588,9 @@ def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetic
     docs += [recibo(rng, i, ano) for i in range(n_por_tipo)]
     docs += [informe_financeiro(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_FINANCEIRO)]
     docs += [recibo(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_RECIBO)]
+    # consultas do e-CAC (#132): fora do conjunto do Classificador por enquanto (secoes None)
+    docs += [relatorio_fontes(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [relacao_darfs(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [relatorio_fontes(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_FONTES)]
+    docs += [relacao_darfs(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_RELACAO)]
     return docs
