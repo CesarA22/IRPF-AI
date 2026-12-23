@@ -3,45 +3,11 @@
 import { useRef } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFontes } from "@/components/ui/icones";
-import { Selo } from "@/components/ui/selo";
 import type { Tabela } from "@/lib/api/tipos";
 import { cx } from "@/lib/cx";
 import { useSobraLateral } from "@/lib/hooks/use-sobra-lateral";
+import { Celula, CLASSE_DA_CELULA, TEXTO_LONGO, tipoDaColuna } from "./celula";
 import { TextoComCodigos } from "./texto-com-codigos";
-
-type Tipo = "numero" | "codigo" | "status" | "texto";
-
-const NUMERO = /^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?\s?%?$/;
-const CODIGO = /^[A-Z]{1,4}(?:-[A-Z0-9]+)+$/;
-const STATUS = new Set(["aprovado", "proposto"]);
-const VAZIO = "—";
-
-/** O tipo vale para a coluna inteira: decide alinhamento e fonte. Célula vazia (—) não conta. */
-export function tipoDaColuna(celulas: readonly string[]): Tipo {
-  const preenchidas = celulas.filter((celula) => celula !== VAZIO && celula !== "");
-  if (preenchidas.length === 0) return "texto";
-  if (preenchidas.every((celula) => NUMERO.test(celula))) return "numero";
-  if (preenchidas.every((celula) => CODIGO.test(celula))) return "codigo";
-  if (preenchidas.every((celula) => STATUS.has(celula))) return "status";
-  return "texto";
-}
-
-/** A partir daqui a coluna de texto ganha largura mínima, e a tabela rola de lado se faltar espaço. */
-const TEXTO_LONGO = 24;
-
-const CELULA: Record<Tipo, string> = {
-  numero: "text-right font-mono text-fg whitespace-nowrap",
-  codigo: "text-fg-muted whitespace-nowrap",
-  status: "whitespace-nowrap",
-  texto: "text-fg-muted",
-};
-
-function Celula({ tipo, valor }: { tipo: Tipo; valor: string }) {
-  if (tipo === "status" && STATUS.has(valor)) {
-    return <Selo tom={valor === "proposto" ? "aviso" : "neutro"}>{valor}</Selo>;
-  }
-  return <TextoComCodigos texto={valor} />;
-}
 
 interface Props {
   tabela: Tabela;
@@ -108,7 +74,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                         key={i}
                         className={cx(
                           "h-9 px-2 py-1.5 first:pl-3",
-                          CELULA[tipo],
+                          CLASSE_DA_CELULA[tipo],
                           i === 0 && "text-fg",
                           longas[i] && "min-w-36",
                         )}
