@@ -9,7 +9,10 @@ railway ssh -e development -s api -- sh -c "cd /app && python -m evals.classific
 
 O relatório mostra sempre três conjuntos: o original do #111 e o holdout (congelados em
 ``conjuntos/``) e o de desenvolvimento (``cenarios.yaml``). A meta vale só no holdout, que
-aparece apenas agregado. O JSON por caso (``--json``) é só do desenvolvimento e traz ids,
+aparece apenas agregado. O holdout só é MEDIDO com ``--holdout-marco "<marco>"`` (fechamento
+de PR de regras ou demo, no máximo uma vez por PR), que registra a medição em
+``conjuntos/holdout_medicoes.yaml``; sem a flag, o relatório mostra o último marco e quantas
+vezes o holdout já foi medido. O JSON por caso (``--json``) é só do desenvolvimento e traz ids,
 códigos e seções: nunca a pasta nem o texto.
 """
 
@@ -21,7 +24,7 @@ import json
 import sys
 from pathlib import Path
 
-from evals.classificador import avaliacao, conjuntos, sinteticos
+from evals.classificador import avaliacao, conjuntos, medicoes, sinteticos
 from irpf_ai.agents.classificador import taxonomia
 from irpf_ai.agents.classificador.modelos import Taxonomia
 from irpf_ai.pipelines.seed import DIR_PADRAO, PRIVADO_PADRAO, carregar_pastas, carregar_seed
@@ -44,6 +47,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--privado", type=Path, default=PRIVADO_PADRAO, help="seed privado (pastas)")
     p.add_argument("--semente", type=int, default=7)
     p.add_argument("--json", type=Path, help="grava o resultado por caso (sem pasta nem texto)")
+    p.add_argument(
+        "--holdout-marco",
+        metavar="MARCO",
+        help="mede o holdout neste marco (fechamento de PR de regras, demo) e registra a medição",
+    )
+    p.add_argument("--registro", type=Path, default=medicoes.REGISTRO, help=argparse.SUPPRESS)
     args = p.parse_args(argv)
 
     if args.grafo:
@@ -59,15 +68,28 @@ def main(argv: list[str] | None = None) -> int:
     resultados = avaliacao.avaliar(casos, tax)
     _, original = conjuntos.carregar(conjuntos.ORIGINAL)
     holdout = None
-    if conjuntos.HOLDOUT.is_file():
+    if args.holdout_marco:  # só nos marcos, no máximo uma vez por PR (regra do Maestro)
+        if not conjuntos.HOLDOUT.is_file():
+            p.error("holdout congelado ausente")
         _, casos_holdout = conjuntos.carregar(conjuntos.HOLDOUT)
         holdout = avaliacao.avaliar(casos_holdout, tax)
+        r = avaliacao.resumir(holdout)
+        medicoes.registrar(
+            args.holdout_marco,
+            estrito=avaliacao.pct(r.estrito),
+            cobertura=avaliacao.pct(r.cobertura),
+            tipo=avaliacao.pct(avaliacao.acerto_do_tipo(holdout)),
+            erradas=r.contagem.get("errado", 0),
+            abstencoes=r.contagem.get("abstencao", 0),
+            caminho=args.registro,
+        )
     sys.stdout.write(
         avaliacao.relatorio(
             original=avaliacao.avaliar(original, tax),
             desenvolvimento=resultados,
             holdout=holdout,
             origem=origem,
+            medicoes=medicoes.carregar(args.registro),
         )
     )
     if args.json:

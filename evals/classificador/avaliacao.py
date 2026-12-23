@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from evals.classificador.medicoes import Medicao, linha_da_contagem
 from evals.classificador.sinteticos import Caso
 from irpf_ai.agents.classificador.classificador import Classificador
 from irpf_ai.agents.classificador.modelos import Classificacao, Taxonomia
@@ -94,6 +95,10 @@ def resumir(resultados: Sequence[Resultado]) -> Resumo:
 def acerto_do_tipo(resultados: Sequence[Resultado]) -> float:
     certos = sum(r.classificacao.tipo_codigo == r.caso.cenario.tipo for r in resultados)
     return certos / len(resultados) if resultados else 0.0
+
+
+def pct(x: float) -> str:
+    return _pct(x)
 
 
 def _pct(x: float) -> str:
@@ -205,17 +210,29 @@ def detalhes(resultados: Sequence[Resultado]) -> list[str]:
     return linhas
 
 
+def _fracao(pct: str) -> float:
+    return float(pct.rstrip("%").replace(",", ".")) / 100
+
+
+def _ultimo_marco(medicoes: Sequence[Medicao]) -> Medicao | None:
+    """A última medição com resultado exibido (a que caiu antes de mostrar não conta aqui)."""
+    return next((m for m in reversed(medicoes) if m.estrito.endswith("%")), None)
+
+
 def relatorio(
     *,
     original: Sequence[Resultado],
     desenvolvimento: Sequence[Resultado],
     holdout: Sequence[Resultado] | None,
     origem: str,
+    medicoes: Sequence[Medicao] = (),
 ) -> str:
     """Os três números (original do #111, desenvolvimento e holdout); a meta, só no holdout.
 
     O holdout aparece só agregado (resumo e tabela por seção): nenhum caso é listado, para
     que ninguém ajuste regra olhando para ele. O detalhe caso a caso é só do desenvolvimento.
+    Sem medição nesta execução (``holdout`` None), o holdout vem do último marco registrado
+    em ``medicoes``; o relatório diz sempre quantas vezes ele já foi medido.
     """
     linhas = [
         f"## Classificador primário ({origem})",
@@ -235,11 +252,26 @@ def relatorio(
             f"**Meta: ≥ {_pct(META)} de acerto estrito no holdout: {veredito}"
             f" ({_pct(estrito)}).** A cobertura é informativa, sem meta.",
             "",
+            linha_da_contagem(medicoes, medido_agora=True),
+            "",
             "### Holdout por seção (agregado; os casos não são listados)",
             "",
             "- Pasta: " + _linha_da_pasta(holdout),
             "",
             *_tabela_por_secao(holdout),
+        ]
+    elif marco := _ultimo_marco(medicoes):
+        linhas.append(
+            f"| **Holdout (congelado), último marco: medição {marco.n}** | — | {marco.estrito} |"
+            f" {marco.cobertura} | {marco.tipo} | {marco.erradas} | {marco.abstencoes} | — |"
+        )
+        veredito = "atingida" if _fracao(marco.estrito) >= META else "não atingida"
+        linhas += [
+            "",
+            f"**Meta: ≥ {_pct(META)} de acerto estrito no holdout: {veredito}"
+            f" ({marco.estrito}, no último marco: {marco.contexto}).**",
+            "",
+            linha_da_contagem(medicoes, medido_agora=False),
         ]
     else:
         linhas += ["", "**Meta: não medida (holdout ausente).**"]

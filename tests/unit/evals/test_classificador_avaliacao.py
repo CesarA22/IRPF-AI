@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from evals.classificador import __main__ as cli
-from evals.classificador import avaliacao, conjuntos, sinteticos
+from evals.classificador import avaliacao, conjuntos, medicoes, sinteticos
 
 from irpf_ai.agents.classificador import taxonomia
 from irpf_ai.agents.classificador.modelos import Classificacao
@@ -275,3 +275,78 @@ def test_cli_grava_json_sem_pasta(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     dados = json.loads(bruto)
     assert len(dados) == len(CASOS) + 279  # lotes 1 e 2 do desenvolvimento
     assert {"caso", "situacao", "secoes_esperadas", "secoes_propostas"} <= set(dados[0])
+
+
+# ------------------------------------ holdout só nos marcos (ajuste de método do Maestro, #92)
+
+
+def _marco(n: int, estrito: str = "61,8%") -> medicoes.Medicao:
+    return medicoes.Medicao(n, "2026-12-23T00:57Z", f"marco {n}", estrito, "72,6%", "80,1%", 11, 26)
+
+
+def test_sem_medicao_o_relatorio_mostra_o_ultimo_marco_e_a_contagem() -> None:
+    tax = _tax(PASTAS)
+    texto = avaliacao.relatorio(
+        original=avaliacao.avaliar(CASOS[:3], tax),
+        desenvolvimento=avaliacao.avaliar(CASOS[:3], tax),
+        holdout=None,
+        origem="teste",
+        medicoes=[_marco(1, "45,2%"), _marco(2), _marco(3, "não exibido")],
+    )
+    assert "| **Holdout (congelado), último marco: medição 2** | — | 61,8% |" in texto
+    assert "não atingida (61,8%, no último marco: marco 2)" in texto
+    assert "Holdout medido 3 vezes desde o congelamento; NÃO medido nesta execução" in texto
+    assert texto.count("Meta:") == 1
+
+
+def test_com_medicao_o_relatorio_diz_qual_medicao_e() -> None:
+    tax = _tax(PASTAS)
+    texto = avaliacao.relatorio(
+        original=avaliacao.avaliar(CASOS[:3], tax),
+        desenvolvimento=avaliacao.avaliar(CASOS[:3], tax),
+        holdout=avaliacao.avaliar(CASOS[:6], tax),
+        origem="teste",
+        medicoes=[_marco(1), _marco(2)],
+    )
+    assert "Holdout medido 2 vezes desde o congelamento; esta é a medição 2" in texto
+
+
+def test_registro_versionado_e_sequencial_e_so_agregado() -> None:
+    registradas = medicoes.carregar()
+    assert [m.n for m in registradas] == list(range(1, len(registradas) + 1))
+    assert len(registradas) >= 11
+    bruto = medicoes.REGISTRO.read_text(encoding="utf-8")
+    assert "cpf:" not in bruto
+    assert "/limpo" not in bruto  # nenhum caso
+
+
+def test_cli_sem_marco_nao_mede_o_holdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def proibido(*_: object, **__: object) -> None:
+        raise AssertionError("o holdout não pode ser medido fora de um marco")
+
+    monkeypatch.setattr(cli.conjuntos, "HOLDOUT", tmp_path / "nao-existe.json")
+    carregar_original = cli.conjuntos.carregar
+    monkeypatch.setattr(
+        cli.conjuntos,
+        "carregar",
+        lambda c: proibido() if c == tmp_path / "nao-existe.json" else carregar_original(c),
+    )
+    registro = tmp_path / "medicoes.yaml"
+    assert cli.main(["--registro", str(registro)]) == 0
+    assert not registro.exists()
+
+
+def test_cli_no_marco_mede_e_registra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # um holdout de mentira, para o teste nunca medir o holdout de verdade
+    falso = tmp_path / "holdout.json"
+    conjuntos.congelar(CASOS[:6], falso, conjunto="holdout-de-teste", origem="teste")
+    monkeypatch.setattr(cli.conjuntos, "HOLDOUT", falso)
+    registro = tmp_path / "medicoes.yaml"
+    registro.write_text("# cabeçalho preservado\nmedicoes: []\n", encoding="utf-8")
+    assert cli.main(["--registro", str(registro), "--holdout-marco", "PR #999"]) == 0
+    assert registro.read_text(encoding="utf-8").startswith("# cabeçalho preservado\n")
+    (m,) = medicoes.carregar(registro)
+    assert (m.n, m.contexto) == (1, "PR #999")
+    assert m.estrito.endswith("%")
+    assert cli.main(["--registro", str(registro), "--holdout-marco", "demo"]) == 0
+    assert [x.n for x in medicoes.carregar(registro)] == [1, 2]
