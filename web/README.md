@@ -80,18 +80,20 @@ src/
   app/                 rotas (App Router)
     (app)/             telas com o shell: nova conversa e /conversas/[id]
     login/             login
+    c/[token]/         página pública de uma conversa compartilhada, sem o shell
     api/[...path]/     repasse do navegador para a API
     healthz/           verificação de saúde para a hospedagem
   components/
     ui/                primitivos do design system (botão, campo, selo, ícones)
     shell/             barra lateral, barra superior, lista de conversas
     conversa/          pergunta, resposta, tabela, painel de fontes, composer
+    compartilhada/     a conversa do link público: markdown, fontes e os estados do link
     login/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
     chat/              o chat: leitor do stream, eventos, estado do turno, cache, Conversador
     hooks/
-  server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
+  server/              o que roda só no servidor: repasse para a API, sessão, leituras para as páginas
   styles/theme.css     tokens do design system (fonte única)
   proxy.ts             sem cookie de sessão, leva ao login
 mocks/                 dados sintéticos, handlers MSW e a API de mock
@@ -249,6 +251,39 @@ e2e/                   Playwright: fluxos e capturas
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
+## Link público (`/c/<token>`)
+
+A página que abre o link somente leitura de uma conversa. Abre sem sessão (`rotaPublica`) e fica fora
+do shell do app.
+
+- **De onde vem o conteúdo.** Só da rota pública da API (`GET /v1/compartilhados/{token}`), lida no
+  servidor durante a renderização (`src/server/compartilhado.ts`). O pedido vai sem cookie: quem tem
+  sessão vê o mesmo que qualquer outra pessoa, e a página nunca lê `/v1/conversas`. O navegador não
+  pede nada à API.
+- **O que aparece.** O retrato que a API congelou ao compartilhar, como ele veio: a pergunta resumida
+  (ou a indicação de omitida), a resposta em markdown com tabelas e as fontes por tipo de nó (a
+  chave, o trecho citado e o selo de proposto). Nome de pessoa chega como `[nome]` e CPF como
+  `[CPF]`. A página mostra as máscaras e não tenta desfazê-las.
+- **O que não aparece.** Campo de pergunta, barra lateral, dado da conta e link para dentro do app.
+  Do retrato, só os campos do contrato chegam ao HTML (`compartilhadoDe`): um campo a mais na
+  resposta da API (custo, consulta ao grafo, id interno) fica de fora. Um CPF que escapasse da API,
+  em claro ou como pseudônimo `<cpf:…>`, viraria `[CPF]` ali também.
+- **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
+  a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
+  vai no caminho do pedido à API; fora do formato (43 caracteres de base64 de URL), ele nem sai do
+  web. Quando a API não responde (fora do ar, prazo, resposta fora do contrato), a página é outra:
+  avisa que é passageiro e oferece tentar de novo.
+- **Markdown.** `react-markdown` com `remark-gfm`, renderizado no servidor: o navegador não recebe
+  o código do markdown. HTML dentro do texto aparece como texto, imagem não é carregada e só
+  endereço `http(s)` vira link, com `rel="noopener noreferrer"`. O alinhamento de coluna pedido no
+  markdown vira classe, porque a política de conteúdo bloqueia estilo em linha. A tabela usa as
+  mesmas células da conversa (`components/conversa/celula.tsx`): número à direita, código em mono,
+  status como selo.
+- **Cabeçalhos.** Além dos fixos e da política de conteúdo com nonce: `Referrer-Policy: no-referrer`
+  (o endereço carrega o token, que é a chave de leitura) e `Cache-Control: no-store` (o link
+  revogado para de abrir na hora).
+- **Sem JavaScript** a página funciona inteira: as fontes abrem com `details`.
+
 ## Mocks
 
 Os mesmos handlers MSW (`mocks/handlers.ts`) servem aos testes do Vitest e à API de mock. A API de mock
@@ -269,6 +304,11 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+- `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
+  complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
+  retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos
+  públicos. Qualquer outro token, no formato ou fora dele, recebe o mesmo 404
+  `compartilhamento_nao_encontrado`.
 
 Uma marca no texto da pergunta escolhe o roteiro:
 
@@ -293,7 +333,10 @@ captura.
 - **Cabeçalhos de segurança** (`src/server/seguranca.ts`):
   - Em toda resposta: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
     `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` desligando os recursos do
-    aparelho e `Strict-Transport-Security` de dois anos, sem `includeSubDomains`.
+    aparelho, `Strict-Transport-Security` de dois anos, sem `includeSubDomains`, e
+    `X-Robots-Tag: noindex, nofollow` (nada aqui é para buscador: nem tela, nem repasse, nem arquivo).
+  - No link público (`/c/<token>`), por cima dos fixos: `Referrer-Policy: no-referrer` e
+    `Cache-Control: no-store`.
   - A `Content-Security-Policy` depende do caminho:
 
     | Caminho                      | Política                                                      |
@@ -328,4 +371,5 @@ captura.
 - Sair só é dado como concluído quando a API confirma. Se a chamada falha, a tela avisa que a sessão
   pode continuar ativa.
 - Nada de dado pessoal em log, URL ou analytics.
-- A página pública de compartilhamento não mostra metadado interno (custo, Cypher).
+- A página pública de compartilhamento não mostra metadado interno (custo, Cypher) nem dado pessoal:
+  veja "Link público".
