@@ -305,9 +305,40 @@ def _membros(spec: Spec, d: DossieSpec, pseudonimizar: Callable[[str], str]) -> 
     return Membros(_did(d), spec.ano_calendario, True, pseudos)
 
 
-def plano_documentos(consultas: list[Consulta], spec: Spec, ambiente: str) -> dict[str, Any]:
-    """Os ``:Documento`` do e-CAC, com ``INTEGRA`` e ``EM_NOME_DE``, como a ingestão os deixa,
-    e a varredura dos que saíram (com os fatos do Extrator deles)."""
+def _esperados(
+    consultas: list[Consulta], spec: Spec, pseudonimizar_cpf: Callable[[str], str]
+) -> list[dict[str, Any]]:
+    """Cada membro (titular e dependentes) de cada dossiê das consultas, como o grafo precisa
+    tê-lo: pessoa por id sintético e pseudônimo DA CHAVE DO AMBIENTE, ligada ao dossiê."""
+    por_id = {_did(d): d for d in spec.dossies}
+    esperados = []
+    for dossie in sorted({c.dossie for c in consultas}):
+        d = por_id[dossie]
+        for chave, rel in [
+            (d.titular, "TITULAR_DE"),
+            *((x, "DEPENDENTE_EM") for x in d.dependentes),
+        ]:
+            esperados.append({"dossie": dossie, "pessoa": f"{PREFIXO}PF-{chave}", "rel": rel,
+                              "pseudonimo": pseudonimizar_cpf(cpf_sintetico(chave)),
+                              "ano": spec.ano_calendario})  # fmt: skip
+    return esperados
+
+
+def plano_documentos(
+    consultas: list[Consulta], spec: Spec, ambiente: str, pseudonimizar_cpf: Callable[[str], str]
+) -> dict[str, Any]:
+    """Os ``:Documento`` do e-CAC, com ``INTEGRA`` e ``EM_NOME_DE``, como a ingestão os deixa.
+
+    Guardas, antes de qualquer escrita: o dossiê sintético do ano e cada membro (pessoa por id
+    sintético e pseudônimo desta chave, ligada como titular ou dependente) precisam existir no
+    grafo; sem o #11, ou com o #11 de outra chave, nada é gravado (nada de documento ou fato
+    órfão). Execute os planos de ``planos_ecac`` em ordem e pare no primeiro que abortar.
+
+    Varredura do documento que saiu (troca de PDF), como no #128: primeiro os fatos do
+    Extrator dele (só os vínculos do Extrator; com vínculo alheio, retirado; isolado, apagado);
+    o ``INTEGRA`` de documento já registrado pela ingestão (``id`` do #101) passa a ser dela;
+    os demais vínculos desta carga saem; com vínculo alheio (ex.: evidência de apontamento), o
+    documento fica retirado e reincluível; isolado, é apagado."""
     nos: list[No] = []
     rels: list[Rel] = []
     for c in consultas:
@@ -319,25 +350,47 @@ def plano_documentos(consultas: list[Consulta], spec: Spec, ambiente: str) -> di
                         ("PessoaFisica", f"{PREFIXO}PF-{c.titular}")))  # fmt: skip
     externos = sorted({("Dossie", c.dossie) for c in consultas}
                       | {("PessoaFisica", f"{PREFIXO}PF-{c.titular}") for c in consultas})  # fmt: skip
-    comandos = comandos_merge(nos, rels, extras={"carga": DONO, "sintetico": True},
-                              chaves={"PessoaFisica": "id_sintetico"}, externos=externos,
-                              dono=DONO, substituir=False)  # fmt: skip
     hashes = [c.hash for c in consultas]
+    escopo = {"dono": DONO, "hashes": hashes}
+    comandos = [
+        *comandos_merge(nos, rels, extras={"carga": DONO, "sintetico": True},
+                        chaves={"PessoaFisica": "id_sintetico"}, externos=externos,
+                        dono=DONO, substituir=False),
+        Comando("UNWIND $hashes AS h MATCH (d:Documento {hash: h, carga: $dono}) "
+                "REMOVE d.retirado_de, d.retirado_da_carga", dict(escopo)),
+    ]  # fmt: skip
+    saiu = "MATCH (d:Documento {carga: $dono}) WHERE NOT d.hash IN $hashes "
+    fatos = saiu + "MATCH (f:FatoFiscal {carga: 'extrator', escopo_carga: d.hash}) "
     varredura = [
-        Comando("MATCH (d:Documento {carga: $dono}) WHERE NOT d.hash IN $hashes "
-                "MATCH (f:FatoFiscal {carga: 'extrator', escopo_carga: d.hash}) DETACH DELETE f",
-                {"dono": DONO, "hashes": hashes}),
-        Comando("MATCH (d:Documento {carga: $dono}) WHERE NOT d.hash IN $hashes DETACH DELETE d",
-                {"dono": DONO, "hashes": hashes}),
+        Comando(fatos + "MATCH (f)-[r {carga: 'extrator'}]-() DELETE r", dict(escopo)),
+        Comando(fatos + "WHERE EXISTS { (f)--() } SET f.carga = null, "
+                "f.retirado_de = 'extrator', f.retirado_da_carga = $versao_carga", dict(escopo)),
+        Comando(fatos + "DELETE f", dict(escopo)),
+        Comando(saiu + "AND d.id IS NOT NULL MATCH (d)-[r:INTEGRA {carga: $dono}]->() "
+                "REMOVE r.carga, r.versao_carga", dict(escopo)),
+        Comando(saiu + "MATCH (d)-[r {carga: $dono}]-() DELETE r", dict(escopo)),
+        Comando(saiu + "AND EXISTS { (d)--() } SET d.carga = null, d.retirado_de = $dono, "
+                "d.retirado_da_carga = $versao_carga", dict(escopo)),
+        Comando(saiu + "DELETE d", dict(escopo)),
     ]  # fmt: skip
     antes = [
         Comando(
-            "UNWIND $hashes AS h MATCH (d:Documento {hash: h}) "
-            "WHERE coalesce(d.carga, '') <> $dono RETURN count(d) AS colisoes",
-            {"hashes": hashes, "dono": DONO, "alvo": "Documento de outra carga"},
+            "UNWIND $esperados AS e "
+            "OPTIONAL MATCH (p:PessoaFisica {id_sintetico: e.pessoa})-[r]->(d:Dossie {id: e.dossie}) "
+            "WHERE type(r) = e.rel AND p.id_pseudonimo = e.pseudonimo "
+            "AND coalesce(d.sintetico, false) AND d.ano_calendario = e.ano "
+            "WITH e, count(d) AS n WHERE n = 0 RETURN count(e) AS colisoes",
+            {"esperados": _esperados(consultas, spec, pseudonimizar_cpf),
+             "alvo": "dossiê sintético ou membro divergente do grafo"},
             guarda=True,
-        )
-    ]
+        ),
+        Comando(
+            "UNWIND $hashes AS h MATCH (d:Documento {hash: h}) "
+            "WHERE coalesce(d.carga, d.retirado_de, '') <> $dono RETURN count(d) AS colisoes",
+            {**escopo, "alvo": "Documento de outra carga"},
+            guarda=True,
+        ),
+    ]  # fmt: skip
     versao = "ecac-" + hashlib.sha256("|".join(sorted(hashes)).encode()).hexdigest()[:12]
     return plano(comandos, ambiente=ambiente, versao_carga=versao, controle=DONO,
                  varredura=varredura, antes=antes)  # fmt: skip
@@ -374,7 +427,7 @@ def planos_ecac(
     """Primeiro o plano dos documentos; depois um plano de extração por documento."""
     consultas = gerar_consultas(spec, ecac)
     feitas = extracoes(consultas, spec, pseudonimizar_texto, pseudonimizar_cpf)
-    planos = [plano_documentos(consultas, spec, ambiente)]
+    planos = [plano_documentos(consultas, spec, ambiente, pseudonimizar_cpf)]
     planos += [plano_extracao(mapear(ext, documento=c.hash, membros=m), ambiente)
                for c, ext, m in feitas]  # fmt: skip
     return planos, feitas
