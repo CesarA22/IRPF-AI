@@ -255,9 +255,14 @@ async def test_v05_aponta_o_ganho_sem_apuracao_do_gabarito_e_nada_mais(leitor: G
         esperado.setdefault((s["dossie"], s["alvo"]), set()).add(
             f"TipoDocumento:{s['documento_tipo']}"
         )
-    assert len(v05) == 2 and len(esperado) == 1  # o gabarito tem os dois no mesmo alvo
+    assert len(v05) == 2  # o gabarito tem as duas supressões...
+    assert len(esperado) == 1  # ... no mesmo alvo
 
-    achados = {(d, a.alvo): a for d in DOSSIES for a in await V05().avaliar(leitor, d)}
+    achados: dict[tuple[str, str], Any] = {}
+    for d in DOSSIES:
+        for a in await V05().avaliar(leitor, d):
+            assert (d, a.alvo) not in achados, "um achado por alvo"
+            achados[(d, a.alvo)] = a
 
     assert set(achados) == set(esperado)
     for chave, a in achados.items():
