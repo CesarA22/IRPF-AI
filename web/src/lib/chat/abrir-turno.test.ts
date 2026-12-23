@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
-import { quadro } from "../../../mocks/chat.ts";
+import { describe, expect, it, vi } from "vitest";
+import { quadro, transmitir } from "../../../mocks/chat.ts";
 import { ID_DEMO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { ErroApi, api, definirCsrf } from "@/lib/api/cliente";
@@ -412,6 +412,42 @@ describe("o mock do chat segue o contrato (PR #82)", () => {
     expect(await mensagensDoTurno(turno.conversaId, TURNO)).toEqual(["user:respondida:null", "assistant"]);
   });
 
+  it("pedido cancelado que chega tarde ao handler: o turno fica interrompido, e o reenvio responde no lugar", async () => {
+    // O cliente desiste com o pedido ainda a caminho, e o pedido chega à API depois. Dentro do
+    // processo não há conexão que feche nem quem leia o stream: sem o mock olhar o sinal do
+    // pedido, o turno ficaria pendente para sempre, e todo reenvio, em 409 turno_em_andamento.
+    let naPorta = (): void => undefined;
+    let soltar = (): void => undefined;
+    const chegou = new Promise<void>((resolver) => (naPorta = resolver));
+    const solta = new Promise<void>((resolver) => (soltar = resolver));
+    servidor.use(
+      http.post(
+        "*/v1/chat",
+        async () => {
+          naPorta();
+          await solta;
+          return undefined; // segue para o handler do mock
+        },
+        { once: true },
+      ),
+    );
+    definirCsrf(CSRF_MOCK);
+    const pedido = { pergunta: PERGUNTA, conversaId: ID_DEMO, turnoId: TURNO };
+    const controle = new AbortController();
+    const primeiro = abrirTurno({ ...pedido, signal: controle.signal });
+    await chegou;
+    controle.abort();
+    await expect(primeiro).rejects.toMatchObject({ name: "AbortError" });
+    soltar();
+    await vi.waitFor(async () =>
+      expect(await mensagensDoTurno(ID_DEMO, TURNO)).toEqual(["user:interrompida:null"]),
+    );
+
+    const eventos = await todos((await abrirTurno(pedido)).eventos);
+    expect(eventos.at(-1)?.type).toBe("done");
+    expect(await mensagensDoTurno(ID_DEMO, TURNO)).toEqual(["user:respondida:null", "assistant"]);
+  });
+
   it("sair no título definitivo não desfaz a resposta: ela já estava gravada, e o reenvio só reemite", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     definirCsrf(CSRF_MOCK);
@@ -586,5 +622,44 @@ describe("o mock do chat segue o contrato (PR #82)", () => {
     expect(await enviar({ question: PERGUNTA, turno_id: "a1b2c3d401234567890123abcdefabcd" })).toBe(422);
     expect(await enviar({ question: PERGUNTA, conversation_id: "curto" })).toBe(422);
     expect(await enviar({ question: PERGUNTA })).toBe(200);
+  });
+});
+
+describe("o stream do mock e o sinal do pedido", () => {
+  const eventos = [{ type: "status", stage: "routing" }, { type: "done" }];
+  const comSinal = (sinal: AbortSignal) => {
+    const aoInterromper = vi.fn();
+    const stream = transmitir(eventos, {
+      intervaloMs: 0,
+      antesDeEmitir: () => undefined,
+      aoInterromper,
+      sinal,
+    });
+    return { stream, aoInterromper };
+  };
+
+  it("sinal já abortado: a interrupção é avisada sem ninguém ler o stream", () => {
+    const { aoInterromper } = comSinal(AbortSignal.abort());
+    expect(aoInterromper).toHaveBeenCalledOnce();
+  });
+
+  it("sinal abortado depois, ainda sem leitor: a interrupção é avisada uma vez só", async () => {
+    const controle = new AbortController();
+    const { stream, aoInterromper } = comSinal(controle.signal);
+    expect(aoInterromper).not.toHaveBeenCalled();
+    controle.abort();
+    expect(aoInterromper).toHaveBeenCalledOnce();
+    // O cancelamento do stream, que também avisa, não repete o aviso.
+    await stream.cancel();
+    expect(aoInterromper).toHaveBeenCalledOnce();
+  });
+
+  it("depois do evento final, o sinal não muda mais nada", async () => {
+    const controle = new AbortController();
+    const { stream, aoInterromper } = comSinal(controle.signal);
+    const leitor = stream.getReader();
+    while (!(await leitor.read()).done);
+    controle.abort();
+    expect(aoInterromper).not.toHaveBeenCalled();
   });
 });
