@@ -165,14 +165,34 @@ _NAO_LIQUIDA = re.compile(
 )
 
 
+# Preposição que deixa um rótulo em aberto no fim da linha ("PRAZO PARA" / "PAGAMENTO ...").
+_PREPOSICAO = frozenset({"PARA", "DE", "DO", "DA", "DOS", "DAS", "AO", "EM"})
+
+
 def _rotulo_antes(texto: str, inicio: int) -> list[str]:
     """As palavras do rótulo antes de ``inicio``: até quatro, na mesma linha, parando no
-    número anterior (a data ou o valor do campo de antes)."""
+    número anterior (a data ou o valor do campo de antes). Se o rótulo começa na linha e a de
+    cima termina num qualificador negativo seguido de preposição ("PRAZO PARA", "DATA LIMITE
+    DE", "PREVISAO DE"), ele continua de lá: o rótulo foi quebrado. Campo completo na linha de
+    cima ("30 01 2026 AGENDADO") não entra."""
+    linhas = texto[:inicio].split("\n")
     palavras: list[str] = []
-    for palavra in reversed(texto[:inicio].rsplit("\n", 1)[-1].split()):
+    for palavra in reversed(linhas[-1].split()):
         if palavra.isdigit() or len(palavras) == 4:
-            break
+            return palavras
         palavras.append(palavra)
+    if len(linhas) < 2:
+        return palavras
+    anterior = linhas[-2].split()
+    if not anterior or anterior[-1] not in _PREPOSICAO:
+        return palavras
+    cauda: list[str] = []
+    for palavra in reversed(anterior):
+        if palavra.isdigit() or len(cauda) == 4:
+            break
+        cauda.append(palavra)
+    if any(_NAO_LIQUIDA.match(p) for p in cauda):
+        palavras.extend(cauda)
     return palavras
 
 
@@ -214,10 +234,13 @@ def refinar_por_texto(
     quando não há campos extraídos. Mesma semântica de ``refinar``: só retira seções."""
     if tipo not in TIPOS_POR_TEXTO:
         return subsidia, []
-    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(texto_normalizado)}
+    # código e período numa cópia em texto plano (as palavras deles podem quebrar de linha);
+    # a liquidação, no texto por linha, para o rótulo de um campo não alcançar o de cima
+    plano = texto_normalizado.replace("\n", " ")
+    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(plano)}
     if not codigos:
         return subsidia, []
-    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
+    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(plano)}
     datas = set(_liquidacoes(texto_normalizado))
     # todas as liquidações em janeiro do ano seguinte a um dezembro; na dúvida, sem a 12
     dezembro_em_janeiro = bool(anos_pa and datas) and all(
