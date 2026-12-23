@@ -148,3 +148,30 @@ def test_cli_loga_so_id_e_tipo_do_erro(
     assert "Traceback" not in tudo
     assert "RuntimeError" in tudo  # só o tipo do erro
     assert '"erro": 1' in saida.out
+
+
+# ---------------------------------------------------------- gancho do Classificador (#92)
+
+
+def test_rodar_liga_o_gancho_do_classificador(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chamado: dict[str, Any] = {}
+
+    class _Fechavel:
+        async def close(self) -> None: ...
+
+        async def dispose(self) -> None: ...
+
+    async def processar(*_: Any, **kw: Any) -> dict[str, Any]:
+        chamado.update(kw)
+        return {"reservados": 0}
+
+    monkeypatch.setattr(extrator_processar, "create_db_engine", lambda _s: _Fechavel())
+    monkeypatch.setattr(
+        extrator_processar.GraphClient, "from_settings", classmethod(lambda _c, _s: _Fechavel())
+    )
+    monkeypatch.setattr(extrator_processar, "processar", processar)
+    assert asyncio.run(extrator_processar.rodar(settings, 5)) == {"reservados": 0}
+    assert callable(chamado["classificar"])
+    assert chamado["limite"] == 5
