@@ -1,9 +1,9 @@
 # FUNDAMENTA manual (Dispositivo)-[:FUNDAMENTA]->(Verificacao), para a demo de 28/12.
 # Curadoria do Garimpo SEM validação do especialista: entra origem=manual, status=proposto,
-# curador=garimpo. Só fontes públicas (Receita/Perguntão); no máximo 3 por verificação.
-# V14 e V15 ficam sem vínculo: as fontes públicas coletadas não tratam da retenção sobre
-# lucros nem da tributação mínima da Lei nº 15.270/2025 para residentes (próxima carga:
-# legislação com URN LexML). O escritório aprova ou rejeita cada vínculo pelo relatório.
+# curador=garimpo. Só fontes públicas (Receita/Perguntão e a legislação compilada do
+# planalto, #74); no máximo 3 por verificação. V14 e V15 apontam para a Lei nº 9.250/1995
+# compilada, com os arts. 6º-A e 16-A incluídos pela Lei nº 15.270/2025 (vigentes a partir do
+# ano-calendário de 2026). O escritório aprova ou rejeita cada vínculo pelo relatório.
 vinculos:
 - verificacao: V01
   dispositivo: rfb:perguntao-2026:q055
@@ -121,3 +121,19 @@ vinculos:
   dispositivo: rfb:perguntao-2026:q465
   url: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf#page=216
   justificativa: O donatário informa a doação recebida como rendimento isento.
+- verificacao: V14
+  dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art6-A_cpt
+  url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm
+  justificativa: 'Lucros acima de R$ 50 mil no mês, da mesma PJ à mesma PF, têm retenção de 10% na fonte desde jan/2026.'
+- verificacao: V14
+  dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art6-A_par3
+  url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm
+  justificativa: 'Exceções do § 3º, I a III: resultados até 2025, distribuição aprovada até 31/12/2025 e paga nos termos originais do ato.'
+- verificacao: V15
+  dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt
+  url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm
+  justificativa: 'Tributação mínima para quem recebe mais de R$ 600 mil no ano, a partir do exercício de 2027.'
+- verificacao: V15
+  dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1
+  url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm
+  justificativa: 'Base de cálculo da tributação mínima: rendimentos do ano, inclusive exclusivos e isentos, com exclusões.'
