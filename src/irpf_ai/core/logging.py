@@ -10,8 +10,9 @@
 - Protocolo do driver Neo4j (`neo4j.io`) só a partir de WARNING, mesmo com a aplicação em
   DEBUG: em DEBUG ele escreve cada `RUN` com os parâmetros (conteúdo de documentos).
 - Notificações do servidor Neo4j (`neo4j.notifications`) viram o evento `neo4j_notificacao` com
-  só os campos seguros (status GQL, descrição, severidade, classificação, posição), lidos um a
-  um; nunca o texto da consulta, os parâmetros nem o `str()` do objeto do driver (#44).
+  só os campos seguros (status GQL, severidade, classificação, posição e, para label,
+  relação ou propriedade inexistentes, a descrição), lidos um a um; nunca o texto da consulta,
+  os parâmetros nem o `str()` do objeto do driver (#44).
 - Último passo antes de renderizar: `mask_pii` troca CPF/CNPJ por `<cpf>`/`<cnpj>` em qualquer
   valor (inclusive aninhado) e esconde campos sensíveis pelo nome (senha, token, cpf...).
 """
@@ -237,19 +238,32 @@ class StdlibStructureFilter(logging.Filter):
 NEO4J_NOTIFICACOES = "neo4j.notifications"
 _CAMPOS_NOTIFICACAO = "_irpf_neo4j_notificacao"  # atributo do registro, só deste filtro
 _MAX_DESCRICAO = 500
+# Lista FECHADA dos status cuja descrição só cita um nome do esquema (o que ajuda a achar o
+# nome digitado errado): label, tipo de relação e propriedade que não existem. Nos demais, a
+# descrição do servidor pode trazer o padrão da consulta inteiro, com literais (ex.: 03N90,
+# produto cartesiano; 03N91, padrão de tamanho variável sem limite; 01N63), e fica de fora.
+_DESCRICAO_SEGURA = frozenset({"01N50", "01N51", "01N52"})
 
 
 def _texto_curto(valor: object, limite: int = 80) -> str | None:
     return valor[:limite] if isinstance(valor, str) and valor else None
 
 
+def _descricao_segura(status: str | None, descricao: object) -> str | None:
+    """A descrição só para os status da lista fechada, mascarada INTEIRA antes do limite: o
+    corte antes da máscara deixaria o começo de um CPF que atravessa a borda."""
+    if status not in _DESCRICAO_SEGURA or not isinstance(descricao, str) or not descricao:
+        return None
+    return mascarar_pii(descricao)[:_MAX_DESCRICAO]
+
+
 def _campos_da_notificacao(notificacao: GqlStatusObject) -> dict[str, str | int]:
-    """Os campos conhecidos e seguros, um a um. A descrição do servidor cita labels e
-    propriedades (é o que ajuda a achar um nome digitado errado), nunca valores; ainda assim
-    passa pelo `mask_pii` com o resto do evento."""
+    """Os campos conhecidos e seguros, um a um. A descrição só sai para os status da lista
+    fechada (`_DESCRICAO_SEGURA`); o `mask_pii` do fim ainda passa por todo o evento."""
+    status = _texto_curto(notificacao.gql_status, 16)
     campos: dict[str, str | int | None] = {
-        "neo4j_gql_status": _texto_curto(notificacao.gql_status, 16),
-        "neo4j_descricao": _texto_curto(notificacao.status_description, _MAX_DESCRICAO),
+        "neo4j_gql_status": status,
+        "neo4j_descricao": _descricao_segura(status, notificacao.status_description),
         "neo4j_severidade": _texto_curto(notificacao.raw_severity),
         "neo4j_classificacao": _texto_curto(notificacao.raw_classification),
     }

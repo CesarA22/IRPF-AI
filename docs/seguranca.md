@@ -61,8 +61,11 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
   texto traz a consulta inteira. Um filtro dedicado troca a mensagem pelo evento
   `neo4j_notificacao` e lê do `GqlStatusObject`, um a um, só os campos conhecidos:
   - `neo4j_gql_status`;
-  - `neo4j_descricao`, a descrição do servidor, com no máximo 500 caracteres e mascarada como o
-    resto;
+  - `neo4j_descricao`, a descrição do servidor, SÓ para a lista fechada de status que citam
+    apenas um nome do esquema: label (01N50), tipo de relação (01N51) e propriedade (01N52) que
+    não existem. A descrição é mascarada inteira e só depois cortada em 500 caracteres. Nos
+    demais status (ex.: 03N90, produto cartesiano; 03N91; 01N63), a descrição traz o padrão
+    da consulta com literais e fica de fora;
   - `neo4j_severidade` e `neo4j_classificacao`;
   - `neo4j_linha`, `neo4j_coluna` e `neo4j_offset`.
 

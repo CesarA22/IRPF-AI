@@ -17,14 +17,14 @@ CPF = "529.982.247-25"
 
 
 def _notificacao(
-    *, posicao: dict[str, int] | None = None, descricao: str | None = None
+    *, posicao: dict[str, int] | None = None, descricao: str | None = None, status: str = "01N52"
 ) -> GqlStatusObject:
     diagnostico: dict[str, Any] = {"_severity": "WARNING", "_classification": "UNRECOGNIZED"}
     if posicao is not None:
         diagnostico["_position"] = posicao
     return GqlStatusObject._from_status_metadata(
         {
-            "gql_status": "01N52",
+            "gql_status": status,
             "status_description": descricao
             or "warn: unknown property key. The property `naoexiste` does not exist.",
             "diagnostic_record": diagnostico,
@@ -103,6 +103,45 @@ def test_descricao_passa_pela_mascara_e_tem_limite(capsys: pytest.CaptureFixture
     evento = _evento_json(capsys.readouterr().out)
     assert CPF not in evento["neo4j_descricao"]
     assert len(evento["neo4j_descricao"]) <= 500
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_cpf_na_borda_do_limite_e_mascarado_antes_do_corte(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    """Revisão do Lince no #160: 487 letras, espaço e o CPF atravessando os 500 caracteres.
+    Cortar antes de mascarar deixava os 12 primeiros caracteres do CPF em claro."""
+    configure_logging(level="INFO", json_logs=json_logs)
+    descricao = "x" * 487 + " " + CPF + " fim"
+
+    _logar(NotificationPrinter(_notificacao(descricao=descricao), CONSULTA))
+
+    out = capsys.readouterr().out
+    assert CPF not in out
+    assert CPF[:7] not in out  # nem o começo: "529.982"
+    assert "52998224725"[:6] not in out
+
+
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_status_fora_da_lista_fechada_sai_sem_descricao(
+    capsys: pytest.CaptureFixture[str], json_logs: bool
+) -> None:
+    """03N90 (produto cartesiano) traz o padrão da consulta, com literais, na descrição."""
+    configure_logging(level="INFO", json_logs=json_logs)
+    descricao = f"info: cartesian product. The disconnected patterns `(n {{k: '{LITERAL}'}})` ..."
+
+    _logar(NotificationPrinter(_notificacao(status="03N90", descricao=descricao), CONSULTA))
+
+    out = capsys.readouterr().out
+    assert LITERAL not in out
+    assert "03N90" in out
+    assert "neo4j_descricao" not in out
+    if json_logs:
+        evento = _evento_json(out)
+        assert (evento["neo4j_severidade"], evento["neo4j_classificacao"]) == (
+            "WARNING",
+            "UNRECOGNIZED",
+        )
 
 
 class _Desconhecido:
