@@ -2,9 +2,10 @@
 
 Casamento ESTRITO e em código, combinado com o Sinapse. O saldo de um produto liga ao
 ``ItemPatrimonial`` (``TEM_SALDO``, e o informe ``REFERE_SE_A`` o item, que é o que a V02 lê)
-só quando EXATAMENTE UM item ativo dos membros do dossiê:
-- traz no ``identificador`` um CNPJ igual ao da instituição do informe (CNPJ escrito como
-  CNPJ, com ou sem pontuação, nunca uma sequência de dígitos solta); e
+só quando EXATAMENTE UM item ativo do BENEFICIÁRIO do informe (o membro do dossiê já
+comprovado; nunca o bem de outro membro, ``ITENS_DO_BENEFICIARIO``):
+- traz no ``identificador`` um CNPJ igual ao da instituição do informe, escrito como CNPJ:
+  com a pontuação completa, ou depois do rótulo "CNPJ" (14 dígitos soltos não contam); e
 - tem produto compatível: o grupo e o código da Receita do bem, ou, sem eles, o tipo de item.
 Dois produtos do mesmo informe no mesmo item também ficam sem casamento: o item da
 declaração junta os dois e um saldo de cada não se compara com o total.
