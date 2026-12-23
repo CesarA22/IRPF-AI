@@ -15,6 +15,10 @@
   extração do mesmo documento substitui os fatos dele, e nada de outra carga é tocado.
 - ``:Documento``: só ``SET +=`` de ``tipo_extraido``, ``extracao_*`` e ``extraido_em``; o
   ``tipo_codigo`` é do Classificador (ADR 0008).
+- Saldos do informe financeiro (parte 3c): ``Saldo`` com ``fonte_dado = 'documento'``, ligado
+  ao ``ItemPatrimonial`` só por casamento estrito (``saldos.py``, ADR 0009 item 9).
+- Autoria conferida também NA transação: se outra carga especializada assumiu o documento
+  depois da leitura, a guarda aborta antes de gravar fatos ou saldos.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from decimal import Decimal
 from typing import Any, LiteralString
 
 from irpf_ai.agents.extrator.modelos import Campo, Extracao
+from irpf_ai.agents.extrator.saldos import ItemDoDossie, SaldoLido, saldos
 from irpf_ai.core.security import resta_cpf_em_claro
 from irpf_ai.graph.membros import Membros
 from irpf_ai.pipelines.carga import Comando, No, Rel, comandos_merge, plano
@@ -144,12 +149,13 @@ class FatosMapeados:
     documento: str  # hash
     dossie: str | None
     status: str
-    nos: list[No]  # FatoFiscal
-    rels: list[Rel]  # CONTEM e EXTRAIDO_DE
+    nos: list[No]  # FatoFiscal e Saldo
+    rels: list[Rel]  # CONTEM, EXTRAIDO_DE, TEM_SALDO e REFERE_SE_A
     contrapartes: list[dict[str, str]]  # {fato, cnpj}: só liga a PessoaJuridica existente
     documento_props: dict[str, Any]
     tipo_extraido: str | None  # None: o Extrator não reconheceu o layout
     versao_carga: str
+    itens: tuple[str, ...] = ()  # ItemPatrimonial casados com saldos (pontas externas)
 
 
 def _pseudonimo(valor: object) -> str | None:
@@ -258,6 +264,23 @@ def _fato(
     return no, _proveniencia(usados), cnpj
 
 
+def _saldo(ext: Extracao, s: SaldoLido, base: str, documento: str, membros: Membros) -> No:
+    props: dict[str, Any] = {
+        "id": f"{base}/saldo/{s.produto}/{s.data}",
+        "data": s.data,
+        "valor": float(s.valor),
+        "moeda": "BRL",
+        "base": s.base,
+        "fonte_dado": FONTE_DADO,
+        "produto": s.produto,
+        "casamento": s.casamento,
+        "ano_calendario": ext.valor("ano_calendario"),
+        "escopo_carga": documento,
+        "sintetico": membros.sintetico,
+    }
+    return No("Saldo", props["id"], {k: v for k, v in props.items() if v is not None})
+
+
 def _versao(conteudo: list[Any]) -> str:
     bruto = json.dumps([VERSAO_MAPEAMENTO, conteudo], sort_keys=True, default=str)
     return "extr-" + hashlib.sha256(bruto.encode()).hexdigest()[:12]
@@ -278,13 +301,21 @@ def divergencia_periodo(ext: Extracao, membros: Membros | None) -> bool | None:
     return ano != membros.ano_calendario
 
 
-def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMapeados:
-    """Fatos e propriedades do ``:Documento``. Aborta (``PiiNoGrafoError``) antes de qualquer
-    escrita se sobrar CPF em claro em algo que iria para o grafo. Documento de outro ano
-    (``divergencia_periodo``) não gera fato nenhum no dossiê."""
+def mapear(
+    ext: Extracao,
+    *,
+    documento: str,
+    membros: Membros | None,
+    itens: tuple[ItemDoDossie, ...] = (),
+) -> FatosMapeados:
+    """Fatos, saldos e propriedades do ``:Documento``. Aborta (``PiiNoGrafoError``) antes de
+    qualquer escrita se sobrar CPF em claro em algo que iria para o grafo. Documento de outro
+    ano (``divergencia_periodo``) não gera fato nem saldo no dossiê. ``itens``: os do dossiê
+    (``ITENS_DO_DOSSIE``), para o casamento dos saldos do informe financeiro."""
     nos: list[No] = []
     rels: list[Rel] = []
     contrapartes: list[dict[str, str]] = []
+    casados: list[str] = []
     divergente = divergencia_periodo(ext, membros) if ext.status == "ok" else None
     if (
         ext.status == "ok"
@@ -306,6 +337,17 @@ def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMa
             ]
             if cnpj:
                 contrapartes.append({"fato": str(no.chave), "cnpj": cnpj})
+        for s in saldos(ext, itens):
+            no = _saldo(ext, s, base, documento, membros)
+            nos.append(no)
+            ref = ("Saldo", str(no.chave))
+            usados = [(n, ext.campos[n]) for n in s.campos if n in ext.campos]
+            rels.append(Rel("EXTRAIDO_DE", ref, ("Documento", documento), _proveniencia(usados)))
+            if s.item is not None:
+                rels.append(Rel("TEM_SALDO", ("ItemPatrimonial", s.item), ref))
+                casados.append(s.item)
+        for item in dict.fromkeys(casados):  # o informe atualiza o item (o que a V02 lê)
+            rels.append(Rel("REFERE_SE_A", ("Documento", documento), ("ItemPatrimonial", item)))
     conteudo: list[Any] = [[n.chave, dict(n.props)] for n in nos]
     conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
     conteudo += [ext.tipo_codigo, ext.status, ext.motivos, ext.metodo]
@@ -330,6 +372,7 @@ def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMa
         documento_props=documento_props,
         tipo_extraido=ext.tipo_codigo,
         versao_carga=versao,
+        itens=tuple(dict.fromkeys(casados)),
     )
 
 
@@ -348,13 +391,22 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
             "Documento ausente no grafo",
         ),
         _guarda(
-            "UNWIND $ids AS i MATCH (n:FatoFiscal {id: i}) "
+            "UNWIND $ids AS i MATCH (n:FatoFiscal|Saldo {id: i}) "
             "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono "
             "OR coalesce(n.escopo_carga, '') <> $documento RETURN count(n) AS colisoes",
             {**escopo, "ids": [n.chave for n in m.nos]},
-            "FatoFiscal de outra carga",
+            "FatoFiscal ou Saldo de outra carga",
         ),
     ]
+    if m.nos:  # a decisão de gerar fatos veio de uma leitura anterior: confere de novo aqui
+        antes.append(
+            _guarda(
+                "MATCH (n:Documento {hash: $documento}) WHERE n.tipo_extraido IS NOT NULL "
+                "AND coalesce(n.tipo_extraido_por, '') <> $dono RETURN count(n) AS colisoes",
+                dict(escopo),
+                "Documento lido por outra carga especializada",
+            )
+        )
     comandos = [
         # tipo_extraido: o par (tipo, autor) de outra carga especializada (a declaração, #113,
         # ou uma leitura antiga sem autor) fica SEMPRE, antes de olhar $tipo. Só o que é do
@@ -380,7 +432,11 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
             m.nos,
             m.rels,
             extras={"carga": DONO},
-            externos=[("Dossie", m.dossie), ("Documento", m.documento)],
+            externos=[
+                ("Dossie", m.dossie),
+                ("Documento", m.documento),
+                *(("ItemPatrimonial", i) for i in m.itens),
+            ],
             dono=DONO,
         )
         comandos.append(
@@ -392,31 +448,36 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
             )
         )
     ids = {**escopo, "ids": [n.chave for n in m.nos]}
-    # Fato que saiu: primeiro só as relações do Extrator; com vínculo de outra carga, ele fica
-    # retirado (sem a marca, e reincluível); isolado, é apagado. Nada alheio é tocado.
-    varredura = [
+    # Fato ou saldo que saiu: primeiro só as relações do Extrator; com vínculo de outra carga,
+    # ele fica retirado (sem a marca, e reincluível); isolado, é apagado. Nada alheio é tocado.
+    varredura: list[Comando] = []
+    for label in ("FatoFiscal", "Saldo"):
+        escopo_no = f"(n:{label} {{carga: $dono, escopo_carga: $documento}})"
+        varredura += [
+            Comando(
+                f"MATCH {escopo_no} WHERE NOT n.id IN $ids MATCH (n)-[r {{carga: $dono}}]-() "
+                "DELETE r",
+                dict(ids),
+            ),
+            Comando(
+                f"MATCH {escopo_no} WHERE NOT n.id IN $ids AND EXISTS {{ (n)--() }} "
+                "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
+                dict(ids),
+            ),
+            Comando(f"MATCH {escopo_no} WHERE NOT n.id IN $ids DELETE n", dict(ids)),
+            Comando(
+                f"MATCH {escopo_no.replace('(n:', '(:')}-[r {{carga: $dono}}]-() "
+                "WHERE r.versao_carga <> $versao_carga WITH DISTINCT r DELETE r",
+                dict(escopo),
+            ),
+        ]
+    varredura.append(  # o informe deixou de atualizar um item (casamento mudou ou sumiu)
         Comando(
-            "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
-            "WHERE NOT n.id IN $ids MATCH (n)-[r {carga: $dono}]-() DELETE r",
-            dict(ids),
-        ),
-        Comando(
-            "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
-            "WHERE NOT n.id IN $ids AND EXISTS { (n)--() } "
-            "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
-            dict(ids),
-        ),
-        Comando(
-            "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
-            "WHERE NOT n.id IN $ids DELETE n",
-            dict(ids),
-        ),
-        Comando(
-            "MATCH (:FatoFiscal {carga: $dono, escopo_carga: $documento})-[r {carga: $dono}]-() "
-            "WHERE r.versao_carga <> $versao_carga WITH DISTINCT r DELETE r",
+            "MATCH (:Documento {hash: $documento})-[r:REFERE_SE_A {carga: $dono}]->() "
+            "WHERE r.versao_carga <> $versao_carga DELETE r",
             dict(escopo),
-        ),
-    ]
+        )
+    )
     return plano(
         comandos,
         ambiente=ambiente,

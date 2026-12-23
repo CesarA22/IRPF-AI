@@ -48,7 +48,33 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
    - primeiro saem só as relações do Extrator;
    - um fato que ainda tem vínculo de outra carga fica sem a marca (`retirado_de = 'extrator'`), com o vínculo preservado, e pode ser reincluído;
    - o fato isolado é apagado. A `CargaControle` é `extrator:<hash[:16]>`. Antes da escrita, o plano confere que não sobrou CPF em claro em nenhum valor.
-9. **Saldos do informe financeiro: próximo PR (3c).** Foi combinado com o Sinapse um casamento estrito, em código. O saldo liga ao `ItemPatrimonial` só quando exatamente UM item dos membros tem os dígitos do CNPJ da instituição no identificador e o produto é compatível. Ficam dois `Saldo` (31/12 anterior e atual), com `fonte_dado = 'documento'`, sempre separados do saldo da declaração. A `base` depende do produto: conta, poupança e renda fixa usam `custo`; fundos, ações e previdência usam `mercado`. Sem casamento único, o saldo fica como dado do documento, sem item novo, porque um item novo duplicaria o da declaração e inflaria a contagem de ativos.
+9. **Saldos do informe financeiro (parte 3c).** Foi combinado com o Sinapse um casamento
+   estrito, em código (`agents/extrator/saldos.py`). O saldo de um produto liga ao
+   `ItemPatrimonial` só quando EXATAMENTE UM item ativo dos membros do dossiê cumpre duas
+   condições:
+   - traz no identificador um CNPJ (escrito como CNPJ, com ou sem pontuação) igual ao da
+     instituição do informe;
+   - tem produto compatível: o grupo e o código da Receita do bem (conta corrente 06/01;
+     poupança 04/01; CDB, RDB e Tesouro 04/02; LCI, LCA, CRI e CRA 04/03; fundos, o grupo 07).
+     Sem grupo da Receita, vale o tipo `TI-CONTA-APLICACAO`.
+   Dois produtos do mesmo informe no mesmo item também ficam sem casamento, porque o item da
+   declaração junta os dois. Produto desconhecido (ex.: previdência) nunca casa.
+   Cada produto gera dois `Saldo` (31/12 anterior e atual), com `fonte_dado = 'documento'`,
+   `produto` e `casamento` (`item`, `sem_item`, `ambiguo` ou `produto_desconhecido`), sempre
+   separados do saldo da declaração. A `base` depende do produto: conta, poupança e renda fixa
+   usam `custo`; fundos usam `mercado`.
+   - **Com casamento:** `(ItemPatrimonial)-[:TEM_SALDO]->(Saldo)` e
+     `(Documento)-[:REFERE_SE_A]->(ItemPatrimonial)`, que é o que a V02 lê como documento de
+     atualização. Um `REFERE_SE_A` de outra carga entre as mesmas pontas fica e não é
+     duplicado.
+   - **Sem casamento único:** o saldo fica como dado do documento, só com `EXTRAIDO_DE`, sem
+     `TEM_SALDO` e sem item novo. Um item novo duplicaria o da declaração e inflaria a contagem
+     de ativos; a complexidade só lê o saldo da declaração.
+   Na reextração, o casamento acompanha o grafo: o `TEM_SALDO` e o `REFERE_SE_A` desta carga
+   que deixaram de valer saem na varredura.
+   A autoria é conferida de novo NA transação: se outra carga especializada assumiu o
+   documento depois da leitura, a guarda aborta antes de gravar fatos ou saldos (sugestão do
+   Lince no #128).
 10. **Métricas e evals.** O Sinapse restringiu a complexidade (C3, C6) aos fatos da declaração (`coalesce(f.fonte_dado, 'declaracao')`, #122), antes da primeira carga. A primeira carga em development roda com evals antes e depois, registrados na #16.
 11. **Ano divergente do dossiê (decisão do Maestro).** O ano do documento sai do próprio conteúdo: o ano do informe, o do período de apuração do DARF ou o da data do recibo. Quando ele difere do ano-calendário do dossiê, o `:Documento` entra no grafo com o ano dele e `divergencia_periodo = true`, para a V11 do Marco 2 gerar o apontamento "documento de outro ano", e nenhum `FatoFiscal` ou `Saldo` desse documento é carregado no dossiê. Não há revisão silenciosa nem carga no ano errado; o lote conta o caso em `divergencia_periodo`. Se o ano informado na ingestão diverge do conteúdo, continua indo para revisão: é uma inconsistência do próprio documento (ADR 0007).
 

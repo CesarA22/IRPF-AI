@@ -33,6 +33,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.classificador.gravacao import gancho
+from irpf_ai.agents.extrator import informe_financeiro
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.grafo import (
     DONO,
@@ -44,6 +45,7 @@ from irpf_ai.agents.extrator.grafo import (
     plano_extracao,
 )
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
+from irpf_ai.agents.extrator.saldos import ITENS_DO_DOSSIE, ItemDoDossie, itens_de
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
 from irpf_ai.db.engine import create_db_engine
@@ -111,8 +113,12 @@ async def processar_um(
             ext.revisar("pessoa fora do dossiê")
         if classificar is not None:
             await classificar(ext, membros)
-        plano_carga = plano_extracao(mapear(ext, documento=doc.hash_sha256, membros=membros),
-                                     ambiente)  # fmt: skip
+        itens: tuple[ItemDoDossie, ...] = ()
+        if ext.status == "ok" and ext.tipo_codigo == informe_financeiro.TIPO:
+            registros = await graph.read(ITENS_DO_DOSSIE, {"hash": doc.hash_sha256})
+            itens = itens_de([dict(r) for r in registros])
+        mapeados = mapear(ext, documento=doc.hash_sha256, membros=membros, itens=itens)
+        plano_carga = plano_extracao(mapeados, ambiente)
         await asyncio.to_thread(executar_plano, plano_carga)
     except Exception as erro:  # um documento com problema não derruba o lote
         log.error("extracao_falhou", documento_id=documento_id, erro=type(erro).__name__)
