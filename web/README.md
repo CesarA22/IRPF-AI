@@ -84,6 +84,7 @@ src/
     login/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
+    chat/              cliente do /v1/chat: leitor do stream, eventos, id do turno
     hooks/
   server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
   styles/theme.css     tokens do design system (fonte única)
@@ -119,6 +120,15 @@ e2e/                   Playwright: fluxos e capturas
      cliente está passando: não libere. (O teste bloqueia o login do seu IP pelo tempo do limite.)
   2. _O IP chega à API._ De duas redes diferentes, o bloqueio de uma não pode atingir a outra. Se
      atingir, o IP não está chegando e todos os usuários parecem um só.
+- **Chat (`src/lib/chat`):** o `POST /v1/chat` responde em Server-Sent Events. A leitura é feita com
+  `fetch`, e não com `EventSource`, que só faz GET e não manda o token de CSRF.
+  - `abrirTurno` manda a pergunta e entrega os eventos `status`, `citations`, `verification`, `token`,
+    `title` e, por fim, um único `done` ou `error`. Evento de tipo desconhecido é ignorado.
+  - Todo turno leva um `turno_id` gerado no navegador. Reenviar a mesma pergunta com o mesmo id
+    nunca cria um segundo turno: a API reemite a resposta gravada ou responde de novo no lugar. O
+    cliente confere no `X-Turno-ID` e no `X-Conversation-ID` que o stream é do turno pedido.
+  - O `done` da API também traz metadado interno (as consultas com o Cypher, o custo, as versões de
+    prompt). O cliente copia só os campos que a tela usa; o resto não fica na memória da aba.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
@@ -127,6 +137,23 @@ e2e/                   Playwright: fluxos e capturas
 Os mesmos handlers MSW (`mocks/handlers.ts`) servem aos testes do Vitest e à API de mock. A API de mock
 fica atrás do repasse do Next, então o desenvolvimento e o e2e exercitam o mesmo caminho de produção:
 navegador, `/api`, API.
+
+O `POST /v1/chat` do mock (`mocks/chat.ts`) manda os eventos na ordem e no formato da API, guarda os
+turnos pelo `turno_id` e aplica as mesmas recusas (404, 409 e 422). A conversa criada ou respondida
+aparece depois na lista e no `GET /v1/conversas/{id}`. Uma marca no texto da pergunta escolhe o
+roteiro:
+
+| Marca na pergunta       | O que acontece                                                             |
+| ----------------------- | -------------------------------------------------------------------------- |
+| nenhuma                 | Resposta com fontes e tabela                                               |
+| menciona imposto        | Abstenção por estar fora de escopo                                         |
+| `#llm_indisponivel`     | Termina em `error` com esse código                                         |
+| `#tempo_esgotado`       | Termina em `error` com esse código                                         |
+| `#resposta_nao_gravada` | A primeira tentativa termina em `error`; o reenvio do mesmo turno responde |
+| `#queda`                | Na primeira tentativa a conexão fecha no meio, sem evento final            |
+
+Na API de mock há uma pausa entre os eventos, para o andamento aparecer (`MOCK_CHAT_INTERVALO_MS`,
+padrão 180).
 
 Os dados de `mocks/dados.ts` são sintéticos. Nunca coloque dado real de cliente em mock, teste ou
 captura.
