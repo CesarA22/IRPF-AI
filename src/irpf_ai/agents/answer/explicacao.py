@@ -16,11 +16,13 @@ frase; o número que sai na tela é sempre o do fato. Verificação:
    - cada marcador fica no contexto do fato: a palavra logo depois da contagem é a mesma do
      fato ("{F2.v1} itens" quando o fato diz "6 itens"; nunca "{F2.v1} dossiês"); data e
      dinheiro, com a mesma palavra vizinha. O fato do marcador entra nas citações da frase;
-   - em cada TRECHO da frase (entre `;` e parênteses), os códigos são do fato do número do
-     trecho: o número de uma linha nunca vai para o código de outra; trecho sem número só
-     cita códigos (CT-001, TI-IMOVEL, V04...) dos fatos apontados;
-   - ordinal ("1º") e ano ("2025") dizem a própria grandeza; a palavra de grandeza que o
-     fato traz depois do valor ("R$ 50 mil") não conta como número por extenso.
+   - em cada TRECHO da frase (entre `;`; os parênteses ficam DENTRO do trecho), os códigos
+     são do fato do número do trecho: o número de uma linha nunca vai para o código de outra;
+     trecho sem número só cita códigos (CT-001, TI-IMOVEL, V04...) dos fatos apontados;
+   - o marcador é TIPADO pelo fato: o valor já vem com o multiplicador ("R$ 50 mil"), e
+     grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só logo depois
+     de uma pista temporal (`PISTAS_TEMPORAIS`), e quantidade nunca depois de "ano",
+     "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
    `nao_sustentada`).
@@ -425,6 +427,13 @@ _SEM_GRANDEZA = frozenset(
 
 
 _ANO = re.compile(r"(?:19|20)\d{2}")
+# Pistas temporais (sem acento, minúsculas): o marcador de ANO só vale logo depois de uma delas.
+# "a partir de 2026" chega como "de"; "ano-calendário 2025", como "calendario".
+PISTAS_TEMPORAIS = frozenset(
+    {"em", "de", "no", "do", "ano", "calendario", "exercicio", "ate", "desde", "entre"}
+)
+# Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
+ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
 
 
@@ -473,11 +482,12 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
         if token.tipo == "numero" and _ORDINAL.fullmatch(token.valor):
             return True  # "1º": o próprio valor diz o que é
         if token.tipo == "numero" and _ANO.fullmatch(token.valor):
-            # Ano é tempo, nunca quantidade: "até {F14.v4}" sim; "{F14.v4} dossiês" (palavra de
-            # grandeza que o fato não traz) ou depois de outro número, não.
-            numeral_antes = token.antes.isdigit()
+            # Ano é tempo, nunca quantidade (lista POSITIVA, decisão do Maestro no #197): só
+            # logo depois de uma pista temporal, e sem grandeza que o fato não traz depois.
             conflito = grandeza_na_frase and _singular(t.depois) != depois
-            return not numeral_antes and not conflito
+            return token.antes in PISTAS_TEMPORAIS and not conflito
+        if token.tipo == "numero" and token.antes in ROTULOS_DE_ANO:
+            return False  # quantidade nunca vem depois de "ano", "exercício", "ano-calendário"
         grandeza_no_fato = _de_conteudo(t.depois)
         if grandeza_na_frase and grandeza_no_fato:
             if _singular(t.depois) == depois:

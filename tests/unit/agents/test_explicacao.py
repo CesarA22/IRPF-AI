@@ -1093,3 +1093,35 @@ async def test_corte_informa_o_erro_sem_marcar_passageira(settings: Settings) ->
     r = await explicar(fake, pergunta="p", fatos=[_fato(FATO_IMOVEL, "Consulta:1")],
                        restante_s=lambda: 10.0, limiar=0.7)  # fmt: skip
     assert (r.erro, r.transitoria, r.claims) == (LLMTruncatedError, False, [])
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["Na V14, o número de dossiês é {F1.v2}.", "Dossiês: {F1.v2}.", "Seção {F1.v2}."],
+)
+def test_ano_com_rotulo_antes_nao_vira_quantidade(texto: str) -> None:
+    """Coruja (#197, rodada 2): sem pista temporal logo antes, o marcador de ano sai."""
+    c = _conferida(texto, FATOS_V14)
+    assert any("contexto do fato" in p for p in c.problemas), (c.texto, c.problemas)
+    assert _conferida("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14).problemas == ()
+
+
+def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_ano() -> None:
+    """Lista POSITIVA (Maestro no #197): para cada rótulo, o ano passa só depois das pistas
+    temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
+    from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS, ROTULOS_DE_ANO
+
+    pistas = {"em": "em", "de": "de", "no": "no", "do": "do", "ano": "ano",
+              "ano-calendário": "calendario", "exercício": "exercicio", "até": "ate",
+              "desde": "desde", "entre": "entre", "a partir de": "de"}  # fmt: skip
+    outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    for rotulo, normal in pistas.items():
+        assert normal in PISTAS_TEMPORAIS
+        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
+    for rotulo in outros:
+        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
+    quantidade = [_fato("“Imóvel” (TI-IMOVEL): 6 itens.", "Consulta:1")]
+    for rotulo in ("ano", "exercício", "ano-calendário"):
+        assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
+        assert _conferida(f"Imóvel no {rotulo} {{F1.v1}} itens.", quantidade).problemas, rotulo
