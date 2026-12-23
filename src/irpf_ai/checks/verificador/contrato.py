@@ -1,0 +1,123 @@
+"""Contrato das regras do Verificador (#132), combinado entre o motor (Forja) e as regras (Sinapse).
+
+Cada `Verificacao` do Grafo 1 (V01 a V15) tem, no código, uma `Regra` DETERMINÍSTICA registrada
+com `@registrar`. A regra recebe só o id do dossiê (nunca CPF), lê o grafo pelo `LeitorGrafo` e
+devolve um `Achado` por objeto apontado. Valores são comparados em código (`ValorComparado`,
+com `Decimal`), nunca pelo modelo.
+
+A regra diz só o que achou: `pendente` (falta documento), `divergente` (não confere) ou
+`inconclusivo` (dado insuficiente, com motivo em frase fixa; nunca vira pendência). Se o achado
+sai como apontamento ou só sinalizado ("proposto") é decisão do motor, num lugar único, pelo
+status da verificação e pelo `status_grafo1` que a regra informa.
+"""
+
+import re
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import Any, ClassVar, Literal, LiteralString, Protocol
+
+from neo4j import Record
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+
+Situacao = Literal["pendente", "divergente", "inconclusivo"]
+StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
+
+CODIGO = re.compile(r"V\d{2}")
+# Ref no formato `Label:chave` (ADR 0001 e 0002).
+REF = r"^[A-Z][A-Za-z]+:\S+$"
+
+
+class _Modelo(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ValorComparado(_Modelo):
+    """Um valor do declarado contra o do documento, cada lado com a sua ref (citação própria).
+
+    `diferenca` e `confere` são calculados aqui: a regra não tem como informá-los errados.
+    """
+
+    campo: str = Field(min_length=1)
+    unidade: str = Field(min_length=1)  # "BRL", "USD", "quantidade"...
+    declarado: Decimal
+    no_documento: Decimal
+    tolerancia: Decimal = Field(default=Decimal(0), ge=0)
+    ref_declarado: str = Field(pattern=REF)
+    ref_documento: str = Field(pattern=REF)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def diferenca(self) -> Decimal:
+        return self.no_documento - self.declarado
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def confere(self) -> bool:
+        return abs(self.diferenca) <= self.tolerancia
+
+
+class Achado(_Modelo):
+    """O que a regra achou sobre UM objeto (`alvo`) de um dossiê. Um achado por objeto: o
+    motor recusa dois achados da mesma verificação para o mesmo alvo."""
+
+    verificacao: str = Field(pattern=r"^V\d{2}$")
+    alvo: str = Field(pattern=REF)  # ex.: ItemPatrimonial:<id>, FatoFiscal:<id>
+    situacao: Situacao
+    explicacao: str = Field(min_length=1)  # texto montado pelo código, com as refs abaixo
+    motivo: str | None = None  # só no inconclusivo: frase fixa da regra
+    documentos: tuple[str, ...] = ()  # Documento:<hash> confrontados (viram FUNDAMENTADO_EM)
+    refs: tuple[str, ...] = ()  # tudo o que foi citado (TipoDocumento esperado, TipoItem...)
+    valores: tuple[ValorComparado, ...] = ()
+    status_grafo1: tuple[StatusGrafo1, ...] = ()  # dos elementos do Grafo 1 que a regra usou
+
+    @model_validator(mode="after")
+    def _coerente(self) -> "Achado":
+        if (self.situacao == "inconclusivo") != (self.motivo is not None):
+            msg = "motivo é obrigatório no inconclusivo e só nele"
+            raise ValueError(msg)
+        for ref in (*self.documentos, *self.refs):
+            if not re.match(REF, ref):
+                msg = f"ref fora do formato Label:chave: {ref!r}"
+                raise ValueError(msg)
+        if any(not d.startswith("Documento:") for d in self.documentos):
+            msg = "documentos só leva refs Documento:<hash>"
+            raise ValueError(msg)
+        return self
+
+
+class LeitorGrafo(Protocol):
+    """Só leitura, Cypher parametrizado e com timeout. `GraphClient` (#4) satisfaz."""
+
+    async def read(
+        self,
+        cypher: LiteralString,
+        params: Mapping[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> list[Record]: ...
+
+
+class Regra(Protocol):
+    """Implementação determinística de uma `Verificacao`. `versao` entra no Apontamento, para
+    auditoria e vigência: mude-a quando a regra mudar o que aponta."""
+
+    codigo: ClassVar[str]
+    versao: ClassVar[str]
+
+    async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]: ...
+
+
+REGRAS: dict[str, Regra] = {}
+
+
+def registrar[R: type[Regra]](classe: R) -> R:
+    """Decorador: registra uma instância da regra pelo código da verificação."""
+    codigo = getattr(classe, "codigo", "")
+    if not CODIGO.fullmatch(codigo) or not getattr(classe, "versao", ""):
+        msg = f"regra {classe.__name__} sem codigo V01..V99 ou sem versao"
+        raise ValueError(msg)
+    if codigo in REGRAS:
+        msg = f"já há regra registrada para {codigo}"
+        raise ValueError(msg)
+    REGRAS[codigo] = classe()
+    return classe
