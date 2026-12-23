@@ -360,3 +360,212 @@ def test_consultas_do_ecac_pela_fila_viram_fatos_esperados(
     assert set(r["naturezas"]) <= {"rendimento_tributavel_pj", "rendimento_exclusivo_pj",
                                    "imposto_pago_darf"}  # fmt: skip
     assert set(r["tipos"]) == {"TD-RELATORIO-FONTES-PAGADORAS", "TD-RELACAO-DARFS"}
+
+
+def _item(
+    driver: Driver,
+    dossie: str,
+    iid: str,
+    identificador: str,
+    grupo: str,
+    codigo: str,
+    dono: str | None = None,
+) -> None:
+    """Bem do titular, ou do membro de pseudônimo ``dono``."""
+    driver.execute_query(
+        "MATCH (p:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(:Dossie {id: $d}) "
+        "WHERE ($dono IS NULL AND (p)-[:TITULAR_DE]->()) OR p.id_pseudonimo = $dono "
+        "MERGE (i:ItemPatrimonial:Contribuinte {id: $i}) SET i.identificador = $ident, "
+        "i.natureza = 'ativo', i.tipo_codigo = 'TI-CONTA-APLICACAO', i.grupo_receita = $g, "
+        "i.codigo_receita = $c, i.teste_extrator = $d MERGE (p)-[:POSSUI]->(i)",
+        {"d": dossie, "i": f"{dossie}/{iid}", "ident": identificador, "g": grupo, "c": codigo,
+         "dono": dono},
+    )  # fmt: skip
+
+
+def _dependente(driver: Driver, dossie: str, pseudonimo: str) -> None:
+    driver.execute_query(
+        "MATCH (d:Dossie {id: $d}) MERGE (p:PessoaFisica:Contribuinte {id_pseudonimo: $p}) "
+        "SET p.teste_extrator = $d MERGE (p)-[:DEPENDENTE_EM]->(d)",
+        {"d": dossie, "p": pseudonimo},
+    )
+
+
+def _cnpj_formatado(c: str) -> str:
+    return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
+
+
+def _saldos(driver: Driver, dossie: str) -> Any:
+    return _um(
+        driver,
+        "MATCH (s:Saldo {fonte_dado: 'documento'}) WHERE s.id STARTS WITH $d "
+        "OPTIONAL MATCH (i:ItemPatrimonial)-[t:TEM_SALDO]->(s) "
+        "OPTIONAL MATCH (doc:Documento)-[r:REFERE_SE_A]->(:ItemPatrimonial) "
+        "WHERE doc.teste_extrator = $d "
+        "RETURN count(DISTINCT s) AS saldos, count(DISTINCT t) AS tem_saldo, "
+        "collect(DISTINCT [i.id, s.produto]) AS casados, "
+        "count(DISTINCT CASE WHEN r.carga = 'extrator' THEN r END) AS refere_nossa, "
+        "count(DISTINCT CASE WHEN r.carga = 'curadoria' THEN r END) AS refere_alheia, "
+        "collect(DISTINCT s.casamento) AS casamentos",
+        {"d": dossie},
+    )
+
+
+def test_saldos_do_informe_casam_so_com_item_unico_e_seguem_o_casamento(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # parte 3c
+    doc = _primeiro("TD-INFORME-FINANCEIRO")
+    g = doc.gabarito
+    c = str(g["fonte_cnpj"])
+    formatado = f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
+    produtos = {n.split(":")[1] for n in g if str(n).startswith("saldo:")}
+    _membro(driver, settings, dossie, doc.cpfs["beneficiario"], None)
+    _item(driver, dossie, "cdb", f"CDB no banco sintético, CNPJ {formatado}", "04", "02")
+    _item(driver, dossie, "poup", f"Poupança, CNPJ {formatado}", "04", "01")
+    _item(driver, dossie, "lci", "LCI em outro banco, CNPJ 99.888.777/0001-66", "04", "03")
+    documento_id = _registrar(settings, driver, doc, dossie)
+    driver.execute_query(  # vínculo de outra carga entre as mesmas pontas: não duplica
+        "MATCH (doc:Documento {teste_extrator: $d}), (i:ItemPatrimonial {id: $i}) "
+        "CREATE (doc)-[:REFERE_SE_A {carga: 'curadoria'}]->(i)",
+        {"d": dossie, "i": f"{dossie}/poup"},
+    )
+    assert _processar(settings)["ok"] == 1
+    r = _saldos(driver, dossie)
+    casaveis = {"cdb", "poupanca"} & produtos
+    assert r["saldos"] == 2 * len(produtos)  # todo produto vira Saldo, casado ou não
+    assert r["tem_saldo"] == 2 * len(casaveis)
+    assert {p for _, p in r["casados"] if _ is not None} == casaveis
+    assert (r["refere_nossa"], r["refere_alheia"]) == (int("cdb" in casaveis), 1)
+    primeira = dict(r)
+    assert _de_novo(settings, documento_id)["ok"] == 1  # idempotente
+    assert dict(_saldos(driver, dossie)) == primeira
+    driver.execute_query(  # o CDB perde o CNPJ no identificador: o casamento sai
+        "MATCH (i:ItemPatrimonial {id: $i}) SET i.identificador = 'CDB no banco sintético'",
+        {"i": f"{dossie}/cdb"},
+    )
+    assert _de_novo(settings, documento_id)["ok"] == 1
+    r = _saldos(driver, dossie)
+    assert r["saldos"] == 2 * len(produtos)
+    assert r["tem_saldo"] == 2 * len({"poupanca"} & produtos)
+    assert (r["refere_nossa"], r["refere_alheia"]) == (0, 1)  # o alheio fica
+
+
+def test_autoria_conferida_na_transacao(settings: Settings, driver: Driver, dossie: str) -> None:
+    from irpf_ai.agents.extrator.grafo import mapear, plano_extracao
+    from irpf_ai.graph.membros import Membros
+    from irpf_ai.pipelines.carga_remota import ColisaoError
+
+    doc = _primeiro("TD-DARF")
+    _membro(driver, settings, dossie, doc.cpfs["contribuinte"], None)
+    _registrar(settings, driver, doc, dossie)
+    h = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n.hash AS h", {"d": dossie})[
+        "h"
+    ]
+    from tests.unit.agents.test_extrator_grafo import _extrair  # mesmo caminho do Extrator
+
+    pseudo = pseudonimizar_cpf(doc.cpfs["contribuinte"], settings.pseudonimo_key)
+    ext = _extrair(doc)
+    ext.campos["contribuinte"] = type(ext.campos["contribuinte"])(
+        pseudo, 1, "trecho", 1.0
+    )  # o pseudônimo do ambiente do teste
+    plano_carga = plano_extracao(
+        mapear(ext, documento=h, membros=Membros(dossie, 2025, True, frozenset({pseudo}))), "test"
+    )
+    # outra carga especializada assume o documento DEPOIS da leitura e ANTES da escrita
+    driver.execute_query(
+        "MATCH (n:Documento {hash: $h}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', "
+        "n.tipo_extraido_por = 'declaracao'",
+        {"h": h},
+    )
+    with pytest.raises(ColisaoError, match="outra carga especializada"):
+        executor_local(settings)(plano_carga)
+    assert _fatos(driver, dossie)["fatos"] == 0
+    r = _um(driver, "MATCH (n:Documento {hash: $h}) RETURN n.tipo_extraido_por AS p", {"h": h})
+    assert r["p"] == "declaracao"
+
+
+def test_informe_do_dependente_nao_atualiza_o_bem_do_titular(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # revisão do Lince no #159, item 1
+    from irpf_ai.pipelines.sinteticos import cpf_sintetico
+
+    doc = _primeiro("TD-INFORME-FINANCEIRO")
+    assert any(str(n).startswith("saldo:cdb:") for n in doc.gabarito)
+    banco = _cnpj_formatado(str(doc.gabarito["fonte_cnpj"]))
+    _membro(driver, settings, dossie, cpf_sintetico("titular-do-teste-3c"), None)
+    dependente = pseudonimizar_cpf(doc.cpfs["beneficiario"], settings.pseudonimo_key)
+    _dependente(driver, dossie, dependente)  # o informe é do dependente
+    _item(driver, dossie, "cdb-titular", f"CDB do titular, CNPJ {banco}", "04", "02")
+    documento_id = _registrar(settings, driver, doc, dossie)
+    assert _processar(settings)["ok"] == 1
+    r = _saldos(driver, dossie)
+    assert (r["tem_saldo"], r["refere_nossa"]) == (0, 0)  # o CDB do titular não recebe nada
+    # agora cada membro tem uma conta compatível no mesmo banco: só a do dependente casa
+    _item(driver, dossie, "cdb-dep", f"CDB do dependente, CNPJ {banco}", "04", "02", dependente)
+    assert _de_novo(settings, documento_id)["ok"] == 1
+    r = _saldos(driver, dossie)
+    assert (r["tem_saldo"], r["refere_nossa"]) == (2, 1)
+    assert {i for i, p in r["casados"] if p == "cdb"} == {f"{dossie}/cdb-dep"}
+
+
+def test_autoria_travada_contra_gravacao_concorrente(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # revisão do Lince no #159, item 2
+    import threading
+    import time
+
+    from irpf_ai.agents.extrator.grafo import mapear, plano_extracao
+    from irpf_ai.agents.extrator.saldos import ITENS_DO_BENEFICIARIO, itens_de
+    from irpf_ai.graph.membros import Membros
+    from irpf_ai.pipelines.carga_remota import ColisaoError
+    from tests.unit.agents.test_extrator_grafo import _extrair
+
+    doc = _primeiro("TD-INFORME-FINANCEIRO")
+    banco = _cnpj_formatado(str(doc.gabarito["fonte_cnpj"]))
+    _membro(driver, settings, dossie, doc.cpfs["beneficiario"], None)
+    _item(driver, dossie, "cdb", f"CDB, CNPJ {banco}", "04", "02")
+    _registrar(settings, driver, doc, dossie)
+    h = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n.hash AS h", {"d": dossie})[
+        "h"
+    ]
+    pseudo = pseudonimizar_cpf(doc.cpfs["beneficiario"], settings.pseudonimo_key)
+    ext = _extrair(doc)
+    ext.campos["beneficiario"] = type(ext.campos["beneficiario"])(pseudo, 1, "trecho", 1.0)
+    registros, _, _ = driver.execute_query(
+        ITENS_DO_BENEFICIARIO, {"hash": h, "beneficiario": pseudo}
+    )
+    membros = Membros(dossie, 2025, True, frozenset({pseudo}))
+    m = mapear(ext, documento=h, membros=membros, itens=itens_de([dict(r) for r in registros]))
+    assert any(n.label == "Saldo" for n in m.nos)
+    assert m.itens
+    plano_carga = plano_extracao(m, "test")
+    resultado: dict[str, BaseException | bool] = {}
+
+    def rodar() -> None:
+        try:
+            executor_local(settings)(plano_carga)
+            resultado["gravou"] = True
+        except BaseException as erro:
+            resultado["erro"] = erro
+
+    with driver.session() as sessao:
+        tx = sessao.begin_transaction()  # a declaração assume o documento, ainda sem commit
+        tx.run("MATCH (n:Documento {hash: $h}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', "
+               "n.tipo_extraido_por = 'declaracao'", {"h": h}).consume()  # fmt: skip
+        t = threading.Thread(target=rodar)
+        t.start()
+        for _ in range(150):  # espera o plano parar na trava do Documento
+            r = _um(driver, "SHOW TRANSACTIONS YIELD status WHERE status STARTS WITH 'Blocked' "
+                            "RETURN count(*) AS n", {})  # fmt: skip
+            if r["n"]:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("o plano não esperou a trava do Documento")
+        tx.commit()
+    t.join(timeout=60)
+    assert isinstance(resultado.get("erro"), ColisaoError), resultado
+    r = _um(driver, "MATCH (n:Documento {hash: $h}) RETURN n.tipo_extraido AS t, "
+                    "n.tipo_extraido_por AS p", {"h": h})  # fmt: skip
+    assert (r["t"], r["p"]) == ("TD-DECLARACAO-ANTERIOR", "declaracao")
+    assert _saldos(driver, dossie)["saldos"] == 0

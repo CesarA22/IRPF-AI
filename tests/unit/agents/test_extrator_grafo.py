@@ -104,7 +104,7 @@ def test_darf_recibo_e_financeiro() -> None:
         assert len(p["prestador_pseudonimo"]) == 64
     financeiro = _primeiro("TD-INFORME-FINANCEIRO")
     m = mapear(_extrair(financeiro), documento=HASH, membros=_membros(financeiro))
-    naturezas = {n.props["natureza"] for n in m.nos}
+    naturezas = {n.props["natureza"] for n in m.nos if n.label == "FatoFiscal"}
     g = financeiro.gabarito
     assert ("rendimento_isento" in naturezas) == (g["rendimentos_isentos"] > 0)
     assert ("rendimento_exclusivo" in naturezas) == (g["rendimentos_exclusivos"] > 0)
@@ -140,8 +140,12 @@ def test_plano_tem_guardas_dono_e_varredura_so_do_documento() -> None:
     p = plano_extracao(m, "development")
     comandos = p["comandos"]
     guardas = [c for c in comandos if c.get("guarda")]
-    assert [c["params"]["alvo"] for c in guardas] == ["Documento ausente no grafo",
-                                                      "FatoFiscal de outra carga"]  # fmt: skip
+    assert [c["params"]["alvo"] for c in guardas] == [
+        "trava do Documento",  # antes de qualquer leitura da autoria
+        "Documento ausente no grafo",
+        "FatoFiscal ou Saldo de outra carga",
+        "Documento lido por outra carga especializada",  # autoria conferida na transação
+    ]
     documento = next(c for c in comandos if "extraido_em" in c["cypher"])
     assert "SET n += $props" in documento["cypher"]
     varredura = [c for c in comandos if "DELETE" in c["cypher"]]
