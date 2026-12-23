@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { definirCsrf } from "@/lib/api/cliente";
-import { servidor } from "./servidor";
+import { handlers, servidor } from "./servidor";
 
 // O jsdom não implementa estas APIs (ou não calcula layout); os componentes só precisam delas.
 if (typeof window !== "undefined") {
@@ -25,7 +25,8 @@ if (typeof window !== "undefined") {
 beforeAll(() => servidor.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   cleanup();
-  servidor.resetHandlers();
+  // Handlers novos a cada teste: o mock guarda conversas, turnos e falhas de login.
+  servidor.resetHandlers(...handlers());
   definirCsrf(null);
   vi.useRealTimers();
 });

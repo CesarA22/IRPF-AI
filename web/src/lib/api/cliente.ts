@@ -37,6 +37,8 @@ interface Opcoes {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   corpo?: unknown;
   signal?: AbortSignal;
+  /** Valor do header `Accept`. O padrão é JSON; o chat pede `text/event-stream`. */
+  aceita?: string;
 }
 
 async function paraErro(resposta: Response): Promise<ErroApi> {
@@ -58,8 +60,11 @@ async function paraErro(resposta: Response): Promise<ErroApi> {
   });
 }
 
-async function enviar(caminho: string, { method = "GET", corpo, signal }: Opcoes): Promise<Response> {
-  const headers = new Headers({ Accept: "application/json" });
+async function enviar(
+  caminho: string,
+  { method = "GET", corpo, signal, aceita = "application/json" }: Opcoes,
+): Promise<Response> {
+  const headers = new Headers({ Accept: aceita });
   if (corpo !== undefined) headers.set("Content-Type", "application/json");
   if (MUTACOES.has(method) && csrfToken) headers.set("X-CSRF-Token", csrfToken);
   return fetch(`${BASE}${caminho}`, {
@@ -82,10 +87,11 @@ export async function lerSessao(signal?: AbortSignal): Promise<Sessao> {
 }
 
 /**
- * Chamada JSON à API. Em 403 `csrf_invalido`, renova o token com GET /v1/sessao e repete
- * UMA vez (o token é estável durante a sessão; só falta depois de recarregar a página).
+ * Chamada à API que devolve a resposta sem ler o corpo (o chat o lê em stream). Em 403
+ * `csrf_invalido`, renova o token com GET /v1/sessao e repete UMA vez (o token é estável durante
+ * a sessão; só falta depois de recarregar a página). Resposta de erro vira `ErroApi`.
  */
-export async function api<T>(caminho: string, opcoes: Opcoes = {}): Promise<T> {
+export async function pedir(caminho: string, opcoes: Opcoes = {}): Promise<Response> {
   let resposta = await enviar(caminho, opcoes);
   if (resposta.status === 403 && MUTACOES.has(opcoes.method ?? "GET")) {
     const erro = await paraErro(resposta);
@@ -94,6 +100,12 @@ export async function api<T>(caminho: string, opcoes: Opcoes = {}): Promise<T> {
     resposta = await enviar(caminho, opcoes);
   }
   if (!resposta.ok) throw await paraErro(resposta);
+  return resposta;
+}
+
+/** Chamada JSON à API, com a mesma regra de CSRF de `pedir`. */
+export async function api<T>(caminho: string, opcoes: Opcoes = {}): Promise<T> {
+  const resposta = await pedir(caminho, opcoes);
   if (resposta.status === 204) return undefined as T;
   return (await resposta.json()) as T;
 }
