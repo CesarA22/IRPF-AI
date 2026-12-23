@@ -225,9 +225,19 @@ describe("Conversador: parar e cancelar", () => {
 
   it("parar também vale durante a espera por um turno ainda em andamento na API", async () => {
     servidor.use(http.post("*/v1/chat", recusa(409, "turno_em_andamento")));
-    const { conversador, esperas } = montar();
+    // A espera não termina sozinha: só o abort a encerra. Com uma espera curta, as seis passariam
+    // e o turno desistiria antes de o teste olhar.
+    let naEspera = (): void => undefined;
+    const chegou = new Promise<void>((resolver) => (naEspera = resolver));
+    const { conversador } = montar({
+      esperar: (_ms, signal) =>
+        new Promise<void>((_resolver, rejeitar) => {
+          signal.addEventListener("abort", () => rejeitar(signal.reason as Error), { once: true });
+          naEspera();
+        }),
+    });
     const id = conversador.enviar(PERGUNTA, ID_DEMO) ?? "";
-    await aguardar(() => expect(esperas.length).toBeGreaterThan(0));
+    await chegou;
     expect(conversador.turno(id)?.fase).toBe("pendente");
 
     conversador.parar(id);
