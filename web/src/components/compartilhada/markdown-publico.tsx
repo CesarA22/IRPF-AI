@@ -1,3 +1,4 @@
+import "server-only";
 import { Children, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -178,10 +179,14 @@ const COMPONENTES: Components = {
 const PASSOS = [rehypeSemNumero, rehypeTabelas];
 
 /**
- * A resposta do link público: o markdown que a API guardou, com listas e tabelas. Renderizado no
- * servidor. HTML dentro do texto não é interpretado (aparece como texto), imagem não é carregada
- * e só endereço da web vira link, que abre em outra aba sem levar a origem. CPF, CNPJ, número
- * longo e pseudônimo de CPF saem do texto já interpretado (`rehypeSemNumero`), e não do markdown.
+ * A resposta do link público: o markdown que a API guardou, com listas e tabelas. HTML dentro do
+ * texto não é interpretado (aparece como texto), imagem não é carregada e só endereço da web vira
+ * link, que abre em outra aba sem levar a origem.
+ *
+ * **Só roda no servidor** (`server-only`): o markdown chega aqui como a API mandou, sem conferência
+ * nenhuma, e não pode ir ao navegador. CPF, CNPJ, número longo e pseudônimo de CPF saem do texto
+ * já interpretado (`rehypeSemNumero`), uma vez, antes de existir HTML. Nunca passe `texto` a um
+ * componente de cliente: o que sai daqui é só o HTML conferido.
  */
 export function MarkdownPublico({ texto }: { texto: string }) {
   return (

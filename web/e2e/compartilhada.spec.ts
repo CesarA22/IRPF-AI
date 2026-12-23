@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { TOKEN_COMPARTILHADO, TOKEN_HOSTIL } from "../mocks/dados.ts";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
-import { CASOS, junto, lidoComNumeros, ROTULOS } from "../src/test/retrato-publico.ts";
+import {
+  blocosDeCada,
+  CASOS,
+  junto,
+  lidoComNumeros,
+  ROTULOS,
+  semCodificacao,
+  type BlocoLido,
+} from "../src/test/retrato-publico.ts";
 import { conferirCabecalhos, entrar, violacoes } from "./apoio.ts";
 
 const LINK = `/c/${TOKEN_COMPARTILHADO}`;
@@ -172,18 +180,24 @@ interface Visto {
   innerText: string;
   textContent: string;
   html: string;
-  /** O texto com o número que o navegador escreve antes de cada item de lista numerada. */
+  /** Os blocos, um depois do outro, com o número que o navegador escreve antes de cada item de lista numerada. */
   lido: string;
   listasNumeradas: number;
+  /** Bloco a bloco (parágrafo, item, célula), pelo `textContent` e pelo `innerText`. */
+  blocos: BlocoLido[];
 }
 
-function decodificado(html: string): string {
-  try {
-    return decodeURIComponent(html);
-  } catch {
-    return html;
-  }
-}
+/** O corpo de cada resposta: o markdown renderizado, sem o título da mensagem nem as fontes. */
+const CORPO = 'article[aria-label="Resposta do assistente"] > h2 + div';
+
+/**
+ * O texto embutido em script como ele é: sem as sequências `\uXXXX` e sem as barras de escape,
+ * quantas forem. É o que deixa procurar um texto dentro do que a página carrega para o navegador.
+ */
+const semEscape = (texto: string): string =>
+  texto
+    .replace(/\\+u([0-9a-f]{4})/gi, (_, codigo: string) => String.fromCharCode(parseInt(codigo, 16)))
+    .replaceAll("\\", "");
 
 for (const comJavaScript of [false, true]) {
   test.describe(`link público com dado que a API deixou passar, ${comJavaScript ? "com" : "sem"} JavaScript`, () => {
@@ -200,6 +214,17 @@ for (const comJavaScript of [false, true]) {
       const fonte = await resposta.text();
       for (const dado of escondidos) expect(junto(fonte), dado).not.toContain(dado);
       expect(fonte).not.toMatch(/cpf:/i);
+
+      // O markdown da resposta fica no servidor: o que vai embutido para o navegador é só o
+      // texto já conferido. A prova de que o embutido leva o texto da página é que o texto de um
+      // bloco aparece nele também, além de no HTML.
+      const embutido = semEscape(fonte);
+      expect(embutido.split("Empresa [CNPJ] paga.").length - 1).toBeGreaterThanOrEqual(2);
+      for (const caso of CASOS) {
+        if (caso.esconde.length === 0) continue;
+        expect(fonte, caso.id).not.toContain(caso.markdown);
+        expect(embutido, caso.id).not.toContain(semEscape(JSON.stringify(caso.markdown).slice(1, -1)));
+      }
 
       await page.goto(`/c/${TOKEN_HOSTIL}`);
       // A prova de que o navegador rodou, ou não, os scripts que a página traz.
@@ -226,31 +251,58 @@ for (const comJavaScript of [false, true]) {
         expect(lida).not.toMatch(/cpf:/i);
       }
 
+      // O HTML inicial do servidor, sem passar por script nenhum: o texto EXATO de cada bloco de
+      // cada resposta. É o que pega o pedaço de número que sobra ao lado do rótulo.
+      const inicial = await page.evaluateHandle(
+        ([html, seletor]) => [
+          ...new DOMParser().parseFromString(html, "text/html").querySelectorAll(seletor),
+        ],
+        [fonte, CORPO] as const,
+      );
+      const doServidor = await inicial.evaluate(blocosDeCada);
+      expect(doServidor).toHaveLength(CASOS.length);
+      CASOS.forEach((caso, n) => {
+        expect(
+          doServidor[n]?.map((bloco) => bloco.texto),
+          caso.id,
+        ).toEqual(caso.blocos);
+      });
+
       // Uma resposta para cada caso, na ordem do arquivo.
       const respostas = page.getByRole("article", { name: "Resposta do assistente" });
       await expect(respostas).toHaveCount(CASOS.length);
-      const vistos: Visto[] = [];
-      for (const [n] of CASOS.entries()) {
-        const artigo = respostas.nth(n);
-        vistos.push({
-          ...(await artigo.evaluate((no) => ({
+      const blocos = await page.locator(CORPO).evaluateAll(blocosDeCada);
+      const vistos: Visto[] = (
+        await respostas.evaluateAll((artigos) =>
+          artigos.map((no) => ({
             innerText: (no as HTMLElement).innerText,
             textContent: no.textContent ?? "",
             html: no.outerHTML,
             listasNumeradas: no.querySelectorAll("ol").length,
-          }))),
-          lido: await artigo.evaluate(lidoComNumeros),
-        });
-      }
+          })),
+        )
+      ).map((visto, n) => ({
+        ...visto,
+        blocos: blocos[n] ?? [],
+        lido: (blocos[n] ?? []).map((bloco) => bloco.texto).join(" "),
+      }));
       CASOS.forEach((caso, n) => {
         const visto = vistos[n];
         if (visto === undefined) throw new Error(`sem a resposta do caso ${caso.id}`);
+        // O bloco inteiro, no navegador: pelo `textContent` e pelo que está na tela (`innerText`).
+        expect(
+          visto.blocos.map((bloco) => bloco.texto),
+          caso.id,
+        ).toEqual(caso.blocos);
+        for (const bloco of visto.blocos) {
+          if (bloco.naTela !== null) expect(bloco.naTela, caso.id).toBe(bloco.texto);
+        }
         for (const onde of [
           visto.innerText,
           visto.textContent,
           visto.lido,
           visto.html,
-          decodificado(visto.html),
+          semCodificacao(visto.html),
         ]) {
           for (const dado of caso.esconde) expect(junto(onde), caso.id).not.toContain(dado);
         }
@@ -269,6 +321,30 @@ for (const comJavaScript of [false, true]) {
       expect(await celulas.getByRole("table").evaluate((no) => (no as HTMLElement).innerText)).not.toMatch(
         /[0-9]{3}\s+[0-9]{3}/,
       );
+
+      // As reproduções da rodada 3: o número partido por negrito, conferido na célula inteira.
+      for (const [id, celulas] of [
+        ["cnpj_com_o_primeiro_grupo_em_negrito_em_celula", ["Fonte", "CNPJ", "CT-001", "[CNPJ]"]],
+        [
+          "cpf_com_a_raiz_em_negrito_seguido_de_tres_anos_em_celula",
+          ["Dossiê", "Titular e exercícios", "CT-001", "[número]"],
+        ],
+      ] as const) {
+        const tabela = respostas.nth(CASOS.findIndex((caso) => caso.id === id)).getByRole("table");
+        await expect(tabela.locator("th, td")).toHaveText([...celulas]);
+        await expect(tabela.locator("th, td")).toHaveText([...celulas], { useInnerText: true });
+        // O HTML da tabela sem as marcas: só as células, e nada entre elas.
+        expect(
+          await tabela.evaluate((no) => no.outerHTML.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")),
+        ).toBe(`|${celulas.join("|")}|`);
+      }
+      for (const id of [
+        "cnpj_com_o_primeiro_grupo_em_negrito",
+        "cpf_com_a_raiz_em_negrito_seguido_de_tres_anos",
+      ]) {
+        const paragrafo = respostas.nth(CASOS.findIndex((caso) => caso.id === id)).locator("p");
+        expect(await paragrafo.evaluate((no) => no.innerHTML), id).not.toMatch(/[0-9<]/);
+      }
 
       if (comJavaScript) expect(await violacoes(page)).toEqual([]);
     });

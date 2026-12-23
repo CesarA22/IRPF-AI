@@ -217,14 +217,21 @@ describe("compartilhadoDe", () => {
     expect(lida?.mensagens[1]?.conteudo).toBe(CONVERSA.mensagens[1]?.conteudo);
   });
 
-  it("CPF que escapar da API não chega à página: em claro ou como pseudônimo, vira [CPF]", () => {
+  it("CPF que escapar da API no título, na pergunta ou nas fontes não chega à página: vira [CPF]", () => {
     const comCpf = {
       titulo: `Dossiê do CPF ${CPF}`,
       compartilhado_em: CONVERSA.compartilhado_em,
       mensagens: [
         {
+          papel: "user",
+          conteudo: `O que declarou ${PSEUDONIMO} (CPF ${CPF}, ou ${CPF.replace(/\D/g, "")})?`,
+          resumida: true,
+          criada_em: "2026-12-22T13:05:00Z",
+          citacoes: [],
+        },
+        {
           papel: "assistant",
-          conteudo: `O titular ${PSEUDONIMO} (CPF ${CPF}, ou ${CPF.replace(/\D/g, "")}) declarou 1 imóvel.`,
+          conteudo: "O titular declarou 1 imóvel.",
           criada_em: "2026-12-22T13:05:03Z",
           citacoes: [
             { ref: `Documento:${PSEUDONIMO}`, label: "Documento", texto: `Informe de ${CPF}`, status: null },
@@ -238,14 +245,14 @@ describe("compartilhadoDe", () => {
     expect(tudo).not.toMatch(/529|<cpf:/);
     expect(lida?.titulo).toBe(`Dossiê do CPF ${CPF_PUBLICO}`);
     expect(lida?.mensagens[0]?.conteudo).toBe(
-      `O titular ${CPF_PUBLICO} (CPF ${CPF_PUBLICO}, ou ${CPF_PUBLICO}) declarou 1 imóvel.`,
+      `O que declarou ${CPF_PUBLICO} (CPF ${CPF_PUBLICO}, ou ${CPF_PUBLICO})?`,
     );
-    expect(lida?.mensagens[0]?.citacoes[0]).toMatchObject({
+    expect(lida?.mensagens[1]?.citacoes[0]).toMatchObject({
       ref: `Documento:${CPF_PUBLICO}`,
       texto: `Informe de ${CPF_PUBLICO}`,
     });
-    // Todo texto que vai ao HTML passa pela barreira, inclusive o rótulo do nó.
-    expect(lida?.mensagens[0]?.citacoes[1]?.label).toBe(`Pessoa ${CPF_PUBLICO}`);
+    // Todo texto que vai ao HTML como veio passa pela barreira, inclusive o rótulo do nó.
+    expect(lida?.mensagens[1]?.citacoes[1]?.label).toBe(`Pessoa ${CPF_PUBLICO}`);
   });
 
   it("CNPJ, número longo e CPF com dígito verificador errado também saem; valor em reais fica", () => {
@@ -255,20 +262,21 @@ describe("compartilhadoDe", () => {
       mensagens: [
         {
           papel: "user",
-          conteudo: "Pergunta sobre o protocolo 529  982  247  26\ne o processo 0001234-56.2026.8.26.0100",
+          conteudo:
+            "Pergunta sobre o protocolo 529  982  247  26\ne o processo 0001234-56.2026.8.26.0100, de R$ 1.234.567,89",
           resumida: true,
           criada_em: "2026-12-22T13:05:00Z",
           citacoes: [],
         },
         {
           papel: "assistant",
-          conteudo: "Protocolo 529.982.247-26, CPF 52998224725 2024 e valor de R$ 1.234.567,89.",
+          conteudo: "Consta no dossiê.",
           criada_em: "2026-12-22T13:05:03Z",
           citacoes: [
             {
               ref: "Darf:85810000001-2 34560385202-6",
               label: "CNPJ 12345678000100",
-              texto: null,
+              texto: "CPF 52998224725 2024 e valor de R$ 1.234.567,89",
               status: null,
             },
           ],
@@ -276,22 +284,47 @@ describe("compartilhadoDe", () => {
       ],
     });
     expect(lida?.titulo).toBe("Fonte pagadora [CNPJ]");
-    expect(lida?.mensagens[0]?.conteudo).toBe("Pergunta sobre o protocolo [CPF]\ne o processo [número]");
-    expect(lida?.mensagens[1]?.conteudo).toBe("Protocolo [CPF], CPF [número] e valor de R$ 1.234.567,89.");
-    expect(lida?.mensagens[1]?.citacoes[0]).toMatchObject({ ref: "Darf:[número]", label: "CNPJ [CNPJ]" });
+    expect(lida?.mensagens[0]?.conteudo).toBe(
+      "Pergunta sobre o protocolo [CPF]\ne o processo [número], de R$ 1.234.567,89",
+    );
+    expect(lida?.mensagens[1]?.citacoes[0]).toEqual({
+      ref: "Darf:[número]",
+      label: "CNPJ [CNPJ]",
+      texto: "CPF [número] e valor de R$ 1.234.567,89",
+      status: null,
+    });
   });
 
-  it("na pergunta, que é texto corrido, a quebra de linha liga; na resposta, que é markdown, separa", () => {
-    const conteudo = "- 2024\n- 2025\n- 2026";
+  it("na pergunta, que é texto simples, a quebra de linha liga os algarismos", () => {
     const lida = compartilhadoDe({
       ...CONVERSA,
       mensagens: [
-        { papel: "user", conteudo, resumida: true, criada_em: "2026-12-22T13:05:00Z", citacoes: [] },
-        { papel: "assistant", conteudo, criada_em: "2026-12-22T13:05:03Z", citacoes: [] },
+        {
+          papel: "user",
+          conteudo: "- 2024\n- 2025\n- 2026",
+          resumida: true,
+          criada_em: "2026-12-22T13:05:00Z",
+          citacoes: [],
+        },
       ],
     });
     expect(lida?.mensagens[0]?.conteudo).toBe("- [número]");
-    // Itens de lista são blocos diferentes: quem confere a resposta é a renderização.
-    expect(lida?.mensagens[1]?.conteudo).toBe(conteudo);
+  });
+
+  it("o markdown da resposta sai daqui como a API mandou: é conferido uma vez só, depois de interpretado", () => {
+    // Trocar um pedaço agora partiria o número: o negrito esconde daqui que os grupos são um
+    // número só, e o que sobrasse ficaria na tela ao lado do rótulo.
+    for (const conteudo of [
+      "Fonte **12**.345.678/0001-00 no informe.",
+      "Titular **529.982.247**-25 2024 2025 2026 no dossiê.",
+      `O titular ${PSEUDONIMO} (CPF ${CPF}) declarou 1 imóvel.`,
+      "- 2024\n- 2025\n- 2026",
+    ]) {
+      const lida = compartilhadoDe({
+        ...CONVERSA,
+        mensagens: [{ papel: "assistant", conteudo, criada_em: "2026-12-22T13:05:03Z", citacoes: [] }],
+      });
+      expect(lida?.mensagens[0]?.conteudo).toBe(conteudo);
+    }
   });
 });

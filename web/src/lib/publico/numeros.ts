@@ -13,14 +13,23 @@
  *    espaço que não quebra, espaço fino, preenchimento em branco, quebra de linha) vira um espaço
  *    só, que é como o navegador a mostra.
  * 2. Sequência de dígitos: algarismos ligados por nada ou por até três separadores seguidos
- *    (espaço, ponto, hífen, barra, barra invertida, sublinhado). A pontuação não importa, nem os
- *    dígitos verificadores: um CPF digitado errado continua sendo dado pessoal.
+ *    (espaço, ponto, hífen, barra, barra invertida, sublinhado, asterisco, til, crase). Os três
+ *    últimos são as marcas do markdown, que ficam na tela quando ele não as lê como formatação
+ *    (`12**.345**.678/0001-00`). A pontuação não importa, nem os dígitos verificadores: um CPF
+ *    digitado errado continua sendo dado pessoal.
  * 3. Toda sequência com 11 dígitos ou mais sai inteira: 11 vira `[CPF]`, 14 vira `[CNPJ]`, e
  *    qualquer outro tamanho vira `[número]`. Um CPF seguido de um ano forma 15 dígitos e sai
  *    também. Com menos de 11 (data, ano, valor em reais, que a vírgula separa), fica como veio.
  *
- * Sai também o pseudônimo que a API põe no lugar do CPF (`<cpf:…>`). O resto do texto não muda.
+ * Sai também o pseudônimo que a API põe no lugar do CPF (`<cpf:…>`). E o que já chega trocado
+ * (`[CPF]`, `[CNPJ]`, `[número]`, o pseudônimo) continua valendo por algarismo: o algarismo
+ * ligado a ele é o resto do mesmo número e sai junto, como `[número]`. Assim a troca feita antes,
+ * em um pedaço só, não deixa o outro pedaço na tela. O resto do texto não muda.
  * Vale só para o retrato público: na conversa, CNPJ e números aparecem como sempre.
+ *
+ * A sequência só é a sequência inteira se o texto for o texto inteiro. Por isso a regra é aplicada
+ * UMA vez, ao texto visível completo de cada bloco, e nunca a um pedaço dele nem ao markdown ainda
+ * não interpretado: trocar um pedaço antes parte o número, e o resto dele fica na tela.
  */
 import { emAscii } from "@/lib/chat/cpf";
 
@@ -37,44 +46,50 @@ const MINIMO_DE_DIGITOS = 11;
  * caracteres de controle. Tabulação e quebra de linha são controle e ficam: valem como espaço.
  */
 const INVISIVEL = /(?![\t\n\v\f\r])[\p{Cf}\p{Mn}\p{Me}\p{Cc}]/u;
-const QUEBRA = /[\n\v\f\r\u2028\u2029]/;
 /** Espaço de qualquer largura, e o que ocupa lugar sem mostrar nada (preenchimento, braille vazio). */
 const ESPACO = /[\s\p{Zs}\u115f\u1160\u2800\u3164\uffa0]/u;
-/** Formas de traço, barra, barra invertida e ponto que se leem como as do teclado. */
+/** Formas de traço, barra, barra invertida, ponto, asterisco, til e crase que se leem como as do teclado. */
 const TRACO = /[\p{Pd}\u02d7\u2043\u2212]/u;
 const BARRA = /[\u2044\u2215\u29f8]/;
 const BARRA_INVERTIDA = /[\u2216\u29f5\u29f9]/;
 const PONTO = /[\u00b7\u2022\u2027\u2219\u22c5\u30fb\u3002]/;
+const ASTERISCO = /[\u066d\u204e\u2217\u2731]/;
+const TIL = /[\u2053\u223c]/;
+const CRASE = /[\u02cb\u2035]/;
 
-/** Algarismos ligados por nada ou por até três separadores seguidos. */
-const SEQUENCIA = /[0-9](?:[ ./\\_-]{0,3}[0-9])*/g;
 /**
  * O pseudônimo do CPF (`<cpf:…>`), inteiro ou só com o miolo. No markdown os delimitadores podem
  * vir como entidade (`&lt;` e `&gt;`): saem junto.
  */
-const PSEUDONIMO = /(?:<|&lt;)cpf:[^<>\s&]*(?:>|&gt;)|cpf:[0-9a-f]{8,}/gi;
+const PSEUDONIMO = "(?:<|&lt;)cpf:[^<>\\s&]*(?:>|&gt;)|cpf:[0-9a-f]{8,}";
+/** O rótulo que já está no lugar de um número, posto pela API ou por quem veio antes. */
+const ROTULO = "\\[(?:CPF|CNPJ|n[uú]mero)\\]";
+/** O que já está no lugar de um número: continua valendo por ele. */
+const TROCADO = new RegExp(`${ROTULO}|${PSEUDONIMO}`, "gi");
+const SO_PSEUDONIMO = new RegExp(PSEUDONIMO, "gi");
+/** O que liga um algarismo ao seguinte: espaço, ponto, barra, barra invertida, sublinhado, asterisco, til, crase e hífen. */
+const SEPARADOR = "[ ./\\\\_*~`-]";
+/**
+ * A sequência: algarismos ligados por nada ou por até três separadores seguidos. O que já foi
+ * trocado conta como algarismo: o que estiver ligado a um rótulo é o resto do mesmo número.
+ */
+const PARTE = `(?:[0-9]|${ROTULO}|${PSEUDONIMO})`;
+const SEQUENCIA = new RegExp(`${PARTE}(?:${SEPARADOR}{0,3}${PARTE})*`, "gi");
 /** Sem algarismo, sem "cpf:" e sem caractere fora do ASCII, não há o que procurar. */
 const podeTer = (texto: string): boolean => /[0-9]|cpf:/i.test(texto) || /\P{ASCII}/u.test(texto);
 
-export interface Leitura {
-  /**
-   * `false` para o markdown ainda não interpretado: ali a quebra de linha pode separar blocos
-   * (itens de lista, linhas de tabela), e por isso corta a sequência. No texto que o navegador
-   * mostra corrido, que é o padrão, a quebra de linha é lida como um espaço.
-   */
-  corrido?: boolean;
-}
-
 /** Um caractere já normalizado, como é lido. Vazio quando não aparece na tela. */
-function simples(caractere: string, corrido: boolean): string {
+function simples(caractere: string): string {
   if (INVISIVEL.test(caractere)) return "";
-  if (!corrido && QUEBRA.test(caractere)) return "\n";
   if (ESPACO.test(caractere)) return " ";
   if (caractere.charCodeAt(0) < 128) return caractere;
   if (TRACO.test(caractere)) return "-";
   if (BARRA.test(caractere)) return "/";
   if (BARRA_INVERTIDA.test(caractere)) return "\\";
   if (PONTO.test(caractere)) return ".";
+  if (ASTERISCO.test(caractere)) return "*";
+  if (TIL.test(caractere)) return "~";
+  if (CRASE.test(caractere)) return "`";
   return caractere;
 }
 
@@ -82,16 +97,16 @@ function simples(caractere: string, corrido: boolean): string {
  * O caractere como é lido. A compatibilidade Unicode vem primeiro, e pode abrir um caractere em
  * vários (as reticências viram três pontos, a fração vira algarismo, barra e algarismo).
  */
-function lidoDe(caractere: string, corrido: boolean): string {
-  if (caractere.charCodeAt(0) < 128) return simples(caractere, corrido);
+function lidoDe(caractere: string): string {
+  if (caractere.charCodeAt(0) < 128) return simples(caractere);
   let lido = "";
-  for (const parte of emAscii(caractere)) lido += simples(parte, corrido);
+  for (const parte of emAscii(caractere)) lido += simples(parte);
   return lido;
 }
 
 /** O texto não mostra nada: é vazio, ou só tem espaço e caractere que não aparece. */
 export function emBranco(texto: string): boolean {
-  for (const caractere of texto) if (lidoDe(caractere, true).trim() !== "") return false;
+  for (const caractere of texto) if (lidoDe(caractere).trim() !== "") return false;
   return true;
 }
 
@@ -114,7 +129,7 @@ export interface Faixa {
  * mais e pseudônimos de CPF. Em ordem, sem sobreposição, com as posições do texto recebido (e não
  * do texto normalizado).
  */
-export function faixasDeNumero(texto: string, { corrido = true }: Leitura = {}): Faixa[] {
+export function faixasDeNumero(texto: string): Faixa[] {
   if (!podeTer(texto)) return [];
   // O texto como é lido, e de onde veio cada caractere dele.
   let lido = "";
@@ -123,7 +138,7 @@ export function faixasDeNumero(texto: string, { corrido = true }: Leitura = {}):
   let posicao = 0;
   for (const caractere of texto) {
     const depois = posicao + caractere.length;
-    for (const visto of lidoDe(caractere, corrido)) {
+    for (const visto of lidoDe(caractere)) {
       // Uma sequência de espaços é lida como um espaço só.
       if (visto === " " && lido.endsWith(" ")) continue;
       for (let i = 0; i < visto.length; i += 1) {
@@ -136,32 +151,38 @@ export function faixasDeNumero(texto: string, { corrido = true }: Leitura = {}):
   }
 
   const achadas: Faixa[] = [];
-  for (const achado of lido.matchAll(PSEUDONIMO)) {
-    achadas.push({ de: achado.index, ate: achado.index + achado[0].length, rotulo: CPF_PUBLICO });
-  }
   for (const achado of lido.matchAll(SEQUENCIA)) {
-    const digitos = achado[0].replace(/[^0-9]/g, "").length;
-    if (digitos < MINIMO_DE_DIGITOS) continue;
-    achadas.push({ de: achado.index, ate: achado.index + achado[0].length, rotulo: rotuloDe(digitos) });
+    const de = achado.index;
+    const digitos = achado[0].replace(TROCADO, "").replace(/[^0-9]/g, "").length;
+    const temTrocado = achado[0].search(TROCADO) >= 0;
+    if (digitos === 0) {
+      // Só o que já estava trocado. O rótulo fica como está; o pseudônimo vira o rótulo do CPF.
+      for (const pseudonimo of achado[0].matchAll(SO_PSEUDONIMO)) {
+        const comeca = de + pseudonimo.index;
+        achadas.push({ de: comeca, ate: comeca + pseudonimo[0].length, rotulo: CPF_PUBLICO });
+      }
+    } else if (temTrocado) {
+      // Algarismo ligado ao que já foi trocado: é o resto do mesmo número, e sai junto.
+      achadas.push({ de, ate: de + achado[0].length, rotulo: NUMERO_PUBLICO });
+    } else if (digitos >= MINIMO_DE_DIGITOS) {
+      achadas.push({ de, ate: de + achado[0].length, rotulo: rotuloDe(digitos) });
+    }
   }
-  achadas.sort((a, b) => a.de - b.de);
 
+  // De volta ao texto recebido. Os achados já vêm em ordem e não se sobrepõem.
   const faixas: Faixa[] = [];
   for (const { de, ate, rotulo } of achadas) {
     const comeca = inicio[de];
     const termina = fim[ate - 1];
     if (comeca === undefined || termina === undefined) continue;
-    const anterior = faixas.at(-1);
-    // Pseudônimo e sequência no mesmo lugar: um trecho só, com o rótulo de quem começa antes.
-    if (anterior && comeca < anterior.ate) anterior.ate = Math.max(anterior.ate, termina);
-    else faixas.push({ de: comeca, ate: termina, rotulo });
+    faixas.push({ de: comeca, ate: termina, rotulo });
   }
   return faixas;
 }
 
 /** Há no texto, como ele é lido, CPF, CNPJ, número longo ou pseudônimo de CPF. */
-export function temNumero(texto: string, leitura?: Leitura): boolean {
-  return faixasDeNumero(texto, leitura).length > 0;
+export function temNumero(texto: string): boolean {
+  return faixasDeNumero(texto).length > 0;
 }
 
 /** O texto com o rótulo de cada faixa no lugar dela. As faixas vêm em ordem, sem sobreposição. */
@@ -180,6 +201,6 @@ export function comRotulos(texto: string, faixas: Faixa[]): string {
  * O texto com `[CPF]`, `[CNPJ]` ou `[número]` no lugar de cada sequência de 11 dígitos ou mais e
  * de cada pseudônimo de CPF. Sem nenhum deles, é o mesmo texto, caractere por caractere.
  */
-export function semNumero(texto: string, leitura?: Leitura): string {
-  return comRotulos(texto, faixasDeNumero(texto, leitura));
+export function semNumero(texto: string): string {
+  return comRotulos(texto, faixasDeNumero(texto));
 }

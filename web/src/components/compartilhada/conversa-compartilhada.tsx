@@ -1,3 +1,4 @@
+import "server-only";
 import type { Compartilhado, MensagemPublica } from "@/lib/api/tipos";
 import { cx } from "@/lib/cx";
 import { FontesPublicas } from "./fontes-publicas";
@@ -41,6 +42,9 @@ function Resposta({ mensagem }: { mensagem: MensagemPublica }) {
  * como ele veio (perguntas resumidas, `[nome]`, `[CPF]`, `[CNPJ]` e `[número]` no lugar de nome,
  * documento e número longo). Não tem campo de pergunta, barra lateral nem dado da conta, e não
  * busca nada no navegador.
+ *
+ * Só roda no servidor (`server-only`): o markdown de cada resposta ainda não foi conferido quando
+ * chega aqui, e só o `MarkdownPublico` pode lê-lo.
  */
 export function ConversaCompartilhada({ conversa }: { conversa: Compartilhado }) {
   return (

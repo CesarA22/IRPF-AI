@@ -74,6 +74,13 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     ["ponto e espaço", ". "],
     ["espaço, hífen e espaço", " - "],
     ["três pontos", "..."],
+    // As marcas do markdown, que ficam na tela quando ele não as lê como formatação.
+    ["asterisco", "*"],
+    ["dois asteriscos e ponto", "**."],
+    ["til", "~"],
+    ["dois tis e ponto", "~~."],
+    ["crase", "`"],
+    ["crase e ponto", "`."],
   ])("liga os algarismos separados por %s", (_caso, separador) => {
     const escrito = ["529", "982", "247", "25"].join(separador);
     expect(semNumero(`antes ${escrito} depois`)).toBe(`antes ${CPF_PUBLICO} depois`);
@@ -93,6 +100,12 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
       "1234567 | 8901",
       "1234567 (8901)",
       "1234567+8901",
+      "1234567 ** 8901",
+      "1234567**.*8901",
+      "1234567~~~~8901",
+      "1234567````8901",
+      "1234567=8901",
+      "1234567#8901",
     ]) {
       expect(semNumero(texto)).toBe(texto);
     }
@@ -133,19 +146,26 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     expect(semNumero("antes 1234567  -  -  8901 depois")).toBe("antes 1234567  -  -  8901 depois");
   });
 
-  it("no markdown ainda não interpretado, a quebra de linha separa: pode ser outro bloco", () => {
-    const lista = "- 2024\n- 2025\n- 2026";
-    expect(semNumero(lista, { corrido: false })).toBe(lista);
-    expect(semNumero(lista)).toBe(`- ${NUMERO_PUBLICO}`);
-    const partido = "parcela 529.982.\n247-25";
-    expect(semNumero(partido, { corrido: false })).toBe(partido);
-    expect(semNumero(partido)).toBe(`parcela ${CPF_PUBLICO}`);
-    // Na mesma linha, o markdown cru é lido como qualquer texto.
-    expect(semNumero(`a  529  982  247  25\nb`, { corrido: false })).toBe(`a  ${CPF_PUBLICO}\nb`);
+  it("a quebra de linha é um espaço: liga o que está antes ao que está depois", () => {
+    expect(semNumero("- 2024\n- 2025\n- 2026")).toBe(`- ${NUMERO_PUBLICO}`);
+    expect(semNumero("parcela 529.982.\n247-25")).toBe(`parcela ${CPF_PUBLICO}`);
     for (const quebra of ["\r", "\r\n", "\u2028", "\u2029", "\v", "\f"]) {
-      const texto = `1234567${quebra}8901`;
-      expect(semNumero(texto, { corrido: false }), JSON.stringify(quebra)).toBe(texto);
+      expect(semNumero(`1234567${quebra}8901`), JSON.stringify(quebra)).toBe(CPF_PUBLICO);
     }
+  });
+
+  it("a marca do markdown que sobra na tela não esconde o número", () => {
+    expect(semNumero("Fonte 12**.345**.678/0001-00 paga")).toBe(`Fonte ${CNPJ_PUBLICO} paga`);
+    expect(semNumero("Fonte 12~~.345~~.678/0001-00 paga")).toBe(`Fonte ${CNPJ_PUBLICO} paga`);
+    expect(semNumero("Fonte 12`.345.678/0001-00 paga")).toBe(`Fonte ${CNPJ_PUBLICO} paga`);
+    expect(semNumero("Titular 529.982.247-**25 **2024 do dossiê")).toBe(
+      `Titular ${NUMERO_PUBLICO} do dossiê`,
+    );
+    // A marca em volta do número não é parte dele: fica onde estava.
+    expect(semNumero("**529.982.247-25**")).toBe(`**${CPF_PUBLICO}**`);
+    // A conta com 11 algarismos ou mais sai também: é o custo aceito no retrato público.
+    expect(semNumero("Total de 123456 * 789012 no cálculo")).toBe(`Total de ${NUMERO_PUBLICO} no cálculo`);
+    expect(semNumero("Total de 12 * 1.234,56 no cálculo")).toBe("Total de 12 * 1.234,56 no cálculo");
   });
 
   it.each([
@@ -175,6 +195,10 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     ["preenchimento coreano, que ocupa lugar e não mostra nada", "529\u3164982\u3164247\u316425"],
     ["braille vazio", "529\u2800982\u2800247\u280025"],
     ["acento solto, que a normalização lê como espaço", "529\u00b4982\u00b4247\u00b425"],
+    ["asterisco, til e crase de largura inteira", "529\uff0a982\uff5e247\uff4025"],
+    ["asterisco de operador, baixo, pesado e arábico", "5\u22172\u204e9\u2731982\u066d247-25"],
+    ["til de operador e traço ondulado", "529\u223c982\u2053247-25"],
+    ["crase modificadora e apóstrofo invertido", "529\u02cb982\u2035247-25"],
   ])("acha o número escrito com %s", (_caso, escrito) => {
     expect(semNumero(`antes ${escrito} depois`)).toBe(`antes ${CPF_PUBLICO} depois`);
   });
@@ -194,11 +218,102 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     expect(semNumero("Informe o cpf: ele é obrigatório.")).toBe("Informe o cpf: ele é obrigatório.");
   });
 
-  it("pseudônimo e número no mesmo lugar saem como um trecho só", () => {
-    expect(semNumero("Titular cpf:12345678901234 5678 do dossiê")).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
+  it("o pseudônimo feito só de algarismos sai inteiro, como pseudônimo", () => {
     expect(semNumero("Titular <cpf:12345678901234567890> do dossiê")).toBe(
       `Titular ${CPF_PUBLICO} do dossiê`,
     );
+    expect(semNumero("Titular cpf:12345678901234 do dossiê")).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
+  });
+
+  describe("o que já chega trocado vale por algarismo", () => {
+    it.each([
+      ["o resto de um CNPJ depois do rótulo", "Fonte 12.[número] paga", `Fonte ${NUMERO_PUBLICO} paga`],
+      [
+        "o resto de um CPF antes do rótulo",
+        "Titular 529.982.247-[CNPJ] no dossiê",
+        `Titular ${NUMERO_PUBLICO} no dossiê`,
+      ],
+      ["um ano depois do rótulo", "Titular [CPF] 2024 no dossiê", `Titular ${NUMERO_PUBLICO} no dossiê`],
+      ["um ano antes do rótulo", "Em 2024 [CPF] consta", `Em ${NUMERO_PUBLICO} consta`],
+      [
+        "um só algarismo colado ao rótulo",
+        "Titular [CNPJ]7 no dossiê",
+        `Titular ${NUMERO_PUBLICO} no dossiê`,
+      ],
+      ["um CPF inteiro ao lado do rótulo", "a 529.982.247-25 [CPF] b", `a ${NUMERO_PUBLICO} b`],
+      ["um CNPJ inteiro ao lado do rótulo", "a [número] 12.345.678/0001-00 b", `a ${NUMERO_PUBLICO} b`],
+      ["algarismos dos dois lados", "a 1-[CPF]-2 b", `a ${NUMERO_PUBLICO} b`],
+      ["três separadores entre o rótulo e o algarismo", "a [CPF] - 2 b", `a ${NUMERO_PUBLICO} b`],
+      ["dois rótulos e um algarismo no fim", "a [CPF] [CNPJ] 2 b", `a ${NUMERO_PUBLICO} b`],
+      ["o rótulo em minúsculas", "a [cpf] 2024 b", `a ${NUMERO_PUBLICO} b`],
+      ["o rótulo sem acento", "a [numero] 2024 b", `a ${NUMERO_PUBLICO} b`],
+      ["o rótulo com o acento separado da letra", "a [nu\u0301mero] 2024 b", `a ${NUMERO_PUBLICO} b`],
+      ["a marca do markdown entre o algarismo e o rótulo", "a 12**.[número] b", `a ${NUMERO_PUBLICO} b`],
+      [
+        "um ano depois do pseudônimo",
+        "Titular <cpf:ab12> 2024 no dossiê",
+        `Titular ${NUMERO_PUBLICO} no dossiê`,
+      ],
+      [
+        "um ano antes do pseudônimo sem delimitadores",
+        "Em 2024 cpf:9f2c9f2c9f2c consta",
+        `Em ${NUMERO_PUBLICO} consta`,
+      ],
+      [
+        "algarismos depois do pseudônimo feito de algarismos",
+        "Titular cpf:12345678901234 5678 do dossiê",
+        `Titular ${NUMERO_PUBLICO} do dossiê`,
+      ],
+    ])("%s: sai tudo junto, como número", (_caso, texto, esperado) => {
+      expect(semNumero(texto)).toBe(esperado);
+    });
+
+    it("o rótulo sem algarismo ligado fica como está", () => {
+      for (const texto of [
+        "Titular [CPF], fonte [CNPJ] e processo [número].",
+        "Titulares [CPF] [CPF] e [CNPJ]-[número]",
+        "Titular [CPF], em 2024",
+        "Titular [CPF]: 3 documentos",
+        "Titular [CPF] em 2024",
+        "Titular [CPF] (2024)",
+        "Titular [CPF] - - 2024",
+        "Titular [CPF]----2024",
+        "[nome] 2024 e [CPF",
+        "CPF] 2024, [CPF 2024] e [ CPF ] 2024",
+        "[CPFS] 2024 e [CNPJ ativo] 2024",
+      ]) {
+        expect(semNumero(texto), texto).toBe(texto);
+        expect(temNumero(texto), texto).toBe(false);
+      }
+    });
+
+    it("o pseudônimo sem algarismo ligado vira o rótulo do CPF, e o rótulo ao lado dele fica", () => {
+      expect(semNumero("Titular <cpf:ab12> [CNPJ] no dossiê")).toBe(
+        `Titular ${CPF_PUBLICO} [CNPJ] no dossiê`,
+      );
+      expect(semNumero("<cpf:ab12> <cpf:cd34>")).toBe(`${CPF_PUBLICO} ${CPF_PUBLICO}`);
+    });
+
+    it("a faixa cobre do primeiro algarismo ao fim do rótulo, no texto recebido", () => {
+      const texto = "ab 12.[número] cd";
+      expect(faixasDeNumero(texto)).toEqual([{ de: 3, ate: 14, rotulo: NUMERO_PUBLICO }]);
+      const invertido = "ab [CPF]\u2009\u200925 cd";
+      expect(faixasDeNumero(invertido)).toEqual([{ de: 3, ate: 12, rotulo: NUMERO_PUBLICO }]);
+    });
+
+    it("aplicar a regra de novo ao que ela devolveu não muda nada", () => {
+      for (const texto of [
+        "CPF 529.982.247-25 2024 consta",
+        "Titular 529.982.247-25, em 2024",
+        "Titular 529.982.247-25 e 12.345.678/0001-00, processo 0001234-56.2026.8.26.0100.",
+        "Titular <cpf:ab12> 2024 e <cpf:cd34>, 2025",
+        "Fonte 12**.345**.678/0001-00 paga em 2024 - 2025",
+        "1234567 ---- 8901 52998224725",
+      ]) {
+        const uma = semNumero(texto);
+        expect(semNumero(uma), texto).toBe(uma);
+      }
+    });
   });
 
   it("as faixas apontam para o texto recebido, mesmo quando a leitura muda o tamanho", () => {

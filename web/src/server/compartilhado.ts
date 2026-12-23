@@ -49,9 +49,10 @@ function mensagemPublica(bruta: unknown): MensagemPublica | null {
   if (citacoes.includes(null)) return null;
   return {
     papel: bruta.papel,
-    // A pergunta é texto corrido. A resposta é markdown: nela a quebra de linha pode separar
-    // blocos, e o que a pessoa lê é conferido de novo depois de interpretado (`rehypeSemNumero`).
-    conteudo: semNumero(bruta.conteudo, { corrido: bruta.papel === "user" }),
+    // A pergunta é texto simples e sai conferida daqui. A resposta é markdown e fica como veio:
+    // trocar um pedaço dela agora partiria um número que só se completa depois de interpretado.
+    // Quem a confere é o `rehypeSemNumero`, de uma vez, na árvore de cada bloco.
+    conteudo: bruta.papel === "user" ? semNumero(bruta.conteudo) : bruta.conteudo,
     resumida: bruta.resumida === true,
     criada_em: bruta.criada_em,
     citacoes: citacoes as CitacaoPublica[],
@@ -62,10 +63,15 @@ function mensagemPublica(bruta: unknown): MensagemPublica | null {
  * A resposta da API, campo a campo. Só passa o que é do contrato público: um campo a mais (custo,
  * consulta ao grafo, id interno) não chega à página nem ao HTML. Fora do contrato, null.
  *
- * Todo texto passa por `semNumero`: a API já o entrega sem CPF, CNPJ nem número longo, e se algum
- * escapar (em claro ou como pseudônimo `<cpf:…>`) ele sai aqui. Isto vale para o texto que a
- * página mostra como veio (título, pergunta, fontes). A resposta é markdown, e o que conta nela é
- * o texto depois de interpretado: essa parte é do `rehypeSemNumero`, na renderização.
+ * O texto que a página mostra como veio (título, pergunta, fontes) passa por `semNumero`: a API já
+ * o entrega sem CPF, CNPJ nem número longo, e se algum escapar (em claro ou como pseudônimo
+ * `<cpf:…>`) ele sai aqui.
+ *
+ * **O markdown da resposta NÃO é conferido aqui, e por isso só pode existir no servidor.** Ele
+ * sai deste módulo como a API mandou e só pode ser lido pelo `MarkdownPublico`, que o interpreta
+ * e confere a árvore antes de gerar o HTML. Nunca o passe a um componente de cliente nem o use
+ * como texto (título da página, descrição, resumo): o e2e do retrato hostil reprova se ele
+ * aparecer no HTML.
  */
 export function compartilhadoDe(bruto: unknown): Compartilhado | null {
   if (!ehObjeto(bruto) || typeof bruto.titulo !== "string" || !ehData(bruto.compartilhado_em)) return null;

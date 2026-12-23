@@ -35,21 +35,44 @@ const EM_LINHA = new Set([
   "var",
 ]);
 
-function decodificado(valor: string): string {
-  try {
-    return decodeURIComponent(valor);
-  } catch {
-    return valor;
-  }
-}
-
-const sensivel = (valor: unknown): boolean =>
-  (typeof valor === "string" || typeof valor === "number") &&
-  (temNumero(String(valor)) || temNumero(decodificado(String(valor))));
+/** Quantas vezes, no máximo, a codificação de URL é desfeita: um endereço pode vir codificado mais de uma vez. */
+const VOLTAS = 5;
 
 /**
- * O endereço em que a conferência do servidor, feita no markdown, já pôs um rótulo no lugar de um
- * número: ele não leva mais a lugar nenhum.
+ * O endereço como quem o abre vai ler: sem a codificação de URL (`%2E` é ponto), por mais de uma
+ * vez que ela tenha sido aplicada. Cada trecho codificado é aberto sozinho, para um `%` solto em
+ * outro ponto do endereço não impedir a leitura do resto.
+ */
+function decodificado(valor: string): string {
+  let lido = valor;
+  for (let volta = 0; volta < VOLTAS; volta += 1) {
+    const aberto = lido.replace(/(?:%[0-9a-f]{2})+/gi, (trecho) => {
+      try {
+        return decodeURIComponent(trecho);
+      } catch {
+        return trecho;
+      }
+    });
+    if (aberto === lido) break;
+    lido = aberto;
+  }
+  return lido;
+}
+
+/** O valor de atributo que tem CPF, CNPJ ou número longo, lido sem a codificação de URL e com `+` como espaço. */
+function sensivel(valor: unknown): boolean {
+  if (typeof valor !== "string" && typeof valor !== "number") return false;
+  const lido = decodificado(String(valor));
+  return [lido, lido.replaceAll("+", " ")].some(temNumero);
+}
+
+/** O texto que a pessoa lê em um nó, na ordem. O HTML escrito no markdown aparece como texto. */
+const textoLido = (no: No): string =>
+  no.type === "text" || no.type === "raw" ? (no.value ?? "") : (no.children ?? []).map(textoLido).join("");
+
+/**
+ * O endereço que já chegou com um rótulo no lugar de um número, trocado antes de vir para cá: ele
+ * não leva mais a lugar nenhum.
  */
 const cortado = (valor: unknown): boolean =>
   typeof valor === "string" &&
@@ -59,6 +82,9 @@ const cortado = (valor: unknown): boolean =>
  * Antes de olhar o texto: a imagem vira o texto alternativo dela (a página não carrega imagem), e
  * o atributo com CPF, CNPJ ou número longo sai inteiro, seja endereço de link, dica, id de nota
  * ou classe. O link que perde o endereço continua na página, como texto.
+ *
+ * O pseudônimo escrito sem escape (`<cpf:…>`) é lido pelo markdown como link automático, de
+ * endereço `cpf:…`: volta a ser o texto que era, com os delimitadores, e sai como pseudônimo.
  */
 function preparar(no: No): void {
   const filhos = no.children ?? [];
@@ -67,6 +93,10 @@ function preparar(no: No): void {
     if (filho.tagName === "img") {
       const alternativo = filho.properties?.alt;
       filhos[i] = { type: "text", value: typeof alternativo === "string" ? alternativo : "" };
+      return;
+    }
+    if (filho.tagName === "a" && /^cpf:/i.test(String(filho.properties?.href ?? ""))) {
+      filhos[i] = { type: "text", value: `<${textoLido(filho)}>` };
       return;
     }
     for (const [nome, valor] of Object.entries(filho.properties ?? {})) {
@@ -82,10 +112,6 @@ const emLinha = (no: No): boolean =>
   no.type === "text" ||
   no.type === "raw" ||
   (no.type === "element" && EM_LINHA.has(no.tagName ?? "") && (no.children ?? []).every(emLinha));
-
-/** O texto que a pessoa lê em um nó, na ordem. O HTML escrito no markdown aparece como texto. */
-const textoLido = (no: No): string =>
-  no.type === "text" || no.type === "raw" ? (no.value ?? "") : (no.children ?? []).map(textoLido).join("");
 
 /**
  * O que o navegador escreve na linha antes do primeiro texto de um bloco, e que não está na
@@ -116,10 +142,11 @@ function semNumeracao(listas: No[]): void {
 }
 
 /**
- * Em cada bloco (parágrafo, item, célula, título), junta o texto dos nós seguidos que ficam na
- * mesma linha, atravessando negrito, itálico, código e link. Se o texto juntado tem CPF, CNPJ ou
- * número longo, o trecho inteiro vira texto simples, já com `[CPF]`, `[CNPJ]` ou `[número]`:
- * perde a formatação, e não mostra o dado. Blocos diferentes não são juntados: o número de uma
+ * A unidade é o bloco (parágrafo, item, célula, título). O texto visível dele é montado
+ * atravessando todos os nós da mesma linha (negrito, itálico, código, link, texto alternativo), e
+ * a regra é aplicada uma vez a esse texto inteiro. Se ele tem CPF, CNPJ ou número longo, o
+ * conteúdo do bloco INTEIRO vira texto simples, já com `[CPF]`, `[CNPJ]` ou `[número]`: perde a
+ * formatação, e não sobra pedaço do número. Blocos diferentes não são juntados: o número de uma
  * célula não se liga ao da célula ao lado.
  *
  * O número do item de lista numerada conta como começo do texto do item. Se ele completa um
@@ -151,13 +178,8 @@ function limpar(pai: No, antes: Antes = NADA): void {
         de: Math.max(0, faixa.de - numeros.length),
         ate: faixa.ate - numeros.length,
       }));
-    const [unico] = trecho;
     if (noTexto.length === 0) limpos.push(...trecho);
-    else if (!noNumeroDaLista && trecho.length === 1 && unico?.type === "element") {
-      // O trecho inteiro dentro de um só negrito, ou de um só link: ele fica, e a limpeza é dentro.
-      limpar(unico);
-      limpos.push(unico);
-    } else limpos.push({ type: "text", value: comRotulos(texto, noTexto) });
+    else limpos.push({ type: "text", value: comRotulos(texto, noTexto) });
     trecho = [];
   };
   for (const filho of pai.children ?? []) {
@@ -186,10 +208,11 @@ function limpar(pai: No, antes: Antes = NADA): void {
 
 /**
  * A barreira de CPF, CNPJ e número longo do link público sobre o texto que a pessoa LÊ, e não
- * sobre o markdown: roda na árvore de HTML, depois de o markdown ser interpretado. É ali que
- * `529\.982…`, `&period;`, `&#53;` e `**529**.982…` já viraram o texto da tela, e que um número
- * partido entre negrito, código e link volta a ser um texto só. A regra do que sai está em
- * `lib/publico/numeros.ts`. Roda antes de qualquer outro passo que leia a árvore.
+ * sobre o markdown: roda na árvore de HTML, no servidor, depois de o markdown ser interpretado e
+ * antes de existir HTML. É ali que `529\.982…`, `&period;`, `&#53;` e `**529**.982…` já viraram
+ * o texto da tela, e que um número partido entre negrito, código e link volta a ser um texto só.
+ * É a ÚNICA passada sobre a resposta: nada é trocado no markdown antes dela. A regra do que sai
+ * está em `lib/publico/numeros.ts`. Roda antes de qualquer outro passo que leia a árvore.
  */
 export function rehypeSemNumero() {
   return (arvore: No): void => {
