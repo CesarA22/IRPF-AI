@@ -268,3 +268,28 @@ async def test_acima_do_limite_vale_so_a_cobertura_maxima() -> None:
     achados = await _avaliar(linhas, [_comprovante(1)])
     assert len(achados) == LIMITE + 1
     assert {a.situacao for a in achados} == {"inconclusivo"}
+
+
+# ---------------------------------------------- #168: o limite com datas distintas (Lince)
+
+
+def _dias(n: int) -> list[str]:
+    return [f"2026-06-{d:02d}" for d in range(1, n + 1)]
+
+
+async def test_no_limite_a_data_desempata_e_acima_dele_nao() -> None:
+    from irpf_ai.checks.verificador.regras.v03 import LIMITE
+
+    # linhas iguais no valor, cada uma num dia; um comprovante só, do dia 1
+    no_limite = [_esperado(n, data=d) for n, d in enumerate(_dias(LIMITE), start=1)]
+    achados = await _avaliar(no_limite, [_comprovante(1, data="2026-06-01")])
+    # enumeração exata: a do dia 1 casa pela data, as outras ficam pendentes
+    assert len(achados) == LIMITE - 1
+    assert {a.situacao for a in achados} == {"pendente"}
+    assert "FatoFiscal:D/documento/rel/linha-01" not in {a.alvo for a in achados}
+
+    acima = [_esperado(n, data=d) for n, d in enumerate(_dias(LIMITE + 1), start=1)]
+    achados = await _avaliar(acima, [_comprovante(1, data="2026-06-01")])
+    # acima do limite a data não desempata: todas dependem da escolha
+    assert len(achados) == LIMITE + 1
+    assert {a.situacao for a in achados} == {"inconclusivo"}
