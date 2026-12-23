@@ -122,6 +122,21 @@ def test_cpf_da_pergunta_chega_pseudonimizado_ao_agente(
         {"question": "oi", "conversation_id": "52998224725"},
         {"question": "oi", "conversation_id": "x" * 32},
         {"question": "oi", "extra": 1},
+        # nova_conversa (#141) exige os dois ids gerados pelo cliente, no formato do servidor
+        {"question": "oi", "nova_conversa": True, "turno_id": "a" * 32},
+        {"question": "oi", "nova_conversa": True, "conversation_id": "a" * 32},
+        {
+            "question": "oi",
+            "nova_conversa": True,
+            "turno_id": "a" * 32,
+            "conversation_id": "A" * 32,
+        },
+        {
+            "question": "oi",
+            "nova_conversa": True,
+            "turno_id": "a" * 32,
+            "conversation_id": "52998224725" + "a" * 21,
+        },
     ],
 )
 def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[str, Any]) -> None:
@@ -130,6 +145,21 @@ def test_entrada_invalida_e_422_sem_ecoar(chat_client: TestClient, corpo: dict[s
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
     assert "52998224725" not in response.text
+
+
+def test_nova_conversa_com_o_id_do_cliente_devolve_o_mesmo_id(chat_client: TestClient) -> None:
+    conversa, turno = "f1e2d3c4b5a6" * 2 + "f1e2d3c4", "e" * 32
+    response = chat_client.post(
+        "/v1/chat",
+        json={"question": "oi", "conversation_id": conversa, "nova_conversa": True,
+              "turno_id": turno},
+    )  # fmt: skip
+
+    assert response.status_code == 200
+    assert (response.headers["x-conversation-id"], response.headers["x-turno-id"]) == (
+        conversa,
+        turno,
+    )
 
 
 def test_pergunta_longa_demais_e_422(settings: Settings) -> None:

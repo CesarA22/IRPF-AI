@@ -100,6 +100,7 @@ class ConversaStore(Protocol):
         pergunta: str,
         request_id: str,
         titulo_provisorio: str,
+        exigir_turno_inicial: bool = False,
     ) -> Abertura: ...
 
     async def concluir(
@@ -133,6 +134,7 @@ class NoConversas:
         pergunta: str,
         request_id: str,
         titulo_provisorio: str,
+        exigir_turno_inicial: bool = False,
     ) -> Abertura:
         return Abertura(
             numero=1,
@@ -304,11 +306,13 @@ class ChatService:
         nova: bool,
         turno_id: str | None,
         request_id: str,
+        exigir_turno_inicial: bool = False,
     ) -> TurnoAberto:
         """Sanitiza a pergunta e abre o turno na conversa, antes do stream.
 
-        Levanta ConversaNaoEncontradaError (conversation_id inexistente ou excluída) e
-        TurnoEmAndamentoError (o mesmo turno_id ainda em andamento noutro stream).
+        Levanta ConversaNaoEncontradaError (conversation_id inexistente ou excluída),
+        TurnoEmAndamentoError (o mesmo turno_id ainda em andamento noutro stream) e, com
+        `exigir_turno_inicial` (id gerado pelo cliente, #141), ConversaExistenteError.
         """
         # Os dois prazos contam da entrada: o do agente (menor) nunca passa do teto total.
         inicio = time.perf_counter()
@@ -333,6 +337,7 @@ class ChatService:
                 pergunta=pergunta,
                 request_id=request_id,
                 titulo_provisorio=self._titulo_provisorio(pergunta),
+                exigir_turno_inicial=exigir_turno_inicial,
             )
         return TurnoAberto(
             conversation_id=conversation_id,
