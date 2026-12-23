@@ -55,21 +55,35 @@ _CONTATO_COM_NUMERO = re.compile(
     r"atendimento|sac|ramal|fax|ouvidoria)\b[^\d\n.;\[\]]{0,20})(\+?\(?\d[\d\s().-]{6,}\d)",
     re.IGNORECASE,
 )
-# Variantes de apóstrofo, hífen e espaço (#192): na COMPARAÇÃO e na busca das palavras viram
-# uma forma só, caractere por caractere. O comprimento não muda, então as posições achadas na
-# forma canônica valem para o texto exibido, que não é alterado.
+# Variantes de apóstrofo, hífen e espaço (#192). A normalização vale para COMPARAR, e não para
+# decidir onde a palavra começa e termina (decisão do Maestro depois da revisão do Lince):
+# - na COMPARAÇÃO (`_normal`), todas as variantes viram uma forma só;
+# - na BUSCA das palavras (`_canonico`), só as que ligam letras: o apóstrofo (reto, curvo e o
+#   modificador) e o hífen (U+002D, U+2010, U+2011). A crase e o acento agudo solto são
+#   delimitadores de código, e o travessão e a meia-risca são separadores: nunca ligam palavras.
+# As duas trocas são caractere por caractere: as posições valem para o texto exibido.
 _APOSTROFOS = "\u0027\u2019\u2018\u02bc\u0060\u00b4"
 _HIFENS = "\u002d\u2010\u2011\u2013\u2014"
+_APOSTROFOS_QUE_LIGAM = "\u0027\u2019\u2018\u02bc"
+_HIFENS_QUE_LIGAM = "\u002d\u2010\u2011"
 _ESPACOS = (
     "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u202f\u205f\u3000"
 )
-_CANONICO = str.maketrans(
+_COMPARACAO = str.maketrans(
     {**dict.fromkeys(_APOSTROFOS, "'"), **dict.fromkeys(_HIFENS, "-"),
      **dict.fromkeys(_ESPACOS, " ")}
 )  # fmt: skip
-# Palavra: letra, depois letras, dígitos, acento combinante (texto em NFD), apóstrofo e hífen.
-_PALAVRA = re.compile(r"[^\W\d_][\w'\u0300-\u036f-]*", re.UNICODE)
+_BUSCA = str.maketrans(
+    {**dict.fromkeys(_APOSTROFOS_QUE_LIGAM, "'"), **dict.fromkeys(_HIFENS_QUE_LIGAM, "-"),
+     **dict.fromkeys(_ESPACOS, " ")}
+)  # fmt: skip
+# Palavra: letra, depois letras, dígitos e acento combinante (texto em NFD). O apóstrofo só liga
+# quando há letra dos dois lados (d'Ávila); o hífen, quando há letra antes e letra ou dígito
+# depois (Maria-José; o código CT-004 fica inteiro). Sublinhado, crase e travessão não entram.
+_PALAVRA = re.compile(r"[^\W\d_](?:[^\W_]|[\u0300-\u036f]|'(?=[^\W\d_])|-(?=[^\W_]))*")
+# As partes de uma palavra composta (a resposta confere a palavra inteira E as partes).
+_PARTE = re.compile(r"[^'-]+")
 NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
 
 
@@ -97,15 +111,17 @@ def ref_publica(ref: str, apelidos: _Apelidos) -> str:
 
 
 def _canonico(texto: str) -> str:
-    """O texto com uma forma só de apóstrofo, hífen e espaço, do MESMO comprimento (#192)."""
-    return texto.translate(_CANONICO)
+    """O texto para BUSCAR palavras: uma forma só do apóstrofo e do hífen que ligam letras e
+    do espaço, do MESMO comprimento (#192)."""
+    return texto.translate(_BUSCA)
 
 
 def _normal(palavra: str) -> str:
     """Forma de comparação: as variantes de apóstrofo, hífen e espaço numa forma só, NFKC, sem
     acento e em casefold ("FICTÍCIA" = "ficticia"; "D(U+2019)Ávila" = "d'avila"). A troca vem antes
     do NFKC: o acento agudo solto (U+00B4) viraria espaço e acento combinante."""
-    compativel = _canonico(unicodedata.normalize("NFKC", _canonico(palavra)))
+    compativel = unicodedata.normalize("NFKC", palavra.translate(_COMPARACAO))
+    compativel = compativel.translate(_COMPARACAO)
     sem_acento = unicodedata.normalize("NFKD", compativel)
     return "".join(c for c in sem_acento if not unicodedata.combining(c)).casefold()
 
@@ -413,6 +429,17 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
 
 
+def _parte_e_eco(parte: str, ecos: _Ecos) -> bool:
+    """A parte de uma palavra composta repete um nome da pergunta: a desconhecida, sempre; a do
+    vocabulário, com inicial maiúscula."""
+    normal = _normal(parte)
+    if len(normal) < 3:
+        return False
+    return normal in ecos.desconhecidas or (
+        normal in ecos.do_vocabulario and _inicial_maiuscula(parte)
+    )
+
+
 def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     """Troca por [nome] o que pode ser nome. Regra da rodada 4 do #125 (decisão do Maestro):
     na dúvida, mascara.
@@ -486,9 +513,29 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
             if not sai[k] and vizinha and nome and not em_expressao(k):
                 sai[k] = mudou = True
 
+    # A palavra composta que não saiu inteira é conferida por partes (decisão do Maestro): em
+    # "fulana-confirmado", a parte que é eco de nome sai; o resto da palavra fica.
+    partes_que_saem: dict[int, list[tuple[int, int]]] = {}
+    for k, (m, _) in enumerate(palavras):
+        palavra = m.group(0)
+        if sai[k] or ("-" not in palavra and "'" not in palavra):
+            continue
+        trechos = [
+            (m.start() + parte.start(), m.start() + parte.end())
+            for parte in _PARTE.finditer(palavra)
+            if _parte_e_eco(parte.group(0), ecos)
+        ]
+        if trechos:
+            partes_que_saem[k] = trechos
+
     partes: list[str] = []
     fim = 0
     for k, (m, _) in enumerate(palavras):
+        if k in partes_que_saem:
+            for inicio, final in partes_que_saem[k]:
+                partes += [texto[fim:inicio], "[nome]"]
+                fim = final
+            continue
         if sai[k]:
             elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
             # A elisão sai como estava no texto (o apóstrofo original), não na forma canônica.
@@ -572,7 +619,8 @@ def titulo_publico(
     pergunta, sem as palavras de nome."""
 
     def sem_nome(texto: str) -> bool:
-        return not any(_normal(p) in nomes for p in _PALAVRA.findall(_canonico(texto)))
+        palavras = _PALAVRA.findall(_canonico(texto))
+        return not any(_normal(p) in nomes for w in palavras for p in (w, *_PARTE.findall(w)))
 
     if (seguro := validar(titulo)) is not None and sem_nome(seguro):
         return seguro

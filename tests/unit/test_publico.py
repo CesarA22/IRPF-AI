@@ -751,3 +751,39 @@ def test_parte_do_nome_depois_da_elisao_tambem_e_eco() -> None:
     snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
 
     _varrer(snapshot, "Ávila")
+
+
+# ------------ rede gerativa: o nome cercado por qualquer delimitador (Lince e Maestro, #194)
+
+DELIMITADORES = [
+    ("`", "`"), ("\u2014", ""), ("", "\u2014"), ("\u2013", ""), ("", "\u2013"),
+    ('"', '"'), ("\u201c", "\u201d"), ("'", "'"), ("\u2018", "\u2019"), ("(", ")"),
+    ("[", "]"), ("*", "*"), ("**", "**"), ("_", "_"), ("~", "~"), ("~~", "~~"),
+    ("/", "/"), (":", ""), ("", ":"), ("\u00b4", "\u00b4"),
+]  # fmt: skip
+LIGADOS = ["{}-confirmado", "confirmado-{}", "titular\u2014{}", "{}\u2014 confirmado", "{}\u2010ok"]
+NOMES_SINTETICOS = [("Fulana Ficticia", "fulana"), ("Ana D'Ávila", "ávila")]
+
+
+def _formas(palavra: str) -> list[str]:
+    """A palavra do nome cercada por cada delimitador e ligada a uma vizinha."""
+    return [f"{a}{palavra}{b}" for a, b in DELIMITADORES] + [m.format(palavra) for m in LIGADOS]
+
+
+@pytest.mark.parametrize(("nome", "palavra"), NOMES_SINTETICOS)
+def test_nome_cercado_por_qualquer_delimitador_mascara_em_todo_o_json(
+    nome: str, palavra: str
+) -> None:
+    pergunta = f"Quais informes da titular {nome} faltam?"
+    for forma in _formas(palavra):
+        resposta = f"A titular {forma} tem 2 informes; códigos TI-IMOVEL e CT-004."
+        citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+        snapshot = snapshot_publico(
+            f"Informes de {forma}", [_user(pergunta), _assistant(resposta, [citacao])]
+        )
+        tudo = _normal(json.dumps(snapshot, ensure_ascii=False))
+        for parte in _partes_do_nome(nome):
+            assert parte not in tudo, (forma, parte)
+        conteudo = snapshot["mensagens"][1]["conteudo"]
+        assert "TI-IMOVEL" in conteudo, forma  # os códigos seguros ficam como vieram
+        assert "CT-004" in conteudo, forma
