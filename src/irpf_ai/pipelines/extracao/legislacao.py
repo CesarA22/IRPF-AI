@@ -147,6 +147,8 @@ _MARCA = r"\(\s*(?:NR|AC)\s*\)"  # "(NR)", também "( NR )" quando a marca vem e
 _FECHA_CITACAO = re.compile(
     rf"(?:[.;:…)\]]\s*[”\"]\s*(?:{_MARCA})?|[”\"]\s*{_MARCA}|^[”\"])\s*[.;,]?\s*$"
 )
+# Aspa reta SOZINHA como fecho, com marca e pontuação opcionais ('"', '" (NR)', '" (NR).').
+_FECHO_ISOLADO = re.compile(rf'"\s*(?:{_MARCA})?\s*[.;,]?\s*')
 _SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°.]+\s*\.?\s*)?[.…\s]{5,}$")
 
 
@@ -165,14 +167,16 @@ def _fora_das_citacoes(paragrafos: list[tuple[str, bool]]) -> list[tuple[str, bo
     aberta = False
     for texto, riscado in paragrafos:
         if aberta:
-            # a aspa curva de abertura não é ambígua: outro bloco começou sem o fecho do atual;
-            # a aspa reta pode ser o fecho ('"' sozinha, '" (NR)'), então vale o fecho antes
-            if texto.startswith("“"):
+            # Parágrafo que começa com aspa, com o bloco aberto: a curva é sempre nova abertura;
+            # a reta só fecha se for o delimitador SOZINHO (fullmatch), senão é outro bloco que
+            # começou sem o fecho do atual (o fecho no fim dele não fecha este).
+            if _ABRE_CITACAO.match(texto):
+                if texto.startswith('"') and _FECHO_ISOLADO.fullmatch(texto):
+                    aberta = False
+                    continue
                 raise CitacaoAbertaError("citação aberta antes de fechar a anterior")
             if _FECHA_CITACAO.search(texto):
                 aberta = False
-            elif _ABRE_CITACAO.match(texto):
-                raise CitacaoAbertaError("citação aberta antes de fechar a anterior")
             continue
         if _ABRE_CITACAO.match(texto):
             resto = texto[1:]  # bloco de um parágrafo só: o fecho está no mesmo parágrafo
