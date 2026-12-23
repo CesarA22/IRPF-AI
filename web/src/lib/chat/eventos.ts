@@ -2,9 +2,10 @@
  * Eventos do `POST /v1/chat` (ADR 0002, seção 1, e issue #60).
  *
  * Os nomes dos campos são os do contrato do agente, em inglês. O que entra no estado da tela é
- * só o que está tipado aqui: o `done` da API também carrega metadado interno (as consultas com
- * o Cypher, o custo, as versões de prompt), e nada disso passa daqui para o estado da tela ou
- * para o cache. (O JSON completo chega ao navegador pela rede; isso só a API pode mudar.)
+ * só o que está tipado aqui. Desde o #137 a API manda o `done` no perfil público, sem metadado
+ * interno (as consultas com o Cypher, o custo, as versões de prompt). A leitura continua copiando
+ * campo a campo: se um `done` trouxer mais do que isso, nada passa daqui para o estado da tela
+ * ou para o cache.
  */
 import type { Afirmacao, Citacao, MotivoAbstencao, PassoVerificacao, Tabela } from "@/lib/api/tipos";
 import type { BlocoSse } from "./sse";

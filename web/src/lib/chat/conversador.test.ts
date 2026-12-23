@@ -112,8 +112,6 @@ describe("Conversador: um turno do começo ao fim", () => {
       { turno_id: id, papel: "user", conteudo: PERGUNTA, estado: "respondida" },
       { turno_id: id, papel: "assistant" },
     ]);
-    // O metadado interno do `done` não chega ao cache.
-    expect(JSON.stringify(noCache)).not.toMatch(/cost_usd|prompt_versions|agent_version|latency_ms/);
     expect(await naApi(ID_DEMO, id)).toEqual(["user:respondida", "assistant"]);
   });
 
