@@ -37,6 +37,7 @@ interface Opcoes {
 interface Turno {
   pergunta: string;
   estado: EstadoTurno;
+  erroCodigo: string | null;
   tentativas: number;
   resultado: ResultadoPublico | null;
 }
@@ -89,7 +90,7 @@ export function criarHandlers({
         papel: "user",
         conteudo: turno.pergunta,
         estado: turno.estado,
-        erro_codigo: null,
+        erro_codigo: turno.erroCodigo,
       },
     ];
     if (turno.resultado) {
@@ -265,9 +266,17 @@ export function criarHandlers({
         });
       }
 
-      const turno: Turno = existente ?? { pergunta, estado: "pendente", tentativas: 0, resultado: null };
+      const turno: Turno = existente ?? {
+        pergunta,
+        estado: "pendente",
+        erroCodigo: null,
+        tentativas: 0,
+        resultado: null,
+      };
       if (!existente) aberta.atualizada_em = instante; // turno novo: a conversa sobe na lista
+      // Erro, interrompido ou novo: roda (de novo), no mesmo lugar.
       turno.estado = "pendente";
+      turno.erroCodigo = null;
       turno.tentativas += 1;
       turnos.set(chave, turno);
       const primeiroTurno = aberta.mensagens.every((m) => m.turno_id === turnoId);
@@ -286,9 +295,8 @@ export function criarHandlers({
             gravarTurno(aberta, turnoId, turno);
           } else if (evento.type === "error") {
             turno.estado = "erro";
+            turno.erroCodigo = String(evento.code);
             gravarTurno(aberta, turnoId, turno);
-            const pergunta = aberta.mensagens.find((m) => m.turno_id === turnoId && m.papel === "user");
-            if (pergunta?.papel === "user") pergunta.erro_codigo = String(evento.code);
           }
         },
         aoInterromper() {
