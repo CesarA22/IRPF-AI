@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -184,7 +184,7 @@ async def obter(engine: AsyncEngine, conversa_id: str) -> ConversaCompleta | Non
         if registro is None:
             return None
         linhas = await conn.execute(
-            select(mensagens).where(mensagens.c.conversa_id == conversa_id).order_by(mensagens.c.id)
+            select(mensagens).where(mensagens.c.conversa_id == conversa_id).order_by(*POR_TURNO)
         )
         link = (
             await conn.execute(
@@ -256,6 +256,18 @@ async def restaurar(engine: AsyncEngine, conversa_id: str) -> ConversaLinha | No
         if resultado.rowcount == 0:
             return None
         return await _devolver(conn, conversa_id)
+
+
+# A leitura da conversa (e o retrato do link público) vai por TURNO (#182): os turnos pela ordem
+# da pergunta (o menor id do turno é sempre o da pergunta: a resposta é gravada depois) e, dentro
+# do turno, a pergunta seguida da resposta. Com duas abas, a resposta de um turno retomado sai
+# depois da sua pergunta, não depois do turno que respondeu antes. A retentativa reaproveita a
+# linha da pergunta, então fica no lugar.
+POR_TURNO = (
+    func.min(mensagens.c.id).over(partition_by=mensagens.c.turno_id),
+    case((mensagens.c.papel == "user", 0), else_=1),
+    mensagens.c.id,
+)
 
 
 # ----------------------------------------------------------------- turnos do /v1/chat
@@ -596,7 +608,7 @@ async def compartilhar(
             )
             .where(mensagens.c.conversa_id == conversa_id)
             .where(or_(mensagens.c.papel == "assistant", mensagens.c.estado == "respondida"))
-            .order_by(mensagens.c.id)
+            .order_by(*POR_TURNO)
         )
         snapshot = montar(conversa.titulo, [dict(m._mapping) for m in linhas])
         criado = (
