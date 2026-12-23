@@ -36,12 +36,28 @@ por decisão do Maestro (opção A), o HTML é salvo no navegador em
    varredura só do que é desta carga). Dispositivo que some do texto mas tem vínculo externo
    (ex.: FUNDAMENTA) fica, com `situacao = retirado` e `ano_fim = 0` (fora de qualquer vigência,
    não fundamenta); a reinclusão limpa `retirado_da_carga` e volta a vigência pelo texto.
-7. A carga exige o conjunto completo de leis configuradas (a varredura e o ALTERA são globais);
-   o modo de leitura (dry-run) diagnostica com o que houver. Lei sem artigo reconhecido e duas
-   redações vigentes do mesmo rótulo abortam antes de gravar.
+7. **Carga parcial** (revisão de 2026-12-23, decisão do Maestro): a carga leva as leis que
+   estiverem na pasta. A varredura vale só para as leis PRESENTES. Uma relação desta carga só
+   sai quando as duas pontas são de leis presentes, então o `ALTERA` de uma lei alteradora
+   ausente e tudo da lei ausente ficam como estão. Lei sem artigo reconhecido e duas redações
+   vigentes do mesmo rótulo abortam antes de gravar.
+8. **Lei alteradora** (ex.: Lei nº 15.270/2025): só os artigos PRÓPRIOS dela viram dispositivo.
+   Os blocos citados entre aspas (o texto novo de outra lei) e as linhas só com pontos
+   (`Art. 10. .....`) ficam de fora. Os dispositivos alterados vêm do texto compilado da lei
+   alterada (a 9.250 traz os arts. 6º-A e 16-A, incluídos pela 15.270, com vigência), ligados
+   pelo `ALTERA {tipo: inclusao, ano: 2025}` das anotações. O `ALTERA` só nasce quando a lei
+   alterada e a alteradora estão NO MESMO LOTE (a alteradora é procurada entre as leis da
+   carga atual); depois, as cargas parciais o preservam. Carregar cada lei num lote separado,
+   a partir do banco vazio, não cria `ALTERA`.
+   O bloco citado abre no parágrafo que começa com aspas e fecha na aspa depois de pontuação,
+   na aspa seguida de "(NR)"/"(AC)" ou na aspa sozinha, com pontuação final opcional. Bloco
+   sem fecho reconhecido (nova abertura com o bloco aberto, ou aberto até o fim) aborta a
+   leitura antes do plano: os artigos próprios depois dele nunca se perdem em silêncio. A mesma regra corrigiu a 14.754: os parágrafos citados de outras leis nos
+   arts. 41 a 43 deixaram de ser atribuídos a ela. O parser de lei alteradora, para normas sem
+   texto compilado, fica para uma issue.
 
 ## Consequências
 
-- O FUNDAMENTA manual de V14/V15 aponta para dispositivos vigentes desta carga, `proposto`,
-  e entra no relatório de aprovação do escritório.
+- O FUNDAMENTA manual de V14/V15 aponta para os arts. 6º-A e 16-A da Lei nº 9.250 compilada,
+  `proposto`, e entra no relatório de aprovação do escritório quando a 9.250 estiver carregada.
 - RIR (Decreto 9.580/2018) e IN RFB 1.500/2014 ficam para a segunda etapa.

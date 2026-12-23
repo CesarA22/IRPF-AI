@@ -95,9 +95,7 @@ def test_manifesto_classifica_a_pasta_de_legislacao() -> None:
     assert classificar("legislacao/l9250.htm") == "fonte_normativa"
 
 
-def test_lei_sem_artigos_e_conjunto_incompleto_sao_recusados(pasta: Path, tmp_path: Path) -> None:
-    from irpf_ai.pipelines.legislacao import exigir_conjunto_completo
-
+def test_lei_sem_artigos_e_recusada_e_a_carga_parcial_e_aceita(pasta: Path, tmp_path: Path) -> None:
     vazia = tmp_path / "vazia"
     vazia.mkdir()
     (vazia / "l9250.htm").write_bytes(
@@ -107,11 +105,13 @@ def test_lei_sem_artigos_e_conjunto_incompleto_sao_recusados(pasta: Path, tmp_pa
         ler_pasta(vazia, CFG)
     leis, faltam = ler_pasta(pasta, CFG)
     assert faltam == ["7713"]
-    with pytest.raises(ValueError, match="faltam"):
-        exigir_conjunto_completo(leis, CFG)
+    plano = plano_legislacao(leis, "development")  # carga parcial: as presentes
+    varredura = [c["cypher"] for c in plano["comandos"] if "DELETE r" in c["cypher"]]
+    assert varredura
+    assert all("m.fonte_id IN $fontes" in c for c in varredura)  # as duas pontas presentes
 
 
-def test_cli_so_carrega_com_o_conjunto_completo(
+def test_cli_carrega_as_leis_presentes(
     pasta: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from irpf_ai.pipelines import __main__ as cli
@@ -123,9 +123,40 @@ def test_cli_so_carrega_com_o_conjunto_completo(
         (raiz / "legislacao" / arquivo.name).write_bytes(arquivo.read_bytes())
     monkeypatch.setattr(mod, "carregar_config", lambda *a: CFG)
     enviados: list[object] = []
-    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a))
+    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a) or {})
     base = ["legislacao", "--knowledge-dir", str(raiz), "--data-dir", str(tmp_path / "d")]
-    assert cli.main(base) == 0  # diagnóstico roda com o que houver
-    with pytest.raises(SystemExit, match="faltam"):
-        cli.main([*base, "--carregar"])
+    assert cli.main(base) == 0  # diagnóstico
     assert enviados == []
+    assert cli.main([*base, "--carregar"]) == 0  # a 7.713 falta: carrega as presentes
+    assert len(enviados) == 1
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        "<p>Art. 1º Abertura.</p><p>“Art. 16-A. Citação sem fecho.</p><p>Art. 2º Próprio.</p>",
+        # reprodução do Lince (#152, rodada 2): duas citações de aspas retas
+        '<p>Art. 1º Abertura.</p><p>"Art. 16-A. Citação"</p><p>Art. 2º Próprio.</p>'
+        '<p>"Art. 16-B. Outra citação." (NR)</p><p>Art. 3º Próprio.</p>',
+    ],
+)
+def test_citacao_aberta_recusa_a_carga_sem_escrever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpo: str
+) -> None:
+    from irpf_ai.pipelines import __main__ as cli
+    from irpf_ai.pipelines import legislacao as mod
+
+    raiz = tmp_path / "conhecimento"
+    (raiz / "legislacao").mkdir(parents=True)
+    (raiz / "legislacao" / "L15270.htm").write_bytes(
+        f"<html><body><p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>{corpo}</body></html>".encode(
+            "cp1252"
+        )
+    )
+    monkeypatch.setattr(mod, "carregar_config", lambda *a: CFG)
+    enviados: list[object] = []
+    monkeypatch.setattr(cli, "executar_no_railway", lambda *a: enviados.append(a) or {})
+    base = ["legislacao", "--knowledge-dir", str(raiz), "--data-dir", str(tmp_path / "d")]
+    with pytest.raises(SystemExit, match="citação"):
+        cli.main([*base, "--carregar"])
+    assert enviados == []  # nada vai para o banco

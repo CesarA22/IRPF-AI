@@ -327,9 +327,8 @@ def _etapa_legislacao(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit("pasta legislacao/ ausente na pasta de conhecimento")
     cfg = legislacao.carregar_config()
     try:
+        # Carga parcial (ADR 0005): carrega as leis presentes; a varredura não toca as ausentes.
         leis, faltam = legislacao.ler_pasta(pasta, cfg)
-        if args.carregar:  # o diagnóstico (dry-run) roda com o que houver
-            legislacao.exigir_conjunto_completo(leis, cfg)
     except ValueError as e:
         raise SystemExit(f"legislação não carregada: {e}") from None
     if not leis:
