@@ -88,13 +88,26 @@ export function Composer({
     if (podeEnviar) aoEnviar(pergunta);
   }
 
-  function parar(evento: MouseEvent<HTMLButtonElement>) {
+  function aoClicar(evento: MouseEvent<HTMLButtonElement>) {
+    // O botão troca de papel no próprio clique, e o segundo clique de um clique duplo cai no papel
+    // que o primeiro deixou: pararia o que acabou de ser enviado, ou enviaria o rascunho logo
+    // depois de parar. Ele não conta em nenhum dos dois papéis.
+    if (evento.detail > 1) {
+      evento.preventDefault();
+      return;
+    }
+    // No papel de enviar, o clique segue para o envio do formulário.
+    if (!parando) return;
     // Parar devolve o botão ao papel de enviar ainda dentro do clique. Sem cancelar a ação padrão,
     // o navegador submeteria o formulário com o botão já como enviar, e o rascunho sairia sozinho.
     evento.preventDefault();
-    // O segundo clique de um clique duplo no enviar cai no parar, que tomou o lugar dele: não conta.
-    if (evento.detail > 1) return;
-    aoParar?.();
+    aoParar();
+  }
+
+  function aoPressionarOBotao(evento: KeyboardEvent<HTMLButtonElement>) {
+    // Tecla presa: cada repetição do Enter seria outro clique, no papel que o anterior deixou.
+    // Cancelado o keydown, o navegador não gera o clique. Só o primeiro Enter vale.
+    if (evento.repeat) evento.preventDefault();
   }
 
   function aoPressionar(evento: KeyboardEvent<HTMLTextAreaElement>) {
@@ -153,7 +166,8 @@ export function Composer({
             type={parando ? "button" : "submit"}
             disabled={!parando && !podeEnviar}
             aria-label={parando ? "Parar resposta" : "Enviar pergunta"}
-            onClick={parando ? parar : undefined}
+            onClick={aoClicar}
+            onKeyDown={aoPressionarOBotao}
             onFocus={() => (focoNoBotao.current = true)}
             onBlur={() => (focoNoBotao.current = false)}
             className={cx(

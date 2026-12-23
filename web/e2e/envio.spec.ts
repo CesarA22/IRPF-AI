@@ -40,14 +40,17 @@ test.describe("envio da pergunta", () => {
     const conversa = page.getByRole("main");
     const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
 
+    // O chat fica preso enquanto o teste olha o andamento: sem isso, em máquina carregada a
+    // resposta chega antes da conferência.
+    let soltar = await segurarOChat(page);
     await campo.fill(PRIMEIRA);
     await campo.press("Enter");
+    await expect(andamento).not.toBeEmpty();
+    await soltar();
 
-    // A conversa nasce com endereço próprio, e a pergunta já está nela enquanto a API trabalha.
+    // A conversa nasce com endereço próprio, com a pergunta nela.
     await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
     await expect(conversa.getByText(PRIMEIRA)).toBeVisible();
-    await expect(andamento).not.toBeEmpty();
-    await expect(respostas).toHaveCount(0);
     // Quem estava escrevendo continua com o foco no campo.
     await expect(campo).toBeFocused();
     await expect(campo).toHaveValue("");
@@ -62,13 +65,17 @@ test.describe("envio da pergunta", () => {
     );
     expect(await violacoes(page)).toEqual([]);
 
+    soltar = await segurarOChat(page);
     await campo.fill(SEGUNDA);
     const enviar = page.getByRole("button", { name: "Enviar pergunta" });
-    await enviar.click();
+    // Clique duplo: o segundo clique cai no botão já como parar, e não interrompe o que saiu.
+    await enviar.dblclick();
     await expect(conversa.getByText(SEGUNDA)).toBeVisible();
-    // Enquanto a resposta não chega, o botão é o de parar.
+    // Enquanto a resposta não chega, o botão é o de parar, e a conversa mostra o andamento.
     await expect(page.getByRole("button", { name: "Parar resposta" })).toBeVisible();
     await expect(andamento).not.toBeEmpty();
+    await expect(respostas).toHaveCount(1);
+    await soltar();
     await expect(respostas).toHaveCount(2);
     await expect(andamento).toBeEmpty();
     // O botão volta a ser o de enviar, desabilitado, e o foco de quem clicou nele vai para o campo.
@@ -92,7 +99,7 @@ test.describe("envio da pergunta", () => {
     const enviar = page.getByRole("button", { name: "Enviar pergunta" });
     const tentar = conversa.getByRole("button", { name: "Tentar de novo" });
     const interrompido = page.getByText("O envio foi interrompido. A pergunta continua aqui.");
-    // Três interrupções, duas respostas inteiras e duas varreduras de acessibilidade no mesmo fluxo.
+    // Quatro interrupções, duas respostas inteiras e duas varreduras de acessibilidade no mesmo fluxo.
     test.slow();
     // Cada pergunta que sai do navegador, inclusive a que é cancelada antes de chegar ao mock.
     let envios = 0;
@@ -122,6 +129,17 @@ test.describe("envio da pergunta", () => {
     await expect(interrompido).toBeVisible();
     await expect(enviar).toBeEnabled();
     expect(envios).toBe(2);
+
+    // Enter preso com o foco no botão: a repetição do teclado não alterna entre parar e enviar.
+    await enviar.click();
+    await expect(parar).toBeVisible();
+    await expect.poll(() => envios).toBe(3);
+    await parar.focus();
+    for (let vez = 0; vez < 4; vez += 1) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(interrompido).toBeVisible();
+    await expect(enviar).toBeEnabled();
+    expect(envios).toBe(3);
     await soltar();
 
     await enviar.click();
@@ -129,7 +147,7 @@ test.describe("envio da pergunta", () => {
     await expect(respostas).toHaveCount(1);
     // Quem enviou pelo botão também chega à conversa com o foco no campo.
     await expect(campo).toBeFocused();
-    expect(envios).toBe(3);
+    expect(envios).toBe(4);
 
     // Na conversa: o botão interrompe, a pergunta fica com o aviso e com a nova tentativa. O
     // rascunho da pergunta seguinte, escrito durante a espera, continua no campo e não é enviado.
@@ -137,14 +155,15 @@ test.describe("envio da pergunta", () => {
     await campo.fill(QUARTA);
     await campo.press("Enter");
     await expect(parar).toBeVisible();
-    await expect.poll(() => envios).toBe(4);
+    await expect.poll(() => envios).toBe(5);
     await campo.fill(RASCUNHO);
-    await parar.click();
+    // Clique duplo: o primeiro para, e o segundo cai no botão já como enviar, com texto no campo.
+    await parar.dblclick();
     await expect(conversa.getByText("Você interrompeu esta resposta.")).toBeVisible();
     await expect(page.getByRole("status", { name: "Andamento da resposta" })).toBeEmpty();
     await expect(campo).toHaveValue(RASCUNHO);
     await expect(respostas).toHaveCount(1);
-    expect(envios).toBe(4);
+    expect(envios).toBe(5);
     expect(await violacoes(page)).toEqual([]);
     await soltar();
 
@@ -156,7 +175,7 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(QUARTA)).toHaveCount(1);
     // Só a nova tentativa saiu: o rascunho segue no campo, à espera de quem o escreveu.
     await expect(campo).toHaveValue(RASCUNHO);
-    expect(envios).toBe(5);
+    expect(envios).toBe(6);
   });
 
   test("com o serviço de IA fora do ar, a pergunta fica na conversa com o motivo", async ({ page }) => {

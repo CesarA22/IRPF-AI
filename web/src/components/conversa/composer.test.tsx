@@ -72,6 +72,49 @@ describe("Composer", () => {
     expect(screen.queryByText(LEMBRETE)).not.toBeInTheDocument();
   });
 
+  it("clique duplo em enviar manda a pergunta uma vez só", async () => {
+    // Aqui o composer segue livre depois do envio: o segundo clique cairia de novo no enviar.
+    const aoEnviar = vi.fn();
+    renderizar(<ComEstado aoEnviar={aoEnviar} />);
+    await userEvent.type(screen.getByLabelText("Pergunta"), "Que documentos faltam?");
+    await userEvent.dblClick(screen.getByRole("button", { name: "Enviar pergunta" }));
+    expect(aoEnviar).toHaveBeenCalledExactlyOnceWith("Que documentos faltam?");
+  });
+
+  it("no botão de enviar, só o segundo clique de um clique duplo tem a ação padrão cancelada", () => {
+    renderizar(<ComEstado aoEnviar={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Pergunta"), { target: { value: "Que documentos faltam?" } });
+    const botao = screen.getByRole("button", { name: "Enviar pergunta" });
+    for (const [detail, cancelada] of [
+      [0, false], // teclado
+      [1, false],
+      [2, true],
+      [3, true],
+    ] as const) {
+      const clique = createEvent.click(botao, { detail });
+      fireEvent(botao, clique);
+      expect(clique.defaultPrevented).toBe(cancelada);
+    }
+  });
+
+  it("tecla presa no botão: só o primeiro Enter vale, nos dois papéis", () => {
+    // Cada repetição do teclado seria um clique no papel que a anterior deixou: parar, enviar o
+    // rascunho, parar de novo. O navegador só gera o clique se o keydown não for cancelado.
+    const composer = (ocupado: boolean) => (
+      <Composer valor="Rascunho" aoMudar={vi.fn()} aoEnviar={vi.fn()} ocupado={ocupado} aoParar={vi.fn()} />
+    );
+    const { rerender } = renderizar(composer(false));
+    for (const ocupado of [false, true]) {
+      rerender(composer(ocupado));
+      const botao = screen.getByRole("button", { name: ocupado ? "Parar resposta" : "Enviar pergunta" });
+      for (const repeat of [false, true]) {
+        const tecla = createEvent.keyDown(botao, { key: "Enter", repeat });
+        fireEvent(botao, tecla);
+        expect(tecla.defaultPrevented).toBe(repeat);
+      }
+    }
+  });
+
   describe("com uma resposta em andamento que dá para parar", () => {
     it("o botão vira Parar, e Esc no campo também interrompe", async () => {
       const aoEnviar = vi.fn();
@@ -126,6 +169,17 @@ describe("Composer", () => {
         fireEvent(botao, clique);
         expect(clique.defaultPrevented).toBe(true);
       }
+    });
+
+    it("clique duplo em parar: o segundo clique, já no botão de enviar, não manda o rascunho", async () => {
+      // O primeiro clique para, e o botão volta a ser o de enviar com o rascunho no campo.
+      const aoEnviar = vi.fn();
+      renderizar(<QueParaNaHora aoEnviar={aoEnviar} />);
+      await userEvent.dblClick(screen.getByRole("button", { name: "Parar resposta" }));
+
+      expect(screen.getByRole("button", { name: "Enviar pergunta" })).toBeEnabled();
+      expect(aoEnviar).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Pergunta")).toHaveValue("Rascunho da pergunta seguinte");
     });
 
     it("o segundo clique de um clique duplo não interrompe o que acabou de ser enviado", async () => {
