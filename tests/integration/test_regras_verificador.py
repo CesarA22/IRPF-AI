@@ -404,3 +404,86 @@ async def test_v09_aponta_os_casos_do_gabarito_e_base_diferente_nao_diverge(
         else:
             assert a.valores == ()  # nada comparado entre bases diferentes
     assert ("SINT-CT-005", "ItemPatrimonial:SINT-CT-005/conta-aurora-e") not in achados
+
+
+async def test_v09_pelo_motor_so_aponta_com_os_dois_lados_aprovados(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    """Review do Coruja no #176: o lado da declaração anterior (CONFRONTA e tipo) e o do
+    documento decidem juntos; proposto ou sem vínculo só sinaliza, rejeitado não aponta."""
+    from irpf_ai.checks.verificador.motor import rodar
+
+    alvo = "ItemPatrimonial:SINT-CT-001/conta-aurora"
+
+    async def destino() -> str | None:
+        r = await rodar(leitor, "SINT-CT-001", regras={"V09": V09()})
+        for nome in ("apontamentos", "sinalizados", "rejeitados", "inconclusivos"):
+            if any(x.achado.alvo == alvo for x in getattr(r, nome)):
+                return nome
+        return None
+
+    vinculo = ("MATCH (:Verificacao {codigo: 'V09'})-[c:CONFRONTA]->(:TipoDocumento {codigo: $td}) "
+               "SET c.status = $s")  # fmt: skip
+    tipo = "MATCH (t:TipoDocumento {codigo: $td}) SET t.status = $s"
+    assert await destino() == "apontamentos"
+    casos = [
+        (vinculo, "TD-DECLARACAO-ANTERIOR", "proposto", "sinalizados"),
+        (vinculo, "TD-DECLARACAO-ANTERIOR", "rejeitado", "rejeitados"),
+        (tipo, "TD-DECLARACAO-ANTERIOR", "proposto", "sinalizados"),
+        (vinculo, "TD-INFORME-FINANCEIRO", "proposto", "sinalizados"),
+    ]
+    for cypher, td, status, esperado in casos:
+        grafo_sintetico.execute_query(cypher, {"td": td, "s": status})
+        try:
+            assert await destino() == esperado, (cypher, td, status)
+        finally:
+            grafo_sintetico.execute_query(cypher, {"td": td, "s": "aprovado"})
+    # sem o vínculo da declaração anterior não há aprovação comprovada: só sinaliza
+    registros, _, _ = grafo_sintetico.execute_query(
+        "MATCH (:Verificacao {codigo: 'V09'})-[c:CONFRONTA]->"
+        "(:TipoDocumento {codigo: 'TD-DECLARACAO-ANTERIOR'}) "
+        "WITH c, properties(c) AS p DELETE c RETURN p"
+    )
+    try:
+        assert await destino() == "sinalizados"
+    finally:
+        grafo_sintetico.execute_query(
+            "MATCH (v:Verificacao {codigo: 'V09'}), "
+            "(t:TipoDocumento {codigo: 'TD-DECLARACAO-ANTERIOR'}) "
+            "CREATE (v)-[c:CONFRONTA]->(t) SET c = $p",
+            {"p": registros[0]["p"]},
+        )
+    assert await destino() == "apontamentos"
+
+
+async def test_v09_cita_so_a_declaracao_do_dossie_e_do_ano_de_abertura(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    """Review do Coruja no #176: declaração de 2024 ou de outro dossiê nunca é citada."""
+    h25, h24, hx, d25, d24 = ("a1" * 32, "a2" * 32, "a3" * 32, "a4" * 32, "a5" * 32)
+    criar = (
+        "MATCH (d:Dossie {id: $dossie}) "
+        "CREATE (doc:Documento:Contribuinte {hash: $h, tipo_codigo: 'TD-DECLARACAO-ANTERIOR', "
+        "ano_calendario: $ano, teste_v09: true})-[:INTEGRA]->(d)"
+    )
+    for h, dossie, ano in ((h25, "SINT-CT-001", 2025), (h24, "SINT-CT-001", 2024),
+                           (hx, "SINT-CT-002", 2025), (d25, "SINT-CT-004", 2025),
+                           (d24, "SINT-CT-004", 2024)):  # fmt: skip
+        grafo_sintetico.execute_query(criar, {"h": h, "dossie": dossie, "ano": ano})
+    grafo_sintetico.execute_query(  # o saldo declarado aponta para as três declarações
+        "MATCH (s:Saldo {id: 'SINT-CT-001/conta-aurora/saldo/2025-12-31/declaracao'}) "
+        "MATCH (doc:Documento) WHERE doc.hash IN $hs CREATE (s)-[:EXTRAIDO_DE {teste_v09: true}]->(doc)",
+        {"hs": [h25, h24, hx]},
+    )
+    try:
+        achados = await _todos(V09(), leitor)
+        conta = achados[("SINT-CT-001", "ItemPatrimonial:SINT-CT-001/conta-aurora")]
+        assert conta.valores[0].ref_declarado == f"Documento:{h25}"
+        assert f"Documento:{h25}" in conta.documentos
+        assert not {f"Documento:{h24}", f"Documento:{hx}"} & set(conta.documentos)
+        ausente = achados[("SINT-CT-004", "ItemPatrimonial:SINT-CT-004/conta-aurora-d")]
+        assert ausente.valores[0].ref_declarado == f"Documento:{d25}"
+        assert f"Documento:{d24}" not in ausente.documentos
+    finally:
+        grafo_sintetico.execute_query("MATCH ()-[r:EXTRAIDO_DE {teste_v09: true}]->() DELETE r")
+        grafo_sintetico.execute_query("MATCH (doc:Documento {teste_v09: true}) DETACH DELETE doc")

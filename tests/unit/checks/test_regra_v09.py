@@ -21,21 +21,24 @@ INFORME = "bb" * 32
 CUSTODIA = "cc" * 32
 
 
-def _decl(valor: float, base: str = "custo", moeda: str = "BRL", doc: str | None = ANTERIOR,
+def _decl(valor: float, base: str = "custo", moeda: str | None = "BRL",
+          docs: tuple[str, ...] = (ANTERIOR,),
           sid: str = "x/saldo/2025-12-31/declaracao") -> dict[str, Any]:  # fmt: skip
-    return {"id": sid, "valor": valor, "base": base, "moeda": moeda, "documento": doc}
+    return {"id": sid, "valor": valor, "base": base, "moeda": moeda, "documentos": list(docs)}
 
 
-def _doc(valor: float, base: str = "custo", moeda: str = "BRL", doc: str = INFORME,
+def _doc(valor: float, base: str | None = "custo", moeda: str | None = "BRL", doc: str = INFORME,
          tipo: str = "TD-INFORME-FINANCEIRO", status: str = "aprovado") -> dict[str, Any]:  # fmt: skip
     return {"id": f"x/saldo/2025-12-31/documento/{tipo}", "valor": valor, "base": base,
             "moeda": moeda, "documento": doc, "tipo": tipo, "status": status}  # fmt: skip
 
 
 def _linha(declarados: list[Any], documentados: list[Any], *, tem_anterior: bool = True,
-           anterior: tuple[str, ...] = (ANTERIOR,)) -> dict[str, Any]:  # fmt: skip
+           anterior: tuple[str, ...] = (ANTERIOR,),
+           status_anterior: str = "aprovado") -> dict[str, Any]:  # fmt: skip
     return {"item": f"{DOSSIE}/conta", "declarados": declarados, "documentados": documentados,
-            "tem_anterior": tem_anterior, "anterior": list(anterior)}  # fmt: skip
+            "tem_anterior": tem_anterior, "anterior": list(anterior),
+            "status_anterior": status_anterior}  # fmt: skip
 
 
 def _um(linha: dict[str, Any]) -> Any:
@@ -111,10 +114,55 @@ def test_sem_saldo_de_abertura_no_documento_nao_ha_achado() -> None:
 
 def test_vinculo_proposto_vai_no_status_do_grafo1() -> None:
     a = _um(_linha([_decl(100.0)], [_doc(150.0, status="proposto")]))
-    assert a.status_grafo1 == ("proposto",)  # o motor só aponta com tudo aprovado
+    assert a.status_grafo1 == ("aprovado", "proposto")  # o motor só aponta com tudo aprovado
 
 
 def test_declarado_sem_documento_de_origem_cita_o_saldo() -> None:
-    a = _um(_linha([_decl(100.0, doc=None, sid="s1")], [_doc(150.0)]))
+    a = _um(_linha([_decl(100.0, docs=(), sid="s1")], [_doc(150.0)]))
     assert a.valores[0].ref_declarado == "Saldo:s1"
     assert a.documentos == (f"Documento:{INFORME}",)
+
+
+@pytest.mark.parametrize("status", ["proposto", "rejeitado"])
+def test_lado_da_declaracao_anterior_entra_no_status(status: str) -> None:
+    """Review do Coruja no #176: o CONFRONTA da declaração anterior (e o tipo) também conta;
+    proposto só sinaliza e rejeitado não aponta. O tipo é citado (o motor resolve o status)."""
+    a = _um(_linha([_decl(100.0)], [_doc(150.0)], status_anterior=status))
+    assert status in a.status_grafo1
+    assert "TipoDocumento:TD-DECLARACAO-ANTERIOR" in a.refs
+    ausente = _um(_linha([], [_doc(150.0)], status_anterior=status))
+    assert status in ausente.status_grafo1
+    assert "TipoDocumento:TD-DECLARACAO-ANTERIOR" in ausente.refs
+
+
+def test_divergente_cita_so_o_que_foi_comparado() -> None:
+    """A custódia a mercado com vínculo proposto não entra na divergência de custo aprovada."""
+    custodia = _doc(201340.0, base="mercado", doc=CUSTODIA, tipo="TD-POSICAO-CUSTODIA",
+                    status="proposto")  # fmt: skip
+    a = _um(_linha([_decl(62400.0)], [_doc(81234.56), custodia]))
+    assert a.situacao == "divergente"
+    assert a.status_grafo1 == ("aprovado",)
+    assert f"Documento:{CUSTODIA}" not in a.documentos
+    assert "TipoDocumento:TD-POSICAO-CUSTODIA" not in a.refs
+    ausente = _um(_linha([], [_doc(500.0), custodia]))
+    assert (ausente.status_grafo1, f"Documento:{CUSTODIA}" in ausente.documentos) == (
+        ("aprovado",), False
+    )  # fmt: skip
+    so_base = _um(_linha([_decl(62400.0)], [custodia]))  # o inconclusivo guarda a evidência
+    assert f"Documento:{CUSTODIA}" in so_base.documentos
+
+
+def test_declaracao_do_dossie_e_do_ano_sem_escolher_pelo_hash() -> None:
+    # duas declarações candidatas: nenhuma é escolhida, a ref é o Saldo/Dossie e as duas citadas
+    outra = "dd" * 32
+    a = _um(_linha([_decl(100.0, docs=(ANTERIOR, outra))], [_doc(150.0)]))
+    assert a.valores[0].ref_declarado == "Saldo:x/saldo/2025-12-31/declaracao"
+    assert {f"Documento:{ANTERIOR}", f"Documento:{outra}"} <= set(a.documentos)
+    ausente = _um(_linha([], [_doc(150.0)], anterior=(ANTERIOR, outra)))
+    assert ausente.valores[0].ref_declarado == f"Dossie:{DOSSIE}"
+
+
+@pytest.mark.parametrize("faltando", [{"moeda": None}, {"base": None}])
+def test_sem_moeda_ou_base_nao_compara(faltando: dict[str, Any]) -> None:
+    a = _um(_linha([_decl(100.0)], [_doc(150.0, **faltando)]))
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_BASE)
