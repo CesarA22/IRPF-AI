@@ -12,6 +12,67 @@ async function violacoes(page: Page): Promise<string[]> {
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
+// Um bloqueio da política de conteúdo, em qualquer teste, é falha: o navegador o registra no console.
+const bloqueios = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const vistos: string[] = [];
+  bloqueios.set(page, vistos);
+  page.on("console", (mensagem) => {
+    if (/Content Security Policy/i.test(mensagem.text())) vistos.push(mensagem.text());
+  });
+});
+test.afterEach(({ page }) => {
+  expect(bloqueios.get(page) ?? []).toEqual([]);
+});
+
+const nonceDe = (politica: string | undefined) => /'nonce-([^']+)'/.exec(politica ?? "")?.[1];
+
+function conferirCabecalhos(cabecalhos: Record<string, string>) {
+  const politica = cabecalhos["content-security-policy"] ?? "";
+  const scripts = politica.split(";").find((diretiva) => diretiva.trim().startsWith("script-src")) ?? "";
+  expect(scripts.trim()).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/]+={0,2}' 'strict-dynamic'$/);
+  expect(politica).toContain("frame-ancestors 'none'");
+  expect(politica).toContain("object-src 'none'");
+  expect(cabecalhos["x-frame-options"]).toBe("DENY");
+  expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
+  expect(cabecalhos["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(cabecalhos["strict-transport-security"]).toBe("max-age=63072000");
+  expect(cabecalhos["permissions-policy"]).toContain("camera=()");
+}
+
+test.describe("cabeçalhos de segurança", () => {
+  // `/` sem sessão é o redirecionamento ao login; `/c/<token>` ainda não tem tela (#63).
+  for (const caminho of ["/login", "/", "/c/token-de-exemplo"]) {
+    test(`${caminho} sem sessão responde com todos eles`, async ({ request }) => {
+      conferirCabecalhos((await request.get(caminho, { maxRedirects: 0 })).headers());
+    });
+  }
+
+  test("/ e a conversa, com sessão, também", async ({ page }) => {
+    await entrar(page);
+    conferirCabecalhos((await page.request.get("/")).headers());
+    conferirCabecalhos((await page.request.get(`/conversas/${ID_DEMO}`)).headers());
+  });
+
+  test("o nonce muda a cada resposta e está em todos os scripts da página", async ({ request }) => {
+    const [uma, outra] = [await request.get("/login"), await request.get("/login")];
+    const nonce = nonceDe(uma.headers()["content-security-policy"]);
+    expect(nonce).toBeTruthy();
+    expect(nonceDe(outra.headers()["content-security-policy"])).not.toBe(nonce);
+
+    const scripts = [...(await uma.text()).matchAll(/<script\b([^>]*)>/g)].map((achado) => achado[1] ?? "");
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const atributos of scripts) expect(atributos).toContain(`nonce="${nonce}"`);
+  });
+
+  test("o repasse da API responde como dado: não carrega nada e não entra em frame", async ({ request }) => {
+    const cabecalhos = (await request.get("/api/v1/sessao")).headers();
+    expect(cabecalhos["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
+    expect(cabecalhos["x-frame-options"]).toBe("DENY");
+    expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
+  });
+});
+
 test.describe("saúde", () => {
   test("/healthz responde 200 sem sessão, sem redirecionar e sem cache", async ({ request }) => {
     const resposta = await request.get("/healthz", { maxRedirects: 0 });

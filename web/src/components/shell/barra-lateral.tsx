@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeBarraLateral, IconeBusca, IconeFechar, IconeNovaConversa } from "@/components/ui/icones";
 import { Marca } from "@/components/ui/marca";
 import { Teclas } from "@/components/ui/tecla";
 import { Conta } from "./conta";
 import { useShell } from "./contexto";
-import { ListaCarregando, ListaConversas } from "./lista-conversas";
+import { ListaConversas } from "./lista-conversas";
 
 const LINHA =
   "flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-fg-muted transition-colors hover:bg-hover hover:text-fg pointer-coarse:h-10";
@@ -83,11 +83,7 @@ export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }:
       </div>
 
       <nav aria-label="Conversas" className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {/* A lista lê o id da rota para marcar a conversa aberta; o Suspense deixa o resto
-            do shell ser pré-renderizado. */}
-        <Suspense fallback={<ListaCarregando />}>
-          <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} />
-        </Suspense>
+        <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} />
       </nav>
 
       <Conta />

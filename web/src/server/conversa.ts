@@ -50,7 +50,7 @@ export async function lerConversa(
   }
 }
 
-/** A mesma leitura, com os headers da requisição atual. Só pode ser chamada dentro de um Suspense. */
+/** A mesma leitura, com os headers da requisição atual. Só vale durante a renderização no servidor. */
 export async function lerConversaDaPagina(id: string): Promise<Conversa | "sem_sessao" | null> {
   return lerConversa(id, { apiUrl: process.env.API_INTERNAL_URL, pedido: await headers() });
 }
