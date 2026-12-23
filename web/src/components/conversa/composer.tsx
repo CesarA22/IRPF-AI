@@ -1,8 +1,20 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { IconeEnviar } from "@/components/ui/icones";
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { IconeEnviar, IconeParar } from "@/components/ui/icones";
 import { Teclas } from "@/components/ui/tecla";
+import { cx } from "@/lib/cx";
 
 const ALTURA_MAXIMA = 200;
 
@@ -11,24 +23,58 @@ export function LembreteDoComposer() {
   return <p>Toda resposta cita as fontes e passa por verificação. Na dúvida, o assistente se abstém.</p>;
 }
 
+/** O que a tela pode pedir ao campo da pergunta. */
+export interface ControleDoComposer {
+  focar(): void;
+}
+
 interface Props {
+  /** Para a tela levar o foco ao campo depois de uma ação cujo botão some. */
+  ref?: Ref<ControleDoComposer>;
   valor: string;
   aoMudar: (valor: string) => void;
   /** Recebe a pergunta já sem espaços nas pontas. */
   aoEnviar: (pergunta: string) => void;
   /** Há uma pergunta sendo respondida: dá para escrever a próxima, mas não para enviar. */
   ocupado?: boolean;
+  /** Interrompe a resposta em andamento. Com ela, o botão de enviar vira o de parar enquanto ocupado. */
+  aoParar?: () => void;
   /** O que aparece sob o campo, no lugar do lembrete: o andamento do envio ou o motivo da falha. */
   aviso?: ReactNode;
   focarAoAbrir?: boolean;
 }
 
 /** Campo da pergunta. Enter envia; Shift+Enter quebra a linha; cresce até um teto e rola. */
-export function Composer({ valor, aoMudar, aoEnviar, ocupado = false, aviso, focarAoAbrir = false }: Props) {
+export function Composer({
+  ref,
+  valor,
+  aoMudar,
+  aoEnviar,
+  ocupado = false,
+  aoParar,
+  aviso,
+  focarAoAbrir = false,
+}: Props) {
   const id = useId();
   const campo = useRef<HTMLTextAreaElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
   const pergunta = valor.trim();
   const podeEnviar = pergunta !== "" && !ocupado;
+  const parando = ocupado && aoParar !== undefined;
+
+  useImperativeHandle(ref, () => ({ focar: () => campo.current?.focus() }), []);
+
+  // A resposta terminou com o foco no botão de parar, que volta a ser o de enviar e pode ficar
+  // desabilitado: o foco vai para o campo, em vez de se perder. O navegador tira o foco de um
+  // botão que fica desabilitado sem avisar, e por isso quem lembra onde ele estava é esta ref.
+  const focoNoBotao = useRef(false);
+  useEffect(() => {
+    if (parando || !focoNoBotao.current || !botao.current?.disabled) return;
+    focoNoBotao.current = false;
+    // Só quando o foco ficou sem dono: se a pessoa já o levou a outro lugar, ele fica lá.
+    const ativo = document.activeElement;
+    if (ativo === botao.current || ativo === document.body) campo.current?.focus();
+  }, [parando]);
 
   useLayoutEffect(() => {
     const elemento = campo.current;
@@ -42,9 +88,21 @@ export function Composer({ valor, aoMudar, aoEnviar, ocupado = false, aviso, foc
     if (podeEnviar) aoEnviar(pergunta);
   }
 
+  function parar(evento: MouseEvent<HTMLButtonElement>) {
+    // O segundo clique de um clique duplo no enviar cai no parar, que tomou o lugar dele: não conta.
+    if (evento.detail > 1) return;
+    aoParar?.();
+  }
+
   function aoPressionar(evento: KeyboardEvent<HTMLTextAreaElement>) {
-    // isComposing: o Enter que confirma uma composição (IME) não envia.
-    if (evento.key === "Enter" && !evento.shiftKey && !evento.nativeEvent.isComposing) {
+    // O Enter que confirma e o Esc que cancela uma composição (IME) são do teclado, não do campo.
+    if (evento.nativeEvent.isComposing) return;
+    if (evento.key === "Escape" && parando) {
+      evento.preventDefault();
+      aoParar();
+      return;
+    }
+    if (evento.key === "Enter" && !evento.shiftKey) {
       evento.preventDefault();
       enviar();
     }
@@ -72,19 +130,37 @@ export function Composer({ valor, aoMudar, aoEnviar, ocupado = false, aviso, foc
         />
         <div className="flex items-center justify-between gap-3 pt-1 pr-2 pb-2 pl-4 pointer-coarse:p-1">
           <p className="flex items-center gap-1.5 text-xs text-fg-subtle pointer-coarse:hidden">
-            <Teclas teclas={["Enter"]} /> envia
-            <span aria-hidden className="text-fg-disabled">
-              ·
-            </span>
-            <Teclas teclas={["Shift", "Enter"]} /> quebra a linha
+            {parando ? (
+              <>
+                <Teclas teclas={["Esc"]} /> interrompe
+              </>
+            ) : (
+              <>
+                <Teclas teclas={["Enter"]} /> envia
+                <span aria-hidden className="text-fg-disabled">
+                  ·
+                </span>
+                <Teclas teclas={["Shift", "Enter"]} /> quebra a linha
+              </>
+            )}
           </p>
+          {/* Um botão só, que troca de papel: o foco de quem clicou em enviar continua nele. */}
           <button
-            type="submit"
-            disabled={!podeEnviar}
-            aria-label="Enviar pergunta"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm bg-brand text-on-brand transition-colors enabled:hover:bg-brand-hover enabled:active:bg-brand-active disabled:bg-active disabled:text-fg-disabled pointer-coarse:size-10"
+            ref={botao}
+            type={parando ? "button" : "submit"}
+            disabled={!parando && !podeEnviar}
+            aria-label={parando ? "Parar resposta" : "Enviar pergunta"}
+            onClick={parando ? parar : undefined}
+            onFocus={() => (focoNoBotao.current = true)}
+            onBlur={() => (focoNoBotao.current = false)}
+            className={cx(
+              "inline-flex size-8 shrink-0 items-center justify-center rounded-sm transition-colors pointer-coarse:size-10",
+              parando
+                ? "border border-line-strong bg-raised text-fg hover:bg-hover active:bg-active"
+                : "bg-brand text-on-brand enabled:hover:bg-brand-hover enabled:active:bg-brand-active disabled:bg-active disabled:text-fg-disabled",
+            )}
           >
-            <IconeEnviar />
+            {parando ? <IconeParar tamanho={14} className="fill-current" /> : <IconeEnviar />}
           </button>
         </div>
       </form>
