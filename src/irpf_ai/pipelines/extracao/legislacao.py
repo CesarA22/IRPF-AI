@@ -256,7 +256,14 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
 
     Linha do tempo por rótulo, na ordem do texto: cada versão começa no ano seguinte à sua
     própria anotação de redação/inclusão e termina no ano da redação seguinte (ou da sua
-    revogação). Duas redações vigentes do mesmo rótulo levantam ``ColisaoDeRedacaoError``.
+    revogação).
+
+    O texto compilado às vezes deixa SEM riscar redações já substituídas (Lei nº 9.250/1995:
+    a alínea incluída por medida provisória e a da lei de conversão, ambas sem risco). Com mais
+    de uma redação não riscada do mesmo rótulo, vale a de anotação mais recente, com
+    desempate pela ordem no texto (a lei de conversão vem depois da medida provisória). As
+    outras viram redação anterior. Se a vencedora não tem ano de anotação, não há como
+    decidir: ``ColisaoDeRedacaoError`` (nada é gravado).
     """
     por_frag: dict[str, list[_Bruto]] = {}
     for b in _brutos(_fora_das_citacoes(_paragrafos(html)), rotulo_lei):
@@ -266,8 +273,12 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
         urn = f"{urn_lei}!{frag}"
         atuais = [v for v in versoes if not v.riscado]
         if len(atuais) > 1:
-            raise ColisaoDeRedacaoError(f"{len(atuais)} redações vigentes para {frag}")
-        ordenadas = [v for v in versoes if v.riscado] + atuais
+            vigente = max(atuais, key=lambda v: (_ano(v, ("redacao", "inclusao")) or 0, v.ordem))
+            if not _ano(vigente, ("redacao", "inclusao")):
+                raise ColisaoDeRedacaoError(f"{len(atuais)} redações vigentes para {frag}")
+            ordenadas = [v for v in versoes if v is not vigente] + [vigente]
+        else:
+            ordenadas = [v for v in versoes if v.riscado] + atuais
         for i, v in enumerate(ordenadas):
             seguinte = ordenadas[i + 1] if i + 1 < len(ordenadas) else None
             inicio = _ano(v, ("redacao", "inclusao"))

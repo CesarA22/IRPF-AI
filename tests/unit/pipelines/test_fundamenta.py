@@ -31,8 +31,13 @@ def _v(
 def test_curadoria_versionada_segue_as_regras_do_maestro() -> None:
     c = carregar(ARQUIVO_PADRAO)
     assert c.vinculos
-    assert all(v.dispositivo.startswith("rfb:") for v in c.vinculos)  # nada do Treinamento
-    assert {"V14", "V15"}.isdisjoint({v.verificacao for v in c.vinculos})  # lacuna honesta
+    # nada do Treinamento: Receita ou legislação compilada (URN LexML)
+    assert all(v.dispositivo.startswith(("rfb:", "urn:lex:br:federal:")) for v in c.vinculos)
+    # V14 e V15 (Lei nº 15.270/2025) pela 9.250 compilada: arts. 6º-A e 16-A (#74)
+    lex = {(v.verificacao, v.dispositivo.split("!")[1]) for v in c.vinculos
+           if v.dispositivo.startswith("urn:lex:br:federal:lei:1995-12-26;9250!")}  # fmt: skip
+    assert lex == {("V14", "art6-A_cpt"), ("V14", "art6-A_par3"),
+                   ("V15", "art16-A_cpt"), ("V15", "art16-A_par1")}  # fmt: skip
 
 
 @pytest.mark.parametrize(

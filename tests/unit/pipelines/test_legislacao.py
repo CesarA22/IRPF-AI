@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from irpf_ai.pipelines.extracao.legislacao import CitacaoAbertaError, dispositivos, romano
+from irpf_ai.pipelines.extracao.legislacao import (
+    CitacaoAbertaError,
+    ColisaoDeRedacaoError,
+    dispositivos,
+    romano,
+)
 
 URN = "urn:lex:br:federal:lei:1995-12-26;9250"
 ROTULO = "Lei nº 9.250/1995"
@@ -267,3 +272,41 @@ def test_artigos_proprios_depois_da_citacao_ficam(meio: tuple[str, ...]) -> None
 def test_citacao_aberta_aborta_a_leitura(meio: tuple[str, ...]) -> None:
     with pytest.raises(CitacaoAbertaError):
         dispositivos(_alteradora(*meio), "urn:lex:br:federal:lei:2025-11-26;15270", "L")
+
+
+def _rotulo_repetido(*paragrafos: str) -> bytes:
+    corpo = "".join(f"<p>{p}</p>" for p in paragrafos)
+    meta = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
+    return (
+        f"<html><head>{meta}</head><body><p>LEI Nº 9.250, DE 26 DE DEZEMBRO DE 1995</p>"
+        f"{corpo}</body></html>"
+    ).encode("cp1252")
+
+
+def test_redacoes_nao_riscadas_vale_a_de_anotacao_mais_recente() -> None:
+    # formato da 9.250 compilada: a alínea da MP e a da lei de conversão, as duas sem risco,
+    # e uma terceira redação posterior; a vigente é a de 2015
+    html = _rotulo_repetido(
+        "Art. 4º Caput.", "III - inciso:",
+        "h) Versão da lei de conversão. (Incluído pela Lei nº 12.469, de 2011)",
+        "h) Versão com vide. (Incluído pela Lei nº 12.469, de 2011) (Vide Medida Provisória nº 644, de 2014)",
+        "h) Versão atual. (Redação dada pela Lei nº 13.149, de 2015)",
+        "i) MP. (Incluído pela Medida Provisória nº 563, de 2012)",
+        "i) Lei de conversão, mesmo ano. (Incluído pela Lei nº 12.715, de 2012)",
+    )  # fmt: skip
+    ds = {d.urn.split("!")[1]: d for d in dispositivos(html, URN, ROTULO)}
+    h = ds["art4_cpt_inc3_ali8"]
+    assert (h.situacao, h.ano_inicio, h.ano_fim) == ("vigente", 2016, None)
+    assert "Versão atual" in h.texto
+    anteriores = [ds[f"art4_cpt_inc3_ali8@redacao{n}"] for n in (1, 2)]
+    assert all(a.situacao == "redacao_anterior" for a in anteriores)
+    assert anteriores[-1].ano_fim == 2015  # termina no ano da redação seguinte
+    i = ds["art4_cpt_inc3_ali9"]  # empate no ano: vale a que vem depois no texto
+    assert "Lei de conversão" in i.texto
+    assert ds["art4_cpt_inc3_ali9@redacao1"].situacao == "redacao_anterior"
+
+
+def test_redacoes_nao_riscadas_sem_ano_de_anotacao_continuam_abortando() -> None:
+    html = _rotulo_repetido("Art. 1º Caput.", "§ 1º Um texto.", "§ 1º Outro texto.")
+    with pytest.raises(ColisaoDeRedacaoError):
+        dispositivos(html, URN, ROTULO)
