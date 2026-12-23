@@ -278,10 +278,12 @@ do shell do app.
     o dado. Atributo com CPF (endereço de link, id de nota) sai inteiro.
 
   A busca é a da API, feita sem os caracteres que não ocupam lugar na tela (largura zero, hífen
-  invisível, marca combinante) e com qualquer traço valendo como hífen. Blocos diferentes não são
-  emendados: o número de uma célula não se junta ao da célula ao lado, senão uma tabela de
-  números viraria CPF. **Ao mexer nesse caminho, teste o HTML renderizado**
-  (`sem-cpf.test.tsx` e o e2e do retrato hostil), e não o objeto.
+  invisível, marca combinante, caractere de controle), com qualquer traço valendo como hífen e com
+  o preenchimento em branco (coreano, braille vazio) valendo como espaço. A regra do que é CPF não
+  muda: no máximo um separador entre os grupos. Blocos diferentes não são emendados: o número de
+  uma célula não se junta ao da célula ao lado, senão uma tabela de números viraria CPF.
+  **Ao mexer nesse caminho, teste o HTML renderizado** (`sem-cpf.test.tsx` e o e2e do retrato
+  hostil), e não o objeto.
 
 - **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
   a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
