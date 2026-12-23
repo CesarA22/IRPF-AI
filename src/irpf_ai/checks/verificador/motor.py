@@ -12,7 +12,9 @@ estrutural não aprovado: o achado não vira apontamento, e `motivos` diz qual.
 A BASE LEGAL (FUNDAMENTA; Dispositivo, Interpretacao, Fonte, Trecho) NÃO é pré-condição: sem
 vínculo aprovado o apontamento sai normal, com `base_legal` vazia e `base_legal_pendente`; a
 base só proposta (e a ref de base legal citada que não está aprovada) vai para
-`base_legal_proposta`, sinalizada, nunca como base aprovada.
+`base_legal_proposta`, sinalizada, nunca como base aprovada. A ref de base legal REJEITADA
+pelo consultor não aparece como base de forma alguma: sai das refs do achado e fica só no
+rastro da rodada (`base_legal_ignorada` e log, sem PII), sem bloquear o apontamento.
 
 - **apontamento**: tudo aprovado. É o que se grava no Grafo 2 e vira pendência para o humano
   confirmar ou descartar;
@@ -37,10 +39,14 @@ from irpf_ai.agents.answer.context import resolver_refs
 from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.checks.verificador import consultas
 from irpf_ai.checks.verificador.contrato import REGRAS, Achado, LeitorGrafo, Regra
+from irpf_ai.core.logging import get_logger
 
 VERSAO_MOTOR = "verificador-v0.4"
 PROPOSTO: Literal["proposto"] = "proposto"
 REJEITADO: Literal["rejeitado"] = "rejeitado"
+
+log = get_logger("irpf_ai.checks.verificador")
+AUSENTE = "ausente (conta como proposto)"  # CONFRONTA que a regra declara e o Grafo 1 não tem
 
 # Base legal: não é pré-condição do apontamento (decisão do Maestro).
 BASE_LEGAL = frozenset({"Dispositivo", "Interpretacao", "Fonte", "Trecho"})
@@ -95,6 +101,10 @@ class Resultado(_Modelo):
     # Por que o achado não virou apontamento: o elemento ESTRUTURAL (Verificacao, CONFRONTA,
     # EXIGE, TipoItem, TipoDocumento) que não está aprovado. Vazio no apontamento.
     motivos: tuple[str, ...] = ()
+    # Ref de base legal citada que o consultor REJEITOU ("<ref> rejeitado"): não é base nem
+    # proposta, sai das refs do achado e fica só aqui, no rastro da rodada, para quem mantém
+    # a regra corrigir a referência. Não vai ao Apontamento.
+    base_legal_ignorada: tuple[str, ...] = ()
 
 
 class Relatorio(_Modelo):
@@ -137,6 +147,12 @@ async def status_normativo(
     return {ref: item.status or PROPOSTO for ref, item in itens.items()}
 
 
+def _declarados(regra: Regra) -> tuple[str, ...]:
+    """Os TipoDocumento que a regra declara confrontar, como refs."""
+    tipos: tuple[str, ...] = getattr(regra, "confronta", ())
+    return tuple(f"TipoDocumento:{t}" for t in tipos)
+
+
 def _confronta(
     verificacao: Verificacao, regra: Regra, estruturais: list[str]
 ) -> list[tuple[str, str]]:
@@ -149,7 +165,7 @@ def _confronta(
         for r in estruturais
         if r.startswith("TipoDocumento:") and r.partition(":")[2] in existentes
     ]
-    return [(t, existentes.get(t, "ausente")) for t in dict.fromkeys((*declarados, *citados))]
+    return [(t, existentes.get(t, AUSENTE)) for t in dict.fromkeys((*declarados, *citados))]
 
 
 def _motivos(
@@ -163,8 +179,14 @@ def _motivos(
     motivos: list[str] = []
     if verificacao.status != "aprovado":
         motivos.append(f"Verificacao:{verificacao.codigo} {verificacao.status}")
+    for v in achado.vinculos:
+        if v.status != "aprovado":
+            motivos.append(f"{v.relacao} {v.de} -> {v.para} {v.status}")
+    # o status que a regra informa sem dizer de qual vínculo: só quando nada acima o explica
+    explicados = {v.status for v in achado.vinculos} | {s for _, s in vinculos}
+    explicados |= {status.get(r, PROPOSTO) for r in estruturais}
     for s in dict.fromkeys(achado.status_grafo1):
-        if s != "aprovado":
+        if s != "aprovado" and s not in explicados:
             motivos.append(f"vínculo do Grafo 1 usado pela regra {s}")
     for tipo, vinculo in vinculos:
         if vinculo != "aprovado":
@@ -235,7 +257,12 @@ async def rodar(
             alvos.add(achado.alvo)
             achados.append((verificacao, regra, achado))
 
-    citadas = sorted({r for _, _, a in achados for r in refs_normativas(a.citacoes)})
+    # as refs citadas e os TipoDocumento que cada regra declara confrontar (o nó também é
+    # estrutural, mesmo quando o achado não o cita)
+    citadas = sorted(
+        {r for _, _, a in achados for r in refs_normativas(a.citacoes)}
+        | {r for _, regra, _ in achados for r in _declarados(regra)}
+    )
     status = await resolver(leitor, citadas, timeout_s) if citadas else {}
 
     destino: dict[str, list[Resultado]] = {
@@ -243,18 +270,33 @@ async def rodar(
     }  # fmt: skip
     for verificacao, regra, achado in achados:
         normativas = refs_normativas(achado.citacoes)
-        estruturais = [r for r in normativas if r.partition(":")[0] not in BASE_LEGAL]
-        vinculos = _confronta(verificacao, regra, estruturais)
+        citadas_estruturais = [r for r in normativas if r.partition(":")[0] not in BASE_LEGAL]
+        estruturais = list(dict.fromkeys((*citadas_estruturais, *_declarados(regra))))
+        vinculos = _confronta(verificacao, regra, citadas_estruturais)
         estados = [
             verificacao.status,
             *achado.status_grafo1,
+            *(v.status for v in achado.vinculos),
             *(status.get(r, PROPOSTO) for r in estruturais),
             *(s for _, s in vinculos),
         ]
         motivos = _motivos(verificacao, achado, estruturais, status, vinculos)
+        base_citada = [r for r in normativas if r not in citadas_estruturais]
+        ignoradas = tuple(r for r in base_citada if status.get(r) == REJEITADO)
         citada_proposta = tuple(
-            r for r in normativas if r not in estruturais and status.get(r) != "aprovado"
+            r for r in base_citada if status.get(r) not in ("aprovado", REJEITADO)
         )
+        if ignoradas:
+            # decisão humana: rejeitado nunca aparece como base, nem como proposto
+            achado = achado.model_copy(
+                update={"refs": tuple(r for r in achado.refs if r not in ignoradas)}
+            )
+            log.info(
+                "verificador_base_legal_ignorada",
+                verificacao=verificacao.codigo,
+                refs=list(ignoradas),
+                motivo=REJEITADO,
+            )
         sinal: tuple[str, ...]
         if REJEITADO in estados:
             onde, sinal = "rejeitado", (REJEITADO,)
@@ -277,6 +319,7 @@ async def rodar(
                     dict.fromkeys((*verificacao.base_legal_proposta, *citada_proposta))
                 ),
                 motivos=motivos if onde != "apontamento" else (),
+                base_legal_ignorada=tuple(f"{r} {REJEITADO}" for r in ignoradas),
             )
         )
 

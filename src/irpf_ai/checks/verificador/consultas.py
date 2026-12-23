@@ -33,7 +33,8 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo,
     WHERE $ano IS NOT NULL AND (f:Dispositivo OR f:Interpretacao)
       AND coalesce(f.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
-      AND NOT (f.status = 'aprovado' AND r.status = 'aprovado')
+      AND NOT (coalesce(f.status, 'proposto') = 'aprovado'
+               AND coalesce(r.status, 'proposto') = 'aprovado')
       AND coalesce(f.situacao, '') <> 'retirado'
       AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
     RETURN CASE WHEN f:Dispositivo THEN 'Dispositivo:' ELSE 'Interpretacao:' END + f.id AS ref

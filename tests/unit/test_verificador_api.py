@@ -191,7 +191,8 @@ def test_rodar_mostra_a_base_legal_pendente_e_o_motivo_da_sinalizacao(
     e a proposta à parte; o sinalizado diz qual elemento estrutural não está aprovado."""
     pendente = _resultado().model_copy(
         update={"base_legal": (), "base_legal_pendente": True,
-                "base_legal_proposta": ("Dispositivo:lei-x-art-1",)}
+                "base_legal_proposta": ("Dispositivo:lei-x-art-1",),
+                "base_legal_ignorada": ("Dispositivo:lei-y-art-9 rejeitado",)}
     )  # fmt: skip
     sinalizado = _resultado(("proposto",)).model_copy(
         update={"motivos": ("TipoDocumento:TD-ESCRITURA proposto",)}
@@ -207,6 +208,7 @@ def test_rodar_mostra_a_base_legal_pendente_e_o_motivo_da_sinalizacao(
         ["Dispositivo:lei-x-art-1"],
     )
     assert ap["motivos"] == []
+    assert ap["base_legal_ignorada"] == ["Dispositivo:lei-y-art-9 rejeitado"]  # só no rastro
     [si] = corpo["sinalizados"]
     assert si["motivos"] == ["TipoDocumento:TD-ESCRITURA proposto"]
 

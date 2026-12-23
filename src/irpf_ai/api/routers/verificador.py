@@ -79,6 +79,7 @@ class AchadoOut(_Saida):
     valores: list[dict[str, Any]]
     sinalizacoes: list[str]
     motivos: list[str]
+    base_legal_ignorada: list[str]
     versao_regra: str
 
 
@@ -159,6 +160,7 @@ def _achado(r: motor.Resultado) -> AchadoOut:
         valores=[v.model_dump(mode="json") for v in a.valores],
         sinalizacoes=list(r.sinalizacoes),
         motivos=list(r.motivos),
+        base_legal_ignorada=list(r.base_legal_ignorada),
         versao_regra=r.versao_regra,
     )
 

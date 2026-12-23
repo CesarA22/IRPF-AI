@@ -13,16 +13,20 @@ A conferência fica no motor (`checks/verificador/motor.py`), para todas as veri
 
 1. **Elementos estruturais precisam estar aprovados:** `Verificacao`, `CONFRONTA`, `EXIGE`, `TipoItem` e `TipoDocumento`. Se um deles não estiver aprovado, o achado não vira apontamento. Ele vai para `sinalizados` (proposto ou ausente) ou para `rejeitados`, e `Resultado.motivos` diz qual elemento e em que status. O motor confere:
    - o status da Verificação;
-   - o das refs estruturais que o achado cita, resolvidas em lote (ausente conta como proposto);
+   - o das refs estruturais que o achado cita, e o dos nós `TipoDocumento` que a regra declara confrontar mesmo quando o achado não os cita, tudo resolvido em lote (ausente conta como proposto);
    - o dos `CONFRONTA` da verificação, lidos com ela (`consultas.VERIFICACOES`), em dois casos:
      - os tipos que a regra declara em `confronta: ClassVar[tuple[str, ...]]`, com o vínculo ausente contando como proposto;
      - os tipos que o achado cita, quando a verificação os confronta;
-   - o `status_grafo1` da regra, para os vínculos que só ela conhece (o `EXIGE` dos grupos, em `regras.exigencias`).
+   - os vínculos que só a regra conhece, como o `EXIGE` dos grupos em `regras.exigencias`. Eles chegam em `Achado.vinculos` (relação, pontas e status), e `motivos` nomeia cada um que não está aprovado, por exemplo `EXIGE TipoItem:TI-IMOVEL -> TipoDocumento:TD-MATRICULA proposto`. O `status_grafo1` sem identidade continua valendo no destino, mas só gera o motivo genérico quando nada acima o explica.
 2. **A base legal (`FUNDAMENTA`) não é pré-condição.** Sem vínculo aprovado, o apontamento sai normal, como pendente, divergente ou inconclusivo:
    - `base_legal` fica vazia e `base_legal_pendente = true`;
-   - a base só proposta vai para `base_legal_proposta`, sinalizada e nunca como base aprovada. Ela vem do `FUNDAMENTA` proposto e não rejeitado, ou da ref de Dispositivo, Interpretacao, Fonte ou Trecho citada que não está aprovada.
+   - a base só proposta vai para `base_legal_proposta`, sinalizada e nunca como base aprovada. Ela vem do `FUNDAMENTA` proposto e não rejeitado, ou da ref de Dispositivo, Interpretacao, Fonte ou Trecho citada que está proposta. O status ausente no nó ou no vínculo conta como proposto: a consulta usa `coalesce` dos dois lados, e o NULL não some da lista.
+   - **Base legal rejeitada (confirmação do Maestro na revisão do Lince):** um Dispositivo, Interpretacao, Fonte ou Trecho rejeitado pelo consultor não aparece como base legal de forma alguma. Isso vale mesmo que o próprio achado o cite: ele não entra em `base_legal`, em `base_legal_proposta` nem nas refs gravadas do apontamento. Rejeitado é uma decisão humana, e mostrá-lo como proposto a contradiria.
+     - O apontamento não é bloqueado e mantém as citações dos documentos.
+     - A referência fica só no rastro da rodada: em `Resultado.base_legal_ignorada` (`<ref> rejeitado`) e no log `verificador_base_legal_ignorada`, sem PII. Assim, quem mantém a regra pode corrigir a referência.
+     - Sem outra base aprovada, o apontamento sai com `base_legal_pendente = true`.
 
-Os campos novos vão ao nó `:Apontamento`, à listagem e à API (`AchadoOut`, `ApontamentoOut`). Um nó gravado antes deles é lido como `base_legal_pendente = (base_legal vazia)`. `VERSAO_MOTOR` passa a `verificador-v0.4`.
+Os campos novos vão ao nó `:Apontamento`, à listagem e à API (`AchadoOut`, `ApontamentoOut`). `base_legal_ignorada` fica só no `AchadoOut`, o relatório da rodada, e não vai ao nó. Um nó gravado antes deles é lido como `base_legal_pendente = (base_legal vazia)`. `VERSAO_MOTOR` passa a `verificador-v0.4`.
 
 ## Consequências
 

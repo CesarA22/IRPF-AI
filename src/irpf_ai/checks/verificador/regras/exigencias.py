@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from irpf_ai.checks.verificador.contrato import Achado, StatusGrafo1
+from irpf_ai.checks.verificador.contrato import Achado, StatusGrafo1, Vinculo
 
 Condicoes = Mapping[str, frozenset[str]]
 
@@ -37,6 +37,7 @@ class Grupo:
     de_outro_ano: list[str] = field(default_factory=list)  # ano comprovadamente outro
     sem_ano: list[str] = field(default_factory=list)  # documento sem ano-calendário
     status: set[str] = field(default_factory=set)  # das exigências e tipos do grupo
+    exige: list[tuple[str, str]] = field(default_factory=list)  # (tipo de documento, status)
 
 
 @dataclass
@@ -58,6 +59,7 @@ def agrupar(linhas: Iterable[Any]) -> dict[str, Item]:
         grupo = item.grupos.setdefault(str(r["grupo"]), Grupo(r["condicao"]))
         grupo.tipos.append(str(r["tipo_documento"]))
         grupo.status |= {r["status_e"], r["status_td"]}
+        grupo.exige.append((str(r["tipo_documento"]), str(r["status_e"])))
         for doc in r["documentos"]:
             ano_doc = doc["ano"] if isinstance(doc["ano"], int) else None
             if ano_doc is None:
@@ -80,6 +82,18 @@ def _gatilhos(grupo: Grupo, item: Item, condicoes: Condicoes) -> list[str]:
 
 def _exigido(grupo: Grupo, item: Item, condicoes: Condicoes) -> bool:
     return grupo.condicao is None or bool(_gatilhos(grupo, item, condicoes))
+
+
+def _vinculos(item: Item, grupos: Iterable[Grupo]) -> tuple[Vinculo, ...]:
+    """Os EXIGE dos grupos citados, com as pontas e o status (sem repetição)."""
+    vistos = {
+        (t, s if s in ("aprovado", "rejeitado") else "proposto") for g in grupos for t, s in g.exige
+    }
+    return tuple(
+        Vinculo(relacao="EXIGE", de=f"TipoItem:{item.tipo_item}", para=f"TipoDocumento:{t}",
+                status=s)  # type: ignore[arg-type]
+        for t, s in sorted(vistos)
+    )  # fmt: skip
 
 
 def _status(status: set[str]) -> tuple[StatusGrafo1, ...]:
@@ -130,6 +144,7 @@ def achado(verificacao: str, item_id: str, item: Item, condicoes: Condicoes) -> 
         "documentos": tuple(documentos),
         "refs": refs,
         "status_grafo1": _status(status),
+        "vinculos": _vinculos(item, (g for _, g in citados)),
     }
     if faltam:
         partes = []

@@ -478,7 +478,8 @@ async def test_fundamenta_so_proposto_vai_para_a_proposta_e_nunca_para_a_base(
     cliente: GraphClient, dossie: str
 ) -> None:
     marca = uuid.uuid4().hex[:8]
-    ids = {k: f"teste-ap-{marca}-{k}" for k in ("ok", "vinculo", "no", "rejeitado")}
+    ids = {k: f"teste-ap-{marca}-{k}"
+           for k in ("ok", "vinculo", "no", "rejeitado", "sem_vinculo", "sem_no", "sem_ambos")}  # fmt: skip
     await cliente.write(
         "CREATE (v:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
         " tipo: 'completude', status: 'aprovado'}),"
@@ -489,14 +490,22 @@ async def test_fundamenta_so_proposto_vai_para_a_proposta_e_nunca_para_a_base(
         " (:Dispositivo:Normativo:TesteApontamentos {id: $no, status: 'proposto'})"
         "   -[:FUNDAMENTA {status: 'aprovado'}]->(v),"
         " (:Dispositivo:Normativo:TesteApontamentos {id: $rejeitado, status: 'rejeitado'})"
-        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v)",
+        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+        # Lince (#185, 3): status ausente conta como proposto, nunca some pela comparação nula
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $sem_vinculo, status: 'aprovado'})"
+        "   -[:FUNDAMENTA]->(v),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $sem_no})"
+        "   -[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $sem_ambos})-[:FUNDAMENTA]->(v)",
         ids,
     )
     relatorio = await rodar(cliente, dossie, regras={"V97": _SemNormativo()})
     v97 = next(v for v in relatorio.verificacoes if v.codigo == "V97")
     assert v97.base_legal == (f"Dispositivo:{ids['ok']}",)
     assert v97.base_legal_proposta == tuple(
-        sorted(f"Dispositivo:{ids[k]}" for k in ("vinculo", "no"))
+        sorted(
+            f"Dispositivo:{ids[k]}" for k in ("vinculo", "no", "sem_vinculo", "sem_no", "sem_ambos")
+        )
     )  # o rejeitado não aparece
 
 
@@ -549,3 +558,37 @@ async def test_motor_le_o_confronta_e_o_vinculo_proposto_sinaliza(
     assert relatorio.apontamentos == ()
     [s] = relatorio.sinalizados
     assert f"CONFRONTA V97 -> TipoDocumento:{tipo} proposto" in s.motivos
+
+
+async def test_base_legal_rejeitada_citada_nao_e_gravada_nem_listada(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """Decisão do Maestro (#185, ADR 0012): o Dispositivo rejeitado que o achado cita não vai
+    à base, à proposta nem às refs gravadas; o apontamento sai com o documento do dossiê e a
+    base pendente, e a referência fica só em base_legal_ignorada (rastro da rodada)."""
+    rejeitado = f"teste-ap-{uuid.uuid4().hex[:8]}-rejeitado"
+    await cliente.write(
+        "CREATE (:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+        " tipo: 'completude', status: 'aprovado'}),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $id, status: 'rejeitado'})",
+        {"id": rejeitado},
+    )
+
+    class _CitaORejeitado(_SemNormativo):
+        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+            [a] = await super().avaliar(leitor, dossie)
+            return [a.model_copy(update={"refs": (f"Dispositivo:{rejeitado}",),
+                                         "documentos": (f"Documento:{HASH_DO_DOSSIE}",)})]  # fmt: skip
+
+    relatorio = await rodar(cliente, dossie, regras={"V97": _CitaORejeitado()})
+    [r] = relatorio.apontamentos  # não bloqueia
+    assert r.base_legal_ignorada == (f"Dispositivo:{rejeitado} rejeitado",)
+    await gravar(cliente, relatorio)
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert f"Dispositivo:{rejeitado}" not in ap["refs"]
+    assert ap["documentos"] == [HASH_DO_DOSSIE]
+    assert (ap["base_legal"], ap["base_legal_pendente"], ap["base_legal_proposta"]) == (
+        [],
+        True,
+        [],
+    )

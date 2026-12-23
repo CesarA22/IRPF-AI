@@ -57,6 +57,16 @@ class ValorComparado(_Modelo):
         return abs(self.diferenca) <= self.tolerancia
 
 
+class Vinculo(_Modelo):
+    """Uma relação do Grafo 1 que a regra usou (ex.: o EXIGE de um grupo), com as pontas e o
+    status: o motor a usa no destino e a nomeia em `motivos` quando não está aprovada."""
+
+    relacao: str = Field(pattern=r"^[A-Z][A-Z_]+$")  # EXIGE, CONFRONTA...
+    de: str = Field(pattern=REF)
+    para: str = Field(pattern=REF)
+    status: StatusGrafo1
+
+
 class Achado(_Modelo):
     """O que a regra achou sobre UM objeto (`alvo`) de um dossiê. Um achado por objeto: o
     motor recusa dois achados da mesma verificação para o mesmo alvo."""
@@ -70,6 +80,7 @@ class Achado(_Modelo):
     refs: tuple[str, ...] = ()  # tudo o que foi citado (TipoDocumento esperado, TipoItem...)
     valores: tuple[ValorComparado, ...] = ()
     status_grafo1: tuple[StatusGrafo1, ...] = ()  # dos elementos do Grafo 1 que a regra usou
+    vinculos: tuple[Vinculo, ...] = ()  # as relações usadas, com pontas e status (motivos)
 
     @property
     def citacoes(self) -> tuple[str, ...]:
