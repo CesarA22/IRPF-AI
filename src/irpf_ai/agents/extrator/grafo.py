@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any, LiteralString
@@ -52,6 +52,14 @@ PESSOAS: dict[str, tuple[str, ...]] = {
     "TD-RELACAO-DARFS": ("contribuinte",),
 }
 FONTE_DADO_ECAC = "ecac"  # o "esperado" das consultas do e-CAC (#132), para o Verificador
+# Tipos cujo fato é do beneficiário conferido nos membros (#132): o fato fica ligado a ele por
+# (FatoFiscal)-[:BENEFICIARIO]->(PessoaFisica), a mesma direção do #11, para o Verificador
+# separar o rendimento do titular e o de cada dependente. O DARF (contribuinte) fica de fora.
+BENEFICIARIO_DO_FATO: dict[str, str] = {
+    "TD-INFORME-RENDIMENTOS-PJ": "beneficiario",
+    "TD-INFORME-FINANCEIRO": "beneficiario",
+    "TD-RELATORIO-FONTES-PAGADORAS": "beneficiario",
+}
 
 
 # O documento já foi lido por outra carga especializada (a declaração, #113, ou uma leitura
@@ -156,6 +164,8 @@ class FatosMapeados:
     tipo_extraido: str | None  # None: o Extrator não reconheceu o layout
     versao_carga: str
     itens: tuple[str, ...] = ()  # ItemPatrimonial casados com saldos (pontas externas)
+    # {fato, pseudonimo}: o beneficiário conferido nos membros (só liga a membro do dossiê)
+    beneficiarios: list[dict[str, str]] = field(default_factory=list)
 
 
 def _pseudonimo(valor: object) -> str | None:
@@ -316,6 +326,7 @@ def mapear(
     nos: list[No] = []
     rels: list[Rel] = []
     contrapartes: list[dict[str, str]] = []
+    beneficiarios: list[dict[str, str]] = []
     casados: list[str] = []
     divergente = divergencia_periodo(ext, membros) if ext.status == "ok" else None
     if (
@@ -338,6 +349,14 @@ def mapear(
             ]
             if cnpj:
                 contrapartes.append({"fato": str(no.chave), "cnpj": cnpj})
+        campo = BENEFICIARIO_DO_FATO.get(str(ext.tipo_codigo))
+        beneficiario = _pseudonimo(ext.valor(campo)) if campo else None
+        if beneficiario is not None and beneficiario in membros.pseudonimos:
+            beneficiarios = [
+                {"fato": str(n.chave), "pseudonimo": beneficiario}
+                for n in nos
+                if n.label == "FatoFiscal"
+            ]
         for s in saldos(ext, itens):
             no = _saldo(ext, s, base, documento, membros)
             nos.append(no)
@@ -351,6 +370,7 @@ def mapear(
             rels.append(Rel("REFERE_SE_A", ("Documento", documento), ("ItemPatrimonial", item)))
     conteudo: list[Any] = [[n.chave, dict(n.props)] for n in nos]
     conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
+    conteudo += [["BENEFICIARIO", b["fato"], b["pseudonimo"]] for b in beneficiarios]
     conteudo += [ext.tipo_codigo, ext.status, ext.motivos, ext.metodo]
     versao = _versao(conteudo)
     documento_props: dict[str, Any] = {
@@ -370,6 +390,7 @@ def mapear(
         nos=nos,
         rels=rels,
         contrapartes=contrapartes,
+        beneficiarios=beneficiarios,
         documento_props=documento_props,
         tipo_extraido=ext.tipo_codigo,
         versao_carga=versao,
@@ -454,6 +475,20 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
                 "MATCH (p:PessoaJuridica {cnpj: l.cnpj}) "
                 "MERGE (f)-[r:CONTRAPARTE {carga: $dono}]->(p) SET r.versao_carga = $versao_carga",
                 {"linhas": m.contrapartes, "dono": DONO},
+            )
+        )
+        # O beneficiário só liga a quem é titular ou dependente DESTE dossiê, com a regra de
+        # dono do `comandos_merge`: o BENEFICIARIO de outra carga entre as mesmas pontas
+        # prevalece. A varredura de baixo apaga o vínculo de uma versão anterior.
+        comandos.append(
+            Comando(
+                "UNWIND $linhas AS l MATCH (f:FatoFiscal {id: l.fato}) "
+                "MATCH (p:PessoaFisica {id_pseudonimo: l.pseudonimo})"
+                "-[:TITULAR_DE|DEPENDENTE_EM]->(:Dossie {id: $dossie}) "
+                "WHERE NOT EXISTS { (f)-[x:BENEFICIARIO]->(p) WHERE coalesce(x.carga, '') <> $dono } "
+                "MERGE (f)-[r:BENEFICIARIO {carga: $dono}]->(p) "
+                "SET r.versao_carga = $versao_carga",
+                {"linhas": m.beneficiarios, "dono": DONO, "dossie": m.dossie},
             )
         )
     ids = {**escopo, "ids": [n.chave for n in m.nos]}
