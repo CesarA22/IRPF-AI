@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-dc870e806456
+versao_carga: sint-c98701385658
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
@@ -81,11 +81,6 @@ supressoes:
   alvo: ItemPatrimonial:SINT-CT-002/holding-cayman
   documento_tipo: TD-DEMONSTRACOES-CONTROLADA
   nota: controlada no exterior sem demonstrações de 2026
-- dossie: SINT-CT-002
-  verificacao: V02
-  alvo: FatoFiscal:SINT-CT-002/fato/lucros-cayman
-  documento_tipo: TD-DEMONSTRACOES-CONTROLADA
-  nota: lucro da controlada sem demonstrações
 - dossie: SINT-CT-003
   verificacao: V02
   alvo: ItemPatrimonial:SINT-CT-003/financiamento-casa
@@ -169,6 +164,13 @@ divergencias:
   declarado: 198500.0
   no_documento: 201340.0
 outros:
+- dossie: SINT-CT-002
+  verificacao: null
+  alvo: FatoFiscal:SINT-CT-002/fato/lucros-cayman
+  documento_tipo: TD-DEMONSTRACOES-CONTROLADA
+  nota: sem verificação de fato que confronte as demonstrações; a causa é medida no item holding-cayman
+    (V02)
+  medido: false
 - dossie: SINT-CT-006
   verificacao: V15
   alvo: Dossie:SINT-CT-006

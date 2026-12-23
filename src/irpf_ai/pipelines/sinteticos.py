@@ -57,11 +57,18 @@ class DocSpec(_Modelo):
     suprimido: bool = False
     verificacao: str | None = None
     nota: str | None = None
+    # Supressão fora do gabarito MEDIDO (vai para "outros", sem verificação): quando nenhuma
+    # verificação aponta o alvo e a causa já é medida em outro lugar (integridade do gabarito).
+    medido: bool = True
 
     @model_validator(mode="after")
     def _suprimido_tem_gabarito(self) -> DocSpec:
-        if self.suprimido and not (self.verificacao and self.nota):
-            raise ValueError(f"{self.tipo}: documento suprimido precisa de verificacao e nota")
+        if self.suprimido and not self.nota:
+            raise ValueError(f"{self.tipo}: documento suprimido precisa de nota")
+        if self.suprimido and self.medido and not self.verificacao:
+            raise ValueError(f"{self.tipo}: supressão medida precisa de verificacao")
+        if not self.medido and (not self.suprimido or self.verificacao):
+            raise ValueError(f"{self.tipo}: medido=false é só para supressão sem verificacao")
         return self
 
 
@@ -331,15 +338,17 @@ class _Gerador:
         """Cria o Documento, ou registra a supressão no gabarito. Devolve o hash, se criado."""
         alvo_ref = f"{alvo[0]}:{alvo[1]}"
         if doc.suprimido:
-            self.supressoes.append(
-                {
-                    "dossie": _did(d),
-                    "verificacao": doc.verificacao,
-                    "alvo": alvo_ref,
-                    "documento_tipo": doc.tipo,
-                    "nota": doc.nota,
-                }
-            )
+            entrada = {
+                "dossie": _did(d),
+                "verificacao": doc.verificacao,
+                "alvo": alvo_ref,
+                "documento_tipo": doc.tipo,
+                "nota": doc.nota,
+            }
+            if doc.medido:
+                self.supressoes.append(entrada)
+            else:  # fica registrada, mas nenhuma verificação a mede
+                self.outros.append({**entrada, "medido": False})
             return None
         h = hash_documento(_did(d), chave_alvo, doc.tipo)
         div = next(
