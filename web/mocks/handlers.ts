@@ -41,7 +41,8 @@ function booleano(valor: unknown, padrao: boolean): boolean | undefined {
   if (typeof valor === "boolean") return valor;
   if (valor === 0 || valor === 1) return valor === 1;
   if (typeof valor !== "string") return undefined;
-  const texto = valor.trim().toLowerCase();
+  // Sem tirar espaços: para a API, " true " não é booleano.
+  const texto = valor.toLowerCase();
   return TEXTOS_DE_VERDADEIRO.has(texto) ? true : TEXTOS_DE_FALSO.has(texto) ? false : undefined;
 }
 
@@ -81,7 +82,8 @@ export function criarHandlers({
   intervaloDoChatMs = 0,
 }: Opcoes = {}): RequestHandler[] {
   let falhasDeLogin = 0;
-  let proximoIdDeMensagem = 900_001;
+  // Acima do id de qualquer mensagem de exemplo: a mensagem nova é sempre a de maior id.
+  let proximoIdDeMensagem = 9_000_000_001;
   /** Conversas criadas ou que ganharam turno nesta instância. As demais saem de `dados.ts`. */
   const alteradas = new Map<string, Conversa>();
   const turnos = new Map<string, Turno>();
@@ -134,7 +136,20 @@ export function criarHandlers({
     return [...daqui, ...dasSementes].sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
   }
 
-  /** Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. */
+  /** O turno inicial da conversa: o da pergunta de menor id, como na API. */
+  function turnoInicial(conversa: Conversa): string | undefined {
+    let primeira: Mensagem | undefined;
+    for (const m of conversa.mensagens) {
+      if (m.papel === "user" && (primeira === undefined || m.id < primeira.id)) primeira = m;
+    }
+    return primeira?.turno_id;
+  }
+
+  /**
+   * Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. Como
+   * na API, cada mensagem mantém o id com que nasceu e a conversa é lida pela ordem do id: o turno
+   * retomado depois de outra pergunta não muda de lugar, e a resposta dele entra no fim.
+   */
   function gravarTurno(conversa: Conversa, turnoId: string, turno: Turno): void {
     const instante = agora().toISOString();
     const anteriores = conversa.mensagens.filter((m) => m.turno_id === turnoId);
@@ -152,7 +167,7 @@ export function criarHandlers({
     if (turno.resultado) {
       doTurno.push({
         ...base,
-        id: proximoIdDeMensagem++,
+        id: anteriores.find((m) => m.papel === "assistant")?.id ?? proximoIdDeMensagem++,
         papel: "assistant",
         conteudo: turno.resultado.answer,
         afirmacoes: turno.resultado.claims,
@@ -166,7 +181,7 @@ export function criarHandlers({
     conversa.mensagens = [
       ...conversa.mensagens.filter((m) => m.turno_id !== turnoId),
       ...doTurno.map(comoNaApi),
-    ];
+    ].sort((a, b) => a.id - b.id);
   }
 
   const semSessao = (cookies: Record<string, string>) =>
@@ -290,8 +305,7 @@ export function criarHandlers({
       }
       // O id do cliente que já existe só vale como reenvio da primeira pergunta dela.
       if (comIdDoCliente && conversa !== null) {
-        const inicial = conversa.mensagens.find((m) => m.papel === "user")?.turno_id;
-        if (inicial !== turnoId) {
+        if (turnoInicial(conversa) !== turnoId) {
           return erro(409, "conversa_existente", "Esta conversa já existe: gere outro id para começar.");
         }
       }

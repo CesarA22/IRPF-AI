@@ -106,6 +106,18 @@ export interface OpcoesDoConversador {
 }
 
 /** A falha aparece no console como qualquer exceção, sem interromper quem a encontrou. */
+/**
+ * O id da conversa que o turno está criando, enquanto ele ainda pode ser o dela. Recusado pela API
+ * (`conversa_existente`, ou `turno_divergente` na primeira pergunta), o id é de uma conversa que
+ * não é a desta pergunta: ela não aparece lá nem entra no cache de lá, e a nova tentativa sorteia
+ * outro.
+ */
+function conversaQueCria({ turno, conversaNova }: Registro): string | null {
+  if (turno.conversaId !== null || conversaNova === null) return null;
+  const recusada = turno.fase === "erro" && (pedeOutraConversa(turno.erro) || pedeOutroTurnoId(turno.erro));
+  return recusada ? null : conversaNova;
+}
+
 function relancarDepois(falha: unknown): void {
   queueMicrotask(() => {
     throw falha;
@@ -169,7 +181,8 @@ export class Conversador {
    * O turno local da conversa: em andamento, ou parado em erro ou interrupção. Vale também para
    * a conversa que o turno está criando e a API ainda não confirmou a ele: se o primeiro pedido
    * chegou lá e a resposta se perdeu, a conversa existe, e quem a abre pela lista encontra a
-   * primeira pergunta como ela está aqui.
+   * primeira pergunta como ela está aqui. Não vale para o id que a API recusou: essa conversa é
+   * outra.
    */
   daConversa(conversaId: string): Turno | null {
     return this.registroDaConversa(conversaId)?.turno ?? null;
@@ -267,7 +280,7 @@ export class Conversador {
   /** A conversa do registro é a que a API confirmou ao turno ou, antes disso, a que ele cria. */
   private registroDaConversa(conversaId: string): Registro | undefined {
     for (const registro of this.registros.values()) {
-      if ((registro.turno.conversaId ?? registro.conversaNova) === conversaId) return registro;
+      if ((registro.turno.conversaId ?? conversaQueCria(registro)) === conversaId) return registro;
     }
     return undefined;
   }
@@ -275,13 +288,14 @@ export class Conversador {
   /** O turno parado sai daqui, e a pergunta dele fica na conversa do cache, como parou. */
   private darLugar(parado: Registro): void {
     const { turno, conversaNova } = parado;
+    const criando = conversaQueCria(parado);
     if (turno.conversaId !== null) {
       gravarTurno(this.queryClient, turno, { nova: conversaNova !== null });
-    } else if (conversaNova !== null) {
+    } else if (criando !== null) {
       // A API não confirmou a conversa a este turno. A pergunta entra na conversa só se ela já
       // está no cache (alguém a abriu pela lista): não cabe criar aqui a entrada de uma conversa
       // que pode nem existir.
-      gravarTurno(this.queryClient, { ...turno, conversaId: conversaNova });
+      gravarTurno(this.queryClient, { ...turno, conversaId: criando });
     }
     this.registros.delete(turno.turnoId);
   }

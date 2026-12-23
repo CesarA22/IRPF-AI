@@ -196,7 +196,9 @@ e2e/                   Playwright: fluxos e capturas
       nesse meio-tempo encontra a primeira pergunta como ela está nesta aba (em andamento, ou
       parada com a nova tentativa), e vale a regra de um turno por conversa. Com 409
       `conversa_existente`, ou quando a nova tentativa troca o `turno_id`, o id da conversa
-      também é trocado.
+      também é trocado. O id recusado deixa de valer na hora: ele é de outra conversa, e a
+      pergunta recusada não aparece nela nem entra no cache dela; fica na tela inicial, com a
+      nova tentativa.
     - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
       cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
     - **A resposta que a API guardou vale mais que o turno parado.** Se a conversa relida já traz a

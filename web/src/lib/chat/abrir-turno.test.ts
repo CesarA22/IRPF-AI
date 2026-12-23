@@ -789,6 +789,61 @@ describe("o mock do chat: conversa com o id gerado pelo cliente (#141)", () => {
     expect(await mensagensDoTurno(ID_DEMO, TURNO)).toEqual([]);
   });
 
+  it("o turno inicial retomado depois de outra pergunta continua sendo o inicial", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+    definirCsrf(CSRF_MOCK);
+    const antes = await total();
+    // A primeira pergunta cria a conversa e fica interrompida.
+    const controle = new AbortController();
+    const primeiro = await abrirTurno({ ...pedido, signal: controle.signal });
+    controle.abort();
+    await expect(todos(primeiro.eventos)).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(async () =>
+      expect(await mensagensDoTurno(NOVA, TURNO)).toEqual(["user:interrompida:null"]),
+    );
+    // Outra aba pergunta na mesma conversa e é respondida. Depois a primeira é retomada.
+    const outra = { pergunta: "Quais tipos de passivo existem?", conversaId: NOVA, turnoId: OUTRO_TURNO };
+    expect((await todos((await abrirTurno(outra)).eventos)).at(-1)?.type).toBe("done");
+    expect((await todos((await abrirTurno(pedido)).eventos)).at(-1)?.type).toBe("done");
+
+    // Como na API, as mensagens saem pela ordem do id: a pergunta retomada não muda de lugar.
+    const { mensagens } = await api<Conversa>(`/v1/conversas/${NOVA}`);
+    expect(mensagens.map((m) => `${m.papel}:${m.turno_id === TURNO ? "primeira" : "outra"}`)).toEqual([
+      "user:primeira",
+      "user:outra",
+      "assistant:outra",
+      "assistant:primeira",
+    ]);
+    expect(mensagens.map((m) => m.id)).toEqual([...mensagens.map((m) => m.id)].sort((a, b) => a - b));
+
+    // A primeira pergunta segue sendo o turno inicial: o reenvio dela reemite, na mesma conversa.
+    const reenvio = await abrirTurno(pedido);
+    expect(reenvio.conversaId).toBe(NOVA);
+    expect((await todos(reenvio.eventos)).map((e) => e.type)).toEqual([
+      "citations",
+      "verification",
+      "token",
+      "done",
+    ]);
+    // A outra pergunta nunca foi o turno inicial.
+    await expect(abrirTurno({ ...outra, novaConversa: true })).rejects.toMatchObject({
+      status: 409,
+      codigo: "conversa_existente",
+    });
+    expect(await total()).toBe(antes + 1);
+  });
+
+  it("a pergunta nova em uma conversa de exemplo entra depois das que já estavam nela", async () => {
+    definirCsrf(CSRF_MOCK);
+    const antes = (await api<Conversa>(`/v1/conversas/${ID_DEMO}`)).mensagens.map((m) => m.id);
+    await todos(
+      (await abrirTurno({ pergunta: PERGUNTA, conversaId: ID_DEMO, turnoId: OUTRO_TURNO })).eventos,
+    );
+    const depois = (await api<Conversa>(`/v1/conversas/${ID_DEMO}`)).mensagens;
+    expect(depois.map((m) => m.id).slice(0, antes.length)).toEqual(antes);
+    expect(depois.slice(antes.length).map((m) => m.turno_id)).toEqual([OUTRO_TURNO, OUTRO_TURNO]);
+  });
+
   it("o mesmo turno inicial com outra pergunta dá 409 turno_divergente", async () => {
     definirCsrf(CSRF_MOCK);
     await todos((await abrirTurno(pedido)).eventos);
@@ -812,6 +867,9 @@ describe("o mock do chat: conversa com o id gerado pelo cliente (#141)", () => {
     expect(await enviar({ question: PERGUNTA, nova_conversa: true, turno_id: TURNO })).toBe(422);
     expect(await enviar({ question: PERGUNTA, nova_conversa: "sim", ...ids })).toBe(422);
     expect(await enviar({ question: PERGUNTA, nova_conversa: null, ...ids })).toBe(422);
+    // Texto com espaço em volta não é booleano para a API.
+    expect(await enviar({ question: PERGUNTA, nova_conversa: " true ", ...ids })).toBe(422);
+    expect(await enviar({ question: PERGUNTA, nova_conversa: "TRUE ", ...ids })).toBe(422);
     // O booleano é lido como na API: "false" e 0 valem como falso, e o id desconhecido dá 404.
     expect(await enviar({ question: PERGUNTA, nova_conversa: "false", ...ids })).toBe(404);
     expect(await enviar({ question: PERGUNTA, nova_conversa: 0, ...ids })).toBe(404);

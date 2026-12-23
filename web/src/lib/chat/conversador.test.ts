@@ -396,6 +396,49 @@ describe("Conversador: erros", () => {
     expect(pedidos[1]?.conversa).not.toBe(pedidos[0]?.conversa);
     expect(await naApi(pedidos[1]?.conversa ?? "", id)).toEqual(["user:respondida", "assistant"]);
   });
+
+  it("conversa_existente: a pergunta recusada não fica ligada à conversa que já tinha aquele id", async () => {
+    // Por azar, o sorteio cai no id de uma conversa que já existe. O primeiro sorteio é o do turno.
+    const sorteio = vi.spyOn(crypto, "randomUUID");
+    sorteio.mockImplementationOnce(() => "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9");
+    sorteio.mockImplementationOnce(() => ID_DEMO as ReturnType<typeof crypto.randomUUID>);
+    const pedidos = pedidosDoChat();
+    const { conversador, queryClient } = montar();
+    const id = conversador.enviar("Quais tipos de passivo existem?", null) ?? "";
+    sorteio.mockRestore();
+    await naFase(conversador, id, "erro");
+    expect(pedidos[0]).toMatchObject({ conversa: ID_DEMO, turno: id, nova: true });
+    expect(conversador.turno(id)).toMatchObject({ conversaId: null, erro: { codigo: "conversa_existente" } });
+
+    // Quem abre a conversa que já existia não encontra nela a pergunta recusada.
+    expect(conversador.daConversa(ID_DEMO)).toBeNull();
+    // E a pergunta seguinte nessa conversa não leva a recusada para o cache dela.
+    await carregarConversa(queryClient, ID_DEMO);
+    const seguinte = conversador.enviar(PERGUNTA, ID_DEMO) ?? "";
+    await sair(conversador, seguinte);
+    const noCache = queryClient.getQueryData<Conversa>(chaves.conversa(ID_DEMO))?.mensagens ?? [];
+    expect(noCache.some((m) => m.turno_id === id)).toBe(false);
+    expect(await naApi(ID_DEMO, id)).toEqual([]);
+
+    // A pergunta recusada continua na tela inicial, e a nova tentativa vai com outro id de conversa.
+    expect(conversador.turno(id)?.fase).toBe("erro");
+    expect(conversador.tentarDeNovo(id)).toBe(id);
+    await sair(conversador, id);
+    const ultimo = pedidos.at(-1);
+    expect(ultimo).toMatchObject({ turno: id, nova: true });
+    expect(ultimo?.conversa).not.toBe(ID_DEMO);
+    expect(await naApi(ultimo?.conversa ?? "", id)).toEqual(["user:respondida", "assistant"]);
+  });
+
+  it("turno_divergente na primeira pergunta: o id recusado também deixa de valer para a conversa", async () => {
+    servidor.use(http.post("*/v1/chat", recusa(409, "turno_divergente"), { once: true }));
+    const pedidos = pedidosDoChat();
+    const { conversador } = montar();
+    const id = conversador.enviar(PERGUNTA, null) ?? "";
+    await naFase(conversador, id, "erro");
+    expect(conversador.daConversa(pedidos[0]?.conversa ?? "")).toBeNull();
+    expect(conversador.turno(id)?.fase).toBe("erro");
+  });
 });
 
 describe("Conversador: retomada sem duplicar", () => {
