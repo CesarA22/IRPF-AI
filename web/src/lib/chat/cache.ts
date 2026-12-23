@@ -13,12 +13,15 @@ import {
 } from "@tanstack/react-query";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas, TituloOrigem } from "@/lib/api/tipos";
-import { mensagensVisiveis, type Turno } from "./turno";
+import { emAndamento, mensagensVisiveis, type Turno } from "./turno";
 
 type Listas = InfiniteData<PaginaConversas, string | null>;
 
 /** Todas as listas de conversas: ativas e arquivadas. */
 const LISTAS = { queryKey: ["conversas"] } as const;
+
+/** O título da conversa que acabou de nascer, até o primeiro título da API chegar. */
+export const TITULO_DA_CONVERSA_NOVA = "Nova conversa";
 
 /** O que `subirNaLista` fez em uma lista: como ela era e como ficou. */
 interface Subida {
@@ -41,16 +44,21 @@ function comItens(
  * Turno novo em uma conversa que já existe: ela sobe ao topo da lista em que está, com a data
  * nova (é o que a API faz ao abrir o turno). Devolve a foto das listas, para `restaurarListas`
  * desfazer se a API recusar o pedido.
+ *
+ * `vida`, aqui e nas outras funções que esperam alguma coisa: o sinal de quem pediu. Se ele for
+ * abortado durante a espera (a aba saiu da sessão), nada mais é gravado nem relido.
  */
 export async function subirNaLista(
   queryClient: QueryClient,
   conversaId: string,
   agora: string,
+  vida?: AbortSignal,
 ): Promise<FotoDasListas> {
   // Uma leitura em curso traria a ordem antiga e sobrescreveria a mudança. A lista que ainda está
   // na primeira carga segue: cancelada, ficaria sem dados até o fim do turno.
   await queryClient.cancelQueries({ ...LISTAS, predicate: (query) => query.state.data !== undefined });
   const foto: FotoDasListas = [];
+  if (vida?.aborted) return foto;
   for (const [chave, antes] of queryClient.getQueriesData<Listas>(LISTAS)) {
     const conversa = antes?.pages.flatMap((pagina) => pagina.itens).find((c) => c.id === conversaId);
     if (!antes || !conversa) continue;
@@ -88,15 +96,29 @@ function tirarASubida(queryClient: QueryClient, { chave, antes, depois }: Subida
   return true;
 }
 
-/** Chama `depois` quando a leitura em curso da consulta terminar: bem, com erro ou cancelada. */
-function aoFimDaLeitura(queryClient: QueryClient, consulta: Query, depois: () => void): void {
-  const largar = queryClient.getQueryCache().subscribe((evento) => {
+/**
+ * Chama `depois` quando a leitura em curso da consulta terminar: bem, com erro ou cancelada. Se
+ * `vida` for abortado antes disso, desiste: a leitura segue, e `depois` não é chamado.
+ */
+function aoFimDaLeitura(
+  queryClient: QueryClient,
+  consulta: Query,
+  depois: () => void,
+  vida?: AbortSignal,
+): void {
+  if (vida?.aborted) return;
+  const parar = queryClient.getQueryCache().subscribe((evento) => {
     if (evento.query !== consulta) return;
     if (evento.type === "removed") return largar();
     if (consulta.state.fetchStatus !== "idle") return;
     largar();
     depois();
   });
+  const largar = () => {
+    parar();
+    vida?.removeEventListener("abort", largar);
+  };
+  vida?.addEventListener("abort", largar, { once: true });
 }
 
 /**
@@ -109,7 +131,8 @@ function aoFimDaLeitura(queryClient: QueryClient, consulta: Query, depois: () =>
  *   da página seguinte começou com a ordem que a subida deixou e, ao terminar, grava essa ordem de
  *   novo, com a página nova no fim. Reler antes disso cancelaria a leitura, e a página se perderia.
  */
-export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas): void {
+export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas, vida?: AbortSignal): void {
+  if (vida?.aborted) return;
   for (const subida of foto) {
     const consulta = queryClient.getQueryCache().find({ queryKey: subida.chave, exact: true });
     if (!consulta) continue;
@@ -119,10 +142,15 @@ export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas): 
       if (!desfeita) reler();
       continue;
     }
-    aoFimDaLeitura(queryClient, consulta, () => {
-      tirarASubida(queryClient, subida);
-      if (!desfeita) reler();
-    });
+    aoFimDaLeitura(
+      queryClient,
+      consulta,
+      () => {
+        tirarASubida(queryClient, subida);
+        if (!desfeita) reler();
+      },
+      vida,
+    );
   }
 }
 
@@ -158,21 +186,23 @@ export function aplicarTitulo(
 }
 
 /**
- * Põe o turno respondido na conversa do cache, no lugar do que ela já tinha do mesmo `turno_id`.
- * Para uma conversa nova, cria a entrada. Devolve false quando não havia onde gravar (conversa
- * antiga que não está no cache): aí só a releitura mostra o turno.
+ * Põe o turno encerrado na conversa do cache, no lugar do que ela já tinha do mesmo `turno_id`:
+ * a pergunta e a resposta do turno respondido, ou só a pergunta, com o estado dela, do turno que
+ * parou em erro ou interrupção. O turno parado nunca apaga a resposta que a conversa já tem dele
+ * (a API o terminou sem esta aba ver). Para uma conversa nova, cria a entrada. Devolve false quando
+ * não havia onde gravar (conversa antiga que não está no cache): aí só a releitura mostra o turno.
  *
  * A pergunta que entra é a que a API guardou, se a conversa já a tinha. Senão, é a do turno, com
  * cada CPF oculto. A pergunta como foi escrita nunca chega ao cache.
  */
 export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = false } = {}): boolean {
   const { conversaId } = turno;
-  if (conversaId === null || turno.fase !== "respondida") return false;
+  if (conversaId === null || emAndamento(turno)) return false;
   const atual = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
   if (!atual && !nova) return false;
   const base: Conversa = atual ?? {
     id: conversaId,
-    titulo: turno.titulo?.texto ?? "Nova conversa",
+    titulo: turno.titulo?.texto ?? TITULO_DA_CONVERSA_NOVA,
     titulo_origem: turno.titulo && !turno.titulo.provisorio ? "automatico" : "provisorio",
     arquivada: false,
     compartilhada: false,
@@ -187,4 +217,80 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
     mensagens: mensagensVisiveis(base.mensagens, turno),
   });
   return true;
+}
+
+/**
+ * Põe no cache a conversa como a API acabou de devolvê-la, quando esta aba deixa de acompanhar o
+ * turno `turnoParado`. O que a API guardou do turno vale inteiro: se ela já tinha a resposta, a
+ * resposta fica. Só a pergunta que a API ainda dá como pendente aparece como interrompida, porque
+ * ninguém aqui espera mais por ela. A conversa que não está no cache segue fora dele.
+ */
+export function gravarLeitura(queryClient: QueryClient, lida: Conversa, turnoParado: string): void {
+  queryClient.setQueryData<Conversa>(chaves.conversa(lida.id), (atual) => {
+    if (!atual) return atual;
+    const mensagens = lida.mensagens.map((mensagem) =>
+      mensagem.papel === "user" && mensagem.turno_id === turnoParado && mensagem.estado === "pendente"
+        ? { ...mensagem, estado: "interrompida" as const }
+        : mensagem,
+    );
+    return { ...lida, mensagens };
+  });
+}
+
+/**
+ * Marca as listas e a conversa para releitura: a API é a verdade sobre o que o turno deixou.
+ * `conversaJa: false` só marca a conversa, sem reler agora. Logo depois de uma interrupção a API
+ * ainda pode mostrar o turno como pendente, e a leitura imediata traria esse estado de passagem.
+ */
+export function reler(
+  queryClient: QueryClient,
+  conversaId: string | null,
+  { conversaJa = true, vida }: { conversaJa?: boolean; vida?: AbortSignal } = {},
+): void {
+  if (vida?.aborted) return;
+  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
+    // Reler no meio de uma leitura a cancelaria, e a página que ela traz se perderia.
+    const relerLista = () => void queryClient.invalidateQueries({ queryKey: lista.queryKey, exact: true });
+    if (lista.state.fetchStatus === "idle") relerLista();
+    else aoFimDaLeitura(queryClient, lista, relerLista, vida);
+  }
+  if (conversaId === null) return;
+  void queryClient.invalidateQueries({
+    queryKey: chaves.conversa(conversaId),
+    refetchType: conversaJa ? "active" : "none",
+  });
+}
+
+/**
+ * Turnos em que a API gera o título de novo mesmo com um automático no lugar (o assunto pode ter
+ * mudado). Espelha `TURNOS_DE_TITULO` do `chat_service.py`: se mudar lá, muda aqui.
+ */
+const TURNOS_DE_TITULO: ReadonlySet<number> = new Set([1, 3]);
+
+/**
+ * O título da conversa ainda pode mudar por causa deste turno, sem evento: quando o definitivo
+ * não fica pronto até o final, a API o grava depois. Vale para o título provisório, em qualquer
+ * turno, e para o automático nos turnos em que a API o reavalia. O título que a pessoa escreveu
+ * não muda, e o definitivo que chegou neste turno é o que vale.
+ */
+export function tituloPodeChegarDepois(queryClient: QueryClient, turno: Turno): boolean {
+  const { conversaId, turnoId } = turno;
+  if (conversaId === null) return false;
+  if (turno.titulo !== null && !turno.titulo.provisorio) return false;
+  const conversa = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
+  const origens = new Set<TituloOrigem>(
+    queryClient
+      .getQueriesData<Listas>(LISTAS)
+      .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
+      .filter((c) => c.id === conversaId)
+      .map((c) => c.titulo_origem),
+  );
+  if (conversa) origens.add(conversa.titulo_origem);
+  if (origens.has("manual")) return false;
+  if (origens.has("provisorio")) return true;
+  // O número do turno só é conhecido com a conversa no cache.
+  if (!conversa || !origens.has("automatico")) return false;
+  const turnos = [...new Set(conversa.mensagens.filter((m) => m.papel === "user").map((m) => m.turno_id))];
+  const posicao = turnos.indexOf(turnoId);
+  return TURNOS_DE_TITULO.has(posicao === -1 ? turnos.length + 1 : posicao + 1);
 }

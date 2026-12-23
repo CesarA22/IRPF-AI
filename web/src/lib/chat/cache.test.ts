@@ -2,7 +2,15 @@ import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack
 import { describe, expect, it, vi } from "vitest";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
-import { aplicarTitulo, gravarTurno, inserirNaLista, restaurarListas, subirNaLista } from "./cache";
+import {
+  aplicarTitulo,
+  gravarLeitura,
+  gravarTurno,
+  inserirNaLista,
+  reler,
+  restaurarListas,
+  subirNaLista,
+} from "./cache";
 import { CPF_OCULTO } from "./cpf";
 import type { ResultadoDaResposta } from "./eventos";
 import { avancar, mensagensDoTurno, novoTurno } from "./turno";
@@ -366,6 +374,93 @@ describe("restaurarListas com a lista paginada de verdade", () => {
       lista.largar();
     }
   });
+
+  describe("quem pediu saiu (sinal de vida abortado)", () => {
+    it("a subida não grava nada depois da espera pelo cancelamento das leituras", async () => {
+      const lista = listaObservada();
+      try {
+        await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+        const vida = new AbortController();
+        const subida = subirNaLista(lista.cliente, "b", AGORA, vida.signal);
+        vida.abort();
+        expect(await subida).toEqual([]);
+        expect(ids(lista.cliente)).toEqual([["a", "b"]]);
+      } finally {
+        lista.largar();
+      }
+    });
+
+    it("o desfazer que esperava a página em voo desiste: a página chega e nada mais é mexido", async () => {
+      const lista = listaObservada();
+      try {
+        await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+        const vida = new AbortController();
+        const foto = await subirNaLista(lista.cliente, "b", AGORA, vida.signal);
+        lista.leituras.segurar = true;
+        void lista.observador.fetchNextPage();
+        await lista.emVoo();
+        restaurarListas(lista.cliente, foto, vida.signal);
+        const invalidar = vi.spyOn(lista.cliente, "invalidateQueries");
+        const gravar = vi.spyOn(lista.cliente, "setQueryData");
+
+        vida.abort();
+        lista.soltar();
+        await vi.waitFor(() => expect(ids(lista.cliente)).toHaveLength(2));
+        await pausa(20);
+        expect(invalidar).not.toHaveBeenCalled();
+        expect(gravar).not.toHaveBeenCalled();
+        expect(ids(lista.cliente)?.[1]).toEqual(["c", "d"]);
+      } finally {
+        lista.largar();
+      }
+    });
+
+    it("a releitura que esperava a página em voo desiste, e sem o aborto ela acontece", async () => {
+      for (const sair of [true, false]) {
+        const lista = listaObservada();
+        try {
+          await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+          lista.leituras.segurar = true;
+          void lista.observador.fetchNextPage();
+          await lista.emVoo();
+          const vida = new AbortController();
+          const invalidar = vi.spyOn(lista.cliente, "invalidateQueries");
+          reler(lista.cliente, null, { vida: vida.signal });
+          expect(invalidar).not.toHaveBeenCalled();
+
+          if (sair) vida.abort();
+          lista.soltar();
+          await vi.waitFor(() => expect(ids(lista.cliente)).toHaveLength(2));
+          await pausa(20);
+          expect(invalidar.mock.calls.length, sair ? "saiu" : "ficou").toBe(sair ? 0 : 1);
+        } finally {
+          lista.largar();
+        }
+      }
+    });
+
+    it("reler e desfazer pedidos depois da saída não fazem nada", () => {
+      const cliente = clienteCom(paginas([resumo("a"), resumo("b")]));
+      const vida = new AbortController();
+      vida.abort();
+      const invalidar = vi.spyOn(cliente, "invalidateQueries");
+      const gravar = vi.spyOn(cliente, "setQueryData");
+      reler(cliente, "a", { vida: vida.signal });
+      restaurarListas(
+        cliente,
+        [
+          {
+            chave: chaves.lista(false),
+            antes: paginas([resumo("b"), resumo("a")]),
+            depois: paginas([resumo("a"), resumo("b")]),
+          },
+        ],
+        vida.signal,
+      );
+      expect(invalidar).not.toHaveBeenCalled();
+      expect(gravar).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("inserirNaLista", () => {
@@ -565,9 +660,78 @@ describe("gravarTurno", () => {
     });
   });
 
+  it("o turno parado não apaga a resposta que a conversa já tem dele", () => {
+    const cliente = new QueryClient();
+    cliente.setQueryData(chaves.conversa("a"), {
+      ...resumo("a"),
+      mensagens: mensagensDoTurno(respondido("a")),
+      compartilhamento: null,
+    });
+    const parado = avancar(
+      novoTurno({ turnoId: TURNO, conversaId: "a", pergunta: "Pergunta?", ordem: 1, inicio: AGORA }),
+      { tipo: "interrompido", motivo: "conexao" },
+    );
+
+    expect(gravarTurno(cliente, parado)).toBe(true);
+    const mensagens = cliente.getQueryData<Conversa>(chaves.conversa("a"))?.mensagens ?? [];
+    expect(mensagens.map((m) => (m.papel === "user" ? `user:${m.estado}` : "assistant"))).toEqual([
+      "user:respondida",
+      "assistant",
+    ]);
+  });
+
   it("conversa antiga que não está no cache: não inventa uma conversa de um turno só", () => {
     const cliente = new QueryClient();
     expect(gravarTurno(cliente, respondido("a"))).toBe(false);
+    expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
+  });
+});
+
+describe("gravarLeitura", () => {
+  const lida = (estado: "pendente" | "respondida" | "erro" | "interrompida"): Conversa => {
+    const [pergunta, resposta] = mensagensDoTurno(respondido("a"));
+    return {
+      ...resumo("a"),
+      mensagens:
+        estado === "respondida"
+          ? [pergunta!, resposta!]
+          : [{ ...pergunta!, estado } as Conversa["mensagens"][number]],
+      compartilhamento: null,
+    };
+  };
+  const noCache = (cliente: QueryClient) =>
+    cliente
+      .getQueryData<Conversa>(chaves.conversa("a"))
+      ?.mensagens.map((m) => (m.papel === "user" ? `user:${m.estado}` : "assistant"));
+  const comConversa = () => {
+    const cliente = new QueryClient();
+    cliente.setQueryData(chaves.conversa("a"), { ...resumo("a"), mensagens: [], compartilhamento: null });
+    return cliente;
+  };
+
+  it("a resposta que a API já tinha guardado fica no cache", () => {
+    const cliente = comConversa();
+    gravarLeitura(cliente, lida("respondida"), TURNO);
+    expect(noCache(cliente)).toEqual(["user:respondida", "assistant"]);
+  });
+
+  it("só a pergunta ainda pendente na API passa a aparecer como interrompida", () => {
+    for (const estado of ["pendente", "interrompida", "erro"] as const) {
+      const cliente = comConversa();
+      gravarLeitura(cliente, lida(estado), TURNO);
+      expect(noCache(cliente), estado).toEqual([`user:${estado === "pendente" ? "interrompida" : estado}`]);
+    }
+  });
+
+  it("a pendente de outro turno segue pendente", () => {
+    const cliente = comConversa();
+    gravarLeitura(cliente, lida("pendente"), "outro-turno");
+    expect(noCache(cliente)).toEqual(["user:pendente"]);
+  });
+
+  it("conversa que não está no cache segue fora dele", () => {
+    const cliente = new QueryClient();
+    gravarLeitura(cliente, lida("respondida"), TURNO);
     expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
   });
 });

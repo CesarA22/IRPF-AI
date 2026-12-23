@@ -17,8 +17,9 @@
  * - `erro`: a API recusou o pedido ou o turno terminou em `error`.
  * - `interrompida`: a pessoa parou, ou a conexão caiu antes do final.
  *
- * A pergunta tem duas versões. A original só serve para enviar e reenviar. A que vai para o
- * histórico (tela e cache) não tem CPF em claro, como a que a API guarda.
+ * O turno só guarda a pergunta como pode aparecer no histórico (tela e cache): sem CPF em claro,
+ * como a que a API guarda. A pergunta como a pessoa escreveu fica com o `Conversador`, que é quem
+ * a envia, e não passa por aqui.
  */
 import type {
   Citacao,
@@ -44,11 +45,6 @@ interface Base {
    * a que vai para o cache enquanto a versão que a API guardou não chega.
    */
   pergunta: string;
-  /**
-   * A pergunta como a pessoa escreveu. Só serve para enviar e reenviar: a API compara o texto das
-   * tentativas de um turno. Fica na memória do turno e nunca vai para tela, cache, log ou URL.
-   */
-  perguntaOriginal: string;
   /** Número de ordem do turno nesta aba, a partir de 1. Dá os ids locais das mensagens. */
   ordem: number;
   /** Quando a pergunta foi enviada, em ISO 8601. */
@@ -100,7 +96,6 @@ export function novoTurno({ turnoId, conversaId, pergunta, ordem, inicio }: Novo
     turnoId,
     conversaId,
     pergunta: ocultarCpfs(pergunta),
-    perguntaOriginal: pergunta,
     ordem,
     inicio,
     tentativa: 1,
@@ -119,8 +114,8 @@ export function emAndamento(turno: Turno | null): boolean {
 
 /** Só os campos comuns: o que era da fase anterior fica para trás. */
 function base(turno: Turno): Base {
-  const { turnoId, conversaId, pergunta, perguntaOriginal, ordem, inicio, tentativa, titulo } = turno;
-  return { turnoId, conversaId, pergunta, perguntaOriginal, ordem, inicio, tentativa, titulo };
+  const { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo } = turno;
+  return { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo };
 }
 
 function recebendo(turno: Turno): Extract<Turno, { fase: "recebendo" }> {
@@ -225,6 +220,10 @@ export function mensagensDoTurno(turno: Turno, guardada?: MensagemUsuario): Mens
  * As mensagens que a tela mostra: as da conversa e, no fim, as do turno local. Nenhum turno
  * aparece duas vezes. Se a conversa já tem a pergunta do mesmo `turno_id` (a API a guardou, e a
  * tela a está reenviando), a pergunta é a da API, com o estado do turno local.
+ *
+ * O turno que parou em erro ou interrupção não vale mais que a resposta que a conversa já tem
+ * dele: a API o terminou sem esta aba ver (a resposta se perdeu no caminho de volta), e o que ela
+ * guardou é o que aparece. Uma nova tentativa, enquanto anda, volta a aparecer no lugar.
  */
 export function mensagensVisiveis(
   daConversa: Mensagem[],
@@ -232,6 +231,10 @@ export function mensagensVisiveis(
   conversaId?: string,
 ): Mensagem[] {
   if (turno === null || (conversaId !== undefined && turno.conversaId !== conversaId)) return daConversa;
+  const parado = turno.fase === "erro" || turno.fase === "interrompida";
+  if (parado && daConversa.some((m) => m.papel === "assistant" && m.turno_id === turno.turnoId)) {
+    return daConversa;
+  }
   const guardada = daConversa.find(
     (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === turno.turnoId,
   );
