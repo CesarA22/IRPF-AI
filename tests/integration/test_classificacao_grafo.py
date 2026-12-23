@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import pytest
@@ -169,14 +171,32 @@ async def test_correcao_guarda_a_proposta_original_uma_vez(
     driver: Driver, graph: GraphClient, ids: dict[str, str]
 ) -> None:
     assert not await grafo.corrigir(
-        graph, ids["id"], tipo_codigo="TD-DARF", secoes=[8], pasta=None, usuario="c"
+        graph,
+        ids["id"],
+        tipo_codigo="TD-DARF",
+        secoes=[8],
+        pasta=None,
+        fora_do_escopo=False,
+        usuario="c",
     )  # ainda não classificado
     await grafo.propor(graph, ids["hash"], propriedades(_proposta()))
     assert await grafo.corrigir(
-        graph, ids["id"], tipo_codigo="TD-DARF", secoes=[8], pasta="P-TESTE", usuario="c1"
+        graph,
+        ids["id"],
+        tipo_codigo="TD-DARF",
+        secoes=[8],
+        pasta="P-TESTE",
+        fora_do_escopo=False,
+        usuario="c1",
     )
     assert await grafo.corrigir(
-        graph, ids["id"], tipo_codigo="TD-RELACAO-DARFS", secoes=[8], pasta=None, usuario="c2"
+        graph,
+        ids["id"],
+        tipo_codigo="TD-RELACAO-DARFS",
+        secoes=[8],
+        pasta=None,
+        fora_do_escopo=False,
+        usuario="c2",
     )
     no = _no(driver, ids["hash"])
     assert (no["tipo_codigo"], no["secoes"], no["classificacao_status"]) == (
@@ -195,8 +215,154 @@ async def test_metrica_de_aceite_le_as_decisoes_do_grafo(
 ) -> None:
     await grafo.propor(graph, ids["hash"], propriedades(_proposta()))
     await grafo.corrigir(
-        graph, ids["id"], tipo_codigo="TD-DARF", secoes=[8], pasta="P-TESTE", usuario="c"
+        graph,
+        ids["id"],
+        tipo_codigo="TD-DARF",
+        secoes=[8],
+        pasta="P-TESTE",
+        fora_do_escopo=False,
+        usuario="c",
     )
-    minhas = [r for r in await grafo.decisoes(graph) if r["tipo_proposto"] == "TD-DARF"]
+    # só o documento deste teste: o Neo4j é compartilhado com outros módulos
+    minhas = [r for r in await grafo.decisoes(graph) if r["id"] == ids["id"]]
+    assert len(minhas) == 1
     m = aceite.medir(aceite.decisao(r) for r in minhas)
     assert (m.decididos, m.com_proposta, m.tipo_aceito, m.aceite_estrito) == (1, 1, 1, 0)
+
+
+async def test_correcao_para_fora_do_escopo_e_de_volta(
+    driver: Driver, graph: GraphClient, ids: dict[str, str]
+) -> None:
+    await grafo.propor(graph, ids["hash"], propriedades(_proposta()))
+    await grafo.confirmar(graph, ids["id"], "TD-DARF", [8, 12], "c")
+    assert await grafo.corrigir(
+        graph,
+        ids["id"],
+        tipo_codigo="TD-DOCUMENTO-ATIVIDADE-RURAL",
+        secoes=[14],
+        pasta=None,
+        fora_do_escopo=True,
+        usuario="c",
+    )
+    no = _no(driver, ids["hash"])
+    assert no["classificacao_fora_do_escopo"] is True
+    assert no["correcao_fontes"] == [
+        "TipoDocumento:TD-DOCUMENTO-ATIVIDADE-RURAL",
+        "SecaoDeclaracao:14",
+    ]
+    # a proposta fica para auditoria e aceite
+    assert no["classificacao_fontes"][0] == "TipoDocumento:TD-DARF"
+    assert (no["tipo_proposto"], no["secoes_propostas"]) == ("TD-DARF", [8, 12])
+    lido = await grafo.ler(graph, ids["id"])
+    assert lido is not None
+    assert lido["fora_do_escopo"] is True
+    assert await grafo.corrigir(
+        graph,
+        ids["id"],
+        tipo_codigo="TD-DARF",
+        secoes=[8],
+        pasta="P-TESTE",
+        fora_do_escopo=False,
+        usuario="c",
+    )
+    no = _no(driver, ids["hash"])
+    assert no["classificacao_fora_do_escopo"] is False
+    assert no["correcao_fontes"] == ["TipoDocumento:TD-DARF", "SecaoDeclaracao:8"]
+    assert (no["tipo_proposto"], no["secoes_propostas"]) == ("TD-DARF", [8, 12])
+
+
+# ------------------------------------------------- concorrência (rodada 1 do Coruja no #134)
+
+
+def _bloqueada(driver: Driver, limite_s: float = 10.0) -> None:
+    """Espera até uma transação ficar bloqueada esperando a trava do nó."""
+    fim = time.monotonic() + limite_s
+    while time.monotonic() < fim:
+        registros, _, _ = driver.execute_query("SHOW TRANSACTIONS YIELD status RETURN status")
+        if any(str(r["status"]).startswith("Blocked") for r in registros):
+            return
+        time.sleep(0.05)
+    raise AssertionError("a segunda transação não chegou a esperar a trava")
+
+
+def _em_paralelo(
+    driver: Driver, primeira: tuple[str, dict[str, Any]], segunda: Callable[[], Any]
+) -> Any:
+    """Roda ``primeira`` numa transação aberta, dispara ``segunda`` (que fica bloqueada), faz
+    o commit da primeira e devolve o resultado da segunda."""
+    resultado: dict[str, Any] = {}
+    with driver.session() as sessao:
+        tx = sessao.begin_transaction()
+        tx.run(primeira[0], primeira[1]).consume()
+        t = threading.Thread(target=lambda: resultado.setdefault("r", segunda()))
+        t.start()
+        _bloqueada(driver)
+        tx.commit()
+        t.join(20)
+    return resultado["r"]
+
+
+def _escrever(driver: Driver, cypher: str, params: dict[str, Any]) -> list[Any]:
+    registros, _, _ = driver.execute_query(cypher, params)
+    return registros
+
+
+def test_confirmacao_desatualizada_nao_confirma_a_proposta_nova(
+    driver: Driver, ids: dict[str, str]
+) -> None:
+    _escrever(driver, grafo.PROPOR, {"hash": ids["hash"], "props": propriedades(_proposta())})
+    iptu = propriedades(_proposta("TD-IPTU", (11,)))
+    r = _em_paralelo(
+        driver,
+        (grafo.PROPOR, {"hash": ids["hash"], "props": iptu}),
+        lambda: _escrever(
+            driver,
+            grafo.CONFIRMAR,
+            {"id": ids["id"], "tipo_codigo": "TD-DARF", "secoes": [8, 12], "usuario": "c"},
+        ),
+    )
+    assert (r[0]["confere"], r[0]["status"]) == (False, "proposto")  # a rota devolve 409
+    no = _no(driver, ids["hash"])
+    assert (no["tipo_codigo"], no["classificacao_status"]) == ("TD-IPTU", "proposto")
+    assert "confirmado_por" not in no
+
+
+def test_reprocessamento_concorrente_nao_desfaz_a_confirmacao(
+    driver: Driver, ids: dict[str, str]
+) -> None:
+    _escrever(driver, grafo.PROPOR, {"hash": ids["hash"], "props": propriedades(_proposta())})
+    iptu = propriedades(_proposta("TD-IPTU", (11,)))
+    params = {"id": ids["id"], "tipo_codigo": "TD-DARF", "secoes": [8, 12], "usuario": "c"}
+    r = _em_paralelo(
+        driver,
+        (grafo.CONFIRMAR, params),
+        lambda: _escrever(driver, grafo.PROPOR, {"hash": ids["hash"], "props": iptu}),
+    )
+    assert r == []  # a proposta nova não foi gravada
+    no = _no(driver, ids["hash"])
+    assert (no["tipo_codigo"], no["classificacao_status"]) == ("TD-DARF", "confirmado")
+
+
+def test_correcoes_concorrentes_preservam_a_proposta_original(
+    driver: Driver, ids: dict[str, str]
+) -> None:
+    _escrever(driver, grafo.PROPOR, {"hash": ids["hash"], "props": propriedades(_proposta())})
+
+    def correcao(tipo: str, secoes: list[int]) -> dict[str, Any]:
+        props = {
+            "tipo_codigo": tipo,
+            "secoes": secoes,
+            "pasta": None,
+            "classificacao_fora_do_escopo": False,
+            "correcao_fontes": [f"TipoDocumento:{tipo}"],
+        }
+        return {"id": ids["id"], "props": props, "usuario": "c"}
+
+    _em_paralelo(
+        driver,
+        (grafo.CORRIGIR, correcao("TD-IPTU", [11])),
+        lambda: _escrever(driver, grafo.CORRIGIR, correcao("TD-RELACAO-DARFS", [8])),
+    )
+    no = _no(driver, ids["hash"])
+    assert (no["tipo_codigo"], no["secoes"]) == ("TD-RELACAO-DARFS", [8])
+    assert (no["tipo_proposto"], no["secoes_propostas"]) == ("TD-DARF", [8, 12])

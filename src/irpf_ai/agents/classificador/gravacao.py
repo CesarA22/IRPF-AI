@@ -90,13 +90,15 @@ def gancho(engine: AsyncEngine, graph: GraphClient) -> Gancho:
                 classificador = Classificador(await taxonomia_do_grafo.do_grafo(graph))
             paginas = tuple(p.texto for p in doc.paginas)
             c = classificador.classificar(para_classificar(doc.id, paginas, extracao, membros))
-            await grafo.propor(graph, doc.hash_sha256, propriedades(c))
-            log.info(
-                "classificacao_gravada",
-                documento_id=doc.id,
-                status="proposto" if c.proposta else "abstencao",
-                camada=c.camada,
-            )
+            if await grafo.propor(graph, doc.hash_sha256, propriedades(c)):
+                log.info(
+                    "classificacao_gravada",
+                    documento_id=doc.id,
+                    status="proposto" if c.proposta else "abstencao",
+                    camada=c.camada,
+                )
+            else:  # decisão do consultor preservada, ou documento fora da ingestão
+                log.info("classificacao_ignorada", documento_id=doc.id)
         except Exception:  # a extração segue; o documento fica sem proposta
             log.exception("classificacao_falhou", documento_id=extracao.documento_id)
 

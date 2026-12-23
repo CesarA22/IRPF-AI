@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from irpf_ai.agents.classificador import gravacao, taxonomia
 from irpf_ai.agents.classificador.modelos import Classificacao
@@ -157,3 +158,18 @@ async def test_erro_no_gancho_nao_derruba_a_extracao(
     classificar = gravacao.gancho(engine=None, graph=None)  # type: ignore[arg-type]
     await classificar(Extracao("d1", "TD-DARF"), None)  # não levanta
     await classificar(Extracao("inexistente", None), None)  # documento sumiu: nada a fazer
+
+
+async def test_gravacao_ignorada_nao_vira_evento_de_gravada(
+    ambiente: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def recusa(*_: Any) -> bool:
+        return False  # decisão do consultor preservada
+
+    monkeypatch.setattr(gravacao.grafo, "propor", recusa)
+    classificar = gravacao.gancho(engine=None, graph=None)  # type: ignore[arg-type]
+    with capture_logs() as logs:
+        await classificar(Extracao("d1", "TD-DARF"), None)
+    eventos = [e["event"] for e in logs]
+    assert "classificacao_gravada" not in eventos
+    assert "classificacao_ignorada" in eventos

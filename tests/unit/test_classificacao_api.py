@@ -24,6 +24,8 @@ LIDO: dict[str, Any] = {
     "tipo_codigo": "TD-DARF",
     "secoes": [8, 12],
     "pasta": None,
+    "fora_do_escopo": False,
+    "correcao_fontes": None,
     "camada": "extrator",
     "confianca": 0.95,
     "versao": "classificador-0.2",
@@ -102,8 +104,35 @@ def client(settings: Settings, grafo: _Grafo) -> Iterator[TestClient]:
 def test_le_a_classificacao(client: TestClient) -> None:
     r = client.get(BASE)
     assert r.status_code == 200
-    assert r.json()["tipo_codigo"] == "TD-DARF"
-    assert r.json()["secoes"] == [8, 12]
+    corpo = r.json()
+    assert (corpo["tipo_codigo"], corpo["secoes"], corpo["fora_do_escopo"]) == (
+        "TD-DARF",
+        [8, 12],
+        False,
+    )
+    assert corpo["fontes"] == ["TipoDocumento:TD-DARF"]
+    assert (corpo["proposta"]["tipo_codigo"], corpo["proposta"]["secoes"]) == ("TD-DARF", [8, 12])
+
+
+def test_corrigido_mostra_as_refs_da_decisao_e_a_proposta_original(
+    client: TestClient, grafo: _Grafo
+) -> None:
+    grafo.lido = {
+        **LIDO,
+        "status": "corrigido",
+        "tipo_codigo": "TD-DOCUMENTO-ATIVIDADE-RURAL",
+        "secoes": [14],
+        "fora_do_escopo": True,
+        "correcao_fontes": ["TipoDocumento:TD-DOCUMENTO-ATIVIDADE-RURAL", "SecaoDeclaracao:14"],
+        "tipo_proposto": "TD-DARF",
+        "secoes_propostas": [8, 12],
+    }
+    corpo = client.get(BASE).json()
+    assert corpo["fora_do_escopo"] is True
+    assert corpo["fontes"] == ["TipoDocumento:TD-DOCUMENTO-ATIVIDADE-RURAL", "SecaoDeclaracao:14"]
+    assert corpo["proposta"]["tipo_codigo"] == "TD-DARF"
+    assert corpo["proposta"]["secoes"] == [8, 12]
+    assert corpo["proposta"]["fontes"] == ["TipoDocumento:TD-DARF"]
 
 
 def test_documento_fora_da_ingestao_e_404(client: TestClient, grafo: _Grafo) -> None:
@@ -137,10 +166,20 @@ def test_correcao_leva_a_pasta_do_tipo_e_o_usuario(client: TestClient, grafo: _G
                 "tipo_codigo": "TD-DARF",
                 "secoes": [8],
                 "pasta": "P-TESTE",
+                "fora_do_escopo": False,
                 "usuario": SESSAO_DE_TESTE.usuario,
             },
         )
     ]
+
+
+def test_correcao_para_secao_fora_do_escopo_e_sinalizada(client: TestClient, grafo: _Grafo) -> None:
+    corpo = {"tipo_codigo": "TD-DOCUMENTO-ATIVIDADE-RURAL", "secoes": [14]}
+    assert client.post(f"{BASE}/correcao", json=corpo).status_code == 200
+    assert grafo.chamadas[-1][1]["fora_do_escopo"] is True
+    corpo = {"tipo_codigo": "TD-DARF", "secoes": [8]}
+    assert client.post(f"{BASE}/correcao", json=corpo).status_code == 200
+    assert grafo.chamadas[-1][1]["fora_do_escopo"] is False
 
 
 def test_correcao_de_documento_nao_classificado_e_409(client: TestClient, grafo: _Grafo) -> None:
@@ -164,6 +203,9 @@ def test_correcao_com_tipo_fora_da_taxonomia_e_422(client: TestClient, grafo: _G
         {"tipo_codigo": "TD-DARF", "secoes": [0]},
         {"tipo_codigo": "TD-DARF", "secoes": [15]},
         {"tipo_codigo": "TD-DARF", "secoes": [8, 8]},
+        {"tipo_codigo": "TD-DARF", "secoes": [True]},
+        {"tipo_codigo": "TD-DARF", "secoes": ["8"]},
+        {"tipo_codigo": "TD-DARF", "secoes": [8.0]},
         {"tipo_codigo": "darf", "secoes": [8]},
         {"tipo_codigo": "TD-DARF", "secoes": [8], "pasta": "P-1"},
     ],

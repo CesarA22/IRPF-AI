@@ -29,7 +29,7 @@ from irpf_ai.graph.client import GraphClient
 router = APIRouter(prefix="/v1", tags=["classificacao"])
 
 DocumentoId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$", description="Id do documento.")]
-Secao = Annotated[int, Field(ge=1, le=14)]
+Secao = Annotated[int, Field(strict=True, ge=1, le=14)]
 NAO_ENCONTRADO: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorResponse, "description": "Documento da ingestão não encontrado."}
 }
@@ -55,13 +55,11 @@ class Decisao(BaseModel):
         return sorted(v)
 
 
-class Classificacao(BaseModel):
-    """O que está no ``:Documento``. ``status`` nulo: ainda não classificado."""
+class Proposta(BaseModel):
+    """O que o Classificador propôs (ou a abstenção), guardado para auditoria e aceite."""
 
-    status: str | None
     tipo_codigo: str | None
     secoes: list[int]
-    pasta: str | None
     camada: str | None
     confianca: float | None
     versao: str | None
@@ -69,11 +67,52 @@ class Classificacao(BaseModel):
     fontes: list[str]
     candidatos: list[str]
     motivo: str | None
-    tipo_proposto: str | None
-    secoes_propostas: list[int]
+
+
+class Classificacao(BaseModel):
+    """O estado atual do ``:Documento`` (proposta ou decisão) e a proposta original.
+
+    ``status`` nulo: ainda não classificado. ``fontes`` são as refs do estado atual: as da
+    correção, se houve, senão as da proposta. ``fora_do_escopo``: alguma seção com
+    ``em_escopo = false`` (14), só identificada e sinalizada."""
+
+    status: str | None
+    tipo_codigo: str | None
+    secoes: list[int]
+    pasta: str | None
+    fora_do_escopo: bool
+    fontes: list[str]
+    proposta: Proposta
     confirmado_por: str | None
     confirmado_em: str | None
     classificado_em: str | None
+
+
+def _classificacao(r: dict[str, Any]) -> Classificacao:
+    corrigido = r["status"] == "corrigido"
+    proposta = Proposta(
+        tipo_codigo=r["tipo_proposto"] if corrigido else r["tipo_codigo"],
+        secoes=r["secoes_propostas"] if corrigido else r["secoes"],
+        camada=r["camada"],
+        confianca=r["confianca"],
+        versao=r["versao"],
+        justificativa=r["justificativa"],
+        fontes=r["fontes"],
+        candidatos=r["candidatos"],
+        motivo=r["motivo"],
+    )
+    return Classificacao(
+        status=r["status"],
+        tipo_codigo=r["tipo_codigo"],
+        secoes=r["secoes"],
+        pasta=r["pasta"],
+        fora_do_escopo=r["fora_do_escopo"],
+        fontes=r["correcao_fontes"] if corrigido and r["correcao_fontes"] else r["fontes"],
+        proposta=proposta,
+        confirmado_por=r["confirmado_por"],
+        confirmado_em=r["confirmado_em"],
+        classificado_em=r["classificado_em"],
+    )
 
 
 class Resultado(BaseModel):
@@ -111,7 +150,7 @@ async def ler(
     r = await grafo.ler(graph, documento_id)
     if r is None:
         raise _nao_encontrado()
-    return Classificacao(**r)
+    return _classificacao(r)
 
 
 @router.post(
@@ -159,7 +198,8 @@ async def corrigir(
         raise _nao_encontrado()
     if atual["status"] is None:
         raise ApiError(409, "nao_classificado", "O documento ainda não foi classificado.")
-    tipo = (await taxonomia.do_grafo(graph)).tipos.get(body.tipo_codigo)
+    tax = await taxonomia.do_grafo(graph)
+    tipo = tax.tipos.get(body.tipo_codigo)
     if tipo is None:
         raise ApiError(422, "tipo_desconhecido", "Tipo de documento fora da taxonomia aprovada.")
     gravou = await grafo.corrigir(
@@ -168,6 +208,7 @@ async def corrigir(
         tipo_codigo=body.tipo_codigo,
         secoes=body.secoes,
         pasta=tipo.pasta,
+        fora_do_escopo=bool(set(body.secoes) & tax.fora_do_escopo),
         usuario=sessao.usuario,
     )
     if not gravou:
