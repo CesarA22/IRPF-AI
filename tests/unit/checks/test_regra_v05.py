@@ -6,9 +6,10 @@ from typing import Any
 
 import pytest
 
-from irpf_ai.checks.verificador.regras.v05 import CONSULTA, GCAP, MOTIVO, NOTA, V05
+from irpf_ai.checks.verificador.regras.v05 import CONSULTA, GCAP, MOTIVO, MOTIVO_AMBIGUO, NOTA, V05
 
 DARF = "TD-DARF"
+ANO = 2026
 TIPOS = [{"tipo": t, "status": ["aprovado", "aprovado"]} for t in (DARF, GCAP, NOTA)]
 
 
@@ -20,7 +21,7 @@ class _Leitor:
     def __init__(self, fatos: list[Any], documentos: list[Any] | None = None,
                  tipos: list[Any] | None = None, vazio: bool = False) -> None:  # fmt: skip
         self.linha = {"codigos": ["4600", "6015"], "tipos": TIPOS if tipos is None else tipos,
-                      "fatos": fatos, "documentos": documentos or []}  # fmt: skip
+                      "ano": ANO, "fatos": fatos, "documentos": documentos or []}  # fmt: skip
         self.vazio = vazio
         self.chamadas: list[Any] = []
 
@@ -31,10 +32,12 @@ class _Leitor:
 
 
 def _fato(chave: str, natureza: str = "imposto_pago_darf", codigo: str | None = None,
-          imposto: str | None = None, valor: str = "1000.00",
-          proprios: list[tuple[int, str]] = ()) -> dict[str, Any]:  # type: ignore[assignment]  # fmt: skip
+          imposto: str | None = None, valor: str = "1000.00", periodo: str | None = None,
+          proprios: Any = ()) -> dict[str, Any]:  # fmt: skip
+    """``proprios``: ``(n, tipo)`` do ano do dossiê, ou ``(n, tipo, ano)`` (``None``: sem ano)."""
+    docs = [{"hash": _h(p[0]), "tipo": p[1], "ano": p[2] if len(p) > 2 else ANO} for p in proprios]
     return {"id": f"D/fato/{chave}", "natureza": natureza, "codigo": codigo, "imposto": imposto,
-            "valor": valor, "proprios": [{"hash": _h(n), "tipo": t} for n, t in proprios]}  # fmt: skip
+            "valor": valor, "periodo": periodo, "proprios": docs}  # fmt: skip
 
 
 def _doc(n: int, tipo: str, donos: list[str] = ()) -> dict[str, Any]:  # type: ignore[assignment]
@@ -131,9 +134,10 @@ async def test_tipo_sem_confronta_nao_e_cobrado_e_proposto_vai_no_status() -> No
     ganho = _fato("g", natureza="ganho_capital", imposto="900.00")
     (a,) = await _v05([ganho], tipos=so_darf)  # sem CONFRONTA para o GCAP: só o DARF
     assert a.refs == (f"TipoDocumento:{DARF}",)
-    proposto = [{"tipo": GCAP, "status": ["proposto", "aprovado"]}]
+    proposto = [{"tipo": DARF, "status": ["aprovado", "aprovado"]},
+                {"tipo": GCAP, "status": ["proposto", "aprovado"]}]  # fmt: skip
     (b,) = await _v05([_fato("d", codigo="4600")], tipos=proposto)
-    assert b.status_grafo1 == ("proposto",)
+    assert b.status_grafo1 == ("aprovado", "proposto")
     assert await _v05([_fato("rv", codigo="6015")], tipos=[]) == []  # nada cobrado
 
 
@@ -149,3 +153,87 @@ async def test_v05_rejeitada_ou_dossie_inexistente_nao_aponta() -> None:
 async def test_imposto_ilegivel_nao_exige_o_darf(bruto: Any) -> None:
     (a,) = await _v05([_fato("g", natureza="ganho_capital", imposto=bruto)])
     assert a.refs == (f"TipoDocumento:{GCAP}",)
+
+
+# --------------------------------------------- revisão do Coruja no #199 (ano, TD-DARF, período)
+
+
+async def test_documento_de_outro_ano_nao_atende_e_o_sem_ano_atende() -> None:
+    # item 1: a nota de corretagem de 2025 não cobre o DARF 6015 de 2026
+    (a,) = await _v05([_fato("rv", codigo="6015", proprios=[(1, DARF), (2, NOTA, 2025)])])
+    assert a.situacao == "pendente"
+    assert "outro ano-calendário" in a.explicacao
+    assert await _v05([_fato("rv", codigo="6015", proprios=[(1, DARF), (2, NOTA, None)])]) == []
+
+
+@pytest.mark.parametrize("velho", ["gcap", "comprovante"])
+async def test_contraparte_com_documento_de_outro_ano_nao_atende(velho: str) -> None:
+    # item 1: o par correspondente não vale se o GCAP ou o comprovante for de outro ano
+    gcap = (3, GCAP, 2025) if velho == "gcap" else (3, GCAP)
+    comprovante = (1, DARF, 2025) if velho == "comprovante" else (1, DARF)
+    ganho = _fato("g", natureza="ganho_capital", imposto="1500.00", proprios=[gcap])
+    darf = _fato("d", codigo="4600", valor="1500.00", proprios=[comprovante])
+    achados = {a.alvo: a for a in await _v05([ganho, darf])}
+    assert achados, "o documento de outro ano não pode deixar o par em dia"
+    assert {a.situacao for a in achados.values()} == {"pendente"}
+
+
+@pytest.mark.parametrize(
+    ("status_darf", "esperado"),
+    [(["aprovado", "aprovado"], ("aprovado",)), (["proposto", "aprovado"], ("aprovado", "proposto")),
+     (["aprovado", "proposto"], ("aprovado", "proposto"))],
+)  # fmt: skip
+async def test_darf_cita_o_td_darf_com_o_status_do_vinculo_e_do_tipo(
+    status_darf: list[str], esperado: tuple[str, ...]
+) -> None:
+    # item 2: o DARF 4600 sem GCAP leva o status do CONFRONTA e do TipoDocumento de origem
+    tipos = [{"tipo": DARF, "status": status_darf}, {"tipo": GCAP, "status": ["aprovado"] * 2}]
+    (a,) = await _v05([_fato("d", codigo="4600", proprios=[(1, DARF)])], tipos=tipos)
+    assert f"TipoDocumento:{DARF}" in a.refs
+    assert a.status_grafo1 == esperado
+
+
+async def test_sem_confronta_do_td_darf_o_darf_nao_e_avaliado_e_o_ganho_sim() -> None:
+    # item 2: rejeitado ou ausente sai da consulta; o GCAP do ganho continua cobrado
+    so_gcap = [{"tipo": GCAP, "status": ["aprovado", "aprovado"]}]
+    darf = _fato("d", codigo="4600", proprios=[(1, DARF)])
+    ganho = _fato("g", natureza="ganho_capital", imposto="900.00")
+    (a,) = await _v05([darf, ganho], tipos=so_gcap)
+    assert (a.alvo, a.situacao, a.refs) == (
+        "FatoFiscal:D/fato/g", "pendente", (f"TipoDocumento:{GCAP}",)
+    )  # fmt: skip
+
+
+async def test_um_darf_nao_quita_dois_ganhos_de_periodos_diferentes() -> None:
+    # item 3: dois ganhos de mesmo imposto (abril e maio) e um DARF de abril
+    abril = _fato("g-abr", natureza="ganho_capital", imposto="28500.00", periodo="2026-04",
+                  proprios=[(3, GCAP)])  # fmt: skip
+    maio = _fato("g-mai", natureza="ganho_capital", imposto="28500.00", periodo="2026-05",
+                 proprios=[(4, GCAP)])  # fmt: skip
+    darf = _fato("d", codigo="4600", valor="28500.00", periodo="2026-04", proprios=[(1, DARF)])
+    docs = [_doc(3, GCAP, ["g-abr"]), _doc(4, GCAP, ["g-mai"]), _doc(1, DARF, ["d"])]
+    (a,) = await _v05([abril, maio, darf], docs)
+    assert (a.alvo, a.situacao) == ("FatoFiscal:D/fato/g-mai", "pendente")
+    assert a.refs == (f"TipoDocumento:{DARF}",)
+
+
+async def test_pagamento_que_pode_ser_de_dois_ganhos_fica_inconclusivo() -> None:
+    # item 3: sem período, um DARF para dois ganhos de mesmo imposto: casar seria chute
+    g1 = _fato("g1", natureza="ganho_capital", imposto="28500.00", proprios=[(3, GCAP)])
+    g2 = _fato("g2", natureza="ganho_capital", imposto="28500.00", proprios=[(4, GCAP)])
+    darf = _fato("d", codigo="4600", valor="28500.00", proprios=[(1, DARF)])
+    docs = [_doc(3, GCAP, ["g1"]), _doc(4, GCAP, ["g2"]), _doc(1, DARF, ["d"])]
+    achados = {a.alvo: a for a in await _v05([g1, g2, darf], docs)}
+    assert set(achados) == {"FatoFiscal:D/fato/g1", "FatoFiscal:D/fato/g2", "FatoFiscal:D/fato/d"}
+    assert {(a.situacao, a.motivo) for a in achados.values()} == {("inconclusivo", MOTIVO_AMBIGUO)}
+    assert set(achados["FatoFiscal:D/fato/d"].documentos) == {
+        f"Documento:{_h(1)}", f"Documento:{_h(3)}", f"Documento:{_h(4)}"
+    }  # fmt: skip
+
+
+async def test_par_unico_sem_periodo_e_o_de_mesmo_periodo_se_atendem() -> None:
+    for periodo_g, periodo_d in ((None, None), ("2026-04", "2026-04"), (None, "2026-04")):
+        ganho = _fato("g", natureza="ganho_capital", imposto="900.00", periodo=periodo_g,
+                      proprios=[(3, GCAP)])  # fmt: skip
+        darf = _fato("d", codigo="4600", valor="900.01", periodo=periodo_d, proprios=[(1, DARF)])
+        assert await _v05([ganho, darf], [_doc(3, GCAP, ["g"]), _doc(1, DARF, ["d"])]) == []

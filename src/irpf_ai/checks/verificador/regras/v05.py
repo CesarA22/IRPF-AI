@@ -10,20 +10,27 @@ fato (o alvo), com todos os grupos que faltam:
 - **DARF 4600** (``imposto_pago_darf``): o demonstrativo do GCAP.
 - **DARF 6015** (renda variável): a nota de corretagem ou o demonstrativo do GCAP.
 
-**Grupo atendido:** um documento de um tipo do grupo de onde o fato saiu (``EXTRAIDO_DE``, e
-que ``INTEGRA`` o dossiê). O ganho e o DARF 4600 do mesmo dossiê CORRESPONDEM quando o imposto
-do ganho é o valor do DARF (``Decimal``, ±0,01): o GCAP do ganho atende o DARF, e o DARF (com
-o comprovante TD-DARF) atende o ganho. Um DARF de outro código nunca atende o ganho.
+O DARF só é avaliado com o CONFRONTA da V05 com o TD-DARF (o tipo de onde ele vem): o achado
+dele cita o TD-DARF e leva o status do vínculo e do tipo. Sem esse CONFRONTA (ou rejeitado), o
+DARF não é cobrado; o GCAP do ganho continua.
 
-**Inconclusivo:** nada atende, mas há no dossiê (do ano-calendário dele, ou sem ano) um
-documento do tipo solto (nenhum fato saiu dele) ou de uma contraparte que não corresponde
-(o ganho do DARF 4600, ou o DARF 4600 do ganho): pode ser deste fato, e ligar seria chute.
-**Pendente:** nenhum documento do tipo; havendo um grupo pendente e outro inconclusivo, o
-achado é ``pendente`` e cita os dois.
+**Documento elegível:** do ano-calendário do dossiê, ou sem ano. O de outro ano não vale para o
+fato (nem pela contraparte) e não é candidato.
 
-Fora: as linhas da relação do e-CAC (``fonte_dado = 'ecac'``, o esperado da V03 e da V10) e os
-documentos de outro ano (a V11 aponta o período). Tipo sem CONFRONTA (ou rejeitado) não é
-cobrado; o status dos tipos citados vai em ``status_grafo1`` (o motor sinaliza o proposto).
+**Grupo atendido:** um documento elegível do grupo de onde o fato saiu (``EXTRAIDO_DE``, e que
+``INTEGRA`` o dossiê), ou o da contraparte que CORRESPONDE com certeza. O ganho e o DARF 4600
+são compatíveis quando o valor do DARF é o imposto do ganho (``Decimal``, ±0,01) e os períodos
+(``AAAA-MM``) não são conhecidos e diferentes; correspondem com certeza quando o par é o único
+compatível nos dois sentidos. Um DARF de outro código nunca atende o ganho.
+
+**Inconclusivo:** nada atende, mas (a) mais de um par compatível tem o documento (um pagamento
+para dois ganhos, por exemplo): casar seria chute; ou (b) há documento elegível do tipo solto
+(nenhum fato saiu dele) ou de uma contraparte de período compatível. **Pendente:** nada disso;
+havendo um grupo pendente e outro inconclusivo, o achado é ``pendente`` e cita os dois.
+
+Fora: as linhas da relação do e-CAC (``fonte_dado = 'ecac'``, o esperado da V03 e da V10).
+Tipo sem CONFRONTA (ou rejeitado) não é cobrado; o status dos tipos citados vai em
+``status_grafo1`` (o motor sinaliza o proposto).
 """
 
 from __future__ import annotations
@@ -47,6 +54,9 @@ MOTIVO = (
     "há documento do tipo exigido no dossiê que pode ser deste fato, mas ele não está ligado"
     " ao fato: ligar seria chute"
 )
+MOTIVO_AMBIGUO = (
+    "mais de um ganho de capital e DARF 4600 de mesmo valor e período compatível: casar seria chute"
+)
 
 CONSULTA: LiteralString = """
 MATCH (v:Verificacao:Normativo {codigo: 'V05'})
@@ -60,18 +70,18 @@ WITH v, [c IN coalesce(v.codigos_receita, []) | toString(c)] AS codigos,
                                       coalesce(td.status, 'proposto')]} AS x
   } AS tipos
 MATCH (d:Dossie:Contribuinte {id: $dossie})
-RETURN codigos, tipos,
+RETURN codigos, tipos, d.ano_calendario AS ano,
   COLLECT {
     MATCH (d)-[:CONTEM]->(f:FatoFiscal)
     WHERE coalesce(f.fonte_dado, 'declaracao') <> $ecac
       AND (f.natureza = $ganho OR (f.natureza = $darf AND toString(f.codigo) IN codigos))
     RETURN {id: f.id, natureza: f.natureza, codigo: toString(f.codigo),
-            imposto: toString(f.imposto), valor: toString(f.valor),
+            imposto: toString(f.imposto), valor: toString(f.valor), periodo: f.periodo,
             proprios: COLLECT {
               MATCH (f)-[:EXTRAIDO_DE]->(doc:Documento)-[:INTEGRA]->(d)
               WITH DISTINCT doc
-              RETURN {hash: doc.hash, tipo: coalesce(doc.tipo_codigo, doc.tipo_extraido)} AS x
-                ORDER BY x.hash
+              RETURN {hash: doc.hash, tipo: coalesce(doc.tipo_codigo, doc.tipo_extraido),
+                      ano: doc.ano_calendario} AS x ORDER BY x.hash
             }} AS fato ORDER BY fato.id
   } AS fatos,
   COLLECT {
@@ -95,7 +105,8 @@ class _Fato:
     codigo: str | None
     imposto: Decimal | None
     valor: Decimal | None
-    proprios: tuple[tuple[str, str], ...]  # (hash, tipo) dos documentos de onde saiu
+    periodo: str | None
+    proprios: tuple[tuple[str, str, bool], ...]  # (hash, tipo, elegível pelo ano)
 
     @property
     def ganho(self) -> bool:
@@ -106,7 +117,11 @@ class _Fato:
         return self.natureza == NATUREZA_DARF and self.codigo == CODIGO_GANHO
 
     def tem(self, tipos: Sequence[str]) -> bool:
-        return any(t in tipos for _, t in self.proprios)
+        """Saiu de um documento ELEGÍVEL de algum dos tipos."""
+        return any(t in tipos and ok for _, t, ok in self.proprios)
+
+    def hashes(self, tipos: Sequence[str]) -> set[str]:
+        return {h for h, t, ok in self.proprios if t in tipos and ok}
 
 
 def _decimal(bruto: Any) -> Decimal | None:
@@ -118,11 +133,28 @@ def _decimal(bruto: Any) -> Decimal | None:
         return None
 
 
-def _correspondem(ganho: _Fato, darf: _Fato) -> bool:
-    """O ganho e o DARF 4600 são do mesmo imposto: o valor do DARF é o imposto do ganho."""
+def _texto(bruto: Any) -> str | None:
+    return None if bruto is None or str(bruto) in ("", "null") else str(bruto)
+
+
+def _elegivel(ano_doc: Any, ano: Any) -> bool:
+    """Do ano-calendário do dossiê, ou sem ano (o de outro ano não vale)."""
+    return ano_doc is None or (ano is not None and ano_doc == ano)
+
+
+def _periodo_ok(a: _Fato, b: _Fato) -> bool:
+    return a.periodo is None or b.periodo is None or a.periodo == b.periodo
+
+
+def _compativeis(ganho: _Fato, darf: _Fato) -> bool:
+    """Podem ser o mesmo imposto: o valor do DARF é o imposto do ganho e o período não difere."""
     if ganho.imposto is None or darf.valor is None or ganho.imposto <= 0:
         return False
-    return abs(ganho.imposto - darf.valor) <= TOLERANCIA
+    return abs(ganho.imposto - darf.valor) <= TOLERANCIA and _periodo_ok(ganho, darf)
+
+
+def _par(f: _Fato, x: _Fato) -> tuple[_Fato, _Fato]:
+    return (f, x) if f.ganho else (x, f)
 
 
 def _grupos(f: _Fato) -> list[tuple[str, ...]]:
@@ -145,11 +177,6 @@ def _contrapartes(f: _Fato, fatos: Sequence[_Fato]) -> list[_Fato]:
     return []
 
 
-def _atendido_pela_contraparte(f: _Fato, x: _Fato, cobrados: Sequence[str]) -> bool:
-    par = (f, x) if f.ganho else (x, f)
-    return _correspondem(*par) and x.tem(cobrados)
-
-
 def _status(tipos: Mapping[str, Sequence[str]], usados: set[str]) -> tuple[StatusGrafo1, ...]:
     """Do CONFRONTA e do TipoDocumento citados: aprovado só se os dois o são."""
     vistos: set[StatusGrafo1] = {
@@ -158,70 +185,101 @@ def _status(tipos: Mapping[str, Sequence[str]], usados: set[str]) -> tuple[Statu
     return tuple(sorted(vistos))
 
 
-def _fato(f: Mapping[str, Any]) -> _Fato:
-    codigo = f["codigo"]
+def _fato(f: Mapping[str, Any], ano: Any) -> _Fato:
     return _Fato(
         id=f["id"],
         natureza=f["natureza"],
-        codigo=None if codigo is None or codigo == "null" else str(codigo),
+        codigo=_texto(f["codigo"]),
         imposto=_decimal(f["imposto"]),
         valor=_decimal(f["valor"]),
-        proprios=tuple((x["hash"], x["tipo"]) for x in f["proprios"]),
+        periodo=_texto(f.get("periodo")),
+        proprios=tuple((x["hash"], x["tipo"], _elegivel(x["ano"], ano)) for x in f["proprios"]),
     )
+
+
+@dataclass
+class _Avaliacao:
+    faltam: list[tuple[str, ...]]
+    duvidas: list[tuple[str, ...]]
+    candidatos: set[str]
+    ambiguo: bool
+
+
+def _avaliar_fato(
+    f: _Fato, fatos: Sequence[_Fato], tipos: Mapping[str, Sequence[str]], r: Mapping[str, Any]
+) -> _Avaliacao:
+    por_id = {x.id: x for x in fatos}
+    contrapartes = _contrapartes(f, fatos)
+    do_mesmo_papel = [x for x in fatos if x.ganho == f.ganho and x.darf_ganho == f.darf_ganho]
+    av = _Avaliacao([], [], set(), ambiguo=False)
+    for grupo in _grupos(f):
+        cobrados = tuple(t for t in grupo if t in tipos)  # sem CONFRONTA: não é cobrado
+        if not cobrados or f.tem(cobrados):
+            continue
+        # a contraparte compatível que tem o documento: atende só se o par é o único possível
+        cobertores = [x for x in contrapartes if _compativeis(*_par(f, x)) and x.tem(cobrados)]
+        if len(cobertores) == 1:
+            (x,) = cobertores
+            rivais = [y for y in do_mesmo_papel if _compativeis(*_par(y, x))]
+            if rivais == [f]:
+                continue
+        if cobertores:
+            av.duvidas.append(cobrados)
+            av.candidatos |= {h for x in cobertores for h in x.hashes(cobrados)}
+            av.ambiguo = True
+            continue
+        vizinhas = [x for x in contrapartes if _periodo_ok(f, x)]
+        soltos = {
+            doc["hash"]
+            for doc in r["documentos"]
+            if doc["tipo"] in cobrados
+            and (not doc["donos"] or any(por_id.get(o) in vizinhas for o in doc["donos"]))
+        } - {h for h, _, _ in f.proprios}
+        if soltos:
+            av.duvidas.append(cobrados)
+            av.candidatos |= soltos
+        else:
+            av.faltam.append(cobrados)
+    return av
 
 
 def _avaliar(r: Mapping[str, Any]) -> list[Achado]:
     tipos: dict[str, Sequence[str]] = {x["tipo"]: x["status"] for x in r["tipos"]}
-    fatos = [_fato(f) for f in r["fatos"]]
-    por_id = {f.id: f for f in fatos}
+    fatos = [_fato(f, r["ano"]) for f in r["fatos"]]
+    # o DARF vem do TD-DARF: sem esse CONFRONTA, o DARF não é avaliado (o ganho, sim)
+    alvos = [f for f in fatos if f.ganho or DARF in tipos]
     achados: list[Achado] = []
-    for f in fatos:
-        contrapartes = _contrapartes(f, fatos)
-        proprios = {h for h, _ in f.proprios}
-        faltam: list[tuple[str, ...]] = []
-        duvidas: list[tuple[str, ...]] = []
-        candidatos: set[str] = set()
-        for grupo in _grupos(f):
-            cobrados = tuple(t for t in grupo if t in tipos)  # sem CONFRONTA: não é cobrado
-            if not cobrados or f.tem(cobrados):
-                continue
-            if any(_atendido_pela_contraparte(f, x, cobrados) for x in contrapartes):
-                continue
-            soltos = {
-                doc["hash"]
-                for doc in r["documentos"]
-                if doc["tipo"] in cobrados
-                and doc["hash"] not in proprios
-                and (not doc["donos"] or any(por_id.get(o) in contrapartes for o in doc["donos"]))
-            }
-            if soltos:
-                duvidas.append(cobrados)
-                candidatos |= soltos
-            else:
-                faltam.append(cobrados)
-        if not faltam and not duvidas:
+    for f in alvos:
+        av = _avaliar_fato(f, fatos, tipos, r)
+        if not av.faltam and not av.duvidas:
             continue
         partes = []
-        if faltam:
-            partes.append("falta " + "; ".join(" ou ".join(g) for g in faltam))
-        if duvidas:
+        if av.faltam:
+            partes.append("falta " + "; ".join(" ou ".join(g) for g in av.faltam))
+        if av.duvidas:
             partes.append(
                 "há no dossiê documento de "
-                + "; ".join(" ou ".join(g) for g in duvidas)
-                + " que pode ser deste fato, mas não está ligado a ele"
+                + "; ".join(" ou ".join(g) for g in av.duvidas)
+                + " que pode ser deste fato, mas não dá para ligá-lo a ele com certeza"
             )
+        if any(not ok for _, _, ok in f.proprios):
+            partes.append("o documento de outro ano-calendário ligado ao fato não vale para ele")
         rotulo = "do ganho de capital" if f.ganho else f"do DARF de código {f.codigo}"
-        usados = {t for g in (*faltam, *duvidas) for t in g}
+        usados = {t for g in (*av.faltam, *av.duvidas) for t in g}
+        citados = usados | ({DARF} if not f.ganho else set())  # o DARF cita o tipo de origem
+        motivo = None if av.faltam else (MOTIVO_AMBIGUO if av.ambiguo else MOTIVO)
         achados.append(
             Achado(
                 verificacao="V05",
                 alvo=f"FatoFiscal:{f.id}",
-                situacao="pendente" if faltam else "inconclusivo",
-                motivo=None if faltam else MOTIVO,
+                situacao="pendente" if av.faltam else "inconclusivo",
+                motivo=motivo,
                 explicacao=f"Apuração {rotulo}: " + "; ".join(partes) + ".",
-                documentos=tuple(f"Documento:{h}" for h in sorted(proprios | candidatos)),
-                refs=tuple(f"TipoDocumento:{t}" for t in sorted(usados)),
-                status_grafo1=_status(tipos, usados),
+                documentos=tuple(
+                    f"Documento:{h}" for h in sorted({h for h, _, _ in f.proprios} | av.candidatos)
+                ),
+                refs=tuple(f"TipoDocumento:{t}" for t in sorted(citados)),
+                status_grafo1=_status(tipos, citados),
             )
         )
     return achados
@@ -249,4 +307,4 @@ class V05:
         return _avaliar(linhas[0])
 
 
-__all__ = ["CONSULTA", "MOTIVO", "V05"]
+__all__ = ["CONSULTA", "MOTIVO", "MOTIVO_AMBIGUO", "V05"]
