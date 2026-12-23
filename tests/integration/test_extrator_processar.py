@@ -569,3 +569,64 @@ def test_autoria_travada_contra_gravacao_concorrente(
                     "n.tipo_extraido_por AS p", {"h": h})  # fmt: skip
     assert (r["t"], r["p"]) == ("TD-DECLARACAO-ANTERIOR", "declaracao")
     assert _saldos(driver, dossie)["saldos"] == 0
+
+
+# ------------------------------------------- beneficiário do fato (#132, V01 e V08)
+
+
+def _beneficiarios(driver: Driver, dossie: str) -> Any:
+    registros, _, _ = driver.execute_query(
+        "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal)-[r:BENEFICIARIO]->(p:PessoaFisica) "
+        "RETURN f.natureza AS natureza, p.id_pseudonimo AS pessoa, r.carga AS carga "
+        "ORDER BY f.id",
+        {"d": dossie},
+    )
+    return [tuple(r.values()) for r in registros]
+
+
+@pytest.mark.parametrize("tipo", ["TD-INFORME-RENDIMENTOS-PJ", "TD-RELATORIO-FONTES-PAGADORAS"])
+def test_fato_da_ingestao_fica_ligado_ao_beneficiario_do_dossie(
+    settings: Settings, driver: Driver, dossie: str, tipo: str
+) -> None:
+    doc = _primeiro(tipo)
+    _membro(driver, settings, dossie, doc.cpfs["beneficiario"], None)
+    pseudonimo = pseudonimizar_cpf(doc.cpfs["beneficiario"], settings.pseudonimo_key)
+    _registrar(settings, driver, doc, dossie)
+
+    assert _processar(settings)["ok"] == 1
+
+    ligados = _beneficiarios(driver, dossie)
+    total = _um(driver, "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal) RETURN count(f) AS n",
+                {"d": dossie})["n"]  # fmt: skip
+    assert len(ligados) == total > 0
+    assert {(p, c) for _, p, c in ligados} == {(pseudonimo, "extrator")}
+
+
+def test_beneficiario_segue_o_membro_e_o_de_outra_carga_prevalece(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    doc = _primeiro("TD-INFORME-RENDIMENTOS-PJ")
+    _membro(driver, settings, dossie, doc.cpfs["beneficiario"], None)
+    documento_id = _registrar(settings, driver, doc, dossie)
+    assert _processar(settings)["ok"] == 1
+    # O vínculo de um fato passa a ser de outra carga (ex.: curadoria): fica, sem duplicar.
+    driver.execute_query(
+        "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal)-[r:BENEFICIARIO]->() "
+        "WITH r ORDER BY f.id LIMIT 1 SET r.carga = 'outra'",
+        {"d": dossie},
+    )
+
+    assert _de_novo(settings, documento_id)["ok"] == 1
+
+    ligados = _beneficiarios(driver, dossie)
+    total = _um(driver, "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal) RETURN count(f) AS n",
+                {"d": dossie})["n"]  # fmt: skip
+    assert len(ligados) == total  # um vínculo por fato, o alheio no lugar do nosso
+    assert [c for _, _, c in ligados].count("outra") == 1
+    por_fato = _um(
+        driver,
+        "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal) "
+        "RETURN max(COUNT { (f)-[:BENEFICIARIO]->() }) AS maximo",
+        {"d": dossie},
+    )
+    assert por_fato["maximo"] == 1  # nunca dois vínculos do mesmo fato à mesma pessoa
