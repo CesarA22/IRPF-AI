@@ -922,15 +922,20 @@ def test_grandeza_aceita_plural_e_rotulo_mas_nao_verbo(texto: str, ok: bool) -> 
 @pytest.mark.parametrize(
     ("texto", "ok"),
     [
-        # lista de fatos, cada um entre parênteses com os seus códigos e números
+        # código e número de fatos diferentes no mesmo trecho, mesmo com parênteses: na dúvida,
+        # sai (decisão do Maestro no #197)
         ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-001) e conta"
-         " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", True),
+         " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", False),
+        ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-001); e conta"
+         " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", True),  # um fato por trecho
         # o código de um fato dentro do parêntese do outro
         ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-005).", False),
-        ("Lucros acima de {F3.v1} mil no mês.", True),  # "mil" é a grandeza do fato
-        ("Lucros acima de {F3.v1} milhões no mês.", False),  # outra grandeza, por extenso
+        ("Lucros acima de {F3.v1} no mês.", True),  # o marcador já leva "R$ 50 mil"
+        ("Lucros acima de {F3.v1} mil no mês.", False),  # grandeza colada ao marcador
+        ("Lucros acima de {F3.v1} milhões no mês.", False),
         ("O SINT-CT-006 está em {F4.v1} lugar.", True),  # ordinal: o valor diz o que é
-        ("Lucros apurados até {F3.v2} entram.", True),  # ano
+        ("Lucros apurados até {F3.v2}.", True),  # ano como tempo
+        ("Lucros apurados até {F3.v2} entram.", False),  # palavra que o fato não traz: na dúvida
     ],
 )  # fmt: skip
 def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
@@ -963,3 +968,128 @@ def test_grandeza_sem_palavra_vizinha_so_quando_nao_ha_com_o_que_trocar(
             _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:3")]  # fmt: skip
     fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
     assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base) == []) is ok
+
+
+# ----------------------------------------- marcador tipado (rodada 1 do Coruja no #197, Maestro)
+
+FATOS_DEMO = [
+    _fato("A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.", "Consulta:1"),
+    _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001 e SINT-CT-003.", "Consulta:1"),
+    _fato("“Conta” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-005.", "Consulta:1"),
+]
+FATOS_V14 = [
+    _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem retenção nem ata”:"
+          " ata que aprove lucros apurados até 2025.", "Consulta:1"),
+    _fato("V15 (completude): rendimentos totais acima de R$ 600 mil no ano.", "Consulta:1"),
+]  # fmt: skip
+FATOS_RANKING = [
+    _fato("1º: SINT-CT-006, com 8 ativos e passivos.", "Consulta:1"),
+    _fato("2º: SINT-CT-002, com 4 ativos e passivos.", "Consulta:1"),
+]
+
+
+def _conferida(texto: str, fatos: list[ClaimOut]) -> Any:
+    from irpf_ai.agents.answer.explicacao import conferir_frase
+
+    apontados = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)}) or [1]
+    return conferir_frase(AfirmacaoGerada(texto=texto, fatos=apontados), fatos)
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "final"),
+    [
+        ("A V14 considera lucros acima de {F1.v1} no mês.", FATOS_V14,
+         "A V14 considera lucros acima de R$ 50 mil no mês."),
+        ("A V15 olha rendimentos acima de {F2.v1} no ano.", FATOS_V14,
+         "A V15 olha rendimentos acima de R$ 600 mil no ano."),
+        ("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14,
+         "A V14 vale para lucros apurados até 2025."),
+        ("O TI-IMOVEL tem {F2.v1} itens.", FATOS_DEMO, "O TI-IMOVEL tem 6 itens."),
+        ("{F2.v1} itens (TI-IMOVEL).", FATOS_DEMO, "6 itens (TI-IMOVEL)."),  # código no parêntese
+    ],
+)  # fmt: skip
+def test_marcador_tipado_aceita_o_uso_do_tipo(
+    texto: str, fatos: list[ClaimOut], final: str
+) -> None:
+    c = _conferida(texto, fatos)
+    assert (c.problemas, c.texto) == ((), final)  # o valor completo, uma única vez
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "problema"),
+    [
+        # 1. o multiplicador é do valor: repetido ou trocado, sai
+        ("A V14 considera lucros acima de {F1.v1} mil no mês.", FATOS_V14, "grandeza ou unidade"),
+        ("A V15 olha rendimentos acima de {F2.v1} milhões.", FATOS_V14, "grandeza ou unidade"),
+        ("A V15 olha rendimentos acima de R$ {F2.v1}.", FATOS_V14, "grandeza ou unidade"),
+        ("Foram {F2.v1}% dos itens.", FATOS_DEMO, "grandeza ou unidade"),
+        ("Foram {F2.v1} reais.", FATOS_DEMO, "grandeza ou unidade"),
+        # 2. ano nunca como quantidade
+        ("A V14 envolve {F1.v2} dossiês.", FATOS_V14, "contexto do fato"),
+        ("Há {F2.v1} {F1.v2} lucros.", FATOS_V14, "contexto do fato"),
+        # 3. código e valor de fatos diferentes no mesmo trecho, inclusive com parênteses
+        ("TI-IMOVEL ({F3.v1} itens) e TI-CONTA-APLICACAO ({F2.v1} itens).", FATOS_DEMO,
+         "único fato"),
+        ("TI-IMOVEL ({F2.v1} itens) e TI-CONTA-APLICACAO ({F3.v1} itens).", FATOS_DEMO,
+         "único fato"),  # a ordem certa também sai: na dúvida, descarta
+        ("SINT-CT-006 ({F2.v2}) e SINT-CT-002 ({F1.v2}).", FATOS_RANKING, "único fato"),
+        ("{F3.v1} itens (TI-IMOVEL).", FATOS_DEMO, "código fora"),  # formato inverso, trocado
+    ],
+)  # fmt: skip
+def test_marcador_tipado_reprova_o_uso_fora_do_tipo(
+    texto: str, fatos: list[ClaimOut], problema: str
+) -> None:
+    c = _conferida(texto, fatos)
+    assert any(problema in p for p in c.problemas), c.problemas
+
+
+def test_gerativo_todo_valor_que_sai_e_o_do_fato_com_a_grandeza_do_fato() -> None:
+    """Para cada marcador dos fatos e cada vizinhança (unidade, multiplicador, grandeza certa,
+    errada ou nenhuma): ou a frase sai, ou cada número do texto final é um valor do próprio fato,
+    do mesmo tipo e com o multiplicador do fato, e nada de unidade foi colado ao marcador."""
+    import itertools
+
+    from irpf_ai.agents.answer.explicacao import tokens, valores_do_fato
+
+    fatos = [*FATOS_DEMO, *FATOS_V14, *FATOS_RANKING]
+    antes = ["", "R$ ", "-", "acima de ", "em ", "até ", "Seção "]
+    depois = ["", " mil", " milhões", "%", " reais", " itens", " dossiês", " lucros", " no mês",
+              " ativos e passivos", "º"]  # fmt: skip
+    aceitas = 0
+    for n, fato in enumerate(fatos, start=1):
+        do_fato = tokens(fato.texto)[0]
+        for v, (a, d) in itertools.product(range(1, len(valores_do_fato(fato.texto)) + 1),
+                                           itertools.product(antes, depois)):  # fmt: skip
+            c = _conferida(f"Texto {a}{{F{n}.v{v}}}{d} conferido.", fatos)
+            if c.problemas:
+                continue
+            aceitas += 1
+            assert d.strip() not in {"mil", "milhões", "%", "reais", "º"}, c.texto
+            assert a.strip() not in {"R$", "-"}, c.texto
+            for t in tokens(c.texto)[0]:
+                if t.tipo != "codigo":
+                    assert any(t.tipo == u.tipo and t.valor == u.valor for u in do_fato), c.texto
+    assert aceitas > 0  # o teste também exercita o caminho que aceita
+
+
+def test_corte_nao_zera_a_sequencia_de_falhas_do_disjuntor(settings: Settings) -> None:
+    """Coruja (#197, 4): 503, 503, corte, 503 abre com o limiar 3."""
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = Relogio()
+    d = Disjuntor(falhas_para_abrir=3, pausa_s=60, relogio=relogio)
+    for erro in (LLMUnavailableError, LLMUnavailableError, LLMTruncatedError, LLMUnavailableError):
+        bilhete = d.permitir()
+        assert bilhete is not None
+        d.concluir(bilhete, chamou=True, erro=erro)
+    assert d.aberto()
+
+
+async def test_corte_informa_o_erro_sem_marcar_passageira(settings: Settings) -> None:
+    from irpf_ai.agents.answer.explicacao import explicar
+
+    fake = FakeLLMGateway({"agente.explicacao": LLMTruncatedError("resposta incompleta")})
+    r = await explicar(fake, pergunta="p", fatos=[_fato(FATO_IMOVEL, "Consulta:1")],
+                       restante_s=lambda: 10.0, limiar=0.7)  # fmt: skip
+    assert (r.erro, r.transitoria, r.claims) == (LLMTruncatedError, False, [])

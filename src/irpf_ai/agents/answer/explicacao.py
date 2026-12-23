@@ -98,12 +98,27 @@ TipoToken = Literal["codigo", "data", "dinheiro", "numero"]
 _TIPOS: tuple[TipoToken, ...] = ("codigo", "data", "dinheiro", "numero")
 
 # Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número.
+# O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto.
+_MULTIPLICADOR = (
+    r"(?:\s+(?:mil|milh(?:ão|ao|ões|oes)|bilh(?:ão|ao|ões|oes)|trilh(?:ão|ao|ões|oes)))?(?!\w)"
+)
 _TOKEN = re.compile(
     r"(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b)"
     r"|(?P<data>\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b)"
-    r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?)"
-    r"|(?P<numero>(?<!\w)[-\u2212]?\d+(?:[.,]\d+)*(?:\s?%|[\u00ba\u00aa\u00b0])?)"
+    r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?"
+    + _MULTIPLICADOR
+    + r")"
+    r"|(?P<numero>(?<!\w)[-\u2212]?\d+(?:[.,]\d+)*(?:\s?%|[\u00ba\u00aa\u00b0])?"
+    + _MULTIPLICADOR
+    + r")"
 )
+# Grandeza ou unidade colada ao marcador: quem formata o valor é só o código (decisão do Maestro
+# no #197). Depois: multiplicador, moeda ou porcentagem; antes: moeda ou sinal.
+_UNIDADE_DEPOIS = re.compile(
+    r"^\s*(?:mil\b|milh|bilh|trilh|reais\b|real\b|r\$|us\$|%|por\s+cento\b|[\u00ba\u00aa\u00b0])",
+    re.IGNORECASE,
+)
+_UNIDADE_ANTES = re.compile(r"(?:R\$|US\$|\$|\u20ac|[-\u2212+])\s*$", re.IGNORECASE)
 # Número por extenso não é conferível token a token: a frase que usar um é reprovada (o prompt
 # pede algarismos, como nos fatos). "um/uma" ficam de fora por serem também artigos.
 _POR_EXTENSO = re.compile(
@@ -268,6 +283,12 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     ultimo = 0
     tamanho = 0
     for m in _MARCADOR.finditer(bruto):
+        if _UNIDADE_DEPOIS.match(sem_acento(bruto[m.end() :])) or _UNIDADE_ANTES.search(
+            bruto[: m.start()]
+        ):
+            return reprovada(
+                "grandeza ou unidade junto do marcador: quem formata o valor é o código"
+            )
         n, v = int(m.group(1)), int(m.group(2))
         valores = valores_do_fato(fatos[n - 1].texto) if 1 <= n <= len(fatos) else []
         if not 1 <= v <= len(valores):
@@ -289,7 +310,7 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         problemas.append("frase vazia ou longa demais")
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("dado pessoal na frase")
-    if _POR_EXTENSO.search(sem_acento(_sem_grandeza_do_fato(bruto, len(fatos), do_fato))):
+    if _POR_EXTENSO.search(sem_acento(bruto)):
         problemas.append("número por extenso, que não dá para conferir")
     do_modelo, sobrou = tokens(_MARCADOR.sub(" ", bruto))
     if sobrou or any(t.tipo != "codigo" for t in do_modelo):
@@ -304,26 +325,9 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     return Conferida(afirmacao, texto, citados, tuple(problemas))
 
 
-# Separadores de trecho: o código e o número de um mesmo trecho falam da mesma coisa.
-_TRECHO = re.compile(r"[;()]")
-_GRANDEZA_POR_EXTENSO = re.compile(r"(\{F(\d{1,3})\.v(\d{1,2})\})(\s+)(\w+)")
-
-
-def _sem_grandeza_do_fato(bruto: str, n_fatos: int, do_fato: Callable[[int], list[Token]]) -> str:
-    """O texto sem a palavra que vem logo depois de um marcador QUANDO o fato traz a mesma
-    palavra depois do valor ("R$ {F2.v1} mil" quando o fato diz "R$ 50 mil"): ali "mil" é a
-    grandeza do fato, não um número por extenso do modelo."""
-
-    def tirar(m: re.Match[str]) -> str:
-        n, v = int(m.group(2)), int(m.group(3))
-        if not (1 <= n <= n_fatos):
-            return m.group(0)
-        valores = [t for t in do_fato(n) if t.tipo != "codigo"]
-        if v <= len(valores) and valores[v - 1].depois == sem_acento(m.group(5)):
-            return m.group(1)
-        return m.group(0)
-
-    return _GRANDEZA_POR_EXTENSO.sub(tirar, bruto)
+# Separador de trecho: o código e o número de um mesmo trecho falam da mesma coisa. Parênteses
+# NÃO separam ("TI-IMOVEL ({F3.v1} itens)": o código qualifica o valor do parêntese).
+_TRECHO = re.compile(r";")
 
 
 def _codigos_por_trecho(
@@ -332,7 +336,7 @@ def _codigos_por_trecho(
     citados: Sequence[int],
     do_fato: Callable[[int], list[Token]],
 ) -> list[str]:
-    """Os códigos de cada TRECHO (entre `;` e parênteses) são do fato do número desse trecho:
+    """Os códigos de cada TRECHO (entre `;`, com os parênteses dentro) são do fato do número:
     o número de uma linha nunca vai para o código de outra ("CT-001 tem {F2.v1} ativos" com o
     F2 do CT-002). Trecho com código e números de fatos diferentes é reprovado; trecho sem
     número só cita códigos dos fatos apontados."""
@@ -421,11 +425,12 @@ _SEM_GRANDEZA = frozenset(
 
 
 _ANO = re.compile(r"(?:19|20)\d{2}")
+_ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
 
 
 def _autoexplicativo(valor: str) -> bool:
-    """Ordinal ("1º", "2ª") e ano ("2025"): o valor diz a grandeza sem a palavra vizinha."""
-    return valor[-1:] in "\u00ba\u00aa\u00b0" or _ANO.fullmatch(valor) is not None
+    """Ordinal ("1º", "2ª") e ano ("2025") não disputam a grandeza com as contagens do fato."""
+    return _ORDINAL.fullmatch(valor) is not None or _ANO.fullmatch(valor) is not None
 
 
 def _singular(palavra: str) -> str:
@@ -465,8 +470,14 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     for t in do_fato:
         if t.tipo != token.tipo or t.valor != token.valor:
             continue
-        if token.tipo == "numero" and _autoexplicativo(token.valor):
-            return True  # "1º", "2025": o próprio valor diz o que é
+        if token.tipo == "numero" and _ORDINAL.fullmatch(token.valor):
+            return True  # "1º": o próprio valor diz o que é
+        if token.tipo == "numero" and _ANO.fullmatch(token.valor):
+            # Ano é tempo, nunca quantidade: "até {F14.v4}" sim; "{F14.v4} dossiês" (palavra de
+            # grandeza que o fato não traz) ou depois de outro número, não.
+            numeral_antes = token.antes.isdigit()
+            conflito = grandeza_na_frase and _singular(t.depois) != depois
+            return not numeral_antes and not conflito
         grandeza_no_fato = _de_conteudo(t.depois)
         if grandeza_na_frase and grandeza_no_fato:
             if _singular(t.depois) == depois:
@@ -577,6 +588,9 @@ async def explicar(
             resultado.claims.clear()
             resultado.componentes.clear()
             resultado.passos.append(omitida("a explicação não coube no limite de tamanho"))
+            # Com o erro informado, o disjuntor não conta o corte como sucesso: ele nem soma
+            # falha nem zera a sequência (só os erros do provedor contam).
+            resultado.erro = LLMTruncatedError
         except LLMError as exc:
             log.warning("explicacao_indisponivel", error_type=type(exc).__name__)
             resultado.erro = type(exc)
