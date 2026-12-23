@@ -147,7 +147,7 @@ function plural(n: number, um: string, varios: string): string {
   return `${n} ${n === 1 ? um : varios}`;
 }
 
-function respostaDaDemo(): Pick<
+export function respostaDaDemo(): Pick<
   Extract<Mensagem, { papel: "assistant" }>,
   "afirmacoes" | "citacoes" | "tabelas" | "conteudo"
 > {
@@ -242,7 +242,7 @@ function respostaDaDemo(): Pick<
   return { afirmacoes, citacoes, tabelas: [tabela], conteudo };
 }
 
-const ABSTENCAO_FORA_DE_ESCOPO =
+export const ABSTENCAO_FORA_DE_ESCOPO =
   "Não calculo imposto nem preencho ou transmito a declaração: verifico a documentação e a ontologia. Precisa de revisão humana.";
 
 const SO_DO_ASSISTENTE = {
@@ -256,7 +256,7 @@ const SO_DO_ASSISTENTE = {
 const SO_DO_USUARIO = { estado: null, erro_codigo: null };
 
 /** A API manda todos os campos nas duas mensagens, com `null` no que não é do papel. */
-function comoNaApi(mensagem: Mensagem): Mensagem {
+export function comoNaApi(mensagem: Mensagem): Mensagem {
   return mensagem.papel === "user" ? { ...SO_DO_ASSISTENTE, ...mensagem } : { ...SO_DO_USUARIO, ...mensagem };
 }
 
