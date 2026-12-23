@@ -165,14 +165,34 @@ _NAO_LIQUIDA = re.compile(
 )
 
 
+# Preposição que deixa um rótulo em aberto no fim da linha ("PRAZO PARA" / "PAGAMENTO ...").
+_PREPOSICAO = frozenset({"PARA", "DE", "DO", "DA", "DOS", "DAS", "AO", "EM"})
+
+
 def _rotulo_antes(texto: str, inicio: int) -> list[str]:
-    """As palavras do rótulo antes de ``inicio``: até quatro, parando no número anterior (a
-    data ou o valor do campo de antes)."""
+    """As palavras do rótulo antes de ``inicio``: até quatro, na mesma linha, parando no
+    número anterior (a data ou o valor do campo de antes). O rótulo quebrado continua na linha
+    de cima (a última não vazia) quando ela termina em preposição ("PRAZO PARA" / "PAGAMENTO
+    ...") ou quando, nesta linha, antes do termo só há preposição ("DATA LIMITE" / "DE
+    PAGAMENTO ..."); e só conta se a cauda de cima tem qualificador negativo. Campo completo na
+    linha de cima ("30 01 2026 AGENDADO" / "DATA DE ARRECADACAO ...") não entra."""
+    linhas = texto[:inicio].split("\n")
     palavras: list[str] = []
-    for palavra in reversed(texto[:inicio].split()):
+    for palavra in reversed(linhas[-1].split()):
         if palavra.isdigit() or len(palavras) == 4:
-            break
+            return palavras
         palavras.append(palavra)
+    anterior = next((linha.split() for linha in reversed(linhas[:-1]) if linha.split()), [])
+    so_preposicao = bool(palavras) and all(p in _PREPOSICAO for p in palavras)
+    if not anterior or not (anterior[-1] in _PREPOSICAO or so_preposicao):
+        return palavras
+    cauda: list[str] = []
+    for palavra in reversed(anterior):
+        if palavra.isdigit() or len(cauda) == 4:
+            break
+        cauda.append(palavra)
+    if any(_NAO_LIQUIDA.match(p) for p in cauda):
+        palavras.extend(cauda)
     return palavras
 
 
@@ -195,7 +215,7 @@ def _liquidacoes(texto: str) -> list[tuple[int, int]]:
     for m in _LIQUIDACAO.finditer(texto):
         if any(_NAO_LIQUIDA.match(p) for p in _rotulo_antes(texto, m.start())):
             continue
-        if _qualifica_a_data(texto[m.end() :].split()):
+        if _qualifica_a_data(texto[m.end() :].split("\n", 1)[0].split()):
             continue
         destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
         destino.append((int(m.group(2)), int(m.group(3))))
@@ -214,10 +234,13 @@ def refinar_por_texto(
     quando não há campos extraídos. Mesma semântica de ``refinar``: só retira seções."""
     if tipo not in TIPOS_POR_TEXTO:
         return subsidia, []
-    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(texto_normalizado)}
+    # código e período numa cópia em texto plano (as palavras deles podem quebrar de linha);
+    # a liquidação, no texto por linha, para o rótulo de um campo não alcançar o de cima
+    plano = " ".join(texto_normalizado.split())
+    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(plano)}
     if not codigos:
         return subsidia, []
-    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
+    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(plano)}
     datas = set(_liquidacoes(texto_normalizado))
     # todas as liquidações em janeiro do ano seguinte a um dezembro; na dúvida, sem a 12
     dezembro_em_janeiro = bool(anos_pa and datas) and all(

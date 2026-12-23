@@ -116,7 +116,10 @@ class Classificador:
             secoes, motivos = refinar(codigo, secoes, doc.campos)
             frases.extend(motivos)
         else:
-            texto = regras_titulo.normalizar(" ".join(doc.paginas))
+            # normalizado por linha, com as quebras: o rótulo de um campo não alcança o de cima
+            texto = "\n".join(
+                regras_titulo.normalizar(linha) for p in doc.paginas for linha in p.splitlines()
+            )
             secoes, motivos = refinar_por_texto(codigo, secoes, texto)
             frases.extend(motivos)
         if tipo.pasta:

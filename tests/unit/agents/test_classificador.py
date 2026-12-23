@@ -645,6 +645,26 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nData de arrecadação 29/01/2026",
+            (8, 12),  # sugestão do Coruja no #135: o rótulo é da própria linha
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendado\nData de arrecadação 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de arrecadação agendada 29/01/2026",
+            (8,),  # o próprio rótulo diz agendada
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de arrecadação\n29/01/2026",
+            (8, 12),  # rótulo e valor em linhas separadas
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPagamento 29/01/2026 R$ 1.512,64 agendado",
             (8,),  # o documento fala em agendamento: só a arrecadação explícita prova
         ),
@@ -695,3 +715,52 @@ def test_mencao_no_corpo_nao_vira_tipo(texto: str, nao_e: str) -> None:
     c = _classificar(texto)
     assert c.tipo_codigo != nao_e
     assert nao_e not in c.candidatos
+
+
+# ---------------------------------------------- rodada 1 do Coruja no #148 (quebras de linha)
+
+_DARF_0190 = "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+
+
+@pytest.mark.parametrize(
+    ("corpo", "secoes"),
+    [
+        # rótulo negativo quebrado: continua sem liquidação
+        ("Período de apuração 31/12/2025\nPrazo para\npagamento 30/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nData limite de\npagamento 30/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nPrevisão de\narrecadação 30/01/2026", (8,)),
+        # rodada 2: a preposição abre a segunda linha
+        ("Período de apuração 31/12/2025\nData limite\nde pagamento 29/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nVencimento\ndo pagamento 29/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nPrevisão\nde arrecadação 29/01/2026", (8,)),
+        # linha separadora entre as partes do período
+        ("Período de\n----\napuração 31/12/2025\nData de arrecadação 29/01/2026", (8, 12)),
+        # controles: campo completo em cima não alcança o de baixo
+        (
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\n"
+            "Data de arrecadação 29/01/2026",
+            (8, 12),
+        ),
+        ("Período de apuração 31/12/2025\nData de\narrecadação 29/01/2026", (8, 12)),
+        # período e código quebrados de linha continuam valendo
+        ("Período de\napuração 31/12/2025\nData de arrecadação 29/01/2026", (8, 12)),
+        ("Período de apuração 31/12/2025\nData de arrecadação 29/01/2026", (8, 12)),
+    ],
+)
+@pytest.mark.parametrize("revisao", [False, True])
+def test_quebras_de_linha_no_darf_sem_e_com_extracao_em_revisao(
+    corpo: str, secoes: tuple[int, ...], revisao: bool
+) -> None:
+    kw = {"tipo_extraido": "TD-DARF", "extracao_status": "revisao"} if revisao else {}
+    assert _classificar(_DARF_0190 + corpo, **kw).secoes == secoes
+
+
+@pytest.mark.parametrize("revisao", [False, True])
+def test_codigo_com_descricao_quebrada_de_linha(revisao: bool) -> None:
+    kw = {"tipo_extraido": "TD-DARF", "extracao_status": "revisao"} if revisao else {}
+    texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê\nLeão\nValor 100,00"
+    assert _classificar(texto, **kw).secoes == (8,)
+    texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê-Leão\nValor 100,00"
+    assert _classificar(texto, **kw).secoes == (8,)
+    texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê\n----\nLeão\nValor 100,00"
+    assert _classificar(texto, **kw).secoes == (8,)
