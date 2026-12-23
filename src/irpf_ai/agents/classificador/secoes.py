@@ -171,20 +171,20 @@ _PREPOSICAO = frozenset({"PARA", "DE", "DO", "DA", "DOS", "DAS", "AO", "EM"})
 
 def _rotulo_antes(texto: str, inicio: int) -> list[str]:
     """As palavras do rótulo antes de ``inicio``: até quatro, na mesma linha, parando no
-    número anterior (a data ou o valor do campo de antes). Se o rótulo começa na linha e a de
-    cima termina num qualificador negativo seguido de preposição ("PRAZO PARA", "DATA LIMITE
-    DE", "PREVISAO DE"), ele continua de lá: o rótulo foi quebrado. Campo completo na linha de
-    cima ("30 01 2026 AGENDADO") não entra."""
+    número anterior (a data ou o valor do campo de antes). O rótulo quebrado continua na linha
+    de cima (a última não vazia) quando ela termina em preposição ("PRAZO PARA" / "PAGAMENTO
+    ...") ou quando, nesta linha, antes do termo só há preposição ("DATA LIMITE" / "DE
+    PAGAMENTO ..."); e só conta se a cauda de cima tem qualificador negativo. Campo completo na
+    linha de cima ("30 01 2026 AGENDADO" / "DATA DE ARRECADACAO ...") não entra."""
     linhas = texto[:inicio].split("\n")
     palavras: list[str] = []
     for palavra in reversed(linhas[-1].split()):
         if palavra.isdigit() or len(palavras) == 4:
             return palavras
         palavras.append(palavra)
-    if len(linhas) < 2:
-        return palavras
-    anterior = linhas[-2].split()
-    if not anterior or anterior[-1] not in _PREPOSICAO:
+    anterior = next((linha.split() for linha in reversed(linhas[:-1]) if linha.split()), [])
+    so_preposicao = bool(palavras) and all(p in _PREPOSICAO for p in palavras)
+    if not anterior or not (anterior[-1] in _PREPOSICAO or so_preposicao):
         return palavras
     cauda: list[str] = []
     for palavra in reversed(anterior):
@@ -236,7 +236,7 @@ def refinar_por_texto(
         return subsidia, []
     # código e período numa cópia em texto plano (as palavras deles podem quebrar de linha);
     # a liquidação, no texto por linha, para o rótulo de um campo não alcançar o de cima
-    plano = texto_normalizado.replace("\n", " ")
+    plano = " ".join(texto_normalizado.split())
     codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(plano)}
     if not codigos:
         return subsidia, []

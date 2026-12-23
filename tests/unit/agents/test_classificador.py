@@ -729,6 +729,12 @@ _DARF_0190 = "Documento de Arrecadação de Receitas Federais\nCódigo da receit
         ("Período de apuração 31/12/2025\nPrazo para\npagamento 30/01/2026", (8,)),
         ("Período de apuração 31/12/2025\nData limite de\npagamento 30/01/2026", (8,)),
         ("Período de apuração 31/12/2025\nPrevisão de\narrecadação 30/01/2026", (8,)),
+        # rodada 2: a preposição abre a segunda linha
+        ("Período de apuração 31/12/2025\nData limite\nde pagamento 29/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nVencimento\ndo pagamento 29/01/2026", (8,)),
+        ("Período de apuração 31/12/2025\nPrevisão\nde arrecadação 29/01/2026", (8,)),
+        # linha separadora entre as partes do período
+        ("Período de\n----\napuração 31/12/2025\nData de arrecadação 29/01/2026", (8, 12)),
         # controles: campo completo em cima não alcança o de baixo
         (
             "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\n"
@@ -755,4 +761,6 @@ def test_codigo_com_descricao_quebrada_de_linha(revisao: bool) -> None:
     texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê\nLeão\nValor 100,00"
     assert _classificar(texto, **kw).secoes == (8,)
     texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê-Leão\nValor 100,00"
+    assert _classificar(texto, **kw).secoes == (8,)
+    texto = "Documento de Arrecadação de Receitas Federais\n0190 Carnê\n----\nLeão\nValor 100,00"
     assert _classificar(texto, **kw).secoes == (8,)
