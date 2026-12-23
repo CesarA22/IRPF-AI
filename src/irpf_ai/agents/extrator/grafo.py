@@ -43,7 +43,10 @@ PESSOAS: dict[str, tuple[str, ...]] = {
     "TD-INFORME-FINANCEIRO": ("beneficiario",),
     "TD-RECIBO-DESPESA-DEDUTIVEL": ("pagador", "beneficiario"),
     "TD-DARF": ("contribuinte",),
+    "TD-RELATORIO-FONTES-PAGADORAS": ("beneficiario",),
+    "TD-RELACAO-DARFS": ("contribuinte",),
 }
+FONTE_DADO_ECAC = "ecac"  # o "esperado" das consultas do e-CAC (#132), para o Verificador
 
 
 # O documento já foi lido por outra carga especializada (a declaração, #113, ou uma leitura
@@ -66,18 +69,26 @@ class _Fato:
     imposto: str | None = None
     codigo: str | None = None
     contraparte: str | None = None  # campo do CNPJ
-    extras: tuple[str, ...] = ()  # campos copiados como propriedade
+    extras: tuple[tuple[str, str], ...] = ()  # (campo, propriedade) copiados
+    periodo: str | None = None  # campo da data do período de apuração (vira AAAA-MM)
+    pagamento: str | None = None  # campo da data de pagamento
+    fonte_dado: str = FONTE_DADO
+
+
+def _extras(*nomes: str) -> tuple[tuple[str, str], ...]:
+    return tuple((n, n) for n in nomes)
 
 
 _FATOS: dict[str, tuple[_Fato, ...]] = {
     "TD-INFORME-RENDIMENTOS-PJ": (
         _Fato("rendimento_tributavel_pj", "rendimento_tributavel_pj", "rendimentos_tributaveis",
               imposto="imposto_retido", contraparte="fonte_cnpj",
-              extras=("contribuicao_previdenciaria", "previdencia_complementar",
-                      "pensao_alimenticia")),
+              extras=_extras("contribuicao_previdenciaria", "previdencia_complementar",
+                             "pensao_alimenticia")),
         _Fato("lucros_dividendos", "lucros_dividendos", "lucros_dividendos",
               contraparte="fonte_cnpj"),
-        _Fato("decimo_terceiro", "rendimento_exclusivo", "decimo_terceiro",
+        # 13º e PLR: rendimento_exclusivo_pj, comparável com o relatório do e-CAC (V08)
+        _Fato("decimo_terceiro", "rendimento_exclusivo_pj", "decimo_terceiro",
               imposto="irrf_decimo_terceiro", codigo="13o", contraparte="fonte_cnpj"),
     ),
     "TD-INFORME-FINANCEIRO": (
@@ -88,12 +99,44 @@ _FATOS: dict[str, tuple[_Fato, ...]] = {
     ),
     "TD-DARF": (
         _Fato("darf", "imposto_pago_darf", "valor_total", codigo="codigo_receita",
-              extras=("valor_principal", "multa", "juros", "data_vencimento")),
+              periodo="periodo_apuracao", pagamento="data_arrecadacao",
+              extras=_extras("valor_principal", "multa", "juros", "data_vencimento")),
     ),
     "TD-RECIBO-DESPESA-DEDUTIVEL": (
         _Fato("recibo", "pagamento_dedutivel", "valor", contraparte="prestador"),
     ),
 }  # fmt: skip
+
+
+def _fatos_ecac(ext: Extracao) -> tuple[_Fato, ...]:
+    """Uma linha do e-CAC, um fato "esperado" (``fonte_dado = 'ecac'``), com id ``linha-NN``."""
+    from irpf_ai.agents.extrator import ecac_darfs, ecac_fontes
+
+    fatos: list[_Fato] = []
+    if ext.tipo_codigo == ecac_fontes.TIPO:
+        for n in ecac_fontes.linhas_de(ext):
+            fatos += [
+                _Fato(f"linha-{n}", "rendimento_tributavel_pj", f"rendimento:{n}",
+                      imposto=f"irrf:{n}", contraparte=f"fonte_cnpj:{n}",
+                      fonte_dado=FONTE_DADO_ECAC),
+                _Fato(f"linha-{n}-13o", "rendimento_exclusivo_pj", f"decimo_terceiro:{n}",
+                      imposto=f"irrf_decimo_terceiro:{n}", codigo="13o",
+                      contraparte=f"fonte_cnpj:{n}", fonte_dado=FONTE_DADO_ECAC),
+            ]  # fmt: skip
+    elif ext.tipo_codigo == ecac_darfs.TIPO:
+        for n in ecac_darfs.linhas_de(ext):
+            fatos.append(
+                _Fato(f"linha-{n}", "imposto_pago_darf", f"valor_total:{n}",
+                      codigo=f"codigo_receita:{n}", periodo=f"periodo_apuracao:{n}",
+                      pagamento=f"data_arrecadacao:{n}",
+                      extras=((f"numero_documento:{n}", "numero_documento"),),
+                      fonte_dado=FONTE_DADO_ECAC)
+            )  # fmt: skip
+    return tuple(fatos)
+
+
+def fatos_do_tipo(ext: Extracao) -> tuple[_Fato, ...]:
+    return _FATOS.get(str(ext.tipo_codigo)) or _fatos_ecac(ext)
 
 
 @dataclass(frozen=True)
@@ -174,7 +217,7 @@ def _fato(
         "id": f"{base}/{f.chave}",
         "natureza": f.natureza,
         "valor": _numero(ext.valor(f.valor)),
-        "fonte_dado": FONTE_DADO,
+        "fonte_dado": f.fonte_dado,
         "escopo_carga": documento,
         "sintetico": membros.sintetico,
     }
@@ -184,20 +227,19 @@ def _fato(
     if f.codigo:
         props["codigo"] = ext.valor(f.codigo) if f.codigo in ext.campos else f.codigo
         usar(f.codigo)
-    for nome in f.extras:
+    for nome, prop in f.extras:
         if nome in ext.campos:
-            props[nome] = _valor_grafo(ext.valor(nome))
+            props[prop] = _valor_grafo(ext.valor(nome))
             usar(nome)
     if (ano := ext.valor("ano_calendario")) is not None:
         props["ano_calendario"] = ano
         usar("ano_calendario")
-    if ext.tipo_codigo == "TD-DARF":
-        periodo = ext.valor("periodo_apuracao")
-        if isinstance(periodo, date):
-            props["periodo"] = f"{periodo.year:04d}-{periodo.month:02d}"
-            usar("periodo_apuracao")
-        props["data_pagamento"] = _valor_grafo(ext.valor("data_arrecadacao"))
-        usar("data_arrecadacao")
+    if f.periodo and isinstance(periodo := ext.valor(f.periodo), date):
+        props["periodo"] = f"{periodo.year:04d}-{periodo.month:02d}"
+        usar(f.periodo)
+    if f.pagamento and f.pagamento in ext.campos:
+        props["data_pagamento"] = _valor_grafo(ext.valor(f.pagamento))
+        usar(f.pagamento)
     if ext.tipo_codigo == "TD-RECIBO-DESPESA-DEDUTIVEL":
         props["especie"] = ext.valor("natureza")
         props["data_pagamento"] = _valor_grafo(ext.valor("data"))
@@ -251,7 +293,7 @@ def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMa
         and not divergente
     ):
         base = f"{membros.dossie}/documento/{documento[:16]}"
-        for f in _FATOS.get(ext.tipo_codigo, ()):
+        for f in fatos_do_tipo(ext):
             valor = ext.valor(f.valor)
             if not isinstance(valor, Decimal) or valor <= 0:
                 continue  # fato zerado ou ausente não vira nó

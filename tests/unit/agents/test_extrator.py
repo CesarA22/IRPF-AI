@@ -925,3 +925,93 @@ def test_letra_solta_antes_de_grupo_de_milhar_e_ambigua_e_vai_para_revisao() -> 
     ext = extrair(_doc([texto]))
     assert ext.status == "revisao"
     assert "rendimentos_exclusivos" not in ext.campos
+
+
+# ------------------------------------------------------ consultas do e-CAC (#132)
+
+CNPJ2 = cnpj_sintetico("teste-extrator-2")
+CNPJ2_FMT = f"{CNPJ2[:2]}.{CNPJ2[2:5]}.{CNPJ2[5:8]}/{CNPJ2[8:12]}-{CNPJ2[12:]}"
+
+
+def _fontes(*linhas: str, total: str = "Total 300.000,00 60.000,00 25.000,00 2.000,00") -> str:
+    return "\n".join([
+        "Receita Federal do Brasil - e-CAC",
+        "RENDIMENTOS INFORMADOS POR FONTES PAGADORAS",
+        "Ano-calendário: 2025",
+        f"Beneficiário: Titular Sintético CPF {TOKEN}",
+        "Linha CNPJ da fonte pagadora Rendimento tributável IRRF 13º salário IRRF sobre o 13º",
+        *(linhas or (f"01 {CNPJ_FMT} 200.000,00 40.000,00 16.666,67 1.500,00",
+                     f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00")),
+        total,
+    ])  # fmt: skip
+
+
+def test_relatorio_de_fontes_por_linha() -> None:
+    ext = extrair(_doc([_fontes()]))
+    assert (ext.tipo_codigo, ext.status) == ("TD-RELATORIO-FONTES-PAGADORAS", "ok"), ext.motivos
+    assert ext.valor("fonte_cnpj:01") == CNPJ
+    assert ext.valor("rendimento:02") == Decimal("100000.00")
+    assert ext.valor("irrf_decimo_terceiro:01") == Decimal("1500.00")
+    assert ext.valor("beneficiario") == "ab" * 32
+
+
+@pytest.mark.parametrize(
+    ("linhas", "motivo"),
+    [
+        ((f"01 {CNPJ_FMT} 200.000,00 40.000,00 16.666,67 1.500,00",
+          f"01 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00"), "linhas: linha repetida"),
+        ((f"01 {CNPJ_FMT} 200.000,00 40.000,00 16.666,67",
+          f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00"),
+         "linhas: linha sem as quatro colunas"),
+        ((f"01 {CNPJ_FMT[:-1]}{(int(CNPJ_FMT[-1]) + 1) % 10} 200.000,00 40.000,00 16.666,67 1.500,00",
+          f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00"), "linhas: CNPJ inválido"),
+        ((f"01 {CNPJ_FMT} 200.000,00 40.000,00 16.666,67 1.500,00",
+          f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 5OO,00"), "linhas: valor ilegível"),
+    ],
+)  # fmt: skip
+def test_relatorio_de_fontes_duvidoso_vai_para_revisao(
+    linhas: tuple[str, ...], motivo: str
+) -> None:
+    ext = extrair(_doc([_fontes(*linhas)]))
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos, ext.motivos
+    assert not any(CNPJ in m or "16.666" in m for m in ext.motivos)  # rótulo fixo
+
+
+def _relacao(*linhas: str, total: str = "Total 1.500,00") -> str:
+    return "\n".join([
+        "Receita Federal do Brasil - e-CAC",
+        "RELAÇÃO DE PAGAMENTOS - DOCUMENTOS DE ARRECADAÇÃO",
+        f"Contribuinte: Contribuinte Sintético CPF {TOKEN}",
+        "Período de arrecadação: 01/01/2025 a 31/12/2025",
+        "Linha Número do documento Código Período de apuração Arrecadação Valor total",
+        *(linhas or ("01 07.01.26123.4567890-1 0190 31/03/2025 30/04/2025 1.000,00",
+                     "02 07.01.26123.4567891-3 0190 31/03/2025 30/04/2025 500,00")),
+        total,
+    ])  # fmt: skip
+
+
+def test_relacao_de_darfs_por_linha_e_duplicidade_com_numeros_diferentes() -> None:
+    ext = extrair(_doc([_relacao()]))
+    assert (ext.tipo_codigo, ext.status) == ("TD-RELACAO-DARFS", "ok"), ext.motivos
+    assert ext.valor("codigo_receita:01") == ext.valor("codigo_receita:02") == "0190"
+    assert ext.valor("numero_documento:02") == "07012612345678913"
+    assert ext.valor("periodo_apuracao:01") == date(2025, 3, 31)
+    assert ext.valor("valor_total:01") == Decimal("1000.00")
+    assert ext.valor("ano_calendario") == 2025
+
+
+@pytest.mark.parametrize(
+    ("troca", "motivo"),
+    [
+        (("Total 1.500,00", "Total 1.600,00"), "linhas: soma das linhas difere do total impresso"),
+        (("30/04/2025 500,00", "15/01/2026 500,00"), "linhas: arrecadação fora do período da relação"),
+        (("02 07.01.26123.4567891-3", "01 07.01.26123.4567891-3"), "linhas: linha repetida"),
+        (("31/03/2025 30/04/2025 1.000,00", "31/05/2025 30/04/2025 1.000,00"),
+         "linhas: período de apuração posterior à arrecadação"),
+    ],
+)  # fmt: skip
+def test_relacao_de_darfs_duvidosa_vai_para_revisao(troca: tuple[str, str], motivo: str) -> None:
+    ext = extrair(_doc([_relacao().replace(*troca)]))
+    assert ext.status == "revisao"
+    assert motivo in ext.motivos, ext.motivos

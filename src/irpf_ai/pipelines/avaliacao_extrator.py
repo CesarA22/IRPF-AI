@@ -17,7 +17,14 @@ from typing import Any
 import pdfplumber
 from pydantic import SecretStr
 
-from irpf_ai.agents.extrator import darf, informe_financeiro, informe_pj, recibo
+from irpf_ai.agents.extrator import (
+    darf,
+    ecac_darfs,
+    ecac_fontes,
+    informe_financeiro,
+    informe_pj,
+    recibo,
+)
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, PaginaEntrada
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
@@ -34,7 +41,28 @@ GRUPOS: dict[str, dict[str, tuple[str, ...]]] = {
                               "identificacao": informe_financeiro.IDENTIFICACAO},
     "TD-RECIBO-DESPESA-DEDUTIVEL": {"numerico": recibo.NUMERICOS,
                                     "identificacao": recibo.IDENTIFICACAO},
+    "TD-RELATORIO-FONTES-PAGADORAS": {"identificacao": ecac_fontes.IDENTIFICACAO},
+    "TD-RELACAO-DARFS": {"identificacao": ecac_darfs.IDENTIFICACAO},
 }  # fmt: skip
+# Campos por linha ("<campo>:NN", "total:<coluna>"): o grupo vem do prefixo.
+GRUPOS_POR_LINHA = {
+    "TD-RELATORIO-FONTES-PAGADORAS": {"numerico": ecac_fontes.NUMERICOS_LINHA,
+                                      "identificacao": ecac_fontes.IDENTIFICACAO_LINHA},
+    "TD-RELACAO-DARFS": {"numerico": ecac_darfs.NUMERICOS_LINHA,
+                         "identificacao": ecac_darfs.IDENTIFICACAO_LINHA},
+}  # fmt: skip
+
+
+def _grupo(tipo: str, nome: str, grupo_de: dict[str, str]) -> str | None:
+    if nome in grupo_de:
+        return grupo_de[nome]
+    if nome.startswith("saldo"):
+        return "numerico"
+    prefixo = nome.split(":")[0]
+    for grupo, prefixos in GRUPOS_POR_LINHA.get(tipo, {}).items():
+        if prefixo in prefixos:
+            return grupo
+    return None
 
 
 def ingerir(doc: DocSintetico) -> DocumentoEntrada:
@@ -110,7 +138,7 @@ def avaliar(docs: list[DocSintetico]) -> Resultado:
         for nome, valor in esperado.items():
             ok = ext.tipo_codigo == doc.tipo and ext.valor(nome) == valor
             r.por_campo[doc.tipo].setdefault(nome, Placar()).somar(ok)
-            grupo = grupo_de.get(nome, "numerico" if nome.startswith("saldo") else None)
+            grupo = _grupo(doc.tipo, nome, grupo_de)
             if grupo is not None:
                 r.por_grupo[doc.tipo].setdefault(grupo, Placar()).somar(ok)
     return r

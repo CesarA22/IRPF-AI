@@ -12,8 +12,10 @@ from irpf_ai.pipelines.avaliacao_extrator import CHAVE_AVALIACAO, META, avaliar,
 from irpf_ai.pipelines.documentos_sinteticos import (
     ARMADILHAS_DARF,
     ARMADILHAS_FINANCEIRO,
+    ARMADILHAS_FONTES,
     ARMADILHAS_INFORME,
     ARMADILHAS_RECIBO,
+    ARMADILHAS_RELACAO,
     DocSintetico,
     lote,
 )
@@ -39,6 +41,10 @@ def test_meta_por_grupo_e_armadilhas_em_revisao(docs: list[DocSintetico]) -> Non
     assert set(financeiro) == set(ARMADILHAS_FINANCEIRO)
     recibos = res["por_tipo"]["TD-RECIBO-DESPESA-DEDUTIVEL"]["armadilhas_detectadas"]
     assert set(recibos) == set(ARMADILHAS_RECIBO)
+    fontes = res["por_tipo"]["TD-RELATORIO-FONTES-PAGADORAS"]["armadilhas_detectadas"]
+    assert set(fontes) == set(ARMADILHAS_FONTES)
+    darfs = res["por_tipo"]["TD-RELACAO-DARFS"]["armadilhas_detectadas"]
+    assert set(darfs) == set(ARMADILHAS_RELACAO)
     assert r.atingiu_meta()
 
 
@@ -101,7 +107,9 @@ def test_secoes_seguem_o_cenario_combinado() -> None:
     dezembro_pago_em_janeiro = 0
     for d in docs:
         g = d.gabarito
-        if d.tipo == "TD-RECIBO-DESPESA-DEDUTIVEL":
+        if d.tipo in ("TD-RELATORIO-FONTES-PAGADORAS", "TD-RELACAO-DARFS"):
+            assert d.secoes is None  # e-CAC (#132): fora do conjunto do Classificador por ora
+        elif d.tipo == "TD-RECIBO-DESPESA-DEDUTIVEL":
             assert d.secoes == (9,)
         elif d.tipo == "TD-INFORME-RENDIMENTOS-PJ":
             assert d.secoes is not None

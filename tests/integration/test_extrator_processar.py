@@ -326,3 +326,37 @@ def test_documento_da_declaracao_lido_como_recibo_ok_nao_gera_fatos(
     d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
     assert d["extracao_motivos"] == ["documento lido por outra carga especializada"]
     assert (d["tipo_extraido"], d["tipo_extraido_por"]) == ("TD-DECLARACAO-ANTERIOR", "declaracao")
+
+
+# -------------------------------------------- e-CAC: o "esperado" do Verificador (#132)
+
+
+def test_consultas_do_ecac_pela_fila_viram_fatos_esperados(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    fontes = _primeiro("TD-RELATORIO-FONTES-PAGADORAS")
+    darfs = _primeiro("TD-RELACAO-DARFS")
+    _membro(driver, settings, dossie, fontes.cpfs["beneficiario"], None)
+    driver.execute_query(
+        "MATCH (d:Dossie {id: $d}) MERGE (p:PessoaFisica:Contribuinte {id_pseudonimo: $p}) "
+        "MERGE (p)-[:DEPENDENTE_EM]->(d)",
+        {"d": dossie, "p": pseudonimizar_cpf(darfs.cpfs["contribuinte"], settings.pseudonimo_key)},
+    )
+    _registrar(settings, driver, fontes, dossie)
+    _registrar(settings, driver, darfs, dossie)
+    assert _processar(settings) == _resumo(reservados=2, ok=2)
+    r = _um(
+        driver,
+        "MATCH (:Dossie {id: $d})-[:CONTEM]->(f:FatoFiscal {fonte_dado: 'ecac'})"
+        "-[:EXTRAIDO_DE]->(doc:Documento) RETURN count(f) AS fatos, "
+        "collect(DISTINCT f.natureza) AS naturezas, collect(DISTINCT doc.tipo_extraido) AS tipos",
+        {"d": dossie},
+    )
+    linhas_darf = len([k for k in darfs.gabarito if k.startswith("valor_total:")])
+    linhas_fonte = len([k for k in fontes.gabarito if k.startswith("rendimento:")])
+    decimos = len([k for k, v in fontes.gabarito.items()
+                   if k.startswith("decimo_terceiro:") and v > 0])  # type: ignore[operator]  # fmt: skip
+    assert r["fatos"] == linhas_darf + linhas_fonte + decimos
+    assert set(r["naturezas"]) <= {"rendimento_tributavel_pj", "rendimento_exclusivo_pj",
+                                   "imposto_pago_darf"}  # fmt: skip
+    assert set(r["tipos"]) == {"TD-RELATORIO-FONTES-PAGADORAS", "TD-RELACAO-DARFS"}

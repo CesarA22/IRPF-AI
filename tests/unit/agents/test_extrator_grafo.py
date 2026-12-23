@@ -65,7 +65,7 @@ def test_informe_pj_vira_fatos_com_proveniencia_sem_texto() -> None:
     )
     assert rend["contraparte_cnpj"] == g["fonte_cnpj"]
     assert rend["id"].startswith(f"SINT-CT-900/documento/{HASH[:16]}/")
-    decimo = _props(m, "rendimento_exclusivo")
+    decimo = _props(m, "rendimento_exclusivo_pj")  # comparável com o e-CAC (V08)
     assert (decimo["codigo"], decimo["valor"]) == ("13o", float(g["decimo_terceiro"]))
     tem_lucros = g["lucros_dividendos"] > 0
     assert any(n.props["natureza"] == "lucros_dividendos" for n in m.nos) == tem_lucros
@@ -211,3 +211,30 @@ def test_tipo_extraido_nao_vai_no_set_e_so_o_do_extrator_e_apagado() -> None:  #
                      if "extraido_em" in c["cypher"])  # fmt: skip
     assert "CASE WHEN alheio THEN n.tipo_extraido ELSE $tipo END" in documento["cypher"]
     assert documento["params"]["tipo"] is None
+
+
+# ------------------------------------------------ e-CAC: o "esperado" do Verificador (#132)
+
+
+def test_consultas_do_ecac_viram_fatos_esperados_por_linha() -> None:
+    fontes = _primeiro("TD-RELATORIO-FONTES-PAGADORAS")
+    m = mapear(_extrair(fontes), documento=HASH, membros=_membros(fontes))
+    assert m.nos
+    assert {n.props["fonte_dado"] for n in m.nos} == {"ecac"}
+    rend = next(n.props for n in m.nos if n.props["id"].endswith("/linha-01"))
+    assert rend["natureza"] == "rendimento_tributavel_pj"
+    assert rend["valor"] == float(fontes.gabarito["rendimento:01"])
+    assert rend["contraparte_cnpj"] == fontes.gabarito["fonte_cnpj:01"]
+    e = next(r.props for r in m.rels if r.tipo == "EXTRAIDO_DE" and r.de[1] == rend["id"])
+    assert e["campos"][0] == "rendimento:01"
+    assert "fonte_cnpj:01" in e["campos"]
+    darfs = _primeiro("TD-RELACAO-DARFS")
+    m = mapear(_extrair(darfs), documento=HASH, membros=_membros(darfs))
+    linha = next(n.props for n in m.nos if n.props["id"].endswith("/linha-01"))
+    g = darfs.gabarito
+    assert (linha["natureza"], linha["fonte_dado"]) == ("imposto_pago_darf", "ecac")
+    assert (linha["codigo"], linha["valor"]) == (g["codigo_receita:01"], float(g["valor_total:01"]))
+    assert linha["numero_documento"] == g["numero_documento:01"]
+    periodo = g["periodo_apuracao:01"]
+    assert linha["periodo"] == f"{periodo.year:04d}-{periodo.month:02d}"  # type: ignore[union-attr]
+    assert len(m.nos) == len([k for k in g if k.startswith("valor_total:")])
