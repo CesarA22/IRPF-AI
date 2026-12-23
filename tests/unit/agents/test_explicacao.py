@@ -248,7 +248,9 @@ async def test_sem_credito_responde_com_os_fatos_e_grava_marcado(settings: Setti
     assert not r.abstained
     assert all(c.origem == "codigo" for c in r.claims)
     passo = next(p for p in r.verification if p.regra == "explicacao")
-    assert "serviço de IA indisponível" in (passo.detalhe or "")
+    # Texto fixo, sem o nome da classe do erro (#162): ele chega ao navegador.
+    assert passo.detalhe == "explicação omitida: serviço de IA indisponível"
+    assert "LLMQuotaError" not in json.dumps([p.model_dump() for p in r.verification])
     [gravado] = redis.dados.values()
     assert json.loads(gravado)["explicacao_omitida"] is True  # recalculada quando o LLM voltar
 

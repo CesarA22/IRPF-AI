@@ -288,7 +288,9 @@ async def explicar(
             resultado.erro = type(exc)
             resultado.claims.clear()
             resultado.componentes.clear()
-            resultado.passos.append(omitida(f"serviço de IA indisponível ({type(exc).__name__})"))
+            # Texto fixo e estável: o nome da classe do erro vai ao navegador no passo de
+            # verificação (#162); o tipo fica no log (error_type) e em resultado.erro.
+            resultado.passos.append(omitida("serviço de IA indisponível"))
             resultado.transitoria = True
     resultado.usos = list(uso.calls)
     return resultado
