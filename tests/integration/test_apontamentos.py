@@ -522,3 +522,30 @@ async def test_base_legal_pendente_vai_ao_no_e_volta_na_listagem(
     await gravar(cliente, relatorio)  # a mesma rodada, agora com a base aprovada
     [ap] = await decisoes.listar(cliente, dossie) or []
     assert (ap["base_legal_pendente"], ap["base_legal_proposta"]) == (False, [])
+
+
+async def test_motor_le_o_confronta_e_o_vinculo_proposto_sinaliza(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """O motor confere o CONFRONTA da verificação (decisão do Maestro): o tipo que o achado
+    cita, confrontado por vínculo só proposto, não vira apontamento e diz o motivo."""
+    tipo = f"TD-TESTE-AP-{uuid.uuid4().hex[:6].upper()}"
+    await cliente.write(
+        "CREATE (v:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+        " tipo: 'completude', status: 'aprovado'})"
+        "-[:CONFRONTA {status: 'proposto'}]->"
+        "(:TipoDocumento:Normativo:TesteApontamentos {codigo: $tipo, status: 'aprovado'})",
+        {"tipo": tipo},
+    )
+
+    class _CitaOTipo(_SemNormativo):
+        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+            [a] = await super().avaliar(leitor, dossie)
+            return [a.model_copy(update={"refs": (f"TipoDocumento:{tipo}",)})]
+
+    relatorio = await rodar(cliente, dossie, regras={"V97": _CitaOTipo()})
+    v97 = next(v for v in relatorio.verificacoes if v.codigo == "V97")
+    assert v97.confronta == ((tipo, "proposto"),)
+    assert relatorio.apontamentos == ()
+    [s] = relatorio.sinalizados
+    assert f"CONFRONTA V97 -> TipoDocumento:{tipo} proposto" in s.motivos
