@@ -18,7 +18,6 @@ Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos loc
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
 """
 
-import itertools
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -95,7 +94,7 @@ def _listas() -> dict[str, frozenset[str]]:
     (`expressoes` junta as fiscais e as conhecidas)."""
     dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
     chaves = (
-        "grafo1", "funcionais", "substantivos", "pistas_de_pessoa", "siglas",
+        "grafo1", "funcionais", "substantivos", "bens", "pistas_de_pessoa", "siglas",
         "marcadores_de_empresa",
     )  # fmt: skip
     listas = {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
@@ -105,11 +104,46 @@ def _listas() -> dict[str, frozenset[str]]:
     return listas
 
 
+@cache
+def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
+    """As expressões de 2+ palavras que, inteiras e em qualquer caixa, não são nome: as
+    fiscais e as conhecidas de duas palavras, as compostas e os nomes do Grafo 1."""
+    dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
+    chaves = (
+        "expressoes_fiscais",
+        "expressoes_conhecidas",
+        "expressoes_compostas",
+        "nomes_do_grafo1",
+    )
+    return frozenset(
+        tuple(_normal(p) for p in _PALAVRA.findall(e)) for c in chaves for e in dados[c]
+    )
+
+
+def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
+    """Posições cobertas por uma expressão exata (a mais longa primeiro, na mesma corrida)."""
+    expressoes = _expressoes_exatas()
+    maior = max((len(e) for e in expressoes), default=0)
+    cobertas: set[int] = set()
+    k = 0
+    while k < len(palavras):
+        for n in range(min(maior, len(palavras) - k), 1, -1):
+            trecho = range(k, k + n)
+            mesma = all(palavras[j][1] == palavras[k][1] for j in trecho)
+            if mesma and tuple(normais[k : k + n]) in expressoes:
+                cobertas |= set(trecho)
+                k += n
+                break
+        else:
+            k += 1
+    return cobertas
+
+
 def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
     """(Grafo 1 e substantivos comuns, que podem compor um nome; palavras funcionais, que não
     podem)."""
     listas = _listas()
-    return listas["grafo1"] | listas["substantivos"], listas["funcionais"]
+    return listas["grafo1"] | listas["substantivos"] | listas["bens"], listas["funcionais"]
 
 
 def _nao_nomes() -> frozenset[str]:
@@ -154,11 +188,10 @@ def _sequencias_com_maiuscula(
     """Posições das palavras elegíveis com maiúscula de uma sequência de 2+, seguidas ou
     ligadas por conectivo (de, da, das, do, dos, e), na mesma corrida. A sequência é UM
     candidato a nome (rodada 5 do #125): voltam todas as palavras com maiúscula dela; o
-    conectivo fica visível. Fica de fora só a sequência que tem uma expressão conhecida
-    (instituição, lugar, grupo da Receita: "Manual da Receita Federal"). Marcador de empresa
-    não isenta ("Custódia Banco" sai inteira, decisão do Maestro), e a expressão fiscal também
-    não: em caixa de título é candidata a nome; a isenção dela vale só em minúsculas."""
-    conhecidas = _listas()["expressoes_conhecidas"]
+    conectivo fica visível. A expressão exata ("Imposto de Renda", "Receita Federal") não
+    chega aqui: quem chama já a tira de `elegivel`, e o que sobra ao redor dela segue a regra
+    ("Manual" de "Manual da Receita Federal" fica sozinho). Marcador de empresa não isenta
+    ("Custódia Banco" sai inteira, decisão do Maestro)."""
     total = len(palavras)
 
     def junto(a: int, b: int) -> bool:
@@ -179,8 +212,7 @@ def _sequencias_com_maiuscula(
             else:
                 break
             grupo.append(j)
-        pares = {f"{normais[a]} {normais[b]}" for a, b in itertools.pairwise(grupo) if b == a + 1}
-        if len(grupo) >= 2 and not pares & conhecidas:
+        if len(grupo) >= 2:
             achadas |= set(grupo)
         k = j + 1
     return achadas
@@ -230,9 +262,11 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     e que não sejam funcionais (conectivo, verbo, pronome) entram; substantivo comum entra
     ("Fulano Salas", "sr. Seguro")."""
     nominais, funcionais = _vocabulario()
-    grafo1 = _listas()["grafo1"]
+    grafo1, bens = _listas()["grafo1"], _listas()["bens"]
     pistas = _listas()["pistas_de_pessoa"]
     normais = [_normal(m.group(0)) for m, _ in palavras]
+    # Dentro de expressão exata ("Imposto de Renda", "Bens e Direitos"), nunca é nome.
+    exatas = _em_expressao_exata(palavras, normais)
 
     def pode_ser_nome(k: int) -> bool:
         palavra = palavras[k][0].group(0)
@@ -240,6 +274,7 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
             not any(c.isdigit() for c in palavra)
             and normais[k] not in funcionais
             and normais[k] not in pistas
+            and k not in exatas
         )
 
     def desconhecida(k: int) -> bool:
@@ -279,19 +314,24 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
         for k in range(len(palavras))
     ]
     no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)
-    # Maiúscula no meio da frase, mesmo sem pista e mesmo do vocabulário ("informes de Salas",
-    # "dossiê de Seguro"): candidata a nome (decisão do Maestro; como na base). Siglas e
-    # códigos ficam de fora.
+
+    def termo_do_dominio(k: int) -> bool:
+        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
+
+    # Maiúscula sem pista (decisões do Maestro na rodada 5; como na base): no meio da frase,
+    # qualquer palavra do vocabulário ("informes de Salas", "dossiê de Seguro"); no início de
+    # frase, onde toda palavra tem maiúscula, só o bem do dia a dia que não é termo do domínio
+    # ("Salas tem informes?", "Seguro tem pendência?"; "Financiamento precisa..." fica).
+    # Siglas e códigos ficam de fora.
     siglas = _listas()["siglas"]
     for k in range(len(palavras)):
         palavra = palavras[k][0].group(0)
         sigla = palavra.isupper() and normais[k] in siglas
         codigo = _CODIGO.fullmatch(palavra) is not None
-        if elegivel[k] and not sigla and not codigo and not _inicio_de_frase(palavras[k][0]):
+        if not elegivel[k] or sigla or codigo:
+            continue
+        if not _inicio_de_frase(palavras[k][0]) or (normais[k] in bens and not termo_do_dominio(k)):
             no_nome.add(k)
-
-    def termo_do_dominio(k: int) -> bool:
-        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
 
     # O nome atravessa a partícula ("fulano de salas", "Fulano do Banco"), a partir de uma
     # palavra que já é nome. Em minúsculas, não atravessa para termo do domínio ("titular
@@ -351,29 +391,22 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     - Qualquer palavra com maiúscula, mesmo do vocabulário, depois de pista de pessoa, ao lado
       de um token mascarado ou em sequência de 2+ com maiúscula.
 
-    Ficam de fora a expressão fiscal conhecida de duas palavras ("Fontes Pagadoras"), as
-    palavras funcionais (artigo, preposição, verbo) e os códigos (TI-IMOVEL, CT-001)."""
+    Ficam de fora a expressão exata de várias palavras, em qualquer caixa ("Imposto de Renda",
+    "Fontes Pagadoras", "Receita Federal"; decisão do Maestro na rodada 5), as palavras
+    funcionais (artigo, preposição, verbo), as siglas e os códigos (TI-IMOVEL, CT-001)."""
     listas = _listas()
     funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
-    fiscais, conhecidas = listas["expressoes_fiscais"], listas["expressoes_conhecidas"]
     siglas = listas["siglas"]
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
     total = len(palavras)
+    exatas = _em_expressao_exata(palavras, normais)
 
     def juntas(a: int, b: int) -> bool:
         return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
 
-    def expressao(a: int, b: int) -> bool:
-        """Expressão conhecida em qualquer caixa; expressão fiscal só em minúsculas."""
-        if not juntas(a, b):
-            return False
-        par = f"{normais[a]} {normais[b]}"
-        minusculas = not any(_inicial_maiuscula(palavras[x][0].group(0)) for x in (a, b))
-        return par in conhecidas or (par in fiscais and minusculas)
-
     def em_expressao(k: int) -> bool:
-        return expressao(k - 1, k) or expressao(k, k + 1)
+        return k in exatas
 
     def maiuscula(k: int) -> bool:
         palavra = palavras[k][0].group(0)
@@ -384,6 +417,7 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
             and not (palavra.isupper() and normais[k] in siglas)
             and normais[k] not in funcionais
             and normais[k] not in pistas
+            and k not in exatas
         )
 
     def depois_de_pista(k: int) -> bool:

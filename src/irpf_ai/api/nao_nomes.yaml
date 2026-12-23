@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.6"
+versao: "2026-12-23.7"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -87,10 +87,13 @@ grafo1: >-
 # Português comum que aparece em pergunta e resposta do chat. Duas listas:
 # - funcionais: artigos, preposições e contrações, conjunções, pronomes, advérbios e verbos.
 #   Nunca são nome: sozinhas não contam como eco e interrompem um nome composto.
-# - substantivos: substantivos e adjetivos do dia a dia, inclusive bens que o usuário usa no
-#   lugar do nome técnico ("barco" para embarcação). Sozinhos não contam como eco, mas podem
-#   ser sobrenome ("Salas", "Casas", "Seguro"): dentro de um nome composto da pergunta (depois
-#   de uma pista, ao lado de palavra desconhecida ou em sequência com maiúscula), contam.
+# - substantivos: substantivos e adjetivos do dia a dia. Sozinhos não contam como eco, mas
+#   podem compor um nome: dentro de um nome composto da pergunta (depois de uma pista, ao lado
+#   de palavra desconhecida ou em sequência com maiúscula), contam.
+# - bens: substantivos de bens e serviços do dia a dia, que o usuário usa no lugar do nome
+#   técnico ("barco" para embarcação) e que também são sobrenome ("Salas", "Casas", "Seguro",
+#   "Banco"). Valem como os substantivos e, além disso, no INÍCIO de frase da pergunta, com
+#   maiúscula, viram candidatos a nome (decisão do Maestro, rodada 5 do #125).
 funcionais: >-
   a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
   ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
@@ -121,6 +124,11 @@ funcionais: >-
   oitenta noventa cem cento duzentos duzentas trezentos trezentas quinhentos quinhentas milhão
   milhões bilhão bilhões metade dobro todo toda
   adicionar adicione clique clicar selecione selecionar edite editar acesse acessar marque
+bens: >-
+  barco barcos lancha lanchas iate iates moto motos motocicleta carro carros caminhão
+  caminhonete avião helicóptero casa casas sala salas loja lojas galpão fazenda fazendas sítio
+  chácara lote lotes sobrado garagem banco bancos corretora corretoras cartão crédito débito
+  consórcio seguro seguros ouro joia joias obra obras arte
 substantivos: >-
   bom boa dia tarde noite valor valores total totais soma ano anos mês meses data datas
   relatório resumo detalhe detalhes contribuinte contribuintes titular titulares dependente
@@ -129,10 +137,6 @@ substantivos: >-
   pergunta perguntas resposta respostas informação informações situação motivo regra regras
   critério critérios base forma vez vezes parte partes grupo grupos lugar maior menor
   complexo complexa complexos complexas simples primeiro primeira
-  barco barcos lancha lanchas iate iates moto motos motocicleta carro carros caminhão
-  caminhonete avião helicóptero casa casas sala salas loja lojas galpão fazenda fazendas sítio
-  chácara lote lotes sobrado garagem banco bancos corretora corretoras cartão crédito débito
-  consórcio seguro seguros ouro joia joias obra obras arte
   comercial comerciais residencial residenciais novo nova novos novas antigo antiga antigos
   antigas alugado alugada alugados alugadas quitado quitada financiado financiada
   urbano urbana urbanos urbanas
@@ -173,3 +177,98 @@ marcadores_de_empresa: >-
   industria servicos consultoria administradora cooperativa instituto fundacao distribuidora
   transportes tecnologia agropecuaria imobiliaria capital asset
 
+# Expressões de várias palavras que, inteiras e em qualquer caixa, não são nome ("Imposto de
+# Renda", "Bens e Direitos", "Relatório de Fontes Pagadoras"). Correspondência EXATA da
+# expressão: a palavra solta continua sob as regras de nome (decisão do Maestro, rodada 5 do
+# #125). Somam-se às expressoes_fiscais e às expressoes_conhecidas de duas palavras.
+expressoes_compostas:
+  - imposto de renda
+  - imposto sobre a renda
+  - imposto de renda retido na fonte
+  - receita federal do brasil
+  - bens e direitos
+  - dividas e onus reais
+  - ganho de capital
+  - ganhos de capital
+  - declaracao de ajuste anual
+  - pessoa fisica
+  - pessoa juridica
+  - renda variavel
+  - renda fixa
+  - rendimentos isentos e nao tributaveis
+  - rendimentos tributaveis
+  - pagamentos efetuados
+  - doacoes efetuadas
+  - lucros e dividendos
+
+# Os nomes do Grafo 1 (TipoItem, TipoDocumento, SecaoDeclaracao e Verificacao do seed), em
+# trechos de 2+ palavras entre parênteses e pontuação. Um teste confere com o seed.
+nomes_do_grafo1:
+  - acoes e ativos em custodia
+  - aplicacao financeira no exterior
+  - aplicacoes financeiras e entidades controladas no exterior
+  - ata de aprovacao de lucros
+  - atividade rural
+  - ato societario
+  - balanco da participacao societaria
+  - bens e aplicacoes sem documento de atualizacao
+  - bens e direitos
+  - carne ou certidao de iptu
+  - codigo e periodo
+  - comprovante de arrecadacao
+  - comprovante de carne-leao
+  - confirmacao cadastral do cliente
+  - conta bancaria ou aplicacao financeira
+  - contrato de financiamento ou emprestimo
+  - contrato de mutuo
+  - dados cadastrais pendentes
+  - darfs sem comprovante
+  - declaracao de itcmd e gare
+  - declaracao do exercicio anterior
+  - demonstracoes da entidade controlada no exterior
+  - demonstrativo de ganho de capital
+  - dependentes e alimentandos
+  - despesas dedutiveis
+  - dividas e onus reais
+  - doacoes efetuadas
+  - doacoes sem documentacao fiscal
+  - documento de atividade rural
+  - documento de dependente ou alimentando
+  - emprestimo concedido
+  - entidade controlada no exterior
+  - escritura de imovel
+  - extrato bancario ou de aplicacao
+  - extrato da divida
+  - extrato ou informe de instituicao no exterior
+  - financiamento ou emprestimo obtido
+  - fontes pagadoras
+  - fontes pagadoras sem informe
+  - ganho de capital ou renda variavel sem apuracao
+  - ganhos de capital e renda variavel
+  - identificacao do contribuinte
+  - imposto pago ou retido
+  - informe de alugueis da imobiliaria
+  - informe de previdencia privada
+  - informe de rendimentos de pessoa juridica
+  - informe de rendimentos financeiros
+  - informe do plano de saude
+  - instrumento de doacao
+  - lei no
+  - lucros acima de r mil no mes sem retencao nem ata
+  - matricula de imovel
+  - nota de corretagem
+  - pagamentos efetuados
+  - participacao societaria
+  - participacoes e acoes sem suporte
+  - posicao de custodia em
+  - recibo ou nota fiscal de despesa dedutivel
+  - relacao de darfs
+  - relatorio de fontes pagadoras
+  - rendimentos isentos e nao tributaveis
+  - rendimentos sujeitos a tributacao exclusiva ou definitiva
+  - rendimentos totais acima de r mil
+  - rendimentos tributaveis recebidos de pessoa fisica e do exterior
+  - rendimentos tributaveis recebidos de pessoa juridica
+  - saldos de abertura
+  - sinalizacao e documentos de suporte
+  - titularidade e periodo

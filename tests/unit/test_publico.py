@@ -341,9 +341,9 @@ def test_ponto_final_depois_da_pista_nao_liga_a_proxima_frase() -> None:
     assert snapshot["mensagens"][1]["conteudo"] == "Fontes pagadoras: 2."
 
 
-def test_expressao_fiscal_so_fica_em_minusculas() -> None:
-    """Rodada 5 do #125 (decisão do Maestro): a isenção da expressão fiscal vale só em
-    minúsculas. Em caixa de título ("Fontes Pagadoras") ela é candidata a nome e sai."""
+def test_expressao_fiscal_exata_fica_em_qualquer_caixa() -> None:
+    """Rodada 5 do #125 (decisão do Maestro): a expressão fiscal de várias palavras, inteira,
+    fica em qualquer caixa ("Fontes Pagadoras"); a palavra solta segue as regras de nome."""
     minusculas = snapshot_publico(
         "Conversa",
         [_user("Quais documentos são exigidos para empréstimo concedido?"),
@@ -357,7 +357,7 @@ def test_expressao_fiscal_so_fica_em_minusculas() -> None:
     assert minusculas["mensagens"][1]["conteudo"] == (
         "O empréstimo concedido precisa de contrato; das fontes pagadoras, informe."
     )
-    assert titulo["mensagens"][1]["conteudo"] == "[nome] [nome]: 2"
+    assert titulo["mensagens"][1]["conteudo"] == "Fontes Pagadoras: 2"
 
 
 def test_maiuscula_fora_de_expressao_fiscal_continua_nome() -> None:
@@ -598,6 +598,40 @@ DECISOES_DA_RODADA_5 = [
 def test_maiuscula_no_meio_da_frase_e_empresa_saem(
     pergunta: str, resposta: str, esperado: str
 ) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+# Decisão final da rodada 5 do #125: no início de frase da pergunta, o bem do dia a dia vira
+# candidato a nome; o termo do domínio, não. A expressão exata de várias palavras fica.
+INICIO_DE_FRASE_E_EXPRESSOES = [
+    ("Salas tem informes pendentes?", "Salas tem 2 informes pendentes.",
+     "[nome] tem 2 informes pendentes."),
+    ("Preciso de ajuda. Seguro tem pendência?", "Seguro tem 1 pendência.",
+     "[nome] tem 1 pendência."),
+    ("Dossiê: Salas. O que falta?", "No dossiê de Salas faltam 2 informes.",
+     "No dossiê de [nome] faltam 2 informes."),
+    ("Financiamento precisa de quais documentos?", "Financiamento: contrato de financiamento.",
+     "Financiamento: contrato de financiamento."),
+    ("Situação do dossiê CT-001?", "Situação: em análise.", "Situação: em análise."),
+    ("Quanto pago de Imposto de Renda?",
+     "O Imposto de Renda depende do ajuste; veja Bens e Direitos e Ganho de Capital.",
+     "O Imposto de Renda depende do ajuste; veja Bens e Direitos e Ganho de Capital."),
+    ("O que diz a Receita Federal sobre Dívidas e Ônus Reais?",
+     "A Receita Federal pede o extrato em Dívidas e Ônus Reais.",
+     "A Receita Federal pede o extrato em Dívidas e Ônus Reais."),
+    ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes tem 2 informes.",
+     "[nome] das [nome] tem 2 informes."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), INICIO_DE_FRASE_E_EXPRESSOES)
+def test_inicio_de_frase_e_expressao_exata(pergunta: str, resposta: str, esperado: str) -> None:
     citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
 
     snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])

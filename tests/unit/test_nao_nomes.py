@@ -66,3 +66,21 @@ def test_pares_vizinhos_dos_nomes_do_grafo1_estao_nas_expressoes_fiscais() -> No
                     faltam |= {f"{na} {nb}"} - expressoes
 
     assert faltam == set()
+
+
+def test_nomes_do_grafo1_estao_nas_expressoes_exatas() -> None:
+    """Os nomes do Grafo 1, em trechos de 2+ palavras, ficam isentos inteiros (rodada 5 do
+    #125). A imagem da api não leva data/seed: ao mudar o seed, atualize nomes_do_grafo1."""
+    copia = {
+        tuple(_normal(p) for p in re.findall(r"[^\W\d_][\w'\u2019-]*", e))
+        for e in yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))["nomes_do_grafo1"]
+    }
+    faltam: set[tuple[str, ...]] = set()
+    for arquivo, chave in NOMES_DO_GRAFO1:
+        for item in yaml.safe_load((SEED / arquivo).read_text(encoding="utf-8"))[chave]:
+            for trecho in re.split(r"[()\u00d7,;:/]+", item["nome"]):
+                palavras = tuple(_normal(p) for p in re.findall(r"[^\W\d_][\w'\u2019-]*", trecho))
+                if len(palavras) >= 2 and palavras not in copia:
+                    faltam.add(palavras)
+
+    assert faltam == set()
