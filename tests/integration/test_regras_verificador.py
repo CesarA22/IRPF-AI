@@ -19,6 +19,8 @@ from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
 from pydantic import SecretStr
 
 from irpf_ai.checks.verificador.contrato import Achado
+from irpf_ai.checks.verificador.regras.v02 import CONSULTA as V02_CONSULTA
+from irpf_ai.checks.verificador.regras.v02 import V02
 from irpf_ai.checks.verificador.regras.v04 import V04
 from irpf_ai.core.security import pseudonimizar_cpf
 from irpf_ai.graph.client import GraphClient
@@ -184,3 +186,52 @@ async def test_v04_cita_o_movimento_que_aciona_a_exigencia(leitor: GraphClient) 
     achados = await _todos(V04(), leitor)
     movimentos = [r for r in achados[BETA].refs if r.startswith("Movimento:")]
     assert movimentos == ["Movimento:SINT-CT-001/quotas-beta/movimento/1"]
+
+
+# ------------------------------------------------------------------------------- V02
+
+
+async def test_v02_aponta_as_supressoes_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    """A V02 aponta itens. A supressão do gabarito com alvo em FatoFiscal (lucro da controlada
+    sem demonstrações) tem a mesma causa da do item e está com o Maestro para decisão."""
+    achados = await _todos(V02(), leitor)
+    pendentes = {k for k, a in achados.items() if a.situacao == "pendente"}
+    itens = {(d, alvo) for d, alvo in _esperado("V02") if alvo.startswith("ItemPatrimonial:")}
+    assert pendentes == itens
+    esperado = {s["alvo"]: s["documento_tipo"] for s in GABARITO["supressoes"]
+                if s["verificacao"] == "V02"}  # fmt: skip
+    for (_, alvo), a in achados.items():
+        assert a.verificacao == "V02"
+        assert a.status_grafo1 == ("aprovado",)
+        assert a.refs[0].startswith("TipoItem:")
+        assert "cpf" not in a.explicacao.lower()
+        if alvo in esperado:
+            assert f"TipoDocumento:{esperado[alvo]}" in a.refs
+
+
+async def test_v02_e_v04_nao_apontam_o_mesmo_item(leitor: GraphClient) -> None:
+    v02, v04 = await _todos(V02(), leitor), await _todos(V04(), leitor)
+    assert set(v02) & set(v04) == set()
+    pendentes = {k for k, a in (v02 | v04).items() if a.situacao == "pendente"}
+    itens = {k for k in _esperado("V02") | _esperado("V04") if k[1].startswith("ItemPatrimonial:")}
+    assert pendentes == itens
+
+
+async def test_tipo_que_sai_da_v04_entra_na_v02(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    """Com a posição de custódia rejeitada, as ações saem da V04 e a V02 confere o que sobra
+    delas (o informe financeiro). Nenhum item fica sem verificação nem com duas."""
+    antes = {alvo for _, alvo in await _todos(V02(), leitor)}
+    with _status(grafo_sintetico, CUSTODIA, "rejeitado"):
+        assert "TI-ACOES-CUSTODIA" not in await _particao(leitor)
+        v02, v04 = await _todos(V02(), leitor), await _todos(V04(), leitor)
+        assert set(v02) & set(v04) == set()
+        assert all("TipoDocumento:TD-POSICAO-CUSTODIA" not in a.refs for a in v02.values())
+        assert all(a.refs[0] != "TipoItem:TI-ACOES-CUSTODIA" for a in v04.values())
+        linhas = await leitor.read(
+            V02_CONSULTA, {"dossie": "SINT-CT-008", "declaracao_anterior": "TD-DECLARACAO-ANTERIOR"}
+        )
+        acoes = {r["tipo_documento"] for r in linhas if r["tipo_item"] == "TI-ACOES-CUSTODIA"}
+        assert acoes == {"TD-INFORME-FINANCEIRO"}
+    assert {alvo for _, alvo in await _todos(V02(), leitor)} == antes
