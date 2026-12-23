@@ -12,6 +12,7 @@ import hashlib
 import uuid
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from neo4j import Driver, GraphDatabase
@@ -19,6 +20,7 @@ from pydantic import SecretStr
 
 from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.regras.v01 import V01
+from irpf_ai.checks.verificador.regras.v08 import SEM_ANO, SEM_BENEFICIARIO, V08
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_documento
 from irpf_ai.db import documentos, migrate
@@ -80,7 +82,7 @@ def _relatorio(nome: str, cpf: str, valor: Decimal, cnpj: str = FONTE) -> DocSin
 
 def _informe(
     nome: str, cpf: str, *, rendimento: Decimal, lucros: Decimal = ZERO, cnpj: str = FONTE,
-    ano: int = ANO,
+    ano: int = ANO, irrf: Decimal = ZERO,
 ) -> DocSintetico:  # fmt: skip
     """Informe PJ no layout do gerador, com os valores escolhidos (variante 0)."""
 
@@ -104,7 +106,7 @@ def _informe(
         *item("03", "Contribuições a entidades de previdência complementar, pública ou privada, "
               "e a fundos de aposentadoria programada individual (Fapi)", ZERO),
         *item("04", "Pensão alimentícia (preencher também o quadro 7)", ZERO),
-        *item("05", "Imposto sobre a renda retido na fonte", ZERO),
+        *item("05", "Imposto sobre a renda retido na fonte", irrf),
         "4. RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
         *item("01", "Parcela isenta dos proventos de aposentadoria, reserva remunerada, "
               "reforma e pensão (65 anos ou mais)", ZERO),
@@ -157,14 +159,14 @@ def _registrar(settings: Settings, doc: DocSintetico, dossie: str, ocr: float | 
     return h
 
 
-def _processar_e_avaliar(settings: Settings, dossie: str) -> list[Achado]:
+def _processar_e_avaliar(settings: Settings, dossie: str, regra: Any = None) -> list[Achado]:
     async def rodar() -> list[Achado]:
         engine = create_db_engine(settings)
         graph = GraphClient.from_settings(settings)
         try:
             await processar(engine, graph, ambiente="test",
                             executar_plano=executor_local(settings), limite=20)  # fmt: skip
-            return await V01().avaliar(graph, dossie)
+            return await (regra or V01()).avaliar(graph, dossie)
         finally:
             await graph.close()
             await engine.dispose()
@@ -254,3 +256,113 @@ def test_informe_so_com_lucros_da_fonte_e_presenca_e_de_outra_fonte_nao(
                                   lucros=Decimal("15000.00")), dossie)  # fmt: skip
 
     assert _processar_e_avaliar(settings, dossie) == []
+
+
+# ------------------------------------------------------------------- V08
+
+
+def test_v08_compara_titular_e_dependente_cada_um_com_o_seu_informe(
+    settings: Settings, dossie: str
+) -> None:
+    """Mesma fonte, dois relatórios (IRRF de 10%) e dois informes: o da dependente bate, o do
+    titular traz outro IRRF. Só o do titular diverge, pelo valor dele."""
+    _registrar(settings, _relatorio("rel-titular", TITULAR, Decimal("120000.00")), dossie)
+    _registrar(settings, _relatorio("rel-filha", DEPENDENTE, Decimal("90000.00")), dossie)
+    _registrar(settings, _informe("inf-titular", TITULAR, rendimento=Decimal("120000.00"),
+                                  irrf=Decimal("11000.00")), dossie)  # fmt: skip
+    _registrar(settings, _informe("inf-filha", DEPENDENTE, rendimento=Decimal("90000.00"),
+                                  irrf=Decimal("9000.00")), dossie)  # fmt: skip
+
+    [a] = _processar_e_avaliar(settings, dossie, V08())
+
+    assert a.situacao == "divergente"
+    [v] = a.valores
+    assert (v.campo, v.declarado, v.no_documento) == (
+        "irrf", Decimal("12000.00"), Decimal("11000.00"),
+    )  # fmt: skip
+
+
+# ---------------------- princípios do Maestro para a V08 (revisão do Lince no #184)
+
+
+def _sem_ano(settings: Settings, dossie: str) -> None:
+    with _driver(settings) as d:
+        d.execute_query("MATCH (x:Dossie {id: $d}) REMOVE x.ano_calendario", {"d": dossie})
+
+
+@pytest.mark.parametrize("nomes", [("rel-a", "rel-z"), ("rel-z", "rel-a")])
+def test_v08_cnpj_fora_cita_so_o_relatorio_do_mesmo_membro(
+    settings: Settings, dossie: str, nomes: tuple[str, str]
+) -> None:
+    """Relatório do titular com a OUTRA; o da dependente só com a FONTE; informe da dependente
+    da OUTRA. Diverge para a dependente, citando só o relatório dela (nas duas ordens)."""
+    h_titular = _registrar(settings, _relatorio(nomes[0], TITULAR, Decimal("50000.00"),
+                                                cnpj=OUTRA), dossie)  # fmt: skip
+    h_filha = _registrar(settings, _relatorio(nomes[1], DEPENDENTE, Decimal("30000.00")), dossie)
+    h_inf = _registrar(settings, _informe("inf-filha-outra", DEPENDENTE,
+                                          rendimento=Decimal("20000.00"), cnpj=OUTRA), dossie)  # fmt: skip
+
+    [a] = _processar_e_avaliar(settings, dossie, V08())
+
+    assert a.situacao == "divergente"
+    assert a.valores[0].ref_declarado == f"Documento:{h_filha}"
+    assert set(a.documentos) == {f"Documento:{h_filha}", f"Documento:{h_inf}"}
+    assert f"Documento:{h_titular}" not in a.documentos_confrontados
+
+
+@pytest.mark.parametrize("com_ano", [False, True])
+def test_v08_sem_ano_no_dossie_nao_cruza_relatorio_e_informe(
+    settings: Settings, dossie: str, com_ano: bool
+) -> None:
+    """Sem ano: relatório de 2025 da FONTE e informe da OUTRA não se cruzam (inconclusivo).
+    Controle: os dois no ano do dossiê, e a OUTRA é fonte fora do relatório."""
+    _registrar(settings, _relatorio("rel", TITULAR, Decimal("50000.00")), dossie)
+    informe = _informe("inf-outra", TITULAR, rendimento=Decimal("20000.00"), cnpj=OUTRA,
+                       ano=ANO if com_ano else ANO - 1)  # fmt: skip
+    _registrar(settings, informe, dossie)
+    if not com_ano:
+        _sem_ano(settings, dossie)
+
+    achados = _processar_e_avaliar(settings, dossie, V08())
+
+    if com_ano:
+        [a] = achados
+        assert (a.situacao, a.valores[0].campo) == ("divergente", "rendimento")
+    else:
+        assert [(a.situacao, a.motivo) for a in achados] == [("inconclusivo", SEM_ANO)]
+
+
+@pytest.mark.parametrize("legado", [True, False])
+def test_v08_informe_sem_beneficiario_fica_fora_da_soma_de_todos(
+    settings: Settings, dossie: str, legado: bool
+) -> None:
+    """Titular (R$ 5.000, IRRF R$ 500) e dependente (R$ 9.000, IRRF R$ 900) da mesma fonte. Sem o
+    BENEFICIARIO no informe do titular (formato anterior ao #172), a soma da dependente não o
+    pega: as duas fontes ficam inconclusivas. Controle: com as duas pessoas, nada a apontar."""
+    _registrar(settings, _relatorio("rel-titular", TITULAR, Decimal("5000.00")), dossie)
+    _registrar(settings, _relatorio("rel-filha", DEPENDENTE, Decimal("9000.00")), dossie)
+    h = _registrar(settings, _informe("inf-titular", TITULAR, rendimento=Decimal("5000.00"),
+                                      irrf=Decimal("500.00")), dossie)  # fmt: skip
+    _registrar(settings, _informe("inf-filha", DEPENDENTE, rendimento=Decimal("9000.00"),
+                                  irrf=Decimal("900.00")), dossie)  # fmt: skip
+    _processar_e_avaliar(settings, dossie, V08())
+    if legado:
+        with _driver(settings) as d:
+            d.execute_query(
+                "MATCH (f:FatoFiscal)-[:EXTRAIDO_DE]->(:Documento {hash: $h}) "
+                "MATCH (f)-[b:BENEFICIARIO]->() DELETE b",
+                {"h": h},
+            )
+
+    achados = _processar_e_avaliar(settings, dossie, V08())
+
+    if not legado:
+        assert achados == []
+        return
+    assert sorted((a.situacao, a.motivo) for a in achados) == [
+        ("inconclusivo", SEM_BENEFICIARIO), ("inconclusivo", SEM_BENEFICIARIO),
+    ]  # fmt: skip
+    for a in achados:
+        assert f"Documento:{h}" in a.documentos
+        assert all(v.no_documento not in (Decimal("14000.00"), Decimal("1400.00"))
+                   for v in a.valores)  # fmt: skip

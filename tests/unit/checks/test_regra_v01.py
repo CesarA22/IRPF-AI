@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from irpf_ai.checks.verificador.regras import fontes, grafo1
-from irpf_ai.checks.verificador.regras.v01 import V01
+from irpf_ai.checks.verificador.regras.v01 import SEM_ANO, V01
 from irpf_ai.checks.verificador.regras.v01 import avaliar_dados as v01
 from tests.unit.checks.fontes_ecac import (
     APROVADO,
@@ -82,9 +82,11 @@ def test_cobertura_por_cnpj_periodo_e_pessoa(doc: dict[str, Any], situacao: str 
     assert [a.situacao for a in achados] == ([situacao] if situacao else [])
 
 
-def test_fonte_de_outro_ano_ou_dossie_sem_ano_nao_e_avaliada() -> None:
+def test_fonte_de_outro_ano_nao_e_avaliada_e_dossie_sem_ano_e_inconclusivo() -> None:
     assert _v01([linha(ano=2025)]) == []
-    assert _v01([linha()], ano=None) == []
+    # Sem o ano do dossiê nada se cruza (Maestro): inconclusivo, com o motivo, mesmo com informe.
+    [a] = _v01([linha()], [informe()], ano=None)
+    assert (a.situacao, a.motivo) == ("inconclusivo", SEM_ANO)
 
 
 # --------------------------------------------------------------------- inconclusivo
