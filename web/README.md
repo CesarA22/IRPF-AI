@@ -124,11 +124,20 @@ e2e/                   Playwright: fluxos e capturas
   `fetch`, e não com `EventSource`, que só faz GET e não manda o token de CSRF.
   - `abrirTurno` manda a pergunta e entrega os eventos `status`, `citations`, `verification`, `token`,
     `title` e, por fim, um único `done` ou `error`. Evento de tipo desconhecido é ignorado.
-  - Todo turno leva um `turno_id` gerado no navegador. Reenviar a mesma pergunta com o mesmo id
-    nunca cria um segundo turno: a API reemite a resposta gravada ou responde de novo no lugar. O
-    cliente confere no `X-Turno-ID` e no `X-Conversation-ID` que o stream é do turno pedido.
+  - Todo turno leva um `turno_id` gerado no navegador. A API reconhece o turno pelo par
+    `conversation_id` e `turno_id`: reenviar a mesma pergunta com os dois nunca cria um segundo
+    turno (ela reemite a resposta gravada ou responde de novo no lugar). O cliente confere no
+    `X-Turno-ID` e no `X-Conversation-ID` que o stream é do turno pedido.
+  - A primeira pergunta de uma conversa ainda não tem `conversation_id`. Repetir o pedido sem ele
+    cria outra conversa, mesmo com o mesmo `turno_id`. Por isso o reenvio usa o id que veio no
+    `X-Conversation-ID`. Se a rede cair antes dos cabeçalhos, o navegador não sabe se a conversa
+    chegou a ser criada.
+  - Abortar o pedido (o botão parar) encerra a leitura na hora: nenhum evento sai depois, nem os que
+    já tinham chegado pela rede.
   - O `done` da API também traz metadado interno (as consultas com o Cypher, o custo, as versões de
-    prompt). O cliente copia só os campos que a tela usa; o resto não fica na memória da aba.
+    prompt). O cliente copia só os campos que a tela usa, e o resto não entra no estado da tela nem
+    no cache. O JSON completo ainda chega ao navegador pela rede: tirá-lo da resposta é assunto da
+    API.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
@@ -140,8 +149,15 @@ navegador, `/api`, API.
 
 O `POST /v1/chat` do mock (`mocks/chat.ts`) manda os eventos na ordem e no formato da API, guarda os
 turnos pelo `turno_id` e aplica as mesmas recusas (404, 409 e 422). A conversa criada ou respondida
-aparece depois na lista e no `GET /v1/conversas/{id}`. Uma marca no texto da pergunta escolhe o
-roteiro:
+aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também nestes pontos:
+
+- Cada CPF válido da pergunta vira `<cpf:...>` antes de ela ser comparada, guardada ou virar título
+  (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real.
+- O desfecho do turno é gravado antes do título definitivo e do evento final. Quem sai antes disso
+  deixa o turno interrompido; quem sai depois encontra a resposta gravada.
+- Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+
+Uma marca no texto da pergunta escolhe o roteiro:
 
 | Marca na pergunta       | O que acontece                                                             |
 | ----------------------- | -------------------------------------------------------------------------- |
@@ -190,7 +206,9 @@ captura.
 - **Script estranho ao conferir no navegador.** Programa de segurança que inspeciona HTTPS na máquina
   (VPN ou antivírus) pode injetar um script próprio na página, com um caminho longo e aleatório no
   nosso domínio. Ele aparece na aba de rede e pode deixar no console um erro de tipo MIME vindo de
-  `/login`. Não é do app: o HTML servido não tem esse script (confira com `curl`).
+  `/login`. Confira o iniciador da requisição na aba Rede e compare com um navegador sem inspeção
+  local de HTTPS. O `curl` ajuda a conferir o HTML inicial, mas scripts também podem ser carregados
+  depois.
 - Texto que vem da API é renderizado como texto, nunca como HTML.
 - Formulário com dado sensível declara `method="post"` e só libera o botão depois da hidratação
   (`useHidratado`): antes disso o navegador enviaria por GET, com os campos na URL.
