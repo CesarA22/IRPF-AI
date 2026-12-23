@@ -5,12 +5,13 @@
 # foi medido. Medir depois de cada commit de regras vaza o conjunto pela seleção.
 #
 # `python -m evals.classificador` não mede o holdout. Só `--holdout-marco "<marco>"` mede, e
-# acrescenta a medição aqui: o arquivo muda e entra no commit do marco.
+# acrescenta a medição aqui: o arquivo muda e entra no commit do marco. Um marco já medido é
+# recusado antes da leitura; repetir só com `--forcar --justificativa "<por quê>"`.
 #
 # As medições 1 a 11 são anteriores à regra, reconstituídas do histórico de trabalho. A 7
 # calculou o holdout e caiu antes de mostrar o resultado (erro de codificação do terminal).
-# Até esta mudança, o teste do CLI também calculava o holdout a cada execução, sem mostrar
-# nem registrar o número.
+# Até esta mudança, o teste do CLI também calculava o holdout a cada execução da suíte (a
+# minha e a do revisor), sem mostrar nem registrar o número.
 medicoes:
   - {n: 1, quando: "2026-12-22T18:57Z", contexto: "#115, conjuntos congelados (7807aab)", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}
   - {n: 2, quando: "2026-12-22T19:06Z", contexto: "#115, rodada 2 do Coruja (ffebca8)", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}

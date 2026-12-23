@@ -52,8 +52,25 @@ def main(argv: list[str] | None = None) -> int:
         metavar="MARCO",
         help="mede o holdout neste marco (fechamento de PR de regras, demo) e registra a medição",
     )
+    p.add_argument(
+        "--forcar",
+        action="store_true",
+        help="mede de novo um marco já medido (exige justificativa)",
+    )
+    p.add_argument("--justificativa", help="por que repetir a medição do marco (vai ao registro)")
     p.add_argument("--registro", type=Path, default=medicoes.REGISTRO, help=argparse.SUPPRESS)
     args = p.parse_args(argv)
+    if args.forcar and not (args.justificativa or "").strip():
+        p.error("--forcar exige --justificativa")
+    if args.holdout_marco:
+        # Antes de qualquer leitura: um marco já medido é recusado (uma medição por marco).
+        ja = medicoes.do_marco(medicoes.carregar(args.registro), args.holdout_marco)
+        if ja and not args.forcar:
+            sys.stderr.write(
+                f"recusado: o marco {args.holdout_marco!r} já foi medido (medição {ja[-1].n});"
+                " o holdout não foi lido. Repetir só com --forcar --justificativa.\n"
+            )
+            return 3
 
     if args.grafo:
         tax = asyncio.run(_do_grafo())
@@ -82,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             erradas=r.contagem.get("errado", 0),
             abstencoes=r.contagem.get("abstencao", 0),
             caminho=args.registro,
+            justificativa=args.justificativa if args.forcar else None,
         )
     sys.stdout.write(
         avaliacao.relatorio(

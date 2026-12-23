@@ -112,6 +112,7 @@
    - **O holdout só é medido nos marcos** (ajuste de método do Maestro em 22/12): no fechamento de um PR de regras e antes de uma demo, no máximo uma vez por PR. Medir depois de cada commit de regras vaza o conjunto pela seleção (escolhe-se o que manter pelo resultado, mesmo sem olhar os casos).
      - `python -m evals.classificador` não mede o holdout. O relatório mostra o último marco registrado e quantas vezes o holdout já foi medido.
      - Só `--holdout-marco "<marco>"` mede, e acrescenta a medição ao registro versionado `conjuntos/holdout_medicoes.yaml`, só com números agregados.
+     - O CLI impõe uma medição por marco: antes de ler o conjunto, consulta o registro e, se o marco já foi medido, recusa com saída diferente de zero sem ler o holdout. Repetir só com `--forcar` e `--justificativa`, que vai ao registro com a contagem de leituras do marco.
      - Até a regra, o holdout foi medido 11 vezes (reconstituídas no registro). A calibração real vem do gabarito das 16 declarações.
    - Comando: `uv run python -m evals.classificador`. Com `--grafo`, a avaliação usa a taxonomia do ambiente, com as pastas.
 

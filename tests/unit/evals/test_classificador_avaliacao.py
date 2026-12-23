@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from evals.classificador import __main__ as cli
@@ -350,3 +351,36 @@ def test_cli_no_marco_mede_e_registra(tmp_path: Path, monkeypatch: pytest.Monkey
     assert m.estrito.endswith("%")
     assert cli.main(["--registro", str(registro), "--holdout-marco", "demo"]) == 0
     assert [x.n for x in medicoes.carregar(registro)] == [1, 2]
+
+
+def test_cli_recusa_marco_ja_medido_sem_ler_o_holdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    falso = tmp_path / "holdout.json"
+    conjuntos.congelar(CASOS[:6], falso, conjunto="holdout-de-teste", origem="teste")
+    monkeypatch.setattr(cli.conjuntos, "HOLDOUT", falso)
+    leituras: list[Path] = []
+    carregar_original = cli.conjuntos.carregar
+
+    def contar(caminho: Path) -> Any:
+        if caminho == falso:
+            leituras.append(caminho)
+        return carregar_original(caminho)
+
+    monkeypatch.setattr(cli.conjuntos, "carregar", contar)
+    registro = tmp_path / "medicoes.yaml"
+    chamada = ["--registro", str(registro), "--holdout-marco", "PR #999"]
+    assert cli.main(chamada) == 0
+    assert cli.main(chamada) != 0  # o mesmo marco: recusado
+    assert cli.main([*chamada[:-1], "pr  #999"]) != 0  # caixa e espaços não driblam
+    assert len(leituras) == 1
+    assert len(medicoes.carregar(registro)) == 1
+    with pytest.raises(SystemExit):
+        cli.main([*chamada, "--forcar"])  # sem justificativa
+    assert len(leituras) == 1
+    assert cli.main([*chamada, "--forcar", "--justificativa", "conferência pedida"]) == 0
+    assert len(leituras) == 2
+    primeira, segunda = medicoes.carregar(registro)
+    assert (primeira.leituras_do_marco, primeira.justificativa) == (1, None)
+    assert (segunda.n, segunda.leituras_do_marco) == (2, 2)
+    assert segunda.justificativa == "conferência pedida"
