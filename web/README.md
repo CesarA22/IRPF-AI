@@ -84,7 +84,7 @@ src/
     login/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
-    chat/              cliente do /v1/chat: leitor do stream, eventos, id do turno
+    chat/              cliente do /v1/chat: leitor do stream, eventos, estado do turno, cache
     hooks/
   server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
   styles/theme.css     tokens do design system (fonte única)
@@ -138,6 +138,31 @@ e2e/                   Playwright: fluxos e capturas
     prompt). O cliente copia só os campos que a tela usa, e o resto não entra no estado da tela nem
     no cache. O JSON completo ainda chega ao navegador pela rede: tirá-lo da resposta é assunto da
     API.
+  - **Estado do turno (`turno.ts`).** Uma função pura leva o turno de uma fase à outra:
+
+    | Fase           | O que está acontecendo                                          |
+    | -------------- | --------------------------------------------------------------- |
+    | `pendente`     | A pergunta saiu e a API ainda não disse nada                    |
+    | `verificando`  | A API trabalha (eventos `status`). Não há texto: só a etapa     |
+    | `recebendo`    | A verificação passou: chegam as citações, a confiança e o texto |
+    | `respondida`   | Chegou o `done`. O resultado dele é a resposta inteira          |
+    | `erro`         | A API recusou o pedido, ou o turno terminou em `error`          |
+    | `interrompida` | A pessoa parou, ou a conexão caiu antes do final                |
+
+    Enquanto a API verifica, o estado nem tem onde guardar texto (ADR 0002). Depois de um final,
+    nenhum evento muda o turno; só uma nova tentativa o leva de volta a `pendente`, com o mesmo
+    `turno_id`. `mensagensVisiveis` junta as mensagens da conversa com as do turno local sem
+    repetir o turno que a API também já guardou.
+
+  - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
+    falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
+    mais, pedido inválido). O `turno_divergente` pede um `turno_id` novo; o `turno_em_andamento`
+    manda esperar.
+  - **Cache (`cache.ts`).** O que um turno muda no cache do TanStack Query sem esperar a API: a
+    conversa sobe ao topo da lista ao enviar (com uma foto para desfazer se a API recusar), a
+    conversa nova entra na lista, o título do evento `title` vale na lista e na conversa aberta, e o
+    turno respondido entra na conversa no lugar do que ela já tinha do mesmo `turno_id`. O título
+    que a pessoa deu nunca é trocado.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
