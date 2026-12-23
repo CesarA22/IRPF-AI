@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.7"
+versao: "2026-12-23.8"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -131,6 +131,7 @@ bens: >-
   consórcio seguro seguros ouro joia joias obra obras arte
 substantivos: >-
   bom boa dia tarde noite valor valores total totais soma ano anos mês meses data datas
+  ano-calendário anos-calendário calendário
   relatório resumo detalhe detalhes contribuinte contribuintes titular titulares dependente
   dependentes pessoa pessoas cliente clientes casos item itens tipo tipos número números
   documento documentos certo errado preenchimento

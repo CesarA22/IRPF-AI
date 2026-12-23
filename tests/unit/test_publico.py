@@ -205,11 +205,11 @@ def _so_nome_de_pessoa_saiu(antes: str, depois: str, nomes: list[str]) -> None:
 
 
 def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
-    """Nas 41 respostas de evals/respostas/demo.json: nenhum termo fiscal minúsculo vira [nome]
+    """Nas 42 respostas de evals/respostas/demo.json: nenhum termo fiscal minúsculo vira [nome]
     (critério do Maestro na rodada 5) e nenhum nome dos titulares sintéticos fica em claro."""
     gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
     respostas = gravadas["respostas"]
-    assert len(respostas) == 41
+    assert len(respostas) == 42
     nomes = _nomes_sinteticos()
 
     for pergunta, resultado in respostas.items():
@@ -218,6 +218,17 @@ def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
         _so_nome_de_pessoa_saiu(resultado["answer"], mensagem["conteudo"], nomes)
         for original, publica in zip(resultado["citations"], mensagem["citacoes"], strict=True):
             _so_nome_de_pessoa_saiu(original.get("texto") or "", publica["texto"] or "", nomes)
+
+
+def test_ano_calendario_da_pergunta_nao_vira_nome_na_conversa() -> None:
+    """Golden base-v14-sem-fundamento-em-2025 (#16): "ano-calendário", com hífen, era palavra
+    desconhecida e mascarava o termo nas outras respostas da conversa."""
+    pergunta = "O que fundamenta a V14 no ano-calendário de 2025?"
+    resposta = "O ano-calendário do documento corresponde ao exercício."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == resposta
 
 
 def test_nome_continua_mascarado_ao_lado_de_termos_do_dominio() -> None:
