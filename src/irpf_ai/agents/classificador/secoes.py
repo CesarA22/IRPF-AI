@@ -141,16 +141,46 @@ _CODIGO_NO_TEXTO = re.compile(
 )
 # Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e as datas
 # de LIQUIDAÇÃO: a arrecadação explícita ("DATA DE ARRECADACAO 29 01 2026", "ARRECADADO EM
-# ...") e, sem ela, o pagamento ("PAGO EM ...", "DATA DO PAGAMENTO ..."). Prazo, limite,
-# vencimento e agendamento não são liquidação ("DATA LIMITE PARA PAGAMENTO 30 01 2026"): o
-# vencimento do carnê-leão de dezembro cai em janeiro mesmo quando o pagamento atrasa.
+# ...") e, sem ela, o pagamento ("PAGO EM ...", "DATA DO PAGAMENTO ...", "PAGAMENTO EFETUADO
+# EM ..."). O rótulo inteiro conta: com prazo, limite, vencimento, previsão ou agendamento nas
+# palavras do rótulo antes da data ("AGENDAMENTO DE PAGAMENTO", "DATA LIMITE DO PAGAMENTO") ou
+# logo depois dela ("30 01 2026 AGENDADO"), a data não é liquidação. O vencimento do
+# carnê-leão de dezembro cai em janeiro mesmo quando o pagamento atrasa.
 _PA_DEZEMBRO = re.compile(r"\b(?:PA|PERIODO DE APURACAO)\s+(?:\d{2}\s+)?12\s+(\d{4})\b")
-_DATA = r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
-_ARRECADADO = re.compile(r"\b(?:ARRECADACAO|ARRECADADO)(?:\s+EM)?" + _DATA)
-_PAGO = re.compile(
-    r"(?<!PARA )(?<!LIMITE DE )(?<!PRAZO DE )(?<!MAXIMA DE )\b(?:PAGAMENTO|PAGO)"
-    r"(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?" + _DATA
+_LIQUIDACAO = re.compile(
+    r"\b(ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?"
+    r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
 )
+_NAO_LIQUIDA = re.compile(
+    r"^(?:AGEND\w*|PRAZO|LIMITE|VENCIMENTO|VENCE\w*|PREVIS\w*|PREVIST\w*|PROGRAMAD\w*|"
+    r"MAXIM\w*|ATE|PARA|SER|FUTUR\w*)$"
+)
+
+
+def _rotulo_antes(texto: str, inicio: int) -> list[str]:
+    """As palavras do rótulo antes de ``inicio``: até quatro, parando no número anterior (a
+    data ou o valor do campo de antes)."""
+    palavras: list[str] = []
+    for palavra in reversed(texto[:inicio].split()):
+        if palavra.isdigit() or len(palavras) == 4:
+            break
+        palavras.append(palavra)
+    return palavras
+
+
+def _liquidacoes(texto: str) -> list[tuple[int, int]]:
+    """(mês, ano) das datas de liquidação: as de arrecadação, se houver, senão as de
+    pagamento. Data com rótulo de prazo, limite, vencimento ou agendamento não entra."""
+    arrecadacao: list[tuple[int, int]] = []
+    pagamento: list[tuple[int, int]] = []
+    for m in _LIQUIDACAO.finditer(texto):
+        depois = texto[m.end() :].split()[:2]
+        if any(_NAO_LIQUIDA.match(p) for p in (*_rotulo_antes(texto, m.start()), *depois)):
+            continue
+        destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
+        destino.append((int(m.group(2)), int(m.group(3))))
+    return arrecadacao or pagamento
+
 
 TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")
 
@@ -166,8 +196,7 @@ def refinar_por_texto(
     if not codigos:
         return subsidia, []
     anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
-    liquidacao = _ARRECADADO.findall(texto_normalizado) or _PAGO.findall(texto_normalizado)
-    datas = {(int(mes), int(ano)) for mes, ano in liquidacao}
+    datas = set(_liquidacoes(texto_normalizado))
     # todas as liquidações em janeiro do ano seguinte a um dezembro; na dúvida, sem a 12
     dezembro_em_janeiro = bool(anos_pa and datas) and all(
         mes == 1 and ano - 1 in anos_pa for mes, ano in datas

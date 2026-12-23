@@ -544,6 +544,56 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendamento de pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nVencimento do pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite do pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento: 30/01/2026 (agendado)",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData do pagamento: 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nVencimento 30/01/2026 Pagamento 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendado para pagamento em 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPrevisão de arrecadação: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de pagamento prevista: 29/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPago em 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPrazo para pagamento 30/01/2026\n"
             "Pago em 05/02/2026",
             (8,),
