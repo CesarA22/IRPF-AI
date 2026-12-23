@@ -25,14 +25,30 @@ describe("semCpf: o que não pode aparecer em uma página pública", () => {
 
   it.each([
     ["algarismos de largura inteira", "\uff15\uff12\uff19.982.247-25"],
+    [
+      "tudo em largura inteira, sem nenhum caractere ASCII",
+      "\uff15\uff12\uff19\uff0e\uff19\uff18\uff12\uff0e\uff12\uff14\uff17\uff0d\uff12\uff15",
+    ],
     ["algarismos arábico-índicos", "\u0665\u0662\u0669.982.247-25"],
     ["espaço de largura zero", "529\u200b.982.247-25"],
     ["hífen invisível", "529.982.247-\u00ad25"],
     ["marca combinante", "5\u030129.982.247-25"],
     ["travessão", "529.982.247\u201425"],
     ["espaço que não quebra", "529\u00a0982\u00a0247\u00a025"],
+    ["tabulação no lugar do espaço", "529\t982\t247\t25"],
+    ["marca de ordem de bytes", "529.\ufeff982.247-25"],
+    ["caractere de controle", "529\u0001.982.247\u009f-25"],
+    ["preenchimento coreano, que ocupa lugar e não mostra nada", "529\u3164982\u3164247\u316425"],
+    ["braille vazio", "529\u2800982\u2800247\u280025"],
   ])("acha o CPF escrito com %s", (_caso, escrito) => {
     expect(semCpf(`antes ${escrito} depois`)).toBe(`antes ${CPF_PUBLICO} depois`);
+  });
+
+  it("quebra de linha e tabulação continuam valendo como espaço, e não somem", () => {
+    // Um separador por grupo, como na API: ponto e quebra de linha são dois, e isto não é um CPF.
+    for (const texto of ["parcela 529.\n982.247-25", "parcela 529.\t982.247-25"]) {
+      expect(semCpf(texto)).toBe(texto);
+    }
   });
 
   it("troca o pseudônimo do CPF, com ou sem os delimitadores", () => {

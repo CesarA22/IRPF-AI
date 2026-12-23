@@ -46,6 +46,9 @@ describe("o CPF que o Markdown remonta não aparece no link público", () => {
     ["em citação", "> o CPF **529**.982.247-25 foi informado"],
     ["em bloco de código", "```\n529\u200b.982.247-25\n```"],
     ["dentro de HTML escrito no markdown", 'Veja <span title="529.982.247-25">o titular</span> do dossiê.'],
+    ["em bloco de HTML escrito no markdown", "<div>\n529.982.247-25\n</div>"],
+    ["com caractere de controle no meio", "O CPF 529\u0001.982.247-25 consta."],
+    ["com preenchimento em branco no lugar do espaço", "O CPF 529\u3164982\u3164247\u316425 consta."],
     [
       "em célula de tabela",
       "| Titular | Documento |\n|---|---|\n| [nome] | 529\\.982\\.247\\-25 |\n| [nome] | **529**.982.247-25 |",
