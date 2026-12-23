@@ -344,3 +344,45 @@ def test_locatario_identificado_com_terceiro_depois_continua_decidindo() -> None
     assert _aluguel(texto) == (4, 9)
     texto = f"Locatária: Empresa Sintética Ltda., CNPJ {CNPJ_OK}, representada por {tk(OUTRO)}"
     assert _aluguel(texto) == (3, 9)
+
+
+# ---------------------------------------------------------------- rodada 2 do Coruja (#129)
+
+
+def test_membro_com_rotulo_de_terceiro_quebrado_ou_posposto_nao_tem_papel() -> None:
+    for texto in (
+        f"Informe de aluguéis\nRepresentante do\nlocatário: {tk(TITULAR)}",
+        f"Informe de aluguéis\nRepresentante legal da\nempresa locatária: {tk(TITULAR)}",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)} (fiador)",
+        f"Informe de aluguéis\nLocatário: não informado - {tk(TITULAR)} (fiador)",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)}, brasileiro, fiador",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)}, na qualidade de fiador",
+        f"Informe de aluguéis\nLocatário (fiador): {tk(TITULAR)}",
+        f"Informe de aluguéis\nFiador:\n{tk(TITULAR)}, brasileiro",
+        f"Informe de aluguéis\nLocatária: Empresa Sintética, representada por\n{tk(TITULAR)}",
+    ):
+        c = _classificar(texto)
+        assert c.secoes == (3, 4, 9), texto
+        assert not any("papel" in e.regra for e in c.evidencias), texto
+
+
+def test_membro_com_o_campo_do_terceiro_depois_continua_com_o_papel() -> None:
+    assert _classificar(
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)} - Fiador: {tk(OUTRO)}"
+    ).secoes == (9,)
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locatário: {tk(TITULAR)} - Fiador: {tk(OUTRO)}") == [
+        "locatario"
+    ]
+
+
+def test_contraparte_qualificada_como_terceiro_nao_decide() -> None:
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, na qualidade de fiador") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, como seu procurador") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)} e fiador: {tk(DEPENDENTE)}") == (4, 9)
+
+
+def test_nome_de_terceiro_no_cabecalho_nao_continua_na_linha_de_baixo() -> None:
+    texto = f"Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocador: {tk(TITULAR)}"
+    assert _classificar(texto + f"\nLocatário: {tk(OUTRO)}").secoes == (4, 9)
+    texto = f"Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocatário: {tk(TITULAR)}"
+    assert _classificar(texto).secoes == (9,)

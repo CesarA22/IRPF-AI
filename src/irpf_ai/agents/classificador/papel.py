@@ -25,7 +25,10 @@ não dá papel: o membro com esse rótulo fica sem papel. Também são de tercei
   locador", "representante legal da empresa locatária", "procurador constituído pela pessoa
   jurídica doadora");
 - quem vem depois de "representado por", "neste ato representada por" ou "na pessoa de"
-  (quem representa a parte não tem o papel dela).
+  (quem representa a parte não tem o papel dela);
+- o membro qualificado como terceiro logo depois do token ("Locatário: T (fiador)") e o
+  rótulo de terceiro que começa na linha de cima ("Representante do" e, embaixo,
+  "locatário: T"). Em "Locatário: T - Fiador: X", o fiador é o X: T continua locatário.
 
 A contraparte (por exemplo, o locatário no informe de aluguéis) é lida só no CAMPO dela:
 - do rótulo ("Locatário:") até o próximo rótulo de campo na linha;
@@ -85,8 +88,18 @@ _MARCA_DE_TERCEIRO = re.compile(
 # EMPRESA" antes de "LOCATARIA"): o rótulo inteiro é do terceiro. Também vale para o fim da
 # linha anterior, quando o rótulo quebra de linha.
 _DE_TERCEIRO = re.compile(rf"\b(?:{_TERMOS_DE_TERCEIRO})\b(?: \w+){{0,4}}\s*$")
-# Identificador seguido do termo de terceiro ("X (FIADOR)", "X, BRASILEIRO, FIADOR").
-_QUALIFICA_COMO_TERCEIRO = re.compile(rf"^(?:\w+ )?(?:{_TERMOS_DE_TERCEIRO})\b")
+# Rótulo de terceiro INACABADO no fim da linha, que continua na linha de baixo: termina num
+# conector ("REPRESENTANTE DO", "REPRESENTANTE LEGAL DA EMPRESA"). Um nome no cabeçalho
+# ("IMOBILIARIA SINTETICA LTDA") não continua nada.
+_TERCEIRO_INACABADO = re.compile(
+    rf"\b(?:{_TERMOS_DE_TERCEIRO})\b(?: \w+){{0,3}} (?:D[AEO]S?|LEGAL|EMPRESA|PESSOA|JURIDICA)\s*$"
+)
+# Identificador seguido do termo de terceiro ("X (FIADOR)", "X, BRASILEIRO, FIADOR", "X, NA
+# QUALIDADE DE FIADOR", "X, COMO SEU PROCURADOR").
+_QUALIFICA_COMO_TERCEIRO = re.compile(
+    r"^(?:\w+ )?(?:(?:NA QUALIDADE|NA CONDICAO) DE |COMO )?(?:SEUS? |SUAS? )?"
+    rf"(?:{_TERMOS_DE_TERCEIRO})\b"
+)
 _IDENTIFICADOR_NO_VALOR = re.compile(rf"{TOKEN.pattern}|{_CNPJ.pattern}")
 # Campo que diz que a contraparte não está identificada: a linha de baixo não o continua.
 _AUSENTE = re.compile(r"\b(?:N[AÃ]O|SEM|NENHUM[AO]?)\b", re.IGNORECASE)
@@ -192,18 +205,27 @@ def _da_parte(valor: str) -> tuple[str, bool]:
     limpo = valor
     for j, m in enumerate(achados):
         fim = achados[j + 1].start() if j + 1 < len(achados) else len(valor)
-        if _QUALIFICA_COMO_TERCEIRO.match(normalizar(valor[m.end() : fim])):
+        if _qualificado_como_terceiro(valor[m.end() : fim]):
             limpo = limpo[: m.start()] + " " * (m.end() - m.start()) + limpo[m.end() :]
     corte = _MARCA_DE_TERCEIRO.search(limpo)
     return (limpo, False) if corte is None else (limpo[: corte.start()], True)
 
 
-def _rotulo_de_terceiro_em_aberto(linha_anterior: str) -> bool:
-    """A linha anterior termina num rótulo de terceiro que continua nesta ("Representante
-    do" e, na linha de baixo, "locatário: X")."""
+def _qualificado_como_terceiro(depois: str) -> bool:
+    """O texto logo depois de um identificador o qualifica como terceiro ("X (fiador)", "X,
+    brasileiro, fiador"). Só até o próximo "Rótulo:": em "X - Fiador: Y", o fiador é o Y."""
+    marca = _MARCA.search(depois)
+    trecho = depois[: marca.start()] if marca else depois
+    return bool(_QUALIFICA_COMO_TERCEIRO.match(normalizar(trecho)))
+
+
+def _terceiro_em_aberto(linha_anterior: str) -> str | None:
+    """O fim da linha anterior, quando ele é um rótulo de terceiro que continua na linha de
+    baixo ("Representante legal da" e, embaixo, "empresa locatária: X"); senão None."""
     tokens = list(TOKEN.finditer(linha_anterior))
     resto = linha_anterior[tokens[-1].end() :] if tokens else linha_anterior
-    return bool(_DE_TERCEIRO.search(normalizar(resto.rsplit(":", 1)[-1])))
+    resto = resto.rsplit(":", 1)[-1]
+    return resto if _TERCEIRO_INACABADO.search(normalizar(resto)) else None
 
 
 def _contraparte(c: Contraparte, linhas: list[_Linha], membros: frozenset[str]) -> set[int]:
@@ -218,7 +240,7 @@ def _contraparte(c: Contraparte, linhas: list[_Linha], membros: frozenset[str]) 
                 continue
             if rotulo is not None and _MARCA_DE_TERCEIRO.search(rotulo):
                 continue  # "Representante do locatário:" é campo do terceiro
-            if k == 0 and i > 0 and _rotulo_de_terceiro_em_aberto(linhas[i - 1].texto):
+            if k == 0 and i > 0 and _terceiro_em_aberto(linhas[i - 1].texto) is not None:
                 continue  # o rótulo de terceiro começou na linha de cima
             if sozinho:
                 valor = ""
@@ -257,7 +279,15 @@ def detectar(
                 continue
             inicio = tokens[j - 1].end() if j > 0 else 0
             fim = tokens[j + 1].start() if j + 1 < len(tokens) else len(linha.texto)
-            nome = _antes(regra, linha.texto[inicio : m.start()])
+            if _qualificado_como_terceiro(linha.texto[m.end() : fim]):
+                continue  # "Locatário: T (fiador)": o membro é o terceiro
+            antes = linha.texto[inicio : m.start()]
+            if j == 0 and i > 0:
+                # o rótulo de terceiro que começa na linha de cima vale inteiro
+                aberto = _terceiro_em_aberto(linhas[i - 1].texto)
+                if aberto is not None:
+                    antes = f"{aberto} {antes}"
+            nome = _antes(regra, antes)
             if nome is None:
                 nome = _depois(regra, linha.texto[m.end() : fim])
             if nome is None and j == 0 and not normalizar(linha.texto[: m.start()]) and i > 0:
