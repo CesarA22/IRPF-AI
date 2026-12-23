@@ -42,7 +42,9 @@ _DINAMICO = re.compile(
     r"^(?:fonte_cnpj|rendimento|irrf|decimo_terceiro|irrf_decimo_terceiro):\d{2}$"
 )
 _TOTAL = re.compile(r"^total:(?:rendimento|irrf|decimo_terceiro|irrf_decimo_terceiro)$")
-_NUMERADA = re.compile(r"^\d{2}\s")  # candidata a linha da tabela, mesmo truncada
+# Candidata a linha da tabela, mesmo truncada: o índice sozinho ("01") também conta,
+# porque a leitura tira os espaços do fim da linha.
+_NUMERADA = re.compile(r"^\d{2}(?:\s|$)")
 LINHAS = "linhas"  # rótulo fixo dos campos por linha nos motivos
 
 IDENTIFICACAO = ("ano_calendario", "beneficiario")

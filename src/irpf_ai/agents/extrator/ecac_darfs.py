@@ -42,7 +42,9 @@ _LINHA = re.compile(rf"^(\d{{2}})\s+(\d[\d.\-]{{8,}}\d)\s+(\d{{4}})\s+({DATA})\s
 _DINAMICO = re.compile(
     r"^(?:numero_documento|codigo_receita|periodo_apuracao|data_arrecadacao|valor_total):\d{2}$"
 )
-_NUMERADA = re.compile(r"^\d{2}\s")  # candidata a linha da tabela, mesmo truncada
+# Candidata a linha da tabela, mesmo truncada: o índice sozinho ("01") também conta,
+# porque a leitura tira os espaços do fim da linha.
+_NUMERADA = re.compile(r"^\d{2}(?:\s|$)")
 CAMPOS_LINHA = ("numero_documento", "codigo_receita", "periodo_apuracao", "data_arrecadacao",
                 "valor_total")  # fmt: skip
 LINHAS = "linhas"
@@ -168,6 +170,7 @@ def validar(ext: Extracao, ano_esperado: int | None) -> None:
         if not (isinstance(codigo, str) and re.fullmatch(r"\d{4}", codigo)):
             ext.revisar(f"{LINHAS}: código da receita inválido")
         if not (isinstance(periodo, date) and isinstance(pago, date)):
+            ext.revisar(f"{LINHAS}: data inválida")  # também na proposta do fallback
             continue
         if periodo > pago:
             ext.revisar(f"{LINHAS}: período de apuração posterior à arrecadação")

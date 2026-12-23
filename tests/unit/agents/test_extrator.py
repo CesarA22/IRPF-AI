@@ -1065,6 +1065,42 @@ def test_linha_truncada_nunca_some_do_esperado(texto: str, motivo: str) -> None:
     assert motivo in ext.motivos, ext.motivos
 
 
+@pytest.mark.parametrize("indice", ["01", "01   "])
+def test_so_o_indice_da_linha_tambem_vai_para_revisao_sem_fatos(indice: str) -> None:
+    from irpf_ai.agents.extrator.grafo import mapear
+    from irpf_ai.graph.membros import Membros
+
+    membros = Membros("SINT-CT-900", 2025, True, frozenset({"ab" * 32}))
+    fontes = _fontes(indice, f"02 {CNPJ2_FMT} 100.000,00 20.000,00 8.333,33 500,00",
+                     total="Total 100.000,00 20.000,00 8.333,33 500,00")  # fmt: skip
+    relacao = _relacao(indice, _D2, total="Total 500,00")
+    for texto in (fontes, relacao):
+        ext = extrair(_doc([texto]))
+        assert ext.status == "revisao", ext.motivos
+        assert "linhas: linha fora do formato" in ext.motivos
+        assert mapear(ext, documento="cd" * 32, membros=membros).nos == []
+
+
+@pytest.mark.parametrize("campo_data", ["periodo_apuracao:01", "data_arrecadacao:01"])
+def test_proposta_da_relacao_com_data_de_tipo_errado_vai_para_revisao(campo_data: str) -> None:
+    def llm(_doc: DocumentoEntrada) -> Extracao:
+        e = Extracao("doc-1", "TD-RELACAO-DARFS")
+        for nome, valor in [
+            ("ano_calendario", 2025), ("contribuinte", "ab" * 32),
+            ("arrecadacao_inicio", date(2025, 1, 1)), ("arrecadacao_fim", date(2025, 12, 31)),
+            ("numero_documento:01", "07012612345678901"), ("codigo_receita:01", "0190"),
+            ("periodo_apuracao:01", date(2025, 3, 31)), ("data_arrecadacao:01", date(2025, 4, 30)),
+            ("valor_total:01", Decimal("10.00")), ("total:valor_total", Decimal("10.00")),
+        ]:  # fmt: skip
+            e.campos[nome] = Campo(valor, 1, "linha", 1.0)
+        e.campos[campo_data] = Campo("31/03/2025", 1, "linha", 1.0)  # texto, não data
+        return e
+
+    ext = extrair(_doc(["Extrato qualquer"]), fallback=llm)
+    assert ext.status == "revisao"
+    assert "linhas: data inválida" in ext.motivos
+
+
 def test_proposta_da_relacao_sem_os_campos_da_linha_vai_para_revisao() -> None:  # sugestão 4
     def llm(_doc: DocumentoEntrada) -> Extracao:
         e = Extracao("doc-1", "TD-RELACAO-DARFS")
