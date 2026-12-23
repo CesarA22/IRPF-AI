@@ -19,6 +19,10 @@ railway run -e development -s api -- uv run python -m evals.run --alvo http
 uv run python -m evals.run --alvo offline
 ```
 
+O alvo `http` manda o `EVALS_TOKEN` da api (variável do Railway, só em memória) no header
+`X-Evals-Token`: sem ele, o `done` sai no perfil público (#137), sem consultas, custo nem
+versões, e cada caso vira erro do alvo. O offline gera um token só para a app em processo.
+
 O modo offline também roda nos testes unitários (`tests/unit/evals`), como regressão do
 pipeline. Nada aqui chama a OpenAI de verdade sem crédito e sem o alvo `http`.
 

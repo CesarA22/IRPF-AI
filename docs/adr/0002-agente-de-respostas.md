@@ -77,6 +77,8 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 
 **O `done` é autossuficiente.** Ele carrega o `AnswerResult` inteiro: texto final, claims, citações, trilha de verificação, confiança e seus componentes, rota, consultas executadas (Cypher e parâmetros), `latency_ms` por etapa, uso de tokens (entrada e saída, por modelo e total, para o #15), `cost_usd`, `prompt_versions`, `versao_carga`, `abstained`, `abstention_reason` e o bloco `cache` (abaixo). O #6 grava a auditoria só a partir do `done`; os eventos intermediários servem à experiência do usuário e podem ser ignorados.
 
+**Perfil público do `done` (#137).** O agente e o `ChatService` produzem o `AnswerResult` completo, que vai à auditoria, à conversa gravada e ao playground (em processo). Pelo HTTP, o `/v1/chat` manda ao navegador só o recorte que a interface usa: `answer`, `claims`, `citations`, `tables`, `verification`, `confidence`, `abstained` e `abstention_reason` (lista permitida em `api/perfil_publico.py`). Consultas com o Cypher, custo e uso, versões de prompt e do agente, latência por etapa, rota, `versao_carga`, componentes da confiança e o bloco `cache` não saem. O `done` completo pelo HTTP só sai para os evals, com o token de serviço `EVALS_TOKEN` no header `X-Evals-Token`. O proxy do web não repassa esse header.
+
 **Tokens só saem depois da verificação.** Mostrar texto que ainda pode ser reprovado contraria a prioridade de confiança. O custo é um tempo até o primeiro token próximo do tempo total; os eventos `status` dão retorno ao usuário enquanto isso.
 
 O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o arquivo com um stub determinístico em #6, e o #13 entrega a implementação real.

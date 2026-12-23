@@ -158,6 +158,10 @@ class Settings(BaseSettings):
     ingest_token: SecretStr | None = None
     ingest_max_paginas: int = Field(default=2000, gt=0)
 
+    # --- evals (#137): token de serviço que libera o `done` completo do /v1/chat (consultas,
+    # custo, versões, latência). Sem ele, o `done` sai sempre no perfil público.
+    evals_token: SecretStr | None = Field(default=None, min_length=32)
+
     # --- playground (Gradio): desligado se faltar usuário ou senha
     playground_user: str | None = None
     playground_password: SecretStr | None = None

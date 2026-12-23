@@ -1,8 +1,9 @@
 """`POST /v1/chat`: pergunta ao agente de respostas, com a resposta em Server-Sent Events.
 
 Eventos (ADR 0002, seção 1): `status`, `citations`, `verification`, `token`, e por fim
-exatamente um `done` (com o `AnswerResult` completo) ou um `error`. Cada frame é
-`event: <tipo>` + `data: <JSON do evento>`.
+exatamente um `done` ou um `error`. Cada frame é `event: <tipo>` + `data: <JSON do evento>`.
+O `done` sai no perfil público (#137, `api/perfil_publico.py`): sem Cypher, custo, versões nem
+latência por etapa. O completo só com o token de serviço dos evals no header `X-Evals-Token`.
 
 A conversa é identificada por `conversation_id`. Na primeira pergunta, omita-o: o servidor
 gera um e devolve no header `X-Conversation-ID`. Nas seguintes, envie o mesmo id.
@@ -19,6 +20,7 @@ from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent
 from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.deps import get_app_settings, get_chat_service
 from irpf_ai.api.errors import ApiError, ErrorResponse, request_id_of
+from irpf_ai.api.perfil_publico import EVALS_TOKEN_HEADER, perfil_completo, publico
 from irpf_ai.api.session import RESPOSTAS_MUTACAO, exigir_sessao_com_csrf
 from irpf_ai.api.sse import SSE_MEDIA_TYPE, SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
@@ -150,8 +152,9 @@ async def chat(
         raise ApiError(
             409, "turno_divergente", "Este turno_id já foi usado com outra pergunta."
         ) from None
+    completo = perfil_completo(request.headers.get(EVALS_TOKEN_HEADER), settings)
     return SSEResponse(
-        _frames(service.stream_turno(turno)),
+        _frames(service.stream_turno(turno), completo=completo),
         headers={CONVERSATION_HEADER: conversation_id, TURNO_HEADER: turno.turno_id},
     )
 
@@ -165,10 +168,16 @@ def _id_novo() -> str:
     return id_opaco(lambda: _novo_id())
 
 
-async def _frames(eventos: AsyncIterator[AgentEvent]) -> AsyncIterator[bytes]:
+async def _frames(
+    eventos: AsyncIterator[AgentEvent], *, completo: bool = False
+) -> AsyncIterator[bytes]:
     try:
         async for evento in eventos:
-            yield sse_frame(evento.type, AGENT_EVENT_ADAPTER.dump_json(evento).decode())
+            if completo:
+                yield sse_frame(evento.type, AGENT_EVENT_ADAPTER.dump_json(evento).decode())
+            else:
+                saida = publico(evento)
+                yield sse_frame(saida.type, saida.model_dump_json())
     finally:
         aclose = getattr(eventos, "aclose", None)
         if aclose is not None:
