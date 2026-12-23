@@ -40,6 +40,9 @@ describe("semCpf: o que não pode aparecer em uma página pública", () => {
     expect(semCpf(`Titular <cpf:${hex}> do dossiê`)).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
     expect(semCpf(`Titular <cpf:oculto> do dossiê`)).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
     expect(semCpf(`Titular cpf:${hex} do dossiê`)).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
+    // No markdown os delimitadores podem vir como entidade: saem junto, e não sobra "<[CPF]>".
+    expect(semCpf(`Titular &lt;cpf:${hex}&gt; do dossiê`)).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
+    expect(semCpf(`| CT-001 | \\<cpf:${hex}\\> |`)).toBe(`| CT-001 | \\${CPF_PUBLICO} |`);
     // A sigla em uma frase comum não é pseudônimo.
     expect(semCpf("Informe o cpf: ele é obrigatório.")).toBe("Informe o cpf: ele é obrigatório.");
   });

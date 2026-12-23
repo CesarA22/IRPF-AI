@@ -15,8 +15,11 @@ export const CPF_PUBLICO = "[CPF]";
 /** Não ocupam lugar na tela: formatação invisível e marcas que se combinam com a letra anterior. */
 const INVISIVEL = /[\p{Cf}\p{Mn}\p{Me}]/u;
 const TRACO = /\p{Pd}/u;
-/** O pseudônimo do CPF (`<cpf:…>`), inteiro ou só com o miolo. */
-const PSEUDONIMO = /<cpf:[^<>\s]*>|cpf:[0-9a-f]{8,}/gi;
+/**
+ * O pseudônimo do CPF (`<cpf:…>`), inteiro ou só com o miolo. No markdown os delimitadores podem
+ * vir como entidade (`&lt;` e `&gt;`): saem junto.
+ */
+const PSEUDONIMO = /(?:<|&lt;)cpf:[^<>\s&]*(?:>|&gt;)|cpf:[0-9a-f]{8,}/gi;
 /** Sem algarismo, sem caractere fora do ASCII e sem "cpf:", não há o que procurar. */
 const PODE_TER = /[0-9]|\P{ASCII}|cpf:/iu;
 
