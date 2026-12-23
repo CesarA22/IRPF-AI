@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from irpf_ai.agents.contract import Citation, ClaimOut, Tabela, VerificationStep
 from irpf_ai.api.deps import get_app_settings, get_db
 from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.perfil_publico import passo_publico
 from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.api.session import (
     RESPOSTAS_MUTACAO,
@@ -214,7 +215,11 @@ def _mensagem(linha: dict[str, Any]) -> Mensagem:
         campos |= {
             "afirmacoes": resultado.get("claims", []),
             "citacoes": resultado.get("citations", []),
-            "verificacao": resultado.get("verification", []),
+            # O detalhe legado com a classe do erro sai neutro, como no stream (#162).
+            "verificacao": [
+                passo_publico(VerificationStep.model_validate(p))
+                for p in resultado.get("verification", [])
+            ],
             "confianca": resultado.get("confidence"),
             "abstencao": resultado.get("abstention_reason"),
             "tabelas": resultado.get("tables", []),

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from irpf_ai.agents.contract import (
     AgentEvent,
@@ -17,6 +18,7 @@ from irpf_ai.agents.contract import (
     ClaimOut,
     DoneEvent,
     ErrorEvent,
+    VerificationStep,
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
@@ -454,3 +456,65 @@ def test_id_do_cliente_de_conversa_excluida_e_404(client: TestClient, banco: Set
 
     assert resposta.status_code == 404
     assert resposta.json()["error"]["code"] == "conversa_nao_encontrada"
+
+
+# ------------------------- resposta gravada antes da #162 (passo com a classe do erro)
+
+LEGADO = "explicação omitida: serviço de IA indisponível (LLMQuotaError)"
+
+
+class _AgenteLegado(_Agente):
+    """Responde como antes da #162: o passo da explicação com a classe do erro."""
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        self.chamadas += 1
+        yield DoneEvent(
+            result=AnswerResult(
+                answer="Existe 1 tipo de ativo.",
+                claims=[
+                    ClaimOut(
+                        texto="Existe 1 tipo de ativo.",
+                        citacoes=[REF],
+                        natureza="fato_grafo",
+                        origem="codigo",
+                    )
+                ],
+                citations=[Citation(ref=REF, label="TipoItem", status="aprovado")],
+                verification=[
+                    VerificationStep(camada=2, regra="explicacao", ok=True, detalhe=LEGADO)
+                ],
+                confidence=0.9,
+                agent_version="teste",
+            )
+        )
+
+
+def test_reenvio_de_resposta_gravada_antes_da_162_sai_neutro_e_completo_com_token(
+    banco: Settings,
+) -> None:
+    token = "token-dos-evals-de-teste-com-32-caracteres"
+    agente = _AgenteLegado()
+    com_token = banco.model_copy(update={"evals_token": SecretStr(token)})
+    app = create_app(com_token, answer_agent=agente, chat_memory=NoMemory(), chat_audit=NoAudit())
+    turno = "e" * 32
+    with TestClient(liberar_sessao(app)) as client:
+        primeira = client.post("/v1/chat", json={"question": "oi", "turno_id": turno})
+        conversa = primeira.headers["x-conversation-id"]
+        corpo = {"question": "oi", "conversation_id": conversa, "turno_id": turno}
+        reenvio = client.post("/v1/chat", json=corpo)
+        completo = client.post("/v1/chat", json=corpo, headers={"X-Evals-Token": token})
+        detalhe = client.get(f"/v1/conversas/{conversa}").json()
+
+    assert agente.chamadas == 1  # os dois reenvios reemitem o gravado, sem o agente
+    for resposta, esperado in ((reenvio, "explicação omitida: serviço de IA indisponível"),
+                               (completo, LEGADO)):  # fmt: skip
+        eventos = dict(_eventos(resposta))
+        assert [p["detalhe"] for p in eventos["verification"]["steps"]] == [esperado]
+        assert [p["detalhe"] for p in eventos["done"]["result"]["verification"]] == [esperado]
+    assert "LLMQuotaError" not in reenvio.text
+    [assistant] = [m for m in detalhe["mensagens"] if m["papel"] == "assistant"]
+    assert [p["detalhe"] for p in assistant["verificacao"]] == [
+        "explicação omitida: serviço de IA indisponível"
+    ]
+    bruto = postgres_sql(banco, "SELECT resultado::text FROM mensagens WHERE papel = 'assistant'")
+    assert "LLMQuotaError" in repr(bruto)  # o gravado não é reescrito

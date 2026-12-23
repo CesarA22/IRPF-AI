@@ -30,10 +30,12 @@ from irpf_ai.agents.contract import (
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
 from irpf_ai.api.perfil_publico import (
+    DETALHE_IA_INDISPONIVEL,
     EVALS_TOKEN_HEADER,
     ResultadoPublico,
     TituloPublico,
     VerificacaoPublica,
+    passo_publico,
 )
 from irpf_ai.core.config import Settings
 from tests.conftest import TEST_ENV, liberar_sessao
@@ -246,3 +248,60 @@ def test_lista_cobre_todo_evento_do_contrato_e_os_que_passam_direto() -> None:
         assert set(modelo.model_fields) == CAMPOS_POR_EVENTO[modelo.model_fields["type"].default]
     assert set(VerificacaoPublica.model_fields) == CAMPOS_POR_EVENTO["verification"]
     assert set(TituloPublico.model_fields) == CAMPOS_POR_EVENTO["title"]
+
+
+# ----------------------------------- passos legados com a classe do erro (#162)
+
+LEGADO = "explicação omitida: serviço de IA indisponível (LLMQuotaError)"
+
+
+@pytest.mark.parametrize(
+    ("camada", "regra", "detalhe", "esperado"),
+    [
+        (2, "explicacao", LEGADO, DETALHE_IA_INDISPONIVEL),
+        (2, "explicacao", DETALHE_IA_INDISPONIVEL, DETALHE_IA_INDISPONIVEL),
+        (
+            2,
+            "explicacao",
+            "explicação omitida: disjuntor aberto",
+            "explicação omitida: disjuntor aberto",
+        ),
+        (2, "juiz", LEGADO, LEGADO),  # só o passo da explicação tem esse formato
+        (1, "explicacao", LEGADO, LEGADO),
+        (2, "explicacao", None, None),
+    ],
+)
+def test_passo_publico_troca_so_o_detalhe_legado(
+    camada: int, regra: str, detalhe: str | None, esperado: str | None
+) -> None:
+    passo = VerificationStep(camada=camada, regra=regra, ok=True, detalhe=detalhe)  # type: ignore[arg-type]
+
+    assert passo_publico(passo).detalhe == esperado
+    assert passo.detalhe == detalhe  # o original (gravado) não muda
+
+
+def test_passo_legado_sai_neutro_nos_dois_eventos_e_completo_com_o_token(
+    settings: Settings,
+) -> None:
+    passos = [VerificationStep(camada=2, regra="explicacao", ok=True, detalhe=LEGADO)]
+    legado = COMPLETO.model_copy(update={"verification": passos})
+
+    class _Legado:
+        async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+            yield VerificationEvent(steps=passos, confidence=0.9)
+            yield DoneEvent(result=legado)
+
+    com_token = settings.model_copy(update={"evals_token": SecretStr(TOKEN)})
+    app = create_app(com_token, answer_agent=_Legado(), chat_memory=NoMemory(),
+                     chat_audit=NoAudit(), chat_conversas=NoConversas())  # fmt: skip
+    with TestClient(liberar_sessao(app)) as c:
+        publico, completo = (
+            _frames(c.post("/v1/chat", json={"question": "x"}, headers=h).text)
+            for h in ({}, {EVALS_TOKEN_HEADER: TOKEN})
+        )
+
+    for frames, detalhe in ((publico, DETALHE_IA_INDISPONIVEL), (completo, LEGADO)):
+        [verificacao] = [f for f in frames if f["type"] == "verification"]
+        [done] = [f for f in frames if f["type"] == "done"]
+        assert [p["detalhe"] for p in verificacao["steps"]] == [detalhe]
+        assert [p["detalhe"] for p in done["result"]["verification"]] == [detalhe]

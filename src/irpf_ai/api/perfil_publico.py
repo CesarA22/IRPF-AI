@@ -14,6 +14,7 @@ O perfil completo pelo HTTP só sai para os evals, com o token de serviço (`EVA
 """
 
 import hmac
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -34,6 +35,25 @@ from irpf_ai.agents.contract import (
 )
 from irpf_ai.core.config import Settings
 
+# Detalhe neutro da camada 2 quando o serviço de IA não responde (#162). O formato legado, com
+# a classe do erro entre parênteses, continua nas respostas gravadas antes da correção (conversa,
+# reenvio do turno): a projeção pública o troca pelo neutro, sem reescrever o que está gravado.
+DETALHE_IA_INDISPONIVEL = "explicação omitida: serviço de IA indisponível"
+_DETALHE_LEGADO = re.compile(r"^explicação omitida: serviço de IA indisponível \([^()]*\)$")
+
+
+def passo_publico(passo: VerificationStep) -> VerificationStep:
+    """O passo como vai ao navegador: o detalhe legado com a classe do erro vira o neutro."""
+    if (
+        passo.camada == 2
+        and passo.regra == "explicacao"
+        and passo.detalhe is not None
+        and _DETALHE_LEGADO.fullmatch(passo.detalhe)
+    ):
+        return passo.model_copy(update={"detalhe": DETALHE_IA_INDISPONIVEL})
+    return passo
+
+
 EVALS_TOKEN_HEADER = "X-Evals-Token"  # noqa: S105  (nome do header, não o token)
 
 
@@ -51,7 +71,9 @@ class ResultadoPublico(BaseModel):
 
     @classmethod
     def de(cls, resultado: AnswerResult) -> "ResultadoPublico":
-        return cls(**{campo: getattr(resultado, campo) for campo in cls.model_fields})
+        campos = {campo: getattr(resultado, campo) for campo in cls.model_fields}
+        campos["verification"] = [passo_publico(p) for p in resultado.verification]
+        return cls(**campos)
 
 
 class DonePublico(BaseModel):
@@ -89,7 +111,9 @@ def publico(evento: AgentEvent) -> EventoPublico:
     if isinstance(evento, DoneEvent):
         return DonePublico(result=ResultadoPublico.de(evento.result))
     if isinstance(evento, VerificationEvent):
-        return VerificacaoPublica(steps=evento.steps, confidence=evento.confidence)
+        return VerificacaoPublica(
+            steps=[passo_publico(p) for p in evento.steps], confidence=evento.confidence
+        )
     if isinstance(evento, TitleEvent):
         return TituloPublico(title=evento.title, provisional=evento.provisional)
     return evento
@@ -104,12 +128,14 @@ def perfil_completo(enviado: str | None, settings: Settings) -> bool:
 
 
 __all__ = [
+    "DETALHE_IA_INDISPONIVEL",
     "EVALS_TOKEN_HEADER",
     "DonePublico",
     "EventoPublico",
     "ResultadoPublico",
     "TituloPublico",
     "VerificacaoPublica",
+    "passo_publico",
     "perfil_completo",
     "publico",
 ]
