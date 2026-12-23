@@ -1,9 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { IconeUsar } from "@/components/ui/icones";
-import { Composer } from "./composer";
+import { useConversador, useTurno } from "@/lib/chat/provedor";
+import { emAndamento } from "@/lib/chat/turno";
+import { Andamento } from "./andamento";
+import { Composer, LembreteDoComposer } from "./composer";
+import { mensagemDoEnvio } from "./rotulos";
 
 /** Perguntas que o agente já responde com ferramenta determinística (ADR 0002, seção 5). */
 const EXEMPLOS = [
@@ -13,9 +18,52 @@ const EXEMPLOS = [
   "Quais itens do dossiê CT-001 estão sem documento?",
 ];
 
-/** Estado vazio: começa uma conversa. */
+/**
+ * Estado vazio: começa uma conversa. A pergunta fica no campo até a API devolver a conversa, e aí
+ * a tela vai para a página dela, onde o turno segue. Se o envio falha antes disso, a pergunta
+ * continua no campo, com o motivo logo abaixo.
+ */
 export function TelaNovaConversa() {
+  const router = useRouter();
+  const conversador = useConversador();
   const [rascunho, setRascunho] = useState("");
+  /** A primeira pergunta, enquanto a API não devolve a conversa dela. */
+  const [turnoId, setTurnoId] = useState<string | null>(null);
+  /** O texto que foi enviado nesse turno. */
+  const [enviada, setEnviada] = useState<string | null>(null);
+  /** A conversa já existe, e a tela está indo para ela. */
+  const [aCaminho, setACaminho] = useState(false);
+  const levado = useRef<string | null>(null);
+  const turno = useTurno(turnoId);
+  const enviando = emAndamento(turno);
+  const falha = turno === null || aCaminho ? null : mensagemDoEnvio(turno);
+
+  // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
+  // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
+  // id só vem depois de a API responder, quando este efeito já assinou.
+  useEffect(() => {
+    if (turnoId === null) return;
+    return conversador.assinar(() => {
+      const conversaId = conversador.turno(turnoId)?.conversaId;
+      if (!conversaId || levado.current === turnoId) return;
+      levado.current = turnoId;
+      setACaminho(true);
+      router.replace(`/conversas/${conversaId}`);
+    });
+  }, [conversador, router, turnoId]);
+
+  function enviar(pergunta: string) {
+    const parado = turno !== null && !enviando ? turno : null;
+    // A mesma pergunta é tentada de novo no mesmo turno: se a conversa chegou a ser criada sem a
+    // tela saber, é nela que a resposta entra, e nenhuma outra é criada.
+    if (parado && pergunta === enviada) {
+      const repetido = conversador.tentarDeNovo(parado.turnoId);
+      if (repetido !== null) return setTurnoId(repetido);
+    }
+    if (parado) conversador.descartar(parado.turnoId);
+    setEnviada(pergunta);
+    setTurnoId(conversador.enviar(pergunta, null));
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -28,8 +76,25 @@ export function TelaNovaConversa() {
           </p>
 
           <div className="mt-6">
-            {/* O envio da pergunta (streaming do /v1/chat) entra na issue #62. */}
-            <Composer valor={rascunho} aoMudar={setRascunho} aoEnviar={() => undefined} focarAoAbrir />
+            <Composer
+              valor={rascunho}
+              aoMudar={setRascunho}
+              aoEnviar={enviar}
+              ocupado={enviando || aCaminho}
+              focarAoAbrir
+              aviso={
+                <>
+                  <Andamento turno={turno} className="text-xs" />
+                  {enviando ? null : falha ? (
+                    <p role="alert" className="text-danger">
+                      {falha}
+                    </p>
+                  ) : (
+                    <LembreteDoComposer />
+                  )}
+                </>
+              }
+            />
           </div>
 
           <section aria-labelledby="exemplos" className="mt-10">

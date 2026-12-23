@@ -27,6 +27,7 @@ afterEach(() => {
   cleanup();
   // Handlers novos a cada teste: o mock guarda conversas, turnos e falhas de login.
   servidor.resetHandlers(...handlers());
+  servidor.events.removeAllListeners();
   definirCsrf(null);
   vi.useRealTimers();
 });
