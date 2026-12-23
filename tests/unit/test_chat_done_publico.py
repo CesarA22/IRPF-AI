@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator, Iterator
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,18 +14,27 @@ from irpf_ai.agents.contract import (
     AnswerRequest,
     AnswerResult,
     Citation,
+    CitationsEvent,
     ClaimOut,
     DoneEvent,
+    ErrorEvent,
     ModelUsage,
     QueryRun,
     StatusEvent,
     Tabela,
+    TokenEvent,
     UsageSummary,
+    VerificationEvent,
     VerificationStep,
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
-from irpf_ai.api.perfil_publico import EVALS_TOKEN_HEADER, ResultadoPublico
+from irpf_ai.api.perfil_publico import (
+    EVALS_TOKEN_HEADER,
+    ResultadoPublico,
+    TituloPublico,
+    VerificacaoPublica,
+)
 from irpf_ai.core.config import Settings
 from tests.conftest import TEST_ENV, liberar_sessao
 
@@ -92,7 +101,15 @@ COMPLETO = AnswerResult(
 
 class _Agente:
     async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
-        yield StatusEvent(stage="roteando")
+        # Todos os eventos que o agente emite, cada um com o que tem de interno (#162).
+        yield StatusEvent(stage="roteando", route="ferramenta")
+        yield CitationsEvent(citations=COMPLETO.citations)
+        yield VerificationEvent(
+            steps=COMPLETO.verification,
+            confidence=COMPLETO.confidence,
+            confidence_components={"citacoes": 1.0, "juiz": 0.8},
+        )
+        yield TokenEvent(text=COMPLETO.answer)
         yield DoneEvent(result=COMPLETO)
 
 
@@ -176,3 +193,56 @@ def test_perfil_publico_e_um_recorte_do_answer_result() -> None:
 def test_evals_token_curto_e_recusado() -> None:
     with pytest.raises(ValueError, match="32"):
         Settings(_env_file=None, **{**TEST_ENV, "evals_token": "curto"})  # type: ignore[arg-type]
+
+
+# ------------------------------------------- todos os eventos do stream (#162)
+
+# A lista permitida de cada evento público: o que a interface lê (web/src/lib/chat/eventos.ts).
+CAMPOS_POR_EVENTO = {
+    "status": {"type", "stage", "route"},
+    "citations": {"type", "citations"},
+    "verification": {"type", "steps", "confidence"},
+    "token": {"type", "text"},
+    "title": {"type", "title", "provisional"},
+    "done": {"type", "result"},
+    "error": {"type", "code", "message"},
+}
+
+
+def _eventos(cliente: TestClient, **headers: str) -> tuple[str, list[dict[str, Any]]]:
+    resposta = cliente.post("/v1/chat", json={"question": "tipos de ativo?"}, headers=headers)
+    assert resposta.status_code == 200
+    return resposta.text, _frames(resposta.text)
+
+
+def test_todo_evento_publico_so_tem_os_campos_da_lista(cliente: TestClient) -> None:
+    corpo, eventos = _eventos(cliente)
+
+    assert [e["type"] for e in eventos] == [
+        "title", "status", "citations", "verification", "token", "done",
+    ]  # fmt: skip
+    for evento in eventos:
+        assert set(evento) == CAMPOS_POR_EVENTO[evento["type"]], evento["type"]
+    assert "confidence_components" not in corpo
+    assert '"source"' not in corpo
+    assert set(eventos[-1]["result"]) == CAMPOS_PUBLICOS
+
+
+def test_perfil_completo_dos_evals_mantem_os_componentes_da_confianca(cliente: TestClient) -> None:
+    _, eventos = _eventos(cliente, **{EVALS_TOKEN_HEADER: TOKEN})
+
+    [verificacao] = [e for e in eventos if e["type"] == "verification"]
+    assert verificacao["confidence_components"] == {"citacoes": 1.0, "juiz": 0.8}
+    [titulo] = [e for e in eventos if e["type"] == "title"]
+    assert titulo["source"] == "regra"
+
+
+def test_lista_cobre_todo_evento_do_contrato_e_os_que_passam_direto() -> None:
+    """Evento novo no contrato, ou campo novo num evento que vai como está, faz este teste
+    falhar: entrar no navegador é decisão de contrato com o web."""
+    tipos = {m.model_fields["type"].default for m in get_args(get_args(AgentEvent)[0])}
+    assert tipos == set(CAMPOS_POR_EVENTO)
+    for modelo in (StatusEvent, CitationsEvent, TokenEvent, ErrorEvent):
+        assert set(modelo.model_fields) == CAMPOS_POR_EVENTO[modelo.model_fields["type"].default]
+    assert set(VerificacaoPublica.model_fields) == CAMPOS_POR_EVENTO["verification"]
+    assert set(TituloPublico.model_fields) == CAMPOS_POR_EVENTO["title"]

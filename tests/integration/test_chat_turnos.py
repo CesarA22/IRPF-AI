@@ -226,11 +226,10 @@ def test_titulo_automatico_e_gravado_e_manual_nao_e_sobrescrito(
         resposta = client.post("/v1/chat", json={"question": "quais ativos?"})
         conversa = resposta.headers["x-conversation-id"]
         titulos = [d for nome, d in _eventos(resposta) if nome == "title"]
-        assert titulos[0] == {
+        assert titulos[0] == {  # perfil público: sem a origem do título (#162)
             "type": "title",
             "title": "Pergunta sobre ativos",
             "provisional": True,
-            "source": "regra",
         }
         # O definitivo pode ficar pronto só depois do done: aí é gravado em segundo plano e o
         # cliente o vê ao reler a conversa (como o web faz depois de cada done).

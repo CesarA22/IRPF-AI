@@ -15,7 +15,7 @@ from irpf_ai.agents.contract import AGENT_EVENT_ADAPTER, AgentEvent, AnswerReque
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import ChatService, NoAudit, NoConversas, NoMemory
-from irpf_ai.api.perfil_publico import ResultadoPublico
+from irpf_ai.api.perfil_publico import ResultadoPublico, TituloPublico, VerificacaoPublica
 from irpf_ai.api.routers.chat import _frames
 from irpf_ai.api.sse import SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
@@ -82,9 +82,13 @@ def test_resposta_e_um_stream_sse_com_um_evento_final(chat_client: TestClient) -
     eventos = _eventos_sse(response.text)
     assert [nome for nome, _ in eventos] == ["title", "status", "verification", "token", "done"]
     assert eventos[0][1]["provisional"] is True
+    publicos = {"title": TituloPublico, "verification": VerificacaoPublica}  # perfil público (#162)
     for nome, dados in eventos[:-1]:
         assert dados["type"] == nome
-        AGENT_EVENT_ADAPTER.validate_python(dados)  # cada frame é um evento do contrato
+        if nome in publicos:
+            publicos[nome].model_validate(dados)
+        else:
+            AGENT_EVENT_ADAPTER.validate_python(dados)  # os demais vão como no contrato
     done = eventos[-1][1]["result"]
     ResultadoPublico.model_validate(done)  # o done vai no perfil público (#137)
     assert done["abstained"] is True
