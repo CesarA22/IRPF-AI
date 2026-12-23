@@ -1,28 +1,40 @@
 """Motor do Verificador (#132): roda as regras registradas sobre um dossiê e separa o resultado.
 
-Para cada `Verificacao` do Grafo 1 (não rejeitada), a regra registrada com o mesmo código é
-avaliada. O motor, e só ele, decide o destino de cada achado:
+Para cada `Verificacao` do Grafo 1 aprovada ou proposta e vigente no ano-calendário do
+dossiê, a regra registrada com o mesmo código é avaliada. O motor, e só ele, decide o destino
+de cada achado, pelo status da verificação, pelo das refs do Grafo 1 que o achado cita
+(resolvido aqui, em lote) e pelo `status_grafo1` que a regra informa (relações como EXIGE):
 
-- **apontamento**: verificação aprovada e todo elemento do Grafo 1 usado aprovado. É o que se
-  grava no Grafo 2 e vira pendência para o humano confirmar ou descartar;
-- **sinalizado**: algo é `proposto` (regra de produto 5). Aparece, mas não vira pendência;
+- **apontamento**: tudo aprovado. É o que se grava no Grafo 2 e vira pendência para o humano
+  confirmar ou descartar;
+- **sinalizado**: algo é `proposto`, ou a ref não foi achada no Grafo 1 (sem comprovação, não
+  vira pendência; regra de produto 5);
+- **rejeitado**: o achado usa elemento rejeitado. Não vira pendência nem conta como proposto;
 - **inconclusivo**: a regra não teve dado para decidir (regra de produto 6). Aparece com o
   motivo, nunca vira pendência.
 
-Verificação sem regra registrada volta como não implementada. Nada aqui chama LLM.
+Verificação sem regra volta como não implementada; fora de vigência (ou sem ano conhecido,
+quando a verificação tem vigência própria), como não avaliada. Verificação rejeitada não roda
+e tem os apontamentos encerrados na gravação. Nada aqui chama LLM.
 """
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from irpf_ai.agents.answer.context import resolver_refs
+from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.checks.verificador import consultas
 from irpf_ai.checks.verificador.contrato import REGRAS, Achado, LeitorGrafo, Regra
 
-VERSAO_MOTOR = "verificador-v0.1"
+VERSAO_MOTOR = "verificador-v0.2"
 PROPOSTO: Literal["proposto"] = "proposto"
+REJEITADO: Literal["rejeitado"] = "rejeitado"
+
+# ref do Grafo 1 -> status (`aprovado`, `proposto` ou `rejeitado`); ref ausente não volta.
+ResolverStatus = Callable[[LeitorGrafo, list[str], float], Awaitable[Mapping[str, str]]]
 
 
 class DossieInexistenteError(LookupError):
@@ -44,7 +56,12 @@ class Verificacao(_Modelo):
     status: Literal["aprovado", "proposto"]
     base_legal: tuple[str, ...]  # Dispositivo:/Interpretacao: pelo FUNDAMENTA aprovado
     implementada: bool
+    vigente: bool  # no ano-calendário do dossiê (sem vigência própria, sempre)
     versao_regra: str | None
+
+    @property
+    def avaliada(self) -> bool:
+        return self.implementada and self.vigente
 
 
 class Resultado(_Modelo):
@@ -63,18 +80,49 @@ class Relatorio(_Modelo):
     ano_calendario: int | None
     versao_motor: str
     verificacoes: tuple[Verificacao, ...]
+    verificacoes_rejeitadas: tuple[str, ...]
     apontamentos: tuple[Resultado, ...]
     sinalizados: tuple[Resultado, ...]
+    rejeitados: tuple[Resultado, ...]
     inconclusivos: tuple[Resultado, ...]
 
     @property
     def avaliadas(self) -> tuple[str, ...]:
         """Códigos das verificações que rodaram (para a vigência dos apontamentos antigos)."""
-        return tuple(v.codigo for v in self.verificacoes if v.implementada)
+        return tuple(v.codigo for v in self.verificacoes if v.avaliada)
 
 
 def id_apontamento(dossie: str, verificacao: str, alvo: str) -> str:
     return hashlib.sha256(f"{dossie}|{verificacao}|{alvo}".encode()).hexdigest()
+
+
+def refs_normativas(refs: Iterable[str]) -> list[str]:
+    """As refs de nós do Grafo 1 (labels `normativo` do esquema do agente)."""
+    saida = []
+    for ref in refs:
+        label = ref.partition(":")[0]
+        if label in ROTULOS and ROTULOS[label].grafo == "normativo":
+            saida.append(ref)
+    return saida
+
+
+async def status_normativo(
+    leitor: LeitorGrafo, refs: list[str], timeout_s: float
+) -> Mapping[str, str]:
+    """Status das refs do Grafo 1 numa ida ao banco (`resolver_refs` do #13); nó sem status
+    volta `proposto`."""
+    itens = await resolver_refs(leitor, refs, timeout_s=timeout_s)
+    return {ref: item.status or PROPOSTO for ref, item in itens.items()}
+
+
+def _vigente(ano: int | None, inicio: object, fim: object) -> bool:
+    if inicio is None and fim is None:
+        return True
+    if ano is None:
+        return False  # sem ano, não se afirma vigência
+    return (not isinstance(inicio, int) or inicio <= ano) and (
+        not isinstance(fim, int) or fim >= ano
+    )
 
 
 async def rodar(
@@ -82,38 +130,38 @@ async def rodar(
     dossie: str,
     *,
     regras: Mapping[str, Regra] = REGRAS,
+    resolver: ResolverStatus = status_normativo,
     timeout_s: float = 10.0,
 ) -> Relatorio:
-    """Roda as verificações do Grafo 1 que têm regra registrada sobre o dossiê."""
+    """Roda as verificações vigentes do Grafo 1 que têm regra registrada sobre o dossiê."""
     linhas = await leitor.read(consultas.DOSSIE, {"dossie": dossie}, timeout_s=timeout_s)
     if not linhas:
         raise DossieInexistenteError(dossie)
-    ano = linhas[0]["ano_calendario"]
-    verificacoes = await leitor.read(
-        consultas.VERIFICACOES, {"ano": ano if isinstance(ano, int) else 0}, timeout_s=timeout_s
-    )
+    bruto = linhas[0]["ano_calendario"]
+    ano = bruto if isinstance(bruto, int) and not isinstance(bruto, bool) and bruto > 0 else None
+    verificacoes = await leitor.read(consultas.VERIFICACOES, {"ano": ano}, timeout_s=timeout_s)
 
     lidas: list[Verificacao] = []
-    destino: dict[str, list[Resultado]] = {"apontamento": [], "sinalizado": [], "inconclusivo": []}
+    rejeitadas: list[str] = []
+    achados: list[tuple[Verificacao, Regra, Achado]] = []
     for v in verificacoes:
         codigo = str(v["codigo"])
+        if v["status"] == REJEITADO:
+            rejeitadas.append(codigo)
+            continue
         regra = regras.get(codigo)
-        status: Literal["aprovado", "proposto"] = (
-            "aprovado" if v["status"] == "aprovado" else PROPOSTO
+        verificacao = Verificacao(
+            codigo=codigo,
+            nome=str(v["nome"]),
+            tipo=str(v["tipo"]),
+            status="aprovado" if v["status"] == "aprovado" else PROPOSTO,
+            base_legal=tuple(str(r) for r in v["base_legal"]),
+            implementada=regra is not None,
+            vigente=_vigente(ano, v["ano_inicio"], v["ano_fim"]),
+            versao_regra=regra.versao if regra is not None else None,
         )
-        base = tuple(str(r) for r in v["base_legal"])
-        lidas.append(
-            Verificacao(
-                codigo=codigo,
-                nome=str(v["nome"]),
-                tipo=str(v["tipo"]),
-                status=status,
-                base_legal=base,
-                implementada=regra is not None,
-                versao_regra=regra.versao if regra is not None else None,
-            )
-        )
-        if regra is None:
+        lidas.append(verificacao)
+        if regra is None or not verificacao.vigente:
             continue
         alvos: set[str] = set()
         for achado in await regra.avaliar(leitor, dossie):
@@ -121,26 +169,48 @@ async def rodar(
                 msg = f"{codigo}: achado de {achado.verificacao} ou alvo repetido ({achado.alvo})"
                 raise RegraInvalidaError(msg)
             alvos.add(achado.alvo)
-            proposto = status != "aprovado" or any(s != "aprovado" for s in achado.status_grafo1)
-            resultado = Resultado(
-                id=id_apontamento(dossie, codigo, achado.alvo),
+            achados.append((verificacao, regra, achado))
+
+    citadas = sorted({r for _, _, a in achados for r in refs_normativas((a.alvo, *a.refs))})
+    status = await resolver(leitor, citadas, timeout_s) if citadas else {}
+
+    destino: dict[str, list[Resultado]] = {
+        "apontamento": [], "sinalizado": [], "rejeitado": [], "inconclusivo": []
+    }  # fmt: skip
+    for verificacao, regra, achado in achados:
+        estados = [
+            verificacao.status,
+            *achado.status_grafo1,
+            *(status.get(r, PROPOSTO) for r in refs_normativas((achado.alvo, *achado.refs))),
+        ]
+        sinal: tuple[str, ...]
+        if REJEITADO in estados:
+            onde, sinal = "rejeitado", (REJEITADO,)
+        elif any(e != "aprovado" for e in estados):
+            onde, sinal = "sinalizado", (PROPOSTO,)
+        else:
+            onde, sinal = "apontamento", ()
+        if achado.situacao == "inconclusivo":
+            onde = "inconclusivo"
+        destino[onde].append(
+            Resultado(
+                id=id_apontamento(dossie, verificacao.codigo, achado.alvo),
                 dossie=dossie,
                 achado=achado,
-                base_legal=base,
+                base_legal=verificacao.base_legal,
                 versao_regra=regra.versao,
-                sinalizacoes=(PROPOSTO,) if proposto else (),
+                sinalizacoes=sinal,
             )
-            if achado.situacao == "inconclusivo":
-                destino["inconclusivo"].append(resultado)
-            else:
-                destino["sinalizado" if proposto else "apontamento"].append(resultado)
+        )
 
     return Relatorio(
         dossie=dossie,
-        ano_calendario=ano if isinstance(ano, int) else None,
+        ano_calendario=ano,
         versao_motor=VERSAO_MOTOR,
         verificacoes=tuple(lidas),
+        verificacoes_rejeitadas=tuple(rejeitadas),
         apontamentos=tuple(destino["apontamento"]),
         sinalizados=tuple(destino["sinalizado"]),
+        rejeitados=tuple(destino["rejeitado"]),
         inconclusivos=tuple(destino["inconclusivo"]),
     )

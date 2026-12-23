@@ -3,15 +3,21 @@
 
 - **Idempotente** por dossiê, verificação e alvo (`id` = sha256 dos três, `motor.id_apontamento`):
   rodar de novo atualiza o mesmo nó, sem duplicar.
+- **Evidência do próprio dossiê**: toda ref `Documento:<hash>` de um apontamento (em
+  `documentos` ou em `refs`) precisa INTEGRAR o dossiê. Se alguma for de outro dossiê ou não
+  existir, a gravação inteira é recusada (`EvidenciaForaDoDossieError`) antes de mudar
+  qualquer coisa: a rodada anterior fica como estava.
 - **Vigência**: numa rodada, o apontamento de uma verificação avaliada que não se repetiu (o
-  documento chegou, o dado mudou) fica `vigente = false` com `encerrado_em`. Não se apaga: a
-  decisão humana e a trilha ficam.
+  documento chegou, o dado mudou) fica `vigente = false` com `encerrado_em` e
+  `motivo_encerramento = nao_reproduzido`. O de uma verificação rejeitada no Grafo 1 é
+  encerrado com `verificacao_rejeitada`. O de verificação só não implementada ou fora de
+  vigência fica como está. Nada se apaga: a decisão humana e a trilha ficam.
 - **Decisão humana preservada**: `decisao` nasce `aberto` e só a API de confirmação a muda.
   Uma rodada nunca a sobrescreve.
 - **Rastreabilidade**: `refs` (tudo o que a regra citou), `base_legal` (FUNDAMENTA aprovado),
-  `FUNDAMENTADO_EM` só para documentos que INTEGRAM o mesmo dossiê, e as versões
-  (`versao_carga` do motor, `versao_regra`). Os valores comparados vão em `valores_json`
-  (propriedade do Neo4j não guarda lista de mapas).
+  `FUNDAMENTADO_EM` para os documentos confrontados, e as versões (`versao_carga` do motor,
+  `versao_regra`). Os valores comparados vão em `valores_json` (propriedade do Neo4j não
+  guarda lista de mapas).
 """
 
 import json
@@ -23,10 +29,22 @@ from pydantic import BaseModel, ConfigDict
 from irpf_ai.checks.verificador.motor import Relatorio, Resultado
 from irpf_ai.graph.client import GraphClient
 
+DOCUMENTOS_FORA: LiteralString = """
+MATCH (d:Dossie:Contribuinte {id: $dossie})
+OPTIONAL MATCH (doc:Documento)-[:INTEGRA]->(d) WHERE doc.hash IN $hashes
+WITH collect(doc.hash) AS do_dossie
+RETURN [h IN $hashes WHERE NOT h IN do_dossie] AS fora
+"""
+
 ENCERRAR: LiteralString = """
 MATCH (:Dossie:Contribuinte {id: $dossie})-[:TEM_APONTAMENTO]->(a:Apontamento)
-WHERE a.verificacao_codigo IN $avaliadas AND NOT a.id IN $ids AND a.vigente
-SET a.vigente = false, a.encerrado_em = datetime()
+WHERE a.vigente AND (
+  (a.verificacao_codigo IN $avaliadas AND NOT a.id IN $ids)
+  OR a.verificacao_codigo IN $rejeitadas
+)
+SET a.vigente = false, a.encerrado_em = datetime(),
+    a.motivo_encerramento = CASE WHEN a.verificacao_codigo IN $rejeitadas
+      THEN 'verificacao_rejeitada' ELSE 'nao_reproduzido' END
 RETURN count(a) AS encerrados
 """
 
@@ -39,7 +57,8 @@ SET a.verificacao_codigo = ap.verificacao, a.dossie_id = $dossie, a.alvo = ap.al
     a.situacao = ap.situacao, a.explicacao = ap.explicacao, a.refs = ap.refs,
     a.base_legal = ap.base_legal, a.valores_json = ap.valores_json,
     a.versao_carga = $versao_carga, a.versao_regra = ap.versao_regra,
-    a.vigente = true, a.encerrado_em = null, a.atualizado_em = datetime()
+    a.vigente = true, a.encerrado_em = null, a.motivo_encerramento = null,
+    a.atualizado_em = datetime()
 MERGE (d)-[:TEM_APONTAMENTO]->(a)
 WITH d, a, ap
 OPTIONAL MATCH (a)-[velho:FUNDAMENTADO_EM]->()
@@ -50,6 +69,16 @@ FOREACH (x IN CASE WHEN doc IS NULL THEN [] ELSE [doc] END |
   MERGE (a)-[:FUNDAMENTADO_EM]->(x))
 RETURN count(DISTINCT a) AS gravados
 """
+
+_DOCUMENTO = "Documento:"
+
+
+class EvidenciaForaDoDossieError(ValueError):
+    """Um apontamento cita documento que não INTEGRA o dossiê (de outro, ou inexistente)."""
+
+    def __init__(self, dossie: str, hashes: list[str]) -> None:
+        self.hashes = hashes
+        super().__init__(f"{len(hashes)} documento(s) citado(s) fora do dossiê {dossie}")
 
 
 class Gravacao(BaseModel):
@@ -67,28 +96,44 @@ def _parametros(r: Resultado) -> dict[str, Any]:
         "alvo": a.alvo,
         "situacao": a.situacao,
         "explicacao": a.explicacao,
-        "refs": [a.alvo, *a.refs, *a.documentos],
+        "refs": list(dict.fromkeys([a.alvo, *a.refs, *a.documentos])),
         "base_legal": list(r.base_legal),
         "valores_json": json.dumps(
             [v.model_dump(mode="json") for v in a.valores], ensure_ascii=False, sort_keys=True
         ),
         "versao_regra": r.versao_regra,
-        "documentos": [d.removeprefix("Documento:") for d in a.documentos],
+        "documentos": [d.removeprefix(_DOCUMENTO) for d in a.documentos],
     }
 
 
 async def gravar(
     cliente: GraphClient, relatorio: Relatorio, *, timeout_s: float = 10.0
 ) -> Gravacao:
-    """Grava os apontamentos do relatório e encerra os que não se repetiram, numa transação."""
+    """Confere a evidência, grava os apontamentos e encerra os que não valem mais, numa
+    transação. Com evidência de fora do dossiê, recusa tudo e não muda nada."""
     apontamentos = [_parametros(r) for r in relatorio.apontamentos]
+    hashes = sorted(
+        {
+            ref.removeprefix(_DOCUMENTO)
+            for a in apontamentos
+            for ref in a["refs"]
+            if ref.startswith(_DOCUMENTO)
+        }
+    )
 
     @unit_of_work(timeout=timeout_s)
     async def transacao(tx: AsyncManagedTransaction) -> Gravacao:
+        if hashes:
+            conferir = await tx.run(DOCUMENTOS_FORA, dossie=relatorio.dossie, hashes=hashes)
+            registro = await conferir.single()
+            fora = list(registro["fora"]) if registro is not None else hashes
+            if fora:
+                raise EvidenciaForaDoDossieError(relatorio.dossie, fora)
         encerrar = await tx.run(
             ENCERRAR,
             dossie=relatorio.dossie,
             avaliadas=list(relatorio.avaliadas),
+            rejeitadas=list(relatorio.verificacoes_rejeitadas),
             ids=[a["id"] for a in apontamentos],
         )
         encerrados = (await encerrar.single(strict=True))["encerrados"]

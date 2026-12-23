@@ -30,9 +30,16 @@ ITEM = "ItemPatrimonial:SINT-CT-001/apartamento-sp"
 class Leitor:
     """Responde às duas consultas do motor; a regra de teste não lê nada."""
 
-    def __init__(self, verificacoes: list[dict[str, Any]], *, dossie_existe: bool = True) -> None:
+    def __init__(
+        self,
+        verificacoes: list[dict[str, Any]],
+        *,
+        dossie_existe: bool = True,
+        ano: object = 2026,
+    ) -> None:
         self.verificacoes = verificacoes
         self.dossie_existe = dossie_existe
+        self.ano = ano
         self.chamadas: list[tuple[str, dict[str, Any]]] = []
 
     async def read(
@@ -44,17 +51,33 @@ class Leitor:
     ) -> list[Any]:
         self.chamadas.append((cypher, dict(params or {})))
         if cypher == consultas.DOSSIE:
-            return [{"id": DOSSIE, "ano_calendario": 2026}] if self.dossie_existe else []
+            return [{"id": DOSSIE, "ano_calendario": self.ano}] if self.dossie_existe else []
         if cypher == consultas.VERIFICACOES:
             return self.verificacoes
         raise AssertionError(cypher)
 
 
 def _verificacao(
-    codigo: str, status: str = "aprovado", base: tuple[str, ...] = ()
+    codigo: str,
+    status: str = "aprovado",
+    base: tuple[str, ...] = (),
+    inicio: int | None = None,
+    fim: int | None = None,
 ) -> dict[str, Any]:
     return {"codigo": codigo, "nome": f"Verificação {codigo}", "tipo": "completude",
-            "status": status, "base_legal": list(base)}  # fmt: skip
+            "status": status, "base_legal": list(base), "ano_inicio": inicio, "ano_fim": fim}  # fmt: skip
+
+
+def _resolver(status: Mapping[str, str]) -> Any:
+    """Resolvedor falso: o status de cada ref do Grafo 1; ref fora do mapa não existe."""
+
+    async def resolver(leitor: LeitorGrafo, refs: list[str], timeout_s: float) -> Mapping[str, str]:
+        return {r: status[r] for r in refs if r in status}
+
+    return resolver
+
+
+APROVADOS = _resolver({"TipoDocumento:TD-ESCRITURA": "aprovado"})
 
 
 def _achado(codigo: str = "V02", alvo: str = ITEM, **extra: Any) -> Achado:
@@ -150,7 +173,7 @@ async def test_aprovado_vira_apontamento_com_id_estavel_e_base_legal() -> None:
         [_verificacao("V02", base=("Dispositivo:lei-9250-art-25",)), _verificacao("V03")]
     )
 
-    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()))
+    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()), resolver=APROVADOS)
 
     assert [r.achado.alvo for r in relatorio.apontamentos] == [ITEM]
     apontamento = relatorio.apontamentos[0]
@@ -174,7 +197,9 @@ async def test_proposto_sai_sinalizado_e_nao_vira_pendencia(
 ) -> None:
     leitor = Leitor([_verificacao("V02", status=status_verificacao)])
 
-    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado(status_grafo1=status_grafo1)))
+    relatorio = await rodar(
+        leitor, DOSSIE, regras=_regras(_achado(status_grafo1=status_grafo1)), resolver=APROVADOS
+    )
 
     assert relatorio.apontamentos == ()
     assert [r.sinalizacoes for r in relatorio.sinalizados] == [(PROPOSTO,)]
@@ -183,7 +208,9 @@ async def test_proposto_sai_sinalizado_e_nao_vira_pendencia(
 async def test_inconclusivo_aparece_com_motivo_e_nunca_vira_pendencia() -> None:
     achado = _achado(situacao="inconclusivo", motivo="extração do documento em revisão")
 
-    relatorio = await rodar(Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado))
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=APROVADOS
+    )
 
     assert relatorio.apontamentos == relatorio.sinalizados == ()
     assert [r.achado.motivo for r in relatorio.inconclusivos] == [
@@ -198,7 +225,9 @@ async def test_inconclusivo_aparece_com_motivo_e_nunca_vira_pendencia() -> None:
 )
 async def test_regra_fora_do_contrato_para_o_motor(achados: list[Achado]) -> None:
     with pytest.raises(RegraInvalidaError):
-        await rodar(Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(*achados))
+        await rodar(
+            Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(*achados), resolver=APROVADOS
+        )
 
 
 async def test_dossie_inexistente() -> None:
@@ -215,3 +244,102 @@ def test_id_do_apontamento_depende_de_dossie_verificacao_e_alvo() -> None:
     }
     assert len(ids) == 4
     assert id_apontamento(DOSSIE, "V02", ITEM) == id_apontamento(DOSSIE, "V02", ITEM)
+
+
+# --------------------------------------------------------------------------- rodada 1 do Lince
+
+
+@pytest.mark.parametrize(
+    ("status", "destino"),
+    [
+        ({"TipoDocumento:TD-PROP": "proposto"}, "sinalizados"),
+        ({}, "sinalizados"),  # ref que não existe no Grafo 1: sem comprovação, não vira pendência
+        ({"TipoDocumento:TD-PROP": "rejeitado"}, "rejeitados"),
+        ({"TipoDocumento:TD-PROP": "aprovado"}, "apontamentos"),
+    ],
+    ids=["proposto", "ausente", "rejeitado", "aprovado"],
+)
+async def test_status_das_refs_normativas_e_resolvido_pelo_motor(
+    status: dict[str, str], destino: str
+) -> None:
+    """A regra omitiu `status_grafo1`: o motor resolve o status da ref do Grafo 1 citada."""
+    achado = _achado(refs=("TipoDocumento:TD-PROP",), status_grafo1=())
+
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=_resolver(status)
+    )
+
+    resultados = {
+        "apontamentos": relatorio.apontamentos,
+        "sinalizados": relatorio.sinalizados,
+        "rejeitados": relatorio.rejeitados,
+    }
+    assert {k: len(v) for k, v in resultados.items()} == {k: int(k == destino) for k in resultados}
+    if destino == "rejeitados":
+        assert relatorio.rejeitados[0].sinalizacoes == ("rejeitado",)
+
+
+async def test_rejeitado_informado_pela_regra_nao_vira_proposto() -> None:
+    achado = _achado(status_grafo1=("aprovado", "rejeitado"))
+
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=APROVADOS
+    )
+
+    assert relatorio.sinalizados == relatorio.apontamentos == ()
+    assert [r.sinalizacoes for r in relatorio.rejeitados] == [("rejeitado",)]
+
+
+async def test_achado_sem_ref_normativa_depende_so_da_verificacao() -> None:
+    achado = _achado(refs=("Saldo:SINT-CT-001/conta/2026",), status_grafo1=())
+    chamadas: list[list[str]] = []
+
+    async def resolver(leitor: LeitorGrafo, refs: list[str], timeout_s: float) -> Mapping[str, str]:
+        chamadas.append(refs)
+        return {}
+
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+
+    assert len(relatorio.apontamentos) == 1
+    assert chamadas == []  # nada do Grafo 1 citado: o banco nem é consultado
+
+
+@pytest.mark.parametrize(
+    ("ano", "esperado"), [(None, None), (0, None), ("2026", None), (2026, 2026)]
+)
+async def test_ano_desconhecido_vai_nulo_para_a_base_legal(
+    ano: object, esperado: int | None
+) -> None:
+    leitor = Leitor([_verificacao("V02")], ano=ano)
+
+    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()), resolver=APROVADOS)
+
+    assert relatorio.ano_calendario == esperado
+    assert leitor.chamadas[1][1] == {"ano": esperado}
+
+
+@pytest.mark.parametrize(
+    ("ano", "avalia"), [(2025, False), (None, False), (2026, True), (2027, True)]
+)
+async def test_verificacao_com_vigencia_propria_so_roda_no_periodo(
+    ano: object, avalia: bool
+) -> None:
+    """V14/V15 começam em 2026: o motor aplica a vigência, num lugar só."""
+    leitor = Leitor([_verificacao("V02", inicio=2026)], ano=ano)
+
+    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()), resolver=APROVADOS)
+
+    assert relatorio.avaliadas == (("V02",) if avalia else ())
+    assert len(relatorio.apontamentos) == int(avalia)
+    assert relatorio.verificacoes[0].vigente is avalia
+
+
+async def test_verificacao_rejeitada_nao_roda_e_vai_para_o_encerramento() -> None:
+    leitor = Leitor([_verificacao("V02", status="rejeitado")])
+
+    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()), resolver=APROVADOS)
+
+    assert relatorio.verificacoes_rejeitadas == ("V02",)
+    assert relatorio.verificacoes == relatorio.apontamentos == ()

@@ -13,10 +13,11 @@ import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
 from irpf_ai.checks.verificador import consultas
-from irpf_ai.checks.verificador.apontamentos import gravar
+from irpf_ai.checks.verificador.apontamentos import EvidenciaForaDoDossieError, gravar
 from irpf_ai.checks.verificador.contrato import Achado, LeitorGrafo, ValorComparado
-from irpf_ai.checks.verificador.motor import Relatorio, id_apontamento, rodar
+from irpf_ai.checks.verificador.motor import VERSAO_MOTOR, Relatorio, id_apontamento, rodar
 from irpf_ai.graph.client import GraphClient
+from irpf_ai.graph.documentos import INTEGRAR
 from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
@@ -35,10 +36,17 @@ class _Leitor:
         if cypher == consultas.DOSSIE:
             return [{"id": dict(params or {})["dossie"], "ano_calendario": 2026}]
         return [
-            {"codigo": c, "nome": c, "tipo": "completude", "status": "aprovado",
-             "base_legal": ["Dispositivo:lei-9250-art-25"]}
-            for c in ("V02", "V03")
+            {"codigo": c, "nome": c, "tipo": "completude", "status": s, "ano_inicio": None,
+             "ano_fim": None, "base_legal": ["Dispositivo:lei-9250-art-25"]}
+            for c, s in (("V02", self.status_v02), ("V03", "aprovado"))
         ]  # fmt: skip
+
+    def __init__(self, status_v02: str = "aprovado") -> None:
+        self.status_v02 = status_v02
+
+
+async def _aprovados(leitor: LeitorGrafo, refs: list[str], timeout_s: float) -> Mapping[str, str]:
+    return dict.fromkeys(refs, "aprovado")
 
 
 class _Regra:
@@ -52,14 +60,16 @@ class _Regra:
         return self.achados
 
 
-def _achado(alvo: str) -> Achado:
+def _achado(
+    alvo: str, documentos: tuple[str, ...] = (HASH_DO_DOSSIE,), refs: tuple[str, ...] = ()
+) -> Achado:
     return Achado(
         verificacao="V02",
         alvo=alvo,
         situacao="divergente",
         explicacao="Saldo do informe difere do declarado.",
-        documentos=(f"Documento:{HASH_DO_DOSSIE}", f"Documento:{HASH_DE_OUTRO}"),
-        refs=("TipoDocumento:TD-INFORME-FINANCEIRO",),
+        documentos=tuple(f"Documento:{h}" for h in documentos),
+        refs=("TipoDocumento:TD-INFORME-FINANCEIRO", *refs),
         valores=(
             ValorComparado(
                 campo="saldo",
@@ -74,9 +84,11 @@ def _achado(alvo: str) -> Achado:
     )
 
 
-async def _relatorio(dossie: str, *alvos: str) -> Relatorio:
-    regra = _Regra([_achado(a) for a in alvos])
-    return await rodar(_Leitor(), dossie, regras={"V02": regra})
+async def _relatorio(
+    dossie: str, *alvos: str, status_v02: str = "aprovado", **extra: Any
+) -> Relatorio:
+    regra = _Regra([_achado(a, **extra) for a in alvos])
+    return await rodar(_Leitor(status_v02), dossie, regras={"V02": regra}, resolver=_aprovados)
 
 
 @pytest.fixture
@@ -130,11 +142,11 @@ async def test_gravar_de_novo_nao_duplica_e_so_liga_documento_do_dossie(
     assert (primeira.gravados, segunda.gravados, segunda.encerrados) == (1, 1, 0)
     [ap] = await _apontamentos(cliente, dossie)
     assert ap["id"] == id_apontamento(dossie, "V02", alvo)
-    assert ap["documentos"] == [HASH_DO_DOSSIE]  # o documento de outro dossiê não entra
+    assert ap["documentos"] == [HASH_DO_DOSSIE]
     assert ap["decisao"] == "aberto"
     assert ap["vigente"] is True
     assert (ap["verificacao_codigo"], ap["situacao"], ap["alvo"]) == ("V02", "divergente", alvo)
-    assert (ap["versao_carga"], ap["versao_regra"]) == ("verificador-v0.1", "v02-teste.1")
+    assert (ap["versao_carga"], ap["versao_regra"]) == (VERSAO_MOTOR, "v02-teste.1")
     assert ap["base_legal"] == ["Dispositivo:lei-9250-art-25"]
     assert "TipoDocumento:TD-INFORME-FINANCEIRO" in ap["refs"]
     [valor] = json.loads(ap["valores_json"])
@@ -180,3 +192,129 @@ async def test_verificacao_que_nao_rodou_nao_encerra_os_apontamentos_dela(
 
     assert resultado.encerrados == 0
     assert [a["vigente"] for a in await _apontamentos(cliente, dossie)] == [True]
+
+
+# ------------------------------------------------------------------ rodada 1 do Lince no #136
+
+
+@pytest.mark.parametrize(
+    ("documentos", "refs"),
+    [
+        ((HASH_DO_DOSSIE, HASH_DE_OUTRO), ()),  # misto, em documentos
+        ((HASH_DO_DOSSIE,), (f"Documento:{HASH_DE_OUTRO}",)),  # misto, só em refs
+        ((HASH_DE_OUTRO,), ()),  # só alheio
+        (("c3" * 32,), ()),  # documento que não existe
+    ],
+    ids=["misto-documentos", "misto-refs", "so-alheio", "inexistente"],
+)
+async def test_evidencia_fora_do_dossie_recusa_e_preserva_a_rodada_anterior(
+    cliente: GraphClient, dossie: str, documentos: tuple[str, ...], refs: tuple[str, ...]
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+    antes = await _apontamentos(cliente, dossie)
+
+    with pytest.raises(EvidenciaForaDoDossieError):
+        await gravar(cliente, await _relatorio(dossie, alvo, documentos=documentos, refs=refs))
+
+    depois = await _apontamentos(cliente, dossie)
+    assert depois == antes
+    assert depois[0]["documentos"] == [HASH_DO_DOSSIE]
+    assert f"Documento:{HASH_DE_OUTRO}" not in depois[0]["refs"]
+
+
+async def test_pendencia_por_documento_faltante_pode_vir_sem_documento(
+    cliente: GraphClient, dossie: str
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/imovel"
+
+    resultado = await gravar(cliente, await _relatorio(dossie, alvo, documentos=()))
+
+    assert resultado.gravados == 1
+    assert (await _apontamentos(cliente, dossie))[0]["documentos"] == []
+
+
+async def test_verificacao_rejeitada_encerra_os_apontamentos_e_guarda_a_decisao(
+    cliente: GraphClient, dossie: str
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+    await cliente.write(
+        "MATCH (a:Apontamento {id: $id}) SET a.decisao = 'descartado'",
+        {"id": id_apontamento(dossie, "V02", alvo)},
+    )
+
+    resultado = await gravar(cliente, await _relatorio(dossie, alvo, status_v02="rejeitado"))
+
+    [ap] = await _apontamentos(cliente, dossie)
+    assert resultado.encerrados == 1
+    assert (ap["vigente"], ap["motivo_encerramento"], ap["decisao"]) == (
+        False, "verificacao_rejeitada", "descartado",
+    )  # fmt: skip
+
+
+class _SemNormativo:
+    codigo: ClassVar[str] = "V97"
+    versao: ClassVar[str] = "v97-teste.1"
+
+    async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+        return [
+            Achado(verificacao="V97", alvo=f"Dossie:{dossie}", situacao="pendente",
+                   explicacao="Teste de base legal.", status_grafo1=("aprovado",))
+        ]  # fmt: skip
+
+
+@pytest.fixture
+def base_legal(neo4j_conn: Neo4jConn) -> Any:
+    """Verificação de teste V97 com três fundamentos aprovados: vigente, vencido em 2025 e
+    retirado (ADR 0005: `situacao = retirado`, `ano_fim = 0`)."""
+    auth = (neo4j_conn.username, neo4j_conn.password)
+    marca = uuid.uuid4().hex[:8]
+    ids = {k: f"teste-ap-{marca}-{k}" for k in ("vigente", "vencido", "retirado")}
+    with GraphDatabase.driver(neo4j_conn.uri, auth=auth) as driver:
+        driver.execute_query(
+            "CREATE (v:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+            " tipo: 'completude', status: 'aprovado'}),"
+            " (:Dispositivo:Normativo:TesteApontamentos {id: $vigente, status: 'aprovado',"
+            "   ano_inicio: 2020})-[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+            " (:Dispositivo:Normativo:TesteApontamentos {id: $vencido, status: 'aprovado',"
+            "   ano_fim: 2025})-[:FUNDAMENTA {status: 'aprovado'}]->(v),"
+            " (:Dispositivo:Normativo:TesteApontamentos {id: $retirado, status: 'aprovado',"
+            "   situacao: 'retirado', ano_fim: 0})-[:FUNDAMENTA {status: 'aprovado'}]->(v)",
+            ids,
+        )
+        yield ids
+        driver.execute_query("MATCH (n:TesteApontamentos) DETACH DELETE n")
+
+
+async def test_ano_ausente_da_ingestao_nao_afirma_base_legal(
+    cliente: GraphClient, base_legal: dict[str, str]
+) -> None:
+    """Caminho real do #101: o documento chega com ano, o dossiê nasce sem. Sem ano, a base
+    legal volta vazia; com o ano 2026, só o fundamento vigente (nem o vencido nem o retirado)."""
+    dossie = f"TESTE-AP-{uuid.uuid4().hex[:8]}"
+    await cliente.write(
+        INTEGRAR,
+        {"hash": "d4" * 32, "dossie_id": dossie, "id": f"doc-{dossie}", "mime": "application/pdf",
+         "paginas": 1, "ano_calendario": 2026},
+    )  # fmt: skip
+    try:
+        await cliente.write("MATCH (d:Dossie {id: $d}) SET d:TesteApontamentos", {"d": dossie})
+        regras = {"V97": _SemNormativo()}
+
+        sem_ano = await rodar(cliente, dossie, regras=regras)
+        await cliente.write("MATCH (d:Dossie {id: $d}) SET d.ano_calendario = 2026", {"d": dossie})
+        com_ano = await rodar(cliente, dossie, regras=regras)
+
+        v97 = {
+            r.ano_calendario: next(v for v in r.verificacoes if v.codigo == "V97")
+            for r in (sem_ano, com_ano)
+        }
+        assert v97[None].base_legal == ()
+        assert v97[2026].base_legal == (f"Dispositivo:{base_legal['vigente']}",)
+    finally:
+        await cliente.write(
+            "MATCH (n) WHERE (n:Dossie AND n.id = $d) OR (n:Documento AND n.hash = $h) "
+            "DETACH DELETE n",
+            {"d": dossie, "h": "d4" * 32},
+        )
