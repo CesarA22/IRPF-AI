@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { IconeUsar } from "@/components/ui/icones";
-import { useConversador, useTurno } from "@/lib/chat/provedor";
+import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
 import { emAndamento } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
 import { Composer, LembreteDoComposer } from "./composer";
@@ -26,6 +26,7 @@ const EXEMPLOS = [
 export function TelaNovaConversa() {
   const router = useRouter();
   const conversador = useConversador();
+  const chegada = useChegada();
   const [rascunho, setRascunho] = useState("");
   /** A primeira pergunta, enquanto a API não devolve a conversa dela. */
   const [turnoId, setTurnoId] = useState<string | null>(null);
@@ -37,6 +38,8 @@ export function TelaNovaConversa() {
   const turno = useTurno(turnoId);
   const enviando = emAndamento(turno);
   const falha = turno === null || aCaminho ? null : mensagemDoEnvio(turno);
+  // Parar é uma escolha da pessoa: o aviso é anunciado sem urgência e sem a cor de erro.
+  const parou = turno?.fase === "interrompida" && turno.motivo === "usuario";
 
   // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
@@ -48,9 +51,11 @@ export function TelaNovaConversa() {
       if (!conversaId || levado.current === turnoId) return;
       levado.current = turnoId;
       setACaminho(true);
+      // Quem enviou estava escrevendo: a tela da conversa devolve o foco ao campo.
+      chegada.anotar(conversaId);
       router.replace(`/conversas/${conversaId}`);
     });
-  }, [conversador, router, turnoId]);
+  }, [chegada, conversador, router, turnoId]);
 
   function enviar(pergunta: string) {
     const parado = turno !== null && !enviando ? turno : null;
@@ -81,12 +86,13 @@ export function TelaNovaConversa() {
               aoMudar={setRascunho}
               aoEnviar={enviar}
               ocupado={enviando || aCaminho}
+              aoParar={turno && enviando ? () => conversador.parar(turno.turnoId) : undefined}
               focarAoAbrir
               aviso={
                 <>
                   <Andamento turno={turno} className="text-xs" />
                   {enviando ? null : falha ? (
-                    <p role="alert" className="text-danger">
+                    <p role={parou ? "status" : "alert"} className={parou ? undefined : "text-danger"}>
                       {falha}
                     </p>
                   ) : (

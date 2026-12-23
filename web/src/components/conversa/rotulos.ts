@@ -1,5 +1,5 @@
 import type { MotivoAbstencao } from "@/lib/api/tipos";
-import type { Turno } from "@/lib/chat/turno";
+import type { MotivoDaInterrupcao, Turno } from "@/lib/chat/turno";
 
 /** Nome legível de cada label do grafo (ADR 0001). Label desconhecido aparece como veio. */
 const ROTULO_DO_LABEL: Record<string, string> = {
@@ -70,6 +70,16 @@ export function mensagemDoErro(codigo: string | null): string {
     return "A resposta passou do tempo limite. Tente de novo.";
   }
   return "Não foi possível responder a esta pergunta. Tente de novo.";
+}
+
+/**
+ * Texto da pergunta que ficou sem resposta por interrupção. O motivo só é conhecido para o turno
+ * desta aba; a pergunta que veio da API como interrompida não diz quem interrompeu.
+ */
+export function mensagemDaInterrupcao(motivo: MotivoDaInterrupcao | undefined): string {
+  if (motivo === "usuario") return "Você interrompeu esta resposta.";
+  if (motivo === "conexao") return "A conexão caiu antes de a resposta chegar.";
+  return "A resposta foi interrompida antes de terminar.";
 }
 
 export function nivelDeConfianca(confianca: number): string {

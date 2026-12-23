@@ -112,6 +112,11 @@ export function emAndamento(turno: Turno | null): boolean {
   );
 }
 
+/** Parado de um jeito que a repetição pode resolver: interrompido, ou com erro que dá para reenviar. */
+export function reenviavel(turno: Turno): boolean {
+  return turno.fase === "interrompida" || (turno.fase === "erro" && turno.erro.saida === "reenviar");
+}
+
 /** Só os campos comuns: o que era da fase anterior fica para trás. */
 function base(turno: Turno): Base {
   const { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo } = turno;

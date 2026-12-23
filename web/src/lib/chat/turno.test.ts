@@ -7,6 +7,7 @@ import {
   emAndamento,
   mensagensDoTurno,
   mensagensVisiveis,
+  reenviavel,
   novoTurno,
   type AcaoDoTurno,
   type Turno,
@@ -473,5 +474,24 @@ describe("pergunta com CPF", () => {
     expect(depois.map((m) => m.papel)).toEqual(["user", "assistant"]);
     expect(depois[0]).toMatchObject({ id: 4810, conteudo: DA_API, estado: "respondida" });
     expect(temCpf(depois)).toBe(false);
+  });
+});
+
+describe("reenviavel", () => {
+  const falhou = (saida: "reenviar" | "entrar" | "nenhuma") =>
+    avancar(pendente(), { tipo: "falhou", erro: { codigo: "x", saida, tentarEmSegundos: null } });
+
+  it("o turno interrompido e o erro que a repetição resolve podem ser tentados de novo", () => {
+    expect(reenviavel(avancar(pendente(), { tipo: "interrompido", motivo: "usuario" }))).toBe(true);
+    expect(reenviavel(avancar(pendente(), { tipo: "interrompido", motivo: "conexao" }))).toBe(true);
+    expect(reenviavel(avancar(pendente(), ERRO))).toBe(true);
+    expect(reenviavel(falhou("reenviar"))).toBe(true);
+  });
+
+  it("em andamento, respondido, ou com erro que a repetição não resolve, não", () => {
+    expect(reenviavel(pendente())).toBe(false);
+    expect(reenviavel(avancar(pendente(), FIM))).toBe(false);
+    expect(reenviavel(falhou("entrar"))).toBe(false);
+    expect(reenviavel(falhou("nenhuma"))).toBe(false);
   });
 });

@@ -226,6 +226,7 @@ não escreva duração solta.
 | `TabelaDeDados` | Tabela do agente: número à direita em mono, status em selo, fontes por linha           |
 | `PainelFontes`  | Lista plana de fontes, com divisórias. A fonte em foco ganha fundo e barra de destaque |
 | `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
+|                 | Durante a resposta, o botão de enviar vira o de parar: neutro, sem a cor de marca      |
 
 Sobre a resposta do assistente:
 
@@ -239,7 +240,8 @@ Sobre a resposta do assistente:
 
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
-- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta e folha.
+- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta e folha. No campo
+  da pergunta, `Esc` interrompe a resposta em andamento.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.

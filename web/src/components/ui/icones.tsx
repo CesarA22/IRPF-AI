@@ -12,6 +12,7 @@ import {
   Menu,
   PanelLeft,
   Search,
+  Square,
   SquarePen,
   TriangleAlert,
   X,
@@ -39,6 +40,8 @@ export const IconeFechar = icone(X);
 export const IconeFontes = icone(BookOpenText);
 export const IconeMenu = icone(Menu);
 export const IconeNovaConversa = icone(SquarePen);
+/** Interromper a resposta em andamento. */
+export const IconeParar = icone(Square);
 export const IconeSair = icone(LogOut);
 export const IconeUsar = icone(ArrowUpRight);
 export const IconeVerificada = icone(CircleCheck);

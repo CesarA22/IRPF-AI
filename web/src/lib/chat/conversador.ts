@@ -28,7 +28,7 @@ import {
 } from "./cache";
 import { erroDaFalha, pedeOutroTurnoId, turnoEmAndamento, type ErroDoTurno } from "./erros";
 import { ehFinal, type EventoChat } from "./eventos";
-import { avancar, emAndamento, novoTurno, type AcaoDoTurno, type Turno } from "./turno";
+import { avancar, emAndamento, novoTurno, reenviavel, type AcaoDoTurno, type Turno } from "./turno";
 import { novoTurnoId } from "./turno-id";
 
 /**
@@ -223,9 +223,7 @@ export class Conversador {
     const registro = this.registros.get(turnoId);
     if (!registro) return null;
     const { turno } = registro;
-    const reenviavel =
-      turno.fase === "interrompida" || (turno.fase === "erro" && turno.erro.saida === "reenviar");
-    if (!reenviavel) return null;
+    if (!reenviavel(turno)) return null;
 
     let seguinte = avancar(turno, { tipo: "reenviado" });
     const comOutroId = turno.fase === "erro" && pedeOutroTurnoId(turno.erro);
