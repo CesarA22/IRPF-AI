@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, ClassVar, LiteralString
+from typing import Any, LiteralString
 
 import pytest
 
 from irpf_ai.agents.orquestrador import checklist
-from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.motor import DossieInexistenteError
+from irpf_ai.checks.verificador.regras import fontes, grafo1, v01
+from tests.unit.checks.fontes_ecac import bruto, informe, linha
 
 ITEM = "D/quotas"
 SOCIETARIA = "houve alteração societária no ano"
@@ -35,9 +36,11 @@ class _Leitor:
         existe: bool = True,
         ano: int | None = 2026,
         v03: dict[str, Any] | None = None,
+        fontes: dict[str, Any] | None = None,
+        confronta: str = "aprovado",
     ) -> None:
         self.itens, self.ecac, self.existe, self.ano = itens, ecac or [], existe, ano
-        self.v03 = v03
+        self.v03, self.fontes, self.confronta = v03, fontes, confronta
 
     async def read(
         self,
@@ -54,6 +57,11 @@ class _Leitor:
             return self.ecac
         if cypher == checklist.v03.CONSULTA:
             return [self.v03] if self.v03 is not None else []  # V03 sem avaliação
+        if cypher == fontes.CONSULTA:
+            return [self.fontes] if self.fontes is not None else []
+        if cypher == grafo1.STATUS:
+            tipos = fontes.TIPOS
+            return [{"confronta": [{"tipo": t, "status": self.confronta} for t in tipos]}]
         return []
 
 
@@ -64,11 +72,6 @@ def _resolver(status: Mapping[str, str] | None = None) -> Any:
         return {r: (status or {}).get(r, "aprovado") for r in refs}
 
     return resolver
-
-
-@pytest.fixture(autouse=True)
-def _sem_regras(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(checklist, "REGRAS", {})
 
 
 async def _montar(
@@ -200,6 +203,8 @@ async def test_ecac_sem_avaliacao_fica_a_conferir_com_o_motivo() -> None:
     assert {i.tipos_aceitos for i in c.itens} == {("TD-DARF",), ("TD-INFORME-RENDIMENTOS-PJ",)}
     darf = next(i for i in c.itens if i.tipo == "imposto_pago_darf")
     assert darf.motivo == checklist.V03_SEM_AVALIACAO  # V03 rejeitada ou sem âncora
+    fonte = next(i for i in c.itens if i.tipo == "rendimento_tributavel_pj")
+    assert fonte.motivo == checklist.FONTE_SEM_CHAVE  # fora do relatório de fontes da V01
 
 
 async def test_darf_recebido_so_com_cobertura_e_cita_o_comprovante() -> None:
@@ -248,61 +253,69 @@ async def test_darf_coberto_leva_o_status_da_verificacao_e_do_tipo(
     assert "Verificacao:V03" in i.refs
 
 
+def _do_relatorio(*linhas: dict[str, Any]) -> list[dict[str, Any]]:
+    """As linhas do relatório como a consulta do checklist as vê (o mesmo FatoFiscal)."""
+    return [{"id": x["id"], "natureza": x["natureza"], "documento": x["documento"]} for x in linhas]
+
+
+async def _fontes(*linhas: dict[str, Any], informes: Any = None, **kw: Any) -> Any:
+    return await _montar(ecac=_do_relatorio(*linhas), fontes=bruto(list(linhas), informes), **kw)
+
+
+async def test_fonte_recebida_so_com_informe_que_cobre_e_cita_o_informe() -> None:
+    """Coruja (#173, 1): a cobertura da V01 (regras.fontes), não a ausência de achado."""
+    (i,) = (await _fontes(linha(), informes=[informe()])).itens
+    assert (i.situacao, i.motivo) == ("recebido", None)
+    assert f"Documento:{'i' * 64}" in i.documentos
+    (sem,) = (await _fontes(linha())).itens
+    assert (sem.situacao, sem.documentos) == ("faltando", (f"Documento:{'r' * 64}",))
+
+
+async def test_fonte_em_duvida_ou_de_outro_ano_fica_a_conferir() -> None:
+    (duvida,) = (await _fontes(linha(), informes=[informe(ok=False, fatos=[])])).itens
+    assert (duvida.situacao, duvida.motivo) == ("a_conferir", v01.EM_DUVIDA)
+    (outro,) = (await _fontes(linha(ano=2025))).itens
+    assert (outro.situacao, outro.motivo) == ("a_conferir", checklist.FONTE_FORA_DO_ANO)
+
+
 async def test_fonte_so_com_13o_tambem_pede_o_informe() -> None:
     """Coruja (#173, 4): o 13º sozinho é uma fonte; com as duas parcelas, um pedido só."""
-    so_13 = _ecac(1, "rendimento_exclusivo_pj", "-13o")
-    tributavel, decimo = (
-        _ecac(2, "rendimento_tributavel_pj"),
-        _ecac(2, "rendimento_exclusivo_pj", "-13o"),
-    )
-    c = await _montar(ecac=[so_13, tributavel, decimo])
+    so_13 = linha("01-13o", natureza=fontes.EXCLUSIVO, codigo="13o", cnpj="33333333000191")
+    tributavel = linha("02")
+    decimo = linha("02-13o", natureza=fontes.EXCLUSIVO, codigo="13o")
+    c = await _fontes(so_13, tributavel, decimo)
     primeira, segunda = c.itens
-    assert (primeira.alvo, primeira.situacao) == (
-        "FatoFiscal:D/documento/rel/linha-01-13o",
-        "a_conferir",
-    )
+    assert (primeira.alvo, primeira.situacao) == (f"FatoFiscal:{so_13['id']}", "faltando")
     assert primeira.tipos_aceitos == ("TD-INFORME-RENDIMENTOS-PJ",)
-    assert segunda.alvo == "FatoFiscal:D/documento/rel/linha-02"
-    assert "FatoFiscal:D/documento/rel/linha-02-13o" in segunda.refs
+    assert (segunda.alvo, segunda.situacao) == (f"FatoFiscal:{tributavel['id']}", "faltando")
+    assert f"FatoFiscal:{decimo['id']}" in segunda.refs
 
 
-class _Regra:
-    codigo: ClassVar[str] = "V01"
-    versao: ClassVar[str] = "teste"
-
-    def __init__(self, achados: list[Achado]) -> None:
-        self.achados = achados
-
-    async def avaliar(self, leitor: Any, dossie: str) -> list[Achado]:
-        return self.achados
-
-
-def _achado(alvo: str, situacao: str) -> Achado:
-    return Achado(
-        verificacao="V01",
-        alvo=f"FatoFiscal:{alvo}",
-        situacao=situacao,  # type: ignore[arg-type]
-        explicacao="x",
-        motivo="m" if situacao == "inconclusivo" else None,
-        documentos=(f"Documento:{RELACAO}",),
-        status_grafo1=("proposto",),
-    )
-
-
-async def test_fonte_pela_v01_pendente_falta_e_o_resto_fica_a_conferir(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    regra = _Regra([_achado("D/documento/rel/linha-01-13o", "pendente")])
-    monkeypatch.setattr(checklist, "REGRAS", {"V01": regra})
-    c = await _montar(
-        ecac=[_ecac(1, "rendimento_exclusivo_pj", "-13o"), _ecac(2, "rendimento_tributavel_pj")]
-    )
-    falta, sem_cobertura = c.itens
-    assert (falta.situacao, falta.status_grafo1) == ("faltando", ("aprovado", "proposto"))
-    assert (sem_cobertura.situacao, sem_cobertura.motivo) == (
+async def test_fonte_sem_cnpj_nao_some_do_checklist() -> None:
+    sem_cnpj = linha(cnpj=None)
+    (i,) = (await _fontes(sem_cnpj)).itens
+    assert (i.alvo, i.situacao, i.motivo) == (
+        f"FatoFiscal:{sem_cnpj['id']}",
         "a_conferir",
-        checklist.SEM_COBERTURA.format(codigo="V01"),
+        checklist.FONTE_SEM_CHAVE,
     )
+
+
+@pytest.mark.parametrize(
+    ("kw", "situacao", "status"),
+    [
+        ({"confronta": "rejeitado"}, "a_conferir", ("aprovado", "rejeitado")),
+        ({"status": {"Verificacao:V01": "rejeitado"}}, "a_conferir", ("aprovado", "rejeitado")),
+        ({"confronta": "proposto"}, "faltando", ("aprovado", "proposto")),
+    ],
+)
+async def test_fonte_leva_o_status_da_v01_e_rejeitada_nao_avalia(
+    kw: dict[str, Any], situacao: str, status: tuple[str, ...]
+) -> None:
+    (i,) = (await _fontes(linha(), **kw)).itens
+    assert (i.situacao, i.status_grafo1) == (situacao, status)
+    if situacao == "a_conferir":
+        assert i.motivo == checklist.V01_SEM_AVALIACAO
 
 
 async def test_checklist_sem_cpf() -> None:

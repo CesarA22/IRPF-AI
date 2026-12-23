@@ -16,8 +16,10 @@ O Orquestrador monta, por dossiê, o que se espera receber e o que chegou:
   - DARF: o casamento da V03 linha a linha (``v03.conferir``), sem refazê-lo aqui. Coberta
     vira ``recebido``; pendente, ``faltando``; ambígua, sem valor, fora dos códigos da V03 ou
     V03 sem avaliação (rejeitada, ausente ou sem âncora), ``a_conferir`` com o motivo.
-  - Fonte: a V01 registrada. Pendência vira ``faltando``; o resto fica ``a_conferir``
-    enquanto a V01 não informar a cobertura por linha (como a V03 faz).
+  - Fonte: a fonte esperada e a cobertura da V01 (``regras.fontes``: CNPJ + ano + pessoa, as
+    linhas da mesma fonte juntas, o 13º sozinho também é fonte). Coberta por informe vira
+    ``recebido``, citando o informe; pendente, ``faltando``; em dúvida, de outro ano, sem CNPJ
+    ou com a V01 rejeitada, ``a_conferir`` com o motivo.
   - ``status_grafo1``: o da Verificação e o dos tipos e vínculos da regra, inclusive na
     linha sem achado (proposto aparece sinalizado, como no motor).
 
@@ -36,14 +38,16 @@ import irpf_ai.checks.verificador.regras  # noqa: F401  (registra as regras em R
 from irpf_ai.agents.extrator.grafo import SUFIXO_13O
 from irpf_ai.checks.escopo import ITEM_DO_DOSSIE
 from irpf_ai.checks.verificador import consultas
-from irpf_ai.checks.verificador.contrato import REGRAS, Achado, LeitorGrafo, StatusGrafo1
+from irpf_ai.checks.verificador.contrato import LeitorGrafo, StatusGrafo1
 from irpf_ai.checks.verificador.motor import (
     PROPOSTO,
+    REJEITADO,
     DossieInexistenteError,
     refs_normativas,
     status_normativo,
 )
-from irpf_ai.checks.verificador.regras import exigencias, v03
+from irpf_ai.checks.verificador.regras import exigencias, fontes, v01, v03
+from irpf_ai.checks.verificador.regras.grafo1 import status_da_verificacao
 from irpf_ai.checks.verificador.regras.v04 import CONDICOES
 
 Situacao = Literal["recebido", "faltando", "outro_ano", "sem_ano", "nao_exigido", "a_conferir"]
@@ -52,11 +56,10 @@ Origem = Literal["patrimonio", "ecac"]
 # Natureza da linha do e-CAC → (verificação que confere, tipo de documento esperado). O 13º
 # sozinho também pede o informe da fonte (a linha do relatório pode não ter tributável).
 ECAC: Mapping[str, tuple[str, str]] = {
-    "rendimento_tributavel_pj": ("V01", "TD-INFORME-RENDIMENTOS-PJ"),
-    "rendimento_exclusivo_pj": ("V01", "TD-INFORME-RENDIMENTOS-PJ"),
+    fontes.TRIBUTAVEL: ("V01", fontes.INFORME),
+    fontes.EXCLUSIVO: ("V01", fontes.INFORME),
     "imposto_pago_darf": ("V03", "TD-DARF"),
 }
-_PRINCIPAL = ("rendimento_tributavel_pj", "imposto_pago_darf")  # o alvo da linha, se houver
 
 Resolvedor = Callable[[LeitorGrafo, list[str], float], Awaitable[Mapping[str, str]]]
 
@@ -213,90 +216,151 @@ DESFECHO_V03: Mapping[str, tuple[Situacao, str | None]] = {
     "sem_valor": ("a_conferir", "linha da relação sem valor total legível"),
     "fora_da_v03": ("a_conferir", "código de receita fora dos códigos da V03"),
 }
-SEM_COBERTURA = "a {codigo} não informa a cobertura por linha: confira o informe da fonte"
-SEM_REGRA_ECAC = "a {codigo} ainda não está no Verificador: confira o documento"
+V01_SEM_AVALIACAO = "a V01 não avalia as fontes: rejeitada no Grafo 1 (ou um vínculo dela)"
+FONTE_FORA_DO_ANO = "fonte de outro ano-calendário ou dossiê sem ano: o período é da V11"
+FONTE_SEM_CHAVE = (
+    "linha do relatório sem CNPJ legível ou fora de um relatório de fontes do dossiê:"
+    " confira a fonte"
+)
 
 
 def _linha_ecac(fato_id: str, natureza: str) -> str:
     """A linha do relatório: o 13º (``linha-NN-13o``) é da mesma fonte que ``linha-NN``."""
-    return fato_id.removesuffix(SUFIXO_13O) if natureza == "rendimento_exclusivo_pj" else fato_id
+    return fato_id.removesuffix(SUFIXO_13O) if natureza == fontes.EXCLUSIVO else fato_id
+
+
+def _linha(
+    alvo: str,
+    tipo: str,
+    situacao: Situacao,
+    documentos: Iterable[str],
+    refs: Iterable[str],
+    estados: Iterable[str],
+    motivo: str | None,
+) -> ItemChecklist:
+    return ItemChecklist(
+        origem="ecac",
+        alvo=alvo,
+        tipo=tipo,
+        grupo=None,
+        condicao=None,
+        exigido=True,
+        tipos_aceitos=(ECAC[tipo][1],),
+        situacao=situacao,
+        documentos=tuple(sorted(set(documentos))),
+        refs=tuple(dict.fromkeys(refs)),
+        status_grafo1=_status(estados),
+        motivo=motivo,
+    )
+
+
+async def _darfs(
+    leitor: LeitorGrafo, dossie: str, fatos: list[Any], resolver: Resolvedor
+) -> list[ItemChecklist]:
+    """As linhas da relação de DARFs pelo casamento da própria V03 (``v03.conferir``)."""
+    if not fatos:
+        return []
+    avaliacao = await v03.conferir(leitor, dossie)
+    tipos = avaliacao.tipos if avaliacao is not None else ("TD-DARF",)
+    base = ("Verificacao:V03", *(f"TipoDocumento:{t}" for t in tipos))
+    status = await resolver(leitor, refs_normativas(base), 10.0)
+    estados = [status.get(r, PROPOSTO) for r in refs_normativas(base)]
+    conferencias = avaliacao.por_alvo() if avaliacao is not None else {}
+    saida: list[ItemChecklist] = []
+    for f in fatos:
+        alvo = f"FatoFiscal:{f['id']}"
+        documentos = [f"Documento:{f['documento']}"] if f["documento"] else []
+        c = conferencias.get(alvo)
+        if avaliacao is None or c is None:
+            saida.append(_linha(alvo, str(f["natureza"]), "a_conferir", documentos, base,
+                                estados, V03_SEM_AVALIACAO))  # fmt: skip
+            continue
+        situacao, motivo = DESFECHO_V03[c.desfecho]
+        refs = [*base, *(f"FatoFiscal:{x.id}" for x in c.comprovantes)]
+        saida.append(
+            _linha(alvo, str(f["natureza"]), situacao, [*documentos, *c.documentos], refs,
+                   [*estados, avaliacao.status_verificacao, *avaliacao.status], motivo)
+        )  # fmt: skip
+    return saida
+
+
+async def _fontes(
+    leitor: LeitorGrafo, dossie: str, fatos: list[Any], resolver: Resolvedor
+) -> list[ItemChecklist]:
+    """As fontes do relatório pela fonte esperada e pela cobertura da V01 (``regras.fontes``),
+    sem refazê-las: recebido só com informe que cobre a fonte, citado."""
+    if not fatos:
+        return []
+    dados = fontes.ler(
+        await leitor.read(fontes.CONSULTA, {"dossie": dossie, **fontes.PARAMETROS}, timeout_s=10.0)
+    )
+    base = ("Verificacao:V01", *(f"TipoDocumento:{t}" for t in fontes.TIPOS))
+    status = await resolver(leitor, refs_normativas(base), 10.0)
+    confronta = await status_da_verificacao(leitor, v01.CODIGO, fontes.TIPOS)
+    estados = [*(status.get(r, PROPOSTO) for r in refs_normativas(base)), *confronta]
+    rejeitada = REJEITADO in estados
+    esperadas = dados.esperadas if dados is not None else []
+    achados = (
+        {a.alvo: a for a in v01.avaliar_dados(dados, dossie, _status(estados))}
+        if dados is not None and not rejeitada
+        else {}
+    )
+    saida: list[ItemChecklist] = []
+    vistos: set[str] = set()
+    for esperada in esperadas:
+        vistos |= {f.id for f in esperada.fatos}
+        alvo = esperada.alvo
+        documentos = list(esperada.documentos)
+        refs = [*base, *(f.ref for f in sorted(esperada.fatos, key=lambda f: f.id) if f != alvo)]
+        achado = achados.get(alvo.ref)
+        motivo: str | None = None
+        if dados is None or rejeitada:
+            situacao: Situacao = "a_conferir"
+            motivo = V01_SEM_AVALIACAO
+        elif not dados.do_ano(esperada):
+            situacao, motivo = "a_conferir", FONTE_FORA_DO_ANO
+        elif cobrem := dados.cobrem(esperada):
+            situacao = "recebido"
+            documentos += [i.ref for i in cobrem]
+        elif achado is not None and achado.situacao == "pendente":
+            situacao = "faltando"
+        else:
+            situacao = "a_conferir"
+            motivo = achado.motivo if achado is not None else v01.EM_DUVIDA
+        if achado is not None:
+            documentos += list(achado.documentos)
+        saida.append(
+            _linha(alvo.ref, alvo.natureza, situacao, documentos, refs,
+                   [*estados, *(achado.status_grafo1 if achado else ())], motivo)
+        )  # fmt: skip
+    restantes: dict[str, list[Any]] = {}
+    for f in fatos:
+        if str(f["id"]) not in vistos:
+            restantes.setdefault(_linha_ecac(str(f["id"]), str(f["natureza"])), []).append(f)
+    for _, grupo in sorted(restantes.items()):
+        grupo.sort(key=lambda f: (str(f["natureza"]) != fontes.TRIBUTAVEL, str(f["id"])))
+        alvos = [f"FatoFiscal:{f['id']}" for f in grupo]
+        documentos = [f"Documento:{f['documento']}" for f in grupo if f["documento"]]
+        saida.append(
+            _linha(alvos[0], str(grupo[0]["natureza"]), "a_conferir", documentos,
+                   [*base, *alvos[1:]], estados, FONTE_SEM_CHAVE)
+        )  # fmt: skip
+    return saida
 
 
 async def _ecac(leitor: LeitorGrafo, dossie: str, resolver: Resolvedor) -> list[ItemChecklist]:
-    fatos = await leitor.read(
-        CONSULTA_ECAC, {"dossie": dossie, "naturezas": sorted(ECAC)}, timeout_s=10.0
+    fatos = list(
+        await leitor.read(
+            CONSULTA_ECAC, {"dossie": dossie, "naturezas": sorted(ECAC)}, timeout_s=10.0
+        )
     )
-    linhas: dict[str, list[Any]] = {}
-    for f in fatos:
-        linhas.setdefault(_linha_ecac(str(f["id"]), str(f["natureza"])), []).append(f)
-    codigos = sorted({ECAC[str(f["natureza"])][0] for f in fatos})
-    darfs = await v03.conferir(leitor, dossie) if "V03" in codigos else None
-    conferencias = darfs.por_alvo() if darfs is not None else {}
-    achados: dict[str, dict[str, Achado] | None] = {}
-    for codigo in codigos:
-        regra = REGRAS.get(codigo) if codigo != "V03" else None
-        achados[codigo] = (
-            {a.alvo: a for a in await regra.avaliar(leitor, dossie)} if regra else None
-        )
-    tipos = {c: sorted({t for v, t in ECAC.values() if v == c}) for c in codigos}
-    if darfs is not None:
-        tipos["V03"] = list(darfs.tipos)  # os que a V03 CONFRONTA de fato
-    refs_base = {
-        c: (f"Verificacao:{c}", *(f"TipoDocumento:{t}" for t in ts)) for c, ts in tipos.items()
-    }
-    normativas = sorted({r for refs in refs_base.values() for r in refs_normativas(refs)})
-    status = await resolver(leitor, normativas, 10.0) if normativas else {}
-
-    saida: list[ItemChecklist] = []
-    for _, grupo in sorted(linhas.items()):
-        grupo.sort(key=lambda f: (str(f["natureza"]) not in _PRINCIPAL, str(f["id"])))
-        principal = grupo[0]
-        natureza = str(principal["natureza"])
-        codigo, tipo_documento = ECAC[natureza]
-        alvos = [f"FatoFiscal:{f['id']}" for f in grupo]
-        documentos = {f"Documento:{f['documento']}" for f in grupo if f["documento"]}
-        refs = list(refs_base[codigo])
-        estados = [status.get(r, PROPOSTO) for r in refs_normativas(refs)]
-        motivo: str | None = None
-        if codigo == "V03":
-            conferencia = conferencias.get(alvos[0])
-            if darfs is None or conferencia is None:
-                situacao: Situacao = "a_conferir"
-                motivo = V03_SEM_AVALIACAO
-            else:
-                situacao, motivo = DESFECHO_V03[conferencia.desfecho]
-                documentos |= set(conferencia.documentos)
-                refs += [f"FatoFiscal:{c.id}" for c in conferencia.comprovantes]
-                estados += [darfs.status_verificacao, *darfs.status]
-        else:
-            por_alvo = achados[codigo]
-            achado = next((por_alvo[a] for a in alvos if por_alvo and a in por_alvo), None)
-            if por_alvo is None:
-                situacao, motivo = "a_conferir", SEM_REGRA_ECAC.format(codigo=codigo)
-            elif achado is not None and achado.situacao == "pendente":
-                situacao = "faltando"
-            else:
-                situacao, motivo = "a_conferir", SEM_COBERTURA.format(codigo=codigo)
-            if achado is not None:
-                documentos |= set(achado.documentos)
-                estados += list(achado.status_grafo1)
-        saida.append(
-            ItemChecklist(
-                origem="ecac",
-                alvo=alvos[0],
-                tipo=natureza,
-                grupo=None,
-                condicao=None,
-                exigido=True,
-                tipos_aceitos=(tipo_documento,),
-                situacao=situacao,
-                documentos=tuple(sorted(documentos)),
-                refs=(*refs, *alvos[1:]),
-                status_grafo1=_status(estados),
-                motivo=motivo,
-            )
-        )
-    return saida
+    darfs = [f for f in fatos if ECAC[str(f["natureza"])][0] == "V03"]
+    das_fontes = [f for f in fatos if ECAC[str(f["natureza"])][0] == "V01"]
+    itens = [
+        *await _fontes(leitor, dossie, das_fontes, resolver),
+        *await _darfs(leitor, dossie, darfs, resolver),
+    ]
+    return sorted(itens, key=lambda i: i.alvo)
 
 
 async def montar(

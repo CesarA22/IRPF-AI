@@ -167,44 +167,50 @@ def test_condicional_de_alteracao_societaria_cita_o_movimento(
     assert any(r.startswith("Movimento:") for r in ato.refs)
 
 
-def test_ecac_os_darfs_seguem_a_v03_e_as_fontes_esperam_a_v01(
-    todos: dict[str, Any],
-) -> None:
-    darfs = {
-        (dossie, i.alvo): i.situacao
+def _ecac_por_regra(todos: dict[str, Any], tipos: tuple[str, ...]) -> dict[Any, Any]:
+    return {
+        (dossie, i.alvo): i
         for dossie, c in todos.items()
         for i in c.itens
-        if i.origem == "ecac" and i.tipo == "imposto_pago_darf"
+        if i.origem == "ecac" and i.tipo in tipos
     }
-    casos = {(c["dossie"], c["alvo"]): c["situacao"] for c in GABARITO_ECAC["casos"]}
-    itens = {(d, i.alvo): i for d, c in todos.items() for i in c.itens if i.origem == "ecac"}
-    for chave, situacao in darfs.items():
+
+
+def _confere_com_o_gabarito(itens: dict[Any, Any], verificacao: str) -> None:
+    casos = {
+        (c["dossie"], c["alvo"]): c["situacao"]
+        for c in GABARITO_ECAC["casos"]
+        if c["verificacao"] == verificacao
+    }
+    for chave, i in itens.items():
         esperado = casos.get(chave)
         if esperado == "pendente":
-            assert situacao == "faltando", chave
+            assert i.situacao == "faltando", chave
         elif esperado == "inconclusivo":
-            assert situacao == "a_conferir", chave
+            assert i.situacao == "a_conferir", chave
         else:
-            assert situacao == "recebido", chave
-            # recebido cita o comprovante, não só a relação do e-CAC (Coruja, #173)
-            assert len(itens[chave].documentos) >= 2, chave
-            assert any(r.startswith("FatoFiscal:") for r in itens[chave].refs), chave
-        assert itens[chave].status_grafo1, chave
-    faltando_ecac = {k for k, s in darfs.items() if s == "faltando"}
-    assert faltando_ecac == {
-        (c["dossie"], c["alvo"])
-        for c in GABARITO_ECAC["casos"]
-        if c["verificacao"] == "V03" and c["situacao"] == "pendente"
+            assert i.situacao == "recebido", chave
+            # recebido cita o comprovante, não só o documento do e-CAC (Coruja, #173)
+            assert len(i.documentos) >= 2, chave
+        assert i.status_grafo1, chave
+    assert {k for k, i in itens.items() if i.situacao == "faltando"} == {
+        k for k, s in casos.items() if s == "pendente"
     }
-    fontes = [
-        i
-        for c in todos.values()
-        for i in c.itens
-        if i.origem == "ecac" and i.tipo in ("rendimento_tributavel_pj", "rendimento_exclusivo_pj")
-    ]
+
+
+def test_ecac_os_darfs_seguem_a_v03(todos: dict[str, Any]) -> None:
+    darfs = _ecac_por_regra(todos, ("imposto_pago_darf",))
+    assert darfs
+    _confere_com_o_gabarito(darfs, "V03")
+    for i in darfs.values():
+        if i.situacao == "recebido":
+            assert any(r.startswith("FatoFiscal:") for r in i.refs), i.alvo
+
+
+def test_ecac_as_fontes_seguem_a_v01(todos: dict[str, Any]) -> None:
+    fontes = _ecac_por_regra(todos, ("rendimento_tributavel_pj", "rendimento_exclusivo_pj"))
     assert fontes
-    if "V01" not in checklist.REGRAS:
-        assert {i.situacao for i in fontes} == {"a_conferir"}  # a V01 ainda não existe
+    _confere_com_o_gabarito(fontes, "V01")
 
 
 def test_checklist_sem_cpf(todos: dict[str, Any]) -> None:
@@ -323,14 +329,19 @@ def test_sem_ano_o_ato_societario_fica_a_conferir(
 
 
 def test_fonte_so_com_13o_entra_no_checklist(neo4j_exclusivo: Neo4jConn, grafo: Driver) -> None:
+    """Coruja (#173, 4): a linha do relatório só com 13º (de uma fonte sem informe) é uma
+    fonte esperada, e a V01 a avalia; sem o relatório de fontes, fica a conferir."""
     fato = "SINT-CT-001/documento/teste-checklist/linha-99-13o"
     c = _montar_com(
         neo4j_exclusivo, grafo,
-        "MATCH (d:Dossie {id: 'SINT-CT-001'}) CREATE (d)-[:CONTEM]->(:FatoFiscal:Contribuinte "
-        "{id: $id, natureza: 'rendimento_exclusivo_pj', codigo: '13o', valor: 1200.0, "
-        "fonte_dado: 'ecac'})",
+        "MATCH (d:Dossie {id: 'SINT-CT-001'})<-[:INTEGRA]-(rel:Documento) "
+        "WHERE coalesce(rel.tipo_codigo, rel.tipo_extraido) = 'TD-RELATORIO-FONTES-PAGADORAS' "
+        "CREATE (d)-[:CONTEM]->(:FatoFiscal:Contribuinte {id: $id, "
+        "natureza: 'rendimento_exclusivo_pj', codigo: '13o', valor: 1200.0, imposto: 0.0, "
+        "fonte_dado: 'ecac', ano_calendario: 2026, contraparte_cnpj: '33333333000191'})"
+        "-[:EXTRAIDO_DE]->(rel)",
         "MATCH (f:FatoFiscal {id: $id}) DETACH DELETE f",
         id=fato,
     )  # fmt: skip
     (i,) = [i for i in c.itens if i.alvo == f"FatoFiscal:{fato}"]
-    assert (i.tipos_aceitos, i.situacao) == (("TD-INFORME-RENDIMENTOS-PJ",), "a_conferir")
+    assert (i.tipos_aceitos, i.situacao) == (("TD-INFORME-RENDIMENTOS-PJ",), "faltando")
