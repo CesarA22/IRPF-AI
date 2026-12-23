@@ -230,6 +230,8 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
     # Gravação de development em 22/12 às 08:09Z, com #83 e #88 no deploy (38d3ae5, ou
     # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
+    # Em 23/12, depois da carga da legislação (#175), foram regravadas só as duas perguntas
+    # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
