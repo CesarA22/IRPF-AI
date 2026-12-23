@@ -27,7 +27,15 @@ from irpf_ai.api.chat_service import (
 from irpf_ai.api.docs import instalar_documentacao
 from irpf_ai.api.errors import install_error_handlers
 from irpf_ai.api.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
-from irpf_ai.api.routers import chat, compartilhados, conversas, documents, health, sessao
+from irpf_ai.api.routers import (
+    chat,
+    classificacao,
+    compartilhados,
+    conversas,
+    documents,
+    health,
+    sessao,
+)
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
 from irpf_ai.cache.client import create_redis
@@ -230,6 +238,8 @@ def create_app(
     app.include_router(compartilhados.router)
     # Token de serviço do n8n (INGEST_TOKEN), não a sessão do usuário (#5).
     app.include_router(documents.router)
+    # Confirmação e correção da classificação pelo consultor (#92).
+    app.include_router(classificacao.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)
     return app

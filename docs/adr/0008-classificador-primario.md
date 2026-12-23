@@ -73,12 +73,18 @@
    - Nenhum trecho do documento entra na proposta: mesmo pseudonimizado, o texto carrega nome, endereço e valores.
    - A confiança é ordinal por camada na v0: 0,95 para Extrator com extração `ok`, 0,90 para título e 0,85 para Extrator em revisão. A calibração virá das confirmações.
    - Seção fora do escopo (14) aparece sinalizada.
-6. **Contrato do `:Documento`** (gravação no próximo PR, junto do endpoint de confirmação):
-   - **Extrator:** grava só `tipo_extraido`, `extracao_status` e `extraido_em`.
-   - **Classificador, na proposta:** grava `tipo_codigo`, `secoes`, `pasta`, `classificacao_status` (`proposto`, `confirmado` ou `corrigido`), `classificacao_camada`, `classificacao_confianca` e `classificado_em`.
-   - **Classificador, na confirmação:** grava `confirmado_por` e `confirmado_em`. Numa correção, preserva `tipo_proposto` e `secoes_propostas`, para a métrica de aceite.
+6. **Contrato do `:Documento`** (`graph/classificacao.py`, `agents/classificador/gravacao.py`):
+   - **Extrator:** grava só `tipo_extraido`, `extracao_*` e `extraido_em` (ADR 0009).
+   - **Classificador, na proposta:** grava `tipo_codigo`, `secoes`, `pasta`, `classificacao_status = 'proposto'`, `classificacao_camada`, `classificacao_confianca`, `classificacao_versao`, `classificacao_justificativa` (frases fixas), `classificacao_fontes` (refs do Grafo 1), `classificacao_fora_do_escopo` e `classificado_em`.
+   - **Classificador, na abstenção:** `classificacao_status = 'abstencao'`, com `classificacao_motivo` (frase fixa) e `classificacao_candidatos`. `tipo_codigo`, `secoes` e `pasta` vão como nulo e saem do nó, de modo que uma abstenção nunca deixa a proposta anterior de pé. A abstenção fica visível para a tela como "precisa revisão humana".
+   - **Decisão do consultor fica:** a proposta só reescreve proposta ou abstenção. Reprocessar um documento `confirmado` ou `corrigido` não desfaz a decisão.
+   - **Confirmação:** grava `classificacao_status = 'confirmado'`, `confirmado_por` (o usuário da sessão) e `confirmado_em`. Ela só vale para a proposta que o consultor viu: o corpo traz o tipo e as seções, e se a proposta mudou no meio do caminho nada muda (409). Abstenção não se confirma: corrige-se.
+   - **Correção:** grava o tipo e as seções do consultor, a `pasta` do tipo pela taxonomia aprovada, `classificacao_status = 'corrigido'`, `confirmado_por` e `confirmado_em`. A primeira decisão guarda `tipo_proposto` e `secoes_propostas` (nulos numa abstenção), e uma correção seguida não apaga a proposta original. `classificacao_camada` e `classificacao_confianca` ficam como estavam, para a métrica por camada.
    - **Escopo:** o Classificador só toca documentos com `recebido_via = 'ingestao'`. A declaração anterior (#80) já nasce tipada pela carga do Garimpo.
-   - **Forma de gravação:** sempre `SET +=` (o nó tem propriedades do Forja, do Garimpo e do Sinapse).
+   - **Forma de gravação:** sempre `SET +=` ou `SET` de propriedade, nunca a troca do mapa (o nó tem propriedades do Forja, do Garimpo e do Sinapse). Nada do texto do documento vai para o nó.
+   - **Gancho do pipeline do Extrator** (ADR 0009, `gancho(engine, graph)`): no mesmo laço, depois da extração, relê as páginas da ingestão, classifica com os membros do dossiê (`graph.membros`) e grava por `hash`. A taxonomia aprovada é lida uma vez por lote. Um erro do Classificador fica no gancho (log sem PII) e o documento fica sem proposta: a extração segue.
+   - **Rotas** (sessão; mutação com CSRF): `GET /v1/documents/{id}/classificacao`; `POST .../classificacao/confirmacao` e `POST .../classificacao/correcao` com `{tipo_codigo, secoes}`; `GET /v1/classificacao/aceite`. O tipo corrigido precisa estar na taxonomia aprovada (422), e as seções vão de 1 a 14, sem repetição.
+   - **Métrica de aceite** (`aceite.py`), só sobre os decididos e em código: **aceite estrito** (mesmo tipo e mesmas seções), **tipo aceito**, recall e precisão por seção, aceite por camada e **abstenções resolvidas** (sem proposta, fora do aceite). Ela mede concordância com o consultor, não verdade, e é a régua do escritório quando as 16 declarações entrarem.
 7. **Medição** (`evals/classificador/`):
    - São três conjuntos sintéticos (seção 8), que cobrem os 31 tipos do seed: o **original do #111**, com 43 cenários (129 docs); o de **desenvolvimento**, com 144 cenários (432 docs: lote 1 com 51 e lote 2 com 93, escrito à parte); e o **holdout**, com 62 cenários (186 docs). Cada cenário gera 3 variantes:
      - limpo;
