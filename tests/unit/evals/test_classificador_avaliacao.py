@@ -384,3 +384,24 @@ def test_cli_recusa_marco_ja_medido_sem_ler_o_holdout(
     assert (primeira.leituras_do_marco, primeira.justificativa) == (1, None)
     assert (segunda.n, segunda.leituras_do_marco) == (2, 2)
     assert segunda.justificativa == "conferência pedida"
+
+
+def test_leitura_fora_de_marco_conta_mas_nao_e_o_numero_da_meta() -> None:
+    tax = _tax(PASTAS)
+    fora = medicoes.Medicao(3, "x", "fora de marco", "99,0%", "99,0%", "99,0%", 0, 0, marco=False)
+    texto = avaliacao.relatorio(
+        original=avaliacao.avaliar(CASOS[:3], tax),
+        desenvolvimento=avaliacao.avaliar(CASOS[:3], tax),
+        holdout=None,
+        origem="teste",
+        medicoes=[_marco(1), _marco(2), fora],
+    )
+    assert "último marco: medição 2" in texto
+    assert "não atingida (61,8%" in texto
+    assert "Holdout medido 3 vezes" in texto
+
+
+def test_registro_tem_a_leitura_acidental_fora_de_marco() -> None:
+    fora = [m for m in medicoes.carregar() if not m.marco]
+    assert [m.n for m in fora] == [12]
+    assert fora[0].justificativa

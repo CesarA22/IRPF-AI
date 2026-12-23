@@ -215,8 +215,9 @@ def _fracao(pct: str) -> float:
 
 
 def _ultimo_marco(medicoes: Sequence[Medicao]) -> Medicao | None:
-    """A última medição com resultado exibido (a que caiu antes de mostrar não conta aqui)."""
-    return next((m for m in reversed(medicoes) if m.estrito.endswith("%")), None)
+    """A última medição de marco com resultado exibido. A que caiu antes de mostrar e a
+    leitura fora de marco contam na contagem, mas não dão o número da meta."""
+    return next((m for m in reversed(medicoes) if m.marco and m.estrito.endswith("%")), None)
 
 
 def relatorio(
