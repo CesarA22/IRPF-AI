@@ -17,6 +17,7 @@ from irpf_ai.agents.contract import (
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.publico import _normal
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
@@ -234,3 +235,92 @@ def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
     )
     assert resposta["conteudo"] == esperado
     assert resposta["citacoes"][0]["texto"] == esperado
+
+
+_CONECTIVOS = {"de", "da", "das", "do", "dos", "e"}
+
+
+class _AgenteSobrenome:
+    """Repete o nome da titular, que é todo do vocabulário (rodada 1 do Coruja no #125)."""
+
+    def __init__(self, nome: str) -> None:
+        self.texto = f"A titular {nome} não tem informe das fontes pagadoras do financiamento."
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=self.texto,
+                claims=[
+                    ClaimOut(texto="ok", citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto=self.texto)],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "nome"),
+    [
+        ("Quais informes da titular fulana fontes faltam para o financiamento?", "FULANA FONTES"),
+        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
+        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES"),
+        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES"),
+        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
+        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas"),
+        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS"),
+        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas"),
+        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas"),
+        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes"),
+        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco"),
+        ("Quais informes do titular Fulano Casas e Salas faltam?", "FULANO CASAS E SALAS"),
+    ],
+    ids=[
+        "fulana-fontes",
+        "custodia-fontes",
+        "rotulo",
+        "abreviacao",
+        "aspas",
+        "salas",
+        "casas",
+        "de-salas",
+        "das-casas",
+        "das-fontes",
+        "do-banco",
+        "e-salas",
+    ],
+)
+def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
+    postgres_isolado: Settings, pergunta: str, nome: str
+) -> None:
+    migrate.upgrade(postgres_isolado)
+    app = create_app(
+        postgres_isolado,
+        answer_agent=_AgenteSobrenome(nome),
+        chat_memory=NoMemory(),
+        chat_audit=NoAudit(),
+    )
+    with TestClient(liberar_sessao(app)) as logado:
+        conversa = logado.post("/v1/chat", json={"question": pergunta}).headers["x-conversation-id"]
+        token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+        publico = _publico(app, logado, token)
+
+    gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+    # Cada palavra do nome fica fora (sem acento e em qualquer caixa); "fontes" só em
+    # "fontes pagadoras", o uso fiscal.
+    proibidos = {_normal(p) for p in nome.split()} - {"fontes", *_CONECTIVOS}
+    for texto in (publico.text, str(gravado)):
+        dobrado = _normal(texto)
+        for proibido in proibidos:
+            assert proibido not in dobrado, proibido
+        assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
+    # As palavras do nome viram [nome]; o conectivo do nome fica ("[nome] das [nome]").
+    partes = " ".join(p if _normal(p) in _CONECTIVOS else "[nome]" for p in nome.split())
+    esperado = f"A titular {partes} não tem informe das fontes pagadoras do financiamento."
+    mensagens = publico.json()["mensagens"]
+    assert mensagens[1]["conteudo"] == esperado
+    assert mensagens[1]["citacoes"][0]["texto"] == esperado
+    assert mensagens[0]["conteudo"] == "Pergunta sobre informes, faltam"  # sem o nome
+    assert "custodia" not in publico.json()["titulo"].casefold()

@@ -1,0 +1,274 @@
+# Palavras que nunca contam como eco de nome no link público (#107): a resposta pode repeti-las
+# sem virar [nome]. Comparadas sem acento e em minúsculas (`publico._normal`). Os termos do
+# léxico de assunto do título (agents/titulo_lexico.yaml) também não contam.
+#
+# NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
+# "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
+# mascarado. Um teste barra os mais comuns.
+versao: "2026-12-23.7"
+
+# Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
+# seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
+# de um termo do domínio ("fontes pagadoras" fica).
+pistas_de_pessoa: >-
+  titular contribuinte cliente dependente declarante cônjuge esposa esposo marido mulher
+  companheiro companheira filho filha pai mãe sócio sócia herdeiro herdeira inventariante
+  alimentando alimentanda sr sra srta senhor senhora dona dr dra
+
+# Expressões fiscais de duas palavras: em caixa de título ("Empréstimo Concedido", "Fontes
+# Pagadoras"), a maiúscula sozinha não as faz nome. Os pares vizinhos dos nomes do seed (um
+# teste confere) e algumas expressões usuais do IRPF. Uma pista de pessoa continua valendo.
+expressoes_fiscais:
+  - aplicacao financeira
+  - aplicacoes financeiras
+  - atividade rural
+  - ato societario
+  - cadastrais pendentes
+  - confirmacao cadastral
+  - conta bancaria
+  - dados cadastrais
+  - despesa dedutivel
+  - despesas dedutiveis
+  - doacoes efetuadas
+  - documentacao fiscal
+  - emprestimo concedido
+  - emprestimo obtido
+  - entidade controlada
+  - entidades controladas
+  - exercicio anterior
+  - extrato bancario
+  - fontes pagadoras
+  - imposto pago
+  - lucros acima
+  - nota fiscal
+  - onus reais
+  - pagamentos efetuados
+  - participacao societaria
+  - previdencia privada
+  - renda variavel
+  - rendimentos financeiros
+  - rendimentos isentos
+  - rendimentos sujeitos
+  - rendimentos tributaveis
+  - tributacao exclusiva
+  - tributaveis recebidos
+  - fonte pagadora
+  - imposto devido
+  - imposto retido
+  - renda fixa
+  - conta corrente
+  - ganho capital
+  - previdencia complementar
+
+# Vocabulário do Grafo 1: palavras dos nomes de TipoItem, TipoDocumento, SecaoDeclaracao e
+# Verificacao do seed (data/seed/ontologia, que a imagem da api não leva) e as relações do
+# grafo. Um teste confere que toda palavra desses nomes está aqui: ao mudar o seed, atualize.
+grafo1: >-
+  abertura acima acoes alimentando alimentandos alugueis anterior aplicacao aplicacoes
+  aprovacao apuracao arrecadacao ata atividade ativos ato atraso atualizacao balanco bancaria
+  bancario bens cadastrais cadastral capital carne carne-leao certidao cliente codigo
+  comprovante concedido confirmacao conta contrato contribuinte controlada controladas
+  corretagem custodia dados darf darfs declaracao dedutiveis dedutivel definitiva
+  demonstracoes demonstrativo dependente dependentes despesa despesas direitos divida dividas
+  doacao doacoes doador documentacao documento documentos donatario duplicidade e-cac
+  efetuadas efetuados emprestimo entidade entidades escritura exclusiva exercicio exterior
+  extrato financeira financeiras financeiros financiamento fiscal fisica fontes ganho ganhos
+  gare gcap identificacao imobiliaria imovel imposto informe informes instituicao instrumento
+  iptu isentos itcmd juridica lei lucros matricula mes mil mutuo nao nem nota obtido onus
+  pagadoras pagamentos pago participacao participacoes pendentes periodo pessoa plano posicao
+  previdencia privada reais recebidos recibo relacao relatorio renda rendimentos retencao
+  retido rural saldos saude sem sinalizacao societaria societario sujeitos suporte
+  titularidade totais tributacao tributaveis variavel
+  exige exigem exigencia exigencias subsidia subsidiam confronta confrontam fundamenta
+  fundamentam fundamentado fundamentada fundamento fundamentos fundamentacao declarado integra
+  interpretacao interpretacoes dispositivo dispositivos trecho trechos verificacao
+  verificacoes secao secoes apontamento apontamentos fato fatos movimento movimentos
+
+# Português comum que aparece em pergunta e resposta do chat. Duas listas:
+# - funcionais: artigos, preposições e contrações, conjunções, pronomes, advérbios e verbos.
+#   Nunca são nome: sozinhas não contam como eco e interrompem um nome composto.
+# - substantivos: substantivos e adjetivos do dia a dia. Sozinhos não contam como eco, mas
+#   podem compor um nome: dentro de um nome composto da pergunta (depois de uma pista, ao lado
+#   de palavra desconhecida ou em sequência com maiúscula), contam.
+# - bens: substantivos de bens e serviços do dia a dia, que o usuário usa no lugar do nome
+#   técnico ("barco" para embarcação) e que também são sobrenome ("Salas", "Casas", "Seguro",
+#   "Banco"). Valem como os substantivos e, além disso, no INÍCIO de frase da pergunta, com
+#   maiúscula, viram candidatos a nome (decisão do Maestro, rodada 5 do #125).
+funcionais: >-
+  a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
+  ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
+  entre pelo pela pelos pelas até desde contra durante sob após perante conforme ou mas se pois
+  porém então enquanto embora nem num numa nuns numas dum duma caso
+  me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
+  fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
+  há tem têm temos tenho tinha tinham ter preciso precisa precisam pode podem poderia posso
+  quero gostaria deve devem deveria seria seriam será serão houve teve tiveram fez faz fazem
+  feito usa usam usar usou usaram usado usada usados usadas utiliza utilizam utilizar
+  utilizado aplica aplicam aplicar inclui incluem incluir entra entram entrar recebe recebem
+  receber paga pagam pagar pagou vende vendem vender vendeu comprou apresenta apresentam
+  apresentar envia enviar enviado entregar entregue considera considerar significa
+  preencha preencher preenche preenchido preenchida devido devida devidos devidas
+  ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
+  elas lhe lhes nele nela neles nelas deste desta destes destas desse dessa disso disto
+  daquele daquela nisso nisto qualquer quaisquer mesmo mesma mesmos mesmas próprio própria
+  meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá
+  obrigado obrigada sim não ok agora também ainda já só todos todas tudo
+  algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
+  muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
+  faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
+  declarou declararam declarado declarada declarados declaradas informou informado possui
+  possuem possuía consta constam registrado registrada ambos ambas favor
+  cpf cnpj nome telefone email e-mail mail id
+  zero dois duas três quatro cinco seis sete oito nove dez onze doze treze catorze quatorze
+  quinze dezesseis dezessete dezoito dezenove vinte trinta quarenta cinquenta sessenta setenta
+  oitenta noventa cem cento duzentos duzentas trezentos trezentas quinhentos quinhentas milhão
+  milhões bilhão bilhões metade dobro todo toda
+  adicionar adicione clique clicar selecione selecionar edite editar acesse acessar marque
+bens: >-
+  barco barcos lancha lanchas iate iates moto motos motocicleta carro carros caminhão
+  caminhonete avião helicóptero casa casas sala salas loja lojas galpão fazenda fazendas sítio
+  chácara lote lotes sobrado garagem banco bancos corretora corretoras cartão crédito débito
+  consórcio seguro seguros ouro joia joias obra obras arte
+substantivos: >-
+  bom boa dia tarde noite valor valores total totais soma ano anos mês meses data datas
+  relatório resumo detalhe detalhes contribuinte contribuintes titular titulares dependente
+  dependentes pessoa pessoas cliente clientes casos item itens tipo tipos número números
+  documento documentos certo errado preenchimento
+  pergunta perguntas resposta respostas informação informações situação motivo regra regras
+  critério critérios base forma vez vezes parte partes grupo grupos lugar maior menor
+  complexo complexa complexos complexas simples primeiro primeira
+  comercial comerciais residencial residenciais novo nova novos novas antigo antiga antigos
+  antigas alugado alugada alugados alugadas quitado quitada financiado financiada
+  urbano urbana urbanos urbanas
+
+# Siglas em maiúsculas: nunca são nome, nem em sequência ("Todo DARF", "IRPF DIRPF").
+siglas: >-
+  ir irpf dirpf darf darfs pgbl vgbl cdb lci lca cri cra fii jcp inss fgts plr itcmd iptu gcap gare
+  cpf cnpj rfb e-cac dirf efd ecac ltda me epp
+
+# Nomes de instituição, lugar e grupo de bens da Receita, de duas palavras: em caixa de título,
+# não são nome de pessoa ("Receita Federal", "Belo Horizonte", "Participações Societárias").
+# Somam-se às expressões fiscais.
+expressoes_conhecidas:
+  - receita federal
+  - banco central
+  - caixa economica
+  - instrucao normativa
+  - belo horizonte
+  - sao paulo
+  - porto alegre
+  - campo grande
+  - ilhas cayman
+  - ilhas virgens
+  - estados unidos
+  - reino unido
+  - participacoes societarias
+  - outras participacoes
+  - holding patrimonial
+  - bens direitos
+  - pessoa fisica
+  - pessoa juridica
+
+# Palavra que marca nome de empresa. Não isenta da máscara (decisão do Maestro na rodada 5 do
+# #125: "Custódia Banco" sai inteira); fica registrada para a próxima revisão da política.
+marcadores_de_empresa: >-
+  ltda eireli s.a sa me epp cia companhia corretora comercio holding participacoes
+  investimentos empreendimentos banco fundo gestora seguradora incorporadora construtora
+  industria servicos consultoria administradora cooperativa instituto fundacao distribuidora
+  transportes tecnologia agropecuaria imobiliaria capital asset
+
+# Expressões de várias palavras que, inteiras e em qualquer caixa, não são nome ("Imposto de
+# Renda", "Bens e Direitos", "Relatório de Fontes Pagadoras"). Correspondência EXATA da
+# expressão: a palavra solta continua sob as regras de nome (decisão do Maestro, rodada 5 do
+# #125). Somam-se às expressoes_fiscais e às expressoes_conhecidas de duas palavras.
+expressoes_compostas:
+  - imposto de renda
+  - imposto sobre a renda
+  - imposto de renda retido na fonte
+  - receita federal do brasil
+  - bens e direitos
+  - dividas e onus reais
+  - ganho de capital
+  - ganhos de capital
+  - declaracao de ajuste anual
+  - pessoa fisica
+  - pessoa juridica
+  - renda variavel
+  - renda fixa
+  - rendimentos isentos e nao tributaveis
+  - rendimentos tributaveis
+  - pagamentos efetuados
+  - doacoes efetuadas
+  - lucros e dividendos
+
+# Os nomes do Grafo 1 (TipoItem, TipoDocumento, SecaoDeclaracao e Verificacao do seed), em
+# trechos de 2+ palavras entre parênteses e pontuação. Um teste confere com o seed.
+nomes_do_grafo1:
+  - acoes e ativos em custodia
+  - aplicacao financeira no exterior
+  - aplicacoes financeiras e entidades controladas no exterior
+  - ata de aprovacao de lucros
+  - atividade rural
+  - ato societario
+  - balanco da participacao societaria
+  - bens e aplicacoes sem documento de atualizacao
+  - bens e direitos
+  - carne ou certidao de iptu
+  - codigo e periodo
+  - comprovante de arrecadacao
+  - comprovante de carne-leao
+  - confirmacao cadastral do cliente
+  - conta bancaria ou aplicacao financeira
+  - contrato de financiamento ou emprestimo
+  - contrato de mutuo
+  - dados cadastrais pendentes
+  - darfs sem comprovante
+  - declaracao de itcmd e gare
+  - declaracao do exercicio anterior
+  - demonstracoes da entidade controlada no exterior
+  - demonstrativo de ganho de capital
+  - dependentes e alimentandos
+  - despesas dedutiveis
+  - dividas e onus reais
+  - doacoes efetuadas
+  - doacoes sem documentacao fiscal
+  - documento de atividade rural
+  - documento de dependente ou alimentando
+  - emprestimo concedido
+  - entidade controlada no exterior
+  - escritura de imovel
+  - extrato bancario ou de aplicacao
+  - extrato da divida
+  - extrato ou informe de instituicao no exterior
+  - financiamento ou emprestimo obtido
+  - fontes pagadoras
+  - fontes pagadoras sem informe
+  - ganho de capital ou renda variavel sem apuracao
+  - ganhos de capital e renda variavel
+  - identificacao do contribuinte
+  - imposto pago ou retido
+  - informe de alugueis da imobiliaria
+  - informe de previdencia privada
+  - informe de rendimentos de pessoa juridica
+  - informe de rendimentos financeiros
+  - informe do plano de saude
+  - instrumento de doacao
+  - lei no
+  - lucros acima de r mil no mes sem retencao nem ata
+  - matricula de imovel
+  - nota de corretagem
+  - pagamentos efetuados
+  - participacao societaria
+  - participacoes e acoes sem suporte
+  - posicao de custodia em
+  - recibo ou nota fiscal de despesa dedutivel
+  - relacao de darfs
+  - relatorio de fontes pagadoras
+  - rendimentos isentos e nao tributaveis
+  - rendimentos sujeitos a tributacao exclusiva ou definitiva
+  - rendimentos totais acima de r mil
+  - rendimentos tributaveis recebidos de pessoa fisica e do exterior
+  - rendimentos tributaveis recebidos de pessoa juridica
+  - saldos de abertura
+  - sinalizacao e documentos de suporte
+  - titularidade e periodo

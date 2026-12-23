@@ -28,10 +28,14 @@ from irpf_ai.agents.classificador.modelos import (
     Taxonomia,
 )
 from irpf_ai.agents.classificador.regras import Achado, Regras
-from irpf_ai.agents.classificador.secoes import refinar
+from irpf_ai.agents.classificador.secoes import refinar, refinar_por_texto
 
 # Ordinal por camada na v0; a calibração vem das confirmações do consultor.
-CONFIANCA = {"extrator_ok": 0.95, "regra_titulo": 0.9, "extrator_revisao": 0.85}
+CONFIANCA = {
+    "extrator_ok": 0.95,
+    "regra_titulo": 0.9,
+    "extrator_revisao": 0.85,
+}
 
 AMBIGUO = "mais de um tipo de documento casou: precisa revisão humana"
 SEM_REGRA = "nenhuma regra de título casou: precisa revisão humana"
@@ -60,7 +64,7 @@ class Classificador:
         if len(achados) == 1:
             ((codigo, achado),) = achados.items()
             return self._proposta(doc, codigo, "regra_titulo", achado)
-        if achados:
+        if achados:  # conservador: a posição do título não desempata
             return self._abstencao(doc, AMBIGUO, tuple(sorted(achados)))
         return self._abstencao(doc, SEM_REGRA, ())
 
@@ -82,7 +86,7 @@ class Classificador:
             confianca = CONFIANCA["extrator_ok" if ok else "extrator_revisao"]
             frases.append(
                 "Tipo pelo layout que o Extrator reconheceu"
-                + (" (extração ok)." if ok else " (extração em revisão: seções sem refino).")
+                + (" (extração ok)." if ok else " (extração em revisão: sem refino pelos campos).")
             )
         else:
             ok = False  # sem extração confiável, nada de refino por campo
@@ -110,6 +114,10 @@ class Classificador:
             evidencias = (*evidencias, *(p.evidencia for p in papeis))
         if ok:
             secoes, motivos = refinar(codigo, secoes, doc.campos)
+            frases.extend(motivos)
+        else:
+            texto = regras_titulo.normalizar(" ".join(doc.paginas))
+            secoes, motivos = refinar_por_texto(codigo, secoes, texto)
             frases.extend(motivos)
         if tipo.pasta:
             frases.append("Pasta pelo TipoDocumento no Grafo 1.")

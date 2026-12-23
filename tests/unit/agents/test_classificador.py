@@ -113,6 +113,36 @@ def test_previdencia_no_nome_da_fonte_pagadora_nao_vira_ambiguidade() -> None:
             "TD-INFORME-PLANO-SAUDE",
         ),
         ("Recibo de mensalidade escolar", "TD-RECIBO-DESPESA-DEDUTIVEL"),
+        # rodada 1 do Coruja no #129: genéricos exigem contexto fiscal, médico ou bancário
+        (
+            "Consulta de comprovantes de pagamento\nBanco Sintético | PIX e boletos de condomínio",
+            None,
+        ),
+        ("Consulta de comprovantes de pagamento - e-CAC", "TD-RELACAO-DARFS"),
+        ("Receita Federal\nConsulta comprovante de pagamento", "TD-RELACAO-DARFS"),
+        ("Plano familiar de telefonia móvel", None),
+        ("Plano empresarial de internet e telefonia", None),
+        ("Plano familiar de assistência à saúde", "TD-INFORME-PLANO-SAUDE"),
+        ("Informe anual de pagamentos - plano individual/familiar", "TD-INFORME-PLANO-SAUDE"),
+        ("Internet Banking - extrato para simples conferência", "TD-EXTRATO-BANCARIO"),
+        # e os outros genéricos de uma frase só, pelo mesmo princípio
+        ("Comprovante de PIX\nInstituição de pagamento: Banco Sintético", None),
+        ("Instituição de pagamento sintética - extrato do aplicativo", "TD-EXTRATO-BANCARIO"),
+        ("Plano de benefícios do clube sintético", None),
+        ("Plano de benefícios de contribuição definida", "TD-INFORME-PREVIDENCIA"),
+        ("Confirmação de dados de entrega do pedido", None),
+        ("Confirmação de dados para o IR 2026", "TD-CONFIRMACAO-CADASTRAL"),
+        ("Ingresso CCB - Centro Cultural Sintético", None),
+        ("CCB - crédito pessoal", "TD-CONTRATO-FINANCIAMENTO"),
+        ("Cooperativa Agroindustrial Sintética\nBoletim informativo", None),
+        ("Operadora sintética - Registro ANS 123456", "TD-INFORME-PLANO-SAUDE"),
+        ("Extrato mensal de pagamentos de benefício do INSS", None),
+        ("Extrato mensal de pagamentos de benefício do INSS\nBanco pagador: Banco Sintético", None),
+        ("Extrato mensal da conta corrente", "TD-EXTRATO-BANCARIO"),
+        (
+            "Banco Sintético S.A.\nExtrato consolidado - conta corrente e poupança",
+            "TD-EXTRATO-BANCARIO",
+        ),
     ],
 )
 def test_pagamentos_e_contas_genericos_exigem_contexto(titulo: str, esperado: str | None) -> None:
@@ -239,6 +269,12 @@ def test_darf_de_dezembro_pago_em_janeiro_tambem_vai_para_a_12() -> None:
     assert _darf("0190", date(2025, 12, 31), date(2026, 1, 30)).secoes == (8, 12)
     assert _darf("6015", date(2025, 12, 31), date(2026, 1, 30)).secoes == (12, 13)
     assert _darf("4600", date(2025, 12, 31), date(2026, 1, 31)).secoes == (12, 13)
+
+
+def test_darf_de_dezembro_pago_depois_de_janeiro_nao_vai_para_a_12() -> None:
+    # Lince no #120: a 12 é só do período de dezembro pago em JANEIRO do ano seguinte.
+    assert _darf("0190", date(2025, 12, 31), date(2026, 2, 5)).secoes == (8,)
+    assert _darf("6015", date(2025, 12, 31), date(2026, 3, 10)).secoes == (13,)
 
 
 def test_darf_de_dezembro_pago_dois_anos_depois_nao_vai_para_a_12() -> None:
@@ -416,3 +452,246 @@ async def test_taxonomia_do_grafo_le_so_aprovados_e_a_pasta() -> None:
     consulta = grafo.consultas[0]
     assert "td.status = 'aprovado'" in consulta
     assert "r.status = 'aprovado'" in consulta
+
+
+# ---------------------------------------------------------------- lote 2 (regras-2)
+
+
+def test_token_nao_estica_a_distancia_dos_padroes() -> None:
+    longo = " ".join(f"<cpf:{c * 64}>" for c in "abcdef")
+    c = _classificar(f"Vara de família e sucessões\nPartes: {longo}\nAcordo de pensão alimentícia")
+    assert c.tipo_codigo == "TD-DOCUMENTO-DEPENDENTE"
+    assert c.secoes == (2, 9)
+
+
+def test_dois_tipos_no_cabecalho_abstem_mesmo_com_um_no_topo() -> None:
+    # Conservador: mais de um tipo é sempre abstenção, a posição não desempata.
+    corpo = "\n".join(f"cláusula {n}" for n in range(6))
+    c = _classificar(f"Contrato de financiamento imobiliário\n{corpo}\nCertidão de matrícula")
+    assert c.abstencao == AMBIGUO
+    assert c.candidatos == ("TD-CONTRATO-FINANCIAMENTO", "TD-MATRICULA")
+
+
+def test_matricula_citada_no_contrato_nao_e_candidata() -> None:
+    c = _classificar(
+        "Contrato de financiamento imobiliário\n"
+        "imóvel da matrícula 12.345 do Registro de Imóveis da comarca"
+    )
+    assert c.tipo_codigo == "TD-CONTRATO-FINANCIAMENTO"
+    assert c.confianca == 0.9
+
+
+def test_titulo_so_vale_nas_primeiras_linhas_e_a_exclusao_no_cabecalho_todo() -> None:
+    capa = "\n".join(f"linha {n}" for n in range(12))
+    assert _classificar(capa + "\nNota de corretagem").abstencao == SEM_REGRA
+    corpo = "\n".join(f"lançamento {n}" for n in range(12))
+    c = _classificar(f"Extrato de conta corrente\n{corpo}\nParcela do empréstimo")
+    assert c.tipo_codigo != "TD-EXTRATO-BANCARIO"  # a exclusão na linha 14 ainda vale
+
+
+def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
+    c = _classificar("Escritura pública de doação\nImóvel sintético")
+    assert c.abstencao == AMBIGUO
+
+
+@pytest.mark.parametrize(
+    ("texto", "secoes"),
+    [
+        (
+            "Comprovante de arrecadação\nCódigo da receita 6015 Período de apuração 31/08/2025",
+            (13,),
+        ),
+        ("Documento de Arrecadação de Receitas Federais\n0190 IRPF carnê-leão", (8,)),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025 pago em 30/01/2026",
+            (8, 12),
+        ),
+        ("Documento de Arrecadação de Receitas Federais\nValor 4600,00", (8, 12, 13)),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025\n"
+            "Data de arrecadação 29/01/2026",
+            (8, 12),
+        ),
+        # o vencimento cai em janeiro, mas o pagamento foi em fevereiro: sem a 12
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025\n"
+            "Data de vencimento 30/01/2026\nPago em 10/02/2026",
+            (8,),
+        ),
+        # rodada 1 do Coruja no #129: prazo, limite e agendamento não são pagamento, e a
+        # arrecadação explícita prevalece
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite para pagamento: 30/01/2026\n"
+            "Data de arrecadação: 10/02/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite para pagamento: 30/01/2026\n"
+            "Data de arrecadação: 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento agendado para 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento efetuado em 28/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendamento de pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nVencimento do pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite do pagamento: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento: 30/01/2026 (agendado)",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData do pagamento: 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nVencimento 30/01/2026 Pagamento 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendado para pagamento em 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPrevisão de arrecadação: 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de pagamento prevista: 29/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPago em 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026\nVencimento 30/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026 Vencimento 30/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026\nAgendado em 20/01/2026",
+            (8,),  # agendamento sem arrecadação explícita não prova liquidação
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026\nAgendado",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 agendado R$ 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento: 30/01/2026 agendado 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 programado\nValor 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento agendado em 20/01/2026\n"
+            "Data de arrecadação 29/01/2026",
+            (8, 12),  # a arrecadação explícita prevalece sobre o agendamento
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nValor 350,00",
+            (8,),  # rodada 1 do Coruja no #135
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nVencimento 31/01/2026",
+            (8,),  # rodada 1 do Coruja no #135
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026 R$ 1.512,64 agendado",
+            (8,),  # o documento fala em agendamento: só a arrecadação explícita prova
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPrazo para pagamento 30/01/2026\n"
+            "Pago em 05/02/2026",
+            (8,),
+        ),
+    ],
+)
+def test_codigo_de_receita_no_texto_sem_extracao(texto: str, secoes: tuple[int, ...]) -> None:
+    c = _classificar(texto)
+    assert c.tipo_codigo == "TD-DARF"
+    assert c.secoes == secoes
+
+
+def test_relacao_de_darfs_pelos_codigos_no_texto() -> None:
+    texto = "Relação de DARFs pagos\nCód 6015 PA 03/2025\nCód 6015 PA 08/2025"
+    assert _classificar(texto).secoes == (13,)
+
+
+@pytest.mark.parametrize(
+    ("texto", "nao_e"),
+    [
+        ("Demonstrativo de apuração do carnê-leão\nDedução IPTU pago pelo locador", "TD-IPTU"),
+        ("Contrato particular de doação\nO donatário recolherá o ITCMD devido", "TD-ITCMD-GARE"),
+        ("Demonstrativo de ganhos de capital\nPlataforma de criptoativos", "TD-POSICAO-CUSTODIA"),
+        ("Certidão de nascimento\nMatrícula 000000 01 55 2025", "TD-MATRICULA"),
+        # campo do modelo da RFB, não título (Lince no #120)
+        (
+            "Recibo de pagamento de salário\nContribuições a entidades de previdência "
+            "complementar 100,00",
+            "TD-INFORME-PREVIDENCIA",
+        ),
+        (
+            "Cooperativa de crédito sintética\nInforme de rendimentos\n"
+            "Empréstimo: saldo devedor em 31/12/2025",
+            "TD-EXTRATO-DIVIDA",
+        ),
+        (
+            "Demonstrativo de apuração de ganhos de capital\nAlienação de participação societária",
+            "TD-BALANCO-PARTICIPACAO",
+        ),
+    ],
+)
+def test_mencao_no_corpo_nao_vira_tipo(texto: str, nao_e: str) -> None:
+    c = _classificar(texto)
+    assert c.tipo_codigo != nao_e
+    assert nao_e not in c.candidatos

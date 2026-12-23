@@ -76,5 +76,5 @@ O número mede o parser contra o layout que ele conhece, não o mundo real. O ac
 
 ## Próximos passos
 
-1. Integração com o `db.documentos` do #5, quando ele entrar no `dev`. A carga no Grafo 2 grava `FatoFiscal` e `Saldo` (`fonte_dado = documento`) com `EXTRAIDO_DE {pagina, trecho, confianca}`, e no `:Documento` grava `tipo_extraido`, `extracao_status` e `extraido_em`, sempre com `SET +=` (o `tipo_codigo` é do Classificador, #92; contrato no ADR 0008).
+1. Integração com a ingestão (#5) e carga no Grafo 2: ADR 0009. Os saldos do informe financeiro, com casamento estrito no `ItemPatrimonial`, ficam para o PR seguinte.
 2. O fallback LLM real, quando houver crédito.
