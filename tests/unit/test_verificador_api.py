@@ -310,6 +310,19 @@ def test_medir_precisao_por_verificacao() -> None:
     assert (v04.verificacao, v04.precisao, v04.abertos) == ("V04", None, 1)
 
 
+def test_verificacao_so_com_encerrados_sem_decisao_fica_fora_da_precisao() -> None:
+    linhas = [
+        {"verificacao": "V02", "decisao": "confirmado", "vigente": True},
+        {"verificacao": "V11", "decisao": "aberto", "vigente": False},
+        {"verificacao": "V11", "decisao": None, "vigente": False},
+    ]
+
+    m = decisoes.medir(linhas)
+
+    assert [p.verificacao for p in m.por_verificacao] == ["V02"]
+    assert (m.confirmados, m.descartados, m.abertos, m.precisao) == (1, 0, 0, 1.0)
+
+
 # ------------------------------------------------------------------------------ sessão
 
 

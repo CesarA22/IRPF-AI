@@ -4,6 +4,7 @@ Todo nó do teste leva `:TesteApontamentos` (e os Apontamentos, o `dossie_id` do
 são apagados, e o banco pode ser compartilhado.
 """
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Mapping
@@ -13,7 +14,7 @@ import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
 from irpf_ai.checks.verificador import consultas, decisoes
-from irpf_ai.checks.verificador.apontamentos import EvidenciaForaDoDossieError, gravar
+from irpf_ai.checks.verificador.apontamentos import ENCERRAR, EvidenciaForaDoDossieError, gravar
 from irpf_ai.checks.verificador.contrato import Achado, LeitorGrafo, ValorComparado
 from irpf_ai.checks.verificador.motor import VERSAO_MOTOR, Relatorio, id_apontamento, rodar
 from irpf_ai.graph.client import GraphClient
@@ -414,3 +415,57 @@ async def test_apontamento_encerrado_ou_inexistente_nao_se_decide(
     [ap] = await decisoes.listar(cliente, dossie, so_vigentes=False) or []
     assert (ap["decisao"], ap["confirmado_por"]) == ("aberto", None)
     assert await decisoes.decidir(cliente, "f" * 64, "confirmado", None, "consultor") is None
+
+
+async def _esperar_bloqueio(cliente: GraphClient, tarefa: asyncio.Task[Any]) -> None:
+    """Espera a transação da tarefa ficar presa na trava de outra (SHOW TRANSACTIONS)."""
+    for _ in range(100):
+        assert not tarefa.done(), "a decisão não esperou a trava do encerramento"
+        [r] = await cliente.read(
+            "SHOW TRANSACTIONS YIELD status WHERE status STARTS WITH 'Blocked' "
+            "RETURN count(*) AS presas"
+        )
+        if r["presas"]:
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("a decisão não chegou a esperar a trava do encerramento")
+
+
+async def test_decisao_concorrente_com_encerramento_nao_grava_no_encerrado(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """ENCERRAR de uma rodada aberta e DECIDIR ao mesmo tempo: a decisão espera a trava do nó,
+    vê o apontamento já encerrado e não grava; a decisão anterior e a precisão ficam."""
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+    ident = id_apontamento(dossie, "V02", alvo)
+    assert await decisoes.decidir(cliente, ident, "confirmado", None, "consultor") == (
+        True,
+        "confirmado",
+    )
+    antes = await decisoes.precisao(cliente)
+
+    async with cliente.write_session() as sessao:
+        tx = await sessao.begin_transaction()
+        try:
+            params = {"dossie": dossie, "avaliadas": ["V02"], "ids": [], "rejeitadas": []}
+            [r] = await (await tx.run(ENCERRAR, params)).values()
+            assert r == [1]
+            decisao = asyncio.create_task(
+                decisoes.decidir(cliente, ident, "descartado", "já entregue", "outro-consultor")
+            )
+            await _esperar_bloqueio(cliente, decisao)
+            await tx.commit()
+        finally:
+            if not tx.closed():
+                await tx.rollback()
+    assert await asyncio.wait_for(decisao, timeout=10) == (False, "confirmado")
+
+    [ap] = await decisoes.listar(cliente, dossie, so_vigentes=False) or []
+    assert (ap["vigente"], ap["decisao"], ap["motivo_decisao"], ap["confirmado_por"]) == (
+        False,
+        "confirmado",
+        None,
+        "consultor",
+    )
+    assert await decisoes.precisao(cliente) == antes
