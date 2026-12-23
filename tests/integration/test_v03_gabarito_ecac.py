@@ -74,6 +74,7 @@ async def test_v03_bate_exatamente_com_o_gabarito_do_ecac(leitor: GraphClient) -
     obtidos: dict[tuple[str, str], str] = {}
     for dossie in DOSSIES:
         for a in await V03().avaliar(leitor, dossie):
+            assert (dossie, a.alvo) not in obtidos, "um achado por alvo"
             obtidos[(dossie, a.alvo)] = a.situacao
     esperados = {
         (c["dossie"], c["alvo"]): c["situacao"]
