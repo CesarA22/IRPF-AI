@@ -134,10 +134,10 @@ e2e/                   Playwright: fluxos e capturas
     chegou a ser criada.
   - Abortar o pedido (o botão parar) encerra a leitura na hora: nenhum evento sai depois, nem os que
     já tinham chegado pela rede.
-  - O `done` da API também traz metadado interno (as consultas com o Cypher, o custo, as versões de
-    prompt). O cliente copia só os campos que a tela usa, e o resto não entra no estado da tela nem
-    no cache. O JSON completo ainda chega ao navegador pela rede: tirá-lo da resposta é assunto da
-    API.
+  - O `done` chega no perfil público da API (#137): texto, afirmações, citações, tabelas,
+    verificação, confiança e abstenção, sem as consultas com o Cypher, o custo ou as versões de
+    prompt. Mesmo assim o cliente copia campo a campo só o que a tela usa: um `done` que traga
+    mais do que isso não põe nada no estado da tela nem no cache.
   - **Estado do turno (`turno.ts`).** Uma função pura leva o turno de uma fase à outra:
 
     | Fase           | O que está acontecendo                                          |
