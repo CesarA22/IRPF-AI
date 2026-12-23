@@ -11,7 +11,8 @@ rendimentos recebido." Para cada fonte do relatório (CNPJ + ano + pessoa, ver `
   período ou de outro membro não deixa em dúvida;
 - **pendente:** nenhum informe dessa fonte no dossiê.
 
-Fonte de outro ano não é avaliada (o período é da V11). Alvo: a linha do rendimento tributável
+Fonte de outro ano não é avaliada (o período é da V11). Sem o ano do dossiê, nada se cruza:
+cada fonte sai `inconclusivo`, com o motivo. Alvo: a linha do rendimento tributável
 da fonte no relatório. A explicação não traz CNPJ nem nome: eles estão nos nós citados.
 """
 
@@ -30,6 +31,7 @@ from irpf_ai.checks.verificador.regras import fontes
 from irpf_ai.checks.verificador.regras.grafo1 import status_da_verificacao
 
 CODIGO = "V01"
+SEM_ANO = "dossiê sem ano-calendário: o relatório do e-CAC e os informes não se cruzam"
 EM_DUVIDA = (
     "há informe de rendimentos do dossiê em revisão ou sem a fonte identificada, que pode ser"
     " desta fonte: não dá para dizer se o informe falta"
@@ -66,6 +68,16 @@ def avaliar_dados(
 ) -> list[Achado]:
     achados: list[Achado] = []
     for esperada in dados.esperadas:
+        if dados.ano is None:  # sem o ano do dossiê, não se cruza nada (Maestro)
+            achados.append(
+                _achado(
+                    dossie, esperada, esperada.documentos, status, "inconclusivo",
+                    "O dossiê não tem ano-calendário: não dá para dizer se falta o informe"
+                    " desta fonte pagadora do relatório do e-CAC.",
+                    motivo=SEM_ANO,
+                )
+            )  # fmt: skip
+            continue
         if not dados.do_ano(esperada) or dados.cobrem(esperada):
             continue
         em_duvida = dados.em_duvida(esperada)
@@ -96,7 +108,7 @@ def avaliar_dados(
 @registrar
 class V01:
     codigo: ClassVar[str] = CODIGO
-    versao: ClassVar[str] = "v01-0.2"
+    versao: ClassVar[str] = "v01-0.3"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         dados = fontes.ler(
@@ -110,4 +122,4 @@ class V01:
         return avaliar_dados(dados, dossie, status)
 
 
-__all__ = ["EM_DUVIDA", "V01", "avaliar_dados"]
+__all__ = ["EM_DUVIDA", "SEM_ANO", "V01", "avaliar_dados"]

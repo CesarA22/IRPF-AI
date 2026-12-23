@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from irpf_ai.checks.verificador.regras import fontes, grafo1
-from irpf_ai.checks.verificador.regras.v08 import V08
+from irpf_ai.checks.verificador.regras.v08 import SEM_ANO, SEM_BENEFICIARIO, V08
 from irpf_ai.checks.verificador.regras.v08 import avaliar_dados as v08
 from tests.unit.checks.fontes_ecac import (
     APROVADO,
@@ -182,6 +182,84 @@ def test_informe_do_dependente_fora_do_relatorio_do_dependente_diverge() -> None
     achados = _v08(esperados, informes)
 
     assert [(a.alvo.rsplit("/", 1)[1], a.situacao) for a in achados] == [("x", "divergente")]
+
+
+# ------------------------------ princípios do Maestro (revisão do Lince no #184)
+
+
+@pytest.mark.parametrize("ordem", ["titular_primeiro", "dependente_primeiro"])
+def test_cnpj_fora_cita_so_o_relatorio_do_membro(ordem: str) -> None:
+    """Relatório do titular com o CNPJ_B; o da dependente só com o A; informe da dependente do
+    B. Diverge, citando SÓ o relatório da dependente, nas duas ordens dos hashes."""
+    rel_t, rel_d = ("1" * 64, "2" * 64) if ordem == "titular_primeiro" else ("2" * 64, "1" * 64)
+    esperados = [linha("01", cnpj=CNPJ_B, documento=rel_t),
+                 linha("02", pessoas=(DEPENDENTE,), documento=rel_d)]  # fmt: skip
+    informes = [informe([recebido("x", cnpj=CNPJ_B, pessoas=(DEPENDENTE,), documento="8" * 64)],
+                        hash_="8" * 64)]  # fmt: skip
+
+    [a] = _v08(esperados, informes)
+
+    assert (a.alvo, a.situacao) == (f"FatoFiscal:{D}/fato/x", "divergente")
+    assert a.valores[0].ref_declarado == f"Documento:{rel_d}"
+    assert set(a.documentos) == {f"Documento:{rel_d}", f"Documento:{'8' * 64}"}
+    assert f"Documento:{rel_t}" not in a.documentos_confrontados
+
+
+def test_dossie_sem_ano_nao_cruza_e_cada_fonte_fica_inconclusiva() -> None:
+    """Relatório de 2025 com o A, informe de 2024 do B, dossiê sem ano: nada se compara."""
+    informes = [informe([recebido("b", cnpj=CNPJ_B, ano=2024)], ano=2024)]
+
+    [a] = _v08([linha(ano=2025)], informes, ano=None)
+
+    assert (a.alvo, a.situacao, a.motivo) == (
+        f"FatoFiscal:{D}/documento/rel/linha-01", "inconclusivo", SEM_ANO,
+    )  # fmt: skip
+    assert a.valores == ()
+
+
+def test_dossie_sem_ano_e_sem_informe_fica_com_a_v01() -> None:
+    assert _v08([linha()], ano=None) == []
+
+
+def test_relatorio_e_informe_de_anos_diferentes_nunca_se_comparam() -> None:
+    informes = [informe([recebido(imposto=1.0)], ano=2025)]
+
+    assert _v08([linha(ano=2026, imposto=500.0)], informes) == []  # é a V01 (outro período)
+
+
+def test_informe_sem_beneficiario_nao_entra_na_soma_de_ninguem() -> None:
+    """Titular e dependente da mesma fonte; o informe do titular sem pessoa (anterior ao #172).
+    A dependente não soma o informe dele: as duas fontes ficam inconclusivas, citando-o."""
+    esperados = [linha("01", valor=5000.0, imposto=500.0),
+                 linha("02", valor=9000.0, imposto=900.0, pessoas=(DEPENDENTE,),
+                       documento="s" * 64)]  # fmt: skip
+    legado = informe([recebido("t", valor=5000.0, imposto=500.0, pessoas=())])
+    da_filha = informe([recebido("d", valor=9000.0, imposto=900.0, pessoas=(DEPENDENTE,),
+                                 documento="9" * 64)], hash_="9" * 64)  # fmt: skip
+
+    achados = _v08(esperados, [legado, da_filha])
+
+    assert [(a.alvo.rsplit("/", 1)[1], a.situacao, a.motivo) for a in achados] == [
+        ("linha-01", "inconclusivo", SEM_BENEFICIARIO),
+        ("linha-02", "inconclusivo", SEM_BENEFICIARIO),
+    ]
+    for a in achados:
+        assert f"Documento:{INFORME}" in a.documentos
+        assert all(v.no_documento != Decimal("14000.00") for v in a.valores)  # nada somado
+    assert achados[1].valores == ()  # a da dependente bate sem o legado
+
+
+def test_controle_com_as_duas_pessoas_identificadas_nao_aponta() -> None:
+    esperados = [linha("01", valor=5000.0, imposto=500.0),
+                 linha("02", valor=9000.0, imposto=900.0, pessoas=(DEPENDENTE,),
+                       documento="s" * 64)]  # fmt: skip
+    informes = [
+        informe([recebido("t", valor=5000.0, imposto=500.0)]),
+        informe([recebido("d", valor=9000.0, imposto=900.0, pessoas=(DEPENDENTE,),
+                          documento="9" * 64)], hash_="9" * 64),
+    ]  # fmt: skip
+
+    assert _v08(esperados, informes) == []
 
 
 # ------------------------------------------------- consulta e Grafo 1
