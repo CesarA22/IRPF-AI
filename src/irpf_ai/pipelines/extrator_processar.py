@@ -7,7 +7,8 @@ tem as dependências principais (o CLI importa as de desenvolvimento). Por docum
 
 1. lê as páginas já pseudonimizadas (``obter``) e os membros do dossiê no grafo;
 2. extrai (o ano esperado é só o informado na ingestão);
-3. pessoa fora do dossiê → revisão; documento de outro ano que o do dossiê → ``:Documento``
+3. documento já lido por outra carga especializada (a declaração, #113) ou pessoa fora do
+   dossiê → revisão, sem fatos; documento de outro ano que o do dossiê → ``:Documento``
    com ``divergencia_periodo = true`` e sem fatos (decisão do Maestro, para a V11);
 4. gancho do Classificador (#92, ADR 0008): chamado no mesmo laço, com a ``Extracao`` e os
    membros. Ele grava a proposta no ``:Documento``. Até o PR de gravação do Sinapse entrar,
@@ -33,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.extrator.extrator import extrair
 from irpf_ai.agents.extrator.grafo import (
+    DONO,
+    TIPO_ALHEIO,
     ExecutarPlano,
     divergencia_periodo,
     fora_do_dossie,
@@ -59,6 +62,11 @@ def _entrada(doc: documentos.DocumentoGravado) -> DocumentoEntrada:
     # Só o ano da ingestão: o do dossiê é conferido depois (divergencia_periodo), sem revisão.
     paginas = [PaginaEntrada(p.numero, p.texto, p.confianca_ocr) for p in doc.paginas]
     return DocumentoEntrada(doc.id, doc.hash_sha256, paginas, doc.ano_calendario)
+
+
+async def _lido_por_outra_carga(graph: GraphClient, hash_sha256: str) -> bool:
+    registros = await graph.read(TIPO_ALHEIO, {"hash": hash_sha256, "dono": DONO})
+    return bool(registros and registros[0]["alheio"])
 
 
 async def _marcar(
@@ -96,6 +104,8 @@ async def processar_um(
         ext = extrair(_entrada(doc))
         if membros is None:
             ext.revisar("documento sem um dossiê único no grafo")
+        elif ext.status == "ok" and await _lido_por_outra_carga(graph, doc.hash_sha256):
+            ext.revisar("documento lido por outra carga especializada")
         elif ext.status == "ok" and fora_do_dossie(ext, membros):
             ext.revisar("pessoa fora do dossiê")
         if classificar is not None:

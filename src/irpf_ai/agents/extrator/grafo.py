@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, LiteralString
 
 from irpf_ai.agents.extrator.modelos import Campo, Extracao
 from irpf_ai.core.security import resta_cpf_em_claro
@@ -44,6 +44,14 @@ PESSOAS: dict[str, tuple[str, ...]] = {
     "TD-RECIBO-DESPESA-DEDUTIVEL": ("pagador", "beneficiario"),
     "TD-DARF": ("contribuinte",),
 }
+
+
+# O documento já foi lido por outra carga especializada (a declaração, #113, ou uma leitura
+# antiga sem autor)? Então o Extrator não gera fatos dele nem troca o tipo.
+TIPO_ALHEIO: LiteralString = """
+MATCH (n:Documento {hash: $hash})
+RETURN n.tipo_extraido IS NOT NULL AND coalesce(n.tipo_extraido_por, '') <> $dono AS alheio
+"""
 
 
 class PiiNoGrafoError(ValueError):
@@ -306,16 +314,17 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
         ),
     ]
     comandos = [
-        # tipo_extraido: o do Extrator, quando ele reconhece o layout; sem layout, só apaga o
-        # que o próprio Extrator gravou antes (tipo_extraido_por), e o de outra carga
-        # especializada (ex.: a declaração, #113) fica.
+        # tipo_extraido: o par (tipo, autor) de outra carga especializada (a declaração, #113,
+        # ou uma leitura antiga sem autor) fica SEMPRE, antes de olhar $tipo. Só o que é do
+        # próprio Extrator é trocado pelo $tipo novo, ou apagado quando não há layout.
         Comando(
             "MATCH (n:Documento {hash: $documento}) "
+            "WITH n, (n.tipo_extraido IS NOT NULL "
+            "AND coalesce(n.tipo_extraido_por, '') <> $dono) AS alheio "
             "SET n += $props, n.extraido_em = datetime(), "
-            "n.tipo_extraido = CASE WHEN $tipo IS NOT NULL THEN $tipo "
-            "WHEN n.tipo_extraido_por = $dono THEN null ELSE n.tipo_extraido END, "
-            "n.tipo_extraido_por = CASE WHEN $tipo IS NOT NULL THEN $dono "
-            "WHEN n.tipo_extraido_por = $dono THEN null ELSE n.tipo_extraido_por END",
+            "n.tipo_extraido = CASE WHEN alheio THEN n.tipo_extraido ELSE $tipo END, "
+            "n.tipo_extraido_por = CASE WHEN alheio THEN n.tipo_extraido_por "
+            "WHEN $tipo IS NOT NULL THEN $dono ELSE null END",
             {
                 "documento": m.documento,
                 "props": m.documento_props,

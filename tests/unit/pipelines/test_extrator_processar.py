@@ -80,7 +80,12 @@ def _falsos(monkeypatch: pytest.MonkeyPatch, obter: Any, marcar: Any, ids: list[
     monkeypatch.setattr(documentos, "reservar_pendentes", reservar)
     monkeypatch.setattr(documentos, "obter", obter)
     monkeypatch.setattr(documentos, "marcar_extracao", marcar)
+
+    async def nao_alheio(_graph: Any, _hash: str) -> bool:
+        return False
+
     monkeypatch.setattr(extrator_processar, "membros_do_dossie", membros)
+    monkeypatch.setattr(extrator_processar, "_lido_por_outra_carga", nao_alheio)
 
 
 def test_falha_na_marcacao_nao_derruba_o_lote(monkeypatch: pytest.MonkeyPatch) -> None:  # item 6
@@ -138,7 +143,8 @@ def test_cli_loga_so_id_e_tipo_do_erro(
     saida = capsys.readouterr()
     tudo = saida.out + saida.err
     assert MARCADOR not in tudo
-    assert "529" not in tudo
+    assert "529.982.247-25" not in tudo  # o CPF sintético completo, nas duas formas (o
+    assert "52998224725" not in tudo  # horário do log pode ter "529" nos microssegundos)
     assert "Traceback" not in tudo
     assert "RuntimeError" in tudo  # só o tipo do erro
     assert '"erro": 1' in saida.out

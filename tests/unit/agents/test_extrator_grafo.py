@@ -209,5 +209,5 @@ def test_tipo_extraido_nao_vai_no_set_e_so_o_do_extrator_e_apagado() -> None:  #
     assert "divergencia_periodo" not in m.documento_props
     documento = next(c for c in plano_extracao(m, "development")["comandos"]
                      if "extraido_em" in c["cypher"])  # fmt: skip
-    assert "WHEN n.tipo_extraido_por = $dono THEN null" in documento["cypher"]
+    assert "CASE WHEN alheio THEN n.tipo_extraido ELSE $tipo END" in documento["cypher"]
     assert documento["params"]["tipo"] is None

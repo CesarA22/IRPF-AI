@@ -274,3 +274,55 @@ def test_documento_de_outro_ano_entra_marcado_sem_fatos(
         True,
         2025,
     )
+
+
+# ------------------------------------------------------- rodada 2 do Lince no #128
+
+
+@pytest.mark.parametrize("autor", ["declaracao", None])  # None: leitura antiga, sem autor
+def test_declaracao_com_recibo_no_cabecalho_nao_perde_o_tipo(
+    settings: Settings, driver: Driver, dossie: str, autor: str | None
+) -> None:
+    declaracao = DocSintetico(nome="declaracao-com-recibo", tipo="?", gabarito={}, paginas=[[
+        "DECLARAÇÃO DE AJUSTE ANUAL", "Data de nascimento: 01/01/1980",
+        "Nº do recibo da declaração anterior: 1234567890",
+    ]])  # fmt: skip
+    _membro(driver, settings, dossie, DOCS[0].cpfs["beneficiario"], None)
+    documento_id = _registrar(settings, driver, declaracao, dossie)
+    driver.execute_query(  # o que a carga da declaração (#113) grava
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', "
+        "n.tipo_extraido_por = $autor",
+        {"d": dossie, "autor": autor},
+    )
+    _processar(settings)  # "RECIBO" no cabeçalho: o Extrator acha que é um recibo
+    _de_novo(settings, documento_id)
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert d["tipo_extraido"] == "TD-DECLARACAO-ANTERIOR"
+    assert d.get("tipo_extraido_por") == autor
+
+
+def test_documento_da_declaracao_lido_como_recibo_ok_nao_gera_fatos(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    recibo = _primeiro("TD-RECIBO-DESPESA-DEDUTIVEL")  # legível de ponta a ponta
+    _membro(driver, settings, dossie, recibo.cpfs["pagador"], None)
+    if recibo.cpfs["beneficiario"] != recibo.cpfs["pagador"]:
+        driver.execute_query(
+            "MATCH (d:Dossie {id: $d}) MERGE (p:PessoaFisica:Contribuinte {id_pseudonimo: $p}) "
+            "MERGE (p)-[:DEPENDENTE_EM]->(d)",
+            {
+                "d": dossie,
+                "p": pseudonimizar_cpf(recibo.cpfs["beneficiario"], settings.pseudonimo_key),
+            },
+        )
+    _registrar(settings, driver, recibo, dossie)
+    driver.execute_query(
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', "
+        "n.tipo_extraido_por = 'declaracao'",
+        {"d": dossie},
+    )
+    assert _processar(settings) == _resumo(reservados=1, revisao=1)
+    assert _fatos(driver, dossie)["fatos"] == 0
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert d["extracao_motivos"] == ["documento lido por outra carga especializada"]
+    assert (d["tipo_extraido"], d["tipo_extraido_por"]) == ("TD-DECLARACAO-ANTERIOR", "declaracao")
