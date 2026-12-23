@@ -481,6 +481,54 @@ describe("o mock do chat segue o contrato (PR #82)", () => {
     expect(JSON.stringify(depois)).not.toContain(SO_DIGITOS);
   });
 
+  it("um algarismo de outra escrita não deixa o CPF passar em claro, e o reenvio em ASCII reemite", async () => {
+    definirCsrf(CSRF_MOCK);
+    // Só o primeiro algarismo em arábico-índico (U+0665 é o 5). A API dá o mesmo token nas duas grafias.
+    const misto = `\u0665${CPF.slice(1)}`;
+    const turno = await abrirTurno({
+      pergunta: `Pendências do CPF ${misto}?`,
+      conversaId: null,
+      turnoId: TURNO,
+    });
+    const eventos = await todos(turno.eventos);
+    const titulos = eventos.flatMap((e) => (e.type === "title" ? [e.title] : []));
+    const lista = await api<PaginaConversas>("/v1/conversas?limite=1");
+    const conversa = await api<Conversa>(`/v1/conversas/${turno.conversaId}`);
+
+    expect(titulos).toHaveLength(2);
+    expect(lista.itens[0]?.id).toBe(turno.conversaId);
+    const saidas = JSON.stringify([titulos, lista, conversa]);
+    for (const resto of [misto, CPF.slice(1), SO_DIGITOS.slice(1), "\u0665"])
+      expect(saidas).not.toContain(resto);
+    const guardada = conversa.mensagens[0]?.conteudo ?? "";
+    expect(guardada).toMatch(/^Pendências do CPF <cpf:[0-9a-f]{64}>\?$/);
+
+    // A mesma pergunta com o CPF em ASCII é o mesmo turno: reemite, sem 409 e sem duplicar.
+    const reenvio = await abrirTurno({
+      pergunta: `Pendências do CPF ${CPF}?`,
+      conversaId: turno.conversaId,
+      turnoId: TURNO,
+    });
+    expect((await todos(reenvio.eventos)).map((e) => e.type)).toEqual([
+      "citations",
+      "verification",
+      "token",
+      "done",
+    ]);
+    const depois = await api<Conversa>(`/v1/conversas/${turno.conversaId}`);
+    expect(depois.mensagens.map((m) => m.papel)).toEqual(["user", "assistant"]);
+    expect(depois.mensagens[0]?.conteudo).toBe(guardada);
+
+    // E o mesmo token sai em outra conversa, com a grafia ASCII.
+    const outra = await abrirTurno({
+      pergunta: `Pendências do CPF ${CPF}?`,
+      conversaId: null,
+      turnoId: TURNO,
+    });
+    await todos(outra.eventos);
+    expect((await api<Conversa>(`/v1/conversas/${outra.conversaId}`)).mensagens[0]?.conteudo).toBe(guardada);
+  });
+
   it("número com cara de CPF e dígito verificador errado fica como veio", async () => {
     definirCsrf(CSRF_MOCK);
     const turno = await abrirTurno({
@@ -533,6 +581,9 @@ describe("o mock do chat segue o contrato (PR #82)", () => {
       }).then((r) => r.status);
     expect(await enviar({ question: PERGUNTA, extra: 1 })).toBe(422);
     expect(await enviar({ question: "   " })).toBe(422);
+    expect(await enviar({ question: "a".repeat(2001) })).toBe(422);
+    // O teto conta caracteres: 2.000 símbolos fora do plano básico ainda cabem.
+    expect(await enviar({ question: "\u{1d7d3}".repeat(2000) })).toBe(200);
     expect(await enviar({ question: PERGUNTA, turno_id: "a1b2c3d401234567890123abcdefabcd" })).toBe(422);
     expect(await enviar({ question: PERGUNTA, conversation_id: "curto" })).toBe(422);
     expect(await enviar({ question: PERGUNTA })).toBe(200);

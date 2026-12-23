@@ -257,7 +257,8 @@ export function criarHandlers({
         return invalida();
       }
       const crua = corpo.question.trim();
-      if (!crua || crua.length > MAXIMO_DA_PERGUNTA || crua.includes("\u0000")) return invalida();
+      // O teto conta caracteres, como na API, e não unidades UTF-16.
+      if (!crua || [...crua].length > MAXIMO_DA_PERGUNTA || crua.includes("\u0000")) return invalida();
       // Como a API: o CPF sai da pergunta antes de ela ser comparada, guardada ou virar título.
       const pergunta = pseudonimizar(crua);
 
