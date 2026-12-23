@@ -56,3 +56,11 @@ export function turnoEmAndamento(falha: unknown): boolean {
 export function pedeOutroTurnoId(erro: ErroDoTurno): boolean {
   return erro.codigo === "turno_divergente";
 }
+
+/**
+ * `conversa_existente`: o id gerado aqui para a conversa nova já existe na API com outro turno
+ * inicial. Reenviar com ele nunca passa; a nova tentativa precisa de outro id de conversa.
+ */
+export function pedeOutraConversa(erro: ErroDoTurno): boolean {
+  return erro.codigo === "conversa_existente";
+}

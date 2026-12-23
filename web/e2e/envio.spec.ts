@@ -122,8 +122,7 @@ test.describe("envio da pergunta", () => {
     // volta a ser o de enviar dentro do próprio clique, e o formulário não pode ser submetido.
     await enviar.click();
     await expect(parar).toBeVisible();
-    // O clique só vem com o pedido já na rede: antes de reenviar a primeira pergunta, a tela
-    // ainda consulta as conversas recentes.
+    // O clique só vem com o pedido já na rede: a conta dos envios depende disso.
     await expect.poll(() => envios).toBe(2);
     await parar.click();
     await expect(interrompido).toBeVisible();

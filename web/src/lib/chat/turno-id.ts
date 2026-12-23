@@ -15,3 +15,12 @@ export function novoTurnoId(sortear: () => string = () => crypto.randomUUID()): 
     if (!PARECE_DOCUMENTO.test(id)) return id;
   }
 }
+
+/**
+ * Id da conversa que nasce com a primeira pergunta (#141), no mesmo formato e com a mesma regra
+ * do turno. Gerado aqui, e não pela API, ele faz o reenvio da primeira pergunta cair na mesma
+ * conversa quando a rede cai antes de os cabeçalhos chegarem.
+ */
+export function novoConversaId(sortear?: () => string): string {
+  return novoTurnoId(sortear);
+}

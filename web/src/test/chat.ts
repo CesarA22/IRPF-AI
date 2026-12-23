@@ -29,3 +29,29 @@ export function turnosEnviados(): string[] {
   });
   return vistos;
 }
+
+/** O que identifica um pedido do chat: a conversa, o turno e se ele pede uma conversa nova. */
+export interface PedidoDoChat {
+  conversa: string | null;
+  turno: string;
+  nova: boolean;
+}
+
+/** Os pedidos que chegam à API pelo chat, na ordem. Vale até o fim do teste. */
+export function pedidosDoChat(): PedidoDoChat[] {
+  const vistos: PedidoDoChat[] = [];
+  servidor.events.on("request:start", ({ request }) => {
+    if (request.method !== "POST" || !request.url.endsWith("/v1/chat")) return;
+    void request
+      .clone()
+      .json()
+      .then((corpo: { conversation_id?: string; turno_id: string; nova_conversa?: boolean }) =>
+        vistos.push({
+          conversa: corpo.conversation_id ?? null,
+          turno: corpo.turno_id,
+          nova: corpo.nova_conversa === true,
+        }),
+      );
+  });
+  return vistos;
+}
