@@ -160,3 +160,23 @@ def test_citacao_aberta_recusa_a_carga_sem_escrever(
     with pytest.raises(SystemExit, match="citação"):
         cli.main([*base, "--carregar"])
     assert enviados == []  # nada vai para o banco
+
+
+def test_altera_de_revogacao_vai_para_a_urn_principal(tmp_path: Path) -> None:
+    """Review do Lince no #175: com a revogação em linha própria, o ALTERA de revogação aponta
+    para a URN principal (revogada), não para a redação anterior encerrada."""
+    html = HTML.replace(
+        "<p>Parágrafo único. Parágrafo único do artigo 6º-A.</p>".encode("cp1252"),
+        "<p>§ 1º A. (Incluído pela Lei nº 12.469, de 2011)</p>"
+        "<p>§ 1º (Revogado pela Lei nº 15.270, de 2025)</p>".encode("cp1252"),
+    )
+    (tmp_path / "l9250.htm").write_bytes(html)
+    (tmp_path / "L15270.htm").write_bytes(HTML_15270)
+    leis, _ = ler_pasta(tmp_path, CFG)
+    nos, rels = grafo(leis)
+    principal = "urn:lex:br:federal:lei:1995-12-26;9250!art6-A_par1"
+    d = next(n.props for n in nos if n.props.get("id") == principal)
+    assert (d["situacao"], d["ano_fim"]) == ("revogado", 2025)
+    altera = [(r.para[1], r.props["tipo"]) for r in rels if r.tipo == "ALTERA"]
+    assert (principal, "revogacao") in altera
+    assert (f"{principal}@redacao1", "revogacao") not in altera

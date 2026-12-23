@@ -291,8 +291,8 @@ def test_redacoes_nao_riscadas_vale_a_de_anotacao_mais_recente() -> None:
         "h) Versão da lei de conversão. (Incluído pela Lei nº 12.469, de 2011)",
         "h) Versão com vide. (Incluído pela Lei nº 12.469, de 2011) (Vide Medida Provisória nº 644, de 2014)",
         "h) Versão atual. (Redação dada pela Lei nº 13.149, de 2015)",
-        "i) MP. (Incluído pela Medida Provisória nº 563, de 2012)",
         "i) Lei de conversão, mesmo ano. (Incluído pela Lei nº 12.715, de 2012)",
+        "i) MP depois no texto. (Incluído pela Medida Provisória nº 563, de 2012)",
     )  # fmt: skip
     ds = {d.urn.split("!")[1]: d for d in dispositivos(html, URN, ROTULO)}
     h = ds["art4_cpt_inc3_ali8"]
@@ -301,7 +301,7 @@ def test_redacoes_nao_riscadas_vale_a_de_anotacao_mais_recente() -> None:
     anteriores = [ds[f"art4_cpt_inc3_ali8@redacao{n}"] for n in (1, 2)]
     assert all(a.situacao == "redacao_anterior" for a in anteriores)
     assert anteriores[-1].ano_fim == 2015  # termina no ano da redação seguinte
-    i = ds["art4_cpt_inc3_ali9"]  # empate no ano: vale a que vem depois no texto
+    i = ds["art4_cpt_inc3_ali9"]  # mesmo ano: a lei de conversão vale sobre a MP, em qualquer ordem
     assert "Lei de conversão" in i.texto
     assert ds["art4_cpt_inc3_ali9@redacao1"].situacao == "redacao_anterior"
 
@@ -310,3 +310,63 @@ def test_redacoes_nao_riscadas_sem_ano_de_anotacao_continuam_abortando() -> None
     html = _rotulo_repetido("Art. 1º Caput.", "§ 1º Um texto.", "§ 1º Outro texto.")
     with pytest.raises(ColisaoDeRedacaoError):
         dispositivos(html, URN, ROTULO)
+
+
+def test_revogacao_em_linha_propria_prevalece_sobre_a_inclusao_anterior() -> None:
+    # caso exato do review do Lince no #175: dois parágrafos sem risco do mesmo rótulo
+    for revogacao in ("§ 1º (Revogado pela Lei nº 15.270, de 2025)", "§ 1º (Revogado)"):
+        html = _rotulo_repetido(
+            "Art. 1º Caput.", "§ 1º A. (Incluído pela Lei nº 12.469, de 2011)", revogacao
+        )
+        ds = {d.urn.split("!")[1]: d for d in dispositivos(html, URN, ROTULO)}
+        principal = ds["art1_par1"]
+        assert principal.situacao == "revogado", revogacao
+        assert any(a.tipo == "revogacao" for a in principal.anotacoes)  # o ALTERA vai nela
+        assert ds["art1_par1@redacao1"].situacao == "redacao_anterior"
+    ds = {d.urn.split("!")[1]: d for d in dispositivos(_rotulo_repetido(
+        "Art. 1º Caput.", "§ 1º (Revogado pela Lei nº 15.270, de 2025)",
+        "§ 1º A. (Incluído pela Lei nº 12.469, de 2011)",  # ordem inversa no texto: igual
+    ), URN, ROTULO)}  # fmt: skip
+    assert (ds["art1_par1"].situacao, ds["art1_par1"].ano_fim) == ("revogado", 2025)
+
+
+def test_reinclusao_comprovadamente_posterior_a_revogacao_vale() -> None:
+    html = _rotulo_repetido(
+        "Art. 1º Caput.", "§ 1º (Revogado pela Lei nº 13.000, de 2014)",
+        "§ 1º Reincluído. (Incluído pela Lei nº 14.754, de 2023)",
+    )  # fmt: skip
+    ds = {d.urn.split("!")[1]: d for d in dispositivos(html, URN, ROTULO)}
+    assert (ds["art1_par1"].situacao, ds["art1_par1"].ano_inicio) == ("vigente", 2024)
+    assert "Reincluído" in ds["art1_par1"].texto
+
+
+@pytest.mark.parametrize(
+    "paragrafos",
+    [
+        # revogação e redação no mesmo ano: não há como ordenar
+        (
+            "§ 1º (Revogado pela Lei nº 15.270, de 2025)",
+            "§ 1º B. (Redação dada pela Lei nº 15.271, de 2025)",
+        ),
+        # duas leis do mesmo ano, mesmo instrumento
+        (
+            "§ 1º A. (Redação dada pela Lei nº 15.270, de 2025)",
+            "§ 1º B. (Redação dada pela Lei nº 15.271, de 2025)",
+        ),
+    ],
+)
+def test_colisao_ambigua_aborta_com_o_rotulo(paragrafos: tuple[str, ...]) -> None:
+    with pytest.raises(ColisaoDeRedacaoError, match="art1_par1"):
+        dispositivos(_rotulo_repetido("Art. 1º Caput.", *paragrafos), URN, ROTULO)
+
+
+def test_vale_o_ano_mais_recente_da_linha() -> None:
+    # sugestão do Lince: inclusão de 2010 e nova redação de 2024 na MESMA linha vencem 2018
+    html = _rotulo_repetido(
+        "Art. 1º Caput.",
+        "§ 1º Duas anotações. (Incluído pela Lei nº 12.000, de 2010) (Redação dada pela Lei nº 14.000, de 2024)",
+        "§ 1º Uma anotação. (Redação dada pela Lei nº 13.500, de 2018)",
+    )  # fmt: skip
+    ds = {d.urn.split("!")[1]: d for d in dispositivos(html, URN, ROTULO)}
+    assert "Duas anotações" in ds["art1_par1"].texto
+    assert ds["art1_par1"].ano_inicio == 2025

@@ -128,7 +128,7 @@ vinculos:
 - verificacao: V14
   dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art6-A_par3
   url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm
-  justificativa: 'Exceções: lucros de resultados até 2025 com distribuição aprovada até 31/12/2025 (a ata).'
+  justificativa: 'Exceções do § 3º, I a III: resultados até 2025, distribuição aprovada até 31/12/2025 e paga nos termos originais do ato.'
 - verificacao: V15
   dispositivo: urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt
   url: https://www.planalto.gov.br/ccivil_03/leis/l9250.htm

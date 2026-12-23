@@ -44,7 +44,7 @@ _INC = re.compile(r"^([IVXLC]+)(?:-([A-Z])\b)?\s*[-\u2013\u2014]\s*(.*)$")
 _ALI = re.compile(r"^([a-z])\)\s*(.*)$")
 _ANOTACAO = re.compile(
     r"\((Reda[cç][aã]o dada|Inclu[ií]d[oa]|Acrescentad[oa]|Revogad[oa])\s+pel[ao]\s+"
-    r"(?:Lei|Medida Provis[oó]ria|Lei Complementar)[^)]*?n[ºo°.]*\s*([\d.]+)[^)]*?(\d{4})\)",
+    r"(?:Lei|(Medida Provis[oó]ria)|Lei Complementar)[^)]*?n[ºo°.]*\s*([\d.]+)[^)]*?(\d{4})\)",
     re.IGNORECASE,
 )
 _REVOGADO = re.compile(r"\(\s*Revogad[oa]\b([^)]*)\)", re.IGNORECASE)
@@ -80,6 +80,7 @@ class Anotacao:
     tipo: Literal["redacao", "inclusao", "revogacao"]
     lei_numero: str  # "15270"
     ano: int
+    medida_provisoria: bool = False  # a lei de conversão prevalece sobre a MP do mesmo ano
 
 
 @dataclass
@@ -123,7 +124,9 @@ def _anotacoes(texto: str) -> list[Anotacao]:
         tipo: Literal["redacao", "inclusao"] = (
             "redacao" if palavra.startswith("reda") else "inclusao"
         )
-        saida.append(Anotacao(tipo, m.group(2).replace(".", ""), int(m.group(3))))
+        saida.append(
+            Anotacao(tipo, m.group(3).replace(".", ""), int(m.group(4)), m.group(2) is not None)
+        )
     return saida
 
 
@@ -246,9 +249,58 @@ class ColisaoDeRedacaoError(ValueError):
 
 
 def _ano(v: _Bruto | None, tipos: tuple[str, ...]) -> int | None:
+    """O ano MAIS RECENTE das anotações do tipo (uma linha pode ter inclusão de 2010 e nova
+    redação de 2024: vale 2024)."""
     if v is None:
         return None
-    return next((a.ano for a in v.anotacoes if a.tipo in tipos and a.ano), None)
+    return max((a.ano for a in v.anotacoes if a.tipo in tipos and a.ano), default=None)
+
+
+def _revoga(v: _Bruto) -> bool:
+    return any(a.tipo == "revogacao" for a in v.anotacoes)
+
+
+def _so_mp(v: _Bruto, ano: int) -> bool:
+    """As anotações de redação/inclusão do ano são todas de medida provisória."""
+    doano = [a for a in v.anotacoes if a.tipo in ("redacao", "inclusao") and a.ano == ano]
+    return bool(doano) and all(a.medida_provisoria for a in doano)
+
+
+def _vigente_entre(atuais: list[_Bruto], frag: str) -> _Bruto:
+    """A redação que vale entre várias NÃO riscadas do mesmo rótulo (decisão do Maestro):
+
+    - a REVOGAÇÃO prevalece sobre redação anterior, qualquer que seja a ordem no texto; só
+      uma reinclusão comprovadamente posterior (ano maior que o da revogação) a supera.
+      Revogação sem ano não se ordena com segurança contra redação com ano: prevalece (a
+      leitura conservadora do ADR 0005: nunca vigente);
+    - sem revogação, vale a de anotação mais recente; no mesmo ano, a lei de conversão
+      prevalece sobre a medida provisória;
+    - o que sobra (mesmo ano e mesmo instrumento, revogação e redação no mesmo ano, nenhuma
+      com ano) é ambíguo: ``ColisaoDeRedacaoError`` com o rótulo, sem escolher.
+    """
+    revogacoes = [v for v in atuais if _revoga(v)]
+    redacoes = [v for v in atuais if not _revoga(v)]
+    ano_red = max((_ano(v, ("redacao", "inclusao")) or 0 for v in redacoes), default=0)
+    if revogacoes:
+        anos_rev = [_ano(v, ("revogacao",)) or 0 for v in revogacoes]
+        if len(revogacoes) > 1 or 0 in anos_rev or anos_rev[0] > ano_red:
+            if len(revogacoes) > 1 and len(set(anos_rev)) != len(anos_rev):
+                raise ColisaoDeRedacaoError(f"revogações ambíguas para {frag}")
+            return max(revogacoes, key=lambda v: _ano(v, ("revogacao",)) or 0)
+        if anos_rev[0] == ano_red:
+            raise ColisaoDeRedacaoError(f"revogação e redação no mesmo ano para {frag}")
+        # reinclusão comprovadamente posterior: decide entre as redações, abaixo
+    if not ano_red:
+        raise ColisaoDeRedacaoError(f"{len(atuais)} redações vigentes sem ano para {frag}")
+    ultimas = [v for v in redacoes if _ano(v, ("redacao", "inclusao")) == ano_red]
+    if len(ultimas) > 1:
+        leis = [v for v in ultimas if not _so_mp(v, ano_red)]
+        if len(leis) != 1:
+            raise ColisaoDeRedacaoError(
+                f"{len(ultimas)} redações vigentes de {ano_red} para {frag}"
+            )
+        return leis[0]
+    return ultimas[0]
 
 
 def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispositivo]:
@@ -260,10 +312,9 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
 
     O texto compilado às vezes deixa SEM riscar redações já substituídas (Lei nº 9.250/1995:
     a alínea incluída por medida provisória e a da lei de conversão, ambas sem risco). Com mais
-    de uma redação não riscada do mesmo rótulo, vale a de anotação mais recente, com
-    desempate pela ordem no texto (a lei de conversão vem depois da medida provisória). As
-    outras viram redação anterior. Se a vencedora não tem ano de anotação, não há como
-    decidir: ``ColisaoDeRedacaoError`` (nada é gravado).
+    de uma redação não riscada do mesmo rótulo, ``_vigente_entre`` decide (a revogação
+    prevalece; senão, a anotação mais recente) ou levanta ``ColisaoDeRedacaoError`` com o
+    rótulo, sem escolher. As outras viram redação anterior.
     """
     por_frag: dict[str, list[_Bruto]] = {}
     for b in _brutos(_fora_das_citacoes(_paragrafos(html)), rotulo_lei):
@@ -273,9 +324,7 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
         urn = f"{urn_lei}!{frag}"
         atuais = [v for v in versoes if not v.riscado]
         if len(atuais) > 1:
-            vigente = max(atuais, key=lambda v: (_ano(v, ("redacao", "inclusao")) or 0, v.ordem))
-            if not _ano(vigente, ("redacao", "inclusao")):
-                raise ColisaoDeRedacaoError(f"{len(atuais)} redações vigentes para {frag}")
+            vigente = _vigente_entre(atuais, frag)
             ordenadas = [v for v in versoes if v is not vigente] + [vigente]
         else:
             ordenadas = [v for v in versoes if v.riscado] + atuais

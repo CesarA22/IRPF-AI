@@ -23,9 +23,16 @@ por decisão do Maestro (opção A), o HTML é salvo no navegador em
    `redacao_anterior` (`<urn>@redacao<n>`); riscado sem nova redação, ou com "(Revogado…)"
    mesmo sem número ou ano, é `revogado`. O compilado às vezes deixa SEM riscar redações já
    substituídas: na Lei nº 9.250/1995, 7 rótulos têm duas ou três redações não riscadas (a
-   alínea da medida provisória e a da lei de conversão, por exemplo). Revisão de 2026-12-23:
-   com mais de uma redação não riscada, vale a de anotação mais recente, com desempate pela
-   ordem no texto (a lei de conversão vem depois da MP). As demais são `redacao_anterior`. Cada versão começa no ano seguinte à própria anotação
+   alínea da medida provisória e a da lei de conversão, por exemplo). Revisão de 2026-12-23
+   (decisão do Maestro), com mais de uma redação não riscada do mesmo rótulo:
+   - a REVOGAÇÃO prevalece sobre redação anterior, qualquer que seja a ordem no texto; só uma
+     reinclusão comprovadamente posterior (ano maior que o da revogação) a supera. Revogação
+     sem ano prevalece (nunca vigente);
+   - sem revogação, vale a de anotação mais recente (o ano mais recente das anotações da
+     linha); no mesmo ano, a lei de conversão prevalece sobre a medida provisória;
+   - o resto é ambíguo e ABORTA com o rótulo no erro, sem escolher: revogação e redação no
+     mesmo ano, duas redações do mesmo ano e instrumento, nenhuma com ano.
+   As demais viram `redacao_anterior`, e o `ALTERA` de revogação vai para a URN principal. Cada versão começa no ano seguinte à própria anotação
    e termina no ano da redação seguinte (ou da sua revogação). Ordinal em tag separada
    (`6<sup>o</sup>-A`) é normalizado antes do reconhecimento.
 4. **Vigência em ano-calendário pela anterioridade do IR:** a regra incluída ou com nova redação
