@@ -228,7 +228,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     em.add_argument("--carregar", action="store_true", help="vetoriza e grava no --env")
     em.add_argument("--pergunta", default=None, help="pergunta do teste da rota vetorial")
-    em.add_argument("--lote", type=int, default=None, help="nós por plano de gravação")
+    em.add_argument("--lote", type=_positivo, default=None, help="nós por plano de gravação")
 
     rl = sub.add_parser(
         "relatorio", parents=[comum], help="relatório de qualidade (markdown) do grafo do --env"
@@ -473,6 +473,7 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
     tokens e o custo, SEM chamar o provedor. Com ``--carregar``: vetoriza tudo, grava em lotes
     e testa a rota vetorial com uma pergunta."""
     from irpf_ai.core.security import pseudonimizar_texto
+    from irpf_ai.llm.errors import LLMError
     from irpf_ai.llm.gateway import get_gateway
     from irpf_ai.llm.usage import estimate_cost
     from irpf_ai.pipelines import embeddings
@@ -480,6 +481,11 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
     if args.carregar and args.env == "production":
         raise SystemExit("production não recebe carga direta: só a promovida pelo Farol")
     settings = get_settings()
+    if settings.app_env != args.env:  # a chave e o modelo são do ambiente das variáveis
+        raise SystemExit(
+            f"variáveis de {settings.app_env!r}, destino {args.env!r}: rode com"
+            f" `railway run -e {args.env}`"
+        )
     modelo = settings.openai_embedding_model
     if not modelo or settings.pseudonimo_key is None:
         raise SystemExit("OPENAI_EMBEDDING_MODEL/PSEUDONIMO_KEY ausentes: rode com `railway run`")
@@ -491,9 +497,16 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
 
     leitura = executar_no_railway(embeddings.plano_leitura(args.env), args.env)
     registros = leitura.get("resultados", leitura)
-    lista, contagem = embeddings.pendentes(
-        registros, modelo=modelo, dimensoes=dimensoes, pseudonimizar=pseudo
-    )
+    try:
+        embeddings.conferir_indices(registros.get("indices", []), dimensoes)
+        lista, contagem = embeddings.pendentes(
+            registros, modelo=modelo, dimensoes=dimensoes, pseudonimizar=pseudo
+        )
+        pergunta_texto = embeddings.pergunta_segura(
+            args.pergunta or embeddings.PERGUNTA_PADRAO, pseudo
+        )
+    except (embeddings.IndiceError, embeddings.TextoComCpfError) as e:
+        raise SystemExit(f"embeddings não rodou: {e}") from None
     tokens = sum(max(1, len(p.texto) // 4) for p in lista)
     saida: dict[str, Any] = {
         "modelo": modelo, "dimensoes": dimensoes, "por_label": contagem,
@@ -503,7 +516,6 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
     }  # fmt: skip
     if not args.carregar:
         return saida
-    pergunta_texto = pseudo(args.pergunta or embeddings.PERGUNTA_PADRAO)
 
     async def rodar() -> tuple[Any, dict[str, Any], Any]:
         gateway = get_gateway(settings)
@@ -514,7 +526,17 @@ def _etapa_embeddings(args: argparse.Namespace) -> dict[str, Any]:
         finally:
             await gateway.aclose()
 
-    pares, uso, pergunta = asyncio.run(rodar())
+    try:
+        pares, uso, pergunta = asyncio.run(rodar())
+    except embeddings.DimensaoError as e:
+        raise SystemExit(
+            f"embeddings não rodou: dimensão inesperada (lote {e.lote}, esperado {e.esperado},"
+            f" recebido {list(e.recebido)}); nada gravado"
+        ) from None
+    except LLMError as e:  # sem encadear: o erro do SDK pode repetir o texto enviado
+        raise SystemExit(
+            f"embeddings não rodou: falha do provedor ({type(e).__name__}); nada gravado"
+        ) from None
     planos = embeddings.planos_gravacao(
         pares, ambiente=args.env, modelo=modelo, dimensoes=dimensoes,
         lote=args.lote or embeddings.LOTE,

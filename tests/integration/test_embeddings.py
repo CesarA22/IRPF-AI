@@ -114,3 +114,26 @@ async def test_chave_ausente_aborta_o_lote_sem_gravar(
         "MATCH (n:Trecho) WHERE n.embedding IS NOT NULL RETURN count(n) AS n"
     )
     assert registros[0]["n"] == 0
+
+
+async def test_indice_de_outra_dimensao_aborta_e_preserva_os_vetores(
+    neo4j_exclusivo: Neo4jConn, grafo: tuple[GraphClient, Any]
+) -> None:
+    """Revisão do Lince (#195, item 4): a configuração local com outra dimensão que a do
+    índice do destino aborta na leitura, antes do provedor; os vetores e hashes ficam."""
+    _, driver = grafo
+    await _rodada(neo4j_exclusivo, FakeLLMGateway(embedding_dimensions=DIM))
+    antes, _, _ = driver.execute_query(
+        "MATCH (n:Trecho) RETURN n.id AS id, n.embedding_hash AS h, size(n.embedding) AS d ORDER BY id"
+    )
+    leitura = _executar(neo4j_exclusivo, emb.plano_leitura("test"))["resultados"]
+    emb.conferir_indices(leitura["indices"], DIM)  # a configuração certa passa
+    gateway = FakeLLMGateway(embedding_dimensions=DIM // 2)
+    with pytest.raises(emb.IndiceError):
+        emb.conferir_indices(leitura["indices"], DIM // 2)
+    assert gateway.calls == []
+    depois, _, _ = driver.execute_query(
+        "MATCH (n:Trecho) RETURN n.id AS id, n.embedding_hash AS h, size(n.embedding) AS d ORDER BY id"
+    )
+    assert [dict(r) for r in depois] == [dict(r) for r in antes]
+    assert {r["d"] for r in depois} == {DIM}

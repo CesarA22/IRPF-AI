@@ -43,6 +43,7 @@ from irpf_ai.core.logging import get_logger
 from irpf_ai.llm.cache import LLMCache, RedisLLMCache, cache_key
 from irpf_ai.llm.errors import (
     LLMConfigError,
+    LLMEmbeddingDimensionError,
     LLMError,
     LLMQuotaError,
     LLMRateLimitError,
@@ -345,7 +346,7 @@ class OpenAIGateway:
         ]
         use_cache = cache and self._cache is not None
 
-        async def run_batch(batch: list[str]) -> list[list[float]]:
+        async def run_batch(numero: int, batch: list[str]) -> list[list[float]]:
             async def call(limit_s: float) -> CreateEmbeddingResponse:
                 return await self._client.embeddings.create(
                     model=model, input=batch, dimensions=dimensions, timeout=limit_s
@@ -365,8 +366,14 @@ class OpenAIGateway:
             if [d.index for d in data] != list(range(len(batch))) or any(
                 len(d.embedding) != dimensions for d in data
             ):
-                msg = "embeddings com índices, quantidade ou dimensão inesperados"
-                raise LLMSchemaError(msg)
+                # Marca ANTES de levantar: nenhum lote da fila sai depois deste (critério da
+                # #10). O erro leva só o lote e as dimensões, nunca texto.
+                run.aborted = True
+                raise LLMEmbeddingDimensionError(
+                    lote=numero,
+                    esperado=dimensions,
+                    recebido=tuple(sorted({len(d.embedding) for d in data})),
+                )
             return [_as_float32(d.embedding) for d in data]
 
         async def operation() -> tuple[tuple[list[list[float]], dict[str, bytes]], bool]:
@@ -382,7 +389,9 @@ class OpenAIGateway:
             unique = list(pending)
             size = self._settings.llm_embedding_batch_size
             batches = [unique[i : i + size] for i in range(0, len(unique), size)]
-            results = await _gather_or_cancel([run_batch(b) for b in batches])
+            results = await _gather_or_cancel(
+                [run_batch(n, b) for n, b in enumerate(batches, start=1)]
+            )
             new_entries: dict[str, bytes] = {}
             for batch, batch_vectors in zip(batches, results, strict=True):
                 for text, vector in zip(batch, batch_vectors, strict=True):
