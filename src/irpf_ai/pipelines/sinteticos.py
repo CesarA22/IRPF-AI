@@ -36,7 +36,7 @@ from irpf_ai.pipelines.carga import (
 SPEC_PADRAO = Path("data/seed/sinteticos/dossies.yaml")
 GABARITO_PADRAO = Path("data/seed/sinteticos/gabarito.yaml")
 CONTROLE = "contribuinte-sintetico"
-VERSAO_GERADOR = "2"
+VERSAO_GERADOR = "3"  # 3: saldos de documento na abertura (V09), base e controle
 # Ids sintéticos estáveis: não colidem com dossiês reais e não dependem da PSEUDONIMO_KEY,
 # que é diferente em cada ambiente (e pode ser rotacionada).
 PREFIXO = "SINT-"
@@ -60,9 +60,14 @@ class DocSpec(_Modelo):
     # Supressão fora do gabarito MEDIDO (vai para "outros", sem verificação): quando nenhuma
     # verificação aponta o alvo e a causa já é medida em outro lugar (integridade do gabarito).
     medido: bool = True
+    # O documento traz o saldo de 31/12 do ano anterior IGUAL ao declarado, na base de custo:
+    # controle de precisão da V09 (não pode virar achado).
+    saldo_inicial: bool = False
 
     @model_validator(mode="after")
     def _suprimido_tem_gabarito(self) -> DocSpec:
+        if self.saldo_inicial and self.suprimido:
+            raise ValueError(f"{self.tipo}: documento suprimido não traz saldo inicial")
         if self.suprimido and not self.nota:
             raise ValueError(f"{self.tipo}: documento suprimido precisa de nota")
         if self.suprimido and self.medido and not self.verificacao:
@@ -133,7 +138,12 @@ class FatoSpec(_Modelo):
 
 
 class DivergenciaSpec(_Modelo):
-    tipo: Literal["valor", "titularidade", "periodo"]
+    """``valor``: o saldo inicial do documento (31/12 do ano anterior) difere do declarado;
+    ``saldo_ausente``: o documento traz saldo inicial e o item não tem saldo na declaração
+    anterior. Os dois são da V09; com ``base_documento = 'mercado'`` o saldo não se compara
+    com o custo declarado e o esperado é ``inconclusivo``, nunca divergência."""
+
+    tipo: Literal["valor", "saldo_ausente", "titularidade", "periodo"]
     item: str
     documento: str
     verificacao: str
@@ -141,14 +151,21 @@ class DivergenciaSpec(_Modelo):
     valor_documento: float | None = None
     em_nome_de: str | None = None
     ano_documento: int | None = None
+    base_documento: Literal["custo", "mercado"] = "custo"
 
     @model_validator(mode="after")
     def _campo_do_tipo(self) -> DivergenciaSpec:
-        exigido = {"valor": self.valor_documento, "titularidade": self.em_nome_de}.get(
-            self.tipo, self.ano_documento
-        )
+        exigido = {
+            "valor": self.valor_documento,
+            "saldo_ausente": self.valor_documento,
+            "titularidade": self.em_nome_de,
+        }.get(self.tipo, self.ano_documento)
         if exigido is None:
             raise ValueError(f"divergência de {self.tipo} em {self.item} sem o valor alterado")
+        if self.tipo in ("valor", "saldo_ausente") and self.verificacao != "V09":
+            raise ValueError(f"divergência de saldo em {self.item} é da V09")
+        if self.base_documento != "custo" and self.tipo != "valor":
+            raise ValueError(f"base_documento só vale para divergência de valor ({self.item})")
         return self
 
 
@@ -245,13 +262,13 @@ def versao_carga(spec: Spec) -> str:
     return "sint-" + hashlib.sha256(f"{VERSAO_GERADOR}|{conteudo}".encode()).hexdigest()[:12]
 
 
-def _saldo_no(sid: str, data: str, valor: float, fonte: str) -> No:
+def _saldo_no(sid: str, data: str, valor: float, fonte: str, base: str = "custo") -> No:
     props = {
         "id": sid,
         "data": data,
         "valor": valor,
         "moeda": "BRL",
-        "base": "custo",
+        "base": base,
         "fonte_dado": fonte,
     }
     return No("Saldo", sid, props)
@@ -415,7 +432,23 @@ class _Gerador:
             if h:
                 criados[doc.tipo] = h
                 self.rels.append(Rel("REFERE_SE_A", ("Documento", h), ref))
+            if h and doc.saldo_inicial:  # controle da V09: o documento confere com o declarado
+                if self.ac - 1 not in it.saldos:
+                    raise ValueError(
+                        f"{item_id}: saldo_inicial sem saldo declarado em {self.ac - 1}"
+                    )
+                self.saldo_documento(item_id, doc.tipo, h, it.saldos[self.ac - 1], "custo")
         return criados
+
+    def saldo_documento(self, item_id: str, tipo: str, h: str, valor: float, base: str) -> None:
+        """Saldo de 31/12 do ano anterior lido do documento (o saldo inicial da V09)."""
+        data = f"{self.ac - 1}-12-31"
+        sid = f"{item_id}/saldo/{data}/documento/{tipo}"
+        self.nos.append(_saldo_no(sid, data, valor, "documento", base))
+        self.rels.append(Rel("TEM_SALDO", ("ItemPatrimonial", item_id), ("Saldo", sid)))
+        self.rels.append(
+            Rel("EXTRAIDO_DE", ("Saldo", sid), ("Documento", h), {"pagina": 1, "confianca": 1.0})
+        )
 
     def fato(self, d: DossieSpec, f: FatoSpec) -> None:
         fid = f"{_did(d)}/fato/{f.chave}"
@@ -457,24 +490,29 @@ class _Gerador:
             "documento": f"Documento:{h}",
             "nota": v.nota,
         }
-        if v.tipo == "valor":
-            sid = f"{item_id}/saldo/{self.ac}-12-31/documento"
-            self.nos.append(
-                _saldo_no(sid, f"{self.ac}-12-31", v.valor_documento or 0.0, "documento")
-            )
-            self.rels.append(Rel("TEM_SALDO", ("ItemPatrimonial", item_id), ("Saldo", sid)))
-            self.rels.append(
-                Rel(
-                    "EXTRAIDO_DE", ("Saldo", sid), ("Documento", h), {"pagina": 1, "confianca": 1.0}
+        if v.tipo in ("valor", "saldo_ausente"):  # V09: saldo inicial contra a declaração anterior
+            item = next(i for i in d.itens if i.chave == v.item)
+            abertura = self.ac - 1
+            if (v.tipo == "valor") != (abertura in item.saldos):
+                raise ValueError(
+                    f"{item_id}: {v.tipo} exige o item {'com' if v.tipo == 'valor' else 'sem'}"
+                    f" saldo declarado em {abertura}"
                 )
-            )
-            declarado = next(i.saldos[self.ac] for i in d.itens if i.chave == v.item)
-            registro |= {"declarado": declarado, "no_documento": v.valor_documento}
+            self.saldo_documento(item_id, v.documento, h, v.valor_documento or 0.0,
+                                 v.base_documento)  # fmt: skip
+            registro |= {
+                "situacao": "divergente" if v.base_documento == "custo" else "inconclusivo",
+                "data": f"{abertura}-12-31",
+                "declarado": item.saldos.get(abertura, 0.0),
+                "no_documento": v.valor_documento,
+                "base_documento": v.base_documento,
+            }
         elif v.tipo == "titularidade":
             # Pela chave da especificação: o HMAC depende da chave do ambiente.
-            registro["em_nome_de"] = v.em_nome_de
+            registro |= {"situacao": "divergente", "em_nome_de": v.em_nome_de}
         else:
-            registro |= {"ano_esperado": self.ac, "ano_no_documento": v.ano_documento}
+            registro |= {"situacao": "divergente", "ano_esperado": self.ac,
+                         "ano_no_documento": v.ano_documento}  # fmt: skip
         self.divergencias.append(registro)
 
 

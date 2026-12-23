@@ -74,15 +74,19 @@ def test_cobre_o_que_a_demo_e_o_verificador_precisam(gerado: Gerado) -> None:
     assert len({i["id"] for i in itens} - com_doc) >= 3
     gab = gerado.gabarito
     assert len(gab["supressoes"]) >= 8
-    assert {d["tipo"] for d in gab["divergencias"]} == {"valor", "titularidade", "periodo"}
+    assert {d["tipo"] for d in gab["divergencias"]} == {
+        "valor", "saldo_ausente", "titularidade", "periodo"
+    }  # fmt: skip
     assert all(s["verificacao"] and s["nota"] for s in gab["supressoes"])
 
 
 def test_contrato_das_propriedades_lidas_pelo_sinapse(gerado: Gerado) -> None:
     for s in _nos(gerado, "Saldo"):
         assert re.fullmatch(r"\d{4}-12-31", str(s["data"]))
-        assert (s["moeda"], s["base"]) == ("BRL", "custo")
+        assert s["moeda"] == "BRL"
         assert s["fonte_dado"] in {"declaracao", "documento"}
+        # a declaração é sempre a custo; o documento pode estar a mercado (custódia, V09)
+        assert s["base"] == "custo" or (s["fonte_dado"], s["base"]) == ("documento", "mercado")
         assert isinstance(s["valor"], float)
     for i in _nos(gerado, "ItemPatrimonial"):
         assert re.fullmatch(r"[A-Z]{2}", str(i["pais"]))
@@ -254,3 +258,34 @@ def test_v02_e_medida_so_sobre_itens_e_a_supressao_fora_do_gabarito_medido(
     fora = next(o for o in gab["outros"] if o["alvo"].endswith("/lucros-cayman"))
     assert (fora["verificacao"], fora["medido"]) == (None, False)
     assert fora["nota"].startswith("sem verificação de fato que confronte as demonstrações")
+
+
+def test_casos_da_v09_na_abertura_e_controle_que_confere(gerado: Gerado) -> None:
+    """V09 (#132): saldo inicial do documento (31/12 do ano anterior) contra a declaração anterior."""
+    abertura = f"{gerado.gabarito['ano_calendario'] - 1}-12-31"
+    casos = {
+        (c["dossie"], c["tipo"]): c for c in gerado.gabarito["divergencias"]
+        if c["verificacao"] == "V09"
+    }  # fmt: skip
+    assert {k: (c["situacao"], c["base_documento"]) for k, c in casos.items()} == {
+        ("SINT-CT-001", "valor"): ("divergente", "custo"),
+        ("SINT-CT-004", "saldo_ausente"): ("divergente", "custo"),
+        ("SINT-CT-008", "valor"): ("inconclusivo", "mercado"),  # base diferente: nunca diverge
+    }
+    assert all(c["data"] == abertura for c in casos.values())
+    assert casos[("SINT-CT-004", "saldo_ausente")]["declarado"] == 0.0
+    saldos = _nos(gerado, "Saldo")
+    documento = {str(s["id"]): s for s in saldos if s["fonte_dado"] == "documento"}
+    assert all(str(s["data"]) == abertura for s in documento.values())
+    # o controle do CT-005: o informe confere com a declaração anterior, na mesma base
+    controle = documento[
+        "SINT-CT-005/conta-aurora-e/saldo/2025-12-31/documento/TD-INFORME-FINANCEIRO"
+    ]
+    declarado = next(
+        s for s in saldos if s["id"] == "SINT-CT-005/conta-aurora-e/saldo/2025-12-31/declaracao"
+    )
+    assert (controle["valor"], controle["base"]) == (declarado["valor"], "custo")
+    # o item do saldo ausente não tem saldo declarado na abertura
+    assert not any(
+        s["id"] == "SINT-CT-004/conta-aurora-d/saldo/2025-12-31/declaracao" for s in saldos
+    )

@@ -90,7 +90,7 @@ dossies:
         documentos:
           - {tipo: TD-INSTRUMENTO-DOACAO, suprimido: true, verificacao: V06, nota: "doação ao filho sem instrumento nem ITCMD"}
     divergencias:
-      - {tipo: valor, item: conta-aurora, documento: TD-INFORME-FINANCEIRO, valor_documento: 81234.56, verificacao: V09, nota: "saldo do informe difere do declarado"}
+      - {tipo: valor, item: conta-aurora, documento: TD-INFORME-FINANCEIRO, valor_documento: 81234.56, verificacao: V09, nota: "saldo inicial do informe difere da situação em 31/12 na declaração anterior"}
 
   # Investidora com ativos no exterior em duas jurisdições.
   - id: CT-002
@@ -191,17 +191,20 @@ dossies:
         pais: PT
         saldos: {2025: 1450000.00, 2026: 1450000.00}
         documentos: [TD-ESCRITURA]
+      # Sem saldo em 2025: a conta ficou fora da declaração anterior (caso da V09).
       - chave: conta-aurora-d
         tipo: TI-CONTA-APLICACAO
         identificador: "Conta corrente no Banco Aurora"
         pais: BR
         mantido_em: aurora
-        saldos: {2025: 35200.00, 2026: 41980.00}
+        saldos: {2026: 41980.00}
         documentos: [TD-EXTRATO-BANCARIO]
     fatos:
       - {chave: alugueis-lisboa, natureza: rendimento_tributavel_pf_exterior, valor: 98400.00, documentos: [TD-COMPROVANTE-CARNE-LEAO]}
       - {chave: carne-leao, natureza: imposto_pago_darf, codigo: "0190", valor: 22150.00, periodo: "2026-11", data_pagamento: 2026-12-30, documentos: [TD-DARF]}
       - {chave: doacao-quotas, natureza: doacao_efetuada, valor: 150000.00, data_pagamento: 2026-04-10, contraparte: eduardo, documentos: [TD-INSTRUMENTO-DOACAO, TD-ITCMD-GARE]}
+    divergencias:
+      - {tipo: saldo_ausente, item: conta-aurora-d, documento: TD-EXTRATO-BANCARIO, valor_documento: 35200.00, verificacao: V09, nota: "extrato com saldo em 31/12 do ano anterior, conta fora da declaração anterior"}
 
   # Filho da CT-004: recebeu as quotas doadas.
   - id: CT-005
@@ -222,7 +225,8 @@ dossies:
         pais: BR
         mantido_em: aurora
         saldos: {2025: 8200.00, 2026: 12650.00}
-        documentos: [TD-INFORME-FINANCEIRO]
+        # controle da V09: o saldo inicial do informe confere com a declaração anterior
+        documentos: [{tipo: TD-INFORME-FINANCEIRO, saldo_inicial: true}]
       - chave: credito-austral
         tipo: TI-DIVIDA-FINANCIAMENTO
         identificador: "Crédito estudantil na Austral"
@@ -377,4 +381,4 @@ dossies:
           - {tipo: TD-DARF, suprimido: true, verificacao: V05, nota: "ganho de capital sem DARF 4600"}
       - {chave: dividendos-t, natureza: lucros_dividendos, valor: 9100.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
     divergencias:
-      - {tipo: valor, item: acoes-boreal-t, documento: TD-POSICAO-CUSTODIA, valor_documento: 201340.00, verificacao: V09, nota: "posição de custódia difere do declarado"}
+      - {tipo: valor, item: acoes-boreal-t, documento: TD-POSICAO-CUSTODIA, valor_documento: 201340.00, base_documento: mercado, verificacao: V09, nota: "posição de custódia a mercado: não se compara com o custo declarado"}
