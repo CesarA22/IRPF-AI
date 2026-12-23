@@ -16,7 +16,14 @@ import type {
   MensagemUsuario,
 } from "../src/lib/api/tipos.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
-import { comoNaApi, compartilhadoDeExemplo, conversaDeExemplo, conversasDeExemplo } from "./dados.ts";
+import {
+  comoNaApi,
+  compartilhadoDeExemplo,
+  compartilhadoHostil,
+  conversaDeExemplo,
+  conversasDeExemplo,
+  TOKEN_HOSTIL,
+} from "./dados.ts";
 import { criarPseudonimizador } from "./pseudonimo.ts";
 
 export const USUARIO_MOCK = "consultor";
@@ -270,7 +277,13 @@ export function criarHandlers({
     // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.
     http.get("*/v1/compartilhados/:token", ({ params }) => {
       const token = String(params.token);
-      const conversa = TOKEN_DO_LINK.test(token) ? compartilhadoDeExemplo(token, agora()) : null;
+      // O retrato hostil não existe na API: é o que o e2e usa para provar a barreira de CPF do web.
+      const conversa =
+        token === TOKEN_HOSTIL
+          ? compartilhadoHostil(agora())
+          : TOKEN_DO_LINK.test(token)
+            ? compartilhadoDeExemplo(token, agora())
+            : null;
       if (conversa === null) return erro(404, "compartilhamento_nao_encontrado", "Link não encontrado.");
       return HttpResponse.json(conversa, {
         headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" },

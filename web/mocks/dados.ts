@@ -26,6 +26,8 @@ export const ID_ERRO = "c3d2e5f4a6b7c8190a99b8a7f6e5d4c3";
 export const ID_COMPARTILHADA = "d4e3f6a5b7c8d92a1b0ac9b8a7f6e5d4";
 /** O token do link dela. Tem o formato da API (43 caracteres de base64 de URL) e nenhum segredo. */
 export const TOKEN_COMPARTILHADO = "link_publico_de_exemplo_somente_leitura_001";
+/** O token do retrato hostil (`compartilhadoHostil`), que não é de conversa nenhuma. */
+export const TOKEN_HOSTIL = "link_publico_hostil_com_cpf_no_markdown_001";
 
 interface Semente {
   id: string;
@@ -643,5 +645,54 @@ export function compartilhadoDeExemplo(token: string, agora: Date): Compartilhad
             citacoes: mensagem.citacoes.map(citacaoPublica),
           },
     ),
+  };
+}
+
+/** CPF de teste: válido pelos dígitos verificadores e de ninguém. */
+export const CPF_DE_TESTE = "529.982.247-25";
+/** Um pseudônimo de CPF com a forma do que a API gera. Não sai de CPF nenhum. */
+export const PSEUDONIMO_DE_TESTE = `<cpf:${"9f2c".repeat(16)}>`;
+
+/**
+ * Um retrato que a API NÃO deveria entregar: o CPF de teste e um pseudônimo de CPF escritos de
+ * modo que só aparecem depois de o markdown ser interpretado (pontuação escapada, entidade,
+ * negrito no meio). Existe para o e2e provar, no build de verdade, que a página pública não os
+ * mostra mesmo assim. Não pertence a nenhuma conversa da lista.
+ */
+export function compartilhadoHostil(agora: Date): Compartilhado {
+  const [a, b, c, d] = CPF_DE_TESTE.split(/[.-]/);
+  const miolo = PSEUDONIMO_DE_TESTE.slice(1, -1);
+  const instante = new Date(agora.getTime() - DIA).toISOString();
+  return {
+    titulo: "Titulares do dossiê CT-001",
+    compartilhado_em: instante,
+    mensagens: [
+      {
+        papel: "user",
+        conteudo: "Pergunta sobre titulares, dossiê",
+        resumida: true,
+        criada_em: instante,
+        citacoes: [],
+      },
+      {
+        papel: "assistant",
+        conteudo: [
+          `- Titular com a pontuação escapada: ${a}\\.${b}\\.${c}\\-${d}.`,
+          `- Titular com entidades: ${a}&period;${b}&period;${c}&#45;${d}.`,
+          `- Titular com negrito no meio: **${a}**.${b}.${c}-${d}.`,
+          `- Titular com o pseudônimo: &lt;${miolo}&gt;.`,
+          "",
+          "**Titulares do dossiê**",
+          "",
+          "| Dossiê | Documento |",
+          "|---|---|",
+          `| CT-001 | ${a}\\.${b}\\.${c}\\-${d} |`,
+          `| CT-002 | \\<${miolo}\\> |`,
+        ].join("\n"),
+        resumida: false,
+        criada_em: instante,
+        citacoes: [{ ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null }],
+      },
+    ],
   };
 }
