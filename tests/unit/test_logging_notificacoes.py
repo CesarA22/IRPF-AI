@@ -44,7 +44,7 @@ def _evento_json(out: str) -> dict[str, Any]:
 def test_notificacao_vira_evento_com_os_campos_seguros_em_json(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
     posicao = {"line": 1, "column": 20, "offset": 19}
 
     _logar(NotificationPrinter(_notificacao(posicao=posicao), CONSULTA, one_line=True))
@@ -53,7 +53,7 @@ def test_notificacao_vira_evento_com_os_campos_seguros_em_json(
     evento = _evento_json(out)
     assert evento["event"] == "neo4j_notificacao"
     assert evento["logger"] == "neo4j.notifications"
-    assert evento["level"] == "warning"
+    assert evento["level"] == "debug"  # nome inexistente sai em DEBUG
     assert evento["neo4j_gql_status"] == "01N52"
     assert "`naoexiste` does not exist" in evento["neo4j_descricao"]
     assert (evento["neo4j_severidade"], evento["neo4j_classificacao"]) == (
@@ -70,7 +70,7 @@ def test_notificacao_vira_evento_com_os_campos_seguros_em_json(
 def test_notificacao_no_console_tem_os_campos_e_nao_a_consulta(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    configure_logging(level="INFO", json_logs=False)
+    configure_logging(level="DEBUG", json_logs=False)
 
     _logar(NotificationPrinter(_notificacao(), CONSULTA, one_line=False))
 
@@ -85,7 +85,7 @@ def test_notificacao_no_console_tem_os_campos_e_nao_a_consulta(
 def test_sem_posicao_os_campos_de_posicao_ficam_de_fora(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
 
     _logar(NotificationPrinter(_notificacao(), CONSULTA))
 
@@ -95,7 +95,7 @@ def test_sem_posicao_os_campos_de_posicao_ficam_de_fora(
 
 
 def test_descricao_passa_pela_mascara_e_tem_limite(capsys: pytest.CaptureFixture[str]) -> None:
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
     descricao = f"warn: algo com {CPF} " + "x" * 2000
 
     _logar(NotificationPrinter(_notificacao(descricao=descricao), CONSULTA))
@@ -111,7 +111,7 @@ def test_cpf_na_borda_do_limite_e_mascarado_antes_do_corte(
 ) -> None:
     """Revisão do Lince no #160: 487 letras, espaço e o CPF atravessando os 500 caracteres.
     Cortar antes de mascarar deixava os 12 primeiros caracteres do CPF em claro."""
-    configure_logging(level="INFO", json_logs=json_logs)
+    configure_logging(level="DEBUG", json_logs=json_logs)
     descricao = "x" * 487 + " " + CPF + " fim"
 
     _logar(NotificationPrinter(_notificacao(descricao=descricao), CONSULTA))
@@ -127,7 +127,7 @@ def test_status_fora_da_lista_fechada_sai_sem_descricao(
     capsys: pytest.CaptureFixture[str], json_logs: bool
 ) -> None:
     """03N90 (produto cartesiano) traz o padrão da consulta, com literais, na descrição."""
-    configure_logging(level="INFO", json_logs=json_logs)
+    configure_logging(level="DEBUG", json_logs=json_logs)
     descricao = f"info: cartesian product. The disconnected patterns `(n {{k: '{LITERAL}'}})` ..."
 
     _logar(NotificationPrinter(_notificacao(status="03N90", descricao=descricao), CONSULTA))
@@ -155,7 +155,7 @@ def test_argumento_desconhecido_no_logger_de_notificacoes_nao_vira_texto(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Se o driver mudar o objeto, sai o evento sem campos, nunca o str() dele."""
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
 
     _logar(_Desconhecido())
 
@@ -165,7 +165,7 @@ def test_argumento_desconhecido_no_logger_de_notificacoes_nao_vira_texto(
 
 
 def test_outros_loggers_seguem_a_regra_geral(capsys: pytest.CaptureFixture[str]) -> None:
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
 
     _logar(NotificationPrinter(_notificacao(), CONSULTA), logger="outro.modulo")
 
@@ -180,9 +180,45 @@ def test_campo_neo4j_de_outro_logger_nao_entra_no_evento(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Os campos só saem do tratamento dedicado: um `extra` de outro logger não os injeta."""
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)
 
     logging.getLogger("outro.modulo").warning("x", extra={"neo4j_descricao": LITERAL})
 
     out = capsys.readouterr().out
     assert LITERAL not in out
+
+
+# ------------------------------------- nome inexistente só em DEBUG (ruído em staging)
+
+
+@pytest.mark.parametrize("status", ["01N50", "01N51", "01N52"])
+@pytest.mark.parametrize("json_logs", [True, False])
+def test_nome_inexistente_nao_sai_fora_de_debug(
+    capsys: pytest.CaptureFixture[str], status: str, json_logs: bool
+) -> None:
+    """As consultas leem de propósito o que pode ainda não existir num ambiente (ex.: o
+    Apontamento antes da primeira rodada): cada leitura dava um aviso. Em INFO, nada sai."""
+    configure_logging(level="INFO", json_logs=json_logs)
+
+    _logar(NotificationPrinter(_notificacao(status=status), CONSULTA))
+
+    assert "neo4j_notificacao" not in capsys.readouterr().out
+
+
+def test_nome_inexistente_sai_em_debug_com_os_campos(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="DEBUG", json_logs=True)
+
+    _logar(NotificationPrinter(_notificacao(status="01N51"), CONSULTA))
+
+    evento = _evento_json(capsys.readouterr().out)
+    assert (evento["level"], evento["neo4j_gql_status"]) == ("debug", "01N51")
+    assert "neo4j_descricao" in evento
+
+
+def test_outros_status_seguem_no_nivel_do_servidor(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", json_logs=True)
+
+    _logar(NotificationPrinter(_notificacao(status="03N90"), CONSULTA))
+
+    evento = _evento_json(capsys.readouterr().out)
+    assert (evento["level"], evento["neo4j_gql_status"]) == ("warning", "03N90")
