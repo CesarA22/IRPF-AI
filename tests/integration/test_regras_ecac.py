@@ -1,4 +1,4 @@
-"""V01 sobre o esperado do e-CAC (#132, ADR 0010), num Neo4j 5 real.
+"""V01 e V08 sobre o esperado do e-CAC (#132, ADR 0010), num Neo4j 5 real.
 
 O Grafo 1 vem do seed; o Grafo 2, dos SINT-CT do #11 mais as consultas sintéticas do e-CAC do
 #142, pelo mesmo parser e plano do Extrator. O gabarito (``gabarito_ecac.yaml``) diz o que cada
@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from pydantic import SecretStr
 
 from irpf_ai.checks.verificador.motor import rodar
 from irpf_ai.checks.verificador.regras.v01 import V01
+from irpf_ai.checks.verificador.regras.v08 import V08
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines import ecac_sinteticos as ecac
@@ -39,7 +41,7 @@ DOSSIES = sorted(
     ]
 )
 CHAVE = SecretStr("chave-de-teste-do-verificador-ecac-" + "e" * 32)
-REGRAS = {"V01": V01()}
+REGRAS = {"V01": V01(), "V08": V08()}
 
 
 def _executar(conn: Neo4jConn, plano: dict[str, Any]) -> None:
@@ -95,7 +97,7 @@ async def _achados(codigo: str, leitor: GraphClient) -> dict[tuple[str, str, str
     return saida
 
 
-@pytest.mark.parametrize("codigo", ["V01"])
+@pytest.mark.parametrize("codigo", ["V01", "V08"])
 async def test_regra_bate_com_o_gabarito_do_ecac_e_nada_mais(
     leitor: GraphClient, codigo: str
 ) -> None:
@@ -105,6 +107,38 @@ async def test_regra_bate_com_o_gabarito_do_ecac_e_nada_mais(
     achados = await _achados(codigo, leitor)
 
     assert set(achados) == esperado
+
+
+async def test_v08_compara_o_irrf_em_decimal_com_as_refs_dos_dois_lados(
+    leitor: GraphClient,
+) -> None:
+    caso = next(c for c in GABARITO["casos"]
+                if c["verificacao"] == "V08" and c.get("recebido"))  # fmt: skip
+    achado = (await _achados("V08", leitor))[(caso["dossie"], caso["alvo"], "divergente")]
+
+    [valor] = achado.valores
+    assert (valor.campo, str(valor.declarado), str(valor.no_documento)) == (
+        "irrf",
+        "34900.00",
+        "34100.00",
+    )
+    assert (valor.ref_declarado, valor.ref_documento) == (caso["alvo"], caso["recebido"])
+    assert caso["documento"] in achado.documentos
+    assert "R$ 34.900,00" in achado.explicacao
+
+
+async def test_v08_informe_de_fonte_fora_do_relatorio_cita_o_informe(
+    leitor: GraphClient,
+) -> None:
+    caso = next(c for c in GABARITO["casos"]
+                if c["verificacao"] == "V08" and not c.get("recebido"))  # fmt: skip
+    achado = (await _achados("V08", leitor))[(caso["dossie"], caso["alvo"], "divergente")]
+
+    assert caso["documento"] in achado.documentos
+    [valor] = achado.valores
+    assert (valor.campo, valor.declarado, valor.ref_documento) == (
+        "rendimento", Decimal("0.00"), caso["alvo"],
+    )  # fmt: skip
 
 
 async def test_documentos_e_refs_sao_do_dossie(leitor: GraphClient) -> None:
@@ -156,7 +190,7 @@ def _alvos(resultados: Any) -> set[str]:
     return {r.achado.alvo for r in resultados}
 
 
-@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
+@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002"), ("V08", "SINT-CT-003")])
 async def test_sem_fundamenta_aprovado_o_apontamento_sai_com_a_base_legal_vazia(
     leitor: GraphClient, codigo: str, dossie: str
 ) -> None:
@@ -169,7 +203,7 @@ async def test_sem_fundamenta_aprovado_o_apontamento_sai_com_a_base_legal_vazia(
     assert resultado.base_legal == ()
 
 
-@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
+@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002"), ("V08", "SINT-CT-003")])
 async def test_com_fundamenta_e_confronta_aprovados_vira_apontamento(
     leitor: GraphClient, grafo_ecac: Driver, codigo: str, dossie: str
 ) -> None:

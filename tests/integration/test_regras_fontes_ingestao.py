@@ -12,6 +12,7 @@ import hashlib
 import uuid
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from neo4j import Driver, GraphDatabase
@@ -19,6 +20,7 @@ from pydantic import SecretStr
 
 from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.regras.v01 import V01
+from irpf_ai.checks.verificador.regras.v08 import V08
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_documento
 from irpf_ai.db import documentos, migrate
@@ -80,7 +82,7 @@ def _relatorio(nome: str, cpf: str, valor: Decimal, cnpj: str = FONTE) -> DocSin
 
 def _informe(
     nome: str, cpf: str, *, rendimento: Decimal, lucros: Decimal = ZERO, cnpj: str = FONTE,
-    ano: int = ANO,
+    ano: int = ANO, irrf: Decimal = ZERO,
 ) -> DocSintetico:  # fmt: skip
     """Informe PJ no layout do gerador, com os valores escolhidos (variante 0)."""
 
@@ -104,7 +106,7 @@ def _informe(
         *item("03", "Contribuições a entidades de previdência complementar, pública ou privada, "
               "e a fundos de aposentadoria programada individual (Fapi)", ZERO),
         *item("04", "Pensão alimentícia (preencher também o quadro 7)", ZERO),
-        *item("05", "Imposto sobre a renda retido na fonte", ZERO),
+        *item("05", "Imposto sobre a renda retido na fonte", irrf),
         "4. RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS",
         *item("01", "Parcela isenta dos proventos de aposentadoria, reserva remunerada, "
               "reforma e pensão (65 anos ou mais)", ZERO),
@@ -157,14 +159,14 @@ def _registrar(settings: Settings, doc: DocSintetico, dossie: str, ocr: float | 
     return h
 
 
-def _processar_e_avaliar(settings: Settings, dossie: str) -> list[Achado]:
+def _processar_e_avaliar(settings: Settings, dossie: str, regra: Any = None) -> list[Achado]:
     async def rodar() -> list[Achado]:
         engine = create_db_engine(settings)
         graph = GraphClient.from_settings(settings)
         try:
             await processar(engine, graph, ambiente="test",
                             executar_plano=executor_local(settings), limite=20)  # fmt: skip
-            return await V01().avaliar(graph, dossie)
+            return await (regra or V01()).avaliar(graph, dossie)
         finally:
             await graph.close()
             await engine.dispose()
@@ -254,3 +256,27 @@ def test_informe_so_com_lucros_da_fonte_e_presenca_e_de_outra_fonte_nao(
                                   lucros=Decimal("15000.00")), dossie)  # fmt: skip
 
     assert _processar_e_avaliar(settings, dossie) == []
+
+
+# ------------------------------------------------------------------- V08
+
+
+def test_v08_compara_titular_e_dependente_cada_um_com_o_seu_informe(
+    settings: Settings, dossie: str
+) -> None:
+    """Mesma fonte, dois relatórios (IRRF de 10%) e dois informes: o da dependente bate, o do
+    titular traz outro IRRF. Só o do titular diverge, pelo valor dele."""
+    _registrar(settings, _relatorio("rel-titular", TITULAR, Decimal("120000.00")), dossie)
+    _registrar(settings, _relatorio("rel-filha", DEPENDENTE, Decimal("90000.00")), dossie)
+    _registrar(settings, _informe("inf-titular", TITULAR, rendimento=Decimal("120000.00"),
+                                  irrf=Decimal("11000.00")), dossie)  # fmt: skip
+    _registrar(settings, _informe("inf-filha", DEPENDENTE, rendimento=Decimal("90000.00"),
+                                  irrf=Decimal("9000.00")), dossie)  # fmt: skip
+
+    [a] = _processar_e_avaliar(settings, dossie, V08())
+
+    assert a.situacao == "divergente"
+    [v] = a.valores
+    assert (v.campo, v.declarado, v.no_documento) == (
+        "irrf", Decimal("12000.00"), Decimal("11000.00"),
+    )  # fmt: skip
