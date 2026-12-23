@@ -11,6 +11,12 @@ Redação no texto compilado:
   REDAÇÃO ANTERIOR: vira Dispositivo próprio (``<urn>@redacao<n>``), ``situacao`` =
   ``redacao_anterior``;
 - texto riscado sem nova redação é dispositivo REVOGADO (``situacao`` = ``revogado``).
+Lei ALTERADORA (ex.: Lei nº 15.270/2025): só os artigos próprios dela viram dispositivo. Os
+blocos citados entre aspas (o texto novo de outra lei, de "“" até "”") e as linhas só com
+pontos ("Art. 10. ......") ficam de fora; os dispositivos alterados vêm do texto compilado da
+lei alterada, ligados pelo ALTERA das anotações (ADR 0005). O parser de lei alteradora, para
+normas sem texto compilado, fica para depois.
+
 Anotações ``(Redação dada / Incluído / Revogado pela Lei nº N, de AAAA)`` dão a vigência em
 ano-calendário pela anterioridade do imposto de renda: a regra de uma lei de AAAA vale a
 partir de AAAA+1 (``ano_inicio``) e a que ela substitui ou revoga vale até AAAA (``ano_fim``).
@@ -133,6 +139,32 @@ def _riscado(p: Tag) -> bool:
     return bool(riscado) and len(riscado) >= 0.8 * len(sem_anotacao)
 
 
+_ABRE_CITACAO = re.compile(r'^[“"]')
+_FECHA_CITACAO = re.compile(r'[”"]\s*(?:\((?:NR|AC)\)\s*)?[”"]?\s*$')
+_SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°]+\s*\.?\s*)?[.…\s]{5,}$")
+
+
+def _fora_das_citacoes(paragrafos: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """Tira os blocos citados (texto de outra lei, numa lei alteradora) e as linhas só com
+    pontos. Um bloco abre no parágrafo que começa com aspas e fecha no que termina com elas
+    (com ou sem "(NR)"); pode ocupar um parágrafo só."""
+    saida: list[tuple[str, bool]] = []
+    dentro = False
+    for texto, riscado in paragrafos:
+        if not dentro and _ABRE_CITACAO.match(texto):
+            dentro = True
+        if dentro:
+            if _FECHA_CITACAO.search(texto) and not (
+                _ABRE_CITACAO.match(texto) and len(texto) == 1
+            ):
+                dentro = False
+            continue
+        if _SO_PONTOS.match(texto):
+            continue
+        saida.append((texto, riscado))
+    return saida
+
+
 def _paragrafos(html: bytes | str) -> list[tuple[str, bool]]:
     sopa = BeautifulSoup(html, "html.parser")
     for lixo in sopa(["script", "style", "head"]):
@@ -202,7 +234,7 @@ def dispositivos(html: bytes | str, urn_lei: str, rotulo_lei: str) -> list[Dispo
     revogação). Duas redações vigentes do mesmo rótulo levantam ``ColisaoDeRedacaoError``.
     """
     por_frag: dict[str, list[_Bruto]] = {}
-    for b in _brutos(_paragrafos(html), rotulo_lei):
+    for b in _brutos(_fora_das_citacoes(_paragrafos(html)), rotulo_lei):
         por_frag.setdefault(b.fragmento, []).append(b)
     saida: list[Dispositivo] = []
     for frag, versoes in por_frag.items():

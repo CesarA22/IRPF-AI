@@ -196,3 +196,28 @@ def test_riscado_com_ordinal_em_tag_na_anotacao_nao_gera_falsa_colisao() -> None
     )
     assert d[f"{URN}!art5_cpt@redacao2"].ano_inicio == 2024  # type: ignore[attr-defined]
     assert d[f"{URN}!art5_cpt"].ano_inicio == 2026  # type: ignore[attr-defined]
+
+
+# Lei ALTERADORA sintética (formato da Lei nº 15.270/2025): artigos próprios e blocos citados
+# com o texto novo de outra lei, entre aspas, que NÃO viram dispositivo desta lei (ADR 0005).
+HTML_ALTERADORA = """<html><body>
+<p>LEI Nº 15.270, DE 26 DE NOVEMBRO DE 2025</p>
+<p>Art. 1º Esta Lei altera a Lei nº 9.250, de 26 de dezembro de 1995.</p>
+<p>Art. 2º A Lei nº 9.250, de 26 de dezembro de 1995, passa a vigorar com as seguintes alterações:</p>
+<p>“ Art. 3º-A . Artigo novo citado, primeiro bloco.</p>
+<p>§ 1º Parágrafo do artigo citado.</p>
+<p>Art. 6º-A . Outro artigo citado no mesmo bloco.</p>
+<p>§ 1º Mesmo rótulo de parágrafo, ainda dentro das aspas.”</p>
+<p>“Art. 10. ...................................................................</p>
+<p>.................................................................................. ” (NR)</p>
+<p>“Art. 16-A . Bloco de um parágrafo só.” (NR)</p>
+<p>Art. 3º Esta Lei entra em vigor na data de sua publicação.</p>
+<p>Parágrafo único. Parágrafo próprio da lei alteradora.</p>
+<p>Brasília, 26 de novembro de 2025.</p>
+</body></html>""".encode("cp1252")
+
+
+def test_lei_alteradora_so_tem_os_proprios_artigos() -> None:
+    urn = "urn:lex:br:federal:lei:2025-11-26;15270"
+    ds = {d.urn.split("!")[1] for d in dispositivos(HTML_ALTERADORA, urn, "Lei nº 15.270/2025")}
+    assert ds == {"art1_cpt", "art2_cpt", "art3_cpt", "art3_par1u"}  # sem colisão nem citado
