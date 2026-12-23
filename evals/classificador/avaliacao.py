@@ -224,7 +224,7 @@ def relatorio(
         " Abstenções | Pasta conferida |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
         _linha_do_conjunto("Original do #111 (congelado)", original),
-        _linha_do_conjunto("Desenvolvimento (cenarios.yaml)", desenvolvimento),
+        _linha_do_conjunto("Desenvolvimento (lotes 1 e 2)", desenvolvimento),
     ]
     if holdout:
         linhas.append(_linha_do_conjunto("**Holdout (congelado)**", holdout))

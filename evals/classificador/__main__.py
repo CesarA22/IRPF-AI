@@ -52,7 +52,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         tax = taxonomia.de_seed(carregar_seed(DIR_PADRAO), carregar_pastas(args.privado))
         origem = "taxonomia do seed versionado"
-    casos = sinteticos.gerar(sinteticos.carregar(), semente=args.semente)
+    casos = [
+        *sinteticos.gerar(sinteticos.carregar(), semente=args.semente),
+        *sinteticos.gerar(sinteticos.carregar(sinteticos.CENARIOS_LOTE2), semente=args.semente),
+    ]
     resultados = avaliacao.avaliar(casos, tax)
     _, original = conjuntos.carregar(conjuntos.ORIGINAL)
     holdout = None

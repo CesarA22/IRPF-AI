@@ -239,3 +239,150 @@ def test_rotulos_de_identificacao_da_mesma_parte_continuam_o_campo() -> None:
     assert _aluguel("Locatária: Empresa Sintética", f"CNPJ/MF: {CNPJ_OK}") == (3, 9)
     assert _aluguel(f"Locatária: Empresa Sintética, inscrita no CNPJ: {CNPJ_OK}") == (3, 9)
     assert _aluguel("Locatário: Fulano Sintético", f"CPF: {tk(OUTRO)}") == (4, 9)
+
+
+# ---------------------------------------------------------------- #123: rótulos de terceiros
+
+
+def test_terceiro_na_linha_seguinte_nao_decide_o_locatario_nao_informado() -> None:
+    # Sem identificação do locatário, ficam (3, 4, 9): nunca uma só, por rótulo de terceiro.
+    assert _aluguel("Locatário: não informado", f"Fiador — {tk(OUTRO)}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Fiador {tk(OUTRO)}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Administradora - CNPJ {CNPJ_OK}") == (3, 4, 9)
+    assert _aluguel("Locatário: não informado", f"Imobiliária Sintética CNPJ {CNPJ_OK}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel("Locatário: não informado", f"{tk(OUTRO)}, brasileiro") == (3, 4, 9)
+
+
+def test_campo_de_terceiro_com_o_nome_da_contraparte_nao_e_o_da_contraparte() -> None:
+    assert _aluguel("Locatário: não informado", f"Representante do locatário: {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel(f"Procurador da locatária: Escritório Sintético, CNPJ {CNPJ_OK}") == (3, 4, 9)
+
+
+def test_terceiro_no_mesmo_campo_corta_o_valor_da_contraparte() -> None:
+    assert _aluguel(f"Locatário: não informado - Administradora Sintética CNPJ {CNPJ_OK}") == (
+        3,
+        4,
+        9,
+    )
+    # o que vem antes do terceiro continua valendo
+    assert _aluguel(f"Locatário: {tk(OUTRO)} - fiador: Empresa Sintética CNPJ {CNPJ_OK}") == (4, 9)
+
+
+def test_membro_com_rotulo_de_terceiro_nao_tem_papel() -> None:
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Representante do locador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: {tk(OUTRO)}   Fiador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: Empresa Sintética Fiador {tk(TITULAR)}") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"Procurador do doador: {tk(TITULAR)}") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"{tk(TITULAR)}, na qualidade de procurador") == []
+    assert _papeis("TD-INSTRUMENTO-DOACAO", f"FIADOR:\n{tk(TITULAR)}, brasileiro") == []
+    texto = "Contrato de doação\n" + f"Procurador do doador: {tk(TITULAR)}"
+    assert _classificar(texto).secoes == (5, 10)  # sem papel: o SUBSIDIA inteiro
+
+
+def test_parte_com_terceiro_depois_continua_com_o_papel() -> None:
+    texto = f"Doador: {tk(TITULAR)}, representado por seu procurador {tk(OUTRO)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["doador"]
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: {tk(TITULAR)}   Fiador: {tk(OUTRO)}") == [
+        "locador"
+    ]
+
+
+# ---------------------------------------------------------------- rodada 1 do Coruja (#129)
+
+
+def test_rotulo_composto_de_terceiro_nao_da_papel() -> None:
+    texto = f"Representante legal da empresa locatária: {tk(TITULAR)}"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Representante legal da empresa locatária:\n{tk(TITULAR)}, brasileira"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Procurador constituído pela pessoa jurídica doadora: {tk(TITULAR)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == []
+    assert _classificar(
+        f"Informe de aluguéis\nRepresentante legal da empresa locatária: {tk(TITULAR)}"
+    ).secoes == (3, 4, 9)
+
+
+def test_quem_representa_a_parte_nao_tem_o_papel_dela() -> None:
+    texto = f"Locadora: Empresa Sintética Ltda., representada por {tk(TITULAR)}"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Donatário: {tk(DEPENDENTE)}, menor, neste ato representado por {tk(TITULAR)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["donatario"]
+
+
+def test_rotulo_de_terceiro_quebrado_na_linha_nao_decide_o_locatario() -> None:
+    assert _aluguel("Locatário: não informado", "Representante do", f"locatário: {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel("Representante legal da", f"locatária: {tk(OUTRO)}") == (3, 4, 9)
+
+
+def test_identificador_qualificado_como_terceiro_nao_decide_o_locatario() -> None:
+    assert _aluguel(f"Locatário: não informado - {tk(OUTRO)} (fiador)") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)} (fiador)") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, brasileiro, fiador") == (3, 4, 9)
+    assert _aluguel(f"Locatária: Empresa Sintética Ltda., representada por {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel(f"Locatária: Empresa Sintética Ltda., na pessoa de {tk(OUTRO)}") == (3, 4, 9)
+
+
+def test_locatario_identificado_com_terceiro_depois_continua_decidindo() -> None:
+    assert _aluguel(f"Locatário: {tk(OUTRO)} - Fiador: {tk(DEPENDENTE)}") == (4, 9)
+    texto = f"Locatário: {tk(OUTRO)}, representado por seu procurador Escritório Sintético"
+    assert _aluguel(texto) == (4, 9)
+    texto = f"Locatária: Empresa Sintética Ltda., CNPJ {CNPJ_OK}, representada por {tk(OUTRO)}"
+    assert _aluguel(texto) == (3, 9)
+
+
+# ---------------------------------------------------------------- rodada 2 do Coruja (#129)
+
+
+def test_membro_com_rotulo_de_terceiro_quebrado_ou_posposto_nao_tem_papel() -> None:
+    for texto in (
+        f"Informe de aluguéis\nRepresentante do\nlocatário: {tk(TITULAR)}",
+        f"Informe de aluguéis\nRepresentante legal da\nempresa locatária: {tk(TITULAR)}",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)} (fiador)",
+        f"Informe de aluguéis\nLocatário: não informado - {tk(TITULAR)} (fiador)",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)}, brasileiro, fiador",
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)}, na qualidade de fiador",
+        f"Informe de aluguéis\nLocatário (fiador): {tk(TITULAR)}",
+        f"Informe de aluguéis\nFiador:\n{tk(TITULAR)}, brasileiro",
+        f"Informe de aluguéis\nLocatária: Empresa Sintética, representada por\n{tk(TITULAR)}",
+    ):
+        c = _classificar(texto)
+        assert c.secoes == (3, 4, 9), texto
+        assert not any("papel" in e.regra for e in c.evidencias), texto
+
+
+def test_membro_com_o_campo_do_terceiro_depois_continua_com_o_papel() -> None:
+    assert _classificar(
+        f"Informe de aluguéis\nLocatário: {tk(TITULAR)} - Fiador: {tk(OUTRO)}"
+    ).secoes == (9,)
+    assert _papeis("TD-INFORME-ALUGUEIS", f"Locatário: {tk(TITULAR)} - Fiador: {tk(OUTRO)}") == [
+        "locatario"
+    ]
+
+
+def test_contraparte_qualificada_como_terceiro_nao_decide() -> None:
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, na qualidade de fiador") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, como seu procurador") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)} e fiador: {tk(DEPENDENTE)}") == (4, 9)
+
+
+def test_nome_de_terceiro_no_cabecalho_nao_continua_na_linha_de_baixo() -> None:
+    texto = f"Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocador: {tk(TITULAR)}"
+    assert _classificar(texto + f"\nLocatário: {tk(OUTRO)}").secoes == (4, 9)
+    texto = f"Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocatário: {tk(TITULAR)}"
+    assert _classificar(texto).secoes == (9,)

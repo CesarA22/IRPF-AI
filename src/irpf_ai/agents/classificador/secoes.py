@@ -11,6 +11,7 @@ são feitas em código (regra 1 do produto).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
@@ -71,15 +72,17 @@ def _darf_imposto_pago(campos: Campos) -> str | None:
     return None
 
 
-def _darf_dezembro_pago_depois(campos: Campos) -> str | None:
+def _darf_dezembro_pago_em_janeiro(campos: Campos) -> str | None:
+    """Período de dezembro pago em JANEIRO do ano seguinte (proposta Rev3, linha 12; a mesma
+    convenção do gabarito dos documentos sintéticos). Fevereiro em diante não conta."""
     periodo, pago = campos.get("periodo_apuracao"), campos.get("data_arrecadacao")
     if (
         isinstance(periodo, date)
         and isinstance(pago, date)
         and periodo.month == 12
-        and pago.year == periodo.year + 1
+        and (pago.year, pago.month) == (periodo.year + 1, 1)
     ):
-        return "período de dezembro pago no ano seguinte"
+        return "período de dezembro pago em janeiro do ano seguinte"
     return None
 
 
@@ -98,7 +101,7 @@ REGRAS: dict[str, dict[int, Regra]] = {
     },
     "TD-DARF": {
         8: _darf_imposto_pago,
-        12: _darf_dezembro_pago_depois,
+        12: _darf_dezembro_pago_em_janeiro,
         13: _darf_gcap_rv,
     },
 }
@@ -126,4 +129,100 @@ def refinar(
             frases.append(f"Seção {secao}: {motivo}.")
     if not ficam:
         return subsidia, ["Nenhuma seção com evidência nos campos: ficam todas as do SUBSIDIA."]
+    return tuple(ficam), frases
+
+
+# ------------------------------------------------- evidência no TEXTO (sem extração)
+
+# Código de receita com rótulo antes ("CÓDIGO DA RECEITA 6015", "COD 4600", "RECEITA 0190") ou
+# com a descrição depois ("0190 IRPF CARNÊ-LEÃO"), no texto normalizado. Número solto não conta.
+_CODIGO_NO_TEXTO = re.compile(
+    r"\b(?:COD(?:IGO)?(?: DA RECEITA)?|RECEITA)\s+(\d{4})\b|\b(\d{4})\s+(?:IRPF|CARNE LEAO)\b"
+)
+# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e as datas
+# de LIQUIDAÇÃO: a arrecadação explícita ("DATA DE ARRECADACAO 29 01 2026", "ARRECADADO EM
+# ...") e, sem ela, o pagamento ("PAGO EM ...", "DATA DO PAGAMENTO ...", "PAGAMENTO EFETUADO
+# EM ..."). O rótulo inteiro conta: com prazo, limite, vencimento, previsão ou agendamento nas
+# palavras do rótulo antes da data ("AGENDAMENTO DE PAGAMENTO", "DATA LIMITE DO PAGAMENTO") ou
+# logo depois dela ("30 01 2026 AGENDADO"), a data não é liquidação. O vencimento do
+# carnê-leão de dezembro cai em janeiro mesmo quando o pagamento atrasa.
+_PA_DEZEMBRO = re.compile(r"\b(?:PA|PERIODO DE APURACAO)\s+(?:\d{2}\s+)?12\s+(\d{4})\b")
+_LIQUIDACAO = re.compile(
+    r"\b(ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?"
+    r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
+)
+_NAO_LIQUIDA = re.compile(
+    r"^(?:AGEND\w*|PRAZO|LIMITE|VENCIMENTO|VENCE\w*|PREVIS\w*|PREVIST\w*|PROGRAMAD\w*|"
+    r"MAXIM\w*|ATE|PARA|SER|FUTUR\w*)$"
+)
+
+
+def _rotulo_antes(texto: str, inicio: int) -> list[str]:
+    """As palavras do rótulo antes de ``inicio``: até quatro, parando no número anterior (a
+    data ou o valor do campo de antes)."""
+    palavras: list[str] = []
+    for palavra in reversed(texto[:inicio].split()):
+        if palavra.isdigit() or len(palavras) == 4:
+            break
+        palavras.append(palavra)
+    return palavras
+
+
+def _liquidacoes(texto: str) -> list[tuple[int, int]]:
+    """(mês, ano) das datas de liquidação: as de arrecadação, se houver, senão as de
+    pagamento. Data com rótulo de prazo, limite, vencimento ou agendamento não entra."""
+    arrecadacao: list[tuple[int, int]] = []
+    pagamento: list[tuple[int, int]] = []
+    for m in _LIQUIDACAO.finditer(texto):
+        depois = texto[m.end() :].split()[:2]
+        if any(_NAO_LIQUIDA.match(p) for p in (*_rotulo_antes(texto, m.start()), *depois)):
+            continue
+        destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
+        destino.append((int(m.group(2)), int(m.group(3))))
+    return arrecadacao or pagamento
+
+
+TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")
+
+
+def refinar_por_texto(
+    tipo: str, subsidia: tuple[int, ...], texto_normalizado: str
+) -> tuple[tuple[int, ...], list[str]]:
+    """Seções do DARF ou da relação de DARFs pelos códigos de receita escritos no texto,
+    quando não há campos extraídos. Mesma semântica de ``refinar``: só retira seções."""
+    if tipo not in TIPOS_POR_TEXTO:
+        return subsidia, []
+    codigos = {a or b for a, b in _CODIGO_NO_TEXTO.findall(texto_normalizado)}
+    if not codigos:
+        return subsidia, []
+    anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
+    datas = set(_liquidacoes(texto_normalizado))
+    # todas as liquidações em janeiro do ano seguinte a um dezembro; na dúvida, sem a 12
+    dezembro_em_janeiro = bool(anos_pa and datas) and all(
+        mes == 1 and ano - 1 in anos_pa for mes, ano in datas
+    )
+    evidencia = {
+        8: "código de receita de carnê-leão ou imposto complementar no texto"
+        if codigos & CODIGOS_IMPOSTO_PAGO
+        else None,
+        13: "código de receita de ganho de capital ou renda variável no texto"
+        if codigos & CODIGOS_GCAP_RV
+        else None,
+        12: "período de dezembro pago em janeiro do ano seguinte, no texto"
+        if dezembro_em_janeiro
+        else None,
+    }
+    ficam: list[int] = []
+    frases: list[str] = []
+    for secao in subsidia:
+        motivo = evidencia.get(secao, "")
+        if motivo == "":  # sem regra de texto para a seção: fica
+            ficam.append(secao)
+        elif motivo is None:
+            frases.append(f"Seção {secao} retirada: sem evidência no texto.")
+        else:
+            ficam.append(secao)
+            frases.append(f"Seção {secao}: {motivo}.")
+    if not ficam:
+        return subsidia, ["Nenhuma seção com evidência no texto: ficam todas as do SUBSIDIA."]
     return tuple(ficam), frases

@@ -86,6 +86,21 @@ def test_conjuntos_congelados_sem_cpf_nem_documento_em_claro(caminho: Path, estr
             assert "{" not in pagina, caso.id
 
 
+def test_lote2_sem_cpf_e_so_cnpj_valido() -> None:
+    """Lote 2, escrito à parte: números de documento inventados são permitidos (como no
+    holdout); CPF não."""
+    casos = sinteticos.gerar(sinteticos.carregar(sinteticos.CENARIOS_LOTE2))
+    assert len(casos) == 279
+    for caso in casos:
+        for pagina in caso.doc.paginas:
+            fora = re.sub(r"<cpf:[0-9a-f]{64}>", " ", pagina)
+            cnpjs = re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", fora)
+            assert all(cnpj_valido(c) for c in cnpjs), caso.id
+            fora = re.sub(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", " ", fora)
+            assert not contem_cpf(fora), caso.id
+            assert "{" not in pagina, caso.id
+
+
 def test_geracao_deterministica() -> None:
     assert sinteticos.gerar(CENARIOS) == CASOS
     assert sinteticos.gerar(CENARIOS, semente=8) != CASOS
@@ -203,7 +218,7 @@ def _tres(holdout: bool = True) -> str:
 def test_relatorio_mostra_os_tres_conjuntos_e_a_meta_so_no_holdout() -> None:
     texto = _tres()
     assert "| Original do #111 (congelado) | 129 |" in texto
-    assert f"| Desenvolvimento (cenarios.yaml) | {len(CASOS)} |" in texto
+    assert f"| Desenvolvimento (lotes 1 e 2) | {len(CASOS)} |" in texto
     assert "| **Holdout (congelado)** | 6 |" in texto
     assert texto.count("Meta:") == 1
     assert "no holdout" in texto.split("Meta:")[1].splitlines()[0]
@@ -258,5 +273,5 @@ def test_cli_grava_json_sem_pasta(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "PASTA-SECRETA" not in bruto
     assert "cpf:" not in bruto
     dados = json.loads(bruto)
-    assert len(dados) == len(CASOS)
+    assert len(dados) == len(CASOS) + 279  # lotes 1 e 2 do desenvolvimento
     assert {"caso", "situacao", "secoes_esperadas", "secoes_propostas"} <= set(dados[0])

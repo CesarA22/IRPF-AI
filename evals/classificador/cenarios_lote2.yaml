@@ -1,0 +1,1390 @@
+# Lote independente de documentos sintéticos (dev2) para o classificador documental.
+# Somente dados fictícios; identificadores por placeholders ({token}, {dependente}, {outro}, {cnpj}, {empresa}, {ano}, {ano_seguinte}).
+cenarios:
+
+  # ---------------------------------------------------------------- TD-DECLARACAO-ANTERIOR
+  - id: "d2-decl-ant-completa-recibo"
+    tipo: "TD-DECLARACAO-ANTERIOR"
+    secoes: [1, 2, 11, 12]
+    justificativa: "Declaração completa do exercício anterior com identificação, dependente, bens e financiamento: base das fichas 1, 2, 11 e 12."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | SECRETARIA ESPECIAL DA RECEITA FEDERAL DO BRASIL | IMPOSTO SOBRE A RENDA - PESSOA FÍSICA | DECLARAÇÃO DE AJUSTE ANUAL | EXERCÍCIO {ano}"
+      - "RECIBO DE ENTREGA DA DECLARAÇÃO DE AJUSTE ANUAL - IRPF {ano} | Nº do recibo: 12.34.56.78.90-12"
+    corpo:
+      - "NOME: FULANO SINTÉTICO DE ALMEIDA  CPF: {token}  Natureza da ocupação: 11 - Empregado de empresa do setor privado  Ocupação principal: 212 - Engenheiro"
+      - "ENDEREÇO: RUA DAS PALMEIRAS FICTÍCIAS, 100, APTO 52 - BAIRRO MODELO - CIDADE EXEMPLO/SP  CEP 00000-000  Tipo de declaração: completa, original"
+      - "DEPENDENTES: 21 - Filho(a) ou enteado(a) até 21 anos | Nome: Lucas Sintético de Almeida | CPF: {dependente} | Data de nascimento: 14/05/2015"
+      - "BENS E DIREITOS: Grupo 01 Cód. 11 - Apartamento na Rua das Palmeiras Fictícias, 100, apto 52, adquirido de {outro} | Situação em 31/12: R$ 420.000,00 | R$ 420.000,00"
+      - "Grupo 06 Cód. 01 - Conta corrente no {empresa}, ag. 0001, c/c 12345-6, CNPJ {cnpj} | R$ 8.410,22 | R$ 12.903,77"
+      - "DÍVIDAS E ÔNUS REAIS: Financiamento imobiliário junto a {empresa}, contrato 2019/7781 | Situação em 31/12: R$ 198.330,10 | R$ 181.442,65"
+      - "RESUMO: Total de rendimentos tributáveis R$ 184.220,00 | Imposto devido R$ 31.105,48 | Imposto a restituir R$ 1.204,33"
+
+  - id: "d2-decl-ant-simplificada"
+    tipo: "TD-DECLARACAO-ANTERIOR"
+    secoes: [1, 11]
+    justificativa: "Declaração anterior simplificada, sem dependentes e sem dívidas: aproveitada para identificação e para os saldos de bens."
+    titulos:
+      - "IRPF {ano} - Declaração de Ajuste Anual - Simplificada | Original"
+      - "Receita Federal | Meu Imposto de Renda | Declaração entregue - cópia para conferência"
+    corpo:
+      - "Identificação do contribuinte | CPF {token} | Nome Beltrana Fictícia Ramos | Data de nascimento 02/09/1988 | Título de eleitor 0000 0000 0000"
+      - "Endereço: Avenida Exemplo, 2000, casa 3, Jardim Sintético, Município Modelo - MG"
+      - "Dependentes: não há dependentes informados nesta declaração."
+      - "Rendimentos tributáveis recebidos de PJ: {empresa} - CNPJ {cnpj} - R$ 62.410,00 - IRRF R$ 3.118,92"
+      - "Bens e direitos | 04 01 Depósito em conta poupança - R$ 15.200,40 / R$ 17.988,05 | 02 01 Veículo automóvel hatch ano 2019 - R$ 48.000,00 / R$ 48.000,00"
+      - "Dívidas e ônus reais: sem informações"
+      - "Desconto simplificado R$ 12.482,00 | Imposto a restituir R$ 842,17"
+
+  - id: "d2-decl-ant-retificadora-divida-pf"
+    tipo: "TD-DECLARACAO-ANTERIOR"
+    secoes: [1, 11, 12]
+    justificativa: "Retificadora do exercício anterior sem dependentes, com participações societárias e empréstimo de pessoa física: identificação, bens e dívidas."
+    titulos:
+      - "DECLARAÇÃO RETIFICADORA | Nº do recibo da declaração anterior: 98.76.54.32.10-00 | EXERCÍCIO {ano}"
+    corpo:
+      - "CPF: {token}  Nome: CICLANO EXEMPLAR NUNES  Possui cônjuge ou companheiro(a): Não"
+      - "Endereço: Travessa Hipotética, 45 - Centro - Vila Ficta/PR - E-mail: ciclano@example.com"
+      - "Dependentes: (nenhum)"
+      - "Bens e Direitos | Grupo 03 Cód. 01 Ações | 1.200 ações ON de companhia aberta, CNPJ {cnpj} | 31/12: 24.600,00 | 31.380,00"
+      - "Grupo 03 Cód. 02 Quotas | 50% do capital de {empresa} | 31/12: 50.000,00 | 50.000,00"
+      - "Dívidas e Ônus Reais | Empréstimo recebido de {outro}, pessoa física, contrato de 10/03, sem juros | 31/12: 0,00 | 30.000,00"
+      - "Motivo da retificação: inclusão de dívida omitida na declaração original."
+
+  # ---------------------------------------------------------------- TD-CONFIRMACAO-CADASTRAL
+  - id: "d2-conf-cad-ficha-escritorio"
+    tipo: "TD-CONFIRMACAO-CADASTRAL"
+    secoes: [1, 2]
+    justificativa: "Ficha preenchida pelo cliente com endereço, contatos, título, cônjuge e dependente: alimenta identificação e dependentes."
+    titulos:
+      - "FICHA DE ATUALIZAÇÃO CADASTRAL - IRPF {ano_seguinte} | Preenchimento pelo cliente"
+      - "Escritório de Contabilidade Exemplo | Checklist anual do declarante | Dados cadastrais"
+    corpo:
+      - "Nome completo: Fulano Sintético de Almeida | CPF: {token} | Data de nascimento: 11/07/1979"
+      - "Endereço residencial atualizado: Rua das Acácias Fictícias, 210, apto 81, Bairro Modelo, Cidade Exemplo/SP, CEP 00000-000"
+      - "Telefone celular: (00) 90000-0000 | E-mail: fulano.sintetico@example.com"
+      - "Título de eleitor: 0000 0000 0000 | Zona 000 | Seção 0000"
+      - "Estado civil: casado em comunhão parcial | Cônjuge: Maria Ficta de Almeida, CPF {outro} | Declara em separado: sim"
+      - "Dependentes para este ano: Lucas Sintético de Almeida (filho, 10 anos), CPF {dependente}"
+      - "Declaro que as informações acima são verdadeiras. Cidade Exemplo, 15 de janeiro de {ano_seguinte}. Assinatura do cliente."
+
+  - id: "d2-conf-cad-email-endereco"
+    tipo: "TD-CONFIRMACAO-CADASTRAL"
+    secoes: [1]
+    justificativa: "E-mail do cliente confirmando novo endereço e contatos e dizendo que não tem cônjuge nem dependentes: só a identificação muda."
+    titulos:
+      - "De: beltrana.ramos@example.com | Para: atendimento@example.com | Assunto: RE: Confirmação de dados para o IR {ano_seguinte}"
+    corpo:
+      - "Bom dia! Seguem os dados atualizados conforme pediram."
+      - "Mudei em agosto: agora moro na Alameda Hipotética, 77, bloco B, apto 104, Bairro Sintético, Município Modelo/MG, CEP 00000-000."
+      - "Celular continua o mesmo, (00) 90000-0001. O telefone fixo pode excluir."
+      - "Não tenho cônjuge nem dependentes, igual ao ano passado."
+      - "Título de eleitor sem alteração. Meu CPF para conferência: {token}."
+      - "Qualquer dúvida me liguem. Abs, Beltrana"
+
+  - id: "d2-conf-cad-questionario-nascimento"
+    tipo: "TD-CONFIRMACAO-CADASTRAL"
+    secoes: [1, 2]
+    justificativa: "Questionário cadastral com companheira e inclusão de filha nascida no ano: identificação e dependentes."
+    titulos:
+      - "CONFIRMAÇÃO DE DADOS CADASTRAIS - DECLARAÇÃO {ano_seguinte} / ANO-BASE {ano}"
+      - "Formulário eletrônico - respostas do cliente"
+    corpo:
+      - "1. CPF do declarante: {token}"
+      - "2. Houve mudança de endereço em {ano}? NÃO. Endereço: Rua Modelo, 9, Vila Ficta, Cidade Exemplo/RS"
+      - "3. Possui companheiro(a)? SIM, união estável desde 2019 - Ciclana Exemplar Souza, CPF {outro}"
+      - "4. Dependentes: (a) filha nascida em 18/03/{ano}: Ana Exemplar Souza, CPF {dependente}"
+      - "5. Algum dependente do ano anterior deixou de ser dependente? Não"
+      - "6. Ocupação principal: médico | Natureza da ocupação: profissional liberal"
+
+  # ---------------------------------------------------------------- TD-DOCUMENTO-DEPENDENTE
+  - id: "d2-dep-certidao-nascimento"
+    tipo: "TD-DOCUMENTO-DEPENDENTE"
+    secoes: [2]
+    justificativa: "Certidão de nascimento que prova filiação e data de nascimento da dependente."
+    titulos:
+      - "REPÚBLICA FEDERATIVA DO BRASIL | REGISTRO CIVIL DAS PESSOAS NATURAIS | CERTIDÃO DE NASCIMENTO"
+      - "Oficial de Registro Civil das Pessoas Naturais do Distrito Exemplo | Comarca de Cidade Modelo"
+    corpo:
+      - "NOME: ANA EXEMPLAR SOUZA | CPF: {dependente}"
+      - "MATRÍCULA: 000000 01 55 {ano} 1 00010 123 0004567 12"
+      - "DATA DE NASCIMENTO: dezoito de março de {ano} (18/03/{ano}) | HORA: 07h40 | LOCAL: Hospital Modelo, Cidade Exemplo/RS | SEXO: feminino"
+      - "FILIAÇÃO: Ciclano Exemplar Nunes (CPF {token}) e Ciclana Exemplar Souza"
+      - "AVÓS: paternos Fulano Exemplar e Beltrana Exemplar; maternos Sicrano Souza e Fulana Souza"
+      - "O conteúdo da certidão é verdadeiro. Dou fé. Cidade Exemplo, 25 de março de {ano}. Oficial substituto."
+
+  - id: "d2-dep-acordo-alimentos"
+    tipo: "TD-DOCUMENTO-DEPENDENTE"
+    secoes: [2, 9]
+    justificativa: "Sentença que homologa acordo em que o titular paga pensão ao filho: comprova o alimentando (2) e a pensão alimentícia paga (9)."
+    titulos:
+      - "PODER JUDICIÁRIO | TRIBUNAL DE JUSTIÇA DO ESTADO | Vara de Família e Sucessões da Comarca de Cidade Modelo"
+      - "Processo nº 0000000-00.{ano}.8.00.0000 - Ação de Alimentos - Homologação de acordo"
+    corpo:
+      - "Requerente: Lucas Sintético de Almeida (CPF {dependente}), menor, representado por sua genitora Maria Ficta de Almeida (CPF {outro})"
+      - "Requerido: Fulano Sintético de Almeida (CPF {token})"
+      - "As partes celebraram acordo pelo qual o requerido pagará ao filho pensão alimentícia mensal de 20% de seus rendimentos líquidos, com desconto em folha de pagamento."
+      - "O requerido arcará ainda com 50% das mensalidades escolares e do plano de saúde do alimentando."
+      - "Ante o exposto, HOMOLOGO o acordo para que produza seus jurídicos efeitos e julgo extinto o processo com resolução de mérito (art. 487, III, b, do CPC)."
+      - "Cidade Modelo, 12 de abril de {ano}. Juiz(a) de Direito - documento assinado digitalmente."
+
+  - id: "d2-dep-situacao-cadastral-cpf"
+    tipo: "TD-DOCUMENTO-DEPENDENTE"
+    secoes: [2]
+    justificativa: "Comprovante de situação cadastral no CPF do dependente, usado para identificá-lo na ficha de dependentes."
+    titulos:
+      - "Receita Federal | Comprovante de Situação Cadastral no CPF"
+      - "Consulta pública - Situação cadastral"
+    corpo:
+      - "Nº do CPF: {dependente}"
+      - "Nome: PEDRO FICTÍCIO RAMOS"
+      - "Data de nascimento: 09/11/2004"
+      - "Situação cadastral: REGULAR | Data da inscrição: 21/02/2005"
+      - "Comprovante emitido às 10:14:22 do dia 08/01/{ano_seguinte} (hora e data de Brasília). Código de controle do comprovante: A1B2.C3D4.E5F6.0789"
+
+  # ---------------------------------------------------------------- TD-INFORME-RENDIMENTOS-PJ
+  - id: "d2-inf-pj-assalariado"
+    tipo: "TD-INFORME-RENDIMENTOS-PJ"
+    secoes: [3, 6, 8]
+    justificativa: "Comprovante de rendimentos do empregador: salário tributável (3), 13º e PLR exclusivos (6) e IRRF (8)."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | Secretaria Especial da Receita Federal do Brasil | Imposto sobre a Renda da Pessoa Física | Exercício de {ano_seguinte} | COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE | Ano-calendário de {ano}"
+    corpo:
+      - "1. Fonte pagadora pessoa jurídica | CNPJ {cnpj} | Nome empresarial {empresa}"
+      - "2. Pessoa física beneficiária dos rendimentos | CPF {token} | Nome completo Fulano Sintético de Almeida | Natureza do rendimento: Rendimentos do trabalho assalariado"
+      - "3. Rendimentos tributáveis, deduções e imposto sobre a renda retido na fonte | 01. Total dos rendimentos (inclusive férias) 112.480,55 | 02. Contribuição previdenciária oficial 10.854,12 | 03. Contribuições a entidades de previdência complementar 0,00 | 04. Pensão alimentícia 0,00 | 05. Imposto sobre a renda retido na fonte 17.302,61"
+      - "4. Rendimentos isentos e não tributáveis | 01. Parcela isenta dos proventos de aposentadoria 0,00 | 03. Diárias e ajudas de custo 0,00 | 07. Outros 0,00"
+      - "5. Rendimentos sujeitos à tributação exclusiva (rendimento líquido) | 01. Décimo terceiro salário 9.120,40 | 02. Imposto sobre a renda retido na fonte sobre 13º salário 1.288,73 | 03. Outros - participação nos lucros 6.500,00"
+      - "7. Informações complementares: PLR paga em 03/{ano}, IRRF sobre PLR 0,00."
+      - "8. Responsável pelas informações: Departamento de Pessoal | Data 20/02/{ano_seguinte}"
+    extracao:
+      status: ok
+      campos:
+        rendimentos_tributaveis: 112480.55
+        imposto_retido: 17302.61
+        decimo_terceiro: 9120.40
+        irrf_decimo_terceiro: 1288.73
+
+  - id: "d2-inf-pj-socio-prolabore-lucros"
+    tipo: "TD-INFORME-RENDIMENTOS-PJ"
+    secoes: [3, 5, 8]
+    justificativa: "Informe da sociedade ao sócio: pró-labore tributável (3), lucros distribuídos isentos (5) e IRRF sobre o pró-labore (8)."
+    titulos:
+      - "{empresa} | Comprovante de Rendimentos Pagos e de Retenção de Imposto de Renda na Fonte - Ano-calendário {ano}"
+      - "Informe de rendimentos - sócio"
+    corpo:
+      - "Fonte pagadora: {empresa} - CNPJ {cnpj}"
+      - "Beneficiário: Ciclano Exemplar Nunes - CPF {token} - Natureza: remuneração de sócio (pró-labore) e distribuição de lucros"
+      - "Quadro 3 - Rendimentos tributáveis: total 48.000,00; contribuição previdenciária oficial (INSS 11%) 5.280,00; IRRF 1.932,48"
+      - "Quadro 4 - Rendimentos isentos e não tributáveis: lucros e dividendos apurados a partir de 1996 pagos por pessoa jurídica: 186.000,00"
+      - "Quadro 5 - Rendimentos sujeitos à tributação exclusiva: 0,00"
+      - "Quadro 7 - Informações complementares: lucros relativos a resultados apurados até 31/12/2025, conforme ata de 19/12/2025."
+      - "Responsável: Escritório Contábil Modelo - contador CRC 0XX000000/O-0"
+
+  - id: "d2-inf-pj-prefeitura-servidora"
+    tipo: "TD-INFORME-RENDIMENTOS-PJ"
+    secoes: [3, 6, 8, 9]
+    justificativa: "Informe de servidora com salário (3), 13º (6), IRRF (8) e plano de saúde descontado em folha por beneficiário (9, fora do SUBSIDIA do tipo)."
+    titulos:
+      - "PREFEITURA MUNICIPAL DE CIDADE EXEMPLO | SECRETARIA MUNICIPAL DE ADMINISTRAÇÃO | DIVISÃO DE FOLHA DE PAGAMENTO"
+      - "Comprovante Anual de Rendimentos - Ano Base {ano}"
+    corpo:
+      - "Fonte pagadora: Município de Cidade Exemplo - CNPJ {cnpj}"
+      - "Servidora: Beltrana Fictícia Ramos - matrícula 004512-3 - CPF {token} - cargo: Professora de Educação Básica II"
+      - "Total dos rendimentos tributáveis: R$ 76.310,88 | Contribuição ao regime próprio de previdência: R$ 10.683,52 | IRRF: R$ 4.877,05"
+      - "Rendimentos sujeitos à tributação exclusiva: 13º salário R$ 6.210,14 | IRRF s/ 13º R$ 412,60"
+      - "Rendimentos isentos: 0,00"
+      - "Informações complementares: assistência médica coletiva por adesão descontada em folha (operadora {empresa}): titular R$ 5.880,00; dependente Lucas Sintético Ramos (CPF {dependente}) R$ 2.940,00"
+      - "Documento emitido eletronicamente pelo sistema de gestão de pessoas em 27/02/{ano_seguinte}."
+
+  # ---------------------------------------------------------------- TD-RELATORIO-FONTES-PAGADORAS
+  - id: "d2-fontes-ecac-duas-fontes"
+    tipo: "TD-RELATORIO-FONTES-PAGADORAS"
+    secoes: [3, 8]
+    justificativa: "Consulta do e-CAC com duas fontes PJ (salário e trabalho sem vínculo) e o imposto retido de cada uma."
+    titulos:
+      - "e-CAC - Centro Virtual de Atendimento | Meu Imposto de Renda | Rendimentos informados por fontes pagadoras"
+      - "Receita Federal - Consulta de Rendimentos Informados pelas Fontes Pagadoras - Ano-calendário {ano}"
+    corpo:
+      - "Contribuinte: CPF {token} | Ano-calendário: {ano} | Data da consulta: 05/03/{ano_seguinte} 09:41"
+      - "Fonte pagadora: {cnpj} - {empresa} | Código da receita: 0561 - Rendimento do trabalho assalariado"
+      - "Rendimento tributável: 112.480,55 | Previdência oficial: 10.854,12 | Imposto retido: 17.302,61"
+      - "Fonte pagadora: {cnpj} - Consultoria Fictícia em Engenharia Ltda | Código da receita: 0588 - Rendimento do trabalho sem vínculo empregatício"
+      - "Rendimento tributável: 18.000,00 | Previdência oficial: 1.980,00 | Imposto retido: 2.044,50"
+      - "As informações apresentadas foram prestadas pelas fontes pagadoras e podem não refletir a totalidade dos rendimentos recebidos."
+
+  - id: "d2-fontes-dossie-13o"
+    tipo: "TD-RELATORIO-FONTES-PAGADORAS"
+    secoes: [3, 6, 8]
+    justificativa: "Relatório de fonte pagadora com salário e IRRF e também 13º e IRRF sobre 13º; o 13º vai para tributação exclusiva (6), fora do SUBSIDIA do tipo."
+    titulos:
+      - "RECEITA FEDERAL DO BRASIL | Dossiê Integrado - Rendimentos | Fontes pagadoras pessoa jurídica"
+    corpo:
+      - "CPF do beneficiário: {token} - Exercício {ano_seguinte} / Ano-calendário {ano}"
+      - "CNPJ da fonte | Nome | Rendimentos tributáveis | Contrib. prev. oficial | IRRF | 13º salário | IRRF 13º"
+      - "{cnpj} | {empresa} | 64.218,00 | 6.903,44 | 3.912,77 | 5.351,50 | 211,90"
+      - "Total geral: rendimentos tributáveis 64.218,00; IRRF 3.912,77"
+      - "Fonte: declarações das fontes pagadoras processadas até a data da emissão. Emitido em 11/03/{ano_seguinte}."
+
+  - id: "d2-fontes-pre-preenchida-aposentado"
+    tipo: "TD-RELATORIO-FONTES-PAGADORAS"
+    secoes: [3, 8]
+    justificativa: "Lista de fontes que informaram proventos de aposentadoria ao CPF, com rendimento e IRRF: rendimentos PJ e imposto retido."
+    titulos:
+      - "Meu Imposto de Renda - Declaração pré-preenchida | Fontes pagadoras que informaram rendimentos para o seu CPF"
+    corpo:
+      - "Ano-calendário {ano}. CPF {token}."
+      - "1) {empresa} (CNPJ {cnpj}) - benefício de previdência complementar - rendimentos R$ 39.600,00 - IRRF R$ 1.488,20"
+      - "2) Instituto de Previdência Fictício (CNPJ {cnpj}) - proventos de aposentadoria - rendimentos R$ 52.140,00 - IRRF R$ 2.903,15"
+      - "Total de rendimentos tributáveis de PJ: R$ 91.740,00 | Total de imposto retido: R$ 4.391,35"
+      - "Verifique se todas as fontes de rendimento estão presentes antes de importar os dados."
+
+  # ---------------------------------------------------------------- TD-INFORME-FINANCEIRO
+  - id: "d2-inf-fin-banco-varejo"
+    tipo: "TD-INFORME-FINANCEIRO"
+    secoes: [5, 6, 8, 11]
+    justificativa: "Informe bancário com saldos em 31/12 (11), rendimento de poupança isento (5), CDB com tributação exclusiva (6) e IRRF (8)."
+    titulos:
+      - "{empresa} | Informe de Rendimentos Financeiros - Ano-calendário {ano} | Pessoa Física"
+      - "Comprovante de rendimentos pagos e de retenção de imposto de renda na fonte - Instituição financeira"
+    corpo:
+      - "Fonte pagadora: {empresa} - CNPJ {cnpj} | Cliente: FULANO SINTETICO DE ALMEIDA - CPF {token} | Agência 0001 - Conta 12345-6"
+      - "1. SALDOS EM CONTA | Conta corrente | 31/12 do ano anterior R$ 8.410,22 | 31/12/{ano} R$ 12.903,77"
+      - "2. CADERNETA DE POUPANÇA | Saldo anterior R$ 15.200,40 | Saldo em 31/12/{ano} R$ 16.071,62 | Rendimentos (isentos) R$ 871,22"
+      - "3. APLICAÇÕES FINANCEIRAS - RENDA FIXA | CDB DI | Saldo anterior R$ 40.000,00 | Saldo atual R$ 44.220,12 | Rendimento bruto R$ 5.115,30 | IRRF R$ 895,18 | Rendimento líquido R$ 4.220,12"
+      - "4. RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS: poupança R$ 871,22"
+      - "5. RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA: aplicações de renda fixa R$ 4.220,12 (líquido)"
+      - "Central de atendimento: (00) 0000-0000 | Emitido em 25/02/{ano_seguinte}"
+    extracao:
+      status: ok
+      campos:
+        rendimentos_isentos: 871.22
+        rendimentos_exclusivos: 4220.12
+        irrf: 895.18
+        "saldo_total:anterior": 63610.62
+        "saldo_total:atual": 73195.51
+
+  - id: "d2-inf-fin-cooperativa-credito"
+    tipo: "TD-INFORME-FINANCEIRO"
+    secoes: [6, 8, 11, 12]
+    justificativa: "Informe de cooperativa com quotas-parte e depósitos (11), RDC com rendimento exclusivo e IRRF (6, 8) e saldo devedor de empréstimo em 31/12 (12, fora do SUBSIDIA)."
+    titulos:
+      - "COOPERATIVA DE CRÉDITO DE LIVRE ADMISSÃO {empresa} | Informe de Rendimentos e Saldos - Associado"
+      - "Sistema de Cooperativas de Crédito | Informe anual para fins de IRPF - Ano-base {ano}"
+    corpo:
+      - "Cooperativa: {empresa} | CNPJ {cnpj} | Associado: Ciclano Exemplar Nunes | CPF {token} | Conta 98.765-4"
+      - "Capital social (quotas-parte): saldo em 31/12 do ano anterior R$ 3.120,00 | em 31/12/{ano} R$ 3.480,00"
+      - "Depósitos à vista: R$ 1.905,13 | R$ 2.774,40"
+      - "RDC - Recibo de Depósito Cooperativo pós-fixado: saldo anterior R$ 22.000,00 | saldo atual R$ 24.031,75 | rendimento bruto R$ 2.390,29 | IRRF R$ 358,54"
+      - "Operações de crédito: empréstimo pessoal contrato 2024/000789 - saldo devedor em 31/12/{ano}: R$ 11.640,82"
+      - "Juros ao capital: não houve crédito no exercício."
+
+  - id: "d2-inf-fin-corretora"
+    tipo: "TD-INFORME-FINANCEIRO"
+    secoes: [5, 6, 8, 11]
+    justificativa: "Informe de corretora com LCA e rendimentos de FII isentos (5), Tesouro com IRRF (6, 8) e posição em 31/12 (11)."
+    titulos:
+      - "{empresa} CORRETORA DE TÍTULOS E VALORES MOBILIÁRIOS S.A. | INFORME DE RENDIMENTOS | ANO-BASE {ano}"
+    corpo:
+      - "Cliente: Beltrana Fictícia Ramos  CPF: {token}  Código do cliente: 1029384"
+      - "Instituição: {empresa}  CNPJ: {cnpj}"
+      - "RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS | LCA - Letra de Crédito do Agronegócio: R$ 1.842,60 | Rendimentos distribuídos por FII: R$ 3.215,88"
+      - "RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA/DEFINITIVA | Tesouro IPCA+ (resgate parcial): rendimento bruto R$ 2.104,00 | IRRF R$ 315,60"
+      - "POSIÇÃO EM 31/12 | Ativo | 31/12 anterior | 31/12/{ano} | LCA venc. 2027: 20.000,00 | 21.842,60 | Tesouro IPCA+ 2035: 30.500,00 | 25.880,40 | Saldo em conta na corretora: 412,08 | 1.006,33"
+      - "Ativos de renda variável (ações, FII, BDR) devem ser declarados pelo custo de aquisição conforme notas de corretagem. Este informe não contém apuração de ganhos em renda variável."
+
+  # ---------------------------------------------------------------- TD-EXTRATO-BANCARIO
+  - id: "d2-extrato-cc-dezembro"
+    tipo: "TD-EXTRATO-BANCARIO"
+    secoes: [11]
+    justificativa: "Extrato de conta corrente de dezembro com saldo em 31/12: saldo de depósito à vista em bens e direitos."
+    titulos:
+      - "{empresa} | Extrato de conta corrente | Período: 01/12/{ano} a 31/12/{ano}"
+      - "Internet Banking - Extrato para simples conferência"
+    corpo:
+      - "Cliente: FULANO SINTETICO DE ALMEIDA | CPF {token} | Ag 0001 | C/C 12345-6"
+      - "Data | Histórico | Documento | Valor | Saldo"
+      - "01/12 SALDO ANTERIOR 10.112,40"
+      - "05/12 PIX RECEBIDO {outro} 300,00 C | 10/12 PAGTO BOLETO CONDOMINIO 1.250,00 D | 20/12 CRED SALARIO 7.940,15 C"
+      - "28/12 APLIC AUTOMATICA 4.198,78 D"
+      - "31/12 SALDO 12.903,77"
+      - "Os saldos acima não incluem aplicações financeiras. Ouvidoria: (00) 0000-0000"
+
+  - id: "d2-extrato-poupanca"
+    tipo: "TD-EXTRATO-BANCARIO"
+    secoes: [11]
+    justificativa: "Extrato de poupança de dezembro com saldo em 31/12, usado no item de bens e direitos."
+    titulos:
+      - "{empresa} | EXTRATO DE POUPANÇA | Mês de referência: dezembro/{ano}"
+    corpo:
+      - "Titular: Beltrana Fictícia Ramos  CPF: {token}  Conta poupança: 0001.013.00045678-9  Variação: 51"
+      - "Data de aniversário: dia 10"
+      - "10/11 SALDO 15.912,07 | 10/12 CREDITO JUROS 79,56 | 10/12 CREDITO TR 0,00 | 18/12 DEPOSITO 80,00"
+      - "SALDO EM 31/12/{ano}: 16.071,63"
+      - "Extrato emitido em 03/01/{ano_seguinte} via autoatendimento."
+
+  - id: "d2-extrato-fintech-app"
+    tipo: "TD-EXTRATO-BANCARIO"
+    secoes: [11]
+    justificativa: "Extrato exportado do app de instituição de pagamento com saldo em 31/12 da conta e das reservas: bens e direitos."
+    titulos:
+      - "Comprovante de saldo | Conta de pagamento"
+      - "{empresa} Instituição de Pagamento | Extrato exportado do aplicativo"
+    corpo:
+      - "Nome: Ciclano Exemplar Nunes"
+      - "CPF: {token}"
+      - "Instituição: {empresa} - CNPJ {cnpj} | Agência 0001 | Conta 7654321-0"
+      - "Movimentações de 29 DEZ {ano} a 31 DEZ {ano}: 29 DEZ Transferência enviada pelo Pix - R$ 150,00 | 30 DEZ Rendimento da conta + R$ 2,31 | 31 DEZ Compra no débito - R$ 64,90"
+      - "Saldo em 31 DEZ {ano}: R$ 2.774,40"
+      - "Saldo guardado em caixinhas (CDB com liquidez diária): R$ 5.620,11"
+      - "Gerado em 02 JAN {ano_seguinte} às 18:03"
+
+  # ---------------------------------------------------------------- TD-POSICAO-CUSTODIA
+  - id: "d2-custodia-area-investidor"
+    tipo: "TD-POSICAO-CUSTODIA"
+    secoes: [11]
+    justificativa: "Posição consolidada da depositária em 31/12 com quantidades de ações, FII e Tesouro, sem custos nem vendas: bens e direitos."
+    titulos:
+      - "Área do Investidor | Depositária Central | Posição consolidada | Data de referência: 31/12/{ano}"
+    corpo:
+      - "Investidor: CPF {token} | Instituição de custódia: {empresa} (CNPJ {cnpj})"
+      - "AÇÕES | Código FICT3 | Ação ordinária | Quantidade 1.200 | Preço de fechamento R$ 26,15 | Valor atualizado R$ 31.380,00"
+      - "AÇÕES | Código EXMP4 | Ação preferencial | Quantidade 300 | Preço de fechamento R$ 14,02 | Valor atualizado R$ 4.206,00"
+      - "FUNDOS IMOBILIÁRIOS | Código SINT11 | Quantidade 85 | Preço R$ 97,40 | Valor R$ 8.279,00"
+      - "TESOURO DIRETO | Tesouro Selic 2029 | Quantidade 1,47 | Valor líquido R$ 22.108,33"
+      - "Os valores atualizados são apenas referência; para a declaração utilize o custo de aquisição."
+
+  - id: "d2-custodia-preco-medio-vendas"
+    tipo: "TD-POSICAO-CUSTODIA"
+    secoes: [11, 13]
+    justificativa: "Relatório de custódia com preço médio e vendas realizadas no ano: posição em 31/12 (11) e custo para a apuração de renda variável (13)."
+    titulos:
+      - "{empresa} DTVM | Relatório de Custódia e Preço Médio | Posição em 31/12/{ano}"
+      - "Relatório auxiliar para declaração de IR - Renda variável"
+    corpo:
+      - "Cliente: Beltrana Fictícia Ramos | CPF {token} | Conta 556677"
+      - "Ativo | Qtde em 31/12 anterior | Compras | Vendas | Qtde em 31/12/{ano} | Preço médio | Custo total"
+      - "FICT3 | 1.000 | 400 | 200 | 1.200 | 20,50 | 24.600,00"
+      - "SINT11 | 100 | 0 | 15 | 85 | 96,10 | 8.168,50"
+      - "Resultado das vendas no ano (informativo): FICT3 +1.128,00 em 08/{ano}; SINT11 +31,50 em 11/{ano}"
+      - "O preço médio inclui corretagem e emolumentos. Conferir com as notas de corretagem."
+
+  - id: "d2-custodia-criptoativos"
+    tipo: "TD-POSICAO-CUSTODIA"
+    secoes: [11]
+    justificativa: "Relatório da exchange com saldos de criptoativos em 31/12 e custo médio, sem alienações: bens e direitos."
+    titulos:
+      - "{empresa} | Plataforma de criptoativos | Relatório de saldos para Imposto de Renda - 31/12/{ano}"
+    corpo:
+      - "Titular da conta: Fulano Sintético de Almeida - CPF {token}"
+      - "Prestadora de serviços de ativos virtuais: {empresa} - CNPJ {cnpj}"
+      - "Ativo | Quantidade em 31/12/{ano} | Custo médio de aquisição (R$) | Custo total (R$)"
+      - "BTC | 0,04120000 | 210.400,00 | 8.668,48"
+      - "ETH | 1,25000000 | 12.300,00 | 15.375,00"
+      - "Saldo em reais disponível na plataforma: R$ 88,15"
+      - "Não houve alienações no período. Operações informadas à Receita Federal conforme IN RFB nº 1.888/2019."
+
+  # ---------------------------------------------------------------- TD-BALANCO-PARTICIPACAO
+  - id: "d2-balanco-ltda"
+    tipo: "TD-BALANCO-PARTICIPACAO"
+    secoes: [11]
+    justificativa: "Balanço da sociedade com capital, PL e composição das quotas do titular: sustenta a participação em bens e direitos."
+    titulos:
+      - "{empresa} | CNPJ {cnpj} | BALANÇO PATRIMONIAL ENCERRADO EM 31 DE DEZEMBRO DE {ano} | Valores em reais"
+    corpo:
+      - "ATIVO | Circulante: Caixa e equivalentes 184.300,22; Clientes 96.115,40; Estoques 51.900,00 | Não circulante: Imobilizado líquido 230.870,00 | TOTAL DO ATIVO 563.185,62"
+      - "PASSIVO | Circulante: Fornecedores 44.210,10; Obrigações fiscais 18.402,33 | Não circulante: Empréstimos 60.000,00"
+      - "PATRIMÔNIO LÍQUIDO | Capital social 100.000,00 | Reservas de lucros 340.573,19 | TOTAL DO PL 440.573,19 | TOTAL DO PASSIVO E PL 563.185,62"
+      - "Composição do capital: Ciclano Exemplar Nunes (CPF {token}) 50.000 quotas - 50%; {outro} 50.000 quotas - 50%"
+      - "Cidade Exemplo, 31 de dezembro de {ano}. Sócio administrador | Contador responsável CRC 0XX000000/O-0"
+
+  - id: "d2-balanco-declaracao-contador"
+    tipo: "TD-BALANCO-PARTICIPACAO"
+    secoes: [11]
+    justificativa: "Declaração do contador com capital, PL em 31/12 e percentual da titular: valor da participação em bens e direitos."
+    titulos:
+      - "ESCRITÓRIO DE CONTABILIDADE EXEMPLO S/S | Rua Hipotética, 300 - Cidade Modelo | DECLARAÇÃO"
+      - "Demonstração da participação societária em 31/12/{ano}"
+    corpo:
+      - "Declaramos, para fins de Imposto de Renda Pessoa Física, que a Sra. Beltrana Fictícia Ramos, CPF {token}, é sócia da sociedade {empresa}, CNPJ {cnpj}."
+      - "Capital social subscrito e integralizado: R$ 60.000,00, dividido em 60.000 quotas de R$ 1,00."
+      - "Participação da declarante: 18.000 quotas (30%), valor nominal R$ 18.000,00."
+      - "Patrimônio líquido em 31/12/{ano}, conforme balanço encerrado nessa data: R$ 212.840,66; valor patrimonial da participação: R$ 63.852,20."
+      - "Não houve alteração no quadro societário durante o ano-calendário."
+      - "Cidade Modelo, 20 de fevereiro de {ano_seguinte}. Contador - CRC 0XX000000/O-0"
+
+  - id: "d2-balanco-sa-fechada"
+    tipo: "TD-BALANCO-PARTICIPACAO"
+    secoes: [11]
+    justificativa: "Demonstrações de companhia fechada com PL e quadro acionário do titular: participação societária em bens e direitos."
+    titulos:
+      - "{empresa} S.A. | Companhia fechada | DEMONSTRAÇÕES CONTÁBEIS DO EXERCÍCIO FINDO EM 31/12/{ano}"
+    corpo:
+      - "Balanço patrimonial (em milhares de reais) | Ativo total 18.420 | Passivo circulante 3.105 | Passivo não circulante 4.877 | Patrimônio líquido 10.438"
+      - "Patrimônio líquido: capital social 6.000 (6.000.000 ações ordinárias nominativas sem valor nominal); reserva legal 612; reserva de lucros 3.826"
+      - "Demonstração do resultado: receita líquida 22.910; lucro líquido do exercício 1.944; lucro por ação R$ 0,32"
+      - "Quadro acionário em 31/12/{ano}: acionista CPF {token} - 900.000 ações ON (15%); demais acionistas - 85%"
+      - "Notas explicativas resumidas disponíveis na sede. A Diretoria. Contador responsável."
+
+  # ---------------------------------------------------------------- TD-ATO-SOCIETARIO
+  - id: "d2-ato-aumento-capital"
+    tipo: "TD-ATO-SOCIETARIO"
+    secoes: [11]
+    justificativa: "Alteração contratual com aumento de capital por capitalização de reservas: muda as quotas e o custo da participação em bens."
+    titulos:
+      - "{empresa} LTDA | CNPJ {cnpj} | NIRE 00.000.000.000 | 5ª ALTERAÇÃO CONTRATUAL"
+    corpo:
+      - "Pelo presente instrumento particular, os sócios Ciclano Exemplar Nunes, brasileiro, casado, empresário, CPF {token}, residente na Rua Modelo, 9, Cidade Exemplo, e {outro}, únicos sócios da sociedade, resolvem alterar o contrato social mediante as cláusulas seguintes:"
+      - "CLÁUSULA PRIMEIRA - DO AUMENTO DE CAPITAL: o capital social, de R$ 100.000,00, é elevado para R$ 300.000,00, mediante a capitalização de R$ 200.000,00 de reservas de lucros, sem alteração na proporção dos sócios."
+      - "CLÁUSULA SEGUNDA - O capital passa a ser dividido em 300.000 quotas de R$ 1,00, assim distribuídas: Ciclano Exemplar Nunes 150.000 quotas (R$ 150.000,00); {outro} 150.000 quotas (R$ 150.000,00)."
+      - "CLÁUSULA TERCEIRA - Permanecem inalteradas as demais cláusulas do contrato social."
+      - "Cidade Exemplo, 10 de setembro de {ano}. Assinaturas. Junta Comercial do Estado - registrado sob nº 0000000 em 22/09/{ano}."
+
+  - id: "d2-ato-cessao-quotas"
+    tipo: "TD-ATO-SOCIETARIO"
+    secoes: [11, 13]
+    justificativa: "Cessão onerosa de todas as quotas da titular: baixa da participação em bens (11) e ganho de capital na alienação (13, fora do SUBSIDIA do tipo)."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE ALTERAÇÃO CONTRATUAL E CESSÃO E TRANSFERÊNCIA DE QUOTAS | {empresa} LTDA - CNPJ {cnpj}"
+    corpo:
+      - "CEDENTE: Beltrana Fictícia Ramos, brasileira, solteira, administradora, CPF {token}."
+      - "CESSIONÁRIO: {outro}, brasileiro, casado, empresário."
+      - "Cláusula 1ª: A CEDENTE, titular de 18.000 quotas do capital social, no valor nominal de R$ 18.000,00, cede e transfere a totalidade de suas quotas ao CESSIONÁRIO pelo preço certo de R$ 95.000,00, pagos nesta data por transferência bancária, dando plena e geral quitação."
+      - "Cláusula 2ª: Em razão da cessão, a CEDENTE retira-se da sociedade, e o capital social de R$ 60.000,00 passa a ser distribuído entre os sócios remanescentes."
+      - "Cláusula 3ª: A administração da sociedade passa a ser exercida exclusivamente pelo sócio remanescente majoritário."
+      - "Cidade Modelo, 03 de junho de {ano}. CEDENTE, CESSIONÁRIO e demais sócios. Testemunhas."
+
+  - id: "d2-ato-constituicao-slu"
+    tipo: "TD-ATO-SOCIETARIO"
+    secoes: [11]
+    justificativa: "Contrato social de constituição com integralização de capital pelo titular: nova participação societária em bens e direitos."
+    titulos:
+      - "CONTRATO SOCIAL DE CONSTITUIÇÃO DE SOCIEDADE LIMITADA UNIPESSOAL"
+      - "{empresa} - Sociedade Limitada Unipessoal | Instrumento de constituição"
+    corpo:
+      - "Fulano Sintético de Almeida, brasileiro, divorciado, engenheiro, CPF {token}, residente e domiciliado na Rua das Acácias Fictícias, 210, Cidade Exemplo/SP, constitui sociedade limitada unipessoal mediante as condições a seguir."
+      - "Art. 1º A sociedade gira sob o nome empresarial {empresa} e tem sede na Avenida Exemplo, 1500, sala 12, Cidade Exemplo/SP."
+      - "Art. 3º O objeto social é a prestação de serviços de engenharia consultiva."
+      - "Art. 5º O capital social é de R$ 50.000,00, dividido em 50.000 quotas de R$ 1,00, totalmente subscrito e integralizado neste ato, em moeda corrente, pelo sócio único."
+      - "Art. 9º A administração cabe ao sócio Fulano Sintético de Almeida, com uso do nome empresarial."
+      - "Cidade Exemplo, 02 de fevereiro de {ano}."
+
+  # ---------------------------------------------------------------- TD-ATA-APROVACAO-LUCROS
+  - id: "d2-ata-lucros-parcelados"
+    tipo: "TD-ATA-APROVACAO-LUCROS"
+    secoes: [5, 11]
+    justificativa: "Ata que aprova lucros apurados até 2025 pagos em parcelas: as parcelas do ano são isentas (5) e o saldo a receber fica em bens e direitos (11)."
+    titulos:
+      - "ATA DE REUNIÃO DE SÓCIOS | {empresa} LTDA | CNPJ {cnpj}"
+    corpo:
+      - "Data, hora e local: 22 de dezembro de 2025, às 10h, na sede social, Avenida Exemplo, 1500, Cidade Exemplo."
+      - "Presença: sócios representando a totalidade do capital social: Ciclano Exemplar Nunes (CPF {token}), titular de 50% das quotas, e {outro}, titular de 50%."
+      - "Ordem do dia: deliberar sobre a distribuição dos lucros acumulados apurados até o exercício de 2025."
+      - "Deliberação: aprovada por unanimidade a distribuição de R$ 600.000,00 de lucros apurados nos exercícios de 2022 a 2025, cabendo R$ 300.000,00 a cada sócio, em 4 parcelas semestrais, a primeira em junho de {ano}, na forma prevista na Lei nº 15.270/2025."
+      - "Os valores não pagos permanecem registrados como lucros a pagar a sócios."
+      - "Encerramento: nada mais havendo a tratar, lavrou-se a presente ata, lida e aprovada por todos os presentes."
+
+  - id: "d2-ata-age-dividendos-pagos"
+    tipo: "TD-ATA-APROVACAO-LUCROS"
+    secoes: [5]
+    justificativa: "Ata de assembleia que aprova dividendos pagos dentro do ano ao acionista titular: rendimento isento."
+    titulos:
+      - "{empresa} S.A. | CNPJ {cnpj} | NIRE 00.000.000.000 | ATA DA ASSEMBLEIA GERAL EXTRAORDINÁRIA REALIZADA EM 29 DE DEZEMBRO DE 2025"
+    corpo:
+      - "Presença: acionistas representando 100% do capital social, conforme Livro de Presença de Acionistas, entre eles o acionista inscrito no CPF sob nº {token}, titular de 900.000 ações ordinárias."
+      - "Mesa: Presidente Fulano Exemplo; Secretária Beltrana Exemplo."
+      - "Deliberações: aprovada a distribuição de dividendos de R$ 1.200.000,00, à razão de R$ 0,20 por ação, à conta de lucros apurados até 31/12/2025, pagos em parcela única em 30/05/{ano}."
+      - "Publicações: dispensadas, nos termos da lei."
+      - "Encerramento: lavrada a ata em forma de sumário, aprovada e assinada pelos presentes."
+
+  - id: "d2-ata-lucros-pagamento-futuro"
+    tipo: "TD-ATA-APROVACAO-LUCROS"
+    secoes: [11]
+    justificativa: "Ata que aprova lucros cujas parcelas vencem só depois do ano-calendário: nada recebido no ano, o crédito vai para bens e direitos."
+    titulos:
+      - "{empresa} SOCIEDADE SIMPLES LTDA | ATA DE DELIBERAÇÃO DOS SÓCIOS N.º 07/2025"
+      - "Instrumento de deliberação - distribuição de lucros"
+    corpo:
+      - "Aos dezenove dias do mês de dezembro de 2025, reuniram-se os sócios da {empresa}, inscrita no CNPJ {cnpj}, a saber: Fulano Sintético de Almeida, CPF {token}, detentor de 70% do capital, e {outro}, detentor de 30%."
+      - "Os sócios aprovaram, por unanimidade, a distribuição de lucros apurados até o ano-calendário de 2025, conforme balanço levantado em 30/11/2025, no montante de R$ 450.000,00, na proporção das quotas."
+      - "O pagamento será realizado em três parcelas anuais iguais, a primeira vencível em março de {ano_seguinte}."
+      - "Os valores ficam registrados em conta de lucros a pagar a sócios no passivo da sociedade."
+      - "Nada mais havendo, assinam os sócios."
+
+  # ---------------------------------------------------------------- TD-ESCRITURA
+  - id: "d2-escritura-compra-titular-comprador"
+    tipo: "TD-ESCRITURA"
+    secoes: [11]
+    justificativa: "Escritura de compra em que o titular é o comprador: aquisição do imóvel em bens e direitos."
+    titulos:
+      - "REPÚBLICA FEDERATIVA DO BRASIL | 2º TABELIÃO DE NOTAS DA COMARCA DE CIDADE EXEMPLO | LIVRO 1.234 - FOLHAS 101/104"
+      - "ESCRITURA PÚBLICA DE VENDA E COMPRA"
+    corpo:
+      - "Saibam quantos esta pública escritura virem que, aos 14 dias do mês de março de {ano}, nesta cidade, perante mim, Escrevente, compareceram partes entre si justas e contratadas, a saber:"
+      - "OUTORGANTE VENDEDOR: {outro}, brasileiro, aposentado, casado sob o regime da comunhão parcial de bens."
+      - "OUTORGADO COMPRADOR: Fulano Sintético de Almeida, brasileiro, engenheiro, divorciado, inscrito no CPF sob nº {token}."
+      - "IMÓVEL: Apartamento nº 52 do Edifício Residencial Modelo, situado na Rua das Palmeiras Fictícias, 100, Bairro Modelo, com área privativa de 78,40 m², matrícula nº 45.678 do 1º Oficial de Registro de Imóveis da comarca."
+      - "PREÇO: R$ 520.000,00, pagos da seguinte forma: R$ 120.000,00 de sinal em 20/02/{ano} e R$ 400.000,00 nesta data, por TED, do que o vendedor dá plena quitação."
+      - "ITBI recolhido em 10/03/{ano}, guia nº 0000123, base de cálculo R$ 520.000,00. Emitida a DOI. Dou fé."
+
+  - id: "d2-escritura-venda-titular-vendedora"
+    tipo: "TD-ESCRITURA"
+    secoes: [11, 13]
+    justificativa: "Escritura em que a titular vende o imóvel: baixa em bens e direitos (11) e apuração do ganho de capital (13)."
+    titulos:
+      - "Tabelionato de Notas e Protesto de Vila Ficta | Escritura de compra e venda | Traslado"
+    corpo:
+      - "Livro 0089, fls. 033. Em 30 de novembro de {ano}, compareceram:"
+      - "como VENDEDORA, Beltrana Fictícia Ramos, CPF {token}, solteira, maior, residente em Município Modelo/MG;"
+      - "como COMPRADOR, {outro}, casado, empresário, e sua mulher, residentes em Vila Ficta/PR."
+      - "Objeto: casa residencial com 140 m² e respectivo terreno de 300 m², à Rua Hipotética, 45, matrícula 12.345 do Registro de Imóveis local, havida pela vendedora por compra em 2012."
+      - "Preço certo e ajustado de R$ 610.000,00, recebido integralmente nesta data mediante transferência bancária, dando a vendedora plena, geral e irrevogável quitação."
+      - "Declarou a vendedora, sob as penas da lei, não haver ações reais ou pessoais reipersecutórias sobre o imóvel. Consigna-se a emissão da DOI. Dou fé."
+
+  - id: "d2-escritura-permuta-sem-torna"
+    tipo: "TD-ESCRITURA"
+    secoes: [11]
+    justificativa: "Permuta de imóveis sem torna em que o titular troca terreno por sala: altera bens e direitos, sem ganho de capital a apurar."
+    titulos:
+      - "ESCRITURA PÚBLICA DE PERMUTA | Cartório do 1º Ofício de Notas de Cidade Modelo"
+    corpo:
+      - "Aos 05 de agosto de {ano}, neste Cartório, compareceram como PRIMEIRO PERMUTANTE Ciclano Exemplar Nunes, CPF {token}, e como SEGUNDO PERMUTANTE {outro}."
+      - "O primeiro permutante é senhor do terreno urbano, lote 7 da quadra C do Loteamento Jardim Sintético, matrícula 9.876, avaliado pelas partes em R$ 180.000,00."
+      - "O segundo permutante é senhor da sala comercial nº 305 do Edifício Exemplo Center, matrícula 7.802, avaliada em R$ 180.000,00."
+      - "Pela presente escritura, as partes permutam entre si os referidos imóveis, sem torna ou reposição de qualquer valor, transmitindo-se reciprocamente posse, domínio e ação."
+      - "Foram apresentadas as guias de ITBI de ambos os imóveis. As partes declaram que os imóveis estão livres de ônus."
+      - "Dou fé. O Tabelião."
+
+  # ---------------------------------------------------------------- TD-MATRICULA
+  - id: "d2-matricula-registro-compra"
+    tipo: "TD-MATRICULA"
+    secoes: [11]
+    justificativa: "Certidão de matrícula com o registro da aquisição pelo titular: comprova o imóvel em bens e direitos."
+    titulos:
+      - "1º OFICIAL DE REGISTRO DE IMÓVEIS DA COMARCA DE CIDADE EXEMPLO | CERTIDÃO DE MATRÍCULA"
+      - "Certidão digital - Registro de Imóveis | Matrícula nº 45.678 | Ficha 01"
+    corpo:
+      - "IMÓVEL: Apartamento nº 52, localizado no 5º andar do Edifício Residencial Modelo, à Rua das Palmeiras Fictícias, nº 100, Bairro Modelo, com área privativa de 78,40 m² e fração ideal de 2,1% do terreno. Cadastro municipal 000.111.0222-3."
+      - "PROPRIETÁRIO ANTERIOR: {outro}."
+      - "R.3/45.678 - Em 28 de março de {ano}. Título: escritura de venda e compra lavrada pelo 2º Tabelião de Notas local, livro 1.234, fls. 101. ADQUIRENTE: Fulano Sintético de Almeida, CPF {token}. VALOR: R$ 520.000,00."
+      - "AV.4/45.678 - Cadastro: averba-se a atualização do contribuinte junto à Prefeitura."
+      - "Certifico que a presente é reprodução autêntica da matrícula e que nela não constam ônus reais. Emolumentos: R$ 75,43."
+
+  - id: "d2-matricula-alienacao-fiduciaria"
+    tipo: "TD-MATRICULA"
+    secoes: [11, 12]
+    justificativa: "Matrícula com compra pela titular e alienação fiduciária ao banco: o imóvel (11) e o ônus real/dívida garantida (12, fora do SUBSIDIA do tipo)."
+    titulos:
+      - "Registro de Imóveis de Município Modelo | Certidão de Inteiro Teor | Matrícula 33.019"
+    corpo:
+      - "Imóvel: casa residencial à Alameda Hipotética, 77, lote 14, quadra B, Bairro Sintético, terreno de 250 m² e construção de 132 m²."
+      - "R.5/33.019 - Prot. 112.448 de 18/06/{ano}. COMPRA E VENDA. Transmitente: {outro}. Adquirente: Beltrana Fictícia Ramos, CPF {token}, solteira. Valor: R$ 480.000,00, sendo R$ 336.000,00 com recursos de financiamento."
+      - "R.6/33.019 - Prot. 112.448 de 18/06/{ano}. ALIENAÇÃO FIDUCIÁRIA. Devedora fiduciante: Beltrana Fictícia Ramos, CPF {token}. Credor fiduciário: {empresa}, CNPJ {cnpj}. Valor da dívida: R$ 336.000,00, prazo 360 meses, taxa de juros 10,99% a.a. Valor para leilão: R$ 480.000,00."
+      - "Nada mais consta. O referido é verdade e dá fé. Certidão expedida em 08/01/{ano_seguinte}."
+
+  - id: "d2-matricula-sala-permuta"
+    tipo: "TD-MATRICULA"
+    secoes: [11]
+    justificativa: "Matrícula da sala comercial registrada em nome do titular por permuta: comprova o bem imóvel em 31/12."
+    titulos:
+      - "CERTIDÃO | REGISTRO GERAL DE IMÓVEIS - 2ª CIRCUNSCRIÇÃO | Livro 2 - Registro Geral | Matrícula nº 7.802"
+    corpo:
+      - "Identificação: sala comercial nº 305 do Edifício Exemplo Center, Avenida Exemplo, 1500, com área total de 42,10 m²."
+      - "R.2/7.802 - PERMUTA - Em 12/08/{ano}, conforme escritura de 05/08/{ano} do 1º Ofício de Notas, o imóvel foi transmitido por {outro} a Ciclano Exemplar Nunes, CPF {token}, casado no regime da comunhão parcial com Ciclana Exemplar Souza. Valor atribuído: R$ 180.000,00."
+      - "AV.3/7.802 - Averba-se o cancelamento do usufruto registrado sob R.1, por óbito da usufrutuária."
+      - "Certifico que, até a data de hoje, não há ônus, alienações ou ações reais e pessoais reipersecutórias."
+      - "Valor desta certidão R$ 62,10. Selo digital AB12-CD34."
+
+  # ---------------------------------------------------------------- TD-IPTU
+  - id: "d2-iptu-carne-residencial"
+    tipo: "TD-IPTU"
+    secoes: [11]
+    justificativa: "Carnê de IPTU do apartamento do titular com inscrição e endereço: identifica o imóvel em bens e direitos."
+    titulos:
+      - "PREFEITURA MUNICIPAL DE CIDADE EXEMPLO | SECRETARIA MUNICIPAL DA FAZENDA | IPTU {ano} - NOTIFICAÇÃO DE LANÇAMENTO E CARNÊ DE PAGAMENTO"
+    corpo:
+      - "Contribuinte: FULANO SINTETICO DE ALMEIDA - CPF {token}"
+      - "Inscrição imobiliária: 000.111.0222-3 | Endereço do imóvel: R DAS PALMEIRAS FICTICIAS, 100, AP 52 - BAIRRO MODELO"
+      - "Área do terreno (fração): 41 m² | Área construída: 78 m² | Ano de construção: 2004 | Uso: residencial"
+      - "Valor venal do terreno: R$ 92.310,00 | Valor venal da construção: R$ 188.420,00 | Valor venal total: R$ 280.730,00"
+      - "Imposto: R$ 2.104,08 | Pagamento à vista com 3% de desconto até 10/02/{ano}: R$ 2.040,96 | ou 10 parcelas de R$ 210,40"
+      - "Parcela 01/10 - Vencimento 10/02/{ano} - Valor R$ 210,40"
+
+  - id: "d2-iptu-certidao-valor-venal"
+    tipo: "TD-IPTU"
+    secoes: [11]
+    justificativa: "Certidão municipal de valor venal e débitos de IPTU do imóvel da titular: dados do imóvel para bens e direitos."
+    titulos:
+      - "Município Modelo - Secretaria de Finanças | CERTIDÃO DE VALOR VENAL"
+      - "Certidão negativa de débitos imobiliários"
+    corpo:
+      - "Certificamos, para fins de comprovação, que o imóvel abaixo descrito possui o seguinte lançamento de IPTU para o exercício de {ano}:"
+      - "Inscrição cadastral: 01.02.033.0140.001 | Logradouro: Alameda Hipotética, 77 - Lote 14 - Quadra B - Bairro Sintético"
+      - "Proprietário/compromissário: Beltrana Fictícia Ramos (CPF {token})"
+      - "Valor venal: R$ 355.900,00 | Situação: sem débitos vencidos até esta data."
+      - "Certidão emitida via internet em 15/01/{ano_seguinte}. Validade: 90 dias. Código de autenticidade: 7F3A-22B9-01CC."
+
+  - id: "d2-iptu-guia-cota-unica"
+    tipo: "TD-IPTU"
+    secoes: [11]
+    justificativa: "Guia de IPTU em cota única da sala comercial do titular: identifica o imóvel para bens e direitos."
+    titulos:
+      - "GUIA DE ARRECADAÇÃO MUNICIPAL - IPTU/TCRS {ano} | Cota única"
+      - "Secretaria Municipal da Fazenda de Vila Ficta"
+    corpo:
+      - "Sujeito passivo: CICLANO EXEMPLAR NUNES | CPF/CNPJ: {token}"
+      - "Imóvel: inscrição 7.802 - Av. Exemplo, 1500, sala 305 - Edifício Exemplo Center - Uso: não residencial"
+      - "Base de cálculo (valor venal): R$ 163.200,00 | Alíquota: 1,2%"
+      - "IPTU R$ 1.958,40 | Taxa de coleta de resíduos R$ 182,00 | Total R$ 2.140,40"
+      - "Vencimento: 15/03/{ano} | Autenticação mecânica: PAGO 14/03/{ano}"
+
+  # ---------------------------------------------------------------- TD-CONTRATO-MUTUO
+  - id: "d2-mutuo-titular-mutuante"
+    tipo: "TD-CONTRATO-MUTUO"
+    secoes: [11]
+    justificativa: "Mútuo sem juros em que o titular empresta a terceiro: o crédito a receber entra em bens e direitos."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE CONTRATO DE MÚTUO"
+    corpo:
+      - "MUTUANTE: Fulano Sintético de Almeida, brasileiro, engenheiro, CPF {token}, residente em Cidade Exemplo/SP."
+      - "MUTUÁRIO: {outro}, brasileiro, comerciante, residente em Vila Ficta/PR."
+      - "Cláusula 1ª - O MUTUANTE empresta ao MUTUÁRIO a importância de R$ 60.000,00, entregue nesta data por transferência bancária."
+      - "Cláusula 2ª - O valor será restituído em 24 parcelas mensais de R$ 2.500,00, sem incidência de juros, vencendo-se a primeira em 10/07/{ano}."
+      - "Cláusula 3ª - O atraso implicará multa de 2% e correção pelo IPCA."
+      - "Cidade Exemplo, 10 de junho de {ano}. Assinaturas do mutuante, do mutuário e de duas testemunhas."
+
+  - id: "d2-mutuo-titular-devedora"
+    tipo: "TD-CONTRATO-MUTUO"
+    secoes: [12]
+    justificativa: "Empréstimo entre pessoas físicas em que a titular é a devedora: dívida em 31/12."
+    titulos:
+      - "CONTRATO DE EMPRÉSTIMO DE DINHEIRO ENTRE PESSOAS FÍSICAS"
+      - "Contrato particular - mútuo gratuito"
+    corpo:
+      - "Pelo presente instrumento, de um lado {outro}, doravante CREDOR, e de outro Beltrana Fictícia Ramos, inscrita no CPF sob o nº {token}, doravante DEVEDORA, ajustam:"
+      - "1. O CREDOR entrega à DEVEDORA, a título de empréstimo, R$ 30.000,00 (trinta mil reais), mediante Pix nesta data."
+      - "2. A DEVEDORA restituirá o valor em parcela única até 10 de março de {ano_seguinte}, sem juros."
+      - "3. O valor destina-se à reforma do imóvel residencial da DEVEDORA."
+      - "4. Fica eleito o foro da comarca de Município Modelo/MG."
+      - "Município Modelo, 10 de março de {ano}."
+
+  - id: "d2-mutuo-socio-para-empresa"
+    tipo: "TD-CONTRATO-MUTUO"
+    secoes: [11]
+    justificativa: "Mútuo do sócio titular para a própria sociedade, sem juros: crédito contra a empresa em bens e direitos."
+    titulos:
+      - "{empresa} LTDA | CONTRATO DE MÚTUO FINANCEIRO ENTRE SÓCIO E SOCIEDADE"
+    corpo:
+      - "MUTUANTE: Ciclano Exemplar Nunes, sócio, CPF {token}."
+      - "MUTUÁRIA: {empresa} LTDA, CNPJ {cnpj}, neste ato representada por seu outro sócio administrador, {outro}."
+      - "Objeto: empréstimo de R$ 150.000,00 para capital de giro, creditado na conta da MUTUÁRIA em 02/04/{ano}."
+      - "Encargos: sem juros; o principal será corrigido pelo IPCA na data do pagamento."
+      - "Prazo: 36 meses, com carência de 12 meses."
+      - "Local e data: Cidade Exemplo, 01 de abril de {ano}."
+
+  # ---------------------------------------------------------------- TD-CONTRATO-FINANCIAMENTO
+  - id: "d2-financ-ccb-pessoal"
+    tipo: "TD-CONTRATO-FINANCIAMENTO"
+    secoes: [12]
+    justificativa: "Cédula de crédito bancário de empréstimo pessoal ao titular: dívida com instituição financeira."
+    titulos:
+      - "CÉDULA DE CRÉDITO BANCÁRIO - EMPRÉSTIMO PESSOAL | Nº 000458921/{ano}"
+      - "{empresa} S.A. | CCB - Crédito pessoal"
+    corpo:
+      - "EMITENTE: Fulano Sintético de Almeida, CPF {token}, residente em Cidade Exemplo/SP."
+      - "CREDOR: {empresa}, CNPJ {cnpj}."
+      - "Valor do crédito: R$ 45.000,00 | IOF: R$ 1.012,50 | Tarifa de cadastro: R$ 0,00 | Valor total financiado: R$ 46.012,50"
+      - "Taxa de juros: 1,89% a.m. / 25,19% a.a. | CET: 27,40% a.a."
+      - "Prazo: 36 parcelas mensais de R$ 1.770,42 | 1º vencimento: 15/06/{ano}"
+      - "Liberação do crédito na conta corrente do emitente em 15/05/{ano}."
+      - "O EMITENTE declara ter recebido cópia desta Cédula e da planilha de cálculo do CET."
+
+  - id: "d2-financ-imobiliario-alienacao-fiduciaria"
+    tipo: "TD-CONTRATO-FINANCIAMENTO"
+    secoes: [11, 12]
+    justificativa: "Contrato bancário de compra e venda com mútuo e alienação fiduciária: é o título de aquisição do imóvel (11, fora do SUBSIDIA) e da dívida (12)."
+    titulos:
+      - "CONTRATO POR INSTRUMENTO PARTICULAR DE COMPRA E VENDA DE IMÓVEL, MÚTUO E ALIENAÇÃO FIDUCIÁRIA EM GARANTIA, COM FORÇA DE ESCRITURA PÚBLICA - SISTEMA FINANCEIRO DA HABITAÇÃO"
+    corpo:
+      - "Nº do contrato: 8.4444.0123456-7 | Credor fiduciário: {empresa}, CNPJ {cnpj}"
+      - "Vendedor: {outro}. Comprador/Devedor fiduciante: Beltrana Fictícia Ramos, CPF {token}."
+      - "Imóvel: casa residencial à Alameda Hipotética, 77, lote 14, quadra B, matrícula 33.019 do Registro de Imóveis de Município Modelo."
+      - "Valor de compra e venda: R$ 480.000,00 | Recursos próprios: R$ 144.000,00 | Valor do financiamento: R$ 336.000,00"
+      - "Sistema de amortização: SAC | Prazo: 360 meses | Taxa nominal 10,42% a.a. / efetiva 10,99% a.a. | 1ª prestação: R$ 3.840,21 em 18/07/{ano}"
+      - "Seguros habitacionais MIP e DFI incluídos na prestação."
+
+  - id: "d2-financ-veiculo-cdc"
+    tipo: "TD-CONTRATO-FINANCIAMENTO"
+    secoes: [12]
+    justificativa: "Contrato de CDC de veículo com alienação fiduciária: dívida do titular com a financeira."
+    titulos:
+      - "CONTRATO DE FINANCIAMENTO - CRÉDITO DIRETO AO CONSUMIDOR (CDC) - VEÍCULOS"
+      - "{empresa} Financeira | Proposta/contrato nº 77.120.334"
+    corpo:
+      - "Cliente: Ciclano Exemplar Nunes | CPF {token} | Data de nascimento 03/10/1982"
+      - "Bem financiado: automóvel utilitário esportivo, ano/modelo {ano}/{ano_seguinte}, zero km, chassi final 004512 | Revenda: Concessionária Fictícia de Veículos Ltda"
+      - "Valor do bem: R$ 189.900,00 | Entrada: R$ 75.000,00 | Valor financiado: R$ 114.900,00"
+      - "Prazo: 48 meses | Parcela: R$ 3.212,66 | Taxa: 1,49% a.m. | CET 20,85% a.a."
+      - "Garantia: alienação fiduciária do veículo, gravame registrado no órgão de trânsito."
+      - "Data da contratação: 22/09/{ano}."
+
+  # ---------------------------------------------------------------- TD-EXTRATO-DIVIDA
+  - id: "d2-ext-divida-habitacional"
+    tipo: "TD-EXTRATO-DIVIDA"
+    secoes: [12]
+    justificativa: "Declaração do banco com saldo devedor do financiamento em 31/12: dívidas e ônus reais."
+    titulos:
+      - "{empresa} | DECLARAÇÃO DE SALDO DEVEDOR PARA FINS DE IMPOSTO DE RENDA | Ano-base {ano}"
+      - "Demonstrativo anual do financiamento habitacional"
+    corpo:
+      - "Mutuária: Beltrana Fictícia Ramos | CPF {token}"
+      - "Contrato: 8.4444.0123456-7 | Modalidade: SFH - aquisição de imóvel residencial | Data da assinatura: 18/06/{ano}"
+      - "Saldo devedor em 31/12 do ano anterior: R$ 0,00"
+      - "Saldo devedor em 31/12/{ano}: R$ 331.211,90"
+      - "Valores pagos no ano: amortização R$ 4.788,10 | juros R$ 16.102,77 | seguros R$ 512,40 | tarifas R$ 150,00 | total R$ 21.553,27"
+      - "Credor: {empresa} - CNPJ {cnpj}"
+
+  - id: "d2-ext-divida-consignado"
+    tipo: "TD-EXTRATO-DIVIDA"
+    secoes: [12]
+    justificativa: "Extrato do consignado com saldo devedor em 31/12: dívida com instituição financeira."
+    titulos:
+      - "EXTRATO DE EMPRÉSTIMO CONSIGNADO | Posição em 31/12/{ano}"
+    corpo:
+      - "Consignatária: {empresa} | CNPJ {cnpj}"
+      - "Tomadora: Maria Ficta Carvalho | CPF {token} | Órgão: Município de Cidade Exemplo"
+      - "Contrato 0045-778812 | Data 05/02/{ano} | Valor liberado R$ 25.000,00 | 72 parcelas de R$ 598,30"
+      - "Parcelas pagas: 10 | Parcelas a vencer: 62"
+      - "Saldo devedor em 31/12/{ano}: R$ 22.418,55"
+      - "Documento para simples conferência, sem valor de quitação."
+
+  - id: "d2-ext-divida-declaracao-credor-pf"
+    tipo: "TD-EXTRATO-DIVIDA"
+    secoes: [12]
+    justificativa: "Declaração do credor pessoa física com o saldo da dívida da titular em 31/12: dívidas e ônus reais."
+    titulos:
+      - "DECLARAÇÃO DE SALDO DE DÍVIDA"
+    corpo:
+      - "Eu, {outro}, declaro para fins de Imposto de Renda que Beltrana Fictícia Ramos, CPF {token}, é minha devedora em razão do contrato de empréstimo firmado em 10 de março de {ano}."
+      - "Valor emprestado: R$ 30.000,00 (trinta mil reais), sem juros."
+      - "Pagamentos recebidos até 31/12/{ano}: R$ 5.000,00, em 20/11/{ano}."
+      - "Saldo devedor em 31 de dezembro de {ano}: R$ 25.000,00 (vinte e cinco mil reais)."
+      - "Município Modelo/MG, 12 de janeiro de {ano_seguinte}. Assinatura do credor."
+
+  # ---------------------------------------------------------------- TD-EXTRATO-EXTERIOR
+  - id: "d2-ext-exterior-us-brokerage"
+    tipo: "TD-EXTRATO-EXTERIOR"
+    secoes: [7, 11]
+    justificativa: "Extrato anual de corretora nos EUA com dividendos, juros e imposto retido lá (7, Lei 14.754) e posição em 31/12 (11)."
+    titulos:
+      - "ANNUAL STATEMENT | January 1 - December 31, {ano} | Brokerage Account"
+      - "Year-End Summary | Nonresident Alien Account"
+    corpo:
+      - "Account holder: FULANO SINTETICO DE ALMEIDA | Foreign tax ID: {token} | Country of residence: Brazil | Account no. XXXX-4821"
+      - "Broker: {empresa} Securities LLC, New York, NY"
+      - "Portfolio as of 12/31/{ano}: Cash sweep USD 1,204.55 | Equities: 40 sh EXAMPLE CORP (EXMP) market value USD 6,880.00 | ETF SYNTH 120 sh USD 9,312.00 | Total account value USD 17,396.55"
+      - "Income summary: Ordinary dividends USD 412.30 | Interest USD 18.72 | Nonresident alien tax withheld (30%) USD 129.31"
+      - "Realized gains/losses: none for the period."
+      - "This statement is provided for informational purposes. Please consult your tax advisor."
+
+  - id: "d2-ext-exterior-savings-eur"
+    tipo: "TD-EXTRATO-EXTERIOR"
+    secoes: [7, 11]
+    justificativa: "Extrato de poupança em euros no exterior com juros do ano (7) e saldo em 31/12 (11)."
+    titulos:
+      - "{empresa} Bank (Europe) plc | Statement of Account | Savings Account in EUR | Period 01 Dec {ano} to 31 Dec {ano}"
+    corpo:
+      - "Customer: Ms Beltrana Ficticia Ramos | Address: Alameda Hipotetica 77, Municipio Modelo, Brazil | Tax residence: Brazil, TIN {token} | IBAN: XX00 0000 0000 0000 0000 00"
+      - "Opening balance 01/12/{ano}: EUR 25,880.14"
+      - "15/12/{ano} Interest credited (gross) EUR 61.20 | 15/12/{ano} Withholding tax EUR 0.00"
+      - "Closing balance 31/12/{ano}: EUR 25,941.34"
+      - "Annual interest paid in {ano}: EUR 702.66"
+      - "Deposits are protected under the national deposit guarantee scheme up to EUR 100,000."
+
+  - id: "d2-ext-exterior-uk-rent-account"
+    tipo: "TD-EXTRATO-EXTERIOR"
+    secoes: [4, 7, 11]
+    justificativa: "Conta no exterior que recebe aluguéis de imóvel lá situado (carnê-leão, 4), juros da conta (7) e saldo em 31/12 (11)."
+    titulos:
+      - "Current Account Statement | Sort code 00-00-00 | Account 12345678 | 1 Jan {ano} - 31 Dec {ano}"
+    corpo:
+      - "Account name: MR CICLANO EXEMPLAR NUNES | Correspondence address: Rua Modelo 9, Cidade Exemplo, RS, Brazil"
+      - "Bank: {empresa} Bank plc, London branch"
+      - "Monthly credits: RENT FLAT 2, 10 EXAMPLE ROAD - LETTING AGENT PAYMENT GBP 1,450.00 (Jan-Dec, 12 credits) | Agent fees debited GBP 174.00/month"
+      - "Interest paid {ano}: GBP 38.15 (paid gross)"
+      - "Balance brought forward GBP 3,210.40 | Balance carried forward 31 Dec {ano} GBP 18,560.55"
+      - "Statement produced for the year ending 31 December {ano}."
+
+  # ---------------------------------------------------------------- TD-DEMONSTRACOES-CONTROLADA
+  - id: "d2-controlada-bvi-holding"
+    tipo: "TD-DEMONSTRACOES-CONTROLADA"
+    secoes: [7, 11]
+    justificativa: "Demonstrações da holding no exterior 100% do titular: lucro do ano (7, Lei 14.754) e participação em bens e direitos (11)."
+    titulos:
+      - "{empresa} HOLDINGS LTD. | (incorporated in the British Virgin Islands) | FINANCIAL STATEMENTS FOR THE YEAR ENDED 31 DECEMBER {ano}"
+    corpo:
+      - "Statement of financial position (USD): Cash at bank 312,450 | Investments at fair value 1,804,220 | Total assets 2,116,670 | Liabilities 8,900 | Net assets 2,107,770"
+      - "Equity: Share capital 50,000 (50,000 ordinary shares of USD 1.00) | Retained earnings 2,057,770"
+      - "Statement of comprehensive income: Dividend income 41,300 | Interest income 22,915 | Net fair value gains 96,480 | Administrative expenses (12,760) | Profit for the year 147,935"
+      - "Shareholder: Fulano Sintetico de Almeida (Brazilian tax ID {token}) - 100% of issued shares"
+      - "Approved by the sole director on 15 March {ano_seguinte}."
+
+  - id: "d2-controlada-llc-auditada"
+    tipo: "TD-DEMONSTRACOES-CONTROLADA"
+    secoes: [7, 11]
+    justificativa: "Demonstrações auditadas de LLC controlada (60%) com lucro e distribuições: lucros de controlada (7) e participação (11)."
+    titulos:
+      - "{empresa} LLC | A Delaware limited liability company | Audited Financial Statements | December 31, {ano}"
+      - "Independent Auditor's Report"
+    corpo:
+      - "Members: Beltrana Ficticia Ramos (Brazilian CPF {token}) 60% membership interest; {outro} 40%"
+      - "Balance Sheet: Total assets USD 845,300 | Total liabilities USD 120,410 | Members' equity USD 724,890"
+      - "Statement of Operations: Rental income USD 64,800 | Operating expenses (21,450) | Depreciation (9,600) | Net income USD 33,750"
+      - "Distributions to members during {ano}: USD 15,000"
+      - "In our opinion, the financial statements present fairly, in all material respects, the financial position of the Company as of December 31, {ano}."
+
+  - id: "d2-controlada-management-accounts"
+    tipo: "TD-DEMONSTRACOES-CONTROLADA"
+    secoes: [7, 11]
+    justificativa: "Contas gerenciais da sociedade de investimentos controlada no exterior, com prejuízo do ano (7) e PL da participação (11)."
+    titulos:
+      - "MANAGEMENT ACCOUNTS | {empresa} INVESTMENTS S.A. (Montevideo, Uruguay) | Period: 1 January - 31 December {ano} | Prepared by the external accountant"
+    corpo:
+      - "Functional currency: USD. Ownership: Ciclano Exemplar Nunes, CPF {token}, 100%."
+      - "Income statement: interest on bonds 18,440 | realized loss on securities (25,300) | bank charges (1,120) | Net result for the year (7,980)"
+      - "Balance sheet at 31 Dec {ano}: cash 54,200 | bond portfolio 402,770 | loan from shareholder (60,000) | equity 396,970"
+      - "Equity reconciliation: opening equity 404,950 | net loss (7,980) | closing equity 396,970"
+      - "No dividends were declared or paid during the year."
+
+  # ---------------------------------------------------------------- TD-RELACAO-DARFS
+  - id: "d2-rel-darfs-carne-leao"
+    tipo: "TD-RELACAO-DARFS"
+    secoes: [8]
+    justificativa: "Consulta do e-CAC com DARFs 0190 de carnê-leão do ano (8); a quota 0211 da declaração anterior não entra nesta declaração."
+    titulos:
+      - "e-CAC | Pagamentos | Consulta Comprovante de Pagamento - DARF, DAS, DAE e DJE"
+      - "Receita Federal - Relação de pagamentos efetuados - Período de arrecadação 01/01/{ano} a 31/12/{ano}"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Tipo | Período de apuração | Data de arrecadação | Código da receita | Valor total"
+      - "DARF | 31/01/{ano} | 27/02/{ano} | 0190 - IRPF - Carnê-Leão | 1.204,55"
+      - "DARF | 28/02/{ano} | 31/03/{ano} | 0190 | 1.118,02 | DARF | 31/03/{ano} | 30/04/{ano} | 0190 | 1.330,47"
+      - "DARF | 30/06/{ano} | 31/07/{ano} | 0190 | 987,10 | DARF | 31/10/{ano} | 28/11/{ano} | 0190 | 1.441,63"
+      - "DARF | exercício {ano} | 29/04/{ano} | 0211 - IRPF - Quota | 1.102,33"
+      - "Total arrecadado no período: 7.184,10"
+
+  - id: "d2-rel-darfs-bolsa-ganho-capital"
+    tipo: "TD-RELACAO-DARFS"
+    secoes: [13]
+    justificativa: "Relação de DARFs 6015 (renda variável) e 4600 (ganho de capital) pagos no ano: seção 13."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA - RECEITA FEDERAL | CONSULTA DE PAGAMENTOS | Ano {ano}"
+    corpo:
+      - "CPF: {token} - Critério: data de arrecadação de 01/01/{ano} a 31/12/{ano}"
+      - "Cód. 6015 - IRPF - Ganhos líquidos em operações em bolsa | PA 03/{ano} | Arrec. 30/04/{ano} | Principal 418,20 | Multa 0,00 | Juros 0,00 | Total 418,20"
+      - "Cód. 6015 | PA 08/{ano} | Arrec. 30/09/{ano} | Total 1.904,77"
+      - "Cód. 4600 - IRPF - Ganhos de capital na alienação de bens e direitos | PA 06/{ano} | Arrec. 31/07/{ano} | Principal 9.870,00 | Total 9.870,00"
+      - "Cód. 6015 | PA 10/{ano} | Arrec. 05/12/{ano} | Principal 233,10 | Multa 7,58 | Juros 2,10 | Total 242,78"
+      - "4 pagamentos localizados."
+
+  - id: "d2-rel-darfs-misto-dezembro-janeiro"
+    tipo: "TD-RELACAO-DARFS"
+    secoes: [8, 12, 13]
+    justificativa: "Relação com carnê-leão do ano (8), o de dezembro pago em janeiro (12, convenção do projeto, fora do SUBSIDIA) e um 6015 (13)."
+    titulos:
+      - "Relatório de pagamentos de tributos federais | Período de consulta: 01/01/{ano} a 31/01/{ano_seguinte}"
+      - "Extrato de pagamentos - Pessoa física"
+    corpo:
+      - "Nome: Ciclano Exemplar Nunes | CPF: {token}"
+      - "Receita 0190 Carnê-Leão: PA 01 a 11/{ano}, 11 pagamentos, total R$ 14.882,30"
+      - "Receita 0190 Carnê-Leão: PA 12/{ano}, arrecadado em 30/01/{ano_seguinte}, R$ 1.512,64"
+      - "Receita 6015 Bolsa: PA 05/{ano}, arrecadado em 30/06/{ano}, R$ 620,00"
+      - "Receita 0211 Quota IRPF: arrecadado em 30/04/{ano}, R$ 2.310,15"
+      - "Total geral: R$ 19.325,09"
+      - "Este relatório não substitui o comprovante de arrecadação emitido pelo agente arrecadador."
+
+  # ---------------------------------------------------------------- TD-DARF
+  - id: "d2-darf-0190-formulario"
+    tipo: "TD-DARF"
+    secoes: [8]
+    justificativa: "DARF 0190 de carnê-leão de março pago em abril: imposto pago (8)."
+    titulos:
+      - "MINISTÉRIO DA FAZENDA | SECRETARIA DA RECEITA FEDERAL DO BRASIL | Documento de Arrecadação de Receitas Federais | DARF"
+    corpo:
+      - "01 Nome/Telefone: FULANO SINTETICO DE ALMEIDA / (00) 90000-0000"
+      - "02 Período de apuração: 31/03/{ano} | 03 Número do CPF ou CNPJ: {token} | 04 Código da receita: 0190 | 05 Número de referência: -- | 06 Data de vencimento: 30/04/{ano}"
+      - "07 Valor do principal: 1.330,47 | 08 Valor da multa: 0,00 | 09 Valor dos juros e/ou encargos DL 1.025/69: 0,00 | 10 Valor total: 1.330,47"
+      - "Autenticação bancária: {empresa} 28/04/{ano} 0001 1.330,47 ARRECADADO"
+      - "Atenção: é vedado o recolhimento de tributos administrados pela Receita Federal cujo valor total seja inferior a R$ 10,00."
+    extracao:
+      status: ok
+      campos:
+        codigo_receita: "0190"
+        periodo_apuracao: "{ano}-03-31"
+        data_arrecadacao: "{ano}-04-28"
+
+  - id: "d2-darf-6015-internet-banking"
+    tipo: "TD-DARF"
+    secoes: [13]
+    justificativa: "Comprovante bancário de DARF 6015 (ganhos em bolsa) de agosto pago em setembro: renda variável."
+    titulos:
+      - "{empresa} | Comprovante de pagamento de tributos federais - DARF | Via internet banking"
+      - "Comprovante de arrecadação"
+    corpo:
+      - "Agência/conta debitada: 0001 / 55667-8"
+      - "Nome do contribuinte: BELTRANA FICTICIA RAMOS | CPF: {token}"
+      - "Código da receita: 6015 | Período de apuração: 31/08/{ano} | Data de vencimento: 30/09/{ano}"
+      - "Valor principal: R$ 1.904,77 | Multa: R$ 0,00 | Juros: R$ 0,00 | Valor total: R$ 1.904,77"
+      - "Data do pagamento: 26/09/{ano} | Autenticação: 7A.4F.91.0C.22.B1.6E.03"
+      - "Transação efetuada com sucesso."
+
+  - id: "d2-darf-4600-dezembro-pago-janeiro"
+    tipo: "TD-DARF"
+    secoes: [12, 13]
+    justificativa: "DARF 4600 de alienação em dezembro pago em janeiro seguinte: ganho de capital (13) e, pela convenção, dezembro pago em janeiro (12)."
+    titulos:
+      - "Receita Federal | Sicalc | DARF - Documento de Arrecadação de Receitas Federais | Comprovante de Arrecadação"
+    corpo:
+      - "Contribuinte: CPF {token} - CICLANO EXEMPLAR NUNES"
+      - "Composição do documento de arrecadação: 4600 - IRPF - Ganhos de capital na alienação de bens e direitos"
+      - "Período de apuração: 31/12/{ano} | Vencimento: 29/01/{ano_seguinte}"
+      - "Principal: 13.552,80 | Multa: 0,00 | Juros: 0,00 | Total: 13.552,80"
+      - "Número do documento: 07.00.00000.1234567-8 | Pago em 27/01/{ano_seguinte} | Agente arrecadador: {empresa}"
+      - "Referência: alienação de imóvel urbano em 18/12/{ano}."
+
+  # ---------------------------------------------------------------- TD-COMPROVANTE-CARNE-LEAO
+  - id: "d2-carne-leao-consultorio"
+    tipo: "TD-COMPROVANTE-CARNE-LEAO"
+    secoes: [4, 8]
+    justificativa: "Demonstrativo do carnê-leão de profissional autônoma com rendimentos de PF (4) e imposto pago mês a mês (8)."
+    titulos:
+      - "Carnê-Leão Web | Demonstrativo de Apuração do Carnê-Leão | Ano-calendário {ano}"
+      - "Receita Federal - Carnê-Leão - Resumo mensal"
+    corpo:
+      - "CPF: {token} | Nome: Ciclana Exemplar Souza | Ocupação: psicóloga"
+      - "Mês | Rendimentos de pessoa física | Rendimentos do exterior | Livro-caixa | Previdência oficial | Dependentes | Base de cálculo | Imposto devido | Imposto pago"
+      - "JAN | 14.200,00 | 0,00 | 2.310,00 | 0,00 | 189,59 | 11.700,41 | 2.321,61 | 2.321,61"
+      - "FEV | 13.650,00 | 0,00 | 2.290,00 | 0,00 | 189,59 | 11.170,41 | 2.175,86 | 2.175,86"
+      - "MAR | 15.010,00 | 0,00 | 2.402,00 | 0,00 | 189,59 | 12.418,41 | 2.519,06 | 2.519,06"
+      - "(...) Total anual: rendimentos PF 168.940,00 | livro-caixa 27.880,00 | imposto pago 29.410,77"
+      - "Os valores pagos referem-se aos DARFs código 0190 vinculados a este demonstrativo."
+
+  - id: "d2-carne-leao-aluguel-pf"
+    tipo: "TD-COMPROVANTE-CARNE-LEAO"
+    secoes: [4, 8]
+    justificativa: "Apuração mensal do carnê-leão sobre aluguel recebido de pessoa física (4) com o DARF pago (8)."
+    titulos:
+      - "DEMONSTRATIVO DE APURAÇÃO MENSAL - CARNÊ-LEÃO | Rendimentos recebidos de pessoas físicas - aluguéis"
+    corpo:
+      - "Contribuinte: Fulano Sintético de Almeida - CPF {token}"
+      - "Fonte (pessoa física): {outro} - locatário do imóvel da Rua das Palmeiras Fictícias, 100, apto 52"
+      - "Mês de referência: 06/{ano} | Aluguel recebido: R$ 3.200,00 | Dedução: IPTU pago pelo locador R$ 175,34 | Taxa de administração R$ 0,00"
+      - "Base de cálculo: R$ 3.024,66 | Alíquota 15% | Parcela a deduzir R$ 394,16 | Imposto devido R$ 59,54"
+      - "DARF 0190 - vencimento 31/07/{ano} - pago em 29/07/{ano} - R$ 59,54"
+
+  - id: "d2-carne-leao-exterior-dezembro"
+    tipo: "TD-COMPROVANTE-CARNE-LEAO"
+    secoes: [4, 8, 12]
+    justificativa: "Demonstrativo anual com rendimentos do exterior (4), imposto pago (8) e o DARF de dezembro pago em janeiro (12, convenção, fora do SUBSIDIA)."
+    titulos:
+      - "Carnê-Leão - Demonstrativo anual exportado | Ano-calendário {ano} | Rendimentos do exterior"
+    corpo:
+      - "Titular: CPF {token}"
+      - "Natureza: aluguel de imóvel situado no exterior, convertido pela cotação oficial de compra do dólar do último dia útil da 1ª quinzena do mês anterior ao recebimento"
+      - "Total de rendimentos do exterior no ano: R$ 106.402,80 | Imposto pago no exterior compensado: R$ 0,00"
+      - "Imposto devido apurado no ano: R$ 19.880,24"
+      - "Pagamentos: PA 01 a 11/{ano} quitados nos respectivos vencimentos (R$ 18.177,10); PA 12/{ano}: DARF 0190 de R$ 1.703,14 com vencimento 29/01/{ano_seguinte}, pago em 28/01/{ano_seguinte}"
+      - "Situação: sem débitos em aberto."
+
+  # ---------------------------------------------------------------- TD-INFORME-ALUGUEIS
+  - id: "d2-alugueis-locador-inquilino-pf"
+    tipo: "TD-INFORME-ALUGUEIS"
+    secoes: [4, 9]
+    justificativa: "Informe da administradora ao locador com aluguel pago por inquilino pessoa física (4) e taxa de administração (9)."
+    titulos:
+      - "{empresa} Administração de Imóveis Ltda | CRECI 00000-J | INFORME ANUAL DE RENDIMENTOS DE ALUGUÉIS - ANO-BASE {ano}"
+      - "Demonstrativo anual do proprietário"
+    corpo:
+      - "Proprietário (locador): Fulano Sintético de Almeida - CPF {token}"
+      - "Imóvel: Rua das Palmeiras Fictícias, 100, apto 52 - Bairro Modelo | Contrato 2023/0412"
+      - "Locatário: {outro} (pessoa física)"
+      - "Aluguel bruto R$ 3.200,00 x 12 = R$ 38.400,00 | Taxa de administração (8%) R$ 3.072,00 | IPTU repassado R$ 0,00 | Valor líquido repassado R$ 35.328,00"
+      - "Imposto de renda retido na fonte: não houve (locatário pessoa física)."
+      - "Administradora: {empresa} - CNPJ {cnpj} | Emitido em 31/01/{ano_seguinte}"
+
+  - id: "d2-alugueis-locataria-pj-irrf"
+    tipo: "TD-INFORME-ALUGUEIS"
+    secoes: [3, 8, 9]
+    justificativa: "Aluguel pago por locatária pessoa jurídica com IRRF: rendimento de PJ (3), imposto retido (8, fora do SUBSIDIA) e taxa de administração (9)."
+    titulos:
+      - "INFORME DE RENDIMENTOS - LOCAÇÃO NÃO RESIDENCIAL | Exercício {ano_seguinte} / Ano-calendário {ano}"
+    corpo:
+      - "Administradora: {empresa} - CNPJ {cnpj} - Av. Exemplo, 900, Cidade Modelo"
+      - "Locador: Ciclano Exemplar Nunes - CPF {token} | Imóvel: loja térrea na Rua Hipotética, 300"
+      - "Locatária: Clínica Fictícia de Fisioterapia Ltda (pessoa jurídica), fonte pagadora e responsável pela retenção"
+      - "Aluguéis brutos: R$ 78.000,00 | IRRF retido pela locatária (código 3208): R$ 10.545,24 | Taxa de administração: R$ 7.800,00"
+      - "Valor líquido repassado ao locador: R$ 59.654,76"
+      - "Os valores de IRRF constam também do comprovante emitido pela locatária."
+
+  - id: "d2-alugueis-informe-ao-locatario"
+    tipo: "TD-INFORME-ALUGUEIS"
+    secoes: [9]
+    justificativa: "Informe da imobiliária à inquilina com aluguéis pagos no ano: a titular é locatária e informa pagamentos efetuados."
+    titulos:
+      - "{empresa} | DECLARAÇÃO DE ALUGUÉIS PAGOS - ANO {ano}"
+      - "Informe para o locatário"
+    corpo:
+      - "Locatária: Beltrana Fictícia Ramos, CPF {token}"
+      - "Locador: {outro}, pessoa física, representado pela administradora"
+      - "Imóvel locado: Alameda Hipotética, 120, apto 33, Bairro Sintético, Município Modelo/MG - uso residencial"
+      - "Aluguéis pagos de janeiro a dezembro de {ano}: R$ 2.450,00 x 12 = R$ 29.400,00 | Encargos (condomínio e IPTU) pagos: R$ 7.920,00"
+      - "Administradora: {empresa}, CNPJ {cnpj}"
+      - "Declaramos, para fins de imposto de renda, que os valores acima foram integralmente quitados."
+
+  # ---------------------------------------------------------------- TD-RECIBO-DESPESA-DEDUTIVEL
+  - id: "d2-recibo-psicologa-dependente"
+    tipo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    secoes: [9]
+    justificativa: "Recibo de psicóloga pago pelo titular para o filho dependente: despesa médica."
+    titulos:
+      - "RECIBO"
+      - "Psicóloga Clínica - CRP 00/00000 | Recibo de honorários"
+    corpo:
+      - "Recebi de Fulano Sintético de Almeida, CPF {token}, a importância de R$ 1.800,00 (um mil e oitocentos reais),"
+      - "referente a 9 (nove) sessões de psicoterapia realizadas no período de setembro a novembro de {ano},"
+      - "em favor do paciente Lucas Sintético de Almeida, CPF {dependente}, filho do pagador."
+      - "Valor por sessão: R$ 200,00. Forma de pagamento: Pix."
+      - "Prestadora: Mariana Hipotética Lopes, psicóloga, CPF {outro}, endereço profissional Rua Exemplo, 55, sala 4, Cidade Exemplo/SP."
+      - "Cidade Exemplo, 30 de novembro de {ano}. Assinatura."
+    extracao:
+      status: ok
+      campos:
+        natureza: saude
+        valor: 1800.00
+
+  - id: "d2-recibo-nfse-mensalidade-escolar"
+    tipo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    secoes: [9]
+    justificativa: "NFS-e de mensalidade de ensino fundamental da filha dependente, tomada pelo titular: despesa com instrução."
+    titulos:
+      - "PREFEITURA DE CIDADE MODELO | NOTA FISCAL DE SERVIÇOS ELETRÔNICA - NFS-e | Número 000.812 | Data de emissão 05/12/{ano}"
+    corpo:
+      - "Prestador de serviços: {empresa} - Colégio de Ensino Fundamental | CNPJ {cnpj} | Inscrição municipal 00.123.456"
+      - "Tomador de serviços: Ciclano Exemplar Nunes | CPF {token} | Rua Modelo, 9, Cidade Exemplo/RS"
+      - "Discriminação dos serviços: Mensalidade escolar - Ensino Fundamental I - 3º ano - aluna Ana Exemplar Souza (CPF {dependente}) - competência 12/{ano}"
+      - "Valor dos serviços: R$ 1.940,00 | Deduções: R$ 0,00 | Base de cálculo: R$ 1.940,00 | Alíquota ISS 2% | Valor do ISS: R$ 38,80"
+      - "Código do serviço: 08.01 - Ensino regular pré-escolar, fundamental, médio e superior"
+      - "Valor líquido da nota: R$ 1.940,00"
+
+  - id: "d2-recibo-clinica-odontologica"
+    tipo: "TD-RECIBO-DESPESA-DEDUTIVEL"
+    secoes: [9]
+    justificativa: "Recibo de clínica odontológica de tratamento da própria titular: despesa médica."
+    titulos:
+      - "{empresa} Odontologia | Rua Hipotética, 300, Centro, Vila Ficta/PR | RECIBO Nº 2291"
+    corpo:
+      - "CNPJ {cnpj} | Responsável técnico: Dr. Sicrano Ficto, CRO 00000"
+      - "Recebemos de Beltrana Fictícia Ramos (CPF {token}) a quantia de R$ 4.350,00, referente a tratamento ortodôntico e restaurações realizados na própria pagadora."
+      - "Procedimentos: instalação de aparelho ortodôntico fixo (R$ 2.900,00); 3 restaurações em resina (R$ 1.050,00); profilaxia (R$ 400,00)."
+      - "Pagamento: cartão de crédito em 3x, quitado em 14/08/{ano}."
+      - "Vila Ficta, 14 de agosto de {ano}."
+
+  # ---------------------------------------------------------------- TD-INFORME-PLANO-SAUDE
+  - id: "d2-plano-saude-operadora-familiar"
+    tipo: "TD-INFORME-PLANO-SAUDE"
+    secoes: [9]
+    justificativa: "Demonstrativo da operadora com mensalidades pagas por beneficiário (titular e filho): despesas médicas."
+    titulos:
+      - "{empresa} Saúde S.A. | Registro ANS nº 000000 | DEMONSTRATIVO DE PAGAMENTOS PARA IMPOSTO DE RENDA - ANO-BASE {ano}"
+      - "Informe anual de pagamentos - Plano individual/familiar"
+    corpo:
+      - "Operadora: {empresa} - CNPJ {cnpj}"
+      - "Responsável financeiro: Fulano Sintético de Almeida - CPF {token} - Contrato 001122334"
+      - "Beneficiário | CPF | Relação | Valor pago no ano"
+      - "Fulano Sintético de Almeida | {token} | titular | R$ 9.874,20"
+      - "Lucas Sintético de Almeida | {dependente} | filho | R$ 3.488,40"
+      - "Total pago: R$ 13.362,60 | Reembolsos efetuados no ano: R$ 0,00"
+      - "Os valores correspondem às mensalidades efetivamente pagas no ano-calendário."
+
+  - id: "d2-plano-saude-cooperativa-reembolso"
+    tipo: "TD-INFORME-PLANO-SAUDE"
+    secoes: [9]
+    justificativa: "Declaração da cooperativa médica com mensalidades, coparticipações e reembolso por beneficiário: despesas médicas."
+    titulos:
+      - "COOPERATIVA DE TRABALHO MÉDICO {empresa} | Declaração para fins de Imposto de Renda"
+    corpo:
+      - "Declaramos que Ciclano Exemplar Nunes, CPF {token}, contratante do plano coletivo por adesão nº 7788-00, efetuou os seguintes pagamentos no ano de {ano}:"
+      - "Mensalidades - titular: R$ 7.214,64 | dependente Ana Exemplar Souza (CPF {dependente}): R$ 2.880,00"
+      - "Coparticipações em consultas e exames: R$ 642,30"
+      - "Reembolsos recebidos: R$ 1.150,00 (consulta com médico não cooperado, titular, em 05/{ano})"
+      - "Total líquido pago: R$ 9.586,94"
+      - "CNPJ da cooperativa: {cnpj}. Registro ANS 000000."
+
+  - id: "d2-plano-odontologico"
+    tipo: "TD-INFORME-PLANO-SAUDE"
+    secoes: [9]
+    justificativa: "Informe anual de plano odontológico individual pago pela titular: despesa médica."
+    titulos:
+      - "PLANO ODONTOLÓGICO | Informe de pagamentos {ano}"
+      - "{empresa} Odonto | Central do beneficiário - 2ª via do informe de IR"
+    corpo:
+      - "Responsável financeiro: Beltrana Fictícia Ramos - CPF {token}"
+      - "Plano: Odonto Essencial Individual - contrato 55-44123"
+      - "Período: janeiro a dezembro de {ano}"
+      - "Valor total pago: R$ 538,80 (12 parcelas de R$ 44,90)"
+      - "Operadora: {empresa} - CNPJ {cnpj} - ANS 000000"
+      - "Documento gerado em 10/02/{ano_seguinte}."
+
+  # ---------------------------------------------------------------- TD-INFORME-PREVIDENCIA
+  - id: "d2-prev-pgbl-contribuicoes"
+    tipo: "TD-INFORME-PREVIDENCIA"
+    secoes: [9]
+    justificativa: "Informe de PGBL só com contribuições do ano, sem resgate: pagamento dedutível de previdência complementar."
+    titulos:
+      - "{empresa} Vida e Previdência S.A. | INFORME DE RENDIMENTOS E CONTRIBUIÇÕES - PGBL | Ano-calendário {ano}"
+    corpo:
+      - "Entidade: {empresa} - CNPJ {cnpj}"
+      - "Participante: Fulano Sintético de Almeida | CPF {token} | Certificado nº 000.111.222"
+      - "Plano: PGBL Renda Fixa | Regime de tributação: regressivo"
+      - "Contribuições efetuadas no ano (dedutíveis até o limite de 12% da renda tributável): R$ 13.200,00"
+      - "Resgates no ano: R$ 0,00 | IRRF sobre resgates: R$ 0,00"
+      - "Saldo da reserva em 31/12/{ano}: R$ 88.412,19 (informativo)"
+
+  - id: "d2-prev-vgbl-resgate"
+    tipo: "TD-INFORME-PREVIDENCIA"
+    secoes: [6, 8, 11]
+    justificativa: "VGBL com resgate tributado na tabela regressiva (6), IRRF (8) e saldo/prêmios do plano em bens e direitos (11, fora do SUBSIDIA)."
+    titulos:
+      - "INFORME DE RENDIMENTOS - VIDA GERADOR DE BENEFÍCIO LIVRE (VGBL) | Seguradora: {empresa} | Exercício {ano_seguinte}"
+    corpo:
+      - "Segurada: Beltrana Fictícia Ramos | CPF: {token} | Proposta: 9988776"
+      - "Seguradora: {empresa} | CNPJ: {cnpj}"
+      - "Prêmios pagos no ano: R$ 12.000,00"
+      - "Resgates no ano: R$ 20.000,00, dos quais rendimentos R$ 3.140,55 | IRRF (tabela regressiva, 15%): R$ 471,08"
+      - "Saldo das provisões em 31/12 do ano anterior: R$ 60.120,00 | em 31/12/{ano}: R$ 57.410,33"
+      - "Os prêmios de VGBL não são dedutíveis na declaração de ajuste."
+
+  - id: "d2-prev-fundo-pensao-ativo"
+    tipo: "TD-INFORME-PREVIDENCIA"
+    secoes: [9]
+    justificativa: "Comprovante de contribuições da participante a fundo de pensão fechado, sem benefícios: contribuições dedutíveis."
+    titulos:
+      - "{empresa} - Fundação de Previdência Complementar | Entidade fechada de previdência complementar | COMPROVANTE DE CONTRIBUIÇÕES - {ano}"
+      - "Informe ao participante ativo"
+    corpo:
+      - "Participante: Maria Ficta Carvalho | CPF {token} | Matrícula 0034512 | Patrocinadora: Indústria Fictícia de Embalagens Ltda"
+      - "Contribuições normais da participante (descontadas em folha): R$ 6.744,00"
+      - "Contribuições voluntárias da participante: R$ 1.200,00"
+      - "Contribuições da patrocinadora (não dedutíveis pela participante): R$ 6.744,00"
+      - "Benefícios pagos no ano: não houve | IRRF: R$ 0,00"
+      - "CNPJ da entidade: {cnpj} | Plano de benefícios de contribuição definida"
+
+  # ---------------------------------------------------------------- TD-INSTRUMENTO-DOACAO
+  - id: "d2-doacao-titular-doador-numerario"
+    tipo: "TD-INSTRUMENTO-DOACAO"
+    secoes: [10]
+    justificativa: "Contrato de doação em dinheiro em que o titular é doador: doação efetuada."
+    titulos:
+      - "CONTRATO PARTICULAR DE DOAÇÃO DE BEM MÓVEL (NUMERÁRIO)"
+    corpo:
+      - "DOADOR: Fulano Sintético de Almeida, brasileiro, divorciado, engenheiro, CPF {token}, residente em Cidade Exemplo/SP."
+      - "DONATÁRIO: {outro}, brasileiro, solteiro, estudante, sobrinho do doador."
+      - "CLÁUSULA 1ª - O DOADOR doa ao DONATÁRIO, por mera liberalidade, a quantia de R$ 40.000,00 (quarenta mil reais), transferida nesta data para conta de titularidade do DONATÁRIO."
+      - "CLÁUSULA 2ª - A doação é feita sem encargos e sai da parte disponível do patrimônio do DOADOR."
+      - "CLÁUSULA 3ª - O DONATÁRIO aceita a doação e se compromete a recolher o ITCMD devido."
+      - "Cidade Exemplo, 15 de outubro de {ano}. Assinaturas e testemunhas."
+
+  - id: "d2-doacao-titular-donataria"
+    tipo: "TD-INSTRUMENTO-DOACAO"
+    secoes: [5]
+    justificativa: "Instrumento em que a titular recebe doação em dinheiro da mãe (adiantamento de legítima): rendimento isento."
+    titulos:
+      - "INSTRUMENTO PARTICULAR DE DOAÇÃO | Doação de valores em dinheiro"
+    corpo:
+      - "Doadora: {outro}, brasileira, viúva, aposentada."
+      - "Donatária: Beltrana Fictícia Ramos, brasileira, solteira, CPF {token}, filha da doadora."
+      - "Valor doado: R$ 120.000,00, a título de adiantamento da legítima, depositados em 02/05/{ano} na conta corrente da donatária."
+      - "A donatária declara aceitar a presente doação e que o ITCMD será recolhido na forma da legislação estadual."
+      - "Município Modelo, 02 de maio de {ano}."
+
+  - id: "d2-doacao-recibo-fundo-crianca"
+    tipo: "TD-INSTRUMENTO-DOACAO"
+    secoes: [10]
+    justificativa: "Recibo de doação incentivada ao Fundo Municipal dos Direitos da Criança e do Adolescente: doação efetuada."
+    titulos:
+      - "CONSELHO MUNICIPAL DOS DIREITOS DA CRIANÇA E DO ADOLESCENTE | FUNDO MUNICIPAL DOS DIREITOS DA CRIANÇA E DO ADOLESCENTE | RECIBO DE DOAÇÃO Nº 0458/{ano}"
+    corpo:
+      - "Fundo: Fundo Municipal dos Direitos da Criança e do Adolescente de Cidade Exemplo - CNPJ {cnpj}"
+      - "Doador: Ciclano Exemplar Nunes - CPF {token} - Endereço: Rua Modelo, 9, Cidade Exemplo/RS"
+      - "Valor da doação: R$ 2.500,00 (dois mil e quinhentos reais) | Data do depósito: 18/12/{ano} | Forma: transferência para a conta específica do Fundo"
+      - "Doação dedutível do imposto de renda devido, observado o limite legal (art. 260 do ECA)."
+      - "Cidade Exemplo, 19 de dezembro de {ano}. Presidente do Conselho."
+
+  # ---------------------------------------------------------------- TD-ITCMD-GARE
+  - id: "d2-itcmd-declaracao-titular-doador"
+    tipo: "TD-ITCMD-GARE"
+    secoes: [10]
+    justificativa: "Declaração de ITCMD da doação em dinheiro em que o titular é o doador: suporta a doação efetuada."
+    titulos:
+      - "SECRETARIA DA FAZENDA E PLANEJAMENTO DO ESTADO | DECLARAÇÃO DE ITCMD - DOAÇÃO | Protocolo nº 1234567-8/{ano}"
+    corpo:
+      - "Natureza: doação de bem móvel (dinheiro) | Data do fato gerador: 15/10/{ano}"
+      - "Doador: Fulano Sintético de Almeida - CPF {token}"
+      - "Donatário: {outro} - parentesco: sobrinho"
+      - "Base de cálculo: R$ 40.000,00 | Alíquota: 4% | ITCMD devido: R$ 1.600,00"
+      - "Recolhimento: GARE - receita 632-6 (ITCMD doação) - pago em 22/10/{ano} - R$ 1.600,00"
+      - "Responsável pelo preenchimento: o donatário. Declaração transmitida eletronicamente."
+
+  - id: "d2-itcmd-gare-titular-donataria"
+    tipo: "TD-ITCMD-GARE"
+    secoes: [5]
+    justificativa: "GARE de ITCMD paga pela titular como donatária de dinheiro: suporta a doação recebida (5, isento), fora do SUBSIDIA do tipo."
+    titulos:
+      - "GARE - GUIA DE ARRECADAÇÃO ESTADUAL | ITCMD | Comprovante de pagamento"
+    corpo:
+      - "Contribuinte (donatária): Beltrana Fictícia Ramos | CPF: {token}"
+      - "Doadora: {outro}"
+      - "Código da receita: 632-6 - ITCMD Doação | Referência: 05/{ano} | Nº da declaração: 9876543-2"
+      - "Valor da receita: R$ 4.800,00 | Juros de mora: R$ 0,00 | Multa: R$ 0,00 | Total: R$ 4.800,00"
+      - "Data de vencimento: 01/06/{ano} | Pago em 29/05/{ano} | Agente arrecadador: {empresa} | Autenticação 0A1B2C3D"
+
+  - id: "d2-itcmd-dae-titular-doador"
+    tipo: "TD-ITCMD-GARE"
+    secoes: [10]
+    justificativa: "Guia estadual de ITCD recolhida pelo titular como doador de numerário a donatária no exterior: doação efetuada."
+    titulos:
+      - "DOCUMENTO DE ARRECADAÇÃO ESTADUAL - DAE | Secretaria de Estado de Fazenda | ITCD - Imposto sobre Transmissão Causa Mortis e Doação"
+    corpo:
+      - "Identificação: DOADOR Ciclano Exemplar Nunes - CPF {token} | DONATÁRIA {outro}, residente no exterior"
+      - "Bem transmitido: numerário - R$ 80.000,00 | Data da doação: 20/09/{ano}"
+      - "Responsável pelo recolhimento: doador (donatária não domiciliada no Estado)"
+      - "Receita: ITCD doação | Alíquota 5% | Valor principal R$ 4.000,00 | Vencimento 20/10/{ano}"
+      - "Pagamento confirmado em 18/10/{ano}."
+
+  # ---------------------------------------------------------------- TD-DEMONSTRATIVO-GCAP
+  - id: "d2-gcap-imovel-urbano"
+    tipo: "TD-DEMONSTRATIVO-GCAP"
+    secoes: [13]
+    justificativa: "Demonstrativo do GCAP da venda de imóvel com ganho e imposto: ganhos de capital."
+    titulos:
+      - "Ministério da Fazenda | Secretaria Especial da Receita Federal do Brasil | GCAP {ano} - DEMONSTRATIVO DA APURAÇÃO DOS GANHOS DE CAPITAL | Bens e direitos em reais"
+    corpo:
+      - "Identificação do contribuinte: CPF {token} | Nome: Beltrana Fictícia Ramos"
+      - "Bem: imóvel urbano - casa residencial, Rua Hipotética, 45, Vila Ficta/PR | Data de aquisição: 10/05/2012 | Data de alienação: 30/11/{ano} | Natureza: compra e venda"
+      - "Valor de alienação: R$ 610.000,00 | Custo de aquisição: R$ 280.000,00 | Benfeitorias: R$ 35.000,00"
+      - "Fator de redução (Lei 7.713/88): 1,0000 | FR1: 0,4728 | FR2: 0,6219 | Ganho de capital tributável: R$ 86.739,35"
+      - "Imposto devido (15%): R$ 13.010,90 | Imposto pago: R$ 13.010,90 - DARF 4600 pago em 30/12/{ano}"
+      - "Isenções aplicadas: não há. Opção pela aplicação em outro imóvel residencial em 180 dias: não."
+
+  - id: "d2-gcap-quotas"
+    tipo: "TD-DEMONSTRATIVO-GCAP"
+    secoes: [13]
+    justificativa: "Relatório de apuração do ganho de capital na alienação de quotas: ganhos de capital."
+    titulos:
+      - "GCAP - Ganhos de Capital | Alienação de participação societária | Relatório de apuração"
+    corpo:
+      - "Contribuinte: {token}"
+      - "Bem/direito alienado: 18.000 quotas de {empresa} LTDA, CNPJ {cnpj} | Data de aquisição: 14/02/2019 | Data de alienação: 03/06/{ano}"
+      - "Adquirente: {outro} (pessoa física residente no país)"
+      - "Valor de alienação: R$ 95.000,00 | Custo de aquisição: R$ 18.000,00 | Ganho de capital: R$ 77.000,00"
+      - "Alíquota: 15% | Imposto devido: R$ 11.550,00 | Vencimento: 31/07/{ano} | Pago: sim"
+      - "Operação não alcançada pela isenção de bens de pequeno valor (alienação superior a R$ 35.000,00 no mês)."
+
+  - id: "d2-gcap-planilha-criptoativos"
+    tipo: "TD-DEMONSTRATIVO-GCAP"
+    secoes: [13]
+    justificativa: "Planilha do contador com o ganho de capital mensal na venda de criptoativos e o DARF 4600: ganhos de capital."
+    titulos:
+      - "Escritório Contábil Modelo | APURAÇÃO DE GANHO DE CAPITAL - CRIPTOATIVOS | Cliente: Fulano Sintético de Almeida | Ano-calendário {ano}"
+    corpo:
+      - "CPF do cliente: {token}"
+      - "Mês | Total alienado no mês | Custo médio das unidades vendidas | Ganho | Isento? | IR 15% | DARF 4600"
+      - "03/{ano} | 28.400,00 | 21.006,10 | 7.393,90 | Sim (vendas até R$ 35.000,00) | - | -"
+      - "09/{ano} | 61.250,00 | 39.180,22 | 22.069,78 | Não | 3.310,47 | pago em 31/10/{ano}"
+      - "Total de imposto recolhido no ano: R$ 3.310,47"
+      - "Observação: os dados devem ser transpostos para o programa GCAP, módulo de bens e direitos em reais."
+
+  # ---------------------------------------------------------------- TD-NOTA-CORRETAGEM
+  - id: "d2-nota-corretagem-acoes"
+    tipo: "TD-NOTA-CORRETAGEM"
+    secoes: [13]
+    justificativa: "Nota de corretagem de compra e venda de ações à vista com IRRF de 0,005%: renda variável."
+    titulos:
+      - "NOTA DE CORRETAGEM | Nr. nota 1284573 | Folha 1 | Data pregão 14/08/{ano}"
+      - "{empresa} CTVM S.A. | CNPJ {cnpj} | Ouvidoria (00) 0000-0000"
+    corpo:
+      - "Cliente: 556677 - BELTRANA FICTICIA RAMOS | C.P.F./C.N.P.J/C.V.M./C.O.B.: {token}"
+      - "Negócios realizados | Q Negociação | C/V | Tipo mercado | Especificação do título | Quantidade | Preço/Ajuste | Valor operação/ajuste | D/C"
+      - "1-BOLSA | V | VISTA | FICT ON NM | 200 | 26,14 | 5.228,00 | C"
+      - "1-BOLSA | C | VISTA | EXMP PN N1 | 300 | 13,80 | 4.140,00 | D"
+      - "Resumo dos negócios: Vendas à vista 5.228,00 | Compras à vista 4.140,00 | Valor das operações 9.368,00"
+      - "Resumo financeiro: Taxa de liquidação 2,34 | Emolumentos 0,47 | Corretagem 0,00 | I.R.R.F. s/ operações, base R$ 5.228,00: 0,26 | Líquido para 16/08/{ano}: 1.084,93 C"
+
+  - id: "d2-nota-derivativos-day-trade"
+    tipo: "TD-NOTA-CORRETAGEM"
+    secoes: [13]
+    justificativa: "Nota de negociação de mini contratos futuros em day trade com IRRF de 1%: renda variável."
+    titulos:
+      - "NOTA DE NEGOCIAÇÃO - MERCADORIAS E FUTUROS | Data pregão: 03/03/{ano} | Nº 88120"
+      - "{empresa} Investimentos CTVM | Nota de corretagem - derivativos"
+    corpo:
+      - "Cliente: Ciclano Exemplar Nunes - CPF {token} - Código 1029384"
+      - "C/V | Mercadoria | Vencimento | Quantidade | Preço/Ajuste | Tipo do negócio | Vlr de operação/ajuste | D/C | Taxa operacional"
+      - "C | Mini Índice | 04/{ano} | 5 | 128.450 | DAY TRADE | 0,00 | - | 0,00"
+      - "V | Mini Índice | 04/{ano} | 5 | 128.910 | DAY TRADE | 460,00 | C | 0,00"
+      - "Resumo: Valor dos negócios 460,00 C | IRRF day trade (1%): 4,60 | Taxas de registro e emolumentos: 3,85 | Total líquido da nota: 451,55 C"
+      - "Ajuste day trade: 460,00 C"
+
+  - id: "d2-nota-corretagem-fii"
+    tipo: "TD-NOTA-CORRETAGEM"
+    secoes: [13]
+    justificativa: "Nota de corretagem de venda de cotas de fundo imobiliário: renda variável."
+    titulos:
+      - "{empresa} Corretora | Nota de Corretagem | Mercado à vista - Fundos imobiliários | Pregão de 21/11/{ano}"
+    corpo:
+      - "Titular: Fulano Sintético de Almeida | CPF {token} | Conta 778899"
+      - "V | SINT11 | FII SINTETICO CI | 15 | 98,20 | 1.473,00 | C"
+      - "Corretagem: 4,90 | ISS: 0,25 | Taxa de liquidação: 0,37 | Emolumentos: 0,07 | IRRF (0,005%): 0,07"
+      - "Líquido para 25/11/{ano}: 1.467,34 C"
+      - "Esta nota foi emitida eletronicamente e está disponível na área do cliente."
+
+  # ---------------------------------------------------------------- TD-DOCUMENTO-ATIVIDADE-RURAL
+  - id: "d2-rural-lcdpr-resultado"
+    tipo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    secoes: [14]
+    justificativa: "Demonstrativo do livro-caixa do produtor rural com receitas, despesas e resultado: atividade rural."
+    titulos:
+      - "LIVRO CAIXA DIGITAL DO PRODUTOR RURAL - LCDPR | Demonstrativo do resultado da atividade rural | Ano-calendário {ano}"
+      - "Relatório gerado pelo escritório contábil"
+    corpo:
+      - "Produtor: CPF {token} | Imóvel rural: Fazenda Esperança Fictícia - NIRF 0.000.000-0 - Município Modelo/GO - área 410,5 ha"
+      - "Receitas: venda de soja R$ 1.284.600,00 | venda de milho safrinha R$ 402.110,00 | total R$ 1.686.710,00"
+      - "Despesas de custeio e investimento: insumos R$ 610.300,00 | combustíveis R$ 92.440,00 | mão de obra R$ 148.000,00 | máquinas (investimento) R$ 380.000,00 | total R$ 1.230.740,00"
+      - "Resultado da atividade rural: R$ 455.970,00"
+      - "Saldo de prejuízo a compensar de anos anteriores: R$ 0,00"
+
+  - id: "d2-rural-nota-produtor-gado"
+    tipo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    secoes: [14]
+    justificativa: "Nota fiscal de produtor rural de venda de gado com Funrural retido: atividade rural."
+    titulos:
+      - "NOTA FISCAL DE PRODUTOR RURAL - NFP-e | Série 1 | Nº 000.457 | Secretaria da Fazenda do Estado"
+    corpo:
+      - "Emitente (produtor rural): Ciclano Exemplar Nunes | CPF {token} | Inscrição estadual de produtor 000/0012345 | Sítio Fictício das Águas, Município Modelo/RS"
+      - "Destinatário: {empresa} - Frigorífico | CNPJ {cnpj}"
+      - "Natureza da operação: venda de produção do estabelecimento | CFOP 5.101"
+      - "Produto: bovinos para abate - 24 cabeças - 11.520 kg | Valor unitário R$ 13,80/kg | Valor total R$ 158.976,00"
+      - "Funrural retido pelo adquirente (1,5%): R$ 2.384,64"
+      - "Data de emissão: 12/07/{ano}"
+
+  - id: "d2-rural-cooperativa-leite"
+    tipo: "TD-DOCUMENTO-ATIVIDADE-RURAL"
+    secoes: [14]
+    justificativa: "Extrato anual de cooperativa agroindustrial com produção de leite entregue e insumos: atividade rural."
+    titulos:
+      - "COOPERATIVA AGROINDUSTRIAL {empresa} | EXTRATO ANUAL DO ASSOCIADO - ENTREGAS DE PRODUÇÃO | Ano {ano}"
+    corpo:
+      - "Associada: Maria Ficta Carvalho | CPF {token} | Matrícula 4521 | Propriedade: Chácara Fictícia, linha 7, Município Modelo/SC"
+      - "Produto: leite in natura | Volume entregue no ano: 182.400 litros | Preço médio R$ 2,41/l"
+      - "Valor bruto da produção entregue: R$ 439.584,00 | Funrural descontado: R$ 6.593,76 | Insumos adquiridos na cooperativa (ração e medicamentos): R$ 118.220,40"
+      - "Valor líquido creditado à associada: R$ 314.769,84"
+      - "Cooperativa: {empresa} - CNPJ {cnpj}"
