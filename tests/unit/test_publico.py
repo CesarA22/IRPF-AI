@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -666,3 +667,87 @@ def test_partes_seguidas_do_nome_viram_um_token_e_nenhuma_fica_em_claro(
     for parte in nome.split():
         if parte != "da":
             assert parte not in json.dumps(snapshot, ensure_ascii=False)
+
+
+# ---------------- variantes de apóstrofo, hífen, espaço e acento no nome (#192, achado do Lince)
+
+APOSTROFOS = ["\u0027", "\u2019", "\u2018", "\u02bc", "\u0060", "\u00b4"]
+HIFENS = ["\u002d", "\u2010", "\u2011", "\u2013", "\u2014"]
+ESPACOS = [" ", "\u00a0", "\u202f", "\u2009"]
+
+
+def _partes_do_nome(nome: str) -> list[str]:
+    """As partes do nome que não podem sair, já na forma de comparação."""
+    return [p for p in re.split(r"[^a-z]+", _normal(nome)) if len(p) >= 3]
+
+
+def _varrer(snapshot: dict[str, Any], nome: str) -> None:
+    """O JSON INTEIRO do retrato público, na forma de comparação: nenhuma parte do nome."""
+    tudo = _normal(json.dumps(snapshot, ensure_ascii=False))
+    for parte in _partes_do_nome(nome):
+        assert parte not in tudo, parte
+
+
+def _retrato(nome_na_pergunta: str, nome_na_resposta: str) -> dict[str, Any]:
+    pergunta = f"Quais informes da titular {nome_na_pergunta} faltam?"
+    resposta = f"A titular {nome_na_resposta.lower()} tem 2 informes."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+    return snapshot_publico(
+        f"Informes de {nome_na_resposta}", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+
+def _casos(variantes: list[str], molde: str) -> list[tuple[str, str]]:
+    """As duas direções: cada variante na pergunta com a forma simples na resposta, e o
+    contrário."""
+    simples = molde.format(variantes[0])
+    return (
+        [(molde.format(v), simples) for v in variantes[1:]]
+        + [(simples, molde.format(v)) for v in variantes[1:]]
+        + [(simples, simples)]
+    )
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(APOSTROFOS, "Ana D{}Ávila"))
+def test_sobrenome_com_elisao_e_qualquer_apostrofo(pergunta: str, resposta: str) -> None:
+    snapshot = _retrato(pergunta, resposta)
+
+    _varrer(snapshot, "Ana Ávila")
+    assistente = snapshot["mensagens"][1]
+    assert "[nome]" in assistente["conteudo"]
+    assert "[nome]" in assistente["citacoes"][0]["texto"]
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(HIFENS, "Fúlvia{}Marisol Quevedo"))
+def test_nome_com_hifen_e_qualquer_traco(pergunta: str, resposta: str) -> None:
+    _varrer(_retrato(pergunta, resposta), "Fúlvia Marisol Quevedo")
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(ESPACOS, "Leocádia{}Quevedo"))
+def test_nome_com_qualquer_espaco(pergunta: str, resposta: str) -> None:
+    _varrer(_retrato(pergunta, resposta), "Leocádia Quevedo")
+
+
+@pytest.mark.parametrize("forma", ["NFC", "NFD", "NFKC", "NFKD"])
+def test_nome_com_acento_composto_ou_decomposto(forma: Any) -> None:
+    nome = "Leocádia D'Ávila"
+    outra = unicodedata.normalize(forma, nome)
+
+    _varrer(_retrato(nome, outra), nome)
+    _varrer(_retrato(outra, nome), nome)
+
+
+def test_texto_exibido_nao_muda_so_a_comparacao() -> None:
+    """A elisão mascarada mantém o apóstrofo que estava no texto; o resto também."""
+    snapshot = _retrato("Ana D'Ávila", "Ana D\u2019Ávila")
+
+    assert snapshot["mensagens"][1]["conteudo"] == "A titular [nome] d\u2019[nome] tem 2 informes."
+
+
+def test_parte_do_nome_depois_da_elisao_tambem_e_eco() -> None:
+    pergunta = "Quais informes da titular Ana D'Ávila faltam?"
+    resposta = "O informe de ávila chegou."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    _varrer(snapshot, "Ávila")

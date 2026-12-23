@@ -55,7 +55,21 @@ _CONTATO_COM_NUMERO = re.compile(
     r"atendimento|sac|ramal|fax|ouvidoria)\b[^\d\n.;\[\]]{0,20})(\+?\(?\d[\d\s().-]{6,}\d)",
     re.IGNORECASE,
 )
-_PALAVRA = re.compile(r"[^\W\d_][\w'\u2019-]*", re.UNICODE)
+# Variantes de apóstrofo, hífen e espaço (#192): na COMPARAÇÃO e na busca das palavras viram
+# uma forma só, caractere por caractere. O comprimento não muda, então as posições achadas na
+# forma canônica valem para o texto exibido, que não é alterado.
+_APOSTROFOS = "\u0027\u2019\u2018\u02bc\u0060\u00b4"
+_HIFENS = "\u002d\u2010\u2011\u2013\u2014"
+_ESPACOS = (
+    "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u202f\u205f\u3000"
+)
+_CANONICO = str.maketrans(
+    {**dict.fromkeys(_APOSTROFOS, "'"), **dict.fromkeys(_HIFENS, "-"),
+     **dict.fromkeys(_ESPACOS, " ")}
+)  # fmt: skip
+# Palavra: letra, depois letras, dígitos, acento combinante (texto em NFD), apóstrofo e hífen.
+_PALAVRA = re.compile(r"[^\W\d_][\w'\u0300-\u036f-]*", re.UNICODE)
 NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
 
 
@@ -82,10 +96,24 @@ def ref_publica(ref: str, apelidos: _Apelidos) -> str:
     return f"PessoaFisica:{apelidos.de(achado.group(1))}"
 
 
+def _canonico(texto: str) -> str:
+    """O texto com uma forma só de apóstrofo, hífen e espaço, do MESMO comprimento (#192)."""
+    return texto.translate(_CANONICO)
+
+
 def _normal(palavra: str) -> str:
-    """Forma de comparação: sem acento e em casefold ("FICTÍCIA" = "ficticia")."""
-    sem_acento = unicodedata.normalize("NFKD", palavra)
+    """Forma de comparação: as variantes de apóstrofo, hífen e espaço numa forma só, NFKC, sem
+    acento e em casefold ("FICTÍCIA" = "ficticia"; "D(U+2019)Ávila" = "d'avila"). A troca vem antes
+    do NFKC: o acento agudo solto (U+00B4) viraria espaço e acento combinante."""
+    compativel = _canonico(unicodedata.normalize("NFKC", _canonico(palavra)))
+    sem_acento = unicodedata.normalize("NFKD", compativel)
     return "".join(c for c in sem_acento if not unicodedata.combining(c)).casefold()
+
+
+def _partes_de_nome(normal: str) -> set[str]:
+    """A palavra do nome e as partes dela: depois da elisão ("d'avila" dá "avila") e as do nome
+    com hífen ("ana-clara" dá "ana" e "clara"), para a parte sozinha também ser eco."""
+    return {normal} | {p for p in re.split(r"['-]", normal) if len(p) >= 3}
 
 
 @cache
@@ -116,7 +144,7 @@ def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
         "nomes_do_grafo1",
     )
     return frozenset(
-        tuple(_normal(p) for p in _PALAVRA.findall(e)) for c in chaves for e in dados[c]
+        tuple(_normal(p) for p in _PALAVRA.findall(_canonico(e))) for c in chaves for e in dados[c]
     )
 
 
@@ -247,8 +275,9 @@ def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
     mesma corrida; pontuação, número ou marcador entre elas abre outra."""
     saida: list[tuple[re.Match[str], int]] = []
     corrida, fim = 0, None
-    for m in _PALAVRA.finditer(texto):
-        if fim is not None and texto[fim : m.start()].strip():
+    canonico = _canonico(texto)  # mesmas posições do texto exibido (#192)
+    for m in _PALAVRA.finditer(canonico):
+        if fim is not None and canonico[fim : m.start()].strip():
             corrida += 1
         saida.append((m, corrida))
         fim = m.end()
@@ -369,14 +398,15 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
             normal = _normal(palavra)
             if len(normal) < 3:
                 continue
-            if normal in conhecidas or termos_de_assunto(palavra):
-                do_vocabulario.add(normal)
-            else:
-                desconhecidas.add(normal)
+            for parte in _partes_de_nome(normal):
+                if parte in conhecidas or termos_de_assunto(palavra if parte == normal else parte):
+                    do_vocabulario.add(parte)
+                else:
+                    desconhecidas.add(parte)
         for m, _ in palavras:
             normal = _normal(m.group(0))
             if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
-                desconhecidas.add(normal)
+                desconhecidas |= {p for p in _partes_de_nome(normal) if p not in conhecidas}
     return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
 
 
@@ -461,7 +491,9 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     for k, (m, _) in enumerate(palavras):
         if sai[k]:
             elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
-            partes += [texto[fim : m.start()], elisao.group(0) if elisao else "", "[nome]"]
+            # A elisão sai como estava no texto (o apóstrofo original), não na forma canônica.
+            antes = texto[m.start() : m.start() + elisao.end()] if elisao else ""
+            partes += [texto[fim : m.start()], antes, "[nome]"]
             fim = m.end()
     # As partes seguidas de um nome (separadas só por espaço) viram um token só (#183): é
     # depois da máscara, e só junta tokens; nenhuma parte volta a aparecer.
@@ -540,7 +572,7 @@ def titulo_publico(
     pergunta, sem as palavras de nome."""
 
     def sem_nome(texto: str) -> bool:
-        return not any(_normal(p) in nomes for p in _PALAVRA.findall(texto))
+        return not any(_normal(p) in nomes for p in _PALAVRA.findall(_canonico(texto)))
 
     if (seguro := validar(titulo)) is not None and sem_nome(seguro):
         return seguro
