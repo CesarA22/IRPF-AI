@@ -19,7 +19,7 @@ def _linha(**kw: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "item": ITEM,
         "ano": 2026,
-        "status_confronta": ["aprovado"],
+        "status_ancora": ["aprovado"],
         "tipo_item": "TI-PARTICIPACAO-SOCIETARIA",
         "status_ti": "aprovado",
         "grupo": "G1",
@@ -76,7 +76,7 @@ async def test_exigencia_condicional_so_com_o_movimento_do_ano() -> None:
     sem_ato: dict[str, Any] = {"documentos": []}
     # sem aumento de capital no ano: o ato societário não é exigido
     assert await _avaliar(_linha(), _societaria(**sem_ato)) == []
-    movimentos = ["aumento_capital"]
+    movimentos = [{"id": f"{ITEM}/movimento/1", "tipo": "aumento_capital"}]
     (a,) = await _avaliar(
         _linha(movimentos=movimentos), _societaria(movimentos=movimentos, **sem_ato)
     )
@@ -85,6 +85,7 @@ async def test_exigencia_condicional_so_com_o_movimento_do_ano() -> None:
     assert "TipoDocumento:TD-BALANCO-PARTICIPACAO" not in a.refs  # o balanço veio
     assert a.documentos == (f"Documento:{'a' * 64}",)
     assert SOCIETARIA in a.explicacao
+    assert f"Movimento:{ITEM}/movimento/1" in a.refs  # o movimento que aciona a exigência
 
 
 async def test_so_documento_de_outro_ano_e_inconclusivo_para_a_v11() -> None:
@@ -150,3 +151,37 @@ async def test_motor_separa_apontamento_e_sinalizado(status: str) -> None:
     )
     destino = relatorio.apontamentos if status == "aprovado" else relatorio.sinalizados
     assert [r.achado.alvo for r in destino] == [f"ItemPatrimonial:{ITEM}"]
+
+
+async def test_dossie_sem_ano_e_inconclusivo_mesmo_com_documento_sem_ano() -> None:
+    # None == None não pode virar suporte, nem desligar a condição societária
+    movimentos = [{"id": f"{ITEM}/movimento/1", "tipo": "aumento_capital"}]
+    (a,) = await _avaliar(
+        _linha(ano=None, documentos=[{"hash": "a" * 64, "ano": None}], movimentos=movimentos),
+        _societaria(ano=None, documentos=[], movimentos=movimentos),
+    )
+    assert a.situacao == "inconclusivo"
+    assert a.motivo is not None
+    assert "sem ano-calendário" in a.motivo
+
+
+async def test_documento_sem_ano_nao_e_suporte_nem_outro_ano() -> None:
+    (a,) = await _avaliar(_linha(documentos=[{"hash": "c" * 64, "ano": None}]))
+    assert a.situacao == "inconclusivo"
+    assert a.motivo is not None
+    assert "sem ano-calendário" in a.motivo
+    assert "V11" not in a.motivo
+    assert a.documentos == (f"Documento:{'c' * 64}",)
+
+
+async def test_status_so_do_que_sustenta_o_achado() -> None:
+    # exigência proposta num grupo atendido não sinaliza a pendência de outro grupo
+    movimentos = [{"id": f"{ITEM}/movimento/1", "tipo": "aumento_capital"}]
+    (a,) = await _avaliar(
+        _linha(status_e="proposto", movimentos=movimentos),
+        _societaria(documentos=[], movimentos=movimentos),
+    )
+    assert a.status_grafo1 == ("aprovado",)
+    # a âncora da partição sustenta todo achado do item
+    (b,) = await _avaliar(_linha(documentos=[], status_ancora=["aprovado", "proposto"]))
+    assert b.status_grafo1 == ("aprovado", "proposto")
