@@ -1,0 +1,201 @@
+"""V01 sobre o esperado do e-CAC (#132, ADR 0010), num Neo4j 5 real.
+
+O Grafo 1 vem do seed; o Grafo 2, dos SINT-CT do #11 mais as consultas sintéticas do e-CAC do
+#142, pelo mesmo parser e plano do Extrator. O gabarito (``gabarito_ecac.yaml``) diz o que cada
+verificação precisa achar: a medição é exata (nem a mais, nem a menos). O banco é exclusivo do
+módulo, porque o seed é global.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
+from pydantic import SecretStr
+
+from irpf_ai.checks.verificador.motor import rodar
+from irpf_ai.checks.verificador.regras.v01 import V01
+from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
+from irpf_ai.graph.client import GraphClient
+from irpf_ai.pipelines import ecac_sinteticos as ecac
+from irpf_ai.pipelines.carga_remota import executar
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
+from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec, gerar, plano_sintetico
+from tests.integration.conftest import Neo4jConn
+
+pytestmark = pytest.mark.integration
+
+GABARITO = yaml.safe_load(ecac.GABARITO_ECAC.read_text(encoding="utf-8"))
+DOSSIES = sorted(
+    d["dossie"]
+    for d in yaml.safe_load(Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8"))[
+        "dossies"
+    ]
+)
+CHAVE = SecretStr("chave-de-teste-do-verificador-ecac-" + "e" * 32)
+REGRAS = {"V01": V01()}
+
+
+def _executar(conn: Neo4jConn, plano: dict[str, Any]) -> None:
+    executar(copy.deepcopy(plano), uri=conn.uri, usuario=conn.username,
+             senha=conn.password, banco="neo4j")  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def grafo_ecac(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth) as d:
+        d.execute_query("MATCH (n) DETACH DELETE n")
+        _executar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+        spec = carregar_spec(SPEC_PADRAO)
+        gerado = gerar(spec, lambda cpf: pseudonimizar_cpf(cpf, CHAVE))
+        _executar(neo4j_exclusivo, plano_sintetico(gerado, "development"))
+        planos, _ = ecac.planos_ecac(
+            spec, ecac.carregar_ecac(), "development",
+            pseudonimizar_texto=lambda t: pseudonimizar_texto(t, CHAVE),
+            pseudonimizar_cpf=lambda c: pseudonimizar_cpf(c, CHAVE),
+        )  # fmt: skip
+        for plano in planos:
+            _executar(neo4j_exclusivo, plano)
+        yield d
+        d.execute_query("MATCH (n) DETACH DELETE n")
+
+
+@pytest.fixture
+async def leitor(neo4j_exclusivo: Neo4jConn, grafo_ecac: Driver) -> AsyncIterator[GraphClient]:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    g = GraphClient(
+        AsyncGraphDatabase.driver(neo4j_exclusivo.uri, auth=auth),
+        database="neo4j",
+        query_timeout_s=10,
+    )
+    yield g
+    await g.close()
+
+
+def _esperado(verificacao: str) -> set[tuple[str, str, str]]:
+    return {
+        (c["dossie"], c["alvo"], c["situacao"])
+        for c in GABARITO["casos"]
+        if c["verificacao"] == verificacao
+    }
+
+
+async def _achados(codigo: str, leitor: GraphClient) -> dict[tuple[str, str, str], Any]:
+    saida = {}
+    for dossie in DOSSIES:
+        for a in await REGRAS[codigo].avaliar(leitor, dossie):
+            saida[(dossie, a.alvo, a.situacao)] = a
+    return saida
+
+
+@pytest.mark.parametrize("codigo", ["V01"])
+async def test_regra_bate_com_o_gabarito_do_ecac_e_nada_mais(
+    leitor: GraphClient, codigo: str
+) -> None:
+    esperado = _esperado(codigo)
+    assert esperado, f"o gabarito do e-CAC não tem caso da {codigo}"
+
+    achados = await _achados(codigo, leitor)
+
+    assert set(achados) == esperado
+
+
+async def test_documentos_e_refs_sao_do_dossie(leitor: GraphClient) -> None:
+    for codigo in REGRAS:
+        for (dossie, _, _), achado in (await _achados(codigo, leitor)).items():
+            for ref in achado.citacoes:
+                if ref.startswith(("FatoFiscal:", "Dossie:")):
+                    assert dossie in ref, ref
+            (r,) = await leitor.read(
+                "UNWIND $hashes AS h MATCH (doc:Documento {hash: h})-[:INTEGRA]->"
+                "(:Dossie {id: $d}) RETURN count(doc) AS n",
+                {"hashes": [d.removeprefix("Documento:") for d in achado.documentos],
+                 "d": dossie},
+            )  # fmt: skip
+            assert r["n"] == len(achado.documentos)
+
+
+# ------------------------------------------- só CONFRONTA e FUNDAMENTA aprovados
+
+
+@contextmanager
+def _fundamenta_aprovado(driver: Driver, codigo: str) -> Iterator[None]:
+    driver.execute_query(
+        "MATCH (v:Verificacao:Normativo {codigo: $v}) "
+        "CREATE (:Dispositivo:Normativo:TesteBaseLegal {id: 'teste-base-' + $v, "
+        "status: 'aprovado'})-[:FUNDAMENTA {status: 'aprovado'}]->(v)",
+        {"v": codigo},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query("MATCH (n:TesteBaseLegal) DETACH DELETE n")
+
+
+@contextmanager
+def _confronta(driver: Driver, codigo: str, tipo: str, status: str) -> Iterator[None]:
+    cypher = "MATCH (:Verificacao {codigo: $v})-[c:CONFRONTA]->(:TipoDocumento {codigo: $t}) "
+    (r,) = driver.execute_query(cypher + "RETURN c.status AS antes", {"v": codigo, "t": tipo})[0]
+    driver.execute_query(cypher + "SET c.status = $s", {"v": codigo, "t": tipo, "s": status})
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            cypher + "SET c.status = $s", {"v": codigo, "t": tipo, "s": r["antes"]}
+        )
+
+
+def _alvos(resultados: Any) -> set[str]:
+    return {r.achado.alvo for r in resultados}
+
+
+@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
+async def test_sem_fundamenta_aprovado_o_achado_fica_sinalizado(
+    leitor: GraphClient, codigo: str, dossie: str
+) -> None:
+    [alvo] = [a for d, a, _ in _esperado(codigo) if d == dossie]
+
+    relatorio = await rodar(leitor, dossie, regras={codigo: REGRAS[codigo]})
+
+    assert alvo in _alvos(relatorio.sinalizados)
+    assert alvo not in _alvos(relatorio.apontamentos)
+
+
+@pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
+async def test_com_fundamenta_e_confronta_aprovados_vira_apontamento(
+    leitor: GraphClient, grafo_ecac: Driver, codigo: str, dossie: str
+) -> None:
+    [alvo] = [a for d, a, _ in _esperado(codigo) if d == dossie]
+
+    with _fundamenta_aprovado(grafo_ecac, codigo):
+        aprovado = await rodar(leitor, dossie, regras={codigo: REGRAS[codigo]})
+        with _confronta(grafo_ecac, codigo, "TD-INFORME-RENDIMENTOS-PJ", "proposto"):
+            confronta_proposto = await rodar(leitor, dossie, regras={codigo: REGRAS[codigo]})
+
+    assert alvo in _alvos(aprovado.apontamentos)
+    [resultado] = [r for r in aprovado.apontamentos if r.achado.alvo == alvo]
+    assert resultado.base_legal == (f"Dispositivo:teste-base-{codigo}",)
+    assert alvo in _alvos(confronta_proposto.sinalizados)
+    assert alvo not in _alvos(confronta_proposto.apontamentos)
+
+
+async def test_inconclusivo_da_v01_cita_o_informe_em_revisao(leitor: GraphClient) -> None:
+    [(dossie, alvo, _)] = [c for c in _esperado("V01") if c[2] == "inconclusivo"]
+
+    achado = (await _achados("V01", leitor))[(dossie, alvo, "inconclusivo")]
+
+    (r,) = await leitor.read(
+        "MATCH (doc:Documento)-[:INTEGRA]->(:Dossie {id: $d}) "
+        "WHERE doc.tipo_extraido = 'TD-INFORME-RENDIMENTOS-PJ' AND doc.extracao_status = 'revisao' "
+        "RETURN 'Documento:' + doc.hash AS ref",
+        {"d": dossie},
+    )
+    assert r["ref"] in achado.documentos
+    assert achado.motivo
