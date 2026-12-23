@@ -51,6 +51,7 @@ from irpf_ai.llm.errors import (
     LLMRequestError,
     LLMSchemaError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnavailableError,
 )
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt
@@ -712,6 +713,8 @@ def _check_finish(body: Mapping[str, Any]) -> None:
             msg = "resposta bloqueada pelo filtro de conteúdo"
             raise LLMRefusalError(msg)
         msg = f"resposta incompleta ({reason})"
+        if reason == "max_output_tokens":
+            raise LLMTruncatedError(msg)
         raise LLMSchemaError(msg)
 
 

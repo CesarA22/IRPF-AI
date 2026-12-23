@@ -18,6 +18,7 @@ from irpf_ai.llm import (
     LLMRequestError,
     LLMSchemaError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnavailableError,
     OpenAIGateway,
     get_gateway,
@@ -249,7 +250,8 @@ async def test_timeout_e_retentado_e_vira_llm_timeout(
         (error(401), LLMRequestError),
         (response_refusal(), LLMRefusalError),
         (response_incomplete("content_filter"), LLMRefusalError),
-        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_incomplete("max_output_tokens"), LLMTruncatedError),  # um LLMSchemaError
+        (response_incomplete("outro_motivo"), LLMSchemaError),
         (response_ok({"nome": "a"}), LLMSchemaError),
     ],
 )
@@ -527,7 +529,7 @@ async def test_retry_after_acima_do_teto_sem_prazo_tambem_encerra(
     ("response", "expected"),
     [
         (response_refusal(), LLMRefusalError),
-        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_incomplete("max_output_tokens"), LLMTruncatedError),
         (response_ok({"nome": "a"}, input_tokens=10, output_tokens=5), LLMSchemaError),
     ],
 )
