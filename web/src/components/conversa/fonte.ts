@@ -4,6 +4,8 @@ import { chaveDaRef, rotuloDaPropriedade } from "./rotulos";
 const MAX_PROPRIEDADES = 5;
 /** Já aparecem no título da fonte, então não se repetem na lista de propriedades. */
 const NO_TITULO = new Set(["nome", "codigo", "id", "ferramenta"]);
+/** Propriedades que podem trazer o mesmo conteúdo do texto da fonte. */
+const TEXTO_DA_FONTE = new Set(["descricao", "texto"]);
 
 export interface PropriedadeDaFonte {
   nome: string;
@@ -38,14 +40,14 @@ export function descreverFonte(citacao: Citacao): FonteDescrita {
         ? { titulo: props.ferramenta, chave: null, mono: true }
         : { titulo: chave, chave: null, mono: true };
 
-  const descricaoDoNo = typeof props.descricao === "string" ? props.descricao : null;
-  const descricao = citacao.texto ?? descricaoDoNo;
-  const descricaoJaMostrada = citacao.texto === null && descricaoDoNo !== null;
+  const descricao = citacao.texto ?? (typeof props.descricao === "string" ? props.descricao : null);
 
   const propriedades = Object.entries(props)
     .filter(([nome, valor]) => {
       if (NO_TITULO.has(nome) || valor === null || typeof valor === "object") return false;
-      return !(nome === "descricao" && descricaoJaMostrada);
+      // O que já é o texto da fonte não se repete: a descrição do nó, ou o trecho que a API manda
+      // de novo em `props.texto`.
+      return !(TEXTO_DA_FONTE.has(nome) && valor === descricao);
     })
     .slice(0, MAX_PROPRIEDADES)
     .map(([nome, valor]) => ({

@@ -56,6 +56,34 @@ describe("descreverFonte", () => {
     ]);
   });
 
+  it("trecho que a API repete nas propriedades aparece uma vez só", () => {
+    // O resolvedor de Dispositivo entrega o mesmo conteúdo em `texto` e em `props.texto`.
+    const fonte = descreverFonte(
+      citacao({
+        ref: "Dispositivo:D-1",
+        label: "Dispositivo",
+        texto: "Texto do dispositivo citado.",
+        props: { texto: "Texto do dispositivo citado.", artigo: "8" },
+      }),
+    );
+    expect(fonte.descricao).toBe("Texto do dispositivo citado.");
+    expect(fonte.propriedades.map((p) => p.nome)).toEqual(["artigo"]);
+  });
+
+  it("um `props.texto` diferente do trecho continua visível", () => {
+    const fonte = descreverFonte(
+      citacao({
+        ref: "Dispositivo:D-1",
+        label: "Dispositivo",
+        texto: "Trecho citado.",
+        props: { texto: "Texto integral, mais longo que o trecho." },
+      }),
+    );
+    expect(fonte.propriedades.map((p) => [p.nome, p.valor])).toEqual([
+      ["texto", "Texto integral, mais longo que o trecho."],
+    ]);
+  });
+
   it("consulta ao grafo: a ferramenta é o título, em mono, e o cálculo é prosa", () => {
     const fonte = descreverFonte(
       citacao({
