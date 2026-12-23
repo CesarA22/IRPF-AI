@@ -110,3 +110,12 @@ async def test_v04_documento_de_outro_ano_fica_para_a_v11(leitor: GraphClient) -
         if chave in achados:
             assert achados[chave].situacao == "inconclusivo"
             assert achados[chave].motivo is not None
+
+
+async def test_particao_v02_v04_pelo_tipo_do_item(leitor: GraphClient) -> None:
+    from irpf_ai.checks.verificador.particao import DECLARACAO_ANTERIOR, TIPOS_DA_V04
+
+    (r,) = await leitor.read(
+        "RETURN " + TIPOS_DA_V04 + " AS tipos", {"declaracao_anterior": DECLARACAO_ANTERIOR}
+    )
+    assert set(r["tipos"]) == {"TI-PARTICIPACAO-SOCIETARIA", "TI-ACOES-CUSTODIA"}
