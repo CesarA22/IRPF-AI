@@ -8,6 +8,7 @@
 #   ferramenta: ferramenta da primeira consulta
 #   contem: trechos que precisam aparecer na resposta
 #   cita: refs que precisam ser USADAS (afirmação ou linha de tabela)
+#   propostos: refs usadas SÓ em afirmação sinalizada como proposto (nunca como aprovadas)
 #   valores: célula exata (coluna) na linha da entidade
 #   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
 #   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)

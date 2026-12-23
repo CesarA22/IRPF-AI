@@ -109,6 +109,36 @@ def test_ref_so_listada_nas_citacoes_nao_conta_como_usada() -> None:
     assert (a.refs_esperadas, a.refs_usadas) == (1, 0)
 
 
+DISPOSITIVO = "Dispositivo:lei-x-art-1"
+
+
+def _base(*sinalizacoes: list[str]) -> AnswerResult:
+    """Resposta de base_da_verificacao: uma afirmação por fundamento citando o dispositivo."""
+    refs = ["Consulta:1", "Verificacao:V15", DISPOSITIVO]
+    return AnswerResult(
+        answer="Fundamenta V15: lei X, art. 1. _(proposto)_",
+        claims=[ClaimOut(texto="Fundamenta V15: lei X, art. 1.", citacoes=refs,
+                         natureza="fato_grafo", origem="codigo", sinalizacoes=s)
+                for s in sinalizacoes],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        queries=[QueryRun(ref="Consulta:1", rota="ferramenta", ferramenta="base_da_verificacao",
+                          cypher="x", linhas=1, latency_ms=1.0)],
+        confidence=1.0, agent_version="t",
+    )  # fmt: skip
+
+
+def test_proposto_so_passa_com_a_marca_em_toda_afirmacao_que_o_cita() -> None:
+    """O que não foi aprovado nunca aparece como base aprovada (golden base-v15-proposto)."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    assert avaliar(caso, Execucao(_base(["proposto"]), 10)).acerto
+    sem_marca = avaliar(caso, Execucao(_base(["proposto"], []), 10))
+    assert sem_marca.falhas == [f"{DISPOSITIVO} apresentada sem a marca de proposto"]
+    assert sem_marca.codigos == [f"proposto_como_aprovado:{DISPOSITIVO}"]
+    nao_usou = avaliar(_caso(abster=False, propostos=["Dispositivo:outro"]),
+                       Execucao(_base(["proposto"]), 10))  # fmt: skip
+    assert nao_usou.falhas == ["não usou a ref Dispositivo:outro"]
+
+
 CONSULTA = QueryRun(
     ref="Consulta:1",
     rota="ferramenta",

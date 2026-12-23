@@ -120,6 +120,20 @@ def _conjunto(nome: str, esperado: list[str] | None, obtido: set[str], falhas: _
                    f"faltando={len(faltando)},sobrando={len(sobrando)}")  # fmt: skip
 
 
+def _conferir_propostos(
+    propostos: list[str], r: AnswerResult, usadas: set[str], falhas: _Falhas
+) -> None:
+    """Cada ref de `propostos` precisa ser usada, e toda afirmação que a cita precisa vir
+    sinalizada como proposto: o que não foi aprovado nunca aparece como base aprovada."""
+    for ref in propostos:
+        if ref not in usadas:
+            falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")
+            continue
+        if any(ref in c.citacoes and "proposto" not in c.sinalizacoes for c in r.claims):
+            falhas.add(f"{ref} apresentada sem a marca de proposto",
+                       f"proposto_como_aprovado:{ref}")  # fmt: skip
+
+
 def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
     espera, r = caso.espera, execucao.result
     if r is None:
@@ -160,6 +174,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         for ref in espera.cita:
             if ref not in usadas:
                 falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")
+        _conferir_propostos(espera.propostos, r, usadas, falhas)
         conferidos, divergentes = _conferir_valores(caso, r, falhas)
         dossies = {u.split(":", 1)[1] for u in usadas if u.startswith("Dossie:")}
         _conjunto("dossiês", espera.dossies, dossies, falhas)
