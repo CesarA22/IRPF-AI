@@ -25,6 +25,7 @@ from irpf_ai.api.deps import get_app_settings, get_graph
 from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.api.session import Sessao, exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.checks.verificador import apontamentos, decisoes, motor
+from irpf_ai.checks.verificador import regras as _regras  # noqa: F401  (registra as regras no motor)
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
 from irpf_ai.core.security import pseudonimizar_documento

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
@@ -321,6 +323,20 @@ def test_verificacao_so_com_encerrados_sem_decisao_fica_fora_da_precisao() -> No
 
     assert [p.verificacao for p in m.por_verificacao] == ["V02"]
     assert (m.confirmados, m.descartados, m.abertos, m.precisao) == (1, 0, 0, 1.0)
+
+
+def test_a_rota_registra_as_regras_no_motor() -> None:
+    """Sem o import do pacote de regras, o POST rodaria o motor com o registro vazio. Em outro
+    processo, para nenhum import de outro teste mascarar a falta."""
+    codigo = (
+        "import irpf_ai.api.routers.verificador\n"
+        "from irpf_ai.checks.verificador.contrato import REGRAS\n"
+        "print(' '.join(sorted(REGRAS)))"
+    )
+    saida = subprocess.run(  # noqa: S603  (o próprio Python, código fixo)
+        [sys.executable, "-c", codigo], capture_output=True, text=True, timeout=60, check=True
+    )
+    assert "V04" in saida.stdout.split()
 
 
 # ------------------------------------------------------------------------------ sessão
