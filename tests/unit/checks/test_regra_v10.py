@@ -58,7 +58,7 @@ async def test_duplicidade_aponta_a_guia_com_comprovante_e_a_outra_fica_com_a_v0
     linhas = [_esperado(1), _esperado(2, data="2026-04-10")]
     (a,) = await _v10(linhas, [_comprovante(1)])
     assert (a.alvo, a.situacao) == ("FatoFiscal:D/documento/rel/linha-01", "divergente")
-    assert "duplicidade: a relação tem 2 linhas" in a.explicacao
+    assert "duplicidade: 2 guias distintas" in a.explicacao
     assert "FatoFiscal:D/documento/rel/linha-02" in a.refs
     (p,) = await _v03(linhas, [_comprovante(1)])
     assert (p.alvo, p.situacao) == ("FatoFiscal:D/documento/rel/linha-02", "pendente")
@@ -129,3 +129,24 @@ async def test_atraso_so_com_todas_as_alternativas_comprovadas() -> None:
         assert "duplicidade" in achado.explicacao
         assert "vencimento" not in achado.explicacao
         assert "None" not in achado.explicacao
+
+
+async def test_duplicidade_conta_guias_distintas_com_segunda_via() -> None:
+    # revisão do Coruja (#190, rodada 2): CT-008 com a segunda via da relação e do comprovante.
+    # As duas relações têm as guias A e B (números distintos); A tem comprovante, B não. Para A,
+    # as duas cópias de B são irmãs citadas, mas são UMA guia: 2 guias, nas duas ordens.
+    segunda = "s" * 64
+    a1, b1 = _esperado(1, numero="A"), _esperado(2, numero="B", data="2026-04-10")
+    a2 = _esperado(3, numero="A", relacao=segunda)
+    b2 = _esperado(4, numero="B", data="2026-04-10", relacao=segunda)
+    comps = [_comprovante(1), _comprovante(2)]  # o comprovante de A e a segunda via dele
+    for linhas in ([a1, b1, a2, b2], [b2, a2, b1, a1]):
+        achados = await _v10(linhas, comps)
+        assert {x.alvo.rsplit("/", 1)[1] for x in achados} == {"linha-01", "linha-03"}
+        for x in achados:
+            assert "duplicidade: 2 guias distintas" in x.explicacao, x.explicacao
+            assert {f"Documento:{RELACAO}", f"Documento:{segunda}"} <= set(x.documentos)
+            assert {
+                "FatoFiscal:D/documento/rel/linha-02",
+                "FatoFiscal:D/documento/rel/linha-04",
+            } <= set(x.refs)

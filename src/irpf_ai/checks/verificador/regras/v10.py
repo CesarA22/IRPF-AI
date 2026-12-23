@@ -75,6 +75,14 @@ def _mesma_guia(a: Linha, b: Linha) -> bool:
     return a.numero is not None and a.numero == b.numero
 
 
+def _guias(c: Casado, irmas: list[Casado]) -> int:
+    """Guias distintas no grupo: as cópias do mesmo número (segunda via, outra relação) contam
+    uma vez; linha sem número conta sozinha (não há como dizer que é a mesma guia)."""
+    linhas = [c.linha, *(y.linha for y in irmas)]
+    numeros = {x.numero for x in linhas if x.numero is not None}
+    return len(numeros) + sum(1 for x in linhas if x.numero is None)
+
+
 def _problemas(c: Casado, irmas: list[Casado]) -> tuple[list[str], bool]:
     """As causas (frases montadas em código) e se o atraso ficou indeciso.
 
@@ -84,8 +92,8 @@ def _problemas(c: Casado, irmas: list[Casado]) -> tuple[list[str], bool]:
     x, partes = c.linha, []
     if irmas:
         partes.append(
-            f"duplicidade: a relação tem {len(irmas) + 1} linhas do código {x.codigo}, período"
-            f" {x.periodo} e valor {_brl(x.valor)}"
+            f"duplicidade: {_guias(c, irmas)} guias distintas do código {x.codigo}, período"
+            f" {x.periodo} e valor {_brl(x.valor)} na relação do e-CAC"
         )
     if c.desfecho == "redarf":
         comp = c.comprovantes[0]
