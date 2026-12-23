@@ -4,6 +4,6 @@ Importar este pacote registra as regras em `contrato.REGRAS` (pelo `@registrar` 
 módulo). O motor usa esse registro.
 """
 
-from irpf_ai.checks.verificador.regras import v04
+from irpf_ai.checks.verificador.regras import v02, v04
 
-__all__ = ["v04"]
+__all__ = ["v02", "v04"]
