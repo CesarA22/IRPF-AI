@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import type { Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { CPF_OCULTO } from "./cpf";
 import type { EventoChat, ResultadoDaResposta } from "./eventos";
 import {
   avancar,
@@ -136,6 +137,18 @@ describe("avancar", () => {
       titulo: { texto: "Tipos de ativo", provisorio: false },
     });
     expect(avancar(turno, FIM)).toMatchObject({ fase: "respondida", titulo: { texto: "Tipos de ativo" } });
+  });
+
+  it("um título provisório que chega depois do definitivo não o substitui", () => {
+    const definitivo = evento({ type: "title", title: "Tipos de ativo", provisional: false });
+    const atrasado = evento({ type: "title", title: "Quais tipos de ativo existem", provisional: true });
+    expect(aplicar(pendente(), definitivo, atrasado).titulo).toEqual({
+      texto: "Tipos de ativo",
+      provisorio: false,
+    });
+    // Outro definitivo ainda vale: é a API corrigindo o título.
+    const outro = evento({ type: "title", title: "Ativos e contribuintes", provisional: false });
+    expect(aplicar(pendente(), definitivo, outro).titulo?.texto).toBe("Ativos e contribuintes");
   });
 
   it("error em qualquer fase termina em erro, com o código e a saída", () => {
@@ -308,13 +321,29 @@ describe("mensagensVisiveis", () => {
     expect(mensagensVisiveis(doServidor, turno)).toEqual([...doServidor, ...mensagensDoTurno(turno)]);
   });
 
-  it("não repete o turno que o servidor também já tem: vale o local", () => {
+  it("não repete o turno que o servidor também já tem: a pergunta é a dele, com o estado local", () => {
     // O servidor guardou a pergunta com erro; a tela está reenviando o mesmo turno.
-    const noServidor = mensagensDoTurno(avancar(pendente(), ERRO)).map((m) => ({ ...m, id: 4810 }));
+    const noServidor = mensagensDoTurno(avancar(pendente(), ERRO)).map((m) => ({
+      ...m,
+      id: 4810,
+      criada_em: "2026-12-22T17:29:58.000Z",
+      request_id: "req-1",
+    }));
     const reenviando = avancar(avancar(pendente(), ERRO), { tipo: "reenviado" });
     const visiveis = mensagensVisiveis([...doServidor, ...noServidor], reenviando);
-    expect(visiveis.filter((m) => m.turno_id === TURNO)).toEqual(mensagensDoTurno(reenviando));
     expect(visiveis).toHaveLength(3);
+    expect(visiveis[2]).toEqual({ ...noServidor[0], estado: "pendente", erro_codigo: null });
+  });
+
+  it("respondido, a resposta local entra no lugar da que o servidor tinha do mesmo turno", () => {
+    const noServidor = mensagensDoTurno(avancar(pendente(), FIM)).map((m) => ({ ...m, id: 4810 + m.id }));
+    const visiveis = mensagensVisiveis([...doServidor, ...noServidor], avancar(pendente(), FIM));
+    expect(visiveis.map((m) => `${m.papel}:${m.id}`)).toEqual([
+      "user:-17",
+      "assistant:-18",
+      "user:4809",
+      "assistant:-2",
+    ]);
   });
 
   it("turno de outra conversa não entra", () => {
@@ -326,5 +355,91 @@ describe("mensagensVisiveis", () => {
       inicio: INICIO,
     });
     expect(mensagensVisiveis(doServidor, deOutra, CONVERSA)).toBe(doServidor);
+  });
+});
+
+describe("pergunta com CPF", () => {
+  /** CPF sintético, com dígito verificador válido: o mesmo dos testes da API. */
+  const CPF = "529.982.247-25";
+  const SO_DIGITOS = CPF.replace(/\D/g, "");
+  const ESCRITA = `Pendências do CPF ${CPF}?`;
+  const SEM_CPF = `Pendências do CPF ${CPF_OCULTO}?`;
+  /** Como a API guarda a pergunta: o CPF vira um token que só ela sabe calcular. */
+  const DA_API = `Pendências do CPF <cpf:${"ab12".repeat(16)}>?`;
+
+  const comCpf = (pergunta = ESCRITA) =>
+    novoTurno({ turnoId: TURNO, conversaId: CONVERSA, pergunta, ordem: 1, inicio: INICIO });
+  const temCpf = (mensagens: Mensagem[]) => {
+    const tudo = JSON.stringify(mensagens);
+    return tudo.includes(CPF) || tudo.includes(SO_DIGITOS);
+  };
+  const emCadaFase = (turno: Turno): Turno[] => [
+    turno,
+    avancar(turno, STATUS),
+    aplicar(turno, STATUS, CITACOES, VERIFICACAO),
+    avancar(turno, ERRO),
+    avancar(turno, { tipo: "interrompido", motivo: "usuario" }),
+    aplicar(turno, ERRO, { tipo: "reenviado" }),
+    avancar(turno, FIM),
+  ];
+
+  it("o turno guarda a pergunta original só para enviar, e outra, sem o CPF, para o histórico", () => {
+    for (const turno of emCadaFase(comCpf())) {
+      expect(turno.perguntaOriginal, turno.fase).toBe(ESCRITA);
+      expect(turno.pergunta, turno.fase).toBe(SEM_CPF);
+    }
+  });
+
+  it("o CPF não aparece nas mensagens em nenhuma fase, antes e depois do done", () => {
+    for (const turno of emCadaFase(comCpf())) {
+      const mensagens = mensagensDoTurno(turno);
+      expect(temCpf(mensagens), turno.fase).toBe(false);
+      expect(mensagens[0]?.conteudo, turno.fase).toBe(SEM_CPF);
+      expect(temCpf(mensagensVisiveis([], turno)), turno.fase).toBe(false);
+    }
+  });
+
+  it("nem escrito sem pontuação ou com um algarismo de outra escrita", () => {
+    // U+0665 é o cinco arábico-índico.
+    const grafias = [SO_DIGITOS, `\u0665${CPF.slice(1)}`, `\u0665${SO_DIGITOS.slice(1)}`];
+    for (const grafia of grafias) {
+      for (const turno of emCadaFase(comCpf(`Pendências do CPF ${grafia}?`))) {
+        const mensagens = mensagensDoTurno(turno);
+        expect(mensagens[0]?.conteudo, `${grafia} ${turno.fase}`).toBe(SEM_CPF);
+        expect(JSON.stringify(mensagens)).not.toContain(grafia);
+      }
+    }
+  });
+
+  it("com a pergunta que a API guardou já na conversa, vale a dela, antes e depois do done", () => {
+    // A conversa veio do servidor com a pergunta interrompida; a tela a está reenviando.
+    const guardada: MensagemUsuario = {
+      id: 4810,
+      turno_id: TURNO,
+      papel: "user",
+      conteudo: DA_API,
+      criada_em: "2026-12-22T17:29:58.000Z",
+      request_id: "req-1",
+      estado: "interrompida",
+      erro_codigo: null,
+    };
+    const reenviando = aplicar(comCpf(), { tipo: "interrompido", motivo: "conexao" }, { tipo: "reenviado" });
+
+    for (const turno of [reenviando, avancar(reenviando, STATUS), avancar(reenviando, ERRO)]) {
+      const visiveis = mensagensVisiveis([guardada], turno);
+      expect(visiveis, turno.fase).toHaveLength(1);
+      expect(visiveis[0], turno.fase).toMatchObject({ id: 4810, conteudo: DA_API, request_id: "req-1" });
+      expect(temCpf(visiveis), turno.fase).toBe(false);
+    }
+    expect(mensagensVisiveis([guardada], reenviando)[0]).toMatchObject({ estado: "pendente" });
+    expect(mensagensVisiveis([guardada], avancar(reenviando, ERRO))[0]).toMatchObject({
+      estado: "erro",
+      erro_codigo: "llm_indisponivel",
+    });
+
+    const depois = mensagensVisiveis([guardada], avancar(reenviando, FIM));
+    expect(depois.map((m) => m.papel)).toEqual(["user", "assistant"]);
+    expect(depois[0]).toMatchObject({ id: 4810, conteudo: DA_API, estado: "respondida" });
+    expect(temCpf(depois)).toBe(false);
   });
 });

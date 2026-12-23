@@ -154,15 +154,24 @@ e2e/                   Playwright: fluxos e capturas
     `turno_id`. `mensagensVisiveis` junta as mensagens da conversa com as do turno local sem
     repetir o turno que a API também já guardou.
 
+    A pergunta tem duas versões no turno. A original (`perguntaOriginal`) só serve para enviar e
+    reenviar: fica na memória e nunca vai para tela, cache, log ou URL. A que vai para o histórico
+    (`pergunta`) tem cada CPF trocado por `<cpf:oculto>`, pela mesma busca que a API faz antes de
+    guardar a pergunta (`cpf.ts`). Quando a conversa já tem a pergunta do turno como a API a
+    guardou, é essa que aparece e que fica no cache; o turno local só lhe dá o estado.
+
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
     mais, pedido inválido). O `turno_divergente` pede um `turno_id` novo; o `turno_em_andamento`
     manda esperar.
   - **Cache (`cache.ts`).** O que um turno muda no cache do TanStack Query sem esperar a API: a
-    conversa sobe ao topo da lista ao enviar (com uma foto para desfazer se a API recusar), a
-    conversa nova entra na lista, o título do evento `title` vale na lista e na conversa aberta, e o
-    turno respondido entra na conversa no lugar do que ela já tinha do mesmo `turno_id`. O título
-    que a pessoa deu nunca é trocado.
+    conversa sobe ao topo da lista ao enviar, a conversa nova entra na lista, o título do evento
+    `title` vale na lista e na conversa aberta, e o turno respondido entra na conversa no lugar do
+    que ela já tinha do mesmo `turno_id`.
+    - Se a API recusar o pedido, a subida é desfeita só na lista que ainda está como a subida a
+      deixou. A que mudou enquanto o pedido estava no ar (carregou outra página, foi relida) fica
+      como está e é relida.
+    - O título que a pessoa deu nunca é trocado, e o definitivo só dá lugar a outro definitivo.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 

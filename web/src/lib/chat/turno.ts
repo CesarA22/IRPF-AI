@@ -16,6 +16,9 @@
  * - `respondida`: chegou o `done`. O resultado dele é a resposta, inteira.
  * - `erro`: a API recusou o pedido ou o turno terminou em `error`.
  * - `interrompida`: a pessoa parou, ou a conexão caiu antes do final.
+ *
+ * A pergunta tem duas versões. A original só serve para enviar e reenviar. A que vai para o
+ * histórico (tela e cache) não tem CPF em claro, como a que a API guarda.
  */
 import type {
   Citacao,
@@ -25,6 +28,7 @@ import type {
   MensagemUsuario,
   PassoVerificacao,
 } from "@/lib/api/tipos";
+import { ocultarCpfs } from "./cpf";
 import { erroDoEvento, type ErroDoTurno } from "./erros";
 import type { EventoChat, ResultadoDaResposta } from "./eventos";
 
@@ -35,7 +39,16 @@ interface Base {
   turnoId: string;
   /** null até a API devolver o id (primeira pergunta de uma conversa nova). */
   conversaId: string | null;
+  /**
+   * A pergunta como pode aparecer no histórico: com cada CPF oculto. É a que as telas mostram e
+   * a que vai para o cache enquanto a versão que a API guardou não chega.
+   */
   pergunta: string;
+  /**
+   * A pergunta como a pessoa escreveu. Só serve para enviar e reenviar: a API compara o texto das
+   * tentativas de um turno. Fica na memória do turno e nunca vai para tela, cache, log ou URL.
+   */
+  perguntaOriginal: string;
   /** Número de ordem do turno nesta aba, a partir de 1. Dá os ids locais das mensagens. */
   ordem: number;
   /** Quando a pergunta foi enviada, em ISO 8601. */
@@ -76,13 +89,24 @@ export type AcaoDoTurno =
 interface Novo {
   turnoId: string;
   conversaId: string | null;
+  /** Como a pessoa escreveu. */
   pergunta: string;
   ordem: number;
   inicio: string;
 }
 
 export function novoTurno({ turnoId, conversaId, pergunta, ordem, inicio }: Novo): Turno {
-  return { turnoId, conversaId, pergunta, ordem, inicio, tentativa: 1, titulo: null, fase: "pendente" };
+  return {
+    turnoId,
+    conversaId,
+    pergunta: ocultarCpfs(pergunta),
+    perguntaOriginal: pergunta,
+    ordem,
+    inicio,
+    tentativa: 1,
+    titulo: null,
+    fase: "pendente",
+  };
 }
 
 /** O turno ainda espera o final: há um pedido aberto, que dá para parar. */
@@ -95,8 +119,8 @@ export function emAndamento(turno: Turno | null): boolean {
 
 /** Só os campos comuns: o que era da fase anterior fica para trás. */
 function base(turno: Turno): Base {
-  const { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo } = turno;
-  return { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo };
+  const { turnoId, conversaId, pergunta, perguntaOriginal, ordem, inicio, tentativa, titulo } = turno;
+  return { turnoId, conversaId, pergunta, perguntaOriginal, ordem, inicio, tentativa, titulo };
 }
 
 function recebendo(turno: Turno): Extract<Turno, { fase: "recebendo" }> {
@@ -107,6 +131,8 @@ function recebendo(turno: Turno): Extract<Turno, { fase: "recebendo" }> {
 function comEvento(turno: Turno, evento: EventoChat): Turno {
   switch (evento.type) {
     case "title":
+      // Um provisório atrasado não rebaixa o título definitivo que já chegou.
+      if (evento.provisional && turno.titulo && !turno.titulo.provisorio) return turno;
       return { ...turno, titulo: { texto: evento.title, provisorio: evento.provisional } };
     case "status":
       // Com o texto já na tela, um `status` atrasado não volta a escondê-lo. Sem texto, a API
@@ -159,14 +185,22 @@ const ESTADO_DA_FASE: Record<FaseDoTurno, EstadoTurno> = {
 /**
  * O turno no formato das mensagens da conversa, para as telas o mostrarem com os mesmos
  * componentes. Os ids são negativos: os da API são inteiros positivos, e os dois nunca colidem.
+ *
+ * `guardada` é a pergunta deste turno como a API a guardou, quando a conversa já a tem. Ela é a
+ * versão que vale: o turno local só lhe dá o estado.
  */
-export function mensagensDoTurno(turno: Turno): Mensagem[] {
+export function mensagensDoTurno(turno: Turno, guardada?: MensagemUsuario): Mensagem[] {
   const comum = { turno_id: turno.turnoId, criada_em: turno.inicio, request_id: null };
-  const pergunta: MensagemUsuario = {
+  const local: MensagemUsuario = {
     ...comum,
     id: 1 - 2 * turno.ordem,
     papel: "user",
     conteudo: turno.pergunta,
+    estado: "pendente",
+    erro_codigo: null,
+  };
+  const pergunta: MensagemUsuario = {
+    ...(guardada ?? local),
     estado: ESTADO_DA_FASE[turno.fase],
     erro_codigo: turno.fase === "erro" ? turno.erro.codigo : null,
   };
@@ -188,9 +222,9 @@ export function mensagensDoTurno(turno: Turno): Mensagem[] {
 }
 
 /**
- * As mensagens que a tela mostra: as da conversa e, no fim, as do turno local. Se a conversa já
- * tem mensagens do mesmo `turno_id` (a API guardou a pergunta, e a tela a está reenviando), vale
- * o turno local: nenhum turno aparece duas vezes.
+ * As mensagens que a tela mostra: as da conversa e, no fim, as do turno local. Nenhum turno
+ * aparece duas vezes. Se a conversa já tem a pergunta do mesmo `turno_id` (a API a guardou, e a
+ * tela a está reenviando), a pergunta é a da API, com o estado do turno local.
  */
 export function mensagensVisiveis(
   daConversa: Mensagem[],
@@ -198,5 +232,8 @@ export function mensagensVisiveis(
   conversaId?: string,
 ): Mensagem[] {
   if (turno === null || (conversaId !== undefined && turno.conversaId !== conversaId)) return daConversa;
-  return [...daConversa.filter((m) => m.turno_id !== turno.turnoId), ...mensagensDoTurno(turno)];
+  const guardada = daConversa.find(
+    (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === turno.turnoId,
+  );
+  return [...daConversa.filter((m) => m.turno_id !== turno.turnoId), ...mensagensDoTurno(turno, guardada)];
 }
