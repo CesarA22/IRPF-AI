@@ -1,15 +1,34 @@
 "use client";
 
+import { Botao } from "@/components/ui/botao";
 import { IconeAjuda, IconeAlerta, IconeVerificada } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
 import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
+import { cx } from "@/lib/cx";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
-import { MOTIVO_DA_ABSTENCAO, formatarConfianca, mensagemDoErro, nivelDeConfianca } from "./rotulos";
+import {
+  MOTIVO_DA_ABSTENCAO,
+  formatarConfianca,
+  mensagemDaInterrupcao,
+  mensagemDoErro,
+  nivelDeConfianca,
+} from "./rotulos";
 import { TabelaDeDados } from "./tabela-de-dados";
 import { TextoComCodigos } from "./texto-com-codigos";
 
-export function MensagemDoUsuario({ mensagem }: { mensagem: MensagemUsuario }) {
+interface PropsDaPergunta {
+  mensagem: MensagemUsuario;
+  /** Por que o turno desta aba parou. Sem ele (pergunta que veio da API), o aviso é o genérico. */
+  motivo?: MotivoDaInterrupcao;
+  /** Repete o turno. Só vem quando a repetição pode resolver. */
+  aoTentarDeNovo?: () => void;
+}
+
+export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaPergunta) {
   const semResposta = mensagem.estado === "erro" || mensagem.estado === "interrompida";
+  // Parar é uma escolha da pessoa, e não um defeito: o aviso não leva a cor nem o ícone de erro.
+  const escolha = mensagem.estado === "interrompida" && motivo === "usuario";
   return (
     <div className="flex flex-col items-end gap-2">
       <h2 className="sr-only">Você perguntou</h2>
@@ -17,12 +36,22 @@ export function MensagemDoUsuario({ mensagem }: { mensagem: MensagemUsuario }) {
         {mensagem.conteudo}
       </p>
       {semResposta ? (
-        <p role="status" className="flex max-w-[85%] items-start gap-2 text-sm text-danger">
-          <IconeAlerta className="mt-0.5 shrink-0" />
-          {mensagem.estado === "interrompida"
-            ? "A resposta foi interrompida antes de terminar."
-            : mensagemDoErro(mensagem.erro_codigo)}
-        </p>
+        <div className="flex max-w-[85%] flex-col items-end gap-2">
+          <p
+            role="status"
+            className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}
+          >
+            {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
+            {mensagem.estado === "erro"
+              ? mensagemDoErro(mensagem.erro_codigo)
+              : mensagemDaInterrupcao(motivo)}
+          </p>
+          {aoTentarDeNovo ? (
+            <Botao tamanho="sm" onClick={aoTentarDeNovo}>
+              Tentar de novo
+            </Botao>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
+import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
 import { renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
@@ -179,7 +180,7 @@ describe("TelaConversa: enviar uma pergunta", () => {
     await teclado.type(campo(), "E os imóveis?{Enter}");
 
     expect(campo()).toHaveValue("E os imóveis?");
-    expect(botao()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Enviar pergunta" })).not.toBeInTheDocument();
     // Só no campo: a pergunta ainda não entrou na conversa.
     expect(screen.queryByText("E os imóveis?", { ignore: "textarea" })).not.toBeInTheDocument();
 
@@ -211,5 +212,108 @@ describe("TelaConversa: enviar uma pergunta", () => {
     expect(respostas()).toHaveLength(1);
     await teclado.type(campo(), SEGUNDA);
     expect(botao()).toBeEnabled();
+  });
+
+  describe("parar e tentar de novo", () => {
+    const tentar = () => screen.getByRole("button", { name: "Tentar de novo" });
+
+    it("parar: a pergunta fica com o aviso, sem alarme, e tentar de novo responde no mesmo lugar", async () => {
+      const soltar = await aberta();
+      await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+      await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
+
+      const aviso = await screen.findByText("Você interrompeu esta resposta.");
+      expect(aviso).not.toHaveClass("text-danger");
+      expect(andamento()).toBeEmptyDOMElement();
+      expect(botao()).toBeInTheDocument();
+      expect(respostas()).toHaveLength(1);
+
+      soltar();
+      await teclado.click(tentar());
+      expect(screen.queryByText("Você interrompeu esta resposta.")).not.toBeInTheDocument();
+      // O botão some com a nova tentativa: o foco não se perde, vai para o campo.
+      expect(campo()).toHaveFocus();
+      await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+      expect(screen.getAllByText(SEGUNDA)).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    });
+
+    it("Esc no campo também para a resposta", async () => {
+      await aberta();
+      await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+      await teclado.type(campo(), "{Escape}");
+      expect(await screen.findByText("Você interrompeu esta resposta.")).toBeInTheDocument();
+    });
+
+    it("conexão que cai: avisa, e tentar de novo responde quando a rede volta", async () => {
+      const soltar = await aberta();
+      soltar();
+      // A primeira tentativa e a retomada automática caem.
+      const queda = () => http.post("*/v1/chat", () => HttpResponse.error(), { once: true });
+      servidor.use(queda(), queda());
+      await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+
+      expect(
+        await screen.findByText("A conexão caiu antes de a resposta chegar.", undefined, COM_FOLGA),
+      ).toHaveClass("text-danger");
+      await teclado.click(tentar());
+      await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    });
+
+    it("erro que a repetição resolve: o motivo aparece com o botão, e a nova tentativa responde", async () => {
+      const soltar = await aberta();
+      soltar();
+      await teclado.type(campo(), "E agora? #resposta_nao_gravada{Enter}");
+
+      expect(
+        await screen.findByText("Não foi possível responder a esta pergunta. Tente de novo."),
+      ).toBeInTheDocument();
+      await teclado.click(tentar());
+      await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+      expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("o foco ao abrir a conversa", () => {
+    /** Como a tela inicial faz ao ir para a conversa que acabou de criar. */
+    function VindoDeUmEnvio({ id }: { id: string }) {
+      const chegada = useChegada();
+      const [anotado, setAnotado] = useState(false);
+      const [visita, setVisita] = useState(0);
+      useEffect(() => {
+        chegada.anotar(id);
+        setAnotado(true);
+      }, [chegada, id]);
+      return (
+        <>
+          <button type="button" onClick={() => setVisita((n) => n + 1)}>
+            Abrir de novo
+          </button>
+          {anotado ? <TelaConversa key={visita} id={id} /> : null}
+        </>
+      );
+    }
+
+    it("quem chega por um envio fica com o foco no campo, mesmo com a resposta já pronta", async () => {
+      noShell(<VindoDeUmEnvio id={ID_DEMO} />);
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(campo()).toHaveFocus();
+    });
+
+    it("quem abre a conversa pela lista não tem o foco levado ao campo", async () => {
+      noShell(<TelaConversa id={ID_DEMO} />);
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(campo()).not.toHaveFocus();
+    });
+
+    it("a chegada vale uma vez: abrir a mesma conversa de novo não leva o foco", async () => {
+      noShell(<VindoDeUmEnvio id={ID_DEMO} />);
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(campo()).toHaveFocus();
+
+      await teclado.click(screen.getByRole("button", { name: "Abrir de novo" }));
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(campo()).not.toHaveFocus();
+    });
   });
 });

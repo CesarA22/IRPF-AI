@@ -1,10 +1,11 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactElement } from "react";
+import { useEffect, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { lerSessao } from "@/lib/api/cliente";
+import { useChegada, type Chegada } from "@/lib/chat/provedor";
 import { segurarOChat, turnosEnviados } from "@/test/chat";
 import { renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
@@ -58,7 +59,8 @@ describe("TelaNovaConversa", () => {
 
     // Enquanto a API não devolve a conversa, a pergunta fica no campo e o andamento aparece.
     expect(campo()).toHaveValue(PERGUNTA);
-    expect(botao()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Parar resposta" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enviar pergunta" })).not.toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Andamento da resposta" })).toHaveTextContent(
       "Enviando a pergunta",
     );
@@ -68,7 +70,8 @@ describe("TelaNovaConversa", () => {
     await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
     expect(router.replace).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(DA_CONVERSA));
     // O turno segue até o fim, e a tela não navega de novo nem volta a aceitar o envio.
-    await new Promise((resolver) => setTimeout(resolver, 300));
+    await waitFor(() => expect(botao()).toBeDisabled(), COM_FOLGA);
+    await new Promise((resolver) => setTimeout(resolver, 100));
     expect(router.replace).toHaveBeenCalledTimes(1);
     expect(botao()).toBeDisabled();
   });
@@ -87,7 +90,6 @@ describe("TelaNovaConversa", () => {
     const soltar = segurarOChat();
     noShell(<TelaNovaConversa />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}{Enter}`);
-    await teclado.click(botao());
 
     soltar();
     await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
@@ -135,5 +137,49 @@ describe("TelaNovaConversa", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Muitas perguntas em pouco tempo. Envie de novo em 30 s.",
     );
+  });
+
+  it("parar o primeiro envio: a pergunta continua no campo, sem alarme, e enviar de novo usa o mesmo turno", async () => {
+    const enviados = turnosEnviados();
+    const soltar = segurarOChat();
+    noShell(<TelaNovaConversa />);
+    await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+    await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
+
+    const aviso = await screen.findByText("O envio foi interrompido. A pergunta continua aqui.");
+    expect(aviso).toHaveRole("status");
+    expect(aviso).not.toHaveClass("text-danger");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(campo()).toHaveValue(PERGUNTA);
+    expect(router.replace).not.toHaveBeenCalled();
+
+    soltar();
+    await teclado.click(botao());
+    await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+    expect(new Set(enviados).size).toBe(1);
+  });
+
+  it("ao ir para a conversa, avisa que a chegada vem de um envio (o foco volta ao campo lá)", async () => {
+    const visto: { chegada: Chegada | null } = { chegada: null };
+    function Sonda() {
+      const chegada = useChegada();
+      useEffect(() => {
+        visto.chegada = chegada;
+      }, [chegada]);
+      return null;
+    }
+    noShell(
+      <>
+        <TelaNovaConversa />
+        <Sonda />
+      </>,
+    );
+    await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+    await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+
+    const id = /([0-9a-f]{32})$/.exec(String(router.replace.mock.calls[0]?.[0]))?.[1] ?? "";
+    expect(id).toHaveLength(32);
+    expect(visto.chegada?.vemDeUmEnvio(id)).toBe(true);
+    expect(visto.chegada?.vemDeUmEnvio("f".repeat(32))).toBe(false);
   });
 });

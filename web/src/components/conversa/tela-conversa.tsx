@@ -10,10 +10,10 @@ import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
-import { useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
-import { emAndamento, mensagensVisiveis } from "@/lib/chat/turno";
+import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
+import { emAndamento, mensagensVisiveis, reenviavel } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
-import { Composer } from "./composer";
+import { Composer, type ControleDoComposer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
 import { PainelFontes } from "./painel-fontes";
 
@@ -67,6 +67,7 @@ interface Props {
 export function TelaConversa({ id, inicial }: Props) {
   const conversa = useConversa(id, inicial);
   const conversador = useConversador();
+  const chegada = useChegada();
   const turno = useTurnoDaConversa(id);
   const [rascunho, setRascunho] = useState("");
   const [fontes, setFontes] = useState<FontesAbertas | null>(null);
@@ -78,10 +79,14 @@ export function TelaConversa({ id, inicial }: Props) {
     const chegou = conversador.daConversa(id);
     return emAndamento(chegou) ? (chegou?.turnoId ?? null) : null;
   });
-  // Quem chega com a pergunta em andamento estava escrevendo: o foco continua no campo.
-  const [chegouPerguntando] = useState(acompanhado !== null);
+  // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo. O aviso da
+  // tela inicial cobre a resposta que terminou antes de esta tela montar, e vale uma vez: é lido
+  // aqui e só esquecido depois de a tela entrar, para uma renderização descartada não gastá-lo.
+  const [chegouPerguntando] = useState(() => acompanhado !== null || chegada.vemDeUmEnvio(id));
+  useEffect(() => chegada.esquecer(id), [chegada, id]);
   const area = useRef<HTMLElement>(null);
   const pergunta = useRef<HTMLDivElement>(null);
+  const composer = useRef<ControleDoComposer>(null);
 
   const mensagens = mensagensVisiveis(conversa.data?.mensagens ?? [], turno);
   const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
@@ -141,6 +146,18 @@ export function TelaConversa({ id, inicial }: Props) {
     setAcompanhado(turnoId);
   }
 
+  // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
+  const parado = turno !== null && !emAndamento(turno) ? turno : null;
+
+  function tentarDeNovo(turnoId: string) {
+    // O id pode mudar (turno_divergente): a tela passa a acompanhar o que estiver em uso.
+    const emUso = conversador.tentarDeNovo(turnoId);
+    if (emUso === null) return;
+    setAcompanhado(emUso);
+    // O botão some com a nova tentativa. O foco vai para o campo, de onde Esc interrompe.
+    composer.current?.focar();
+  }
+
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -177,7 +194,19 @@ export function TelaConversa({ id, inicial }: Props) {
                   ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
                   className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
                 >
-                  <MensagemDoUsuario mensagem={mensagem} />
+                  <MensagemDoUsuario
+                    mensagem={mensagem}
+                    motivo={
+                      parado?.turnoId === mensagem.turno_id && parado.fase === "interrompida"
+                        ? parado.motivo
+                        : undefined
+                    }
+                    aoTentarDeNovo={
+                      parado?.turnoId === mensagem.turno_id && reenviavel(parado)
+                        ? () => tentarDeNovo(parado.turnoId)
+                        : undefined
+                    }
+                  />
                 </div>
               ) : (
                 <div key={chave} className={chegando}>
@@ -201,10 +230,12 @@ export function TelaConversa({ id, inicial }: Props) {
           />
           <div className="mx-auto w-full max-w-reading">
             <Composer
+              ref={composer}
               valor={rascunho}
               aoMudar={setRascunho}
               aoEnviar={enviar}
               ocupado={emAndamento(turno)}
+              aoParar={turno ? () => conversador.parar(turno.turnoId) : undefined}
               focarAoAbrir={chegouPerguntando}
             />
           </div>
