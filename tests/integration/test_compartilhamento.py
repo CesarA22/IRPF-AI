@@ -17,6 +17,7 @@ from irpf_ai.agents.contract import (
 )
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
+from irpf_ai.api.publico import _normal
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
@@ -265,8 +266,10 @@ class _AgenteSobrenome:
         ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES"),
         ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES"),
         ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
+        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas"),
+        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS"),
     ],
-    ids=["fulana-fontes", "custodia-fontes", "rotulo", "abreviacao", "aspas"],
+    ids=["fulana-fontes", "custodia-fontes", "rotulo", "abreviacao", "aspas", "salas", "casas"],
 )
 def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
     postgres_isolado: Settings, pergunta: str, nome: str
@@ -284,9 +287,12 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
         publico = _publico(app, logado, token)
 
     gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+    # Cada palavra do nome fica fora (sem acento e em qualquer caixa); "fontes" só em
+    # "fontes pagadoras", o uso fiscal.
+    proibidos = {_normal(p) for p in nome.split()} - {"fontes"}
     for texto in (publico.text, str(gravado)):
-        dobrado = texto.casefold()
-        for proibido in ("fulana", "custódia", "custodia"):
+        dobrado = _normal(texto)
+        for proibido in proibidos:
             assert proibido not in dobrado, proibido
         assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
     esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."

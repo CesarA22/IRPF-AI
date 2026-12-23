@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.2"
+versao: "2026-12-23.5"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -84,14 +84,18 @@ grafo1: >-
   interpretacao interpretacoes dispositivo dispositivos trecho trechos verificacao
   verificacoes secao secoes apontamento apontamentos fato fatos movimento movimentos
 
-# Português comum que aparece em pergunta e resposta do chat: artigos, preposições e
-# contrações, pronomes, verbos, e bens e termos do dia a dia que o usuário usa no lugar do
-# nome técnico ("barco" para embarcação).
-comuns: >-
+# Português comum que aparece em pergunta e resposta do chat. Duas listas:
+# - funcionais: artigos, preposições e contrações, conjunções, pronomes, advérbios e verbos.
+#   Nunca são nome: sozinhas não contam como eco e interrompem um nome composto.
+# - substantivos: substantivos e adjetivos do dia a dia, inclusive bens que o usuário usa no
+#   lugar do nome técnico ("barco" para embarcação). Sozinhos não contam como eco, mas podem
+#   ser sobrenome ("Salas", "Casas", "Seguro"): dentro de um nome composto da pergunta (depois
+#   de uma pista, ao lado de palavra desconhecida ou em sequência com maiúscula), contam.
+funcionais: >-
   a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
   ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
   entre pelo pela pelos pelas até desde contra durante sob após perante conforme ou mas se pois
-  porém então enquanto embora nem num numa nuns numas dum duma
+  porém então enquanto embora nem num numa nuns numas dum duma caso
   me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
   fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
   há tem têm temos tenho tinha tinham ter preciso precisa precisam pode podem poderia posso
@@ -100,25 +104,72 @@ comuns: >-
   utilizado aplica aplicam aplicar inclui incluem incluir entra entram entrar recebe recebem
   receber paga pagam pagar pagou vende vendem vender vendeu comprou apresenta apresentam
   apresentar envia enviar enviado entregar entregue considera considerar significa
-  preencha preencher preenche preenchido preenchida preenchimento devido devida devidos devidas
+  preencha preencher preenche preenchido preenchida devido devida devidos devidas
   ver veja isso isto esse essa esses essas este esta estes estas aquele aquela ele ela eles
   elas lhe lhes nele nela neles nelas deste desta destes destas desse dessa disso disto
   daquele daquela nisso nisto qualquer quaisquer mesmo mesma mesmos mesmas próprio própria
-  meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá bom
-  boa dia tarde noite obrigado obrigada sim não ok agora também ainda já só todos todas tudo
+  meu minha meus minhas nosso nossa seu sua seus suas dele dela deles delas oi olá
+  obrigado obrigada sim não ok agora também ainda já só todos todas tudo
   algum alguma alguns algumas nenhum nenhuma cada outro outra outros outras mais menos muito
   muitos pouco foi foram ser são está estão estava era eram fica ficou falta faltam faltando
   faltou encontrado encontrada encontrados encontradas encontrei achei aparece aparecem
   declarou declararam declarado declarada declarados declaradas informou informado possui
-  possuem possuía consta constam registrado registrada valor valores total totais soma ano
-  anos mês meses data datas relatório resumo detalhe detalhes contribuinte contribuintes
-  titular titulares dependente dependentes pessoa pessoas cliente clientes caso casos item
-  itens tipo tipos número números documento documentos certo errado favor
+  possuem possuía consta constam registrado registrada ambos ambas favor
   cpf cnpj nome telefone email e-mail mail id
+  zero dois duas três quatro cinco seis sete oito nove dez onze doze treze catorze quatorze
+  quinze dezesseis dezessete dezoito dezenove vinte trinta quarenta cinquenta sessenta setenta
+  oitenta noventa cem cento duzentos duzentas trezentos trezentas quinhentos quinhentas milhão
+  milhões bilhão bilhões metade dobro todo toda
+  adicionar adicione clique clicar selecione selecionar edite editar acesse acessar marque
+substantivos: >-
+  bom boa dia tarde noite valor valores total totais soma ano anos mês meses data datas
+  relatório resumo detalhe detalhes contribuinte contribuintes titular titulares dependente
+  dependentes pessoa pessoas cliente clientes casos item itens tipo tipos número números
+  documento documentos certo errado preenchimento
   pergunta perguntas resposta respostas informação informações situação motivo regra regras
   critério critérios base forma vez vezes parte partes grupo grupos lugar maior menor
-  complexo complexa complexos complexas simples ambos ambas pelo menos primeiro primeira
+  complexo complexa complexos complexas simples primeiro primeira
   barco barcos lancha lanchas iate iates moto motos motocicleta carro carros caminhão
   caminhonete avião helicóptero casa casas sala salas loja lojas galpão fazenda fazendas sítio
   chácara lote lotes sobrado garagem banco bancos corretora corretoras cartão crédito débito
   consórcio seguro seguros ouro joia joias obra obras arte
+  comercial comerciais residencial residenciais novo nova novos novas antigo antiga antigos
+  antigas alugado alugada alugados alugadas quitado quitada financiado financiada
+  urbano urbana urbanos urbanas
+
+# Siglas em maiúsculas: nunca são nome, nem em sequência ("Todo DARF", "IRPF DIRPF").
+siglas: >-
+  irpf dirpf darf darfs pgbl vgbl cdb lci lca cri cra fii jcp inss fgts plr itcmd iptu gcap gare
+  cpf cnpj rfb e-cac dirf efd ecac ltda me epp
+
+# Nomes de instituição, lugar e grupo de bens da Receita, de duas palavras: em caixa de título,
+# não são nome de pessoa ("Receita Federal", "Belo Horizonte", "Participações Societárias").
+# Somam-se às expressões fiscais.
+expressoes_conhecidas:
+  - receita federal
+  - banco central
+  - caixa economica
+  - instrucao normativa
+  - belo horizonte
+  - sao paulo
+  - porto alegre
+  - campo grande
+  - ilhas cayman
+  - ilhas virgens
+  - estados unidos
+  - reino unido
+  - participacoes societarias
+  - outras participacoes
+  - holding patrimonial
+  - bens direitos
+  - pessoa fisica
+  - pessoa juridica
+
+# Palavra que marca nome de empresa: uma sequência com maiúscula que tenha uma delas é pessoa
+# jurídica, não nome de pessoa ("Boreal Corretora", "Ômega Comércio Ltda").
+marcadores_de_empresa: >-
+  ltda eireli s.a sa me epp cia companhia corretora comercio holding participacoes
+  investimentos empreendimentos banco fundo gestora seguradora incorporadora construtora
+  industria servicos consultoria administradora cooperativa instituto fundacao distribuidora
+  transportes tecnologia agropecuaria imobiliaria capital asset
+

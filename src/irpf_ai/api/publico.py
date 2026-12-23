@@ -18,7 +18,6 @@ Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos loc
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
 """
 
-import itertools
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -91,28 +90,33 @@ def _normal(palavra: str) -> str:
 
 @cache
 def _listas() -> dict[str, frozenset[str]]:
-    """As listas de `nao_nomes.yaml` (grafo1, comuns, pistas_de_pessoa), normalizadas, e as
-    expressões fiscais como "palavra palavra"."""
+    """As listas de `nao_nomes.yaml`, normalizadas; as expressões como "palavra palavra"
+    (`expressoes` junta as fiscais e as conhecidas)."""
     dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
-    chaves = ("grafo1", "comuns", "pistas_de_pessoa")
+    chaves = (
+        "grafo1", "funcionais", "substantivos", "pistas_de_pessoa", "siglas",
+        "marcadores_de_empresa",
+    )  # fmt: skip
     listas = {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
-    listas["expressoes_fiscais"] = frozenset(
-        " ".join(_normal(p) for p in e.split()) for e in dados["expressoes_fiscais"]
-    )
+    for chave in ("expressoes_fiscais", "expressoes_conhecidas"):
+        listas[chave] = frozenset(" ".join(_normal(p) for p in e.split()) for e in dados[chave])
+    listas["expressoes"] = listas["expressoes_fiscais"] | listas["expressoes_conhecidas"]
     return listas
 
 
 def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
-    """(Grafo 1, português comum)."""
+    """(Grafo 1 e substantivos comuns, que podem compor um nome; palavras funcionais, que não
+    podem)."""
     listas = _listas()
-    return listas["grafo1"], listas["comuns"]
+    return listas["grafo1"] | listas["substantivos"], listas["funcionais"]
 
 
 def _nao_nomes() -> frozenset[str]:
     """Vocabulário que sozinho nunca conta como eco de nome (senão "quais", "financiamento" ou
-    "barco" viravam [nome]). Dentro de um nome composto, conta (`_nomes_na_pergunta`)."""
-    grafo1, comuns = _vocabulario()
-    return grafo1 | comuns
+    "barco" viravam [nome]). Dentro de um nome composto, os substantivos e o Grafo 1 contam
+    (`_nomes_na_pergunta`); as palavras funcionais, nunca."""
+    nominais, funcionais = _vocabulario()
+    return nominais | funcionais
 
 
 _PALAVRAS_DE_UM_NOME = 4
@@ -120,6 +124,45 @@ _PALAVRAS_DE_UM_NOME = 4
 # "titular “Fulana”"); depois de abreviação, o ponto ("sra. Fulana"). Ponto final, não.
 _ENTRE_PISTA_E_NOME = re.compile(r"\s*[:,\u2013\u2014-]?\s*[\"\u201c\u00ab'\u2018\u201e]?\s*")
 _ABREVIACOES = frozenset({"sr", "sra", "srta", "dr", "dra"})
+# Código (TI-IMOVEL, SINT-CT-001, V04): maiúscula de código não é nome.
+_CODIGO = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
+
+
+def _sequencias_com_maiuscula(
+    palavras: list[tuple[re.Match[str], int]], normais: list[str], elegivel: list[bool]
+) -> set[int]:
+    """Posições em sequência (mesma corrida) de 2+ palavras elegíveis com inicial maiúscula,
+    tirando a expressão conhecida de duas palavras ("Fontes Pagadoras", "Receita Federal") e a
+    sequência que tem marcador de empresa ("Boreal Corretora")."""
+    listas = _listas()
+    expressoes, empresa = listas["expressoes"], listas["marcadores_de_empresa"]
+    achadas: set[int] = set()
+    k = 0
+    while k < len(palavras):
+        fim = k
+        while (
+            fim + 1 < len(palavras)
+            and elegivel[fim]
+            and elegivel[fim + 1]
+            and palavras[fim + 1][1] == palavras[k][1]
+        ):
+            fim += 1
+        trecho = range(k, fim + 1)
+        conhecida = fim == k + 1 and f"{normais[k]} {normais[fim]}" in expressoes
+        if fim > k and not conhecida and not any(normais[j] in empresa for j in trecho):
+            achadas |= set(trecho)
+        k = fim + 1
+    return achadas
+
+
+def _ligada_a_pista(pista: re.Match[str], seguinte: re.Match[str], mesma_corrida: bool) -> bool:
+    """A palavra `seguinte` começa o nome anunciado pela `pista`, mesmo com rótulo ou aspas."""
+    if mesma_corrida:
+        return True
+    entre = pista.string[pista.end() : seguinte.start()]
+    if _normal(pista.group(0)) in _ABREVIACOES and entre.startswith("."):
+        entre = entre[1:]
+    return _ENTRE_PISTA_E_NOME.fullmatch(entre) is not None
 
 
 @dataclass(frozen=True)
@@ -153,27 +196,17 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     """Posições das palavras que formam nome composto: as que seguem uma pista de pessoa (mesmo
     depois de rótulo, abreviação ou aspas), as vizinhas de uma palavra desconhecida e as em
     sequência de 2+ com inicial maiúscula, fora das expressões fiscais. Só palavras sem dígito
-    e fora do português comum (conectivo, verbo, pronome) entram."""
-    grafo1, comuns = _vocabulario()
+    e que não sejam funcionais (conectivo, verbo, pronome) entram; substantivo comum entra
+    ("Fulano Salas", "sr. Seguro")."""
+    nominais, funcionais = _vocabulario()
     pistas = _listas()["pistas_de_pessoa"]
-    expressoes = _listas()["expressoes_fiscais"]
     normais = [_normal(m.group(0)) for m, _ in palavras]
-
-    def ligada_a_pista(k: int, j: int) -> bool:
-        """A palavra j (logo depois da pista k) começa o nome, mesmo com rótulo ou aspas."""
-        if palavras[j][1] == palavras[k][1]:
-            return True
-        pista, seguinte = palavras[k][0], palavras[j][0]
-        entre = pista.string[pista.end() : seguinte.start()]
-        if normais[k] in _ABREVIACOES and entre.startswith("."):
-            entre = entre[1:]
-        return _ENTRE_PISTA_E_NOME.fullmatch(entre) is not None
 
     def pode_ser_nome(k: int) -> bool:
         palavra = palavras[k][0].group(0)
         return (
             not any(c.isdigit() for c in palavra)
-            and normais[k] not in comuns
+            and normais[k] not in funcionais
             and normais[k] not in pistas
         )
 
@@ -181,7 +214,7 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
         palavra = palavras[k][0].group(0)
         return (
             len(normais[k]) >= 3
-            and normais[k] not in grafo1 | comuns
+            and normais[k] not in nominais | funcionais
             and not termos_de_assunto(palavra)
         )
 
@@ -202,18 +235,17 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     for k in range(len(palavras)):
         if normais[k] in pistas:
             j = k + 1
-            if j < len(palavras) and pode_ser_nome(j) and ligada_a_pista(k, j):
+            ligada = j < len(palavras) and _ligada_a_pista(
+                palavras[k][0], palavras[j][0], palavras[j][1] == palavras[k][1]
+            )
+            if ligada and pode_ser_nome(j):
                 no_nome |= {j} | estender(j, 1, _PALAVRAS_DE_UM_NOME - 1)
         elif desconhecida(k):
             no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
-    maiusculas = [
-        k for k in range(len(palavras)) if palavras[k][0].group(0)[0].isupper() and pode_ser_nome(k)
+    elegivel = [
+        palavras[k][0].group(0)[0].isupper() and pode_ser_nome(k) for k in range(len(palavras))
     ]
-    for a, b in itertools.pairwise(maiusculas):
-        # Caixa de título numa expressão fiscal ("Empréstimo Concedido") não é nome.
-        fiscal = f"{normais[a]} {normais[b]}" in expressoes
-        if b == a + 1 and palavras[a][1] == palavras[b][1] and not fiscal:
-            no_nome |= {a, b}
+    no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)
     return no_nome
 
 
@@ -244,30 +276,77 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
 
 
 def _sem_ecos(texto: str, ecos: _Ecos) -> str:
-    """Troca por [nome] cada eco: a palavra desconhecida sempre; a do vocabulário que formava
-    um nome, a não ser que esteja ao lado de outro termo do domínio na mesma corrida."""
-    grafo1, comuns = _vocabulario()
+    """Troca por [nome] o que pode ser nome. Regra da rodada 4 do #125 (decisão do Maestro):
+    na dúvida, mascara.
+
+    - Palavra desconhecida que a pergunta trouxe: sempre.
+    - Palavra do vocabulário que, na pergunta, era parte de um nome: com maiúscula, sempre; em
+      minúsculas, só em posição de nome (depois de pista de pessoa ou ao lado de um token
+      mascarado). Fora disso, é uso comum ("duas salas", "fontes pagadoras").
+    - Qualquer palavra com maiúscula, mesmo do vocabulário, depois de pista de pessoa, ao lado
+      de um token mascarado ou em sequência de 2+ com maiúscula.
+
+    Ficam de fora a expressão fiscal conhecida de duas palavras ("Fontes Pagadoras"), as
+    palavras funcionais (artigo, preposição, verbo) e os códigos (TI-IMOVEL, CT-001)."""
+    listas = _listas()
+    funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
+    expressoes, siglas = listas["expressoes"], listas["siglas"]
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
+    total = len(palavras)
 
-    def termo_do_dominio(j: int) -> bool:
-        # "não" e "sem" também estão nos nomes do seed, mas não fazem contexto fiscal.
-        if normais[j] in ecos.do_vocabulario or normais[j] in comuns:
-            return False
-        return normais[j] in grafo1 or bool(termos_de_assunto(palavras[j][0].group(0)))
+    def juntas(a: int, b: int) -> bool:
+        return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
 
-    def sai(k: int) -> bool:
+    def expressao(a: int, b: int) -> bool:
+        return juntas(a, b) and f"{normais[a]} {normais[b]}" in expressoes
+
+    def em_expressao(k: int) -> bool:
+        return expressao(k - 1, k) or expressao(k, k + 1)
+
+    def maiuscula(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return (
+            palavra[0].isupper()
+            and not any(c.isdigit() for c in palavra)
+            and _CODIGO.fullmatch(palavra) is None
+            and not (palavra.isupper() and normais[k] in siglas)
+            and normais[k] not in funcionais
+            and normais[k] not in pistas
+        )
+
+    def depois_de_pista(k: int) -> bool:
+        return (
+            k > 0
+            and normais[k - 1] in pistas
+            and _ligada_a_pista(palavras[k - 1][0], palavras[k][0], juntas(k - 1, k))
+        )
+
+    sai = [False] * total
+    for k in range(total):
         if normais[k] in ecos.desconhecidas:
-            return True
-        if normais[k] not in ecos.do_vocabulario:
-            return False
-        vizinhas = [j for j in (k - 1, k + 1) if 0 <= j < len(palavras)]
-        return not any(palavras[j][1] == palavras[k][1] and termo_do_dominio(j) for j in vizinhas)
+            sai[k] = True
+        elif em_expressao(k):
+            continue
+        elif normais[k] in ecos.do_vocabulario:
+            sai[k] = maiuscula(k) or depois_de_pista(k)
+        else:
+            sai[k] = maiuscula(k) and depois_de_pista(k)
+    for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
+        sai[k] = sai[k] or not em_expressao(k)
+    mudou = True
+    while mudou:  # ao lado de um nome: o nome continua
+        mudou = False
+        for k in range(total):
+            vizinha = (juntas(k - 1, k) and sai[k - 1]) or (juntas(k, k + 1) and sai[k + 1])
+            nome = maiuscula(k) or normais[k] in ecos.do_vocabulario
+            if not sai[k] and vizinha and nome and not em_expressao(k):
+                sai[k] = mudou = True
 
     partes: list[str] = []
     fim = 0
     for k, (m, _) in enumerate(palavras):
-        if sai(k):
+        if sai[k]:
             partes += [texto[fim : m.start()], "[nome]"]
             fim = m.end()
     return "".join(partes) + texto[fim:]
@@ -313,9 +392,7 @@ def texto_do_sistema(texto: str | None, apelidos: _Apelidos, ecos: _Ecos) -> str
     saida = _TELEFONE.sub("[telefone]", saida)
     saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
     saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    if ecos.desconhecidas or ecos.do_vocabulario:
-        saida = _sem_ecos(saida, ecos)
-    return saida
+    return _sem_ecos(saida, ecos)
 
 
 def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:

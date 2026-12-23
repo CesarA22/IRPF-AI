@@ -52,7 +52,7 @@ def test_nome_de_pessoa_comum_fica_fora_do_vocabulario(nome: str) -> None:
 
 def test_pares_vizinhos_dos_nomes_do_grafo1_estao_nas_expressoes_fiscais() -> None:
     """Em caixa de título, o par não vira nome só pela maiúscula. Ao mudar o seed, atualize."""
-    comuns = _listas()["comuns"]
+    comuns = _listas()["funcionais"] | _listas()["substantivos"]
     expressoes = _listas()["expressoes_fiscais"]
     faltam: set[str] = set()
     for arquivo, chave in NOMES_DO_GRAFO1:
