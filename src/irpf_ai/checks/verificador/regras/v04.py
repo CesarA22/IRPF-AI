@@ -197,7 +197,22 @@ def _achado(item_id: str, item: _Item) -> Achado | None:
         )
         return Achado(situacao="pendente", explicacao=explicacao, **comum)
     tipos = ", ".join(sorted({t for _, g in sem_certeza for t in g.tipos}))
-    if any(g.de_outro_ano for _, g in sem_certeza):
+    outro = any(g.de_outro_ano for _, g in sem_certeza)
+    sem_ano = any(g.sem_ano for _, g in sem_certeza)
+    if outro and sem_ano:
+        return Achado(
+            situacao="inconclusivo",
+            motivo=(
+                "documento do tipo exigido de outro ano-calendário ou sem ano: o período é da"
+                " V11 e o ano ausente impede a conferência"
+            ),
+            explicacao=(
+                f"Item {item.tipo_item}: há documento de {tipos}, mas de outro ano-calendário"
+                f" que não {item.ano} ou sem ano-calendário. A V11 aponta o período."
+            ),
+            **comum,
+        )
+    if outro:
         return Achado(
             situacao="inconclusivo",
             motivo="documento do tipo exigido só com outro ano-calendário: o período é da V11",

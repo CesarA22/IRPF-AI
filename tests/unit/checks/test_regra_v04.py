@@ -143,11 +143,17 @@ async def test_motor_separa_apontamento_e_sinalizado(status: str) -> None:
                 return [{"id": "SINT-CT-001", "ano_calendario": 2026}]
             if "MATCH (v:Verificacao" in cypher:
                 return [{"codigo": "V04", "nome": "x", "tipo": "completude", "status": status,
-                         "base_legal": []}]  # fmt: skip
+                         "base_legal": [], "ano_inicio": None, "ano_fim": None}]  # fmt: skip
             return self.linhas
 
+    async def aprovado(_leitor: Any, refs: list[str], _timeout_s: float) -> Mapping[str, str]:
+        return dict.fromkeys(refs, "aprovado")  # o status do Grafo 1 resolvido pelo motor
+
     relatorio = await rodar(
-        _LeitorMotor([_linha(documentos=[])]), "SINT-CT-001", regras={"V04": V04()}
+        _LeitorMotor([_linha(documentos=[])]),
+        "SINT-CT-001",
+        regras={"V04": V04()},
+        resolver=aprovado,
     )
     destino = relatorio.apontamentos if status == "aprovado" else relatorio.sinalizados
     assert [r.achado.alvo for r in destino] == [f"ItemPatrimonial:{ITEM}"]
@@ -185,3 +191,13 @@ async def test_status_so_do_que_sustenta_o_achado() -> None:
     # a âncora da partição sustenta todo achado do item
     (b,) = await _avaliar(_linha(documentos=[], status_ancora=["aprovado", "proposto"]))
     assert b.status_grafo1 == ("aprovado", "proposto")
+
+
+async def test_outro_ano_e_sem_ano_no_mesmo_grupo_dizem_os_dois() -> None:
+    (a,) = await _avaliar(
+        _linha(documentos=[{"hash": "b" * 64, "ano": 2025}, {"hash": "c" * 64, "ano": None}])
+    )
+    assert a.situacao == "inconclusivo"
+    assert a.motivo is not None
+    assert "outro ano-calendário ou sem ano" in a.motivo
+    assert a.documentos == (f"Documento:{'b' * 64}", f"Documento:{'c' * 64}")
