@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-d9c113376f82
+versao_carga: sint-0efa1ea29330
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
@@ -138,7 +138,8 @@ divergencias:
   alvo: ItemPatrimonial:SINT-CT-001/conta-aurora
   documento: Documento:c2b3b68fdf026a62eaa8d13a9d0108cedb712bb661b41c554c97d21ca81a1574
   nota: saldo do informe difere do declarado
-  declarado: 78150.4
+  data: '2025-12-31'
+  declarado: 62400.0
   no_documento: 81234.56
 - dossie: SINT-CT-003
   verificacao: V11
@@ -161,7 +162,8 @@ divergencias:
   alvo: ItemPatrimonial:SINT-CT-008/acoes-boreal-t
   documento: Documento:7888b4ed88e94a610edbf9f3374e4fd495d28b72f84b2e59dc00f557adca9a5e
   nota: posição de custódia difere do declarado
-  declarado: 198500.0
+  data: '2025-12-31'
+  declarado: 240000.0
   no_documento: 201340.0
 outros:
 - dossie: SINT-CT-002

@@ -36,7 +36,7 @@ from irpf_ai.pipelines.carga import (
 SPEC_PADRAO = Path("data/seed/sinteticos/dossies.yaml")
 GABARITO_PADRAO = Path("data/seed/sinteticos/gabarito.yaml")
 CONTROLE = "contribuinte-sintetico"
-VERSAO_GERADOR = "2"
+VERSAO_GERADOR = "3"  # 3: saldo do documento da V09 na abertura (31/12 do ano anterior)
 # Ids sintéticos estáveis: não colidem com dossiês reais e não dependem da PSEUDONIMO_KEY,
 # que é diferente em cada ambiente (e pode ser rotacionada).
 PREFIXO = "SINT-"
@@ -458,18 +458,21 @@ class _Gerador:
             "nota": v.nota,
         }
         if v.tipo == "valor":
-            sid = f"{item_id}/saldo/{self.ac}-12-31/documento"
-            self.nos.append(
-                _saldo_no(sid, f"{self.ac}-12-31", v.valor_documento or 0.0, "documento")
-            )
+            # V09: o saldo INICIAL do documento (31/12 do ano anterior) contra a situação em
+            # 31/12 na declaração anterior. Antes ficava em 31/12 do próprio ano, data que a
+            # V09 não compara.
+            abertura = self.ac - 1
+            data = f"{abertura}-12-31"
+            sid = f"{item_id}/saldo/{data}/documento/{v.documento}"
+            self.nos.append(_saldo_no(sid, data, v.valor_documento or 0.0, "documento"))
             self.rels.append(Rel("TEM_SALDO", ("ItemPatrimonial", item_id), ("Saldo", sid)))
             self.rels.append(
                 Rel(
                     "EXTRAIDO_DE", ("Saldo", sid), ("Documento", h), {"pagina": 1, "confianca": 1.0}
                 )
             )
-            declarado = next(i.saldos[self.ac] for i in d.itens if i.chave == v.item)
-            registro |= {"declarado": declarado, "no_documento": v.valor_documento}
+            declarado = next(i.saldos[abertura] for i in d.itens if i.chave == v.item)
+            registro |= {"data": data, "declarado": declarado, "no_documento": v.valor_documento}
         elif v.tipo == "titularidade":
             # Pela chave da especificação: o HMAC depende da chave do ambiente.
             registro["em_nome_de"] = v.em_nome_de
