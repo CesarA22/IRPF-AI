@@ -23,7 +23,7 @@ def _doc(**kw: Any) -> dict[str, Any]:
         "motivos": [],
         "com_pessoa": 1,
         "de_fora": 0,
-        "itens": [{"id": "SINT-CT-003/poupanca", "do_dono": True}],
+        "itens": [{"id": "SINT-CT-003/poupanca", "tem_dono": True, "do_dono": True}],
         "fatos": [],
     }
     return {**base, **kw}
@@ -60,7 +60,9 @@ async def test_em_nome_de_quem_nao_e_do_dossie_e_divergente() -> None:
 
 async def test_pessoa_fora_do_dossie_pelo_extrator_e_divergente() -> None:
     (a,) = await _avaliar(
-        _doc(motivos=[PESSOA_FORA], itens=[], fatos=[{"id": "f1", "do_dono": True}])
+        _doc(
+            motivos=[PESSOA_FORA], itens=[], fatos=[{"id": "f1", "tem_dono": True, "do_dono": True}]
+        )
     )
     assert a.alvo == "FatoFiscal:f1"
 
@@ -104,17 +106,56 @@ async def test_dois_documentos_do_mesmo_alvo_viram_um_achado() -> None:
 
 async def test_dependente_que_nao_e_dona_do_item_diverge() -> None:
     # a poupança é do titular; o informe veio em nome da cônjuge, que é dependente
-    (a,) = await _avaliar(_doc(itens=[{"id": "SINT-CT-003/poupanca", "do_dono": False}]))
+    (a,) = await _avaliar(
+        _doc(itens=[{"id": "SINT-CT-003/poupanca", "tem_dono": True, "do_dono": False}])
+    )
     assert a.situacao == "divergente"
     assert "dona do item" in a.explicacao
 
 
 async def test_sem_pessoa_no_documento_nao_ha_titularidade() -> None:
-    assert await _avaliar(_doc(com_pessoa=0, itens=[{"id": "i", "do_dono": False}])) == []
+    assert (
+        await _avaliar(_doc(com_pessoa=0, itens=[{"id": "i", "tem_dono": True, "do_dono": False}]))
+        == []
+    )
 
 
 async def test_documento_de_varios_itens_aponta_o_documento() -> None:
     (a,) = await _avaliar(
-        _doc(de_fora=1, itens=[{"id": "i1", "do_dono": True}, {"id": "i2", "do_dono": True}])
+        _doc(
+            de_fora=1,
+            itens=[
+                {"id": "i1", "tem_dono": True, "do_dono": True},
+                {"id": "i2", "tem_dono": True, "do_dono": True},
+            ],
+        )
     )
     assert a.alvo == f"Documento:{H}"
+
+
+# ---------------------------------------------------------- rodada 1 do Coruja (#143)
+
+
+async def test_declaracao_anterior_em_nome_do_titular_com_bem_do_dependente_nao_diverge() -> None:
+    declaracao = _doc(
+        tipo="TD-DECLARACAO-ANTERIOR",
+        ano_documento=2025,
+        itens=[{"id": "SINT-CT-003/conta-do-filho", "tem_dono": True, "do_dono": False}],
+    )
+    # e, no mesmo dossiê, o informe da poupança do titular em nome da cônjuge diverge
+    informe = _doc(
+        hash="b" * 64, itens=[{"id": "SINT-CT-003/poupanca", "tem_dono": True, "do_dono": False}]
+    )
+    (a,) = await _avaliar(declaracao, informe)
+    assert a.alvo == "ItemPatrimonial:SINT-CT-003/poupanca"
+    assert "dona do item" in a.explicacao
+    # pessoa de fora do dossiê continua divergindo, também na declaração anterior
+    (b,) = await _avaliar(_doc(tipo="TD-DECLARACAO-ANTERIOR", ano_documento=2025, de_fora=1))
+    assert b.situacao == "divergente"
+
+
+async def test_dono_desconhecido_nao_e_divergencia() -> None:
+    sem_dono = _doc(itens=[], fatos=[{"id": "f1", "tem_dono": False, "do_dono": False}])
+    assert await _avaliar(sem_dono) == []
+    item_sem_dono = _doc(itens=[{"id": "i", "tem_dono": False, "do_dono": False}])
+    assert await _avaliar(item_sem_dono) == []

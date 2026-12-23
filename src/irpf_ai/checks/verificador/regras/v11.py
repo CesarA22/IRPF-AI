@@ -3,10 +3,15 @@
 "O CPF do documento é do contribuinte ou de dependente, e o ano-calendário do documento
 corresponde ao exercício." A V11 vale para todos os documentos que INTEGRAM o dossiê.
 
+- **Tipo do documento:** o do Classificador ou do consultor (``tipo_codigo``); sem ele, o da
+  carga especializada (``tipo_extraido``, ADR 0006: a declaração anterior que chega pela
+  ingestão antes da classificação).
 - **Titularidade:** o documento está ``EM_NOME_DE`` uma pessoa que não é titular nem
-  dependente do dossiê, ou que não é a dona do alvo (quem ``POSSUI`` o item, ou o
+  dependente do dossiê, ou que não é a dona conhecida do alvo (quem ``POSSUI`` o item, ou o
   ``BENEFICIARIO`` do fato): o informe da poupança do titular em nome da cônjuge diverge,
-  mesmo que ela seja dependente. Na ingestão, também quando o Extrator mandou o documento
+  mesmo que ela seja dependente. Dono desconhecido não conta como divergência. A declaração
+  anterior, que está em nome do titular e declara os bens dos dependentes, só precisa ser de
+  pessoa do dossiê. Na ingestão, também quando o Extrator mandou o documento
   para revisão por "pessoa fora do dossiê" (a comparação dos pseudônimos já foi feita em
   código, ADR 0009).
 - **Período:** o ``ano_calendario`` do documento difere do esperado, ou o Extrator marcou
@@ -49,19 +54,21 @@ MATCH (d:Dossie:Contribuinte {id: $dossie})
 MATCH (doc:Documento)-[:INTEGRA]->(d)
 OPTIONAL MATCH (doc)-[:EM_NOME_DE]->(p:PessoaFisica)
 WITH d, doc, collect(DISTINCT p) AS pessoas
-RETURN doc.hash AS hash, doc.tipo_codigo AS tipo, doc.ano_calendario AS ano_documento,
+RETURN doc.hash AS hash, coalesce(doc.tipo_codigo, doc.tipo_extraido) AS tipo,
+  doc.ano_calendario AS ano_documento,
   d.ano_calendario AS ano, coalesce(doc.divergencia_periodo, false) AS divergencia_periodo,
   coalesce(doc.extracao_motivos, []) AS motivos,
   size(pessoas) AS com_pessoa,
   size([x IN pessoas WHERE NOT EXISTS { (x)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }]) AS de_fora,
   COLLECT {
     MATCH (doc)-[:REFERE_SE_A]->(i:ItemPatrimonial)
-    RETURN {id: i.id, do_dono: size([x IN pessoas WHERE EXISTS { (x)-[:POSSUI]->(i) }]) > 0}
+    RETURN {id: i.id, tem_dono: EXISTS { (:PessoaFisica)-[:POSSUI]->(i) },
+            do_dono: size([x IN pessoas WHERE EXISTS { (x)-[:POSSUI]->(i) }]) > 0}
       AS item ORDER BY item.id
   } AS itens,
   COLLECT {
     MATCH (f:FatoFiscal)-[:EXTRAIDO_DE]->(doc)
-    RETURN {id: f.id,
+    RETURN {id: f.id, tem_dono: EXISTS { (f)-[:BENEFICIARIO]->(:PessoaFisica) },
             do_dono: size([x IN pessoas WHERE EXISTS { (f)-[:BENEFICIARIO]->(x) }]) > 0}
       AS fato ORDER BY fato.id
   } AS fatos
@@ -86,11 +93,14 @@ def _alvo(r: Any) -> str:
 
 
 def _fora_do_dono(r: Any) -> bool:
-    """Em nome de alguém, mas não do dono do item (ou do beneficiário do fato) a que se refere."""
-    if not r["com_pessoa"]:
+    """Em nome de alguém, mas não do dono CONHECIDO do item (ou do beneficiário do fato) a que
+    se refere. Dono desconhecido não é evidência de divergência. A declaração anterior está em
+    nome do titular e declara os bens dos dependentes (ADR 0006): nela a titularidade é só o
+    pertencimento ao dossiê."""
+    if not r["com_pessoa"] or r["tipo"] == DECLARACAO_ANTERIOR:
         return False
     alvos = r["itens"] or r["fatos"]
-    return any(not a["do_dono"] for a in alvos)
+    return any(a["tem_dono"] and not a["do_dono"] for a in alvos)
 
 
 def _esperado(tipo: str | None, ano: int) -> int:
@@ -152,7 +162,7 @@ def _avaliar(linhas: list[Any], dossie: str) -> list[Achado]:
 @registrar
 class V11:
     codigo: ClassVar[str] = "V11"
-    versao: ClassVar[str] = "v11-0.1"
+    versao: ClassVar[str] = "v11-0.2"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(CONSULTA, {"dossie": dossie}, timeout_s=10.0)
