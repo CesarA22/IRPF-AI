@@ -2,15 +2,7 @@ import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack
 import { describe, expect, it, vi } from "vitest";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
-import {
-  aplicarTitulo,
-  gravarLeitura,
-  gravarTurno,
-  inserirNaLista,
-  reler,
-  restaurarListas,
-  subirNaLista,
-} from "./cache";
+import { aplicarTitulo, gravarTurno, inserirNaLista, reler, restaurarListas, subirNaLista } from "./cache";
 import { CPF_OCULTO } from "./cpf";
 import type { ResultadoDaResposta } from "./eventos";
 import { avancar, mensagensDoTurno, novoTurno } from "./turno";
@@ -683,55 +675,6 @@ describe("gravarTurno", () => {
   it("conversa antiga que não está no cache: não inventa uma conversa de um turno só", () => {
     const cliente = new QueryClient();
     expect(gravarTurno(cliente, respondido("a"))).toBe(false);
-    expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
-  });
-});
-
-describe("gravarLeitura", () => {
-  const lida = (estado: "pendente" | "respondida" | "erro" | "interrompida"): Conversa => {
-    const [pergunta, resposta] = mensagensDoTurno(respondido("a"));
-    return {
-      ...resumo("a"),
-      mensagens:
-        estado === "respondida"
-          ? [pergunta!, resposta!]
-          : [{ ...pergunta!, estado } as Conversa["mensagens"][number]],
-      compartilhamento: null,
-    };
-  };
-  const noCache = (cliente: QueryClient) =>
-    cliente
-      .getQueryData<Conversa>(chaves.conversa("a"))
-      ?.mensagens.map((m) => (m.papel === "user" ? `user:${m.estado}` : "assistant"));
-  const comConversa = () => {
-    const cliente = new QueryClient();
-    cliente.setQueryData(chaves.conversa("a"), { ...resumo("a"), mensagens: [], compartilhamento: null });
-    return cliente;
-  };
-
-  it("a resposta que a API já tinha guardado fica no cache", () => {
-    const cliente = comConversa();
-    gravarLeitura(cliente, lida("respondida"), TURNO);
-    expect(noCache(cliente)).toEqual(["user:respondida", "assistant"]);
-  });
-
-  it("só a pergunta ainda pendente na API passa a aparecer como interrompida", () => {
-    for (const estado of ["pendente", "interrompida", "erro"] as const) {
-      const cliente = comConversa();
-      gravarLeitura(cliente, lida(estado), TURNO);
-      expect(noCache(cliente), estado).toEqual([`user:${estado === "pendente" ? "interrompida" : estado}`]);
-    }
-  });
-
-  it("a pendente de outro turno segue pendente", () => {
-    const cliente = comConversa();
-    gravarLeitura(cliente, lida("pendente"), "outro-turno");
-    expect(noCache(cliente)).toEqual(["user:pendente"]);
-  });
-
-  it("conversa que não está no cache segue fora dele", () => {
-    const cliente = new QueryClient();
-    gravarLeitura(cliente, lida("respondida"), TURNO);
     expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
   });
 });

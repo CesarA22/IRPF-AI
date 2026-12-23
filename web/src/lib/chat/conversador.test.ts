@@ -7,6 +7,7 @@ import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { api, definirCsrf } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, PaginaConversas } from "@/lib/api/tipos";
+import { pedidosDoChat } from "@/test/chat";
 import { aguardar, verificando } from "@/test/conversador";
 import { AGORA, handlers, servidor } from "@/test/servidor";
 import {
@@ -135,6 +136,7 @@ describe("Conversador: um turno do começo ao fim", () => {
 
   it("conversa nova: ganha o id, entra na lista com o título provisório e troca pelo definitivo", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 5 }));
+    const pedidos = pedidosDoChat();
     const { conversador, queryClient } = montar();
     const ids = await carregarLista(queryClient);
     const titulos: string[] = [];
@@ -166,6 +168,15 @@ describe("Conversador: um turno do começo ao fim", () => {
         { turno_id: id, papel: "assistant" },
       ],
     });
+
+    // O id da conversa foi gerado aqui e pedido como conversa nova. A pergunta seguinte vai só
+    // com o id.
+    const seguinte = conversador.enviar("E os imóveis?", conversaId) ?? "";
+    await sair(conversador, seguinte);
+    expect(pedidos).toEqual([
+      { conversa: conversaId, turno: id, nova: true },
+      { conversa: conversaId, turno: seguinte, nova: false },
+    ]);
   });
 
   it("uma conversa tem um turno em andamento por vez, e o turno parado dá lugar ao novo", async () => {
@@ -347,6 +358,87 @@ describe("Conversador: erros", () => {
     expect(await naApi(ID_DEMO, outro)).toEqual(["user:respondida", "assistant"]);
     expect(await naApi(ID_DEMO, id)).toEqual([]);
   });
+
+  it("turno_divergente na primeira pergunta: a nova tentativa troca o turno e o id da conversa", async () => {
+    servidor.use(http.post("*/v1/chat", recusa(409, "turno_divergente"), { once: true }));
+    const pedidos = pedidosDoChat();
+    const { conversador } = montar();
+    const id = conversador.enviar(PERGUNTA, null) ?? "";
+    await naFase(conversador, id, "erro");
+
+    const outro = conversador.tentarDeNovo(id) ?? "";
+    expect(outro).not.toBe(id);
+    await sair(conversador, outro);
+    // Com outro turno, o id antigo da conversa seria recusado como existente.
+    expect(pedidos).toHaveLength(2);
+    expect(pedidos[1]).toMatchObject({ turno: outro, nova: true });
+    expect(pedidos[1]?.conversa).toMatch(/^[0-9a-f]{32}$/);
+    expect(pedidos[1]?.conversa).not.toBe(pedidos[0]?.conversa);
+    expect(await naApi(pedidos[1]?.conversa ?? "", outro)).toEqual(["user:respondida", "assistant"]);
+  });
+
+  it("conversa_existente: a nova tentativa vai com outro id de conversa, no mesmo turno", async () => {
+    servidor.use(http.post("*/v1/chat", recusa(409, "conversa_existente"), { once: true }));
+    const pedidos = pedidosDoChat();
+    const { conversador } = montar();
+    const id = conversador.enviar(PERGUNTA, null) ?? "";
+    await naFase(conversador, id, "erro");
+    expect(conversador.turno(id)).toMatchObject({
+      conversaId: null,
+      erro: { codigo: "conversa_existente", saida: "reenviar" },
+    });
+
+    expect(conversador.tentarDeNovo(id)).toBe(id);
+    await sair(conversador, id);
+    expect(pedidos).toHaveLength(2);
+    expect(pedidos[1]).toMatchObject({ turno: id, nova: true });
+    expect(pedidos[1]?.conversa).toMatch(/^[0-9a-f]{32}$/);
+    expect(pedidos[1]?.conversa).not.toBe(pedidos[0]?.conversa);
+    expect(await naApi(pedidos[1]?.conversa ?? "", id)).toEqual(["user:respondida", "assistant"]);
+  });
+
+  it("conversa_existente: a pergunta recusada não fica ligada à conversa que já tinha aquele id", async () => {
+    // Por azar, o sorteio cai no id de uma conversa que já existe. O primeiro sorteio é o do turno.
+    const sorteio = vi.spyOn(crypto, "randomUUID");
+    sorteio.mockImplementationOnce(() => "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9");
+    sorteio.mockImplementationOnce(() => ID_DEMO as ReturnType<typeof crypto.randomUUID>);
+    const pedidos = pedidosDoChat();
+    const { conversador, queryClient } = montar();
+    const id = conversador.enviar("Quais tipos de passivo existem?", null) ?? "";
+    sorteio.mockRestore();
+    await naFase(conversador, id, "erro");
+    expect(pedidos[0]).toMatchObject({ conversa: ID_DEMO, turno: id, nova: true });
+    expect(conversador.turno(id)).toMatchObject({ conversaId: null, erro: { codigo: "conversa_existente" } });
+
+    // Quem abre a conversa que já existia não encontra nela a pergunta recusada.
+    expect(conversador.daConversa(ID_DEMO)).toBeNull();
+    // E a pergunta seguinte nessa conversa não leva a recusada para o cache dela.
+    await carregarConversa(queryClient, ID_DEMO);
+    const seguinte = conversador.enviar(PERGUNTA, ID_DEMO) ?? "";
+    await sair(conversador, seguinte);
+    const noCache = queryClient.getQueryData<Conversa>(chaves.conversa(ID_DEMO))?.mensagens ?? [];
+    expect(noCache.some((m) => m.turno_id === id)).toBe(false);
+    expect(await naApi(ID_DEMO, id)).toEqual([]);
+
+    // A pergunta recusada continua na tela inicial, e a nova tentativa vai com outro id de conversa.
+    expect(conversador.turno(id)?.fase).toBe("erro");
+    expect(conversador.tentarDeNovo(id)).toBe(id);
+    await sair(conversador, id);
+    const ultimo = pedidos.at(-1);
+    expect(ultimo).toMatchObject({ turno: id, nova: true });
+    expect(ultimo?.conversa).not.toBe(ID_DEMO);
+    expect(await naApi(ultimo?.conversa ?? "", id)).toEqual(["user:respondida", "assistant"]);
+  });
+
+  it("turno_divergente na primeira pergunta: o id recusado também deixa de valer para a conversa", async () => {
+    servidor.use(http.post("*/v1/chat", recusa(409, "turno_divergente"), { once: true }));
+    const pedidos = pedidosDoChat();
+    const { conversador } = montar();
+    const id = conversador.enviar(PERGUNTA, null) ?? "";
+    await naFase(conversador, id, "erro");
+    expect(conversador.daConversa(pedidos[0]?.conversa ?? "")).toBeNull();
+    expect(conversador.turno(id)?.fase).toBe("erro");
+  });
 });
 
 describe("Conversador: retomada sem duplicar", () => {
@@ -411,7 +503,7 @@ describe("Conversador: retomada sem duplicar", () => {
     expect(await naApi(ID_DEMO, id)).toEqual(["user:respondida", "assistant"]);
   });
 
-  it("primeira pergunta que cai antes dos cabeçalhos: acha a conversa criada e não cria outra", async () => {
+  it("primeira pergunta que cai antes dos cabeçalhos: o reenvio leva os mesmos ids e cai na mesma conversa", async () => {
     const doMock = handlers();
     servidor.resetHandlers(...doMock);
     servidor.use(
@@ -428,28 +520,50 @@ describe("Conversador: retomada sem duplicar", () => {
     );
     const { conversador } = montar();
     const antes = (await api<PaginaConversas>("/v1/conversas?limite=100")).itens.map((c) => c.id);
+    const pedidos = pedidosDoChat();
+    // O id já é conhecido: nada de procurar a conversa entre as recentes antes de reenviar.
+    let leituras = 0;
+    servidor.events.on("request:start", ({ request }) => {
+      if (request.method === "GET" && request.url.includes("/v1/conversas")) leituras += 1;
+    });
 
     const id = conversador.enviar(PERGUNTA, null) ?? "";
     await sair(conversador, id);
+    expect(leituras).toBe(0);
     const novas = (await api<PaginaConversas>("/v1/conversas?limite=100")).itens.filter(
       (c) => !antes.includes(c.id),
     );
     expect(novas).toHaveLength(1);
-    expect(await naApi(novas[0]?.id ?? "", id)).toEqual(["user:respondida", "assistant"]);
+    const criada = novas[0]?.id ?? "";
+    expect(pedidos).toEqual([
+      { conversa: criada, turno: id, nova: true },
+      { conversa: criada, turno: id, nova: true },
+    ]);
+    expect(await naApi(criada, id)).toEqual(["user:respondida", "assistant"]);
   });
 
-  it("primeira pergunta que nem chegou à API: a nova tentativa cria a conversa, uma só", async () => {
+  it("primeira pergunta que nem chegou à API: a nova tentativa cria a conversa, uma só, com o mesmo id", async () => {
     servidor.use(http.post("*/v1/chat", () => HttpResponse.error()));
+    const pedidos = pedidosDoChat();
     const { conversador } = montar();
     const antes = (await api<PaginaConversas>("/v1/conversas?limite=100")).itens.length;
     const id = conversador.enviar(PERGUNTA, null) ?? "";
     await naFase(conversador, id, "interrompida");
+    // A conversa só é do turno, para as telas, depois de a API confirmar que ela existe.
     expect(conversador.turno(id)?.conversaId).toBeNull();
 
     servidor.resetHandlers(...handlers());
     conversador.tentarDeNovo(id);
     await sair(conversador, id);
-    expect((await api<PaginaConversas>("/v1/conversas?limite=100")).itens).toHaveLength(antes + 1);
+    const depois = (await api<PaginaConversas>("/v1/conversas?limite=100")).itens;
+    expect(depois).toHaveLength(antes + 1);
+    // A primeira tentativa, a retomada automática e a nova tentativa: sempre os mesmos ids, os
+    // da conversa que acabou criada.
+    const conversaId = depois[0]?.id ?? "";
+    expect(pedidos).toEqual(
+      Array.from({ length: 3 }, () => ({ conversa: conversaId, turno: id, nova: true })),
+    );
+    expect(await naApi(conversaId, id)).toEqual(["user:respondida", "assistant"]);
   });
 });
 
@@ -963,7 +1077,7 @@ describe("Conversador: encerrar com trabalho da lista pendente", () => {
   });
 });
 
-describe("Conversador: a conversa da primeira pergunta", () => {
+describe("Conversador: a conversa que a primeira pergunta criou sem o navegador saber", () => {
   /**
    * O primeiro pedido chega à API e a resposta se perde antes dos cabeçalhos. Com `respondida`,
    * a API termina o turno antes da perda: a resposta fica guardada lá, sem o navegador saber.
@@ -1002,46 +1116,53 @@ describe("Conversador: a conversa da primeira pergunta", () => {
     return { ...montado, chegou, soltar: () => soltar() };
   };
   const todas = async () => (await api<PaginaConversas>("/v1/conversas?limite=100")).itens.map((c) => c.id);
+  const perguntasNoCache = (queryClient: QueryClient, conversaId: string) =>
+    (queryClient.getQueryData<Conversa>(chaves.conversa(conversaId))?.mensagens ?? [])
+      .filter((m) => m.papel === "user")
+      .map((m) => `${m.conteudo} (${m.estado})`);
 
-  it("conversa recuperada que já tem outra pergunta em andamento: a primeira cede, e nenhuma some", async () => {
+  it("aberta pela lista com a primeira pergunta ainda em andamento: ela aparece na conversa, e a seguinte espera", async () => {
     quedaAntesDosCabecalhos(30);
     const { conversador, queryClient, chegou, soltar } = comAPausaPresa();
     const antes = await todas();
     const um = conversador.enviar("Primeira pergunta?", null) ?? "";
     await chegou;
 
-    // A conversa foi criada sem o navegador saber. A lista é relida, a pessoa abre a conversa e
-    // pergunta de novo, com a primeira pergunta ainda esperando para tentar de novo.
+    // A conversa foi criada sem o navegador saber. A lista é relida, e a pessoa abre a conversa
+    // com a primeira pergunta ainda esperando para tentar de novo.
     const criada = (await todas()).find((c) => !antes.includes(c)) ?? "";
     await carregarConversa(queryClient, criada);
-    const dois = conversador.enviar("Segunda pergunta?", criada) ?? "";
-    const donos: (string | undefined)[] = [];
-    conversador.assinar(() => donos.push(conversador.daConversa(criada)?.turnoId));
-    const perguntas = () =>
+    expect(conversador.daConversa(criada)?.turnoId).toBe(um);
+    expect(emAndamento(conversador.daConversa(criada))).toBe(true);
+    expect(conversador.turno(um)?.conversaId).toBeNull();
+    // Uma conversa tem um turno em andamento por vez.
+    expect(conversador.enviar("Segunda pergunta?", criada)).toBeNull();
+    expect(
       mensagensVisiveis(
         queryClient.getQueryData<Conversa>(chaves.conversa(criada))?.mensagens ?? [],
         conversador.daConversa(criada),
-        criada,
       )
         .filter((m) => m.papel === "user")
-        .map((m) => `${m.conteudo} (${m.estado})`);
-    await verificando(conversador, dois);
+        .map((m) => `${m.conteudo} (${m.estado})`),
+    ).toEqual(["Primeira pergunta? (pendente)"]);
 
     soltar();
-    await aguardar(() => expect(conversador.turno(um)).toBeNull());
-    // A segunda pergunta nunca deixou de ser o turno da conversa, e cada pergunta aparece uma vez.
-    expect(donos).not.toContain(um);
-    expect(emAndamento(conversador.daConversa(criada))).toBe(true);
-    expect(perguntas()).toEqual(["Primeira pergunta? (interrompida)", "Segunda pergunta? (pendente)"]);
+    await sair(conversador, um);
+    expect(await naApi(criada, um)).toEqual(["user:respondida", "assistant"]);
+    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
 
+    // Com a primeira respondida, a seguinte entra.
+    const dois = conversador.enviar("Segunda pergunta?", criada) ?? "";
     await sair(conversador, dois);
     expect(await naApi(criada, dois)).toEqual(["user:respondida", "assistant"]);
-    expect(await naApi(criada, um)).toEqual(["user:interrompida"]);
-    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
+    expect(perguntasNoCache(queryClient, criada)).toEqual([
+      "Primeira pergunta? (respondida)",
+      "Segunda pergunta? (respondida)",
+    ]);
   });
 
-  it("a API já tinha respondido a primeira pergunta: ao ceder, a resposta fica no cache, mesmo parando a segunda", async () => {
-    quedaAntesDosCabecalhos(30, { respondida: true });
+  it("a API já tinha respondido a primeira pergunta: a nova tentativa só reemite, e a resposta fica", async () => {
+    quedaAntesDosCabecalhos(0, { respondida: true });
     const { conversador, queryClient, chegou, soltar } = comAPausaPresa();
     const antes = await todas();
     const um = conversador.enviar("Primeira pergunta?", null) ?? "";
@@ -1053,80 +1174,54 @@ describe("Conversador: a conversa da primeira pergunta", () => {
       (queryClient.getQueryData<Conversa>(chaves.conversa(criada))?.mensagens ?? [])
         .filter((m) => m.turno_id === um)
         .map((m) => (m.papel === "user" ? `user:${m.estado}` : "assistant"));
-    const naTela = () =>
-      mensagensVisiveis(
-        queryClient.getQueryData<Conversa>(chaves.conversa(criada))?.mensagens ?? [],
-        conversador.daConversa(criada),
-        criada,
-      ).map((m) => (m.papel === "user" ? `${m.conteudo} (${m.estado})` : "resposta"));
     // A pessoa abre a conversa e vê a primeira resposta.
     expect(noCache()).toEqual(["user:respondida", "assistant"]);
-    const dois = conversador.enviar("Segunda pergunta?", criada) ?? "";
-    await verificando(conversador, dois);
-
-    soltar();
-    await aguardar(() => expect(conversador.turno(um)).toBeNull());
-    expect(noCache()).toEqual(["user:respondida", "assistant"]);
-    expect(naTela()).toEqual(["Primeira pergunta? (respondida)", "resposta", "Segunda pergunta? (pendente)"]);
-
-    conversador.parar(dois);
-    await naFase(conversador, dois, "interrompida");
-    await pausa(30);
-    expect(noCache()).toEqual(["user:respondida", "assistant"]);
-    expect(naTela()).toEqual([
-      "Primeira pergunta? (respondida)",
-      "resposta",
-      "Segunda pergunta? (interrompida)",
-    ]);
-    expect(await naApi(criada, um)).toEqual(["user:respondida", "assistant"]);
-  });
-
-  it("conversa recuperada que tem um turno parado: ele dá lugar à primeira pergunta, que é retomada", async () => {
-    quedaAntesDosCabecalhos();
-    const { conversador, queryClient, chegou, soltar } = comAPausaPresa();
-    const antes = await todas();
-    const um = conversador.enviar("Primeira pergunta?", null) ?? "";
-    await chegou;
-    const criada = (await todas()).find((c) => !antes.includes(c)) ?? "";
-    await carregarConversa(queryClient, criada);
-    const dois = conversador.enviar("Segunda pergunta? #llm_indisponivel", criada) ?? "";
-    await naFase(conversador, dois, "erro");
 
     soltar();
     await sair(conversador, um);
-    expect(conversador.turno(dois)).toBeNull();
-    expect(conversador.daConversa(criada)).toBeNull();
+    expect(noCache()).toEqual(["user:respondida", "assistant"]);
     expect(await naApi(criada, um)).toEqual(["user:respondida", "assistant"]);
-    expect(await naApi(criada, dois)).toEqual(["user:erro"]);
     expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
   });
 
-  it("o relógio do navegador adiantado não impede de achar a conversa criada", async () => {
+  /** A conversa é criada, e a primeira pergunta para: o primeiro pedido e a retomada caem. */
+  const primeiraPerguntaParada = async () => {
     quedaAntesDosCabecalhos();
-    const umDiaDepois = new Date(AGORA.getTime() + 24 * 60 * 60_000);
-    const { conversador } = montar({ agora: () => umDiaDepois });
+    servidor.use(http.post("*/v1/chat", () => HttpResponse.error(), { once: true }));
+    const montado = montar();
     const antes = await todas();
-    const id = conversador.enviar(PERGUNTA, null) ?? "";
-    await sair(conversador, id);
-    expect((await todas()).filter((c) => !antes.includes(c))).toHaveLength(1);
+    const um = montado.conversador.enviar("Primeira pergunta?", null) ?? "";
+    await naFase(montado.conversador, um, "interrompida");
+    const criada = (await todas()).find((c) => !antes.includes(c)) ?? "";
+    await carregarConversa(montado.queryClient, criada);
+    return { ...montado, antes, um, criada };
+  };
+
+  it("parada, ela dá lugar à pergunta seguinte, e as duas continuam na conversa", async () => {
+    const { conversador, queryClient, antes, um, criada } = await primeiraPerguntaParada();
+    // Aberta pela lista, a conversa mostra a primeira pergunta como parou, com a nova tentativa.
+    expect(conversador.daConversa(criada)).toMatchObject({ turnoId: um, fase: "interrompida" });
+
+    const dois = conversador.enviar("Segunda pergunta?", criada) ?? "";
+    expect(conversador.turno(um)).toBeNull();
+    expect(conversador.daConversa(criada)?.turnoId).toBe(dois);
+    await sair(conversador, dois);
+    expect(await naApi(criada, dois)).toEqual(["user:respondida", "assistant"]);
+    expect(await naApi(criada, um)).toEqual(["user:interrompida"]);
+    expect(perguntasNoCache(queryClient, criada)).toEqual([
+      "Primeira pergunta? (interrompida)",
+      "Segunda pergunta? (respondida)",
+    ]);
+    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
   });
 
-  it("conversa recente que sumiu no meio da busca é pulada, e o turno segue", async () => {
-    // O pedido nem chegou à API. Na nova tentativa, a busca lê as conversas recentes.
-    servidor.use(http.post("*/v1/chat", () => HttpResponse.error(), { once: true }));
-    const { conversador } = montar();
-    const antes = await todas();
-    // A primeira leitura da busca dá 404: alguém excluiu a conversa depois da listagem.
-    let leituras = 0;
-    servidor.use(
-      http.get("*/v1/conversas/:id", () => {
-        leituras += 1;
-        return leituras === 1 ? recusa(404, "conversa_nao_encontrada")() : undefined;
-      }),
-    );
-    const id = conversador.enviar(PERGUNTA, null) ?? "";
-    await sair(conversador, id);
-    expect(leituras).toBeGreaterThan(1);
-    expect((await todas()).filter((c) => !antes.includes(c))).toHaveLength(1);
+  it("parada, tentar de novo responde no lugar, na mesma conversa", async () => {
+    const { conversador, queryClient, antes, um, criada } = await primeiraPerguntaParada();
+    expect(conversador.tentarDeNovo(um)).toBe(um);
+    await sair(conversador, um);
+    expect(conversador.daConversa(criada)).toBeNull();
+    expect(await naApi(criada, um)).toEqual(["user:respondida", "assistant"]);
+    expect(perguntasNoCache(queryClient, criada)).toEqual(["Primeira pergunta? (respondida)"]);
+    expect((await todas()).filter((c) => !antes.includes(c))).toEqual([criada]);
   });
 });

@@ -2,8 +2,9 @@
  * Abre um turno no `POST /v1/chat` e entrega os eventos do stream.
  *
  * O que a API decide antes do stream sai como `ErroApi`: sessão vencida (401), conversa
- * inexistente (404), o mesmo `turno_id` ainda em andamento ou usado com outra pergunta (409) e
- * pedido inválido (422). Depois do 200, tudo vem pelos eventos.
+ * inexistente (404), o mesmo `turno_id` ainda em andamento ou usado com outra pergunta, ou o id
+ * de uma conversa nova que já existe (409), e pedido inválido (422). Depois do 200, tudo vem
+ * pelos eventos.
  */
 import { ErroApi, pedir } from "@/lib/api/cliente";
 import { ehFinal, lerEvento, type EventoChat } from "./eventos";
@@ -13,8 +14,14 @@ const HEX_32 = /^[0-9a-f]{32}$/;
 
 export interface PedidoDeTurno {
   pergunta: string;
-  /** null: primeira pergunta. A API cria a conversa e devolve o id. */
+  /** null: primeira pergunta sem id. A API cria a conversa e devolve o id que escolheu. */
   conversaId: string | null;
+  /**
+   * Primeira pergunta com o `conversaId` gerado aqui (#141). A API cria a conversa com ele; se
+   * ela já existe com este turno como o inicial, é o reenvio da primeira pergunta, e nada é
+   * duplicado. Nas perguntas seguintes, não vai.
+   */
+  novaConversa?: boolean;
   /** Gerado por `novoTurnoId`. No reenvio da mesma pergunta, o MESMO valor. */
   turnoId: string;
   /** Abortar encerra o pedido e a leitura, e nenhum evento sai depois: é o botão parar. */
@@ -61,13 +68,19 @@ async function* eventosDe(
 export async function abrirTurno({
   pergunta,
   conversaId,
+  novaConversa = false,
   turnoId,
   signal,
 }: PedidoDeTurno): Promise<TurnoAberto> {
   const resposta = await pedir("/v1/chat", {
     method: "POST",
     aceita: "text/event-stream",
-    corpo: { question: pergunta, ...(conversaId ? { conversation_id: conversaId } : {}), turno_id: turnoId },
+    corpo: {
+      question: pergunta,
+      ...(conversaId ? { conversation_id: conversaId } : {}),
+      turno_id: turnoId,
+      ...(conversaId && novaConversa ? { nova_conversa: true } : {}),
+    },
     signal,
   });
 

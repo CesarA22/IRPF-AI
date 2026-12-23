@@ -220,24 +220,6 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
 }
 
 /**
- * Põe no cache a conversa como a API acabou de devolvê-la, quando esta aba deixa de acompanhar o
- * turno `turnoParado`. O que a API guardou do turno vale inteiro: se ela já tinha a resposta, a
- * resposta fica. Só a pergunta que a API ainda dá como pendente aparece como interrompida, porque
- * ninguém aqui espera mais por ela. A conversa que não está no cache segue fora dele.
- */
-export function gravarLeitura(queryClient: QueryClient, lida: Conversa, turnoParado: string): void {
-  queryClient.setQueryData<Conversa>(chaves.conversa(lida.id), (atual) => {
-    if (!atual) return atual;
-    const mensagens = lida.mensagens.map((mensagem) =>
-      mensagem.papel === "user" && mensagem.turno_id === turnoParado && mensagem.estado === "pendente"
-        ? { ...mensagem, estado: "interrompida" as const }
-        : mensagem,
-    );
-    return { ...lida, mensagens };
-  });
-}
-
-/**
  * Marca as listas e a conversa para releitura: a API é a verdade sobre o que o turno deixou.
  * `conversaJa: false` só marca a conversa, sem reler agora. Logo depois de uma interrupção a API
  * ainda pode mostrar o turno como pendente, e a leitura imediata traria esse estado de passagem.

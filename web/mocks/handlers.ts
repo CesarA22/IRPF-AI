@@ -30,7 +30,21 @@ const MAXIMO_DA_PERGUNTA = 2000;
 const HEX_32 = /^[0-9a-f]{32}$/;
 /** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
 const PARECE_DOCUMENTO = /[0-9]{11}/;
-const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id"]);
+const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
+/** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
+const TEXTOS_DE_VERDADEIRO = new Set(["1", "on", "t", "true", "y", "yes"]);
+const TEXTOS_DE_FALSO = new Set(["0", "off", "f", "false", "n", "no"]);
+
+/** O booleano do corpo, como a API o lê. `undefined`: o valor não serve (422). */
+function booleano(valor: unknown, padrao: boolean): boolean | undefined {
+  if (valor === undefined) return padrao;
+  if (typeof valor === "boolean") return valor;
+  if (valor === 0 || valor === 1) return valor === 1;
+  if (typeof valor !== "string") return undefined;
+  // Sem tirar espaços: para a API, " true " não é booleano.
+  const texto = valor.toLowerCase();
+  return TEXTOS_DE_VERDADEIRO.has(texto) ? true : TEXTOS_DE_FALSO.has(texto) ? false : undefined;
+}
 
 interface Opcoes {
   /** Instante de referência das datas. Fixo nas capturas, para os grupos não mudarem. */
@@ -68,7 +82,8 @@ export function criarHandlers({
   intervaloDoChatMs = 0,
 }: Opcoes = {}): RequestHandler[] {
   let falhasDeLogin = 0;
-  let proximoIdDeMensagem = 900_001;
+  // Acima do id de qualquer mensagem de exemplo: a mensagem nova é sempre a de maior id.
+  let proximoIdDeMensagem = 9_000_000_001;
   /** Conversas criadas ou que ganharam turno nesta instância. As demais saem de `dados.ts`. */
   const alteradas = new Map<string, Conversa>();
   const turnos = new Map<string, Turno>();
@@ -121,7 +136,20 @@ export function criarHandlers({
     return [...daqui, ...dasSementes].sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
   }
 
-  /** Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. */
+  /** O turno inicial da conversa: o da pergunta de menor id, como na API. */
+  function turnoInicial(conversa: Conversa): string | undefined {
+    let primeira: Mensagem | undefined;
+    for (const m of conversa.mensagens) {
+      if (m.papel === "user" && (primeira === undefined || m.id < primeira.id)) primeira = m;
+    }
+    return primeira?.turno_id;
+  }
+
+  /**
+   * Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. Como
+   * na API, cada mensagem mantém o id com que nasceu e a conversa é lida pela ordem do id: o turno
+   * retomado depois de outra pergunta não muda de lugar, e a resposta dele entra no fim.
+   */
   function gravarTurno(conversa: Conversa, turnoId: string, turno: Turno): void {
     const instante = agora().toISOString();
     const anteriores = conversa.mensagens.filter((m) => m.turno_id === turnoId);
@@ -139,7 +167,7 @@ export function criarHandlers({
     if (turno.resultado) {
       doTurno.push({
         ...base,
-        id: proximoIdDeMensagem++,
+        id: anteriores.find((m) => m.papel === "assistant")?.id ?? proximoIdDeMensagem++,
         papel: "assistant",
         conteudo: turno.resultado.answer,
         afirmacoes: turno.resultado.claims,
@@ -153,7 +181,7 @@ export function criarHandlers({
     conversa.mensagens = [
       ...conversa.mensagens.filter((m) => m.turno_id !== turnoId),
       ...doTurno.map(comoNaApi),
-    ];
+    ].sort((a, b) => a.id - b.id);
   }
 
   const semSessao = (cookies: Record<string, string>) =>
@@ -256,6 +284,10 @@ export function criarHandlers({
       ) {
         return invalida();
       }
+      // Primeira pergunta com o id da conversa gerado pelo cliente (#141): exige os dois ids.
+      const comIdDoCliente = booleano(corpo.nova_conversa, false);
+      if (comIdDoCliente === undefined) return invalida();
+      if (comIdDoCliente && (!corpo.conversation_id || !corpo.turno_id)) return invalida();
       const crua = corpo.question.trim();
       // O teto conta caracteres, como na API, e não unidades UTF-16.
       if (!crua || [...crua].length > MAXIMO_DA_PERGUNTA || crua.includes("\u0000")) return invalida();
@@ -263,11 +295,20 @@ export function criarHandlers({
       const pergunta = pseudonimizar(crua);
 
       // A conversa e o turno são abertos antes do stream: 404 e 409 saem como HTTP comum.
-      const nova = corpo.conversation_id === undefined || corpo.conversation_id === null;
+      const semId = corpo.conversation_id === undefined || corpo.conversation_id === null;
       const conversaId = corpo.conversation_id ?? idNovo();
       const turnoId = corpo.turno_id ?? idNovo();
-      let conversa = nova ? null : conversaDe(conversaId);
-      if (!nova && conversa === null) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      let conversa = semId ? null : conversaDe(conversaId);
+      // Só nasce conversa sem id (a API escolhe um) ou com `nova_conversa` (o id é o do cliente).
+      if (conversa === null && !semId && !comIdDoCliente) {
+        return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      }
+      // O id do cliente que já existe só vale como reenvio da primeira pergunta dela.
+      if (comIdDoCliente && conversa !== null) {
+        if (turnoInicial(conversa) !== turnoId) {
+          return erro(409, "conversa_existente", "Esta conversa já existe: gere outro id para começar.");
+        }
+      }
 
       const chave = `${conversaId}:${turnoId}`;
       const existente = conversa ? turnoGuardado(conversa, turnoId) : undefined;

@@ -133,10 +133,11 @@ e2e/                   Playwright: fluxos e capturas
     `conversation_id` e `turno_id`: reenviar a mesma pergunta com os dois nunca cria um segundo
     turno (ela reemite a resposta gravada ou responde de novo no lugar). O cliente confere no
     `X-Turno-ID` e no `X-Conversation-ID` que o stream é do turno pedido.
-  - A primeira pergunta de uma conversa ainda não tem `conversation_id`. Repetir o pedido sem ele
-    cria outra conversa, mesmo com o mesmo `turno_id`. Por isso o reenvio usa o id que veio no
-    `X-Conversation-ID`. Se a rede cair antes dos cabeçalhos, o navegador não sabe se a conversa
-    chegou a ser criada.
+  - Na primeira pergunta, o `conversation_id` também é gerado no navegador (#141) e vai com
+    `nova_conversa: true`. A API cria a conversa com esse id; se ela já existe com este turno
+    como o inicial, é o reenvio da primeira pergunta, e nada é duplicado. Assim, se a rede cair
+    antes dos cabeçalhos, o reenvio cai na mesma conversa. Com outro turno inicial, a API
+    responde 409 `conversa_existente`. Nas perguntas seguintes vai só o id, sem `nova_conversa`.
   - Abortar o pedido (o botão parar) encerra a leitura na hora: nenhum evento sai depois, nem os que
     já tinham chegado pela rede.
   - O `done` chega no perfil público da API (#137): texto, afirmações, citações, tabelas,
@@ -192,13 +193,17 @@ e2e/                   Playwright: fluxos e capturas
       Enquanto a API responde 409 `turno_em_andamento`, o Conversador espera e pede de novo (seis
       esperas, 20 s ao todo). Se a conexão cai no meio, ele tenta de novo sozinho uma vez. Depois
       disso o turno fica interrompido, e a decisão é da pessoa.
-    - **Primeira pergunta.** Se o pedido caiu antes dos cabeçalhos, a conversa pode ter sido criada
-      sem o navegador saber. Antes de reenviar, o turno é procurado nas cinco conversas mais
-      recentes. Se for achado, o reenvio vai com o id da conversa e nenhuma outra é criada. Se a
-      conversa achada já tem outra pergunta desta aba em andamento, a primeira cede: deixa de ser
-      acompanhada, sem esconder a que está sendo respondida. No histórico fica o que a API tem
-      dela, na leitura que a achou: a resposta, se a API já tinha respondido, ou a pergunta como
-      interrompida, se ainda estava pendente.
+    - **Primeira pergunta.** O id da conversa nova nasce com o turno (`novoConversaId`) e vai em
+      todo pedido até a API confirmar a conversa, quando os cabeçalhos chegam. Só então ele passa
+      a ser a conversa do turno, e a tela inicial navega: ninguém é levado a uma conversa que
+      pode não existir. Se o pedido caiu antes dos cabeçalhos, a conversa pode ter sido criada
+      sem o navegador saber; o reenvio leva os mesmos ids e cai nela. Quem a abre pela lista
+      nesse meio-tempo encontra a primeira pergunta como ela está nesta aba (em andamento, ou
+      parada com a nova tentativa), e vale a regra de um turno por conversa. Com 409
+      `conversa_existente`, ou quando a nova tentativa troca o `turno_id`, o id da conversa
+      também é trocado. O id recusado deixa de valer na hora: ele é de outra conversa, e a
+      pergunta recusada não aparece nela nem entra no cache dela; fica na tela inicial, com a
+      nova tentativa.
     - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
       cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
     - **A resposta que a API guardou vale mais que o turno parado.** Se a conversa relida já traz a

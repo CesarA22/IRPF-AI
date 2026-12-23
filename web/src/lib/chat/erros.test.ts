@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ErroApi } from "@/lib/api/cliente";
-import { erroDaFalha, erroDoEvento, pedeOutroTurnoId, turnoEmAndamento } from "./erros";
+import { erroDaFalha, erroDoEvento, pedeOutraConversa, pedeOutroTurnoId, turnoEmAndamento } from "./erros";
 import { EventoInvalido } from "./eventos";
 
 const api = (status: number, codigo: string, tentarEmSegundos: number | null = null) =>
@@ -67,5 +67,18 @@ describe("turnoEmAndamento e pedeOutroTurnoId", () => {
   it("só o turno_divergente pede um turno_id novo", () => {
     expect(pedeOutroTurnoId(erroDoEvento("turno_divergente"))).toBe(true);
     expect(pedeOutroTurnoId(erroDoEvento("resposta_nao_gravada"))).toBe(false);
+  });
+
+  it("conversa_existente pode ser reenviada, e só ela pede outro id de conversa", () => {
+    const recusa = (codigo: string) => {
+      const erro = erroDaFalha(api(409, codigo));
+      if (erro === null) throw new Error("a recusa da API é sempre um erro do turno");
+      return erro;
+    };
+    const erro = recusa("conversa_existente");
+    expect(erro).toMatchObject({ codigo: "conversa_existente", saida: "reenviar" });
+    expect(pedeOutraConversa(erro)).toBe(true);
+    expect(pedeOutroTurnoId(erro)).toBe(false);
+    expect(pedeOutraConversa(recusa("turno_divergente"))).toBe(false);
   });
 });
