@@ -37,6 +37,7 @@ from pathlib import Path
 import httpx
 
 from evals.alvos import (
+    ERRO_PERFIL_PUBLICO,
     Alvo,
     AlvoHttp,
     carregar_respostas,
@@ -144,6 +145,21 @@ def _gravar(
     return arquivo
 
 
+def _gravar_respostas_se_completa(
+    resumo: Resumo, avaliacoes: Sequence[Avaliacao], alvo: AlvoHttp, arquivo: Path, ambiente: str
+) -> None:
+    """Só regrava as respostas do offline se a rodada não teve erro do alvo: uma rodada que
+    recebeu o perfil público (EVALS_TOKEN diferente do da API) ou caiu no meio deixaria o
+    offline sem dados. O arquivo anterior fica como estava."""
+    if not resumo.erros_do_alvo:
+        gravar_respostas(alvo.gravadas, arquivo, origem=ambiente)
+        return
+    perfil = any(a.execucao.erro == ERRO_PERFIL_PUBLICO for a in avaliacoes)
+    dica = " A API mandou o done público: confira o EVALS_TOKEN do ambiente." if perfil else ""
+    sys.stderr.write(f"Respostas NÃO gravadas: {resumo.erros_do_alvo} caso(s) com erro do alvo;"
+                     f" {arquivo.name} fica como estava.{dica}\n")  # fmt: skip
+
+
 def _logs_no_stderr() -> None:
     for handler in logging.getLogger().handlers:
         if isinstance(handler, logging.StreamHandler):
@@ -193,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"Conversas criadas pelos evals: {excluidas} excluídas"
                          + (f", {restantes} não excluídas\n" if restantes else "\n"))  # fmt: skip
         if args.gravar_respostas:
-            gravar_respostas(alvo.gravadas, args.gravar_respostas, origem=ambiente)
+            _gravar_respostas_se_completa(resumo, avaliacoes, alvo, args.gravar_respostas, ambiente)
         cabecalho = ambiente
     arquivo = _gravar(args.saida, args.alvo, versao, resumo, avaliacoes)
     sys.stdout.write(markdown(resumo, avaliacoes, cabecalho=f"{cabecalho} · golden {versao}"))

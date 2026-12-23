@@ -41,6 +41,8 @@ from irpf_ai.api.session import (
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_texto
 
+ERRO_PERFIL_PUBLICO = "done sem o perfil completo (EVALS_TOKEN)"
+
 
 class Alvo(Protocol):
     def perguntar(self, pergunta: str) -> Execucao: ...
@@ -67,8 +69,7 @@ def execucao_de(resposta: httpx.Response, latencia_ms: float) -> Execucao:
         except ValidationError:
             # O perfil público (#137) não traz consultas, custo nem versões: sem o EVALS_TOKEN
             # do ambiente, ou com outro, cada caso é erro do alvo, nunca uma resposta pela metade.
-            return Execucao(None, latencia_ms, erro="done sem o perfil completo (EVALS_TOKEN)",
-                            request_id=request_id)  # fmt: skip
+            return Execucao(None, latencia_ms, erro=ERRO_PERFIL_PUBLICO, request_id=request_id)
         return Execucao(resultado, latencia_ms, request_id=request_id)
     return Execucao(None, latencia_ms, erro=str(final.get("code", final.get("type"))),
                     request_id=request_id)  # fmt: skip
