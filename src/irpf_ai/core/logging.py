@@ -243,6 +243,12 @@ _MAX_DESCRICAO = 500
 # descrição do servidor pode trazer o padrão da consulta inteiro, com literais (ex.: 03N90,
 # produto cartesiano; 03N91, padrão de tamanho variável sem limite; 01N63), e fica de fora.
 _DESCRICAO_SEGURA = frozenset({"01N50", "01N51", "01N52"})
+# Os mesmos códigos (nome de label, relação ou propriedade que não existe no banco) saem em
+# DEBUG: as consultas leem de propósito o que ainda pode não existir num ambiente (ex.: as
+# propriedades do Apontamento antes da primeira rodada do Verificador, ou as da classificação),
+# e cada leitura gerava um aviso (~630 em staging). Em DEBUG, o nome digitado errado continua
+# visível para quem procura.
+_NOME_INEXISTENTE = _DESCRICAO_SEGURA
 
 
 def _texto_curto(valor: object, limite: int = 80) -> str | None:
@@ -283,7 +289,8 @@ class Neo4jNotificationFilter(logging.Filter):
     cujo `str()` traz o texto da consulta. Aqui a mensagem vira `neo4j_notificacao`, sem
     argumentos, e os campos seguros vão num atributo privado do registro, que
     `_notificacao_neo4j` põe no evento. Argumento desconhecido (o driver mudou): o evento sai
-    sem campos, nunca com o texto do objeto.
+    sem campos, nunca com o texto do objeto. Nome inexistente (01N50, 01N51, 01N52) sai em
+    DEBUG, e só se o logger estiver em DEBUG.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -301,6 +308,9 @@ class Neo4jNotificationFilter(logging.Filter):
         record.msg = "neo4j_notificacao"
         record.args = ()
         setattr(record, _CAMPOS_NOTIFICACAO, campos)
+        if campos.get("neo4j_gql_status") in _NOME_INEXISTENTE:
+            record.levelno, record.levelname = logging.DEBUG, "DEBUG"
+            return logging.getLogger(record.name).isEnabledFor(logging.DEBUG)
         return True
 
 

@@ -69,6 +69,10 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
   - `neo4j_severidade` e `neo4j_classificacao`;
   - `neo4j_linha`, `neo4j_coluna` e `neo4j_offset`.
 
+  Os de nome inexistente (01N50, 01N51 e 01N52) saem em DEBUG: as consultas leem de propósito o
+  que pode ainda não existir num ambiente (ex.: o `Apontamento` antes da primeira rodada do
+  Verificador), e cada leitura gerava um aviso. Os demais seguem no nível do servidor.
+
   O texto da consulta, os parâmetros e o `str()`/`repr()` do objeto nunca saem. Se o driver
   mudar o objeto, o evento sai sem campos. Só esse logger ganha os campos; nos demais, objeto
   desconhecido continua virando o rótulo do tipo.
