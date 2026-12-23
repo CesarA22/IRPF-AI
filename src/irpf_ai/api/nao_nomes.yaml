@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.5"
+versao: "2026-12-23.6"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -139,7 +139,7 @@ substantivos: >-
 
 # Siglas em maiúsculas: nunca são nome, nem em sequência ("Todo DARF", "IRPF DIRPF").
 siglas: >-
-  irpf dirpf darf darfs pgbl vgbl cdb lci lca cri cra fii jcp inss fgts plr itcmd iptu gcap gare
+  ir irpf dirpf darf darfs pgbl vgbl cdb lci lca cri cra fii jcp inss fgts plr itcmd iptu gcap gare
   cpf cnpj rfb e-cac dirf efd ecac ltda me epp
 
 # Nomes de instituição, lugar e grupo de bens da Receita, de duas palavras: em caixa de título,
@@ -165,8 +165,8 @@ expressoes_conhecidas:
   - pessoa fisica
   - pessoa juridica
 
-# Palavra que marca nome de empresa: uma sequência com maiúscula que tenha uma delas é pessoa
-# jurídica, não nome de pessoa ("Boreal Corretora", "Ômega Comércio Ltda").
+# Palavra que marca nome de empresa. Não isenta da máscara (decisão do Maestro na rodada 5 do
+# #125: "Custódia Banco" sai inteira); fica registrada para a próxima revisão da política.
 marcadores_de_empresa: >-
   ltda eireli s.a sa me epp cia companhia corretora comercio holding participacoes
   investimentos empreendimentos banco fundo gestora seguradora incorporadora construtora

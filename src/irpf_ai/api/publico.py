@@ -18,6 +18,7 @@ Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos loc
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
 """
 
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -55,7 +56,7 @@ _CONTATO_COM_NUMERO = re.compile(
     r"atendimento|sac|ramal|fax|ouvidoria)\b[^\d\n.;\[\]]{0,20})(\+?\(?\d[\d\s().-]{6,}\d)",
     re.IGNORECASE,
 )
-_PALAVRA = re.compile(r"[^\W\d_][\w'-]*", re.UNICODE)
+_PALAVRA = re.compile(r"[^\W\d_][\w'\u2019-]*", re.UNICODE)
 NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
 
 
@@ -128,30 +129,60 @@ _ABREVIACOES = frozenset({"sr", "sra", "srta", "dr", "dra"})
 _CODIGO = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
 
 
+# Conectivos de nome: "Custódia das Fontes", "Fulano de Salas", "Beltrana e Casas".
+_CONECTIVOS_DE_NOME = frozenset({"de", "da", "das", "do", "dos", "e"})
+_ELISAO = re.compile(r"[dD]['\u2019](?=\w)")  # "d'Ávila": o "d'" é conectivo
+
+
+def _inicial_maiuscula(palavra: str) -> bool:
+    """Inicial maiúscula, contando a palavra depois da elisão ("d'Ávila")."""
+    if (elisao := _ELISAO.match(palavra)) is not None:
+        palavra = palavra[elisao.end() :]
+    return palavra[:1].isupper()
+
+
+def _inicio_de_frase(m: re.Match[str]) -> bool:
+    """A palavra abre o texto ou uma frase (depois de ponto, interrogação, exclamação, dois-
+    pontos ou quebra de linha, com ou sem aspas e parênteses no meio)."""
+    antes = m.string[: m.start()].rstrip().rstrip("\"\u201c\u00ab'\u2018(").rstrip()
+    return not antes or antes[-1] in ".!?:\n"
+
+
 def _sequencias_com_maiuscula(
     palavras: list[tuple[re.Match[str], int]], normais: list[str], elegivel: list[bool]
 ) -> set[int]:
-    """Posições em sequência (mesma corrida) de 2+ palavras elegíveis com inicial maiúscula,
-    tirando a expressão conhecida de duas palavras ("Fontes Pagadoras", "Receita Federal") e a
-    sequência que tem marcador de empresa ("Boreal Corretora")."""
-    listas = _listas()
-    expressoes, empresa = listas["expressoes"], listas["marcadores_de_empresa"]
+    """Posições das palavras elegíveis com maiúscula de uma sequência de 2+, seguidas ou
+    ligadas por conectivo (de, da, das, do, dos, e), na mesma corrida. A sequência é UM
+    candidato a nome (rodada 5 do #125): voltam todas as palavras com maiúscula dela; o
+    conectivo fica visível. Fica de fora só a sequência que tem uma expressão conhecida
+    (instituição, lugar, grupo da Receita: "Manual da Receita Federal"). Marcador de empresa
+    não isenta ("Custódia Banco" sai inteira, decisão do Maestro), e a expressão fiscal também
+    não: em caixa de título é candidata a nome; a isenção dela vale só em minúsculas."""
+    conhecidas = _listas()["expressoes_conhecidas"]
+    total = len(palavras)
+
+    def junto(a: int, b: int) -> bool:
+        return b < total and palavras[a][1] == palavras[b][1]
+
     achadas: set[int] = set()
     k = 0
-    while k < len(palavras):
-        fim = k
-        while (
-            fim + 1 < len(palavras)
-            and elegivel[fim]
-            and elegivel[fim + 1]
-            and palavras[fim + 1][1] == palavras[k][1]
-        ):
-            fim += 1
-        trecho = range(k, fim + 1)
-        conhecida = fim == k + 1 and f"{normais[k]} {normais[fim]}" in expressoes
-        if fim > k and not conhecida and not any(normais[j] in empresa for j in trecho):
-            achadas |= set(trecho)
-        k = fim + 1
+    while k < total:
+        if not elegivel[k]:
+            k += 1
+            continue
+        grupo, j = [k], k
+        while True:
+            if junto(j, j + 1) and elegivel[j + 1]:
+                j += 1
+            elif junto(j, j + 2) and normais[j + 1] in _CONECTIVOS_DE_NOME and elegivel[j + 2]:
+                j += 2
+            else:
+                break
+            grupo.append(j)
+        pares = {f"{normais[a]} {normais[b]}" for a, b in itertools.pairwise(grupo) if b == a + 1}
+        if len(grupo) >= 2 and not pares & conhecidas:
+            achadas |= set(grupo)
+        k = j + 1
     return achadas
 
 
@@ -199,6 +230,7 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     e que não sejam funcionais (conectivo, verbo, pronome) entram; substantivo comum entra
     ("Fulano Salas", "sr. Seguro")."""
     nominais, funcionais = _vocabulario()
+    grafo1 = _listas()["grafo1"]
     pistas = _listas()["pistas_de_pessoa"]
     normais = [_normal(m.group(0)) for m, _ in palavras]
 
@@ -243,9 +275,42 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
         elif desconhecida(k):
             no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
     elegivel = [
-        palavras[k][0].group(0)[0].isupper() and pode_ser_nome(k) for k in range(len(palavras))
+        _inicial_maiuscula(palavras[k][0].group(0)) and pode_ser_nome(k)
+        for k in range(len(palavras))
     ]
     no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)
+    # Maiúscula no meio da frase, mesmo sem pista e mesmo do vocabulário ("informes de Salas",
+    # "dossiê de Seguro"): candidata a nome (decisão do Maestro; como na base). Siglas e
+    # códigos ficam de fora.
+    siglas = _listas()["siglas"]
+    for k in range(len(palavras)):
+        palavra = palavras[k][0].group(0)
+        sigla = palavra.isupper() and normais[k] in siglas
+        codigo = _CODIGO.fullmatch(palavra) is not None
+        if elegivel[k] and not sigla and not codigo and not _inicio_de_frase(palavras[k][0]):
+            no_nome.add(k)
+
+    def termo_do_dominio(k: int) -> bool:
+        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
+
+    # O nome atravessa a partícula ("fulano de salas", "Fulano do Banco"), a partir de uma
+    # palavra que já é nome. Em minúsculas, não atravessa para termo do domínio ("titular
+    # fulana do dossiê" não faz do dossiê um nome).
+    mudou = True
+    while mudou:
+        mudou = False
+        for k in sorted(no_nome):
+            j = k + 2
+            if (
+                j < len(palavras)
+                and j not in no_nome
+                and normais[k + 1] in _CONECTIVOS_DE_NOME
+                and palavras[k][1] == palavras[k + 1][1] == palavras[j][1]
+                and pode_ser_nome(j)
+                and (elegivel[j] or not termo_do_dominio(j))
+            ):
+                no_nome.add(j)
+                mudou = True
     return no_nome
 
 
@@ -290,7 +355,8 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     palavras funcionais (artigo, preposição, verbo) e os códigos (TI-IMOVEL, CT-001)."""
     listas = _listas()
     funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
-    expressoes, siglas = listas["expressoes"], listas["siglas"]
+    fiscais, conhecidas = listas["expressoes_fiscais"], listas["expressoes_conhecidas"]
+    siglas = listas["siglas"]
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
     total = len(palavras)
@@ -299,7 +365,12 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
         return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
 
     def expressao(a: int, b: int) -> bool:
-        return juntas(a, b) and f"{normais[a]} {normais[b]}" in expressoes
+        """Expressão conhecida em qualquer caixa; expressão fiscal só em minúsculas."""
+        if not juntas(a, b):
+            return False
+        par = f"{normais[a]} {normais[b]}"
+        minusculas = not any(_inicial_maiuscula(palavras[x][0].group(0)) for x in (a, b))
+        return par in conhecidas or (par in fiscais and minusculas)
 
     def em_expressao(k: int) -> bool:
         return expressao(k - 1, k) or expressao(k, k + 1)
@@ -307,7 +378,7 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     def maiuscula(k: int) -> bool:
         palavra = palavras[k][0].group(0)
         return (
-            palavra[0].isupper()
+            _inicial_maiuscula(palavra)
             and not any(c.isdigit() for c in palavra)
             and _CODIGO.fullmatch(palavra) is None
             and not (palavra.isupper() and normais[k] in siglas)
@@ -333,12 +404,17 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
         else:
             sai[k] = maiuscula(k) and depois_de_pista(k)
     for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
-        sai[k] = sai[k] or not em_expressao(k)
+        sai[k] = True
     mudou = True
     while mudou:  # ao lado de um nome: o nome continua
         mudou = False
         for k in range(total):
-            vizinha = (juntas(k - 1, k) and sai[k - 1]) or (juntas(k, k + 1) and sai[k + 1])
+            vizinha = (
+                (juntas(k - 1, k) and sai[k - 1])
+                or (juntas(k, k + 1) and sai[k + 1])
+                or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
+                or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
+            )
             nome = maiuscula(k) or normais[k] in ecos.do_vocabulario
             if not sai[k] and vizinha and nome and not em_expressao(k):
                 sai[k] = mudou = True
@@ -347,7 +423,8 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     fim = 0
     for k, (m, _) in enumerate(palavras):
         if sai[k]:
-            partes += [texto[fim : m.start()], "[nome]"]
+            elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
+            partes += [texto[fim : m.start()], elisao.group(0) if elisao else "", "[nome]"]
             fim = m.end()
     return "".join(partes) + texto[fim:]
 

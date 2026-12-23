@@ -237,6 +237,9 @@ def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
     assert resposta["citacoes"][0]["texto"] == esperado
 
 
+_CONECTIVOS = {"de", "da", "das", "do", "dos", "e"}
+
+
 class _AgenteSobrenome:
     """Repete o nome da titular, que é todo do vocabulário (rodada 1 do Coruja no #125)."""
 
@@ -268,8 +271,26 @@ class _AgenteSobrenome:
         ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
         ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas"),
         ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS"),
+        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas"),
+        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas"),
+        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes"),
+        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco"),
+        ("Quais informes do titular Fulano Casas e Salas faltam?", "FULANO CASAS E SALAS"),
     ],
-    ids=["fulana-fontes", "custodia-fontes", "rotulo", "abreviacao", "aspas", "salas", "casas"],
+    ids=[
+        "fulana-fontes",
+        "custodia-fontes",
+        "rotulo",
+        "abreviacao",
+        "aspas",
+        "salas",
+        "casas",
+        "de-salas",
+        "das-casas",
+        "das-fontes",
+        "do-banco",
+        "e-salas",
+    ],
 )
 def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
     postgres_isolado: Settings, pergunta: str, nome: str
@@ -289,13 +310,15 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
     gravado = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
     # Cada palavra do nome fica fora (sem acento e em qualquer caixa); "fontes" só em
     # "fontes pagadoras", o uso fiscal.
-    proibidos = {_normal(p) for p in nome.split()} - {"fontes"}
+    proibidos = {_normal(p) for p in nome.split()} - {"fontes", *_CONECTIVOS}
     for texto in (publico.text, str(gravado)):
         dobrado = _normal(texto)
         for proibido in proibidos:
             assert proibido not in dobrado, proibido
         assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
-    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."
+    # As palavras do nome viram [nome]; o conectivo do nome fica ("[nome] das [nome]").
+    partes = " ".join(p if _normal(p) in _CONECTIVOS else "[nome]" for p in nome.split())
+    esperado = f"A titular {partes} não tem informe das fontes pagadoras do financiamento."
     mensagens = publico.json()["mensagens"]
     assert mensagens[1]["conteudo"] == esperado
     assert mensagens[1]["citacoes"][0]["texto"] == esperado
