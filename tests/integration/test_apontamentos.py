@@ -12,7 +12,7 @@ from typing import Any, ClassVar, LiteralString
 import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
-from irpf_ai.checks.verificador import consultas
+from irpf_ai.checks.verificador import consultas, decisoes
 from irpf_ai.checks.verificador.apontamentos import EvidenciaForaDoDossieError, gravar
 from irpf_ai.checks.verificador.contrato import Achado, LeitorGrafo, ValorComparado
 from irpf_ai.checks.verificador.motor import VERSAO_MOTOR, Relatorio, id_apontamento, rodar
@@ -348,3 +348,69 @@ async def test_ano_ausente_da_ingestao_nao_afirma_base_legal(
             "DETACH DELETE n",
             {"d": dossie, "h": "d4" * 32},
         )
+
+
+# ---------------------------------------------------------- parte 2: listar e decidir
+
+
+async def test_listar_traz_o_gravado_e_filtra_os_encerrados(
+    cliente: GraphClient, dossie: str
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert (ap["id"], ap["decisao"], ap["vigente"]) == (
+        id_apontamento(dossie, "V02", alvo),
+        "aberto",
+        True,
+    )
+    assert ap["documentos"] == [HASH_DO_DOSSIE]
+    assert "TipoDocumento:TD-INFORME-FINANCEIRO" in ap["refs"]
+    assert ap["atualizado_em"] is not None
+
+    await gravar(cliente, await _relatorio(dossie))  # o documento chegou: encerra
+    assert await decisoes.listar(cliente, dossie) == []
+    [encerrado] = await decisoes.listar(cliente, dossie, so_vigentes=False) or []
+    assert (encerrado["vigente"], encerrado["motivo_encerramento"]) == (False, "nao_reproduzido")
+    assert await decisoes.listar(cliente, "TESTE-AP-NAO-EXISTE") is None
+
+
+async def test_decisao_fica_no_no_e_sobrevive_a_rodada(cliente: GraphClient, dossie: str) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+    ident = id_apontamento(dossie, "V02", alvo)
+    antes = await decisoes.precisao(cliente)
+
+    assert await decisoes.decidir(cliente, ident, "descartado", "já entregue", "consultor") == (
+        True,
+        "descartado",
+    )
+    await gravar(cliente, await _relatorio(dossie, alvo))  # rodada nova não sobrescreve
+
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert (ap["decisao"], ap["motivo_decisao"], ap["confirmado_por"]) == (
+        "descartado",
+        "já entregue",
+        "consultor",
+    )
+    assert ap["decidido_em"] is not None
+    depois = await decisoes.precisao(cliente)
+    assert depois.descartados == antes.descartados + 1
+
+
+async def test_apontamento_encerrado_ou_inexistente_nao_se_decide(
+    cliente: GraphClient, dossie: str
+) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    await gravar(cliente, await _relatorio(dossie, alvo))
+    await gravar(cliente, await _relatorio(dossie))  # encerrado
+    ident = id_apontamento(dossie, "V02", alvo)
+
+    assert await decisoes.decidir(cliente, ident, "confirmado", None, "consultor") == (
+        False,
+        "aberto",
+    )
+    [ap] = await decisoes.listar(cliente, dossie, so_vigentes=False) or []
+    assert (ap["decisao"], ap["confirmado_por"]) == ("aberto", None)
+    assert await decisoes.decidir(cliente, "f" * 64, "confirmado", None, "consultor") is None
