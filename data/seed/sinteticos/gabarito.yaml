@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-c98701385658
+versao_carga: sint-d9c113376f82
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
