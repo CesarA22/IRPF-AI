@@ -35,6 +35,7 @@ from irpf_ai.api.routers import (
     documents,
     health,
     sessao,
+    verificador,
 )
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import CSRF_HEADER, RedisSessionStore
@@ -240,6 +241,8 @@ def create_app(
     app.include_router(documents.router)
     # Confirmação e correção da classificação pelo consultor (#92).
     app.include_router(classificacao.router)
+    # Verificador: rodar, listar apontamentos, decisão do consultor e precisão (#132).
+    app.include_router(verificador.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)
     return app
