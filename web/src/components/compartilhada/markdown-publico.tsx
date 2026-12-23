@@ -87,6 +87,13 @@ const COMPONENTES: Components = {
     </ol>
   ),
   li: ({ children }) => <li>{comCodigos(children)}</li>,
+  // A caixa de uma lista de tarefas (`- [x]`). A página é só leitura e não tem campo nenhum: o
+  // estado vai escrito, como em todo selo.
+  input: ({ checked }) => (
+    <Selo tom={checked ? "sucesso" : "neutro"} className="mr-1.5 align-[0.0625rem]">
+      {checked ? "feito" : "a fazer"}
+    </Selo>
+  ),
   strong: ({ children }) => <strong className="font-semibold text-fg-strong">{comCodigos(children)}</strong>,
   em: ({ children }) =>
     // É assim que a resposta marca a afirmação ainda não aprovada: aqui ela ganha o selo da conversa.

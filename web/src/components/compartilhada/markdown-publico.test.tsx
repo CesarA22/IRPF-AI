@@ -139,6 +139,17 @@ describe("MarkdownPublico", () => {
     expect(screen.getByRole("cell", { name: "a" })).toHaveClass("text-left");
   });
 
+  it("lista de tarefas: o estado vai escrito, e a página continua sem campo nenhum", () => {
+    const { container } = render(
+      <MarkdownPublico texto={"- [x] conferir o informe\n- [ ] juntar o recibo"} />,
+    );
+    expect(container.querySelector("input")).toBeNull();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "feito conferir o informe",
+      "a fazer juntar o recibo",
+    ]);
+  });
+
   it("título dentro da resposta desce de nível: a página já tem o h1 e o h2", () => {
     render(<MarkdownPublico texto={"# Um\n\n## Dois\n\n#### Quatro"} />);
     expect(screen.getAllByRole("heading").map((h) => h.tagName)).toEqual(["H3", "H3", "H4"]);
