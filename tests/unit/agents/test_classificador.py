@@ -594,6 +594,26 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026\nVencimento 30/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026 Vencimento 30/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026\nAgendado em 20/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026\nAgendado",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPrazo para pagamento 30/01/2026\n"
             "Pago em 05/02/2026",
             (8,),

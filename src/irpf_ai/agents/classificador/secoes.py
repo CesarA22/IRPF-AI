@@ -151,6 +151,9 @@ _LIQUIDACAO = re.compile(
     r"\b(ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?"
     r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
 )
+# Depois da data, só o adjetivo da própria data a desqualifica ("30 01 2026 AGENDADO"). Um
+# rótulo seguido de outra data é o campo seguinte ("29 01 2026 VENCIMENTO 30 01 2026").
+_ADJETIVO_DA_DATA = re.compile(r"^(?:AGENDAD\w*|PREVIST\w*|PROGRAMAD\w*)$")
 _NAO_LIQUIDA = re.compile(
     r"^(?:AGEND\w*|PRAZO|LIMITE|VENCIMENTO|VENCE\w*|PREVIS\w*|PREVIST\w*|PROGRAMAD\w*|"
     r"MAXIM\w*|ATE|PARA|SER|FUTUR\w*)$"
@@ -168,14 +171,26 @@ def _rotulo_antes(texto: str, inicio: int) -> list[str]:
     return palavras
 
 
+def _qualifica_a_data(seguintes: list[str]) -> bool:
+    """As até duas palavras depois da data a qualificam como agendada ou prevista, sem ser o
+    rótulo do campo seguinte (que vem com outro número logo depois)."""
+    for k, palavra in enumerate(seguintes[:2]):
+        if palavra.isdigit():
+            return False
+        if _ADJETIVO_DA_DATA.match(palavra):
+            return not any(p.isdigit() for p in seguintes[k + 1 : k + 4])
+    return False
+
+
 def _liquidacoes(texto: str) -> list[tuple[int, int]]:
     """(mês, ano) das datas de liquidação: as de arrecadação, se houver, senão as de
     pagamento. Data com rótulo de prazo, limite, vencimento ou agendamento não entra."""
     arrecadacao: list[tuple[int, int]] = []
     pagamento: list[tuple[int, int]] = []
     for m in _LIQUIDACAO.finditer(texto):
-        depois = texto[m.end() :].split()[:2]
-        if any(_NAO_LIQUIDA.match(p) for p in (*_rotulo_antes(texto, m.start()), *depois)):
+        if any(_NAO_LIQUIDA.match(p) for p in _rotulo_antes(texto, m.start())):
+            continue
+        if _qualifica_a_data(texto[m.end() :].split()):
             continue
         destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
         destino.append((int(m.group(2)), int(m.group(3))))
