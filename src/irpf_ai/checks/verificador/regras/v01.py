@@ -3,11 +3,12 @@
 "Toda fonte pagadora do relatório de fontes pagadoras do e-CAC precisa de um informe de
 rendimentos recebido." Para cada fonte do relatório (CNPJ + ano + pessoa, ver `fontes`):
 
-- **casada:** há fato recebido de informe PJ do dossiê com o mesmo CNPJ, ano compatível e a
-  mesma pessoa. Nada a apontar (os valores são da V08);
-- **inconclusivo:** sem informe casado, mas o dossiê tem informe PJ sem fato (extração em
-  revisão ou nada extraído) que pode ser dessa fonte (emissor desconhecido ou o mesmo CNPJ). Não
-  dá para dizer se o informe que falta é aquele;
+- **coberta:** há informe PJ legível do dossiê com o CNPJ dela, período compatível e a mesma
+  pessoa, mesmo que só com lucros (é a presença; os valores são da V08). Nada a apontar;
+- **inconclusivo:** sem informe que a cubra, mas o dossiê tem informe sem a fonte confirmada
+  (em revisão, ou legível sem CNPJ nenhum) que pode ser dela: emissor desconhecido ou o mesmo,
+  período compatível e a mesma pessoa, quando conhecida. O que é de outro CNPJ, de outro
+  período ou de outro membro não deixa em dúvida;
 - **pendente:** nenhum informe dessa fonte no dossiê.
 
 Fonte de outro ano não é avaliada (o período é da V11). Alvo: a linha do rendimento tributável
@@ -29,9 +30,9 @@ from irpf_ai.checks.verificador.regras import fontes
 from irpf_ai.checks.verificador.regras.grafo1 import status_da_verificacao
 
 CODIGO = "V01"
-EM_REVISAO = (
-    "há informe de rendimentos do dossiê em revisão ou sem nada extraído, que pode ser desta"
-    " fonte: não dá para dizer se o informe falta"
+EM_DUVIDA = (
+    "há informe de rendimentos do dossiê em revisão ou sem a fonte identificada, que pode ser"
+    " desta fonte: não dá para dizer se o informe falta"
 )
 
 
@@ -65,21 +66,22 @@ def avaliar_dados(
 ) -> list[Achado]:
     achados: list[Achado] = []
     for esperada in dados.esperadas:
-        if not dados.do_ano(esperada) or dados.recebidas_de(esperada):
+        if not dados.do_ano(esperada) or dados.cobrem(esperada):
             continue
-        ilegiveis = dados.ilegiveis_de(esperada.cnpj)
-        if ilegiveis:
-            documentos = (*esperada.documentos, *(f"Documento:{i.hash}" for i in ilegiveis))
+        em_duvida = dados.em_duvida(esperada)
+        if em_duvida:
+            documentos = (*esperada.documentos, *(i.ref for i in em_duvida))
             achados.append(
                 _achado(
                     dossie, esperada, documentos, status, "inconclusivo",
-                    "Fonte pagadora do relatório do e-CAC sem informe de rendimentos legível no"
-                    " dossiê; há informe em revisão que pode ser dela.",
-                    motivo=EM_REVISAO,
+                    "Fonte pagadora do relatório do e-CAC sem informe de rendimentos confirmado"
+                    " no dossiê; há informe em revisão ou sem a fonte identificada que pode ser"
+                    " dela.",
+                    motivo=EM_DUVIDA,
                 )
             )  # fmt: skip
             continue
-        rendimento = esperada.soma(fontes.TRIBUTAVEL, "valor")
+        rendimento = fontes.soma(esperada.fatos, fontes.TRIBUTAVEL, "valor")
         achados.append(
             _achado(
                 dossie, esperada, esperada.documentos, status, "pendente",
@@ -94,7 +96,7 @@ def avaliar_dados(
 @registrar
 class V01:
     codigo: ClassVar[str] = CODIGO
-    versao: ClassVar[str] = "v01-0.1"
+    versao: ClassVar[str] = "v01-0.2"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         dados = fontes.ler(
@@ -104,8 +106,8 @@ class V01:
         )
         if dados is None or not dados.esperadas:
             return []
-        status = await status_da_verificacao(leitor, CODIGO, dossie, fontes.TIPOS)
+        status = await status_da_verificacao(leitor, CODIGO, fontes.TIPOS)
         return avaliar_dados(dados, dossie, status)
 
 
-__all__ = ["EM_REVISAO", "V01", "avaliar_dados"]
+__all__ = ["EM_DUVIDA", "V01", "avaliar_dados"]

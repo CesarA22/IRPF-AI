@@ -122,7 +122,7 @@ async def test_documentos_e_refs_sao_do_dossie(leitor: GraphClient) -> None:
             assert r["n"] == len(achado.documentos)
 
 
-# ------------------------------------------- só CONFRONTA e FUNDAMENTA aprovados
+# --------------------------- CONFRONTA aprovado; a base legal não é pré-condição
 
 
 @contextmanager
@@ -157,15 +157,16 @@ def _alvos(resultados: Any) -> set[str]:
 
 
 @pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
-async def test_sem_fundamenta_aprovado_o_achado_fica_sinalizado(
+async def test_sem_fundamenta_aprovado_o_apontamento_sai_com_a_base_legal_vazia(
     leitor: GraphClient, codigo: str, dossie: str
 ) -> None:
+    """Decisão do Maestro: a base legal não é pré-condição; só o estrutural (CONFRONTA)."""
     [alvo] = [a for d, a, _ in _esperado(codigo) if d == dossie]
 
     relatorio = await rodar(leitor, dossie, regras={codigo: REGRAS[codigo]})
 
-    assert alvo in _alvos(relatorio.sinalizados)
-    assert alvo not in _alvos(relatorio.apontamentos)
+    [resultado] = [r for r in relatorio.apontamentos if r.achado.alvo == alvo]
+    assert resultado.base_legal == ()
 
 
 @pytest.mark.parametrize(("codigo", "dossie"), [("V01", "SINT-CT-002")])
