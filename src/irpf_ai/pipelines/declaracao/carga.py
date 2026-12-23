@@ -535,7 +535,8 @@ def _comandos_documento(m: Mapeado) -> list[Comando]:
     de uma troca de PDF tira só os vínculos desta carga e o nó fica no dossiê.
 
     O ``Documento`` desta carga (criado com a marca, ou dela, ou retirado por ela) recebe as
-    propriedades com ``SET +=`` e ``tipo_extraido``; ``tipo_codigo`` só se ele não veio também
+    propriedades com ``SET +=`` e ``tipo_extraido`` (com ``tipo_extraido_por``, para o Extrator,
+    #91/ADR 0009, não apagar a leitura desta carga); ``tipo_codigo`` só se ele não veio também
     pela ingestão (aí o tipo é do Classificador, que pode tê-lo corrigido). O da ingestão
     (sem dono) só ganha ``tipo_extraido`` e ``escopo_carga``. As guardas recusaram o resto."""
     props = {k: v for k, v in next(n.props for n in m.nos if n.label == "Documento").items()
@@ -551,7 +552,7 @@ def _comandos_documento(m: Mapeado) -> list[Comando]:
             "MERGE (n:Documento {hash: $documento}) ON CREATE SET n.carga = $dono "
             "WITH n WHERE n.carga = $dono OR (n.carga IS NULL AND n.retirado_de = $dono) "
             "SET n += $props, n:Contribuinte, n.carga = $dono, n.versao_carga = $versao_carga, "
-            "n.tipo_extraido = $tipo, n.tipo_codigo = CASE "
+            "n.tipo_extraido = $tipo, n.tipo_extraido_por = $dono, n.tipo_codigo = CASE "
             "WHEN coalesce(n.recebido_via, '') = $ingestao THEN n.tipo_codigo ELSE $tipo END "
             "REMOVE n.retirado_de, n.retirado_da_carga",
             {"documento": m.documento, "dono": DONO, "props": props, "tipo": TIPO_DOCUMENTO,
@@ -560,9 +561,9 @@ def _comandos_documento(m: Mapeado) -> list[Comando]:
         Comando(
             "MATCH (n:Documento {hash: $documento}) WHERE n.carga IS NULL "
             "AND n.retirado_de IS NULL AND n.recebido_via = $ingestao "
-            "SET n.tipo_extraido = $tipo, n.escopo_carga = $dossie",
+            "SET n.tipo_extraido = $tipo, n.tipo_extraido_por = $dono, n.escopo_carga = $dossie",
             {"documento": m.documento, "ingestao": RECEBIDO_VIA_INGESTAO,
-             "tipo": TIPO_DOCUMENTO, "dossie": m.dossie},
+             "tipo": TIPO_DOCUMENTO, "dossie": m.dossie, "dono": DONO},
         ),
     ]  # fmt: skip
 
