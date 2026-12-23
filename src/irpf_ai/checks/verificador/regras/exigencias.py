@@ -5,7 +5,10 @@ uma linha por (item, grupo, tipo de documento exigido), com ``item``, ``ano`` (d
 ``tipo_item``, ``status_ti``, ``grupo``, ``condicao``, ``status_e``, ``tipo_documento``,
 ``status_td`` e ``documentos`` (``[{hash, ano}]`` dos que ``REFERE_SE_A`` o item, ``INTEGRA``
 o dossiê e são do tipo). Opcionais: ``status_ancora`` (status dos vínculos que põem o tipo do
-item na verificação) e ``movimentos`` (``[{id, tipo}]`` do ano, para as condições). O que se
+item na verificação), ``ancora`` (os mesmos vínculos com identidade: ``[{tipo_documento,
+exige}]``; o achado cita o ``TipoDocumento`` e leva o ``EXIGE`` em ``vinculos``, e o motor
+confere o nó e o ``CONFRONTA`` dele) e ``movimentos`` (``[{id, tipo}]`` do ano, para as
+condições). O que se
 aponta é decidido aqui, igual para as duas:
 
 - **Grupo atendido:** algum documento de um tipo do grupo, do ano-calendário do dossiê.
@@ -47,6 +50,7 @@ class Item:
     movimentos: tuple[tuple[str, str], ...]  # (id, tipo) do ano-calendário
     grupos: dict[str, Grupo] = field(default_factory=dict)
     status: set[str] = field(default_factory=set)  # do TipoItem e da âncora da partição
+    ancora: dict[str, str] = field(default_factory=dict)  # TipoDocumento da âncora -> EXIGE
 
 
 def agrupar(linhas: Iterable[Any]) -> dict[str, Item]:
@@ -69,6 +73,8 @@ def agrupar(linhas: Iterable[Any]) -> dict[str, Item]:
             else:
                 grupo.de_outro_ano.append(str(doc["hash"]))
         item.status |= {r["status_ti"], *(r.get("status_ancora") or ())}
+        for a in r.get("ancora") or ():
+            item.ancora[str(a["tipo_documento"])] = str(a["exige"])
     return itens
 
 
@@ -85,15 +91,19 @@ def _exigido(grupo: Grupo, item: Item, condicoes: Condicoes) -> bool:
 
 
 def _vinculos(item: Item, grupos: Iterable[Grupo]) -> tuple[Vinculo, ...]:
-    """Os EXIGE dos grupos citados, com as pontas e o status (sem repetição)."""
-    vistos = {
-        (t, s if s in ("aprovado", "rejeitado") else "proposto") for g in grupos for t, s in g.exige
-    }
+    """Os EXIGE dos grupos citados e os da âncora, com as pontas e o status (sem repetição)."""
+    exigencias = [*(e for g in grupos for e in g.exige), *item.ancora.items()]
+    vistos = {(t, s if s in ("aprovado", "rejeitado") else "proposto") for t, s in exigencias}
     return tuple(
         Vinculo(relacao="EXIGE", de=f"TipoItem:{item.tipo_item}", para=f"TipoDocumento:{t}",
                 status=s)  # type: ignore[arg-type]
         for t, s in sorted(vistos)
     )  # fmt: skip
+
+
+def _refs_da_ancora(item: Item) -> tuple[str, ...]:
+    """Os TipoDocumento da âncora, citados para o motor conferir o nó e o CONFRONTA deles."""
+    return tuple(f"TipoDocumento:{t}" for t in sorted(item.ancora))
 
 
 def _status(status: set[str]) -> tuple[StatusGrafo1, ...]:
@@ -111,8 +121,9 @@ def achado(verificacao: str, item_id: str, item: Item, condicoes: Condicoes) -> 
             situacao="inconclusivo",
             motivo="dossiê sem ano-calendário: a completude do ano não pode ser conferida",
             explicacao=f"Item {item.tipo_item}: o dossiê não tem ano-calendário.",
-            refs=(f"TipoItem:{item.tipo_item}",),
+            refs=(f"TipoItem:{item.tipo_item}", *_refs_da_ancora(item)),
             status_grafo1=_status(item.status),
+            vinculos=_vinculos(item, ()),
         )
     faltam: list[tuple[str, Grupo]] = []
     sem_certeza: list[tuple[str, Grupo]] = []  # só documento sem ano ou de outro ano
@@ -134,7 +145,9 @@ def achado(verificacao: str, item_id: str, item: Item, condicoes: Condicoes) -> 
     gatilhos = sorted({mid for _, g in citados for mid in _gatilhos(g, item, condicoes)})
     refs = (
         f"TipoItem:{item.tipo_item}",
-        *sorted({f"TipoDocumento:{t}" for _, g in citados for t in g.tipos}),
+        *sorted(
+            {f"TipoDocumento:{t}" for _, g in citados for t in g.tipos} | set(_refs_da_ancora(item))
+        ),
         *(f"Movimento:{mid}" for mid in gatilhos),
     )
     status = item.status.union(*(g.status for _, g in citados))

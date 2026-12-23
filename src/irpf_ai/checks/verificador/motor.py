@@ -287,9 +287,17 @@ async def rodar(
             r for r in base_citada if status.get(r) not in ("aprovado", REJEITADO)
         )
         if ignoradas:
-            # decisão humana: rejeitado nunca aparece como base, nem como proposto
+            # Decisão humana: rejeitado nunca aparece como referência, em lugar nenhum (refs,
+            # lados dos valores comparados, valores_json). Os documentos ficam.
             achado = achado.model_copy(
-                update={"refs": tuple(r for r in achado.refs if r not in ignoradas)}
+                update={
+                    "refs": tuple(r for r in achado.refs if r not in ignoradas),
+                    "valores": tuple(
+                        v
+                        for v in achado.valores
+                        if v.ref_declarado not in ignoradas and v.ref_documento not in ignoradas
+                    ),
+                }
             )
             log.info(
                 "verificador_base_legal_ignorada",

@@ -592,3 +592,36 @@ async def test_base_legal_rejeitada_citada_nao_e_gravada_nem_listada(
         True,
         [],
     )
+
+
+async def test_base_rejeitada_num_valor_comparado_nao_volta_em_valores_json(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """Lince (#185, rodada 2, item 2): a regra de teste cita o Dispositivo rejeitado nas refs e
+    num ValorComparado.ref_declarado; ele não volta nas refs nem em valores_json."""
+    rejeitado = f"teste-ap-{uuid.uuid4().hex[:8]}-rejeitado"
+    await cliente.write(
+        "CREATE (:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+        " tipo: 'completude', status: 'aprovado'}),"
+        " (:Dispositivo:Normativo:TesteApontamentos {id: $id, status: 'rejeitado'})",
+        {"id": rejeitado},
+    )
+    ref = f"Dispositivo:{rejeitado}"
+
+    class _CitaNoValor(_SemNormativo):
+        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+            [a] = await super().avaliar(leitor, dossie)
+            valor = ValorComparado(campo="limite", unidade="BRL", declarado="10",
+                                   no_documento="12", ref_declarado=ref,
+                                   ref_documento=f"Documento:{HASH_DO_DOSSIE}")  # fmt: skip
+            return [a.model_copy(update={"refs": (ref,), "valores": (valor,),
+                                         "documentos": (f"Documento:{HASH_DO_DOSSIE}",)})]  # fmt: skip
+
+    relatorio = await rodar(cliente, dossie, regras={"V97": _CitaNoValor()})
+    [r] = relatorio.apontamentos
+    assert r.base_legal_ignorada == (f"{ref} rejeitado",)
+    await gravar(cliente, relatorio)
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert ref not in ap["refs"]
+    assert ref not in (ap["valores_json"] or "")
+    assert ap["documentos"] == [HASH_DO_DOSSIE]

@@ -487,3 +487,36 @@ async def test_v09_cita_so_a_declaracao_do_dossie_e_do_ano_de_abertura(
     finally:
         grafo_sintetico.execute_query("MATCH ()-[r:EXTRAIDO_DE {teste_v09: true}]->() DELETE r")
         grafo_sintetico.execute_query("MATCH (doc:Documento {teste_v09: true}) DETACH DELETE doc")
+
+
+# --------------------------------- rodada 3 do Lince no #185: a âncora da V04 com identidade
+
+EXIGE_BALANCO = (
+    "MATCH (:TipoItem {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})-[alvo:EXIGE]->"
+    "(:TipoDocumento {codigo: 'TD-BALANCO-PARTICIPACAO'})"
+)
+NO_BALANCO = "MATCH (alvo:TipoDocumento:Normativo {codigo: 'TD-BALANCO-PARTICIPACAO'})"
+
+
+@pytest.mark.parametrize(
+    ("cypher", "motivo"),
+    [
+        (EXIGE_BALANCO,
+         "EXIGE TipoItem:TI-PARTICIPACAO-SOCIETARIA -> TipoDocumento:TD-BALANCO-PARTICIPACAO"
+         " proposto"),
+        (CONFRONTA_BALANCO, "CONFRONTA V04 -> TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+        (NO_BALANCO, "TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+    ],
+)  # fmt: skip
+async def test_motor_nomeia_o_elemento_da_ancora_da_v04(
+    leitor: GraphClient, grafo_sintetico: Driver, cypher: str, motivo: str
+) -> None:
+    """No SINT-CT-001/quotas-beta, cada elemento da âncora (EXIGE, CONFRONTA e nó do balanço)
+    proposto tira o achado dos apontamentos e aparece pelo nome nos motivos."""
+    from irpf_ai.checks.verificador.motor import rodar
+
+    with _status(grafo_sintetico, cypher, "proposto"):
+        relatorio = await rodar(leitor, BETA[0], regras={"V04": V04()})
+    [beta] = [r for r in relatorio.sinalizados if r.achado.alvo == BETA[1]]
+    assert motivo in beta.motivos, beta.motivos
+    assert all(r.achado.alvo != BETA[1] for r in relatorio.apontamentos)

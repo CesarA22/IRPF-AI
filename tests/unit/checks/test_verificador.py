@@ -588,3 +588,76 @@ async def test_motivo_nomeia_o_exige_que_nao_esta_aprovado(
     )
     (r,) = relatorio.sinalizados
     assert r.motivos == (f"EXIGE TipoItem:TI-IMOVEL -> TipoDocumento:{proposto} proposto",)
+
+
+# --------------------------------------------------------- rodada 3 do Lince no #185 (Maestro)
+
+
+async def test_base_rejeitada_sai_tambem_dos_valores_comparados() -> None:
+    """O Dispositivo rejeitado não aparece em lugar nenhum: nem nas refs nem num lado dos
+    valores comparados (que viram valores_json). Só em base_legal_ignorada."""
+    rejeitado = "Dispositivo:lei-z-art-3"
+    achado = _achado(
+        refs=("TipoDocumento:TD-ESCRITURA", rejeitado),
+        documentos=(f"Documento:{'d' * 64}",),
+        valores=(
+            ValorComparado(campo="limite", unidade="BRL", declarado=Decimal("10"),
+                           no_documento=Decimal("12"), ref_declarado=rejeitado,
+                           ref_documento=f"Documento:{'d' * 64}"),
+            ValorComparado(campo="saldo", unidade="BRL", declarado=Decimal("1"),
+                           no_documento=Decimal("1"), ref_declarado="Saldo:declarado",
+                           ref_documento=f"Documento:{'d' * 64}"),
+        ),
+    )  # fmt: skip
+    resolver = _resolver({"TipoDocumento:TD-ESCRITURA": "aprovado", rejeitado: "rejeitado"})
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.apontamentos
+    assert rejeitado not in r.achado.citacoes
+    assert [v.campo for v in r.achado.valores] == ["saldo"]
+    assert r.base_legal_ignorada == (f"{rejeitado} rejeitado",)
+    assert r.achado.documentos == (f"Documento:{'d' * 64}",)
+
+
+def _linha_v04(exige_ancora: str = "aprovado") -> dict[str, Any]:
+    return {"item": ITEM, "ano": 2026, "tipo_item": "TI-PARTICIPACAO-SOCIETARIA",
+            "status_ti": "aprovado", "status_ancora": ["aprovado", exige_ancora],
+            "ancora": [{"tipo_documento": "TD-BALANCO-PARTICIPACAO", "exige": exige_ancora}],
+            "grupo": "G2", "condicao": None, "status_e": "aprovado",
+            "tipo_documento": "TD-ATO-SOCIETARIO", "status_td": "aprovado", "documentos": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("exige", "confronta", "no", "motivo"),
+    [
+        ("proposto", "aprovado", "aprovado",
+         "EXIGE TipoItem:TI-PARTICIPACAO-SOCIETARIA -> TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+        ("aprovado", "proposto", "aprovado",
+         "CONFRONTA V04 -> TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+        ("aprovado", "aprovado", "proposto", "TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+    ],
+)  # fmt: skip
+async def test_ancora_da_v04_nomeia_o_elemento_nao_aprovado(
+    exige: str, confronta: str, no: str, motivo: str
+) -> None:
+    """Lince (#185, item 4): EXIGE, CONFRONTA e nó da âncora (o balanço), cada um pelo nome."""
+    from irpf_ai.checks.verificador.regras import exigencias
+
+    (achado,) = exigencias.achados("V04", [_linha_v04(exige)])
+    achado = achado.model_copy(update={"verificacao": "V04"})
+    resolver = _resolver({"TipoItem:TI-PARTICIPACAO-SOCIETARIA": "aprovado",
+                          "TipoDocumento:TD-ATO-SOCIETARIO": "aprovado",
+                          "TipoDocumento:TD-BALANCO-PARTICIPACAO": no})  # fmt: skip
+    verificacao = _verificacao("V04") | {
+        "confronta": [{"tipo": "TD-BALANCO-PARTICIPACAO", "status": confronta}]
+    }
+
+    class _V04(_Regra):
+        codigo: ClassVar[str] = "V04"
+
+    relatorio = await rodar(
+        Leitor([verificacao]), DOSSIE, regras={"V04": _V04([achado])}, resolver=resolver
+    )
+    (r,) = relatorio.sinalizados
+    assert r.motivos == (motivo,)
