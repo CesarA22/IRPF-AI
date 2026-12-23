@@ -32,7 +32,7 @@
        2. depois do token, só se ele qualifica o membro ("doravante denominado MUTUÁRIO", "na qualidade de DOADOR");
        3. no fim da linha anterior, depois do último token dela, se o token abre a linha e o rótulo ficou em aberto ("DOADOR:").
      - Rótulo solto depois do token apresenta a parte seguinte e não conta. Rótulo já ligado a outra pessoa na linha de cima não desce.
-     - Rótulo de terceiro (fiador, avalista, procurador, representante, administradora, imobiliária, corretor, testemunha, interveniente, anuente; #123) conta como rótulo, mas não dá papel. Com um termo de terceiro até quatro palavras antes, o rótulo de papel inteiro é de terceiro ("representante legal da empresa locatária"), também quando ele fica em aberto na linha de cima. Quem vem depois de "representado por" ou "na pessoa de" representa a parte e não tem o papel dela.
+     - Rótulo de terceiro (fiador, avalista, procurador, representante, administradora, imobiliária, corretor, testemunha, interveniente, anuente; #123) conta como rótulo, mas não dá papel. Com um termo de terceiro até quatro palavras antes, o rótulo de papel inteiro é de terceiro ("representante legal da empresa locatária"), também quando ele fica em aberto na linha de cima. Quem vem depois de "representado por" ou "na pessoa de" representa a parte e não tem o papel dela. O membro qualificado como terceiro logo depois do token ("Locatário: T (fiador)", "T, na qualidade de fiador") também fica sem papel, e o rótulo de terceiro inacabado na linha de cima ("Representante do") vale junto com o da linha de baixo. Em "Locatário: T - Fiador: X", o fiador é o X.
      - Papéis v0 (`regras.yaml`, seções dentro do `SUBSIDIA`):
 
        | Tipo | Papel | Seções |
@@ -63,7 +63,7 @@
    |---|---|
    | Informe de PJ | 3 se rendimentos tributáveis > 0; 5 se lucros e dividendos > 0; 6 se 13º > 0; 8 se IRRF > 0 (inclusive o do 13º) |
    | Informe financeiro | 5 se isentos > 0; 6 se exclusivos > 0; 8 se IRRF > 0; 11 se algum saldo > 0 |
-   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é em janeiro do ano seguinte (fevereiro em diante não conta, como no gabarito do #120; no texto sem extração, vale a data de arrecadação explícita e, sem ela, a de pagamento; prazo, limite, vencimento e agendamento não contam, porque o vencimento do carnê-leão de dezembro cai em janeiro; e todas as liquidações precisam ser de janeiro). Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
+   | DARF | 13 se o código é 4600 ou 6015 (V05 do seed); 8 se é 0190 ou 0246 (o restante da V03); 12 se o período é de dezembro e o pagamento é em janeiro do ano seguinte (fevereiro em diante não conta, como no gabarito do #120; no texto sem extração, vale a data de arrecadação explícita e, sem ela, a de pagamento; o rótulo inteiro conta, e prazo, limite, vencimento, previsão e agendamento antes ou logo depois da data não são liquidação, porque o vencimento do carnê-leão de dezembro cai em janeiro; e todas as liquidações precisam ser de janeiro). Outro código (ex.: 0211, quota do exercício anterior) não é evidência |
 4. **Pasta.** A pasta vem do `TipoDocumento.pasta` do Grafo 1, que tem origem no seed privado. Ela nunca é gravada no git, no relatório nem no JSON da avaliação.
 5. **Proposta.**
    - A proposta sai sempre com `status=proposto`.
