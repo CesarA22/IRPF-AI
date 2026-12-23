@@ -146,6 +146,8 @@ def test_reenvio_do_mesmo_turno_reemite_sem_chamar_o_agente(
     assert agente.chamadas == 1
     assert [nome for nome, _ in _eventos(reenvio)] == ["citations", "verification", "token", "done"]
     assert _eventos(reenvio)[-1][1]["result"]["claims"][0]["citacoes"] == [REF]
+    # A resposta gravada é reemitida no perfil público, como a original (#137).
+    assert "agent_version" not in _eventos(reenvio)[-1][1]["result"]
     assert postgres_sql(banco, "SELECT count(*) FROM mensagens") == [(2,)]
 
 

@@ -2,7 +2,9 @@
 
 ```bash
 # development: ponta a ponta no /v1/chat, de dentro do container da api (login no /v1/sessao
-# com APP_USER/APP_PASSWORD do ambiente; cookie e X-CSRF-Token só em memória)
+# com APP_USER/APP_PASSWORD do ambiente; cookie e X-CSRF-Token só em memória). O EVALS_TOKEN
+# do ambiente vai no X-Evals-Token e libera o `done` completo (#137): sem ele, o `done` sai no
+# perfil público, sem consultas, custo nem versões, e cada caso vira erro do alvo
 railway ssh -e development -s api -- sh -c "cd /app && python -m evals.run --alvo http --url http://127.0.0.1:$PORT"
 # de fora: a URL vem de EVALS_BASE_URL (ou --url) e o ambiente de APP_ENV (ou --ambiente);
 # gravando as respostas para o modo offline
@@ -35,6 +37,7 @@ from pathlib import Path
 import httpx
 
 from evals.alvos import (
+    ERRO_PERFIL_PUBLICO,
     Alvo,
     AlvoHttp,
     carregar_respostas,
@@ -47,6 +50,7 @@ from evals.alvos import (
 from evals.avaliar import Avaliacao, Resumo, avaliar, markdown, resumir
 from evals.banco import gravar_no_banco, registro_da_rodada
 from evals.casos import PASTA_GOLDEN, Caso, carregar
+from irpf_ai.api.perfil_publico import EVALS_TOKEN_HEADER
 from irpf_ai.core.config import Settings, get_settings
 
 SAIDA_PADRAO = Path(__file__).with_name("resultados")
@@ -103,6 +107,14 @@ def _credenciais() -> tuple[str, str]:
     return usuario, senha
 
 
+def _token_dos_evals() -> str:
+    """EVALS_TOKEN (variável do Railway na api), só em memória: libera o `done` completo."""
+    token = os.environ.get("EVALS_TOKEN")
+    if not token:
+        raise SystemExit("defina EVALS_TOKEN (variável da api no ambiente) para o done completo")
+    return token
+
+
 def _ambiente(argumento: str | None) -> str:
     """Nome do ambiente avaliado (`--ambiente` ou `APP_ENV`): o que se grava e se imprime."""
     ambiente = argumento or os.environ.get("APP_ENV")
@@ -131,6 +143,21 @@ def _gravar(
     }  # fmt: skip
     arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
     return arquivo
+
+
+def _gravar_respostas_se_completa(
+    resumo: Resumo, avaliacoes: Sequence[Avaliacao], alvo: AlvoHttp, arquivo: Path, ambiente: str
+) -> None:
+    """Só regrava as respostas do offline se a rodada não teve erro do alvo: uma rodada que
+    recebeu o perfil público (EVALS_TOKEN diferente do da API) ou caiu no meio deixaria o
+    offline sem dados. O arquivo anterior fica como estava."""
+    if not resumo.erros_do_alvo:
+        gravar_respostas(alvo.gravadas, arquivo, origem=ambiente)
+        return
+    perfil = any(a.execucao.erro == ERRO_PERFIL_PUBLICO for a in avaliacoes)
+    dica = " A API mandou o done público: confira o EVALS_TOKEN do ambiente." if perfil else ""
+    sys.stderr.write(f"Respostas NÃO gravadas: {resumo.erros_do_alvo} caso(s) com erro do alvo;"
+                     f" {arquivo.name} fica como estava.{dica}\n")  # fmt: skip
 
 
 def _logs_no_stderr() -> None:
@@ -171,7 +198,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         ambiente = _ambiente(args.ambiente)
         usuario, senha = _credenciais()
-        with httpx.Client(base_url=_url(args.url), timeout=args.timeout) as cliente:
+        cabecalhos = {EVALS_TOKEN_HEADER: _token_dos_evals()}
+        with httpx.Client(
+            base_url=_url(args.url), timeout=args.timeout, headers=cabecalhos
+        ) as cliente:
             entrar(cliente, usuario, senha)
             alvo = AlvoHttp(cliente)
             resumo, avaliacoes = rodar(alvo, casos)
@@ -179,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"Conversas criadas pelos evals: {excluidas} excluídas"
                          + (f", {restantes} não excluídas\n" if restantes else "\n"))  # fmt: skip
         if args.gravar_respostas:
-            gravar_respostas(alvo.gravadas, args.gravar_respostas, origem=ambiente)
+            _gravar_respostas_se_completa(resumo, avaliacoes, alvo, args.gravar_respostas, ambiente)
         cabecalho = ambiente
     arquivo = _gravar(args.saida, args.alvo, versao, resumo, avaliacoes)
     sys.stdout.write(markdown(resumo, avaliacoes, cabecalho=f"{cabecalho} · golden {versao}"))

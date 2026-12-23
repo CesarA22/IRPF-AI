@@ -7,6 +7,7 @@ servidor por um `TestClient` e o agente por um que REPRODUZ respostas reais grav
 
 import json
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 
 import httpx
 from fastapi.testclient import TestClient
+from pydantic import SecretStr, ValidationError
 
 from evals.avaliar import Execucao
 from irpf_ai.agents.contract import (
@@ -27,6 +29,7 @@ from irpf_ai.agents.contract import (
 from irpf_ai.agents.titulo import TituladorAgente
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
+from irpf_ai.api.perfil_publico import EVALS_TOKEN_HEADER
 from irpf_ai.api.routers.chat import CONVERSATION_HEADER
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
@@ -37,6 +40,8 @@ from irpf_ai.api.session import (
 )
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_texto
+
+ERRO_PERFIL_PUBLICO = "done sem o perfil completo (EVALS_TOKEN)"
 
 
 class Alvo(Protocol):
@@ -59,8 +64,13 @@ def execucao_de(resposta: httpx.Response, latencia_ms: float) -> Execucao:
         return Execucao(None, latencia_ms, erro="stream vazio", request_id=request_id)
     final = eventos[-1]
     if final.get("type") == "done":
-        return Execucao(AnswerResult.model_validate(final["result"]), latencia_ms,
-                        request_id=request_id)  # fmt: skip
+        try:
+            resultado = AnswerResult.model_validate(final["result"])
+        except ValidationError:
+            # O perfil público (#137) não traz consultas, custo nem versões: sem o EVALS_TOKEN
+            # do ambiente, ou com outro, cada caso é erro do alvo, nunca uma resposta pela metade.
+            return Execucao(None, latencia_ms, erro=ERRO_PERFIL_PUBLICO, request_id=request_id)
+        return Execucao(resultado, latencia_ms, request_id=request_id)
     return Execucao(None, latencia_ms, erro=str(final.get("code", final.get("type"))),
                     request_id=request_id)  # fmt: skip
 
@@ -166,7 +176,10 @@ SESSAO_OFFLINE = Sessao(usuario="evals-offline", csrf_token="csrf-offline", toke
 
 def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestClient:
     """App real (SSE, ChatService, pseudonimização), agente que reproduz, sem memória, sem
-    auditoria no Postgres e com a sessão liberada."""
+    auditoria no Postgres e com a sessão liberada. O token dos evals é gerado aqui e vale só
+    nesta app: o `done` vem completo, como no alvo http com o EVALS_TOKEN do ambiente."""
+    token = secrets.token_hex(32)
+    settings = settings.model_copy(update={"evals_token": SecretStr(token)})
     app = create_app(
         settings,
         answer_agent=AgenteGravado(
@@ -180,7 +193,7 @@ def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestCli
     )
     app.dependency_overrides[exigir_sessao] = lambda: SESSAO_OFFLINE
     app.dependency_overrides[exigir_sessao_com_csrf] = lambda: SESSAO_OFFLINE
-    return TestClient(app)
+    return TestClient(app, headers={EVALS_TOKEN_HEADER: token})
 
 
 def _codigo_de_erro(resposta: httpx.Response) -> str:
