@@ -13,12 +13,15 @@ import {
 } from "@tanstack/react-query";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas, TituloOrigem } from "@/lib/api/tipos";
-import { mensagensVisiveis, type Turno } from "./turno";
+import { emAndamento, mensagensVisiveis, type Turno } from "./turno";
 
 type Listas = InfiniteData<PaginaConversas, string | null>;
 
 /** Todas as listas de conversas: ativas e arquivadas. */
 const LISTAS = { queryKey: ["conversas"] } as const;
+
+/** O título da conversa que acabou de nascer, até o primeiro título da API chegar. */
+export const TITULO_DA_CONVERSA_NOVA = "Nova conversa";
 
 /** O que `subirNaLista` fez em uma lista: como ela era e como ficou. */
 interface Subida {
@@ -158,21 +161,22 @@ export function aplicarTitulo(
 }
 
 /**
- * Põe o turno respondido na conversa do cache, no lugar do que ela já tinha do mesmo `turno_id`.
- * Para uma conversa nova, cria a entrada. Devolve false quando não havia onde gravar (conversa
- * antiga que não está no cache): aí só a releitura mostra o turno.
+ * Põe o turno encerrado na conversa do cache, no lugar do que ela já tinha do mesmo `turno_id`:
+ * a pergunta e a resposta do turno respondido, ou só a pergunta, com o estado dela, do turno que
+ * parou em erro ou interrupção. Para uma conversa nova, cria a entrada. Devolve false quando não
+ * havia onde gravar (conversa antiga que não está no cache): aí só a releitura mostra o turno.
  *
  * A pergunta que entra é a que a API guardou, se a conversa já a tinha. Senão, é a do turno, com
  * cada CPF oculto. A pergunta como foi escrita nunca chega ao cache.
  */
 export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = false } = {}): boolean {
   const { conversaId } = turno;
-  if (conversaId === null || turno.fase !== "respondida") return false;
+  if (conversaId === null || emAndamento(turno)) return false;
   const atual = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
   if (!atual && !nova) return false;
   const base: Conversa = atual ?? {
     id: conversaId,
-    titulo: turno.titulo?.texto ?? "Nova conversa",
+    titulo: turno.titulo?.texto ?? TITULO_DA_CONVERSA_NOVA,
     titulo_origem: turno.titulo && !turno.titulo.provisorio ? "automatico" : "provisorio",
     arquivada: false,
     compartilhada: false,
@@ -187,4 +191,34 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
     mensagens: mensagensVisiveis(base.mensagens, turno),
   });
   return true;
+}
+
+/**
+ * Marca as listas e a conversa para releitura: a API é a verdade sobre o que o turno deixou.
+ * `conversaJa: false` só marca a conversa, sem reler agora. Logo depois de uma interrupção a API
+ * ainda pode mostrar o turno como pendente, e a leitura imediata traria esse estado de passagem.
+ */
+export function reler(queryClient: QueryClient, conversaId: string | null, { conversaJa = true } = {}): void {
+  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
+    // Reler no meio de uma leitura a cancelaria, e a página que ela traz se perderia.
+    const relerLista = () => void queryClient.invalidateQueries({ queryKey: lista.queryKey, exact: true });
+    if (lista.state.fetchStatus === "idle") relerLista();
+    else aoFimDaLeitura(queryClient, lista, relerLista);
+  }
+  if (conversaId === null) return;
+  void queryClient.invalidateQueries({
+    queryKey: chaves.conversa(conversaId),
+    refetchType: conversaJa ? "active" : "none",
+  });
+}
+
+/** Pelo que o cache sabe, a conversa ainda está com o título provisório. */
+export function comTituloProvisorio(queryClient: QueryClient, conversaId: string): boolean {
+  const provisorio = (c: { id: string; titulo_origem: TituloOrigem }) =>
+    c.id === conversaId && c.titulo_origem === "provisorio";
+  const conversa = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
+  if (conversa && provisorio(conversa)) return true;
+  return queryClient
+    .getQueriesData<Listas>(LISTAS)
+    .some(([, lista]) => lista?.pages.some((pagina) => pagina.itens.some(provisorio)));
 }
