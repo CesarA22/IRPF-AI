@@ -158,23 +158,28 @@ function respostaDaDemo(): Pick<
       status: null,
       origem: null,
       texto: null,
-      props: { ferramenta: "tipos_de_ativo_e_contribuintes", linhas: TIPOS.length },
+      props: {
+        ferramenta: "tipos_de_ativo_e_contribuintes",
+        linhas: TIPOS.length,
+        derivacao: "itens e dossiês distintos contados em código a partir de `usos`",
+      },
     },
     ...TIPOS.map<Citacao>((t) => ({
       ref: `TipoItem:${t.codigo}`,
       label: "TipoItem",
       status: t.proposto ? "proposto" : "aprovado",
       origem: t.proposto ? "llm" : "manual",
-      texto: t.descricao,
-      props: { codigo: t.codigo, nome: t.nome, natureza: "ativo" },
+      // Como na API: nó de referência não tem trecho, e a descrição vem nas propriedades.
+      texto: null,
+      props: { codigo: t.codigo, nome: t.nome, natureza: "ativo", descricao: t.descricao },
     })),
-    ...DOSSIES.map<Citacao>((d, i) => ({
+    ...DOSSIES.map<Citacao>((d) => ({
       ref: `Dossie:${d}`,
       label: "Dossie",
       status: null,
       origem: null,
       texto: null,
-      props: { id: d, ano_calendario: 2026, itens: [11, 8, 5, 9][i] ?? 0 },
+      props: { id: d, exercicio: 2027, ano_calendario: 2026 },
     })),
   ];
 

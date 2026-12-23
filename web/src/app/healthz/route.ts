@@ -3,7 +3,7 @@
  *
  * Não lê a requisição nem chama a API, de propósito. A hospedagem repete esta chamada enquanto o
  * serviço está no ar e reinicia quem falha; se a resposta dependesse da API, uma queda dela
- * derrubaria o web junto. Como nada aqui varia, o Next gera a resposta no build e a repete.
+ * derrubaria o web junto.
  *
  * Abre sem sessão (ver `rotaPublica`) e não diz nada do ambiente: nem versão, nem endereço.
  */

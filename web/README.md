@@ -134,6 +134,22 @@ captura.
 ## Segurança
 
 - Nenhum segredo no frontend. Não existe variável `NEXT_PUBLIC_*` neste projeto.
+- **Cabeçalhos de segurança** (`src/server/seguranca.ts`), em toda resposta:
+  - `Content-Security-Policy` com um nonce novo a cada requisição, gerado no `src/proxy.ts`. Script e
+    folha de estilo só valem com o nonce: não há `'unsafe-inline'` nem `'unsafe-eval'` em produção.
+    Imagem, fonte e chamada de rede, só do próprio domínio. `frame-ancestors 'none'` impede embutir
+    a página em outro site. As respostas do repasse `/api` saem com `default-src 'none'`.
+  - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+    `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` desligando os recursos do
+    aparelho e `Strict-Transport-Security` de dois anos, sem `includeSubDomains`.
+- **Toda tela é renderizada na requisição.** O nonce não existe no build, então não há página
+  pré-renderizada (`cacheComponents` fica desligado). Não religue sem trocar a política: o HTML
+  gerado no build sai sem nonce e o navegador bloqueia todos os scripts.
+- **Biblioteca que cria folha de estilo no navegador precisa do nonce.** O `Provedores` o entrega ao
+  Radix (trava de rolagem dos diálogos) e ao Motion. Ao adicionar outra, confira no e2e: qualquer
+  bloqueio da política no console reprova o teste.
+- No `pnpm dev` a política libera `'unsafe-eval'` e estilo inline, que o próprio Next exige em
+  desenvolvimento.
 - Texto que vem da API é renderizado como texto, nunca como HTML.
 - Formulário com dado sensível declara `method="post"` e só libera o botão depois da hidratação
   (`useHidratado`): antes disso o navegador enviaria por GET, com os campos na URL.

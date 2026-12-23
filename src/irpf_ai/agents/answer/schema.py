@@ -71,7 +71,7 @@ ROTULOS: dict[str, Rotulo] = {
            quantidade="quantidade", moeda="codigo"),
         _c("FatoFiscal", "id", id="codigo", natureza="codigo", codigo="codigo",
            periodo="codigo", valor="dinheiro", imposto="dinheiro", data_pagamento="data",
-           reembolso="dinheiro"),
+           reembolso="dinheiro", fonte_dado="codigo"),
         _c("Apontamento", "id", id="codigo", verificacao_codigo="codigo", situacao="codigo",
            explicacao="texto"),
     )

@@ -1,0 +1,2920 @@
+{
+ "conjunto": "original-pr111",
+ "origem": "gerador e cenários de b735838, semente 7, + membros",
+ "casos": [
+  {
+   "id": "declaracao-anterior/limpo",
+   "cenario": "declaracao-anterior",
+   "variante": "limpo",
+   "tipo": "TD-DECLARACAO-ANTERIOR",
+   "secoes": [
+    1,
+    2,
+    11,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-declaracao-anterior-limpo",
+   "paginas": [
+    "IMPOSTO SOBRE A RENDA - PESSOA FÍSICA\nDECLARAÇÃO DE AJUSTE ANUAL\nExercício 2026 Ano-calendário 2025\nCPF <cpf:a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd>\nBens e direitos\nDívidas e ônus reais"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd"
+   ]
+  },
+  {
+   "id": "declaracao-anterior/caixa",
+   "cenario": "declaracao-anterior",
+   "variante": "caixa",
+   "tipo": "TD-DECLARACAO-ANTERIOR",
+   "secoes": [
+    1,
+    2,
+    11,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-declaracao-anterior-caixa",
+   "paginas": [
+    "recibo de entrega da declaracao de ajuste anual do irpf\nexercicio 2026 ano-calendario 2025\ncpf <cpf:a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd>\nbens e direitos\ndividas e onus reais"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd"
+   ]
+  },
+  {
+   "id": "declaracao-anterior/capa",
+   "cenario": "declaracao-anterior",
+   "variante": "capa",
+   "tipo": "TD-DECLARACAO-ANTERIOR",
+   "secoes": [
+    1,
+    2,
+    11,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-declaracao-anterior-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nIMPOSTO SOBRE A RENDA -\nPESSOA FÍSICA DECLARAÇÃO DE AJUSTE ANUAL\nExercício 2026 Ano-calendário 2025\nCPF <cpf:a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd>\nBens e direitos\nDívidas e ônus reais"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "a380510d5b3d54b9441b87f847190f6fe2729db66e28d4dccc6f660688cec8bd"
+   ]
+  },
+  {
+   "id": "confirmacao-cadastral/limpo",
+   "cenario": "confirmacao-cadastral",
+   "variante": "limpo",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1,
+    2
+   ],
+   "limite": null,
+   "documento": "sint-confirmacao-cadastral-limpo",
+   "paginas": [
+    "Confirmação de dados cadastrais\nCliente: <cpf:3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513>\nEndereço: Rua Sintética, 100\nTítulo de eleitor: confirmar\nCônjuge e dependentes"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513"
+   ]
+  },
+  {
+   "id": "confirmacao-cadastral/caixa",
+   "cenario": "confirmacao-cadastral",
+   "variante": "caixa",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1,
+    2
+   ],
+   "limite": null,
+   "documento": "sint-confirmacao-cadastral-caixa",
+   "paginas": [
+    "atualizacao cadastral do cliente\ncliente: <cpf:3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513>\nendereco: rua sintetica, 100\ntitulo de eleitor: confirmar\nconjuge e dependentes"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513"
+   ]
+  },
+  {
+   "id": "confirmacao-cadastral/capa",
+   "cenario": "confirmacao-cadastral",
+   "variante": "capa",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1,
+    2
+   ],
+   "limite": null,
+   "documento": "sint-confirmacao-cadastral-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nConfirmação de\ndados cadastrais\nCliente: <cpf:3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513>\nEndereço: Rua Sintética, 100\nTítulo de eleitor: confirmar\nCônjuge e dependentes"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "3627a7b76eb70c6483f3bf2b230f72a9e51f51ed99ddb679eee8954014876513"
+   ]
+  },
+  {
+   "id": "certidao-nascimento-dependente/limpo",
+   "cenario": "certidao-nascimento-dependente",
+   "variante": "limpo",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2
+   ],
+   "limite": null,
+   "documento": "sint-certidao-nascimento-dependente-limpo",
+   "paginas": [
+    "Certidão de Nascimento\nRegistro civil das pessoas naturais\nNome: Criança Sintética\nFiliação: <cpf:71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118"
+   ]
+  },
+  {
+   "id": "certidao-nascimento-dependente/caixa",
+   "cenario": "certidao-nascimento-dependente",
+   "variante": "caixa",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2
+   ],
+   "limite": null,
+   "documento": "sint-certidao-nascimento-dependente-caixa",
+   "paginas": [
+    "certidao de nascimento - 2a via\nregistro civil das pessoas naturais\nnome: crianca sintetica\nfiliacao: <cpf:71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118"
+   ]
+  },
+  {
+   "id": "certidao-nascimento-dependente/capa",
+   "cenario": "certidao-nascimento-dependente",
+   "variante": "capa",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2
+   ],
+   "limite": null,
+   "documento": "sint-certidao-nascimento-dependente-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nCertidão\nde Nascimento\nRegistro civil das pessoas naturais\nNome: Criança Sintética\nFiliação: <cpf:71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "71dc93db98673d0f213c82bed4d89064e1bf7fbb009af295860f97acc6771118"
+   ]
+  },
+  {
+   "id": "acordo-de-alimentos/limpo",
+   "cenario": "acordo-de-alimentos",
+   "variante": "limpo",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-acordo-de-alimentos-limpo",
+   "paginas": [
+    "Acordo de alimentos homologado\nVara de família sintética\nAlimentante: <cpf:17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59>\nPensão mensal de 20% dos rendimentos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59"
+   ]
+  },
+  {
+   "id": "acordo-de-alimentos/caixa",
+   "cenario": "acordo-de-alimentos",
+   "variante": "caixa",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-acordo-de-alimentos-caixa",
+   "paginas": [
+    "sentenca - acao de alimentos\nvara de familia sintetica\nalimentante: <cpf:17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59>\npensao mensal de 20% dos rendimentos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59"
+   ]
+  },
+  {
+   "id": "acordo-de-alimentos/capa",
+   "cenario": "acordo-de-alimentos",
+   "variante": "capa",
+   "tipo": "TD-DOCUMENTO-DEPENDENTE",
+   "secoes": [
+    2,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-acordo-de-alimentos-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nAcordo de\nalimentos homologado\nVara de família sintética\nAlimentante: <cpf:17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59>\nPensão mensal de 20% dos rendimentos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "17aa8c6e1e3e90e87bd225fc23473ef84361d063c8a7f9915b91db7a4c432e59"
+   ]
+  },
+  {
+   "id": "informe-pj-salario/limpo",
+   "cenario": "informe-pj-salario",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    6,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-salario-limpo",
+   "paginas": [
+    "COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE\nAno-calendário de 2025\n1. Fonte pagadora pessoa jurídica\nNome empresarial: Lúmen Tecnologia Ltda. (sintética)\n2. Pessoa física beneficiária dos rendimentos\nCPF: <cpf:fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105>\n3. Rendimentos tributáveis, deduções e imposto sobre a renda retido na fonte\n01. Total dos rendimentos (inclusive férias)\n02. Contribuição previdenciária oficial\n03. Contribuição a entidades de previdência complementar\n05. Imposto sobre a renda retido na fonte"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": {
+     "decimal": "150000.0"
+    },
+    "imposto_retido": {
+     "decimal": "25000.0"
+    },
+    "decimo_terceiro": {
+     "decimal": "12000.0"
+    },
+    "irrf_decimo_terceiro": {
+     "decimal": "1800.0"
+    }
+   },
+   "membros": [
+    "fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105"
+   ]
+  },
+  {
+   "id": "informe-pj-salario/caixa",
+   "cenario": "informe-pj-salario",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    6,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-salario-caixa",
+   "paginas": [
+    "comprovante de rendimentos pagos e de imposto sobre a renda retido na fonte\nano-calendario de 2025\n1. fonte pagadora pessoa juridica\nnome empresarial: lumen tecnologia ltda. (sintetica)\n2. pessoa fisica beneficiaria dos rendimentos\ncpf: <cpf:fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105>\n3. rendimentos tributaveis, deducoes e imposto sobre a renda retido na fonte\n01. total dos rendimentos (inclusive ferias)\n02. contribuicao previdenciaria oficial\n03. contribuicao a entidades de previdencia complementar\n05. imposto sobre a renda retido na fonte"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": {
+     "decimal": "150000.0"
+    },
+    "imposto_retido": {
+     "decimal": "25000.0"
+    },
+    "decimo_terceiro": {
+     "decimal": "12000.0"
+    },
+    "irrf_decimo_terceiro": {
+     "decimal": "1800.0"
+    }
+   },
+   "membros": [
+    "fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105"
+   ]
+  },
+  {
+   "id": "informe-pj-salario/capa",
+   "cenario": "informe-pj-salario",
+   "variante": "capa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    6,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-salario-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nCOMPROVANTE DE RENDIMENTOS PAGOS E DE\nIMPOSTO SOBRE A RENDA RETIDO NA FONTE\nAno-calendário de 2025\n1. Fonte pagadora pessoa jurídica\nNome empresarial: Lúmen Tecnologia Ltda. (sintética)\n2. Pessoa física beneficiária dos rendimentos\nCPF: <cpf:fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105>\n3. Rendimentos tributáveis, deduções e imposto sobre a renda retido na fonte\n01. Total dos rendimentos (inclusive férias)\n02. Contribuição previdenciária oficial\n03. Contribuição a entidades de previdência complementar\n05. Imposto sobre a renda retido na fonte"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": {
+     "decimal": "150000.0"
+    },
+    "imposto_retido": {
+     "decimal": "25000.0"
+    },
+    "decimo_terceiro": {
+     "decimal": "12000.0"
+    },
+    "irrf_decimo_terceiro": {
+     "decimal": "1800.0"
+    }
+   },
+   "membros": [
+    "fdd58088063edf69be07203e1a2ccf9499f3e4fee5884a51900777e708760105"
+   ]
+  },
+  {
+   "id": "informe-pj-dividendos/limpo",
+   "cenario": "informe-pj-dividendos",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    5
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-dividendos-limpo",
+   "paginas": [
+    "COMPROVANTE DE RENDIMENTOS PAGOS E DE IMPOSTO SOBRE A RENDA RETIDO NA FONTE\nAno-calendário de 2025\nNome empresarial: Vértice Serviços Ltda. (sintética)\n4. Rendimentos isentos e não tributáveis\n05. Lucros e dividendos"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": 0,
+    "imposto_retido": 0,
+    "lucros_dividendos": {
+     "decimal": "80000.0"
+    }
+   },
+   "membros": [
+    "93a95f6b03a8c4e20aab854ed5f2f2e79391632d22f16f869ab43cb24125e0c9"
+   ]
+  },
+  {
+   "id": "informe-pj-dividendos/caixa",
+   "cenario": "informe-pj-dividendos",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    5
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-dividendos-caixa",
+   "paginas": [
+    "comprovante de rendimentos pagos e de imposto sobre a renda retido na fonte\nano-calendario de 2025\nnome empresarial: vertice servicos ltda. (sintetica)\n4. rendimentos isentos e nao tributaveis\n05. lucros e dividendos"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": 0,
+    "imposto_retido": 0,
+    "lucros_dividendos": {
+     "decimal": "80000.0"
+    }
+   },
+   "membros": [
+    "93a95f6b03a8c4e20aab854ed5f2f2e79391632d22f16f869ab43cb24125e0c9"
+   ]
+  },
+  {
+   "id": "informe-pj-dividendos/capa",
+   "cenario": "informe-pj-dividendos",
+   "variante": "capa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    5
+   ],
+   "limite": null,
+   "documento": "sint-informe-pj-dividendos-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nCOMPROVANTE DE RENDIMENTOS PAGOS E DE\nIMPOSTO SOBRE A RENDA RETIDO NA FONTE\nAno-calendário de 2025\nNome empresarial: Vértice Serviços Ltda. (sintética)\n4. Rendimentos isentos e não tributáveis\n05. Lucros e dividendos"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_tributaveis": 0,
+    "imposto_retido": 0,
+    "lucros_dividendos": {
+     "decimal": "80000.0"
+    }
+   },
+   "membros": [
+    "93a95f6b03a8c4e20aab854ed5f2f2e79391632d22f16f869ab43cb24125e0c9"
+   ]
+  },
+  {
+   "id": "informe-pj-em-revisao/limpo",
+   "cenario": "informe-pj-em-revisao",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": "extração em revisão: sem refino das seções por campo",
+   "documento": "sint-informe-pj-em-revisao-limpo",
+   "paginas": [
+    "Comprovante de Rendimentos Pagos e de Imposto sobre a Renda Retido na Fonte\nAno-calendário de 2025\nNome empresarial: Beta Participações Ltda. (sintética)\n3. Rendimentos tributáveis\n4. Rendimentos isentos\n5. Tributação exclusiva"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "revisao",
+   "campos": {},
+   "membros": [
+    "53b001091fe6e20f957e294e400608b293e7875852abac98a2c8bc1de347f41d"
+   ]
+  },
+  {
+   "id": "informe-pj-em-revisao/caixa",
+   "cenario": "informe-pj-em-revisao",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": "extração em revisão: sem refino das seções por campo",
+   "documento": "sint-informe-pj-em-revisao-caixa",
+   "paginas": [
+    "comprovante de rendimentos pagos e de imposto sobre a renda retido na fonte\nano-calendario de 2025\nnome empresarial: beta participacoes ltda. (sintetica)\n3. rendimentos tributaveis\n4. rendimentos isentos\n5. tributacao exclusiva"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "revisao",
+   "campos": {},
+   "membros": [
+    "53b001091fe6e20f957e294e400608b293e7875852abac98a2c8bc1de347f41d"
+   ]
+  },
+  {
+   "id": "informe-pj-em-revisao/capa",
+   "cenario": "informe-pj-em-revisao",
+   "variante": "capa",
+   "tipo": "TD-INFORME-RENDIMENTOS-PJ",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": "extração em revisão: sem refino das seções por campo",
+   "documento": "sint-informe-pj-em-revisao-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nComprovante de Rendimentos Pagos e de\nImposto sobre a Renda Retido na Fonte\nAno-calendário de 2025\nNome empresarial: Beta Participações Ltda. (sintética)\n3. Rendimentos tributáveis\n4. Rendimentos isentos\n5. Tributação exclusiva"
+   ],
+   "tipo_extraido": "TD-INFORME-RENDIMENTOS-PJ",
+   "extracao_status": "revisao",
+   "campos": {},
+   "membros": [
+    "53b001091fe6e20f957e294e400608b293e7875852abac98a2c8bc1de347f41d"
+   ]
+  },
+  {
+   "id": "relatorio-fontes-pagadoras/limpo",
+   "cenario": "relatorio-fontes-pagadoras",
+   "variante": "limpo",
+   "tipo": "TD-RELATORIO-FONTES-PAGADORAS",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-relatorio-fontes-pagadoras-limpo",
+   "paginas": [
+    "Relatório de fontes pagadoras - e-CAC\nContribuinte: <cpf:30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6>\nAno-calendário 2025\nFonte: Ômega Comércio Ltda. (sintética)\nRendimento e imposto retido declarados em DIRF/eSocial"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6"
+   ]
+  },
+  {
+   "id": "relatorio-fontes-pagadoras/caixa",
+   "cenario": "relatorio-fontes-pagadoras",
+   "variante": "caixa",
+   "tipo": "TD-RELATORIO-FONTES-PAGADORAS",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-relatorio-fontes-pagadoras-caixa",
+   "paginas": [
+    "rendimentos informados por fontes pagadoras\ncontribuinte: <cpf:30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6>\nano-calendario 2025\nfonte: omega comercio ltda. (sintetica)\nrendimento e imposto retido declarados em dirf/esocial"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6"
+   ]
+  },
+  {
+   "id": "relatorio-fontes-pagadoras/capa",
+   "cenario": "relatorio-fontes-pagadoras",
+   "variante": "capa",
+   "tipo": "TD-RELATORIO-FONTES-PAGADORAS",
+   "secoes": [
+    3,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-relatorio-fontes-pagadoras-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nRelatório de fontes\npagadoras - e-CAC\nContribuinte: <cpf:30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6>\nAno-calendário 2025\nFonte: Ômega Comércio Ltda. (sintética)\nRendimento e imposto retido declarados em DIRF/eSocial"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "30588c8fc9afa9696e12e35d2839687db97ecf52d10f6000a8330354247d73b6"
+   ]
+  },
+  {
+   "id": "informe-financeiro-completo/limpo",
+   "cenario": "informe-financeiro-completo",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    5,
+    6,
+    8,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-completo-limpo",
+   "paginas": [
+    "Informe de Rendimentos Financeiros\nBanco Sintético S.A.\nTitular: <cpf:da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7>\nAno-calendário 2025\nPoupança, CDB e LCI\nSaldos em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": {
+     "decimal": "1200.5"
+    },
+    "rendimentos_exclusivos": {
+     "decimal": "3400.0"
+    },
+    "irrf": {
+     "decimal": "510.0"
+    },
+    "saldo_total:anterior": {
+     "decimal": "50000.0"
+    },
+    "saldo_total:atual": {
+     "decimal": "61000.0"
+    }
+   },
+   "membros": [
+    "da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7"
+   ]
+  },
+  {
+   "id": "informe-financeiro-completo/caixa",
+   "cenario": "informe-financeiro-completo",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    5,
+    6,
+    8,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-completo-caixa",
+   "paginas": [
+    "informe anual de rendimentos de aplicacoes financeiras\nbanco sintetico s.a.\ntitular: <cpf:da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7>\nano-calendario 2025\npoupanca, cdb e lci\nsaldos em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": {
+     "decimal": "1200.5"
+    },
+    "rendimentos_exclusivos": {
+     "decimal": "3400.0"
+    },
+    "irrf": {
+     "decimal": "510.0"
+    },
+    "saldo_total:anterior": {
+     "decimal": "50000.0"
+    },
+    "saldo_total:atual": {
+     "decimal": "61000.0"
+    }
+   },
+   "membros": [
+    "da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7"
+   ]
+  },
+  {
+   "id": "informe-financeiro-completo/capa",
+   "cenario": "informe-financeiro-completo",
+   "variante": "capa",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    5,
+    6,
+    8,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-completo-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nInforme de\nRendimentos Financeiros\nBanco Sintético S.A.\nTitular: <cpf:da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7>\nAno-calendário 2025\nPoupança, CDB e LCI\nSaldos em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": {
+     "decimal": "1200.5"
+    },
+    "rendimentos_exclusivos": {
+     "decimal": "3400.0"
+    },
+    "irrf": {
+     "decimal": "510.0"
+    },
+    "saldo_total:anterior": {
+     "decimal": "50000.0"
+    },
+    "saldo_total:atual": {
+     "decimal": "61000.0"
+    }
+   },
+   "membros": [
+    "da50c1588a8b718e5df83f6166022bb902de55822cd568de8b8024bfb71930f7"
+   ]
+  },
+  {
+   "id": "informe-financeiro-so-saldo/limpo",
+   "cenario": "informe-financeiro-so-saldo",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-so-saldo-limpo",
+   "paginas": [
+    "Informe de Rendimentos Financeiros\nBanco Sintético S.A.\nTitular: <cpf:fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69>\nConta corrente sem rendimentos\nSaldo em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": 0,
+    "rendimentos_exclusivos": 0,
+    "irrf": 0,
+    "saldo:conta_corrente:atual": {
+     "decimal": "2300.0"
+    }
+   },
+   "membros": [
+    "fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69"
+   ]
+  },
+  {
+   "id": "informe-financeiro-so-saldo/caixa",
+   "cenario": "informe-financeiro-so-saldo",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-so-saldo-caixa",
+   "paginas": [
+    "informe de rendimentos financeiros\nbanco sintetico s.a.\ntitular: <cpf:fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69>\nconta corrente sem rendimentos\nsaldo em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": 0,
+    "rendimentos_exclusivos": 0,
+    "irrf": 0,
+    "saldo:conta_corrente:atual": {
+     "decimal": "2300.0"
+    }
+   },
+   "membros": [
+    "fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69"
+   ]
+  },
+  {
+   "id": "informe-financeiro-so-saldo/capa",
+   "cenario": "informe-financeiro-so-saldo",
+   "variante": "capa",
+   "tipo": "TD-INFORME-FINANCEIRO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-informe-financeiro-so-saldo-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nInforme de\nRendimentos Financeiros\nBanco Sintético S.A.\nTitular: <cpf:fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69>\nConta corrente sem rendimentos\nSaldo em 31/12"
+   ],
+   "tipo_extraido": "TD-INFORME-FINANCEIRO",
+   "extracao_status": "ok",
+   "campos": {
+    "rendimentos_isentos": 0,
+    "rendimentos_exclusivos": 0,
+    "irrf": 0,
+    "saldo:conta_corrente:atual": {
+     "decimal": "2300.0"
+    }
+   },
+   "membros": [
+    "fce98c8df01d9b0c7efa86fb79623fb0299b058678174f7ed3d01f0df3511c69"
+   ]
+  },
+  {
+   "id": "extrato-bancario/limpo",
+   "cenario": "extrato-bancario",
+   "variante": "limpo",
+   "tipo": "TD-EXTRATO-BANCARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-extrato-bancario-limpo",
+   "paginas": [
+    "Extrato de conta corrente\nAgência 0001 Conta 12345-6\nTitular: <cpf:4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80>\nSaldo em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80"
+   ]
+  },
+  {
+   "id": "extrato-bancario/caixa",
+   "cenario": "extrato-bancario",
+   "variante": "caixa",
+   "tipo": "TD-EXTRATO-BANCARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-extrato-bancario-caixa",
+   "paginas": [
+    "extrato de conta poupanca\nagencia 0001 conta 12345-6\ntitular: <cpf:4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80>\nsaldo em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80"
+   ]
+  },
+  {
+   "id": "extrato-bancario/capa",
+   "cenario": "extrato-bancario",
+   "variante": "capa",
+   "tipo": "TD-EXTRATO-BANCARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-extrato-bancario-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nExtrato de\nconta corrente\nAgência 0001 Conta 12345-6\nTitular: <cpf:4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80>\nSaldo em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4a5f8cb88f875d7612fcc2c4613d33f66242dda8a38be61c25d474c7142ace80"
+   ]
+  },
+  {
+   "id": "posicao-custodia/limpo",
+   "cenario": "posicao-custodia",
+   "variante": "limpo",
+   "tipo": "TD-POSICAO-CUSTODIA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-posicao-custodia-limpo",
+   "paginas": [
+    "Posição de custódia em 31/12\nCorretora Sintética S.A.\nInvestidor: <cpf:2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488>\nAtivo Quantidade Custo médio"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488"
+   ]
+  },
+  {
+   "id": "posicao-custodia/caixa",
+   "cenario": "posicao-custodia",
+   "variante": "caixa",
+   "tipo": "TD-POSICAO-CUSTODIA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-posicao-custodia-caixa",
+   "paginas": [
+    "extrato de custodia - b3\ncorretora sintetica s.a.\ninvestidor: <cpf:2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488>\nativo quantidade custo medio"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488"
+   ]
+  },
+  {
+   "id": "posicao-custodia/capa",
+   "cenario": "posicao-custodia",
+   "variante": "capa",
+   "tipo": "TD-POSICAO-CUSTODIA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-posicao-custodia-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nPosição de\ncustódia em 31/12\nCorretora Sintética S.A.\nInvestidor: <cpf:2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488>\nAtivo Quantidade Custo médio"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2327d660bc6802417e979848b899674e0bfdd545e932318d9880323dec44a488"
+   ]
+  },
+  {
+   "id": "balanco-participacao/limpo",
+   "cenario": "balanco-participacao",
+   "variante": "limpo",
+   "tipo": "TD-BALANCO-PARTICIPACAO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-balanco-participacao-limpo",
+   "paginas": [
+    "Balanço patrimonial em 31/12\nLúmen Tecnologia Ltda. (sintética)\nCapital social\nPatrimônio líquido\nParticipação do sócio <cpf:cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649"
+   ]
+  },
+  {
+   "id": "balanco-participacao/caixa",
+   "cenario": "balanco-participacao",
+   "variante": "caixa",
+   "tipo": "TD-BALANCO-PARTICIPACAO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-balanco-participacao-caixa",
+   "paginas": [
+    "demonstracoes contabeis do exercicio\nlumen tecnologia ltda. (sintetica)\ncapital social\npatrimonio liquido\nparticipacao do socio <cpf:cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649"
+   ]
+  },
+  {
+   "id": "balanco-participacao/capa",
+   "cenario": "balanco-participacao",
+   "variante": "capa",
+   "tipo": "TD-BALANCO-PARTICIPACAO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-balanco-participacao-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nBalanço patrimonial\nem 31/12\nLúmen Tecnologia Ltda. (sintética)\nCapital social\nPatrimônio líquido\nParticipação do sócio <cpf:cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "cac3da71ed7dfed0e1be78ba2167f56646686ef71ccf599b30279755d646c649"
+   ]
+  },
+  {
+   "id": "alteracao-contratual/limpo",
+   "cenario": "alteracao-contratual",
+   "variante": "limpo",
+   "tipo": "TD-ATO-SOCIETARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-alteracao-contratual-limpo",
+   "paginas": [
+    "3ª Alteração Contratual\nVértice Serviços Ltda. (sintética)\nSócio: <cpf:c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7>\nAumento do capital social\nQuotas cedidas"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7"
+   ]
+  },
+  {
+   "id": "alteracao-contratual/caixa",
+   "cenario": "alteracao-contratual",
+   "variante": "caixa",
+   "tipo": "TD-ATO-SOCIETARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-alteracao-contratual-caixa",
+   "paginas": [
+    "instrumento particular de cessao de quotas\nvertice servicos ltda. (sintetica)\nsocio: <cpf:c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7>\naumento do capital social\nquotas cedidas"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7"
+   ]
+  },
+  {
+   "id": "alteracao-contratual/capa",
+   "cenario": "alteracao-contratual",
+   "variante": "capa",
+   "tipo": "TD-ATO-SOCIETARIO",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-alteracao-contratual-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\n3ª\nAlteração Contratual\nVértice Serviços Ltda. (sintética)\nSócio: <cpf:c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7>\nAumento do capital social\nQuotas cedidas"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c5e70d173c03a4c8e293b8028f9f339adbe234d4f12e3145d4f5f7ba22395db7"
+   ]
+  },
+  {
+   "id": "ata-lucros/limpo",
+   "cenario": "ata-lucros",
+   "variante": "limpo",
+   "tipo": "TD-ATA-APROVACAO-LUCROS",
+   "secoes": [
+    5,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-ata-lucros-limpo",
+   "paginas": [
+    "Ata de reunião de sócios para aprovação de distribuição de lucros\nBeta Participações Ltda. (sintética)\nLucros apurados até 2025\nSócio: <cpf:d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6>\nForma de pagamento parcelada"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6"
+   ]
+  },
+  {
+   "id": "ata-lucros/caixa",
+   "cenario": "ata-lucros",
+   "variante": "caixa",
+   "tipo": "TD-ATA-APROVACAO-LUCROS",
+   "secoes": [
+    5,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-ata-lucros-caixa",
+   "paginas": [
+    "ata de assembleia - distribuicao de lucros\nbeta participacoes ltda. (sintetica)\nlucros apurados ate 2025\nsocio: <cpf:d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6>\nforma de pagamento parcelada"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6"
+   ]
+  },
+  {
+   "id": "ata-lucros/capa",
+   "cenario": "ata-lucros",
+   "variante": "capa",
+   "tipo": "TD-ATA-APROVACAO-LUCROS",
+   "secoes": [
+    5,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-ata-lucros-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nAta de reunião de sócios\npara aprovação de distribuição de lucros\nBeta Participações Ltda. (sintética)\nLucros apurados até 2025\nSócio: <cpf:d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6>\nForma de pagamento parcelada"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "d700629ebdbcde13cccc1b50505bb475c7050f53d9d960b17bf99dc6f12771c6"
+   ]
+  },
+  {
+   "id": "escritura-venda/limpo",
+   "cenario": "escritura-venda",
+   "variante": "limpo",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-escritura-venda-limpo",
+   "paginas": [
+    "Escritura pública de venda e compra\nTabelionato de notas sintético\nOutorgante vendedor: <cpf:46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e>\nImóvel: apartamento sintético\nValor da venda"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e"
+   ]
+  },
+  {
+   "id": "escritura-venda/caixa",
+   "cenario": "escritura-venda",
+   "variante": "caixa",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-escritura-venda-caixa",
+   "paginas": [
+    "escritura de compra e venda\ntabelionato de notas sintetico\noutorgante vendedor: <cpf:46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e>\nimovel: apartamento sintetico\nvalor da venda"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e"
+   ]
+  },
+  {
+   "id": "escritura-venda/capa",
+   "cenario": "escritura-venda",
+   "variante": "capa",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-escritura-venda-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nEscritura pública de\nvenda e compra\nTabelionato de notas sintético\nOutorgante vendedor: <cpf:46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e>\nImóvel: apartamento sintético\nValor da venda"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "46aab53a7b581adec8a7077960352f7aae1b5e4fb6658c01ba617337bca8f63e"
+   ]
+  },
+  {
+   "id": "matricula/limpo",
+   "cenario": "matricula",
+   "variante": "limpo",
+   "tipo": "TD-MATRICULA",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-matricula-limpo",
+   "paginas": [
+    "Certidão de inteiro teor da matrícula\nMatrícula nº 12.345\nProprietário: <cpf:38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c>\nRegistro anterior"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c"
+   ]
+  },
+  {
+   "id": "matricula/caixa",
+   "cenario": "matricula",
+   "variante": "caixa",
+   "tipo": "TD-MATRICULA",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-matricula-caixa",
+   "paginas": [
+    "oficial de registro de imoveis - certidao\nmatricula no 12.345\nproprietario: <cpf:38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c>\nregistro anterior"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c"
+   ]
+  },
+  {
+   "id": "matricula/capa",
+   "cenario": "matricula",
+   "variante": "capa",
+   "tipo": "TD-MATRICULA",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-matricula-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nCertidão de inteiro\nteor da matrícula\nMatrícula nº 12.345\nProprietário: <cpf:38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c>\nRegistro anterior"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "38907d8a1d7a067139b1277f78c7ea5c77486732ab5abef7a1531a807966f90c"
+   ]
+  },
+  {
+   "id": "iptu/limpo",
+   "cenario": "iptu",
+   "variante": "limpo",
+   "tipo": "TD-IPTU",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-iptu-limpo",
+   "paginas": [
+    "Carnê do IPTU 2025\nInscrição imobiliária 000.111.222\nContribuinte: <cpf:74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164>\nEndereço do imóvel"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164"
+   ]
+  },
+  {
+   "id": "iptu/caixa",
+   "cenario": "iptu",
+   "variante": "caixa",
+   "tipo": "TD-IPTU",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-iptu-caixa",
+   "paginas": [
+    "imposto predial e territorial urbano - certidao de dados cadastrais\ninscricao imobiliaria 000.111.222\ncontribuinte: <cpf:74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164>\nendereco do imovel"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164"
+   ]
+  },
+  {
+   "id": "iptu/capa",
+   "cenario": "iptu",
+   "variante": "capa",
+   "tipo": "TD-IPTU",
+   "secoes": [
+    11
+   ],
+   "limite": null,
+   "documento": "sint-iptu-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nCarnê do\nIPTU 2025\nInscrição imobiliária 000.111.222\nContribuinte: <cpf:74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164>\nEndereço do imóvel"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "74eaee6f94dec7c72d2ff0f0c068daf9d56a7de02ca9c94328351ceceb392164"
+   ]
+  },
+  {
+   "id": "contrato-mutuo/limpo",
+   "cenario": "contrato-mutuo",
+   "variante": "limpo",
+   "tipo": "TD-CONTRATO-MUTUO",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o mutuante (crédito, seção 11), não o mutuário",
+   "documento": "sint-contrato-mutuo-limpo",
+   "paginas": [
+    "Contrato particular de mútuo\nMutuante: <cpf:bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98>\nMutuária: Beta Participações Ltda. (sintética)\nValor emprestado e prazo"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98"
+   ]
+  },
+  {
+   "id": "contrato-mutuo/caixa",
+   "cenario": "contrato-mutuo",
+   "variante": "caixa",
+   "tipo": "TD-CONTRATO-MUTUO",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o mutuante (crédito, seção 11), não o mutuário",
+   "documento": "sint-contrato-mutuo-caixa",
+   "paginas": [
+    "instrumento particular de mutuo\nmutuante: <cpf:bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98>\nmutuaria: beta participacoes ltda. (sintetica)\nvalor emprestado e prazo"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98"
+   ]
+  },
+  {
+   "id": "contrato-mutuo/capa",
+   "cenario": "contrato-mutuo",
+   "variante": "capa",
+   "tipo": "TD-CONTRATO-MUTUO",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o mutuante (crédito, seção 11), não o mutuário",
+   "documento": "sint-contrato-mutuo-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nContrato particular\nde mútuo\nMutuante: <cpf:bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98>\nMutuária: Beta Participações Ltda. (sintética)\nValor emprestado e prazo"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "bf75504a41de0931d7da49e42b3e265192afc554ce7ade4d6766f3a20b4d2d98"
+   ]
+  },
+  {
+   "id": "contrato-financiamento/limpo",
+   "cenario": "contrato-financiamento",
+   "variante": "limpo",
+   "tipo": "TD-CONTRATO-FINANCIAMENTO",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-contrato-financiamento-limpo",
+   "paginas": [
+    "Contrato de financiamento imobiliário\nCredor: Banco Sintético S.A.\nDevedor: <cpf:de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb>\nValor contratado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb"
+   ]
+  },
+  {
+   "id": "contrato-financiamento/caixa",
+   "cenario": "contrato-financiamento",
+   "variante": "caixa",
+   "tipo": "TD-CONTRATO-FINANCIAMENTO",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-contrato-financiamento-caixa",
+   "paginas": [
+    "cedula de credito bancario\ncredor: banco sintetico s.a.\ndevedor: <cpf:de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb>\nvalor contratado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb"
+   ]
+  },
+  {
+   "id": "contrato-financiamento/capa",
+   "cenario": "contrato-financiamento",
+   "variante": "capa",
+   "tipo": "TD-CONTRATO-FINANCIAMENTO",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-contrato-financiamento-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nContrato de\nfinanciamento imobiliário\nCredor: Banco Sintético S.A.\nDevedor: <cpf:de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb>\nValor contratado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "de4ef0f09f93186b405d2318b1c1003c9458dca27966d0253eb5b279e33725fb"
+   ]
+  },
+  {
+   "id": "extrato-divida/limpo",
+   "cenario": "extrato-divida",
+   "variante": "limpo",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-divida-limpo",
+   "paginas": [
+    "Extrato do financiamento\nCredor: Banco Sintético S.A.\nDevedor: <cpf:0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab>\nSaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab"
+   ]
+  },
+  {
+   "id": "extrato-divida/caixa",
+   "cenario": "extrato-divida",
+   "variante": "caixa",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-divida-caixa",
+   "paginas": [
+    "declaracao de saldo devedor\ncredor: banco sintetico s.a.\ndevedor: <cpf:0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab>\nsaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab"
+   ]
+  },
+  {
+   "id": "extrato-divida/capa",
+   "cenario": "extrato-divida",
+   "variante": "capa",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-divida-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nExtrato\ndo financiamento\nCredor: Banco Sintético S.A.\nDevedor: <cpf:0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab>\nSaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "0bb44ce45eedca98d7267bf6fc4d179ba9a8efd60f9e05569fc38b2bcf700dab"
+   ]
+  },
+  {
+   "id": "extrato-exterior/limpo",
+   "cenario": "extrato-exterior",
+   "variante": "limpo",
+   "tipo": "TD-EXTRATO-EXTERIOR",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": "uso parcial: aplicação financeira (Lei 14.754, seção 7), sem rendimento da seção 4",
+   "documento": "sint-extrato-exterior-limpo",
+   "paginas": [
+    "Annual account statement\nSintetic Bank Ltd.\nAccount holder: <cpf:074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a>\nCurrency: USD\nDividends and interest"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a"
+   ]
+  },
+  {
+   "id": "extrato-exterior/caixa",
+   "cenario": "extrato-exterior",
+   "variante": "caixa",
+   "tipo": "TD-EXTRATO-EXTERIOR",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": "uso parcial: aplicação financeira (Lei 14.754, seção 7), sem rendimento da seção 4",
+   "documento": "sint-extrato-exterior-caixa",
+   "paginas": [
+    "brokerage statement - december 2025\nsintetic bank ltd.\naccount holder: <cpf:074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a>\ncurrency: usd\ndividends and interest"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a"
+   ]
+  },
+  {
+   "id": "extrato-exterior/capa",
+   "cenario": "extrato-exterior",
+   "variante": "capa",
+   "tipo": "TD-EXTRATO-EXTERIOR",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": "uso parcial: aplicação financeira (Lei 14.754, seção 7), sem rendimento da seção 4",
+   "documento": "sint-extrato-exterior-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nAnnual\naccount statement\nSintetic Bank Ltd.\nAccount holder: <cpf:074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a>\nCurrency: USD\nDividends and interest"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "074e633c5763608b5684cab2f7be1d04d2dcf9348a5317ceed97fb27fea5205a"
+   ]
+  },
+  {
+   "id": "demonstracoes-controlada/limpo",
+   "cenario": "demonstracoes-controlada",
+   "variante": "limpo",
+   "tipo": "TD-DEMONSTRACOES-CONTROLADA",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-demonstracoes-controlada-limpo",
+   "paginas": [
+    "Financial statements - 2025\nSintetic Holdings Ltd.\nCountry: KY\nNet income for the year\nShareholder: <cpf:98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b"
+   ]
+  },
+  {
+   "id": "demonstracoes-controlada/caixa",
+   "cenario": "demonstracoes-controlada",
+   "variante": "caixa",
+   "tipo": "TD-DEMONSTRACOES-CONTROLADA",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-demonstracoes-controlada-caixa",
+   "paginas": [
+    "demonstracoes financeiras da entidade controlada no exterior\nsintetic holdings ltd.\ncountry: ky\nnet income for the year\nshareholder: <cpf:98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b"
+   ]
+  },
+  {
+   "id": "demonstracoes-controlada/capa",
+   "cenario": "demonstracoes-controlada",
+   "variante": "capa",
+   "tipo": "TD-DEMONSTRACOES-CONTROLADA",
+   "secoes": [
+    7,
+    11
+   ],
+   "limite": null,
+   "documento": "sint-demonstracoes-controlada-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nFinancial statements\n- 2025\nSintetic Holdings Ltd.\nCountry: KY\nNet income for the year\nShareholder: <cpf:98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "98f51ebb5c9b8bd8c6f8aac5cb7367a089c8ee61c4642d60366b21051046470b"
+   ]
+  },
+  {
+   "id": "relacao-darfs/limpo",
+   "cenario": "relacao-darfs",
+   "variante": "limpo",
+   "tipo": "TD-RELACAO-DARFS",
+   "secoes": [
+    8,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-relacao-darfs-limpo",
+   "paginas": [
+    "Consulta de pagamentos - e-CAC\nContribuinte: <cpf:f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0>\nCódigo 0190 - carnê-leão\nCódigo 4600 - ganho de capital\nCódigo 6015 - renda variável"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0"
+   ]
+  },
+  {
+   "id": "relacao-darfs/caixa",
+   "cenario": "relacao-darfs",
+   "variante": "caixa",
+   "tipo": "TD-RELACAO-DARFS",
+   "secoes": [
+    8,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-relacao-darfs-caixa",
+   "paginas": [
+    "relacao de darfs pagos no ano\ncontribuinte: <cpf:f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0>\ncodigo 0190 - carne-leao\ncodigo 4600 - ganho de capital\ncodigo 6015 - renda variavel"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0"
+   ]
+  },
+  {
+   "id": "relacao-darfs/capa",
+   "cenario": "relacao-darfs",
+   "variante": "capa",
+   "tipo": "TD-RELACAO-DARFS",
+   "secoes": [
+    8,
+    13
+   ],
+   "limite": null,
+   "documento": "sint-relacao-darfs-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nConsulta de\npagamentos - e-CAC\nContribuinte: <cpf:f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0>\nCódigo 0190 - carnê-leão\nCódigo 4600 - ganho de capital\nCódigo 6015 - renda variável"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "f728a0bb9beeb015b1aae1284f2c4d37d4433fe3435b473b818cae2f9992d3e0"
+   ]
+  },
+  {
+   "id": "darf-carne-leao/limpo",
+   "cenario": "darf-carne-leao",
+   "variante": "limpo",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8
+   ],
+   "limite": null,
+   "documento": "sint-darf-carne-leao-limpo",
+   "paginas": [
+    "DARF\nDocumento de Arrecadação de Receitas Federais\n02 Período de apuração 31/03/2025\n03 CPF <cpf:cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20>\n04 Código da receita 0190\n07 Valor do principal"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-03-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-04-30"
+    }
+   },
+   "membros": [
+    "cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20"
+   ]
+  },
+  {
+   "id": "darf-carne-leao/caixa",
+   "cenario": "darf-carne-leao",
+   "variante": "caixa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8
+   ],
+   "limite": null,
+   "documento": "sint-darf-carne-leao-caixa",
+   "paginas": [
+    "comprovante de arrecadacao - darf\n02 periodo de apuracao 31/03/2025\n03 cpf <cpf:cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20>\n04 codigo da receita 0190\n07 valor do principal"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-03-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-04-30"
+    }
+   },
+   "membros": [
+    "cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20"
+   ]
+  },
+  {
+   "id": "darf-carne-leao/capa",
+   "cenario": "darf-carne-leao",
+   "variante": "capa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8
+   ],
+   "limite": null,
+   "documento": "sint-darf-carne-leao-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDARF Documento de\nArrecadação de Receitas Federais\n02 Período de apuração 31/03/2025\n03 CPF <cpf:cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20>\n04 Código da receita 0190\n07 Valor do principal"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-03-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-04-30"
+    }
+   },
+   "membros": [
+    "cb8255d75be03755bde3cda33f8d291a116c0c78609ae92b30258873d4bf5b20"
+   ]
+  },
+  {
+   "id": "darf-ganho-capital/limpo",
+   "cenario": "darf-ganho-capital",
+   "variante": "limpo",
+   "tipo": "TD-DARF",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-darf-ganho-capital-limpo",
+   "paginas": [
+    "DOCUMENTO DE ARRECADAÇÃO DE RECEITAS FEDERAIS\n02 Período de apuração 31/05/2025\n03 CPF <cpf:803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad>\n04 Código da receita 4600"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "4600",
+    "periodo_apuracao": {
+     "data": "2025-05-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-06-30"
+    }
+   },
+   "membros": [
+    "803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad"
+   ]
+  },
+  {
+   "id": "darf-ganho-capital/caixa",
+   "cenario": "darf-ganho-capital",
+   "variante": "caixa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-darf-ganho-capital-caixa",
+   "paginas": [
+    "documento de arrecadacao de receitas federais\n02 periodo de apuracao 31/05/2025\n03 cpf <cpf:803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad>\n04 codigo da receita 4600"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "4600",
+    "periodo_apuracao": {
+     "data": "2025-05-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-06-30"
+    }
+   },
+   "membros": [
+    "803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad"
+   ]
+  },
+  {
+   "id": "darf-ganho-capital/capa",
+   "cenario": "darf-ganho-capital",
+   "variante": "capa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-darf-ganho-capital-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDOCUMENTO DE ARRECADAÇÃO\nDE RECEITAS FEDERAIS\n02 Período de apuração 31/05/2025\n03 CPF <cpf:803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad>\n04 Código da receita 4600"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "4600",
+    "periodo_apuracao": {
+     "data": "2025-05-31"
+    },
+    "data_arrecadacao": {
+     "data": "2025-06-30"
+    }
+   },
+   "membros": [
+    "803236ad56b75895c519b0b158a6f99dc3ea5a52c1c6c37a03fd6254f3b98aad"
+   ]
+  },
+  {
+   "id": "darf-dezembro-pago-em-janeiro/limpo",
+   "cenario": "darf-dezembro-pago-em-janeiro",
+   "variante": "limpo",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-darf-dezembro-pago-em-janeiro-limpo",
+   "paginas": [
+    "Documento de Arrecadação de Receitas Federais\n02 Período de apuração 31/12/2025\n03 CPF <cpf:335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c>\n04 Código da receita 0190\nData de arrecadação 29/01/2026"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-12-31"
+    },
+    "data_arrecadacao": {
+     "data": "2026-01-29"
+    }
+   },
+   "membros": [
+    "335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c"
+   ]
+  },
+  {
+   "id": "darf-dezembro-pago-em-janeiro/caixa",
+   "cenario": "darf-dezembro-pago-em-janeiro",
+   "variante": "caixa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-darf-dezembro-pago-em-janeiro-caixa",
+   "paginas": [
+    "documento de arrecadacao de receitas federais\n02 periodo de apuracao 31/12/2025\n03 cpf <cpf:335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c>\n04 codigo da receita 0190\ndata de arrecadacao 29/01/2026"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-12-31"
+    },
+    "data_arrecadacao": {
+     "data": "2026-01-29"
+    }
+   },
+   "membros": [
+    "335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c"
+   ]
+  },
+  {
+   "id": "darf-dezembro-pago-em-janeiro/capa",
+   "cenario": "darf-dezembro-pago-em-janeiro",
+   "variante": "capa",
+   "tipo": "TD-DARF",
+   "secoes": [
+    8,
+    12
+   ],
+   "limite": null,
+   "documento": "sint-darf-dezembro-pago-em-janeiro-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDocumento de Arrecadação\nde Receitas Federais\n02 Período de apuração 31/12/2025\n03 CPF <cpf:335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c>\n04 Código da receita 0190\nData de arrecadação 29/01/2026"
+   ],
+   "tipo_extraido": "TD-DARF",
+   "extracao_status": "ok",
+   "campos": {
+    "codigo_receita": "0190",
+    "periodo_apuracao": {
+     "data": "2025-12-31"
+    },
+    "data_arrecadacao": {
+     "data": "2026-01-29"
+    }
+   },
+   "membros": [
+    "335993a14c54c46ab06b7b829c5bdfd2857d87c2efd1748477d33b8715e75f8c"
+   ]
+  },
+  {
+   "id": "carne-leao/limpo",
+   "cenario": "carne-leao",
+   "variante": "limpo",
+   "tipo": "TD-COMPROVANTE-CARNE-LEAO",
+   "secoes": [
+    4,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-carne-leao-limpo",
+   "paginas": [
+    "Demonstrativo de apuração do carnê-leão\nContribuinte: <cpf:4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d>\nRendimentos de pessoa física e do exterior\nImposto devido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d"
+   ]
+  },
+  {
+   "id": "carne-leao/caixa",
+   "cenario": "carne-leao",
+   "variante": "caixa",
+   "tipo": "TD-COMPROVANTE-CARNE-LEAO",
+   "secoes": [
+    4,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-carne-leao-caixa",
+   "paginas": [
+    "carne-leao: recolhimento mensal obrigatorio\ncontribuinte: <cpf:4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d>\nrendimentos de pessoa fisica e do exterior\nimposto devido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d"
+   ]
+  },
+  {
+   "id": "carne-leao/capa",
+   "cenario": "carne-leao",
+   "variante": "capa",
+   "tipo": "TD-COMPROVANTE-CARNE-LEAO",
+   "secoes": [
+    4,
+    8
+   ],
+   "limite": null,
+   "documento": "sint-carne-leao-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDemonstrativo de\napuração do carnê-leão\nContribuinte: <cpf:4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d>\nRendimentos de pessoa física e do exterior\nImposto devido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "4447f3978faf8f1f6fbfb71ad7865df34dce70d9f3a5c9c833523c55ffd56a1d"
+   ]
+  },
+  {
+   "id": "informe-alugueis/limpo",
+   "cenario": "informe-alugueis",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-ALUGUEIS",
+   "secoes": [
+    4
+   ],
+   "limite": "uso parcial: o titular é locador com locatários pessoas físicas",
+   "documento": "sint-informe-alugueis-limpo",
+   "paginas": [
+    "Informe anual de aluguéis\nImobiliária Sintética Ltda.\nLocador: <cpf:43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210>\nAluguéis recebidos e taxa de administração"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210"
+   ]
+  },
+  {
+   "id": "informe-alugueis/caixa",
+   "cenario": "informe-alugueis",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-ALUGUEIS",
+   "secoes": [
+    4
+   ],
+   "limite": "uso parcial: o titular é locador com locatários pessoas físicas",
+   "documento": "sint-informe-alugueis-caixa",
+   "paginas": [
+    "demonstrativo de rendimentos de locacao\nimobiliaria sintetica ltda.\nlocador: <cpf:43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210>\nalugueis recebidos e taxa de administracao"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210"
+   ]
+  },
+  {
+   "id": "informe-alugueis/capa",
+   "cenario": "informe-alugueis",
+   "variante": "capa",
+   "tipo": "TD-INFORME-ALUGUEIS",
+   "secoes": [
+    4
+   ],
+   "limite": "uso parcial: o titular é locador com locatários pessoas físicas",
+   "documento": "sint-informe-alugueis-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nInforme anual\nde aluguéis\nImobiliária Sintética Ltda.\nLocador: <cpf:43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210>\nAluguéis recebidos e taxa de administração"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "43a572a71f3564f3ba4de672d633b491460c30b2a69b4d24a8e515fe25a88210"
+   ]
+  },
+  {
+   "id": "recibo-medico/limpo",
+   "cenario": "recibo-medico",
+   "variante": "limpo",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-medico-limpo",
+   "paginas": [
+    "Recibo de consulta médica\nRecebi de <cpf:600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb>\nPaciente: dependente\nValor R$ 450,00"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "saude",
+    "valor": {
+     "decimal": "450.0"
+    }
+   },
+   "membros": [
+    "600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb"
+   ]
+  },
+  {
+   "id": "recibo-medico/caixa",
+   "cenario": "recibo-medico",
+   "variante": "caixa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-medico-caixa",
+   "paginas": [
+    "recibo - honorarios medicos\nrecebi de <cpf:600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb>\npaciente: dependente\nvalor r$ 450,00"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "saude",
+    "valor": {
+     "decimal": "450.0"
+    }
+   },
+   "membros": [
+    "600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb"
+   ]
+  },
+  {
+   "id": "recibo-medico/capa",
+   "cenario": "recibo-medico",
+   "variante": "capa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-medico-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nRecibo de\nconsulta médica\nRecebi de <cpf:600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb>\nPaciente: dependente\nValor R$ 450,00"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "saude",
+    "valor": {
+     "decimal": "450.0"
+    }
+   },
+   "membros": [
+    "600cfdc6323fd7851803bd100c3b7f77adf2a1e7eff3b36663dc076911855efb"
+   ]
+  },
+  {
+   "id": "recibo-escola/limpo",
+   "cenario": "recibo-escola",
+   "variante": "limpo",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-escola-limpo",
+   "paginas": [
+    "Declaração de pagamento de mensalidades escolares\nEscola Sintética\nResponsável financeiro: <cpf:cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4>\nAno letivo 2025"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "instrucao",
+    "valor": {
+     "decimal": "24000.0"
+    }
+   },
+   "membros": [
+    "cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4"
+   ]
+  },
+  {
+   "id": "recibo-escola/caixa",
+   "cenario": "recibo-escola",
+   "variante": "caixa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-escola-caixa",
+   "paginas": [
+    "recibo de mensalidade escolar\nescola sintetica\nresponsavel financeiro: <cpf:cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4>\nano letivo 2025"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "instrucao",
+    "valor": {
+     "decimal": "24000.0"
+    }
+   },
+   "membros": [
+    "cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4"
+   ]
+  },
+  {
+   "id": "recibo-escola/capa",
+   "cenario": "recibo-escola",
+   "variante": "capa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-recibo-escola-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDeclaração de pagamento\nde mensalidades escolares\nEscola Sintética\nResponsável financeiro: <cpf:cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4>\nAno letivo 2025"
+   ],
+   "tipo_extraido": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "extracao_status": "ok",
+   "campos": {
+    "natureza": "instrucao",
+    "valor": {
+     "decimal": "24000.0"
+    }
+   },
+   "membros": [
+    "cf9384d126bf95b62d747eeffb87ae33c0901a2f19d0d26287b1fe3b90e64ab4"
+   ]
+  },
+  {
+   "id": "relacao-mensalidades/limpo",
+   "cenario": "relacao-mensalidades",
+   "variante": "limpo",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-relacao-mensalidades-limpo",
+   "paginas": [
+    "Relação de pagamentos de mensalidades escolares\nEscola Sintética\nResponsável financeiro: <cpf:1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2>\nJaneiro a dezembro de 2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2"
+   ]
+  },
+  {
+   "id": "relacao-mensalidades/caixa",
+   "cenario": "relacao-mensalidades",
+   "variante": "caixa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-relacao-mensalidades-caixa",
+   "paginas": [
+    "demonstrativo de pagamentos educacionais\nescola sintetica\nresponsavel financeiro: <cpf:1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2>\njaneiro a dezembro de 2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2"
+   ]
+  },
+  {
+   "id": "relacao-mensalidades/capa",
+   "cenario": "relacao-mensalidades",
+   "variante": "capa",
+   "tipo": "TD-RECIBO-DESPESA-DEDUTIVEL",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-relacao-mensalidades-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nRelação de pagamentos\nde mensalidades escolares\nEscola Sintética\nResponsável financeiro: <cpf:1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2>\nJaneiro a dezembro de 2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "1dd770d43554249a6112d020dc507ae8ad351c41daa708caf2b5320483078cf2"
+   ]
+  },
+  {
+   "id": "extrato-conta-emprestimo/limpo",
+   "cenario": "extrato-conta-emprestimo",
+   "variante": "limpo",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-conta-emprestimo-limpo",
+   "paginas": [
+    "Extrato de conta de empréstimo\nBanco Sintético S.A.\nContratante: <cpf:531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe>\nSaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe"
+   ]
+  },
+  {
+   "id": "extrato-conta-emprestimo/caixa",
+   "cenario": "extrato-conta-emprestimo",
+   "variante": "caixa",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-conta-emprestimo-caixa",
+   "paginas": [
+    "extrato do emprestimo pessoal\nbanco sintetico s.a.\ncontratante: <cpf:531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe>\nsaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe"
+   ]
+  },
+  {
+   "id": "extrato-conta-emprestimo/capa",
+   "cenario": "extrato-conta-emprestimo",
+   "variante": "capa",
+   "tipo": "TD-EXTRATO-DIVIDA",
+   "secoes": [
+    12
+   ],
+   "limite": null,
+   "documento": "sint-extrato-conta-emprestimo-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nExtrato de\nconta de empréstimo\nBanco Sintético S.A.\nContratante: <cpf:531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe>\nSaldo devedor em 31/12/2025"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "531c0e0ccc4b925ed9eceaac45c5d895ed7b95a9a677dca2bde03254d36445fe"
+   ]
+  },
+  {
+   "id": "informe-plano-saude/limpo",
+   "cenario": "informe-plano-saude",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-PLANO-SAUDE",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-plano-saude-limpo",
+   "paginas": [
+    "Informe anual para imposto de renda - plano de saúde\nOperadora Sintética de Saúde S.A.\nTitular: <cpf:6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417>\nValores pagos por beneficiário\nReembolsos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417"
+   ]
+  },
+  {
+   "id": "informe-plano-saude/caixa",
+   "cenario": "informe-plano-saude",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-PLANO-SAUDE",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-plano-saude-caixa",
+   "paginas": [
+    "demonstrativo de pagamentos a operadora de planos de saude\noperadora sintetica de saude s.a.\ntitular: <cpf:6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417>\nvalores pagos por beneficiario\nreembolsos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417"
+   ]
+  },
+  {
+   "id": "informe-plano-saude/capa",
+   "cenario": "informe-plano-saude",
+   "variante": "capa",
+   "tipo": "TD-INFORME-PLANO-SAUDE",
+   "secoes": [
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-plano-saude-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nInforme anual para imposto de\nrenda - plano de saúde\nOperadora Sintética de Saúde S.A.\nTitular: <cpf:6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417>\nValores pagos por beneficiário\nReembolsos"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "6e4f39e2a9fd674a7385375e353d5dbd627766f1ba5d72a8a5c91ae853432417"
+   ]
+  },
+  {
+   "id": "informe-previdencia/limpo",
+   "cenario": "informe-previdencia",
+   "variante": "limpo",
+   "tipo": "TD-INFORME-PREVIDENCIA",
+   "secoes": [
+    6,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-previdencia-limpo",
+   "paginas": [
+    "Informe de contribuições - previdência complementar\nEntidade Sintética de Previdência S.A.\nParticipante: <cpf:c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59>\nContribuições e resgates do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59"
+   ]
+  },
+  {
+   "id": "informe-previdencia/caixa",
+   "cenario": "informe-previdencia",
+   "variante": "caixa",
+   "tipo": "TD-INFORME-PREVIDENCIA",
+   "secoes": [
+    6,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-previdencia-caixa",
+   "paginas": [
+    "extrato anual pgbl e vgbl\nentidade sintetica de previdencia s.a.\nparticipante: <cpf:c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59>\ncontribuicoes e resgates do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59"
+   ]
+  },
+  {
+   "id": "informe-previdencia/capa",
+   "cenario": "informe-previdencia",
+   "variante": "capa",
+   "tipo": "TD-INFORME-PREVIDENCIA",
+   "secoes": [
+    6,
+    9
+   ],
+   "limite": null,
+   "documento": "sint-informe-previdencia-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nInforme de contribuições\n- previdência complementar\nEntidade Sintética de Previdência S.A.\nParticipante: <cpf:c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59>\nContribuições e resgates do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "c84b1318b7f0b216409f8a7529b157f31689ec8871d391c1c99c4a183da58d59"
+   ]
+  },
+  {
+   "id": "instrumento-doacao/limpo",
+   "cenario": "instrumento-doacao",
+   "variante": "limpo",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    10
+   ],
+   "limite": "uso parcial: o titular é o doador (seção 10), não o donatário",
+   "documento": "sint-instrumento-doacao-limpo",
+   "paginas": [
+    "Contrato de doação\nDoador: <cpf:9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b>\nDonatário: filho sintético\nBem doado: quotas sintéticas\nValor atribuído"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b"
+   ]
+  },
+  {
+   "id": "instrumento-doacao/caixa",
+   "cenario": "instrumento-doacao",
+   "variante": "caixa",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    10
+   ],
+   "limite": "uso parcial: o titular é o doador (seção 10), não o donatário",
+   "documento": "sint-instrumento-doacao-caixa",
+   "paginas": [
+    "instrumento particular de doacao\ndoador: <cpf:9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b>\ndonatario: filho sintetico\nbem doado: quotas sinteticas\nvalor atribuido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b"
+   ]
+  },
+  {
+   "id": "instrumento-doacao/capa",
+   "cenario": "instrumento-doacao",
+   "variante": "capa",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    10
+   ],
+   "limite": "uso parcial: o titular é o doador (seção 10), não o donatário",
+   "documento": "sint-instrumento-doacao-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nContrato\nde doação\nDoador: <cpf:9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b>\nDonatário: filho sintético\nBem doado: quotas sintéticas\nValor atribuído"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9b80219e1a99278c8133aa8acf378d66c18d06f574766f1c027d98e2295a080b"
+   ]
+  },
+  {
+   "id": "itcmd/limpo",
+   "cenario": "itcmd",
+   "variante": "limpo",
+   "tipo": "TD-ITCMD-GARE",
+   "secoes": [
+    10
+   ],
+   "limite": null,
+   "documento": "sint-itcmd-limpo",
+   "paginas": [
+    "Declaração de ITCMD - doação\nDoador: <cpf:366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94>\nBase de cálculo\nImposto recolhido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94"
+   ]
+  },
+  {
+   "id": "itcmd/caixa",
+   "cenario": "itcmd",
+   "variante": "caixa",
+   "tipo": "TD-ITCMD-GARE",
+   "secoes": [
+    10
+   ],
+   "limite": null,
+   "documento": "sint-itcmd-caixa",
+   "paginas": [
+    "gare - icms/itcmd\ndoador: <cpf:366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94>\nbase de calculo\nimposto recolhido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94"
+   ]
+  },
+  {
+   "id": "itcmd/capa",
+   "cenario": "itcmd",
+   "variante": "capa",
+   "tipo": "TD-ITCMD-GARE",
+   "secoes": [
+    10
+   ],
+   "limite": null,
+   "documento": "sint-itcmd-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDeclaração de\nITCMD - doação\nDoador: <cpf:366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94>\nBase de cálculo\nImposto recolhido"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "366c2d7debb8097705157db842c1a19395b3832fa415d1687837dbbdee0cde94"
+   ]
+  },
+  {
+   "id": "gcap/limpo",
+   "cenario": "gcap",
+   "variante": "limpo",
+   "tipo": "TD-DEMONSTRATIVO-GCAP",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-gcap-limpo",
+   "paginas": [
+    "Demonstrativo de apuração dos ganhos de capital\nContribuinte: <cpf:2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2>\nBem alienado\nCusto de aquisição e ganho"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2"
+   ]
+  },
+  {
+   "id": "gcap/caixa",
+   "cenario": "gcap",
+   "variante": "caixa",
+   "tipo": "TD-DEMONSTRATIVO-GCAP",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-gcap-caixa",
+   "paginas": [
+    "gcap 2025\ncontribuinte: <cpf:2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2>\nbem alienado\ncusto de aquisicao e ganho"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2"
+   ]
+  },
+  {
+   "id": "gcap/capa",
+   "cenario": "gcap",
+   "variante": "capa",
+   "tipo": "TD-DEMONSTRATIVO-GCAP",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-gcap-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nDemonstrativo de apuração\ndos ganhos de capital\nContribuinte: <cpf:2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2>\nBem alienado\nCusto de aquisição e ganho"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "2afb6275a0d0bad1286460ecfa030eaf78a1b9ab02b6de44934d94b5a81df0c2"
+   ]
+  },
+  {
+   "id": "nota-corretagem/limpo",
+   "cenario": "nota-corretagem",
+   "variante": "limpo",
+   "tipo": "TD-NOTA-CORRETAGEM",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-nota-corretagem-limpo",
+   "paginas": [
+    "Nota de corretagem\nCorretora Sintética S.A.\nCliente: <cpf:8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451>\nData pregão 15/08/2025\nResumo dos negócios"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451"
+   ]
+  },
+  {
+   "id": "nota-corretagem/caixa",
+   "cenario": "nota-corretagem",
+   "variante": "caixa",
+   "tipo": "TD-NOTA-CORRETAGEM",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-nota-corretagem-caixa",
+   "paginas": [
+    "nota de negociacao\ncorretora sintetica s.a.\ncliente: <cpf:8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451>\ndata pregao 15/08/2025\nresumo dos negocios"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451"
+   ]
+  },
+  {
+   "id": "nota-corretagem/capa",
+   "cenario": "nota-corretagem",
+   "variante": "capa",
+   "tipo": "TD-NOTA-CORRETAGEM",
+   "secoes": [
+    13
+   ],
+   "limite": null,
+   "documento": "sint-nota-corretagem-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nNota\nde corretagem\nCorretora Sintética S.A.\nCliente: <cpf:8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451>\nData pregão 15/08/2025\nResumo dos negócios"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "8fd273ab383f135e9b2d26cf4b3a371f01a8913f3fb398d9b20a1e2ac0cfd451"
+   ]
+  },
+  {
+   "id": "atividade-rural/limpo",
+   "cenario": "atividade-rural",
+   "variante": "limpo",
+   "tipo": "TD-DOCUMENTO-ATIVIDADE-RURAL",
+   "secoes": [
+    14
+   ],
+   "limite": null,
+   "documento": "sint-atividade-rural-limpo",
+   "paginas": [
+    "Livro caixa da atividade rural\nProdutor: <cpf:ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4>\nImóvel rural sintético\nReceitas e despesas do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4"
+   ]
+  },
+  {
+   "id": "atividade-rural/caixa",
+   "cenario": "atividade-rural",
+   "variante": "caixa",
+   "tipo": "TD-DOCUMENTO-ATIVIDADE-RURAL",
+   "secoes": [
+    14
+   ],
+   "limite": null,
+   "documento": "sint-atividade-rural-caixa",
+   "paginas": [
+    "nota fiscal de produtor\nprodutor: <cpf:ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4>\nimovel rural sintetico\nreceitas e despesas do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4"
+   ]
+  },
+  {
+   "id": "atividade-rural/capa",
+   "cenario": "atividade-rural",
+   "variante": "capa",
+   "tipo": "TD-DOCUMENTO-ATIVIDADE-RURAL",
+   "secoes": [
+    14
+   ],
+   "limite": null,
+   "documento": "sint-atividade-rural-capa",
+   "paginas": [
+    "Ômega Comércio Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nLivro caixa\nda atividade rural\nProdutor: <cpf:ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4>\nImóvel rural sintético\nReceitas e despesas do ano"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "ca70992bb3da5d976ae1c397bc7caa7775309865762a08b77b120949330fcca4"
+   ]
+  },
+  {
+   "id": "escritura-de-doacao/limpo",
+   "cenario": "escritura-de-doacao",
+   "variante": "limpo",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    5
+   ],
+   "limite": "ambiguidade da taxonomia: escritura de doação é TD-ESCRITURA e TD-INSTRUMENTO-DOACAO",
+   "documento": "sint-escritura-de-doacao-limpo",
+   "paginas": [
+    "Escritura pública de doação\nDoador: parente sintético\nDonatário: <cpf:5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a>\nImóvel doado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a"
+   ]
+  },
+  {
+   "id": "escritura-de-doacao/caixa",
+   "cenario": "escritura-de-doacao",
+   "variante": "caixa",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    5
+   ],
+   "limite": "ambiguidade da taxonomia: escritura de doação é TD-ESCRITURA e TD-INSTRUMENTO-DOACAO",
+   "documento": "sint-escritura-de-doacao-caixa",
+   "paginas": [
+    "escritura publica de doacao\ndoador: parente sintetico\ndonatario: <cpf:5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a>\nimovel doado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a"
+   ]
+  },
+  {
+   "id": "escritura-de-doacao/capa",
+   "cenario": "escritura-de-doacao",
+   "variante": "capa",
+   "tipo": "TD-INSTRUMENTO-DOACAO",
+   "secoes": [
+    5
+   ],
+   "limite": "ambiguidade da taxonomia: escritura de doação é TD-ESCRITURA e TD-INSTRUMENTO-DOACAO",
+   "documento": "sint-escritura-de-doacao-capa",
+   "paginas": [
+    "Lúmen Tecnologia Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nEscritura pública\nde doação\nDoador: parente sintético\nDonatário: <cpf:5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a>\nImóvel doado"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "5bbf2eba0af79fb8377c52fd971ab2ac9e3c416f5356c31588c59f610842e34a"
+   ]
+  },
+  {
+   "id": "escritura-compra/limpo",
+   "cenario": "escritura-compra",
+   "variante": "limpo",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o comprador (sem ganho de capital, seção 13)",
+   "documento": "sint-escritura-compra-limpo",
+   "paginas": [
+    "Escritura pública de compra e venda\nOutorgado comprador: <cpf:9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819>\nImóvel: casa sintética\nValor da compra"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819"
+   ]
+  },
+  {
+   "id": "escritura-compra/caixa",
+   "cenario": "escritura-compra",
+   "variante": "caixa",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o comprador (sem ganho de capital, seção 13)",
+   "documento": "sint-escritura-compra-caixa",
+   "paginas": [
+    "escritura publica de compra e venda\noutorgado comprador: <cpf:9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819>\nimovel: casa sintetica\nvalor da compra"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819"
+   ]
+  },
+  {
+   "id": "escritura-compra/capa",
+   "cenario": "escritura-compra",
+   "variante": "capa",
+   "tipo": "TD-ESCRITURA",
+   "secoes": [
+    11
+   ],
+   "limite": "uso parcial: o titular é o comprador (sem ganho de capital, seção 13)",
+   "documento": "sint-escritura-compra-capa",
+   "paginas": [
+    "Vértice Serviços Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nEscritura pública de\ncompra e venda\nOutorgado comprador: <cpf:9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819>\nImóvel: casa sintética\nValor da compra"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "9a3d1e2b12ee18d36b574b0d197b109864241579cf806d518c8d669cb1a3e819"
+   ]
+  },
+  {
+   "id": "confirmacao-sem-titulo/limpo",
+   "cenario": "confirmacao-sem-titulo",
+   "variante": "limpo",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1
+   ],
+   "limite": "sem título: e-mail do cliente, para as camadas 2 e 3",
+   "documento": "sint-confirmacao-sem-titulo-limpo",
+   "paginas": [
+    "Olá, seguem meus dados atualizados\nMudei de endereço em agosto\nNovo telefone para contato\nAbraços, <cpf:b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f"
+   ]
+  },
+  {
+   "id": "confirmacao-sem-titulo/caixa",
+   "cenario": "confirmacao-sem-titulo",
+   "variante": "caixa",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1
+   ],
+   "limite": "sem título: e-mail do cliente, para as camadas 2 e 3",
+   "documento": "sint-confirmacao-sem-titulo-caixa",
+   "paginas": [
+    "ola, seguem meus dados atualizados\nmudei de endereco em agosto\nnovo telefone para contato\nabracos, <cpf:b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f"
+   ]
+  },
+  {
+   "id": "confirmacao-sem-titulo/capa",
+   "cenario": "confirmacao-sem-titulo",
+   "variante": "capa",
+   "tipo": "TD-CONFIRMACAO-CADASTRAL",
+   "secoes": [
+    1
+   ],
+   "limite": "sem título: e-mail do cliente, para as camadas 2 e 3",
+   "documento": "sint-confirmacao-sem-titulo-capa",
+   "paginas": [
+    "Beta Participações Ltda. (sintética)\nDocumento gerado eletronicamente\nPágina 1 de 2",
+    "Endereço: Rua Sintética, 100 - São Paulo/SP\nOlá, seguem\nmeus dados atualizados\nMudei de endereço em agosto\nNovo telefone para contato\nAbraços, <cpf:b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f>"
+   ],
+   "tipo_extraido": null,
+   "extracao_status": null,
+   "campos": {},
+   "membros": [
+    "b9489e7bafa6fdc4eeacc45c01dbb8bb10fd821898ba73f250e94f658a8d528f"
+   ]
+  }
+ ]
+}

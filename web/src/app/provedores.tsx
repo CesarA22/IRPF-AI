@@ -3,7 +3,7 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LazyMotion, MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
 import { transicao } from "@/lib/motion";
 
@@ -29,12 +29,22 @@ function novoQueryClient() {
 /** O motor de animação chega depois da primeira pintura, em um arquivo separado. */
 const carregarAnimacoes = () => import("@/lib/motion-recursos").then((modulo) => modulo.default);
 
-export function Provedores({ children }: { children: ReactNode }) {
+declare global {
+  var __webpack_nonce__: string | undefined;
+}
+
+export function Provedores({ children, nonce }: { children: ReactNode; nonce?: string }) {
   const [queryClient] = useState(novoQueryClient);
+  // O diálogo do Radix trava a rolagem da página com uma folha de estilo criada no navegador, e a
+  // biblioteca que a cria lê o nonce desta variável global. Sem ele, a política de conteúdo
+  // bloqueia a folha e a página rola por trás da gaveta. O efeito roda antes de qualquer clique.
+  useEffect(() => {
+    if (nonce) globalThis.__webpack_nonce__ = nonce;
+  }, [nonce]);
   return (
     <QueryClientProvider client={queryClient}>
       {/* reducedMotion="user": quem pede menos movimento fica só com opacidade. */}
-      <MotionConfig reducedMotion="user" transition={transicao.base}>
+      <MotionConfig reducedMotion="user" transition={transicao.base} nonce={nonce}>
         {/* strict: só os componentes `m` (leves) são aceitos; `motion.*` traria o motor inteiro. */}
         <LazyMotion features={carregarAnimacoes} strict>
           <Tooltip.Provider delayDuration={400} skipDelayDuration={150}>

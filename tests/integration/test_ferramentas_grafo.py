@@ -155,10 +155,14 @@ CREATE
   (doc1)-[:INTEGRA]->(d1), (doc1)-[:REFERE_SE_A]->(i1),
   (doc4)-[:INTEGRA]->(d1), (doc4)-[:REFERE_SE_A]->(i4),
   (f1:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-1', natureza: 'rendimento_pj'}),
-  (f2:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-2', natureza: 'doacao'}),
+  (f2:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-2', natureza: 'doacao',
+     fonte_dado: 'declaracao'}),
+  (f4:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-4', natureza: 'pagamento_dedutivel',
+     fonte_dado: 'documento'}),
   (f3:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-3', natureza: 'rendimento_pj'}),
-  (d1)-[:CONTEM]->(f1), (d1)-[:CONTEM]->(f2), (d2)-[:CONTEM]->(f3),
+  (d1)-[:CONTEM]->(f1), (d1)-[:CONTEM]->(f2), (d2)-[:CONTEM]->(f3), (d1)-[:CONTEM]->(f4),
   (f1)-[:CONTRAPARTE]->(pj), (f2)-[:CONTRAPARTE]->(c), (f3)-[:CONTRAPARTE]->(pj),
+  (f4)-[:CONTRAPARTE]->(c),
   (i2)-[:TEM_MOVIMENTO]->(m1:Movimento:Contribuinte:TesteFerramentas {id: 'MV-1',
      tipo: 'cessao_quotas', data: date('2026-06-30'), valor: 1000.0, moeda: 'BRL'}),
   (m1)-[:CONTRAPARTE]->(b)
@@ -268,6 +272,7 @@ async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
     assert ct1["rotulo"] == "Ana"
     assert ct1["volume_patrimonial"] == "150000.75"  # base custo, declaração, 31/12/2026
     assert ct1["jurisdicoes"] == 1  # só o US conta (#47)
+    # o fato extraído de documento (FF-4, fonte_dado 'documento') não entra em C3 nem em C6
     assert ct1["naturezas_fatos"] == 2
     assert ct1["operacoes_familiares"] == 2  # doação ao irmão (PARENTE_DE) e cessão ao dependente
     assert linhas[1]["operacoes_familiares"] == 0

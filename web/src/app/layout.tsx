@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { headers } from "next/headers";
 import { Provedores } from "./provedores";
 import "./globals.css";
 
@@ -22,7 +23,6 @@ export const metadata: Metadata = {
   description: "Assistente de verificação da documentação do IRPF.",
   // Ferramenta interna: nada aqui deve ser indexado.
   robots: { index: false, follow: false },
-  referrer: "no-referrer",
 };
 
 export const viewport: Viewport = {
@@ -30,11 +30,14 @@ export const viewport: Viewport = {
   colorScheme: "dark",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // O nonce desta requisição, gerado no `proxy.ts`. O Next já o põe nos próprios scripts; aqui ele
+  // segue para as bibliotecas que criam folha de estilo no navegador.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="pt-BR" className={`${plexSans.variable} ${plexMono.variable} h-full`}>
       <body className="h-full">
-        <Provedores>{children}</Provedores>
+        <Provedores nonce={nonce}>{children}</Provedores>
       </body>
     </html>
   );

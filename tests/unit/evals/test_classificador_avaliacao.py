@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 from evals.classificador import __main__ as cli
-from evals.classificador import avaliacao, sinteticos
+from evals.classificador import avaliacao, conjuntos, sinteticos
 
 from irpf_ai.agents.classificador import taxonomia
 from irpf_ai.agents.classificador.modelos import Classificacao
-from irpf_ai.core.security import contem_cpf, parece_documento
+from irpf_ai.core.security import cnpj_valido, contem_cpf, parece_documento
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 
 SEED = carregar_seed(DIR_PADRAO)
@@ -44,15 +44,46 @@ def test_todo_tipo_do_seed_tem_cenario() -> None:
 
 
 def test_texto_sintetico_sem_cpf_nem_documento_em_claro() -> None:
-    """Fora o pseudônimo (64 hex, como a ingestão entrega), nenhum identificador."""
+    """Fora o pseudônimo (64 hex, como a ingestão entrega) e o CNPJ sintético de empresa
+    fictícia (a ingestão não pseudonimiza CNPJ), nenhum identificador."""
     for caso in CASOS:
         for pagina in caso.doc.paginas:
             tokens = re.findall(r"<cpf:([^>]*)>", pagina)
             assert all(re.fullmatch(r"[0-9a-f]{64}", t) for t in tokens), caso.id
             fora = re.sub(r"<cpf:[0-9a-f]{64}>", " ", pagina)
+            cnpjs = re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", fora)
+            assert all(cnpj_valido(c) for c in cnpjs), caso.id
+            fora = re.sub(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", " ", fora)
             assert not contem_cpf(fora), caso.id
             assert not parece_documento(fora), caso.id
             assert "{" not in pagina, caso.id  # placeholder esquecido
+
+
+@pytest.mark.parametrize(
+    ("caminho", "estrito"),
+    [
+        (conjuntos.ORIGINAL, True),
+        # O holdout foi escrito à parte, com números de documento inventados e realistas
+        # (título de eleitor, NIRE, processo, inscrição imobiliária, número do DARF). Não são
+        # CPF e não identificam ninguém: a guarda dele é "sem CPF e só CNPJ válido".
+        (conjuntos.HOLDOUT, False),
+    ],
+)
+def test_conjuntos_congelados_sem_cpf_nem_documento_em_claro(caminho: Path, estrito: bool) -> None:
+    if not caminho.is_file():
+        pytest.skip("conjunto ainda não congelado")
+    _, casos = conjuntos.carregar(caminho)
+    for caso in casos:
+        assert all(re.fullmatch(r"[0-9a-f]{64}", m) for m in caso.doc.membros), caso.id
+        for pagina in caso.doc.paginas:
+            fora = re.sub(r"<cpf:[0-9a-f]{64}>", " ", pagina)
+            cnpjs = re.findall(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", fora)
+            assert all(cnpj_valido(c) for c in cnpjs), caso.id
+            fora = re.sub(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", " ", fora)
+            assert not contem_cpf(fora), caso.id
+            if estrito:
+                assert not parece_documento(fora), caso.id
+            assert "{" not in pagina, caso.id
 
 
 def test_geracao_deterministica() -> None:
@@ -139,35 +170,83 @@ def test_precisao_por_secao_conta_toda_proposta_com_a_secao() -> None:
         no_gabarito, propostas, acertos, _, _ = linhas[s]
         assert (no_gabarito, propostas, acertos) == (1, 2, 1)
     assert linhas[9][:3] == [1, 0, 0]
-    texto = avaliacao.relatorio([certa, errada], origem="teste")
+    texto = "\n".join(avaliacao.detalhes([certa, errada]))
     assert "| 8 | 1 | 2 | 100,0% | 50,0% |" in texto
 
 
 def test_relatorio_diz_a_cobertura_da_pasta() -> None:
     parcial = avaliacao.avaliar(CASOS, _tax({"TD-DARF": "P"}))
     n_darf = sum(c.cenario.tipo == "TD-DARF" for c in CASOS)
-    texto = avaliacao.relatorio(parcial, origem="teste")
+    texto = "\n".join(avaliacao.detalhes(parcial))
     assert f"conferida em {n_darf} de {len(CASOS)} casos" in texto
     assert "PARCIAL" in texto
     assert "P\n" not in texto
-    total = avaliacao.relatorio(avaliacao.avaliar(CASOS, _tax(PASTAS)), origem="teste")
+    total = "\n".join(avaliacao.detalhes(avaliacao.avaliar(CASOS, _tax(PASTAS))))
     assert f"nos {len(CASOS)} casos" in total
-    nenhum = avaliacao.relatorio(avaliacao.avaliar(CASOS, _tax()), origem="teste")
+    nenhum = "\n".join(avaliacao.detalhes(avaliacao.avaliar(CASOS, _tax())))
     assert "SEM seed privado" in nenhum
 
 
-def test_relatorio_por_secao_sem_pasta_nem_texto() -> None:
-    resultados = avaliacao.avaliar(CASOS, _tax(PASTAS))
-    texto = avaliacao.relatorio(resultados, origem="teste")
-    for s in range(1, 15):
-        assert f"\n| {s} | " in texto
+def _tres(holdout: bool = True) -> str:
+    tax = _tax(PASTAS)
+    _, original = conjuntos.carregar(conjuntos.ORIGINAL)
+    # holdout de mentira só para o formato: as 6 primeiras variantes do desenvolvimento
+    falso = avaliacao.avaliar(CASOS[:6], tax) if holdout else None
+    return avaliacao.relatorio(
+        original=avaliacao.avaliar(original, tax),
+        desenvolvimento=avaliacao.avaliar(CASOS, tax),
+        holdout=falso,
+        origem="teste",
+    )
+
+
+def test_relatorio_mostra_os_tres_conjuntos_e_a_meta_so_no_holdout() -> None:
+    texto = _tres()
+    assert "| Original do #111 (congelado) | 129 |" in texto
+    assert f"| Desenvolvimento (cenarios.yaml) | {len(CASOS)} |" in texto
+    assert "| **Holdout (congelado)** | 6 |" in texto
+    assert texto.count("Meta:") == 1
+    assert "no holdout" in texto.split("Meta:")[1].splitlines()[0]
     assert "PASTA-SECRETA" not in texto
     assert "cpf:" not in texto
-    assert "Acerto estrito" in texto
-    assert "Acerto por cobertura" in texto
-    # a meta vale só pelo estrito (ADR 0008): uma conclusão por relatório
-    assert texto.count("meta 90,0%") == 1
-    assert "(informativo, sem meta)" in texto
+
+
+def test_holdout_so_aparece_agregado() -> None:
+    texto = _tres()
+    agregado = texto.split("### Holdout por seção")[1].split("### Desenvolvimento")[0]
+    for s in range(1, 15):
+        assert f"\n| {s} | " in agregado
+    assert "/limpo" not in agregado  # nenhum caso listado
+    assert "Por tipo" not in agregado
+
+
+def test_sem_holdout_a_meta_nao_e_medida() -> None:
+    texto = _tres(holdout=False)
+    assert "Meta: não medida (holdout ausente)." in texto
+
+
+def test_conjunto_original_do_pr111_congelado() -> None:
+    origem, casos = conjuntos.carregar(conjuntos.ORIGINAL)
+    assert "b735838" in origem
+    assert len(casos) == 129
+    assert all(len(c.doc.membros) == 1 for c in casos)
+    # o titular é o pseudônimo que o gerador do #111 pôs no texto; só os dois cenários de
+    # informe de PJ sem {token} no corpo não o mostram
+    sem_token = {
+        c.cenario.id
+        for c in casos
+        if not any(f"<cpf:{t}>" in p for t in c.doc.membros for p in c.doc.paginas)
+    }
+    assert sem_token == {"informe-pj-dividendos", "informe-pj-em-revisao"}
+
+
+def test_congelar_e_carregar_preservam_campos(tmp_path: Path) -> None:
+    caminho = tmp_path / "c.json"
+    escolhidos = [c for c in CASOS if c.doc.campos][:4]
+    conjuntos.congelar(escolhidos, caminho, conjunto="t", origem="teste")
+    _, lidos = conjuntos.carregar(caminho)
+    assert [c.doc for c in lidos] == [c.doc for c in escolhidos]
+    assert [c.cenario.secoes for c in lidos] == [c.cenario.secoes for c in escolhidos]
 
 
 def test_cli_grava_json_sem_pasta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

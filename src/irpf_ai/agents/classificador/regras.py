@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -28,10 +29,29 @@ class Titulo:
 
 
 @dataclass(frozen=True)
+class Contraparte:
+    """Rótulo da outra parte e as seções que ela decide: com pseudônimo de CPF (pessoa
+    física) ou com CNPJ (pessoa jurídica)."""
+
+    rotulos: re.Pattern[str]
+    pf: tuple[int, ...]
+    pj: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class Papel:
+    nome: str
+    rotulos: re.Pattern[str]
+    secoes: tuple[int, ...]
+    contraparte: Contraparte | None = None
+
+
+@dataclass(frozen=True)
 class RegraTipo:
     codigo: str
     titulos: tuple[Titulo, ...]
     exclui: tuple[re.Pattern[str], ...]
+    papeis: tuple[Papel, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +89,28 @@ def _titulo(item: str | dict[str, object]) -> Titulo:
     )
 
 
+def _secoes(valor: object) -> tuple[int, ...]:
+    if not isinstance(valor, list):
+        raise ValueError("seções precisam ser uma lista")
+    return tuple(sorted(int(str(n)) for n in valor))
+
+
+def _papel(nome: str, item: dict[str, Any]) -> Papel:
+    contraparte = item.get("contraparte")
+    return Papel(
+        nome=nome,
+        rotulos=re.compile(str(item["rotulos"])),
+        secoes=_secoes(item["secoes"]),
+        contraparte=None
+        if contraparte is None
+        else Contraparte(
+            re.compile(str(contraparte["rotulos"])),
+            _secoes(contraparte["pf"]),
+            _secoes(contraparte["pj"]),
+        ),
+    )
+
+
 @cache
 def carregar(caminho: Path = REGRAS) -> Regras:
     dados = yaml.safe_load(caminho.read_text(encoding="utf-8"))
@@ -77,6 +119,7 @@ def carregar(caminho: Path = REGRAS) -> Regras:
             codigo=codigo,
             titulos=tuple(_titulo(t) for t in regra["titulos"]),
             exclui=tuple(re.compile(p) for p in regra.get("exclui") or ()),
+            papeis=tuple(_papel(n, p) for n, p in (regra.get("papeis") or {}).items()),
         )
         for codigo, regra in dados["tipos"].items()
     )

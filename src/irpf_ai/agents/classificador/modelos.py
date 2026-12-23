@@ -25,6 +25,8 @@ class DocumentoParaClassificar:
 
     ``tipo_extraido`` é o layout que o parser do Extrator reconheceu (``Extracao.tipo_codigo``);
     ``campos`` são os valores extraídos, usados só quando ``extracao_status == "ok"``.
+    ``membros`` são os ``id_pseudonimo`` (64 hex) do titular e dos dependentes do dossiê, para
+    achar o papel deles no documento.
     """
 
     id: str
@@ -32,6 +34,7 @@ class DocumentoParaClassificar:
     tipo_extraido: str | None = None
     extracao_status: Literal["ok", "revisao"] | None = None
     campos: Mapping[str, Valor] = field(default_factory=dict)
+    membros: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
