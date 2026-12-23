@@ -177,6 +177,7 @@ def test_ecac_os_darfs_seguem_a_v03_e_as_fontes_esperam_a_v01(
         if i.origem == "ecac" and i.tipo == "imposto_pago_darf"
     }
     casos = {(c["dossie"], c["alvo"]): c["situacao"] for c in GABARITO_ECAC["casos"]}
+    itens = {(d, i.alvo): i for d, c in todos.items() for i in c.itens if i.origem == "ecac"}
     for chave, situacao in darfs.items():
         esperado = casos.get(chave)
         if esperado == "pendente":
@@ -185,6 +186,10 @@ def test_ecac_os_darfs_seguem_a_v03_e_as_fontes_esperam_a_v01(
             assert situacao == "a_conferir", chave
         else:
             assert situacao == "recebido", chave
+            # recebido cita o comprovante, não só a relação do e-CAC (Coruja, #173)
+            assert len(itens[chave].documentos) >= 2, chave
+            assert any(r.startswith("FatoFiscal:") for r in itens[chave].refs), chave
+        assert itens[chave].status_grafo1, chave
     faltando_ecac = {k for k, s in darfs.items() if s == "faltando"}
     assert faltando_ecac == {
         (c["dossie"], c["alvo"])
@@ -195,7 +200,7 @@ def test_ecac_os_darfs_seguem_a_v03_e_as_fontes_esperam_a_v01(
         i
         for c in todos.values()
         for i in c.itens
-        if i.origem == "ecac" and i.tipo == "rendimento_tributavel_pj"
+        if i.origem == "ecac" and i.tipo in ("rendimento_tributavel_pj", "rendimento_exclusivo_pj")
     ]
     assert fontes
     if "V01" not in checklist.REGRAS:
@@ -205,3 +210,127 @@ def test_ecac_os_darfs_seguem_a_v03_e_as_fontes_esperam_a_v01(
 def test_checklist_sem_cpf(todos: dict[str, Any]) -> None:
     texto = "".join(c.model_dump_json() for c in todos.values())
     assert "cpf:" not in texto.lower()
+
+
+# ------------------------------------- casos da revisão do Coruja (#173), grafo alterado e restaurado
+
+
+def _montar_com(conn: Neo4jConn, grafo: Driver, muda: str, volta: str, **params: Any) -> Any:
+    grafo.execute_query(muda, params)
+    try:
+
+        async def montar() -> Any:
+            auth = (conn.username, conn.password)
+            g = GraphClient(
+                AsyncGraphDatabase.driver(conn.uri, auth=auth), database="neo4j", query_timeout_s=10
+            )
+            try:
+                return await checklist.montar(g, "SINT-CT-001")
+            finally:
+                await g.close()
+
+        return asyncio.run(montar())
+    finally:
+        grafo.execute_query(volta, params)
+
+
+def _darf_pendente_do_001() -> str:
+    (alvo,) = [
+        c["alvo"]
+        for c in GABARITO_ECAC["casos"]
+        if c["dossie"] == "SINT-CT-001"
+        and c["verificacao"] == "V03"
+        and c["situacao"] == "pendente"
+    ]
+    return str(alvo)
+
+
+def _darfs(c: Any) -> list[Any]:
+    return [i for i in c.itens if i.origem == "ecac" and i.tipo == "imposto_pago_darf"]
+
+
+def _status_v03(grafo: Driver) -> str | None:
+    registros, _, _ = grafo.execute_query(
+        "MATCH (v:Verificacao {codigo: 'V03'}) RETURN v.status AS s"
+    )
+    return registros[0]["s"]
+
+
+@pytest.mark.parametrize(
+    "muda",
+    [
+        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = 'rejeitado'",
+        "MATCH (:Verificacao {codigo: 'V03'})-[c:CONFRONTA]->(:TipoDocumento {codigo: 'TD-DARF'})"
+        " SET c.status = 'rejeitado'",
+    ],
+)
+def test_v03_sem_avaliacao_nao_vira_recebido(
+    neo4j_exclusivo: Neo4jConn, grafo: Driver, muda: str
+) -> None:
+    status = _status_v03(grafo)
+    volta = (
+        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = $status "
+        "WITH v MATCH (v)-[c:CONFRONTA]->(:TipoDocumento {codigo: 'TD-DARF'}) "
+        "SET c.status = $status"
+    )
+    c = _montar_com(neo4j_exclusivo, grafo, muda, volta, status=status)
+    assert _darfs(c)
+    assert {i.situacao for i in _darfs(c)} == {"a_conferir"}
+    assert {i.motivo for i in _darfs(c)} == {checklist.V03_SEM_AVALIACAO}
+
+
+def test_codigo_fora_da_v03_nao_vira_recebido(neo4j_exclusivo: Neo4jConn, grafo: Driver) -> None:
+    fato = _darf_pendente_do_001().removeprefix("FatoFiscal:")
+    c = _montar_com(
+        neo4j_exclusivo, grafo,
+        "MATCH (f:FatoFiscal {id: $id}) SET f.codigo_original = f.codigo, f.codigo = '0211'",
+        "MATCH (f:FatoFiscal {id: $id}) SET f.codigo = f.codigo_original "
+        "REMOVE f.codigo_original",
+        id=fato,
+    )  # fmt: skip
+    (i,) = [i for i in _darfs(c) if i.alvo == f"FatoFiscal:{fato}"]
+    assert (i.situacao, i.motivo) == ("a_conferir", checklist.DESFECHO_V03["fora_da_v03"][1])
+
+
+def test_v03_proposta_sinaliza_todas_as_linhas(neo4j_exclusivo: Neo4jConn, grafo: Driver) -> None:
+    c = _montar_com(
+        neo4j_exclusivo, grafo,
+        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = 'proposto'",
+        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = $status",
+        status=_status_v03(grafo),
+    )  # fmt: skip
+    assert _darfs(c)
+    assert all("proposto" in i.status_grafo1 for i in _darfs(c))
+
+
+def test_sem_ano_o_ato_societario_fica_a_conferir(
+    neo4j_exclusivo: Neo4jConn, grafo: Driver
+) -> None:
+    c = _montar_com(
+        neo4j_exclusivo, grafo,
+        "MATCH (d:Dossie {id: 'SINT-CT-001'}) SET d.ano_original = d.ano_calendario "
+        "REMOVE d.ano_calendario",
+        "MATCH (d:Dossie {id: 'SINT-CT-001'}) SET d.ano_calendario = d.ano_original "
+        "REMOVE d.ano_original",
+    )  # fmt: skip
+    (ato,) = [
+        i
+        for i in c.itens
+        if i.alvo == "ItemPatrimonial:SINT-CT-001/quotas-beta"
+        and i.condicao == "houve alteração societária no ano"
+    ]
+    assert (ato.exigido, ato.situacao, ato.motivo) == (None, "a_conferir", checklist.SEM_ANO)
+
+
+def test_fonte_so_com_13o_entra_no_checklist(neo4j_exclusivo: Neo4jConn, grafo: Driver) -> None:
+    fato = "SINT-CT-001/documento/teste-checklist/linha-99-13o"
+    c = _montar_com(
+        neo4j_exclusivo, grafo,
+        "MATCH (d:Dossie {id: 'SINT-CT-001'}) CREATE (d)-[:CONTEM]->(:FatoFiscal:Contribuinte "
+        "{id: $id, natureza: 'rendimento_exclusivo_pj', codigo: '13o', valor: 1200.0, "
+        "fonte_dado: 'ecac'})",
+        "MATCH (f:FatoFiscal {id: $id}) DETACH DELETE f",
+        id=fato,
+    )  # fmt: skip
+    (i,) = [i for i in c.itens if i.alvo == f"FatoFiscal:{fato}"]
+    assert (i.tipos_aceitos, i.situacao) == (("TD-INFORME-RENDIMENTOS-PJ",), "a_conferir")

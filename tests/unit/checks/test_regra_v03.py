@@ -33,9 +33,11 @@ class _Leitor:
         codigos: tuple[str, ...] = ("0190", "0246", "4600", "6015"),
         status: tuple[str, str] = ("aprovado", "aprovado"),
         ancora: list[list[str]] | None = None,
+        status_verificacao: str = "aprovado",
     ) -> None:
         self.linha = {
             "codigos": list(codigos),
+            "status_verificacao": status_verificacao,
             "ancora": [["aprovado", "aprovado"]] if ancora is None else ancora,
             "confrontados": [{"tipo": "TD-DARF", "status": list(status)}],
             "esperados": esperados,
@@ -293,3 +295,61 @@ async def test_no_limite_a_data_desempata_e_acima_dele_nao() -> None:
     # acima do limite a data não desempata: todas dependem da escolha
     assert len(achados) == LIMITE + 1
     assert {a.situacao for a in achados} == {"inconclusivo"}
+
+
+# ------------------------------------- conferência por linha, para o checklist (#169, Coruja)
+
+
+async def _conferir(esperados: list[Any], recebidos: list[Any], **kw: Any) -> Any:
+    from irpf_ai.checks.verificador.regras.v03 import conferir
+
+    return await conferir(_Leitor(esperados, recebidos, **kw), "D")
+
+
+async def test_conferir_cita_o_comprovante_que_cobre_a_linha() -> None:
+    a = await _conferir([_esperado(1), _esperado(2, valor="99.00")], [_comprovante(7)])
+    coberta, pendente = a.linhas
+    assert (coberta.desfecho, pendente.desfecho) == ("coberta", "pendente")
+    assert coberta.documentos == (f"Documento:{'7' * 64}", f"Documento:{RELACAO}")
+    assert pendente.documentos == (f"Documento:{RELACAO}",)
+
+
+async def test_conferir_separa_o_codigo_fora_da_v03_e_a_linha_sem_valor() -> None:
+    a = await _conferir([_esperado(1, codigo="0211"), _esperado(2, valor=None)], [])
+    assert [c.desfecho for c in a.linhas] == ["fora_da_v03", "sem_valor"]
+
+
+async def test_conferir_traz_o_status_da_verificacao_e_dos_tipos() -> None:
+    a = await _conferir([_esperado(1)], [], status=("proposto", "aprovado"),
+                        status_verificacao="proposto")  # fmt: skip
+    assert (a.status_verificacao, a.status, a.tipos) == (
+        "proposto",
+        ("aprovado", "proposto"),
+        ("TD-DARF",),
+    )
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"ancora": [["rejeitado", "aprovado"]]}, {"status": ("rejeitado", "aprovado")}],
+)
+async def test_conferir_sem_avaliacao_e_none(kw: dict[str, Any]) -> None:
+    class _SemTipo(_Leitor):
+        def __init__(self, *a: Any, **k: Any) -> None:
+            super().__init__(*a, **k)
+            if k.get("status", ("",))[0] == "rejeitado":
+                self.linha["confrontados"] = []  # a consulta tira o CONFRONTA rejeitado
+
+    from irpf_ai.checks.verificador.regras.v03 import conferir
+
+    assert await conferir(_SemTipo([_esperado(1)], [_comprovante(1)], **kw), "D") is None
+
+
+async def test_conferir_acima_do_limite_tambem_cita_quem_cobre() -> None:
+    from irpf_ai.checks.verificador.regras.v03 import LIMITE
+
+    linhas = [_esperado(n, valor=f"{n}.00") for n in range(1, LIMITE + 2)]
+    comprovantes = [_comprovante(n, valor=f"{n}.00") for n in range(1, LIMITE + 2)]
+    a = await _conferir(linhas, comprovantes)
+    assert {c.desfecho for c in a.linhas} == {"coberta"}
+    assert all(len(c.comprovantes) == 1 for c in a.linhas)

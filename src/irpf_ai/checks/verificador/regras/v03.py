@@ -26,6 +26,11 @@ contrato foi combinado com o Garimpo (ADR 0010):
 
 Um achado por linha esperada (o alvo é o fato do e-CAC), citando a relação e, no inconclusivo,
 só os comprovantes que sobraram como candidatos.
+
+``conferir`` devolve o desfecho do casamento POR LINHA (coberta, com os comprovantes que a
+cobrem; pendente; ambígua; sem valor; fora dos códigos da V03), ou ``None`` quando a V03 não
+avalia o dossiê. Os achados saem daí, e o checklist do Orquestrador (#169) usa o mesmo
+resultado, sem refazer o casamento: ausência de achado não basta para dizer que veio.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any, ClassVar, LiteralString
+from typing import Any, ClassVar, Literal, LiteralString
 
 from irpf_ai.checks.verificador.contrato import Achado, LeitorGrafo, StatusGrafo1, registrar
 
@@ -66,7 +71,7 @@ WITH v, [c IN coalesce(v.codigos_receita, []) | toString(c)] AS codigos,
                                       coalesce(td.status, 'proposto')]} AS confronta
   } AS confrontados
 MATCH (d:Dossie:Contribuinte {id: $dossie})
-RETURN codigos, ancora, confrontados,
+RETURN codigos, ancora, confrontados, coalesce(v.status, 'proposto') AS status_verificacao,
   COLLECT {
     MATCH (d)-[:CONTEM]->(f:FatoFiscal {natureza: $natureza, fonte_dado: $ecac})
     OPTIONAL MATCH (f)-[:EXTRAIDO_DE]->(rel:Documento)
@@ -154,6 +159,43 @@ def _emparelhamento(
 class _Resultado:
     pendentes: list[_Linha]
     ambiguas: list[tuple[_Linha, list[_Linha]]]  # (linha, comprovantes candidatos restantes)
+    cobertas: list[tuple[_Linha, list[_Linha]]]  # (linha, comprovantes que a cobrem)
+
+
+Desfecho = Literal["coberta", "pendente", "ambigua", "sem_valor", "fora_da_v03"]
+
+
+@dataclass(frozen=True)
+class Conferencia:
+    """O desfecho do casamento de uma linha da relação do e-CAC."""
+
+    linha: _Linha
+    desfecho: Desfecho
+    # coberta: os comprovantes que a cobrem nas soluções ótimas; ambígua: os candidatos
+    comprovantes: tuple[_Linha, ...] = ()
+
+    @property
+    def alvo(self) -> str:
+        return f"FatoFiscal:{self.linha.id}"
+
+    @property
+    def documentos(self) -> tuple[str, ...]:
+        """A relação do e-CAC e os comprovantes citados, como ``Documento:<hash>``."""
+        hashes = {self.linha.documento, *(c.documento for c in self.comprovantes)}
+        return tuple(sorted(f"Documento:{h}" for h in hashes if h))
+
+
+@dataclass(frozen=True)
+class Avaliacao:
+    """O que a V03 conferiu num dossiê: uma conferência por linha da relação do e-CAC."""
+
+    status_verificacao: StatusGrafo1
+    status: tuple[StatusGrafo1, ...]  # da âncora e dos tipos confrontados (o motor junta a V03)
+    tipos: tuple[str, ...]  # TipoDocumento de comprovante que a V03 CONFRONTA
+    linhas: tuple[Conferencia, ...]
+
+    def por_alvo(self) -> dict[str, Conferencia]:
+        return {c.alvo: c for c in self.linhas}
 
 
 def _distancia(a: _Linha, b: _Linha) -> int:
@@ -199,16 +241,18 @@ def _casar(linhas: list[_Linha], comprovantes: list[_Linha]) -> _Resultado:
     otimos = _otimos(linhas, comprovantes)
     pendentes: list[_Linha] = []
     ambiguas: list[tuple[_Linha, list[_Linha]]] = []
+    cobertas: list[tuple[_Linha, list[_Linha]]] = []
     for i, x in enumerate(linhas):
-        cobertas = [m for m in otimos if i in m]
-        if len(cobertas) == len(otimos):
-            continue  # coberta em todas as soluções ótimas
-        if not cobertas:
+        com_ela = [m for m in otimos if i in m]
+        if not com_ela:
             pendentes.append(x)
             continue
-        usados = sorted({m[i] for m in cobertas})
-        ambiguas.append((x, [comprovantes[j] for j in usados]))
-    return _Resultado(pendentes, ambiguas)
+        usados = [comprovantes[j] for j in sorted({m[i] for m in com_ela})]
+        if len(com_ela) == len(otimos):
+            cobertas.append((x, usados))  # coberta em todas as soluções ótimas
+        else:
+            ambiguas.append((x, usados))
+    return _Resultado(pendentes, ambiguas, cobertas)
 
 
 def _casar_sem_data(linhas: list[_Linha], comprovantes: list[_Linha]) -> _Resultado:
@@ -217,24 +261,70 @@ def _casar_sem_data(linhas: list[_Linha], comprovantes: list[_Linha]) -> _Result
     maximo = _emparelhamento(linhas, comprovantes)
     pendentes: list[_Linha] = []
     ambiguas: list[tuple[_Linha, list[_Linha]]] = []
+    cobertas: list[tuple[_Linha, list[_Linha]]] = []
     for x in linhas:
         candidatos = [c for c in comprovantes if x.compativel(c)]
         outras = [y for y in linhas if y is not x]
-        if not candidatos:
+        usaveis = [
+            c
+            for c in candidatos
+            if 1 + _emparelhamento(outras, [d for d in comprovantes if d is not c]) == maximo
+        ]
+        if not usaveis:
             pendentes.append(x)
         elif _emparelhamento(linhas, comprovantes, sem=x) < maximo:
-            continue
+            cobertas.append((x, usaveis))  # coberta em todo emparelhamento máximo
         else:
-            usaveis = [
-                c
-                for c in candidatos
-                if 1 + _emparelhamento(outras, [d for d in comprovantes if d is not c]) == maximo
-            ]
-            if usaveis:
-                ambiguas.append((x, usaveis))
-            else:
-                pendentes.append(x)
-    return _Resultado(pendentes, ambiguas)
+            ambiguas.append((x, usaveis))
+    return _Resultado(pendentes, ambiguas, cobertas)
+
+
+async def conferir(leitor: LeitorGrafo, dossie: str) -> Avaliacao | None:
+    """O casamento da V03 linha a linha. ``None`` quando a V03 não avalia o dossiê: rejeitada
+    ou ausente no Grafo 1, âncora rejeitada, sem tipo de comprovante no CONFRONTA (ou dossiê
+    inexistente)."""
+    linhas = await leitor.read(
+        CONSULTA,
+        {"dossie": dossie, "relacao": RELACAO, "natureza": NATUREZA, "ecac": FONTE_ECAC},
+        timeout_s=10.0,
+    )
+    if not linhas:
+        return None
+    r = linhas[0]
+    ancora = [list(s) for s in r["ancora"]] or [[PROPOSTO]]  # ausente: proposto
+    if any(REJEITADO in s for s in ancora):
+        return None  # a relação do e-CAC não sustenta o esperado: nada vira pendência
+    tipos = {c["tipo"]: c["status"] for c in r["confrontados"]}
+    if not tipos:
+        return None  # sem tipo de comprovante aprovado ou proposto no CONFRONTA
+    codigos = {str(c) for c in r["codigos"]}
+    todas = [_linha(e, e["relacao"]) for e in r["esperados"]]
+    esperados = [e for e in todas if e.codigo in codigos]
+    comprovantes = [
+        _linha(c, c["hash"])
+        for c in r["recebidos"]
+        if c["tipo"] in tipos and _valor(c["valor"]) is not None
+    ]
+    saida = [Conferencia(e, "fora_da_v03") for e in todas if e.codigo not in codigos]
+    saida += [Conferencia(e, "sem_valor") for e in esperados if e.valor is None]
+    grupos: dict[tuple[str, str], list[_Linha]] = defaultdict(list)
+    for e in esperados:
+        if e.valor is not None:
+            grupos[(e.codigo, e.periodo)].append(e)
+    for (codigo, periodo), membros in sorted(grupos.items()):
+        candidatos = [c for c in comprovantes if (c.codigo, c.periodo) == (codigo, periodo)]
+        resultado = _casar(membros, candidatos)
+        saida += [Conferencia(x, "pendente") for x in resultado.pendentes]
+        saida += [Conferencia(x, "ambigua", tuple(cs)) for x, cs in resultado.ambiguas]
+        saida += [Conferencia(x, "coberta", tuple(cs)) for x, cs in resultado.cobertas]
+    bruto = str(r["status_verificacao"])
+    status_v: StatusGrafo1 = "aprovado" if bruto == "aprovado" else "proposto"
+    return Avaliacao(
+        status_verificacao=status_v,
+        status=_status([*ancora, *tipos.values()]),
+        tipos=tuple(sorted(tipos)),
+        linhas=tuple(sorted(saida, key=lambda c: c.alvo)),
+    )
 
 
 @registrar
@@ -243,39 +333,19 @@ class V03:
     versao: ClassVar[str] = "v03-0.3"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
-        linhas = await leitor.read(
-            CONSULTA,
-            {"dossie": dossie, "relacao": RELACAO, "natureza": NATUREZA, "ecac": FONTE_ECAC},
-            timeout_s=10.0,
-        )
-        if not linhas:
-            return []  # V03 rejeitada ou ausente no Grafo 1, ou dossiê inexistente
-        r = linhas[0]
-        ancora = [list(s) for s in r["ancora"]] or [[PROPOSTO]]  # ausente: proposto
-        if any(REJEITADO in s for s in ancora):
-            return []  # a relação do e-CAC não sustenta o esperado: nada vira pendência
-        tipos = {c["tipo"]: c["status"] for c in r["confrontados"]}
-        if not tipos:
-            return []  # sem tipo de comprovante aprovado ou proposto no CONFRONTA
-        codigos = {str(c) for c in r["codigos"]}
-        esperados = [_linha(e, e["relacao"]) for e in r["esperados"] if str(e["codigo"]) in codigos]
-        comprovantes = [
-            _linha(c, c["hash"])
-            for c in r["recebidos"]
-            if c["tipo"] in tipos and _valor(c["valor"]) is not None
-        ]
-        status = _status([*ancora, *tipos.values()])
-        achados: list[Achado] = [self._sem_valor(e, status) for e in esperados if e.valor is None]
-        grupos: dict[tuple[str, str], list[_Linha]] = defaultdict(list)
-        for e in esperados:
-            if e.valor is not None:
-                grupos[(e.codigo, e.periodo)].append(e)
-        for (codigo, periodo), membros in sorted(grupos.items()):
-            candidatos = [c for c in comprovantes if (c.codigo, c.periodo) == (codigo, periodo)]
-            resultado = _casar(membros, candidatos)
-            achados += [self._pendente(x, tuple(tipos), status) for x in resultado.pendentes]
-            achados += [self._inconclusivo(x, cs, status) for x, cs in resultado.ambiguas]
-        return sorted(achados, key=lambda a: a.alvo)
+        avaliacao = await conferir(leitor, dossie)
+        if avaliacao is None:
+            return []
+        status = avaliacao.status
+        achados: list[Achado] = []
+        for c in avaliacao.linhas:
+            if c.desfecho == "pendente":
+                achados.append(self._pendente(c.linha, avaliacao.tipos, status))
+            elif c.desfecho == "ambigua":
+                achados.append(self._inconclusivo(c.linha, list(c.comprovantes), status))
+            elif c.desfecho == "sem_valor":
+                achados.append(self._sem_valor(c.linha, status))
+        return achados
 
     @staticmethod
     def _comum(linha: _Linha, status: tuple[StatusGrafo1, ...]) -> dict[str, Any]:
@@ -333,4 +403,4 @@ class V03:
         )
 
 
-__all__ = ["CONSULTA", "RELACAO", "V03"]
+__all__ = ["CONSULTA", "RELACAO", "V03", "Avaliacao", "Conferencia", "Desfecho", "conferir"]

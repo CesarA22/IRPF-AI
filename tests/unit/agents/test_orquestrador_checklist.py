@@ -34,8 +34,10 @@ class _Leitor:
         *,
         existe: bool = True,
         ano: int | None = 2026,
+        v03: dict[str, Any] | None = None,
     ) -> None:
         self.itens, self.ecac, self.existe, self.ano = itens, ecac or [], existe, ano
+        self.v03 = v03
 
     async def read(
         self,
@@ -50,7 +52,18 @@ class _Leitor:
             return self.itens
         if cypher == checklist.CONSULTA_ECAC:
             return self.ecac
+        if cypher == checklist.v03.CONSULTA:
+            return [self.v03] if self.v03 is not None else []  # V03 sem avaliação
         return []
+
+
+def _resolver(status: Mapping[str, str] | None = None) -> Any:
+    """Status das refs do Grafo 1: aprovado, salvo o que o mapa disser."""
+
+    async def resolver(leitor: Any, refs: list[str], timeout_s: float) -> Mapping[str, str]:
+        return {r: (status or {}).get(r, "aprovado") for r in refs}
+
+    return resolver
 
 
 @pytest.fixture(autouse=True)
@@ -58,8 +71,10 @@ def _sem_regras(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(checklist, "REGRAS", {})
 
 
-async def _montar(*itens: dict[str, Any], **kw: Any) -> checklist.Checklist:
-    return await checklist.montar(_Leitor(list(itens), **kw), "D")
+async def _montar(
+    *itens: dict[str, Any], status: Mapping[str, str] | None = None, **kw: Any
+) -> checklist.Checklist:
+    return await checklist.montar(_Leitor(list(itens), **kw), "D", resolver=_resolver(status))
 
 
 async def test_dossie_inexistente() -> None:
@@ -121,7 +136,17 @@ async def test_condicao_sem_regra_fica_a_conferir() -> None:
 async def test_dossie_sem_ano_nao_afirma_falta() -> None:
     c = await _montar(_linha(ano=None), ano=None)
     assert c.itens[0].situacao == "a_conferir"
+    assert c.itens[0].motivo == checklist.SEM_ANO
     assert c.ano_calendario is None
+
+
+async def test_sem_ano_a_condicao_anual_nao_dispensa_o_documento() -> None:
+    """Coruja (#173, 3): sem ano, a consulta não traz movimento; não é "não ocorreu"."""
+    c = await _montar(
+        _linha(ano=None, grupo="G2", condicao=SOCIETARIA, tipo_documento="TD-ATO"), ano=None
+    )
+    (g,) = c.itens
+    assert (g.exigido, g.situacao, g.motivo) == (None, "a_conferir", checklist.SEM_ANO)
 
 
 async def test_proposto_vai_no_status() -> None:
@@ -131,13 +156,118 @@ async def test_proposto_vai_no_status() -> None:
 
 # ---------------------------------------------------------------------- e-CAC
 
+RELACAO = "r" * 64
 
-def _ecac(n: int, natureza: str = "imposto_pago_darf") -> dict[str, Any]:
-    return {"id": f"D/documento/rel/linha-{n:02d}", "natureza": natureza, "documento": "r" * 64}
+
+def _ecac(n: int, natureza: str = "imposto_pago_darf", sufixo: str = "") -> dict[str, Any]:
+    return {"id": f"D/documento/rel/linha-{n:02d}{sufixo}", "natureza": natureza,
+            "documento": RELACAO}  # fmt: skip
+
+
+def _v03(
+    esperados: list[dict[str, Any]],
+    recebidos: list[dict[str, Any]],
+    *,
+    codigos: tuple[str, ...] = ("0190",),
+    status_td: str = "aprovado",
+    status_verificacao: str = "aprovado",
+) -> dict[str, Any]:
+    """A linha que a consulta da V03 devolve (o casamento é o da própria V03)."""
+    return {"codigos": list(codigos), "ancora": [["aprovado", "aprovado"]],
+            "status_verificacao": status_verificacao,
+            "confrontados": [{"tipo": "TD-DARF", "status": ["aprovado", status_td]}],
+            "esperados": esperados, "recebidos": recebidos}  # fmt: skip
+
+
+def _esperado(n: int, **kw: Any) -> dict[str, Any]:
+    base = {"id": f"D/documento/rel/linha-{n:02d}", "codigo": "0190", "periodo": "2026-05",
+            "valor": "1830.0", "data": "2026-06-30", "relacao": RELACAO}  # fmt: skip
+    return {**base, **kw}
+
+
+def _comprovante(n: int, **kw: Any) -> dict[str, Any]:
+    base = {"id": f"D/fato/darf-{n}", "codigo": "0190", "periodo": "2026-05", "valor": "1830.00",
+            "data": "2026-06-30", "tipo": "TD-DARF", "hash": f"{n}" * 64}  # fmt: skip
+    return {**base, **kw}
+
+
+async def test_ecac_sem_avaliacao_fica_a_conferir_com_o_motivo() -> None:
+    c = await _montar(ecac=[_ecac(1), _ecac(2, "rendimento_tributavel_pj")])
+    assert {(i.tipo, i.situacao) for i in c.itens} == {
+        ("imposto_pago_darf", "a_conferir"),
+        ("rendimento_tributavel_pj", "a_conferir"),
+    }
+    assert {i.tipos_aceitos for i in c.itens} == {("TD-DARF",), ("TD-INFORME-RENDIMENTOS-PJ",)}
+    darf = next(i for i in c.itens if i.tipo == "imposto_pago_darf")
+    assert darf.motivo == checklist.V03_SEM_AVALIACAO  # V03 rejeitada ou sem âncora
+
+
+async def test_darf_recebido_so_com_cobertura_e_cita_o_comprovante() -> None:
+    """Coruja (#173, 1): ausência de achado não é cobertura."""
+    v03 = _v03(
+        [_esperado(1), _esperado(2, valor="99.00"), _esperado(3, codigo="0211")],
+        [_comprovante(7)],
+    )
+    c = await _montar(ecac=[_ecac(1), _ecac(2), _ecac(3)], v03=v03)
+    coberta, pendente, fora = c.itens
+    assert (coberta.situacao, pendente.situacao, fora.situacao) == (
+        "recebido",
+        "faltando",
+        "a_conferir",
+    )
+    assert coberta.documentos == (f"Documento:{'7' * 64}", f"Documento:{RELACAO}")
+    assert "FatoFiscal:D/fato/darf-7" in coberta.refs
+    assert pendente.documentos == (f"Documento:{RELACAO}",)
+    assert fora.motivo == checklist.DESFECHO_V03["fora_da_v03"][1]
+
+
+async def test_darf_ambiguo_fica_a_conferir_citando_os_candidatos() -> None:
+    v03 = _v03([_esperado(1), _esperado(2)], [_comprovante(7)])
+    c = await _montar(ecac=[_ecac(1), _ecac(2)], v03=v03)
+    assert {i.situacao for i in c.itens} == {"a_conferir"}
+    assert all(f"Documento:{'7' * 64}" in i.documentos for i in c.itens)
+
+
+@pytest.mark.parametrize(
+    ("v03", "status"),
+    [
+        ({"status_verificacao": "proposto"}, {"Verificacao:V03": "proposto"}),
+        ({"status_td": "proposto"}, {"TipoDocumento:TD-DARF": "proposto"}),
+    ],
+)
+async def test_darf_coberto_leva_o_status_da_verificacao_e_do_tipo(
+    v03: dict[str, Any], status: dict[str, str]
+) -> None:
+    """Coruja (#173, 2): V03 ou TD-DARF proposto aparece também na linha sem achado."""
+    c = await _montar(
+        ecac=[_ecac(1)], v03=_v03([_esperado(1)], [_comprovante(7)], **v03), status=status
+    )
+    (i,) = c.itens
+    assert i.situacao == "recebido"
+    assert i.status_grafo1 == ("aprovado", "proposto")
+    assert "Verificacao:V03" in i.refs
+
+
+async def test_fonte_so_com_13o_tambem_pede_o_informe() -> None:
+    """Coruja (#173, 4): o 13º sozinho é uma fonte; com as duas parcelas, um pedido só."""
+    so_13 = _ecac(1, "rendimento_exclusivo_pj", "-13o")
+    tributavel, decimo = (
+        _ecac(2, "rendimento_tributavel_pj"),
+        _ecac(2, "rendimento_exclusivo_pj", "-13o"),
+    )
+    c = await _montar(ecac=[so_13, tributavel, decimo])
+    primeira, segunda = c.itens
+    assert (primeira.alvo, primeira.situacao) == (
+        "FatoFiscal:D/documento/rel/linha-01-13o",
+        "a_conferir",
+    )
+    assert primeira.tipos_aceitos == ("TD-INFORME-RENDIMENTOS-PJ",)
+    assert segunda.alvo == "FatoFiscal:D/documento/rel/linha-02"
+    assert "FatoFiscal:D/documento/rel/linha-02-13o" in segunda.refs
 
 
 class _Regra:
-    codigo: ClassVar[str] = "V03"
+    codigo: ClassVar[str] = "V01"
     versao: ClassVar[str] = "teste"
 
     def __init__(self, achados: list[Achado]) -> None:
@@ -147,32 +277,32 @@ class _Regra:
         return self.achados
 
 
-def _achado(n: int, situacao: str) -> Achado:
+def _achado(alvo: str, situacao: str) -> Achado:
     return Achado(
-        verificacao="V03",
-        alvo=f"FatoFiscal:D/documento/rel/linha-{n:02d}",
+        verificacao="V01",
+        alvo=f"FatoFiscal:{alvo}",
         situacao=situacao,  # type: ignore[arg-type]
         explicacao="x",
         motivo="m" if situacao == "inconclusivo" else None,
-        documentos=(f"Documento:{'r' * 64}",),
+        documentos=(f"Documento:{RELACAO}",),
+        status_grafo1=("proposto",),
     )
 
 
-async def test_ecac_sem_regra_registrada_fica_a_conferir() -> None:
-    c = await _montar(ecac=[_ecac(1), _ecac(2, "rendimento_tributavel_pj")])
-    assert {(i.tipo, i.situacao) for i in c.itens} == {
-        ("imposto_pago_darf", "a_conferir"),
-        ("rendimento_tributavel_pj", "a_conferir"),
-    }
-    assert {i.tipos_aceitos for i in c.itens} == {("TD-DARF",), ("TD-INFORME-RENDIMENTOS-PJ",)}
-
-
-async def test_ecac_situacao_pelas_regras(monkeypatch: pytest.MonkeyPatch) -> None:
-    regra = _Regra([_achado(1, "pendente"), _achado(2, "inconclusivo")])
-    monkeypatch.setattr(checklist, "REGRAS", {"V03": regra})
-    c = await _montar(ecac=[_ecac(1), _ecac(2), _ecac(3)])
-    assert [i.situacao for i in c.itens] == ["faltando", "a_conferir", "recebido"]
-    assert c.itens[2].documentos == (f"Documento:{'r' * 64}",)
+async def test_fonte_pela_v01_pendente_falta_e_o_resto_fica_a_conferir(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    regra = _Regra([_achado("D/documento/rel/linha-01-13o", "pendente")])
+    monkeypatch.setattr(checklist, "REGRAS", {"V01": regra})
+    c = await _montar(
+        ecac=[_ecac(1, "rendimento_exclusivo_pj", "-13o"), _ecac(2, "rendimento_tributavel_pj")]
+    )
+    falta, sem_cobertura = c.itens
+    assert (falta.situacao, falta.status_grafo1) == ("faltando", ("aprovado", "proposto"))
+    assert (sem_cobertura.situacao, sem_cobertura.motivo) == (
+        "a_conferir",
+        checklist.SEM_COBERTURA.format(codigo="V01"),
+    )
 
 
 async def test_checklist_sem_cpf() -> None:

@@ -20,11 +20,17 @@
      - `outro_ano`: só documento de outro ano.
      - `sem_ano`: só documento sem ano.
      - `nao_exigido`: condição que não ocorreu.
-     - `a_conferir`: condição sem regra no código, ou dossiê sem ano.
+     - `a_conferir`: condição sem regra no código, ou dossiê sem ano. Sem o ano, a consulta não traz movimento do ano, e isso não prova que a condição não ocorreu: a exigência condicional fica `exigido = None`, nunca `nao_exigido`.
+     - Toda linha `a_conferir` traz `motivo`, uma frase fixa sem dado do contribuinte.
    - **Condições:** são avaliadas pelos movimentos do ano, com as condições que o Verificador sabe avaliar (`regras.v04.CONDICOES`, alteração societária). A de pagamento de lucros (V14) fica `a_conferir` até a regra existir. O movimento que aciona a condição é citado.
-   - **e-CAC:** cada fonte pagadora do relatório pede o informe de rendimentos, e cada DARF da relação pede o comprovante.
-     - A situação sai das regras registradas: V01 para as fontes e V03 para os DARFs. Pendência vira `faltando`, inconclusivo vira `a_conferir` e a ausência de achado vira `recebido`.
-     - Sem a regra registrada, a linha fica `a_conferir`. O casamento não é repetido aqui.
+   - **e-CAC:** cada fonte pagadora do relatório pede o informe de rendimentos, e cada DARF da relação pede o comprovante. Uma fonte é uma linha do relatório: o rendimento tributável, o 13º ou os dois. O 13º sozinho também pede o informe, e as duas parcelas geram um pedido só.
+     - `recebido` só sai com cobertura comprovada e cita o comprovante. A ausência de achado não basta, porque a linha pode nem ter sido avaliada (revisão do Coruja no #173).
+     - DARF: o checklist usa o casamento da V03 linha a linha (`v03.conferir`), o mesmo de onde saem os achados, sem refazê-lo.
+       - Linha coberta vira `recebido`, citando o comprovante.
+       - Pendente vira `faltando`.
+       - Ambígua, sem valor, com código fora da V03 ou com a V03 sem avaliação (rejeitada, ausente ou sem âncora) vira `a_conferir`, com o motivo.
+     - Fonte: pela V01 registrada. Pendência vira `faltando`, e o resto fica `a_conferir` enquanto a V01 não informar a cobertura por linha.
+     - `status_grafo1` junta o status da Verificação, o dos tipos confrontados e o dos vínculos da regra, como no motor, inclusive na linha sem achado.
    - **O que o checklist não faz:** não decide apontamento, que é do Verificador, e não avalia titularidade nem valor.
 2. **Rotas** (padrão do `routers/verificador.py`, combinado com o Forja): sessão, CSRF nas mutações e `404 dossie_nao_encontrado`.
    - Parte 1: `GET /v1/dossies/{id}/checklist`.
@@ -44,5 +50,12 @@ Nos 8 SINT-CT com o e-CAC carregado:
 - os grupos `faltando` do patrimônio são exatamente as supressões de item;
 - todo documento criado aparece `recebido` (ou `outro_ano` no caso de período da V11);
 - a condicional da quotas-beta cita o movimento;
-- os DARFs seguem a V03, com os pendentes do gabarito como `faltando`;
+- os DARFs seguem a V03, com os pendentes do gabarito como `faltando`, e o `recebido` cita o comprovante;
 - as fontes ficam `a_conferir` enquanto a V01 não existe.
+
+Com o grafo alterado e depois restaurado, a integração também cobre estes casos:
+- V03 ou CONFRONTA rejeitado;
+- código fora da V03;
+- V03 proposta;
+- dossiê sem ano;
+- fonte só com 13º.
