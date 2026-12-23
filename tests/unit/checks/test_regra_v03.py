@@ -70,12 +70,33 @@ async def test_linha_sem_comprovante_e_pendente() -> None:
     assert a.status_grafo1 == ("aprovado",)
 
 
-async def test_valor_periodo_ou_codigo_diferente_nao_casa() -> None:
-    for diferente in ({"valor": "1830.02"}, {"periodo": "2026-06"}, {"codigo": "0246"}):
-        (a,) = await _avaliar([_esperado(1)], [_comprovante(1, **diferente)])
+async def test_valor_diferente_nao_casa_e_codigo_ou_periodo_diferente_e_redarf() -> None:
+    (a,) = await _avaliar([_esperado(1)], [_comprovante(1, valor="1830.02")])
+    assert a.situacao == "pendente"
+    for diferente in ({"periodo": "2026-06"}, {"codigo": "0246"}):
+        # o MESMO pagamento (valor e data) com outro código ou período: REDARF, é da V10
+        assert await _avaliar([_esperado(1)], [_comprovante(1, **diferente)]) == [], diferente
+        # outra data: não é o mesmo pagamento, continua pendente
+        outro_dia = {**diferente, "data": "2026-07-01"}
+        (a,) = await _avaliar([_esperado(1)], [_comprovante(1, **outro_dia)])
         assert a.situacao == "pendente", diferente
     # um centavo de tolerância, em Decimal
     assert await _avaliar([_esperado(1)], [_comprovante(1, valor="1830.01")]) == []
+
+
+async def test_redarf_com_dois_candidatos_e_inconclusivo_e_aparece_no_conferir() -> None:
+    from irpf_ai.checks.verificador.regras.v03 import conferir
+
+    dois = [_comprovante(1, codigo="0246"), _comprovante(2, periodo="2026-04")]
+    (a,) = await _avaliar([_esperado(1)], dois)
+    assert a.situacao == "inconclusivo"  # nunca pendente: há comprovante possível
+    um = await conferir(_Leitor([_esperado(1)], [_comprovante(1, codigo="0246")]), "D")
+    assert um is not None
+    (c,) = um.linhas
+    assert (c.desfecho, [x.id for x in c.comprovantes]) == ("redarf", ["D/fato/darf-1"])
+    # comprovante já usado no estágio 1 não serve ao REDARF de outra linha
+    usado = await _avaliar([_esperado(1), _esperado(2, codigo="0246")], [_comprovante(1)])
+    assert [(x.situacao, x.alvo.rsplit("/", 1)[1]) for x in usado] == [("pendente", "linha-02")]
 
 
 async def test_pago_duas_vezes_a_guia_sem_comprovante_e_pendente() -> None:
