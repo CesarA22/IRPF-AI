@@ -22,6 +22,7 @@ from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.regras.v02 import CONSULTA as V02_CONSULTA
 from irpf_ai.checks.verificador.regras.v02 import V02
 from irpf_ai.checks.verificador.regras.v04 import V04
+from irpf_ai.checks.verificador.regras.v11 import V11
 from irpf_ai.core.security import pseudonimizar_cpf
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines.carga_remota import executar
@@ -235,3 +236,22 @@ async def test_tipo_que_sai_da_v04_entra_na_v02(
         acoes = {r["tipo_documento"] for r in linhas if r["tipo_item"] == "TI-ACOES-CUSTODIA"}
         assert acoes == {"TD-INFORME-FINANCEIRO"}
     assert {alvo for _, alvo in await _todos(V02(), leitor)} == antes
+
+
+async def test_v11_aponta_as_divergencias_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    achados = await _todos(V11(), leitor)
+    esperadas = {
+        (d["dossie"], d["alvo"]): d for d in GABARITO["divergencias"] if d["verificacao"] == "V11"
+    }
+    assert set(achados) == set(esperadas)
+    for chave, d in esperadas.items():
+        a = achados[chave]
+        assert a.situacao == "divergente"
+        assert d["documento"] in a.documentos
+        if d["tipo"] == "periodo":
+            (v,) = a.valores
+            assert (v.declarado, v.no_documento) == (d["ano_esperado"], d["ano_no_documento"])
+            assert not v.confere
+        else:
+            assert "dona do item" in a.explicacao
+        assert "cpf" not in a.explicacao.lower()
