@@ -22,6 +22,7 @@ from irpf_ai.checks.verificador.contrato import Achado
 from irpf_ai.checks.verificador.regras.v02 import CONSULTA as V02_CONSULTA
 from irpf_ai.checks.verificador.regras.v02 import V02
 from irpf_ai.checks.verificador.regras.v04 import V04
+from irpf_ai.checks.verificador.regras.v09 import V09
 from irpf_ai.checks.verificador.regras.v11 import V11
 from irpf_ai.core.security import pseudonimizar_cpf
 from irpf_ai.graph.client import GraphClient
@@ -373,3 +374,33 @@ async def test_v03_casa_o_comprovante_e_aponta_a_linha_sem(
     assert (a.situacao, a.alvo) == ("pendente", "FatoFiscal:SINT-CT-001/teste-ecac/linha-02")
     assert a.documentos == (f"Documento:{ECAC_REL}",)
     assert a.status_grafo1 == ("aprovado",)
+
+
+async def test_v09_aponta_os_casos_do_gabarito_e_base_diferente_nao_diverge(
+    leitor: GraphClient,
+) -> None:
+    """Saldo inicial do documento contra a declaração anterior (#132): divergência e saldo ausente
+    viram divergente; a custódia a mercado contra o custo declarado fica inconclusiva; o
+    controle do CT-005 (confere) e todo o resto não aparecem."""
+    achados = await _todos(V09(), leitor)
+    esperado = {
+        (c["dossie"], c["alvo"]): c["situacao"]
+        for c in GABARITO["divergencias"]
+        if c["verificacao"] == "V09"
+    }
+    assert {k: a.situacao for k, a in achados.items()} == esperado
+    assert "inconclusivo" in esperado.values()  # o caso da base diferente está medido
+    for chave, a in achados.items():
+        assert a.status_grafo1 == ("aprovado",)
+        assert any(r.startswith("TipoDocumento:") for r in a.refs)
+        assert a.documentos, chave  # o documento do saldo inicial é citado
+        if a.situacao == "divergente":
+            caso = next(c for c in GABARITO["divergencias"]
+                        if (c["dossie"], c["alvo"]) == chave and c["verificacao"] == "V09")  # fmt: skip
+            (v,) = a.valores
+            assert (float(v.declarado), float(v.no_documento)) == (
+                caso["declarado"], caso["no_documento"]
+            )  # fmt: skip
+        else:
+            assert a.valores == ()  # nada comparado entre bases diferentes
+    assert ("SINT-CT-005", "ItemPatrimonial:SINT-CT-005/conta-aurora-e") not in achados
