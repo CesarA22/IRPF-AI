@@ -312,3 +312,64 @@ async def test_v11_declaracao_com_tipo_corrigido_pelo_consultor_compara_o_ano(
     assert (v.declarado, v.no_documento) == (2026, 2025)
     assert "dona do item" in corrigido.explicacao  # informe em nome de quem não é a dona
     assert POUPANCA[1] in achados
+
+
+# ------------------------------------------------------------- V03 (DARFs sem comprovante)
+
+ECAC_REL = "e" * 64
+DARF_OK = "f" * 64
+
+
+@contextmanager
+def _relacao_ecac(driver: Driver) -> Iterator[None]:
+    """No SINT-CT-001, uma relação do e-CAC com duas linhas 0190 e um comprovante só da
+    primeira (a forma da carga do Extrator, ADR 0010), mais uma linha de código fora da V03."""
+    driver.execute_query(
+        """
+        MATCH (d:Dossie {id: 'SINT-CT-001'})
+        CREATE (rel:Documento:Contribuinte {hash: $rel, tipo_codigo: 'TD-RELACAO-DARFS'})
+        CREATE (rel)-[:INTEGRA]->(d)
+        CREATE (doc:Documento:Contribuinte {hash: $ok, tipo_codigo: 'TD-DARF'})
+        CREATE (doc)-[:INTEGRA]->(d)
+        WITH d, rel, doc
+        UNWIND [
+          {id: 'SINT-CT-001/teste-ecac/linha-01', codigo: '0190', periodo: '2026-03',
+           valor: 410.5, data: '2026-04-30'},
+          {id: 'SINT-CT-001/teste-ecac/linha-02', codigo: '0190', periodo: '2026-07',
+           valor: 388.0, data: '2026-08-31'},
+          {id: 'SINT-CT-001/teste-ecac/linha-03', codigo: '0211', periodo: '2026-04',
+           valor: 99.0, data: '2026-04-30'}
+        ] AS l
+        CREATE (f:FatoFiscal:Contribuinte {id: l.id, natureza: 'imposto_pago_darf',
+                fonte_dado: 'ecac', codigo: l.codigo, periodo: l.periodo, valor: l.valor,
+                data_pagamento: l.data})
+        CREATE (d)-[:CONTEM]->(f), (f)-[:EXTRAIDO_DE]->(rel)
+        WITH DISTINCT d, doc
+        CREATE (c:FatoFiscal:Contribuinte {id: 'SINT-CT-001/teste-ecac/comprovante-01',
+                natureza: 'imposto_pago_darf', fonte_dado: 'documento', codigo: '0190',
+                periodo: '2026-03', valor: 410.5, data_pagamento: '2026-04-30'})
+        CREATE (d)-[:CONTEM]->(c), (c)-[:EXTRAIDO_DE]->(doc)
+        """,
+        {"rel": ECAC_REL, "ok": DARF_OK},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (n) WHERE (n:Documento AND n.hash IN [$rel, $ok]) "
+            "OR (n:FatoFiscal AND n.id STARTS WITH 'SINT-CT-001/teste-ecac/') DETACH DELETE n",
+            {"rel": ECAC_REL, "ok": DARF_OK},
+        )
+
+
+async def test_v03_casa_o_comprovante_e_aponta_a_linha_sem(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    from irpf_ai.checks.verificador.regras.v03 import V03
+
+    with _relacao_ecac(grafo_sintetico):
+        achados = await V03().avaliar(leitor, "SINT-CT-001")
+    (a,) = [x for x in achados if "teste-ecac" in x.alvo]
+    assert (a.situacao, a.alvo) == ("pendente", "FatoFiscal:SINT-CT-001/teste-ecac/linha-02")
+    assert a.documentos == (f"Documento:{ECAC_REL}",)
+    assert a.status_grafo1 == ("aprovado",)

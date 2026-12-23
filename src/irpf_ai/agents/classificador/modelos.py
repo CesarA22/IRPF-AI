@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-VERSAO = "classificador-0.3"
+VERSAO = "classificador-0.4"
 
 Valor = str | int | Decimal | date
 Camada = Literal["extrator", "regra_titulo", "nenhuma"]
