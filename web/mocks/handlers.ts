@@ -8,6 +8,7 @@
  */
 import { http, HttpResponse, type RequestHandler } from "msw";
 import type {
+  Compartilhado,
   Conversa,
   ConversaResumo,
   EstadoTurno,
@@ -22,6 +23,8 @@ import {
   compartilhadoHostil,
   conversaDeExemplo,
   conversasDeExemplo,
+  ID_COMPARTILHADA,
+  retratoPublico,
   TOKEN_HOSTIL,
 } from "./dados.ts";
 import { criarPseudonimizador } from "./pseudonimo.ts";
@@ -37,8 +40,6 @@ const MAXIMO_DA_PERGUNTA = 2000;
 const HEX_32 = /^[0-9a-f]{32}$/;
 /** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
 const PARECE_DOCUMENTO = /[0-9]{11}/;
-/** O token do link público: 256 bits em base64 de URL. */
-const TOKEN_DO_LINK = /^[A-Za-z0-9_-]{43}$/;
 const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
 /** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
 const TEXTOS_DE_VERDADEIRO = new Set(["1", "on", "t", "true", "y", "yes"]);
@@ -81,6 +82,15 @@ function idNovo(): string {
   }
 }
 
+/** Token como o da API (`secrets.token_urlsafe(32)`): 256 bits em base64 de URL, 43 caracteres. */
+function tokenNovo(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
 function erro(status: number, code: string, message: string, headers?: HeadersInit) {
   return HttpResponse.json({ error: { code, message, request_id: "req-mock" } }, { status, headers });
 }
@@ -96,9 +106,23 @@ export function criarHandlers({
   /** Conversas criadas ou que ganharam turno nesta instância. As demais saem de `dados.ts`. */
   const alteradas = new Map<string, Conversa>();
   const turnos = new Map<string, Turno>();
+  /** Os retratos dos links criados nesta instância, pelo token. Revogar apaga o retrato. */
+  const retratos = new Map<string, Compartilhado>();
   const pseudonimizar = criarPseudonimizador();
 
   const conversaDe = (id: string) => alteradas.get(id) ?? conversaDeExemplo(id, agora());
+
+  /** O retrato do link, ou null: token fora do formato, desconhecido ou revogado. */
+  function retratoDoLink(token: string): Compartilhado | null {
+    // O retrato hostil não existe na API: é o que o e2e usa para provar a barreira de CPF do web.
+    if (token === TOKEN_HOSTIL) return compartilhadoHostil(agora());
+    const criado = retratos.get(token);
+    if (criado) return criado;
+    // O link da conversa de exemplo vale enquanto não for revogado aqui.
+    return conversaDe(ID_COMPARTILHADA)?.compartilhamento?.token === token
+      ? compartilhadoDeExemplo(token, agora())
+      : null;
+  }
 
   /**
    * O turno que a conversa guarda. Os das conversas de exemplo só existem como mensagens: na
@@ -276,18 +300,42 @@ export function criarHandlers({
 
     // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.
     http.get("*/v1/compartilhados/:token", ({ params }) => {
-      const token = String(params.token);
-      // O retrato hostil não existe na API: é o que o e2e usa para provar a barreira de CPF do web.
-      const conversa =
-        token === TOKEN_HOSTIL
-          ? compartilhadoHostil(agora())
-          : TOKEN_DO_LINK.test(token)
-            ? compartilhadoDeExemplo(token, agora())
-            : null;
-      if (conversa === null) return erro(404, "compartilhamento_nao_encontrado", "Link não encontrado.");
-      return HttpResponse.json(conversa, {
+      const retrato = retratoDoLink(String(params.token));
+      if (retrato === null) return erro(404, "compartilhamento_nao_encontrado", "Link não encontrado.");
+      return HttpResponse.json(retrato, {
         headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" },
       });
+    }),
+
+    // Um link ativo por conversa: repetir devolve o mesmo, com o retrato de quando foi criado.
+    http.post("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request);
+      if (negado) return negado;
+      const conversa = conversaDe(String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (!conversa.compartilhamento) {
+        const link = { token: tokenNovo(), criado_em: agora().toISOString() };
+        retratos.set(link.token, retratoPublico(conversa, link.criado_em));
+        conversa.compartilhada = true;
+        conversa.compartilhamento = link;
+        alteradas.set(conversa.id, conversa);
+      }
+      return HttpResponse.json(conversa.compartilhamento);
+    }),
+
+    // Revogar apaga o link na hora. Sem link para apagar, responde 204 do mesmo jeito.
+    http.delete("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request);
+      if (negado) return negado;
+      const conversa = conversaDe(String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (conversa.compartilhamento) {
+        retratos.delete(conversa.compartilhamento.token);
+        conversa.compartilhada = false;
+        conversa.compartilhamento = null;
+        alteradas.set(conversa.id, conversa);
+      }
+      return new HttpResponse(null, { status: 204 });
     }),
 
     http.post("*/v1/chat", async ({ request, cookies }) => {
