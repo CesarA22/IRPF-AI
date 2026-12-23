@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.1"
+versao: "2026-12-23.2"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -13,7 +13,52 @@ versao: "2026-12-23.1"
 pistas_de_pessoa: >-
   titular contribuinte cliente dependente declarante cônjuge esposa esposo marido mulher
   companheiro companheira filho filha pai mãe sócio sócia herdeiro herdeira inventariante
-  alimentando alimentanda sr sra senhor senhora dona dr dra
+  alimentando alimentanda sr sra srta senhor senhora dona dr dra
+
+# Expressões fiscais de duas palavras: em caixa de título ("Empréstimo Concedido", "Fontes
+# Pagadoras"), a maiúscula sozinha não as faz nome. Os pares vizinhos dos nomes do seed (um
+# teste confere) e algumas expressões usuais do IRPF. Uma pista de pessoa continua valendo.
+expressoes_fiscais:
+  - aplicacao financeira
+  - aplicacoes financeiras
+  - atividade rural
+  - ato societario
+  - cadastrais pendentes
+  - confirmacao cadastral
+  - conta bancaria
+  - dados cadastrais
+  - despesa dedutivel
+  - despesas dedutiveis
+  - doacoes efetuadas
+  - documentacao fiscal
+  - emprestimo concedido
+  - emprestimo obtido
+  - entidade controlada
+  - entidades controladas
+  - exercicio anterior
+  - extrato bancario
+  - fontes pagadoras
+  - imposto pago
+  - lucros acima
+  - nota fiscal
+  - onus reais
+  - pagamentos efetuados
+  - participacao societaria
+  - previdencia privada
+  - renda variavel
+  - rendimentos financeiros
+  - rendimentos isentos
+  - rendimentos sujeitos
+  - rendimentos tributaveis
+  - tributacao exclusiva
+  - tributaveis recebidos
+  - fonte pagadora
+  - imposto devido
+  - imposto retido
+  - renda fixa
+  - conta corrente
+  - ganho capital
+  - previdencia complementar
 
 # Vocabulário do Grafo 1: palavras dos nomes de TipoItem, TipoDocumento, SecaoDeclaracao e
 # Verificacao do seed (data/seed/ontologia, que a imagem da api não leva) e as relações do
@@ -46,7 +91,7 @@ comuns: >-
   a as o os e é um uma uns umas de do da dos das no na nos nas em para por pra com sem sobre
   ao aos à às que qual quais quanto quanta quantos quantas como onde quando porque quem cadê
   entre pelo pela pelos pelas até desde contra durante sob após perante conforme ou mas se pois
-  porém então enquanto embora num numa nuns numas dum duma
+  porém então enquanto embora nem num numa nuns numas dum duma
   me mostre mostra mostrar liste lista listar diga dizer explique explicar gere gerar faça
   fazer calcule calcular compare comparar verifique verificar confira conferir existe existem
   há tem têm temos tenho tinha tinham ter preciso precisa precisam pode podem poderia posso

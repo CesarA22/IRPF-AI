@@ -262,8 +262,11 @@ class _AgenteSobrenome:
     [
         ("Quais informes da titular fulana fontes faltam para o financiamento?", "FULANA FONTES"),
         ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
+        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES"),
+        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES"),
+        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
     ],
-    ids=["fulana-fontes", "custodia-fontes"],
+    ids=["fulana-fontes", "custodia-fontes", "rotulo", "abreviacao", "aspas"],
 )
 def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
     postgres_isolado: Settings, pergunta: str, nome: str
@@ -287,6 +290,8 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
             assert proibido not in dobrado, proibido
         assert dobrado.count("fontes") == dobrado.count("fontes pagadoras")
     esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras do financiamento."
-    resposta = publico.json()["mensagens"][1]
-    assert resposta["conteudo"] == esperado
-    assert resposta["citacoes"][0]["texto"] == esperado
+    mensagens = publico.json()["mensagens"]
+    assert mensagens[1]["conteudo"] == esperado
+    assert mensagens[1]["citacoes"][0]["texto"] == esperado
+    assert mensagens[0]["conteudo"] == "Pergunta sobre informes, faltam"  # sem o nome
+    assert "custodia" not in publico.json()["titulo"].casefold()

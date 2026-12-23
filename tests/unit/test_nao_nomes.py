@@ -1,12 +1,13 @@
 """Vocabulário que não conta como eco de nome no link público (#107)."""
 
+import itertools
 import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-from irpf_ai.api.publico import NAO_NOMES, _nao_nomes, _normal
+from irpf_ai.api.publico import NAO_NOMES, _listas, _nao_nomes, _normal
 
 SEED = Path("data/seed/ontologia")
 NOMES_DO_GRAFO1 = [
@@ -47,3 +48,21 @@ def test_toda_palavra_dos_nomes_do_grafo1_esta_no_vocabulario() -> None:
 @pytest.mark.parametrize("nome", NOMES_DE_PESSOA.split())
 def test_nome_de_pessoa_comum_fica_fora_do_vocabulario(nome: str) -> None:
     assert nome not in _nao_nomes()
+
+
+def test_pares_vizinhos_dos_nomes_do_grafo1_estao_nas_expressoes_fiscais() -> None:
+    """Em caixa de título, o par não vira nome só pela maiúscula. Ao mudar o seed, atualize."""
+    comuns = _listas()["comuns"]
+    expressoes = _listas()["expressoes_fiscais"]
+    faltam: set[str] = set()
+    for arquivo, chave in NOMES_DO_GRAFO1:
+        for item in yaml.safe_load((SEED / arquivo).read_text(encoding="utf-8"))[chave]:
+            nome = item["nome"]
+            palavras = list(re.finditer(r"[^\W\d_][\w'-]*", nome))
+            for a, b in itertools.pairwise(palavras):
+                na, nb = _normal(a.group(0)), _normal(b.group(0))
+                vizinhas = not nome[a.end() : b.start()].strip()
+                if vizinhas and min(len(na), len(nb)) >= 3 and not {na, nb} & comuns:
+                    faltam |= {f"{na} {nb}"} - expressoes
+
+    assert faltam == set()

@@ -277,3 +277,61 @@ def test_termo_do_lexico_que_e_parte_de_nome_sai_do_resumo_e_do_titulo() -> None
     assert "custódia" not in texto
     assert snapshot["titulo"] == "Informes faltam"
     assert snapshot["mensagens"][0]["conteudo"] == "Pergunta sobre informes, faltam"
+
+
+# Rodada 2 do Coruja no #125: rótulo, abreviação ou aspas entre a pista e o nome.
+PISTA_COM_PONTUACAO = [
+    "titular: custodia fontes. Quais informes faltam?",
+    "quais informes da sra. custódia fontes faltam?",
+    "quais informes da titular “custódia fontes” faltam?",
+    "titular - custódia fontes, quais informes faltam?",
+]
+
+
+@pytest.mark.parametrize("pergunta", PISTA_COM_PONTUACAO)
+def test_pista_de_pessoa_com_rotulo_abreviacao_ou_aspas(pergunta: str) -> None:
+    resposta = "A titular CUSTÓDIA FONTES não tem informe das fontes pagadoras."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico(
+        "Informes custódia", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+    esperado = "A titular [nome] [nome] não tem informe das fontes pagadoras."
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+    texto = json.dumps(snapshot, ensure_ascii=False).casefold()
+    assert "custodia" not in texto
+    assert "custódia" not in texto
+
+
+def test_ponto_final_depois_da_pista_nao_liga_a_proxima_frase() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Sou a titular. Fontes pagadoras faltam?"), _assistant("Fontes pagadoras: 2.")],
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == "Fontes pagadoras: 2."
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        ("Quais documentos são exigidos para Empréstimo Concedido?", "Empréstimo concedido: mútuo"),
+        ("Quais informes de Fontes Pagadoras faltam?", "Fontes Pagadoras: 2"),
+    ],
+)
+def test_expressao_fiscal_em_caixa_de_titulo_nao_vira_nome(pergunta: str, resposta: str) -> None:
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == resposta
+
+
+def test_maiuscula_fora_de_expressao_fiscal_continua_nome() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Quais informes de Custódia Fontes faltam?"), _assistant("Custódia Fontes: 2 fontes pagadoras.")],
+    )  # fmt: skip
+
+    assert snapshot["mensagens"][1]["conteudo"] == "[nome] [nome]: 2 fontes pagadoras."

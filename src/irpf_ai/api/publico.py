@@ -91,10 +91,15 @@ def _normal(palavra: str) -> str:
 
 @cache
 def _listas() -> dict[str, frozenset[str]]:
-    """As listas de `nao_nomes.yaml` (grafo1, comuns, pistas_de_pessoa), normalizadas."""
+    """As listas de `nao_nomes.yaml` (grafo1, comuns, pistas_de_pessoa), normalizadas, e as
+    expressões fiscais como "palavra palavra"."""
     dados = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))
     chaves = ("grafo1", "comuns", "pistas_de_pessoa")
-    return {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
+    listas = {c: frozenset(_normal(p) for p in dados[c].split()) for c in chaves}
+    listas["expressoes_fiscais"] = frozenset(
+        " ".join(_normal(p) for p in e.split()) for e in dados["expressoes_fiscais"]
+    )
+    return listas
 
 
 def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
@@ -111,6 +116,10 @@ def _nao_nomes() -> frozenset[str]:
 
 
 _PALAVRAS_DE_UM_NOME = 4
+# Entre a pista e o nome pode haver rótulo, travessão ou abertura de aspas ("titular: Fulana",
+# "titular “Fulana”"); depois de abreviação, o ponto ("sra. Fulana"). Ponto final, não.
+_ENTRE_PISTA_E_NOME = re.compile(r"\s*[:,\u2013\u2014-]?\s*[\"\u201c\u00ab'\u2018\u201e]?\s*")
+_ABREVIACOES = frozenset({"sr", "sra", "srta", "dr", "dra"})
 
 
 @dataclass(frozen=True)
@@ -141,12 +150,24 @@ def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
 
 
 def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
-    """Posições das palavras que formam nome composto: as que seguem uma pista de pessoa, as
-    vizinhas de uma palavra desconhecida e as em sequência de 2+ com inicial maiúscula. Só
-    palavras sem dígito e fora do português comum (conectivo, verbo, pronome) entram."""
+    """Posições das palavras que formam nome composto: as que seguem uma pista de pessoa (mesmo
+    depois de rótulo, abreviação ou aspas), as vizinhas de uma palavra desconhecida e as em
+    sequência de 2+ com inicial maiúscula, fora das expressões fiscais. Só palavras sem dígito
+    e fora do português comum (conectivo, verbo, pronome) entram."""
     grafo1, comuns = _vocabulario()
     pistas = _listas()["pistas_de_pessoa"]
+    expressoes = _listas()["expressoes_fiscais"]
     normais = [_normal(m.group(0)) for m, _ in palavras]
+
+    def ligada_a_pista(k: int, j: int) -> bool:
+        """A palavra j (logo depois da pista k) começa o nome, mesmo com rótulo ou aspas."""
+        if palavras[j][1] == palavras[k][1]:
+            return True
+        pista, seguinte = palavras[k][0], palavras[j][0]
+        entre = pista.string[pista.end() : seguinte.start()]
+        if normais[k] in _ABREVIACOES and entre.startswith("."):
+            entre = entre[1:]
+        return _ENTRE_PISTA_E_NOME.fullmatch(entre) is not None
 
     def pode_ser_nome(k: int) -> bool:
         palavra = palavras[k][0].group(0)
@@ -180,14 +201,18 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     no_nome: set[int] = set()
     for k in range(len(palavras)):
         if normais[k] in pistas:
-            no_nome |= estender(k, 1, _PALAVRAS_DE_UM_NOME)
+            j = k + 1
+            if j < len(palavras) and pode_ser_nome(j) and ligada_a_pista(k, j):
+                no_nome |= {j} | estender(j, 1, _PALAVRAS_DE_UM_NOME - 1)
         elif desconhecida(k):
             no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
     maiusculas = [
         k for k in range(len(palavras)) if palavras[k][0].group(0)[0].isupper() and pode_ser_nome(k)
     ]
     for a, b in itertools.pairwise(maiusculas):
-        if b == a + 1 and palavras[a][1] == palavras[b][1]:
+        # Caixa de título numa expressão fiscal ("Empréstimo Concedido") não é nome.
+        fiscal = f"{normais[a]} {normais[b]}" in expressoes
+        if b == a + 1 and palavras[a][1] == palavras[b][1] and not fiscal:
             no_nome |= {a, b}
     return no_nome
 
