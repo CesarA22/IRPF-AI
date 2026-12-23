@@ -115,7 +115,12 @@ class LeitorGrafo(Protocol):
 
 class Regra(Protocol):
     """Implementação determinística de uma `Verificacao`. `versao` entra no Apontamento, para
-    auditoria e vigência: mude-a quando a regra mudar o que aponta."""
+    auditoria e vigência: mude-a quando a regra mudar o que aponta.
+
+    Opcional: `confronta: ClassVar[tuple[str, ...]]`, os `TipoDocumento` que a regra usa pelo
+    `CONFRONTA` da verificação. O motor confere o status desses vínculos (o ausente conta como
+    proposto) e o dos CONFRONTA para os tipos que o achado cita; a regra não precisa repetir
+    essa conferência em `status_grafo1`."""
 
     codigo: ClassVar[str]
     versao: ClassVar[str]

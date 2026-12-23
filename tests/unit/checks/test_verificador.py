@@ -450,3 +450,63 @@ async def test_elemento_estrutural_nao_aprovado_nao_aponta_e_diz_o_motivo(
     assert relatorio.apontamentos == ()
     (r,) = getattr(relatorio, destino)
     assert any(m.startswith(motivo) for m in r.motivos), r.motivos
+
+
+# ------------------------------------------------ CONFRONTA no motor, num lugar só (Maestro)
+
+
+class _RegraQueConfronta(_Regra):
+    confronta: ClassVar[tuple[str, ...]] = ("TD-ESCRITURA", "TD-RELATORIO")
+
+
+def _com_confronta(*vinculos: tuple[str, str]) -> dict[str, Any]:
+    return _verificacao("V02") | {"confronta": [{"tipo": t, "status": s} for t, s in vinculos]}
+
+
+@pytest.mark.parametrize(
+    ("regra", "vinculos", "destino", "motivo"),
+    [
+        # a regra declara o que confronta: o vínculo ausente conta como proposto
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado")], "sinalizados",
+         "CONFRONTA V02 -> TipoDocumento:TD-RELATORIO ausente"),
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado"), ("TD-RELATORIO", "proposto")],
+         "sinalizados", "CONFRONTA V02 -> TipoDocumento:TD-RELATORIO proposto"),
+        # o tipo citado pelo achado, quando a verificação o confronta, também conta
+        (_Regra, [("TD-ESCRITURA", "rejeitado")], "rejeitados",
+         "CONFRONTA V02 -> TipoDocumento:TD-ESCRITURA rejeitado"),
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado"), ("TD-RELATORIO", "aprovado")],
+         "apontamentos", None),
+        # tipo citado sem CONFRONTA (vem do EXIGE, por exemplo) e não declarado: não conta
+        (_Regra, [], "apontamentos", None),
+    ],
+)  # fmt: skip
+async def test_motor_confere_o_confronta_da_verificacao(
+    regra: type[_Regra],
+    vinculos: list[tuple[str, str]],
+    destino: str,
+    motivo: str | None,
+) -> None:
+    relatorio = await rodar(
+        Leitor([_com_confronta(*vinculos)]),
+        DOSSIE,
+        regras={"V02": regra([_achado()])},
+        resolver=APROVADOS,
+    )
+    (r,) = getattr(relatorio, destino)
+    if motivo is None:
+        assert r.motivos == ()
+    else:
+        assert motivo in r.motivos
+
+
+async def test_base_legal_citada_nao_aprovada_nao_bloqueia_e_vai_para_a_proposta() -> None:
+    achado = _achado(refs=("TipoDocumento:TD-ESCRITURA", "Dispositivo:lei-z-art-3"))
+    resolver = _resolver(
+        {"TipoDocumento:TD-ESCRITURA": "aprovado", "Dispositivo:lei-z-art-3": "proposto"}
+    )
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.apontamentos
+    assert r.base_legal_proposta == ("Dispositivo:lei-z-art-3",)
+    assert r.base_legal_pendente is True

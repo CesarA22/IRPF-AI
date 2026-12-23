@@ -8,11 +8,12 @@ RETURN d.id AS id, d.ano_calendario AS ano_calendario
 """
 
 # Todas as verificações do Grafo 1, com status (as rejeitadas voltam para o motor encerrar os
-# apontamentos delas), a vigência própria (V14 e V15 começam em 2026) e a base legal: só o
-# FUNDAMENTA aprovado, de Dispositivo ou Interpretacao aprovado, não retirado (ADR 0005: o
-# retirado fica com `ano_fim = 0`) e vigente no ano-calendário (a regra da ferramenta
-# `base_da_verificacao` do #13, restrita ao aprovado). Sem ano conhecido, nada é afirmado como
-# vigente: a base legal volta vazia.
+# apontamentos delas), os CONFRONTA (o status de cada vínculo), a vigência própria (V14 e V15
+# começam em 2026) e a base legal: só o FUNDAMENTA aprovado, de Dispositivo ou Interpretacao
+# aprovado, não retirado (ADR 0005: o retirado fica com `ano_fim = 0`) e vigente no
+# ano-calendário (a regra da ferramenta `base_da_verificacao` do #13, restrita ao aprovado).
+# Sem ano conhecido, nada é afirmado como vigente: a base legal volta vazia. A base só
+# proposta vem à parte (`base_legal_proposta`): o motor a lista sinalizada, nunca como base.
 VERIFICACOES: LiteralString = """
 MATCH (v:Verificacao:Normativo)
 RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo,
@@ -37,6 +38,11 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo,
       AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
     RETURN CASE WHEN f:Dispositivo THEN 'Dispositivo:' ELSE 'Interpretacao:' END + f.id AS ref
     ORDER BY ref
-  } AS base_legal_proposta
+  } AS base_legal_proposta,
+  COLLECT {
+    // os CONFRONTA da verificação (elemento estrutural): o motor confere o status
+    MATCH (v)-[c:CONFRONTA]->(td:TipoDocumento:Normativo)
+    RETURN {tipo: td.codigo, status: coalesce(c.status, 'proposto')} AS c ORDER BY c.tipo
+  } AS confronta
 ORDER BY codigo
 """
