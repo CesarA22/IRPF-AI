@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -119,3 +120,67 @@ async def test_particao_v02_v04_pelo_tipo_do_item(leitor: GraphClient) -> None:
         "RETURN " + TIPOS_DA_V04 + " AS tipos", {"declaracao_anterior": DECLARACAO_ANTERIOR}
     )
     assert set(r["tipos"]) == {"TI-PARTICIPACAO-SOCIETARIA", "TI-ACOES-CUSTODIA"}
+
+
+# ------------------------------------------------------- rodada 1 do Lince no #139
+
+
+@contextmanager
+def _status(driver: Driver, cypher: str, status: str) -> Iterator[None]:
+    """Troca o status do que ``cypher`` acha (como ``alvo``) e devolve o original no fim."""
+    (r,) = driver.execute_query(cypher + " RETURN alvo.status AS antes")[0]
+    driver.execute_query(cypher + " SET alvo.status = $s", {"s": status})
+    try:
+        yield
+    finally:
+        driver.execute_query(cypher + " SET alvo.status = $s", {"s": r["antes"]})
+
+
+V04_NO = "MATCH (alvo:Verificacao:Normativo {codigo: 'V04'})"
+CUSTODIA = "MATCH (alvo:TipoDocumento:Normativo {codigo: 'TD-POSICAO-CUSTODIA'})"
+CONFRONTA_DECLARACAO = (
+    "MATCH (:Verificacao {codigo: 'V04'})-[alvo:CONFRONTA]->"
+    "(:TipoDocumento {codigo: 'TD-DECLARACAO-ANTERIOR'})"
+)
+CONFRONTA_BALANCO = (
+    "MATCH (:Verificacao {codigo: 'V04'})-[alvo:CONFRONTA]->"
+    "(:TipoDocumento {codigo: 'TD-BALANCO-PARTICIPACAO'})"
+)
+BETA = ("SINT-CT-001", "ItemPatrimonial:SINT-CT-001/quotas-beta")
+
+
+async def _particao(leitor: GraphClient) -> set[str]:
+    from irpf_ai.checks.verificador.particao import DECLARACAO_ANTERIOR, TIPOS_DA_V04
+
+    (r,) = await leitor.read(
+        "RETURN " + TIPOS_DA_V04 + " AS tipos", {"declaracao_anterior": DECLARACAO_ANTERIOR}
+    )
+    return set(r["tipos"])
+
+
+async def test_particao_ignora_v04_e_ancora_rejeitadas(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    with _status(grafo_sintetico, V04_NO, "rejeitado"):
+        assert await _particao(leitor) == set()
+    with _status(grafo_sintetico, CUSTODIA, "rejeitado"):
+        assert await _particao(leitor) == {"TI-PARTICIPACAO-SOCIETARIA"}
+        achados = await _todos(V04(), leitor)
+        assert all("acoes" not in alvo for _, alvo in achados)  # custódia sai da V04
+
+
+async def test_confronta_alheio_proposto_nao_sinaliza_e_o_da_ancora_sim(
+    leitor: GraphClient, grafo_sintetico: Driver
+) -> None:
+    with _status(grafo_sintetico, CONFRONTA_DECLARACAO, "proposto"):
+        achados = await _todos(V04(), leitor)
+        assert achados[BETA].status_grafo1 == ("aprovado",)
+    with _status(grafo_sintetico, CONFRONTA_BALANCO, "proposto"):
+        achados = await _todos(V04(), leitor)
+        assert achados[BETA].status_grafo1 == ("aprovado", "proposto")
+
+
+async def test_v04_cita_o_movimento_que_aciona_a_exigencia(leitor: GraphClient) -> None:
+    achados = await _todos(V04(), leitor)
+    movimentos = [r for r in achados[BETA].refs if r.startswith("Movimento:")]
+    assert movimentos == ["Movimento:SINT-CT-001/quotas-beta/movimento/1"]
