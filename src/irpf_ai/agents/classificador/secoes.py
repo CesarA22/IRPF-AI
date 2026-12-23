@@ -139,13 +139,17 @@ def refinar(
 _CODIGO_NO_TEXTO = re.compile(
     r"\b(?:COD(?:IGO)?(?: DA RECEITA)?|RECEITA)\s+(\d{4})\b|\b(\d{4})\s+(?:IRPF|CARNE LEAO)\b"
 )
-# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e a data
-# de PAGAMENTO em janeiro ("DATA DE ARRECADACAO 29 01 2026", "PAGO EM 30 01 2026"). Data de
-# janeiro sem rótulo de pagamento não conta: o vencimento do carnê-leão de dezembro cai em
-# janeiro mesmo quando o pagamento atrasa.
+# Período de apuração de dezembro ("PA 12 2025", "PERIODO DE APURACAO 31 12 2025") e as datas
+# de LIQUIDAÇÃO: a arrecadação explícita ("DATA DE ARRECADACAO 29 01 2026", "ARRECADADO EM
+# ...") e, sem ela, o pagamento ("PAGO EM ...", "DATA DO PAGAMENTO ..."). Prazo, limite,
+# vencimento e agendamento não são liquidação ("DATA LIMITE PARA PAGAMENTO 30 01 2026"): o
+# vencimento do carnê-leão de dezembro cai em janeiro mesmo quando o pagamento atrasa.
 _PA_DEZEMBRO = re.compile(r"\b(?:PA|PERIODO DE APURACAO)\s+(?:\d{2}\s+)?12\s+(\d{4})\b")
-_PAGO_EM_JANEIRO = re.compile(
-    r"\b(?:ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+EM)?\s+\d{2}\s+01\s+(\d{4})\b"
+_DATA = r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
+_ARRECADADO = re.compile(r"\b(?:ARRECADACAO|ARRECADADO)(?:\s+EM)?" + _DATA)
+_PAGO = re.compile(
+    r"(?<!PARA )(?<!LIMITE DE )(?<!PRAZO DE )(?<!MAXIMA DE )\b(?:PAGAMENTO|PAGO)"
+    r"(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?" + _DATA
 )
 
 TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")
@@ -162,7 +166,12 @@ def refinar_por_texto(
     if not codigos:
         return subsidia, []
     anos_pa = {int(a) for a in _PA_DEZEMBRO.findall(texto_normalizado)}
-    anos_jan = {int(a) for a in _PAGO_EM_JANEIRO.findall(texto_normalizado)}
+    liquidacao = _ARRECADADO.findall(texto_normalizado) or _PAGO.findall(texto_normalizado)
+    datas = {(int(mes), int(ano)) for mes, ano in liquidacao}
+    # todas as liquidações em janeiro do ano seguinte a um dezembro; na dúvida, sem a 12
+    dezembro_em_janeiro = bool(anos_pa and datas) and all(
+        mes == 1 and ano - 1 in anos_pa for mes, ano in datas
+    )
     evidencia = {
         8: "código de receita de carnê-leão ou imposto complementar no texto"
         if codigos & CODIGOS_IMPOSTO_PAGO
@@ -171,7 +180,7 @@ def refinar_por_texto(
         if codigos & CODIGOS_GCAP_RV
         else None,
         12: "período de dezembro pago em janeiro do ano seguinte, no texto"
-        if any(a + 1 in anos_jan for a in anos_pa)
+        if dezembro_em_janeiro
         else None,
     }
     ficam: list[int] = []

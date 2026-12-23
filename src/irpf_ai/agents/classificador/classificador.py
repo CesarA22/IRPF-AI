@@ -86,7 +86,7 @@ class Classificador:
             confianca = CONFIANCA["extrator_ok" if ok else "extrator_revisao"]
             frases.append(
                 "Tipo pelo layout que o Extrator reconheceu"
-                + (" (extração ok)." if ok else " (extração em revisão: seções sem refino).")
+                + (" (extração ok)." if ok else " (extração em revisão: sem refino pelos campos).")
             )
         else:
             ok = False  # sem extração confiável, nada de refino por campo

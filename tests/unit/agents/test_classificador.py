@@ -113,6 +113,36 @@ def test_previdencia_no_nome_da_fonte_pagadora_nao_vira_ambiguidade() -> None:
             "TD-INFORME-PLANO-SAUDE",
         ),
         ("Recibo de mensalidade escolar", "TD-RECIBO-DESPESA-DEDUTIVEL"),
+        # rodada 1 do Coruja no #129: genéricos exigem contexto fiscal, médico ou bancário
+        (
+            "Consulta de comprovantes de pagamento\nBanco Sintético | PIX e boletos de condomínio",
+            None,
+        ),
+        ("Consulta de comprovantes de pagamento - e-CAC", "TD-RELACAO-DARFS"),
+        ("Receita Federal\nConsulta comprovante de pagamento", "TD-RELACAO-DARFS"),
+        ("Plano familiar de telefonia móvel", None),
+        ("Plano empresarial de internet e telefonia", None),
+        ("Plano familiar de assistência à saúde", "TD-INFORME-PLANO-SAUDE"),
+        ("Informe anual de pagamentos - plano individual/familiar", "TD-INFORME-PLANO-SAUDE"),
+        ("Internet Banking - extrato para simples conferência", "TD-EXTRATO-BANCARIO"),
+        # e os outros genéricos de uma frase só, pelo mesmo princípio
+        ("Comprovante de PIX\nInstituição de pagamento: Banco Sintético", None),
+        ("Instituição de pagamento sintética - extrato do aplicativo", "TD-EXTRATO-BANCARIO"),
+        ("Plano de benefícios do clube sintético", None),
+        ("Plano de benefícios de contribuição definida", "TD-INFORME-PREVIDENCIA"),
+        ("Confirmação de dados de entrega do pedido", None),
+        ("Confirmação de dados para o IR 2026", "TD-CONFIRMACAO-CADASTRAL"),
+        ("Ingresso CCB - Centro Cultural Sintético", None),
+        ("CCB - crédito pessoal", "TD-CONTRATO-FINANCIAMENTO"),
+        ("Cooperativa Agroindustrial Sintética\nBoletim informativo", None),
+        ("Operadora sintética - Registro ANS 123456", "TD-INFORME-PLANO-SAUDE"),
+        ("Extrato mensal de pagamentos de benefício do INSS", None),
+        ("Extrato mensal de pagamentos de benefício do INSS\nBanco pagador: Banco Sintético", None),
+        ("Extrato mensal da conta corrente", "TD-EXTRATO-BANCARIO"),
+        (
+            "Banco Sintético S.A.\nExtrato consolidado - conta corrente e poupança",
+            "TD-EXTRATO-BANCARIO",
+        ),
     ],
 )
 def test_pagamentos_e_contas_genericos_exigem_contexto(titulo: str, esperado: str | None) -> None:
@@ -486,6 +516,36 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo 0190 PA 12/2025\n"
             "Data de vencimento 30/01/2026\nPago em 10/02/2026",
+            (8,),
+        ),
+        # rodada 1 do Coruja no #129: prazo, limite e agendamento não são pagamento, e a
+        # arrecadação explícita prevalece
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite para pagamento: 30/01/2026\n"
+            "Data de arrecadação: 10/02/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData limite para pagamento: 30/01/2026\n"
+            "Data de arrecadação: 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento agendado para 30/01/2026",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento efetuado em 28/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPrazo para pagamento 30/01/2026\n"
+            "Pago em 05/02/2026",
             (8,),
         ),
     ],
