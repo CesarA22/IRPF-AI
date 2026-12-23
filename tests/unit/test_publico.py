@@ -10,11 +10,32 @@ from typing import Any
 import pytest
 import yaml
 
-from irpf_ai.api.publico import PERGUNTA_OMITIDA, _normal, snapshot_publico, titulo_publico
+from irpf_ai.api.publico import (
+    PERGUNTA_OMITIDA,
+    _normal,
+    retrato_vigente,
+    snapshot_publico,
+    titulo_publico,
+)
 
 AGORA = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
 ID_A, ID_B = "a1" * 32, "b2" * 32  # id_pseudonimo (HMAC de 64 hex) de duas pessoas
 NOME, EMAIL, FONE = "Mariana Lopes", "mariana@exemplo.invalid", "(11) 98765-4321"
+
+
+@pytest.fixture(autouse=True)
+def _leitura_nao_muda_o_retrato_vigente(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Em TODO teste deste arquivo, o retrato montado agora passa pela máscara da leitura
+    (#194) sem mudar: o link novo sai igual ao gravado."""
+    montar = snapshot_publico
+
+    def conferido(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
+        retrato = montar(titulo, linhas)
+        perguntas = [linha["conteudo"] for linha in linhas if linha["papel"] == "user"]
+        assert retrato_vigente(retrato, perguntas) == retrato
+        return retrato
+
+    monkeypatch.setitem(globals(), "snapshot_publico", conferido)
 
 
 def _user(texto: str) -> dict[str, Any]:
@@ -876,3 +897,59 @@ def test_codigo_parecido_fora_da_lista_nao_e_liberado_pelo_formato() -> None:
     snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta)])
 
     assert snapshot["mensagens"][1]["conteudo"] == "O documento [nome] e o [nome] chegaram."
+
+
+# ------------ máscara vigente na LEITURA do retrato gravado (decisão do Maestro, #194)
+
+# Retrato gravado por uma máscara antiga (antes do #192 e da rodada 3): o nome passou em claro
+# com apóstrofo curvo, entre crases, com hífen e em sequência de palavras comuns.
+PERGUNTAS_ANTIGAS = [
+    "Quais informes da titular Ana D\u2019Ávila faltam?",
+    "E os da titular Custódia Fontes e do titular Fulano Salas?",
+]
+GRAVADO_ANTIGO: dict[str, Any] = {
+    "titulo": "Informes de D\u2019Ávila",
+    "mensagens": [
+        {"papel": "user", "conteudo": "Pergunta sobre informes, D\u2019Ávila", "resumida": True,
+         "criada_em": "2026-12-22T13:00:00+00:00", "citacoes": []},
+        {"papel": "assistant",
+         "conteudo": "A titular `d\u2019ávila` tem 2 informes; custódia-fontes e fulano-salas, 1."
+                     " Faltam TI-ACOES-CUSTODIA e TD-RELATORIO-FONTES-PAGADORAS.",
+         "resumida": False, "criada_em": "2026-12-22T13:00:01+00:00",
+         "citacoes": [{"ref": "pessoa-1", "label": "PessoaFisica",
+                       "texto": "Titular Custódia Fontes, d\u2019Ávila", "status": None}]},
+    ],
+}  # fmt: skip
+
+
+def test_retrato_gravado_com_mascara_antiga_sai_mascarado_na_leitura() -> None:
+    gravado = json.loads(json.dumps(GRAVADO_ANTIGO))
+
+    lido = retrato_vigente(gravado, PERGUNTAS_ANTIGAS)
+
+    assert gravado == GRAVADO_ANTIGO  # o gravado não muda
+    tudo = json.dumps(lido, ensure_ascii=False)
+    for codigo in ("TI-ACOES-CUSTODIA", "TD-RELATORIO-FONTES-PAGADORAS"):
+        assert codigo in lido["mensagens"][1]["conteudo"]
+        tudo = tudo.replace(codigo, "")
+    for parte in ("avila", "custodia", "fontes", "fulano", "salas"):
+        assert parte not in _normal(tudo), parte
+    assert lido["mensagens"][1]["citacoes"][0]["ref"] == "pessoa-1"
+    assert lido["mensagens"][1]["criada_em"] == "2026-12-22T13:00:01+00:00"
+
+
+@pytest.mark.parametrize(("nome", "palavra"), NOMES_SINTETICOS)
+def test_retrato_novo_passa_pela_leitura_sem_mudar(nome: str, palavra: str) -> None:
+    """A máscara na leitura é a mesma da gravação: no retrato vigente, não muda nada."""
+    pergunta = f"Quais informes da titular {nome} faltam? Ligue (11) 98765-4321."
+    for forma in _formas(palavra):
+        resposta = (
+            f"A titular {forma} tem 2 informes de [pessoa], e-mail x@exemplo.invalid; "
+            f"códigos {', '.join(CODIGOS_SEGUROS)}. Duas salas e três casas têm seguro."
+        )
+        citacao = {"ref": f"PessoaFisica:{ID_A}", "label": "PessoaFisica", "texto": resposta}
+        snapshot = snapshot_publico(
+            f"Informes de {forma}", [_user(pergunta), _assistant(resposta, [citacao])]
+        )
+
+        assert retrato_vigente(snapshot, [pergunta]) == snapshot, forma

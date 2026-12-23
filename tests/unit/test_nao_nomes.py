@@ -84,3 +84,21 @@ def test_nomes_do_grafo1_estao_nas_expressoes_exatas() -> None:
                     faltam.add(palavras)
 
     assert faltam == set()
+
+
+def test_codigos_do_dominio_sao_os_do_seed() -> None:
+    """Lista exata dos códigos que nunca recebem máscara de nome (rodada 3 do #194): os de
+    TipoDocumento, TipoItem e Verificacao e os de DARF do seed. A imagem da api não leva
+    data/seed: ao mudar o seed, atualize codigos_do_dominio."""
+    seed: set[str] = set()
+    for arquivo, chave in [
+        ("tipos_documento.yaml", "tipos_documento"),
+        ("tipos_item.yaml", "tipos_item"),
+        ("verificacoes.yaml", "verificacoes"),
+    ]:
+        for item in yaml.safe_load((SEED / arquivo).read_text(encoding="utf-8"))[chave]:
+            seed |= {item["codigo"], *item.get("codigos_receita", [])}
+    copia = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))["codigos_do_dominio"].split()
+
+    assert set(copia) == seed
+    assert len(copia) == len(set(copia))

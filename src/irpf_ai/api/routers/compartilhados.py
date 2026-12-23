@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.api.deps import get_db
 from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.publico import retrato_vigente
 from irpf_ai.db import conversas as repo
 
 router = APIRouter(prefix="/v1", tags=["compartilhados"])
@@ -95,7 +96,11 @@ def _nao_encontrado() -> ApiError:
 async def compartilhado(
     token: Token, response: Response, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> Compartilhado:
-    snapshot = await repo.obter_compartilhado(db, token) if _token_valido(token) else None
+    # O gravado passa pela máscara vigente na leitura (#194): link antigo não sai com vazamento
+    # de máscara já corrigida.
+    snapshot = (
+        await repo.obter_compartilhado(db, token, retrato_vigente) if _token_valido(token) else None
+    )
     if snapshot is None:
         raise _nao_encontrado()
     # Nada de cache em proxy nem indexação: o link pode ser revogado a qualquer momento.

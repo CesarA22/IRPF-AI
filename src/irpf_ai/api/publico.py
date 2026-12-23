@@ -490,23 +490,21 @@ _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
 
 def _sequencia_do_nome_na_resposta(
     palavras: list[tuple[re.Match[str], int]],
-    normais: list[str],
     partes_de: list[list[str]],
     protegido: list[bool],
     ecos: _Ecos,
 ) -> dict[int, bool]:
     """As palavras da resposta que formam uma sequência de 2+ partes de um nome da pergunta, na
-    ordem, ligadas por hífen, espaço ou conectivo; o valor diz se a palavra CONTINUA a sequência
-    (o texto desde a palavra anterior some no mesmo [nome])."""
+    ordem, ligadas só por hífen ou espaço (o conectivo separa, como na #183). O valor diz se a
+    palavra CONTINUA a sequência: o texto desde a palavra anterior some no mesmo [nome]; a que
+    começa por elisão ("d'Ávila") não continua, e a elisão fica visível ("[nome] d'[nome]")."""
     entradas = [(k, n) for k in range(len(palavras)) if not protegido[k] for n in partes_de[k]]
 
     def ligadas(i: int) -> bool:
         a, b = entradas[i][0], entradas[i + 1][0]
         if a == b:
             return True
-        if palavras[a][1] != palavras[b][1]:
-            return False
-        return b == a + 1 or (b == a + 2 and normais[a + 1] in _CONECTIVOS_DE_NOME)
+        return b == a + 1 and palavras[a][1] == palavras[b][1]
 
     achadas: dict[int, bool] = {}
     for sequencia in ecos.sequencias:
@@ -527,7 +525,8 @@ def _sequencia_do_nome_na_resposta(
             if j > i:
                 ks = sorted({entradas[x][0] for x in range(i, j + 1)})
                 achadas.setdefault(ks[0], False)
-                achadas.update(dict.fromkeys(ks[1:], True))
+                for k in ks[1:]:
+                    achadas[k] = _ELISAO.match(palavras[k][0].group(0)) is None
             i = j + 1
     return achadas
 
@@ -552,8 +551,8 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     - a composta sai INTEIRA quando uma parte é nome da pergunta que não é palavra comum
       ("fulano-salas"), e também quando uma parte comum do nome tem maiúscula ou está em
       posição de nome (depois de pista ou ao lado de um token mascarado);
-    - a sequência de 2+ partes de um nome da pergunta, na ordem, ligadas por espaço, hífen ou
-      conectivo, em qualquer caixa, sai inteira como um [nome] só, mesmo que cada parte seja
+    - a sequência de 2+ partes de um nome da pergunta, na ordem, ligadas por espaço ou hífen,
+      em qualquer caixa, sai inteira como um [nome] só, mesmo que cada parte seja
       palavra comum ("custódia-fontes", "custódia fontes");
     - a palavra comum sozinha, sem pista e sem vizinho mascarado, fica ("duas salas")."""
     listas = _listas()
@@ -619,7 +618,7 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
             sai[k] = parte_com_maiuscula(k) or depois_de_pista(k)
         else:
             sai[k] = maiuscula(k) and depois_de_pista(k)
-    continua = _sequencia_do_nome_na_resposta(palavras, normais, partes_de, protegido, ecos)
+    continua = _sequencia_do_nome_na_resposta(palavras, partes_de, protegido, ecos)
     for k in continua:
         sai[k] = True
     for k in _sequencias_com_maiuscula(palavras, normais, [maiuscula(k) for k in range(total)]):
@@ -784,3 +783,31 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
         "titulo": titulo_publico(titulo, perguntas[0] if perguntas else None, nomes),
         "mensagens": mensagens_publicas,
     }
+
+
+def retrato_vigente(snapshot: dict[str, Any], perguntas: list[str]) -> dict[str, Any]:
+    """O retrato GRAVADO, passado pela máscara VIGENTE na leitura (decisão do Maestro, #194): o
+    retrato é congelado na criação, e um link criado antes de uma correção de privacidade não
+    pode continuar saindo com o vazamento antigo. Como a projeção do #177, o gravado não muda;
+    o que sai pela API passa sempre pela máscara atual.
+
+    `perguntas` são as perguntas da conversa (os ecos de nome vêm delas, e o retrato guarda só
+    o resumo). Todo texto passa de novo pela máscara de texto do sistema: a resposta, o texto
+    das citações e o resumo da pergunta; o título, pela regra do título. As refs, o label, o
+    status e as datas ficam como estão. No retrato que o `snapshot_publico` vigente monta, a
+    máscara não muda nada (um teste confere), então o link novo sai igual ao gravado."""
+    ecos = _ecos_de_nome(perguntas)
+    nomes = ecos.desconhecidas | ecos.do_vocabulario
+    apelidos = _Apelidos()  # o gravado já traz os apelidos; nenhum id pessoal é conhecido aqui
+    mensagens = []
+    for mensagem in snapshot.get("mensagens", []):
+        citacoes = [
+            {**citacao, "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos)}
+            for citacao in mensagem.get("citacoes", [])
+        ]
+        conteudo = texto_do_sistema(mensagem.get("conteudo"), apelidos, ecos) or ""
+        mensagens.append({**mensagem, "conteudo": conteudo, "citacoes": citacoes})
+    titulo = titulo_publico(
+        str(snapshot.get("titulo", "")), perguntas[0] if perguntas else None, nomes
+    )
+    return {**snapshot, "titulo": titulo, "mensagens": mensagens}

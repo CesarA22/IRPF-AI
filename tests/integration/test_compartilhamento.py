@@ -1,5 +1,6 @@
 """Link público somente leitura de uma conversa (#59, parte 3), contra um Postgres real."""
 
+import json
 import re
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
@@ -327,3 +328,44 @@ def test_sobrenome_do_vocabulario_nao_sai_e_fontes_pagadoras_fica(
     assert mensagens[1]["citacoes"][0]["texto"] == esperado
     assert mensagens[0]["conteudo"] == "Pergunta sobre informes, faltam"  # sem o nome
     assert "custodia" not in publico.json()["titulo"].casefold()
+
+
+def test_retrato_gravado_com_mascara_antiga_sai_mascarado_na_leitura(
+    postgres_isolado: Settings, app: FastAPI, logado: TestClient
+) -> None:
+    """O retrato é congelado na criação: o link criado antes de uma correção de privacidade
+    passa, na LEITURA, pela máscara vigente (decisão do Maestro, #194). O gravado não muda."""
+    pergunta = "Quais informes da titular Ana D\u2019Ávila e da titular Custódia Fontes?"
+    conversa = logado.post("/v1/chat", json={"question": pergunta}).headers["x-conversation-id"]
+    token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+    # Como uma máscara antiga gravaria: o nome em claro com apóstrofo curvo, entre crases e
+    # numa sequência de palavras comuns com hífen.
+    antigo = {
+        "titulo": "Informes de D\u2019Ávila",
+        "mensagens": [
+            {"papel": "user", "conteudo": "Pergunta sobre informes", "resumida": True,
+             "criada_em": "2026-12-22T13:00:00+00:00", "citacoes": []},
+            {"papel": "assistant", "conteudo": "A titular `d\u2019ávila` e custódia-fontes.",
+             "resumida": False, "criada_em": "2026-12-22T13:00:01+00:00",
+             "citacoes": [{"ref": REF, "label": "Documento",
+                           "texto": "Titular Custódia Fontes, TI-ACOES-CUSTODIA", "status": None}]},
+        ],
+    }  # fmt: skip
+    gravado = json.dumps(antigo, ensure_ascii=False)
+    postgres_sql(
+        postgres_isolado,
+        "UPDATE compartilhamentos SET snapshot = CAST(:s AS jsonb) WHERE token = :t",
+        {"s": gravado, "t": token},
+    )
+
+    publico = _publico(app, logado, token)
+
+    assert publico.status_code == 200
+    corpo = publico.json()
+    assert corpo["mensagens"][1]["citacoes"][0]["texto"].endswith("TI-ACOES-CUSTODIA")
+    dobrado = _normal(publico.text.replace("TI-ACOES-CUSTODIA", ""))
+    for parte in ("avila", "custodia", "fontes"):
+        assert parte not in dobrado, parte
+    assert corpo["mensagens"][1]["conteudo"] == "A titular `d\u2019[nome]` e [nome]."
+    (ainda,) = postgres_sql(postgres_isolado, "SELECT snapshot::text FROM compartilhamentos")
+    assert json.loads(ainda[0]) == antigo  # o gravado não muda
