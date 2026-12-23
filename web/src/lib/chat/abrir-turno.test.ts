@@ -13,6 +13,9 @@ const TURNO = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
 const OUTRA_CONVERSA = "f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5";
 const INEXISTENTE = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const PERGUNTA = "Quais tipos de ativo existem e quais contribuintes os usam?";
+/** CPF sintético, o mesmo dos testes da API. */
+const CPF = "529.982.247-25";
+const SO_DIGITOS = CPF.replace(/\D/g, "");
 
 async function todos(eventos: AsyncIterable<EventoChat>): Promise<EventoChat[]> {
   const vistos: EventoChat[] = [];
@@ -181,6 +184,10 @@ describe("abrirTurno", () => {
     servidor.use(http.post("*/v1/chat", () => HttpResponse.json({ ok: true })));
     await expect(abrirTurno(pedido)).rejects.toMatchObject(invalida);
 
+    // O tipo é comparado inteiro: um prefixo igual não basta.
+    servidor.use(http.post("*/v1/chat", () => sse("", { "Content-Type": "text/event-stream-other" })));
+    await expect(abrirTurno(pedido)).rejects.toMatchObject(invalida);
+
     servidor.use(http.post("*/v1/chat", () => sse("", { "X-Turno-ID": TURNO.replace("0a", "0c") })));
     await expect(abrirTurno(pedido)).rejects.toMatchObject(invalida);
 
@@ -189,6 +196,19 @@ describe("abrirTurno", () => {
 
     servidor.use(http.post("*/v1/chat", () => sse("", { "X-Conversation-ID": "nao-e-um-id" })));
     await expect(abrirTurno({ ...pedido, conversaId: null })).rejects.toBeInstanceOf(ErroApi);
+  });
+
+  it("aceita o tipo do stream em outra caixa e com parâmetros", async () => {
+    servidor.use(
+      http.post("*/v1/chat", () =>
+        sse(quadro({ type: "error", code: "erro_interno", message: "x" }), {
+          "Content-Type": "Text/Event-Stream ; charset=UTF-8",
+        }),
+      ),
+    );
+    definirCsrf(CSRF_MOCK);
+    const turno = await abrirTurno({ pergunta: PERGUNTA, conversaId: ID_DEMO, turnoId: TURNO });
+    expect((await todos(turno.eventos)).map((e) => e.type)).toEqual(["error"]);
   });
 
   it("evento fora do contrato interrompe a leitura com EventoInvalido", async () => {
@@ -231,6 +251,63 @@ describe("abrirTurno", () => {
     })();
     await expect(leitura).rejects.toMatchObject({ name: "AbortError" });
     expect(vistos).toEqual([{ type: "status", stage: "roteando", route: null }]);
+  });
+});
+
+describe("parar", () => {
+  const QUADROS = [
+    { type: "status", stage: "roteando", route: null },
+    { type: "citations", citations: [] },
+    { type: "verification", steps: [], confidence: 0.9, confidence_components: {} },
+    { type: "token", text: "A resposta inteira." },
+    {
+      type: "done",
+      result: {
+        answer: "A resposta inteira.",
+        claims: [],
+        citations: [],
+        tables: [],
+        verification: [],
+        confidence: 0.9,
+        abstention_reason: null,
+      },
+    },
+  ]
+    .map(quadro)
+    .join("");
+
+  /** Lê o turno e aborta ao receber o primeiro evento. */
+  async function pararNoPrimeiro(corpo: BodyInit) {
+    servidor.use(http.post("*/v1/chat", () => sse(corpo)));
+    definirCsrf(CSRF_MOCK);
+    const controle = new AbortController();
+    const turno = await abrirTurno({
+      pergunta: PERGUNTA,
+      conversaId: ID_DEMO,
+      turnoId: TURNO,
+      signal: controle.signal,
+    });
+    const vistos: string[] = [];
+    const leitura = (async () => {
+      for await (const evento of turno.eventos) {
+        vistos.push(evento.type);
+        controle.abort();
+      }
+    })();
+    await expect(leitura).rejects.toMatchObject({ name: "AbortError" });
+    return vistos;
+  }
+
+  it("não entrega os quadros que já tinham chegado na mesma escrita, com a conexão fechada", async () => {
+    // A resposta inteira em uma escrita só: o abort cancela a rede, mas os bytes já estão lidos.
+    expect(await pararNoPrimeiro(QUADROS)).toEqual(["status"]);
+  });
+
+  it("nem com a conexão ainda aberta", async () => {
+    const aberta = new ReadableStream<Uint8Array>({
+      start: (controle) => controle.enqueue(new TextEncoder().encode(QUADROS)),
+    });
+    expect(await pararNoPrimeiro(aberta)).toEqual(["status"]);
   });
 });
 
@@ -304,6 +381,146 @@ describe("o mock do chat segue o contrato (PR #82)", () => {
     const segunda = await todos((await abrirTurno(pedido)).eventos);
     expect(segunda.at(-1)?.type).toBe("done");
     expect(await mensagensDoTurno(ID_DEMO, TURNO)).toEqual(["user:respondida:null", "assistant"]);
+  });
+
+  it("sair logo depois do título provisório interrompe o turno, e o reenvio roda de novo no lugar", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+    definirCsrf(CSRF_MOCK);
+    const controle = new AbortController();
+    const turno = await abrirTurno({
+      pergunta: PERGUNTA,
+      conversaId: null,
+      turnoId: TURNO,
+      signal: controle.signal,
+    });
+    const vistos: string[] = [];
+    const leitura = (async () => {
+      for await (const evento of turno.eventos) {
+        vistos.push(evento.type);
+        controle.abort();
+      }
+    })();
+    await expect(leitura).rejects.toMatchObject({ name: "AbortError" });
+    expect(vistos).toEqual(["title"]);
+    // Mais do que o roteiro inteiro levaria: o turno não segue sozinho depois que o cliente sai.
+    await new Promise((resolver) => setTimeout(resolver, 400));
+    expect(await mensagensDoTurno(turno.conversaId, TURNO)).toEqual(["user:interrompida:null"]);
+
+    const reenvio = await abrirTurno({ pergunta: PERGUNTA, conversaId: turno.conversaId, turnoId: TURNO });
+    const tipos = (await todos(reenvio.eventos)).map((e) => e.type);
+    expect(tipos).toContain("status");
+    expect(tipos.at(-1)).toBe("done");
+    expect(await mensagensDoTurno(turno.conversaId, TURNO)).toEqual(["user:respondida:null", "assistant"]);
+  });
+
+  it("sair no título definitivo não desfaz a resposta: ela já estava gravada, e o reenvio só reemite", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+    definirCsrf(CSRF_MOCK);
+    const controle = new AbortController();
+    const turno = await abrirTurno({
+      pergunta: PERGUNTA,
+      conversaId: null,
+      turnoId: TURNO,
+      signal: controle.signal,
+    });
+    const leitura = (async () => {
+      for await (const evento of turno.eventos) {
+        if (evento.type !== "title" || evento.provisional) continue;
+        // No instante do título definitivo, a API já gravou a resposta.
+        expect(await mensagensDoTurno(turno.conversaId, TURNO)).toEqual([
+          "user:respondida:null",
+          "assistant",
+        ]);
+        controle.abort();
+      }
+    })();
+    await expect(leitura).rejects.toMatchObject({ name: "AbortError" });
+    await new Promise((resolver) => setTimeout(resolver, 100));
+    expect(await mensagensDoTurno(turno.conversaId, TURNO)).toEqual(["user:respondida:null", "assistant"]);
+
+    const reenvio = await abrirTurno({ pergunta: PERGUNTA, conversaId: turno.conversaId, turnoId: TURNO });
+    expect((await todos(reenvio.eventos)).map((e) => e.type)).toEqual([
+      "citations",
+      "verification",
+      "token",
+      "done",
+    ]);
+  });
+
+  it("o CPF sai da pergunta antes de ela ser comparada, guardada ou virar título", async () => {
+    definirCsrf(CSRF_MOCK);
+    const pergunta = `Pendências do CPF ${CPF}?`;
+    const turno = await abrirTurno({ pergunta, conversaId: null, turnoId: TURNO });
+    const eventos = await todos(turno.eventos);
+    const titulos = eventos.flatMap((e) => (e.type === "title" ? [e.title] : []));
+    const lista = await api<PaginaConversas>("/v1/conversas?limite=1");
+    const conversa = await api<Conversa>(`/v1/conversas/${turno.conversaId}`);
+
+    expect(titulos).toHaveLength(2);
+    expect(lista.itens[0]?.id).toBe(turno.conversaId);
+    // As três saídas: os eventos de título, a lista e o histórico.
+    const saidas = JSON.stringify([titulos, lista, conversa]);
+    expect(saidas).not.toContain(CPF);
+    expect(saidas).not.toContain(SO_DIGITOS);
+    expect(conversa.mensagens[0]?.conteudo).toMatch(/^Pendências do CPF <cpf:[0-9a-f]{64}>\?$/);
+
+    // O mesmo CPF só com dígitos é a mesma pergunta: o reenvio reemite, sem divergir nem duplicar.
+    const reenvio = await abrirTurno({
+      pergunta: `Pendências do CPF ${SO_DIGITOS}?`,
+      conversaId: turno.conversaId,
+      turnoId: TURNO,
+    });
+    expect((await todos(reenvio.eventos)).map((e) => e.type)).toEqual([
+      "citations",
+      "verification",
+      "token",
+      "done",
+    ]);
+    const depois = await api<Conversa>(`/v1/conversas/${turno.conversaId}`);
+    expect(depois.mensagens.map((m) => m.papel)).toEqual(["user", "assistant"]);
+    expect(JSON.stringify(depois)).not.toContain(SO_DIGITOS);
+  });
+
+  it("número com cara de CPF e dígito verificador errado fica como veio", async () => {
+    definirCsrf(CSRF_MOCK);
+    const turno = await abrirTurno({
+      pergunta: "Protocolo 529.982.247-26?",
+      conversaId: null,
+      turnoId: TURNO,
+    });
+    await todos(turno.eventos);
+    const conversa = await api<Conversa>(`/v1/conversas/${turno.conversaId}`);
+    expect(conversa.mensagens[0]?.conteudo).toBe("Protocolo 529.982.247-26?");
+  });
+
+  it("o turno de uma conversa de exemplo, lido no GET, é reemitido sem mudar a conversa", async () => {
+    definirCsrf(CSRF_MOCK);
+    const antes = await api<Conversa>(`/v1/conversas/${ID_DEMO}`);
+    const primeira = antes.mensagens.find((m) => m.papel === "user");
+    if (!primeira) throw new Error("a conversa de exemplo não tem pergunta");
+
+    const turno = await abrirTurno({
+      pergunta: primeira.conteudo,
+      conversaId: ID_DEMO,
+      turnoId: primeira.turno_id,
+    });
+    expect((await todos(turno.eventos)).map((e) => e.type)).toEqual([
+      "citations",
+      "verification",
+      "token",
+      "done",
+    ]);
+    expect((await api<Conversa>(`/v1/conversas/${ID_DEMO}`)).mensagens).toEqual(antes.mensagens);
+  });
+
+  it("outra pergunta com o turno_id de uma conversa de exemplo dá 409 turno_divergente", async () => {
+    definirCsrf(CSRF_MOCK);
+    const antes = await api<Conversa>(`/v1/conversas/${ID_DEMO}`);
+    const turnoId = antes.mensagens[0]?.turno_id ?? "";
+    await expect(
+      abrirTurno({ pergunta: "Outra pergunta?", conversaId: ID_DEMO, turnoId }),
+    ).rejects.toMatchObject({ status: 409, codigo: "turno_divergente" });
+    expect((await api<Conversa>(`/v1/conversas/${ID_DEMO}`)).mensagens).toEqual(antes.mensagens);
   });
 
   it("recusa campo desconhecido e id com cara de documento, como a API", async () => {

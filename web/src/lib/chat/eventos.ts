@@ -3,7 +3,8 @@
  *
  * Os nomes dos campos são os do contrato do agente, em inglês. O que entra no estado da tela é
  * só o que está tipado aqui: o `done` da API também carrega metadado interno (as consultas com
- * o Cypher, o custo, as versões de prompt), e nada disso é guardado no navegador.
+ * o Cypher, o custo, as versões de prompt), e nada disso passa daqui para o estado da tela ou
+ * para o cache. (O JSON completo chega ao navegador pela rede; isso só a API pode mudar.)
  */
 import type { Afirmacao, Citacao, MotivoAbstencao, PassoVerificacao, Tabela } from "@/lib/api/tipos";
 import type { BlocoSse } from "./sse";

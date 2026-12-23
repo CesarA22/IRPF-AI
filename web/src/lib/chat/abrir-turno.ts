@@ -17,7 +17,7 @@ export interface PedidoDeTurno {
   conversaId: string | null;
   /** Gerado por `novoTurnoId`. No reenvio da mesma pergunta, o MESMO valor. */
   turnoId: string;
-  /** Abortar encerra o pedido e a leitura: é o botão parar. */
+  /** Abortar encerra o pedido e a leitura, e nenhum evento sai depois: é o botão parar. */
   signal?: AbortSignal;
 }
 
@@ -42,8 +42,14 @@ function foraDoContrato(resposta: Response): ErroApi {
   );
 }
 
-async function* eventosDe(corpo: ReadableStream<Uint8Array>): AsyncGenerator<EventoChat, void, undefined> {
+async function* eventosDe(
+  corpo: ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<EventoChat, void, undefined> {
   for await (const bloco of lerSse(corpo)) {
+    // O `fetch` abortado cancela a rede, mas não o que já foi lido: uma escrita só pode trazer a
+    // resposta inteira. Parar é parar, então nada do que estava na fila sai depois do abort.
+    signal?.throwIfAborted();
     const evento = lerEvento(bloco);
     if (evento === null) continue;
     yield evento;
@@ -65,14 +71,15 @@ export async function abrirTurno({
     signal,
   });
 
-  const tipo = resposta.headers.get("content-type") ?? "";
+  // O tipo sem os parâmetros (`; charset=utf-8`), comparado inteiro.
+  const tipo = (resposta.headers.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase();
   const conversa = resposta.headers.get("x-conversation-id") ?? "";
-  if (!tipo.startsWith("text/event-stream") || resposta.body === null) throw foraDoContrato(resposta);
+  if (tipo !== "text/event-stream" || resposta.body === null) throw foraDoContrato(resposta);
   // A API devolve os ids que valem para este stream. Se não forem os pedidos, os eventos são de
   // outro turno ou de outra conversa, e não podem entrar nesta.
   if (resposta.headers.get("x-turno-id") !== turnoId) throw foraDoContrato(resposta);
   if (!HEX_32.test(conversa) || (conversaId !== null && conversa !== conversaId))
     throw foraDoContrato(resposta);
 
-  return { conversaId: conversa, turnoId, eventos: eventosDe(resposta.body) };
+  return { conversaId: conversa, turnoId, eventos: eventosDe(resposta.body, signal) };
 }
