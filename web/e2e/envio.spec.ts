@@ -8,6 +8,8 @@ const SEGUNDA = "E quais itens estão sem documento?";
 const TERCEIRA = "Quais dossiês têm bens no exterior?";
 const QUARTA = "E em quantas jurisdições?";
 const RASCUNHO = "E quais deles têm conta em corretora?";
+const QUINTA = "Quais dossiês têm dependentes?";
+const SEXTA = "E quais têm pensão alimentícia?";
 
 /**
  * Segura o `POST /v1/chat` no navegador até o teste soltar: parar deixa de depender de quanto o
@@ -176,6 +178,32 @@ test.describe("envio da pergunta", () => {
     // Só a nova tentativa saiu: o rascunho segue no campo, à espera de quem o escreveu.
     await expect(campo).toHaveValue(RASCUNHO);
     expect(envios).toBe(6);
+  });
+
+  test("resposta que chega inteira antes de a conversa montar: o foco continua no campo", async ({
+    page,
+  }) => {
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    const conversa = page.getByRole("main");
+    const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
+    // A API de verdade costuma responder em menos de um segundo. Aqui a resposta inteira chega
+    // junto com os cabeçalhos: quando a página da conversa monta, o turno já terminou.
+    await page.route("**/api/v1/chat", async (rota) => {
+      const inteira = await rota.fetch();
+      await rota.fulfill({ response: inteira });
+    });
+
+    await campo.fill(QUINTA);
+    await campo.press("Enter");
+    await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+    await expect(respostas).toHaveCount(1);
+    await expect(campo).toBeFocused();
+
+    // A pergunta seguinte, da própria conversa, também devolve o foco a quem escreve.
+    await campo.fill(SEXTA);
+    await campo.press("Enter");
+    await expect(respostas).toHaveCount(2);
+    await expect(campo).toBeFocused();
   });
 
   test("com o serviço de IA fora do ar, a pergunta fica na conversa com o motivo", async ({ page }) => {
