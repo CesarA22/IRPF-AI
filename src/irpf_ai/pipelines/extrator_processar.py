@@ -6,13 +6,16 @@ da imagem. Ponto de entrada próprio, e não o CLI de ``irpf_ai.pipelines``, por
 tem as dependências principais (o CLI importa as de desenvolvimento). Por documento reservado (``reservar_pendentes``, com ``FOR UPDATE SKIP LOCKED``):
 
 1. lê as páginas já pseudonimizadas (``obter``) e os membros do dossiê no grafo;
-2. extrai (o ano-calendário vem da ingestão ou, sem ele, do dossiê);
-3. pessoa fora do dossiê → revisão;
+2. extrai (o ano esperado é só o informado na ingestão);
+3. pessoa fora do dossiê → revisão; documento de outro ano que o do dossiê → ``:Documento``
+   com ``divergencia_periodo = true`` e sem fatos (decisão do Maestro, para a V11);
 4. gancho do Classificador (#92, ADR 0008): chamado no mesmo laço, com a ``Extracao`` e os
    membros. Ele grava a proposta no ``:Documento``. Até o PR de gravação do Sinapse entrar,
    não há chamada (``classificar=None``);
 5. grava no Grafo 2 numa transação (``plano_extracao``) e marca ``concluida``. Uma falha
-   marca ``erro`` e o lote continua. O log não leva texto, CPF nem valor.
+   marca ``erro`` e o lote continua; se nem a marcação der certo, o id sai em ``a_recuperar``
+   (ficou ``em_andamento``). O log leva só o id e o tipo do erro: sem mensagem, traceback,
+   texto, CPF ou valor.
 """
 
 from __future__ import annotations
@@ -29,7 +32,13 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.extrator.extrator import extrair
-from irpf_ai.agents.extrator.grafo import ExecutarPlano, fora_do_dossie, mapear, plano_extracao
+from irpf_ai.agents.extrator.grafo import (
+    ExecutarPlano,
+    divergencia_periodo,
+    fora_do_dossie,
+    mapear,
+    plano_extracao,
+)
 from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
@@ -42,12 +51,27 @@ log = structlog.get_logger(__name__)
 Classificar = Callable[[Extracao, Membros | None], Awaitable[None]]
 
 
-def _entrada(doc: documentos.DocumentoGravado, membros: Membros | None) -> DocumentoEntrada:
-    ano = doc.ano_calendario if doc.ano_calendario is not None else (
-        membros.ano_calendario if membros else None
-    )  # fmt: skip
+class DocumentoNaoEncontradoError(LookupError):
+    """O id reservado não existe mais no Postgres."""
+
+
+def _entrada(doc: documentos.DocumentoGravado) -> DocumentoEntrada:
+    # Só o ano da ingestão: o do dossiê é conferido depois (divergencia_periodo), sem revisão.
     paginas = [PaginaEntrada(p.numero, p.texto, p.confianca_ocr) for p in doc.paginas]
-    return DocumentoEntrada(doc.id, doc.hash_sha256, paginas, ano)
+    return DocumentoEntrada(doc.id, doc.hash_sha256, paginas, doc.ano_calendario)
+
+
+async def _marcar(
+    engine: AsyncEngine, documento_id: str, status: documentos.ExtracaoStatus
+) -> bool:
+    """Marca o status; uma falha aqui não derruba o lote (o id vai para ``a_recuperar``)."""
+    try:
+        await documentos.marcar_extracao(engine, documento_id, status)
+    except Exception as erro:
+        log.error("extracao_marcacao_falhou", documento_id=documento_id, status=status,
+                  erro=type(erro).__name__)  # fmt: skip
+        return False
+    return True
 
 
 async def processar_um(
@@ -59,16 +83,17 @@ async def processar_um(
     executar_plano: ExecutarPlano,
     classificar: Classificar | None = None,
 ) -> str:
-    """Status do grafo (``ok`` ou ``revisao``) do documento, ou ``erro``."""
+    """``ok``, ``revisao``, ``divergencia_periodo``, ``erro`` ou ``a_recuperar`` (nem o
+    ``erro`` foi gravado: o documento ficou ``em_andamento``)."""
     try:
         doc = await documentos.obter(engine, documento_id)
         if doc is None:
-            return "erro"
+            raise DocumentoNaoEncontradoError
         try:
             membros = await membros_do_dossie(graph, doc.hash_sha256)
         except DossieAmbiguoError:
             membros = None
-        ext = extrair(_entrada(doc, membros))
+        ext = extrair(_entrada(doc))
         if membros is None:
             ext.revisar("documento sem um dossiê único no grafo")
         elif ext.status == "ok" and fora_do_dossie(ext, membros):
@@ -78,12 +103,14 @@ async def processar_um(
         plano_carga = plano_extracao(mapear(ext, documento=doc.hash_sha256, membros=membros),
                                      ambiente)  # fmt: skip
         await asyncio.to_thread(executar_plano, plano_carga)
-        await documentos.marcar_extracao(engine, documento_id, "concluida")
-        return ext.status
-    except Exception:  # um documento com problema não derruba o lote
-        log.exception("extracao_falhou", documento_id=documento_id)
-        await documentos.marcar_extracao(engine, documento_id, "erro")
-        return "erro"
+    except Exception as erro:  # um documento com problema não derruba o lote
+        log.error("extracao_falhou", documento_id=documento_id, erro=type(erro).__name__)
+        return "erro" if await _marcar(engine, documento_id, "erro") else "a_recuperar"
+    if not await _marcar(engine, documento_id, "concluida"):
+        return "a_recuperar"
+    if ext.status == "ok" and divergencia_periodo(ext, membros):
+        return "divergencia_periodo"
+    return ext.status
 
 
 async def processar(
@@ -95,14 +122,23 @@ async def processar(
     limite: int = 20,
     classificar: Classificar | None = None,
 ) -> dict[str, Any]:
-    """Um lote da fila. Saída sem PII: só contagens por status."""
+    """Um lote da fila. Saída sem PII: contagens por status e os ids (opacos) que ficaram
+    ``em_andamento`` por falha na marcação, para recuperação."""
     ids = await documentos.reservar_pendentes(engine, limite)
     contagem: Counter[str] = Counter()
+    a_recuperar: list[str] = []
     for documento_id in ids:
-        contagem[await processar_um(engine, graph, documento_id, ambiente=ambiente,
+        status = await processar_um(engine, graph, documento_id, ambiente=ambiente,
                                     executar_plano=executar_plano,
-                                    classificar=classificar)] += 1  # fmt: skip
-    resumo = {"reservados": len(ids), **{k: contagem.get(k, 0) for k in ("ok", "revisao", "erro")}}
+                                    classificar=classificar)  # fmt: skip
+        contagem[status] += 1
+        if status == "a_recuperar":
+            a_recuperar.append(documento_id)
+    resumo: dict[str, Any] = {
+        "reservados": len(ids),
+        **{k: contagem.get(k, 0) for k in ("ok", "revisao", "divergencia_periodo", "erro")},
+        "a_recuperar": a_recuperar,
+    }
     log.info("extracao_lote", **resumo)
     return resumo
 
@@ -138,6 +174,7 @@ async def rodar(settings: Settings, limite: int) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     """Um lote da fila. Só no container do ``--env`` e nunca em production."""
     from irpf_ai.core.config import get_settings
+    from irpf_ai.core.logging import configure_logging
 
     parser = argparse.ArgumentParser(prog="python -m irpf_ai.pipelines.extrator_processar")
     parser.add_argument("--env", required=True, choices=["development", "staging"])
@@ -146,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.limite < 1:
         parser.error("--limite precisa ser 1 ou mais")
     settings = get_settings()
+    configure_logging(level=settings.log_level, json_logs=settings.use_json_logs)
     if settings.app_env != args.env:
         sys.stderr.write(
             f"recusado: APP_ENV é {settings.app_env!r}, rode no container de {args.env}\n"

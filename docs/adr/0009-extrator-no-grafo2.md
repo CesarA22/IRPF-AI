@@ -13,12 +13,12 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
 
 1. **Execução.** `python -m irpf_ai.pipelines.extrator_processar --env <ambiente>` roda DENTRO do container da `api` (`railway ssh -e <ambiente> -s api -- python -m irpf_ai.pipelines.extrator_processar --env <ambiente>`). Assim, a carga sempre usa o código mesclado da imagem. O ponto de entrada é próprio, e não um subcomando de `irpf_ai.pipelines`, porque a imagem só tem as dependências principais e o CLI de pipelines importa as de desenvolvimento (`bs4`, por exemplo). Ele aceita só development e staging e recusa um `APP_ENV` diferente do `--env`. Para cada documento reservado (`reservar_pendentes`, `FOR UPDATE SKIP LOCKED`):
    1. lê as páginas (`obter`) e os membros do dossiê no grafo;
-   2. extrai; o ano-calendário vem da ingestão ou, sem ele, do dossiê;
+   2. extrai; o ano esperado é só o informado na ingestão, e o do dossiê é conferido depois (item 11);
    3. confere a pessoa (item 3);
    4. chama o gancho do Classificador (item 6);
-   5. grava numa transação e marca `concluida`. Uma falha marca `erro` e o lote continua. O log leva só contagens e o id do documento.
+   5. grava numa transação e marca `concluida`. Uma falha marca `erro` e o lote continua. Se nem a marcação der certo, o id sai em `a_recuperar` (ficou `em_andamento`), sem interromper o lote. O ponto de entrada inicializa o logging seguro da aplicação, e uma falha registra só o id do documento e o TIPO do erro, sem mensagem, traceback, texto, CPF ou valor.
 2. **Só `status = ok` gera fatos.** Com `revisao`, só o `:Documento` é atualizado, e os fatos de uma extração anterior do mesmo documento são retirados.
-3. **Pessoa fora do dossiê.** O pseudônimo do beneficiário (informes), do pagador e do beneficiário (recibo) ou do contribuinte (DARF) precisa ser o do titular ou de um dependente do dossiê que o documento `INTEGRA`. Isso é conferido em código; se não for, vai para revisão ("pessoa fora do dossiê"). Os membros vêm de `graph.membros.membros_do_dossie`, a função única combinada com o Sinapse e usada também pelo papel do titular (#115). Documento sem dossiê, ou com mais de um, também vai para revisão.
+3. **Pessoa fora do dossiê.** Cada papel obrigatório (o beneficiário dos informes, o pagador e o beneficiário do recibo, o contribuinte do DARF) precisa trazer um pseudônimo PRESENTE nos membros: o titular ou um dependente do dossiê que o documento `INTEGRA`. CNPJ no contribuinte do DARF, ou papel ausente, não comprova nada e vai para revisão sem fatos ("pessoa fora do dossiê"). O CNPJ continua aceito como prestador e como fonte pagadora. Tudo é conferido em código. Os membros vêm de `graph.membros.membros_do_dossie`, a função única combinada com o Sinapse e usada também pelo papel do titular (#115). Documento sem dossiê, ou com mais de um, também vai para revisão.
 4. **Fatos.** `(Dossie)-[:CONTEM]->(FatoFiscal {fonte_dado: 'documento'})-[:EXTRAIDO_DE]->(Documento)`, com o vocabulário de natureza dos dossiês sintéticos. Fato zerado ou ausente não vira nó.
 
    | Tipo | `natureza` | `valor` / `imposto` | Outras propriedades |
@@ -33,16 +33,22 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
 
    - `contraparte_cnpj` vai como propriedade. Já a relação `CONTRAPARTE` só aponta para uma `PessoaJuridica` que já existe no grafo: a carga não cria entidade de outra carga.
    - No v0, o informe financeiro tem só os totais de isentos e de exclusivos, sem o rendimento por aplicação. Por isso, o `codigo` por produto pedido pelo Sinapse fica para quando o Extrator ler as parcelas.
-5. **Proveniência sem texto.** O `EXTRAIDO_DE` leva:
-   - `campo`, `pagina` e `confianca` do campo principal, e a menor confiança entre os campos usados;
+5. **Proveniência sem texto.** O `EXTRAIDO_DE` cobre TODOS os campos que alimentam o fato: valor, imposto, código, período, datas, espécie, ano, pessoas e contraparte. Ele leva:
+   - `campo` e `pagina` do valor principal, que fica na primeira posição das listas;
+   - `confianca`, a menor entre todos os campos usados;
    - as listas `campos`, `paginas`, `confiancas` e `trechos_sha256`.
 
    O trecho em si NÃO vai ao grafo. As linhas de identificação, de recibo e de conta trazem nome de pessoa ou dado bancário, e nome nunca entra no Grafo 2 (ADR 0006). O texto pseudonimizado fica no Postgres (`documento_paginas`), e o hash permite conferir a linha.
 6. **Gancho do Classificador (ADR 0008).** No mesmo laço, logo depois da extração, o pipeline chama `classificar(extracao, membros)`. O Classificador grava a proposta dele no `:Documento` (`tipo_codigo`, `secoes`, `pasta`, `classificacao_*`), com `SET +=` e só nos documentos com `recebido_via = 'ingestao'`. Até o PR de gravação do Sinapse entrar, o gancho fica sem chamada.
-7. **`:Documento`.** Recebe só `SET +=` de `tipo_extraido`, `extracao_status` (`ok` ou `revisao`), `extracao_motivos` (frases fixas), `extracao_metodo`, `extracao_versao` e `extraido_em`. O `tipo_codigo` é do Classificador.
-8. **Dono e escopo.** Os fatos e as relações levam `carga = 'extrator'`, e os fatos, `escopo_carga = <hash do documento>`. A guarda aborta se faltar o `:Documento` ou se um id de fato já for de outra carga. A varredura retira só os fatos e as relações deste documento que saíram. A `CargaControle` é `extrator:<hash[:16]>`. Antes da escrita, o plano confere que não sobrou CPF em claro em nenhum valor.
+7. **`:Documento`.** Recebe só `SET +=` de `extracao_status` (`ok` ou `revisao`), `extracao_motivos` (frases fixas), `extracao_metodo`, `extracao_versao` e `extraido_em`, além de `divergencia_periodo` e `ano_calendario` quando dá para saber. O `tipo_codigo` é do Classificador.
+   - `tipo_extraido` vai com `tipo_extraido_por`. Quando o Extrator reconhece o layout, grava o tipo com `por = 'extrator'`. Quando não reconhece, só apaga o que ele mesmo gravou antes. A leitura de outra carga especializada fica: a carga da declaração (#113) grava `tipo_extraido = TD-DECLARACAO-ANTERIOR` com `por = 'declaracao'`, nas duas ordens de carga.
+8. **Dono e escopo.** Os fatos e as relações levam `carga = 'extrator'`, e os fatos, `escopo_carga = <hash do documento>`. A guarda aborta se faltar o `:Documento` ou se um id de fato já for de outra carga (o fato retirado por esta carga pode voltar). A varredura do fato que saiu segue a ordem da carga da declaração:
+   - primeiro saem só as relações do Extrator;
+   - um fato que ainda tem vínculo de outra carga fica sem a marca (`retirado_de = 'extrator'`), com o vínculo preservado, e pode ser reincluído;
+   - o fato isolado é apagado. A `CargaControle` é `extrator:<hash[:16]>`. Antes da escrita, o plano confere que não sobrou CPF em claro em nenhum valor.
 9. **Saldos do informe financeiro: próximo PR (3c).** Foi combinado com o Sinapse um casamento estrito, em código. O saldo liga ao `ItemPatrimonial` só quando exatamente UM item dos membros tem os dígitos do CNPJ da instituição no identificador e o produto é compatível. Ficam dois `Saldo` (31/12 anterior e atual), com `fonte_dado = 'documento'`, sempre separados do saldo da declaração. A `base` depende do produto: conta, poupança e renda fixa usam `custo`; fundos, ações e previdência usam `mercado`. Sem casamento único, o saldo fica como dado do documento, sem item novo, porque um item novo duplicaria o da declaração e inflaria a contagem de ativos.
 10. **Métricas e evals.** O Sinapse restringiu a complexidade (C3, C6) aos fatos da declaração (`coalesce(f.fonte_dado, 'declaracao')`, #122), antes da primeira carga. A primeira carga em development roda com evals antes e depois, registrados na #16.
+11. **Ano divergente do dossiê (decisão do Maestro).** O ano do documento sai do próprio conteúdo: o ano do informe, o do período de apuração do DARF ou o da data do recibo. Quando ele difere do ano-calendário do dossiê, o `:Documento` entra no grafo com o ano dele e `divergencia_periodo = true`, para a V11 do Marco 2 gerar o apontamento "documento de outro ano", e nenhum `FatoFiscal` ou `Saldo` desse documento é carregado no dossiê. Não há revisão silenciosa nem carga no ano errado; o lote conta o caso em `divergencia_periodo`. Se o ano informado na ingestão diverge do conteúdo, continua indo para revisão: é uma inconsistência do próprio documento (ADR 0007).
 
 ## Consequências
 

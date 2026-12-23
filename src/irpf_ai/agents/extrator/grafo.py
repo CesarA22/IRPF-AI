@@ -3,8 +3,11 @@
 - Só ``status == "ok"`` gera fatos: ``(Dossie)-[:CONTEM]->(FatoFiscal {fonte_dado:
   'documento'})-[:EXTRAIDO_DE]->(Documento)``. ``revisao`` só atualiza o ``:Documento`` (e
   retira os fatos de uma extração anterior do mesmo documento).
-- Pessoa fora do dossiê: o pseudônimo do beneficiário, do pagador ou do contribuinte precisa
-  ser do titular ou de um dependente do dossiê que o documento ``INTEGRA``; senão, revisão.
+- Pessoa fora do dossiê: o beneficiário, o pagador ou o contribuinte precisa ser um
+  pseudônimo do titular ou de um dependente do dossiê que o documento ``INTEGRA``; sem essa
+  comprovação (CNPJ no contribuinte do DARF, por exemplo), revisão.
+- Ano divergente (decisão do Maestro): se o ano do documento difere do dossiê, o ``:Documento``
+  entra com o ano dele e ``divergencia_periodo = true`` (para a V11), sem nenhum fato.
 - Proveniência sem texto: o ``EXTRAIDO_DE`` leva campo, página, confiança e o hash do trecho,
   nunca o trecho. Linhas de identificação, de recibo e de conta trazem nome ou dado bancário,
   e nome de pessoa não entra no grafo; o texto (já pseudonimizado) fica no Postgres.
@@ -94,6 +97,7 @@ class FatosMapeados:
     rels: list[Rel]  # CONTEM e EXTRAIDO_DE
     contrapartes: list[dict[str, str]]  # {fato, cnpj}: só liga a PessoaJuridica existente
     documento_props: dict[str, Any]
+    tipo_extraido: str | None  # None: o Extrator não reconheceu o layout
     versao_carga: str
 
 
@@ -103,12 +107,25 @@ def _pseudonimo(valor: object) -> str | None:
 
 
 def fora_do_dossie(ext: Extracao, membros: Membros) -> bool:
-    """Algum pseudônimo de pessoa da extração não é do titular nem de um dependente?"""
+    """Algum papel de pessoa do tipo NÃO é comprovadamente do titular ou de um dependente?
+    Comprovar exige um pseudônimo presente nos membros: CNPJ ou ausência não comprovam."""
     for nome in PESSOAS.get(str(ext.tipo_codigo), ()):
         pseudonimo = _pseudonimo(ext.valor(nome))
-        if pseudonimo is not None and pseudonimo not in membros.pseudonimos:
+        if pseudonimo is None or pseudonimo not in membros.pseudonimos:
             return True
     return False
+
+
+def ano_do_documento(ext: Extracao) -> int | None:
+    """O ano-calendário que o próprio documento traz: o do informe, o do período de apuração
+    do DARF ou o da data do recibo."""
+    ano = ext.valor("ano_calendario")
+    if isinstance(ano, int):
+        return ano
+    for nome in ("periodo_apuracao", "data"):
+        if isinstance(d := ext.valor(nome), date):
+            return d.year
+    return None
 
 
 def _numero(v: object) -> float | None:
@@ -139,7 +156,12 @@ def _valor_grafo(v: object) -> Any:
 def _fato(
     ext: Extracao, f: _Fato, base: str, documento: str, membros: Membros
 ) -> tuple[No, dict[str, Any], str | None]:
-    usados = [(f.valor, ext.campos[f.valor])]
+    usados = [(f.valor, ext.campos[f.valor])]  # o valor principal fica na primeira posição
+
+    def usar(nome: str) -> None:
+        if nome in ext.campos and all(n != nome for n, _ in usados):
+            usados.append((nome, ext.campos[nome]))
+
     props: dict[str, Any] = {
         "id": f"{base}/{f.chave}",
         "natureza": f.natureza,
@@ -150,31 +172,38 @@ def _fato(
     }
     if f.imposto and f.imposto in ext.campos:
         props["imposto"] = _numero(ext.valor(f.imposto))
-        usados.append((f.imposto, ext.campos[f.imposto]))
+        usar(f.imposto)
     if f.codigo:
         props["codigo"] = ext.valor(f.codigo) if f.codigo in ext.campos else f.codigo
-        if f.codigo in ext.campos:
-            usados.append((f.codigo, ext.campos[f.codigo]))
+        usar(f.codigo)
     for nome in f.extras:
         if nome in ext.campos:
             props[nome] = _valor_grafo(ext.valor(nome))
-            usados.append((nome, ext.campos[nome]))
+            usar(nome)
     if (ano := ext.valor("ano_calendario")) is not None:
         props["ano_calendario"] = ano
+        usar("ano_calendario")
     if ext.tipo_codigo == "TD-DARF":
         periodo = ext.valor("periodo_apuracao")
         if isinstance(periodo, date):
             props["periodo"] = f"{periodo.year:04d}-{periodo.month:02d}"
+            usar("periodo_apuracao")
         props["data_pagamento"] = _valor_grafo(ext.valor("data_arrecadacao"))
+        usar("data_arrecadacao")
     if ext.tipo_codigo == "TD-RECIBO-DESPESA-DEDUTIVEL":
         props["especie"] = ext.valor("natureza")
         props["data_pagamento"] = _valor_grafo(ext.valor("data"))
         props["beneficiario_pseudonimo"] = _pseudonimo(ext.valor("beneficiario"))
         props["prestador_pseudonimo"] = _pseudonimo(ext.valor("prestador"))
+        for nome in ("natureza", "data", "beneficiario", "prestador"):
+            usar(nome)
+    for nome in PESSOAS.get(str(ext.tipo_codigo), ()):  # a pessoa conferida nos membros
+        usar(nome)
     cnpj = None
     if f.contraparte and (bruto := ext.valor(f.contraparte)) is not None:
         cnpj = str(bruto) if len(str(bruto)) == 14 else None
         props["contraparte_cnpj"] = cnpj
+        usar(f.contraparte)
     no = No("FatoFiscal", props["id"], {k: v for k, v in props.items() if v is not None})
     return no, _proveniencia(usados), cnpj
 
@@ -191,13 +220,28 @@ def _sem_pii(valores: list[Any]) -> None:
             raise PiiNoGrafoError("CPF em claro num valor que iria para o grafo")
 
 
+def divergencia_periodo(ext: Extracao, membros: Membros | None) -> bool | None:
+    """O ano do documento difere do ano-calendário do dossiê? ``None`` se não dá para saber."""
+    ano = ano_do_documento(ext)
+    if ano is None or membros is None or membros.ano_calendario is None:
+        return None
+    return ano != membros.ano_calendario
+
+
 def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMapeados:
     """Fatos e propriedades do ``:Documento``. Aborta (``PiiNoGrafoError``) antes de qualquer
-    escrita se sobrar CPF em claro em algo que iria para o grafo."""
+    escrita se sobrar CPF em claro em algo que iria para o grafo. Documento de outro ano
+    (``divergencia_periodo``) não gera fato nenhum no dossiê."""
     nos: list[No] = []
     rels: list[Rel] = []
     contrapartes: list[dict[str, str]] = []
-    if ext.status == "ok" and membros is not None and ext.tipo_codigo is not None:
+    divergente = divergencia_periodo(ext, membros) if ext.status == "ok" else None
+    if (
+        ext.status == "ok"
+        and membros is not None
+        and ext.tipo_codigo is not None
+        and not divergente
+    ):
         base = f"{membros.dossie}/documento/{documento[:16]}"
         for f in _FATOS.get(ext.tipo_codigo, ()):
             valor = ext.valor(f.valor)
@@ -217,12 +261,14 @@ def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMa
     conteudo += [ext.tipo_codigo, ext.status, ext.motivos, ext.metodo]
     versao = _versao(conteudo)
     documento_props: dict[str, Any] = {
-        "tipo_extraido": ext.tipo_codigo,
         "extracao_status": ext.status,
         "extracao_motivos": list(ext.motivos),
         "extracao_metodo": ext.metodo,
         "extracao_versao": versao,
     }
+    if divergente is not None:  # ``SET +=`` com null apagaria o que outra carga gravou
+        documento_props["divergencia_periodo"] = divergente
+        documento_props["ano_calendario"] = ano_do_documento(ext)
     _sem_pii([*documento_props.values(), *(v for n in nos for v in n.props.values())])
     return FatosMapeados(
         documento=documento,
@@ -232,6 +278,7 @@ def mapear(ext: Extracao, *, documento: str, membros: Membros | None) -> FatosMa
         rels=rels,
         contrapartes=contrapartes,
         documento_props=documento_props,
+        tipo_extraido=ext.tipo_codigo,
         versao_carga=versao,
     )
 
@@ -252,16 +299,29 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
         ),
         _guarda(
             "UNWIND $ids AS i MATCH (n:FatoFiscal {id: i}) "
-            "WHERE coalesce(n.carga, '') <> $dono OR coalesce(n.escopo_carga, '') <> $documento "
-            "RETURN count(n) AS colisoes",
+            "WHERE coalesce(n.carga, n.retirado_de, '') <> $dono "
+            "OR coalesce(n.escopo_carga, '') <> $documento RETURN count(n) AS colisoes",
             {**escopo, "ids": [n.chave for n in m.nos]},
             "FatoFiscal de outra carga",
         ),
     ]
     comandos = [
+        # tipo_extraido: o do Extrator, quando ele reconhece o layout; sem layout, só apaga o
+        # que o próprio Extrator gravou antes (tipo_extraido_por), e o de outra carga
+        # especializada (ex.: a declaração, #113) fica.
         Comando(
-            "MATCH (n:Documento {hash: $documento}) SET n += $props, n.extraido_em = datetime()",
-            {"documento": m.documento, "props": m.documento_props},
+            "MATCH (n:Documento {hash: $documento}) "
+            "SET n += $props, n.extraido_em = datetime(), "
+            "n.tipo_extraido = CASE WHEN $tipo IS NOT NULL THEN $tipo "
+            "WHEN n.tipo_extraido_por = $dono THEN null ELSE n.tipo_extraido END, "
+            "n.tipo_extraido_por = CASE WHEN $tipo IS NOT NULL THEN $dono "
+            "WHEN n.tipo_extraido_por = $dono THEN null ELSE n.tipo_extraido_por END",
+            {
+                "documento": m.documento,
+                "props": m.documento_props,
+                "tipo": m.tipo_extraido,
+                "dono": DONO,
+            },
         ),
     ]
     if m.nos and m.dossie is not None:
@@ -280,11 +340,25 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
                 {"linhas": m.contrapartes, "dono": DONO},
             )
         )
+    ids = {**escopo, "ids": [n.chave for n in m.nos]}
+    # Fato que saiu: primeiro só as relações do Extrator; com vínculo de outra carga, ele fica
+    # retirado (sem a marca, e reincluível); isolado, é apagado. Nada alheio é tocado.
     varredura = [
         Comando(
             "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
-            "WHERE NOT n.id IN $ids DETACH DELETE n",
-            {**escopo, "ids": [n.chave for n in m.nos]},
+            "WHERE NOT n.id IN $ids MATCH (n)-[r {carga: $dono}]-() DELETE r",
+            dict(ids),
+        ),
+        Comando(
+            "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
+            "WHERE NOT n.id IN $ids AND EXISTS { (n)--() } "
+            "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
+            dict(ids),
+        ),
+        Comando(
+            "MATCH (n:FatoFiscal {carga: $dono, escopo_carga: $documento}) "
+            "WHERE NOT n.id IN $ids DELETE n",
+            dict(ids),
         ),
         Comando(
             "MATCH (:FatoFiscal {carga: $dono, escopo_carga: $documento})-[r {carga: $dono}]-() "

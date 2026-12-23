@@ -18,7 +18,7 @@ from irpf_ai.agents.extrator.grafo import (
     mapear,
     plano_extracao,
 )
-from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEntrada
+from irpf_ai.agents.extrator.modelos import Campo, DocumentoEntrada, Extracao, PaginaEntrada
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
 from irpf_ai.graph.membros import Membros
 from irpf_ai.pipelines.documentos_sinteticos import DocSintetico, lote
@@ -77,7 +77,7 @@ def test_informe_pj_vira_fatos_com_proveniencia_sem_texto() -> None:
         assert len(r.props["trechos_sha256"]) == len(r.props["campos"]) == len(r.props["paginas"])
         assert r.props["confianca"] == min(r.props["confiancas"])
     assert m.documento_props["extracao_status"] == "ok"
-    assert m.documento_props["tipo_extraido"] == "TD-INFORME-RENDIMENTOS-PJ"
+    assert m.tipo_extraido == "TD-INFORME-RENDIMENTOS-PJ"
     assert "tipo_codigo" not in m.documento_props  # é do Classificador (ADR 0008)
 
 
@@ -149,3 +149,65 @@ def test_plano_tem_guardas_dono_e_varredura_so_do_documento() -> None:
     assert all(c["params"]["dono"] == DONO for c in varredura)
     assert all(c["params"]["documento"] == HASH for c in varredura)
     assert p["controle"] == f"extrator:{HASH[:16]}"
+
+
+# ------------------------------------------------------- rodada 1 do Lince no #128
+
+
+def test_contribuinte_do_darf_com_cnpj_nao_comprova_pessoa_do_dossie() -> None:  # item 1
+    doc = _primeiro("TD-DARF")
+    ext = _extrair(doc)
+    assert not fora_do_dossie(ext, _membros(doc))
+    c = ext.campos["contribuinte"]
+    ext.campos["contribuinte"] = Campo("11222333000181", c.pagina, c.trecho, c.confianca)
+    assert fora_do_dossie(ext, _membros(doc))  # CNPJ não é pseudônimo de membro
+    del ext.campos["contribuinte"]
+    assert fora_do_dossie(ext, _membros(doc))  # ausência também não comprova
+
+
+def test_proveniencia_cobre_todos_os_campos_usados_no_fato() -> None:  # item 2
+    darf = _primeiro("TD-DARF")
+    ext = _extrair(darf)
+    c = ext.campos["data_arrecadacao"]
+    ext.campos["data_arrecadacao"] = Campo(c.valor, 2, c.trecho, 0.91)  # página 2, OCR 0,91
+    m = mapear(ext, documento=HASH, membros=_membros(darf))
+    e = next(r for r in m.rels if r.tipo == "EXTRAIDO_DE").props
+    assert e["campos"][0] == "valor_total"  # o principal na primeira posição
+    assert {"codigo_receita", "periodo_apuracao", "data_arrecadacao", "contribuinte"} <= set(
+        e["campos"]
+    )
+    assert 2 in e["paginas"]
+    assert e["confianca"] == 0.91
+    assert len(e["trechos_sha256"]) == len(e["campos"])
+    recibo = _primeiro("TD-RECIBO-DESPESA-DEDUTIVEL")
+    m = mapear(_extrair(recibo), documento=HASH, membros=_membros(recibo))
+    e = next(r for r in m.rels if r.tipo == "EXTRAIDO_DE").props
+    assert e["campos"][0] == "valor"
+    assert {"natureza", "data", "beneficiario", "prestador", "pagador"} <= set(e["campos"])
+
+
+def test_documento_de_outro_ano_entra_marcado_e_sem_fatos() -> None:  # decisão do Maestro
+    doc = _primeiro("TD-DARF")
+    ext = _extrair(doc)
+    outro = Membros("SINT-CT-900", 2026, True, _membros(doc).pseudonimos)
+    m = mapear(ext, documento=HASH, membros=outro)
+    assert (m.nos, m.rels) == ([], [])
+    assert m.status == "ok"  # nem revisão silenciosa
+    assert m.documento_props["divergencia_periodo"] is True
+    assert m.documento_props["ano_calendario"] == 2025
+    mesmo = mapear(ext, documento=HASH, membros=_membros(doc))
+    assert mesmo.nos
+    assert mesmo.documento_props["divergencia_periodo"] is False
+
+
+def test_tipo_extraido_nao_vai_no_set_e_so_o_do_extrator_e_apagado() -> None:  # item 5
+    ext = Extracao("doc-1", None, metodo="nenhum")
+    ext.revisar("layout não reconhecido; fallback LLM desligado")
+    m = mapear(ext, documento=HASH, membros=None)
+    assert m.tipo_extraido is None
+    assert "tipo_extraido" not in m.documento_props  # o SET += não apaga o de outra carga
+    assert "divergencia_periodo" not in m.documento_props
+    documento = next(c for c in plano_extracao(m, "development")["comandos"]
+                     if "extraido_em" in c["cypher"])  # fmt: skip
+    assert "WHEN n.tipo_extraido_por = $dono THEN null" in documento["cypher"]
+    assert documento["params"]["tipo"] is None

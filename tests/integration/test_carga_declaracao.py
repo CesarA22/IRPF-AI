@@ -317,6 +317,7 @@ def test_documento_que_veio_pela_ingestao_recebe_a_declaracao_sem_perder_nada(
     assert {k: doc[k] for k in _DA_INGESTAO} == _DA_INGESTAO  # nada da ingestão se perdeu
     assert "carga" not in doc  # o nó continua sendo da ingestão
     assert (doc["tipo_extraido"], doc["escopo_carga"]) == (TIPO_DOCUMENTO, "SINT-CT-001")
+    assert doc["tipo_extraido_por"] == DONO  # o Extrator (#128) não apaga esta leitura
     assert "tipo_codigo" not in doc  # é do Classificador (#92, ADR 0008)
     r = _um(
         driver,
@@ -456,3 +457,4 @@ def test_recarga_preserva_a_classificacao_do_documento_ingerido(
     doc = _documento(driver, m.documento)
     assert (doc["tipo_codigo"], doc["classificacao_status"]) == ("TD-OUTRO-TIPO", "corrigido")
     assert doc["tipo_extraido"] == TIPO_DOCUMENTO
+    assert doc["tipo_extraido_por"] == DONO

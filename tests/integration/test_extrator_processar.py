@@ -59,13 +59,15 @@ def driver(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
         d.execute_query("MATCH (c:CargaControle) WHERE c.id STARTS WITH 'extrator:' DELETE c")
 
 
-def _membro(driver: Driver, settings: Settings, dossie: str, cpf: str, cnpj: str | None) -> None:
+def _membro(
+    driver: Driver, settings: Settings, dossie: str, cpf: str, cnpj: str | None, ano: int = 2025
+) -> None:
     driver.execute_query(
         "MERGE (d:Dossie:Contribuinte {id: $d}) SET d.status = 'em_analise', "
-        "d.ano_calendario = 2025, d.sintetico = true "
+        "d.ano_calendario = $ano, d.sintetico = true "
         "MERGE (p:PessoaFisica:Contribuinte {id_pseudonimo: $p}) SET p.teste_extrator = $d "
         "MERGE (p)-[:TITULAR_DE]->(d)",
-        {"d": dossie, "p": pseudonimizar_cpf(cpf, settings.pseudonimo_key)},
+        {"d": dossie, "p": pseudonimizar_cpf(cpf, settings.pseudonimo_key), "ano": ano},
     )
     if cnpj:
         driver.execute_query(
@@ -116,6 +118,12 @@ def _processar(settings: Settings) -> dict[str, Any]:
     return asyncio.run(rodar())
 
 
+def _resumo(**contagens: int) -> dict[str, Any]:
+    base: dict[str, Any] = {"reservados": 0, "ok": 0, "revisao": 0, "divergencia_periodo": 0,
+                            "erro": 0, "a_recuperar": []}  # fmt: skip
+    return {**base, **contagens}
+
+
 def _um(driver: Driver, cypher: str, params: dict[str, Any]) -> Any:
     registros, _, _ = driver.execute_query(cypher, params)
     return registros[0]
@@ -141,7 +149,7 @@ def test_fila_ate_o_grafo_idempotente_e_reextracao_em_revisao_retira_os_fatos(
     _membro(driver, settings, dossie, doc.cpfs["beneficiario"], str(doc.gabarito["fonte_cnpj"]))
     documento_id = _registrar(settings, driver, doc, dossie)
 
-    assert _processar(settings) == {"reservados": 1, "ok": 1, "revisao": 0, "erro": 0}
+    assert _processar(settings) == _resumo(reservados=1, ok=1)
     r = _fatos(driver, dossie)
     esperados = 3 if doc.gabarito["lucros_dividendos"] > 0 else 2
     assert (r["fatos"], r["extraido"], r["contraparte"]) == (esperados, esperados, esperados)
@@ -185,6 +193,84 @@ def test_tipos_do_lote_e_pessoa_de_fora(settings: Settings, driver: Driver, doss
     _membro(driver, settings, dossie, darf.cpfs["contribuinte"], None)
     _registrar(settings, driver, darf, dossie)
     _registrar(settings, driver, recibo, dossie)  # o pagador do recibo não é do dossiê
-    assert _processar(settings) == {"reservados": 2, "ok": 1, "revisao": 1, "erro": 0}
+    assert _processar(settings) == _resumo(reservados=2, ok=1, revisao=1)
     r = _fatos(driver, dossie)
     assert (r["fatos"], r["naturezas"]) == (1, ["imposto_pago_darf"])
+
+
+# ------------------------------------------------------- rodada 1 do Lince no #128
+
+
+def _de_novo(settings: Settings, documento_id: str) -> dict[str, Any]:
+    asyncio.run(_marcar(settings, documento_id, "pendente"))
+    return _processar(settings)
+
+
+def test_reextracao_preserva_relacao_de_outra_carga_e_retoma_o_fato(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # item 4
+    doc = _primeiro("TD-DARF")
+    _membro(driver, settings, dossie, doc.cpfs["contribuinte"], None)
+    documento_id = _registrar(settings, driver, doc, dossie)
+    assert _processar(settings)["ok"] == 1
+    driver.execute_query(  # vínculo de outra carga (ex.: um apontamento do Verificador)
+        "MATCH (f:FatoFiscal {carga: 'extrator'}) WHERE f.id STARTS WITH $d "
+        "CREATE (:Contribuinte:Sentinela {teste_extrator: $d})-[:REFERE_SE_A {carga: 'outra'}]->(f)",
+        {"d": dossie},
+    )
+    driver.execute_query(
+        "MATCH (:PessoaFisica)-[t:TITULAR_DE]->(:Dossie {id: $d}) DELETE t", {"d": dossie}
+    )
+    assert _de_novo(settings, documento_id)["revisao"] == 1
+    r = _um(driver, "MATCH (f:FatoFiscal) WHERE f.id STARTS WITH $d RETURN f.carga AS carga, "
+                    "f.retirado_de AS de, COUNT { (f)-[{carga: 'outra'}]-() } AS alheias, "
+                    "COUNT { (f)-[{carga: 'extrator'}]-() } AS nossas", {"d": dossie})  # fmt: skip
+    assert (r["carga"], r["de"], r["alheias"], r["nossas"]) == (None, "extrator", 1, 0)
+    _membro(driver, settings, dossie, doc.cpfs["contribuinte"], None)
+    assert _de_novo(settings, documento_id)["ok"] == 1  # reincluído
+    r = _um(driver, "MATCH (f:FatoFiscal) WHERE f.id STARTS WITH $d RETURN f.carga AS carga, "
+                    "f.retirado_de AS de, COUNT { (f)-[{carga: 'outra'}]-() } AS alheias, "
+                    "COUNT { (f)-[{carga: 'extrator'}]-() } AS nossas", {"d": dossie})  # fmt: skip
+    assert (r["carga"], r["de"], r["alheias"]) == ("extrator", None, 1)
+    assert r["nossas"] == 2  # CONTEM e EXTRAIDO_DE
+
+
+def test_tipo_extraido_da_declaracao_fica_nas_duas_ordens(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # item 5: o Extrator não reconhece a declaração
+    nao_reconhecido = DocSintetico(nome="declaracao-sintetica", tipo="?", gabarito={},
+                                   paginas=[["DECLARAÇÃO DE AJUSTE ANUAL", "Exercício 2026"]])  # fmt: skip
+    _membro(driver, settings, dossie, DOCS[0].cpfs["beneficiario"], None)
+    documento_id = _registrar(settings, driver, nao_reconhecido, dossie)
+    assert _processar(settings)["revisao"] == 1  # Extrator antes da declaração
+    marca = "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', n.tipo_extraido_por = 'declaracao'"
+    driver.execute_query(marca, {"d": dossie})  # o que a carga da declaração (#113) grava
+    assert _de_novo(settings, documento_id)["revisao"] == 1  # Extrator depois da declaração
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert (d["tipo_extraido"], d["tipo_extraido_por"]) == ("TD-DECLARACAO-ANTERIOR", "declaracao")
+    # o tipo antigo do PRÓPRIO Extrator não fica por engano
+    driver.execute_query(
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-DARF', "
+        "n.tipo_extraido_por = 'extrator'",
+        {"d": dossie},
+    )
+    _de_novo(settings, documento_id)
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert "tipo_extraido" not in d
+    assert "tipo_extraido_por" not in d
+
+
+def test_documento_de_outro_ano_entra_marcado_sem_fatos(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:  # decisão do Maestro (V11 no Marco 2)
+    doc = _primeiro("TD-DARF")  # ano-calendário 2025, informado como 2025 na ingestão
+    _membro(driver, settings, dossie, doc.cpfs["contribuinte"], None, ano=2026)
+    _registrar(settings, driver, doc, dossie)
+    assert _processar(settings) == _resumo(reservados=1, divergencia_periodo=1)
+    assert _fatos(driver, dossie)["fatos"] == 0
+    d = _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    assert (d["extracao_status"], d["divergencia_periodo"], d["ano_calendario"]) == (
+        "ok",
+        True,
+        2025,
+    )
