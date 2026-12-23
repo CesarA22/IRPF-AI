@@ -1,0 +1,112 @@
+"""Regras do Verificador (#132) sobre os dossiês sintéticos do #11 num Neo4j 5 real.
+
+O Grafo 1 vem do seed versionado e o Grafo 2, do gerador dos SINT-CT; o gabarito
+(``data/seed/sinteticos/gabarito.yaml``) diz o que cada verificação precisa apontar. O banco
+é exclusivo do módulo, porque o seed é global.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
+from pydantic import SecretStr
+
+from irpf_ai.checks.verificador.contrato import Achado
+from irpf_ai.checks.verificador.regras.v04 import V04
+from irpf_ai.core.security import pseudonimizar_cpf
+from irpf_ai.graph.client import GraphClient
+from irpf_ai.pipelines.carga_remota import executar
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
+from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec, gerar, plano_sintetico
+from tests.integration.conftest import Neo4jConn
+
+pytestmark = pytest.mark.integration
+
+GABARITO = yaml.safe_load(Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8"))
+DOSSIES = [d["dossie"] for d in GABARITO["dossies"]]
+CHAVE = SecretStr("chave-de-teste-do-verificador-" + "v" * 32)
+
+
+def _carregar(conn: Neo4jConn, plano: dict[str, Any]) -> None:
+    executar(
+        copy.deepcopy(plano),
+        uri=conn.uri,
+        usuario=conn.username,
+        senha=conn.password,
+        banco="neo4j",
+    )
+
+
+@pytest.fixture(scope="module")
+def grafo_sintetico(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth) as d:
+        d.execute_query("MATCH (n) DETACH DELETE n")
+        _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+        gerado = gerar(carregar_spec(SPEC_PADRAO), lambda cpf: pseudonimizar_cpf(cpf, CHAVE))
+        _carregar(neo4j_exclusivo, plano_sintetico(gerado, "development"))
+        yield d
+        d.execute_query("MATCH (n) DETACH DELETE n")
+
+
+@pytest.fixture
+async def leitor(neo4j_exclusivo: Neo4jConn, grafo_sintetico: Driver) -> AsyncIterator[GraphClient]:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    g = GraphClient(
+        AsyncGraphDatabase.driver(neo4j_exclusivo.uri, auth=auth),
+        database="neo4j",
+        query_timeout_s=10,
+    )
+    yield g
+    await g.close()
+
+
+def _esperado(verificacao: str) -> set[tuple[str, str]]:
+    return {
+        (s["dossie"], s["alvo"]) for s in GABARITO["supressoes"] if s["verificacao"] == verificacao
+    }
+
+
+async def _todos(regra: Any, leitor: GraphClient) -> dict[tuple[str, str], Achado]:
+    achados: dict[tuple[str, str], Achado] = {}
+    for dossie in DOSSIES:
+        for a in await regra.avaliar(leitor, dossie):
+            assert (dossie, a.alvo) not in achados, "um achado por alvo"
+            achados[(dossie, a.alvo)] = a
+    return achados
+
+
+async def test_v04_aponta_as_supressoes_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    achados = await _todos(V04(), leitor)
+    pendentes = {k for k, a in achados.items() if a.situacao == "pendente"}
+    assert pendentes == _esperado("V04")
+    for a in achados.values():
+        assert a.verificacao == "V04"
+        assert a.status_grafo1 == ("aprovado",)
+        assert a.refs[0].startswith("TipoItem:")
+        assert "cpf" not in a.explicacao.lower()
+    beta = achados[("SINT-CT-001", "ItemPatrimonial:SINT-CT-001/quotas-beta")]
+    assert "TipoDocumento:TD-ATO-SOCIETARIO" in beta.refs
+    assert "alteração societária" in beta.explicacao
+    assert beta.documentos  # o balanço recebido é citado (vira FUNDAMENTADO_EM)
+    omega = achados[("SINT-CT-005", "ItemPatrimonial:SINT-CT-005/quotas-omega-e")]
+    assert "TipoDocumento:TD-BALANCO-PARTICIPACAO" in omega.refs
+
+
+async def test_v04_documento_de_outro_ano_fica_para_a_v11(leitor: GraphClient) -> None:
+    achados = await _todos(V04(), leitor)
+    periodo = {
+        (d["dossie"], d["alvo"])
+        for d in GABARITO["divergencias"]
+        if d["verificacao"] == "V11" and d["tipo"] == "periodo"
+    }
+    for chave in periodo:
+        if chave in achados:
+            assert achados[chave].situacao == "inconclusivo"
+            assert achados[chave].motivo is not None
