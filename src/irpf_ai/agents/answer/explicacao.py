@@ -437,27 +437,49 @@ def _singular(palavra: str) -> str:
     return palavra[:-1] if palavra.endswith("s") and len(palavra) > 3 else palavra
 
 
-def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
-    """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato.
+def _de_conteudo(palavra: str) -> bool:
+    """Palavra que pode dizer a grandeza: com letras, sem dígito e fora das funcionais."""
+    return bool(palavra) and palavra.isalpha() and palavra not in _SEM_GRANDEZA
 
-    Contagem: a grandeza é a palavra logo depois do número, que tem de ser a mesma do fato
-    ("5 dossiês" não vira "5 itens"; "em 5" sozinho não diz o quê e é reprovado), ou uma
-    palavra de conteúdo logo antes dele ("Seção 1"), nunca preposição ou verbo. Singular e
-    plural contam como a mesma palavra. Data e dinheiro já trazem a unidade no tipo; ali basta
-    a mesma palavra vizinha, antes ou depois.
+
+def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
+    """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato. A regra existe para o valor
+    não trocar de grandeza dentro do fato ("6 itens em 5 dossiês" não vira "5 itens").
+
+    - Ordinal e ano: o próprio valor diz o que é.
+    - Com palavra de grandeza dos dois lados (logo depois do número), elas têm de ser a mesma
+      (singular e plural iguais): "{F2.v2} dossiês" sim, "{F2.v2} itens" não.
+    - Uma palavra de conteúdo igual logo antes também vale ("Seção 1"), nunca preposição ou
+      verbo ("em 5", "tem 7").
+    - Sem palavra de grandeza na frase, vale quando o fato só tem UM número daquele tipo (sem
+      contar ordinal e ano): não há com o que trocar ("score ponderado de 5,0000").
+    - Data e dinheiro: a mesma palavra vizinha, antes ou depois, como antes.
     """
     depois, antes = _singular(token.depois), _singular(token.antes)
+    grandeza_na_frase = _de_conteudo(token.depois)
+    do_tipo = [
+        t
+        for t in do_fato
+        if t.tipo == token.tipo and not (t.tipo == "numero" and _autoexplicativo(t.valor))
+    ]
     for t in do_fato:
         if t.tipo != token.tipo or t.valor != token.valor:
             continue
         if token.tipo == "numero" and _autoexplicativo(token.valor):
             return True  # "1º", "2025": o próprio valor diz o que é
-        mesma_depois = bool(token.depois) and _singular(t.depois) == depois
-        mesma_antes = bool(token.antes) and _singular(t.antes) == antes
-        if token.tipo == "numero":
-            if mesma_depois or (mesma_antes and token.antes not in _SEM_GRANDEZA):
+        grandeza_no_fato = _de_conteudo(t.depois)
+        if grandeza_na_frase and grandeza_no_fato:
+            if _singular(t.depois) == depois:
                 return True
-        elif mesma_depois or mesma_antes:
+            continue  # grandezas em conflito: nunca
+        if _de_conteudo(token.antes) and _singular(t.antes) == antes:
+            return True
+        if len(do_tipo) == 1 and not grandeza_na_frase:
+            return True
+        if token.tipo != "numero" and (
+            (token.depois and _singular(t.depois) == depois)
+            or (token.antes and _singular(t.antes) == antes)
+        ):
             return True
     return False
 

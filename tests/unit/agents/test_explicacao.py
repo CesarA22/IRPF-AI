@@ -943,3 +943,23 @@ def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
     ]
     fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
     assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base) == []) is ok
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [
+        ("O SINT-CT-006 ocupa a {F1.v1} posição, com score ponderado de {F1.v2}.", True),
+        ("O SINT-CT-006 tem {F1.v2} pontos.", False),  # grandeza inventada
+        ("O SINT-CT-006 tem volume de {F2.v1}.", True),  # um só valor em R$ no fato
+        ("O imóvel tem {F3.v2} itens.", False),  # dois números no fato: grandeza em conflito
+        ("O imóvel aparece em {F3.v2}.", False),  # dois números, sem grandeza: ambíguo
+    ],
+)  # fmt: skip
+def test_grandeza_sem_palavra_vizinha_so_quando_nao_ha_com_o_que_trocar(
+    texto: str, ok: bool
+) -> None:
+    base = [_fato("1º: SINT-CT-006, com score ponderado igual a 5,0000.", "Consulta:1"),
+            _fato("1º: SINT-CT-006, com R$ 11.215.400,00.", "Consulta:2"),
+            _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:3")]  # fmt: skip
+    fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base) == []) is ok
