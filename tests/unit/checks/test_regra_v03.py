@@ -154,12 +154,16 @@ async def test_inconclusivo_cita_so_os_candidatos_restantes() -> None:
               _esperado(3, data="2026-06-20"), _esperado(4, data="2026-06-30")]  # fmt: skip
     recebidos = [_comprovante(1, data="2026-06-10"), _comprovante(2, data="2026-06-20")]
     achados = await _avaliar(linhas, recebidos)
-    assert [a.alvo.rsplit("-", 1)[-1] for a in achados] == ["02", "03", "04"]
-    for a in achados:
-        assert a.situacao == "inconclusivo"
-        assert a.refs == ("FatoFiscal:D/fato/darf-2",)  # o do dia 10 já casou
-        assert a.motivo is not None
-        assert "datas" not in a.motivo
+    situacoes = {a.alvo.rsplit("-", 1)[-1]: a for a in achados}
+    # o do dia 10 casa; o do dia 20 cobre uma das duas linhas do dia 20 (empate); a do dia 30
+    # fica de fora em toda solução ótima (a data desempata contra ela)
+    assert sorted(situacoes) == ["02", "03", "04"]
+    for n in ("02", "03"):
+        assert situacoes[n].situacao == "inconclusivo"
+        assert situacoes[n].refs == ("FatoFiscal:D/fato/darf-2",)  # o do dia 10 já casou
+        assert situacoes[n].motivo is not None
+        assert "datas" not in situacoes[n].motivo
+    assert situacoes["04"].situacao == "pendente"
 
 
 @pytest.mark.parametrize(
@@ -226,3 +230,41 @@ async def test_motor_respeita_a_ancora_da_relacao(
     else:
         assert len(getattr(relatorio, destino)) == 1
         assert total == 1
+
+
+# ---------------------------------------------------------- rodada 2 do Lince (#156)
+
+
+async def test_cobertura_maxima_vem_antes_da_data() -> None:
+    # 100,00 (dia 10) e 100,02 (dia 20) contra 100,01 (dia 10) e 100,00 (dia 30): a única
+    # cobertura completa é 100,00↔100,00 e 100,02↔100,01; a data não pode quebrá-la
+    linhas = [_esperado(1, valor="100.00", data="2026-06-10"),
+              _esperado(2, valor="100.02", data="2026-06-20")]  # fmt: skip
+    recebidos = [_comprovante(1, valor="100.01", data="2026-06-10"),
+                 _comprovante(2, valor="100.00", data="2026-06-30")]  # fmt: skip
+    assert await _avaliar(linhas, recebidos) == []
+    assert await _avaliar(list(reversed(linhas)), list(reversed(recebidos))) == []
+
+
+async def test_tres_por_tres_em_que_a_gulosa_erra() -> None:
+    # gulosa: 100,00→100,01, 100,02→100,03 e 100,04 sem par; o máximo cobre as três
+    linhas = _valores("100.00", "100.02", "100.04")
+    recebidos = _valores("100.01", "99.99", "100.03", base="comprovante")
+    assert await _avaliar(linhas, recebidos) == []
+    assert await _avaliar(list(reversed(linhas)), list(reversed(recebidos))) == []
+
+
+async def test_data_desempata_so_entre_coberturas_maximas() -> None:
+    # duas linhas compatíveis com um comprovante só: a da mesma data fica coberta
+    linhas = [_esperado(1, data="2026-06-10"), _esperado(2, data="2026-06-25")]
+    (a,) = await _avaliar(linhas, [_comprovante(1, data="2026-06-24")])
+    assert (a.situacao, a.alvo) == ("pendente", "FatoFiscal:D/documento/rel/linha-01")
+
+
+async def test_acima_do_limite_vale_so_a_cobertura_maxima() -> None:
+    from irpf_ai.checks.verificador.regras.v03 import LIMITE
+
+    linhas = [_esperado(n) for n in range(1, LIMITE + 2)]  # iguais, inclusive na data
+    achados = await _avaliar(linhas, [_comprovante(1)])
+    assert len(achados) == LIMITE + 1
+    assert {a.situacao for a in achados} == {"inconclusivo"}

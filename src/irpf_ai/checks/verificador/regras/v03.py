@@ -14,14 +14,15 @@ contrato foi combinado com o Garimpo (ADR 0010):
   (``coalesce(fonte_dado, 'declaracao') <> 'ecac'``: vale o sintético sem ``fonte_dado`` e o
   da ingestão com ``'documento'``).
 - **Casamento, em código, um a um** dentro de código + período (AAAA-MM): linha e comprovante
-  são compatíveis quando o valor total difere em até 1 centavo (``Decimal``). A data de
-  pagamento trava antes o par que ela aponta de forma única (uma linha e um comprovante com
-  a mesma data). No resto, pelo emparelhamento máximo:
-  - linha emparelhada em TODO emparelhamento máximo: tem comprovante;
-  - linha que não entra em nenhum: ``pendente``;
-  - linha que entra só em alguns (depende de qual comprovante cobre qual linha): casar seria
-    chute, ``inconclusivo``.
-  Linha sem valor legível: ``inconclusivo``.
+  são compatíveis quando o valor total difere em até 1 centavo (``Decimal``, quantizado em
+  0,01). O casamento é um EMPARELHAMENTO MÁXIMO exato (critério do Maestro): primeiro a maior
+  cobertura; só entre as soluções de cobertura máxima, a menor soma das distâncias entre as
+  datas de pagamento desempata. Entre as soluções ótimas:
+  - linha coberta em todas: tem comprovante;
+  - linha coberta em nenhuma: ``pendente``;
+  - linha coberta só em algumas (a escolha do comprovante não é decidida): ``inconclusivo``.
+  Acima de ``LIMITE`` linhas ou comprovantes numa chave, a data não desempata (a enumeração é
+  exata só até ali) e vale só a cobertura máxima. Linha sem valor legível: ``inconclusivo``.
 
 Um achado por linha esperada (o alvo é o fato do e-CAC), citando a relação e, no inconclusivo,
 só os comprovantes que sobraram como candidatos.
@@ -32,6 +33,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar, LiteralString
 
@@ -41,6 +43,9 @@ RELACAO = "TD-RELACAO-DARFS"
 NATUREZA = "imposto_pago_darf"
 FONTE_ECAC = "ecac"
 TOLERANCIA = Decimal("0.01")
+CENTAVO = Decimal("0.01")
+LIMITE = 8  # linhas ou comprovantes por chave para a enumeração exata das soluções ótimas
+_SEM_DATA = 10**6  # distância de quem não tem data: não prefere ninguém
 PROPOSTO = "proposto"
 REJEITADO = "rejeitado"
 
@@ -70,9 +75,11 @@ RETURN codigos, ancora, confrontados,
   } AS esperados,
   COLLECT {
     MATCH (d)-[:CONTEM]->(f:FatoFiscal {natureza: $natureza})-[:EXTRAIDO_DE]->(doc:Documento)
+          -[:INTEGRA]->(d)
     WHERE coalesce(f.fonte_dado, 'declaracao') <> $ecac
     RETURN {id: f.id, codigo: toString(f.codigo), periodo: f.periodo, valor: toString(f.valor),
-            data: toString(f.data_pagamento), tipo: doc.tipo_codigo, hash: doc.hash}
+            data: toString(f.data_pagamento), tipo: coalesce(doc.tipo_codigo, doc.tipo_extraido),
+            hash: doc.hash}
       AS comprovante ORDER BY comprovante.id
   } AS recebidos
 """
@@ -97,7 +104,7 @@ class _Linha:
 
 def _valor(bruto: Any) -> Decimal | None:
     try:
-        return Decimal(str(bruto)) if bruto is not None else None
+        return Decimal(str(bruto)).quantize(CENTAVO) if bruto is not None else None
     except InvalidOperation:
         return None
 
@@ -149,50 +156,91 @@ class _Resultado:
     ambiguas: list[tuple[_Linha, list[_Linha]]]  # (linha, comprovantes candidatos restantes)
 
 
+def _distancia(a: _Linha, b: _Linha) -> int:
+    if a.data is None or b.data is None:
+        return _SEM_DATA
+    try:
+        return abs((date.fromisoformat(a.data) - date.fromisoformat(b.data)).days)
+    except ValueError:
+        return _SEM_DATA
+
+
+def _otimos(linhas: list[_Linha], comprovantes: list[_Linha]) -> list[dict[int, int]]:
+    """Todas as soluções ótimas (linha → comprovante): maior cobertura e, entre elas, menor soma
+    das distâncias de data. Enumeração exata com poda (os conjuntos por chave são pequenos)."""
+    melhor: list[tuple[int, int]] = [(-1, 0)]  # (cobertura, -custo)
+    otimos: list[dict[int, int]] = []
+
+    def busca(i: int, usados: frozenset[int], par: dict[int, int], custo: int) -> None:
+        if len(par) + (len(linhas) - i) < melhor[0][0]:
+            return  # nem cobrindo todas as que faltam chega na melhor cobertura
+        if i == len(linhas):
+            chave = (len(par), -custo)
+            if chave > melhor[0]:
+                melhor[0] = chave
+                otimos.clear()
+            if chave == melhor[0]:
+                otimos.append(dict(par))
+            return
+        for j, c in enumerate(comprovantes):
+            if j not in usados and linhas[i].compativel(c):
+                busca(i + 1, usados | {j}, {**par, i: j}, custo + _distancia(linhas[i], c))
+        busca(i + 1, usados, par, custo)  # a linha i sem comprovante
+
+    busca(0, frozenset(), {}, 0)
+    return otimos
+
+
 def _casar(linhas: list[_Linha], comprovantes: list[_Linha]) -> _Resultado:
-    """Casamento um a um num código e período. A data trava antes o par que aponta de forma
-    única; no resto, a linha fica coberta se está em todo emparelhamento máximo, pendente se não
-    está em nenhum e ambígua se só em alguns."""
-    restantes = list(linhas)
-    livres = list(comprovantes)
-    for c in list(livres):
-        mesma = [
-            x for x in restantes if c.data is not None and x.data == c.data and x.compativel(c)
-        ]
-        rivais = [y for y in livres if y.data == c.data and mesma and mesma[0].compativel(y)]
-        if len(mesma) == 1 and len(rivais) == 1:
-            restantes.remove(mesma[0])
-            livres.remove(c)
-    maximo = _emparelhamento(restantes, livres)
+    """Casamento um a um num código e período, pelo emparelhamento máximo exato (cobertura
+    primeiro, data só como desempate). Classifica cada linha pelas soluções ótimas."""
+    if len(linhas) > LIMITE or len(comprovantes) > LIMITE:
+        return _casar_sem_data(linhas, comprovantes)
+    otimos = _otimos(linhas, comprovantes)
     pendentes: list[_Linha] = []
     ambiguas: list[tuple[_Linha, list[_Linha]]] = []
-    for x in restantes:
-        candidatos = [c for c in livres if x.compativel(c)]
-        if not candidatos:
+    for i, x in enumerate(linhas):
+        cobertas = [m for m in otimos if i in m]
+        if len(cobertas) == len(otimos):
+            continue  # coberta em todas as soluções ótimas
+        if not cobertas:
             pendentes.append(x)
             continue
-        if _emparelhamento(restantes, livres, sem=x) < maximo:
-            continue  # está em todo emparelhamento máximo: coberta
-        # pode ficar de fora; entra em algum? (com um candidato, o resto ainda dá o máximo)
-        entra = any(
-            1
-            + _emparelhamento(
-                [y for y in restantes if y is not x], [d for d in livres if d is not c]
-            )
-            == maximo
-            for c in candidatos
-        )
-        if entra:
-            ambiguas.append((x, candidatos))
-        else:
+        usados = sorted({m[i] for m in cobertas})
+        ambiguas.append((x, [comprovantes[j] for j in usados]))
+    return _Resultado(pendentes, ambiguas)
+
+
+def _casar_sem_data(linhas: list[_Linha], comprovantes: list[_Linha]) -> _Resultado:
+    """Acima do LIMITE: só a cobertura máxima, sem a data (coberta em todo emparelhamento
+    máximo; pendente se em nenhum; ambígua se só em alguns)."""
+    maximo = _emparelhamento(linhas, comprovantes)
+    pendentes: list[_Linha] = []
+    ambiguas: list[tuple[_Linha, list[_Linha]]] = []
+    for x in linhas:
+        candidatos = [c for c in comprovantes if x.compativel(c)]
+        outras = [y for y in linhas if y is not x]
+        if not candidatos:
             pendentes.append(x)
+        elif _emparelhamento(linhas, comprovantes, sem=x) < maximo:
+            continue
+        else:
+            usaveis = [
+                c
+                for c in candidatos
+                if 1 + _emparelhamento(outras, [d for d in comprovantes if d is not c]) == maximo
+            ]
+            if usaveis:
+                ambiguas.append((x, usaveis))
+            else:
+                pendentes.append(x)
     return _Resultado(pendentes, ambiguas)
 
 
 @registrar
 class V03:
     codigo: ClassVar[str] = "V03"
-    versao: ClassVar[str] = "v03-0.2"
+    versao: ClassVar[str] = "v03-0.3"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(
