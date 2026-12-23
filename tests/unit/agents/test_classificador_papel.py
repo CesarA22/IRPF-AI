@@ -293,3 +293,54 @@ def test_parte_com_terceiro_depois_continua_com_o_papel() -> None:
     assert _papeis("TD-INFORME-ALUGUEIS", f"Locador: {tk(TITULAR)}   Fiador: {tk(OUTRO)}") == [
         "locador"
     ]
+
+
+# ---------------------------------------------------------------- rodada 1 do Coruja (#129)
+
+
+def test_rotulo_composto_de_terceiro_nao_da_papel() -> None:
+    texto = f"Representante legal da empresa locatária: {tk(TITULAR)}"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Representante legal da empresa locatária:\n{tk(TITULAR)}, brasileira"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Procurador constituído pela pessoa jurídica doadora: {tk(TITULAR)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == []
+    assert _classificar(
+        f"Informe de aluguéis\nRepresentante legal da empresa locatária: {tk(TITULAR)}"
+    ).secoes == (3, 4, 9)
+
+
+def test_quem_representa_a_parte_nao_tem_o_papel_dela() -> None:
+    texto = f"Locadora: Empresa Sintética Ltda., representada por {tk(TITULAR)}"
+    assert _papeis("TD-INFORME-ALUGUEIS", texto) == []
+    texto = f"Donatário: {tk(DEPENDENTE)}, menor, neste ato representado por {tk(TITULAR)}"
+    assert _papeis("TD-INSTRUMENTO-DOACAO", texto) == ["donatario"]
+
+
+def test_rotulo_de_terceiro_quebrado_na_linha_nao_decide_o_locatario() -> None:
+    assert _aluguel("Locatário: não informado", "Representante do", f"locatário: {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel("Representante legal da", f"locatária: {tk(OUTRO)}") == (3, 4, 9)
+
+
+def test_identificador_qualificado_como_terceiro_nao_decide_o_locatario() -> None:
+    assert _aluguel(f"Locatário: não informado - {tk(OUTRO)} (fiador)") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)} (fiador)") == (3, 4, 9)
+    assert _aluguel(f"Locatário: {tk(OUTRO)}, brasileiro, fiador") == (3, 4, 9)
+    assert _aluguel(f"Locatária: Empresa Sintética Ltda., representada por {tk(OUTRO)}") == (
+        3,
+        4,
+        9,
+    )
+    assert _aluguel(f"Locatária: Empresa Sintética Ltda., na pessoa de {tk(OUTRO)}") == (3, 4, 9)
+
+
+def test_locatario_identificado_com_terceiro_depois_continua_decidindo() -> None:
+    assert _aluguel(f"Locatário: {tk(OUTRO)} - Fiador: {tk(DEPENDENTE)}") == (4, 9)
+    texto = f"Locatário: {tk(OUTRO)}, representado por seu procurador Escritório Sintético"
+    assert _aluguel(texto) == (4, 9)
+    texto = f"Locatária: Empresa Sintética Ltda., CNPJ {CNPJ_OK}, representada por {tk(OUTRO)}"
+    assert _aluguel(texto) == (3, 9)
