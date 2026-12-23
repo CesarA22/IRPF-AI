@@ -31,6 +31,7 @@ class Medicao:
     abstencoes: int | None
     justificativa: str | None = None  # só na repetição forçada de um marco
     leituras_do_marco: int = 1  # quantas vezes o holdout foi lido neste marco
+    marco: bool = True  # False: leitura fora de marco (conta, mas não é o número da meta)
 
 
 def carregar(caminho: Path = REGISTRO) -> list[Medicao]:
