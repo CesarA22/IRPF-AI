@@ -380,6 +380,9 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
 
 
+_NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
+
+
 def _sem_ecos(texto: str, ecos: _Ecos) -> str:
     """Troca por [nome] o que pode ser nome. Regra da rodada 4 do #125 (decisão do Maestro):
     na dúvida, mascara.
@@ -460,7 +463,9 @@ def _sem_ecos(texto: str, ecos: _Ecos) -> str:
             elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
             partes += [texto[fim : m.start()], elisao.group(0) if elisao else "", "[nome]"]
             fim = m.end()
-    return "".join(partes) + texto[fim:]
+    # As partes seguidas de um nome (separadas só por espaço) viram um token só (#183): é
+    # depois da máscara, e só junta tokens; nenhuma parte volta a aparecer.
+    return _NOMES_SEGUIDOS.sub("[nome]", "".join(partes) + texto[fim:])
 
 
 def _numero_de_contato(m: re.Match[str]) -> str:
