@@ -73,8 +73,8 @@ def _darf_imposto_pago(campos: Campos) -> str | None:
 
 
 def _darf_dezembro_pago_em_janeiro(campos: Campos) -> str | None:
-    """Período de dezembro pago em JANEIRO do ano seguinte (proposta Rev3, linha 12; a mesma
-    convenção do gabarito dos documentos sintéticos). Fevereiro em diante não conta."""
+    """Período de dezembro pago em JANEIRO do ano seguinte (convenção do projeto no ADR 0008, a
+    mesma do gabarito dos documentos sintéticos). Fevereiro em diante não conta."""
     periodo, pago = campos.get("periodo_apuracao"), campos.get("data_arrecadacao")
     if (
         isinstance(periodo, date)
@@ -151,9 +151,14 @@ _LIQUIDACAO = re.compile(
     r"\b(ARRECADACAO|ARRECADADO|PAGAMENTO|PAGO)(?:\s+(?:EFETUADO|REALIZADO))?(?:\s+EM)?"
     r"\s+\d{2}\s+(\d{2})\s+(\d{4})\b"
 )
-# Depois da data, só o adjetivo da própria data a desqualifica ("30 01 2026 AGENDADO"). Um
-# rótulo seguido de outra data é o campo seguinte ("29 01 2026 VENCIMENTO 30 01 2026").
+# Depois da data, só o adjetivo da própria data a desqualifica ("30 01 2026 AGENDADO",
+# "30 01 2026 AGENDADO 1 512 64"), venha o que vier depois dele: sem arrecadação explícita,
+# agendamento não prova liquidação. Um substantivo depois da data é o rótulo do campo
+# seguinte ("29 01 2026 VENCIMENTO 30 01 2026") e não a desqualifica.
 _ADJETIVO_DA_DATA = re.compile(r"^(?:AGENDAD\w*|PREVIST\w*|PROGRAMAD\w*)$")
+# Documento que fala em agendamento, programação ou previsão (comprovante de agendamento):
+# aí só a arrecadação explícita prova a liquidação, nunca a data de "pagamento".
+_AGENDAMENTO = re.compile(r"\b(?:AGEND\w*|PROGRAMAD\w*|PROGRAMACAO|PREVIS\w*|PREVIST\w*)\b")
 _NAO_LIQUIDA = re.compile(
     r"^(?:AGEND\w*|PRAZO|LIMITE|VENCIMENTO|VENCE\w*|PREVIS\w*|PREVIST\w*|PROGRAMAD\w*|"
     r"MAXIM\w*|ATE|PARA|SER|FUTUR\w*)$"
@@ -172,13 +177,13 @@ def _rotulo_antes(texto: str, inicio: int) -> list[str]:
 
 
 def _qualifica_a_data(seguintes: list[str]) -> bool:
-    """As até duas palavras depois da data a qualificam como agendada ou prevista, sem ser o
-    rótulo do campo seguinte (que vem com outro número logo depois)."""
-    for k, palavra in enumerate(seguintes[:2]):
+    """As até duas palavras depois da data a qualificam como agendada, prevista ou programada
+    (antes de qualquer número)."""
+    for palavra in seguintes[:2]:
         if palavra.isdigit():
             return False
         if _ADJETIVO_DA_DATA.match(palavra):
-            return not any(p.isdigit() for p in seguintes[k + 1 : k + 4])
+            return True
     return False
 
 
@@ -194,7 +199,9 @@ def _liquidacoes(texto: str) -> list[tuple[int, int]]:
             continue
         destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
         destino.append((int(m.group(2)), int(m.group(3))))
-    return arrecadacao or pagamento
+    if arrecadacao:
+        return arrecadacao
+    return [] if _AGENDAMENTO.search(texto) else pagamento
 
 
 TIPOS_POR_TEXTO = ("TD-DARF", "TD-RELACAO-DARFS")

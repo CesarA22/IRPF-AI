@@ -605,12 +605,48 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPagamento 29/01/2026\nAgendado em 20/01/2026",
-            (8, 12),
+            (8,),  # agendamento sem arrecadação explícita não prova liquidação
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPagamento 30/01/2026\nAgendado",
             (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 agendado R$ 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento: 30/01/2026 agendado 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 programado\nValor 1.512,64",
+            (8,),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento agendado em 20/01/2026\n"
+            "Data de arrecadação 29/01/2026",
+            (8, 12),  # a arrecadação explícita prevalece sobre o agendamento
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nValor 350,00",
+            (8,),  # rodada 1 do Coruja no #135
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nVencimento 31/01/2026",
+            (8,),  # rodada 1 do Coruja no #135
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 29/01/2026 R$ 1.512,64 agendado",
+            (8,),  # o documento fala em agendamento: só a arrecadação explícita prova
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
