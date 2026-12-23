@@ -33,7 +33,7 @@
        - Fonte coberta por informe vira `recebido`, citando o informe.
        - Pendente vira `faltando`.
        - Em dúvida, de outro ano, sem CNPJ legível ou com a V01 (ou um vínculo dela) rejeitada vira `a_conferir`, com o motivo.
-     - `status_grafo1` junta o status da Verificação, o dos tipos confrontados e o dos vínculos da regra, como no motor, inclusive na linha sem achado.
+     - `status_grafo1` junta o status da Verificação, o dos tipos confrontados e o dos `CONFRONTA` (o ausente conta como proposto), como no motor. Vale inclusive na linha sem achado e quando a V03 ou a V01 não avaliam: o status do tipo ou vínculo que impediu a avaliação continua na linha.
    - **O que o checklist não faz:** não decide apontamento, que é do Verificador, e não avalia titularidade nem valor.
 2. **Rotas** (padrão do `routers/verificador.py`, combinado com o Forja): sessão, CSRF nas mutações e `404 dossie_nao_encontrado`.
    - Parte 1: `GET /v1/dossies/{id}/checklist`.

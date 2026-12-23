@@ -24,7 +24,7 @@ from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines import ecac_sinteticos as ecac
 from irpf_ai.pipelines.carga_remota import executar
-from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
+from irpf_ai.pipelines.seed import CARGA, DIR_PADRAO, carregar_seed, plano_seed
 from irpf_ai.pipelines.sinteticos import (
     PREFIXO,
     SPEC_PADRAO,
@@ -262,27 +262,39 @@ def _status_v03(grafo: Driver) -> str | None:
     return registros[0]["s"]
 
 
+_V03 = "MATCH (v:Verificacao {codigo: 'V03'})"
+_CONFRONTA = _V03 + "-[c:CONFRONTA]->(:TipoDocumento {codigo: $tipo})"
+
+
 @pytest.mark.parametrize(
-    "muda",
+    ("muda", "volta", "tipo", "esperado"),
     [
-        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = 'rejeitado'",
-        "MATCH (:Verificacao {codigo: 'V03'})-[c:CONFRONTA]->(:TipoDocumento {codigo: 'TD-DARF'})"
-        " SET c.status = 'rejeitado'",
+        (_V03 + " SET v.status = 'rejeitado'", _V03 + " SET v.status = 'aprovado'",
+         "TD-DARF", "rejeitado"),
+        (_CONFRONTA + " SET c.status = 'rejeitado'", _CONFRONTA + " SET c.status = 'aprovado'",
+         "TD-DARF", "rejeitado"),
+        (_CONFRONTA + " SET c.status = 'rejeitado'", _CONFRONTA + " SET c.status = 'aprovado'",
+         "TD-RELACAO-DARFS", "rejeitado"),
+        ("MATCH (t:TipoDocumento {codigo: $tipo}) SET t.status = 'rejeitado'",
+         "MATCH (t:TipoDocumento {codigo: $tipo}) SET t.status = 'aprovado'",
+         "TD-RELACAO-DARFS", "rejeitado"),
+        # sem o CONFRONTA do comprovante: a V03 não avalia, e o vínculo ausente é proposto
+        (_CONFRONTA + " DELETE c",
+         _V03 + ", (t:TipoDocumento {codigo: $tipo}) CREATE (v)-[:CONFRONTA {status: 'aprovado',"
+         " origem: 'manual', carga: $carga}]->(t)",
+         "TD-DARF", "proposto"),
     ],
-)
-def test_v03_sem_avaliacao_nao_vira_recebido(
-    neo4j_exclusivo: Neo4jConn, grafo: Driver, muda: str
+)  # fmt: skip
+def test_v03_sem_avaliacao_nao_vira_recebido_e_guarda_o_status(
+    neo4j_exclusivo: Neo4jConn, grafo: Driver, muda: str, volta: str, tipo: str, esperado: str
 ) -> None:
-    status = _status_v03(grafo)
-    volta = (
-        "MATCH (v:Verificacao {codigo: 'V03'}) SET v.status = $status "
-        "WITH v MATCH (v)-[c:CONFRONTA]->(:TipoDocumento {codigo: 'TD-DARF'}) "
-        "SET c.status = $status"
-    )
-    c = _montar_com(neo4j_exclusivo, grafo, muda, volta, status=status)
+    """Coruja (#173): sem avaliação da V03, a_conferir com motivo, e o status do que a
+    impediu continua na linha (rodada 2)."""
+    c = _montar_com(neo4j_exclusivo, grafo, muda, volta, tipo=tipo, carga=CARGA)
     assert _darfs(c)
     assert {i.situacao for i in _darfs(c)} == {"a_conferir"}
     assert {i.motivo for i in _darfs(c)} == {checklist.V03_SEM_AVALIACAO}
+    assert all(esperado in i.status_grafo1 for i in _darfs(c))
 
 
 def test_codigo_fora_da_v03_nao_vira_recebido(neo4j_exclusivo: Neo4jConn, grafo: Driver) -> None:

@@ -38,9 +38,15 @@ class _Leitor:
         v03: dict[str, Any] | None = None,
         fontes: dict[str, Any] | None = None,
         confronta: str = "aprovado",
+        confronta_v03: dict[str, str] | None = None,
     ) -> None:
         self.itens, self.ecac, self.existe, self.ano = itens, ecac or [], existe, ano
         self.v03, self.fontes, self.confronta = v03, fontes, confronta
+        self.confronta_v03 = (
+            {"TD-RELACAO-DARFS": "aprovado", "TD-DARF": "aprovado"}
+            if confronta_v03 is None
+            else confronta_v03
+        )
 
     async def read(
         self,
@@ -60,6 +66,9 @@ class _Leitor:
         if cypher == fontes.CONSULTA:
             return [self.fontes] if self.fontes is not None else []
         if cypher == grafo1.STATUS:
+            if (params or {}).get("codigo") == "V03":
+                vinculos = [{"tipo": t, "status": s} for t, s in self.confronta_v03.items()]
+                return [{"confronta": vinculos}]
             tipos = fontes.TIPOS
             return [{"confronta": [{"tipo": t, "status": self.confronta} for t in tipos]}]
         return []
@@ -321,3 +330,22 @@ async def test_fonte_leva_o_status_da_v01_e_rejeitada_nao_avalia(
 async def test_checklist_sem_cpf() -> None:
     c = await _montar(_linha(), ecac=[_ecac(1)])
     assert "cpf" not in c.model_dump_json().lower()
+
+
+@pytest.mark.parametrize(
+    ("kw", "esperado"),
+    [
+        ({"confronta_v03": {"TD-RELACAO-DARFS": "rejeitado", "TD-DARF": "aprovado"}}, "rejeitado"),
+        ({"confronta_v03": {"TD-RELACAO-DARFS": "aprovado"}}, "proposto"),  # sem CONFRONTA
+        ({"status": {"TipoDocumento:TD-RELACAO-DARFS": "rejeitado"}}, "rejeitado"),
+    ],
+)
+async def test_v03_sem_avaliacao_preserva_o_status_dos_tipos_e_vinculos(
+    kw: dict[str, Any], esperado: str
+) -> None:
+    """Coruja (#173, rodada 2): a V03 que não avalia (conferir devolve None) não pode deixar a
+    linha só com aprovado."""
+    (i,) = (await _montar(ecac=[_ecac(1)], **kw)).itens
+    assert (i.situacao, i.motivo) == ("a_conferir", checklist.V03_SEM_AVALIACAO)
+    assert esperado in i.status_grafo1
+    assert "TipoDocumento:TD-RELACAO-DARFS" in i.refs

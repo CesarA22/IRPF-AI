@@ -60,6 +60,7 @@ ECAC: Mapping[str, tuple[str, str]] = {
     fontes.EXCLUSIVO: ("V01", fontes.INFORME),
     "imposto_pago_darf": ("V03", "TD-DARF"),
 }
+DARF = "TD-DARF"  # o comprovante esperado quando a V03 não diz quais tipos confronta
 
 Resolvedor = Callable[[LeitorGrafo, list[str], float], Awaitable[Mapping[str, str]]]
 
@@ -261,10 +262,13 @@ async def _darfs(
     if not fatos:
         return []
     avaliacao = await v03.conferir(leitor, dossie)
-    tipos = avaliacao.tipos if avaliacao is not None else ("TD-DARF",)
+    # a relação do e-CAC e os comprovantes: com a V03 sem avaliação, o status dos tipos e dos
+    # CONFRONTA continua na linha (Coruja, #173), como na V01
+    tipos = (v03.RELACAO, *(avaliacao.tipos if avaliacao is not None else (DARF,)))
     base = ("Verificacao:V03", *(f"TipoDocumento:{t}" for t in tipos))
     status = await resolver(leitor, refs_normativas(base), 10.0)
-    estados = [status.get(r, PROPOSTO) for r in refs_normativas(base)]
+    confronta = await status_da_verificacao(leitor, "V03", tipos)  # ausente = proposto
+    estados = [*(status.get(r, PROPOSTO) for r in refs_normativas(base)), *confronta]
     conferencias = avaliacao.por_alvo() if avaliacao is not None else {}
     saida: list[ItemChecklist] = []
     for f in fatos:
