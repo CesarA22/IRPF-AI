@@ -645,6 +645,26 @@ def test_titulos_na_mesma_regiao_continuam_ambiguos() -> None:
         ),
         (
             "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nPagamento 30/01/2026 (agendado)\nData de arrecadação 29/01/2026",
+            (8, 12),  # sugestão do Coruja no #135: o rótulo é da própria linha
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nAgendado\nData de arrecadação 29/01/2026",
+            (8, 12),
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de arrecadação agendada 29/01/2026",
+            (8,),  # o próprio rótulo diz agendada
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
+            "Período de apuração 31/12/2025\nData de arrecadação\n29/01/2026",
+            (8, 12),  # rótulo e valor em linhas separadas
+        ),
+        (
+            "Documento de Arrecadação de Receitas Federais\nCódigo da receita 0190\n"
             "Período de apuração 31/12/2025\nPagamento 29/01/2026 R$ 1.512,64 agendado",
             (8,),  # o documento fala em agendamento: só a arrecadação explícita prova
         ),

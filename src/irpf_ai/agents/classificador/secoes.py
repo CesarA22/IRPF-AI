@@ -166,10 +166,10 @@ _NAO_LIQUIDA = re.compile(
 
 
 def _rotulo_antes(texto: str, inicio: int) -> list[str]:
-    """As palavras do rótulo antes de ``inicio``: até quatro, parando no número anterior (a
-    data ou o valor do campo de antes)."""
+    """As palavras do rótulo antes de ``inicio``: até quatro, na mesma linha, parando no
+    número anterior (a data ou o valor do campo de antes)."""
     palavras: list[str] = []
-    for palavra in reversed(texto[:inicio].split()):
+    for palavra in reversed(texto[:inicio].rsplit("\n", 1)[-1].split()):
         if palavra.isdigit() or len(palavras) == 4:
             break
         palavras.append(palavra)
@@ -195,7 +195,7 @@ def _liquidacoes(texto: str) -> list[tuple[int, int]]:
     for m in _LIQUIDACAO.finditer(texto):
         if any(_NAO_LIQUIDA.match(p) for p in _rotulo_antes(texto, m.start())):
             continue
-        if _qualifica_a_data(texto[m.end() :].split()):
+        if _qualifica_a_data(texto[m.end() :].split("\n", 1)[0].split()):
             continue
         destino = arrecadacao if m.group(1).startswith("ARRECAD") else pagamento
         destino.append((int(m.group(2)), int(m.group(3))))
