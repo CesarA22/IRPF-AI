@@ -56,7 +56,7 @@ async def test_acima_do_limite_sem_retencao_nem_ata_e_pendente() -> None:
     # o caso do gabarito (CT-006): um pagamento de R$ 720 mil num mês, sem retenção nem ata
     (a,) = await _v14([_lucro("lucros", "720000.00")])
     assert (a.verificacao, a.alvo, a.situacao) == ("V14", "FatoFiscal:D/fato/lucros", "pendente")
-    assert "R$ 720000.00" in a.explicacao
+    assert "R$ 720.000,00" in a.explicacao
     assert "2026-04" in a.explicacao
     assert a.documentos == (f"Documento:{_h(1)}",)  # o informe
     assert set(a.refs) == {f"TipoDocumento:{INFORME}", f"TipoDocumento:{ATA}"}
@@ -79,7 +79,7 @@ async def test_dois_pagamentos_da_mesma_empresa_no_mes_se_somam() -> None:
     pagos = [_lucro("p1", "30000.00"), _lucro("p2", "25000.00", data="2026-04-28")]
     achados = await _v14(pagos)
     assert [a.alvo for a in achados] == ["FatoFiscal:D/fato/p1", "FatoFiscal:D/fato/p2"]
-    assert all(a.situacao == "pendente" and "R$ 55000.00" in a.explicacao for a in achados)
+    assert all(a.situacao == "pendente" and "R$ 55.000,00" in a.explicacao for a in achados)
     assert "FatoFiscal:D/fato/p2" in achados[0].refs  # cita o outro pagamento do mês
 
 
@@ -154,6 +154,9 @@ async def test_total_anual_sem_mes_nunca_e_o_mes_dele() -> None:
              _lucro("solto", "30000.00", data=None, documentos=[(2, INFORME)])]  # fmt: skip
     achados = {a.alvo: a for a in await _v14(pagos)}
     assert set(achados) == {"FatoFiscal:D/fato/abr", "FatoFiscal:D/fato/solto"}
+    # cada um cita o outro: a conclusão depende da soma dos dois (sugestão do Coruja, #208)
+    assert "FatoFiscal:D/fato/solto" in achados["FatoFiscal:D/fato/abr"].refs
+    assert "FatoFiscal:D/fato/abr" in achados["FatoFiscal:D/fato/solto"].refs
     assert {(a.situacao, a.motivo) for a in achados.values()} == {
         ("inconclusivo", MOTIVO_SEM_DISCRIMINACAO)
     }

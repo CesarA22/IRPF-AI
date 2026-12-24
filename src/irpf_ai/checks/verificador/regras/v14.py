@@ -47,6 +47,7 @@ from irpf_ai.checks.verificador.contrato import (
     ValorComparado,
     registrar,
 )
+from irpf_ai.checks.verificador.regras.fontes import reais
 
 INFORME = "TD-INFORME-RENDIMENTOS-PJ"
 ATA = "TD-ATA-APROVACAO-LUCROS"
@@ -219,15 +220,15 @@ def _avaliar(r: Mapping[str, Any]) -> list[Achado]:
 
     achados: list[Achado] = []
     for (dono, _), grupo in meses.items():
-        sem_mes_do_dono = total(sem_mes.get(dono, []))
+        possivel = [*grupo, *sem_mes.get(dono, [])]
         if total(grupo) > ctx.limite:
             achados += _mes_acima(grupo, ctx)
-        elif total(grupo) + sem_mes_do_dono > ctx.limite:  # só passaria somado ao que não tem mês
-            achados += [_sem_discriminacao(p, ctx) for p in grupo if not ctx.em_dia(p)]
+        elif total(possivel) > ctx.limite:  # só passaria somado ao que não tem mês
+            achados += [_sem_discriminacao(p, possivel, ctx) for p in grupo if not ctx.em_dia(p)]
     for dono, sem_data in sem_mes.items():
-        do_ano = total(sem_data) + total([p for (d, _), g in meses.items() if d == dono for p in g])
-        if do_ano > ctx.limite:  # total anual não é pagamento: sem o mês, não dá para conferir
-            achados += [_sem_discriminacao(p, ctx) for p in sem_data if not ctx.em_dia(p)]
+        do_ano = [*sem_data, *(p for (d, _), g in meses.items() if d == dono for p in g)]
+        if total(do_ano) > ctx.limite:  # total anual não é pagamento: falta o mês para conferir
+            achados += [_sem_discriminacao(p, do_ano, ctx) for p in sem_data if not ctx.em_dia(p)]
     return sorted(achados, key=lambda a: a.alvo)
 
 
@@ -243,8 +244,8 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
     mes = grupo[0].mes
     documentos = tuple(sorted({f"Documento:{h}" for p in grupo for h, _ in p.documentos}))
     base = (
-        f"Lucros de R$ {total_valor:.2f} pagos pela mesma empresa ao mesmo beneficiário em {mes},"
-        f" acima de R$ {ctx.limite:.2f}"
+        f"Lucros de {reais(total_valor)} pagos pela mesma empresa ao mesmo beneficiário em {mes},"
+        f" acima de {reais(ctx.limite)}"
     )
     achados = []
     for p in grupo:
@@ -261,7 +262,7 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
             achados.append(
                 Achado(
                     situacao="pendente",
-                    explicacao=f"{base}: este pagamento, de R$ {p.valor:.2f}, não tem retenção"
+                    explicacao=f"{base}: este pagamento, de {reais(p.valor)}, não tem retenção"
                     " de 10% nem ata de lucros apurados até 2025.",
                     **comum,
                 )
@@ -271,8 +272,8 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
         achados.append(
             Achado(
                 situacao="divergente",
-                explicacao=f"{base}: este pagamento, de R$ {p.valor:.2f}, tem retenção de"
-                f" R$ {p.imposto:.2f}, abaixo dos 10% (R$ {p.esperado:.2f}), e não há ata de"
+                explicacao=f"{base}: este pagamento, de {reais(p.valor)}, tem retenção de"
+                f" {reais(p.imposto)}, abaixo dos 10% ({reais(p.esperado)}), e não há ata de"
                 " lucros apurados até 2025.",
                 valores=(
                     ValorComparado(
@@ -292,7 +293,8 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
     return achados
 
 
-def _sem_discriminacao(p: _Pagamento, ctx: _Contexto) -> Achado:
+def _sem_discriminacao(p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto) -> Achado:
+    """``soma``: os pagamentos que, juntos, passam do limite; o achado cita os outros."""
     usados, tipos_ref = ctx.citacoes([p])
     return Achado(
         verificacao="V14",
@@ -300,13 +302,13 @@ def _sem_discriminacao(p: _Pagamento, ctx: _Contexto) -> Achado:
         situacao="inconclusivo",
         motivo=MOTIVO_SEM_DISCRIMINACAO,
         explicacao=(
-            f"Lucros de R$ {p.valor:.2f} sem a data do pagamento (ou que só passariam de"
-            f" R$ {ctx.limite:.2f} somados a eles), da mesma empresa ao mesmo beneficiário,"
+            f"Lucros de {reais(p.valor)} sem a data do pagamento (ou que só passariam de"
+            f" {reais(ctx.limite)} somados a eles), da mesma empresa ao mesmo beneficiário,"
             " com o total do ano acima do limite: sem a discriminação mensal, não dá para"
             " conferir a soma do mês."
         ),
         documentos=tuple(f"Documento:{h}" for h, _ in p.documentos),
-        refs=tipos_ref,
+        refs=(*tipos_ref, *(o.ref for o in soma if o is not p)),
         status_grafo1=_status(ctx.tipos, usados),
     )
 
@@ -314,7 +316,7 @@ def _sem_discriminacao(p: _Pagamento, ctx: _Contexto) -> Achado:
 @registrar
 class V14:
     codigo: ClassVar[str] = "V14"
-    versao: ClassVar[str] = "v14-0.1"
+    versao: ClassVar[str] = "v14-0.2"  # 0.2: o inconclusivo cita os fatos da soma
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(
