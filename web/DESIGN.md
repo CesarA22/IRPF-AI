@@ -88,7 +88,7 @@ Uma ação primária por tela. O azul de marca não é usado em texto: sobre o f
 | `success`      | `oklch(0.78 0.13 155)` | "Verificada"                                            |
 | `warning`      | `oklch(0.82 0.12 82)`  | "Proposto": conteúdo ainda não aprovado pelo escritório |
 | `danger`       | `oklch(0.73 0.15 25)`  | Erro, pergunta sem resposta                             |
-| `danger-solid` | `oklch(0.55 0.2 27)`   | Fundo de ação destrutiva confirmada (excluir)           |
+| `danger-solid` | `oklch(0.55 0.2 27)`   | Botão que confirma o que não tem volta (revogar)        |
 
 Cada estado tem o fundo correspondente (`success-bg`, `warning-bg`, `danger-bg`) para selos. `scrim` é o
 véu atrás de gaveta e diálogo.
@@ -216,8 +216,11 @@ não escreva duração solta.
 | Componente      | Regra                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------- |
 | `Botao`         | `primario` (um por tela), `secundario` (padrão) e `quieto` (barras e listas)           |
+|                 | `perigo` só confirma o que não tem volta. Nunca é a primeira ação da tela              |
 | `BotaoIcone`    | Sempre com `rotulo`; 32 px no mouse, 40 px no toque                                    |
 | `Campo`         | Rótulo sempre visível, acima do campo. Placeholder não substitui rótulo                |
+| `Dialogo`       | Modal no centro, com título e descrição. Um passo por vez: confirmar troca o conteúdo  |
+|                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
 | `Teclas`        | Atalho de teclado; some em tela de toque                                               |
 | `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
@@ -241,8 +244,8 @@ Sobre a resposta do assistente:
 
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
-- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta e folha. No campo
-  da pergunta, `Esc` interrompe a resposta em andamento.
+- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha e
+  diálogo. No campo da pergunta, `Esc` interrompe a resposta em andamento.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
@@ -250,6 +253,10 @@ Sobre a resposta do assistente:
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
   sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por
   CSS, ele deixaria a página bloqueada sem nada visível para fechar.
+- Diálogo: foco preso e devolvido a quem abriu. Quando um passo troca os controles (criar, copiar,
+  confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela. O
+  resultado da ação ("Link copiado.") aparece em um `role="status"` que já estava na tela, para o
+  leitor de tela anunciar. Erro é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).
 
@@ -258,6 +265,10 @@ Sobre a resposta do assistente:
 - Português claro e sóbrio, na segunda pessoa ("Entre para continuar"). Sem exclamação, sem gíria, sem
   humor.
 - Botão diz a ação: "Entrar", "Tentar de novo", "Nova conversa". Nunca "OK" ou "Clique aqui".
+- O que não tem volta diz a consequência antes de pedir a confirmação: "Quem tiver o link deixa de
+  ver a conversa na hora." O botão que confirma repete a ação ("Revogar link"); o outro é "Voltar".
+- A tela só diz que algo aconteceu depois que a API confirmou. Se a ação falha, diz o que pode ter
+  ficado como estava: "Não foi possível revogar. O link pode continuar no ar."
 - Erro diz o que houve e o que fazer: "Não foi possível carregar a conversa. Confira a conexão e tente de
   novo."
 - Não mostre código de erro, rastro de pilha nem termo interno (Cypher, custo, nome de modelo).
