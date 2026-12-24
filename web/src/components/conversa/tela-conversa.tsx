@@ -13,6 +13,7 @@ import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
 import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
 import { emAndamento, mensagensVisiveis, reenviavel } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
+import { Compartilhar } from "./compartilhar";
 import { Composer, type ControleDoComposer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
 import { PainelFontes } from "./painel-fontes";
@@ -174,6 +175,7 @@ export function TelaConversa({ id, inicial }: Props) {
               <span className="max-sm:sr-only">Fontes</span>
             </Botao>
           ) : null}
+          <Compartilhar conversa={conversa.data} />
           <Link href="/" aria-label="Nova conversa" className="lg:hidden">
             <BotaoIcone rotulo="Nova conversa" tabIndex={-1}>
               <IconeNovaConversa />
