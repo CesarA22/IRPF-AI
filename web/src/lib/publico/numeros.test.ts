@@ -152,6 +152,23 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     }
   });
 
+  it("o que não ocupa lugar na tela não conta no limite de três separadores", () => {
+    for (const invisivel of [
+      "\u0001",
+      "\u009f",
+      "\u200b",
+      "\u00ad",
+      "\u0301",
+      "\u20e3",
+      "\ufeff",
+      "\ufe0f",
+    ]) {
+      const escrito = `1234567.-.${invisivel}8901`;
+      expect(semNumero(escrito), JSON.stringify(invisivel)).toBe(CPF_PUBLICO);
+      expect(semNumero(`1234567${invisivel}.${invisivel}-${invisivel}.${invisivel}8901`)).toBe(CPF_PUBLICO);
+    }
+  });
+
   it("a tabulação e a quebra de linha contam como separador no limite de três", () => {
     for (const espaco of ["\t", "\n", "\r", "\v", "\f", " "]) {
       expect(semNumero(`1234567.-${espaco}8901`), JSON.stringify(espaco)).toBe(CPF_PUBLICO);
@@ -184,6 +201,11 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
       " \u200b ",
       "\u3164\u3164",
       "\u2800 \u2800",
+      // Os espaços que a compatibilidade Unicode não troca pelo espaço comum.
+      "\u1680\u1680\u1680\u1680",
+      "\u2028\u2029\u2028\u2029",
+      "\v\f\v\f",
+      "\u115f\u1160\u115f\u1160",
     ]) {
       const escrito = ["529", "982", "247", "25"].join(espacos);
       expect(semNumero(`antes ${escrito} depois`), JSON.stringify(espacos)).toBe(
@@ -593,18 +615,20 @@ describe("a regra, dita de outro jeito, em textos sorteados", () => {
 describe("o custo da leitura", () => {
   it("cresce com o tamanho do texto, e não com o quadrado dele", { timeout: 20000 }, () => {
     const antes = performance.now();
+    // Sem algarismo o texto nem é lido: toda cadeia tem pelo menos um.
     for (const texto of [
       "1 ".repeat(150000),
       "1\u00a0".repeat(100000),
-      "a  ".repeat(100000),
+      `1${"a  ".repeat(100000)}`,
       "1<!--".repeat(60000),
+      `1${"<!--".repeat(150000)}-->`,
       "1<a".repeat(80000),
       `1${"<!>".repeat(80000)}x`,
-      "<b>".repeat(80000),
+      `1${"<b>".repeat(80000)}`,
       "<cpf:".repeat(50000),
       "&lt;cpf:".repeat(30000),
       "1&abcdefghij".repeat(20000),
-      "[CPF".repeat(60000),
+      `1${"[CPF".repeat(60000)}`,
     ]) {
       expect(semNumero(texto).length).toBeGreaterThan(0);
     }
