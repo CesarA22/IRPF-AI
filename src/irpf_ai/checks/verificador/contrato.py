@@ -14,10 +14,17 @@ status da verificação e pelo `status_grafo1` que a regra informa.
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any, ClassVar, Literal, LiteralString, Protocol
+from typing import Annotated, Any, ClassVar, Literal, LiteralString, Protocol
 
 from neo4j import Record
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
 
 Situacao = Literal["pendente", "divergente", "inconclusivo"]
 StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
@@ -32,10 +39,15 @@ class _Modelo(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+Ref = Annotated[str, StringConstraints(pattern=REF)]
+
+
 class ValorComparado(_Modelo):
     """Um valor do declarado contra o do documento, cada lado com a sua ref (citação própria).
 
-    `diferenca` e `confere` são calculados aqui: a regra não tem como informá-los errados.
+    `diferenca` e `confere` são calculados aqui: a regra não tem como informá-los errados. Um
+    lado fica sem ref (`None`) só quando o motor tira dele uma referência legal REJEITADA pelo
+    consultor (ADR 0012): a norma some, os valores e os documentos ficam.
     """
 
     campo: str = Field(min_length=1)
@@ -43,8 +55,8 @@ class ValorComparado(_Modelo):
     declarado: Decimal
     no_documento: Decimal
     tolerancia: Decimal = Field(default=Decimal(0), ge=0)
-    ref_declarado: str = Field(pattern=REF)
-    ref_documento: str = Field(pattern=REF)
+    ref_declarado: Ref | None
+    ref_documento: Ref | None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -87,15 +99,18 @@ class Achado(_Modelo):
         """TUDO o que o achado cita, sem repetição e em ordem estável: o alvo, as refs, os
         documentos e os dois lados de cada valor comparado. É a coleção única que o motor usa
         para o status do Grafo 1 e a gravação, para o pertencimento ao dossiê e as `refs`."""
-        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
-        return tuple(dict.fromkeys((self.alvo, *self.refs, *self.documentos, *lados)))
+        return tuple(dict.fromkeys((self.alvo, *self.refs, *self.documentos, *self._lados())))
 
     @property
     def documentos_confrontados(self) -> tuple[str, ...]:
         """Os `Documento:` de `documentos` e os de cada lado dos valores (viram
         FUNDAMENTADO_EM)."""
-        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
+        lados = self._lados()
         return tuple(r for r in dict.fromkeys((*self.documentos, *lados)) if r.startswith(_DOC))
+
+    def _lados(self) -> list[str]:
+        """As refs dos dois lados de cada valor comparado (o lado sem ref não conta)."""
+        return [r for v in self.valores for r in (v.ref_declarado, v.ref_documento) if r]
 
     @model_validator(mode="after")
     def _coerente(self) -> "Achado":

@@ -595,7 +595,8 @@ async def test_motivo_nomeia_o_exige_que_nao_esta_aprovado(
 
 async def test_base_rejeitada_sai_tambem_dos_valores_comparados() -> None:
     """O Dispositivo rejeitado não aparece em lugar nenhum: nem nas refs nem num lado dos
-    valores comparados (que viram valores_json). Só em base_legal_ignorada."""
+    valores comparados (que viram valores_json). Só em base_legal_ignorada. O valor comparado
+    fica, com aquele lado sem ref."""
     rejeitado = "Dispositivo:lei-z-art-3"
     achado = _achado(
         refs=("TipoDocumento:TD-ESCRITURA", rejeitado),
@@ -615,7 +616,11 @@ async def test_base_rejeitada_sai_tambem_dos_valores_comparados() -> None:
     )
     (r,) = relatorio.apontamentos
     assert rejeitado not in r.achado.citacoes
-    assert [v.campo for v in r.achado.valores] == ["saldo"]
+    # Decisão do Maestro (rodada dirigida): a norma some, os VALORES e os DOCUMENTOS ficam.
+    assert [v.campo for v in r.achado.valores] == ["limite", "saldo"]
+    limite = r.achado.valores[0]
+    assert (limite.ref_declarado, limite.ref_documento) == (None, f"Documento:{'d' * 64}")
+    assert (limite.declarado, limite.no_documento, limite.confere) == (10, 12, False)
     assert r.base_legal_ignorada == (f"{rejeitado} rejeitado",)
     assert r.achado.documentos == (f"Documento:{'d' * 64}",)
 

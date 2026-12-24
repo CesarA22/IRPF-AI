@@ -287,15 +287,26 @@ async def rodar(
             r for r in base_citada if status.get(r) not in ("aprovado", REJEITADO)
         )
         if ignoradas:
-            # Decisão humana: rejeitado nunca aparece como referência, em lugar nenhum (refs,
-            # lados dos valores comparados, valores_json). Os documentos ficam.
+            # Decisão humana: a norma rejeitada nunca aparece como referência (refs, lado de
+            # valor comparado, valores_json). Os DOCUMENTOS e os VALORES ficam: sai só a ref de
+            # cada lado, e todo documento citado (inclusive o do lado oposto) segue em
+            # `documentos`, para a gravação manter o FUNDAMENTADO_EM e recusar evidência alheia.
             achado = achado.model_copy(
                 update={
                     "refs": tuple(r for r in achado.refs if r not in ignoradas),
+                    "documentos": achado.documentos_confrontados,
                     "valores": tuple(
-                        v
+                        v.model_copy(
+                            update={
+                                "ref_declarado": None
+                                if v.ref_declarado in ignoradas
+                                else v.ref_declarado,
+                                "ref_documento": None
+                                if v.ref_documento in ignoradas
+                                else v.ref_documento,
+                            }
+                        )
                         for v in achado.valores
-                        if v.ref_declarado not in ignoradas and v.ref_documento not in ignoradas
                     ),
                 }
             )

@@ -594,11 +594,17 @@ async def test_base_legal_rejeitada_citada_nao_e_gravada_nem_listada(
     )
 
 
-async def test_base_rejeitada_num_valor_comparado_nao_volta_em_valores_json(
-    cliente: GraphClient, dossie: str
-) -> None:
-    """Lince (#185, rodada 2, item 2): a regra de teste cita o Dispositivo rejeitado nas refs e
-    num ValorComparado.ref_declarado; ele não volta nas refs nem em valores_json."""
+def _regra_com_valor(ref: str, valor: ValorComparado) -> Any:
+    class _CitaNoValor(_SemNormativo):
+        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+            [a] = await super().avaliar(leitor, dossie)
+            # o Documento aparece SÓ num lado do valor comparado, nunca em `documentos`
+            return [a.model_copy(update={"refs": (ref,), "valores": (valor,)})]
+
+    return _CitaNoValor()
+
+
+async def _v97_com_rejeitado(cliente: GraphClient) -> str:
     rejeitado = f"teste-ap-{uuid.uuid4().hex[:8]}-rejeitado"
     await cliente.write(
         "CREATE (:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
@@ -606,22 +612,45 @@ async def test_base_rejeitada_num_valor_comparado_nao_volta_em_valores_json(
         " (:Dispositivo:Normativo:TesteApontamentos {id: $id, status: 'rejeitado'})",
         {"id": rejeitado},
     )
-    ref = f"Dispositivo:{rejeitado}"
+    return f"Dispositivo:{rejeitado}"
 
-    class _CitaNoValor(_SemNormativo):
-        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
-            [a] = await super().avaliar(leitor, dossie)
-            valor = ValorComparado(campo="limite", unidade="BRL", declarado="10",
-                                   no_documento="12", ref_declarado=ref,
-                                   ref_documento=f"Documento:{HASH_DO_DOSSIE}")  # fmt: skip
-            return [a.model_copy(update={"refs": (ref,), "valores": (valor,),
-                                         "documentos": (f"Documento:{HASH_DO_DOSSIE}",)})]  # fmt: skip
 
-    relatorio = await rodar(cliente, dossie, regras={"V97": _CitaNoValor()})
-    [r] = relatorio.apontamentos
-    assert r.base_legal_ignorada == (f"{ref} rejeitado",)
-    await gravar(cliente, relatorio)
-    [ap] = await decisoes.listar(cliente, dossie) or []
-    assert ref not in ap["refs"]
-    assert ref not in (ap["valores_json"] or "")
-    assert ap["documentos"] == [HASH_DO_DOSSIE]
+@pytest.mark.parametrize("lado", ["ref_declarado", "ref_documento"])
+async def test_base_rejeitada_no_valor_sai_e_o_documento_do_outro_lado_fica(
+    cliente: GraphClient, dossie: str, lado: str
+) -> None:
+    """Rodada dirigida do Maestro no #185 (item 2 do ADR 0012), nos dois sentidos que o Lince
+    reproduziu: a norma rejeitada sai do lado do valor comparado, o valor fica, e o Documento
+    citado SÓ no lado oposto mantém o FUNDAMENTADO_EM, inclusive na regravação."""
+    ref = await _v97_com_rejeitado(cliente)
+    doc = f"Documento:{HASH_DO_DOSSIE}"
+    outro = "ref_documento" if lado == "ref_declarado" else "ref_declarado"
+    valor = ValorComparado(campo="limite", unidade="BRL", declarado="10", no_documento="12",
+                           **{lado: ref, outro: doc})  # fmt: skip
+    regra = _regra_com_valor(ref, valor)
+
+    for _ in range(2):  # a regravação é idempotente e não apaga a evidência
+        relatorio = await rodar(cliente, dossie, regras={"V97": regra})
+        [r] = relatorio.apontamentos
+        assert r.base_legal_ignorada == (f"{ref} rejeitado",)
+        await gravar(cliente, relatorio)
+        [ap] = await decisoes.listar(cliente, dossie) or []
+        assert ref not in ap["refs"]
+        assert ref not in (ap["valores_json"] or "")
+        [lido] = json.loads(ap["valores_json"])
+        assert (lido[lado], lido[outro], lido["declarado"]) == (None, doc, "10")
+        assert ap["documentos"] == [HASH_DO_DOSSIE]  # FUNDAMENTADO_EM mantido
+
+
+@pytest.mark.parametrize("lado", ["ref_declarado", "ref_documento"])
+async def test_base_rejeitada_no_valor_nao_libera_evidencia_de_outro_dossie(
+    cliente: GraphClient, dossie: str, lado: str
+) -> None:
+    """O documento de OUTRO dossiê no lado oposto continua recusado na gravação."""
+    ref = await _v97_com_rejeitado(cliente)
+    outro = "ref_documento" if lado == "ref_declarado" else "ref_declarado"
+    valor = ValorComparado(campo="limite", unidade="BRL", declarado="10", no_documento="12",
+                           **{lado: ref, outro: f"Documento:{HASH_DE_OUTRO}"})  # fmt: skip
+    relatorio = await rodar(cliente, dossie, regras={"V97": _regra_com_valor(ref, valor)})
+    with pytest.raises(EvidenciaForaDoDossieError):
+        await gravar(cliente, relatorio)
