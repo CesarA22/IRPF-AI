@@ -232,7 +232,7 @@ def test_cli_recusa_variaveis_de_outro_ambiente(
 def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
     refs = {f"{n.label}:{n.chave}" for n in gerado.nos}
     gab = gerado.gabarito
-    entradas = [*gab["supressoes"], *gab["divergencias"], *gab["outros"]]
+    entradas = [*gab["supressoes"], *gab["divergencias"], *gab["atencao"], *gab["outros"]]
     assert entradas
     for e in entradas:
         assert e["alvo"] in refs, e
@@ -240,9 +240,18 @@ def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
         assert str(e["alvo"]).split(":", 1)[1].startswith(e["dossie"]), e
     for d in gab["divergencias"]:
         assert d["documento"] in refs, d
-    assert sorted(o["alvo"] for o in gab["outros"]) == [
-        "Dossie:SINT-CT-006", "FatoFiscal:SINT-CT-002/fato/lucros-cayman",
-    ]  # fmt: skip
+    assert [o["alvo"] for o in gab["outros"]] == ["FatoFiscal:SINT-CT-002/fato/lucros-cayman"]
+
+
+def test_sinalizado_da_v15_fica_em_atencao_fora_das_pendencias(gerado: Gerado) -> None:
+    """ADR 0014: o sinalizado exige atenção humana, mas não é falta nem divergência. O gabarito o
+    separa, para a medição não o misturar com supressões e divergências."""
+    gab = gerado.gabarito
+    assert [(a["verificacao"], a["alvo"], a["situacao"]) for a in gab["atencao"]] == [
+        ("V15", "Dossie:SINT-CT-006", "sinalizado")
+    ]
+    medidos = [*gab["supressoes"], *gab["divergencias"], *gab["outros"], *gab["controles"]]
+    assert not [m for m in medidos if m["verificacao"] == "V15"]
 
 
 def test_v02_e_medida_so_sobre_itens_e_a_supressao_fora_do_gabarito_medido(
