@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-cbaf3ba0f010
+versao_carga: sint-043927dc01d2
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
@@ -40,7 +40,7 @@ dossies:
   dependentes: 0
 - dossie: SINT-CT-006
   itens: 8
-  fatos: 4
+  fatos: 6
   paises:
   - BR
   - CH
@@ -182,6 +182,19 @@ divergencias:
   declarado: 240000.0
   no_documento: 201340.0
   base_documento: mercado
+controles:
+- dossie: SINT-CT-001
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-001/fato/lucros-beta
+  nota: 'acima de R$ 50 mil no mês, com ata de lucros apurados até 2025: não aponta'
+- dossie: SINT-CT-006
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-006/fato/lucros-beta-z-jun
+  nota: 'exatamente R$ 50 mil da mesma empresa no mês: não passa do limite'
+- dossie: SINT-CT-006
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-006/fato/dividendos-boreal-z
+  nota: 'duas empresas no mesmo mês: só somadas passam de R$ 50 mil, e a soma é por empresa'
 outros:
 - dossie: SINT-CT-002
   verificacao: null

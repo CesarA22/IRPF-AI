@@ -118,6 +118,14 @@ class ItemSpec(_Modelo):
         return dados
 
 
+class ControleSpec(_Modelo):
+    """O fato é CONTROLE da verificação: o caso de borda que NÃO pode virar achado (V14:
+    R$ 50 mil exatos, duas empresas que só somadas passam do limite, lucro com ata)."""
+
+    verificacao: str = Field(pattern=r"^V\d{2}$")
+    nota: str = Field(min_length=1)
+
+
 class FatoSpec(_Modelo):
     chave: str
     natureza: str
@@ -128,6 +136,7 @@ class FatoSpec(_Modelo):
     data_pagamento: date | None = None
     contraparte: str | None = None
     documentos: list[DocSpec] = []
+    controle: ControleSpec | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -287,6 +296,7 @@ class _Gerador:
         self.supressoes: list[dict[str, Any]] = []
         self.divergencias: list[dict[str, Any]] = []
         self.outros: list[dict[str, Any]] = []
+        self.controles: list[dict[str, Any]] = []
         self.resumo: list[dict[str, Any]] = []
         # MERGE da pessoa pelo id sintético; o HMAC (que muda com a chave) é só propriedade.
         self.pf = {c: f"{PREFIXO}PF-{c}" for c in spec.pessoas}
@@ -460,6 +470,9 @@ class _Gerador:
         if f.data_pagamento:
             props["data_pagamento"] = f.data_pagamento.isoformat()
         self.nos.append(No("FatoFiscal", fid, props))
+        if f.controle:
+            self.controles.append({"dossie": _did(d), "verificacao": f.controle.verificacao,
+                                   "alvo": f"FatoFiscal:{fid}", "nota": f.controle.nota})  # fmt: skip
         self.rels.append(Rel("CONTEM", ("Dossie", _did(d)), ref))
         self.rels.append(Rel("BENEFICIARIO", ref, ("PessoaFisica", self.pf[d.titular])))
         emissor = None
@@ -528,6 +541,7 @@ def gerar(spec: Spec, pseudonimizar: Callable[[str], str]) -> Gerado:
         "dossies": g.resumo,
         "supressoes": g.supressoes,
         "divergencias": g.divergencias,
+        "controles": g.controles,
         "outros": g.outros,
     }
     return Gerado(versao_carga=versao, nos=g.nos, rels=g.rels, gabarito=gabarito)

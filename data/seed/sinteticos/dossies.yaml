@@ -81,7 +81,15 @@ dossies:
           - {tipo: TD-ESCRITURA, suprimido: true, verificacao: V02, nota: "imóvel sem nenhum documento de suporte"}
     fatos:
       - {chave: prolabore-beta, natureza: rendimento_tributavel_pj, valor: 240000.00, imposto: 48500.00, contraparte: beta, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
-      - {chave: lucros-beta, natureza: lucros_dividendos, valor: 180000.00, contraparte: beta, documentos: [TD-INFORME-RENDIMENTOS-PJ]}
+      # V14 (#132): CONTROLE. Lucro acima de R$ 50 mil no mês, sem retenção, mas COM a ata que
+      # aprova lucros apurados até 2025 (art. 6º-A, § 3º, da Lei nº 9.250): não aponta.
+      - chave: lucros-beta
+        natureza: lucros_dividendos
+        valor: 180000.00
+        data_pagamento: 2026-05-20
+        contraparte: beta
+        documentos: [TD-INFORME-RENDIMENTOS-PJ, TD-ATA-APROVACAO-LUCROS]
+        controle: {verificacao: V14, nota: "acima de R$ 50 mil no mês, com ata de lucros apurados até 2025: não aponta"}
       - chave: doacao-filho
         natureza: doacao_efetuada
         valor: 40000.00
@@ -298,13 +306,36 @@ dossies:
         saldos: {2025: 210000.00, 2026: 168000.00}
         documentos: [TD-CONTRATO-FINANCIAMENTO, TD-EXTRATO-DIVIDA]
     fatos:
+      # V14 (#132): o caso. Um pagamento de R$ 720 mil num mês (a soma da V14 é mensal), sem
+      # retenção de 10% e sem a ata.
       - chave: lucros-beta-z
         natureza: lucros_dividendos
         valor: 720000.00
+        data_pagamento: 2026-04-15
         contraparte: beta
         documentos:
           - TD-INFORME-RENDIMENTOS-PJ
           - {tipo: TD-ATA-APROVACAO-LUCROS, suprimido: true, verificacao: V14, nota: "lucros acima de R$ 50 mil por mês da mesma empresa, sem retenção nem ata"}
+      # V14 (#132): CONTROLES de borda, no mesmo mês de junho. A Beta paga EXATAMENTE
+      # R$ 50.000,00 ("superior a R$ 50 mil" é estrito; o mês é outro que o do caso) e a Boreal,
+      # R$ 30.000,00 de dividendos das ações em custódia: somados passam do limite, mas a soma é
+      # por empresa (art. 6º-A, caput e § 2º). Nenhum dos dois aponta. No CT-006, que não tem
+      # e-CAC (os informes não mexem na V01 nem na V08), e sem item novo (as métricas de
+      # complexidade dos evals ficam).
+      - chave: lucros-beta-z-jun
+        natureza: lucros_dividendos
+        valor: 50000.00
+        data_pagamento: 2026-06-10
+        contraparte: beta
+        documentos: [TD-INFORME-RENDIMENTOS-PJ]
+        controle: {verificacao: V14, nota: "exatamente R$ 50 mil da mesma empresa no mês: não passa do limite"}
+      - chave: dividendos-boreal-z
+        natureza: lucros_dividendos
+        valor: 30000.00
+        data_pagamento: 2026-06-10
+        contraparte: boreal
+        documentos: [TD-INFORME-FINANCEIRO]
+        controle: {verificacao: V14, nota: "duas empresas no mesmo mês: só somadas passam de R$ 50 mil, e a soma é por empresa"}
       - {chave: rendimentos-exterior-z, natureza: aplicacao_exterior_14754, valor: 133000.00, documentos: [TD-EXTRATO-EXTERIOR]}
       - {chave: lucros-bvi, natureza: lucro_controlada_exterior, valor: 410000.00, documentos: [TD-DEMONSTRACOES-CONTROLADA]}
       - {chave: jcp-boreal, natureza: rendimento_exclusivo, valor: 38000.00, imposto: 5700.00, contraparte: boreal, documentos: [TD-INFORME-FINANCEIRO]}
