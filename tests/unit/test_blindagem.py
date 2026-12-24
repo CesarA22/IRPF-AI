@@ -14,6 +14,7 @@ import json
 import re
 import unicodedata
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, unquote_plus
@@ -43,6 +44,67 @@ def _junto(texto: str) -> str:
     return re.sub(r"[^0-9a-z:]", "", unicodedata.normalize("NFKC", texto).lower())
 
 
+def _reduzido(texto: str) -> str:
+    """O critério das fixtures: NFKC e só [0-9A-Za-z:], diferenciando maiúsculas."""
+    return re.sub(r"[^0-9A-Za-z:]", "", unicodedata.normalize("NFKC", texto))
+
+
+# Casos em que o `blocos` das fixtures depende do GFM do web (nota de rodapé e caixa de tarefa,
+# que a página escreve como "feito"); neles a API confere só `esconde` e `mostra`.
+_BLOCOS_SO_DO_WEB = frozenset({"cpf_no_rotulo_de_nota", "cpf_em_lista_numerada_de_tarefas"})
+_ELEMENTOS_DE_BLOCO = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "td", "th", "pre"})
+
+
+class _Blocos(HTMLParser):
+    """O texto de cada bloco visível do HTML, na ordem, como o navegador o escreve: o item de
+    lista numerada começa pelo número (start + posição)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocos: list[str] = []
+        self._pilha: list[list[str]] = []
+        self._listas: list[list[int]] = []  # [próximo número] por <ol>; [] por <ul>
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "ol":
+            self._listas.append([int(dict(attrs).get("start") or 1)])
+        elif tag == "ul":
+            self._listas.append([])
+        if tag in _ELEMENTOS_DE_BLOCO:
+            prefixo = ""
+            if self._pilha:  # o bloco de fora fecha antes do de dentro (li com p ou lista)
+                if not "".join(self._pilha[-1][1:]).strip():
+                    prefixo = self._pilha[-1][0]  # o número do item vai para o 1º bloco dele
+                    self._pilha[-1][0] = ""
+                self._fechar()
+            if tag == "li" and self._listas and self._listas[-1]:
+                prefixo = f"{self._listas[-1][0]}. "
+                self._listas[-1][0] += 1
+            self._pilha.append([prefixo])
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _ELEMENTOS_DE_BLOCO and self._pilha:
+            self._fechar()
+        if tag in ("ol", "ul") and self._listas:
+            self._listas.pop()
+
+    def handle_data(self, data: str) -> None:
+        if self._pilha:
+            self._pilha[-1].append(data)
+
+    def _fechar(self) -> None:
+        texto = re.sub(r"\s+", " ", "".join(self._pilha.pop())).strip()
+        if texto and not re.fullmatch(r"\d+\. ?", texto):
+            self.blocos.append(texto)
+
+
+def _blocos_renderizados(markdown: str) -> list[str]:
+    leitor = _Blocos()
+    leitor.feed(_HTML.render(markdown))
+    leitor.close()
+    return leitor.blocos
+
+
 def _decodificado(valor: str) -> str:
     for _ in range(3):
         valor = unquote_plus(unquote(valor))
@@ -66,6 +128,12 @@ def _blindado(markdown: str) -> str:
     return por_bloco(markdown, _so_numeros)
 
 
+def _inteiros(caso: dict[str, Any]) -> list[str]:
+    """Do `esconde`, só o número inteiro (11+ algarismos) e o pseudônimo. Os pedaços ao lado do
+    rótulo ("CPF529", "pagadora12") descrevem o markdown renderizado."""
+    return [e for e in caso["esconde"] if re.fullmatch(r"\d{11,}", e) or e.startswith("cpf:")]
+
+
 def _id(caso: dict[str, Any]) -> str:
     return str(caso["id"])
 
@@ -73,10 +141,10 @@ def _id(caso: dict[str, Any]) -> str:
 def _sem_o_que_esconde(caso: dict[str, Any], saida: str) -> None:
     texto, atributos = _como_se_ve(saida)
     for escondido in caso["esconde"]:
-        alvo = _junto(escondido)
-        assert alvo not in _junto(texto), (escondido, texto)
-        assert all(alvo not in _junto(a) for a in atributos), (escondido, atributos)
-        assert alvo not in _junto(_decodificado(saida)), (escondido, saida)
+        alvo = _reduzido(escondido)
+        assert alvo not in _reduzido(texto), (escondido, texto)
+        assert all(alvo not in _reduzido(a) for a in atributos), (escondido, atributos)
+        assert alvo not in _reduzido(_decodificado(saida)), (escondido, saida)
 
 
 @pytest.mark.parametrize("caso", CASOS, ids=_id)
@@ -93,6 +161,14 @@ def test_caso_das_fixtures_no_markdown_da_resposta(caso: dict[str, Any]) -> None
 
 
 @pytest.mark.parametrize("caso", CASOS, ids=_id)
+def test_blocos_visiveis_iguais_aos_do_web(caso: dict[str, Any]) -> None:
+    """O texto EXATO de cada bloco visível da saída, renderizada, é o das fixtures."""
+    if caso["id"] in _BLOCOS_SO_DO_WEB:
+        pytest.skip("o bloco depende do GFM do web (nota de rodapé, caixa de tarefa)")
+    assert _blocos_renderizados(_blindado(caso["markdown"])) == caso["blocos"]
+
+
+@pytest.mark.parametrize("caso", CASOS, ids=_id)
 def test_caso_das_fixtures_como_texto_plano(caso: dict[str, Any]) -> None:
     """Título, pergunta, texto e ref das citações: o web mostra como veio. O grupo "lista" é do
     markdown (o número do item só existe renderizado)."""
@@ -100,8 +176,9 @@ def test_caso_das_fixtures_como_texto_plano(caso: dict[str, Any]) -> None:
         pytest.skip("o número do item da lista só existe no markdown renderizado")
     saida = _so_numeros(caso["markdown"])
 
-    for escondido in caso["esconde"]:
-        assert _junto(escondido) not in _junto(saida), (escondido, saida)
+    assert _so_numeros(saida) == saida  # pela regra, nada mais a trocar
+    for escondido in _inteiros(caso):
+        assert _reduzido(escondido) not in _reduzido(saida), (escondido, saida)
     # No texto plano, a sintaxe aparece como veio: "| 2024 | 2025 |" junta, pela regra. Só o
     # caso de uma linha, sem estrutura de markdown, fica igual.
     if caso["grupo"] == "fica" and "\n" not in caso["markdown"]:
@@ -133,13 +210,16 @@ def test_caso_das_fixtures_pelo_retrato_inteiro(caso: dict[str, Any]) -> None:
     for retrato in (snapshot, retrato_vigente(gravado_antigo, [caso["markdown"]])):
         assistente = retrato["mensagens"][1]
         _sem_o_que_esconde(caso, assistente["conteudo"])
+        # Os campos de texto plano: pela regra, nada mais a trocar (o título e o resumo da
+        # pergunta são gerados pela API e podem listar termos separados por vírgula).
         planos = [retrato["titulo"], retrato["mensagens"][0]["conteudo"]]
         planos += [c[k] for c in assistente["citacoes"] for k in ("texto", "ref", "label")]
-        if caso["grupo"] == "lista":  # o número do item só existe no markdown renderizado
-            planos = []
-        for escondido in caso["esconde"]:
-            for plano in planos:
-                assert _junto(escondido) not in _junto(plano), (escondido, plano)
+        for plano in planos:
+            assert blindar_simples(plano) == plano, plano
+        if caso["grupo"] != "lista":  # o número do item só existe no markdown renderizado
+            for escondido in _inteiros(caso):
+                for citacao in assistente["citacoes"]:
+                    assert _reduzido(escondido) not in _reduzido(citacao["texto"]), escondido
 
 
 def test_releitura_do_retrato_novo_nao_muda() -> None:
@@ -256,3 +336,38 @@ def test_marca_transparente_no_markdown_da_resposta(markdown: str) -> None:
     for visto in (texto, *atributos, saida):
         assert "52998224725" not in _junto(visto)
         assert "12345678000100" not in _junto(visto)
+
+
+# ------------ bloqueantes do Lince no #210 (5a711ec)
+
+
+@pytest.mark.parametrize("caso", CASOS, ids=_id)
+def test_saida_e_estavel_na_releitura(caso: dict[str, Any]) -> None:
+    """Mascarar de novo o que já saiu não muda nada (o código não ganha recuo a cada leitura)."""
+    saida = _blindado(caso["markdown"])
+
+    assert _blindado(saida) == saida
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Titular c\u200bpf:" + "9f2c" * 16 + ", do dossiê.",
+        "Titular C\u200bP\u2060F:" + "9f2c" * 16 + ".",
+        "Titular \uff43\uff50\uff46\uff1a" + "9f2c" * 16 + ".",  # largura inteira
+        "Titular \uff1c\uff43\uff50\uff46\uff1a9f2c\uff1e.",
+    ],
+)
+def test_pseudonimo_com_invisivel_ou_largura_inteira_no_texto_plano(texto: str) -> None:
+    saida = blindar_simples(texto)
+
+    assert "[CPF]" in saida
+    assert "9f2c" not in _junto(saida)
+
+
+def test_tabela_legada_com_celula_excedente_sai_sem_o_excedente() -> None:
+    """O parser descarta a célula excedente, mas a linha ficaria no JSON: ela sai."""
+    saida = _blindado("| Item |\n|---|\n| Item | 2024 sem número longo |")
+
+    assert "2024" not in saida
+    assert _blocos_renderizados(saida) == ["Item", "Item"]

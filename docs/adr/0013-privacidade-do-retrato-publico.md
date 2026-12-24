@@ -45,7 +45,12 @@
      - O texto visível atravessa os nós inline (negrito, itálico, riscado, código, link, entidade decodificada, escape resolvido).
      - O item numerado começa pelo número que o navegador escreve ("529. ...").
      - Os atributos (endereço e título de link e de imagem, info do bloco de código) também são conferidos.
-   - **Troca do bloco:** o bloco com algo proibido (número longo, pseudônimo, contato, nome ecoado) vira, INTEIRO, o seu texto plano mascarado.
+   - **Duas vistas** (princípio do Maestro nos bloqueantes do #210): como a API devolve o markdown cru no JSON, cada bloco é conferido pelo texto visível (a) e também pelo TEXTO-FONTE inteiro do bloco (b).
+     - A vista (b) tem percent-encoding e entidades decodificados e os invisíveis removidos.
+     - Ela vê o destino de link e de referência, as cercas e o conteúdo de código multilinha.
+     - O que o parser descarta ou esconde também é conferido, e sai: a definição de referência (mesmo em várias linhas), a célula excedente de tabela legada e a linha sem bloco.
+     - O número do item é o que o navegador escreve (início da lista + posição), no primeiro bloco do item, título inclusive.
+   - **Troca do bloco:** o bloco com algo proibido (número longo, pseudônimo, contato, nome ecoado) vira, INTEIRO, o seu texto plano mascarado. O código proibido vira parágrafo, com o conteúdo mascarado de uma vez.
      - O escape é conferido relendo o resultado.
      - O item numerado sai da lista, para o número não voltar.
      - Nenhuma substituição parcial no markdown cru; só a troca atômica dos ids pessoais por apelido vem antes.

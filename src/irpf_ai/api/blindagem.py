@@ -1,40 +1,44 @@
-"""Número e pseudônimo de CPF no retrato público, por BLOCO visível (#193; ADR 0013).
+"""Número e pseudônimo de CPF no retrato público, por BLOCO (#193; ADR 0013).
 
 A máscara olhava o markdown cru. Um CPF com escape (`529\\.982`), com entidade (`&#53;`), partido
 por formatação (`**529**.982`), com invisível no meio ou dentro de um endereço de link passava.
-Decisão do Maestro (rodada dirigida do #186, igual na API e no web):
+Decisões do Maestro (rodada dirigida do #186 e princípio dos bloqueantes do #210):
 
-- **A unidade é o BLOCO** visível: parágrafo, título, item de lista (o numerado começa pelo
-  número do item, "529. ..."), célula de tabela, bloco de código. O texto visível do bloco é
-  montado atravessando os nós inline do markdown já interpretado (negrito, itálico, riscado,
-  código, link, entidades decodificadas, escapes resolvidos). Os atributos (endereço e título
-  de link e de imagem, info do bloco de código) são conferidos também.
-- Se o texto visível ou um atributo tiver sequência proibida (número longo, pseudônimo,
-  contato, nome ecoado), o conteúdo do bloco INTEIRO vira o texto plano já mascarado. Perde a
-  formatação daquele bloco, mas não sobra fragmento. Nenhuma substituição parcial no markdown
-  cru: é ela que parte a sequência máxima.
+- **A unidade é o BLOCO**: parágrafo, título, item de lista, célula de tabela, bloco de
+  código, lidos pelo markdown-it-py no servidor. Cada bloco é conferido por DUAS vistas, e
+  basta uma achar algo:
+  - (a) o texto VISÍVEL, montado atravessando os nós inline (negrito, itálico, riscado,
+    código, link, entidades decodificadas, escapes resolvidos); o primeiro bloco de um item
+    numerado começa pelo número que o navegador escreve (início da lista + posição);
+  - (b) o TEXTO-FONTE inteiro do bloco (as linhas de origem, ou a célula), com
+    percent-encoding e entidades decodificados e os invisíveis removidos: vê destino de link,
+    info e conteúdo de código, o que o parser esconde. O que o parser descarta (definição de
+    referência, célula excedente de tabela, linha sem bloco) também é conferido, e sai.
+- O bloco com algo proibido (número longo, pseudônimo, contato, nome ecoado) vira, INTEIRO, o
+  seu texto plano visível já mascarado e escapado. Perde a formatação, mas não sobra
+  fragmento. Nenhuma substituição parcial no markdown cru: é ela que parte a sequência máxima.
 - Campo de texto plano (título, pergunta, texto das citações, ref, label) passa pela mesma
   regra direto no texto, como o web o mostra.
 
-**Números**: a unidade é a sequência MÁXIMA de algarismos em que, entre um algarismo e o
-seguinte, há no máximo 3 SEPARADORES: qualquer caractere que não seja letra, algarismo nem
-vírgula, com cada sequência de espaços (a quebra de linha inclusive) contando como um. A
-vírgula corta, para o valor em reais ficar em claro. A marca de HTML escrita como texto
-(`<br>`, `</span>`, `<!-- -->`, `&nbsp;`, também com escape, `\\<br\\>`) é ZONA: dentro dela
-nada corta nem conta no limite, mas algarismo é algarismo (ajuste do Vitral, superconjunto da
-decisão; o rótulo usa os algarismos de fora da zona quando eles já são 11). O trecho da
-primeira à última parte sai com as marcas do meio. 11
-algarismos viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais de outro tamanho `[número]`. O dígito verificador não importa: na dúvida, mascara. O rótulo que já chega
-trocado (`[CPF]`, `[CNPJ]`, `[número]`, `<cpf:...>`) vale por algarismo: ligado a algarismo, o
-trecho inteiro vira `[número]` ("12.[número]", "[CPF] 1987"); sozinho, fica. Antes da busca,
-o texto é normalizado (NFKC, algarismo de qualquer escrita como o ASCII, invisíveis fora,
-qualquer espaço Unicode como espaço, travessões como hífen); a quebra de linha separa.
+**Números** (o algoritmo combinado com o web): a unidade é a sequência MÁXIMA de algarismos e
+rótulos em que, entre uma parte e a seguinte, há no máximo 3 SEPARADORES: qualquer caractere
+que não seja letra (Lu, Ll, Lt, Lo), algarismo nem vírgula, com cada sequência de espaços (a
+quebra de linha inclusive) contando como um. A vírgula corta, para o valor em reais ficar em
+claro. A marca de HTML escrita como texto (`<br>`, `</span>`, `<!-- -->`, `&nbsp;`, também com
+escape, `\\<br\\>`) é ZONA: dentro dela nada corta nem conta no limite, mas algarismo é
+algarismo; o rótulo usa os algarismos de fora da zona quando eles já são 11. 11 algarismos
+viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais de outro tamanho `[número]`; o dígito verificador não
+importa. O rótulo que já chega trocado (`[CPF]`, `[CNPJ]`, `[número]`) vale por algarismo:
+ligado a algarismo, o trecho inteiro vira `[número]`; sozinho, fica. O trecho trocado vai da
+primeira à última parte. Antes da busca, o texto é lido como o olho o vê: NFKC, algarismo de
+qualquer escrita como o ASCII, sem invisíveis, qualquer espaço Unicode como espaço.
 
 Só vale no retrato público: o chat privado mostra o texto como é.
 """
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -51,15 +55,9 @@ _PREENCHIMENTOS = frozenset({"\u3164", "\u115f", "\u1160", "\uffa0", "\u2800"})
 _TRACOS = frozenset("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d")
 # Rótulo que já chega trocado: vale por algarismo (grupo "rotulo" das fixtures).
 _ROTULO = re.compile(r"\[(?:CPF|CNPJ|número|numero)\]", re.IGNORECASE)
-# Zona: marca de HTML escrita como texto (o algoritmo combinado com o web, #186): comentário
-# fechado, "<" seguido de algo que não é espaço até ">", entidade; a barra invertida logo antes
-# entra. O pseudônimo ("<cpf:", "&lt;cpf:") não é zona. Dentro da zona nada corta e nada conta
-# no limite de separadores, mas algarismo é algarismo.
-_ZONA = re.compile(
-    r"\\?(?:<!--[\s\S]*?-->|<(?!cpf:)[^\s<>][^<>]*>|&(?!lt;cpf:)#?[0-9a-z]{1,32};)",
-    re.IGNORECASE,
-)
-# Letra que corta (Lu, Ll, Lt, Lo); a letra modificadora (Lm, como U+02BC, U+02CB e U+30FC) é sinal e liga.
+# Entidade (parte da zona); o "&lt;cpf:" do pseudônimo não é zona.
+_ENTIDADE = re.compile(r"&(?!lt;cpf:)#?[0-9a-z]{1,32};", re.IGNORECASE)
+# Letra que corta (Lu, Ll, Lt, Lo); a letra modificadora (Lm) é sinal e liga.
 _LETRA = frozenset({"Lu", "Ll", "Lt", "Lo"})
 _DIGITOS = frozenset("0123456789")
 # Pseudônimo: "<cpf:hex>" com qualquer miolo, ou "cpf:" com 4+ hexadecimais (a formatação no
@@ -119,12 +117,50 @@ def _ler(texto: str) -> _Projecao:
     return p
 
 
+def _zonas(lido: str) -> list[bool]:
+    """Marca as posições dentro de zona, numa passada só (sem regex que volte atrás): o
+    comentário fechado; o "<" seguido de algo que não é espaço nem "<" nem ">", até o próximo
+    ">" sem "<" no meio (o pseudônimo "<cpf:" não); a entidade; a barra invertida logo antes."""
+    n = len(lido)
+    zona = [False] * n
+    # O próximo "<" e o próximo ">" a partir de cada posição, para não varrer de novo.
+    proximo_menor, proximo_maior = [n] * (n + 1), [n] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        proximo_menor[i] = i if lido[i] == "<" else proximo_menor[i + 1]
+        proximo_maior[i] = i if lido[i] == ">" else proximo_maior[i + 1]
+    comentario_sem_fim = False
+    i = 0
+    while i < n:
+        j = i + 1 if lido[i] == "\\" and i + 1 < n and lido[i + 1] in "<&" else i
+        fim = None
+        if lido[j] == "<":
+            if lido.startswith("<!--", j) and not comentario_sem_fim:
+                fecha = lido.find("-->", j + 4)
+                if fecha < 0:
+                    comentario_sem_fim = True  # nenhum comentário depois daqui se fecha
+                else:
+                    fim = fecha + 3
+            if fim is None and j + 1 < n:
+                seguinte = lido[j + 1]
+                pseudonimo = lido[j + 1 : j + 5].lower() == "cpf:"
+                if not seguinte.isspace() and seguinte not in "<>" and not pseudonimo:
+                    maior = proximo_maior[j + 1]
+                    if maior < n and proximo_menor[j + 1] > maior:
+                        fim = maior + 1
+        elif lido[j] == "&" and (m := _ENTIDADE.match(lido, j)):
+            fim = m.end()
+        if fim is None:
+            i += 1
+            continue
+        zona[i:fim] = [True] * (fim - i)
+        i = fim
+    return zona
+
+
 def _sequencias(lido: str) -> Iterator[tuple[int, int, int, int, bool]]:
     """(início, fim, algarismos, algarismos fora de zona, tem rótulo) de cada sequência máxima,
     nas posições da leitura."""
-    zona = [False] * len(lido)
-    for m in _ZONA.finditer(lido):
-        zona[m.start() : m.end()] = [True] * (m.end() - m.start())
+    zona = _zonas(lido)
     rotulos = {m.start(): m.end() for m in _ROTULO.finditer(lido)}
 
     def parte(j: int) -> int | None:
@@ -187,15 +223,17 @@ def _trocar(texto: str, trechos: list[tuple[int, int, str]]) -> str:
     return "".join(partes) + texto[ate:]
 
 
-# Atalho exato: sem "cpf" (com formatação no meio, em qualquer forma de compatibilidade), não há
-# pseudônimo a trocar.
-_TALVEZ_CPF = re.compile(r"c[*_~`]*p[*_~`]*f")
+def _pode_ter_pseudonimo(texto: str) -> bool:
+    """Atalho EXATO (superconjunto da busca): "cpf" nas letras e algarismos do texto, em
+    NFKD e casefold, sem nada do que a leitura tira (invisível, acento, formatação)."""
+    letras = "".join(c for c in unicodedata.normalize("NFKD", texto).casefold() if c.isalnum())
+    return "cpf" in letras
 
 
 def mascarar_pseudonimo(texto: str) -> str:
-    """`<cpf:hex>` e `cpf:hex` viram [CPF], com a formatação no meio ignorada. Vem antes dos
-    números: o pseudônimo trocado vale por rótulo ("[CPF] 1987" vira [número])."""
-    if not _TALVEZ_CPF.search(unicodedata.normalize("NFKC", texto).casefold()):
+    """`<cpf:hex>` e `cpf:hex` viram [CPF], com a formatação e os invisíveis do meio ignorados.
+    Vem antes dos números: o pseudônimo trocado vale por rótulo ("[CPF] 1987" vira [número])."""
+    if not _pode_ter_pseudonimo(texto):
         return texto
     p = _ler(texto)
     limpo = [(k, c.lower()) for k, c in enumerate(p.chars) if c not in _FORMATACAO]
@@ -211,8 +249,8 @@ def mascarar_numeros(texto: str) -> str:
     """Toda sequência máxima de 11+ algarismos, ou de algarismo ligado a rótulo, vira rótulo. O
     trecho vai da primeira à última parte (a marca antes da primeira fica)."""
     compativel = unicodedata.normalize("NFKC", texto)
-    if sum(c.isdigit() for c in compativel) < 11 and not _ROTULO.search(compativel):
-        return texto  # atalho exato: sem 11 algarismos nem rótulo, nada a trocar
+    if sum(c.isdigit() for c in compativel) < 11 and "[" not in compativel:
+        return texto  # atalho exato: sem 11 algarismos nem rótulo possível, nada a trocar
     p = _ler(texto)
     lido = "".join(p.chars)
     trechos = [
@@ -232,19 +270,42 @@ def blindar_simples(texto: str) -> str:
     return mascarar_numeros(mascarar_pseudonimo(texto))
 
 
+def _decodificar(atributo: str) -> str:
+    """O texto como fica decodificado: percent-encoding em camadas, o "+" da query e as
+    entidades, até não mudar mais (no máximo 3 voltas)."""
+    for _ in range(3):
+        decodificado = html.unescape(unquote_plus(unquote(atributo)))
+        if decodificado == atributo:
+            break
+        atributo = decodificado
+    return atributo
+
+
 # ---------------------------------------------------------------- markdown por bloco
 
-# maxNesting acima do padrão (20): além do limite, o parser DESCARTA o conteúdo sem aviso (a
-# lista aninhada "5. 2. 9. ..." perdia o último item); a rede de `por_bloco` cobre o resto.
+# maxNesting acima do padrão (20): além do limite, o parser DESCARTA o conteúdo sem aviso; a
+# vista do texto-fonte cobre o resto (a linha sem bloco também é conferida).
 _MD = MarkdownIt("commonmark", {"html": False, "maxNesting": 200}).enable(
     ["table", "strikethrough"]
 )
-# Definição de referência ("[x]: destino"): o parser a consome e não gera bloco.
-_DEFINICAO = re.compile(r"^[ \t]*(?:>[ \t]*)*\[[^\]\n]+\]:")
 _ESPACOS = re.compile(r"[ \t]+")
 # O que o markdown leria como sintaxe no texto plano escapado.
 _SINTAXE = frozenset("\\`*_[]<>|~&")
 _INICIO_DE_LINHA = re.compile(r"^([ \t]*)(#{1,6}(?=\s|$)|[-+*=](?=\s|$)|\d{1,9}(?=[.)]))")
+_MARCADOR = re.compile(r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]", re.IGNORECASE)
+_CONTAINER = re.compile(r"^((?:[ \t]*>)*[ \t]*)")
+
+
+def _container(linha: str) -> str:
+    """O começo da linha que é de container: ">" de citação e recuo."""
+    m = _CONTAINER.match(linha)
+    return m.group(1) if m else ""
+
+
+_MARCADORES = re.compile(r"^((?:[ \t]*>)*[ \t]*)((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(#{1,6}[ \t]+)?")
+_MARCADOR_NUMERADO = re.compile(r"^((?:[ \t]*>)*[ \t]*)(\d{1,9}[.)])")
+# Item de lista de tarefas (GFM): a caixa no começo do item não é texto.
+_TAREFA = re.compile(r"^\[[ xX]\][ \t]+")
 
 
 def escapar(texto: str) -> str:
@@ -287,20 +348,18 @@ def _visivel_do_markdown(texto: str) -> str:
     return " ".join(partes)
 
 
-_MARCADOR = re.compile(r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]", re.IGNORECASE)
-
-
 @dataclass
 class _Bloco:
     tipo: str  # paragrafo, titulo, celula, codigo
     linhas: tuple[int, int]
-    visivel: str
+    visivel: str  # a vista (a), com o número do item no começo
+    fonte: str  # a vista (b): o texto-fonte do bloco (as linhas, ou a célula)
     atributos: list[str]
-    prefixo_numerado: str = ""  # "529. " do item numerado (faz parte do texto visível)
+    prefixo_numerado: str = ""  # "529. " que o navegador escreve (faz parte do visível)
+    listas: tuple[int, ...] = ()  # as listas numeradas (índice do token) que deram o número
     setext: bool = False
     celula: int = 0  # posição da célula na linha
-    fence: Token | None = None
-    cru: str = ""  # o fonte do próprio bloco (a célula, não a linha da tabela)
+    token: Token | None = None
 
 
 def _visivel(inline: Token) -> tuple[str, list[str]]:
@@ -319,17 +378,47 @@ def _visivel(inline: Token) -> tuple[str, list[str]]:
     return "".join(texto), atributos
 
 
-# Item de lista de tarefas (GFM): a caixa no começo do item não é texto.
-_TAREFA = re.compile(r"^\[[ xX]\][ \t]+")
+def _celulas_cruas(linha: str) -> list[str]:
+    """As células da linha da tabela como estão no fonte (a barra escapada não separa)."""
+    corpo = linha[len(_container(linha)) :].strip()
+    corpo = corpo.removeprefix("|")
+    if corpo.endswith("|") and not corpo.endswith("\\|"):
+        corpo = corpo[:-1]
+    return [c.strip() for c in re.split(r"(?<!\\)\|", corpo)]
 
 
-def _blocos(tokens: list[Token]) -> Iterator[_Bloco]:
-    numero: list[str] = []  # pilha: o número de cada item numerado aberto, até ser usado
+def _blocos(tokens: list[Token], linhas: list[str]) -> Iterator[_Bloco]:
+    # Pilha dos itens abertos: (número que o navegador escreve, ainda não usado; a lista dele).
+    numero: list[tuple[str, int | None]] = []
+    # Pilha das listas abertas: [índice do token, próximo número] (None na lista de marcador).
+    listas: list[list[int] | None] = []
     linha_da_celula: dict[int, int] = {}
+
+    def usar_numero() -> tuple[str, tuple[int, ...]]:
+        """O número dos itens ainda não usados (o primeiro bloco do item o leva)."""
+        prefixo = "".join(n for n, _ in numero)
+        de_quem = tuple(lista for n, lista in numero if n and lista is not None)
+        numero[:] = [("", lista) for _, lista in numero]
+        return prefixo, de_quem
+
+    def fonte(mapa: list[int] | None) -> str:
+        return "".join(linhas[mapa[0] : mapa[1]]) if mapa else ""
+
     for k, token in enumerate(tokens):
-        if token.type == "list_item_open":
-            numerado = token.markup in (".", ")") and token.info
-            numero.append(f"{token.info}{token.markup} " if numerado else "")
+        if token.type == "ordered_list_open":
+            inicio = token.attrs.get("start", 1) if token.attrs else 1
+            listas.append([k, int(inicio)])
+        elif token.type == "bullet_list_open":
+            listas.append(None)
+        elif token.type in ("ordered_list_close", "bullet_list_close"):
+            listas.pop()
+        elif token.type == "list_item_open":
+            lista = listas[-1] if listas else None
+            if lista is not None:  # o navegador numera pelo início da lista e pela posição
+                numero.append((f"{lista[1]}. ", lista[0]))
+                lista[1] += 1
+            else:
+                numero.append(("", None))
         elif token.type == "list_item_close":
             numero.pop()
         elif token.type == "tr_open":
@@ -337,160 +426,195 @@ def _blocos(tokens: list[Token]) -> Iterator[_Bloco]:
         elif token.type == "inline" and token.map is not None and k > 0:
             aberto = tokens[k - 1]
             visivel, atributos = _visivel(token)
-            if aberto.type == "paragraph_open":
-                # O primeiro parágrafo leva os números ainda não usados dos itens que o contêm
-                # (na lista aninhada, o navegador escreve "5. 2. 9." na mesma linha).
-                prefixo = "".join(numero)
-                numero[:] = [""] * len(numero)
-                if prefixo or (tokens[k - 2].type == "list_item_open" if k >= 2 else False):
+            if aberto.type in ("paragraph_open", "heading_open"):
+                prefixo, de_quem = usar_numero()
+                if aberto.type == "paragraph_open" and tokens[k - 2].type == "list_item_open":
                     visivel = _TAREFA.sub("", visivel)
+                mapa = aberto.map or token.map
                 yield _Bloco(
-                    "paragrafo", (token.map[0], token.map[1]), prefixo + visivel, atributos,
-                    prefixo_numerado=prefixo, cru=token.content,
-                )  # fmt: skip
-            elif aberto.type == "heading_open" and aberto.map is not None:
-                yield _Bloco(
-                    "titulo", (aberto.map[0], aberto.map[1]), visivel, atributos,
-                    setext=aberto.markup in ("=", "-"), cru=token.content,
+                    "paragrafo" if aberto.type == "paragraph_open" else "titulo",
+                    (mapa[0], mapa[1]), prefixo + visivel, fonte(mapa), atributos,
+                    prefixo_numerado=prefixo, listas=de_quem,
+                    setext=aberto.markup in ("=", "-"),
                 )  # fmt: skip
             elif aberto.type in ("th_open", "td_open"):
                 linha = token.map[0]
                 posicao = linha_da_celula.get(linha, 0)
                 linha_da_celula[linha] = posicao + 1
+                cruas = _celulas_cruas(linhas[linha])
+                crua = cruas[posicao] if posicao < len(cruas) else token.content
                 yield _Bloco(
-                    "celula", (linha, linha + 1), visivel, atributos, celula=posicao,
-                    cru=token.content,
+                    "celula", (linha, linha + 1), visivel, crua, atributos, celula=posicao
                 )  # fmt: skip
         elif token.type in ("fence", "code_block") and token.map is not None:
+            prefixo, de_quem = usar_numero()
             atributos = [token.info] if token.info else []
             yield _Bloco(
-                "codigo", (token.map[0], token.map[1]), token.content, atributos, fence=token,
-                cru=token.content,
+                "codigo", (token.map[0], token.map[1]), prefixo + token.content,
+                fonte(token.map), atributos, prefixo_numerado=prefixo, listas=de_quem,
+                token=token,
             )  # fmt: skip
 
 
-def _decodificar(atributo: str) -> str:
-    """O endereço como aparece decodificado (percent-encoding em camadas e o "+" da query)."""
-    for _ in range(3):
-        decodificado = unquote_plus(unquote(atributo))
-        if decodificado == atributo:
+def _sem_numeracao(linhas: list[str], tokens: list[Token], lista: int) -> None:
+    """A lista numerada perde a numeração (o número de um item completava um número longo):
+    cada item dela passa a ser marcado por hífen, com a mesma largura, até 4 espaços."""
+    nivel = tokens[lista].level + 1
+    for token in tokens[lista + 1 :]:
+        if token.type == "ordered_list_close" and token.level == nivel - 1:
             break
-        atributo = decodificado
-    return atributo
+        if token.type == "list_item_open" and token.level == nivel and token.map:
+            j = token.map[0]
+            if m := _MARCADOR_NUMERADO.match(linhas[j]):
+                largura = min(len(m.group(2)) - 1, 3)
+                linhas[j] = m.group(1) + "-" + " " * largura + linhas[j][m.end() :]
+
+
+def _linhas(texto: str) -> list[str]:
+    """As linhas como o parser as vê: só o "\\n" quebra (o U+2028 não), com o fim mantido."""
+    partes = texto.split("\n")
+    linhas = [parte + "\n" for parte in partes[:-1]]
+    if partes[-1]:
+        linhas.append(partes[-1])
+    return linhas
 
 
 def por_bloco(texto: str, mascarar: Callable[[str], str]) -> str:
     """O markdown com cada bloco proibido trocado pelo seu texto plano mascarado e escapado.
     `mascarar` é a máscara do texto plano (número, pseudônimo, contato, nome)."""
+    texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
     tokens = _MD.parse(texto)
-    linhas = texto.splitlines(keepends=True)
-    novas: dict[int, str | None] = {}  # índice da linha -> conteúdo novo (None apaga)
-    celulas: dict[int, dict[int, str]] = {}  # linha da tabela -> célula -> texto novo
+    linhas = _linhas(texto)
 
-    for bloco in _blocos(tokens):
-        # O texto visível, com os espaços reduzidos, mascarado UMA vez: decide e é o plano.
+    def proibido(trecho: str) -> bool:
+        return mascarar(trecho) != trecho
+
+    decisoes: list[tuple[_Bloco, str, bool]] = []  # (bloco, texto plano, perde a numeração)
+    listas_sem_numero: set[int] = set()
+    cobertas: set[int] = set()
+    linhas_de_tabela: set[int] = set()
+    for bloco in _blocos(tokens, linhas):
+        cobertas.update(range(*bloco.linhas))
+        if bloco.tipo == "celula":
+            linhas_de_tabela.add(bloco.linhas[0])
+        # A vista (a), com os espaços reduzidos, mascarada UMA vez: decide e é o plano.
         visivel = _ESPACOS.sub(" ", bloco.visivel).strip()
         plano = mascarar(visivel)
-        proibido = (
+        if not (
             plano != visivel
-            or any(mascarar(_decodificar(a)) != _decodificar(a) for a in bloco.atributos)
-            or tem_numero_proibido(bloco.cru)
-        )
-        if not proibido:
+            or proibido(_decodificar(bloco.fonte))  # a vista (b)
+            or any(proibido(_decodificar(a)) for a in bloco.atributos)
+        ):
             continue
+        perde = False
+        if bloco.prefixo_numerado:
+            # O número do item fica se a máscara não o toca; se ele completa o número longo, a
+            # lista perde a numeração (o navegador o escreveria de novo).
+            proprio = _ESPACOS.sub(" ", bloco.visivel[len(bloco.prefixo_numerado) :]).strip()
+            plano_proprio = mascarar(proprio)
+            if _ESPACOS.sub(" ", bloco.prefixo_numerado + plano_proprio).strip() == plano:
+                plano = plano_proprio
+            else:
+                perde = True
+                listas_sem_numero |= set(bloco.listas)
+        decisoes.append((bloco, plano, perde))
+
+    base = list(linhas)
+    for lista in listas_sem_numero:
+        _sem_numeracao(base, tokens, lista)
+    novas: dict[int, str | None] = {}  # índice da linha -> conteúdo novo (None apaga)
+    celulas: dict[int, dict[int, str]] = {}  # linha da tabela -> célula -> texto novo
+    for bloco, plano, perde in decisoes:
         inicio, fim = bloco.linhas
         if bloco.tipo == "celula":
             celulas.setdefault(inicio, {})[bloco.celula] = escapar(plano).replace("|", "\\|")
             continue
+        final = fim - 1 if bloco.tipo == "titulo" and bloco.setext else fim
         if bloco.tipo == "codigo":
-            # O bloco de código inteiro, refeito: o conteúdo mascarado e sem a info.
-            if bloco.fence is None:
-                continue
-            corpo = "".join(mascarar(linha) + "\n" for linha in bloco.fence.content.splitlines())
-            abertura = linhas[inicio]
-            recuo = abertura[: len(abertura) - len(abertura.lstrip(" \t>"))]
-            if bloco.fence.type == "fence":
-                cerca = recuo + bloco.fence.markup + "\n"
-                novas[inicio] = cerca + corpo + cerca
-            else:
-                novas[inicio] = "".join(
-                    recuo + "    " + linha + "\n" for linha in corpo.splitlines()
-                )
-            for j in range(inicio + 1, fim):
-                novas[j] = None
-            continue
-        primeira = linhas[inicio]
-        prefixo = _prefixo(primeira, bloco)
-        final = fim - 1 if bloco.setext else fim
-        linha_nova = prefixo + escapar(plano) + "\n"
-        if bloco.prefixo_numerado:
-            # O item numerado sai da lista: como item, o navegador voltaria a escrever o número
-            # ("529."); como parágrafo colado, o item seguinte viraria continuação dele. Com as
-            # linhas em branco, a lista se parte e nada se junta.
-            vazia = prefixo.rstrip() + "\n"
-            linha_nova = vazia + linha_nova + vazia
-        novas[inicio] = linha_nova
+            # O código proibido vira parágrafo com o conteúdo inteiro mascarado de uma vez (a
+            # máscara por linha partia o número entre as linhas).
+            novas[inicio] = _recuo_do_codigo(base[inicio], bloco) + escapar(plano) + "\n"
+        else:
+            novas[inicio] = _prefixo(base[inicio], bloco, perde) + escapar(plano) + "\n"
         for j in range(inicio + 1, final):
             novas[j] = None
 
-    for indice, trocadas in celulas.items():
-        novas[indice] = _linha_da_tabela(linhas[indice], tokens, indice, trocadas)
-    # Definição de referência ("[x]: destino"; no GFM, também a nota de rodapé): o parser a
-    # consome sem bloco. A que tiver algo proibido sai como texto plano mascarado.
-    for j, linha in enumerate(linhas):
-        if j not in novas and _DEFINICAO.match(linha):
-            corpo = linha.strip()
-            if mascarar(corpo) != corpo or tem_numero_proibido(_decodificar(corpo)):
-                novas[j] = escapar(mascarar(corpo)) + "\n"
-    # Rede: linha que nenhum bloco folha cobre (o parser a consumiu ou descartou) e que, sem a
-    # formatação, tem sequência proibida sai como texto plano mascarado.
-    folhas = {j for b in _blocos(tokens) for j in range(b.linhas[0], b.linhas[1])}
-    folhas |= {j for t in tokens if t.type == "table_open" and t.map for j in range(*t.map)}
-    for j, linha in enumerate(linhas):
-        if j in novas or j in folhas or not linha.strip():
+    # Tabela: toda linha refeita só com as células que o parser reconhece (a excedente de uma
+    # tabela legada não aparece, mas ficaria no JSON) e as trocadas no lugar.
+    for indice in linhas_de_tabela:
+        reconhecidas = _celulas_reconhecidas(tokens, indice)
+        cruas = _celulas_cruas(base[indice])
+        if indice in celulas or len(cruas) != len(reconhecidas):
+            novas[indice] = _linha_da_tabela(
+                base[indice], reconhecidas, cruas, celulas.get(indice, {})
+            )
+    cobertas |= {j for t in tokens if t.type == "table_open" and t.map for j in range(*t.map)}
+    cobertas |= {j for t in tokens if t.type == "hr" and t.map for j in range(*t.map)}
+    # Linhas seguidas sem bloco (definição de referência, inclusive em várias linhas; nota de
+    # rodapé do GFM; conteúdo que o parser descartou): a vista (b) do grupo inteiro; com algo
+    # proibido, o grupo sai inteiro (cada linha vira linha em branco do container).
+    grupo: list[int] = []
+    for j in [*range(len(base)), len(base)]:
+        solta = j < len(base) and j not in novas and j not in cobertas and base[j].strip() != ""
+        if solta:
+            grupo.append(j)
             continue
-        sem_formatacao = re.sub(r"[*_~`]", "", linha.strip())
-        if mascarar(sem_formatacao) != sem_formatacao:
-            novas[j] = escapar(mascarar(sem_formatacao)) + "\n"
-    saida = [novas.get(j, linha) for j, linha in enumerate(linhas)]
+        if grupo and proibido(_decodificar("\n".join(base[g].strip() for g in grupo))):
+            for g in grupo:
+                novas[g] = _container(base[g]).rstrip() + "\n"
+        grupo = []
+    saida = [novas.get(j, linha) for j, linha in enumerate(base)]
     resultado = "".join(s for s in saida if s is not None)
     return resultado if texto.endswith("\n") else resultado.removesuffix("\n")
 
 
-def _prefixo(linha: str, bloco: _Bloco) -> str:
-    """O que vem antes do conteúdo do bloco na linha (">", recuo, marcador de lista, "##"),
-    sem o número do item numerado, que já está no texto plano."""
-    if bloco.tipo == "titulo" and not bloco.setext:
-        m = re.match(r"^([ \t>]*#{1,6}[ \t]+)", linha)
-        return m.group(1) if m else ""
-    m = re.match(r"^((?:[ \t]*>)*[ \t]*)((?:[-+*]|\d{1,9}[.)])[ \t]+)?", linha)
+def _prefixo(linha: str, bloco: _Bloco, perde_numeracao: bool) -> str:
+    """O que vem antes do conteúdo do bloco na linha: ">", recuo, marcadores de lista, "##".
+    No item que perdeu a numeração, o marcador já virou hífen e os números aninhados da mesma
+    linha saem (estão no texto plano)."""
+    m = _MARCADORES.match(linha)
     if m is None:
         return ""
-    container, marcador = m.group(1), m.group(2) or ""
-    if bloco.prefixo_numerado:
-        return container  # o número vai no texto plano, escapado
-    if marcador and marcador[0] in "-+*":
-        return container + marcador
-    return container
+    container, marcadores, cerquilhas = m.group(1), m.group(2), m.group(3) or ""
+    if bloco.tipo != "titulo" or bloco.setext:
+        cerquilhas = ""
+    if bloco.prefixo_numerado and perde_numeracao:
+        primeiro = re.match(r"[-+*][ \t]+", marcadores)
+        marcadores = primeiro.group(0) if primeiro else "- "
+    return container + marcadores + cerquilhas
 
 
-def _linha_da_tabela(linha: str, tokens: list[Token], indice: int, trocadas: dict[int, str]) -> str:
-    """A linha da tabela refeita: as células trocadas no lugar, as outras como vieram."""
-    conteudos: list[str] = []
-    for k, token in enumerate(tokens):
-        if (
-            token.type == "inline"
-            and token.map is not None
-            and token.map[0] == indice
-            and k > 0
-            and tokens[k - 1].type in ("th_open", "td_open")
-        ):
-            conteudos.append(re.sub(r"(?<!\\)\|", r"\\|", token.content))
+def _recuo_do_codigo(linha: str, bloco: _Bloco) -> str:
+    """O recuo do parágrafo que substitui o código: o do container, sem os 4 espaços do código
+    indentado (que de novo seriam código)."""
+    recuo = _container(linha)
+    if bloco.token is not None and bloco.token.type == "code_block":
+        return recuo[:-4] if recuo.endswith("    ") else recuo.rstrip(" \t")
+    return recuo
+
+
+def _celulas_reconhecidas(tokens: list[Token], indice: int) -> list[str]:
+    return [
+        re.sub(r"(?<!\\)\|", r"\\|", token.content)
+        for k, token in enumerate(tokens)
+        if token.type == "inline"
+        and token.map is not None
+        and token.map[0] == indice
+        and k > 0
+        and tokens[k - 1].type in ("th_open", "td_open")
+    ]
+
+
+def _linha_da_tabela(
+    linha: str, reconhecidas: list[str], cruas: list[str], trocadas: dict[int, str]
+) -> str:
+    """A linha da tabela refeita: as células reconhecidas (como vieram no fonte), as trocadas
+    no lugar; a excedente sai."""
+    conteudos = [cruas[k] if k < len(cruas) else texto for k, texto in enumerate(reconhecidas)]
     for posicao, texto in trocadas.items():
         if posicao < len(conteudos):
             conteudos[posicao] = texto
-    recuo = re.match(r"^((?:[ \t]*>)*[ \t]*)", linha)
-    return (recuo.group(1) if recuo else "") + "| " + " | ".join(conteudos) + " |\n"
+    return _container(linha) + "| " + " | ".join(conteudos) + " |\n"
 
 
 __all__ = [
