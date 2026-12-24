@@ -6,8 +6,11 @@
 - ``GET /v1/dossies/{id}/apontamentos``: as pendências gravadas (por padrão, só as vigentes),
   com refs, base legal, valores comparados e documentos que as fundamentam.
 - ``POST /v1/apontamentos/{id}/decisao``: confirma ou descarta um apontamento vigente. O
-  descarte exige motivo. O consultor é o usuário da sessão (``confirmado_por``).
-- ``GET /v1/verificador/precisao``: confirmados sobre decididos, por verificação.
+  descarte exige motivo. O consultor é o usuário da sessão (``confirmado_por``). No apontamento
+  de situação ``sinalizado`` (ADR 0014: atenção humana, não pendência), confirmar é marcar
+  "ciente".
+- ``GET /v1/verificador/precisao``: confirmados sobre decididos, por verificação. Os
+  ``sinalizado`` ficam fora da precisão e são contados à parte, em ``atencao``.
 
 Nada aqui chama LLM: a explicação é a montada pelo código da regra. O motivo digitado passa
 pela pseudonimização de CPF antes de ir ao grafo, e o log não leva o usuário nem o motivo.

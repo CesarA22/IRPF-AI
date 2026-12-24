@@ -357,6 +357,26 @@ def test_medir_precisao_por_verificacao() -> None:
     assert (v04.verificacao, v04.precisao, v04.abertos) == ("V04", None, 1)
 
 
+def test_sinalizado_fica_fora_da_precisao_e_conta_a_parte() -> None:
+    """ADR 0014: atenção humana não é pendência; não entra na precisão de pendências."""
+    linhas = [
+        {"verificacao": "V02", "decisao": "confirmado", "vigente": True, "situacao": "pendente"},
+        {"verificacao": "V02", "decisao": "descartado", "vigente": True, "situacao": "divergente"},
+        {"verificacao": "V15", "decisao": "confirmado", "vigente": True, "situacao": "sinalizado"},
+        {"verificacao": "V15", "decisao": "descartado", "vigente": True, "situacao": "sinalizado"},
+        {"verificacao": "V15", "decisao": "aberto", "vigente": True, "situacao": "sinalizado"},
+    ]
+
+    m = decisoes.medir(linhas)
+
+    assert (m.confirmados, m.descartados, m.abertos, m.precisao) == (1, 1, 0, 0.5)
+    assert (m.atencao.cientes, m.atencao.descartados, m.atencao.abertos) == (1, 1, 1)
+    v02, v15 = m.por_verificacao
+    assert (v15.verificacao, v15.confirmados, v15.precisao) == ("V15", 0, None)
+    assert (v15.atencao.cientes, v15.atencao.descartados, v15.atencao.abertos) == (1, 1, 1)
+    assert v02.atencao.cientes == 0
+
+
 def test_verificacao_so_com_encerrados_sem_decisao_fica_fora_da_precisao() -> None:
     linhas = [
         {"verificacao": "V02", "decisao": "confirmado", "vigente": True},

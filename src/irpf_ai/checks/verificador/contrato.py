@@ -26,7 +26,14 @@ from pydantic import (
     model_validator,
 )
 
-Situacao = Literal["pendente", "divergente", "inconclusivo"]
+# `sinalizado` (ADR 0014): exige atenção humana, mas não é falta nem divergência (ex.: a V15,
+# contribuinte acima de R$ 600 mil, sujeito à tributação mínima que a PoC não calcula). Não
+# confundir com o DESTINO `sinalizados` do motor (achado com elemento do Grafo 1 só proposto).
+Situacao = Literal["pendente", "divergente", "inconclusivo", "sinalizado"]
+# O que é pendência (vai à minuta do e-mail e conta na detecção e na precisão) e o que é só
+# atenção (seção própria no relatório, contado à parte).
+PENDENCIAS: frozenset[str] = frozenset({"pendente", "divergente"})
+ATENCAO = "sinalizado"
 StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
 
 CODIGO = re.compile(r"V\d{2}")

@@ -15,6 +15,7 @@ from typing import Any, Literal, LiteralString
 
 from pydantic import BaseModel, ConfigDict
 
+from irpf_ai.checks.verificador.contrato import ATENCAO
 from irpf_ai.graph.client import GraphClient
 
 Decisao = Literal["confirmado", "descartado"]
@@ -57,12 +58,22 @@ RETURN vigente, a.decisao AS decisao
 
 DECISOES: LiteralString = """
 MATCH (:Dossie:Contribuinte)-[:TEM_APONTAMENTO]->(a:Apontamento)
-RETURN a.verificacao_codigo AS verificacao, a.decisao AS decisao, a.vigente AS vigente
+RETURN a.verificacao_codigo AS verificacao, a.decisao AS decisao, a.vigente AS vigente,
+  a.situacao AS situacao
 """
 
 
 class _Modelo(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Atencao(_Modelo):
+    """Os apontamentos `sinalizado` (ADR 0014), contados à parte: ficam FORA da precisão de
+    pendências e divergências. `cientes` são os confirmados pelo consultor."""
+
+    cientes: int = 0
+    descartados: int = 0
+    abertos: int = 0
 
 
 class PrecisaoDaVerificacao(_Modelo):
@@ -71,6 +82,7 @@ class PrecisaoDaVerificacao(_Modelo):
     descartados: int
     abertos: int  # vigentes sem decisão
     precisao: float | None  # confirmados / (confirmados + descartados); sem decisão, nula
+    atencao: Atencao = Atencao()
 
 
 class Precisao(_Modelo):
@@ -79,6 +91,7 @@ class Precisao(_Modelo):
     abertos: int
     precisao: float | None
     por_verificacao: tuple[PrecisaoDaVerificacao, ...]
+    atencao: Atencao = Atencao()
 
 
 async def listar(
@@ -120,19 +133,26 @@ def _taxa(confirmados: int, descartados: int) -> float | None:
 
 
 def medir(linhas: Iterable[Mapping[str, Any]]) -> Precisao:
-    """A precisão por verificação sobre as decisões gravadas."""
+    """A precisão por verificação sobre as decisões gravadas. O `sinalizado` (ADR 0014) não é
+    pendência: fica fora da precisão e é contado à parte, em `atencao`."""
     contagem: dict[str, list[int]] = {}
+    atencao: dict[str, list[int]] = {}
     for r in linhas:
         coluna = {"confirmado": 0, "descartado": 1}.get(r["decisao"], 2 if r["vigente"] else None)
         if coluna is None:  # encerrado sem decisão: fora da medida, nem a verificação aparece
             continue
-        contagem.setdefault(str(r["verificacao"]), [0, 0, 0])[coluna] += 1
+        destino = atencao if r.get("situacao") == ATENCAO else contagem
+        destino.setdefault(str(r["verificacao"]), [0, 0, 0])[coluna] += 1
+        contagem.setdefault(str(r["verificacao"]), [0, 0, 0])
     por = tuple(
         PrecisaoDaVerificacao(
-            verificacao=v, confirmados=c, descartados=d, abertos=a, precisao=_taxa(c, d)
+            verificacao=v, confirmados=c, descartados=d, abertos=a, precisao=_taxa(c, d),
+            atencao=Atencao(**dict(zip(("cientes", "descartados", "abertos"),
+                                       atencao.get(v, [0, 0, 0]), strict=True))),
         )
         for v, (c, d, a) in sorted(contagem.items())
-    )
+    )  # fmt: skip
+    total = [sum(x[i] for x in atencao.values()) for i in range(3)]
     confirmados = sum(p.confirmados for p in por)
     descartados = sum(p.descartados for p in por)
     return Precisao(
@@ -141,6 +161,7 @@ def medir(linhas: Iterable[Mapping[str, Any]]) -> Precisao:
         abertos=sum(p.abertos for p in por),
         precisao=_taxa(confirmados, descartados),
         por_verificacao=por,
+        atencao=Atencao(cientes=total[0], descartados=total[1], abertos=total[2]),
     )
 
 
