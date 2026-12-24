@@ -74,8 +74,12 @@ class AchadoOut(_Saida):
     refs: list[str]
     documentos: list[str]
     base_legal: list[str]
+    base_legal_pendente: bool
+    base_legal_proposta: list[str]
     valores: list[dict[str, Any]]
     sinalizacoes: list[str]
+    motivos: list[str]
+    base_legal_ignorada: list[str]
     versao_regra: str
 
 
@@ -104,6 +108,8 @@ class ApontamentoOut(_Saida):
     refs: list[str]
     documentos: list[str]
     base_legal: list[str]
+    base_legal_pendente: bool
+    base_legal_proposta: list[str]
     valores: list[dict[str, Any]]
     vigente: bool
     encerrado_em: str | None
@@ -149,8 +155,12 @@ def _achado(r: motor.Resultado) -> AchadoOut:
         refs=list(a.citacoes),
         documentos=list(a.documentos_confrontados),
         base_legal=list(r.base_legal),
+        base_legal_pendente=r.base_legal_pendente,
+        base_legal_proposta=list(r.base_legal_proposta),
         valores=[v.model_dump(mode="json") for v in a.valores],
         sinalizacoes=list(r.sinalizacoes),
+        motivos=list(r.motivos),
+        base_legal_ignorada=list(r.base_legal_ignorada),
         versao_regra=r.versao_regra,
     )
 
@@ -165,6 +175,8 @@ def _apontamento(a: dict[str, Any]) -> ApontamentoOut:
         refs=list(a["refs"] or []),
         documentos=[f"Documento:{h}" for h in a["documentos"]],
         base_legal=list(a["base_legal"] or []),
+        base_legal_pendente=bool(a.get("base_legal_pendente", not a["base_legal"])),
+        base_legal_proposta=list(a.get("base_legal_proposta") or []),
         valores=json.loads(a["valores_json"] or "[]"),
         vigente=bool(a["vigente"]),
         encerrado_em=a["encerrado_em"],

@@ -67,6 +67,18 @@ RETURN DISTINCT i.id AS item, d.ano_calendario AS ano,
             coalesce(xa.status, 'proposto')] AS st
     RETURN DISTINCT st
   } AS status_ancora,
+  COLLECT {
+    // a mesma âncora com a IDENTIDADE de cada elemento, para os motivos do motor (#185)
+    MATCH (va:Verificacao:Normativo {codigo: 'V04'})-[ca:CONFRONTA]->(tda:TipoDocumento:Normativo)
+          <-[xa:EXIGE]-(ti)
+    WHERE xa.condicao IS NULL AND tda.codigo <> $declaracao_anterior
+      AND coalesce(va.status, 'proposto') <> 'rejeitado'
+      AND coalesce(ca.status, 'proposto') <> 'rejeitado'
+      AND coalesce(tda.status, 'proposto') <> 'rejeitado'
+      AND coalesce(xa.status, 'proposto') <> 'rejeitado'
+    RETURN DISTINCT {tipo_documento: tda.codigo, exige: coalesce(xa.status, 'proposto')} AS a
+    ORDER BY a.tipo_documento
+  } AS ancora,
   e.grupo AS grupo, e.condicao AS condicao, coalesce(e.status, 'proposto') AS status_e,
   td.codigo AS tipo_documento, coalesce(td.status, 'proposto') AS status_td,
   COLLECT {
@@ -88,7 +100,7 @@ ORDER BY item, grupo, tipo_documento
 @registrar
 class V04:
     codigo: ClassVar[str] = "V04"
-    versao: ClassVar[str] = "v04-0.2"
+    versao: ClassVar[str] = "v04-0.3"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(

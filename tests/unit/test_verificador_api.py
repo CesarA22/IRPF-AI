@@ -184,6 +184,51 @@ def test_rodar_grava_e_separa_o_que_vira_pendencia(client: TestClient) -> None:
     assert [s["sinalizacoes"] for s in corpo["sinalizados"]] == [["proposto"]]
 
 
+def test_rodar_mostra_a_base_legal_pendente_e_o_motivo_da_sinalizacao(
+    client: TestClient, falso: _Falso
+) -> None:
+    """Decisão do Maestro (#132): sem FUNDAMENTA aprovado o apontamento sai com a base pendente
+    e a proposta à parte; o sinalizado diz qual elemento estrutural não está aprovado."""
+    pendente = _resultado().model_copy(
+        update={"base_legal": (), "base_legal_pendente": True,
+                "base_legal_proposta": ("Dispositivo:lei-x-art-1",),
+                "base_legal_ignorada": ("Dispositivo:lei-y-art-9 rejeitado",)}
+    )  # fmt: skip
+    sinalizado = _resultado(("proposto",)).model_copy(
+        update={"motivos": ("TipoDocumento:TD-ESCRITURA proposto",)}
+    )
+    falso.relatorio = _relatorio().model_copy(
+        update={"apontamentos": (pendente,), "sinalizados": (sinalizado,)}
+    )
+    corpo = client.post(f"/v1/dossies/{DOSSIE}/verificacoes").json()
+    [ap] = corpo["apontamentos"]
+    assert (ap["base_legal"], ap["base_legal_pendente"], ap["base_legal_proposta"]) == (
+        [],
+        True,
+        ["Dispositivo:lei-x-art-1"],
+    )
+    assert ap["motivos"] == []
+    assert ap["base_legal_ignorada"] == ["Dispositivo:lei-y-art-9 rejeitado"]  # só no rastro
+    [si] = corpo["sinalizados"]
+    assert si["motivos"] == ["TipoDocumento:TD-ESCRITURA proposto"]
+
+
+def test_lista_traz_a_base_legal_pendente_e_o_no_antigo_vale_pela_base(
+    client: TestClient, falso: _Falso
+) -> None:
+    falso.lidos = [
+        dict(LIDO),  # gravado antes do campo: tem base, não está pendente
+        dict(LIDO, id="b" * 64, base_legal=[], base_legal_pendente=True,
+             base_legal_proposta=["Dispositivo:lei-x-art-1"]),
+    ]  # fmt: skip
+    antigo, novo = client.get(f"/v1/dossies/{DOSSIE}/apontamentos").json()
+    assert (antigo["base_legal_pendente"], antigo["base_legal_proposta"]) == (False, [])
+    assert (novo["base_legal_pendente"], novo["base_legal_proposta"]) == (
+        True,
+        ["Dispositivo:lei-x-art-1"],
+    )
+
+
 def test_rodar_dossie_inexistente_e_404(client: TestClient, falso: _Falso) -> None:
     falso.relatorio = DossieInexistenteError(DOSSIE)
     r = client.post(f"/v1/dossies/{DOSSIE}/verificacoes")
