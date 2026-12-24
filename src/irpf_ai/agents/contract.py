@@ -185,6 +185,25 @@ class ModelUsage(_Model):
     cost_usd: NonNegative | None = None
 
 
+class CallUsage(_Model):
+    """Uma chamada ao LLM desta resposta, SEM conteúdo (telemetria do #202). `error` é só o nome
+    da classe do erro do gateway (nunca a mensagem). O Forja tira este campo do resultado que
+    vai à conversa e ao `done`: ele serve à telemetria por turno."""
+
+    kind: Literal["structured", "vision", "embedding"]
+    model: str
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+    input_tokens: Count = 0
+    cached_input_tokens: Count = 0
+    output_tokens: Count = 0
+    cost_usd: NonNegative | None = None
+    latency_ms: NonNegative = 0.0
+    cached: bool = False
+    attempts: Count = 1
+    error: str | None = None
+
+
 _TOTAIS = ("calls", "input_tokens", "cached_input_tokens", "output_tokens", "cost_usd")
 
 
@@ -275,6 +294,7 @@ class AnswerResult(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
     route: list[Route] = Field(default_factory=list)  # mais de uma quando rodam em paralelo
     usage: UsageSummary = Field(default_factory=UsageSummary)  # inclui o custo total derivado
+    usage_calls: list[CallUsage] = Field(default_factory=list)  # por chamada (#202)
     latency_ms: dict[str, NonNegative] = Field(default_factory=dict)  # por etapa
     prompt_versions: dict[str, str] = Field(default_factory=dict)  # id do prompt -> versão
     versao_carga: str | None = None
