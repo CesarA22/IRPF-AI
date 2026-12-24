@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, entrar, fixarRelogio, violacoes } from "./apoio.ts";
+import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -20,22 +20,9 @@ test.afterEach(({ page }) => {
 
 const nonceDe = (politica: string | undefined) => /'nonce-([^']+)'/.exec(politica ?? "")?.[1];
 
-function conferirCabecalhos(cabecalhos: Record<string, string>) {
-  const politica = cabecalhos["content-security-policy"] ?? "";
-  const scripts = politica.split(";").find((diretiva) => diretiva.trim().startsWith("script-src")) ?? "";
-  expect(scripts.trim()).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/]+={0,2}' 'strict-dynamic'$/);
-  expect(politica).toContain("frame-ancestors 'none'");
-  expect(politica).toContain("object-src 'none'");
-  expect(cabecalhos["x-frame-options"]).toBe("DENY");
-  expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
-  expect(cabecalhos["referrer-policy"]).toBe("strict-origin-when-cross-origin");
-  expect(cabecalhos["strict-transport-security"]).toBe("max-age=63072000");
-  expect(cabecalhos["permissions-policy"]).toContain("camera=()");
-}
-
 test.describe("cabeçalhos de segurança", () => {
-  // `/` sem sessão é o redirecionamento ao login; `/c/<token>` ainda não tem tela (#63).
-  for (const caminho of ["/login", "/", "/c/token-de-exemplo"]) {
+  // `/` sem sessão é o redirecionamento ao login. O link público tem os dele em compartilhada.spec.ts.
+  for (const caminho of ["/login", "/"]) {
     test(`${caminho} sem sessão responde com todos eles`, async ({ request }) => {
       conferirCabecalhos((await request.get(caminho, { maxRedirects: 0 })).headers());
     });
@@ -63,6 +50,7 @@ test.describe("cabeçalhos de segurança", () => {
     expect(cabecalhos["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
     expect(cabecalhos["x-frame-options"]).toBe("DENY");
     expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
+    expect(cabecalhos["x-robots-tag"]).toBe("noindex, nofollow");
   });
 });
 

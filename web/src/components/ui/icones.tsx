@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpenText,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
   LogOut,
@@ -37,6 +38,8 @@ export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
 export const IconeEnviar = icone(ArrowUp);
 export const IconeFechar = icone(X);
+/** Abre e fecha um bloco recolhido: aponta para a direita e gira ao abrir. */
+export const IconeExpandir = icone(ChevronRight);
 export const IconeFontes = icone(BookOpenText);
 export const IconeMenu = icone(Menu);
 export const IconeNovaConversa = icone(SquarePen);

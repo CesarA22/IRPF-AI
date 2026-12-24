@@ -80,18 +80,20 @@ src/
   app/                 rotas (App Router)
     (app)/             telas com o shell: nova conversa e /conversas/[id]
     login/             login
+    c/[token]/         página pública de uma conversa compartilhada, sem o shell
     api/[...path]/     repasse do navegador para a API
     healthz/           verificação de saúde para a hospedagem
   components/
     ui/                primitivos do design system (botão, campo, selo, ícones)
     shell/             barra lateral, barra superior, lista de conversas
     conversa/          pergunta, resposta, tabela, painel de fontes, composer
+    compartilhada/     a conversa do link público: markdown, fontes e os estados do link
     login/
   lib/
     api/               cliente HTTP, tipos do contrato, hooks de dados
     chat/              o chat: leitor do stream, eventos, estado do turno, cache, Conversador
     hooks/
-  server/              o que roda só no servidor: repasse para a API, sessão, IP do cliente
+  server/              o que roda só no servidor: repasse para a API, sessão, leituras para as páginas
   styles/theme.css     tokens do design system (fonte única)
   proxy.ts             sem cookie de sessão, leva ao login
 mocks/                 dados sintéticos, handlers MSW e a API de mock
@@ -249,6 +251,124 @@ e2e/                   Playwright: fluxos e capturas
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
+## Link público (`/c/<token>`)
+
+A página que abre o link somente leitura de uma conversa. Abre sem sessão (`rotaPublica`) e fica fora
+do shell do app.
+
+- **De onde vem o conteúdo.** Só da rota pública da API (`GET /v1/compartilhados/{token}`), lida no
+  servidor durante a renderização (`src/server/compartilhado.ts`). O pedido vai sem cookie: quem tem
+  sessão vê o mesmo que qualquer outra pessoa, e a página nunca lê `/v1/conversas`. O navegador não
+  pede nada à API.
+- **O que aparece.** O retrato que a API congelou ao compartilhar, como ele veio: a pergunta resumida
+  (ou a indicação de omitida), a resposta em markdown com tabelas e as fontes por tipo de nó (a
+  chave, o trecho citado e o selo de proposto). Nome de pessoa chega como `[nome]`, e documento
+  como `[CPF]`, `[CNPJ]` ou `[número]`. A página mostra as máscaras e não tenta desfazê-las.
+- **O que não aparece.** Campo de pergunta, barra lateral, dado da conta e link para dentro do app.
+  Do retrato, só os campos do contrato chegam ao HTML (`compartilhadoDe`): um campo a mais na
+  resposta da API (custo, consulta ao grafo, id interno) fica de fora.
+- **CPF, CNPJ e número longo: a última barreira é sobre o texto que a pessoa lê.** A API já
+  entrega o retrato sem eles. O web confere de novo (`lib/publico/numeros.ts`), com a mesma regra
+  da API (#193):
+  1. A busca é no texto **visível normalizado**, e não nas variações de formato: compatibilidade
+     Unicode (NFKC), algarismo de qualquer escrita, sem o que não ocupa lugar na tela (largura
+     zero, hífen invisível, marca combinante, caractere de controle), e com toda sequência de
+     espaços (espaço, tabulação, espaço que não quebra, espaço fino, preenchimento em branco,
+     quebra de linha) lida como um espaço só, que é como o navegador a mostra.
+  2. A unidade é a **sequência inteira** de algarismos ligados por nada ou por até três
+     separadores seguidos. Separador é **qualquer caractere que não seja letra, algarismo nem
+     vírgula**: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de
+     mais, símbolo. Não há lista para furar. A letra corta a sequência, e a vírgula também: é
+     ela que deixa o valor em reais em claro. A letra modificadora (`ʼ`, `ˋ`, `ー`) é sinal, e
+     liga. Não importa o dígito verificador (CPF digitado errado é dado pessoal).
+  3. **A marca de HTML escrita como texto é transparente.** O HTML da resposta não é
+     interpretado: aparece na tela como foi escrito. Por isso `<b>529</b>.982.247-25` é um CPF
+     que a pessoa lê. Dentro da marca (`<b>`, `</b>`, `<br>`, o comentário `<!-- -->`, a
+     entidade `&nbsp;`, com ou sem a barra de escape antes) nada corta a sequência e nada conta
+     no limite de três. O algarismo escrito dentro da marca aparece na tela como os outros, e
+     conta: o número em um `title="…"` sai, e `529<982>247<b>25` também. `a < b`, com espaço,
+     não é marca, e o pseudônimo `<cpf:…>` continua sendo pseudônimo.
+  4. Toda sequência com **11 dígitos ou mais** sai, do primeiro ao último algarismo: 11 vira
+     `[CPF]`, 14 vira `[CNPJ]`, qualquer outro tamanho vira `[número]`. Um CPF seguido de um ano
+     forma 15 dígitos e sai inteiro. Com menos de 11, fica como veio: data, ano, e valor em reais.
+     O rótulo conta os algarismos de fora das marcas quando eles bastam (o `<h2>` no meio de um
+     CPF não muda o rótulo).
+  5. O que já chega trocado (`[CPF]`, `[CNPJ]`, `[número]` ou o pseudônimo `<cpf:…>`) **vale por
+     algarismo**: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira
+     `[número]` (`12.[número]`, `[CPF] 2024`). Rótulo sem algarismo ligado fica como está.
+
+  O pseudônimo `<cpf:…>` também vira `[CPF]`. Onde a regra é aplicada:
+  - no título, na pergunta e nas fontes, que são texto simples e a página mostra como vieram
+    (`compartilhadoDe`);
+  - na resposta, **uma vez só, no servidor, na árvore do markdown já interpretado**
+    (`rehypeSemNumero`), antes de existir HTML. Nada é trocado no markdown cru: `529\.982…`,
+    `529&period;982…`, `529&#32;&#32;982…` e `**529**.982…` só viram um CPF na tela, e trocar um
+    pedaço antes parte o número (`**12**.345.678/0001-00` ficava `12.[número]`). A unidade é o
+    **bloco** (parágrafo, título, item de lista, célula, bloco de código): o texto visível dele é
+    montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra
+    vale para esse texto inteiro. O bloco que tem algo a trocar vira **texto simples, inteiro**:
+    perde a formatação, e não sobra pedaço do número. Atributo com número longo (endereço de
+    link, lido sem a codificação de URL; dica; id de nota) sai inteiro, e o link fica na página
+    só como texto;
+  - no número que o navegador escreve antes do item de uma lista numerada, que aparece na tela e
+    não está no texto: ele conta como começo do item. Se completa um número longo (`529.` e
+    `982.247-25`), o texto sai e a lista vira lista de marcadores.
+
+  **O markdown da resposta só existe no servidor.** Ele sai de `compartilhadoDe` como a API
+  mandou, sem conferência, e só o `MarkdownPublico` o lê. Os dois componentes da página
+  (`markdown-publico.tsx` e `conversa-compartilhada.tsx`) importam `server-only`: usá-los em
+  componente de cliente quebra o build. Não passe o `conteudo` de uma resposta a um componente de
+  cliente nem o use como texto (descrição, resumo): ele iria para o navegador sem máscara. O e2e
+  confere que o markdown cru não está no HTML nem no que a página embute para o navegador.
+
+  Blocos diferentes não são emendados: o número de uma célula não se junta ao da célula ao lado,
+  nem o de um item ao do item seguinte, senão uma tabela de anos viraria `[número]`.
+
+  **O que a regra esconde a mais, de propósito** (só aqui, no retrato público; na conversa, CNPJ e
+  números aparecem como sempre): telefone com DDD, período escrito como `01/01/2026 - 31/12/2026`
+  ou `2024 (01/01/2024 a 31/12/2024)`, anos seguidos sem vírgula, número de processo, linha
+  digitável, a conta com 11 algarismos ou mais (`123456 * 789012`), o algarismo escrito logo
+  depois de um `[CPF]` (`[CPF]: 3 documentos` vira `[número] documentos`), o número curto ao
+  lado de uma marca de HTML com algarismo dentro, e o endereço de link com muitos números. O
+  bloco que perde um número perde também o negrito, o itálico e os links dele. Na dúvida, esconde.
+
+  **O que a regra não lê.** Letra corta a sequência, de qualquer alfabeto, mesmo a que parece um
+  traço (`一`). Algarismo escrito por extenso, em hexadecimal ou em codificação de URL no texto
+  (`529%2E982`) não é sequência de algarismos. No endereço de link, a codificação de URL é
+  desfeita antes.
+
+  **O custo da leitura cresce com o tamanho do texto**, e não com o quadrado dele: a busca é uma
+  passada só, sem expressão regular que volte atrás. Há teste com textos de centenas de milhares
+  de caracteres.
+
+  **Os casos** estão em `src/test/retrato-publico.casos.json`, com o que cada um tem de esconder
+  e de mostrar e o **texto exato de cada bloco** (`blocos`): é ele que pega o pedaço de número
+  que sobra ao lado do rótulo. São os mesmos da API. O teste de componente passa cada caso pela
+  renderização sozinha e pelo caminho inteiro, e varre o número partido por negrito, itálico,
+  código, riscado, link e marca de HTML em todo ponto, comparando a página com a regra escrita
+  de outro jeito (`pelaRegra` e `algarismosQueSobram`, em `src/test/retrato-publico.ts`). O
+  teste da regra compara as duas escritas em milhares de textos sorteados. O e2e abre todos no build de produção, com e sem JavaScript, e confere bloco a
+  bloco o HTML inicial do servidor, o `textContent` e o `innerText`. **Ao mexer nesse caminho,
+  acrescente o caso ao arquivo, com os blocos, e teste o HTML renderizado**, e não o objeto.
+
+- **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:
+  a mesma página, com HTTP 404, o mesmo título e o mesmo texto. Ela não diz qual é o caso. O token
+  vai no caminho do pedido à API; fora do formato (43 caracteres de base64 de URL), ele nem sai do
+  web. Quando a API não responde (fora do ar, prazo, resposta fora do contrato), a página é outra:
+  avisa que é passageiro e oferece tentar de novo.
+- **Markdown.** `react-markdown` com `remark-gfm`, renderizado no servidor: o navegador não recebe
+  o código do markdown. HTML dentro do texto aparece como texto, imagem não é carregada e só
+  endereço `http(s)` vira link, com `rel="noopener noreferrer"`. O alinhamento de coluna pedido no
+  markdown vira classe, porque a política de conteúdo bloqueia estilo em linha. A tabela usa as
+  mesmas células da conversa (`components/conversa/celula.tsx`): número à direita, código em mono,
+  status como selo.
+- **Cabeçalhos.** Além dos fixos e da política de conteúdo com nonce: `Referrer-Policy: no-referrer`
+  (o endereço carrega o token, que é a chave de leitura) e `Cache-Control: no-store` (o link
+  revogado para de abrir na hora).
+- **Sem JavaScript**, a conversa de um link válido funciona inteira: as fontes abrem com
+  `details`. A página de link não encontrado responde o mesmo 404, mas o texto dela é montado no
+  navegador (é como o Next entrega o `notFound()`): sem JavaScript, ela fica em branco.
+
 ## Mocks
 
 Os mesmos handlers MSW (`mocks/handlers.ts`) servem aos testes do Vitest e à API de mock. A API de mock
@@ -269,6 +389,12 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+- `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
+  complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
+  retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos
+  públicos. Qualquer outro token, no formato ou fora dele, recebe o mesmo 404
+  `compartilhamento_nao_encontrado`. A exceção é `TOKEN_HOSTIL`: um retrato que a API não
+  entregaria, com o CPF de teste escondido no markdown, para o e2e provar a barreira do web.
 
 Uma marca no texto da pergunta escolhe o roteiro:
 
@@ -293,7 +419,10 @@ captura.
 - **Cabeçalhos de segurança** (`src/server/seguranca.ts`):
   - Em toda resposta: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
     `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` desligando os recursos do
-    aparelho e `Strict-Transport-Security` de dois anos, sem `includeSubDomains`.
+    aparelho, `Strict-Transport-Security` de dois anos, sem `includeSubDomains`, e
+    `X-Robots-Tag: noindex, nofollow` (nada aqui é para buscador: nem tela, nem repasse, nem arquivo).
+  - No link público (`/c/<token>`), por cima dos fixos: `Referrer-Policy: no-referrer` e
+    `Cache-Control: no-store`.
   - A `Content-Security-Policy` depende do caminho:
 
     | Caminho                      | Política                                                      |
@@ -328,4 +457,5 @@ captura.
 - Sair só é dado como concluído quando a API confirma. Se a chamada falha, a tela avisa que a sessão
   pode continuar ativa.
 - Nada de dado pessoal em log, URL ou analytics.
-- A página pública de compartilhamento não mostra metadado interno (custo, Cypher).
+- A página pública de compartilhamento não mostra metadado interno (custo, Cypher) nem dado pessoal:
+  veja "Link público".

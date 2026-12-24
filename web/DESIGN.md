@@ -208,6 +208,7 @@ não escreva duração solta.
 - Ícone só entra por `src/components/ui/icones.tsx`, que é uma lista fechada com nome em português.
   Precisa de um novo? Acrescente lá, com o significado. Não importe `lucide-react` direto na tela.
 - Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`).
+- Bloco recolhido (as fontes do link público) usa `IconeExpandir`: aponta para a direita e gira ao abrir.
 - Nenhum emoji na interface.
 
 ## 8. Componentes

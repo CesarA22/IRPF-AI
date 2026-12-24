@@ -45,12 +45,15 @@ export const POLITICA_DA_API = "default-src 'none'; frame-ancestors 'none'";
  * - `Strict-Transport-Security`: dois anos, sem `includeSubDomains`. O domínio do web pode vir a
  *   ser um domínio do escritório, e os subdomínios dele não são nossos para obrigar a HTTPS.
  * - `Permissions-Policy`: o app não usa nenhum recurso do aparelho.
+ * - `X-Robots-Tag`: ferramenta interna, e o link público é para quem o recebeu. Nada é para
+ *   buscador: nem página, nem repasse da API, nem arquivo.
  */
 export const CABECALHOS_FIXOS: { key: string; value: string }[] = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Strict-Transport-Security", value: "max-age=63072000" },
+  { key: "X-Robots-Tag", value: "noindex, nofollow" },
   {
     key: "Permissions-Policy",
     value: [
@@ -68,4 +71,16 @@ export const CABECALHOS_FIXOS: { key: string; value: string }[] = [
       .map((recurso) => `${recurso}=()`)
       .join(", "),
   },
+];
+
+/**
+ * Só na página do link público (`/c/<token>`), por cima dos fixos.
+ *
+ * - `Referrer-Policy`: o endereço carrega o token, que é a chave de leitura. A página não informa
+ *   a origem a ninguém, nem mesmo ao link externo que uma resposta traga.
+ * - `Cache-Control`: nenhum cache guarda a página. O link revogado para de abrir na hora.
+ */
+export const CABECALHOS_DO_LINK_PUBLICO: { key: string; value: string }[] = [
+  { key: "Referrer-Policy", value: "no-referrer" },
+  { key: "Cache-Control", value: "no-store" },
 ];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tipoDaColuna } from "./tabela-de-dados";
+import { tipoDaColuna } from "./celula";
 
 describe("tipoDaColuna", () => {
   it.each([
