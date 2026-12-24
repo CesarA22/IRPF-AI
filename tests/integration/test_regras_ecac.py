@@ -20,6 +20,7 @@ import yaml
 from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
 from pydantic import SecretStr
 
+from irpf_ai.checks.verificador.contrato import ATENCAO
 from irpf_ai.checks.verificador.motor import rodar
 from irpf_ai.checks.verificador.regras.v01 import V01
 from irpf_ai.checks.verificador.regras.v08 import V08
@@ -415,3 +416,57 @@ async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
     assert alvo not in _alvos(proposto.apontamentos)
     assert alvo not in todos(confronta_rejeitado)
     assert alvo not in todos(tipo_rejeitado)
+
+
+# ------------------------------------------------------------------------------- V15
+
+
+async def test_v15_sinaliza_so_o_caso_de_atencao_do_gabarito(leitor: GraphClient) -> None:
+    """Só o CT-006 passa de R$ 600 mil. O gabarito o traz em ``atencao``, fora das supressões e
+    divergências (ADR 0014). O CT-001 (salário e lucro COM ata) fica abaixo."""
+    from irpf_ai.checks.verificador.regras.v15 import V15
+
+    esperado = [(a["dossie"], a["alvo"], a["situacao"]) for a in GABARITO_SINT["atencao"]
+                if a["verificacao"] == "V15"]  # fmt: skip
+    achados = [(d, a) for d in DOSSIES for a in await V15().avaliar(leitor, d)]
+
+    assert [(d, a.alvo, a.situacao) for d, a in achados] == esperado
+    ((_, a),) = achados
+    # o lucro da controlada entra na soma, com o CONFRONTA das demonstrações ainda proposto
+    assert "Soma dos rendimentos do ano: R$ 1.381.000,00" in a.explicacao
+    assert "sem eles, R$ 971.000,00, já acima do limite" in a.explicacao
+
+
+async def test_v15_no_motor_grava_o_sinalizado_e_o_informe_proposto_o_segura(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Com a parcela certa acima do limite, o achado vira apontamento de situação ``sinalizado``
+    no próprio Dossie, mesmo com as demonstrações propostas. Com o CONFRONTA do informe de PJ
+    proposto, o limite só é passado com fonte proposta: destino ``sinalizados``."""
+    from irpf_ai.checks.verificador.apontamentos import gravar
+    from irpf_ai.checks.verificador.regras.v15 import INFORME_PJ, V15
+
+    regras, alvo = {"V15": V15()}, "Dossie:SINT-CT-006"
+    aprovado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V15", INFORME_PJ, "proposto"):
+        proposto = await rodar(leitor, "SINT-CT-006", regras=regras)
+
+    assert _alvos(aprovado.apontamentos) == {alvo}
+    assert (_alvos(proposto.apontamentos), _alvos(proposto.sinalizados)) == (set(), {alvo})
+    try:
+        await gravar(leitor, aprovado)
+        (r,) = await leitor.read(
+            "MATCH (:Dossie {id: 'SINT-CT-006'})-[:TEM_APONTAMENTO]->(a:Apontamento) "
+            "RETURN a.verificacao_codigo AS v, a.situacao AS s, a.alvo AS alvo, a.vigente AS vigente,"
+            " COUNT { (a)-[:FUNDAMENTADO_EM]->(:Documento) } AS docs"
+        )
+        # os seis rendimentos do CT-006, cada um com o seu documento
+        assert (r["v"], r["s"], r["alvo"], r["vigente"], r["docs"]) == (
+            "V15",
+            ATENCAO,
+            alvo,
+            True,
+            6,
+        )
+    finally:
+        grafo_ecac.execute_query("MATCH (a:Apontamento) DETACH DELETE a")

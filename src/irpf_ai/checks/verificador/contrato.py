@@ -14,7 +14,7 @@ status da verificação e pelo `status_grafo1` que a regra informa.
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Annotated, Any, ClassVar, Literal, LiteralString, Protocol
+from typing import Annotated, Any, ClassVar, Final, Literal, LiteralString, Protocol
 
 from neo4j import Record
 from pydantic import (
@@ -33,7 +33,7 @@ Situacao = Literal["pendente", "divergente", "inconclusivo", "sinalizado"]
 # O que é pendência (vai à minuta do e-mail e conta na detecção e na precisão) e o que é só
 # atenção (seção própria no relatório, contado à parte).
 PENDENCIAS: frozenset[str] = frozenset({"pendente", "divergente"})
-ATENCAO = "sinalizado"
+ATENCAO: Final = "sinalizado"
 StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
 
 CODIGO = re.compile(r"V\d{2}")
