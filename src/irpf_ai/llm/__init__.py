@@ -30,6 +30,7 @@ from irpf_ai.llm.errors import (
     LLMRequestError,
     LLMSchemaError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnavailableError,
 )
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway
@@ -61,6 +62,7 @@ __all__ = [
     "LLMRequestError",
     "LLMSchemaError",
     "LLMTimeoutError",
+    "LLMTruncatedError",
     "LLMUnavailableError",
     "OpenAIGateway",
     "PromptRef",

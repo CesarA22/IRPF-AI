@@ -60,3 +60,8 @@ class LLMEmbeddingDimensionError(LLMSchemaError):
             f"lote {lote} do provedor com embeddings de dimensão {list(recebido)}, esperado"
             f" {esperado} (ou índices e quantidade inesperados)"
         )
+
+
+class LLMTruncatedError(LLMSchemaError):
+    """A resposta foi cortada no limite de tokens de saída (`max_output_tokens`): o provedor
+    está no ar, e repetir com a mesma entrada e o mesmo limite corta de novo."""

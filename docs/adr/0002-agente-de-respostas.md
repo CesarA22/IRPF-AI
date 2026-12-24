@@ -237,6 +237,23 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 
 **Retentativa e abstenção.** Abaixo do limiar, há **uma** retentativa: o gerador recebe o feedback do verificador (quais afirmações falharam e por quê) e responde de novo sobre o mesmo contexto. Se a falha for de recuperação (Text2Cypher vazio ou inválido), o reparo é da consulta. Se ainda ficar abaixo, o agente se abstém com motivo tipado (`sem_contexto`, `citacao_invalida`, `numero_divergente`, `nao_sustentada`, `fonte_nao_aprovada`, `consulta_vazia`, `fora_de_escopo`, `entrada_com_pii`, `prazo_esgotado`), mais o que foi encontrado (refs), para ajudar a revisão humana.
 
+**Explicação v3: números por marcador (#19, demo de 28/12).** O smoke em staging (eval_run 9) mostrou que a pergunta da demo e as respostas com muitos fatos saíam sempre sem prosa. O JSON era cortado no limite de saída e a omissão contava como passageira, então o usuário esperava a cada vez. Das 56 frases geradas, só 18 passavam: 24 tinham número diferente do fato apontado e 13 traziam número em formato que não dá para conferir. A explicação passou a seguir estas regras:
+
+- **O modelo não escreve algarismos.** Cada número, data ou valor em R$ do texto de um fato ganha um marcador (`{F3.v1}` é o primeiro do F3), e o código troca o marcador pelo trecho exato do fato, já com o multiplicador ("R$ 50 mil"). Algarismo digitado pelo modelo reprova a frase, e o número da tela é sempre o do fato. Os códigos (CT-001, TI-IMOVEL, V04) continuam escritos e conferidos contra os fatos.
+- **O marcador é tipado pelo fato** (decisão do Maestro na revisão do Coruja, #197):
+  - grandeza ou unidade colada ao marcador (mil, milhão, bilhão, R$, %, reais, sinal) reprova, porque quem formata o valor é só o código;
+  - ano só logo depois de uma pista temporal, numa lista POSITIVA e fechada: em, de, no, do, ano, ano-calendário, exercício, até, desde, entre e "a partir de";
+  - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário".
+- **A grandeza continua conferida em código**, para o valor não trocar de sentido dentro do fato ("6 itens em 5 dossiês" nunca vira "5 itens"):
+  - quando há palavra de grandeza dos dois lados, ela tem de ser a mesma, com singular e plural valendo igual;
+  - vale também uma palavra de conteúdo logo antes do número ("Seção 1"), nunca preposição nem verbo;
+  - ordinal diz a própria grandeza;
+  - sem palavra de grandeza na frase, o número só passa se o fato tem um único número daquele tipo.
+- **Código e número de um mesmo trecho são do mesmo fato.** Só o `;` separa trechos; os parênteses ficam dentro do trecho. Assim, o número de uma linha nunca vai para o código de outra, nem por "TI-IMOVEL ({F3.v1} itens)". Na dúvida, a frase sai.
+- **Muitos fatos (mais de 5):** a prosa explica o conjunto (o total, quando um fato o traz, o agrupamento e alguns destaques), em até 4 frases, nunca item por item.
+- **Orçamento de saída** proporcional aos fatos (400 + 25 por fato, teto de 900), com a geração sem raciocínio (`reasoning_effort = none`). O raciocínio consumia o limite e cortava o JSON.
+- **JSON cortado** (`LLMTruncatedError`, um `LLMSchemaError`) é omissão NÃO passageira: a resposta só com os fatos vai ao cache sem marca e não conta para o disjuntor, porque o provedor está no ar.
+
 ### 7. Cache e memória
 
 - **Cache de resposta (Redis):** chave = hash da pergunta autônoma normalizada (minúsculas, sem acentos, espaços colapsados, sem pontuação final) + `versao_carga` + versões dos prompts + versão do agente. Trocar a carga ou um prompt invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram no cache; abstenções não entram. TTL configurável.
