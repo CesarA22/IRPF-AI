@@ -43,7 +43,6 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from urllib.parse import unquote, unquote_plus
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -207,20 +206,77 @@ def _rotulo(todos: int, fora: int, tem_rotulo: bool) -> str | None:
     return CPF if tamanho == 11 else CNPJ if tamanho == 14 else NUMERO
 
 
-def _trocar(texto: str, trechos: list[tuple[int, int, str]]) -> str:
-    """Troca cada trecho [início, fim) do original pelo rótulo; sobrepostos viram um só."""
-    unidos: list[tuple[int, int, str]] = []
-    for inicio, fim, rotulo in sorted(trechos):
-        if unidos and inicio < unidos[-1][1]:
-            anterior = unidos[-1]
-            unidos[-1] = (anterior[0], max(anterior[1], fim), anterior[2])
+Faixa = tuple[int, int, str]  # [início, fim) no texto e o rótulo que entra no lugar
+
+
+def _unidas(faixas: list[Faixa]) -> list[Faixa]:
+    """As faixas em ordem, as sobrepostas unidas numa só, com o rótulo da mais larga (a etapa
+    que engoliu a anterior: o pseudônimo ligado ao ano vira [número], e não [CPF])."""
+    unidas: list[Faixa] = []
+    larguras: list[int] = []
+    for inicio, fim, rotulo in sorted(faixas):
+        if inicio >= fim:
             continue
-        unidos.append((inicio, fim, rotulo))
+        if unidas and inicio < unidas[-1][1]:
+            anterior = unidas[-1]
+            melhor = rotulo if fim - inicio > larguras[-1] else anterior[2]
+            larguras[-1] = max(larguras[-1], fim - inicio)
+            unidas[-1] = (anterior[0], max(anterior[1], fim), melhor)
+            continue
+        unidas.append((inicio, fim, rotulo))
+        larguras.append(fim - inicio)
+    return unidas
+
+
+def aplicar(texto: str, faixas: list[Faixa]) -> str:
+    """Troca cada faixa do texto pelo seu rótulo; as sobrepostas viram uma só."""
     partes, ate = [], 0
-    for inicio, fim, rotulo in unidos:
+    for inicio, fim, rotulo in _unidas(faixas):
         partes += [texto[ate:inicio], rotulo]
         ate = fim
     return "".join(partes) + texto[ate:]
+
+
+_trocar = aplicar
+
+
+@dataclass
+class Trilha:
+    """Um texto mascarado em etapas: cada etapa acha faixas no texto ATUAL (já com os rótulos
+    das anteriores), e a trilha as devolve no texto INICIAL (o rótulo herda a origem do trecho
+    que trocou: "[CPF] 1987" vira uma faixa do pseudônimo ao ano)."""
+
+    texto: str
+    inicio: list[int]
+    fim: list[int]
+    faixas: list[Faixa] = field(default_factory=list)
+
+    @classmethod
+    def de(cls, texto: str) -> Trilha:
+        return cls(texto, list(range(len(texto))), list(range(1, len(texto) + 1)))
+
+    def trocar(self, faixas: list[Faixa]) -> None:
+        unidas = _unidas(faixas)
+        if not unidas:
+            return
+        texto: list[str] = []
+        inicio: list[int] = []
+        fim: list[int] = []
+        ate = 0
+        for i, f, rotulo in unidas:
+            texto.append(self.texto[ate:i])
+            inicio += self.inicio[ate:i]
+            fim += self.fim[ate:i]
+            de, ate_original = self.inicio[i], self.fim[f - 1]
+            self.faixas.append((de, ate_original, rotulo))
+            texto.append(rotulo)
+            inicio += [de] * len(rotulo)
+            fim += [ate_original] * len(rotulo)
+            ate = f
+        texto.append(self.texto[ate:])
+        inicio += self.inicio[ate:]
+        fim += self.fim[ate:]
+        self.texto, self.inicio, self.fim = "".join(texto), inicio, fim
 
 
 def _pode_ter_pseudonimo(texto: str) -> bool:
@@ -230,72 +286,153 @@ def _pode_ter_pseudonimo(texto: str) -> bool:
     return "cpf" in letras
 
 
-def mascarar_pseudonimo(texto: str) -> str:
-    """`<cpf:hex>` e `cpf:hex` viram [CPF], com a formatação e os invisíveis do meio ignorados.
-    Vem antes dos números: o pseudônimo trocado vale por rótulo ("[CPF] 1987" vira [número])."""
+def trechos_pseudonimo(texto: str) -> list[Faixa]:
+    """`<cpf:hex>` e `cpf:hex`, com a formatação e os invisíveis do meio ignorados: [CPF]."""
     if not _pode_ter_pseudonimo(texto):
-        return texto
+        return []
     p = _ler(texto)
     limpo = [(k, c.lower()) for k, c in enumerate(p.chars) if c not in _FORMATACAO]
     junto = "".join(c for _, c in limpo)
-    trechos = [
+    return [
         (p.origem[limpo[m.start()][0]][0], p.origem[limpo[m.end() - 1][0]][1], CPF)
         for m in _PSEUDONIMO.finditer(junto)
     ]
-    return _trocar(texto, trechos)
 
 
-def mascarar_numeros(texto: str) -> str:
-    """Toda sequência máxima de 11+ algarismos, ou de algarismo ligado a rótulo, vira rótulo. O
-    trecho vai da primeira à última parte (a marca antes da primeira fica)."""
+def trechos_numeros(texto: str) -> list[Faixa]:
+    """Toda sequência máxima de 11+ algarismos, ou de algarismo ligado a rótulo. O trecho vai da
+    primeira à última parte (a marca antes da primeira fica)."""
     compativel = unicodedata.normalize("NFKC", texto)
     if sum(c.isdigit() for c in compativel) < 11 and "[" not in compativel:
-        return texto  # atalho exato: sem 11 algarismos nem rótulo possível, nada a trocar
+        return []  # atalho exato: sem 11 algarismos nem rótulo possível, nada a trocar
     p = _ler(texto)
     lido = "".join(p.chars)
-    trechos = [
+    return [
         (p.origem[a][0], p.origem[b - 1][1], rotulo)
         for a, b, todos, fora, tem_rotulo in _sequencias(lido)
         if (rotulo := _rotulo(todos, fora, tem_rotulo)) is not None
     ]
-    return _trocar(texto, trechos)
 
 
-def tem_numero_proibido(texto: str) -> bool:
-    return mascarar_numeros(mascarar_pseudonimo(texto)) != texto
+def mascarar_pseudonimo(texto: str) -> str:
+    """O pseudônimo vira [CPF]. Vem antes dos números: o pseudônimo trocado vale por rótulo
+    ("[CPF] 1987" vira [número])."""
+    return aplicar(texto, trechos_pseudonimo(texto))
+
+
+def mascarar_numeros(texto: str) -> str:
+    return aplicar(texto, trechos_numeros(texto))
+
+
+def faixas_numeros(texto: str) -> list[Faixa]:
+    """As faixas do pseudônimo e depois dos números, no texto dado."""
+    trilha = Trilha.de(texto)
+    trilha.trocar(trechos_pseudonimo(trilha.texto))
+    trilha.trocar(trechos_numeros(trilha.texto))
+    return trilha.faixas
+
+
+# ---------------------------------------------------------------- as duas formas do texto
+
+Origem = list[tuple[int, int]]
+_ENTIDADE_HTML = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_HEX = frozenset("0123456789abcdefABCDEF")
+
+
+def _invisivel(c: str) -> bool:
+    return c not in "\n\t" and (c in _INVISIVEIS or unicodedata.category(c) in ("Cc", "Cf"))
+
+
+def _forma_limpa(texto: str) -> tuple[str, Origem]:
+    """A forma original, sem invisíveis nem caracteres de controle (o nome partido por um
+    U+200B volta a ser o nome), com a origem de cada caractere."""
+    chars, origem = [], []
+    for i, c in enumerate(texto):
+        if not _invisivel(c):
+            chars.append(c)
+            origem.append((i, i + 1))
+    return "".join(chars), origem
+
+
+def _forma_decodificada(texto: str) -> tuple[str, Origem]:
+    """A forma decodificada: percent-encoding (ASCII) e entidades, em camadas até não mudar
+    (no máximo 3), sem invisíveis, com a origem de cada caractere no texto dado."""
+    chars, origem = _forma_limpa(texto)
+    atual, mapa = chars, origem
+    for _ in range(3):
+        novo: list[str] = []
+        novo_mapa: Origem = []
+        mudou = False
+        i = 0
+        while i < len(atual):
+            c = atual[i]
+            if c == "%" and i + 2 < len(atual) and atual[i + 1] in _HEX and atual[i + 2] in _HEX:
+                byte = int(atual[i + 1 : i + 3], 16)
+                if byte < 0x80:
+                    decodificado = chr(byte)
+                    if not _invisivel(decodificado):
+                        novo.append(decodificado)
+                        novo_mapa.append((mapa[i][0], mapa[i + 2][1]))
+                    mudou = True
+                    i += 3
+                    continue
+            if c == "&" and (m := _ENTIDADE_HTML.match(atual, i)):
+                decodificado = html.unescape(m.group(0))
+                if decodificado != m.group(0):
+                    span = (mapa[i][0], mapa[m.end() - 1][1])
+                    for d in decodificado:
+                        if not _invisivel(d):
+                            novo.append(d)
+                            novo_mapa.append(span)
+                    mudou = True
+                    i = m.end()
+                    continue
+            novo.append(c)
+            novo_mapa.append(mapa[i])
+            i += 1
+        atual, mapa = "".join(novo), novo_mapa
+        if not mudou:
+            break
+    return atual, mapa
+
+
+def faixas_nas_duas_formas(texto: str, faixas: Callable[[str], list[Faixa]]) -> list[Faixa]:
+    """As faixas proibidas do texto, achadas na forma original (sem invisíveis) E na
+    decodificada, levadas para os deslocamentos do texto dado: a máscara cobre a UNIÃO (o "%"
+    literal antes do DV não salva os algarismos em nenhuma das formas; decisão do Maestro)."""
+    saida: list[Faixa] = []
+    limpa = _forma_limpa(texto)
+    decodificada = _forma_decodificada(texto)
+    formas = [limpa] if decodificada[0] == limpa[0] else [limpa, decodificada]
+    for forma, origem in formas:
+        for inicio, fim, rotulo in faixas(forma):
+            if inicio < fim:
+                saida.append((origem[inicio][0], origem[fim - 1][1], rotulo))
+    return saida
 
 
 def blindar_simples(texto: str) -> str:
-    """Ref e label: só o pseudônimo e os números (o resto do texto não muda)."""
-    return mascarar_numeros(mascarar_pseudonimo(texto))
-
-
-def _decodificar(texto: str, *, mais: bool = True) -> str:
-    """O texto como fica decodificado: percent-encoding em camadas, o "+" da query (com
-    `mais`) e as entidades, até não mudar mais (no máximo 3 voltas)."""
-    for _ in range(3):
-        sem_percent = unquote_plus(texto) if mais else unquote(texto)
-        decodificado = html.unescape(sem_percent)
-        if decodificado == texto:
+    """Ref e label: só o pseudônimo e os números, nas duas formas, até ficar estável."""
+    for _ in range(8):
+        anterior, texto = texto, aplicar(texto, faixas_nas_duas_formas(texto, faixas_numeros))
+        if texto == anterior:
             break
-        texto = decodificado
     return texto
 
 
-def _limpo(texto: str) -> str:
-    """O texto sem o que não se vê: NFC, sem invisíveis e sem caracteres de controle (o nome
-    partido por um U+200B volta a ser o nome)."""
-    texto = unicodedata.normalize("NFC", texto)
-    return "".join(
-        c
-        for c in texto
-        if c in "\n\t" or (c not in _INVISIVEIS and unicodedata.category(c) not in ("Cc", "Cf"))
-    )
+def tem_numero_proibido(texto: str) -> bool:
+    return bool(faixas_nas_duas_formas(texto, faixas_numeros))
 
 
-# URL escrita como link ou como texto, codificada ou não: no bloco gerado de novo, sai inteira.
-_URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.\-]{1,20}://|\bwww\.)[^\s<>\"'\]\)]+")
+# URL delimitada no texto ORIGINAL, antes de qualquer decodificação: o esquema (também
+# codificado, "https%3A%2F%2F") ou "www.", até o espaço real, "<", ">" ou o fim. No bloco gerado
+# de novo, o trecho original inteiro vira [link] (nada de "%20" decodificado abrindo a URL).
+_URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.\-]{1,20}(?::|%3a)(?://|%2f%2f)|\bwww\.)[^\s<>]*")
 LINK = "[link]"
+
+
+def trechos_url(texto: str) -> list[Faixa]:
+    return [(m.start(), m.end(), LINK) for m in _URL.finditer(texto)]
 
 
 # ---------------------------------------------------------------- markdown por bloco
@@ -507,44 +644,48 @@ def _em_branco(linha: str) -> bool:
     return not linha[len(_container(linha)) :].strip()
 
 
-def _lido(texto: str) -> str:
-    """A vista (a) lida: decodificada (sem o "+" da query), sem invisíveis, um espaço só."""
-    return _ESPACOS.sub(" ", _limpo(_decodificar(texto, mais=False)).replace("\n", " ")).strip()
+def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
+    """O texto plano do bloco gerado de novo: a URL delimitada no original vira [link] inteira, e
+    as faixas proibidas das duas formas (original e decodificada) saem, tudo pela união; um
+    espaço só."""
+    # A URL e as faixas das duas formas sobre o MESMO texto, aplicadas juntas: o número que
+    # começa dentro da URL e continua depois do espaço sai inteiro (a URL não o parte).
+    plano = texto
+    for _ in range(8):  # até ficar estável: o rótulo novo pode se ligar a algarismo ao lado
+        anterior = plano
+        plano = aplicar(plano, trechos_url(plano) + faixas_nas_duas_formas(plano, faixas))
+        plano = _ESPACOS.sub(" ", plano.replace("\n", " ")).strip()
+        if plano == anterior:
+            break
+    return plano
 
 
-def _texto_plano(texto: str) -> str:
-    """O texto do bloco gerado de novo, antes da máscara: decodificado, sem invisíveis, com toda
-    URL trocada por [link], inteira (decisão do Maestro para os bloqueantes do #210)."""
-    sem_url = _URL.sub(LINK, _limpo(_decodificar(texto, mais=False)))
-    return _ESPACOS.sub(" ", sem_url.replace("\n", " ")).strip()
-
-
-def por_bloco(texto: str, mascarar: Callable[[str], str]) -> str:
+def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
-    mascarado e escapado. `mascarar` é a máscara do texto plano (número, pseudônimo, contato,
-    nome). Repete a passada até a saída ficar estável: partir uma lista muda o número que o
-    navegador escreve nos itens seguintes, e a passada seguinte o confere."""
+    mascarado e escapado. `faixas` acha as faixas proibidas de um texto plano (número,
+    pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
+    muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
-    for _ in range(4):
-        saida = _uma_passada(texto, mascarar)
+    for _ in range(8):
+        saida = _uma_passada(texto, faixas)
         if saida == texto:
             break
         texto = saida
     return texto
 
 
-def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
+def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
-    def proibido(trecho: str) -> bool:
-        return mascarar(trecho) != trecho
+    def proibido(trecho: str) -> bool:  # nas duas formas: a original e a decodificada
+        return bool(faixas_nas_duas_formas(trecho, faixas))
 
-    def fonte_proibida(trecho: str) -> bool:  # a vista (b): decodificada, sem invisíveis
-        return proibido(_limpo(_decodificar(trecho)))
+    def plano(trecho: str) -> str:
+        return _plano(trecho, faixas)
 
     blocos = list(_blocos(tokens, linhas))
-    marcados: list[tuple[_Bloco, str, bool]] = []  # (bloco, plano, perde a numeração)
+    marcados: list[tuple[_Bloco, str]] = []  # (bloco, texto plano gerado de novo)
     tabelas_marcadas: set[int] = set()
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
@@ -552,28 +693,30 @@ def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
         marcado = (
-            proibido(_lido(bloco.renderizado + bloco.visivel))  # a vista (a)
-            or fonte_proibida(bloco.fonte)  # a vista (b), com o número escrito
-            or any(fonte_proibida(a) for a in bloco.atributos)
+            proibido(bloco.renderizado + bloco.visivel)  # a vista (a)
+            or proibido(bloco.fonte)  # a vista (b), com o número escrito
+            or any(proibido(a) for a in bloco.atributos)
         )
         if not marcado:
             continue
         if bloco.tipo == "celula" and bloco.tabela is not None:
             tabelas_marcadas.add(bloco.tabela)
             continue
-        proprio = _texto_plano(bloco.visivel)
-        plano, perde = mascarar(proprio), False
+        gerado = plano(bloco.visivel)
         numeros = [p for p in dict.fromkeys((bloco.renderizado, bloco.escrito)) if p]
         if numeros:
             # O número do item (o renderizado e o escrito) entra no texto como algarismo. Se
             # algum completa o número longo, sai junto e a lista perde a numeração.
-            junto = [p for p in numeros if mascarar(_lido(p + proprio)) != _lido(p + plano)]
-            if junto:
-                plano, perde = mascarar(_lido(junto[0] + proprio)), True
+            juntos = [
+                n for n in numeros
+                if plano(n + bloco.visivel) != _ESPACOS.sub(" ", n + gerado).strip()
+            ]  # fmt: skip
+            if juntos:
+                gerado = plano(juntos[0] + bloco.visivel)
                 listas_sem_numero |= set(bloco.listas)
             else:
-                plano = _lido(bloco.renderizado + plano)
-        marcados.append((bloco, plano, perde))
+                gerado = plano(bloco.renderizado + gerado)
+        marcados.append((bloco, gerado))
 
     # A célula excedente de uma tabela legada (o parser a descarta, mas ela fica no JSON):
     # proibida, a tabela é gerada de novo; inofensiva, a linha é refeita sem ela.
@@ -582,7 +725,7 @@ def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
         cruas = _celulas_cruas(linhas[indice])
         if len(cruas) > len(celulas):
             tabela = celulas[0].tabela
-            if tabela is not None and any(fonte_proibida(c) for c in cruas[len(celulas) :]):
+            if tabela is not None and any(proibido(c) for c in cruas[len(celulas) :]):
                 tabelas_marcadas.add(tabela)
             excedentes[indice] = len(celulas)
 
@@ -603,14 +746,14 @@ def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
         for j in range(inicio + 1, fim):
             novas[j] = None
 
-    for bloco, plano, _perde in marcados:
-        gerar(bloco.linhas[0], bloco.linhas[1], [plano])
+    for bloco, gerado in marcados:
+        gerar(bloco.linhas[0], bloco.linhas[1], [gerado])
     for indice_tabela in tabelas_marcadas:
-        mapa = tokens[indice_tabela].map if 0 <= indice_tabela < len(tokens) else None
+        mapa = tokens[indice_tabela].map
         if mapa is None:
             continue
         celulas = [b for b in blocos if b.tabela == indice_tabela]
-        gerar(mapa[0], mapa[1], [mascarar(_texto_plano(b.visivel)) for b in celulas])
+        gerar(mapa[0], mapa[1], [plano(b.visivel) for b in celulas])
     for indice, quantas in excedentes.items():
         if indice not in novas:
             cruas = _celulas_cruas(base[indice])[:quantas]
@@ -621,15 +764,15 @@ def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
         j for t in tokens if t.type in ("table_open", "hr") and t.map for j in range(*t.map)
     }
     # Linhas seguidas sem bloco (definição de referência, inclusive em várias linhas; nota de
-    # rodapé do GFM; conteúdo que o parser descartou): a vista (b) do grupo inteiro; com algo
-    # proibido, o grupo sai inteiro (cada linha vira linha em branco do container).
+    # rodapé do GFM; conteúdo que o parser descartou): o grupo inteiro nas duas formas; com
+    # algo proibido, o grupo sai inteiro (cada linha vira linha em branco do container).
     grupo: list[int] = []
     for j in [*range(len(base)), len(base)]:
         solta = j < len(base) and j not in novas and j not in cobertas and base[j].strip() != ""
         if solta:
             grupo.append(j)
             continue
-        if grupo and fonte_proibida("\n".join(base[g].strip() for g in grupo)):
+        if grupo and proibido("\n".join(base[g].strip() for g in grupo)):
             for g in grupo:
                 novas[g] = _container(base[g]).rstrip() + "\n"
         grupo = []
@@ -643,10 +786,18 @@ __all__ = [
     "CPF",
     "LINK",
     "NUMERO",
+    "Faixa",
+    "Trilha",
+    "aplicar",
     "blindar_simples",
     "escapar",
+    "faixas_nas_duas_formas",
+    "faixas_numeros",
     "mascarar_numeros",
     "mascarar_pseudonimo",
     "por_bloco",
     "tem_numero_proibido",
+    "trechos_numeros",
+    "trechos_pseudonimo",
+    "trechos_url",
 ]

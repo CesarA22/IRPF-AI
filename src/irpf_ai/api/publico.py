@@ -26,7 +26,7 @@ snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam
 import bisect
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from pathlib import Path
@@ -37,12 +37,16 @@ import yaml
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
 from irpf_ai.api.blindagem import (
     CNPJ,
+    Faixa,
+    Trilha,
+    aplicar,
     blindar_simples,
-    mascarar_numeros,
-    mascarar_pseudonimo,
+    faixas_nas_duas_formas,
     por_bloco,
+    trechos_numeros,
+    trechos_pseudonimo,
 )
-from irpf_ai.core.security import CNPJ_MASK, CPF_MASK, mascarar_pii, parece_documento
+from irpf_ai.core.security import trechos_cnpj_alfanumerico
 
 PERGUNTA_OMITIDA = "(pergunta omitida no link público)"
 CPF_PUBLICO = "[CPF]"
@@ -472,6 +476,7 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
 
 
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
+NOME, TELEFONE = "[nome]", "[telefone]"
 
 
 # Marcadores que o próprio retrato escreve: a palavra dentro deles não é texto do usuário.
@@ -482,6 +487,14 @@ _MARCADOR_DE_NOME = "[nome]"
 
 
 def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
+    """O texto com as faixas de nome trocadas por [nome] e os [nome] seguidos juntos (#183)."""
+    saida = aplicar(
+        texto, [(i, f, NOME) for i, f in _trechos_de_nome(texto, ecos, so_ecos=so_ecos)]
+    )
+    return _NOMES_SEGUIDOS.sub(NOME, saida)
+
+
+def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[tuple[int, int]]:
     """Troca por [nome] o que pode ser nome. Na dúvida, mascara.
 
     Regra do retrato público (rodada dirigida do #194, decisão do Maestro, ADR 0013):
@@ -571,18 +584,13 @@ def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
                 if not sai[k] and vizinha and maiuscula(k):
                     sai[k] = mudou = True
 
-    partes: list[str] = []
-    fim = 0
+    trechos: list[tuple[int, int]] = []
     for k, (m, _) in enumerate(palavras):
         if sai[k]:
-            elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
-            # A elisão sai como estava no texto (o apóstrofo original), não na forma canônica.
-            antes = texto[m.start() : m.start() + elisao.end()] if elisao else ""
-            partes += [texto[fim : m.start()], antes, "[nome]"]
-            fim = m.end()
-    # As partes seguidas de um nome (separadas só por espaço) viram um token só (#183): é
-    # depois da máscara, e só junta tokens; nenhuma parte volta a aparecer.
-    return _NOMES_SEGUIDOS.sub("[nome]", "".join(partes) + texto[fim:])
+            # A elisão fica como estava no texto ("d'Ávila" vira "d'[nome]").
+            elisao = _ELISAO.match(m.group(0))
+            trechos.append((m.start() + (elisao.end() if elisao else 0), m.end()))
+    return trechos
 
 
 def _numero_de_contato(m: re.Match[str]) -> str:
@@ -631,27 +639,56 @@ def texto_do_sistema(
     # Os ids pessoais acima são trocas ATÔMICAS de um token inteiro, antes do markdown ser
     # lido; o resto da máscara só vê o texto visível (do bloco ou do campo de texto plano).
 
-    def mascarar(visivel: str) -> str:
-        return _texto_plano_mascarado(visivel, ecos, so_ecos=so_ecos)
+    if markdown:
+        return por_bloco(saida, _faixas(ecos, so_ecos))
+    return _texto_plano_mascarado(saida, ecos, so_ecos=so_ecos)
 
-    return por_bloco(saida, mascarar) if markdown else mascarar(saida)
+
+@lru_cache(maxsize=4096)
+def _faixas_do_texto_plano(texto: str, ecos: _Ecos, so_ecos: bool) -> tuple[Faixa, ...]:
+    """As faixas proibidas de um texto como a pessoa o lê (o bloco do markdown ou o campo de
+    texto plano), em etapas sobre o texto já mascarado e levadas ao texto dado (`Trilha`): o
+    pseudônimo; o e-mail antes do número (o número dentro dele deixaria o domínio); o número
+    como UNIDADE antes do CNPJ alfanumérico e do telefone, cujos regex partiriam a sequência
+    máxima (decisão do Maestro: telefone com DDD vira [CPF], aceito); o nome; os [nome] seguidos
+    viram um só (#183)."""
+    trilha = Trilha.de(texto)
+    trilha.trocar(trechos_pseudonimo(trilha.texto))
+    trilha.trocar([(m.start(), m.end(), "[e-mail]") for m in _EMAIL.finditer(trilha.texto)])
+    trilha.trocar(trechos_numeros(trilha.texto))
+    trilha.trocar([(i, f, CNPJ) for i, f in trechos_cnpj_alfanumerico(trilha.texto)])
+    trilha.trocar([(m.start(), m.end(), TELEFONE) for m in _TELEFONE.finditer(trilha.texto)])
+    trilha.trocar([
+        (m.start(), m.end(), TELEFONE) for m in _TELEFONE_LOCAL.finditer(trilha.texto)
+        if _telefone_local(m) != m.group(0)
+    ])  # fmt: skip
+    trilha.trocar([
+        (m.start(2), m.end(2), TELEFONE) for m in _CONTATO_COM_NUMERO.finditer(trilha.texto)
+        if _numero_de_contato(m) != m.group(0)
+    ])  # fmt: skip
+    nomes = _trechos_de_nome(trilha.texto, ecos, so_ecos=so_ecos)
+    trilha.trocar([(i, f, NOME) for i, f in nomes])
+    trilha.trocar([(m.start(), m.end(), NOME) for m in _NOMES_SEGUIDOS.finditer(trilha.texto)])
+    return tuple(trilha.faixas)
 
 
 @lru_cache(maxsize=4096)
 def _texto_plano_mascarado(texto: str, ecos: _Ecos, *, so_ecos: bool) -> str:
-    """A máscara de um texto como a pessoa o lê (o bloco do markdown ou o campo de texto
-    plano). O e-mail antes do número (o número dentro dele deixaria o domínio); o número como
-    UNIDADE antes do CPF e do CNPJ alfanumérico e do telefone, cujos regex partiriam a
-    sequência máxima (decisão do Maestro: telefone com DDD vira [CPF], aceito)."""
-    saida = mascarar_pseudonimo(texto)
-    saida = _EMAIL.sub("[e-mail]", saida)
-    saida = mascarar_numeros(saida)
-    if parece_documento(saida):  # o CNPJ alfanumérico (o numérico já saiu)
-        saida = mascarar_pii(saida).replace(CPF_MASK, CPF_PUBLICO).replace(CNPJ_MASK, CNPJ)
-    saida = _TELEFONE.sub("[telefone]", saida)
-    saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
-    saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    return _sem_ecos(saida, ecos, so_ecos=so_ecos)
+    """A máscara de um campo de texto plano: as faixas das duas formas (a original e a
+    decodificada) saem pela união, nos deslocamentos do texto (rodada dirigida do #210)."""
+    faixas = _faixas(ecos, so_ecos)
+    for _ in range(8):  # até ficar estável: o rótulo novo pode se ligar a algarismo ao lado
+        anterior, texto = texto, aplicar(texto, faixas_nas_duas_formas(texto, faixas))
+        if texto == anterior:
+            break
+    return texto
+
+
+def _faixas(ecos: _Ecos, so_ecos: bool) -> Callable[[str], list[Faixa]]:
+    def faixas(texto: str) -> list[Faixa]:
+        return list(_faixas_do_texto_plano(texto, ecos, so_ecos))
+
+    return faixas
 
 
 def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:

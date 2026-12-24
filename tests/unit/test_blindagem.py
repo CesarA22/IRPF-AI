@@ -25,8 +25,8 @@ from markdown_it import MarkdownIt
 from irpf_ai.api.blindagem import (
     blindar_simples,
     escapar,
+    faixas_numeros,
     mascarar_numeros,
-    mascarar_pseudonimo,
     por_bloco,
 )
 from irpf_ai.api.publico import retrato_vigente, snapshot_publico
@@ -120,12 +120,13 @@ def _como_se_ve(markdown: str) -> tuple[str, list[str]]:
 
 
 def _so_numeros(texto: str) -> str:
-    return mascarar_numeros(mascarar_pseudonimo(texto))
+    """A regra das fixtures num texto plano: número e pseudônimo, nas duas formas."""
+    return blindar_simples(texto)
 
 
 def _blindado(markdown: str) -> str:
     """A regra das fixtures: só número e pseudônimo, por bloco."""
-    return por_bloco(markdown, _so_numeros)
+    return por_bloco(markdown, faixas_numeros)
 
 
 def _inteiros(caso: dict[str, Any]) -> list[str]:
