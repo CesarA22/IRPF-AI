@@ -352,3 +352,37 @@ async def test_nenhum_alvo_em_duas_regras_nos_sint_ct(leitor: GraphClient) -> No
         if r := alvos_repetidos(achados):
             repetidos[dossie] = r
     assert repetidos == {}
+
+
+# ------------------------------------------------------------------------------- V14
+
+GABARITO_SINT = yaml.safe_load(
+    Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8")
+)
+
+
+async def test_v14_aponta_o_caso_do_gabarito_e_nenhum_controle(leitor: GraphClient) -> None:
+    """O lucro de R$ 720 mil da Beta num mês, sem retenção nem ata (CT-006), é o único achado
+    da V14, pendente. Os controles do gabarito (R$ 50 mil exatos, duas empresas que só somadas
+    passam do limite, acima do limite com ata) e os dividendos pequenos sem mês não apontam."""
+    from irpf_ai.checks.verificador.regras.v14 import V14
+
+    esperado = {(s["dossie"], s["alvo"]) for s in GABARITO_SINT["supressoes"]
+                if s["verificacao"] == "V14"}  # fmt: skip
+    controles = {(c["dossie"], c["alvo"]) for c in GABARITO_SINT["controles"]
+                 if c["verificacao"] == "V14"}  # fmt: skip
+    assert len(esperado) == 1
+    assert len(controles) == 3
+
+    achados: dict[tuple[str, str], Any] = {}
+    for d in DOSSIES:
+        for a in await V14().avaliar(leitor, d):
+            assert (d, a.alvo) not in achados, "um achado por alvo"
+            achados[(d, a.alvo)] = a
+
+    assert set(achados) == esperado
+    assert not set(achados) & controles
+    for a in achados.values():
+        assert a.situacao == "pendente"
+        assert "TipoDocumento:TD-ATA-APROVACAO-LUCROS" in a.refs
+        assert any(r.startswith("Documento:") for r in a.documentos)  # o informe
