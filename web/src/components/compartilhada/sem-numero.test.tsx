@@ -147,6 +147,15 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
     ]) {
       expect(ids).toContain(pedido);
     }
+    // O e2e procura cada trecho escondido na página INTEIRA, que mostra todos os casos juntos: o
+    // que um caso esconde não pode estar no que outro mostra, nem na emenda entre dois blocos.
+    const pagina = junto(CASOS.map((caso) => caso.blocos.join(" ")).join(" "));
+    for (const caso of CASOS) {
+      for (const dado of caso.esconde) {
+        expect(junto(dado), `${caso.id}: "${dado}" fora da forma reduzida`).toBe(dado);
+        expect(pagina.includes(dado), `${caso.id}: "${dado}" está no que outro caso mostra`).toBe(false);
+      }
+    }
     for (const caso of CASOS) {
       // Quem esconde algo diz o quê, e quem fica não esconde nada. No grupo do rótulo que já
       // chega posto, o que se confere é o texto exato.
