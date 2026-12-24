@@ -10,6 +10,7 @@ dependencies = [
     "fastapi>=0.168.4",
     "gradio>=5",
     "httpx>=0.29.0",
+    "markdown-it-py>=4.4.0",
     "neo4j>=6.4.1",
     "openai>=3.74.1",
     "pydantic-settings>=2.16.4",

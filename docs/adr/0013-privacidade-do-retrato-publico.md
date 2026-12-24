@@ -39,9 +39,27 @@
    - As perguntas da conversa, inclusive as de turnos fora do retrato (em erro, ou feitas depois do link), servem só como **fonte de ecos**, nunca como conteúdo.
    - No retrato que a máscara vigente monta, a leitura não muda nada (os testes do retrato conferem isso em todos os casos).
 
+6. **Número e pseudônimo por BLOCO visível** (#193; decisões do Maestro na rodada dirigida e na rodada 4 do #186, iguais na API e no web).
+   - **Onde vale:** só o conteúdo da resposta do assistente é markdown. Título, pergunta, texto, ref e label das citações são texto plano, e o web os mostra como vieram.
+   - **Unidade:** o bloco visível (parágrafo, título, item de lista, célula, bloco de código), lido pelo markdown-it-py no servidor.
+     - O texto visível atravessa os nós inline (negrito, itálico, riscado, código, link, entidade decodificada, escape resolvido).
+     - O item numerado começa pelo número que o navegador escreve ("529. ...").
+     - Os atributos (endereço e título de link e de imagem, info do bloco de código) também são conferidos.
+   - **Troca do bloco:** o bloco com algo proibido (número longo, pseudônimo, contato, nome ecoado) vira, INTEIRO, o seu texto plano mascarado.
+     - O escape é conferido relendo o resultado.
+     - O item numerado sai da lista, para o número não voltar.
+     - Nenhuma substituição parcial no markdown cru; só a troca atômica dos ids pessoais por apelido vem antes.
+   - **Números:** a unidade é a sequência MÁXIMA de algarismos, com até 3 separadores entre um e o seguinte.
+     - Separador é qualquer caractere que não seja letra, algarismo nem vírgula; cada sequência de espaços conta como um.
+     - A marca de HTML escrita como texto e a entidade são transparentes, e os algarismos de dentro delas não contam.
+     - 11 algarismos viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais `[número]`; o dígito verificador não importa.
+     - O rótulo já trocado vale por algarismo: ligado a algarismo, vira `[número]`.
+   - **Fixtures:** as mesmas nos dois lados, em `data/seed/privacidade/retrato_publico_casos.json`.
+
 ## Consequências
 
 - Na dúvida, mascara: o retrato público pode mostrar mais `[nome]` do que o necessário, inclusive em termo fiscal e em link antigo relido.
 - Isso vale **só no retrato público**. O chat privado continua mostrando o texto como é.
 - Um código novo no seed exige atualizar `codigos_do_dominio`, e o teste de sincronia barra o esquecimento no CI. Um código do seed privado não está na lista e é conferido como palavra.
-- A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição.
+- A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição. Medido: de 16 a 55 ms na primeira leitura de 5 a 20 turnos, com cache das máscaras de texto.
+- Falsos positivos aceitos, só no retrato público: telefone com DDD vira `[CPF]`; anos seguidos sem vírgula ("2021 2022 2023") e período com hífen viram `[número]`; o bloco mascarado perde a formatação.
