@@ -234,3 +234,98 @@ async def test_inconclusivo_da_v01_cita_o_informe_em_revisao(leitor: GraphClient
     )
     assert r["ref"] in achado.documentos
     assert achado.motivo
+
+
+# ------------------------------------------------------------------------------- V05
+
+SUPRESSOES = yaml.safe_load(Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8"))[
+    "supressoes"
+]
+
+
+async def test_v05_aponta_o_ganho_sem_apuracao_do_gabarito_e_nada_mais(leitor: GraphClient) -> None:
+    """As duas supressões da V05 no gabarito (GCAP e DARF do ganho do terreno) são do mesmo alvo
+    e viram UM achado, pendente, com os dois tipos. O DARF 6015 com nota de corretagem, as
+    linhas 6015 da relação do e-CAC e os comprovantes da V10 (0190/0246) não são apontados."""
+    from irpf_ai.checks.verificador.regras.v05 import V05
+
+    v05 = [s for s in SUPRESSOES if s["verificacao"] == "V05"]
+    esperado: dict[tuple[str, str], set[str]] = {}
+    for s in v05:
+        esperado.setdefault((s["dossie"], s["alvo"]), set()).add(
+            f"TipoDocumento:{s['documento_tipo']}"
+        )
+    assert len(v05) == 2  # o gabarito tem as duas supressões...
+    assert len(esperado) == 1  # ... no mesmo alvo
+
+    achados: dict[tuple[str, str], Any] = {}
+    for d in DOSSIES:
+        for a in await V05().avaliar(leitor, d):
+            assert (d, a.alvo) not in achados, "um achado por alvo"
+            achados[(d, a.alvo)] = a
+
+    assert set(achados) == set(esperado)
+    for chave, a in achados.items():
+        assert (a.situacao, set(a.refs)) == ("pendente", esperado[chave])
+        assert a.status_grafo1 == ("aprovado",)
+
+
+GANHO_CT008 = "FatoFiscal:SINT-CT-008/fato/ganho-terreno"
+DARF_TESTE = "FatoFiscal:SINT-CT-008/fato/teste-v05-darf-4600"
+
+
+@contextmanager
+def _darf_4600_sem_gcap(driver: Driver) -> Iterator[None]:
+    """Um DARF 4600 SINTÉTICO, só durante o teste, com o comprovante e sem GCAP no CT-008."""
+    driver.execute_query(
+        "MATCH (d:Dossie {id: 'SINT-CT-008'}) "
+        "CREATE (d)-[:CONTEM]->(f:FatoFiscal:TesteV05 {id: 'SINT-CT-008/fato/teste-v05-darf-4600',"
+        " natureza: 'imposto_pago_darf', codigo: '4600', valor: 1234.56, periodo: '2026-05'})"
+        "-[:EXTRAIDO_DE]->(doc:Documento:TesteV05 {hash: $h, tipo_codigo: 'TD-DARF',"
+        " ano_calendario: 2026}), (doc)-[:INTEGRA]->(d)",
+        {"h": "f" * 64},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query("MATCH (n:TesteV05) DETACH DELETE n")
+
+
+@contextmanager
+def _tipo(driver: Driver, tipo: str, status: str) -> Iterator[None]:
+    cypher = "MATCH (td:TipoDocumento {codigo: $t}) "
+    (r,) = driver.execute_query(cypher + "RETURN td.status AS antes", {"t": tipo})[0]
+    driver.execute_query(cypher + "SET td.status = $s", {"t": tipo, "s": status})
+    try:
+        yield
+    finally:
+        driver.execute_query(cypher + "SET td.status = $s", {"t": tipo, "s": r["antes"]})
+
+
+async def test_v05_no_motor_o_status_do_td_darf_decide_o_darf_e_o_gcap_do_ganho_fica(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Revisão do Coruja no #199 (item 2): o DARF 4600 sem GCAP vira apontamento só com o
+    CONFRONTA e o TipoDocumento TD-DARF aprovados; proposto sinaliza; rejeitado tira o DARF da
+    avaliação, sem suprimir a cobrança do GCAP sobre o ganho."""
+    from irpf_ai.checks.verificador.regras.v05 import V05
+
+    regras = {"V05": V05()}
+    with _darf_4600_sem_gcap(grafo_ecac):
+        aprovado = await rodar(leitor, "SINT-CT-008", regras=regras)
+        with _confronta(grafo_ecac, "V05", "TD-DARF", "proposto"):
+            confronta_proposto = await rodar(leitor, "SINT-CT-008", regras=regras)
+        with _tipo(grafo_ecac, "TD-DARF", "proposto"):
+            tipo_proposto = await rodar(leitor, "SINT-CT-008", regras=regras)
+        with _confronta(grafo_ecac, "V05", "TD-DARF", "rejeitado"):
+            rejeitado = await rodar(leitor, "SINT-CT-008", regras=regras)
+
+    assert {DARF_TESTE, GANHO_CT008} <= _alvos(aprovado.apontamentos)
+    for relatorio in (confronta_proposto, tipo_proposto):
+        assert DARF_TESTE in _alvos(relatorio.sinalizados)
+        assert DARF_TESTE not in _alvos(relatorio.apontamentos)
+    todos = {*rejeitado.apontamentos, *rejeitado.sinalizados, *rejeitado.rejeitados,
+             *rejeitado.inconclusivos}  # fmt: skip
+    assert DARF_TESTE not in _alvos(todos)
+    [ganho] = [r for r in rejeitado.apontamentos if r.achado.alvo == GANHO_CT008]
+    assert ganho.achado.refs == ("TipoDocumento:TD-DEMONSTRATIVO-GCAP",)
