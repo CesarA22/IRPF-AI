@@ -1125,3 +1125,50 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     for rotulo in ("ano", "exercício", "ano-calendário"):
         assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
         assert _conferida(f"Imóvel no {rotulo} {{F1.v1}} itens.", quantidade).problemas, rotulo
+
+
+# ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("Também há verificações de consistência.", "Há verificações de consistência."),
+        ("Além disso, há {x} itens.", "Há {x} itens."),
+        ("ainda há verificações.", "Há verificações."),
+        ("Da mesma forma, o imóvel aparece.", "O imóvel aparece."),
+        ("Por outro lado, o CT-001 aparece.", "O CT-001 aparece."),
+        ("Há também verificações.", "Há também verificações."),  # só no começo
+        ("Também", "Também"),  # sem resto: fica
+    ],
+)  # fmt: skip
+def test_sem_conectivo_inicial(texto: str, esperado: str) -> None:
+    from irpf_ai.agents.answer.explicacao import sem_conectivo_inicial
+
+    assert sem_conectivo_inicial(texto) == esperado
+
+
+async def test_resumo_nao_comeca_por_tambem_quando_a_primeira_frase_cai(
+    settings: Settings,
+) -> None:
+    """A 1ª frase gerada é reprovada (algarismo digitado) e a 2ª fica: o resumo começa por
+    ela sem o "Também", com a maiúscula; a 2ª frase que ficar mantém o conectivo."""
+    gerada = ExplicacaoGerada(
+        afirmacoes=[
+            AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê.", fatos=[2]),
+            AfirmacaoGerada(texto="Também, o imóvel aparece em {F2.v2} dossiê, o CT-001.",
+                            fatos=[2]),
+            AfirmacaoGerada(texto="Além disso, o imóvel tem {F2.v1} item.", fatos=[2]),
+        ],
+        abstencao=None,
+    )  # fmt: skip
+    fake = FakeLLMGateway({
+        "agente.explicacao": gerada,
+        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "sustentada"},
+                                      {"indice": 1, "veredito": "sustentada"}]},
+    })  # fmt: skip
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    prosa = [c.texto for c in r.claims if c.origem == "llm"]
+    assert prosa == ["O imóvel aparece em 1 dossiê, o CT-001.", "Além disso, o imóvel tem 1 item."]
+    assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")

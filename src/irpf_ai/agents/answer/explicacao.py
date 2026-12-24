@@ -610,8 +610,32 @@ async def explicar(
             # verificação (#162); o tipo fica no log (error_type) e em resultado.erro.
             resultado.passos.append(omitida("serviço de IA indisponível"))
             resultado.transitoria = True
+    if resultado.claims:
+        # A 1ª frase que FICOU pode ter sido a 2ª gerada ("Também há..."): sem a anterior, o
+        # conectivo de continuação não tem a que se ligar (smoke do Farol, eval_run 43).
+        primeira = resultado.claims[0]
+        texto = sem_conectivo_inicial(primeira.texto)
+        if texto != primeira.texto:
+            resultado.claims[0] = primeira.model_copy(update={"texto": texto})
     resultado.usos = list(uso.calls)
     return resultado
+
+
+# Conectivos de continuação: só fazem sentido depois de outra frase. Lista fechada.
+_CONECTIVO_INICIAL = re.compile(
+    r"^\s*(?:também|além disso|ainda|da mesma forma|por outro lado)(?:\s*,)?\s+",
+    re.IGNORECASE,
+)
+
+
+def sem_conectivo_inicial(texto: str) -> str:
+    """A frase sem o conectivo de continuação do começo, com a maiúscula acertada. Muda só o
+    início da frase: números, códigos e citações ficam como estão."""
+    m = _CONECTIVO_INICIAL.match(texto)
+    if m is None or not texto[m.end() :].strip():
+        return texto
+    resto = texto[m.end() :]
+    return resto[:1].upper() + resto[1:]
 
 
 def _em_pausa(resultado: ResultadoExplicacao) -> None:
