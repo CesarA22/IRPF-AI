@@ -32,6 +32,7 @@ from irpf_ai.agents.answer.context import (
     resolver_refs,
 )
 from irpf_ai.agents.answer.explicacao import (
+    DETALHE_DESCARTADA,
     PROMPT_VERSIONS,
     ResultadoExplicacao,
     explicar,
@@ -252,7 +253,7 @@ class AgenteRespostas:
                 bilhete = self._disjuntor.permitir()
                 pausa = bilhete is None
             if pausa:
-                passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
+                passos.append(omitida("em_pausa"))
                 explicacao_omitida = True
             elif self._gateway is not None and self._usar_llm() and bilhete is not None:
                 explicacao: ResultadoExplicacao | None = None
@@ -688,7 +689,7 @@ _MARGEM_EMISSAO_S = 0.3  # tempo reservado para emitir a resposta depois da expl
 def _explicacao_descartada() -> VerificationStep:
     return VerificationStep(
         camada=1, regra="explicacao", ok=True,
-        detalhe="explicação descartada: dado pessoal na prosa gerada",
+        detalhe=DETALHE_DESCARTADA,
     )  # fmt: skip
 
 

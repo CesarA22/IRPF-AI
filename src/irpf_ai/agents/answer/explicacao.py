@@ -543,7 +543,7 @@ async def explicar(
     """
     resultado = ResultadoExplicacao()
     if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
-        resultado.passos.append(omitida("sem tempo no prazo da resposta"))
+        resultado.passos.append(omitida("sem_tempo"))
         resultado.transitoria = True
         return resultado
     resultado.prompt_versions = dict(PROMPT_VERSIONS)
@@ -565,20 +565,18 @@ async def explicar(
                         gateway, candidatas, fatos, restante_s, limiar, resultado, rotulo
                     )
                 elif candidatas:
-                    resultado.passos.append(omitida("sem tempo para o juiz conferir o sentido"))
+                    resultado.passos.append(omitida("sem_tempo_juiz"))
                     resultado.transitoria = True
                     break
                 sem_tempo = restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
                 if resultado.claims or not gerada.afirmacoes or tentativa == 2 or sem_tempo:
                     if not resultado.claims and gerada.afirmacoes:
-                        motivo = "nenhuma frase passou na verificação"
+                        motivo: MotivoOmissao = "nenhuma_passou"
                         if tentativa == 1:
-                            motivo += " e não havia tempo para uma retentativa"
+                            motivo = "nenhuma_passou_sem_retentativa"
                             # Só o prazo impediu a 2ª tentativa: passageiro (o cache marca e a
                             # próxima pergunta, com prazo cheio, tenta de novo).
                             resultado.transitoria = True
-                        else:
-                            motivo += ", nem depois da retentativa com o feedback"
                         resultado.passos.append(omitida(motivo))
                     break
                 if not pode_chamar():
@@ -597,7 +595,7 @@ async def explicar(
             log.warning("explicacao_cortada", fatos=len(fatos))
             resultado.claims.clear()
             resultado.componentes.clear()
-            resultado.passos.append(omitida("a explicação não coube no limite de tamanho"))
+            resultado.passos.append(omitida("cortada"))
             # Com o erro informado, o disjuntor não conta o corte como sucesso: ele nem soma
             # falha nem zera a sequência (só os erros do provedor contam).
             resultado.erro = LLMTruncatedError
@@ -608,7 +606,7 @@ async def explicar(
             resultado.componentes.clear()
             # Texto fixo e estável: o nome da classe do erro vai ao navegador no passo de
             # verificação (#162); o tipo fica no log (error_type) e em resultado.erro.
-            resultado.passos.append(omitida("serviço de IA indisponível"))
+            resultado.passos.append(omitida("indisponivel"))
             resultado.transitoria = True
     if resultado.claims:
         # A 1ª frase que FICOU pode ter sido a 2ª gerada ("Também há..."): sem a anterior, o
@@ -642,7 +640,7 @@ def sem_conectivo_inicial(texto: str) -> str:
 
 
 def _em_pausa(resultado: ResultadoExplicacao) -> None:
-    resultado.passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
+    resultado.passos.append(omitida("em_pausa"))
     resultado.transitoria = True
 
 
@@ -709,7 +707,7 @@ def _camada_1(
     gerada: ExplicacaoGerada, fatos: Sequence[ClaimOut], resultado: ResultadoExplicacao, rotulo: str
 ) -> tuple[list[Conferida], list[_Reprovada]]:
     if not gerada.afirmacoes:
-        resultado.passos.append(omitida("o modelo se absteve: os fatos não bastavam"))
+        resultado.passos.append(omitida("modelo_absteve"))
         return [], []
     aprovadas: list[Conferida] = []
     reprovadas: list[_Reprovada] = []
@@ -788,8 +786,37 @@ async def _camada_2(
     return reprovadas
 
 
-def omitida(motivo: str) -> VerificationStep:
+# Por que a explicação ficou de fora: CÓDIGO na origem e texto fixo numa tabela só (a
+# telemetria do #202 lê o código pelo texto, sem texto livre). Motivo novo = código novo aqui.
+MotivoOmissao = Literal[
+    "sem_tempo",
+    "sem_tempo_juiz",
+    "nenhuma_passou_sem_retentativa",
+    "nenhuma_passou",
+    "cortada",
+    "indisponivel",
+    "em_pausa",
+    "modelo_absteve",
+]
+TEXTO_OMISSAO: dict[MotivoOmissao, str] = {
+    "sem_tempo": "sem tempo no prazo da resposta",
+    "sem_tempo_juiz": "sem tempo para o juiz conferir o sentido",
+    "nenhuma_passou_sem_retentativa": (
+        "nenhuma frase passou na verificação e não havia tempo para uma retentativa"
+    ),
+    "nenhuma_passou": "nenhuma frase passou na verificação, nem depois da retentativa com o feedback",
+    "cortada": "a explicação não coube no limite de tamanho",
+    "indisponivel": "serviço de IA indisponível",
+    "em_pausa": "serviço de IA em pausa depois de falhas recentes",
+    "modelo_absteve": "o modelo se absteve: os fatos não bastavam",
+}
+# A prosa inteira descartada pelo agente (CPF que escapou da camada 1).
+DETALHE_DESCARTADA = "explicação descartada: dado pessoal na prosa gerada"
+
+
+def omitida(motivo: MotivoOmissao) -> VerificationStep:
     """A explicação ficou de fora; os fatos verificados seguem valendo."""
     return VerificationStep(
-        camada=2, regra="explicacao", ok=True, detalhe=f"explicação omitida: {motivo}"
-    )
+        camada=2, regra="explicacao", ok=True,
+        detalhe=f"explicação omitida: {TEXTO_OMISSAO[motivo]}",
+    )  # fmt: skip

@@ -13,11 +13,13 @@ deste modelo). Nada aqui guarda texto livre:
   (dossiês, documentos, itens) só entram nas contagens.
 """
 
+import hashlib
 from collections import Counter
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
+from irpf_ai.agents.answer.explicacao import DETALHE_DESCARTADA, TEXTO_OMISSAO
 from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.agents.contract import AbstentionReason, AnswerResult, CallUsage
 
@@ -41,29 +43,24 @@ ErroLLM = Literal[
 ]
 _ERROS: frozenset[str] = frozenset(get_args(ErroLLM))
 
-# Por que a prosa (explicação gerada) não ficou. Código fixo, a partir do texto FIXO do passo de
-# verificação (`explicacao.omitida`); um teste confere que todo `omitida(...)` do código mapeia.
+# Por que a prosa (explicação gerada) não ficou: o CÓDIGO da origem (`explicacao.omitida`
+# recebe o código e o texto sai de `TEXTO_OMISSAO`), lido de volta pelo texto fixo do passo.
 OmissaoProsa = Literal[
     "sem_tempo",
     "sem_tempo_juiz",
+    "nenhuma_passou_sem_retentativa",
+    "nenhuma_passou",
+    "cortada",
     "indisponivel",
     "em_pausa",
-    "cortada",
-    "nenhuma_passou",
     "modelo_absteve",
     "descartada_pii",
     "outro",
 ]
-_OMISSOES: tuple[tuple[str, OmissaoProsa], ...] = (
-    ("explicação omitida: sem tempo no prazo da resposta", "sem_tempo"),
-    ("explicação omitida: sem tempo para o juiz conferir o sentido", "sem_tempo_juiz"),
-    ("explicação omitida: serviço de IA indisponível", "indisponivel"),
-    ("explicação omitida: serviço de IA em pausa", "em_pausa"),
-    ("explicação omitida: a explicação não coube no limite de tamanho", "cortada"),
-    ("explicação omitida: nenhuma frase passou na verificação", "nenhuma_passou"),
-    ("explicação omitida: o modelo se absteve", "modelo_absteve"),
-    ("explicação descartada: dado pessoal na prosa gerada", "descartada_pii"),
-)
+_OMISSOES: dict[str, OmissaoProsa] = {
+    **{f"explicação omitida: {texto}": codigo for codigo, texto in TEXTO_OMISSAO.items()},
+    DETALHE_DESCARTADA: "descartada_pii",
+}
 StatusCitado = Literal["aprovado", "proposto", "rejeitado"]
 
 
@@ -97,8 +94,8 @@ class ProsaTelemetria(_Modelo):
     aprovadas_camada_1: int
     julgadas: int
     aprovadas_juiz: int
-    ficaram: int  # afirmações do LLM na resposta
-    tentativas: int  # 0 (não gerou), 1 ou 2 (com a retentativa)
+    ficaram: int  # afirmações do LLM na resposta (no acerto de cache, as da resposta guardada)
+    tentativas: int  # chamadas de geração DESTE turno (0 no acerto de cache)
     omitida: OmissaoProsa | None
 
 
@@ -106,6 +103,9 @@ class TelemetriaTurno(_Modelo):
     versao: Literal["telemetria-1"]
     agent_version: str
     prompt_versions: dict[str, str]
+    # Resumo OPACO e estável da versão da carga: a versão do agente concatena os ids dos
+    # controles de carga, que trazem id de dossiê e prefixo de hash de documento (revisão do
+    # Coruja no #215). Muda quando a carga muda; None continua None.
     versao_carga: str | None
     rota: tuple[str, ...]
     ferramenta: str | None
@@ -131,8 +131,17 @@ def erro_fechado(nome: str | None) -> ErroLLM | None:
 
 def omissao(detalhe: str | None) -> OmissaoProsa:
     """O código da omissão a partir do texto FIXO do passo de verificação."""
-    texto = detalhe or ""
-    return next((codigo for inicio, codigo in _OMISSOES if texto.startswith(inicio)), "outro")
+    return _OMISSOES.get(detalhe or "", "outro")
+
+
+def versao_carga_opaca(versao_carga: str | None) -> str | None:
+    """Um resumo estável da versão da carga, sem os ids que ela concatena."""
+    if versao_carga is None:
+        return None
+    return "vc-" + hashlib.sha256(versao_carga.encode()).hexdigest()[:16]
+
+
+PROMPT_DA_GERACAO = "agente.explicacao"
 
 
 def _chamada(c: CallUsage) -> ChamadaTelemetria:
@@ -145,20 +154,24 @@ def _chamada(c: CallUsage) -> ChamadaTelemetria:
 
 
 def _prosa(result: AnswerResult) -> ProsaTelemetria:
+    """A prosa do turno. As contagens de geração são DESTE turno: no acerto de cache não houve
+    geração (0), e `ficaram`/`omitida` descrevem a resposta mostrada."""
     passos = result.verification
-    camada_1 = [p for p in passos if p.regra == "prosa_valores_e_citacoes"]
-    juiz = [p for p in passos if p.regra == "juiz"]
     explicacao = [p for p in passos if p.regra == "explicacao"]
-    retentativa = any((p.detalhe or "").startswith("retentativa") for p in explicacao)
-    omitidas = [p for p in explicacao if (p.detalhe or "").startswith(("explicação omitida",
-                                                                       "explicação descartada"))]  # fmt: skip
+    omitidas = [p for p in explicacao if (p.detalhe or "") in _OMISSOES]
+    hit = result.cache.hit
+    camada_1 = [] if hit else [p for p in passos if p.regra == "prosa_valores_e_citacoes"]
+    juiz = [] if hit else [p for p in passos if p.regra == "juiz"]
+    # Uma tentativa = uma chamada de geração paga (não os retries HTTP, que são `attempts`).
+    tentativas = sum(1 for c in result.usage_calls
+                     if c.prompt_id == PROMPT_DA_GERACAO and not c.cached)  # fmt: skip
     return ProsaTelemetria(
         geradas=len(camada_1),
         aprovadas_camada_1=sum(1 for p in camada_1 if p.ok),
         julgadas=len(juiz),
         aprovadas_juiz=sum(1 for p in juiz if p.ok),
         ficaram=sum(1 for c in result.claims if c.origem == "llm"),
-        tentativas=2 if retentativa else (1 if camada_1 else 0),
+        tentativas=tentativas,
         omitida=omissao(omitidas[-1].detalhe) if omitidas else None,
     )
 
@@ -188,7 +201,7 @@ def telemetria_do_turno(result: AnswerResult) -> TelemetriaTurno:
         versao=VERSAO,
         agent_version=result.agent_version,
         prompt_versions=dict(result.prompt_versions),
-        versao_carga=result.versao_carga,
+        versao_carga=versao_carga_opaca(result.versao_carga),
         rota=tuple(result.route),
         ferramenta=result.queries[0].ferramenta if result.queries else None,
         consultas=len(result.queries),
@@ -216,4 +229,5 @@ __all__ = [
     "erro_fechado",
     "omissao",
     "telemetria_do_turno",
+    "versao_carga_opaca",
 ]

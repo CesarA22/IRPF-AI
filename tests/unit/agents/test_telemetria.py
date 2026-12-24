@@ -30,19 +30,17 @@ def test_erros_sao_um_conjunto_fechado_igual_as_classes_do_gateway() -> None:
     assert telemetria.erro_fechado(None) is None
 
 
-def test_todo_motivo_de_omissao_do_codigo_tem_codigo_fechado() -> None:
-    """Falha se aparecer um `omitida("...")` novo sem código: nunca texto livre na telemetria."""
+def test_todo_motivo_de_omissao_tem_codigo_na_origem() -> None:
+    """Sugestão do Coruja (#215): o motivo tem CÓDIGO na origem. Toda chamada de `omitida` do
+    código passa um código da tabela (o mypy recusa texto), e cada código volta pelo texto."""
     fontes = inspect.getsource(explicacao) + inspect.getsource(agent)
-    literais = re.findall(r'omitida\(\s*"([^"]+)"', fontes)
-    literais += [  # os montados em variável (`motivo`)
-        "nenhuma frase passou na verificação e não havia tempo para uma retentativa",
-        "nenhuma frase passou na verificação, nem depois da retentativa com o feedback",
-    ]
-    assert len(literais) >= 7
-    for motivo in literais:
-        assert telemetria.omissao(f"explicação omitida: {motivo}") != "outro", motivo
-    descartada = agent._explicacao_descartada().detalhe
-    assert telemetria.omissao(descartada) == "descartada_pii"
+    chamadas = re.findall(r"omitida\(\s*([^)]*)\)", fontes)
+    literais = [c.strip().strip('"') for c in chamadas if c.strip().startswith('"')]
+    assert literais, chamadas
+    assert set(literais) <= set(explicacao.TEXTO_OMISSAO)  # nenhum texto solto
+    for codigo in explicacao.TEXTO_OMISSAO:
+        assert telemetria.omissao(explicacao.omitida(codigo).detalhe) == codigo
+    assert telemetria.omissao(explicacao.DETALHE_DESCARTADA) == "descartada_pii"
     assert telemetria.omissao("qualquer outro texto") == "outro"
 
 
@@ -112,3 +110,73 @@ async def test_acerto_de_cache_nao_tem_chamadas(settings: Settings) -> None:
 def test_campos_fechados_recusam_texto_livre(campo: str) -> None:
     base: dict[str, Any] = telemetria.TelemetriaTurno.model_json_schema()["properties"][campo]
     assert "enum" in json.dumps(base)  # Literal: o esquema só aceita os valores da lista
+
+
+# ------------------------------------------------------------ rodada 1 do Coruja no #215
+
+
+def test_versao_carga_opaca_sem_ids_de_dossie_nem_hash() -> None:
+    from irpf_ai.agents.contract import AnswerResult
+
+    bruto = ("contribuinte-sintetico=sint-1;declaracao:SINT-CT-999=dec-2;"
+             "extrator:abcdef0123456789=extr-3;normativo-seed=seed-4")  # fmt: skip
+    r = AnswerResult(answer="x", confidence=0.0, agent_version="t", versao_carga=bruto,
+                     abstained=True, abstention_reason="consulta_vazia")  # fmt: skip
+    t = telemetria.telemetria_do_turno(r)
+    texto = _texto(t)
+    for marcador in ("declaracao:", "SINT-CT-999", "extrator:", "abcdef0123456789"):
+        assert marcador not in texto
+    assert t.versao_carga is not None
+    assert t.versao_carga.startswith("vc-")
+    outra = r.model_copy(update={"versao_carga": bruto + ";normativo-x=y"})
+    assert telemetria.telemetria_do_turno(outra).versao_carga != t.versao_carga  # carga mudou
+    sem = r.model_copy(update={"versao_carga": None})
+    assert telemetria.telemetria_do_turno(sem).versao_carga is None
+
+
+async def test_tentativas_contam_a_geracao_paga_mesmo_com_abstencao_do_modelo(
+    settings: Settings,
+) -> None:
+    fake = FakeLLMGateway(
+        {"agente.explicacao": ExplicacaoGerada(afirmacoes=[], abstencao="não dá")}
+    )
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+    t = telemetria.telemetria_do_turno(r)
+    assert (t.prosa.tentativas, t.prosa.geradas, t.prosa.omitida) == (1, 0, "modelo_absteve")
+
+
+def test_tentativas_contam_a_primeira_chamada_que_falhou() -> None:
+    """Com o gateway real, a chamada que falha (cota, corte) também gera o consumo."""
+    from irpf_ai.agents.contract import AnswerResult, CallUsage
+
+    r = AnswerResult(
+        answer="x", confidence=0.0, agent_version="t", abstained=True,
+        abstention_reason="consulta_vazia",
+        usage_calls=[CallUsage(kind="structured", model="m", prompt_id="agente.explicacao",
+                               error="LLMQuotaError")],
+    )  # fmt: skip
+    t = telemetria.telemetria_do_turno(r)
+    assert (t.prosa.tentativas, t.erros_provedor) == (1, ("LLMQuotaError",))
+
+
+async def test_cache_depois_da_retentativa_nao_conta_geracao(settings: Settings) -> None:
+    def _gerada(texto: str) -> ExplicacaoGerada:
+        return ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto=texto, fatos=[2])],
+                                abstencao=None)  # fmt: skip
+
+    geracoes = [_gerada("O imóvel aparece em 3 dossiês."),
+                _gerada("O imóvel aparece em {F2.v2} dossiê, o CT-001.")]  # fmt: skip
+    fake = FakeLLMGateway({
+        "agente.explicacao": lambda _: geracoes.pop(0) if len(geracoes) > 1 else geracoes[0],
+        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "sustentada"}]},
+    })  # fmt: skip
+    ag = _agente(settings, fake, cache=CacheRespostas(RedisFalso(), ttl_s=60))
+    primeira = resultado(await rodar(ag, requisicao(rid="r1")))
+    await ag.aguardar_segundo_plano()
+    segunda = resultado(await rodar(ag, requisicao(rid="r2")))
+
+    assert telemetria.telemetria_do_turno(primeira).prosa.tentativas == 2
+    t = telemetria.telemetria_do_turno(segunda)
+    assert t.cache_hit
+    assert (t.prosa.tentativas, t.prosa.geradas, t.prosa.julgadas) == (0, 0, 0)
+    assert t.prosa.ficaram == 1  # a prosa da resposta guardada continua na tela
