@@ -134,6 +134,16 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       "cpf_com_marca_em_celula",
       "virgula_corta_a_sequencia",
       "sinal_de_menor_com_espaco_nao_e_marca",
+      // Os casos que a revisão da API (#193) trouxe: valem nos dois lados.
+      "cpf_em_cerca_de_tils_partido_em_duas_linhas",
+      "cpf_em_codigo_recuado_partido_em_duas_linhas",
+      "cpf_em_celula_que_sobra_na_linha_da_tabela",
+      "pseudonimo_com_caractere_invisivel_no_prefixo",
+      "pseudonimo_sem_algarismo_com_caractere_de_controle_no_prefixo",
+      "lista_que_comeca_em_528_com_o_segundo_item_escrito_como_1",
+      "cpf_no_numero_da_lista_com_titulo_no_item",
+      "cpf_codificado_na_definicao_do_link",
+      "separador_de_linha_antes_do_paragrafo_com_cpf",
     ]) {
       expect(ids).toContain(pedido);
     }
