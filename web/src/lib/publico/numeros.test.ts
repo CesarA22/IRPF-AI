@@ -548,17 +548,18 @@ describe("a marca de HTML escrita como texto é transparente", () => {
   });
 });
 
+// Sorteio que se repete: o mesmo teste, as mesmas cadeias.
+function sorteador(semente: number): () => number {
+  let estado = semente;
+  return () => {
+    estado = (estado + 0x6d2b79f5) | 0;
+    let t = Math.imul(estado ^ (estado >>> 15), 1 | estado);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 describe("a regra, dita de outro jeito, em textos sorteados", () => {
-  // Sorteio que se repete: o mesmo teste, as mesmas cadeias.
-  function sorteador(semente: number): () => number {
-    let estado = semente;
-    return () => {
-      estado = (estado + 0x6d2b79f5) | 0;
-      let t = Math.imul(estado ^ (estado >>> 15), 1 | estado);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
   const ALGARISMOS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "529", "982", "24725", "2024"];
   const SINAIS = [" ", " ", ".", "-", "/", "(", ")", ":", "=", "+", "*", '"', "!", ";", "#", "\\", "  "];
   const CORTES = [",", "a", "b", " e ", "x"];
@@ -609,6 +610,51 @@ describe("a regra, dita de outro jeito, em textos sorteados", () => {
     // O sorteio cobre os dois lados: o texto em que algo sai e o texto que fica como veio.
     expect(trocadas).toBeGreaterThan(500);
     expect(inteiras).toBeGreaterThan(500);
+  });
+});
+
+describe("o texto que dispensa a leitura", () => {
+  // Sem algarismo e sem "cpf:", o texto de ASCII comum não é lido. Só ele: o que a leitura tira
+  // do texto (o caractere de controle, o invisível) não pode esconder nada dessa triagem.
+  const CONTROLES = Array.from({ length: 128 }, (_, codigo) => String.fromCharCode(codigo)).filter(
+    (sinal) => /\p{Cc}/u.test(sinal) && !/[\t\n\v\f\r]/.test(sinal),
+  );
+
+  it('o caractere de controle no meio de "cpf:" não esconde o pseudônimo sem algarismo', () => {
+    expect(CONTROLES).toHaveLength(28);
+    for (const sinal of CONTROLES) {
+      const codigo = `U+${sinal.charCodeAt(0).toString(16)}`;
+      expect(semNumero(`<c${sinal}pf:abcdefabcdefabcd>`), codigo).toBe(CPF_PUBLICO);
+      expect(semNumero(`Titular c${sinal}p${sinal}f${sinal}:abcdefab consta.`), codigo).toBe(
+        `Titular ${CPF_PUBLICO} consta.`,
+      );
+      expect(temNumero(`${sinal}cpf${sinal}:abcdefab`), codigo).toBe(true);
+    }
+  });
+
+  it("ler ou não ler dá no mesmo: um algarismo solto antes do texto não muda o resto", () => {
+    const sorteio = sorteador(20261224);
+    const PEDACOS = [
+      ...["c", "p", "f", ":", "cpf:", "CPF:", "<", ">", "&lt;", "&gt;", "abcdef", "abcdefab", "ab"],
+      ...[" ", ".", "-", "[CPF]", "[número]", "<b>", "x", "é"],
+      ...["cpf:abcdefab", "<cpf:ab>", "c\u0001pf:abcdefab", "<c\u007fpf:ab>", "c\u200bpf:abcdefab"],
+      ...["\u0001", "\u001f", "\u007f", "\u200b", "\u00ad", "\u0301", "ｃ", "ｐｆ：", "＜", "＞"],
+    ];
+    // O algarismo solto obriga a leitura e não completa nada: a letra depois dele fecha a sequência.
+    const COM_LEITURA = "0 x ";
+    let trocados = 0;
+    for (let n = 0; n < 8000; n += 1) {
+      const texto = Array.from(
+        { length: 2 + Math.floor(sorteio() * 10) },
+        () => PEDACOS[Math.floor(sorteio() * PEDACOS.length)]!,
+      ).join("");
+      const sozinho = semNumero(texto);
+      const lido = semNumero(COM_LEITURA + texto);
+      if (lido !== COM_LEITURA + sozinho) expect(lido, JSON.stringify(texto)).toBe(COM_LEITURA + sozinho);
+      if (sozinho !== texto) trocados += 1;
+    }
+    // O sorteio monta pseudônimos de verdade: sem eles o teste não diria nada.
+    expect(trocados).toBeGreaterThan(300);
   });
 });
 

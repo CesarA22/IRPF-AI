@@ -78,8 +78,14 @@ const COMECO_DE_TROCADO = "[<&cC";
 const MARCA_AQUI = /<(?!cpf:)[^\s<>][^<>]*>/iy;
 /** A entidade escrita como texto (`&nbsp;`, `&#46;`), a partir de um ponto do texto. */
 const ENTIDADE_AQUI = /&(?!lt;cpf:)#?[0-9a-z]{1,32};/iy;
-/** Sem algarismo, sem "cpf:" e sem caractere fora do ASCII, não há o que procurar. */
-const podeTer = (texto: string): boolean => /[0-9]|cpf:/i.test(texto) || /\P{ASCII}/u.test(texto);
+/**
+ * O texto que dispensa a leitura: só ASCII que aparece na tela e espaço comum, sem algarismo e sem
+ * "cpf:". Esse texto é lido como está escrito, e nele não há o que procurar. Qualquer outro
+ * caractere (de controle, invisível, de outra escrita) pode mudar o que a leitura vê: "c", um
+ * caractere de controle e "pf:" são lidos como "cpf:". A triagem olha o texto como ele chega, e
+ * por isso só descarta o que a leitura não mudaria.
+ */
+const podeTer = (texto: string): boolean => /[0-9]|cpf:|[^\t\n\v\f\r\x20-\x7e]/i.test(texto);
 
 /** Um caractere já normalizado, como é lido. Vazio quando não aparece na tela. */
 function simples(caractere: string): string {
