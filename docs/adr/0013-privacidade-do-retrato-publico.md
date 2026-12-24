@@ -50,7 +50,12 @@
      - Ela vê o destino de link e de referência, as cercas e o conteúdo de código multilinha.
      - O que o parser descarta ou esconde também é conferido, e sai: a definição de referência (mesmo em várias linhas), a célula excedente de tabela legada e a linha sem bloco.
      - O número do item é o que o navegador escreve (início da lista + posição), no primeiro bloco do item, título inclusive.
-   - **Troca do bloco:** o bloco com algo proibido (número longo, pseudônimo, contato, nome ecoado) vira, INTEIRO, o seu texto plano mascarado. O código proibido vira parágrafo, com o conteúdo mascarado de uma vez.
+   - **Saída GERADA DE NOVO** (princípio do Maestro nos bloqueantes da rodada 2 do #210): quando qualquer vista marca o bloco, a saída dele não é editada, e sim gerada de novo.
+     - O bloco vira um parágrafo de texto plano sem sintaxe de markdown: sem marcador de lista nem número escrito, sem link, sem cerca de código, sem tabela (a tabela com célula marcada vira um parágrafo por célula).
+     - Toda URL do bloco, como link ou escrita como texto, codificada ou não, vira `[link]` inteira.
+     - O texto sai decodificado (percent-encoding, entidades) e sem invisíveis, e a máscara é aplicada nele; assim a parte codificada que gerou a sequência proibida sai inteira.
+     - O número escrito do item de lista e o que o navegador escreve entram no texto como algarismos. Se algum deles completa o número, é mascarado junto e a lista perde a numeração.
+     - A passada se repete até a saída ficar estável, porque partir uma lista muda o número que o navegador escreve nos itens seguintes.
      - O escape é conferido relendo o resultado.
      - O item numerado sai da lista, para o número não voltar.
      - Nenhuma substituição parcial no markdown cru; só a troca atômica dos ids pessoais por apelido vem antes.

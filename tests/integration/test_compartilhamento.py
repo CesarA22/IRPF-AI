@@ -437,6 +437,21 @@ FIXTURES_CPF = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
 ADVERSARIOS = [c for c in FIXTURES_CPF["casos"] if c["esconde"]]
+# As reproduções do Lince na rodada 2 do #210 (URL codificada escrita como texto e o número
+# escrito da lista), no mesmo formato das fixtures.
+_URL_CODIFICADA = "https://example.com/529%2E982%2E247%2D25"
+ADVERSARIOS += [
+    {"id": "url_codificada_como_texto", "markdown": f"Consulte {_URL_CODIFICADA}",
+     "esconde": ["52998224725"]},
+    {"id": "url_codificada_em_celula",
+     "markdown": f"| Fonte | Endereço |\n|---|---|\n| Banco | {_URL_CODIFICADA} |",
+     "esconde": ["52998224725"]},
+    {"id": "url_com_pseudonimo_codificado",
+     "markdown": "Consulte https://example.com/?id=cpf%3A" + "7b3e" * 16,
+     "esconde": ["7b3e7b3e7b3e7b3e"]},
+    {"id": "numero_escrito_da_lista", "markdown": "1. item correto\n529. 98224725",
+     "esconde": ["52998224725"]},
+]  # fmt: skip
 
 
 class _AgenteMarkdown:
@@ -476,11 +491,13 @@ def _textos(valor: Any) -> list[str]:
 
 def _sem_o_que_as_fixtures_escondem(retrato: Any) -> None:
     """Varre TODO texto do retrato. O markdown da resposta também com entidade decodificada e
-    sem percent (o parser e o link fazem isso); os campos de texto plano como aparecem (o web
-    os mostra como vieram, e a entidade escrita é marca transparente, decisão do Maestro)."""
+    sem percent, em camadas (quem lê o JSON pode decodificar); os campos de texto plano como
+    aparecem (o web os mostra como vieram, e a entidade escrita é zona, decisão do Maestro)."""
     markdown = {m["conteudo"] for m in retrato["mensagens"] if m["papel"] == "assistant"}
     for texto in _textos(retrato):
-        formas = (texto, html.unescape(texto), unquote(texto)) if texto in markdown else (texto,)
+        decodificado = unquote(unquote(html.unescape(texto)))
+        formas = (texto, html.unescape(texto), unquote(texto), decodificado)
+        formas = formas if texto in markdown else (texto,)
         for forma in formas:
             for caso in ADVERSARIOS:
                 for escondido in caso["esconde"]:

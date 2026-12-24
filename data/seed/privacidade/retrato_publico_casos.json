@@ -806,8 +806,8 @@
     {
       "id": "pseudonimo_com_caractere_invisivel_no_prefixo",
       "grupo": "pseudonimo",
-      "markdown": "Titular <c\u200bpf:9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c> consta.",
-      "esconde": ["cpf:9f2c9f2c9f2c", "9f2c9f2c9f2c9f2c"],
+      "markdown": "Titular <c\u200bpf:7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e> consta.",
+      "esconde": ["cpf:7b3e7b3e7b3e", "7b3e7b3e7b3e7b3e"],
       "mostra": ["[CPF]"],
       "blocos": ["Titular [CPF] consta."]
     },

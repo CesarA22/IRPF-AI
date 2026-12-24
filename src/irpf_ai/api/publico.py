@@ -476,7 +476,7 @@ _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
 
 # Marcadores que o próprio retrato escreve: a palavra dentro deles não é texto do usuário.
 _MARCADOR = re.compile(
-    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]|<(?:cpf|cnpj)>", re.IGNORECASE
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|pessoa-\d+)\]|<(?:cpf|cnpj)>", re.IGNORECASE
 )
 _MARCADOR_DE_NOME = "[nome]"
 

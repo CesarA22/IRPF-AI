@@ -270,15 +270,32 @@ def blindar_simples(texto: str) -> str:
     return mascarar_numeros(mascarar_pseudonimo(texto))
 
 
-def _decodificar(atributo: str) -> str:
-    """O texto como fica decodificado: percent-encoding em camadas, o "+" da query e as
-    entidades, até não mudar mais (no máximo 3 voltas)."""
+def _decodificar(texto: str, *, mais: bool = True) -> str:
+    """O texto como fica decodificado: percent-encoding em camadas, o "+" da query (com
+    `mais`) e as entidades, até não mudar mais (no máximo 3 voltas)."""
     for _ in range(3):
-        decodificado = html.unescape(unquote_plus(unquote(atributo)))
-        if decodificado == atributo:
+        sem_percent = unquote_plus(texto) if mais else unquote(texto)
+        decodificado = html.unescape(sem_percent)
+        if decodificado == texto:
             break
-        atributo = decodificado
-    return atributo
+        texto = decodificado
+    return texto
+
+
+def _limpo(texto: str) -> str:
+    """O texto sem o que não se vê: NFC, sem invisíveis e sem caracteres de controle (o nome
+    partido por um U+200B volta a ser o nome)."""
+    texto = unicodedata.normalize("NFC", texto)
+    return "".join(
+        c
+        for c in texto
+        if c in "\n\t" or (c not in _INVISIVEIS and unicodedata.category(c) not in ("Cc", "Cf"))
+    )
+
+
+# URL escrita como link ou como texto, codificada ou não: no bloco gerado de novo, sai inteira.
+_URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.\-]{1,20}://|\bwww\.)[^\s<>\"'\]\)]+")
+LINK = "[link]"
 
 
 # ---------------------------------------------------------------- markdown por bloco
@@ -292,7 +309,9 @@ _ESPACOS = re.compile(r"[ \t]+")
 # O que o markdown leria como sintaxe no texto plano escapado.
 _SINTAXE = frozenset("\\`*_[]<>|~&")
 _INICIO_DE_LINHA = re.compile(r"^([ \t]*)(#{1,6}(?=\s|$)|[-+*=](?=\s|$)|\d{1,9}(?=[.)]))")
-_MARCADOR = re.compile(r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]", re.IGNORECASE)
+_MARCADOR = re.compile(
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|pessoa-\d+)\]", re.IGNORECASE
+)
 _CONTAINER = re.compile(r"^((?:[ \t]*>)*[ \t]*)")
 
 
@@ -352,14 +371,13 @@ def _visivel_do_markdown(texto: str) -> str:
 class _Bloco:
     tipo: str  # paragrafo, titulo, celula, codigo
     linhas: tuple[int, int]
-    visivel: str  # a vista (a), com o número do item no começo
+    visivel: str  # a vista (a), sem o número do item
     fonte: str  # a vista (b): o texto-fonte do bloco (as linhas, ou a célula)
     atributos: list[str]
-    prefixo_numerado: str = ""  # "529. " que o navegador escreve (faz parte do visível)
+    renderizado: str = ""  # "529. " que o navegador escreve antes do primeiro bloco do item
+    escrito: str = ""  # "1. " escrito no fonte para o mesmo item
     listas: tuple[int, ...] = ()  # as listas numeradas (índice do token) que deram o número
-    setext: bool = False
-    celula: int = 0  # posição da célula na linha
-    token: Token | None = None
+    tabela: int | None = None  # a tabela da célula (índice do token table_open)
 
 
 def _visivel(inline: Token) -> tuple[str, list[str]]:
@@ -388,18 +406,20 @@ def _celulas_cruas(linha: str) -> list[str]:
 
 
 def _blocos(tokens: list[Token], linhas: list[str]) -> Iterator[_Bloco]:
-    # Pilha dos itens abertos: (número que o navegador escreve, ainda não usado; a lista dele).
-    numero: list[tuple[str, int | None]] = []
+    # Pilha dos itens abertos: (número renderizado, número escrito, lista), até serem usados.
+    numero: list[tuple[str, str, int | None]] = []
     # Pilha das listas abertas: [índice do token, próximo número] (None na lista de marcador).
     listas: list[list[int] | None] = []
     linha_da_celula: dict[int, int] = {}
+    tabela: int | None = None
 
-    def usar_numero() -> tuple[str, tuple[int, ...]]:
-        """O número dos itens ainda não usados (o primeiro bloco do item o leva)."""
-        prefixo = "".join(n for n, _ in numero)
-        de_quem = tuple(lista for n, lista in numero if n and lista is not None)
-        numero[:] = [("", lista) for _, lista in numero]
-        return prefixo, de_quem
+    def usar_numero() -> tuple[str, str, tuple[int, ...]]:
+        """Os números dos itens ainda não usados (o primeiro bloco do item os leva)."""
+        renderizado = "".join(r for r, _, _ in numero)
+        escrito = "".join(e for _, e, _ in numero)
+        de_quem = tuple(lista for r, _, lista in numero if r and lista is not None)
+        numero[:] = [("", "", lista) for _, _, lista in numero]
+        return renderizado, escrito, de_quem
 
     def fonte(mapa: list[int] | None) -> str:
         return "".join(linhas[mapa[0] : mapa[1]]) if mapa else ""
@@ -415,27 +435,31 @@ def _blocos(tokens: list[Token], linhas: list[str]) -> Iterator[_Bloco]:
         elif token.type == "list_item_open":
             lista = listas[-1] if listas else None
             if lista is not None:  # o navegador numera pelo início da lista e pela posição
-                numero.append((f"{lista[1]}. ", lista[0]))
+                escrito = f"{token.info}{token.markup} " if token.info else ""
+                numero.append((f"{lista[1]}. ", escrito, lista[0]))
                 lista[1] += 1
             else:
-                numero.append(("", None))
+                numero.append(("", "", None))
         elif token.type == "list_item_close":
             numero.pop()
+        elif token.type == "table_open":
+            tabela = k
+        elif token.type == "table_close":
+            tabela = None
         elif token.type == "tr_open":
             linha_da_celula.clear()
         elif token.type == "inline" and token.map is not None and k > 0:
             aberto = tokens[k - 1]
             visivel, atributos = _visivel(token)
             if aberto.type in ("paragraph_open", "heading_open"):
-                prefixo, de_quem = usar_numero()
+                renderizado, escrito, de_quem = usar_numero()
                 if aberto.type == "paragraph_open" and tokens[k - 2].type == "list_item_open":
                     visivel = _TAREFA.sub("", visivel)
                 mapa = aberto.map or token.map
                 yield _Bloco(
                     "paragrafo" if aberto.type == "paragraph_open" else "titulo",
-                    (mapa[0], mapa[1]), prefixo + visivel, fonte(mapa), atributos,
-                    prefixo_numerado=prefixo, listas=de_quem,
-                    setext=aberto.markup in ("=", "-"),
+                    (mapa[0], mapa[1]), visivel, fonte(mapa), atributos,
+                    renderizado=renderizado, escrito=escrito, listas=de_quem,
                 )  # fmt: skip
             elif aberto.type in ("th_open", "td_open"):
                 linha = token.map[0]
@@ -444,15 +468,14 @@ def _blocos(tokens: list[Token], linhas: list[str]) -> Iterator[_Bloco]:
                 cruas = _celulas_cruas(linhas[linha])
                 crua = cruas[posicao] if posicao < len(cruas) else token.content
                 yield _Bloco(
-                    "celula", (linha, linha + 1), visivel, crua, atributos, celula=posicao
+                    "celula", (linha, linha + 1), visivel, crua, atributos, tabela=tabela
                 )  # fmt: skip
         elif token.type in ("fence", "code_block") and token.map is not None:
-            prefixo, de_quem = usar_numero()
+            renderizado, escrito, de_quem = usar_numero()
             atributos = [token.info] if token.info else []
             yield _Bloco(
-                "codigo", (token.map[0], token.map[1]), prefixo + token.content,
-                fonte(token.map), atributos, prefixo_numerado=prefixo, listas=de_quem,
-                token=token,
+                "codigo", (token.map[0], token.map[1]), token.content, fonte(token.map),
+                atributos, renderizado=renderizado, escrito=escrito, listas=de_quem,
             )  # fmt: skip
 
 
@@ -479,77 +502,124 @@ def _linhas(texto: str) -> list[str]:
     return linhas
 
 
+def _em_branco(linha: str) -> bool:
+    """A linha só tem o container (">", recuo) ou nada."""
+    return not linha[len(_container(linha)) :].strip()
+
+
+def _lido(texto: str) -> str:
+    """A vista (a) lida: decodificada (sem o "+" da query), sem invisíveis, um espaço só."""
+    return _ESPACOS.sub(" ", _limpo(_decodificar(texto, mais=False)).replace("\n", " ")).strip()
+
+
+def _texto_plano(texto: str) -> str:
+    """O texto do bloco gerado de novo, antes da máscara: decodificado, sem invisíveis, com toda
+    URL trocada por [link], inteira (decisão do Maestro para os bloqueantes do #210)."""
+    sem_url = _URL.sub(LINK, _limpo(_decodificar(texto, mais=False)))
+    return _ESPACOS.sub(" ", sem_url.replace("\n", " ")).strip()
+
+
 def por_bloco(texto: str, mascarar: Callable[[str], str]) -> str:
-    """O markdown com cada bloco proibido trocado pelo seu texto plano mascarado e escapado.
-    `mascarar` é a máscara do texto plano (número, pseudônimo, contato, nome)."""
+    """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
+    mascarado e escapado. `mascarar` é a máscara do texto plano (número, pseudônimo, contato,
+    nome). Repete a passada até a saída ficar estável: partir uma lista muda o número que o
+    navegador escreve nos itens seguintes, e a passada seguinte o confere."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
+    for _ in range(4):
+        saida = _uma_passada(texto, mascarar)
+        if saida == texto:
+            break
+        texto = saida
+    return texto
+
+
+def _uma_passada(texto: str, mascarar: Callable[[str], str]) -> str:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
     def proibido(trecho: str) -> bool:
         return mascarar(trecho) != trecho
 
-    decisoes: list[tuple[_Bloco, str, bool]] = []  # (bloco, texto plano, perde a numeração)
+    def fonte_proibida(trecho: str) -> bool:  # a vista (b): decodificada, sem invisíveis
+        return proibido(_limpo(_decodificar(trecho)))
+
+    blocos = list(_blocos(tokens, linhas))
+    marcados: list[tuple[_Bloco, str, bool]] = []  # (bloco, plano, perde a numeração)
+    tabelas_marcadas: set[int] = set()
     listas_sem_numero: set[int] = set()
-    cobertas: set[int] = set()
-    linhas_de_tabela: set[int] = set()
-    for bloco in _blocos(tokens, linhas):
-        cobertas.update(range(*bloco.linhas))
+    celulas_da_linha: dict[int, list[_Bloco]] = {}
+    for bloco in blocos:
         if bloco.tipo == "celula":
-            linhas_de_tabela.add(bloco.linhas[0])
-        # A vista (a), com os espaços reduzidos, mascarada UMA vez: decide e é o plano.
-        visivel = _ESPACOS.sub(" ", bloco.visivel).strip()
-        plano = mascarar(visivel)
-        if not (
-            plano != visivel
-            or proibido(_decodificar(bloco.fonte))  # a vista (b)
-            or any(proibido(_decodificar(a)) for a in bloco.atributos)
-        ):
+            celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
+        marcado = (
+            proibido(_lido(bloco.renderizado + bloco.visivel))  # a vista (a)
+            or fonte_proibida(bloco.fonte)  # a vista (b), com o número escrito
+            or any(fonte_proibida(a) for a in bloco.atributos)
+        )
+        if not marcado:
             continue
-        perde = False
-        if bloco.prefixo_numerado:
-            # O número do item fica se a máscara não o toca; se ele completa o número longo, a
-            # lista perde a numeração (o navegador o escreveria de novo).
-            proprio = _ESPACOS.sub(" ", bloco.visivel[len(bloco.prefixo_numerado) :]).strip()
-            plano_proprio = mascarar(proprio)
-            if _ESPACOS.sub(" ", bloco.prefixo_numerado + plano_proprio).strip() == plano:
-                plano = plano_proprio
-            else:
-                perde = True
+        if bloco.tipo == "celula" and bloco.tabela is not None:
+            tabelas_marcadas.add(bloco.tabela)
+            continue
+        proprio = _texto_plano(bloco.visivel)
+        plano, perde = mascarar(proprio), False
+        numeros = [p for p in dict.fromkeys((bloco.renderizado, bloco.escrito)) if p]
+        if numeros:
+            # O número do item (o renderizado e o escrito) entra no texto como algarismo. Se
+            # algum completa o número longo, sai junto e a lista perde a numeração.
+            junto = [p for p in numeros if mascarar(_lido(p + proprio)) != _lido(p + plano)]
+            if junto:
+                plano, perde = mascarar(_lido(junto[0] + proprio)), True
                 listas_sem_numero |= set(bloco.listas)
-        decisoes.append((bloco, plano, perde))
+            else:
+                plano = _lido(bloco.renderizado + plano)
+        marcados.append((bloco, plano, perde))
+
+    # A célula excedente de uma tabela legada (o parser a descarta, mas ela fica no JSON):
+    # proibida, a tabela é gerada de novo; inofensiva, a linha é refeita sem ela.
+    excedentes: dict[int, int] = {}
+    for indice, celulas in celulas_da_linha.items():
+        cruas = _celulas_cruas(linhas[indice])
+        if len(cruas) > len(celulas):
+            tabela = celulas[0].tabela
+            if tabela is not None and any(fonte_proibida(c) for c in cruas[len(celulas) :]):
+                tabelas_marcadas.add(tabela)
+            excedentes[indice] = len(celulas)
 
     base = list(linhas)
     for lista in listas_sem_numero:
         _sem_numeracao(base, tokens, lista)
     novas: dict[int, str | None] = {}  # índice da linha -> conteúdo novo (None apaga)
-    celulas: dict[int, dict[int, str]] = {}  # linha da tabela -> célula -> texto novo
-    for bloco, plano, perde in decisoes:
-        inicio, fim = bloco.linhas
-        if bloco.tipo == "celula":
-            celulas.setdefault(inicio, {})[bloco.celula] = escapar(plano).replace("|", "\\|")
-            continue
-        final = fim - 1 if bloco.tipo == "titulo" and bloco.setext else fim
-        if bloco.tipo == "codigo":
-            # O código proibido vira parágrafo com o conteúdo inteiro mascarado de uma vez (a
-            # máscara por linha partia o número entre as linhas).
-            novas[inicio] = _recuo_do_codigo(base[inicio], bloco) + escapar(plano) + "\n"
-        else:
-            novas[inicio] = _prefixo(base[inicio], bloco, perde) + escapar(plano) + "\n"
-        for j in range(inicio + 1, final):
+
+    def gerar(inicio: int, fim: int, planos: list[str]) -> None:
+        """As linhas [inicio, fim) viram parágrafos de texto plano, entre linhas em branco do
+        mesmo container (nada se junta ao que vem antes ou depois)."""
+        container = _container(base[inicio])
+        vazia = container.rstrip() + "\n"
+        corpo = vazia.join(container + escapar(p) + "\n" for p in planos)
+        antes = vazia if inicio > 0 and not _em_branco(base[inicio - 1]) else ""
+        depois = vazia if fim < len(base) and not _em_branco(base[fim]) else ""
+        novas[inicio] = antes + corpo + depois
+        for j in range(inicio + 1, fim):
             novas[j] = None
 
-    # Tabela: toda linha refeita só com as células que o parser reconhece (a excedente de uma
-    # tabela legada não aparece, mas ficaria no JSON) e as trocadas no lugar.
-    for indice in linhas_de_tabela:
-        reconhecidas = _celulas_reconhecidas(tokens, indice)
-        cruas = _celulas_cruas(base[indice])
-        if indice in celulas or len(cruas) != len(reconhecidas):
-            novas[indice] = _linha_da_tabela(
-                base[indice], reconhecidas, cruas, celulas.get(indice, {})
-            )
-    cobertas |= {j for t in tokens if t.type == "table_open" and t.map for j in range(*t.map)}
-    cobertas |= {j for t in tokens if t.type == "hr" and t.map for j in range(*t.map)}
+    for bloco, plano, _perde in marcados:
+        gerar(bloco.linhas[0], bloco.linhas[1], [plano])
+    for indice_tabela in tabelas_marcadas:
+        mapa = tokens[indice_tabela].map if 0 <= indice_tabela < len(tokens) else None
+        if mapa is None:
+            continue
+        celulas = [b for b in blocos if b.tabela == indice_tabela]
+        gerar(mapa[0], mapa[1], [mascarar(_texto_plano(b.visivel)) for b in celulas])
+    for indice, quantas in excedentes.items():
+        if indice not in novas:
+            cruas = _celulas_cruas(base[indice])[:quantas]
+            novas[indice] = _container(base[indice]) + "| " + " | ".join(cruas) + " |\n"
+
+    cobertas = {j for b in blocos for j in range(*b.linhas)}
+    cobertas |= {
+        j for t in tokens if t.type in ("table_open", "hr") and t.map for j in range(*t.map)
+    }
     # Linhas seguidas sem bloco (definição de referência, inclusive em várias linhas; nota de
     # rodapé do GFM; conteúdo que o parser descartou): a vista (b) do grupo inteiro; com algo
     # proibido, o grupo sai inteiro (cada linha vira linha em branco do container).
@@ -559,7 +629,7 @@ def por_bloco(texto: str, mascarar: Callable[[str], str]) -> str:
         if solta:
             grupo.append(j)
             continue
-        if grupo and proibido(_decodificar("\n".join(base[g].strip() for g in grupo))):
+        if grupo and fonte_proibida("\n".join(base[g].strip() for g in grupo)):
             for g in grupo:
                 novas[g] = _container(base[g]).rstrip() + "\n"
         grupo = []
@@ -568,58 +638,10 @@ def por_bloco(texto: str, mascarar: Callable[[str], str]) -> str:
     return resultado if texto.endswith("\n") else resultado.removesuffix("\n")
 
 
-def _prefixo(linha: str, bloco: _Bloco, perde_numeracao: bool) -> str:
-    """O que vem antes do conteúdo do bloco na linha: ">", recuo, marcadores de lista, "##".
-    No item que perdeu a numeração, o marcador já virou hífen e os números aninhados da mesma
-    linha saem (estão no texto plano)."""
-    m = _MARCADORES.match(linha)
-    if m is None:
-        return ""
-    container, marcadores, cerquilhas = m.group(1), m.group(2), m.group(3) or ""
-    if bloco.tipo != "titulo" or bloco.setext:
-        cerquilhas = ""
-    if bloco.prefixo_numerado and perde_numeracao:
-        primeiro = re.match(r"[-+*][ \t]+", marcadores)
-        marcadores = primeiro.group(0) if primeiro else "- "
-    return container + marcadores + cerquilhas
-
-
-def _recuo_do_codigo(linha: str, bloco: _Bloco) -> str:
-    """O recuo do parágrafo que substitui o código: o do container, sem os 4 espaços do código
-    indentado (que de novo seriam código)."""
-    recuo = _container(linha)
-    if bloco.token is not None and bloco.token.type == "code_block":
-        return recuo[:-4] if recuo.endswith("    ") else recuo.rstrip(" \t")
-    return recuo
-
-
-def _celulas_reconhecidas(tokens: list[Token], indice: int) -> list[str]:
-    return [
-        re.sub(r"(?<!\\)\|", r"\\|", token.content)
-        for k, token in enumerate(tokens)
-        if token.type == "inline"
-        and token.map is not None
-        and token.map[0] == indice
-        and k > 0
-        and tokens[k - 1].type in ("th_open", "td_open")
-    ]
-
-
-def _linha_da_tabela(
-    linha: str, reconhecidas: list[str], cruas: list[str], trocadas: dict[int, str]
-) -> str:
-    """A linha da tabela refeita: as células reconhecidas (como vieram no fonte), as trocadas
-    no lugar; a excedente sai."""
-    conteudos = [cruas[k] if k < len(cruas) else texto for k, texto in enumerate(reconhecidas)]
-    for posicao, texto in trocadas.items():
-        if posicao < len(conteudos):
-            conteudos[posicao] = texto
-    return _container(linha) + "| " + " | ".join(conteudos) + " |\n"
-
-
 __all__ = [
     "CNPJ",
     "CPF",
+    "LINK",
     "NUMERO",
     "blindar_simples",
     "escapar",

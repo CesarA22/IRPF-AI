@@ -371,3 +371,39 @@ def test_tabela_legada_com_celula_excedente_sai_sem_o_excedente() -> None:
 
     assert "2024" not in saida
     assert _blocos_renderizados(saida) == ["Item", "Item"]
+
+
+# ------------ bloqueantes do Lince no #210 (36a6228): a saída do bloco marcado é GERADA DE NOVO
+
+_URL_CODIFICADA = "https://example.com/529%2E982%2E247%2D25"
+_PSEUDO = "9f2c" * 16
+SAIDA_GERADA_DE_NOVO = [
+    # URL escrita como texto, codificada: sai inteira como [link] (no parágrafo, na célula, no
+    # código), também quando outro dado do bloco já o marcava
+    (f"Consulte {_URL_CODIFICADA}", "Consulte [link]"),
+    (f"| Fonte | Endereço |\n|---|---|\n| Banco | {_URL_CODIFICADA} |",
+     "Fonte\n\nEndereço\n\nBanco\n\n[link]"),
+    (f"```\nConsulte {_URL_CODIFICADA}\n```", "Consulte [link]"),
+    (f"Consulte https://example.com/?id=cpf%3A{_PSEUDO}", "Consulte [link]"),
+    (f"O CPF 529.982.247-25 e {_URL_CODIFICADA}", "O CPF [CPF] e [link]"),
+    # o texto codificado fora de URL sai decodificado e mascarado
+    ("Código 529%2E982%2E247%2D25 consta.", "Código [CPF] consta."),
+    # o número ESCRITO do item entra no texto: com ele, a lista perde a numeração
+    ("1. item correto\n529. 98224725", "-  item correto\n\n[CPF]"),
+    ("1. item correto\n529. 98224725\n3. terceiro", "-  item correto\n\n[CPF]\n\n-  terceiro"),
+    # controles que já passavam
+    ("[a fonte](https://example.com/?cpf=52998224725) consta.", "a fonte consta."),
+    ("[doc]:\n  https://example.com/529%2E982%2E247%2D25\n  \"t\"\n\nVeja [doc].",
+     "\n\n\n\nVeja doc."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("markdown", "esperado"), SAIDA_GERADA_DE_NOVO)
+def test_bloco_marcado_e_gerado_de_novo_sem_sintaxe(markdown: str, esperado: str) -> None:
+    saida = _blindado(markdown)
+
+    assert saida == esperado
+    for forma in (saida, _decodificado(saida)):
+        assert "52998224725" not in _reduzido(forma)
+        assert "9f2c9f2c" not in _reduzido(forma)
+    assert _blindado(saida) == saida
