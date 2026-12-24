@@ -668,7 +668,7 @@ async def test_ancora_da_v04_nomeia_o_elemento_nao_aprovado(
     assert r.motivos == (motivo,)
 
 
-# ---------------------------------------- situação `sinalizado` (ADR 0013, primeiro uso: V15)
+# ---------------------------------------- situação `sinalizado` (ADR 0014, primeiro uso: V15)
 
 
 def test_sinalizado_e_situacao_do_contrato_sem_motivo() -> None:

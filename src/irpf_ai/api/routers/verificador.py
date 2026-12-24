@@ -7,7 +7,7 @@
   com refs, base legal, valores comparados e documentos que as fundamentam.
 - ``POST /v1/apontamentos/{id}/decisao``: confirma ou descarta um apontamento vigente. O
   descarte exige motivo. O consultor é o usuário da sessão (``confirmado_por``). No apontamento
-  de situação ``sinalizado`` (ADR 0013: atenção humana, não pendência), confirmar é marcar
+  de situação ``sinalizado`` (ADR 0014: atenção humana, não pendência), confirmar é marcar
   "ciente".
 - ``GET /v1/verificador/precisao``: confirmados sobre decididos, por verificação. Os
   ``sinalizado`` ficam fora da precisão e são contados à parte, em ``atencao``.

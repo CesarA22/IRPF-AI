@@ -26,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 
-# `sinalizado` (ADR 0013): exige atenção humana, mas não é falta nem divergência (ex.: a V15,
+# `sinalizado` (ADR 0014): exige atenção humana, mas não é falta nem divergência (ex.: a V15,
 # contribuinte acima de R$ 600 mil, sujeito à tributação mínima que a PoC não calcula). Não
 # confundir com o DESTINO `sinalizados` do motor (achado com elemento do Grafo 1 só proposto).
 Situacao = Literal["pendente", "divergente", "inconclusivo", "sinalizado"]

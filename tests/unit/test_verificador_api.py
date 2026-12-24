@@ -358,7 +358,7 @@ def test_medir_precisao_por_verificacao() -> None:
 
 
 def test_sinalizado_fica_fora_da_precisao_e_conta_a_parte() -> None:
-    """ADR 0013: atenção humana não é pendência; não entra na precisão de pendências."""
+    """ADR 0014: atenção humana não é pendência; não entra na precisão de pendências."""
     linhas = [
         {"verificacao": "V02", "decisao": "confirmado", "vigente": True, "situacao": "pendente"},
         {"verificacao": "V02", "decisao": "descartado", "vigente": True, "situacao": "divergente"},

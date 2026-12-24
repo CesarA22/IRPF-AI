@@ -68,7 +68,7 @@ class _Modelo(BaseModel):
 
 
 class Atencao(_Modelo):
-    """Os apontamentos `sinalizado` (ADR 0013), contados à parte: ficam FORA da precisão de
+    """Os apontamentos `sinalizado` (ADR 0014), contados à parte: ficam FORA da precisão de
     pendências e divergências. `cientes` são os confirmados pelo consultor."""
 
     cientes: int = 0
@@ -133,7 +133,7 @@ def _taxa(confirmados: int, descartados: int) -> float | None:
 
 
 def medir(linhas: Iterable[Mapping[str, Any]]) -> Precisao:
-    """A precisão por verificação sobre as decisões gravadas. O `sinalizado` (ADR 0013) não é
+    """A precisão por verificação sobre as decisões gravadas. O `sinalizado` (ADR 0014) não é
     pendência: fica fora da precisão e é contado à parte, em `atencao`."""
     contagem: dict[str, list[int]] = {}
     atencao: dict[str, list[int]] = {}

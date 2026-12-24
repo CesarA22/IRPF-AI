@@ -24,7 +24,7 @@ rastro da rodada (`base_legal_ignorada` e log, sem PII), sem bloquear o apontame
 - **inconclusivo**: a regra não teve dado para decidir (regra de produto 6). Aparece com o
   motivo, nunca vira pendência.
 
-A SITUAÇÃO `sinalizado` do achado (ADR 0013: exige atenção humana, mas não é falta nem
+A SITUAÇÃO `sinalizado` do achado (ADR 0014: exige atenção humana, mas não é falta nem
 divergência) não é o DESTINO `sinalizados` acima: com tudo aprovado, o achado sinalizado vira
 apontamento como os outros (gravado, para o consultor marcar ciente ou descartar), mas não é
 pendência (fica fora da minuta, do checklist e da precisão; ver `contrato.PENDENCIAS`).

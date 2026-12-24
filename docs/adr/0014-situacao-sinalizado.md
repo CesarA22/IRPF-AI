@@ -1,4 +1,4 @@
-# ADR 0013: situação `sinalizado` do achado
+# ADR 0014: situação `sinalizado` do achado
 
 - Status: aceito (pedido do Maestro, #132).
 - Participantes:

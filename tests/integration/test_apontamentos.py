@@ -659,7 +659,7 @@ async def test_base_rejeitada_no_valor_nao_libera_evidencia_de_outro_dossie(
 async def test_sinalizado_e_gravado_marcado_ciente_e_contado_a_parte(
     cliente: GraphClient, dossie: str
 ) -> None:
-    """ADR 0013: a situação `sinalizado` vira apontamento, o consultor marca ciente (confirma)
+    """ADR 0014: a situação `sinalizado` vira apontamento, o consultor marca ciente (confirma)
     ou descarta com motivo, e a precisão de pendências não a conta (vai para `atencao`)."""
     await cliente.write(
         "CREATE (:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
