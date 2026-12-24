@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from irpf_ai.checks.verificador.regras.v14 import ATA, CONSULTA, INFORME, MOTIVO_SEM_MES, V14
+from irpf_ai.checks.verificador.regras.v14 import (
+    ATA,
+    CONSULTA,
+    INFORME,
+    MOTIVO_SEM_DISCRIMINACAO,
+    V14,
+)
 
 TIPOS = [{"tipo": t, "status": ["aprovado", "aprovado"]} for t in (INFORME, ATA)]
 BETA, OMEGA = "11111111000111", "22222222000122"
@@ -86,9 +92,29 @@ async def test_retencao_de_10_por_cento_atende_e_parcial_e_divergente() -> None:
     assert (v.declarado, v.no_documento, v.confere) == (Decimal("8000.00"), Decimal("5000.00"),
                                                         False)  # fmt: skip
     assert v.ref_documento == f"Documento:{_h(1)}"  # o informe
-    # a retenção é sobre o total do mês, somada entre os pagamentos
-    pagos = [_lucro("p1", "40000.00", imposto="4000.00"), _lucro("p2", "40000.00")]
-    assert {a.situacao for a in await _v14(pagos)} == {"divergente"}
+    # § 2º: o recálculo no último pagamento do mês cobre o total, e o mês está em dia
+    recalculo = [_lucro("p1", "30000.00"),
+                 _lucro("p2", "25000.00", imposto="5500.00", documentos=[(2, INFORME)])]  # fmt: skip
+    assert await _v14(recalculo) == []
+
+
+async def test_retencao_e_a_do_proprio_pagamento_e_o_achado_cita_o_mes_todo() -> None:
+    # revisão do Coruja (#208, item 3) e decisão do Maestro: a retenção de A não cobre B
+    a, b = (_lucro("a", "40000.00", imposto="4000.00", documentos=[(1, INFORME)]),
+            _lucro("b", "40000.00", documentos=[(2, INFORME)]))  # fmt: skip
+    (achado,) = await _v14([a, b])
+    assert (achado.alvo, achado.situacao, achado.valores) == ("FatoFiscal:D/fato/b", "pendente", ())
+    assert achado.documentos == (f"Documento:{_h(1)}", f"Documento:{_h(2)}")  # o mês todo
+    # repartida e insuficiente nos dois: cada divergência aponta para o documento do pagamento
+    a2 = _lucro("a", "40000.00", imposto="2000.00", documentos=[(1, INFORME)])
+    b2 = _lucro("b", "40000.00", imposto="2000.00", documentos=[(2, INFORME)])
+    achados = {x.alvo: x for x in await _v14([a2, b2])}
+    for alvo, h in (("FatoFiscal:D/fato/a", _h(1)), ("FatoFiscal:D/fato/b", _h(2))):
+        (v,) = achados[alvo].valores
+        assert (achados[alvo].situacao, v.declarado, v.no_documento) == (
+            "divergente", Decimal("4000.00"), Decimal("2000.00")
+        )  # fmt: skip
+        assert v.ref_documento == f"Documento:{h}"
 
 
 async def test_ata_da_mesma_empresa_atende_e_a_de_outra_nao() -> None:
@@ -111,14 +137,26 @@ async def test_sem_confronta_da_ata_so_a_retencao_atende() -> None:
     assert b.status_grafo1 == ("proposto",)
 
 
-async def test_sem_mes_sozinho_acima_e_sujeito_e_o_que_so_passaria_somado_e_inconclusivo() -> None:
-    (a,) = await _v14([_lucro("grande", "720000.00", data=None)])
-    assert (a.situacao, "sem mês informado" in a.explicacao) == ("pendente", True)
+async def test_total_anual_sem_mes_nunca_e_o_mes_dele() -> None:
+    # revisão do Coruja (#208, item 2): o quadro 4.05 do informe é o total do ano
+    (a,) = await _v14([_lucro("anual", "60000.00", data=None)])
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_SEM_DISCRIMINACAO)
+    assert a.documentos == (f"Documento:{_h(1)}",)  # o informe citado
+    # o total do ano da mesma PJ ao mesmo beneficiário até o limite: nenhum mês passou
+    assert await _v14([_lucro("anual", "50000.00", data=None)]) == []
+    ate = [
+        _lucro("abr", "20000.00"),
+        _lucro("anual", "25000.00", data=None, documentos=[(2, INFORME)]),
+    ]
+    assert await _v14(ate) == []
     # sem mês, 30 mil, com outro pagamento de 30 mil da mesma empresa num mês conhecido
-    pagos = [_lucro("abr", "30000.00"), _lucro("solto", "30000.00", data=None)]
+    pagos = [_lucro("abr", "30000.00"),
+             _lucro("solto", "30000.00", data=None, documentos=[(2, INFORME)])]  # fmt: skip
     achados = {a.alvo: a for a in await _v14(pagos)}
     assert set(achados) == {"FatoFiscal:D/fato/abr", "FatoFiscal:D/fato/solto"}
-    assert {(a.situacao, a.motivo) for a in achados.values()} == {("inconclusivo", MOTIVO_SEM_MES)}
+    assert {(a.situacao, a.motivo) for a in achados.values()} == {
+        ("inconclusivo", MOTIVO_SEM_DISCRIMINACAO)
+    }
     # pequeno e sem mês, sem como passar do limite: nada a dizer (o dividendo da corretora)
     assert await _v14([_lucro("div", "9100.00", data=None)]) == []
     # com a retenção própria de 10%, o sem mês fica em dia mesmo somado
@@ -155,3 +193,15 @@ async def test_v14_rejeitada_ou_dossie_inexistente_nao_aponta() -> None:
 @pytest.mark.parametrize("bruto", ["abc", "", None, "0", "-10"])
 async def test_valor_ilegivel_ou_nao_positivo_e_ignorado(bruto: Any) -> None:
     assert await _v14([_lucro("l", bruto)]) == []
+
+
+async def test_documento_de_tipo_rejeitado_nao_entra_na_soma_nem_e_citado() -> None:
+    # revisão do Coruja (#208, item 1): sem o CONFRONTA do informe (rejeitado ou ausente), o
+    # fato sustentado só por ele não alimenta achado; o fato sem documento entra pela declaração
+    so_ata = [{"tipo": ATA, "status": ["aprovado", "aprovado"]}]
+    assert await _v14([_lucro("l", "720000.00")], tipos=so_ata) == []
+    (a,) = await _v14([_lucro("l", "720000.00", documentos=())], tipos=so_ata)
+    assert (a.situacao, a.documentos, a.refs) == ("pendente", (), (f"TipoDocumento:{ATA}",))
+    # documento de tipo fora do CONFRONTA da V14 (informe financeiro): também não entra
+    fora = _lucro("l", "720000.00", documentos=[(3, "TD-INFORME-FINANCEIRO")])
+    assert await _v14([fora]) == []

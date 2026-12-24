@@ -386,3 +386,32 @@ async def test_v14_aponta_o_caso_do_gabarito_e_nenhum_controle(leitor: GraphClie
         assert a.situacao == "pendente"
         assert "TipoDocumento:TD-ATA-APROVACAO-LUCROS" in a.refs
         assert any(r.startswith("Documento:") for r in a.documentos)  # o informe
+
+
+async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Revisão do Coruja no #208 (item 1): o lucro do CT-006 sai do informe. Com o CONFRONTA
+    do informe proposto, o motor sinaliza; com o CONFRONTA ou o TipoDocumento rejeitados, o fato
+    sustentado só por ele não entra na soma nem é citado, e não há achado."""
+    from irpf_ai.checks.verificador.regras.v14 import INFORME, V14
+
+    regras = {"V14": V14()}
+    alvo = "FatoFiscal:SINT-CT-006/fato/lucros-beta-z"
+
+    def todos(r: Any) -> set[str]:
+        return _alvos([*r.apontamentos, *r.sinalizados, *r.rejeitados, *r.inconclusivos])
+
+    aprovado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V14", INFORME, "proposto"):
+        proposto = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V14", INFORME, "rejeitado"):
+        confronta_rejeitado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _tipo(grafo_ecac, INFORME, "rejeitado"):
+        tipo_rejeitado = await rodar(leitor, "SINT-CT-006", regras=regras)
+
+    assert alvo in _alvos(aprovado.apontamentos)
+    assert alvo in _alvos(proposto.sinalizados)
+    assert alvo not in _alvos(proposto.apontamentos)
+    assert alvo not in todos(confronta_rejeitado)
+    assert alvo not in todos(tipo_rejeitado)
