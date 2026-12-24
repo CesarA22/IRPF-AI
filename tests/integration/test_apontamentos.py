@@ -654,3 +654,34 @@ async def test_base_rejeitada_no_valor_nao_libera_evidencia_de_outro_dossie(
     relatorio = await rodar(cliente, dossie, regras={"V97": _regra_com_valor(ref, valor)})
     with pytest.raises(EvidenciaForaDoDossieError):
         await gravar(cliente, relatorio)
+
+
+async def test_sinalizado_e_gravado_marcado_ciente_e_contado_a_parte(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """ADR 0013: a situação `sinalizado` vira apontamento, o consultor marca ciente (confirma)
+    ou descarta com motivo, e a precisão de pendências não a conta (vai para `atencao`)."""
+    await cliente.write(
+        "CREATE (:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
+        " tipo: 'completude', status: 'aprovado'})"
+    )
+
+    class _Sinaliza(_SemNormativo):
+        async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+            [a] = await super().avaliar(leitor, dossie)
+            return [a.model_copy(update={"situacao": "sinalizado"})]
+
+    antes = await decisoes.precisao(cliente)
+    relatorio = await rodar(cliente, dossie, regras={"V97": _Sinaliza()})
+    [r] = relatorio.apontamentos
+    await gravar(cliente, relatorio)
+    [ap] = await decisoes.listar(cliente, dossie) or []
+    assert (ap["situacao"], ap["decisao"]) == ("sinalizado", "aberto")
+
+    assert await decisoes.decidir(cliente, r.id, "confirmado", None, "consultor") == (
+        True,
+        "confirmado",
+    )  # "ciente"
+    depois = await decisoes.precisao(cliente)
+    assert depois.atencao.cientes == antes.atencao.cientes + 1
+    assert (depois.confirmados, depois.descartados) == (antes.confirmados, antes.descartados)

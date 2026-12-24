@@ -666,3 +666,32 @@ async def test_ancora_da_v04_nomeia_o_elemento_nao_aprovado(
     )
     (r,) = relatorio.sinalizados
     assert r.motivos == (motivo,)
+
+
+# ---------------------------------------- situação `sinalizado` (ADR 0013, primeiro uso: V15)
+
+
+def test_sinalizado_e_situacao_do_contrato_sem_motivo() -> None:
+    from irpf_ai.checks.verificador.contrato import ATENCAO, PENDENCIAS
+
+    a = _achado(situacao="sinalizado", explicacao="Rendimentos acima do limite: atenção.")
+    assert a.situacao == ATENCAO
+    assert ATENCAO not in PENDENCIAS
+    with pytest.raises(ValidationError):
+        _achado(situacao="sinalizado", motivo="não cabe aqui")  # motivo só no inconclusivo
+
+
+@pytest.mark.parametrize(
+    ("resolver", "destino"), [(APROVADOS, "apontamentos"), (_resolver({}), "sinalizados")]
+)
+async def test_achado_sinalizado_segue_o_destino_dos_outros(resolver: Any, destino: str) -> None:
+    """Com tudo aprovado, vira apontamento (gravado, para o consultor marcar ciente); com
+    elemento só proposto, vai para o DESTINO sinalizados como qualquer achado."""
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]),
+        DOSSIE,
+        regras=_regras(_achado(situacao="sinalizado")),
+        resolver=resolver,
+    )
+    (r,) = getattr(relatorio, destino)
+    assert r.achado.situacao == "sinalizado"
