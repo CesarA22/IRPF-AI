@@ -34,5 +34,5 @@ Os campos novos vão ao nó `:Apontamento`, à listagem e à API (`AchadoOut`, `
 
 ## Consequências
 
-- No seed, todo `CONFRONTA` e todo `EXIGE` está aprovado. Por isso V02, V03, V04 e V11 continuam apontando o mesmo, e a V01 também (só com a base marcada como pendente). A medição contra o gabarito não muda.
+- No seed, todo `EXIGE` e todo `CONFRONTA` estão aprovados, menos um: o da V15 com as demonstrações da controlada (`TD-DEMONSTRACOES-CONTROLADA`). Ele entra por `confronta_propostos`, no `verificacoes.yaml`, com `status = proposto`, até o consultor aprovar; enquanto isso, a V15 não cobra o documento (#132). Por isso V02, V03, V04 e V11 continuam apontando o mesmo, e a V01 também (só com a base marcada como pendente). A medição contra o gabarito não muda.
 - A V01 pode tirar a conferência própria do `CONFRONTA` e declarar `confronta = fontes.TIPOS` (ajuste do Forja). O checklist do Orquestrador (#169) usa `grafo1.status_da_verificacao` para mostrar o status por linha. Se o módulo sair, a função muda de lugar e não deixa de existir.

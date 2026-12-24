@@ -120,5 +120,9 @@ verificacoes:
     fontes_confrontadas: "Soma dos rendimentos do ano × documentos de suporte"
     nos_grafo2: [FatoFiscal, Dossie, Documento]
     confronta: [TD-INFORME-RENDIMENTOS-PJ, TD-INFORME-FINANCEIRO, TD-EXTRATO-EXTERIOR]
+    # Proposto (#132, decisão do Maestro): o lucro de controlada no exterior entra na soma, e o
+    # documento de suporte dele são as demonstrações da controlada. Até o consultor aprovar,
+    # a V15 não o cobra e o mostra como proposto.
+    confronta_propostos: [TD-DEMONSTRACOES-CONTROLADA]
     ano_inicio: 2026
     limite_brl: 600000

@@ -34,6 +34,7 @@ VERSAO_GERADOR = "4"
 APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
 # Nos nós: estado atual. Um nó que voltou ao seed deixa de estar "retirado" (null remove).
 NO_DO_SEED = {**APROVADO, "retirado_do_seed": None}
+PROPOSTO = {**APROVADO, "status": "proposto"}  # proposta versionada no seed, para o consultor
 
 
 class _Modelo(BaseModel):
@@ -71,6 +72,9 @@ class Verificacao(_Modelo):
     fontes_confrontadas: str
     nos_grafo2: list[str]
     confronta: list[str]
+    # CONFRONTA com status=proposto: entra no grafo para o consultor aprovar; até lá a regra
+    # não cobra o documento e o mostra como proposto (V15 e as demonstrações da controlada).
+    confronta_propostos: list[str] = []
     codigos_receita: list[str] = []
     aplica_a_todos: bool = False
     ano_inicio: int | None = None
@@ -129,7 +133,16 @@ class Seed(_Modelo):
                 f"{i.codigo}: seção {n} inexistente" for n in i.declarado_em if not 1 <= n <= 14
             ]
         for v in self.verificacoes:
-            erros += [f"{v.codigo}: confronta {c} inexistente" for c in v.confronta if c not in tds]
+            erros += [
+                f"{v.codigo}: confronta {c} inexistente"
+                for c in (*v.confronta, *v.confronta_propostos)
+                if c not in tds
+            ]
+            erros += [
+                f"{v.codigo}: confronta {c} aprovado e proposto"
+                for c in v.confronta_propostos
+                if c in v.confronta
+            ]
         for e in self.exige:
             if e.tipo_item not in tis:
                 erros.append(f"EXIGE: tipo de item {e.tipo_item} inexistente")
@@ -193,10 +206,15 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
             for n in i.declarado_em
         ]
     for v in seed.verificacoes:
-        nos.append(No("Verificacao", v.codigo, {**_props(v, {"confronta"}), **NO_DO_SEED}))
+        sem = {"confronta", "confronta_propostos"}
+        nos.append(No("Verificacao", v.codigo, {**_props(v, sem), **NO_DO_SEED}))
         rels += [
             Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), APROVADO)
             for c in v.confronta
+        ]
+        rels += [
+            Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), PROPOSTO)
+            for c in v.confronta_propostos
         ]
     for e in seed.exige:
         for d in e.documentos:
