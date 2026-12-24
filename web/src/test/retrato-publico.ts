@@ -6,7 +6,7 @@ import dados from "./retrato-publico.casos.json" with { type: "json" };
 
 export interface Caso {
   id: string;
-  grupo: "cpf" | "cnpj" | "numero" | "lista" | "pseudonimo" | "rotulo" | "atributo" | "fica";
+  grupo: "cpf" | "cnpj" | "numero" | "marca" | "lista" | "pseudonimo" | "rotulo" | "atributo" | "fica";
   /** O conteúdo de uma resposta do assistente, como chega no retrato. */
   markdown: string;
   /** Não pode aparecer no que se lê nem em atributo, comparado depois de `junto`. */
@@ -152,14 +152,40 @@ export function semCodificacao(html: string): string {
   return lido;
 }
 
-/**
- * A regra, escrita de outro jeito e só para texto ASCII sem rótulo nem pseudônimo: a segunda
- * opinião dos testes que comparam o que a página mostra com o que a regra manda mostrar.
+/*
+ * A regra, escrita de outro jeito: a segunda opinião dos testes que comparam o que a página mostra
+ * com o que a regra manda mostrar. Vale para o texto já lido (NFKC, sem caractere invisível), sem
+ * rótulo nem pseudônimo.
  */
+
+/** A sequência: algarismos ligados por até três caracteres que não são letra, algarismo nem vírgula. */
+const SEQUENCIA = /[0-9](?:(?:[^\p{L}0-9,]|\p{Lm}){0,3}[0-9])*/gu;
+/** A marca de HTML escrita como texto: comentário, marca e entidade, com a barra de escape antes. */
+const MARCA = /\\?(?:<!--[^]*?-->|<(?!cpf:)[^\s<>][^<>]*>|&(?!lt;cpf:)#?[0-9a-z]{1,32};)/gi;
+
+const digitosDe = (texto: string): number => texto.replace(/[^0-9]/g, "").length;
+
+/** O texto com o rótulo no lugar de cada sequência longa. Só para texto sem marca de HTML. */
 export function pelaRegra(texto: string): string {
-  return texto.replace(/[0-9](?:[ ./\\_*~`-]{0,3}[0-9])*/g, (achado) => {
-    const digitos = achado.replace(/[^0-9]/g, "").length;
+  if (texto.search(MARCA) >= 0) throw new Error(`pelaRegra não lê marca de HTML: ${texto}`);
+  return texto.replace(SEQUENCIA, (achado) => {
+    const digitos = digitosDe(achado);
     if (digitos < 11) return achado;
     return digitos === 11 ? "[CPF]" : digitos === 14 ? "[CNPJ]" : "[número]";
   });
+}
+
+/** O que fica no lugar de cada sequência trocada em `algarismosQueSobram`. */
+export const TROCADA = "X";
+
+/**
+ * Os algarismos que a regra deixa na tela, em ordem, com `X` no lugar de cada sequência trocada.
+ * Serve também para o texto com marca de HTML: a marca é transparente, e isso é o mesmo que tirar
+ * dela tudo o que não é algarismo antes de procurar as sequências.
+ */
+export function algarismosQueSobram(texto: string): string {
+  const semMarcas = texto.replace(/ +/g, " ").replace(MARCA, (marca) => marca.replace(/[^0-9]/g, ""));
+  return semMarcas
+    .replace(SEQUENCIA, (achado) => (digitosDe(achado) >= 11 ? TROCADA : achado))
+    .replace(/[^0-9X]/g, "");
 }

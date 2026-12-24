@@ -3,8 +3,9 @@
   "regra": [
     "A busca é no texto VISÍVEL normalizado: markdown interpretado, entidade decodificada, NFKC, sem caractere invisível, e toda sequência de espaços (inclusive a quebra de linha dentro de um bloco) como um espaço só.",
     "A unidade é o BLOCO (parágrafo, título, item de lista, célula, bloco de código): o texto visível dele é montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra é aplicada UMA vez a esse texto inteiro, na árvore do markdown já interpretado. Nada é trocado no markdown cru: trocar um pedaço antes parte o número, e o resto dele fica na tela.",
-    "Sequência de dígitos: algarismos ligados por nada ou por até 3 separadores seguidos (espaço, ponto, hífen, barra, barra invertida, sublinhado, asterisco, til, crase). Asterisco, til e crase são as marcas do markdown, que ficam na tela quando ele não as lê como formatação. Não se conferem dígitos verificadores.",
-    "Sequência com 11 dígitos vira [CPF]; com 14, [CNPJ]; com 12, 13, 15 ou mais, [número]. Com menos de 11, fica como veio.",
+    "Sequência de dígitos: algarismos ligados por nada ou por até 3 separadores seguidos. Separador é QUALQUER caractere visível que não seja letra, algarismo nem vírgula: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de mais, igual, cerquilha, símbolo. A letra corta a sequência, e a vírgula também (é ela que deixa o valor em reais em claro). A letra modificadora (categoria Unicode Lm: ʼ ˋ ー) é sinal, e liga. Não se conferem dígitos verificadores.",
+    "A marca de HTML escrita como texto é transparente: dentro dela nada corta a sequência e nada conta no limite de 3. Marca é o comentário <!-- … -->, o que vai de < (sem espaço logo depois) até o > seguinte, e a entidade &nome; ou &#número;, com a barra invertida de escape logo antes. O pseudônimo <cpf:…> não é marca, e a < b com espaço também não. O algarismo escrito dentro da marca aparece na tela e conta como qualquer outro.",
+    "Sequência com 11 dígitos vira [CPF]; com 14, [CNPJ]; com 12, 13, 15 ou mais, [número]. Com menos de 11, fica como veio. O rótulo conta os algarismos de fora das marcas quando eles são 11 ou mais; senão, todos. O trecho trocado vai do primeiro ao último algarismo: a marca de antes do primeiro fica na tela.",
     "O bloco que tem algo a trocar vira texto simples, inteiro, já com o rótulo: perde a formatação e não sobra pedaço do número.",
     "O que já chega trocado ([CPF], [CNPJ], [número] ou o pseudônimo <cpf:…>) vale por algarismo: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira [número]. Rótulo sem algarismo ligado fica como está.",
     "Blocos diferentes não se juntam: célula com célula, item com item, parágrafo com parágrafo.",
@@ -15,7 +16,7 @@
     "esconde": "Não pode aparecer no texto visível nem em atributo: compare depois de reduzir a saída a algarismos, letras e dois-pontos (NFKC e, em seguida, tirar tudo que não for [0-9a-z:]). Pode trazer um pedaço do número com a palavra que vem antes dele (\"pagadora12\"): é a sobra que não pode ficar ao lado do rótulo.",
     "mostra": "Trechos que têm de estar no texto visível.",
     "blocos": "O texto EXATO de cada bloco visível da resposta, na ordem em que aparece (parágrafo, título, item de lista, célula, bloco de código), com toda sequência de espaços reduzida a um espaço e sem espaço nas pontas. O item de lista numerada começa pelo número que o navegador escreve (\"7. texto\"); a lista que perdeu a numeração não tem esse número. No web, \"feito\" e \"a fazer\" são o que a página escreve no lugar da caixa de uma lista de tarefas.",
-    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço, dica, rótulo de nota ou classe, e sai de lá. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece."
+    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. marca: o dado está partido por marca de HTML escrita como texto, ou dentro dela. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço, dica, rótulo de nota ou classe, e sai de lá. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece."
   },
   "casos": [
     {
@@ -331,6 +332,70 @@
       "blocos": ["Contato pelo [CPF]."]
     },
     {
+      "id": "telefone_com_ddd_entre_parenteses",
+      "grupo": "cpf",
+      "markdown": "Contato pelo (21) 91234-5678.",
+      "esconde": ["21912345678", "pelo21"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Contato pelo ([CPF]."]
+    },
+    {
+      "id": "cpf_entre_aspas_e_parenteses",
+      "grupo": "cpf",
+      "markdown": "O CPF \"529\" (982) '247' 25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF \"[CPF] consta."]
+    },
+    {
+      "id": "cpf_com_mais_igual_e_cerquilha",
+      "grupo": "cpf",
+      "markdown": "O CPF 529+982=247#25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_dois_pontos_ponto_e_virgula_e_barra_vertical",
+      "grupo": "cpf",
+      "markdown": "O CPF 529:982;247|25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_simbolos_entre_os_grupos",
+      "grupo": "cpf",
+      "markdown": "O CPF 529→982★247𝄞25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_letra_modificadora_entre_os_grupos",
+      "grupo": "cpf",
+      "markdown": "O CPF 529ʼ982ー247ˋ25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_quebra_de_linha_forcada",
+      "grupo": "cpf",
+      "markdown": "O CPF 529.982.\\\n247-25 consta.\n\nO CPF 529.982.  \n247-25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta.", "O CPF [CPF] consta."]
+    },
+    {
+      "id": "tres_separadores_de_sinais_diferentes",
+      "grupo": "cpf",
+      "markdown": "Lotes 7654321 =(0987) no cálculo.",
+      "esconde": ["76543210987", "Lotes7654321"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Lotes [CPF]) no cálculo."]
+    },
+    {
       "id": "cnpj_com_pontuacao",
       "grupo": "cnpj",
       "markdown": "A fonte pagadora 12.345.678/0001-00 consta.",
@@ -401,6 +466,14 @@
       "esconde": ["12345678000100", "pagadora12"],
       "mostra": ["[CNPJ]"],
       "blocos": ["Fonte pagadora [CNPJ] no informe."]
+    },
+    {
+      "id": "cnpj_entre_colchetes_chaves_e_parenteses",
+      "grupo": "cnpj",
+      "markdown": "A fonte pagadora [12]{345}(678)/0001-00 consta.",
+      "esconde": ["12345678000100", "pagadora12"],
+      "mostra": ["[CNPJ]"],
+      "blocos": ["A fonte pagadora [[CNPJ] consta."]
     },
     {
       "id": "cpf_colado_a_um_ano",
@@ -489,6 +562,94 @@
       "esconde": ["123456789012"],
       "mostra": ["[número]"],
       "blocos": ["Total de [número] no cálculo."]
+    },
+    {
+      "id": "exercicio_e_periodo_entre_parenteses",
+      "grupo": "numero",
+      "markdown": "Exercício 2024 (01/01/2024 a 31/12/2024).",
+      "esconde": ["202401012024", "Exerccio2024"],
+      "mostra": ["[número]", "31/12/2024"],
+      "blocos": ["Exercício [número] a 31/12/2024)."]
+    },
+    {
+      "id": "cpf_com_marca_de_negrito_em_html",
+      "grupo": "marca",
+      "markdown": "O CPF <b>529</b>.982.247-25 consta.",
+      "esconde": ["52998224725", "CPFb529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF <b>[CPF] consta."]
+    },
+    {
+      "id": "cpf_com_quebra_de_linha_em_html",
+      "grupo": "marca",
+      "markdown": "O CPF 529<br>982<br/>247<br />25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_marcas_escapadas",
+      "grupo": "marca",
+      "markdown": "O CPF 529\\<br\\>982\\<br\\>247\\<br\\>25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_comentario_em_html",
+      "grupo": "marca",
+      "markdown": "O CPF 529<!-- a -->982<!-- b -->247<!---->25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_entidade_escrita_como_texto",
+      "grupo": "marca",
+      "markdown": "O CPF 529&amp;nbsp;982&amp;#46;247&amp;#x2D;25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cnpj_com_marcas_e_atributos",
+      "grupo": "marca",
+      "markdown": "A fonte pagadora <span class=\"a\">12</span>.345.<i>678</i>/0001-00 consta.",
+      "esconde": ["12345678000100", "a12span"],
+      "mostra": ["[CNPJ]"],
+      "blocos": ["A fonte pagadora <span class=\"a\">[CNPJ] consta."]
+    },
+    {
+      "id": "cpf_com_algarismos_dentro_da_marca",
+      "grupo": "marca",
+      "markdown": "O CPF 529<982>247<b>25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "cpf_em_atributo_de_marca_entre_algarismos",
+      "grupo": "marca",
+      "markdown": "Lote 1 <span title=\"529.982.247-25\">2</span> fechado.",
+      "esconde": ["52998224725", "Lote1"],
+      "mostra": ["[número]"],
+      "blocos": ["Lote [número]</span> fechado."]
+    },
+    {
+      "id": "cpf_com_marca_em_celula",
+      "grupo": "marca",
+      "markdown": "| Dossiê | Titular |\n|---|---|\n| CT-001 | 529.982<br>247-25 |\n| CT-002 | <b>529</b>.982.247-25 |",
+      "esconde": ["52998224725", "CT001529", "CT002b529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Dossiê", "Titular", "CT-001", "[CPF]", "CT-002", "<b>[CPF]"]
+    },
+    {
+      "id": "anos_separados_por_quebra_em_html",
+      "grupo": "marca",
+      "markdown": "Exercícios 2018<br>2019<br>2020.",
+      "esconde": ["201820192020", "2018br"],
+      "mostra": ["[número]"],
+      "blocos": ["Exercícios [número]."]
     },
     {
       "id": "cpf_no_numero_da_lista",
@@ -595,6 +756,14 @@
       "blocos": ["Titular [CPF], do dossiê CT-001."]
     },
     {
+      "id": "pseudonimo_entre_marcas_de_html",
+      "grupo": "pseudonimo",
+      "markdown": "Titular <b>&lt;cpf:9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c&gt;</b>, do dossiê CT-001.",
+      "esconde": ["cpf:9f2c9f2c9f2c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular <b>[CPF]</b>, do dossiê CT-001."]
+    },
+    {
       "id": "resto_de_cnpj_ligado_ao_rotulo",
       "grupo": "rotulo",
       "markdown": "Fonte pagadora **12**.[número] no informe.",
@@ -629,10 +798,20 @@
     {
       "id": "rotulos_sem_algarismo_ao_lado",
       "grupo": "rotulo",
-      "markdown": "Titulares [CPF] [CPF], fonte pagadora [CNPJ] e processo [número]: 3 documentos em 2024.",
+      "markdown": "Titulares [CPF] [CPF], fonte pagadora [CNPJ] e processo [número], com 3 documentos em 2024.",
       "esconde": [],
-      "mostra": ["[CPF] [CPF]", "[CNPJ]", "[número]: 3 documentos em 2024"],
-      "blocos": ["Titulares [CPF] [CPF], fonte pagadora [CNPJ] e processo [número]: 3 documentos em 2024."]
+      "mostra": ["[CPF] [CPF]", "[CNPJ]", "[número], com 3 documentos em 2024"],
+      "blocos": [
+        "Titulares [CPF] [CPF], fonte pagadora [CNPJ] e processo [número], com 3 documentos em 2024."
+      ]
+    },
+    {
+      "id": "algarismo_ligado_ao_rotulo_por_dois_pontos",
+      "grupo": "rotulo",
+      "markdown": "Titular [CPF]: 3 documentos.",
+      "esconde": [],
+      "mostra": ["[número]"],
+      "blocos": ["Titular [número] documentos."]
     },
     {
       "id": "rotulo_e_algarismo_em_celulas_vizinhas",
@@ -763,6 +942,54 @@
       "blocos": ["Lotes 1234567 ** 8901."]
     },
     {
+      "id": "quatro_separadores_de_sinais_diferentes",
+      "grupo": "fica",
+      "markdown": "Lotes 1234567 = (8901) no cálculo.",
+      "esconde": [],
+      "mostra": ["Lotes 1234567 = (8901) no cálculo."],
+      "blocos": ["Lotes 1234567 = (8901) no cálculo."]
+    },
+    {
+      "id": "virgula_corta_a_sequencia",
+      "grupo": "fica",
+      "markdown": "Lotes 1234567,8901 no cálculo.",
+      "esconde": [],
+      "mostra": ["Lotes 1234567,8901 no cálculo."],
+      "blocos": ["Lotes 1234567,8901 no cálculo."]
+    },
+    {
+      "id": "letra_corta_a_sequencia",
+      "grupo": "fica",
+      "markdown": "Lotes 1234567 a 8901 e 1234567x8901 no cálculo.",
+      "esconde": [],
+      "mostra": ["Lotes 1234567 a 8901 e 1234567x8901 no cálculo."],
+      "blocos": ["Lotes 1234567 a 8901 e 1234567x8901 no cálculo."]
+    },
+    {
+      "id": "valores_com_ano_entre_parenteses",
+      "grupo": "fica",
+      "markdown": "R$ 1.234.567,89 (2024) e R$ 2.345.678,90 (2025).",
+      "esconde": [],
+      "mostra": ["R$ 1.234.567,89 (2024) e R$ 2.345.678,90 (2025)."],
+      "blocos": ["R$ 1.234.567,89 (2024) e R$ 2.345.678,90 (2025)."]
+    },
+    {
+      "id": "sinal_de_menor_com_espaco_nao_e_marca",
+      "grupo": "fica",
+      "markdown": "Se 1234567 < 8 e 9012 > 5.",
+      "esconde": [],
+      "mostra": ["Se 1234567 < 8 e 9012 > 5."],
+      "blocos": ["Se 1234567 < 8 e 9012 > 5."]
+    },
+    {
+      "id": "marca_de_html_sem_numero_longo",
+      "grupo": "fica",
+      "markdown": "Use <b>negrito</b> e <br> em 2024, com <h2>título</h2>.",
+      "esconde": [],
+      "mostra": ["Use <b>negrito</b> e <br> em 2024, com <h2>título</h2>."],
+      "blocos": ["Use <b>negrito</b> e <br> em 2024, com <h2>título</h2>."]
+    },
+    {
       "id": "celulas_vizinhas_nao_se_juntam",
       "grupo": "fica",
       "markdown": "| 2024 | 2025 | 2026 |\n|---|---|---|\n| 1.204 | 1.310 | 1.402 |",
@@ -785,14 +1012,6 @@
       "esconde": [],
       "mostra": ["Lei 14.754/2023", "Exercícios de 2024 e 2025", "1.204 itens"],
       "blocos": ["7. Lei 14.754/2023", "8. Exercícios de 2024 e 2025", "9. 1.204 itens"]
-    },
-    {
-      "id": "telefone_com_ddd_entre_parenteses",
-      "grupo": "fica",
-      "markdown": "Contato pelo (21) 91234-5678.",
-      "esconde": [],
-      "mostra": ["(21) 91234-5678"],
-      "blocos": ["Contato pelo (21) 91234-5678."]
     }
   ]
 }

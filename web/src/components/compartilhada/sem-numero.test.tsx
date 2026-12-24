@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { describe, expect, it } from "vitest";
 import { compartilhadoDe } from "@/server/compartilhado";
 import {
+  algarismosQueSobram,
   blocosLidos,
   CASOS,
   junto,
@@ -14,6 +15,7 @@ import {
   pelaRegra,
   ROTULOS,
   semCodificacao,
+  TROCADA,
   type Caso,
 } from "@/test/retrato-publico";
 import { ConversaCompartilhada } from "./conversa-compartilhada";
@@ -121,6 +123,17 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       "cpf_com_a_raiz_em_negrito_seguido_de_tres_anos_em_celula",
       "resto_de_cnpj_ligado_ao_rotulo",
       "resto_de_cpf_ligado_ao_rotulo",
+      // A regra generalizada: qualquer sinal liga, e a marca de HTML escrita como texto não corta.
+      "cpf_entre_aspas_e_parenteses",
+      "telefone_com_ddd_entre_parenteses",
+      "cpf_com_marca_de_negrito_em_html",
+      "cpf_com_marcas_escapadas",
+      "cpf_com_comentario_em_html",
+      "cpf_com_entidade_escrita_como_texto",
+      "cpf_com_algarismos_dentro_da_marca",
+      "cpf_com_marca_em_celula",
+      "virgula_corta_a_sequencia",
+      "sinal_de_menor_com_espaco_nao_e_marca",
     ]) {
       expect(ids).toContain(pedido);
     }
@@ -133,7 +146,7 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       // Nenhum bloco esperado tem número longo: o esperado não pode pedir o que a regra proíbe.
       if (caso.grupo !== "rotulo") {
         for (const bloco of caso.blocos)
-          expect(pelaRegra(bloco.normalize("NFKC")), caso.id).toBe(bloco.normalize("NFKC"));
+          expect(algarismosQueSobram(bloco.normalize("NFKC")), caso.id).not.toContain(TROCADA);
       }
     }
   });
@@ -473,6 +486,77 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         }
       });
     });
+  });
+
+  describe("a marca de HTML escrita no markdown, em qualquer ponto do número, pelo caminho inteiro", () => {
+    const NUMEROS = [
+      ["529.982.247-25", "[CPF]"],
+      ["12.345.678/0001-00", "[CNPJ]"],
+    ] as const;
+    // O que se escreve no markdown. Nada disto é interpretado como HTML: aparece na tela como texto.
+    const MARCAS: [string, string][] = [
+      ["a marca de abrir", "<b>"],
+      ["a marca de fechar", "</b>"],
+      ["a quebra de linha", "<br>"],
+      ["a quebra de linha fechada", "<br />"],
+      ["a marca com atributo", '<span class="a">'],
+      ["o comentário", "<!-- nota -->"],
+      ["a entidade escrita como texto", "&amp;nbsp;"],
+      ["a marca com escape", "\\<i\\>"],
+      ["duas marcas e um ponto", "</b>.<i>"],
+    ];
+    const BLOCOS: [string, (linhas: string[]) => string][] = [
+      ["parágrafo", (linhas) => linhas.join("\n\n")],
+      [
+        "célula",
+        (linhas) =>
+          ["| Dossiê | Texto |", "|---|---|", ...linhas.map((linha) => `| CT-001 | ${linha} |`)].join("\n"),
+      ],
+    ];
+    const sobra = (bloco: string): string =>
+      bloco.replace(/\[(?:CPF|CNPJ|número)\]/g, TROCADA).replace(/[^0-9X]/g, "");
+
+    describe.each(MARCAS)("%s", (_nome, marca) => {
+      it.each(BLOCOS)("em %s", (_bloco, montar) => {
+        for (const [numero, rotulo] of NUMEROS) {
+          // A marca entre dois caracteres quaisquer do número.
+          const linhas: string[] = [];
+          for (let corte = 1; corte < numero.length; corte += 1) {
+            linhas.push(`Antes ${numero.slice(0, corte)}${marca}${numero.slice(corte)} depois.`);
+          }
+          const markdown = montar(linhas);
+          const semMascara = blocosDe(
+            doServidor(<Markdown remarkPlugins={[remarkGfm]}>{markdown}</Markdown>),
+          );
+          const naPagina = blocosDe(respostaDaApi(markdown).corpo);
+          // Sem máscara, o número está na tela com a marca no meio, como texto.
+          const comMarca = semMascara.filter((bloco) => bloco.startsWith("Antes ") && /[<&]/.test(bloco));
+          expect(comMarca).toHaveLength(linhas.length);
+          // O que sobra de algarismo na página é o que a regra, dita de outro jeito, deixa sobrar.
+          expect(naPagina.map(sobra)).toEqual(semMascara.map(algarismosQueSobram));
+          // E o texto é exato: a marca do meio do número sai com ele.
+          for (const bloco of naPagina.filter((texto) => texto.startsWith("Antes "))) {
+            expect(bloco).toBe(`Antes ${rotulo} depois.`);
+          }
+        }
+      });
+    });
+  });
+
+  it("o tipo da coluna é decidido pelo que a página mostra: a coluna de números que saíram é de texto", () => {
+    const markdown = [
+      "| Dossiê | Documento | Itens |",
+      "|---|---|---|",
+      "| CT-001 | 52998224725 | 1.204 |",
+      "| CT-002 | 12345678000100 | 310 |",
+    ].join("\n");
+    const { container } = render(<MarkdownPublico texto={markdown} />);
+    const coluna = (n: number) => [...container.querySelectorAll(`tbody td:nth-child(${n})`)];
+    expect(coluna(2).map((celula) => celula.textContent)).toEqual(["[CPF]", "[CNPJ]"]);
+    for (const celula of coluna(2)) expect(celula.className).not.toMatch(/font-mono|text-right/);
+    // A coluna que continua sendo de números mantém a aparência de número.
+    expect(coluna(3).map((celula) => celula.textContent)).toEqual(["1.204", "310"]);
+    for (const celula of coluna(3)) expect(celula.className).toMatch(/font-mono/);
   });
 
   it("o que não é número longo fica como veio, com a formatação e o link", () => {

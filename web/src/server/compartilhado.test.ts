@@ -311,6 +311,43 @@ describe("compartilhadoDe", () => {
     expect(lida?.mensagens[0]?.conteudo).toBe("- [número]");
   });
 
+  it("no texto simples, a marca de HTML e qualquer sinal aparecem como foram escritos, e não escondem o número", () => {
+    const lida = compartilhadoDe({
+      titulo: "Dossiê de <b>529</b>.982.247-25",
+      compartilhado_em: CONVERSA.compartilhado_em,
+      mensagens: [
+        {
+          papel: "user",
+          conteudo: "E o CPF 529\\<br\\>982&nbsp;247&#45;25, ou (529) 982:247=25?",
+          resumida: true,
+          criada_em: "2026-12-22T13:05:00Z",
+          citacoes: [],
+        },
+        {
+          papel: "assistant",
+          conteudo: "Consta no dossiê.",
+          criada_em: "2026-12-22T13:05:03Z",
+          citacoes: [
+            {
+              ref: "Documento:<i>12</i>.345.678/0001-00",
+              label: "Fonte <!-- nota -->12345678000100",
+              texto: 'Informe <span title="529.982.247-25">do titular</span>',
+              status: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(lida?.titulo).toBe("Dossiê de <b>[CPF]");
+    expect(lida?.mensagens[0]?.conteudo).toBe("E o CPF [CPF], ou ([CPF]?");
+    expect(lida?.mensagens[1]?.citacoes[0]).toEqual({
+      ref: "Documento:<i>[CNPJ]",
+      label: "Fonte <!-- nota -->[CNPJ]",
+      texto: 'Informe <span title="[CPF]">do titular</span>',
+      status: null,
+    });
+  });
+
   it("o markdown da resposta sai daqui como a API mandou: é conferido uma vez só, depois de interpretado", () => {
     // Trocar um pedaço agora partiria o número: o negrito esconde daqui que os grupos são um
     // número só, e o que sobrasse ficaria na tela ao lado do rótulo.

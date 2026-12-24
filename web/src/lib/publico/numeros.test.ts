@@ -9,6 +9,7 @@ import {
   semNumero,
   temNumero,
 } from "./numeros";
+import { algarismosQueSobram, TROCADA } from "@/test/retrato-publico";
 
 const CPF = "529.982.247-25";
 
@@ -21,7 +22,7 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
       "R$ 1.234.567,89 e R$ 2.998.224,72 em 31/12/2026.",
       "Lei 14.754/2023, art. 3º, e IN RFB nº 2.255/2025, de 01/01/2026 a 31/12/2026.",
       "hash 9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c, anos 2024, 2025 e 2026",
-      "Contato pelo (11) 98765-4321.",
+      "R$ 1.234.567,89 (2024) e R$ 2.345.678,90 (2025), ou 12,5% (2024) e 13,5% (2025).",
     ]) {
       expect(semNumero(texto)).toBe(texto);
       expect(faixasDeNumero(texto)).toEqual([]);
@@ -50,6 +51,7 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
   it("não confere dígito verificador: o CPF digitado errado também sai", () => {
     expect(semNumero("Protocolo 529.982.247-26.")).toBe(`Protocolo ${CPF_PUBLICO}.`);
     expect(semNumero("Contato pelo 11 98765-4321.")).toBe(`Contato pelo ${CPF_PUBLICO}.`);
+    expect(semNumero("Contato pelo (11) 98765-4321.")).toBe(`Contato pelo (${CPF_PUBLICO}.`);
     expect(semNumero("a 111.111.111-11 b")).toBe(`a ${CPF_PUBLICO} b`);
   });
 
@@ -81,33 +83,80 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     ["dois tis e ponto", "~~."],
     ["crase", "`"],
     ["crase e ponto", "`."],
+    // Qualquer sinal que não seja letra, algarismo nem vírgula: não há lista.
+    ["dois-pontos", ":"],
+    ["ponto e vírgula", ";"],
+    ["aspas", '"'],
+    ["apóstrofo", "'"],
+    ["parênteses", ")("],
+    ["colchetes", "]["],
+    ["chaves", "}{"],
+    ["sinal de mais", "+"],
+    ["igual", "="],
+    ["cerquilha", "#"],
+    ["barra vertical", "|"],
+    ["e comercial", "&"],
+    ["arroba", "@"],
+    ["por cento", "%"],
+    ["cifrão", "$"],
+    ["exclamação e interrogação", "!?"],
+    ["sinal de maior e de menor", "><"],
+    ["circunflexo", "^"],
+    ["seta", "\u2192"],
+    ["estrela", "\u2605"],
+    ["sinal de grau", "\u00b0"],
+    ["parágrafo", "\u00a7"],
+    ["aspas curvas", "\u201c\u201d"],
+    ["símbolo de fora do plano básico", "\u{1d11e}"],
+    ["dois símbolos de fora do plano básico", "\u{1d11e}\u{1d11e}"],
+    ["apóstrofo modificador", "\u02bc"],
+    ["marca de som prolongado", "\u30fc"],
+    ["três sinais diferentes", " =("],
   ])("liga os algarismos separados por %s", (_caso, separador) => {
     const escrito = ["529", "982", "247", "25"].join(separador);
     expect(semNumero(`antes ${escrito} depois`)).toBe(`antes ${CPF_PUBLICO} depois`);
   });
 
-  it("mais de três separadores seguidos, ou outro caractere, cortam a sequência", () => {
+  it("só cortam a sequência a letra, a vírgula e mais de três separadores seguidos", () => {
     for (const texto of [
+      // Mais de três separadores.
       "1234567 ---- 8901",
       "1234567----8901",
       "1234567 -- 8901",
       "1234567. - .8901",
       "1234567 . - . 8901",
-      "1234567, 8901",
-      "1234567,8901",
-      "1234567: 8901",
-      "1234567 e 8901",
-      "1234567 | 8901",
-      "1234567 (8901)",
-      "1234567+8901",
       "1234567 ** 8901",
       "1234567**.*8901",
       "1234567~~~~8901",
       "1234567````8901",
-      "1234567=8901",
-      "1234567#8901",
+      "1234567 = (8901",
+      "1234567 (+) 8901",
+      "1234567 | | 8901",
+      // A vírgula.
+      "1234567, 8901",
+      "1234567,8901",
+      "1234567 ,8901",
+      "1234567\uff0c8901",
+      // A letra, de qualquer alfabeto.
+      "1234567 e 8901",
+      "1234567x8901",
+      "1234567 \u00e9 8901",
+      "1234567\u00ba8901",
+      "1234567\u21168901",
+      "1234567 \u0436 8901",
+      "1234567\u4e008901",
+      "1234567\u{1d4b3}8901",
+      "1234567\u{10330}8901",
     ]) {
-      expect(semNumero(texto)).toBe(texto);
+      expect(semNumero(texto), texto).toBe(texto);
+    }
+  });
+
+  it("a tabulação e a quebra de linha contam como separador no limite de três", () => {
+    for (const espaco of ["\t", "\n", "\r", "\v", "\f", " "]) {
+      expect(semNumero(`1234567.-${espaco}8901`), JSON.stringify(espaco)).toBe(CPF_PUBLICO);
+      const quatro = `1234567.-.${espaco}8901`;
+      expect(semNumero(quatro), JSON.stringify(espaco)).toBe(quatro);
     }
   });
 
@@ -214,6 +263,7 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     // No markdown os delimitadores podem vir como entidade: saem junto, e não sobra "<[CPF]>".
     expect(semNumero(`Titular &lt;cpf:${hex}&gt; do dossiê`)).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
     expect(semNumero(`| CT-001 | \\<cpf:${hex}\\> |`)).toBe(`| CT-001 | \\${CPF_PUBLICO} |`);
+    expect(semNumero("Titular CPF:9F2C9F2C9F2C do dossiê")).toBe(`Titular ${CPF_PUBLICO} do dossiê`);
     // A sigla em uma frase comum não é pseudônimo.
     expect(semNumero("Informe o cpf: ele é obrigatório.")).toBe("Informe o cpf: ele é obrigatório.");
   });
@@ -264,6 +314,12 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
         "Titular cpf:12345678901234 5678 do dossiê",
         `Titular ${NUMERO_PUBLICO} do dossiê`,
       ],
+      [
+        "a contagem depois de dois-pontos",
+        "Titular [CPF]: 3 documentos",
+        `Titular ${NUMERO_PUBLICO} documentos`,
+      ],
+      ["o ano entre parênteses", "Titular [CPF] (2024)", `Titular ${NUMERO_PUBLICO})`],
     ])("%s: sai tudo junto, como número", (_caso, texto, esperado) => {
       expect(semNumero(texto)).toBe(esperado);
     });
@@ -273,9 +329,8 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
         "Titular [CPF], fonte [CNPJ] e processo [número].",
         "Titulares [CPF] [CPF] e [CNPJ]-[número]",
         "Titular [CPF], em 2024",
-        "Titular [CPF]: 3 documentos",
+        "Titular [CPF], com 3 documentos",
         "Titular [CPF] em 2024",
-        "Titular [CPF] (2024)",
         "Titular [CPF] - - 2024",
         "Titular [CPF]----2024",
         "[nome] 2024 e [CPF",
@@ -292,6 +347,10 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
         `Titular ${CPF_PUBLICO} [CNPJ] no dossiê`,
       );
       expect(semNumero("<cpf:ab12> <cpf:cd34>")).toBe(`${CPF_PUBLICO} ${CPF_PUBLICO}`);
+      // Cada sequência é uma: o pseudônimo que saiu com um algarismo não volta na seguinte.
+      expect(semNumero("Titular <cpf:ab12> 2024 e <cpf:cd34>, em 2025")).toBe(
+        `Titular ${NUMERO_PUBLICO} e ${CPF_PUBLICO}, em 2025`,
+      );
     });
 
     it("a faixa cobre do primeiro algarismo ao fim do rótulo, no texto recebido", () => {
@@ -348,5 +407,208 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
       expect(emBranco(texto), JSON.stringify(texto)).toBe(true);
     }
     for (const texto of ["a", " 1 ", "\u200b.", "-"]) expect(emBranco(texto), texto).toBe(false);
+  });
+});
+
+describe("a marca de HTML escrita como texto é transparente", () => {
+  it.each([
+    ["a marca de abrir e a de fechar", "<b>529</b>.982.247-25", `<b>${CPF_PUBLICO}`],
+    ["a quebra de linha, aberta e fechada", "529<br>982<br/>247<br />25", CPF_PUBLICO],
+    ["a marca com atributos", '529<span class="a" id=x>982</span>247-25', CPF_PUBLICO],
+    ["a marca em maiúsculas", "529<BR>982<Br>247<bR>25", CPF_PUBLICO],
+    ["a marca com a barra de escape", "529\\<br\\>982\\<br\\>247\\<br\\>25", CPF_PUBLICO],
+    ["o comentário", "529<!-- a -->982<!-- b > c < d -->247<!---->25", CPF_PUBLICO],
+    ["o comentário com a barra de escape", "529\\<!-- a --\\>982.247-25", CPF_PUBLICO],
+    ["a entidade com nome", "529&nbsp;982&period;247&hyphen;25", CPF_PUBLICO],
+    ["a entidade com número", "529&#46;982&#x2E;247&#45;25", CPF_PUBLICO],
+    ["a entidade com a barra de escape", "529\\&nbsp;982\\&nbsp;247\\&nbsp;25", CPF_PUBLICO],
+    ["várias marcas seguidas", "529</b></i><u><s>982<b><i>247</i></b><br><br><br><br>25", CPF_PUBLICO],
+    ["marcas e separadores", "529 <b>.</b> 982 <i>-</i> 247<u> / </u>25", CPF_PUBLICO],
+    ["o CNPJ", '<span class="a">12</span>.345.<i>678</i>/0001-00', `<span class="a">${CNPJ_PUBLICO}`],
+    ["a marca muito longa", `529<span title="${"nota ".repeat(400)}">982.247-25`, CPF_PUBLICO],
+    ["a marca que atravessa a quebra de linha", '529<span\n class="a">982.247-25', CPF_PUBLICO],
+  ])("%s não corta o número", (_caso, escrito, esperado) => {
+    expect(semNumero(`antes ${escrito} depois`)).toBe(`antes ${esperado} depois`);
+  });
+
+  it("a marca não conta no limite de três separadores, e o separador de fora dela conta", () => {
+    expect(semNumero("1234567.-.<b>8901")).toBe(CPF_PUBLICO);
+    expect(semNumero("1234567<b>.</b>-<i>.</i>8901")).toBe(CPF_PUBLICO);
+    for (const texto of [
+      "1234567.-.<b>.8901",
+      "1234567<b>.</b>-<i>.</i><u>.</u>8901",
+      "1234567 <b> . </b> 8901",
+    ]) {
+      expect(semNumero(texto), texto).toBe(texto);
+    }
+    // A barra de escape logo antes da marca faz parte dela; a que está solta é um separador.
+    expect(semNumero("1234567.-.\\<b>8901")).toBe(CPF_PUBLICO);
+    expect(semNumero("1234567.-.\\ <b>8901")).toBe("1234567.-.\\ <b>8901");
+  });
+
+  it("o algarismo escrito dentro da marca aparece na tela, e conta", () => {
+    expect(semNumero('Veja <span title="529.982.247-25">o titular</span> do dossiê')).toBe(
+      `Veja <span title="${CPF_PUBLICO}">o titular</span> do dossiê`,
+    );
+    expect(semNumero("O CPF 529<982>247<b>25 consta")).toBe(`O CPF ${CPF_PUBLICO} consta`);
+    expect(semNumero("O CPF 529<982>247<25> consta")).toBe(`O CPF ${CPF_PUBLICO}> consta`);
+    expect(semNumero("O CPF 529<b>982<247-25 x> consta")).toBe(`O CPF ${CPF_PUBLICO} x> consta`);
+    expect(semNumero('Lote 1 <span title="529.982.247-25">2</span> fechado')).toBe(
+      `Lote ${NUMERO_PUBLICO}</span> fechado`,
+    );
+    expect(semNumero("O CPF 529&#57;82&#50;4725 consta")).toBe(`O CPF ${NUMERO_PUBLICO} consta`);
+    // O custo aceito: o número curto ao lado de uma marca com algarismo soma com ele.
+    expect(semNumero("Lote 12345 <img width=678901> fechado")).toBe(`Lote ${CPF_PUBLICO}> fechado`);
+    expect(semNumero("Lote 1234567890<h2>x")).toBe(`Lote ${CPF_PUBLICO}>x`);
+  });
+
+  it("o rótulo conta os algarismos de fora das marcas quando eles bastam", () => {
+    expect(semNumero("529<h2>.982.247-25")).toBe(CPF_PUBLICO);
+    expect(semNumero("529&#46;982&#46;247&#45;25")).toBe(CPF_PUBLICO);
+    expect(semNumero("12<h1>.345.678/0001-00")).toBe(CNPJ_PUBLICO);
+    expect(semNumero("12<34>5678901234")).toBe(NUMERO_PUBLICO);
+    // A conta é de cada sequência: a anterior, que ficou, não entra.
+    expect(semNumero("lote 12345 e 529<982>247<b>25")).toBe(`lote 12345 e ${CPF_PUBLICO}`);
+    // Sem 11 fora das marcas, valem todos.
+    expect(semNumero("529<982>247<b>25")).toBe(CPF_PUBLICO);
+    expect(semNumero('<a title="12.345.678/0001-00">')).toBe(`<a title="${CNPJ_PUBLICO}">`);
+    expect(semNumero("1234<678>90123<45>6")).toBe(NUMERO_PUBLICO);
+  });
+
+  it("o que não é marca não é transparente", () => {
+    for (const texto of [
+      // O sinal de menor com espaço depois, o que não fecha e o par vazio.
+      "Se 1234567 < 8 e 9012 > 5.",
+      "1234567 < x > 8901",
+      "1234567 <ab 8901",
+      "1234567 <> 8901",
+      "1234567 <a <b 8901",
+      // O comentário que não fecha e a entidade sem ponto e vírgula, ou longa demais.
+      "1234567 <!-- a 8901",
+      "1234567 &ab 8901",
+      `1234567&${"a".repeat(33)};8901`,
+      "1234567 &a b; 8901",
+      // O que parece pseudônimo e não fecha como um não é pseudônimo nem marca.
+      "1234567 <cpf:ab cd> 8901",
+      // Sem número longo, o HTML fica como veio.
+      "<h2>Resumo de 2024</h2>",
+      "<td colspan=2>R$ 1.234,56</td>",
+      "Use <b>negrito</b> e <br> em 2024, com <h2>título</h2>.",
+    ]) {
+      expect(semNumero(texto), texto).toBe(texto);
+    }
+    // Os sinais da marca, sozinhos, são separadores como os outros.
+    expect(semNumero("1234567<>8901")).toBe(CPF_PUBLICO);
+    expect(semNumero("1234567 & 8901")).toBe(CPF_PUBLICO);
+    expect(semNumero("1 <!-- 23456789012")).toBe(`1 <!-- ${CPF_PUBLICO}`);
+    expect(semNumero("12345&lt;cpf:0123456789ab")).toBe(`12345&lt;${CPF_PUBLICO}`);
+  });
+
+  it("o pseudônimo continua sendo pseudônimo, dentro e ao lado da marca", () => {
+    expect(semNumero("Titular <b><cpf:ab12></b>, do dossiê")).toBe(
+      `Titular <b>${CPF_PUBLICO}</b>, do dossiê`,
+    );
+    expect(semNumero("Titular <b>&lt;cpf:ab12&gt;</b>, do dossiê")).toBe(
+      `Titular <b>${CPF_PUBLICO}</b>, do dossiê`,
+    );
+    expect(semNumero('<a href="cpf:0123456789ab">x</a>')).toBe(`<a href="${CPF_PUBLICO}">x</a>`);
+    expect(semNumero("<CPF:AB12> e &LT;CPF:AB12&GT;")).toBe(`${CPF_PUBLICO} e ${CPF_PUBLICO}`);
+    // O algarismo ligado ao pseudônimo através da marca é o resto do mesmo número.
+    expect(semNumero("Titular <cpf:ab12><b>2024</b> no dossiê")).toBe(
+      `Titular ${NUMERO_PUBLICO}</b> no dossiê`,
+    );
+    expect(semNumero('Titular <span title="[CPF]">7</span>')).toBe(
+      `Titular <span title="${NUMERO_PUBLICO}</span>`,
+    );
+    // O delimitador do pseudônimo não sobra ao lado do rótulo.
+    expect(semNumero("1234 <cpf:0123456789ab> 5678")).toBe(NUMERO_PUBLICO);
+    expect(semNumero("a.<cpf:0123456789ab>.b")).toBe(`a.${CPF_PUBLICO}.b`);
+  });
+});
+
+describe("a regra, dita de outro jeito, em textos sorteados", () => {
+  // Sorteio que se repete: o mesmo teste, as mesmas cadeias.
+  function sorteador(semente: number): () => number {
+    let estado = semente;
+    return () => {
+      estado = (estado + 0x6d2b79f5) | 0;
+      let t = Math.imul(estado ^ (estado >>> 15), 1 | estado);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const ALGARISMOS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "529", "982", "24725", "2024"];
+  const SINAIS = [" ", " ", ".", "-", "/", "(", ")", ":", "=", "+", "*", '"', "!", ";", "#", "\\", "  "];
+  const CORTES = [",", "a", "b", " e ", "x"];
+  const MARCAS = [
+    "<b>",
+    "</b>",
+    "<br>",
+    "<br />",
+    '<a title="',
+    '">',
+    "<",
+    ">",
+    "< ",
+    "<!--",
+    "-->",
+    "<!-- x -->",
+    "&nbsp;",
+    "&#46;",
+    "&",
+    "\\<i>",
+    "<12>",
+    "<h2>",
+  ];
+  const sobra = (texto: string): string =>
+    texto.replace(/\[(?:CPF|CNPJ|número)\]/g, TROCADA).replace(/[^0-9X]/g, "");
+
+  it.each([
+    ["só algarismos e sinais", [ALGARISMOS, SINAIS], 11],
+    ["com letra e vírgula", [ALGARISMOS, ALGARISMOS, SINAIS, SINAIS, CORTES], 23],
+    ["com marcas de HTML", [ALGARISMOS, ALGARISMOS, SINAIS, MARCAS], 37],
+    ["com tudo", [ALGARISMOS, ALGARISMOS, ALGARISMOS, SINAIS, SINAIS, MARCAS, MARCAS, CORTES], 53],
+  ] as const)("%s", (_nome, fontes, semente) => {
+    const sorteio = sorteador(semente);
+    const um = <T>(lista: readonly T[]): T => lista[Math.floor(sorteio() * lista.length)] as T;
+    let trocadas = 0;
+    let inteiras = 0;
+    for (let n = 0; n < 6000; n += 1) {
+      const pedacos = Array.from({ length: 3 + Math.floor(sorteio() * 22) }, () => um(um(fontes)));
+      const texto = pedacos.join("");
+      const esperado = algarismosQueSobram(texto);
+      const obtido = sobra(semNumero(texto));
+      if (obtido !== esperado) expect(obtido, JSON.stringify(texto)).toBe(esperado);
+      const tem = temNumero(texto);
+      if (tem !== esperado.includes(TROCADA)) expect(tem, JSON.stringify(texto)).toBe(!tem);
+      if (tem) trocadas += 1;
+      else inteiras += 1;
+    }
+    // O sorteio cobre os dois lados: o texto em que algo sai e o texto que fica como veio.
+    expect(trocadas).toBeGreaterThan(500);
+    expect(inteiras).toBeGreaterThan(500);
+  });
+});
+
+describe("o custo da leitura", () => {
+  it("cresce com o tamanho do texto, e não com o quadrado dele", { timeout: 20000 }, () => {
+    const antes = performance.now();
+    for (const texto of [
+      "1 ".repeat(150000),
+      "1\u00a0".repeat(100000),
+      "a  ".repeat(100000),
+      "1<!--".repeat(60000),
+      "1<a".repeat(80000),
+      `1${"<!>".repeat(80000)}x`,
+      "<b>".repeat(80000),
+      "<cpf:".repeat(50000),
+      "&lt;cpf:".repeat(30000),
+      "1&abcdefghij".repeat(20000),
+      "[CPF".repeat(60000),
+    ]) {
+      expect(semNumero(texto).length).toBeGreaterThan(0);
+    }
+    // Com a leitura quadrática, só a primeira cadeia levava dez segundos.
+    expect(performance.now() - antes).toBeLessThan(15000);
   });
 });

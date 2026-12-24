@@ -59,11 +59,10 @@ function decodificado(valor: string): string {
   return lido;
 }
 
-/** O valor de atributo que tem CPF, CNPJ ou número longo, lido sem a codificação de URL e com `+` como espaço. */
+/** O valor de atributo que tem CPF, CNPJ ou número longo, lido sem a codificação de URL. */
 function sensivel(valor: unknown): boolean {
   if (typeof valor !== "string" && typeof valor !== "number") return false;
-  const lido = decodificado(String(valor));
-  return [lido, lido.replaceAll("+", " ")].some(temNumero);
+  return temNumero(decodificado(String(valor)));
 }
 
 /** O texto que a pessoa lê em um nó, na ordem. O HTML escrito no markdown aparece como texto. */
