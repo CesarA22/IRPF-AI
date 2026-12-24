@@ -1136,6 +1136,12 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
         ("Também há verificações de consistência.", "Há verificações de consistência."),
         ("Além disso, há {x} itens.", "Há {x} itens."),
         ("ainda há verificações.", "Há verificações."),
+        # locuções em que "ainda" muda o sentido: ficam (revisão do Coruja no #211)
+        ("Ainda que o imóvel apareça, falta a escritura.",
+         "Ainda que o imóvel apareça, falta a escritura."),
+        ("Ainda assim, o imóvel aparece.", "Ainda assim, o imóvel aparece."),
+        ("Ainda mais itens aparecem.", "Ainda mais itens aparecem."),
+        ("Ainda não há escritura.", "Ainda não há escritura."),
         ("Da mesma forma, o imóvel aparece.", "O imóvel aparece."),
         ("Por outro lado, o CT-001 aparece.", "O CT-001 aparece."),
         ("Há também verificações.", "Há também verificações."),  # só no começo

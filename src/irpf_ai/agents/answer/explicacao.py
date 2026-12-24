@@ -622,8 +622,11 @@ async def explicar(
 
 
 # Conectivos de continuação: só fazem sentido depois de outra frase. Lista fechada.
+# "Ainda" só como continuação: nas locuções "ainda que", "ainda assim", "ainda mais" e "ainda
+# não" ele muda o sentido da frase e fica (revisão do Coruja no #211).
 _CONECTIVO_INICIAL = re.compile(
-    r"^\s*(?:também|além disso|ainda|da mesma forma|por outro lado)(?:\s*,)?\s+",
+    r"^\s*(?:também|além disso|ainda(?!\s+(?:que|assim|mais|não|nao)\b)|da mesma forma"
+    r"|por outro lado)(?:\s*,)?\s+",
     re.IGNORECASE,
 )
 
