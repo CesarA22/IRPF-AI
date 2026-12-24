@@ -251,6 +251,37 @@ e2e/                   Playwright: fluxos e capturas
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
+## Compartilhar a conversa
+
+O botão "Compartilhar" fica no cabeçalho da conversa e abre um diálogo
+(`src/components/conversa/compartilhar.tsx`) com três ações: criar o link público somente leitura,
+copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
+
+- **Criar.** `POST /v1/conversas/{id}/compartilhar`. Há um link ativo por conversa: repetir devolve o
+  mesmo. O link mostra a conversa como estava ao ser criado; se ela mudou depois, o diálogo avisa e
+  diz como compartilhar a versão atual (revogar e criar outro). Sem resposta na conversa, o botão
+  fica desligado e diz por quê.
+- **O endereço** é montado no navegador: a origem do próprio app, `/c/` e o token. Nada da conta nem
+  da conversa vai nele. O token que a API devolve só vira endereço se estiver no formato (43
+  caracteres de base64 de URL); fora dele, é falha ao criar, e não um link que não abre.
+- **Copiar.** Usa a área de transferência do navegador e confirma na tela, no botão ("Copiado") e
+  no aviso. Sem permissão para copiar, o diálogo seleciona o link no campo e diz para usar o atalho
+  do teclado.
+- **Revogar.** Pede confirmação, dizendo a consequência. `DELETE` na mesma rota. A página pública
+  passa a responder 404 na hora, com a mesma página neutra de um link que nunca existiu. Um link
+  novo tem outro endereço.
+- **Nada muda na tela antes de a API responder.** O link só aparece quando existe, e só some quando
+  foi revogado. Se revogar falha, o diálogo diz que o link pode continuar no ar. Com a sessão
+  expirada, vai ao login.
+- **Depois da resposta**, o link (ou a falta dele) é gravado na conversa em cache e na lista
+  (`src/lib/api/compartilhamento.ts`), e a conversa é lida de novo.
+- **Teclado e leitor de tela.** O foco começa na ação do passo (criar, ou copiar se já há link), vai
+  para o controle que entra a cada passo e volta ao botão "Compartilhar" ao fechar. O resultado de
+  cada ação é anunciado.
+
+Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco) e `e2e/compartilhar.spec.ts` (pelo
+teclado, com o link aberto em uma janela sem sessão antes e depois de revogar; e no celular).
+
 ## Link público (`/c/<token>`)
 
 A página que abre o link somente leitura de uma conversa. Abre sem sessão (`rotaPublica`) e fica fora
@@ -417,6 +448,10 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+- `POST` e `DELETE /v1/conversas/{id}/compartilhar` seguem a API: um link ativo por conversa
+  (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
+  404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API
+  (43 caracteres de base64 de URL).
 - `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
   complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
   retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos
