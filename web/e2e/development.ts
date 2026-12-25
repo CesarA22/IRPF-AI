@@ -10,6 +10,9 @@
 import type { Request } from "@playwright/test";
 import type { Conversa, Sessao } from "../src/lib/api/tipos.ts";
 
+/** Por quanto tempo procurar, na limpeza, a conversa de um envio que a API não confirmou. */
+const JANELA_MS = Number(process.env.E2E_JANELA_MS) || 30_000;
+
 /** O que pode aparecer no terminal sobre uma falha: um texto daqui, nunca o do erro de origem. */
 class Motivo extends Error {}
 /** A etapa falhou, e isso já foi escrito. */
@@ -52,11 +55,12 @@ function lerVariaveis() {
   return { endereco, usuario: ler("APP_USER"), senha: ler("APP_PASSWORD") };
 }
 
-/** Uma conversa que o app pediu para criar. O pedido pode ter sido recusado, ou ficado sem resposta. */
+/** Uma conversa que o app pediu para criar. A API pode ter recusado, ou não ter respondido ainda. */
 interface Pedida {
   conversa: string;
   turno: string;
-  respondida: boolean;
+  /** Os envios sem resposta da API: ela ainda pode criar a conversa por causa de um deles. */
+  semConfirmacao: Set<Request>;
 }
 
 async function rodar(): Promise<void> {
@@ -77,13 +81,8 @@ async function rodar(): Promise<void> {
     if (!esperados.includes(resposta.status())) throw new Motivo(`a API respondeu ${resposta.status()}`);
     return resposta;
   };
-  let csrf = "";
-  const comCsrf = async () => {
-    csrf ||= ((await (await pedir("GET", "sessao", [200])).json()) as Sessao).csrf_token;
-    return { headers: { "X-CSRF-Token": csrf } };
-  };
 
-  const pedidas = new Map<Request, Pedida>();
+  const pedidas = new Map<string, Pedida>();
 
   async function verificar(): Promise<void> {
     const navegador = await etapa("abrir o navegador", () => chromium.launch());
@@ -103,11 +102,15 @@ async function rodar(): Promise<void> {
           const corpo = pedido.postDataJSON() as Record<string, unknown>;
           if (corpo.nova_conversa !== true) return;
           const [conversa, turno] = [String(corpo.conversation_id), String(corpo.turno_id)];
-          pedidas.set(pedido, { conversa, turno, respondida: false });
+          const chave = `${conversa}:${turno}`;
+          const pedida = pedidas.get(chave) ?? { conversa, turno, semConfirmacao: new Set() };
+          pedidas.set(chave, pedida);
+          pedida.semConfirmacao.add(pedido);
         });
         nova.on("response", (resposta) => {
-          const pedida = pedidas.get(resposta.request());
-          if (pedida) pedida.respondida = true;
+          // Um 5xx pode ser da borda, com o pedido ainda a caminho da API: não confirma nada.
+          if (resposta.status() >= 500) return;
+          for (const { semConfirmacao } of pedidas.values()) semConfirmacao.delete(resposta.request());
         });
         await nova.goto("/");
         // Com a sessão lida, o app já tem o token de CSRF para o envio.
@@ -160,28 +163,42 @@ async function rodar(): Promise<void> {
     }
   }
 
-  async function apagar({ conversa, turno, respondida }: Pedida): Promise<void> {
-    // Sem resposta, o pedido ainda pode estar chegando à API.
-    if (!respondida) await new Promise((resolver) => setTimeout(resolver, 3000));
+  const { csrf_token } = await etapa("entrar", async () => {
+    const resposta = await pedir("POST", "sessao", [200], { data: { usuario, senha } });
+    return (await resposta.json()) as Sessao;
+  });
+  const comCsrf = { headers: { "X-CSRF-Token": csrf_token } };
+
+  /** Apaga a conversa, se ela existe e nasceu deste turno. */
+  async function apagar({ conversa, turno, semConfirmacao }: Pedida): Promise<void> {
     const caminho = `conversas/${conversa}`;
-    const lida = await pedir("GET", caminho, [200, 404]);
-    if (lida.status() === 404) return;
-    // A API recusa o id que já é de outra conversa. Só a que nasceu deste turno é deste roteiro.
-    const { mensagens } = (await lida.json()) as Conversa;
-    if (mensagens[0]?.turno_id !== turno) return;
-    await pedir("DELETE", caminho, [200], await comCsrf());
-    await pedir("GET", caminho, [404]);
+    const fim = Date.now() + JANELA_MS;
+    for (;;) {
+      const lida = await api.get(caminho).catch(() => null);
+      if (lida?.status() === 200) {
+        // A API recusa o id que já é de outra conversa. Só a que nasceu deste turno é deste roteiro.
+        const { mensagens } = (await lida.json()) as Conversa;
+        if (mensagens[0]?.turno_id !== turno) return;
+        await pedir("DELETE", caminho, [200], comCsrf);
+        await pedir("GET", caminho, [404]);
+        return;
+      }
+      const naoExiste = lida?.status() === 404;
+      if (naoExiste && semConfirmacao.size === 0) return;
+      if (Date.now() >= fim) {
+        if (naoExiste) throw new Motivo("o envio ficou sem confirmação, e a conversa ainda pode surgir");
+        throw new Motivo(lida === null ? "a API não respondeu" : `a API respondeu ${lida.status()}`);
+      }
+      await new Promise((resolver) => setTimeout(resolver, 1000));
+    }
   }
 
-  await etapa("entrar", () => pedir("POST", "sessao", [200], { data: { usuario, senha } }));
   // Tudo o que vem depois do login é tentado até o fim: uma falha não impede a limpeza seguinte.
   await verificar().catch(relatar);
   for (const pedida of pedidas.values()) {
     await etapa("apagar o que o roteiro criou", () => apagar(pedida)).catch(relatar);
   }
-  await etapa("encerrar a sessão", async () => pedir("DELETE", "sessao", [204], await comCsrf())).catch(
-    relatar,
-  );
+  await etapa("encerrar a sessão", () => pedir("DELETE", "sessao", [204], comCsrf)).catch(relatar);
 }
 
 await rodar().catch(relatar);

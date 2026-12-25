@@ -73,9 +73,10 @@ railway run -e development -s api -- pnpm e2e:development
 O endereço e as credenciais vêm das variáveis da `api`. É um roteiro próprio (`e2e/development.ts`), e não
 um teste do Playwright, porque o executor de testes grava a mensagem de cada erro, com endereço, cookie e
 token. O roteiro escreve só o nome de cada etapa e, na que falhou, o código HTTP. No fim apaga a conversa
-que criou e encerra a sessão, também quando algo falha. Interrompido com Ctrl+C, ele não limpa nada: a
-conversa fica em development, e a sessão vence sozinha. Sem as variáveis, ou com as de outro ambiente, ele
-não faz nenhum pedido. Os testes dele, contra a API de mock, rodam no `pnpm e2e`.
+que criou e encerra a sessão, também quando algo falha. Se a API não confirmou o envio, procura a conversa
+por 30 segundos e, se ela não aparece, avisa que ainda pode surgir. Interrompido com Ctrl+C, ele não limpa
+nada: a conversa fica em development, e a sessão vence sozinha. Sem as variáveis, ou com as de outro
+ambiente, ele não faz nenhum pedido. Os testes dele, contra a API de mock, rodam no `pnpm e2e`.
 
 ## Deploy
 

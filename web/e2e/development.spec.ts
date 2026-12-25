@@ -7,7 +7,7 @@ import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import { expect, test } from "@playwright/test";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import type { Conversa } from "../src/lib/api/tipos.ts";
+import type { Conversa, PaginaConversas } from "../src/lib/api/tipos.ts";
 
 /**
  * O roteiro de development (development.ts), rodado como no terminal, contra o app do e2e. No meio há
@@ -44,11 +44,12 @@ interface Pedido {
   cabecalhos: IncomingHttpHeaders;
   corpo: string;
 }
-/**
- * Um código responde no lugar da API. "cai": a conexão fecha, e o pedido não chega a ela. "atrasa": a
- * conexão fecha também, mas o pedido ainda chega, um segundo depois.
- */
-type Destino = number | "cai" | "atrasa" | undefined;
+/** O que a rede faz com um pedido: um código responde no lugar da API; em "cai", a conexão fecha. */
+type Corte = number | "cai";
+/** Cortado, o pedido não chega à API, ou só chega depois de `chegaEm`. Sem destino, ele passa. */
+type Destino = Corte | { corte: Corte; chegaEm: number } | undefined;
+
+const pausa = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
 
 /** O app do e2e atrás de uma rede que obedece à regra. `vistos` guarda o que passou por ela. */
 async function comRede(regra: (pedido: Pedido) => Destino | Promise<Destino>) {
@@ -59,20 +60,20 @@ async function comRede(regra: (pedido: Pedido) => Destino | Promise<Destino>) {
     const pedido = { metodo: req.method!, caminho: req.url!, cabecalhos: req.headers, corpo: `${corpo}` };
     const destino = await regra(pedido);
     const anotar = (desfecho: unknown) => vistos.push(`${pedido.metodo} ${pedido.caminho} ${desfecho}`);
-    if (destino === "cai" || destino === "atrasa") {
-      anotar(destino);
-      req.socket.destroy();
-      if (destino === "cai") return;
-      await new Promise((resolver) => setTimeout(resolver, 1000));
-    }
-    if (typeof destino === "number") {
-      anotar(destino);
-      res.writeHead(destino, { "Content-Type": "application/json", Location: "/outro" });
-      return void res.end(JSON.stringify({ error: { code: "x", message: `segredo de ${corpo}` } }));
+    const { corte, chegaEm = 0 } = typeof destino === "object" ? destino : { corte: destino };
+    if (corte !== undefined) {
+      anotar(corte);
+      if (corte === "cai") req.socket.destroy();
+      else {
+        res.writeHead(corte, { "Content-Type": "application/json", Location: "/outro" });
+        res.end(JSON.stringify({ error: { code: "x", message: `segredo de ${corpo}` } }));
+      }
+      if (chegaEm === 0) return;
+      await pausa(chegaEm);
     }
     const { method, headers } = req;
     const ida = encaminhar({ port: app, path: req.url, method, headers }, (volta) => {
-      if (destino === "atrasa") return void volta.resume();
+      if (corte !== undefined) return void volta.resume();
       anotar(volta.statusCode);
       res.writeHead(volta.statusCode!, volta.headers);
       volta.pipe(res);
@@ -103,6 +104,7 @@ async function rodar(host: string, usuario: string, trocas: Record<string, strin
     RAILWAY_SERVICE_WEB_URL: host,
     APP_USER: usuario,
     APP_PASSWORD: SENHA_MOCK,
+    E2E_JANELA_MS: "1500",
     DEBUG: "pw:*",
     // O executor dos testes passa as cores adiante, e o Node avisa do conflito entre as duas.
     FORCE_COLOR: undefined,
@@ -124,7 +126,8 @@ async function rodar(host: string, usuario: string, trocas: Record<string, strin
 }
 
 const eOChat = ({ metodo, caminho }: Pedido) => metodo === "POST" && caminho === "/api/v1/chat";
-const apagaConversa = ({ metodo, caminho }: Pedido) => metodo === "DELETE" && UMA_CONVERSA.test(caminho);
+const daConversa = (metodo: string) => (pedido: Pedido) =>
+  pedido.metodo === metodo && UMA_CONVERSA.test(pedido.caminho);
 const daSessao = (metodo: string) => (pedido: Pedido) =>
   pedido.metodo === metodo && pedido.caminho === "/api/v1/sessao";
 const quando =
@@ -198,6 +201,8 @@ test("um erro que escapa das etapas não sai como veio, e a limpeza acontece", a
 });
 
 const RESPONDEU = ": a API respondeu ";
+const NAO_RESPONDEU = ": a API não respondeu";
+const INCERTA = ": o envio ficou sem confirmação, e a conversa ainda pode surgir";
 for (const [nome, regra, esperado] of [
   ["login sem conexão", quando(daSessao("POST"), "cai"), ateFalhar("entrar")],
   ["login recusado", quando(daSessao("POST"), 401), ateFalhar("entrar", `${RESPONDEU}401`)],
@@ -211,7 +216,7 @@ for (const [nome, regra, esperado] of [
   [
     "a pergunta não chega à API",
     quando(eOChat, "cai"),
-    [...ateFalhar("enviar a pergunta", ": a API não respondeu"), ok(APAGAR), ok(ENCERRAR)],
+    [...ateFalhar("enviar a pergunta", NAO_RESPONDEU), falhou(APAGAR + INCERTA), ok(ENCERRAR)],
   ],
   [
     "a API recusa a pergunta",
@@ -225,12 +230,22 @@ for (const [nome, regra, esperado] of [
   ],
   [
     "a conversa não é apagada, sem conexão",
-    quando(apagaConversa, "cai"),
+    quando(daConversa("DELETE"), "cai"),
     [...ETAPAS.map(ok), falhou(APAGAR), ok(ENCERRAR)],
   ],
   [
     "a conversa não é apagada, com a API fora do ar",
-    quando(apagaConversa, 503),
+    quando(daConversa("DELETE"), 503),
+    [...ETAPAS.map(ok), falhou(`${APAGAR}${RESPONDEU}503`), ok(ENCERRAR)],
+  ],
+  [
+    "a conversa não é lida, sem conexão",
+    quando(daConversa("GET"), "cai"),
+    [...ETAPAS.map(ok), falhou(APAGAR + NAO_RESPONDEU), ok(ENCERRAR)],
+  ],
+  [
+    "a conversa não é lida, com a API fora do ar",
+    quando(daConversa("GET"), 503),
     [...ETAPAS.map(ok), falhou(`${APAGAR}${RESPONDEU}503`), ok(ENCERRAR)],
   ],
   [
@@ -241,7 +256,11 @@ for (const [nome, regra, esperado] of [
   [
     "a pergunta e a limpeza falham",
     (pedido: Pedido) => (eOChat(pedido) ? 503 : daSessao("DELETE")(pedido) ? 500 : undefined),
-    [...ateFalhar("enviar a pergunta", `${RESPONDEU}503`), ok(APAGAR), falhou(`${ENCERRAR}${RESPONDEU}500`)],
+    [
+      ...ateFalhar("enviar a pergunta", `${RESPONDEU}503`),
+      falhou(APAGAR + INCERTA),
+      falhou(`${ENCERRAR}${RESPONDEU}500`),
+    ],
   ],
 ] as const) {
   test(`${nome}: diz a etapa, e nada do pedido`, async () => {
@@ -253,20 +272,41 @@ for (const [nome, regra, esperado] of [
   });
 }
 
-test("a pergunta chega à API depois de a conexão cair: a conversa que nasceu é apagada", async () => {
-  const rede = await comRede(quando(eOChat, "atrasa"));
-  const { linhas, erros } = await rodar(rede.host, `${USUARIO_MOCK}+${randomUUID()}`);
-  rede.fechar();
-  expect(linhas).toEqual([
-    ...ateFalhar("enviar a pergunta", ": a API não respondeu"),
-    ok(APAGAR),
-    ok(ENCERRAR),
-  ]);
-  expect(erros).toBe("");
-  expect(
-    rede.vistos.filter((visto) => /^DELETE \/api\/v1\/conversas\/[0-9a-f]{32} 200$/.test(visto)),
-  ).toHaveLength(1);
-});
+/** Quantas conversas a conta tem, vistas de uma sessão nova. */
+async function contar(usuario: string): Promise<number> {
+  const app = `http://localhost:${process.env.E2E_PORTA_WEB}/api/v1`;
+  const login = await fetch(`${app}/sessao`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ usuario, senha: SENHA_MOCK }),
+  });
+  const headers = { Cookie: login.headers.getSetCookie()[0]!.split(";")[0]! };
+  const lista = await fetch(`${app}/conversas?limite=100`, { headers });
+  return ((await lista.json()) as PaginaConversas).itens.length;
+}
+
+for (const [nome, corte, chegaEm, motivo] of [
+  ["a borda responde 502", 502, 1100, `${RESPONDEU}502`],
+  ["a conexão cai", "cai", 4200, NAO_RESPONDEU],
+] as const) {
+  test(`${nome}, e a API cria a conversa ${chegaEm} ms depois: ela é apagada`, async () => {
+    const usuario = `${USUARIO_MOCK}+${randomUUID()}`;
+    const antes = await contar(usuario);
+    let leituras = 0;
+    const rede = await comRede((pedido) => {
+      if (eOChat(pedido)) return { corte, chegaEm };
+      // Uma leitura que falha no meio da espera não a encerra.
+      return daConversa("GET")(pedido) && (leituras += 1) === 1 ? 503 : undefined;
+    });
+    const { codigo, linhas, erros } = await rodar(rede.host, usuario, { E2E_JANELA_MS: undefined });
+    rede.fechar();
+    expect(linhas).toEqual([...ateFalhar("enviar a pergunta", motivo), ok(APAGAR), ok(ENCERRAR)]);
+    expect([codigo, erros]).toEqual([1, ""]);
+    const apagadas = rede.vistos.filter((visto) => /^DELETE .*\/conversas\/[0-9a-f]{32} 200$/.test(visto));
+    expect(apagadas).toHaveLength(1);
+    expect(await contar(usuario)).toBe(antes);
+  });
+}
 
 test("a API recusa o id, que já é de outra conversa: ela fica como está", async () => {
   const app = `http://localhost:${process.env.E2E_PORTA_WEB}`;
