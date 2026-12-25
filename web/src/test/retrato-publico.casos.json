@@ -1270,6 +1270,30 @@
       "esconde": [],
       "mostra": ["lei%2014.754 e por a%2Cb, com &nbsp; em 2024"],
       "blocos": ["Busca por lei%2014.754 e por a%2Cb, com &nbsp; em 2024."]
+    },
+    {
+      "id": "pseudonimo_com_espaco_no_miolo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c 5a3c 5a3c 5a3c 5a3c 5a3c 5a3c 5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_hifen_no_miolo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c-5a3c-5a3c-5a3c-5a3c-5a3c-5a3c-5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_espaco_depois_dos_dois_pontos",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf: 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
     }
   ]
 }

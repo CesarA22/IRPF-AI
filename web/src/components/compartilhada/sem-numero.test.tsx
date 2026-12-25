@@ -349,7 +349,7 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         "https://example.com/529&#46;982&#46;247-25",
         "https://example.com/?titular=cpf%3A9f2c9f2c9f2c",
         // Codificado mais vezes do que se lê: não dá para dizer o que há ali.
-        `https://example.com/a%${"25".repeat(12)}2Eb`,
+        `https://example.com/a%${"25".repeat(40)}2Eb`,
       ]) {
         const link = elemento("a", [texto("a fonte")], { href });
         limpa({ type: "root", children: [elemento("p", [link])] });
@@ -387,7 +387,7 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       const [fundo, vizinho] = [
         elemento("p", [
           texto("Registro "),
-          elemento("strong", [texto(`a%${"25".repeat(12)}2Eb`)]),
+          elemento("strong", [texto(`a%${"25".repeat(40)}2Eb`)]),
           texto(" ok"),
         ]),
         elemento("p", [elemento("strong", [texto("outro")]), texto(" texto")]),
@@ -438,9 +438,9 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       const maiusculo = elemento("p", [elemento("a", [texto("CPF:ab12")], { href: "CPF:ab12" })]);
       limpa({ type: "root", children: [maiusculo] });
       expect(maiusculo.children).toEqual([texto("[CPF]")]);
-      const comum = elemento("a", [texto("a norma")], { href: "https://example.com/cpf:ab12" });
+      const comum = elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" });
       limpa({ type: "root", children: [elemento("p", [comum])] });
-      expect(comum).toEqual(elemento("a", [texto("a norma")], { href: "https://example.com/cpf:ab12" }));
+      expect(comum).toEqual(elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" }));
     });
 
     it("a lista que perde a numeração perde também o número em que começava", () => {

@@ -154,6 +154,7 @@ const NOMES: Record<string, string> = {
   amp: "&",
   colon: ":",
   comma: ",",
+  middot: "\u00b7",
   gt: ">",
   hyphen: "\u2010",
   lt: "<",
@@ -163,27 +164,33 @@ const NOMES: Record<string, string> = {
   quot: '"',
   ZeroWidthSpace: "\u200b",
 };
+/** Dos nomes de cima, os que o HTML aceita sem o ponto e vírgula, com mais texto logo depois. */
+const SEM_PONTO_E_VIRGULA = /^&(amp|gt|lt|middot|nbsp|quot)/;
 const semEntidade = (texto: string): string =>
   texto.replace(
-    /&(?:#([0-9]{1,6})|#x([0-9a-f]{1,5})|([a-z][0-9a-z]{1,31}));/gi,
-    (tudo, decimal, hexa, nome) =>
-      nome
-        ? (NOMES[nome] ?? tudo)
-        : String.fromCodePoint(decimal ? parseInt(decimal, 10) : parseInt(hexa, 16)),
+    /&#([0-9]+);?|&#x([0-9a-f]+);?|&([a-z][0-9a-z]{1,31});|&(?:amp|gt|lt|middot|nbsp|quot)/gi,
+    (tudo: string, decimal?: string, hexa?: string, nome?: string) => {
+      const codigo = parseInt(decimal ?? hexa ?? "", decimal ? 10 : 16);
+      if (codigo > 0x10ffff) return "\ufffd";
+      if (codigo >= 0) return String.fromCodePoint(codigo);
+      return (
+        NOMES[nome ?? ""] ?? tudo.replace(SEM_PONTO_E_VIRGULA, (_, antigo: string) => NOMES[antigo] ?? antigo)
+      );
+    },
   );
 
 /**
- * Toda leitura possível de um texto (ou de um HTML): como está, e com a codificação de URL e as
- * entidades abertas, em qualquer ordem e quantas vezes for, até não haver leitura nova.
+ * Toda leitura possível de um texto (ou de um HTML), já como a tela a mostra: o texto recebido, e o
+ * que se vê ao normalizar, ao abrir a codificação de URL e ao abrir as entidades, em qualquer ordem
+ * e quantas vezes for, até não haver leitura nova.
  */
 export function leituras(texto: string): string[] {
-  const todas = new Set([aoOlho(texto)]);
+  const todas = new Set([texto]);
   // O conjunto cresce enquanto é percorrido: cada leitura nova também é aberta.
   for (const lida of todas) {
-    todas.add(aoOlho(semUrl(lida)));
-    todas.add(aoOlho(semEntidade(lida)));
+    for (const abrir of [aoOlho, semUrl, semEntidade]) todas.add(abrir(lida));
   }
-  return [...todas];
+  return [...new Set([...todas].map(aoOlho))];
 }
 
 /** A sequência: algarismos ligados por até três caracteres que não são letra, algarismo nem vírgula. */
@@ -223,6 +230,9 @@ export function algarismosQueSobram(texto: string): string {
     .replace(/[^0-9X]/g, "");
 }
 
+/** O pseudônimo com os delimitadores, ou só o miolo: hexadecimais, com até três sinais entre eles. */
+const PSEUDONIMO =
+  /<\s*cpf\s*:[^<>]*>|cpf\s*:[\s*_~`]{0,3}(?:[0-9a-f][^0-9a-z,]{0,3}){3,}[0-9a-f](?![0-9a-z])/i;
 /** O que fica no lugar de cada rótulo em `revelado`: um caractere que nenhum texto usa. */
 const POSTO = "\ue000";
 /** Algarismos e rótulos ligados: o que a regra não deixa na tela quando há dos dois. */
@@ -234,7 +244,7 @@ const COM_ROTULO = /[0-9\ue000](?:(?:[^\p{L}0-9,\ue000]|\p{Lm}){0,3}[0-9\ue000])
  */
 export function revelado(bloco: string): string | null {
   for (const lida of leituras(bloco)) {
-    if (/cpf:[0-9a-f]{8,}|<cpf:[^<>\s]*>/i.test(lida)) return `pseudônimo em ${JSON.stringify(lida)}`;
+    if (PSEUDONIMO.test(lida)) return `pseudônimo em ${JSON.stringify(lida)}`;
     const semMarcas = lida
       .replace(ROTULO, POSTO)
       .replace(MARCA, (marca) => marca.replace(/[^0-9\ue000]/g, ""));

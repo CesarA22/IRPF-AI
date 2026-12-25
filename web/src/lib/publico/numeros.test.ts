@@ -292,6 +292,33 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
     expect(semNumero("Informe o cpf: ele é obrigatório.")).toBe("Informe o cpf: ele é obrigatório.");
   });
 
+  it("o miolo do pseudônimo pode vir com espaço, hífen ou outro sinal, como o número", () => {
+    const partes = ["5a3c", "5a3c", "5a3c", "5a3c"];
+    for (const entre of [" ", "-", " - ", "\n", "*", "\u200b", "/"]) {
+      const miolo = partes.join(entre);
+      expect(semNumero(`Titular cpf:${miolo} consta.`), entre).toBe(`Titular ${CPF_PUBLICO} consta.`);
+      expect(semNumero(`Titular <cpf: ${miolo}> consta.`), entre).toBe(`Titular ${CPF_PUBLICO} consta.`);
+    }
+    for (const comeco of ["CPF : ", "cpf:", "cpf:**", "cpf: _", "Cpf:\n", "cpf\t: "]) {
+      for (const hex of ["5a3c", "cafe"]) {
+        expect(semNumero(`Titular ${comeco}${hex} consta.`), comeco).toBe(`Titular ${CPF_PUBLICO} consta.`);
+      }
+    }
+    // Quatro sinais, vírgula ou letra que não é hexadecimal cortam o miolo.
+    for (const texto of [
+      "Titular cpf:5a3----c5a consta.",
+      "Titular cpf:5a3,c5a consta.",
+      "Titular cpf:5a3xc5a consta.",
+      "Titular cpf:5a3 consta.",
+      "Titular cpf:----5a3c consta.",
+      "Titular cpf:, 5a3c consta.",
+      "CPF: de acordo com 3 fontes",
+      "O CPF: dado do titular",
+    ]) {
+      expect(semNumero(texto), texto).toBe(texto);
+    }
+  });
+
   it("o pseudônimo feito só de algarismos sai inteiro, como pseudônimo", () => {
     expect(semNumero("Titular <cpf:12345678901234567890> do dossiê")).toBe(
       `Titular ${CPF_PUBLICO} do dossiê`,
@@ -334,8 +361,8 @@ describe("semNumero: o que não pode aparecer em uma página pública", () => {
         `Em ${NUMERO_PUBLICO} consta`,
       ],
       [
-        "algarismos depois do pseudônimo feito de algarismos",
-        "Titular cpf:12345678901234 5678 do dossiê",
+        "algarismos depois do pseudônimo com delimitadores",
+        "Titular <cpf:12345678901234> 5678 do dossiê",
         `Titular ${NUMERO_PUBLICO} do dossiê`,
       ],
       [
@@ -516,7 +543,7 @@ describe("a marca de HTML escrita como texto é transparente", () => {
       `1234567&${"a".repeat(33)};8901`,
       "1234567 &a b; 8901",
       // O que parece pseudônimo e não fecha como um não é pseudônimo nem marca.
-      "1234567 <cpf:ab cd> 8901",
+      "1234567 <cpf:xy 8901",
       // Sem número longo, o HTML fica como veio.
       "<h2>Resumo de 2024</h2>",
       "<td colspan=2>R$ 1.234,56</td>",
@@ -657,6 +684,22 @@ describe("o que está codificado é lido fechado e aberto, e sai o que qualquer 
     for (const doisPontos of ["&#58;", "&#0058;", "&#x3a;", "&#X3A;", "&#x00003A;", "&colon;"]) {
       expect(semNumero(`Titular cpf${doisPontos}abcdefab`), doisPontos).toBe(`Titular ${CPF_PUBLICO}`);
     }
+    // Como o HTML, sem o ponto e vírgula: o código em qualquer caso, e o nome só dos antigos.
+    for (const escrito of ["529&nbsp982&nbsp247&nbsp25", "529&middot;982&middot247&middot25"]) {
+      expect(semNumero(`antes ${escrito} depois`), escrito).toBe(`antes ${CPF_PUBLICO} depois`);
+    }
+    for (const escrito of ["cpf&#58abcdefab", "cpf&#00000000000058;abcdefab", "529&nbsp982;247&nbsp25"]) {
+      expect(semNumero(escrito), escrito).toBe(CPF_PUBLICO);
+    }
+    for (const texto of ["529&period982&period247&period25", "cpf&notit;abcdefab", "R&NBSP;D"]) {
+      expect(semNumero(texto), texto).toBe(texto);
+    }
+    // `&ampcolon;` não é um nome, mas começa por `&amp`, que abre: o que sobra é `&colon;`.
+    expect(semNumero("Titular cpf&ampcolon;9f2c9f2c")).toBe(`Titular ${CPF_PUBLICO}`);
+    // O caractere invisível não aparece, mas separa o código do que vem depois dele.
+    for (const escrito of ["cpf&#58\u200b9f2c9f2c", "cpf&#x3a\u200babcdefab", "cpf&amp;#58\u200b9f2c9f2c"]) {
+      expect(semNumero(escrito), escrito).toBe(CPF_PUBLICO);
+    }
     // Nome que não existe fica como está, e não vira nada.
     for (const texto of ["cpf&naoexiste;abcdefab", "cpf&#x110000;abcdefab", "cpf&#;abcdefab"]) {
       expect(semNumero(texto)).toBe(texto);
@@ -695,8 +738,8 @@ describe("o que está codificado é lido fechado e aberto, e sai o que qualquer 
     for (const texto of ["", "CPF", "%5BCPF", "[nome]", "%5Bnome%5D 2024"])
       expect(temRotulo(texto), texto).toBe(false);
     // Além do limite de leituras não dá para dizer que não tem.
-    expect(temRotulo(emUrl("a", 11))).toBe(false);
-    expect(temRotulo(emUrl("a", 12))).toBe(true);
+    expect(temRotulo(emUrl("a", 31))).toBe(false);
+    expect(temRotulo(emUrl("a", 32))).toBe(true);
   });
 
   it("o texto codificado sem número longo fica como veio, sem abrir nada", () => {
@@ -738,11 +781,11 @@ describe("o que está codificado é lido fechado e aberto, e sai o que qualquer 
   });
 
   it("codificado mais vezes do que se lê, o texto sai inteiro", () => {
-    for (let camadas = 1; camadas <= 11; camadas += 1) {
+    for (let camadas = 1; camadas <= 31; camadas += 1) {
       const texto = `antes 529${emUrl(".", camadas)}982.247-25 depois`;
       expect(semNumero(texto), `${camadas}`).toBe(`antes ${CPF_PUBLICO} depois`);
     }
-    for (const camadas of [12, 13, 200]) {
+    for (const camadas of [32, 33, 200]) {
       expect(semNumero(`antes 529${emUrl(".", camadas)}982.247-25 depois`), `${camadas}`).toBe(
         NUMERO_PUBLICO,
       );
@@ -867,9 +910,12 @@ describe("a regra contra a segunda opinião, em textos codificados sorteados", (
     ...["%2E", "%2D", "%20", "%2f", "%25", "%252E", "%25252D", "%C2%A0", "%25C2%25A0", "%E2%80%8B"],
     ...["%EF%BB%BF", "%35", "%EF%BC%95", "%A0", "%C0%AE", "%3Cb%3E", "%26%2346%3B", "%2", "%\u200b2E"],
     ...["&#46;", "&#x2D;", "&#53;", "&nbsp;", "&percnt;", "&#37;2E", "&amp;#46;", "&naoexiste;"],
+    // Sem o ponto e vírgula, o que vem depois pode continuar o código ou o nome.
+    ...["&#46", "&#x2e", "&nbsp", "&middot", "&amp", "&amp#46", "&notit;"],
   ];
   const PSEUDONIMOS = [
     ...["cpf:", "<cpf:", "cpf%3A", "%3Ccpf%3A", "c%E2%80%8Bpf&#58;", "c%EF%BB%BFpf:", "&lt;cpf&colon;"],
+    ...["cpf: ", "< cpf :", "cpf&#58", "&ltcpf&#x3a", "5a3c-", "5a3c "],
     ...["abcdefab", "9f2c9f2c", "abc", ">", "%3E", "&gt;"],
   ];
 

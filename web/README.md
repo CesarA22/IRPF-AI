@@ -297,16 +297,21 @@ do shell do app.
      algarismo**: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira
      `[número]` (`12.[número]`, `[CPF] 2024`). Rótulo sem algarismo ligado fica como está.
   6. **O texto é conferido em toda leitura possível**: como está na tela e, se tem codificação de
-     URL ou entidade, também com elas abertas, em qualquer ordem, até não haver leitura nova. Sai
-     a união do que cada leitura acha, porque nenhuma dispensa as outras: em `529.982.247%25` só
-     a da tela vê o CPF (aberto, o `%25` leva os dois últimos dígitos), e em `529%252E982…` ou
-     `cpf%3A9f2c…` só a aberta vê. Um texto com mais de 12 leituras sai inteiro, como `[número]`:
-     não dá para dizer o que há ali.
+     URL ou entidade, também com elas abertas, em qualquer ordem, até não haver leitura nova. A
+     entidade é lida como o HTML a lê: em código, ou pelo nome, também sem o ponto e vírgula nos
+     nomes antigos (`529&nbsp982`). Sai a união do que cada leitura acha, porque nenhuma dispensa
+     as outras: em `529.982.247%25` só a da tela vê o CPF (aberto, o `%25` leva os dois últimos
+     dígitos), e em `529%252E982…` ou `cpf%3A9f2c…` só a aberta vê. Um texto com mais de 32
+     leituras sai inteiro, como `[número]`: não dá para dizer o que há ali.
   7. **A regra é reaplicada ao resultado até não achar mais nada**: o rótulo que entrou pode ficar
      ao lado de um algarismo que antes nada ligava a ele. Se cinco voltas não bastam, o texto sai
      inteiro.
 
-  O pseudônimo `<cpf:…>` também vira `[CPF]`. Onde a regra é aplicada:
+  **O pseudônimo também vira `[CPF]`**: `<cpf:…>`, com qualquer miolo, ou só `cpf:` e o miolo, que
+  são quatro hexadecimais ou mais, com até três separadores entre um e o seguinte
+  (`cpf: 5a3c 5a3c…`). "CPF: de acordo com…" não é um: depois do miolo não vem letra.
+
+  Onde a regra é aplicada:
   - no título, na pergunta e nas fontes, que são texto simples e a página mostra como vieram
     (`compartilhadoDe`);
   - na resposta, **uma vez só, no servidor, na árvore do markdown já interpretado**
@@ -339,8 +344,9 @@ do shell do app.
   digitável, a conta com 11 algarismos ou mais (`123456 * 789012`), o algarismo escrito logo
   depois de um `[CPF]` (`[CPF]: 3 documentos` vira `[número] documentos`), o número curto ao
   lado de uma marca com algarismo dentro (`Lei%2014.754%2F2023`, em que os bytes somam três
-  algarismos), a vírgula e a letra escritas em codificação de URL, que não cortam, e o endereço de
-  link com muitos números. O bloco que perde um número perde também o negrito, o itálico e os
+  algarismos), a vírgula e a letra escritas em codificação de URL, que não cortam, o endereço de
+  link com muitos números, e o ano ou a palavra só com letras de "a" a "f" logo depois de "CPF:"
+  (`CPF: 2024`, `CPF: cada titular`), que se confundem com o miolo do pseudônimo. O bloco que perde um número perde também o negrito, o itálico e os
   links dele. Na dúvida, esconde.
 
   **O que a regra não lê.** Letra à vista corta a sequência, de qualquer alfabeto, mesmo a que

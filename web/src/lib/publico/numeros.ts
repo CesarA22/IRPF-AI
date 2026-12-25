@@ -29,16 +29,17 @@
  *    ano, valor em reais, que a vírgula separa), fica como veio. O rótulo conta os algarismos de
  *    fora das marcas quando eles bastam (o `<h2>` no meio de um CPF não muda o rótulo).
  * 5. O texto é lido como está na tela e, se tem codificação de URL (`%2F` é barra) ou entidade de
- *    HTML (`&#46;` é ponto), também com elas abertas, em qualquer ordem, até não haver leitura
- *    nova. Sai o que QUALQUER leitura achar, e nenhuma dispensa as outras: em `529.982.247%25` só
- *    a da tela vê o CPF, porque aberto o `%25` deixa de ter algarismo; em
- *    `529%252E982%252E247-25`, codificado duas vezes, só a aberta vê; e `cpf%3A9f2c…` só aberto
- *    é um pseudônimo. Se as leituras passam do limite, não dá para dizer o que há ali, e o texto
- *    sai inteiro.
+ *    HTML (`&#46;` é ponto, com ou sem o ponto e vírgula), também com elas abertas, em qualquer
+ *    ordem, até não haver leitura nova. Sai o que QUALQUER leitura achar, e nenhuma dispensa as
+ *    outras: em `529.982.247%25` só a da tela vê o CPF, porque aberto o `%25` deixa de ter
+ *    algarismo; em `529%252E982%252E247-25`, codificado duas vezes, só a aberta vê; e
+ *    `cpf%3A9f2c…` só aberto é um pseudônimo. Se as leituras passam do limite, não dá para dizer o
+ *    que há ali, e o texto sai inteiro.
  * 6. A regra é reaplicada ao resultado até não achar mais nada: a troca que veio de uma leitura
  *    pode deixar o rótulo ao lado de um algarismo que só outra liga.
  *
- * Sai também o pseudônimo que a API põe no lugar do CPF (`<cpf:…>`). E o que já chega trocado
+ * Sai também o pseudônimo que a API põe no lugar do CPF (`<cpf:…>`, ou só `cpf:` e os
+ * hexadecimais, com a mesma tolerância a separador do número). E o que já chega trocado
  * (`[CPF]`, `[CNPJ]`, `[número]`, o pseudônimo) continua valendo por algarismo: o algarismo
  * ligado a ele é o resto do mesmo número e sai junto, como `[número]`. Assim a troca feita antes,
  * em um pedaço só, não deixa o outro pedaço na tela. O resto do texto não muda.
@@ -48,6 +49,7 @@
  * UMA vez, ao texto visível completo de cada bloco, e nunca a um pedaço dele nem ao markdown ainda
  * não interpretado: trocar um pedaço antes parte o número, e o resto dele fica na tela.
  */
+import { characterEntitiesLegacy } from "character-entities-legacy";
 import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import { emAscii } from "@/lib/chat/cpf";
 
@@ -60,8 +62,8 @@ export const NUMERO_PUBLICO = "[número]";
 const MINIMO_DE_DIGITOS = 11;
 /** Quantos separadores seguidos ainda ligam um algarismo ao seguinte. */
 const MAXIMO_DE_SEPARADORES = 3;
-/** Quantas leituras um texto pode ter: a da tela e as que abrem o que está codificado. */
-const MAXIMO_DE_LEITURAS = 12;
+/** Quantas leituras um texto pode ter, com a do texto recebido e as que abrem o que está codificado. */
+const MAXIMO_DE_LEITURAS = 32;
 /** Quantas vezes a regra é reaplicada ao resultado. */
 const MAXIMO_DE_VOLTAS = 5;
 
@@ -76,10 +78,13 @@ const ESPACO = /[\s\p{Zs}\u115f\u1160\u2800\u3164\uffa0]/u;
 const LETRA = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]/u;
 
 /**
- * O pseudônimo do CPF (`<cpf:…>`), inteiro ou só com o miolo. Os delimitadores escritos como
- * entidade (`&lt;` e `&gt;`) saem junto: a leitura que abre as entidades os vê.
+ * O pseudônimo do CPF: `<cpf:…>`, com qualquer miolo, ou só `cpf:` e o miolo, que são quatro
+ * hexadecimais ou mais, com até três separadores entre um e o seguinte. "CPF: de acordo" não é um:
+ * depois do miolo não vem letra. Os delimitadores escritos como entidade (`&lt;` e `&gt;`) saem
+ * junto: a leitura que abre as entidades os vê.
  */
-const PSEUDONIMO = "<cpf:[^<>\\s]*>|cpf:[0-9a-f]{8,}";
+const PSEUDONIMO =
+  "<\\s*cpf\\s*:[^<>]*>|cpf\\s*:[\\s*_~`]{0,3}[0-9a-f](?:[^0-9a-z,]{0,3}[0-9a-f]){3,}(?![0-9a-z])";
 /** O rótulo que já está no lugar de um número, posto pela API ou por quem veio antes. */
 const ROTULO = "\\[(?:CPF|CNPJ|n[uú]mero)\\]";
 const ROTULO_NO_TEXTO = new RegExp(ROTULO, "i");
@@ -99,16 +104,23 @@ const BYTE_AQUI = /%[0-9a-f]{2}/iy;
 /** As formas de marca, pelo sinal com que cada uma começa. */
 const MARCAS: Record<string, RegExp> = { "<": MARCA_AQUI, "&": ENTIDADE_AQUI, "%": BYTE_AQUI };
 /**
+ * Os nomes de entidade que o HTML aceita também sem o ponto e vírgula, mesmo com mais texto logo
+ * depois: `529&nbsp982`. Nenhum deles é o começo de outro: a ordem não importa.
+ */
+const ANTIGA = `&(?:${characterEntitiesLegacy.join("|")})`;
+const ANTIGA_AQUI = new RegExp(`^${ANTIGA}`);
+/**
  * As duas codificações que se abrem, com o sinal em que cada uma começa e as partes do texto que a
  * tem: o caractere codificado, ou um caractere comum. Em URL, o caractere tem de um a quatro bytes
- * (é como o UTF-8 os escreve), e o byte que sobra é uma parte sozinho.
+ * (é como o UTF-8 os escreve), e o byte que sobra é uma parte sozinho. A entidade é lida como o
+ * HTML a lê: em código, com ou sem o ponto e vírgula, ou pelo nome.
  */
 const CODIFICACOES: [sinal: string, partes: RegExp][] = [
   [
     "%",
     /%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-7](?:%[89ab][0-9a-f]){3}|%[0-9a-f]{2}|[^]/giu,
   ],
-  ["&", /&(?:#[0-9]{1,7}|#x[0-9a-f]{1,6}|[a-z][0-9a-z]{1,31});|[^]/giu],
+  ["&", new RegExp(`&#[0-9]+;?|&#x[0-9a-f]+;?|&[a-z][0-9a-z]{1,31};|${ANTIGA}|[^]`, "giu")],
 ];
 /**
  * O texto que dispensa a leitura: só ASCII que aparece na tela e espaço comum, sem algarismo, sem
@@ -118,7 +130,7 @@ const CODIFICACOES: [sinal: string, partes: RegExp][] = [
  * como "cpf:". A triagem olha o texto como ele chega, e por isso só descarta o que a leitura não
  * mudaria.
  */
-const podeTer = (texto: string): boolean => /[0-9%&]|cpf:|[^\t\n\v\f\r\x20-\x7e]/i.test(texto);
+const podeTer = (texto: string): boolean => /[0-9%&]|cpf\s*:|[^\t\n\v\f\r\x20-\x7e]/i.test(texto);
 
 /** Um caractere já normalizado, como é lido. Vazio quando não aparece na tela. */
 function simples(caractere: string): string {
@@ -204,70 +216,87 @@ function aberta(parte: string): string {
   if (parte.length < 3) return parte;
   try {
     if (parte.startsWith("%")) return decodeURIComponent(parte);
-    const nome = parte.slice(1, -1);
-    if (!nome.startsWith("#")) return decodeNamedCharacterReference(nome) || parte;
-    return String.fromCodePoint(Number(/^#x/i.test(nome) ? `0${nome.slice(1)}` : nome.slice(1)));
+    const nome = parte.slice(1).replace(";", "");
+    if (nome.startsWith("#")) {
+      return String.fromCodePoint(Number(/^#x/i.test(nome) ? `0${nome.slice(1)}` : nome.slice(1)));
+    }
+    const inteira = decodeNamedCharacterReference(nome);
+    if (inteira) return inteira;
+    // `&nbsp982;` não é um nome, mas começa por um dos que dispensam o ponto e vírgula.
+    const antiga = ANTIGA_AQUI.exec(parte)?.[0] ?? "";
+    return (decodeNamedCharacterReference(antiga.slice(1)) || antiga) + parte.slice(antiga.length);
   } catch {
     return "\ufffd";
   }
 }
 
-/** O texto como é lido, e de onde veio cada unidade dele: o trecho do texto recebido. */
+/** Um jeito de ler o texto, e de onde veio cada unidade dele: o trecho do texto recebido. */
 interface Leitura {
   lido: string;
   inicio: number[];
   fim: number[];
 }
 
-/**
- * Lê o texto recebido. Com `anterior`, lê o que aquela leitura mostrou, dividido nas `partes` de uma
- * codificação e com cada uma aberta. As posições são sempre as do texto recebido.
- */
-function ler(texto: string, anterior?: Leitura, partes?: RegExp): Leitura {
+/** A leitura com cada parte trocada pelo que ela mostra. As posições continuam as do texto recebido. */
+function reler(leitura: Leitura, partes: Iterable<string>, mostra: (parte: string) => string): Leitura {
   // Os pedaços são juntados no fim: a leitura custa o tamanho do texto, e não o quadrado dele.
   const pedacos: string[] = [];
   const inicio: number[] = [];
   const fim: number[] = [];
   let posicao = 0;
-  let depoisDeEspaco = false;
-  for (const parte of partes ? (texto.match(partes) ?? []) : texto) {
+  for (const parte of partes) {
     const depois = posicao + parte.length;
-    const de = anterior?.inicio[posicao] ?? posicao;
-    const ate = anterior?.fim[depois - 1] ?? depois;
-    for (const visto of lidoDe(partes ? aberta(parte) : parte)) {
-      // Uma sequência de espaços é lida como um espaço só.
-      if (visto === " " && depoisDeEspaco) continue;
-      depoisDeEspaco = visto === " ";
-      for (let i = 0; i < visto.length; i += 1) {
-        inicio.push(de);
-        fim.push(ate);
-      }
-      pedacos.push(visto);
+    const visto = mostra(parte);
+    for (let i = 0; i < visto.length; i += 1) {
+      inicio.push(leitura.inicio[posicao] ?? 0);
+      fim.push(leitura.fim[depois - 1] ?? 0);
     }
+    pedacos.push(visto);
     posicao = depois;
   }
   return { lido: pedacos.join(""), inicio, fim };
 }
 
+/** O texto como a tela o mostra: normalizado, sem o que é invisível, e com um espaço de cada vez. */
+function naTela(leitura: Leitura): Leitura {
+  let depoisDeEspaco = false;
+  return reler(leitura, leitura.lido, (caractere) => {
+    let visto = "";
+    for (const parte of lidoDe(caractere)) {
+      if (parte === " " && depoisDeEspaco) continue;
+      depoisDeEspaco = parte === " ";
+      visto += parte;
+    }
+    return visto;
+  });
+}
+
 /**
- * As leituras de um texto: como ele está na tela e, a partir de cada uma, com uma das codificações
- * aberta, até não haver leitura nova. Null quando elas passam do limite.
+ * As leituras de um texto: como a tela o mostra, e com a codificação de URL e as entidades abertas,
+ * em qualquer ordem, até não haver leitura nova. O texto recebido também é aberto antes de ser
+ * normalizado: o caractere invisível separa `&#58` do que vem depois. Null quando passam do limite.
  */
 function leiturasDe(texto: string): Leitura[] | null {
-  const leituras = [ler(texto)];
-  const vistas = new Set(leituras.map(({ lido }) => lido));
+  const unidades = Array.from({ length: texto.length }, (_, i) => i);
+  const todas: Leitura[] = [{ lido: texto, inicio: unidades, fim: unidades.map((i) => i + 1) }];
+  const vistas = new Set([texto]);
+  const daTela: Leitura[] = [];
   // A lista cresce enquanto é percorrida: cada leitura nova também é aberta.
-  for (const leitura of leituras) {
+  for (const leitura of todas) {
+    const normal = naTela(leitura);
+    if (normal.lido === leitura.lido) daTela.push(leitura);
+    const novas = [normal];
     for (const [sinal, partes] of CODIFICACOES) {
-      if (!leitura.lido.includes(sinal)) continue;
-      const nova = ler(leitura.lido, leitura, partes);
+      if (leitura.lido.includes(sinal)) novas.push(reler(leitura, leitura.lido.match(partes) ?? [], aberta));
+    }
+    for (const nova of novas) {
       if (vistas.has(nova.lido)) continue;
-      if (leituras.length === MAXIMO_DE_LEITURAS) return null;
+      if (todas.length === MAXIMO_DE_LEITURAS) return null;
       vistas.add(nova.lido);
-      leituras.push(nova);
+      todas.push(nova);
     }
   }
-  return leituras;
+  return daTela;
 }
 
 /** O que uma leitura acha, com as posições do texto recebido. Os trechos podem se cobrir. */
