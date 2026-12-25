@@ -86,6 +86,7 @@
   --radius-lg: 0.75rem; /* 12: composer, diálogos */
 
   --container-form: 22.5rem; /* 360 */
+  --container-dialogo: 30rem; /* 480 */
   --container-reading: 50rem; /* 800 */
   --container-tabela: 35rem; /* 560: abaixo disso a tabela vira lista de rótulo e valor */
 

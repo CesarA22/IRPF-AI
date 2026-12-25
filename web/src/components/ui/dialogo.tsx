@@ -31,7 +31,7 @@ export function Dialogo({ aberto, aoMudar, gatilho, titulo, descricao, aoAbrir, 
         <Dialog.Overlay className="fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in">
           <Dialog.Content
             onOpenAutoFocus={aoAbrir}
-            className="max-w-md relative flex w-full flex-col gap-4 rounded-lg bg-overlay p-5 shadow-overlay outline-none data-[state=closed]:animate-fade-out data-[state=open]:animate-pop-in"
+            className="relative flex w-full max-w-dialogo flex-col gap-4 rounded-lg bg-overlay p-5 shadow-overlay outline-none data-[state=closed]:animate-fade-out data-[state=open]:animate-pop-in"
           >
             <div className="flex flex-col gap-1.5 pr-8">
               <Dialog.Title className="text-lg font-semibold text-fg-strong">{titulo}</Dialog.Title>

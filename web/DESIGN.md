@@ -144,7 +144,7 @@ Regras:
 - **Alturas de controle:** 28 (botão pequeno), 32 (padrão: botão, linha de lista, campo de busca), 40
   (campo de formulário e todo alvo em tela de toque).
 - **Medidas:** barra lateral 280 px, painel de fontes 360 px, coluna de leitura até 800 px
-  (`max-w-reading`), formulário até 360 px (`max-w-form`).
+  (`max-w-reading`), formulário até 360 px (`max-w-form`), diálogo até 480 px (`max-w-dialogo`).
 - **Breakpoints:** `sm` 640, `md` 768, `lg` 1024, `xl` 1280.
 
 | Largura     | Barra lateral            | Fontes                                   |
