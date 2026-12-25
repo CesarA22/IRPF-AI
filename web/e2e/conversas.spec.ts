@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
-import { abrirConversa, entrar, ouvirAnuncios, violacoes } from "./apoio.ts";
+import { abrirConversa, entrar, quemDiz, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
 const FALHOU = "Não foi possível confirmar o novo nome.";
@@ -111,7 +111,7 @@ test.describe("renomear a conversa", () => {
     await entrar(page);
     await abrirConversa(page, ID_DEMO);
     const { recusar } = await recusarNomes(page);
-    const ouvidos = await ouvirAnuncios(page);
+    const ditaPor = await quemDiz(page, FALHOU);
     await lista(page)
       .getByRole("button", { name: `Opções de ${NOME}` })
       .click();
@@ -122,7 +122,7 @@ test.describe("renomear a conversa", () => {
     await page.getByRole("button", { name: "Compartilhar" }).click();
     await expect(page.getByRole("dialog", { name: "Compartilhar conversa" })).toBeVisible();
     recusar();
-    await expect.poll(ouvidos).toEqual([FALHOU]);
+    await expect.poll(ditaPor).toEqual(["status"]);
   });
 
   test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
@@ -291,7 +291,7 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     await abrirMenu();
     const { enviar } = await comPerguntaEscrita(page);
     const { recusar } = await recusarNomes(page);
-    const ouvidos = await ouvirAnuncios(page);
+    const ditaPor = await quemDiz(page, FALHOU);
     await abrirMenu();
     await escreverNome(page);
     await page.keyboard.press("Enter");
@@ -301,7 +301,7 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     await expect(campo(page)).toHaveCount(1);
     recusar();
     await expect(grupo(page, "Hoje").getByRole("alert")).toHaveText(FALHOU);
-    expect(await ouvidos()).not.toContain(FALHOU);
+    expect(await ditaPor()).toEqual(["alert"]);
   });
 
   test("com o menu aberto, ele fecha, e o foco vai para o botão de opções dela", async ({ page }) => {
@@ -402,7 +402,7 @@ test.describe("no celular", () => {
   test("a falha que chega com o menu fechado deixa sinal, e o texto espera a pessoa", async ({ page }) => {
     await entrar(page);
     const { nomes, recusar, voltar } = await recusarNomes(page);
-    const ouvidos = await ouvirAnuncios(page);
+    const ditaPor = await quemDiz(page, FALHOU);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
@@ -415,13 +415,12 @@ test.describe("no celular", () => {
     recusar();
     const comSinal = page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" });
     await expect(comSinal).toBeVisible();
-    await expect.poll(ouvidos).toEqual([FALHOU]);
+    await expect.poll(ditaPor).toEqual(["status"]);
     expect(await violacoes(page)).toEqual([]);
     await comSinal.tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
     await expect(gaveta.getByRole("alert")).toHaveText(FALHOU);
     expect(await violacoes(page)).toEqual([]);
-    expect(await ouvidos()).toEqual([FALHOU]);
     expect(nomes).toHaveLength(1);
 
     voltar();
@@ -431,30 +430,45 @@ test.describe("no celular", () => {
     expect(nomes).toHaveLength(2);
   });
 
-  test("a falha que chega com o menu ainda fechando é dita uma vez, pela região de avisos", async ({
-    page,
-  }) => {
+  test("a falha que chega com o menu ainda fechando é dita uma vez, na página inteira", async ({ page }) => {
+    // Quem recusa o nome é a própria página, no instante em que o menu começa a fechar.
+    await page.addInitScript(() => {
+      const buscar = window.fetch.bind(window);
+      window.fetch = async (pedido, opcoes) => {
+        if (opcoes?.method !== "PATCH") return buscar(pedido, opcoes);
+        await new Promise<void>((resolver) => {
+          new MutationObserver((_, observador) => {
+            if (document.querySelector('[role="dialog"][data-state="closed"]') === null) return;
+            observador.disconnect();
+            resolver();
+          }).observe(document, { subtree: true, attributeFilter: ["data-state"] });
+        });
+        return Response.json({ error: { code: "indisponivel", message: "x" } }, { status: 503 });
+      };
+    });
     await entrar(page);
-    const { recusar } = await recusarNomes(page);
-    const ouvidos = await ouvirAnuncios(page);
+    const ditaPor = await quemDiz(page, FALHOU);
+    /** O texto sob o campo entrou no menu que estava fechando. */
+    const entrouNaSaida = await page.evaluateHandle(() => {
+      const visto = { valor: false };
+      new MutationObserver(() => {
+        visto.valor ||= document.querySelector('[data-state="closed"] nav [role="alert"]') !== null;
+      }).observe(document.body, { childList: true, subtree: true });
+      return visto;
+    });
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
-    // O menu para no meio da saída, até o teste mandar.
-    await page.evaluate(() => {
-      document.addEventListener("animationstart", ({ target }) => {
-        if (target instanceof HTMLElement && target.dataset.state === "closed")
-          for (const animacao of target.getAnimations()) animacao.pause();
-      });
-    });
     await page.getByRole("link", { name: "Cálculo do imposto devido" }).tap();
-    await expect(page.locator('[role="dialog"][data-state="closed"]')).toBeVisible();
-    recusar();
-    await expect.poll(ouvidos).toEqual([FALHOU]);
-    await page.evaluate(() => {
-      for (const animacao of document.getAnimations()) if (animacao.playState === "paused") animacao.finish();
-    });
-    await expect(page.getByRole("dialog", { name: "Menu" })).toHaveCount(0);
-    expect(await ouvidos()).toEqual([FALHOU]);
+    const menu = page.getByRole("dialog", { name: "Menu" });
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" })).toBeVisible();
+    expect(await entrouNaSaida.jsonValue()).toEqual({ valor: true });
+    // Durante a saída e depois dela.
+    expect(await ditaPor()).toEqual(["status"]);
+
+    await page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" }).tap();
+    await expect(campo(page)).toHaveValue("Ativos por titular");
+    await expect(menu.getByRole("alert")).toHaveText(FALHOU);
   });
 });

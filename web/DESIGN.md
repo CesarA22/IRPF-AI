@@ -272,7 +272,8 @@ Sobre a resposta do assistente:
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
-  foco nem é lido.
+  foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
+  diante é dito uma vez, pela região de avisos.
 - Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
   sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por

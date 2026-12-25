@@ -105,3 +105,32 @@ export async function ouvirAnuncios(page: Page): Promise<() => Promise<string[]>
   });
   return () => ouvidos.jsonValue();
 }
+
+/**
+ * Quem diz este texto daqui em diante: o papel de cada região viva em que ele entra, na página inteira. Só
+ * conta a que está na árvore de acessibilidade: a inerte, a que não aparece e a que está atrás de um
+ * diálogo não falam.
+ */
+export async function quemDiz(page: Page, texto: string): Promise<() => Promise<string[]>> {
+  const papeis = await page.evaluateHandle((procurado) => {
+    const VIVAS = '[role="alert"], [role="status"], [aria-live]';
+    const ditos: string[] = [];
+    const ouvir = (regiao: Element, no: Node) => {
+      const naArvore = !regiao.closest('[inert], [aria-hidden="true"]') && regiao.checkVisibility();
+      if (naArvore && no.textContent?.includes(procurado)) ditos.push(regiao.role ?? "");
+    };
+    new MutationObserver((mudancas) => {
+      for (const { type, target, addedNodes } of mudancas) {
+        const dentroDe = (target instanceof Element ? target : target.parentElement)?.closest(VIVAS);
+        for (const no of type === "characterData" ? [target] : addedNodes) {
+          if (dentroDe) ouvir(dentroDe, no);
+          else if (no instanceof Element)
+            for (const regiao of [no, ...no.querySelectorAll(VIVAS)])
+              if (regiao.matches(VIVAS)) ouvir(regiao, regiao);
+        }
+      }
+    }).observe(document.body, { childList: true, characterData: true, subtree: true });
+    return ditos;
+  }, texto);
+  return () => papeis.jsonValue();
+}

@@ -4,10 +4,10 @@
  */
 
 /**
- * Na página, mas fora do alcance da pessoa: o que está saindo da lista e a barra que não aparece (`inert`),
- * o que ficou atrás de um diálogo e a gaveta que está fechando.
+ * Na página, mas fora do alcance da pessoa: o que está saindo da lista, a barra que não aparece e a gaveta
+ * que está fechando (`inert`), e o que ficou atrás de um diálogo.
  */
-const FORA_DE_ALCANCE = '[inert], [aria-hidden="true"], [data-state="closed"]';
+const FORA_DE_ALCANCE = '[inert], [aria-hidden="true"]';
 
 /** A linha em que a pessoa mexe na conversa, se há uma ao alcance dela. */
 export function linhaDa(conversaId: string, onde: ParentNode = document): HTMLElement | undefined {

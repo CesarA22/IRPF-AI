@@ -249,9 +249,8 @@ describe("renomear a conversa na lista", () => {
   });
 
   it.each([
-    ["na barra que não aparece", { inert: true }],
+    ["na barra que não aparece ou na gaveta que está fechando", { inert: true }],
     ["atrás de um diálogo", { "aria-hidden": true }],
-    ["na gaveta que está fechando", { "data-state": "closed" }],
   ])("%s, o aviso sob o campo não se ouve, e a falha é anunciada", async (_, foraDeAlcance) => {
     const barra = (atributos = {}) => (
       <div {...atributos}>

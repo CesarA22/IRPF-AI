@@ -52,6 +52,7 @@ export function Shell({ children }: { children: ReactNode }) {
   /** O que acontece com o foco quando a gaveta sai da tela. */
   const aoSair = useRef<(() => void) | null>(null);
   const telaLarga = useMedia(TELA_LARGA, true);
+  const gavetaAberta = menuAberto && !telaLarga;
 
   // A gaveta não existe na tela larga. Se a janela alarga com ela aberta, fecha de vez: um diálogo
   // aberto e escondido por CSS deixaria a página inteira bloqueada, sem nada visível para fechar.
@@ -139,7 +140,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <Dialog.Root open={menuAberto && !telaLarga} onOpenChange={setMenuAberto}>
+        <Dialog.Root open={gavetaAberta} onOpenChange={setMenuAberto}>
           <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in lg:hidden" />
             <Dialog.Content
@@ -156,7 +157,12 @@ export function Shell({ children }: { children: ReactNode }) {
               className="fixed inset-y-0 left-0 z-50 w-[min(20rem,86vw)] border-r border-line-subtle bg-sunken shadow-overlay outline-none data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in lg:hidden"
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
-              <BarraLateral busca={busca} aoNavegar={aoNavegar} aoFechar={fecharMenu} />
+              <BarraLateral
+                saindo={!gavetaAberta}
+                busca={busca}
+                aoNavegar={aoNavegar}
+                aoFechar={fecharMenu}
+              />
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>

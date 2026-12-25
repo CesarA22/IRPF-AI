@@ -18,12 +18,14 @@ interface Props {
   busca: { aberta: boolean; aoMudar: (aberta: boolean) => void };
   /** Na barra fixa do desktop, mostra o botão de recolher. */
   recolhivel?: boolean;
+  /** A gaveta está fechando. A lista já não responde, e quem fala por ela é a região de avisos do app. */
+  saindo?: boolean;
   /** A pessoa escolheu um destino nesta aba. Vem antes de a navegação começar. */
   aoNavegar: (caminho: string) => void;
   aoFechar?: () => void;
 }
 
-export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }: Props) {
+export function BarraLateral({ busca, recolhivel = false, saindo = false, aoNavegar, aoFechar }: Props) {
   const { alternarLateral } = useShell();
   const [filtro, setFiltro] = useState("");
 
@@ -87,7 +89,11 @@ export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }:
         )}
       </div>
 
-      <nav aria-label="Conversas" className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <nav
+        aria-label="Conversas"
+        inert={saindo}
+        className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+      >
         <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} />
       </nav>
 
