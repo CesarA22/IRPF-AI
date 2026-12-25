@@ -290,6 +290,12 @@ e2e/                   Playwright: fluxos e capturas
       o pedido em curso e o texto sem confirmação continuam lá. Um pedido de cada vez por conversa,
       e nada é reenviado sem a pessoa pedir. O texto como foi escrito pode ter um CPF: fica só no
       campo e no pedido, e por isso a gravação não é uma mutação do TanStack Query, que o guardaria.
+      Quem desiste de um nome sem confirmação vê a lista relida: o pedido pode ter valido.
+    - **O nome confirmado e as leituras em curso.** Ele vale na hora, na lista e na conversa aberta. Uma
+      leitura que começou antes pode trazer um anterior: quando ela termina, o último confirmado de cada
+      conversa volta ao lugar, e só depois vem a releitura (`noFimDaLeitura`, em `cache.ts`). A espera é
+      uma por leitura, e não uma por pedido: gravar no cache avisa quem espera no meio da gravação, e
+      um pedido velho terminaria depois do novo.
     - **A página e a lista podem discordar do título** quando a página foi lida antes de ele mudar e
       chegou depois. Vale o da pessoa sobre o automático, e este sobre o provisório; no empate, o da
       lista (`conferirComALista`, em `cache.ts`). As mensagens são as da página, e as duas são relidas.

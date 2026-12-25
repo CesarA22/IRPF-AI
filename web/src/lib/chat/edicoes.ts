@@ -83,7 +83,11 @@ export class Edicoes {
 
   /** O pedido que já saiu não se desfaz: com ele em curso, não há do que desistir. */
   desistir(conversaId: string): void {
-    if (this.porConversa.get(conversaId)?.fase !== "gravando") this.mudar(conversaId, null);
+    const edicao = this.porConversa.get(conversaId);
+    if (!edicao || edicao.fase === "gravando") return;
+    this.mudar(conversaId, null);
+    // O pedido que ficou sem confirmação pode ter valido: a tela volta a mostrar o que a API tem.
+    if (edicao.anterior === null) reler(this.queryClient, conversaId);
   }
 
   /**
@@ -99,7 +103,7 @@ export class Edicoes {
     const titulo = edicao.texto.trim();
     const mesmoNome = edicao.anterior !== null && [edicao.anterior, atual].includes(titulo);
     if (titulo === "" || mesmoNome) {
-      this.mudar(conversaId, null);
+      this.desistir(conversaId);
       return "nada";
     }
     this.mudar(conversaId, { ...edicao, fase: "gravando" });

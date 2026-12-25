@@ -40,6 +40,17 @@ describe("Edicoes", () => {
     expect(pedidos).toEqual([{ titulo: "Novo" }]);
   });
 
+  it("desistir do que não chegou a ser pedido não relê nada", () => {
+    const cliente = new QueryClient();
+    const reler = vi.spyOn(cliente, "invalidateQueries");
+    const edicoes = new Edicoes(cliente);
+    edicoes.abrir(ID_DEMO, "Antigo");
+    edicoes.escrever(ID_DEMO, "Novo");
+    edicoes.desistir(ID_DEMO);
+    expect(edicoes.da(ID_DEMO)).toBeNull();
+    expect(reler).not.toHaveBeenCalled();
+  });
+
   it("sem resposta em 15 s, a trava se desfaz e o texto fica", async () => {
     const prazo = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(prazo.signal);

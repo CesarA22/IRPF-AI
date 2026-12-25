@@ -88,6 +88,56 @@ test.describe("renomear a conversa", () => {
     await expect(titulo).toHaveText("Ativos por titular");
     await expect(page.getByRole("article", { name: "Resposta do assistente" })).toBeVisible();
   });
+
+  test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    const daLista = (url: URL) => url.pathname === "/api/v1/conversas";
+    const renomear = async (de: string, para: string) => {
+      await lista(page).getByRole("link", { name: de }).hover();
+      await lista(page)
+        .getByRole("button", { name: `Opções de ${de}` })
+        .click();
+      await page.getByRole("menuitem", { name: "Renomear" }).click();
+      await expect(campo(page)).toBeFocused();
+      await page.keyboard.type(para);
+      await page.keyboard.press("Enter");
+      await expect(lista(page).getByRole("link", { name: para })).toBeFocused();
+    };
+
+    // A API já respondeu a esta leitura. Só a entrega dela ao navegador atrasa.
+    const lida = Promise.withResolvers<void>();
+    const soltar = Promise.withResolvers<void>();
+    await page.route(
+      daLista,
+      async (rota) => {
+        const resposta = await rota.fetch();
+        lida.resolve();
+        await soltar.promise;
+        await rota.fulfill({ response: resposta });
+      },
+      { times: 1 },
+    );
+    await renomear("Cálculo do imposto devido", "Imposto de 2026");
+    await lida.promise;
+    const titulo = page.getByRole("heading", { level: 1 });
+    await renomear(NOME, "Alfa");
+    await expect(titulo).toHaveText("Alfa");
+    await renomear("Alfa", "Beta");
+    await expect(titulo).toHaveText("Beta");
+
+    // Depois da antiga, a lista é relida.
+    const releitura = page.waitForResponse(
+      async (r) => daLista(new URL(r.url())) && (await r.text()).includes("Beta"),
+    );
+    soltar.resolve();
+    await releitura;
+    for (const nome of ["Beta", "Imposto de 2026"])
+      await expect(lista(page).getByRole("link", { name: nome })).toBeVisible();
+    await expect(titulo).toHaveText("Beta");
+  });
 });
 
 test.describe("no celular", () => {

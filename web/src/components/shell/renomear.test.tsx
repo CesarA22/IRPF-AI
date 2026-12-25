@@ -422,6 +422,27 @@ describe("renomear a conversa na lista", () => {
     expect(pedidos).toHaveLength(2);
   });
 
+  it.each([
+    ["pelo botão", () => userEvent.click(botao("Desistir"))],
+    ["com Esc, depois de escrever outro", () => userEvent.type(campo(), " e CPF{Escape}")],
+    ["com o campo vazio", () => userEvent.type(campo(), "{Control>}a{/Control}{Backspace}{Enter}")],
+  ])("desistir %s do nome sem confirmação relê a lista: o pedido pode ter valido", async (_, desistir) => {
+    const { queryClient } = await abrirCampo();
+    const lida = queryClient.getQueryData(chaves.lista(false));
+    // A API grava, e nem a resposta nem a releitura chegam.
+    const semRede = () => HttpResponse.error();
+    servidor.use(http.patch("*/v1/conversas/:id", semRede), http.get("*/v1/conversas", semRede));
+    await userEvent.keyboard("Ativos por titular{Enter}");
+    await screen.findByRole("alert");
+    await waitFor(() => expect(queryClient.getQueryState(chaves.lista(false))?.status).toBe("error"));
+    const [pagina] = (lida as { pages: PaginaConversas[] }).pages;
+    const itens = pagina!.itens.map((c) => (c.titulo === NOME ? { ...c, titulo: "Ativos por titular" } : c));
+    servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ ...pagina, itens })));
+
+    await desistir();
+    expect(await linkDe("Ativos por titular")).toBeInTheDocument();
+  });
+
   it("tentar de novo pelo mouse não abre o teclado do celular, nem puxa o foco de quem foi para outro lugar", async () => {
     servidor.use(recusar(500, "erro_interno"));
     renderizar(
