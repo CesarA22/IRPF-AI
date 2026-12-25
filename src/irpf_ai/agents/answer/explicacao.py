@@ -5,17 +5,20 @@ item por item) que ajudam a ler os fatos renderizados pelas ferramentas. Ele nã
 nova: cada frase aponta os FATOS (F1, F2...) que a sustentam, e as citações da frase são as
 desses fatos (montadas em código, nunca escritas pelo modelo).
 
-**Números por marcador (v3, demo de 28/12):** o modelo NÃO escreve algarismos. Cada número,
-data ou valor em R$ de um fato tem um marcador (`{F3.v1}` é o primeiro do F3), e o código troca
-o marcador pelo valor exatamente como está no fato. Algarismo digitado pelo modelo reprova a
-frase; o número que sai na tela é sempre o do fato. Verificação:
+**Números por marcador (v3, demo de 28/12; v4, #209):** o modelo NÃO escreve algarismos. Cada
+número, data ou valor em R$ de um fato tem um marcador (`{F3.v1}` é o primeiro do F3). O modelo
+já lê o fato com os marcadores no lugar dos números, e o código troca o marcador pelo valor
+exatamente como está no fato. Algarismo digitado pelo modelo reprova a frase; o número que sai
+na tela é sempre o do fato. Verificação:
 
 1. **Camada 1 (código, sempre):**
    - todo fato e todo marcador apontados existem; frase sem CPF e de tamanho razoável;
-   - fora dos marcadores, nenhum algarismo (só os dos códigos) e nenhum número por extenso;
+   - fora dos marcadores, nenhum algarismo (só os dos códigos) e nenhum número ou posição por
+     extenso ("três dossiês", "o segundo");
    - cada marcador fica no contexto do fato: a palavra logo depois da contagem é a mesma do
      fato ("{F2.v1} itens" quando o fato diz "6 itens"; nunca "{F2.v1} dossiês"); data e
-     dinheiro, com a mesma palavra vizinha. O fato do marcador entra nas citações da frase;
+     dinheiro, com a mesma palavra vizinha. A vizinha é do mesmo trecho: não atravessa `;`.
+     O fato do marcador entra nas citações da frase;
    - em cada TRECHO da frase (entre `;`; os parênteses ficam DENTRO do trecho), os códigos
      são do fato do número do trecho: o número de uma linha nunca vai para o código de outra;
      trecho sem número só cita códigos (CT-001, TI-IMOVEL, V04...) dos fatos apontados;
@@ -29,7 +32,10 @@ frase; o número que sai na tela é sempre o do fato. Verificação:
    `nao_sustentada`).
 3. **Score:** só fica a frase `sustentada` (s = 0,9; p = 0,9 se apontar fato proposto) com
    s·p no limiar do agente ou acima. As demais saem; os fatos ficam.
-4. **Retentativa:** se NENHUMA frase ficou (e o modelo não se absteve), uma nova geração com o
+4. **Frase que depende da anterior (código):** o juiz vê cada frase isolada. Se a anterior não
+   ficou, sai também a que a retoma ("Esse dossiê...") ou ficou sem sujeito ("Também
+   verificam..."); a que se entende sozinha fica, sem o conectivo (`sem_a_anterior`).
+5. **Retentativa:** se NENHUMA frase ficou (e o modelo não se absteve), uma nova geração com o
    feedback do verificador (frase reprovada + motivo neutro), se ainda houver tempo para gerar
    e julgar. Persistindo, a explicação é omitida com o motivo na trilha (a "abstenção" da prosa:
    os fatos verificados seguem). O texto reprovado só volta ao MODELO, nunca à trilha.
@@ -48,8 +54,8 @@ ar: não conta para o disjuntor).
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -70,7 +76,7 @@ from irpf_ai.llm import (
 
 log = get_logger("irpf_ai.agents.answer")
 
-PROMPT_EXPLICACAO = ("agente.explicacao", "v3")
+PROMPT_EXPLICACAO = ("agente.explicacao", "v4")
 PROMPT_JUIZ = ("agente.juiz", "v1")
 PROMPT_VERSIONS = {PROMPT_EXPLICACAO[0]: PROMPT_EXPLICACAO[1], PROMPT_JUIZ[0]: PROMPT_JUIZ[1]}
 
@@ -81,6 +87,9 @@ S_SUSTENTADA = 0.9
 P_PROPOSTO = 0.9
 MAX_FRASE = 600
 MAX_AFIRMACOES = 4
+# Cobre o maior grupo de hoje: as 8 verificações de completude. Com 5, a frase que resumia o grupo
+# citava só parte dele, e o juiz a reprovava com razão (medido no #209).
+MAX_FATOS_POR_AFIRMACAO = 8
 # Acima disto a prosa explica o CONJUNTO (contagens, agrupamento, principais itens).
 LIMITE_ITEM_A_ITEM = 5
 # Orçamento de saída da geração: proporcional aos fatos, com teto. O raciocínio do modelo
@@ -93,22 +102,23 @@ TETO_TOKENS = 900
 ESFORCO_GERACAO: ReasoningEffort = "none"
 MODO_POUCOS = "De 1 a 3 afirmações curtas."
 MODO_CONJUNTO = (
-    "São muitos fatos: explique o CONJUNTO em no máximo 4 afirmações curtas: o total, quando "
-    "um fato o traz, como os itens se agrupam e 2 ou 3 destaques. Nunca descreva item por "
-    "item e não repita as listas de códigos dos fatos."
+    "São muitos fatos: explique o CONJUNTO em no máximo 4 afirmações curtas: primeiro o total, "
+    "quando um fato o traz; depois, 2 ou 3 destaques ou grupos que já estão nos fatos (nunca uma "
+    "categoria sua). Nunca descreva item por item e não repita as listas de códigos dos fatos."
 )
 
 TipoToken = Literal["codigo", "data", "dinheiro", "numero"]
 _TIPOS: tuple[TipoToken, ...] = ("codigo", "data", "dinheiro", "numero")
 
-# Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número.
+# Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número. O grupo da
+# exigência ("G1") é código; "31/12", sem o ano, é uma data só, e não dois números.
 # O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto.
 _MULTIPLICADOR = (
     r"(?:\s+(?:mil|milh(?:ão|ao|ões|oes)|bilh(?:ão|ao|ões|oes)|trilh(?:ão|ao|ões|oes)))?(?!\w)"
 )
 _TOKEN = re.compile(
-    r"(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b)"
-    r"|(?P<data>\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b)"
+    r"(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b|\bG\d{1,2}\b)"
+    r"|(?P<data>\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b)"
     r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?"
     + _MULTIPLICADOR
     + r")"
@@ -133,8 +143,16 @@ _POR_EXTENSO = re.compile(
     r"|mil|milhar|milhares|milhao|milhoes|bilhao|bilhoes|trilhao|trilhoes"
     r"|dezena|dezenas|centena|centenas|duzia|duzias|dobro|metade|triplo|quadruplo)\b"
 )
-_PALAVRA_ANTES = re.compile(r"(\w+)\W*$")
-_PALAVRA_DEPOIS = re.compile(r"^\W*(\w+)")
+# A posição por extenso ("o segundo", "terceiro lugar") também é número digitado. Pede o artigo
+# antes ou "lugar" depois: "segundo o critério" e "bens de terceiros" não são posição.
+_POSICAO = r"(?:primeir|segund|terceir|quart|quint|sext|setim|oitav|non|decim)[ao]s?"
+_POSICAO_POR_EXTENSO = re.compile(
+    rf"\b(?:[ao]s?|em|n[ao]s?|d[ao]s?|pel[ao]s?)\s+{_POSICAO}\b"
+    rf"|\b{_POSICAO}\s+(?:lugar|posicao|colocad[ao])\b"
+)
+# A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
+_PALAVRA_ANTES = re.compile(r"(\w+)[^\w;]*$")
+_PALAVRA_DEPOIS = re.compile(r"^[^\w;]*(\w+)")
 # Só para DETECTAR CPF na frase (o pseudônimo gerado é descartado).
 _CHAVE_DETECCAO = SecretStr("deteccao-de-cpf-pseudonimo-descartado")
 
@@ -147,7 +165,8 @@ class _Modelo(BaseModel):
 # estrito de structured outputs pode recusar. Os limites de texto são conferidos em código.
 class AfirmacaoGerada(_Modelo):
     texto: str
-    fatos: list[int] = Field(min_length=1, max_length=5)  # números dos fatos (F1 = 1)
+    # Números dos fatos (F1 = 1).
+    fatos: list[int] = Field(min_length=1, max_length=MAX_FATOS_POR_AFIRMACAO)
 
 
 class ExplicacaoGerada(_Modelo):
@@ -194,6 +213,7 @@ class Conferida:
     texto: str
     fatos: tuple[int, ...]
     problemas: tuple[str, ...]
+    ordem: int = 0  # posição na explicação gerada
 
 
 @dataclass(frozen=True)
@@ -246,14 +266,26 @@ def _normalizar(tipo: TipoToken, bruto: str) -> str:
 _MARCADOR = re.compile(r"\{F(\d{1,3})\.v(\d{1,2})\}")
 
 
+def _valores(texto: str) -> Iterator[re.Match[str]]:
+    """Os trechos do fato que têm marcador, na ordem: números, datas e R$, nunca os códigos."""
+    return (m for m in _TOKEN.finditer(texto) if m.group("codigo") is None)
+
+
 def valores_do_fato(texto: str) -> list[str]:
     """Os números, datas e valores em R$ do fato, na ordem: `{Fn.v1}` é o primeiro. O valor é
     o trecho exato do fato (o que vai para a frase no lugar do marcador)."""
-    return [
-        m.group(0).strip()
-        for m in _TOKEN.finditer(texto)
-        if next(t for t in _TIPOS if m.group(t) is not None) != "codigo"
-    ]
+    return [m.group(0).strip() for m in _valores(texto)]
+
+
+def _com_marcadores(texto: str, n: int) -> str:
+    """O fato n como o modelo o lê: cada valor já trocado pelo seu marcador. Com os algarismos
+    à vista, o modelo às vezes os copiava, e a frase reprovava (#209)."""
+    partes: list[str] = []
+    ultimo = 0
+    for v, m in enumerate(_valores(texto), start=1):
+        partes += [texto[ultimo : m.end() - len(m.group(0).lstrip())], f"{{F{n}.v{v}}}"]
+        ultimo = m.end()
+    return "".join([*partes, texto[ultimo:]])
 
 
 def _token_do_valor(
@@ -420,6 +452,7 @@ _SEM_GRANDEZA = frozenset(
         "que",
         "se",
         "ou",
+        "nem",
         "mais",
         "menos",
         "cerca",
@@ -449,7 +482,7 @@ _SUBSTANTIVO_DE_TEMPO = (
 _ESPACO = "[ \u00a0\u202f]+"
 _PISTA = re.compile(
     rf"\b(?:{'|'.join(PISTAS_TEMPORAIS)}|a{_ESPACO}partir{_ESPACO}de"
-    rf"|{_SUBSTANTIVO_DE_TEMPO}{_ESPACO}d[eo]){_ESPACO}$",
+    rf"|{_SUBSTANTIVO_DE_TEMPO}{_ESPACO}d[eo]){_ESPACO}\Z",  # `$` aceitaria um "\n" no fim
     re.IGNORECASE,
 )
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
@@ -471,7 +504,11 @@ def _tem_numero_por_extenso(texto: str) -> bool:
     ASCII apaga a pontuação e perdia "três—e" ("trese"); a outra mantém a pontuação."""
     decomposto = unicodedata.normalize("NFKD", texto)
     com_pontuacao = "".join(c for c in decomposto if unicodedata.category(c) not in ("Mn", "Cf"))
-    return any(_POR_EXTENSO.search(t) for t in (com_pontuacao.lower(), sem_acento(texto)))
+    return any(
+        regra.search(t)
+        for t in (com_pontuacao.lower(), sem_acento(texto))
+        for regra in (_POR_EXTENSO, _POSICAO_POR_EXTENSO)
+    )
 
 
 def _autoexplicativo(valor: str) -> bool:
@@ -543,10 +580,11 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
 
 
 def _fatos_numerados(fatos: Sequence[ClaimOut]) -> str:
-    """Os fatos numerados e, abaixo de cada um, os marcadores dos seus valores."""
+    """Os fatos numerados, com os marcadores no lugar dos valores, e, abaixo de cada um, quanto
+    vale cada marcador."""
     linhas = []
     for i, f in enumerate(fatos, start=1):
-        linhas.append(f"[F{i}] {f.texto}")
+        linhas.append(f"[F{i}] {_com_marcadores(f.texto, i)}")
         valores = valores_do_fato(f.texto)
         if valores:
             marcadores = "; ".join(f"{{F{i}.v{j}}} = {v}" for j, v in enumerate(valores, start=1))
@@ -645,13 +683,6 @@ async def explicar(
             # verificação (#162); o tipo fica no log (error_type) e em resultado.erro.
             resultado.passos.append(omitida("indisponivel"))
             resultado.transitoria = True
-    if resultado.claims:
-        # A 1ª frase que FICOU pode ter sido a 2ª gerada ("Também há..."): sem a anterior, o
-        # conectivo de continuação não tem a que se ligar (smoke do Farol, eval_run 43).
-        primeira = resultado.claims[0]
-        texto = sem_conectivo_inicial(primeira.texto)
-        if texto != primeira.texto:
-            resultado.claims[0] = primeira.model_copy(update={"texto": texto})
     resultado.usos = list(uso.calls)
     return resultado
 
@@ -674,6 +705,36 @@ def sem_conectivo_inicial(texto: str) -> str:
         return texto
     resto = texto[m.end() :]
     return resto[:1].upper() + resto[1:]
+
+
+# Frase que não se sustenta sem a anterior (#209), no texto sem acento e em minúsculas. Lista
+# NEGATIVA: pegar demais só tira uma frase, e os fatos ficam.
+# Retoma alguém: sem a frase dele, "esse dossiê tem..." seria lido como o dossiê da frase de cima.
+_RETOMADA = re.compile(
+    r"(?:(?:d?entre|para|com|por|sobre|em|sem) )?"
+    r"(?:[nd]?(?:el|ess|est|aquel)[ea]s?|isso|isto|outr[oa]s?|amb[oa]s|seus?|suas?"
+    r"|[nd]?[oa]s? (?:demais|mesm[oa]s?|outr[oa]s?))\b"
+)
+# Começa pelo verbo, sem sujeito ("Verificam despesas..."): plural em -am e -em, menos os verbos
+# que costumam vir antes do sujeito e os substantivos; no singular, os verbos mais usados. Com
+# "-se", o sujeito vem depois ("Exige-se o extrato").
+_SEM_SUJEITO = re.compile(
+    r"(?!(?:existem|faltam|constam|bastam|cabem|restam|tambem|porem|quem|alguem|ninguem|origem"
+    r"|ordem|margem|contagem|listagem|porcentagem|imagem|mensagem|homem)\b)"
+    r"(?:\w{3,}[ae]m|tem|estao?|trata|aponta|verifica|confere|compara|exige|inclui|abrange|cobre"
+    r"|considera|precisa|aparece|reune|gera|envolve|mostra|indica|sinaliza|possui|declara)\b(?!-se\b)"
+)
+_DEPENDENTE = "sem sujeito próprio: depende de outra frase, que não ficou"
+
+
+def sem_a_anterior(texto: str, *, abre: bool) -> str | None:
+    """A frase como ela fica quando a anterior não aparece: sem o conectivo do começo, ou None
+    quando ela depende da anterior. Na que `abre` a explicação, a retomada é da pergunta."""
+    sozinha = sem_conectivo_inicial(texto)
+    normal = sem_acento(sozinha)
+    if _SEM_SUJEITO.match(normal) or (not abre and _RETOMADA.match(normal)):
+        return None
+    return sozinha
 
 
 def _em_pausa(resultado: ResultadoExplicacao) -> None:
@@ -749,20 +810,22 @@ def _camada_1(
     aprovadas: list[Conferida] = []
     reprovadas: list[_Reprovada] = []
     for i, afirmacao in enumerate(gerada.afirmacoes):
-        conferida = conferir_frase(afirmacao, fatos)
-        problemas = list(conferida.problemas)
-        resultado.passos.append(
-            VerificationStep(
-                camada=1, regra="prosa_valores_e_citacoes", ok=not problemas,
-                detalhe=f"{rotulo} {i + 1} da explicação"
-                + (f": {'; '.join(problemas)}" if problemas else ""),
-            )
-        )  # fmt: skip
+        conferida = replace(conferir_frase(afirmacao, fatos), ordem=i)
+        problemas = "; ".join(conferida.problemas)
+        resultado.passos.append(_passo_da_frase(rotulo, i, problemas))
         if problemas:
-            reprovadas.append(_Reprovada(afirmacao, "; ".join(problemas)))
+            reprovadas.append(_Reprovada(afirmacao, problemas))
         else:
             aprovadas.append(conferida)
     return aprovadas, reprovadas
+
+
+def _passo_da_frase(rotulo: str, ordem: int, problema: str) -> VerificationStep:
+    """Passo da camada 1 (código) para uma frase, pelo número em que ela foi gerada."""
+    return VerificationStep(
+        camada=1, regra="prosa_valores_e_citacoes", ok=not problema,
+        detalhe=f"{rotulo} {ordem + 1} da explicação" + (f": {problema}" if problema else ""),
+    )  # fmt: skip
 
 
 async def _camada_2(
@@ -790,6 +853,7 @@ async def _camada_2(
         cache=False,
     )
     por_indice = {v.indice: v.veredito for v in julgado.value.vereditos}
+    ultima: int | None = None  # a última frase que ficou, na ordem da geração
     for i, frase in enumerate(candidatas):
         decisao = por_indice.get(i, "nao_sustentada")
         apontados = [fatos[n - 1] for n in frase.fatos]
@@ -798,7 +862,8 @@ async def _camada_2(
         p = P_PROPOSTO if proposto else 1.0
         confianca = round(s * p, 4)
         ok = decisao == "sustentada" and confianca >= limiar
-        detalhe = f"{rotulo} {i + 1}: {decisao}" + ("" if i in por_indice else " (sem veredito)")
+        detalhe = f"{rotulo} {frase.ordem + 1}: {decisao}"
+        detalhe += "" if i in por_indice else " (sem veredito)"
         if decisao == "sustentada" and not ok:
             detalhe += f"; confiança {confianca:.2f} abaixo do limiar {limiar:.2f}"
         resultado.passos.append(VerificationStep(camada=2, regra="juiz", ok=ok, detalhe=detalhe))
@@ -808,6 +873,14 @@ async def _camada_2(
                 motivo = "confiança abaixo do limiar"
             reprovadas.append(_Reprovada(frase.afirmacao, motivo))
             continue
+        texto: str | None = frase.texto
+        if ultima is None or ultima != frase.ordem - 1:
+            texto = sem_a_anterior(frase.texto, abre=frase.ordem == 0)
+        if texto is None:
+            reprovadas.append(_Reprovada(frase.afirmacao, _DEPENDENTE))
+            resultado.passos.append(_passo_da_frase(rotulo, frase.ordem, _DEPENDENTE))
+            continue
+        ultima = frase.ordem
         # Só a frase que fica entra nos componentes do score (o resto não pesa no mínimo).
         prefixo = "" if resultado.tentativas <= 1 else f"t{resultado.tentativas}."
         resultado.componentes[f"{prefixo}e{i}.s"] = s
@@ -815,7 +888,7 @@ async def _camada_2(
         citacoes = [r for f in apontados for r in f.citacoes]
         resultado.claims.append(
             ClaimOut(
-                texto=frase.texto, citacoes=list(dict.fromkeys(citacoes)),
+                texto=texto, citacoes=list(dict.fromkeys(citacoes)),
                 natureza="fato_grafo", origem="llm", confianca=confianca,
                 sinalizacoes=["proposto"] if proposto else [],
             )

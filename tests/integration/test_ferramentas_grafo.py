@@ -276,11 +276,11 @@ async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
     assert ct1["naturezas_fatos"] == 2
     assert ct1["operacoes_familiares"] == 2  # doação ao irmão (PARENTE_DE) e cessão ao dependente
     assert linhas[1]["operacoes_familiares"] == 0
-    assert textos(r)[1] == "1º: CT-001 (Ana), com ativos e passivos igual a 4."
+    assert textos(r)[1] == "1º: CT-001 (Ana), com 4 ativos e passivos."
     assert len(r.tabelas[0].linhas) == 2
 
     volume = await rodar(leitor, "ranking_complexidade", criterio="volume_patrimonial")
-    assert textos(volume)[1] == "1º: CT-002 (Caio), com volume patrimonial igual a R$ 300.000,00."
+    assert textos(volume)[1] == "1º: CT-002 (Caio), com volume patrimonial de R$ 300.000,00."
 
     score = await rodar(leitor, "ranking_complexidade")
     assert score.consultas[0].linhas[0]["dossie"] == "CT-001"
@@ -307,14 +307,16 @@ async def test_documentos_exigidos_por_termo(leitor: Leitor) -> None:
 
 async def test_secoes_e_verificacoes(leitor: Leitor) -> None:
     secoes = await rodar(leitor, "secoes_da_declaracao")
-    assert textos(secoes)[0] == (
+    assert textos(secoes)[0].startswith(f"A declaração tem {len(textos(secoes)) - 1} seções")
+    assert textos(secoes)[1] == (
         "Seção 11, “Bens e direitos”: subsidiada por 1 tipo de documento; nela se declaram "
         "TI-IMOVEL e TI-PARTICIPACAO-SOCIETARIA."
     )
-    assert "(fora do escopo da PoC)" in textos(secoes)[2]
+    assert "(fora do escopo da PoC)" in textos(secoes)[3]
 
     verificacoes = await rodar(leitor, "verificacoes", tipo="completude")
     assert [x["codigo"] for x in verificacoes.consultas[0].linhas] == ["V02", "V04"]
+    assert textos(verificacoes)[0].startswith("Há 2 verificações de completude")
     assert verificacoes.consultas[0].linhas[1]["confronta"] == [
         {"codigo": "TD-BALANCO-PARTICIPACAO", "status": "aprovado"}
     ]
@@ -346,8 +348,8 @@ async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -
     # de IT-2 é condicional e fica fora.
     assert pendencias == [("IT-2", "G1"), ("IT-3", "G1"), ("IT-4", "G2")]
     assert textos(r)[0] == (
-        "No dossiê CT-001, o item “Quotas Beta Ltda.” (Participação societária) está sem "
-        "documento do grupo G1; aceitos: Balanço da participação (TD-BALANCO-PARTICIPACAO)."
+        "No dossiê CT-001, o item “Quotas Beta Ltda.” (Participação societária) está sem o "
+        "documento exigido: Balanço da participação (TD-BALANCO-PARTICIPACAO)."
     )
 
     vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
@@ -582,10 +584,10 @@ async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
         ("Quais tipos de ativo existem e quais contribuintes os usam?",
          "“Imóvel” (TI-IMOVEL): 2 itens em 2 dossiês: CT-001 e CT-002."),
         ("Quais são os 2 contribuintes mais complexos por ativos e passivos?",
-         "1º: CT-001 (Ana), com ativos e passivos igual a 4."),
+         "1º: CT-001 (Ana), com 4 ativos e passivos."),
         ("Quais documentos são exigidos para imóveis?", "basta um destes documentos (grupo G1)"),
         ("O que fundamenta a V4?", "Fundamenta V04: Art. 25 (Lei nº 9.250/1995), dispositivo."),
-        ("O que falta no dossiê CT-001?", "está sem documento do grupo G2"),
+        ("O que falta no dossiê CT-001?", "está sem o documento exigido"),
         ("Quais as seções da declaração?", "Seção 11, “Bens e direitos”"),
     ],
 )  # fmt: skip

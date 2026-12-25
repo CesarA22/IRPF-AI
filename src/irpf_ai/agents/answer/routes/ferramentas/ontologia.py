@@ -10,6 +10,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     PROPOSTO,
     Params,
     dicts,
+    fato_do_total,
     inteiro,
     nomes,
     sinal,
@@ -211,7 +212,9 @@ class ListarSecoes(Ferramenta[ParamsVazio]):
         if not linhas:
             return self.resultado([consulta], vazio_motivo="as seções não estão carregadas")
         c = consulta.ref
-        fatos: list[Fato] = []
+        fatos = [
+            fato_do_total(c, "A declaração tem", ("seção", "seções"), [r["status"] for r in linhas])
+        ]
         tabela = Tabela(
             titulo="Seções da declaração",
             colunas=["Nº", "Seção", "Em escopo", "Tipos de documento", "Tipos de item"],
@@ -301,7 +304,14 @@ class ListarVerificacoes(Ferramenta[ParamsVerificacoes]):
         if not linhas:
             return self.resultado([consulta], vazio_motivo="não há verificações carregadas")
         c = consulta.ref
-        fatos: list[Fato] = []
+        nomes_dos_tipos = {"completude": "completude", "consistencia": "consistência"}
+        tipos = [nome for t, nome in nomes_dos_tipos.items() if any(r["tipo"] == t for r in linhas)]
+        fim = "," if len(tipos) > 1 else ""
+        fim += f" de {' e de '.join(tipos)}" if tipos else ""
+        fatos = [
+            fato_do_total(c, "Há", ("verificação", "verificações"), [r["status"] for r in linhas],
+                          fim)
+        ]  # fmt: skip
         tabela = Tabela(
             titulo="Verificações", colunas=["Código", "Tipo", "Verificação", "Regra", "Confronta"]
         )

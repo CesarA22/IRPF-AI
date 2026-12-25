@@ -1187,6 +1187,8 @@ def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
         ("A V14 vale no {F1.v2}.", True),
         ("A V14 vale ATÉ {F1.v2}.", True),
         ("A V14 prevê um limite por ano\n{F1.v2} para os lucros.", False),  # outra linha
+        ("A V14 prevê um limite por ano \n{F1.v2} para os lucros.", False),  # o `$` aceitava
+        ("A V14 prevê um limite por mês de \n{F1.v2} para os lucros.", False),
     ],
 )  # fmt: skip
 def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
@@ -1244,6 +1246,157 @@ def test_numero_por_extenso_colado_em_pontuacao_tambem_reprova(texto: str) -> No
     assert any("por extenso" in p for p in problemas), problemas
 
 
+# ------------------------------------- prosa nas pendências e nos rankings (#209)
+
+FATOS_RANKING_SCORE = [
+    _fato("1º: SINT-CT-006 (Zilda (sintética)), com score ponderado de 5,0000.", "Consulta:1"),
+    _fato("2º: SINT-CT-004 (Débora (sintética)), com score ponderado de 4,1346.", "Consulta:1"),
+    _fato("3º: SINT-CT-002 (Bruna (sintética)), com score ponderado de 3,4702.", "Consulta:1"),
+]
+FATOS_PENDENCIA = [
+    _fato("No dossiê SINT-CT-006, o item “Carteira de ações” (Ações) está sem o documento"
+          " exigido: Posição de custódia em 31/12 (TD-POSICAO-CUSTODIA).", "Consulta:1"),
+    _fato("No dossiê SINT-CT-002, o item “100% de holding nas Ilhas Cayman” (Entidade) está sem"
+          " o documento exigido: Demonstrações (TD-DEMONSTRACOES-CONTROLADA).", "Consulta:1"),
+    _fato("Para “Imóvel” (TI-IMOVEL) basta um destes documentos (grupo G1): Escritura"
+          " (TD-ESCRITURA) e Matrícula (TD-MATRICULA).", "Consulta:1"),
+]  # fmt: skip
+
+
+def conferir(texto: str, apontados: list[int], fatos: list[ClaimOut]) -> Any:
+    from irpf_ai.agents.answer.explicacao import conferir_frase
+
+    return conferir_frase(AfirmacaoGerada(texto=texto, fatos=apontados), fatos)
+
+
+def test_o_modelo_le_o_fato_com_os_marcadores_no_lugar_dos_numeros() -> None:
+    """Com os algarismos no texto do fato, o modelo às vezes os copiava ("com R$ 11.215.400,00")
+    em vez de usar o marcador, e a frase reprovava."""
+    from irpf_ai.agents.answer.explicacao import _fatos_numerados
+
+    fatos = [_fato("2º: SINT-CT-002, com volume patrimonial de R$ 50 mil.", "Consulta:1"),
+             _fato("Consulta sem valor nenhum.", "Consulta:1")]  # fmt: skip
+    assert _fatos_numerados(fatos).splitlines() == [
+        "[F1] {F1.v1}: SINT-CT-002, com volume patrimonial de {F1.v2}.",
+        "     valores: {F1.v1} = 2º; {F1.v2} = R$ 50 mil",
+        "[F2] Consulta sem valor nenhum.",
+    ]
+
+
+def test_gerativo_o_fato_copiado_com_os_marcadores_passa_e_volta_igual() -> None:
+    """Copiar o fato como o modelo o recebe nunca pode reprovar, e o texto final é o do fato."""
+    from irpf_ai.agents.answer.explicacao import _fatos_numerados
+
+    totais = [_fato("A declaração tem 14 seções.", "Consulta:1"),
+              _fato("Há 8 verificações de completude (1 proposta, ainda não aprovada).",
+                    "Consulta:1")]  # fmt: skip
+    fatos = [*FATOS_DEMO, *FATOS_V14, *FATOS_RANKING, *FATOS_RANKING_SCORE, *FATOS_PENDENCIA,
+             *totais]  # fmt: skip
+    lidos = [x for x in _fatos_numerados(fatos).splitlines() if x.startswith("[F")]
+    assert len(lidos) == len(fatos)
+    for n, (lido, fato) in enumerate(zip(lidos, fatos, strict=True), start=1):
+        c = conferir(lido.removeprefix(f"[F{n}] "), [n], fatos)
+        assert (c.texto, c.problemas) == (fato.texto, ())
+
+
+@pytest.mark.parametrize(
+    ("texto", "problema"),
+    [
+        ("Para TI-IMOVEL, basta um documento do grupo G1.", None),
+        ("Para TI-IMOVEL, basta um documento do grupo G2.", "código fora"),
+        ("Para TI-IMOVEL, basta um documento do grupo {F3.v1}.", "marcador inexistente"),
+        ("Para TI-IMOVEL, bastam G11 documentos.", "código fora"),
+    ],
+)
+def test_grupo_da_exigencia_e_codigo_do_fato(texto: str, problema: str | None) -> None:
+    """O "1" de "grupo G1" não tinha marcador nem era código: toda frase que citava o grupo
+    reprovava por algarismo digitado."""
+    problemas = conferir(texto, [3], FATOS_PENDENCIA).problemas
+    assert problemas == () if problema is None else any(problema in p for p in problemas)
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("Falta a posição de custódia em {F1.v1} (TD-POSICAO-CUSTODIA).", True),
+        ("Falta a posição de custódia de {F1.v1} para a carteira de ações.", True),
+        ("Falta a posição de custódia em {F1.v1}/2025.", False),  # ano digitado
+        ("Falta a posição de custódia em 31/12.", False),  # data digitada
+        ("Falta a posição de custódia em {F1.v2}.", False),  # não há segundo valor
+    ],
+)
+def test_dia_e_mes_sem_ano_sao_uma_data_so(texto: str, passa: bool) -> None:
+    from irpf_ai.agents.answer.explicacao import valores_do_fato
+
+    assert valores_do_fato(FATOS_PENDENCIA[0].texto) == ["31/12"]
+    assert (conferir(texto, [1], FATOS_PENDENCIA).problemas == ()) is passa
+
+
+def test_dia_e_mes_com_ano_colado_por_marcador_reprova() -> None:
+    fatos = [_fato("Saldo em 31/12 do ano-calendário 2025.", "Consulta:1")]
+    assert conferir("O saldo é de {F1.v1}.", [1], fatos).problemas == ()
+    assert conferir("O saldo é de {F1.v1}/{F1.v2}.", [1], fatos).problemas  # "31/12/2025"
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        # o prompt manda separar os fatos com ";": o código da linha seguinte não é a grandeza
+        ("O SINT-CT-004 fica em {F2.v1} lugar, com score de {F2.v2}; SINT-CT-002, em"
+         " {F3.v1}, com score de {F3.v2}.", True),
+        ("O SINT-CT-004 tem score de {F2.v2}; itens no exterior não entram.", True),
+        ("O SINT-CT-004 tem {F2.v2} itens; o score é outro.", False),  # grandeza inventada
+        ("O SINT-CT-004 tem score de {F3.v2}; SINT-CT-002, de {F2.v2}.", False),  # trocados
+    ],
+)  # fmt: skip
+def test_palavra_vizinha_nao_atravessa_o_ponto_e_virgula(texto: str, passa: bool) -> None:
+    c = conferir(texto, [2, 3], FATOS_RANKING_SCORE)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "O TI-IMOVEL soma {F2.v2}; itens no total.",  # "5; itens": eram 5 dossiês
+        "No TI-IMOVEL há itens; {F2.v2} no total.",  # "itens; 5": a palavra é do outro trecho
+        "No TI-IMOVEL há dossiês; {F2.v1} no total.",
+    ],
+)
+def test_ponto_e_virgula_nao_deixa_o_numero_trocar_de_grandeza(texto: str) -> None:
+    c = conferir(texto, [2], FATOS_DEMO)
+    assert any("contexto do fato" in p for p in c.problemas), (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("O SINT-CT-004 ocupa o {F2.v1} lugar.", True),
+        ("O SINT-CT-004 é o segundo.", False),
+        ("O segundo é o SINT-CT-004.", False),
+        ("O SINT-CT-004 fica em terceiro lugar.", False),
+        ("Segundo lugar: SINT-CT-004.", False),
+        ("Primeira posição: SINT-CT-004.", False),
+        ("Na décima posição está o SINT-CT-004.", False),
+        ("O SINT-CT-004, no segundo—e não no terceiro—lugar.", False),
+        # "segundo" preposição e "terceiros" pessoas não são posição
+        ("Segundo o score ponderado, o SINT-CT-004 tem {F2.v2}.", True),
+        ("O SINT-CT-004, segundo o critério, tem score de {F2.v2}.", True),
+        ("O SINT-CT-004 declara bens de terceiros.", True),
+    ],
+)
+def test_posicao_por_extenso_nao_e_conferivel(texto: str, passa: bool) -> None:
+    """ "O segundo é..." é número que o modelo digitou: a posição sai do marcador ("2º")."""
+    problemas = conferir(texto, [2], FATOS_RANKING_SCORE).problemas
+    assert (problemas == ()) is passa, problemas
+    if not passa:
+        assert any("por extenso" in p for p in problemas), problemas
+
+
+def test_ano_nao_usa_pista_temporal_de_outro_trecho() -> None:
+    c = _conferida("A V14 vale no ano; {F1.v2} em diante.", FATOS_V14)
+    assert any("contexto do fato" in p for p in c.problemas), (c.texto, c.problemas)
+
+
 # ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)
 
 
@@ -1295,3 +1448,177 @@ async def test_resumo_nao_comeca_por_tambem_quando_a_primeira_frase_cai(
     prosa = [c.texto for c in r.claims if c.origem == "llm"]
     assert prosa == ["O imóvel aparece em 1 dossiê, o CT-001.", "Além disso, o imóvel tem 1 item."]
     assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")
+
+
+# ------------------------------- frase que depende da anterior (#209, smoke do Farol na #19)
+
+LISTA = [
+    _fato("Há 7 verificações de consistência.", "Consulta:1"),
+    _fato("V08 (consistencia), “Informes”: os informes batem com as fontes.", "Consulta:1",
+          "Verificacao:V08"),
+    _fato("V13 (consistencia), “Doações”: doador e donatário batem.", "Consulta:1",
+          "Verificacao:V13"),
+]  # fmt: skip
+TOTAL = ("Há {F1.v1} verificações de consistência.", "sustentada")
+CAIU = ("As de fontes conferem informes e saldos.", "parcial")
+
+
+def _explicacao_julgada(*frases: tuple[str, str]) -> FakeLLMGateway:
+    return FakeLLMGateway({
+        "agente.explicacao": ExplicacaoGerada(
+            afirmacoes=[AfirmacaoGerada(texto=t, fatos=[1, 2, 3]) for t, _ in frases],
+            abstencao=None,
+        ),
+        "agente.juiz": {"vereditos": [{"indice": i, "veredito": v}
+                                      for i, (_, v) in enumerate(frases)]},
+    })  # fmt: skip
+
+
+async def _explicar(gateway: FakeLLMGateway, fatos: list[ClaimOut]) -> Any:
+    from irpf_ai.agents.answer.explicacao import explicar
+
+    return await explicar(gateway, pergunta="p", fatos=fatos, restante_s=lambda: 10.0, limiar=0.7)
+
+
+@pytest.mark.parametrize(
+    ("frases", "ficam"),
+    [
+        # a do meio caiu, e com ela o sujeito
+        ([TOTAL, CAIU, ("Também conferem doações.", "sustentada")],
+         ["Há 7 verificações de consistência."]),
+        # tem sujeito: fica, sem o conectivo
+        ([TOTAL, CAIU, ("Também há verificação de doações.", "sustentada")],
+         ["Há 7 verificações de consistência.", "Há verificação de doações."]),
+        # retoma quem caiu: seria lida como sendo da frase de cima
+        ([TOTAL, CAIU, ("Essa verificação compara doador e donatário.", "sustentada")],
+         ["Há 7 verificações de consistência."]),
+        # a anterior ficou: nada muda
+        ([TOTAL, ("Elas conferem informes.", "sustentada"),
+          ("Também conferem doações.", "sustentada")],
+         ["Há 7 verificações de consistência.", "Elas conferem informes.",
+          "Também conferem doações."]),
+        # em cadeia: a que dependia da que caiu também sai, e leva a seguinte
+        ([TOTAL, CAIU, ("Elas conferem informes.", "sustentada"),
+          ("Também conferem doações.", "sustentada")],
+         ["Há 7 verificações de consistência."]),
+        # a primeira gerada já veio sem sujeito
+        ([("Verificam despesas e doações.", "sustentada"),
+          ("As verificações conferem informes.", "sustentada")],
+         ["As verificações conferem informes."]),
+        # na primeira, "essa" retoma a pergunta: fica
+        ([("Essa verificação confere informes.", "sustentada")],
+         ["Essa verificação confere informes."]),
+    ],
+)  # fmt: skip
+async def test_frase_que_depende_da_anterior_sai_com_ela(
+    frases: list[tuple[str, str]], ficam: list[str]
+) -> None:
+    r = await _explicar(_explicacao_julgada(*frases), LISTA)
+
+    assert [c.texto for c in r.claims] == ficam
+    # Só a frase que fica pesa no score.
+    assert sum(k.endswith(".s") for k in r.componentes) == len(ficam)
+
+
+async def test_trilha_aponta_a_frase_pelo_numero_em_que_foi_gerada() -> None:
+    """A 1ª cai na camada 1 e o juiz só vê as outras: a trilha segue a numeração da geração."""
+    gerada = ExplicacaoGerada(
+        afirmacoes=[
+            AfirmacaoGerada(texto="Há 7 verificações.", fatos=[1]),  # algarismo digitado
+            AfirmacaoGerada(texto="A V08 confere informes.", fatos=[2]),
+            AfirmacaoGerada(texto="Também conferem doações.", fatos=[3]),
+        ],
+        abstencao=None,
+    )
+    fake = FakeLLMGateway({
+        "agente.explicacao": gerada,
+        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "parcial"},
+                                      {"indice": 1, "veredito": "sustentada"}]},
+    })  # fmt: skip
+
+    r = await _explicar(fake, LISTA)
+
+    reprovadas = [p.detalhe for p in r.passos if not p.ok and not p.detalhe.startswith("tent")]
+    assert reprovadas[0].startswith("frase 1 da explicação: algarismo")
+    assert reprovadas[1] == "frase 2: parcial"
+    assert reprovadas[2].startswith("frase 3 da explicação: sem sujeito próprio")
+
+
+async def test_so_frase_dependente_vai_para_a_retentativa_com_o_motivo() -> None:
+    fake = FakeLLMGateway({
+        "agente.explicacao": _sequencia(
+            _gerada("Verificam despesas e doações.", [2]),
+            _gerada("As verificações conferem informes.", [2]),
+        ),
+        "agente.juiz": JUIZ_OK,
+    })  # fmt: skip
+
+    r = await _explicar(fake, LISTA)
+
+    assert [c.texto for c in r.claims] == ["As verificações conferem informes."]
+    pedidos = [c for c in fake.calls if c.prompt_id == "agente.explicacao"]
+    assert "sem sujeito próprio" in pedidos[1].variables["feedback"]
+
+
+@pytest.mark.parametrize(
+    ("texto", "depende"),
+    [
+        ("Também verificam a documentação de doações.", True),
+        ("Além disso, exigem balanço.", True),
+        ("Também aponta que participações precisam de balanço.", True),
+        ("Contêm os documentos aceitos.", True),
+        ("Está sem documento.", True),
+        ("Além disso, ele aparece no exterior.", True),
+        ("Nesse dossiê, falta a escritura.", True),
+        ("As demais tratam de doações.", True),
+        ("Outra verificação trata de lucros.", True),
+        ("Entre elas, a V08 confere informes.", True),
+        ("Nas demais, falta a escritura.", True),
+        ("Entre os destaques, a V08 confere informes.", False),
+        ("Exige-se extrato para aplicação no exterior.", False),  # sujeito depois do verbo
+        ("Também exigem-se o contrato e o extrato.", False),
+        ("Também há verificações de doações.", False),
+        ("Também são exigidos o contrato e o extrato.", False),
+        ("Também constam aplicações no exterior.", False),
+        ("Além disso, doações requerem instrumento.", False),
+        ("Da mesma forma, o imóvel aparece no CT-001.", False),
+        ("Existem verificações de doações.", False),
+        ("Faltam a escritura e o IPTU.", False),
+        ("Origem dos recursos é informada na declaração.", False),
+        ("Rendimentos altos geram sinalização.", False),
+        ("Nenhum item está sem documento.", False),
+        ("SINT-CT-002 ocupa o lugar seguinte.", False),
+        ("“Imóvel” aparece no CT-001.", False),
+    ],
+)
+def test_depende_da_anterior(texto: str, depende: bool) -> None:
+    from irpf_ai.agents.answer.explicacao import sem_a_anterior
+
+    assert (sem_a_anterior(texto, abre=False) is None) is depende
+
+
+async def test_frase_do_conjunto_cita_todos_os_fatos_que_resume() -> None:
+    """Com o limite antigo, de 5 fatos por frase, "as 8 verificações de completude cobrem..."
+    citava só 5, e o juiz a reprovava com razão (medido em development, #209)."""
+    fatos = [_fato(f"V0{n} (completude), “Regra {n}”.", "Consulta:1", f"Verificacao:V0{n}")
+             for n in range(1, 9)]  # fmt: skip
+    gerada = ExplicacaoGerada(
+        afirmacoes=[AfirmacaoGerada(texto="As verificações cobrem documentos de bens e de renda.",
+                                    fatos=list(range(1, 9)))],
+        abstencao=None,
+    )  # fmt: skip
+    fake = FakeLLMGateway({"agente.explicacao": gerada, "agente.juiz": JUIZ_OK})
+
+    r = await _explicar(fake, fatos)
+
+    assert r.claims[0].citacoes == ["Consulta:1", *(f"Verificacao:V0{n}" for n in range(1, 9))]
+    juiz = next(c for c in fake.calls if c.prompt_id == "agente.juiz")
+    assert all(f"V0{n} (completude)" in juiz.variables["afirmacoes"] for n in range(1, 9))
+
+
+def test_conjuncao_depois_do_numero_nao_e_grandeza() -> None:
+    """ "Retenção de 10% nem ata": "nem" não diz o que se conta."""
+    fatos = [_fato("V14 (consistencia), “Lucros”: exigem retenção de 10% ou ata.", "Consulta:1")]
+    ok = _conferida("A V14 aponta lucros sem retenção de {F1.v1} nem ata.", fatos)
+    assert (ok.problemas, ok.texto) == ((), "A V14 aponta lucros sem retenção de 10% nem ata.")
+    assert _conferida("A V14 tem {F1.v1} dossiês sem ata.", fatos).problemas  # grandeza trocada

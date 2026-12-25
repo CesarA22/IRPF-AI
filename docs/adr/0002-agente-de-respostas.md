@@ -254,6 +254,17 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **Orçamento de saída** proporcional aos fatos (400 + 25 por fato, teto de 900), com a geração sem raciocínio (`reasoning_effort = none`). O raciocínio consumia o limite e cortava o JSON.
 - **JSON cortado** (`LLMTruncatedError`, um `LLMSchemaError`) é omissão NÃO passageira: a resposta só com os fatos vai ao cache sem marca e não conta para o disjuntor, porque o provedor está no ar.
 
+**Explicação v4: o texto que o modelo lê (#209).** Na v3, as respostas de pendência e de ranking saíam quase sempre só com os fatos: 26 de 84 tinham prosa (development, 6 repetições por pergunta). A conferência estava certa. O que atrapalhava era o texto dos fatos: o modelo escrevia a frase natural ("3 jurisdições"), e o fato dizia outra coisa ("jurisdições igual a 3"). Na v4, as 84 têm prosa, com 0 números divergentes. O que mudou:
+
+- **O fato vai ao modelo já com os marcadores** no lugar dos números, e a lista de valores fica embaixo dele. Com os algarismos à vista, o modelo às vezes os copiava, e a frase reprovava.
+- **A unidade vem depois do número nos fatos** ("com 3 jurisdições", "com score ponderado de 5,0000"), que é onde a conferência procura a grandeza.
+- **Tokens que eram lidos em pedaços:** "G1" é código, como V04, e "31/12" é uma data só, e não dois números.
+- **A palavra vizinha não atravessa o `;`**, que já separava os trechos na conferência dos códigos. "Nem" entra nas palavras que não dizem grandeza.
+- **Posição por extenso reprova** ("o segundo", "terceiro lugar"), como os outros números por extenso. A posição sai do marcador do fato ("1º"). "Segundo o critério" e "bens de terceiros" não são posição.
+- **O total das listas é um fato** (seções e verificações), contado em código. Sem ele, o modelo o inventava, e a primeira frase caía.
+- **Uma frase que depende da anterior sai com ela.** O juiz confere cada frase isolada. Se cai a frase de um dossiê, a seguinte ("Esse dossiê tem 3 itens", "Também verificam despesas") seria lida como sendo da frase de cima. O código então tira a frase que retoma a que caiu ou que ficou sem sujeito, e só tira o conectivo ("Também há...") quando ela se entende sozinha. As listas de palavras são fechadas e ficam em `sem_a_anterior`.
+- **Até 8 fatos por frase** (eram 5), o tamanho do maior grupo de hoje. A frase que resumia as 8 verificações de completude citava só 5, e o juiz a reprovava com razão.
+
 ### 7. Cache e memória
 
 - **Cache de resposta (Redis):** chave = hash da pergunta autônoma normalizada (minúsculas, sem acentos, espaços colapsados, sem pontuação final) + `versao_carga` + versões dos prompts + versão do agente. Trocar a carga ou um prompt invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram no cache; abstenções não entram. TTL configurável.

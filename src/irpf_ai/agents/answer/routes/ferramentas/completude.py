@@ -139,11 +139,15 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
         )
         for n, (p, refs_linha) in enumerate(zip(linhas, refs, strict=True)):
             aceitos = [f"{nome} ({cod})" for cod, nome in pares(p["aceitos"])]
+            # O grupo da exigência é id interno: fica na tabela, não na frase (#209).
+            if len(aceitos) == 1:
+                falta = f"está sem o documento exigido: {aceitos[0]}"
+            else:
+                falta = f"está sem documento exigido; basta um destes: {lista_pt(aceitos, 'ou')}"
             fatos.append(
                 Fato(
                     texto=f"No dossiê {dossie}, o item “{txt(p['item'])}” "
-                    f"({txt(p['tipo'])}) está sem documento do grupo {txt(p['grupo'])}; "
-                    f"aceitos: {lista_pt(aceitos)}.",
+                    f"({txt(p['tipo'])}) {falta}.",
                     citacoes=[c, *refs_linha],
                     valores=[
                         valor_citado(c, n, "dossie", dossie, "codigo", entidade_d),
