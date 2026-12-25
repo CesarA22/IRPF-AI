@@ -1,7 +1,7 @@
 import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, TOKEN_COMPARTILHADO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
@@ -119,6 +119,17 @@ function conversaVemComo(muda: (conversa: Conversa) => Conversa) {
   );
 }
 
+/** Em outra aba, o link foi revogado e outro foi criado. De volta a esta, a conversa é lida de novo. */
+function trocarEmOutraAba(): string {
+  const outro = TOKEN_COMPARTILHADO.split("").reverse().join("");
+  conversaVemComo((conversa) => ({
+    ...conversa,
+    compartilhamento: { token: outro, criado_em: AGORA.toISOString() },
+  }));
+  fireEvent(window, new Event("visibilitychange"));
+  return outro;
+}
+
 async function abrir(usuario: UserEvent): Promise<HTMLElement> {
   await usuario.click(await screen.findByRole("button", { name: "Compartilhar" }));
   return screen.findByRole("dialog", { name: "Compartilhar conversa" });
@@ -202,6 +213,10 @@ describe("Compartilhar: criar o link", () => {
     ["a rede cai", () => HttpResponse.error()],
     ["o token vem fora do formato", () => HttpResponse.json({ token: "../login", criado_em: "2026-12-22" })],
     [
+      "o token vem com um caractere a mais",
+      () => HttpResponse.json({ token: `${TOKEN_COMPARTILHADO}A`, criado_em: "2026-12-22" }),
+    ],
+    [
       "a data vem fora do formato",
       () => HttpResponse.json({ token: TOKEN_COMPARTILHADO, criado_em: "ontem" }),
     ],
@@ -266,14 +281,21 @@ describe("Compartilhar: criar o link", () => {
         <NaConversa id={ID_DEMO} />
       </>,
     );
-    const naLista = () => document.querySelector(`li[data-id="${ID_DEMO}"]`);
-    await waitFor(() => expect(naLista()).toHaveAttribute("data-compartilhada", "false"));
+    /** Quem está compartilhada, pela lista: o id de cada conversa e o que ela diz. */
+    const naLista = () =>
+      Object.fromEntries(
+        [...document.querySelectorAll("li")].map((item) => [item.dataset.id, item.dataset.compartilhada]),
+      );
+    await waitFor(() => expect(naLista()).toHaveProperty(ID_DEMO, "false"));
+    const antes = naLista();
     const feitos = pedidos();
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
 
     await within(dialogo).findByRole("textbox", { name: "Link público" });
-    expect(naLista()).toHaveAttribute("data-compartilhada", "true");
+    // Só ela muda: as outras continuam como estavam.
+    expect(naLista()).toEqual({ ...antes, [ID_DEMO]: "true" });
+    expect(Object.values(antes)).toContain("false");
     expect(feitos).not.toContain("GET /v1/conversas");
   });
 });
@@ -338,6 +360,19 @@ describe("Compartilhar: copiar o link", () => {
     expect(await window.navigator.clipboard.readText()).toBe(campo().value);
   });
 
+  it("a confirmação também não passa para o link que veio de outra aba", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const dialogo = await abrir(usuario);
+    await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
+    await within(dialogo).findByRole("button", { name: "Copiado" });
+
+    const outro = trocarEmOutraAba();
+    await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
+    expect(within(dialogo).getByRole("button", { name: "Copiar link" })).toBeVisible();
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+  });
+
   it("sem permissão para copiar, seleciona o link e diz como copiar pelo teclado", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
     vi.spyOn(window.navigator.clipboard, "writeText").mockRejectedValue(new Error("negado"));
@@ -392,6 +427,8 @@ describe("Compartilhar: revogar o link", () => {
     const feitos = pedidos();
     renderizar(<NaConversa id={ID_COMPARTILHADA} />);
     const dialogo = await abrir(usuario);
+    await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
+    await within(dialogo).findByRole("button", { name: "Copiado" });
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
 
     const pergunta = within(dialogo).getByRole("group", { name: "Revogar o link?" });
@@ -404,6 +441,9 @@ describe("Compartilhar: revogar o link", () => {
     await usuario.click(within(pergunta).getByRole("button", { name: "Voltar" }));
     expect(campo()).toHaveValue(`${ORIGEM}/c/${TOKEN_COMPARTILHADO}`);
     expect(within(dialogo).getByRole("button", { name: "Revogar link" })).toHaveFocus();
+    // O que foi dito antes da pergunta (a cópia) ficou para trás.
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+    expect(within(dialogo).getByRole("button", { name: "Copiar link" })).toBeVisible();
     expect(feitos.filter((pedido) => pedido.startsWith("DELETE "))).toHaveLength(0);
     expect((await publico(TOKEN_COMPARTILHADO)).status).toBe(200);
   });
@@ -642,10 +682,47 @@ describe("Compartilhar: uma operação de cada vez", () => {
     expect(within(dialogo).getByRole("alert")).toHaveTextContent(
       "Não foi possível revogar. O link pode continuar no ar. Tente de novo.",
     );
+    // O aviso curto é só de quem está fora: não fica atrás do diálogo.
+    expect(screen.queryByText("O link pode estar no ar")).not.toBeInTheDocument();
     expect(campo()).toHaveValue(`${ORIGEM}/c/${TOKEN_COMPARTILHADO}`);
     await fechar(usuario);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(within(await abrir(usuario)).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a revogação que falha depois de a pessoa sair da conversa avisa quando ela volta", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const revogacao = segurar("delete", () => erroDaApi(502, "api_indisponivel"));
+    const tela = renderizar(<NaConversa key="a" id={ID_COMPARTILHADA} />);
+    await revogar(usuario, await abrir(usuario));
+    await waitFor(() => expect(revogacao.chegaram).toBe(1));
+
+    const respondida = new Promise((resolve) => servidor.events.on("response:mocked", resolve));
+    tela.rerender(<p>Outra tela</p>);
+    revogacao.soltar();
+    await respondida;
+    // Ninguém acompanha o pedido enquanto ele falha: o desfecho tem de esperar guardado.
+    await act(() => delay(50));
+
+    tela.rerender(<NaConversa key="b" id={ID_COMPARTILHADA} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("O link pode estar no ar");
+    expect(within(await abrir(usuario)).getByRole("alert")).toHaveTextContent(
+      "Não foi possível revogar. O link pode continuar no ar. Tente de novo.",
+    );
+  });
+
+  it("pedir de novo para revogar começa sem o erro da vez anterior", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    servidor.use(http.delete(ROTA, () => erroDaApi(502, "api_indisponivel"), { once: true }));
+    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const dialogo = await abrir(usuario);
+    await revogar(usuario, dialogo);
+    await within(dialogo).findByRole("alert");
+    await usuario.click(within(dialogo).getByRole("button", { name: "Voltar" }));
+
+    await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
+    expect(within(dialogo).getByRole("group", { name: "Revogar o link?" })).toBeVisible();
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("o cancelamento que falha deixa o link à vista, para ser revogado", async () => {
@@ -684,6 +761,23 @@ describe("Compartilhar: uma operação de cada vez", () => {
     const dialogo = await abrir(usuario);
     await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(CANCELADA));
     expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a tela segue a resposta de cada ação, mesmo que a releitura da conversa falhe", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    servidor.use(http.get("*/v1/conversas/:id", () => erroDaApi(502, "api_indisponivel")));
+    await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(within(dialogo).getByRole("status")).toHaveTextContent("Link criado.");
+    const token = tokenDoCampo();
+    expect((await publico(token)).status).toBe(200);
+
+    await revogar(usuario, dialogo);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
+    expect((await publico(token)).status).toBe(404);
   });
 
   it("se a API criou o link e a resposta se perdeu, o link aparece", async () => {
@@ -740,9 +834,19 @@ describe("Compartilhar: uma operação de cada vez", () => {
     const criar = await within(dialogo).findByRole("button", { name: "Criar link" });
 
     fireEvent.click(criar, { detail: 2 });
-    expect(within(dialogo).queryByRole("button", { name: "Criando link…" })).not.toBeInTheDocument();
+    // Tempo de sobra para o pedido sair e a resposta chegar, se o clique valesse.
+    await act(() => delay(100));
+    expect(within(dialogo).getByRole("button", { name: "Criar link" })).toBeVisible();
     expect(mutacoes(feitos)).toHaveLength(1);
     fireEvent.click(criar, { detail: 1 });
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+  });
+
+  it("sem revogação antes, um clique rápido em criar vale mesmo sendo o segundo", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Criar link" }), { detail: 2 });
     await within(dialogo).findByRole("textbox", { name: "Link público" });
   });
 
@@ -754,14 +858,7 @@ describe("Compartilhar: uma operação de cada vez", () => {
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
     expect(within(dialogo).getByRole("group", { name: "Revogar o link?" })).toBeVisible();
 
-    // Em outra aba, o link foi revogado e outro foi criado. A conversa é lida de novo.
-    const outro = TOKEN_COMPARTILHADO.split("").reverse().join("");
-    conversaVemComo((conversa) => ({
-      ...conversa,
-      compartilhamento: { token: outro, criado_em: AGORA.toISOString() },
-    }));
-    fireEvent(window, new Event("visibilitychange"));
-
+    const outro = trocarEmOutraAba();
     await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
     expect(within(dialogo).queryByRole("group", { name: "Revogar o link?" })).not.toBeInTheDocument();
     expect(mutacoes(feitos)).toEqual([]);
@@ -778,6 +875,8 @@ describe("Compartilhar: uma operação de cada vez", () => {
     expect(await within(dialogo).findByRole("button", { name: "Criar link" })).toBeVisible();
     expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+    // Quem ia copiar com Enter não cria um link sem querer.
+    expect(dialogo).toHaveFocus();
   });
 });
 
@@ -805,6 +904,21 @@ describe("Compartilhar: abrir e fechar", () => {
     }
     await usuario.click(within(dialogo).getByRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("quem foi para o botão de fechar enquanto esperava fica nele quando o passo muda", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const criacao = segurar("post");
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
+    await usuario.tab();
+    const fecharDoDialogo = within(dialogo).getByRole("button", { name: "Fechar" });
+    expect(fecharDoDialogo).toHaveFocus();
+
+    criacao.soltar();
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(fecharDoDialogo).toHaveFocus();
   });
 
   it("cada abertura começa do começo: sem a confirmação nem o aviso da vez anterior", async () => {
