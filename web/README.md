@@ -276,6 +276,19 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
   a API pode ter feito o que foi pedido e a resposta ter se perdido. O diálogo diz o que a leitura
   mostrar; se nem ela responde, diz que o link pode continuar no ar. Com a sessão expirada, vai ao
   login.
+- **Pedido sem resposta é dúvida, e não falha.** Só um 4xx garante que nada foi feito. Se a conexão
+  cai, vem um 5xx ou a resposta está fora do contrato, a API ainda pode gravar o pedido, até depois da
+  revogação que o cancelou e de uma leitura que não mostrou link nenhum.
+  - Enquanto ela pode, a conversa é relida a cada 5 segundos. Sem link na leitura, o diálogo diz que
+    ele pode estar no ar, e nunca que não ficou. Se ele aparecer, dá para revogar ali mesmo.
+  - Vale também para os pedidos seguintes: revogar outro link nesse meio-tempo diz que a criação
+    anterior ficou sem resposta.
+  - A dúvida acaba quando o link aparece, ou com uma leitura sem link iniciada 2 minutos depois da
+    falha. O prazo vem dos limites da API (`core/config.py`): a sessão no Redis (2 s), a espera por
+    conexão e a conexão ao Postgres (5 s cada) e até seis comandos de 15 s somam 102 s. Se eles
+    mudarem, `PODE_GRAVAR_MS` muda junto.
+  - A revogação sem resposta também pode ser gravada depois. A conversa é relida pelo mesmo prazo, e
+    a tela acompanha.
 - **Uma operação de cada vez por conversa** (`useLinkPublico`, em `src/lib/api/compartilhamento.ts`).
   Dois pedidos que se cruzam no caminho podem terminar na ordem trocada e deixar no ar um link que a
   tela diz não existir. Por isso o pedido em curso segura os outros, mesmo que o diálogo feche e
@@ -285,10 +298,11 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
     nasceu é revogado em seguida, como parte da mesma operação.
   - **A revogação em curso não se cancela.** Fechar não pode deixar no ar um link que a pessoa
     mandou tirar.
-  - Se a operação falha com o diálogo fechado, o aviso "O link pode estar no ar" aparece ao lado do
-    botão, até a pessoa abrir o diálogo.
-  - A trava é desta aba. Recarregar a página perde o acompanhamento: a conversa é lida de novo, e o
-    que a API tiver feito aparece.
+  - Com o diálogo fechado, o aviso "O link pode estar no ar" aparece ao lado do botão se a operação
+    falha e o link continua lá, se um link aparece sem a pessoa ter visto ou se há dúvida. Ele sai
+    quando ela vê no diálogo o que houve; na dúvida, só quando ela acaba.
+  - A trava e a dúvida são desta aba. Recarregar a página perde as duas: a conversa é lida de novo, e
+    o que a API tiver feito até ali aparece.
     Se outra aba tiver acabado de criar o link desta conversa, cancelar a criação aqui revoga esse
     mesmo link: há um só por conversa, e a API devolve o que já existe.
 - **O conteúdo do diálogo só existe com ele aberto**, em um componente à parte: a conversa também é
@@ -298,10 +312,11 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
   revogar, vai para o diálogo, e não para "Criar link": um Enter a mais criaria outro link. O
   resultado de cada ação é anunciado.
 
-Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco e os pedidos atrasados, seguros antes
-de chegar ao mock), `compartilhar.servidor.test.tsx` (a conversa montada sem navegador) e
-`e2e/compartilhar.spec.ts` (pelo teclado, com o link aberto em uma janela sem sessão antes e depois
-de revogar; a criação e a revogação atrasadas; e no celular).
+Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco, os pedidos atrasados, seguros antes
+de chegar ao mock, e os que ficam sem resposta e são gravados depois),
+`compartilhar.servidor.test.tsx` (a conversa montada sem navegador) e `e2e/compartilhar.spec.ts`
+(pelo teclado, com o link aberto em uma janela sem sessão antes e depois de revogar; a criação e a
+revogação atrasadas; a criação sem resposta, até o link nascer ou o prazo acabar; e no celular).
 
 ## Link público (`/c/<token>`)
 

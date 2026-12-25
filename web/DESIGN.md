@@ -270,9 +270,12 @@ Sobre a resposta do assistente:
   ver a conversa na hora." O botão que confirma repete a ação ("Revogar link"); o outro é "Voltar".
 - A tela só diz que algo aconteceu depois que a API confirmou. Se a ação falha, diz o que pode ter
   ficado como estava: "Não foi possível revogar. O link pode continuar no ar."
+- Resposta que não veio é dúvida, e não falha. O texto diz o que pode ter acontecido e o que fazer se
+  aconteceu ("O link pode estar no ar: se ele aparecer aqui, revogue."). A tela não afirma o que não dá
+  para saber, e a certeza só volta com o que a API mostrar depois.
 - Ação em curso não some com o diálogo: ao reabrir, é ela que aparece ("Cancelando…"), e nenhuma
-  outra começa antes. Se ela falha com o diálogo fechado, um aviso curto fica ao lado do botão que o
-  abre, até a pessoa ver o motivo.
+  outra começa antes. Se ela falha, ou fica em dúvida, com o diálogo fechado, um aviso curto fica ao
+  lado do botão que o abre, até a pessoa ver o motivo e a dúvida acabar.
 - Erro diz o que houve e o que fazer: "Não foi possível carregar a conversa. Confira a conexão e tente de
   novo."
 - Não mostre código de erro, rastro de pilha nem termo interno (Cypher, custo, nome de modelo).
