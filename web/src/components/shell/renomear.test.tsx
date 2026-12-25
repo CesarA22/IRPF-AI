@@ -260,6 +260,8 @@ describe("renomear a conversa na lista", () => {
 
   it("o nome como foi escrito fica só no campo e no pedido", async () => {
     const DIGITADO = "Dossiê 529.982.247-25";
+    // Só "529" aparece, por acaso, em cerca de um a cada 70 pseudônimos do mock.
+    const CPF_DIGITADO = /529\.?982/;
     const { container, queryClient } = await abrirCampo();
     const guardado = () =>
       JSON.stringify(
@@ -269,24 +271,24 @@ describe("renomear a conversa na lista", () => {
       );
     servidor.use(recusar(500, "erro_interno"));
     await userEvent.keyboard(DIGITADO);
-    expect(guardado()).not.toContain("529");
+    expect(guardado()).not.toMatch(CPF_DIGITADO);
     await userEvent.keyboard("{Enter}");
-    expect(guardado()).not.toContain("529");
+    expect(guardado()).not.toMatch(CPF_DIGITADO);
     await screen.findByRole("alert");
-    expect(guardado()).not.toContain("529");
+    expect(guardado()).not.toMatch(CPF_DIGITADO);
     await userEvent.keyboard("{Escape}");
     await linkDe(NOME);
-    expect(guardado() + container.innerHTML).not.toContain("529");
+    expect(guardado() + container.innerHTML).not.toMatch(CPF_DIGITADO);
 
     servidor.resetHandlers();
     const soltar = segurar();
     await pedirNome(NOME);
     await userEvent.keyboard(`${DIGITADO}{Enter}`);
     await waitFor(() => expect(campo()).toHaveAttribute("readonly"));
-    expect(guardado()).not.toContain("529");
+    expect(guardado()).not.toMatch(CPF_DIGITADO);
     soltar();
     await linkDe("Dossiê [CPF]");
-    expect(guardado() + container.innerHTML).not.toContain("529");
+    expect(guardado() + container.innerHTML).not.toMatch(CPF_DIGITADO);
   });
 
   it("acima do teto da API, avisa e não envia nem corta; caracteres são contados como na API", async () => {
