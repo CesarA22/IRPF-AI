@@ -70,8 +70,12 @@ ambiente. Fica fora do CI, porque precisa de credencial:
 railway run -e development -s api -- pnpm e2e:development
 ```
 
-O endereço e as credenciais vêm das variáveis da `api` e não ficam gravados. A conversa criada é
-apagada no fim, também quando o teste falha. Com as variáveis de outro ambiente, ele se recusa a rodar.
+O endereço e as credenciais vêm das variáveis da `api`. É um roteiro próprio (`e2e/development.ts`), e não
+um teste do Playwright, porque o executor de testes grava a mensagem de cada erro, com endereço, cookie e
+token. O roteiro escreve só o nome de cada etapa e, na que falhou, o código HTTP. No fim apaga a conversa
+que criou e encerra a sessão, também quando algo falha. Interrompido com Ctrl+C, ele não limpa nada: a
+conversa fica em development, e a sessão vence sozinha. Sem as variáveis, ou com as de outro ambiente, ele
+não faz nenhum pedido. Os testes dele, contra a API de mock, rodam no `pnpm e2e`.
 
 ## Deploy
 
@@ -523,6 +527,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
   404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API
   (43 caracteres de base64 de URL).
+- `DELETE /v1/conversas/{id}` tira a conversa da lista, diz até quando dá para desfazer (30 segundos),
+  derruba o link público dela e não deixa o id servir para outra. O desfazer ainda não existe no mock.
 - `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
   complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
   retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos

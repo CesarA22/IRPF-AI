@@ -57,11 +57,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    {
-      name: "chromium",
-      testIgnore: /(capturas|development)\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"] },
-    },
+    { name: "chromium", testIgnore: /capturas\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
     // Capturas de aprovação visual: só a pedido, com `pnpm capturas`.
     { name: "capturas", testMatch: /capturas\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
   ],
