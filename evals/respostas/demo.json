@@ -10015,8 +10015,50 @@
    }
   },
   "O que fundamenta a V15?": {
-   "answer": "Não encontrei registros para responder. Precisa de revisão humana. Motivo: o grafo ainda não liga dispositivos ou interpretações a V15 vigentes no ano 2026.",
-   "claims": [],
+   "answer": "- V15 (completude), “Rendimentos totais acima de R$ 600 mil: sinalização e documentos de suporte”: Contribuinte com rendimentos totais acima de R$ 600 mil no ano é sinalizado (tributação mínima) e precisa dos documentos de suporte; a PoC não calcula o imposto.\n- Fundamenta V15: Lei nº 9.250/1995, art. 16-A (Lei nº 9.250, de 26/12/1995), dispositivo. _(proposto)_\n- Fundamenta V15: Lei nº 9.250/1995, art. 16-A, § 1º (Lei nº 9.250, de 26/12/1995), dispositivo. _(proposto)_\n\n_Itens marcados como proposto ainda não foram aprovados pelo escritório._",
+   "claims": [
+    {
+     "texto": "V15 (completude), “Rendimentos totais acima de R$ 600 mil: sinalização e documentos de suporte”: Contribuinte com rendimentos totais acima de R$ 600 mil no ano é sinalizado (tributação mínima) e precisa dos documentos de suporte; a PoC não calcula o imposto.",
+     "citacoes": [
+      "Consulta:1",
+      "Verificacao:V15"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
+    },
+    {
+     "texto": "Fundamenta V15: Lei nº 9.250/1995, art. 16-A (Lei nº 9.250, de 26/12/1995), dispositivo.",
+     "citacoes": [
+      "Consulta:1",
+      "Verificacao:V15",
+      "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt",
+      "Fonte:urn:lex:br:federal:lei:1995-12-26;9250"
+     ],
+     "natureza": "norma",
+     "origem": "codigo",
+     "confianca": 0.9,
+     "sinalizacoes": [
+      "proposto"
+     ]
+    },
+    {
+     "texto": "Fundamenta V15: Lei nº 9.250/1995, art. 16-A, § 1º (Lei nº 9.250, de 26/12/1995), dispositivo.",
+     "citacoes": [
+      "Consulta:1",
+      "Verificacao:V15",
+      "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1",
+      "Fonte:urn:lex:br:federal:lei:1995-12-26;9250"
+     ],
+     "natureza": "norma",
+     "origem": "codigo",
+     "confianca": 0.9,
+     "sinalizacoes": [
+      "proposto"
+     ]
+    }
+   ],
    "citations": [
     {
      "ref": "Consulta:1",
@@ -10027,6 +10069,61 @@
      "props": {
       "ferramenta": "base_da_verificacao",
       "linhas": 1
+     }
+    },
+    {
+     "ref": "Verificacao:V15",
+     "label": "Verificacao",
+     "status": "aprovado",
+     "origem": "manual",
+     "texto": null,
+     "props": {
+      "tipo": "completude",
+      "codigo": "V15",
+      "nome": "Rendimentos totais acima de R$ 600 mil: sinalização e documentos de suporte",
+      "regra": "Contribuinte com rendimentos totais acima de R$ 600 mil no ano é sinalizado (tributação mínima) e precisa dos documentos de suporte; a PoC não calcula o imposto.",
+      "fontes_confrontadas": "Soma dos rendimentos do ano × documentos de suporte"
+     }
+    },
+    {
+     "ref": "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt",
+     "label": "Dispositivo",
+     "status": "aprovado",
+     "origem": "manual",
+     "texto": "Art. 16-A. A partir do exercício de 2027, ano-calendário de 2026, a pessoa física cuja soma de todos os rendimentos recebidos no ano-calendário seja superior a R$ 600.000,00 (seiscentos mil reais) fica sujeita à tributação mínima do Imposto sobre a Renda das Pessoas Físicas, nos termos deste artigo. (Incluído pela Lei nº 15.270, de 2025) Produção de efeitos",
+     "props": {
+      "texto": "Art. 16-A. A partir do exercício de 2027, ano-calendário de 2026, a pessoa física cuja soma de todos os rendimentos recebidos no ano-calendário seja superior a R$ 600.000,00 (seiscentos mil reais) fica sujeita à tributação mínima do Imposto sobre a Renda das Pessoas Físicas, nos termos deste artigo. (Incluído pela Lei nº 15.270, de 2025) Produção de efeitos",
+      "referencia": "Lei nº 9.250/1995, art. 16-A",
+      "id": "urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt",
+      "ano_inicio": 2026
+     }
+    },
+    {
+     "ref": "Fonte:urn:lex:br:federal:lei:1995-12-26;9250",
+     "label": "Fonte",
+     "status": "aprovado",
+     "origem": "manual",
+     "texto": null,
+     "props": {
+      "autoridade": 1,
+      "situacao": "vigente",
+      "versao": "compilada em 2026-12-23",
+      "tipo": "lei",
+      "titulo": "Lei nº 9.250, de 26/12/1995",
+      "id": "urn:lex:br:federal:lei:1995-12-26;9250"
+     }
+    },
+    {
+     "ref": "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1",
+     "label": "Dispositivo",
+     "status": "aprovado",
+     "origem": "manual",
+     "texto": "§ 1º Para fins do disposto no caput deste artigo, serão considerados, na definição da base de cálculo da tributação mínima, o resultado da atividade rural, apurado na forma dos arts. 4º , 5º e 14 da Lei nº 8.023, de 12 de abril de 1990 , e os rendimentos recebidos no ano-calendário, inclusive os tributados de forma exclusiva ou definitiva e os isentos ou sujeitos à alíquota zero ou reduzida, deduzindo-se, exclusivamente: (Incluído pela Lei nº 15.270, de 2025) Produção de efeitos",
+     "props": {
+      "texto": "§ 1º Para fins do disposto no caput deste artigo, serão considerados, na definição da base de cálculo da tributação mínima, o resultado da atividade rural, apurado na forma dos arts. 4º , 5º e 14 da Lei nº 8.023, de 12 de abril de 1990 , e os rendimentos recebidos no ano-calendário, inclusive os tributados de forma exclusiva ou definitiva e os isentos ou sujeitos à alíquota zero ou reduzida, deduzindo-se, exclusivamente: (Incluído pela Lei nº 15.270, de 2025) Produção de efeitos",
+      "referencia": "Lei nº 9.250/1995, art. 16-A, § 1º",
+      "id": "urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1",
+      "ano_inicio": 2026
      }
     }
    ],
@@ -10045,12 +10142,59 @@
      "derivacao": null,
      "linhas": 1,
      "truncado": false,
-     "latency_ms": 5.7
+     "latency_ms": 12.3
     }
    ],
-   "verification": [],
-   "confidence": 0.0,
-   "confidence_components": {},
+   "verification": [
+    {
+     "camada": 1,
+     "regra": "citacao_existe",
+     "ok": true,
+     "detalhe": "5 refs conferidas no grafo",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "status_citavel",
+     "ok": true,
+     "detalhe": "nenhum item rejeitado citado",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "valores_do_codigo",
+     "ok": true,
+     "detalhe": "números, datas e códigos renderizados pela ferramenta base_da_verificacao a partir da consulta",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "cpf_em_claro",
+     "ok": true,
+     "detalhe": "texto, afirmações, tabelas e citações",
+     "refs": []
+    },
+    {
+     "camada": 2,
+     "regra": "explicacao",
+     "ok": true,
+     "detalhe": "explicação omitida: serviço de IA em pausa depois de falhas recentes",
+     "refs": []
+    }
+   ],
+   "confidence": 0.9,
+   "confidence_components": {
+    "c0.s": 1.0,
+    "c0.f": 1.0,
+    "c0.p": 1.0,
+    "c1.s": 1.0,
+    "c1.f": 1.0,
+    "c1.p": 0.9,
+    "c2.s": 1.0,
+    "c2.f": 1.0,
+    "c2.p": 0.9,
+    "min": 0.9
+   },
    "route": [
     "ferramenta"
    ],
@@ -10064,18 +10208,17 @@
    },
    "latency_ms": {
     "roteamento": 0.0,
-    "cache": 2.8,
-    "ferramenta": 5.9,
-    "total": 8.9
+    "cache": 2.5,
+    "total": 2.7
    },
    "prompt_versions": {},
-   "versao_carga": "contribuinte-sintetico=sint-dc870e806456;curadoria-fundamenta=fund-93baac3d57dc;normativo-seed=seed-a8140306837b;normativo-unidades:cp:manual-interno=g1-ab9c07cad8f7;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.4",
-   "abstained": true,
-   "abstention_reason": "consulta_vazia",
+   "versao_carga": "contribuinte-sintetico=sint-cbaf3ba0f010;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-a6e80b320447;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-11e39ffc68f5;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-ae752b65d8d2;normativo-seed=seed-10d1211bdd01;normativo-unidades:cp:manual-interno=g1-ab9c07cad8f7;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
+   "agent_version": "respostas-0.5",
+   "abstained": false,
+   "abstention_reason": null,
    "cache": {
-    "hit": false,
-    "origin_request_id": null
+    "hit": true,
+    "origin_request_id": "3ea9c3ef080c49aa8699525aa1d7ce76"
    }
   },
   "O que falta no dossiê CT-001?": {
@@ -12413,6 +12556,70 @@
    "agent_version": "respostas-0.4",
    "abstained": true,
    "abstention_reason": "sem_contexto",
+   "cache": {
+    "hit": false,
+    "origin_request_id": null
+   }
+  },
+  "O que fundamenta a V14 no ano-calendário de 2025?": {
+   "answer": "Não encontrei registros para responder. Precisa de revisão humana. Motivo: o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no ano 2025.",
+   "claims": [],
+   "citations": [
+    {
+     "ref": "Consulta:1",
+     "label": "Consulta",
+     "status": null,
+     "origem": null,
+     "texto": null,
+     "props": {
+      "ferramenta": "base_da_verificacao",
+      "linhas": 1
+     }
+    }
+   ],
+   "tables": [],
+   "queries": [
+    {
+     "ref": "Consulta:1",
+     "rota": "ferramenta",
+     "ferramenta": "base_da_verificacao",
+     "cypher": "\nMATCH (v:Verificacao:Normativo {codigo: $codigo})\nWHERE coalesce(v.status, 'proposto') <> 'rejeitado'\nRETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,\n  coalesce(v.status, 'proposto') AS status,\n  COLLECT {\n    MATCH (v)<-[r:FUNDAMENTA]-(f:Normativo)\n    WHERE (f:Dispositivo OR f:Interpretacao)\n      AND coalesce(f.status, 'proposto') <> 'rejeitado'\n      AND coalesce(r.status, 'proposto') <> 'rejeitado'\n      AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)\n    OPTIONAL MATCH (f)-[pa:PERTENCE_A]->(s:Fonte)\n    WHERE coalesce(pa.status, 'proposto') <> 'rejeitado'\n      AND coalesce(s.status, 'proposto') <> 'rejeitado'\n    RETURN {\n      label: CASE WHEN f:Dispositivo THEN 'Dispositivo' ELSE 'Interpretacao' END,\n      id: f.id, referencia: f.referencia, status: coalesce(f.status, 'proposto'),\n      status_relacao: coalesce(r.status, 'proposto'),\n      fonte_id: s.id, fonte: s.titulo, autoridade: s.autoridade,\n      status_fonte: CASE WHEN s IS NULL THEN null ELSE coalesce(s.status, 'proposto') END,\n      status_pertence: CASE WHEN s IS NULL THEN null ELSE coalesce(pa.status, 'proposto') END\n    } AS fundamento\n  } AS fundamentos\n",
+     "params": {
+      "codigo": "V14",
+      "ano": 2025
+     },
+     "filtros": {},
+     "derivacao": null,
+     "linhas": 1,
+     "truncado": false,
+     "latency_ms": 7.2
+    }
+   ],
+   "verification": [],
+   "confidence": 0.0,
+   "confidence_components": {},
+   "route": [
+    "ferramenta"
+   ],
+   "usage": {
+    "by_model": [],
+    "calls": 0,
+    "input_tokens": 0,
+    "cached_input_tokens": 0,
+    "output_tokens": 0,
+    "cost_usd": 0.0
+   },
+   "latency_ms": {
+    "roteamento": 0.0,
+    "cache": 0.7,
+    "ferramenta": 7.5,
+    "total": 8.3
+   },
+   "prompt_versions": {},
+   "versao_carga": "contribuinte-sintetico=sint-cbaf3ba0f010;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-a6e80b320447;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-11e39ffc68f5;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-ae752b65d8d2;normativo-seed=seed-10d1211bdd01;normativo-unidades:cp:manual-interno=g1-ab9c07cad8f7;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
+   "agent_version": "respostas-0.5",
+   "abstained": true,
+   "abstention_reason": "consulta_vazia",
    "cache": {
     "hit": false,
     "origin_request_id": null

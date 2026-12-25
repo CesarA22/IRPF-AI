@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from evals.casos import Caso
+from evals.casos import Caso, Espera
 from irpf_ai.agents.contract import AnswerResult
 
 Abstencao = Literal["correta", "motivo_errado", "faltou", "indevida", "n/a"]
@@ -120,12 +120,35 @@ def _conjunto(nome: str, esperado: list[str] | None, obtido: set[str], falhas: _
                    f"faltando={len(faltando)},sobrando={len(sobrando)}")  # fmt: skip
 
 
+def refs_esperadas(espera: Espera) -> list[str]:
+    """As refs que o caso exige: as de `cita` e as de `propostos`, sem repetição."""
+    return list(dict.fromkeys((*espera.cita, *espera.propostos)))
+
+
+def _conferir_propostos(
+    propostos: list[str], r: AnswerResult, usadas: set[str], falhas: _Falhas
+) -> None:
+    """Cada ref de `propostos` precisa ser usada numa AFIRMAÇÃO, e toda afirmação que a cita
+    precisa vir sinalizada como proposto. Linha de tabela não leva a marca: a ref numa tabela
+    apareceria como aprovada, e o caso falha (revisão do Coruja no #187)."""
+    for ref in propostos:
+        if ref not in usadas or not any(ref in c.citacoes for c in r.claims):
+            falhas.add(f"não usou a ref {ref} numa afirmação", f"nao_usou_ref:{ref}")
+        if any(ref in c.citacoes and "proposto" not in c.sinalizacoes for c in r.claims):
+            falhas.add(f"{ref} apresentada sem a marca de proposto",
+                       f"proposto_como_aprovado:{ref}")  # fmt: skip
+        if any(ref in refs for t in r.tables for refs in t.citacoes_por_linha):
+            falhas.add(f"{ref} numa tabela, que não leva a marca de proposto",
+                       f"proposto_em_tabela:{ref}")  # fmt: skip
+
+
 def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
     espera, r = caso.espera, execucao.result
     if r is None:
         return Avaliacao(caso, execucao, acerto=False, abstencao="n/a", resposta_errada=False,
                          falhas=[f"erro: {execucao.erro or 'sem resposta'}"],
-                         codigos=["erro_do_alvo"], refs_esperadas=len(espera.cita))  # fmt: skip
+                         codigos=["erro_do_alvo"],
+                         refs_esperadas=len(refs_esperadas(espera)))  # fmt: skip
 
     falhas = _Falhas()
     usadas = refs_usadas(r)
@@ -160,6 +183,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         for ref in espera.cita:
             if ref not in usadas:
                 falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")
+        _conferir_propostos(espera.propostos, r, usadas, falhas)
         conferidos, divergentes = _conferir_valores(caso, r, falhas)
         dossies = {u.split(":", 1)[1] for u in usadas if u.startswith("Dossie:")}
         _conjunto("dossiês", espera.dossies, dossies, falhas)
@@ -170,8 +194,8 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
     return Avaliacao(
         caso, execucao, acerto=not falhas.textos, abstencao=abstencao,
         resposta_errada=resposta_errada, falhas=falhas.textos, codigos=falhas.codigos,
-        refs_esperadas=len(espera.cita),
-        refs_usadas=sum(1 for ref in espera.cita if ref in usadas),
+        refs_esperadas=len(refs_esperadas(espera)),
+        refs_usadas=sum(1 for ref in refs_esperadas(espera) if ref in usadas),
         valores_conferidos=conferidos, valores_divergentes=divergentes,
         afirmacoes=len(r.claims),
         afirmacoes_citadas=sum(1 for c in r.claims if c.citacoes and set(c.citacoes) <= citaveis),

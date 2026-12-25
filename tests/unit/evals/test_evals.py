@@ -94,6 +94,63 @@ def test_ref_so_listada_nas_citacoes_nao_conta_como_usada() -> None:
     assert (a.refs_esperadas, a.refs_usadas) == (1, 0)
 
 
+DISPOSITIVO = "Dispositivo:lei-x-art-1"
+
+
+def _base(*sinalizacoes: list[str]) -> AnswerResult:
+    """Resposta de base_da_verificacao: uma afirmação por fundamento citando o dispositivo."""
+    refs = ["Consulta:1", "Verificacao:V15", DISPOSITIVO]
+    return AnswerResult(
+        answer="Fundamenta V15: lei X, art. 1. _(proposto)_",
+        claims=[ClaimOut(texto="Fundamenta V15: lei X, art. 1.", citacoes=refs,
+                         natureza="fato_grafo", origem="codigo", sinalizacoes=s)
+                for s in sinalizacoes],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        queries=[QueryRun(ref="Consulta:1", rota="ferramenta", ferramenta="base_da_verificacao",
+                          cypher="x", linhas=1, latency_ms=1.0)],
+        confidence=1.0, agent_version="t",
+    )  # fmt: skip
+
+
+def test_proposto_so_passa_com_a_marca_em_toda_afirmacao_que_o_cita() -> None:
+    """O que não foi aprovado nunca aparece como base aprovada (golden base-v15-proposto)."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    assert avaliar(caso, Execucao(_base(["proposto"]), 10)).acerto
+    sem_marca = avaliar(caso, Execucao(_base(["proposto"], []), 10))
+    assert sem_marca.falhas == [f"{DISPOSITIVO} apresentada sem a marca de proposto"]
+    assert sem_marca.codigos == [f"proposto_como_aprovado:{DISPOSITIVO}"]
+    nao_usou = avaliar(_caso(abster=False, propostos=["Dispositivo:outro"]),
+                       Execucao(_base(["proposto"]), 10))  # fmt: skip
+    assert nao_usou.falhas == ["não usou a ref Dispositivo:outro numa afirmação"]
+
+
+def _em_tabela(r: AnswerResult, *, sem_afirmacao: bool) -> AnswerResult:
+    tabela = Tabela(titulo="Base", colunas=["Fundamento"], linhas=[["lei X, art. 1"]],
+                    citacoes_por_linha=[["Consulta:1", DISPOSITIVO]])  # fmt: skip
+    claims = [] if sem_afirmacao else r.claims
+    return r.model_copy(update={"tables": [tabela], "claims": claims})
+
+
+@pytest.mark.parametrize("sem_afirmacao", [True, False])
+def test_proposto_numa_tabela_falha_porque_a_linha_nao_leva_a_marca(sem_afirmacao: bool) -> None:
+    """Coruja (#187, 1): a ref só (ou também) numa linha de tabela apareceria como aprovada."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    a = avaliar(caso, Execucao(_em_tabela(_base(["proposto"]), sem_afirmacao=sem_afirmacao), 10))
+    assert not a.acerto
+    assert f"proposto_em_tabela:{DISPOSITIVO}" in a.codigos
+    assert (f"nao_usou_ref:{DISPOSITIVO}" in a.codigos) is sem_afirmacao
+
+
+def test_refs_esperadas_somam_cita_e_propostos_inclusive_no_erro_do_alvo() -> None:
+    """Coruja (#187, 2): a contagem de refs vê os propostos (sem repetir o que está nos dois)."""
+    caso = _caso(abster=False, cita=["Verificacao:V15", DISPOSITIVO],
+                 propostos=[DISPOSITIVO, "Dispositivo:outro"])  # fmt: skip
+    a = avaliar(caso, Execucao(_base(["proposto"]), 10))
+    assert (a.refs_esperadas, a.refs_usadas) == (3, 2)
+    erro = avaliar(caso, Execucao(None, 10, erro="timeout"))
+    assert erro.refs_esperadas == 3
+
+
 CONSULTA = QueryRun(
     ref="Consulta:1",
     rota="ferramenta",
@@ -185,6 +242,8 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
     # Gravação de development em 22/12 às 08:09Z, com #83 e #88 no deploy (38d3ae5, ou
     # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
+    # Em 23/12, depois da carga da legislação (#175), foram regravadas só as duas perguntas
+    # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",

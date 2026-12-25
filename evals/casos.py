@@ -27,6 +27,8 @@ class Espera(_Modelo):
     ferramenta: str | None = None
     contem: list[str] = Field(default_factory=list)
     cita: list[str] = Field(default_factory=list)  # refs que precisam ser USADAS
+    # refs usadas SÓ em afirmação sinalizada como proposto: nunca apresentadas como aprovadas
+    propostos: list[str] = Field(default_factory=list)
     valores: list[ValorEsperado] = Field(default_factory=list)
     dossies: list[str] | None = None  # conjunto exato de dossiês na resposta
     pendencias: list[str] | None = None  # conjunto exato de ItemPatrimonial na resposta
@@ -37,9 +39,12 @@ class Espera(_Modelo):
         if self.abster and not self.motivos:
             msg = "abstenção esperada precisa dizer os motivos aceitos"
             raise ValueError(msg)
-        exige_nos = self.cita or self.valores or self.dossies is not None
+        exige_nos = self.cita or self.propostos or self.valores or self.dossies is not None
         if not self.abster and not (exige_nos or self.pendencias is not None):
-            msg = "resposta esperada precisa exigir nós (cita, valores, dossies ou pendencias)"
+            msg = (
+                "resposta esperada precisa exigir nós (cita, propostos, valores, dossies ou"
+                " pendencias)"
+            )
             raise ValueError(msg)
         return self
 

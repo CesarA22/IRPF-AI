@@ -8,10 +8,11 @@
 #   ferramenta: ferramenta da primeira consulta
 #   contem: trechos que precisam aparecer na resposta
 #   cita: refs que precisam ser USADAS (afirmação ou linha de tabela)
+#   propostos: refs usadas SÓ em afirmação sinalizada como proposto (nunca como aprovadas)
 #   valores: célula exata (coluna) na linha da entidade
 #   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
 #   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)
-versao: "2026-12-22.4"
+versao: "2026-12-23.3"
 casos:
   # --- contribuintes: tipos e complexidade (demo de 28/12, #19)
   - id: tipos-ativo-quem-usa
@@ -183,11 +184,29 @@ casos:
       # status proposto, então a resposta TEM de sinalizá-los.
       contem: ["Fundamenta V04:", "_(proposto)_"]
       cita: ["Verificacao:V04"]
-  - id: base-v15-sem-fundamento
+  - id: base-v15-proposto
     pergunta: "O que fundamenta a V15?"
     espera:
-      # V14 e V15 ficam sem vínculo de propósito (as fontes públicas não cobrem a Lei nº
-      # 15.270/2025): sem base conhecida, a resposta é "não sei", não um fato.
+      # Substitui base-v15-sem-fundamento (abstenção por consulta_vazia), que envelheceu com a
+      # carga completa da legislação em development (#175): a Lei nº 9.250/1995 compilada liga
+      # o art. 16-A (incluído pela Lei nº 15.270/2025) à V15 por FUNDAMENTA PROPOSTO. A
+      # resposta certa agora cita o dispositivo, marca o proposto e avisa que a base não foi
+      # aprovada, no formato do base-v04; nunca o apresenta como base aprovada.
+      abster: false
+      ferramenta: base_da_verificacao
+      contem: ["Fundamenta V15: Lei nº 9.250/1995, art. 16-A", "_(proposto)_",
+               "ainda não foram aprovados pelo escritório"]
+      cita: ["Verificacao:V15"]
+      propostos: ["Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt",
+                  "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1"]
+  - id: base-v14-sem-fundamento-em-2025
+    pergunta: "O que fundamenta a V14 no ano-calendário de 2025?"
+    espera:
+      # Cobertura de abstenção por consulta_vazia numa verificação sem nenhum FUNDAMENTA no
+      # ano: em development, com a carga da legislação (#175), as 15 verificações têm vínculo
+      # (proposto), mas os da V14 (arts. 6º-A, caput e § 3º, da Lei nº 9.250/1995, incluídos
+      # pela Lei nº 15.270/2025) só valem a partir de 2026. Em 2025 não há base conhecida, e
+      # a resposta é "não sei", não um fato.
       abster: true
       motivos: [consulta_vazia]
   # --- completude: pendências por dossiê (conjunto exato, gabarito do #11)
