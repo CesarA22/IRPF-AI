@@ -389,6 +389,51 @@ async def test_v14_aponta_o_caso_do_gabarito_e_nenhum_controle(leitor: GraphClie
         assert any(r.startswith("Documento:") for r in a.documentos)  # o informe
 
 
+@contextmanager
+def _paga_por(driver: Driver, fato: str, modelo: str) -> Iterator[None]:
+    """Só durante o teste, o ``fato`` passa a ser pago pela empresa do fato ``modelo``."""
+    (r,) = driver.execute_query(
+        "MATCH (:FatoFiscal {id: $f})-[c:CONTRAPARTE]->(pj:PessoaJuridica) "
+        "RETURN pj.cnpj AS cnpj, properties(c) AS props",
+        {"f": fato},
+    )[0]
+    driver.execute_query(
+        "MATCH (f:FatoFiscal {id: $f})-[c:CONTRAPARTE]->() "
+        "MATCH (:FatoFiscal {id: $m})-[:CONTRAPARTE]->(pj:PessoaJuridica) "
+        "DELETE c CREATE (f)-[:CONTRAPARTE]->(pj)",
+        {"f": fato, "m": modelo},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (f:FatoFiscal {id: $f})-[c:CONTRAPARTE]->() "
+            "MATCH (pj:PessoaJuridica {cnpj: $cnpj}) "
+            "DELETE c CREATE (f)-[n:CONTRAPARTE]->(pj) SET n = $props",
+            {"f": fato, "cnpj": r["cnpj"], "props": r["props"]},
+        )
+
+
+async def test_v14_o_controle_das_duas_empresas_testa_a_soma_por_empresa(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Observação do Farol na #208: o controle precisa entrar na conta para testá-la. Com os dois
+    pagamentos de junho da MESMA empresa, o mês soma R$ 80 mil e os dois apontam; pagos por
+    empresas diferentes, como no spec, nenhum aponta."""
+    from irpf_ai.checks.verificador.regras.v14 import V14
+
+    fatos = "SINT-CT-006/fato/"
+    caso, beta, boreal = (f"{fatos}{c}" for c in
+                          ("lucros-beta-z", "lucros-beta-z-jun", "dividendos-boreal-z"))  # fmt: skip
+    with _paga_por(grafo_ecac, boreal, beta):
+        juntos = {a.alvo: a for a in await V14().avaliar(leitor, "SINT-CT-006")}
+    separados = {a.alvo for a in await V14().avaliar(leitor, "SINT-CT-006")}
+
+    assert set(juntos) == {f"FatoFiscal:{f}" for f in (caso, beta, boreal)}
+    assert "R$ 80.000,00" in juntos[f"FatoFiscal:{boreal}"].explicacao
+    assert separados == {f"FatoFiscal:{caso}"}
+
+
 async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
     leitor: GraphClient, grafo_ecac: Driver
 ) -> None:

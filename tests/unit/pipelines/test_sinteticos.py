@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from irpf_ai.core.security import cnpj_valido, cpf_valido, pseudonimizar_cpf
 from irpf_ai.pipelines import carga_remota
 from irpf_ai.pipelines.carga import No, PlanoInvalidoError, Rel, comandos_merge, validar
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 from irpf_ai.pipelines.sinteticos import (
     GABARITO_PADRAO,
     SPEC_PADRAO,
@@ -320,6 +321,17 @@ def test_controles_da_v14_no_gabarito_e_lucros_com_mes(gerado: Gerado) -> None:
     # o caso da V14 continua o mesmo alvo do gabarito, agora com o mês
     caso = next(f for f in lucros if str(f["id"]).endswith("/lucros-beta-z"))
     assert str(caso["data_pagamento"]).startswith("2026-04")
+
+
+def test_controle_sai_de_documento_que_a_verificacao_confronta(gerado: Gerado) -> None:
+    """Observação do Farol na #208: a regra só soma o que saiu de documento de um tipo do
+    CONFRONTA dela. O controle em outro tipo fica fora da conta e não controla nada."""
+    confronta = {v.codigo: set(v.confronta) for v in carregar_seed(DIR_PADRAO).verificacoes}
+    tipo = {n.chave: n.props["tipo_codigo"] for n in gerado.nos if n.label == "Documento"}
+    for c in gerado.gabarito["controles"]:
+        docs = {tipo[r.para[1]] for r in gerado.rels
+                if r.tipo == "EXTRAIDO_DE" and f"{r.de[0]}:{r.de[1]}" == c["alvo"]}  # fmt: skip
+        assert docs & confronta[c["verificacao"]], f"{c['alvo']} sai só de {docs}"
 
 
 def test_controle_so_em_fato_e_com_verificacao(tmp_path: Path) -> None:
