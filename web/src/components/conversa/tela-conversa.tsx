@@ -103,8 +103,9 @@ export function TelaConversa({ id, inicial }: Props) {
 
   if (conversa.isPending) return <ConversaCarregando />;
 
-  if (conversa.isError) {
-    const naoEncontrada = conversa.error instanceof ErroApi && conversa.error.status === 404;
+  // A releitura que falha não tira da tela a conversa que já foi lida. Só a que não existe mais sai.
+  const naoEncontrada = conversa.error instanceof ErroApi && conversa.error.status === 404;
+  if (conversa.isError && (naoEncontrada || conversa.data === undefined)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <BarraSuperior />
