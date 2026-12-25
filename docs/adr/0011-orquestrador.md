@@ -1,6 +1,6 @@
 # ADR 0011: Orquestrador v0, do checklist à minuta de pendências
 
-- Status: aceito (parte 1, o checklist); as partes 2 a 4 entram nos PRs seguintes da #169.
+- Status: aceito (parte 1, o checklist; parte 2, a execução encadeada); as partes 3 e 4 entram nos PRs seguintes da #169.
 - Participantes:
   - Sinapse (domínio e rotas);
   - Forja (padrão da API, motor e apontamentos do Verificador);
@@ -37,8 +37,15 @@
    - **O que o checklist não faz:** não decide apontamento, que é do Verificador, e não avalia titularidade nem valor.
 2. **Rotas** (padrão do `routers/verificador.py`, combinado com o Forja): sessão, CSRF nas mutações e `404 dossie_nao_encontrado`.
    - Parte 1: `GET /v1/dossies/{id}/checklist`.
+   - Parte 2: `POST /v1/dossies/{id}/orquestracao` (`agents/orquestrador/execucao.py`). Cada chamada faz um passo:
+     - até `limite` documentos PENDENTES do dossiê (1 a 50, padrão 10) saem da fila, com `FOR UPDATE SKIP LOCKED`, e passam pelo Extrator e pelo Classificador, no mesmo laço;
+     - o Verificador roda e grava, de forma idempotente, só quando o dossiê não tem documento pendente nem em andamento;
+     - a resposta traz o estado de cada etapa (ingestão, extrator, classificador e verificador) e `chamar_de_novo`;
+     - chamar de novo sem nada pendente não reprocessa documento e só refaz a rodada;
+     - documento `em_andamento` há mais de 15 minutos volta à fila, porque a chamada que o reservou morreu. Sem isso, o cliente chamaria para sempre e o Verificador nunca rodaria. O maior lote (50) levou 30 s na medição local, e reextrair é seguro (ADR 0009). Não há limite de tentativas: isso pediria uma coluna nova na fila;
+     - o classificador só sai `concluida` com todo documento da ingestão classificado ou em abstenção; documento que saiu da fila sem isso dá `com_erro`, e o dossiê não fica `completa`;
+     - production responde `503 orquestracao_indisponivel`: a cadeia grava pelo Extrator, que não roda lá (ADR 0009).
    - Próximas partes:
-     - `POST /v1/dossies/{id}/orquestracao`: execução encadeada e idempotente, com limite de documentos por chamada e o estado de cada etapa;
      - `GET /v1/dossies/{id}/relatorio?formato=json|md|xlsx`;
      - `GET /v1/dossies/{id}/minuta`: montada por código a partir dos apontamentos `decisao = 'confirmado'` e `vigente = true`.
 
