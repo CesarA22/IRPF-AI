@@ -187,6 +187,23 @@ def _confronta(driver: Driver, codigo: str, tipo: str, status: str) -> Iterator[
         )
 
 
+@contextmanager
+def _sem_relacao(driver: Driver, padrao: str) -> Iterator[None]:
+    """Tira do grafo a relação ``r`` do padrão e a devolve no fim, com as mesmas propriedades."""
+    (x,) = driver.execute_query(
+        f"MATCH {padrao} WITH r, elementId(startNode(r)) AS de, elementId(endNode(r)) AS para, "
+        "type(r) AS tipo, properties(r) AS props DELETE r RETURN de, para, tipo, props"
+    )[0]
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (a), (b) WHERE elementId(a) = $de AND elementId(b) = $para "
+            f"CREATE (a)-[r:{x['tipo']}]->(b) SET r = $props",
+            {"de": x["de"], "para": x["para"], "props": x["props"]},
+        )
+
+
 def _alvos(resultados: Any) -> set[str]:
     return {r.achado.alvo for r in resultados}
 
@@ -520,6 +537,26 @@ async def test_v15_sinaliza_so_o_caso_de_atencao_do_gabarito(leitor: GraphClient
     # o lucro da controlada entra na soma, com o CONFRONTA das demonstrações ainda proposto
     assert "Soma dos rendimentos do ano: R$ 1.381.000,00" in a.explicacao
     assert "sem eles, R$ 971.000,00, já acima do limite" in a.explicacao
+
+
+async def test_v15_sem_beneficiario_vale_em_nome_de_quem_esta_o_documento(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Como na V01. Sem o ``BENEFICIARIO`` do fato nem o ``EM_NOME_DE`` do documento, os lucros da
+    Beta (R$ 720 mil) podem ser a renda de alguém já somada: ficam em dúvida, fora da soma."""
+    from irpf_ai.checks.verificador.regras.v15 import DUVIDAS, V15
+
+    lucros = "(f:FatoFiscal {id: 'SINT-CT-006/fato/lucros-beta-z'})"
+    [antes] = await V15().avaliar(leitor, "SINT-CT-006")
+    with _sem_relacao(grafo_ecac, lucros + "-[r:BENEFICIARIO]->()"):
+        [pelo_documento] = await V15().avaliar(leitor, "SINT-CT-006")
+        with _sem_relacao(grafo_ecac, lucros + "-[:EXTRAIDO_DE]->()-[r:EM_NOME_DE]->()"):
+            [sem_dono] = await V15().avaliar(leitor, "SINT-CT-006")
+
+    assert pelo_documento == antes
+    assert "Soma dos rendimentos do ano: R$ 661.000,00" in sem_dono.explicacao
+    assert f"R$ 720.000,00 {DUVIDAS['beneficiario']}" in sem_dono.explicacao
+    assert await V15().avaliar(leitor, "SINT-CT-006") == [antes]  # o grafo voltou ao que era
 
 
 async def test_v15_no_motor_grava_o_sinalizado_e_o_informe_proposto_o_segura(
