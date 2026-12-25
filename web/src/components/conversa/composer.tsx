@@ -37,6 +37,8 @@ export function LembreteDoComposer() {
 export interface ControleDoComposer {
   /** Se o campo ainda tem `aSubstituir`, o texto fica selecionado: o que for digitado toma o lugar. */
   focar(aSubstituir?: string | null): void;
+  /** Tira a seleção do texto inteiro: o que for digitado continua o texto. */
+  desmarcar(): void;
 }
 
 interface Props {
@@ -81,6 +83,11 @@ export function Composer({
       focar: (aSubstituir) => {
         campo.current?.focus();
         if (campo.current?.value.trim() === aSubstituir) campo.current?.select();
+      },
+      desmarcar: () => {
+        const fim = campo.current?.value.length;
+        if (!fim || campo.current?.selectionStart !== 0 || campo.current.selectionEnd !== fim) return;
+        campo.current.setSelectionRange(fim, fim);
       },
     }),
     [],

@@ -74,8 +74,11 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   const abrirMenu = useCallback(() => {
-    const quemAbriu = document.activeElement;
-    aoSair.current = () => quemAbriu instanceof HTMLElement && quemAbriu.focus();
+    // Com a gaveta já na tela, o foco está nela (Ctrl+K de novo): quem a abriu foi outro.
+    if (gaveta.current === null) {
+      const quemAbriu = document.activeElement;
+      aoSair.current = () => quemAbriu instanceof HTMLElement && quemAbriu.focus();
+    }
     setMenuAberto(true);
   }, []);
   const fecharMenu = useCallback(() => setMenuAberto(false), []);

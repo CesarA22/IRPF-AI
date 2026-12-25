@@ -348,6 +348,11 @@ test.describe("envio da pergunta", () => {
           await soltar();
           await expect(campo).toHaveValue("");
           await expect(campo).toBeFocused();
+          // Dali em diante ela é um texto como outro qualquer: escrita de novo, só continua.
+          await campo.fill(pergunta);
+          await pedirNova();
+          await page.keyboard.type(" Aqui.");
+          await expect(campo).toHaveValue(`${pergunta} Aqui.`);
 
           // O que a pessoa digita antes disso toma o lugar da pergunta. O rascunho dela só continua.
           soltar = await segurarOChat(page);

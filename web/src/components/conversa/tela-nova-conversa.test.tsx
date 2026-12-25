@@ -292,6 +292,44 @@ describe("TelaNovaConversa", () => {
       expect(campo()).toHaveValue("E quais estão sem documento?");
     });
 
+    it("depois de recomeçar, a mesma pergunta escrita de novo é um rascunho, e só continua", async () => {
+      const soltar = segurarOChat();
+      comSonda();
+      const exemplo = screen.getByRole("button", { name: PERGUNTA });
+      await teclado.click(exemplo);
+      await teclado.click(botao());
+      await escolher("/");
+      soltar();
+      await waitFor(() => expect(campo()).toHaveValue(""), COM_FOLGA);
+
+      await teclado.click(exemplo);
+      await escolher("/");
+      await teclado.keyboard(" Aqui.");
+      expect(campo()).toHaveValue(`${PERGUNTA} Aqui.`);
+    });
+
+    describe.each([
+      ["que falhou", (falhar: () => void) => falhar()],
+      ["que a pessoa parou", () => botaoDeParar().click()],
+    ])("a pergunta %s é um rascunho, e só continua", (_, parar) => {
+      it.each([
+        ["depois disso", [false, true]],
+        ["antes disso", [true, false]],
+        ["antes e depois disso", [true, true]],
+      ])("'Nova conversa' %s", async (_, [antes, depois]) => {
+        recusarUmaVez(503, "servico_indisponivel");
+        const falhar = segurarOChat();
+        comSonda();
+        await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+        if (antes) await escolher("/");
+        act(() => parar(falhar));
+        await screen.findByText(/^(Não foi possível enviar|O envio foi interrompido)/, NA_TELA, COM_FOLGA);
+        if (depois) await escolher("/");
+        await teclado.keyboard(" Aqui.");
+        expect(campo()).toHaveValue(`${PERGUNTA} Aqui.`);
+      });
+    });
+
     it("'Nova conversa' sem nada enviado também leva o foco ao campo, e o texto fica", async () => {
       comSonda();
       await teclado.type(campo(), "Quais");
