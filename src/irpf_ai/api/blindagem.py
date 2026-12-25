@@ -38,6 +38,7 @@ Só vale no retrato público: o chat privado mostra o texto como é.
 
 from __future__ import annotations
 
+import codecs
 import html
 import re
 import unicodedata
@@ -59,9 +60,14 @@ _ENTIDADE = re.compile(r"&(?!lt;cpf:)#?[0-9a-z]{1,32};", re.IGNORECASE)
 # Letra que corta (Lu, Ll, Lt, Lo); a letra modificadora (Lm) é sinal e liga.
 _LETRA = frozenset({"Lu", "Ll", "Lt", "Lo"})
 _DIGITOS = frozenset("0123456789")
-# Pseudônimo: "<cpf:hex>" com qualquer miolo, ou "cpf:" com 4+ hexadecimais (a formatação no
-# meio já saiu da leitura).
-_PSEUDONIMO = re.compile(r"<\s*cpf\s*:\s*[0-9a-f]*\s*>|cpf\s*:\s*[0-9a-f]{4,}(?![0-9a-f])")
+_HEXADECIMAL = frozenset("0123456789abcdefABCDEF")
+# Pseudônimo: "<cpf:...>" com qualquer miolo, ou "cpf:" com 4+ hexadecimais em que, entre um e o
+# seguinte, cabem até 3 separadores (não letra, não algarismo, não vírgula), como na regra de
+# números, e sem letra ou algarismo logo depois ("CPF: de acordo" não é). A formatação e os
+# invisíveis do meio já saíram da leitura.
+_PSEUDONIMO = re.compile(
+    r"<\s*cpf\s*:[^<>]*>|cpf\s*:\s*[0-9a-f](?:[^0-9a-z,]{0,3}[0-9a-f]){3,}(?![0-9a-z])"
+)
 _FORMATACAO = frozenset("*_~`")
 
 
@@ -119,7 +125,9 @@ def _ler(texto: str) -> _Projecao:
 def _zonas(lido: str) -> list[bool]:
     """Marca as posições dentro de zona, numa passada só (sem regex que volte atrás): o
     comentário fechado; o "<" seguido de algo que não é espaço nem "<" nem ">", até o próximo
-    ">" sem "<" no meio (o pseudônimo "<cpf:" não); a entidade; a barra invertida logo antes."""
+    ">" sem "<" no meio (o pseudônimo "<cpf:" não); a entidade; o octeto "%XX" escrito como
+    texto (regra do web: "529%2E982%2E247%25" mostra os 11 algarismos na tela, ainda que nenhuma
+    decodificação os junte); a barra invertida logo antes."""
     n = len(lido)
     zona = [False] * n
     # O próximo "<" e o próximo ">" a partir de cada posição, para não varrer de novo.
@@ -130,7 +138,7 @@ def _zonas(lido: str) -> list[bool]:
     comentario_sem_fim = False
     i = 0
     while i < n:
-        j = i + 1 if lido[i] == "\\" and i + 1 < n and lido[i + 1] in "<&" else i
+        j = i + 1 if lido[i] == "\\" and i + 1 < n and lido[i + 1] in "<&%" else i
         fim = None
         if lido[j] == "<":
             if lido.startswith("<!--", j) and not comentario_sem_fim:
@@ -148,6 +156,13 @@ def _zonas(lido: str) -> list[bool]:
                         fim = maior + 1
         elif lido[j] == "&" and (m := _ENTIDADE.match(lido, j)):
             fim = m.end()
+        elif (
+            lido[j] == "%"
+            and j + 2 < n
+            and lido[j + 1] in _HEXADECIMAL
+            and lido[j + 2] in _HEXADECIMAL
+        ):
+            fim = j + 3
         if fim is None:
             i += 1
             continue
@@ -332,96 +347,174 @@ def faixas_numeros(texto: str) -> list[Faixa]:
     return trilha.faixas
 
 
-# ---------------------------------------------------------------- as duas formas do texto
+# ---------------------------------------------------------------- as leituras do texto
 
 Origem = list[tuple[int, int]]
-_ENTIDADE_HTML = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
-_HEX = frozenset("0123456789abcdefABCDEF")
+Leitura = tuple[str, Origem]  # o texto lido e, para cada caractere, a faixa de origem
+# A referência de caractere como o `html.unescape` a lê (com ou sem ";"; nome sem ";" pelo
+# prefixo mais longo): a mesma expressão da biblioteca padrão.
+_REFERENCIA = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
+_PERCENT = re.compile(r"(?:%[0-9a-fA-F]{2})+")
+# Acima disto, as leituras não estabilizaram: o trecho sai oculto (rodada dirigida do #210).
+LIMITE_DE_LEITURAS = 256
+LIMITE_DE_VOLTAS = 8
+OMITIDO = "[omitido]"
+
+
+class SemConvergencia(Exception):  # noqa: N818 (o nome diz o que aconteceu)
+    """As leituras ou a máscara não estabilizaram dentro do limite: o trecho sai oculto."""
 
 
 def _invisivel(c: str) -> bool:
     return c not in "\n\t" and (c in _INVISIVEIS or unicodedata.category(c) in ("Cc", "Cf"))
 
 
-def _forma_limpa(texto: str) -> tuple[str, Origem]:
-    """A forma original, sem invisíveis nem caracteres de controle (o nome partido por um
-    U+200B volta a ser o nome), com a origem de cada caractere."""
-    chars, origem = [], []
-    for i, c in enumerate(texto):
-        if not _invisivel(c):
-            chars.append(c)
-            origem.append((i, i + 1))
-    return "".join(chars), origem
+def _sem_invisiveis(leitura: Leitura) -> Leitura:
+    """Sem invisíveis nem caracteres de controle (o nome partido por um U+200B volta a ser o
+    nome)."""
+    texto, origem = leitura
+    if not any(_invisivel(c) for c in texto):
+        return leitura
+    pares = [(c, o) for c, o in zip(texto, origem, strict=True) if not _invisivel(c)]
+    return "".join(c for c, _ in pares), [o for _, o in pares]
 
 
-def _forma_decodificada(texto: str) -> tuple[str, Origem]:
-    """A forma decodificada: percent-encoding (ASCII) e entidades, em camadas até não mudar
-    (no máximo 3), sem invisíveis, com a origem de cada caractere no texto dado."""
-    chars, origem = _forma_limpa(texto)
-    atual, mapa = chars, origem
-    for _ in range(3):
-        novo: list[str] = []
-        novo_mapa: Origem = []
-        mudou = False
-        i = 0
-        while i < len(atual):
-            c = atual[i]
-            if c == "%" and i + 2 < len(atual) and atual[i + 1] in _HEX and atual[i + 2] in _HEX:
-                byte = int(atual[i + 1 : i + 3], 16)
-                if byte < 0x80:
-                    decodificado = chr(byte)
-                    if not _invisivel(decodificado):
-                        novo.append(decodificado)
-                        novo_mapa.append((mapa[i][0], mapa[i + 2][1]))
-                    mudou = True
-                    i += 3
-                    continue
-            if c == "&" and (m := _ENTIDADE_HTML.match(atual, i)):
-                decodificado = html.unescape(m.group(0))
-                if decodificado != m.group(0):
-                    span = (mapa[i][0], mapa[m.end() - 1][1])
-                    for d in decodificado:
-                        if not _invisivel(d):
-                            novo.append(d)
-                            novo_mapa.append(span)
-                    mudou = True
-                    i = m.end()
-                    continue
-            novo.append(c)
-            novo_mapa.append(mapa[i])
-            i += 1
-        atual, mapa = "".join(novo), novo_mapa
-        if not mudou:
-            break
-    return atual, mapa
+def _por_cento(leitura: Leitura) -> Leitura:
+    """Uma camada de percent-encoding, como o `urllib.parse.unquote`: as sequências de %XX são
+    octetos lidos em UTF-8 (o inválido vira U+FFFD), e cada caractere lido fica com a faixa
+    dos seus octetos ("%C2%A0" é um NBSP, "%E2%80%8B" um espaço de largura zero)."""
+    texto, origem = leitura
+    if "%" not in texto:
+        return leitura
+    saida: list[str] = []
+    mapa: Origem = []
+    ate = 0
+    for m in _PERCENT.finditer(texto):
+        saida += texto[ate : m.start()]
+        mapa += origem[ate : m.start()]
+        octetos = bytes.fromhex(m.group(0).replace("%", ""))
+        faixas = [
+            (origem[m.start() + 3 * k][0], origem[m.start() + 3 * k + 2][1])
+            for k in range(len(octetos))
+        ]
+        leitor = codecs.getincrementaldecoder("utf-8")("replace")
+        desde = 0
+        for k in range(len(octetos)):
+            lido = leitor.decode(octetos[k : k + 1])
+            if lido:
+                faixa = (faixas[desde][0], faixas[k][1])
+                saida += lido
+                mapa += [faixa] * len(lido)
+                desde = k + 1
+        if resto := leitor.decode(b"", final=True):
+            faixa = (faixas[min(desde, len(faixas) - 1)][0], faixas[-1][1])
+            saida += resto
+            mapa += [faixa] * len(resto)
+        ate = m.end()
+    saida += texto[ate:]
+    mapa += origem[ate:]
+    return "".join(saida), mapa
 
 
-def faixas_nas_duas_formas(texto: str, faixas: Callable[[str], list[Faixa]]) -> list[Faixa]:
-    """As faixas proibidas do texto, achadas na forma original (sem invisíveis) E na
-    decodificada, levadas para os deslocamentos do texto dado: a máscara cobre a UNIÃO (o "%"
-    literal antes do DV não salva os algarismos em nenhuma das formas; decisão do Maestro)."""
-    saida: list[Faixa] = []
-    limpa = _forma_limpa(texto)
-    decodificada = _forma_decodificada(texto)
-    formas = [limpa] if decodificada[0] == limpa[0] else [limpa, decodificada]
-    for forma, origem in formas:
-        for inicio, fim, rotulo in faixas(forma):
+def _entidades(leitura: Leitura) -> Leitura:
+    """Uma camada de referências de caractere, como o `html.unescape`: cada caractere lido fica
+    com a faixa da referência inteira."""
+    texto, origem = leitura
+    if "&" not in texto:
+        return leitura
+    saida: list[str] = []
+    mapa: Origem = []
+    ate = 0
+    for m in _REFERENCIA.finditer(texto):
+        lido = html.unescape(m.group(0))
+        if lido == m.group(0):
+            continue
+        saida += texto[ate : m.start()]
+        mapa += origem[ate : m.start()]
+        faixa = (origem[m.start()][0], origem[m.end() - 1][1])
+        saida += lido
+        mapa += [faixa] * len(lido)
+        ate = m.end()
+    saida += texto[ate:]
+    mapa += origem[ate:]
+    return "".join(saida), mapa
+
+
+def _normalizado(leitura: Leitura) -> Leitura:
+    """A normalização de compatibilidade (NFKC) de cada caractere, com a origem dele: o percentual e
+    os algarismos de largura inteira viram ASCII e podem formar um percent-encoding novo."""
+    texto, origem = leitura
+    if texto.isascii():
+        return leitura
+    saida: list[str] = []
+    mapa: Origem = []
+    for c, o in zip(texto, origem, strict=True):
+        lido = unicodedata.normalize("NFKC", c)
+        saida += lido
+        mapa += [o] * len(lido)
+    return "".join(saida), mapa
+
+
+def leituras(texto: str) -> list[Leitura]:
+    """Todas as leituras do texto: o fecho de percent-decoding, entidades, remoção de
+    invisíveis e normalização, em qualquer ordem, até não haver leitura nova (as três primeiras
+    encurtam o texto e a normalização é idempotente, então o fecho acaba). Acima de
+    `LIMITE_DE_LEITURAS`, `SemConvergencia`."""
+    inicial: Leitura = (texto, [(i, i + 1) for i in range(len(texto))])
+    vistas: dict[str, Leitura] = {texto: inicial}
+    fila = [inicial]
+    while fila:
+        atual = fila.pop()
+        for operacao in (_por_cento, _entidades, _sem_invisiveis, _normalizado):
+            nova = operacao(atual)
+            if nova[0] in vistas:
+                continue
+            if len(vistas) >= LIMITE_DE_LEITURAS:
+                raise SemConvergencia
+            vistas[nova[0]] = nova
+            fila.append(nova)
+    return list(vistas.values())
+
+
+def faixas_em_todas_as_leituras(texto: str, faixas: Callable[[str], list[Faixa]]) -> list[Faixa]:
+    """As faixas proibidas achadas em CADA leitura do texto (a original, as intermediárias e a
+    final), levadas aos deslocamentos do texto dado: a máscara cobre a UNIÃO (o "%" literal
+    antes do DV, o separador em UTF-8 codificado, o ponto em quatro camadas). Pode levantar
+    `SemConvergencia`."""
+    # Da leitura menos aberta para a mais aberta (a mais curta): na mesma faixa do original,
+    # fica o rótulo da leitura mais aberta ("529&#57;82&#50;4725" dá [CPF], e não [número]).
+    por_faixa: dict[tuple[int, int], str] = {}
+    for lido, origem in sorted(leituras(texto), key=lambda leitura: -len(leitura[0])):
+        for inicio, fim, rotulo in faixas(lido):
             if inicio < fim:
-                saida.append((origem[inicio][0], origem[fim - 1][1], rotulo))
-    return saida
+                por_faixa[(origem[inicio][0], origem[fim - 1][1])] = rotulo
+    return [(inicio, fim, rotulo) for (inicio, fim), rotulo in por_faixa.items()]
+
+
+def mascarar_ate_estabilizar(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
+    """A máscara pela união das faixas de todas as leituras, repetida até a saída não mudar (o
+    rótulo novo pode se ligar a algarismo ao lado). Sem estabilizar dentro dos limites, o texto
+    sai inteiro como [omitido]."""
+    try:
+        for _ in range(LIMITE_DE_VOLTAS):
+            anterior, texto = texto, aplicar(texto, faixas_em_todas_as_leituras(texto, faixas))
+            if texto == anterior:
+                return texto
+    except SemConvergencia:
+        pass
+    return OMITIDO
 
 
 def blindar_simples(texto: str) -> str:
-    """Ref e label: só o pseudônimo e os números, nas duas formas, até ficar estável."""
-    for _ in range(8):
-        anterior, texto = texto, aplicar(texto, faixas_nas_duas_formas(texto, faixas_numeros))
-        if texto == anterior:
-            break
-    return texto
+    """Ref e label: só o pseudônimo e os números, em todas as leituras, até ficar estável."""
+    return mascarar_ate_estabilizar(texto, faixas_numeros)
 
 
 def tem_numero_proibido(texto: str) -> bool:
-    return bool(faixas_nas_duas_formas(texto, faixas_numeros))
+    try:
+        return bool(faixas_em_todas_as_leituras(texto, faixas_numeros))
+    except SemConvergencia:
+        return True
 
 
 # URL delimitada no texto ORIGINAL, antes de qualquer decodificação: o esquema (também
@@ -447,7 +540,7 @@ _ESPACOS = re.compile(r"[ \t]+")
 _SINTAXE = frozenset("\\`*_[]<>|~&")
 _INICIO_DE_LINHA = re.compile(r"^([ \t]*)(#{1,6}(?=\s|$)|[-+*=](?=\s|$)|\d{1,9}(?=[.)]))")
 _MARCADOR = re.compile(
-    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|pessoa-\d+)\]", re.IGNORECASE
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|omitido|pessoa-\d+)\]", re.IGNORECASE
 )
 _CONTAINER = re.compile(r"^((?:[ \t]*>)*[ \t]*)")
 
@@ -646,18 +739,21 @@ def _em_branco(linha: str) -> bool:
 
 def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     """O texto plano do bloco gerado de novo: a URL delimitada no original vira [link] inteira, e
-    as faixas proibidas das duas formas (original e decodificada) saem, tudo pela união; um
-    espaço só."""
-    # A URL e as faixas das duas formas sobre o MESMO texto, aplicadas juntas: o número que
+    as faixas proibidas de todas as leituras saem, tudo pela união; um espaço só. Sem
+    estabilizar dentro dos limites, o bloco sai inteiro como [omitido]."""
+    # A URL e as faixas das leituras sobre o MESMO texto, aplicadas juntas: o número que
     # começa dentro da URL e continua depois do espaço sai inteiro (a URL não o parte).
     plano = texto
-    for _ in range(8):  # até ficar estável: o rótulo novo pode se ligar a algarismo ao lado
-        anterior = plano
-        plano = aplicar(plano, trechos_url(plano) + faixas_nas_duas_formas(plano, faixas))
-        plano = _ESPACOS.sub(" ", plano.replace("\n", " ")).strip()
-        if plano == anterior:
-            break
-    return plano
+    try:
+        for _ in range(LIMITE_DE_VOLTAS):  # o rótulo novo pode se ligar a algarismo ao lado
+            anterior = plano
+            achadas = trechos_url(plano) + faixas_em_todas_as_leituras(plano, faixas)
+            plano = _ESPACOS.sub(" ", aplicar(plano, achadas).replace("\n", " ")).strip()
+            if plano == anterior:
+                return plano
+    except SemConvergencia:
+        pass
+    return OMITIDO
 
 
 def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
@@ -666,20 +762,23 @@ def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
     muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
-    for _ in range(8):
+    for _ in range(LIMITE_DE_VOLTAS):
         saida = _uma_passada(texto, faixas)
         if saida == texto:
-            break
+            return texto
         texto = saida
-    return texto
+    return OMITIDO  # sem estabilizar, a resposta inteira sai oculta
 
 
 def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
-    def proibido(trecho: str) -> bool:  # nas duas formas: a original e a decodificada
-        return bool(faixas_nas_duas_formas(trecho, faixas))
+    def proibido(trecho: str) -> bool:  # em todas as leituras; sem estabilizar, é proibido
+        try:
+            return bool(faixas_em_todas_as_leituras(trecho, faixas))
+        except SemConvergencia:
+            return True
 
     def plano(trecho: str) -> str:
         return _plano(trecho, faixas)
@@ -784,15 +883,20 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
 __all__ = [
     "CNPJ",
     "CPF",
+    "LIMITE_DE_LEITURAS",
     "LINK",
     "NUMERO",
+    "OMITIDO",
     "Faixa",
+    "SemConvergencia",
     "Trilha",
     "aplicar",
     "blindar_simples",
     "escapar",
-    "faixas_nas_duas_formas",
+    "faixas_em_todas_as_leituras",
     "faixas_numeros",
+    "leituras",
+    "mascarar_ate_estabilizar",
     "mascarar_numeros",
     "mascarar_pseudonimo",
     "por_bloco",

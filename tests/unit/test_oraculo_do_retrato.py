@@ -37,20 +37,39 @@ def _sem_invisiveis(texto: str) -> str:
     ).replace("\u00ad", "")
 
 
+_LIMITE_DO_ORACULO = 4000
+
+
+def _nfkc(texto: str) -> str:
+    return unicodedata.normalize("NFKC", texto)
+
+
+def _fecho(textos: set[str]) -> set[str]:
+    """O fecho, com a BIBLIOTECA PADRÃO (independente da implementação), de `unquote`,
+    `html.unescape`, remoção de invisíveis e NFKC, em qualquer ordem, até não haver leitura
+    nova: TODAS as leituras intermediárias entram."""
+    vistas, fila = set(textos), list(textos)
+    while fila:
+        atual = fila.pop()
+        for operacao in (unquote, html.unescape, _sem_invisiveis, _nfkc):
+            nova = operacao(atual)
+            if nova not in vistas:
+                vistas.add(nova)
+                fila.append(nova)
+                assert len(vistas) < _LIMITE_DO_ORACULO, "a saída não estabiliza"
+    return vistas
+
+
 def _leituras(texto: str) -> set[str]:
-    """Todas as leituras de um texto de saída: cru, decodificado em camadas, sem invisíveis e
-    o markdown renderizado (texto e atributos) de cada uma."""
-    formas = {texto, html.unescape(texto), unquote(texto)}
-    decodificado = texto
-    for _ in range(4):
-        decodificado = html.unescape(unquote(decodificado))
-        formas.add(decodificado)
-    formas |= {_sem_invisiveis(f) for f in list(formas)}
-    for forma in list(formas):
+    """Todas as leituras de um texto de saída: o fecho das decodificações e, de cada leitura,
+    o markdown renderizado (o texto e os atributos), de novo com o fecho."""
+    formas = _fecho({texto})
+    renderizadas: set[str] = set()
+    for forma in formas:
         pagina = _HTML.render(forma)
-        formas.add(html.unescape(re.sub(r"<[^>]+>", " ", pagina)))
-        formas |= {unquote(html.unescape(a)) for a in re.findall(r'="([^"]*)"', pagina)}
-    return formas
+        renderizadas.add(re.sub(r"<[^>]+>", " ", pagina))
+        renderizadas |= set(re.findall(r'="([^"]*)"', pagina))
+    return formas | _fecho(renderizadas)
 
 
 def _pedacos(digitos: str, tamanho: int = 5) -> set[str]:
@@ -128,6 +147,18 @@ _URL_ESPACOS = "https://example.com/529%20982%20247%2025"
         (f"| A | URL |\n|---|---|\n| x | {_URL_ESPACOS} |", "A\n\nURL\n\nx\n\n[link]"),
         ("Consulte https%3A%2F%2Fexample.com%2F529%20982%20247%2025 no recibo.",
          "Consulte [link] no recibo."),
+        # rodada 2 da dirigida (Lince em d8f3ed3): separador e invisível em UTF-8 codificado,
+        # a leitura intermediária ("%" literal antes do DV) e o ponto em quatro camadas
+        ("Registro 529%C2%A0982%C2%A0247%C2%A025 no informe.", "Registro [CPF] no informe."),
+        ("Registro 529%E2%80%8B982%E2%80%8B247%E2%80%8B25 no informe.",
+         "Registro [CPF] no informe."),
+        ("Consulte https://example.com/529%C2%A0982%C2%A0247%C2%A025 no recibo.",
+         "Consulte [link] no recibo."),
+        ("Consulte https://example.com/529%E2%80%8B982%E2%80%8B247%E2%80%8B25 no recibo.",
+         "Consulte [link] no recibo."),
+        (f"Titular c%E2%80%8Bpf:{PSEUDO_MIOLO} consta.", "Titular [CPF] consta."),
+        ("Registro 529%2E982%2E247%2525 no informe.", "Registro [CPF] no informe."),
+        ("Registro 529%25252E982%25252E247%25252D25 no informe.", "Registro [CPF] no informe."),
         # controles
         ("[a fonte](https://example.com/?cpf=52998224725) consta.", "a fonte consta."),
         ("O total de R$ 1.234.567,89 está no dossiê.", "O total de R$ 1.234.567,89 está no dossiê."),
@@ -188,19 +219,41 @@ def _formatado(rng: random.Random, digitos: str, grupos: list[int]) -> str:
                    for k, p in enumerate(partes))  # fmt: skip
 
 
+_SEPARADORES_UNICODE = ["\u00a0", "\u2009", "\u202f", "\u3000", "\u00b7", "\u2013", "\u2212"]
+
+
+def _codificado(rng: random.Random, c: str) -> str:
+    """Uma camada de codificação de um caractere: percent em UTF-8 ou referência numérica."""
+    sorte = rng.random()
+    if sorte < 0.5:
+        return "".join(f"%{b:02X}" for b in c.encode("utf-8"))
+    if sorte < 0.75:
+        return f"&#{ord(c)};"
+    return f"&#x{ord(c):x};"
+
+
+def _em_camadas(rng: random.Random, c: str) -> str:
+    """O caractere codificado em 1 a 4 camadas (o "%" e o "&" da camada anterior também)."""
+    texto = c
+    for _ in range(rng.randint(1, 4)):
+        texto = "".join(_codificado(rng, ch) if ch in "%&" or ch == texto else ch for ch in texto)
+        if len(texto) > 1 and rng.random() < 0.5:
+            texto = "".join(_codificado(rng, ch) if ch in "%&" else ch for ch in texto)
+    return texto
+
+
 def _disfarcado(rng: random.Random, texto: str) -> str:
-    """Um subconjunto aleatório dos caracteres codificado (percent ou entidade) e invisíveis."""
+    """Um subconjunto aleatório dos caracteres (algarismo, letra, separador) codificado em
+    camadas; invisíveis e separadores Unicode, crus ou codificados, no meio. O extra só entra
+    entre dois algarismos (ou hexadecimais): ao lado de um separador, passaria de 3 seguidos, e
+    pela regra o número já não seria um só."""
     saida = []
-    for c in texto:
-        sorte = rng.random()
-        if c.isalnum() and sorte < 0.15:
-            saida.append(f"%{ord(c):02X}")
-        elif c.isalnum() and sorte < 0.25:
-            saida.append(f"&#{ord(c)};" if rng.random() < 0.5 else f"&#x{ord(c):x};")
-        else:
-            saida.append(c)
-        if rng.random() < 0.08:
-            saida.append(rng.choice(_INVISIVEIS))
+    for k, c in enumerate(texto):
+        saida.append(_em_camadas(rng, c) if rng.random() < 0.3 else c)
+        entre_algarismos = k + 1 < len(texto) and c.isalnum() and texto[k + 1].isalnum()
+        if entre_algarismos and rng.random() < 0.15:
+            extra = rng.choice(_INVISIVEIS + _SEPARADORES_UNICODE)
+            saida.append(_em_camadas(rng, extra) if rng.random() < 0.5 else extra)
     return "".join(saida)
 
 
@@ -225,4 +278,15 @@ def _gerados(quantos: int) -> list[str]:
 
 @pytest.mark.parametrize("markdown", _gerados(240))
 def test_oraculo_nenhuma_leitura_da_saida_revela_o_dado(markdown: str) -> None:
+    _sem_revelar(markdown)
+
+
+def test_sem_estabilizar_o_trecho_sai_oculto() -> None:
+    """O ponto em 300 camadas aninhadas ("%2525...2E") passa do limite de leituras: o trecho
+    sai [omitido], no markdown da resposta e nos campos de texto plano."""
+    markdown = "Registro 529%" + "25" * 300 + "2E982.247-25 no informe."
+
+    for retrato in _retratos(markdown):
+        assert retrato["mensagens"][1]["conteudo"] == "[omitido]"
+        assert retrato["mensagens"][1]["citacoes"][0]["texto"] == "[omitido]"
     _sem_revelar(markdown)

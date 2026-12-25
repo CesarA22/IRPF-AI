@@ -46,24 +46,27 @@
      - O item numerado começa pelo número que o navegador escreve ("529. ...").
      - Os atributos (endereço e título de link e de imagem, info do bloco de código) também são conferidos.
    - **Duas vistas** (princípio do Maestro nos bloqueantes do #210): como a API devolve o markdown cru no JSON, cada bloco é conferido pelo texto visível (a) e também pelo TEXTO-FONTE inteiro do bloco (b).
-     - A vista (b) tem percent-encoding e entidades decodificados e os invisíveis removidos.
+     - A vista (b) é lida em TODAS as leituras: o fecho de percent-decoding (octetos em UTF-8, o inválido como U+FFFD, como o `urllib.parse.unquote`), referências de caractere (como o `html.unescape`), remoção de invisíveis e NFKC, em qualquer ordem e em cadeia até não haver leitura nova.
+     - As faixas proibidas de CADA leitura, inclusive as intermediárias, são levadas aos deslocamentos do original e unidas; a máscara cobre a união (rodada dirigida do #210). Assim o "%" literal antes do DV, o separador em UTF-8 codificado (`%C2%A0`, `%E2%80%8B`) e o ponto em quatro camadas não salvam o dado.
+     - Sem estabilizar dentro dos limites (de leituras ou de voltas da máscara), o trecho sai `[omitido]`.
      - Ela vê o destino de link e de referência, as cercas e o conteúdo de código multilinha.
      - O que o parser descarta ou esconde também é conferido, e sai: a definição de referência (mesmo em várias linhas), a célula excedente de tabela legada e a linha sem bloco.
      - O número do item é o que o navegador escreve (início da lista + posição), no primeiro bloco do item, título inclusive.
    - **Saída GERADA DE NOVO** (princípio do Maestro nos bloqueantes da rodada 2 do #210): quando qualquer vista marca o bloco, a saída dele não é editada, e sim gerada de novo.
      - O bloco vira um parágrafo de texto plano sem sintaxe de markdown: sem marcador de lista nem número escrito, sem link, sem cerca de código, sem tabela (a tabela com célula marcada vira um parágrafo por célula).
      - Toda URL do bloco, como link ou escrita como texto, codificada ou não, vira `[link]` inteira.
-     - O texto sai decodificado (percent-encoding, entidades) e sem invisíveis, e a máscara é aplicada nele; assim a parte codificada que gerou a sequência proibida sai inteira.
+     - A URL é delimitada no texto ORIGINAL, antes de decodificar (termina em espaço real, `<`, `>` ou no fim), e aplicada junto com as faixas das leituras: o número que atravessa a URL sai inteiro.
+     - O trecho original que gerou a sequência proibida, em qualquer leitura, sai inteiro, inclusive a parte codificada.
      - O número escrito do item de lista e o que o navegador escreve entram no texto como algarismos. Se algum deles completa o número, é mascarado junto e a lista perde a numeração.
      - A passada se repete até a saída ficar estável, porque partir uma lista muda o número que o navegador escreve nos itens seguintes.
      - O escape é conferido relendo o resultado.
-     - O item numerado sai da lista, para o número não voltar.
      - Nenhuma substituição parcial no markdown cru; só a troca atômica dos ids pessoais por apelido vem antes.
    - **Números:** a unidade é a sequência MÁXIMA de algarismos, com até 3 separadores entre um e o seguinte.
      - Separador é qualquer caractere que não seja letra, algarismo nem vírgula; cada sequência de espaços conta como um.
-     - A marca de HTML escrita como texto e a entidade são transparentes, e os algarismos de dentro delas não contam.
+     - A marca de HTML escrita como texto e a entidade são zona: dentro dela nada corta nem conta no limite, mas algarismo é algarismo (ajuste do Vitral); o rótulo usa os algarismos de fora quando eles já são 11.
      - 11 algarismos viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais `[número]`; o dígito verificador não importa.
      - O rótulo já trocado vale por algarismo: ligado a algarismo, vira `[número]`.
+   - **Pseudônimo:** `<cpf:...>` com qualquer miolo, ou `cpf:` seguido de 4 ou mais hexadecimais. Entre um hexadecimal e o seguinte cabem até 3 separadores, como na regra de números, e não pode haver letra ou algarismo logo depois.
    - **Fixtures:** as mesmas nos dois lados, em `data/seed/privacidade/retrato_publico_casos.json`.
 
 ## Consequências

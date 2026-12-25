@@ -547,3 +547,91 @@ def test_numero_e_pseudonimo_nao_saem_no_link_novo_nem_no_gravado_antigo(
     _sem_o_que_as_fixtures_escondem(lido.json())
     assert "[CPF]" in lido.json()["mensagens"][1]["conteudo"]
     assert "[CNPJ]" in lido.json()["mensagens"][1]["conteudo"]
+
+
+# ------------ rodada dirigida do #210 (Lince em d8f3ed3): o JSON exato nos dois GETs
+
+_PSEUDO_7B3E = "7b3e" * 16
+EXEMPLOS_DA_DIRIGIDA = [
+    ("Registro 529%C2%A0982%C2%A0247%C2%A025 no informe.", "Registro [CPF] no informe."),
+    ("Registro 529%E2%80%8B982%E2%80%8B247%E2%80%8B25 no informe.", "Registro [CPF] no informe."),
+    ("Consulte https://example.com/529%C2%A0982%C2%A0247%C2%A025 no recibo.",
+     "Consulte [link] no recibo."),
+    ("Consulte https://example.com/529%E2%80%8B982%E2%80%8B247%E2%80%8B25 no recibo.",
+     "Consulte [link] no recibo."),
+    (f"Titular c%E2%80%8Bpf:{_PSEUDO_7B3E} consta.", "Titular [CPF] consta."),
+    ("Registro 529%2E982%2E247%2525 no informe.", "Registro [CPF] no informe."),
+    ("Registro 529%25252E982%25252E247%25252D25 no informe.", "Registro [CPF] no informe."),
+    ("Registro 529.982.247%25 no informe.", "Registro [CPF] no informe."),
+    ("Consulte https://example.com/529%20982%20247%2025 no recibo.", "Consulte [link] no recibo."),
+]  # fmt: skip
+
+
+class _AgenteDosExemplos:
+    """Responde à pergunta "Exemplo N?" com o N-ésimo exemplo, também no texto da citação."""
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        numero = int(re.sub(r"\D", "", request.question))
+        texto = EXEMPLOS_DA_DIRIGIDA[numero][0]
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=texto,
+                claims=[
+                    ClaimOut(texto="ok", citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="Documento", texto=texto)],
+                confidence=0.9,
+                agent_version="teste",
+                route=["ferramenta"],
+            )
+        )
+
+
+def test_exemplos_da_rodada_dirigida_saem_exatos_no_get_novo_e_no_legado(
+    postgres_isolado: Settings,
+) -> None:
+    from tests.unit.test_oraculo_do_retrato import _revela, _textos
+
+    migrate.upgrade(postgres_isolado)
+    app = create_app(
+        postgres_isolado,
+        answer_agent=_AgenteDosExemplos(),
+        chat_memory=NoMemory(),
+        chat_audit=NoAudit(),
+    )
+    with TestClient(liberar_sessao(app)) as logado:
+        for numero, (markdown, esperado) in enumerate(EXEMPLOS_DA_DIRIGIDA):
+            conversa = logado.post("/v1/chat", json={"question": f"Exemplo {numero}?"}).headers[
+                "x-conversation-id"
+            ]
+            token = logado.post(f"/v1/conversas/{conversa}/compartilhar").json()["token"]
+            novo = _publico(app, logado, token)
+            legado_gravado = {
+                "titulo": markdown,
+                "mensagens": [
+                    {"papel": "user", "conteudo": markdown, "resumida": True,
+                     "criada_em": "2026-12-24T13:00:00+00:00", "citacoes": []},
+                    {"papel": "assistant", "conteudo": markdown, "resumida": False,
+                     "criada_em": "2026-12-24T13:00:01+00:00",
+                     "citacoes": [{"ref": REF, "label": "Documento", "texto": markdown,
+                                   "status": None}]},
+                ],
+            }  # fmt: skip
+            postgres_sql(
+                postgres_isolado,
+                "UPDATE compartilhamentos SET snapshot = CAST(:s AS jsonb) WHERE token = :t",
+                {"s": json.dumps(legado_gravado, ensure_ascii=False), "t": token},
+            )
+            legado = _publico(app, logado, token)
+
+            for publico in (novo, legado):
+                assert publico.status_code == 200
+                corpo = publico.json()
+                assert corpo["mensagens"][1]["conteudo"] == esperado, (markdown, corpo)
+                # Todo o conteúdo do JSON; as datas são do servidor (o ISO tem 12+ algarismos).
+                conteudo = {k: v for k, v in corpo.items() if k != "compartilhado_em"}
+                conteudo["mensagens"] = [
+                    {k: v for k, v in m.items() if k != "criada_em"} for m in corpo["mensagens"]
+                ]
+                for texto in _textos(conteudo):
+                    assert not _revela(texto), (markdown, texto)

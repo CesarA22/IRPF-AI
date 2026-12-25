@@ -41,7 +41,7 @@ from irpf_ai.api.blindagem import (
     Trilha,
     aplicar,
     blindar_simples,
-    faixas_nas_duas_formas,
+    mascarar_ate_estabilizar,
     por_bloco,
     trechos_numeros,
     trechos_pseudonimo,
@@ -481,7 +481,8 @@ NOME, TELEFONE = "[nome]", "[telefone]"
 
 # Marcadores que o próprio retrato escreve: a palavra dentro deles não é texto do usuário.
 _MARCADOR = re.compile(
-    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|pessoa-\d+)\]|<(?:cpf|cnpj)>", re.IGNORECASE
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|omitido|pessoa-\d+)\]|<(?:cpf|cnpj)>",
+    re.IGNORECASE,
 )
 _MARCADOR_DE_NOME = "[nome]"
 
@@ -674,14 +675,10 @@ def _faixas_do_texto_plano(texto: str, ecos: _Ecos, so_ecos: bool) -> tuple[Faix
 
 @lru_cache(maxsize=4096)
 def _texto_plano_mascarado(texto: str, ecos: _Ecos, *, so_ecos: bool) -> str:
-    """A máscara de um campo de texto plano: as faixas das duas formas (a original e a
-    decodificada) saem pela união, nos deslocamentos do texto (rodada dirigida do #210)."""
-    faixas = _faixas(ecos, so_ecos)
-    for _ in range(8):  # até ficar estável: o rótulo novo pode se ligar a algarismo ao lado
-        anterior, texto = texto, aplicar(texto, faixas_nas_duas_formas(texto, faixas))
-        if texto == anterior:
-            break
-    return texto
+    """A máscara de um campo de texto plano: as faixas de TODAS as leituras (a original, as
+    decodificadas e as intermediárias) saem pela união, nos deslocamentos do texto, até ficar
+    estável; sem estabilizar, o campo sai [omitido] (rodada dirigida do #210)."""
+    return mascarar_ate_estabilizar(texto, _faixas(ecos, so_ecos))
 
 
 def _faixas(ecos: _Ecos, so_ecos: bool) -> Callable[[str], list[Faixa]]:
