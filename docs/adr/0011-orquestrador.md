@@ -54,7 +54,9 @@
      - Durante o processamento, uma trava do Postgres por documento fica aberta numa transação própria. O documento travado não volta à fila, por mais lenta que seja a chamada.
      - A posse é conferida de novo antes do Classificador e antes da gravação dos fatos.
      - Se o processo morre, a trava cai na hora. Se a chamada pendura, o Postgres a derruba depois de 15 minutos sem uso.
-     - O custo é uma conexão por documento em processamento. São no máximo 4 ao mesmo tempo por processo; sem esse teto, uma rajada de chamadas ficaria com o pool inteiro (15) e nenhuma terminaria.
+     - Cada documento em processamento usa até duas conexões: a da posse, do começo ao fim, e a do trabalho (leituras, Classificador e marcação). Por isso são no máximo 4 posses ao mesmo tempo por processo, e nunca mais que a metade do pool (`POSTGRES_POOL_SIZE` + `POSTGRES_MAX_OVERFLOW`). Sem esse teto, uma rajada de chamadas ficaria com o pool inteiro só para as posses e nenhuma terminaria.
+     - Com uma conexão só no pool, a extração é recusada antes de reservar documento: `503 orquestracao_indisponivel` na rota, saída 2 no comando.
+     - Se a conexão não vier no prazo, o documento volta à fila (`devolvidos`). Falta de capacidade não é defeito do documento e não vira `erro`.
    - **Rodada do Verificador** (`Dossie.verificado_em`):
      - O motor lê a marca da última rodada antes dos fatos. `gravar` a confere e a troca com o nó do dossiê travado, na mesma transação dos apontamentos.
      - Se outra rodada gravou no meio, o relatório é velho e é recusado inteiro: ele encerraria o que a outra apontou e reabriria o que ela encerrou.

@@ -130,7 +130,7 @@ def _extrator(fila: Mapping[str, int], lote: Mapping[str, Any], retomados: int) 
         "retomados_nesta_chamada": retomados,
         "processados_nesta_chamada": int(lote.get("reservados", 0)),
         **{f"nesta_chamada_{k}": int(lote.get(k, 0))
-           for k in ("ok", "revisao", "divergencia_periodo", "erro", "perdidos")},
+           for k in ("ok", "revisao", "divergencia_periodo", "erro", "devolvidos", "perdidos")},
         "a_recuperar": len(lote.get("a_recuperar") or ()),
     }  # fmt: skip
     return Etapa(nome="extrator", estado=estado, contagem=contagem)
@@ -184,8 +184,9 @@ async def orquestrar(
     """Um passo da cadeia para o dossiê.
 
     Levanta `AmbienteRecusadoError` em production e `DossieInexistenteError` se ele não está no
-    Grafo 2, sem tocar na fila. `EvidenciaForaDoDossieError` e `RegraInvalidaError` do
-    Verificador sobem: a rodada anterior fica como estava, e o que o lote extraiu também."""
+    Grafo 2, sem tocar na fila, e `PoolInsuficienteError` sem reservar documento.
+    `EvidenciaForaDoDossieError` e `RegraInvalidaError` do Verificador sobem: a rodada anterior
+    fica como estava, e o que o lote extraiu também."""
     if ambiente == "production":
         raise AmbienteRecusadoError(ambiente)
     if not await graph.read(consultas.DOSSIE, {"dossie": dossie}, timeout_s=10.0):

@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from irpf_ai.db.engine import conexoes
 from irpf_ai.db.models import documento_paginas, documentos
 
 
@@ -225,6 +226,16 @@ class ReservaPerdidaError(RuntimeError):
     """O documento já é de outra tentativa (ou saiu da fila): esta não grava nem marca nada."""
 
 
+class PoolInsuficienteError(RuntimeError):
+    """O pool não comporta uma posse e mais uma conexão para o trabalho dentro dela."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "a extração precisa de ao menos 2 conexões com o Postgres "
+            "(POSTGRES_POOL_SIZE + POSTGRES_MAX_OVERFLOW)"
+        )
+
+
 async def reservar_pendentes(
     engine: AsyncEngine, limite: int = 20, *, dossie: str | None = None
 ) -> list[Reserva]:
@@ -232,7 +243,9 @@ async def reservar_pendentes(
     Com `dossie`, só os desse dossiê (a orquestração por dossiê, #169).
 
     FOR UPDATE SKIP LOCKED: dois extratores ao mesmo tempo nunca reservam o mesmo documento.
+    Levanta `PoolInsuficienteError`, sem reservar nada, se o pool não comporta a `posse`.
     """
+    _teto_de_posses(engine)
     async with engine.begin() as conn:
         filtro = documentos.c.extracao_status == "pendente"
         if dossie is not None:
@@ -259,16 +272,25 @@ async def reservar_pendentes(
         ]
 
 
-# A posse segura uma conexão enquanto o documento é processado. Sem teto por engine, uma rajada de
-# chamadas ficaria com o pool inteiro (5 + 10) e nenhuma terminaria.
+# Cada documento em processamento usa até duas conexões: a da posse, do começo ao fim, e a do
+# trabalho (leituras, Classificador e marcação). Sem teto por engine, uma rajada de chamadas
+# ficaria com o pool inteiro só para as posses e nenhuma terminaria.
 POSSES_SIMULTANEAS = 4
 # Uma chamada pendurada (ou uma máquina que caiu sem fechar a conexão) solta a trava neste prazo.
 POSSE_OCIOSA_S = 15 * 60
 _vagas: WeakKeyDictionary[AsyncEngine, asyncio.Semaphore] = WeakKeyDictionary()
 
 
+def _teto_de_posses(engine: AsyncEngine) -> int:
+    """No máximo metade do pool: assim o trabalho de cada posse sempre tem a sua conexão."""
+    teto = min(POSSES_SIMULTANEAS, conexoes(engine) // 2)
+    if teto == 0:
+        raise PoolInsuficienteError
+    return teto
+
+
 def _vaga(engine: AsyncEngine) -> asyncio.Semaphore:
-    return _vagas.setdefault(engine, asyncio.Semaphore(POSSES_SIMULTANEAS))
+    return _vagas.setdefault(engine, asyncio.Semaphore(_teto_de_posses(engine)))
 
 
 def _trava(documento_id: str) -> ColumnElement[bool]:
@@ -362,7 +384,9 @@ async def marcar_extracao(
 ) -> bool:
     """Grava o estado da extração (`pendente` devolve o documento à fila). False se não existe.
     Com `reserva`, só marca se o documento ainda é dessa tentativa."""
-    alvo = documentos.c.id == documento_id if reserva is None else _da_tentativa(reserva)
+    alvo = documentos.c.id == documento_id
+    if reserva is not None:
+        alvo = and_(alvo, _da_tentativa(reserva))
     async with engine.begin() as conn:
         resultado = await conn.execute(
             update(documentos)

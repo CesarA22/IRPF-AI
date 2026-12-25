@@ -26,6 +26,7 @@ from irpf_ai.checks.verificador import apontamentos, motor
 from irpf_ai.checks.verificador.motor import DossieInexistenteError
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
+from irpf_ai.db.documentos import PoolInsuficienteError
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines.extrator_processar import executor_local
 
@@ -71,7 +72,8 @@ class OrquestracaoIn(BaseModel):
         },
         503: {
             "model": ErrorResponse,
-            "description": "orquestracao_indisponivel: a cadeia não roda em production.",
+            "description": "orquestracao_indisponivel: a cadeia não roda em production, nem com "
+            "uma conexão só no pool do Postgres.",
         },
     },
 )
@@ -94,6 +96,12 @@ async def orquestrar(
     except execucao.AmbienteRecusadoError as exc:
         raise ApiError(
             503, "orquestracao_indisponivel", "A execução encadeada não roda neste ambiente."
+        ) from exc
+    except PoolInsuficienteError as exc:
+        raise ApiError(
+            503,
+            "orquestracao_indisponivel",
+            "A execução encadeada precisa de ao menos 2 conexões com o Postgres.",
         ) from exc
     except DossieInexistenteError as exc:
         raise ApiError(404, "dossie_nao_encontrado", "Dossiê não encontrado no Grafo 2.") from exc

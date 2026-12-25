@@ -29,6 +29,20 @@ def test_recusa_ambiente_diferente_do_container(monkeypatch: pytest.MonkeyPatch)
     assert chamado == []
 
 
+def test_recusa_pool_sem_conexao_para_o_trabalho(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(_env_file=None, **{**TEST_ENV, "app_env": "development"})  # type: ignore[arg-type]
+    monkeypatch.setattr("irpf_ai.core.config.get_settings", lambda: settings)
+
+    async def rodar(*_: Any) -> dict[str, Any]:
+        raise documentos.PoolInsuficienteError
+
+    monkeypatch.setattr(extrator_processar, "rodar", rodar)
+    assert extrator_processar.main(["--env", "development"]) == 2
+    assert "POSTGRES_POOL_SIZE" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "argv", [["--env", "production"], ["--env", "development", "--limite", "0"]]
 )

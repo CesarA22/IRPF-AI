@@ -120,7 +120,7 @@ def _processar(settings: Settings) -> dict[str, Any]:
 
 def _resumo(**contagens: int) -> dict[str, Any]:
     base: dict[str, Any] = {"reservados": 0, "ok": 0, "revisao": 0, "divergencia_periodo": 0,
-                            "erro": 0, "perdidos": 0, "a_recuperar": []}  # fmt: skip
+                            "erro": 0, "devolvidos": 0, "perdidos": 0, "a_recuperar": []}  # fmt: skip
     return {**base, **contagens}
 
 

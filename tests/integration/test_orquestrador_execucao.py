@@ -357,6 +357,19 @@ def test_rajada_de_chamadas_nao_esgota_as_conexoes_da_api(
     assert [r["completa"] for r in respostas] == [True] * len(dossies)
 
 
+def test_duas_chamadas_com_so_duas_conexoes_terminam_sem_erro(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    """O menor pool aceito: uma conexão para a posse e uma para todo o resto da api."""
+    _com_informes(settings, driver, dossie)
+    pequeno = settings.model_copy(update={"postgres_pool_size": 2, "postgres_max_overflow": 0})
+    app = liberar_sessao(create_app(pequeno, chat_memory=NoMemory(), chat_audit=NoAudit()))
+    with TestClient(app) as api, ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: _chamar(api, dossie), range(2)))
+        assert _fila(settings, dossie) == {"concluida": 2}
+        assert _chamar(api, dossie)["completa"]
+
+
 def test_rodada_antiga_nao_encerra_o_apontamento_da_nova(
     api: TestClient, settings: Settings, driver: Driver, dossie: str,
     monkeypatch: pytest.MonkeyPatch,

@@ -15,6 +15,7 @@ from irpf_ai.api.deps import get_graph
 from irpf_ai.api.routers import orquestrador as rotas
 from irpf_ai.checks.verificador.motor import DossieInexistenteError, RegraInvalidaError
 from irpf_ai.core.config import Settings
+from irpf_ai.db.documentos import PoolInsuficienteError
 from tests.conftest import liberar_sessao
 
 ITEM = checklist.ItemChecklist(
@@ -71,6 +72,8 @@ def chamadas(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         feitas.append({"dossie": dossie, "limite": kw["limite"], "ambiente": kw["ambiente"]})
         if dossie == "SINT-CT-REGRA":
             raise RegraInvalidaError("V01")
+        if dossie == "SINT-CT-POOL":
+            raise PoolInsuficienteError
         if dossie != "SINT-CT-001":
             raise DossieInexistenteError(dossie)
         return execucao.Orquestracao(
@@ -134,6 +137,13 @@ def test_orquestracao_em_production_e_503_sem_tocar_nos_bancos(settings: Setting
     with TestClient(app) as c:
         r = c.post("/v1/dossies/SINT-CT-001/orquestracao", json={})
     assert (r.status_code, r.json()["error"]["code"]) == (503, "orquestracao_indisponivel")
+
+
+def test_orquestracao_com_uma_conexao_so_no_pool_e_503(cliente_orq: TestClient) -> None:
+    r = cliente_orq.post("/v1/dossies/SINT-CT-POOL/orquestracao", json={})
+    erro = r.json()["error"]
+    assert (r.status_code, erro["code"]) == (503, "orquestracao_indisponivel")
+    assert "2 conexões" in erro["message"]  # quem opera sabe o que ajustar
 
 
 def test_orquestracao_com_regra_fora_do_contrato_nao_diz_que_nada_foi_gravado(

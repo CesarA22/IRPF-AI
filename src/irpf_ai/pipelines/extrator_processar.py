@@ -20,6 +20,7 @@ tem as dependências principais (o CLI importa as de desenvolvimento). Por docum
 
 Do passo 1 ao 5 o documento fica na posse desta tentativa (``documentos.posse``), conferida de
 novo antes do gancho e antes do plano. Quem a perdeu não grava nem marca nada (``perdidos``).
+Falta de conexão com o Postgres não é defeito do documento: ele volta à fila (``devolvidos``).
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEn
 from irpf_ai.agents.extrator.saldos import ITENS_DO_BENEFICIARIO, ItemDoDossie, itens_de
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
-from irpf_ai.db.engine import create_db_engine
+from irpf_ai.db.engine import SemConexaoError, create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.membros import DossieAmbiguoError, Membros, membros_do_dossie
 
@@ -145,8 +146,9 @@ async def processar_um(
     executar_plano: ExecutarPlano,
     classificar: Classificar | None = None,
 ) -> str:
-    """``ok``, ``revisao``, ``divergencia_periodo``, ``erro``, ``a_recuperar`` (nem o ``erro``
-    foi gravado: o documento ficou ``em_andamento``) ou ``perdido`` (já é de outra tentativa)."""
+    """``ok``, ``revisao``, ``divergencia_periodo``, ``erro``, ``devolvido`` (faltou conexão com
+    o Postgres: o documento voltou à fila), ``a_recuperar`` (a marcação falhou: ele ficou
+    ``em_andamento``) ou ``perdido`` (já é de outra tentativa)."""
     try:
         async with documentos.posse(engine, reserva) as conferir_posse:
             resultado = await _extrair_e_gravar(engine, graph, reserva.id, conferir_posse,
@@ -155,6 +157,9 @@ async def processar_um(
             return await _marcar(engine, reserva, "concluida", resultado)
     except documentos.ReservaPerdidaError:
         return "perdido"
+    except SemConexaoError:  # falta de capacidade, e não defeito do documento
+        log.warning("extracao_sem_conexao", documento_id=reserva.id)
+        return await _marcar(engine, reserva, "pendente", "devolvido")
     except Exception as erro:  # um documento com problema não derruba o lote
         log.error("extracao_falhou", documento_id=reserva.id, erro=type(erro).__name__)
         return await _marcar(engine, reserva, "erro", "erro")
@@ -187,6 +192,7 @@ async def processar(
     resumo: dict[str, Any] = {
         "reservados": len(reservas),
         **{k: contagem.get(k, 0) for k in ("ok", "revisao", "divergencia_periodo", "erro")},
+        "devolvidos": contagem.get("devolvido", 0),
         "perdidos": contagem.get("perdido", 0),
         "a_recuperar": a_recuperar,
     }
@@ -241,7 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             f"recusado: APP_ENV é {settings.app_env!r}, rode no container de {args.env}\n"
         )
         return 2
-    resumo = asyncio.run(rodar(settings, args.limite))
+    try:
+        resumo = asyncio.run(rodar(settings, args.limite))
+    except documentos.PoolInsuficienteError as erro:
+        sys.stderr.write(f"recusado: {erro}\n")
+        return 2
     sys.stdout.write(json.dumps({"env": args.env, **resumo}, ensure_ascii=False) + "\n")
     return 0
 
