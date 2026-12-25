@@ -335,8 +335,9 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
   return (
     <div ref={raiz} className="flex flex-col gap-4">
       {conteudo}
-      {/* Sempre na tela, para o leitor de tela anunciar o que entra nele. */}
-      <p role="status" className="text-sm text-fg-muted empty:hidden">
+      {/* Sempre na tela, para o leitor de tela anunciar o que entra nele. Vazio, sai só da vista:
+          `display: none` o tiraria também da árvore de acessibilidade. */}
+      <p role="status" className="text-sm text-fg-muted empty:sr-only">
         {aviso}
       </p>
     </div>

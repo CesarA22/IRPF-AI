@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { entrar, violacoes } from "./apoio.ts";
+import { entrar, ouvirAnuncios, violacoes } from "./apoio.ts";
 
 // As perguntas daqui criam conversas no mock, que é o mesmo para todos os testes. Por isso nenhuma
 // fala de "imóvel" nem de "tipos de ativo": são os títulos que os testes da lista procuram.
@@ -10,6 +10,11 @@ const QUARTA = "E em quantas jurisdições?";
 const RASCUNHO = "E quais deles têm conta em corretora?";
 const QUINTA = "Quais dossiês têm dependentes?";
 const SEXTA = "E quais têm pensão alimentícia?";
+const SETIMA = "Quais dossiês receberam herança?";
+const OITAVA = "E quais têm inventário aberto?";
+const NONA = "Quais dossiês têm consórcio em andamento?";
+const DECIMA = "Quais dossiês têm veículo financiado?";
+const FORA_DO_AR = "Quais dossiês têm pendência? #llm_indisponivel";
 
 /**
  * Segura o `POST /v1/chat` no navegador até o teste soltar: parar deixa de depender de quanto o
@@ -29,6 +34,37 @@ async function segurarOChat(page: Page): Promise<() => Promise<void>> {
   };
 }
 
+/**
+ * Envia a primeira pergunta e segura no navegador a ida para a conversa que ela cria, para a pessoa
+ * escolher outro lugar no meio dela. Devolve o link da conversa na lista e a função que solta a ida.
+ */
+async function enviarESegurarAIda(page: Page, pergunta: string) {
+  let caminho = "";
+  let soltar = (): void => undefined;
+  const porta = new Promise<void>((resolver) => (soltar = resolver));
+  await page.route(
+    (url) => url.pathname === caminho,
+    async (rota) => {
+      await porta;
+      // A navegação que a pessoa trocou por outra não tem mais para onde seguir.
+      await rota.continue().catch(() => undefined);
+    },
+  );
+  // O id da conversa nasce no navegador e vai com a pergunta.
+  const enviada = page
+    .waitForRequest((pedido) => pedido.method() === "POST" && pedido.url().endsWith("/api/v1/chat"))
+    .then((pedido) => {
+      caminho = `/conversas/${(pedido.postDataJSON() as { conversation_id: string }).conversation_id}`;
+    });
+  const campo = page.getByRole("textbox", { name: "Pergunta" });
+  await campo.fill(pergunta);
+  await campo.press("Enter");
+  await enviada;
+  const naLista = page.getByRole("navigation", { name: "Conversas" }).locator(`a[href="${caminho}"]`);
+  await expect(naLista).toBeVisible();
+  return { naLista, soltar };
+}
+
 test.describe("envio da pergunta", () => {
   test.beforeEach(async ({ page }) => {
     await entrar(page);
@@ -42,12 +78,13 @@ test.describe("envio da pergunta", () => {
     const conversa = page.getByRole("main");
     const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
 
+    const ouvidos = await ouvirAnuncios(page);
     // O chat fica preso enquanto o teste olha o andamento: sem isso, em máquina carregada a
     // resposta chega antes da conferência.
     let soltar = await segurarOChat(page);
     await campo.fill(PRIMEIRA);
     await campo.press("Enter");
-    await expect(andamento).not.toBeEmpty();
+    await expect(andamento).toHaveText("Enviando a pergunta");
     await soltar();
 
     // A conversa nasce com endereço próprio, com a pergunta nela.
@@ -75,11 +112,12 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(SEGUNDA)).toBeVisible();
     // Enquanto a resposta não chega, o botão é o de parar, e a conversa mostra o andamento.
     await expect(page.getByRole("button", { name: "Parar resposta" })).toBeVisible();
-    await expect(andamento).not.toBeEmpty();
+    await expect(andamento).toHaveText("Enviando a pergunta");
     await expect(respostas).toHaveCount(1);
     await soltar();
     await expect(respostas).toHaveCount(2);
     await expect(andamento).toBeEmpty();
+    expect(await ouvidos()).toEqual(["Resposta recebida.", "Resposta recebida."]);
     // O botão volta a ser o de enviar, desabilitado, e o foco de quem clicou nele vai para o campo.
     await expect(enviar).toBeDisabled();
     await expect(campo).toBeFocused();
@@ -89,6 +127,8 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(PRIMEIRA)).toBeVisible();
     await expect(conversa.getByText(SEGUNDA)).toBeVisible();
     await expect(respostas).toHaveCount(2);
+    // Nada chegou agora: a região continua vazia.
+    await ouvirAnuncios(page);
   });
 
   test("parar interrompe o envio e a resposta, e tentar de novo responde no mesmo lugar", async ({
@@ -100,7 +140,9 @@ test.describe("envio da pergunta", () => {
     const parar = page.getByRole("button", { name: "Parar resposta" });
     const enviar = page.getByRole("button", { name: "Enviar pergunta" });
     const tentar = conversa.getByRole("button", { name: "Tentar de novo" });
-    const interrompido = page.getByText("O envio foi interrompido. A pergunta continua aqui.");
+    const INTERROMPIDO = "O envio foi interrompido. A pergunta continua aqui.";
+    const interrompido = conversa.getByText(INTERROMPIDO);
+    const ouvidos = await ouvirAnuncios(page);
     // Quatro interrupções, duas respostas inteiras e duas varreduras de acessibilidade no mesmo fluxo.
     test.slow();
     // Cada pergunta que sai do navegador, inclusive a que é cancelada antes de chegar ao mock.
@@ -177,45 +219,121 @@ test.describe("envio da pergunta", () => {
     // Só a nova tentativa saiu: o rascunho segue no campo, à espera de quem o escreveu.
     await expect(campo).toHaveValue(RASCUNHO);
     expect(envios).toBe(6);
+    // Cada desfecho foi anunciado uma vez, na mesma região, da tela inicial à conversa.
+    expect(await ouvidos()).toEqual([
+      INTERROMPIDO,
+      INTERROMPIDO,
+      INTERROMPIDO,
+      "Resposta recebida.",
+      "Você interrompeu esta resposta.",
+      "Resposta recebida.",
+    ]);
   });
 
-  test("resposta que chega inteira antes de a conversa montar: o foco continua no campo", async ({
+  // A API de verdade costuma responder em menos de um segundo. Aqui a resposta inteira chega junto com
+  // os cabeçalhos: quando a página da conversa monta, o turno já terminou.
+  const responderDeUmaVez = (page: Page) =>
+    page.route("**/api/v1/chat", async (rota) => {
+      const inteira = await rota.fetch();
+      await rota.fulfill({ response: inteira });
+    });
+
+  test("resposta que termina antes de a conversa montar: é anunciada, e o foco continua no campo", async ({
     page,
   }) => {
     const campo = page.getByRole("textbox", { name: "Pergunta" });
     const conversa = page.getByRole("main");
     const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
-    // A API de verdade costuma responder em menos de um segundo. Aqui a resposta inteira chega
-    // junto com os cabeçalhos: quando a página da conversa monta, o turno já terminou.
-    await page.route("**/api/v1/chat", async (rota) => {
-      const inteira = await rota.fetch();
-      await rota.fulfill({ response: inteira });
-    });
+    await responderDeUmaVez(page);
+    const ouvidos = await ouvirAnuncios(page);
 
     await campo.fill(QUINTA);
     await campo.press("Enter");
     await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
     await expect(respostas).toHaveCount(1);
     await expect(campo).toBeFocused();
+    expect(await ouvidos()).toEqual(["Resposta recebida."]);
 
     // A pergunta seguinte, da própria conversa, também devolve o foco a quem escreve.
     await campo.fill(SEXTA);
     await campo.press("Enter");
     await expect(respostas).toHaveCount(2);
     await expect(campo).toBeFocused();
+    expect(await ouvidos()).toEqual(["Resposta recebida.", "Resposta recebida."]);
   });
 
-  test("com o serviço de IA fora do ar, a pergunta fica na conversa com o motivo", async ({ page }) => {
+  test("quem vai para outra conversa no meio da ida não ouve o desfecho antigo ao abrir a primeira pela lista", async ({
+    page,
+  }) => {
     const campo = page.getByRole("textbox", { name: "Pergunta" });
-    await campo.fill("Quais dossiês têm pendência? #llm_indisponivel");
-    await campo.press("Enter");
-
-    await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
     const conversa = page.getByRole("main");
-    await expect(conversa.getByText(/O serviço de IA está indisponível no momento\./)).toBeVisible();
-    await expect(conversa.getByRole("article")).toHaveCount(0);
-    await expect(page.getByRole("status", { name: "Andamento da resposta" })).toBeEmpty();
+    const outra = page.getByRole("link", { name: "Cálculo do imposto devido" });
+    await responderDeUmaVez(page);
+    const ouvidos = await ouvirAnuncios(page);
+    const { naLista, soltar } = await enviarESegurarAIda(page, SETIMA);
+    await outra.click();
+    soltar();
+    await expect(page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" })).toBeVisible();
+
+    await naLista.click();
+    await expect(conversa.getByText(SETIMA)).toBeVisible();
+    await expect(naLista).toBeFocused();
+    // O primeiro anúncio é o da pergunta seguinte: ao abrir a conversa, não houve nenhum.
+    await campo.fill(OITAVA);
+    await campo.press("Enter");
+    await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(2);
+    await expect.poll(ouvidos).toEqual(["Resposta recebida."]);
   });
+
+  test("quem pede 'Nova conversa' no meio da ida recomeça em branco, e a pergunta fica na conversa dela", async ({
+    page,
+  }) => {
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    const conversa = page.getByRole("main");
+    const { naLista, soltar } = await enviarESegurarAIda(page, NONA);
+    await page.getByRole("link", { name: "Nova conversa Ctrl Shift O" }).click();
+    await expect(campo).toHaveValue("");
+    await expect(campo).toBeFocused();
+    soltar();
+
+    // A pergunta seguinte abre outra conversa, e a primeira está inteira na dela.
+    await campo.fill(DECIMA);
+    await campo.press("Enter");
+    await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+    await expect(conversa.getByText(DECIMA)).toBeVisible();
+    await naLista.click();
+    await expect(conversa.getByText(NONA)).toBeVisible();
+    await expect(conversa.getByText(DECIMA)).toHaveCount(0);
+    await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(1);
+  });
+
+  for (const [quando, preparar] of [
+    ["depois de a conversa montar", async () => undefined],
+    ["antes de a conversa montar", responderDeUmaVez],
+  ] as const) {
+    test(`serviço de IA fora do ar, falha ${quando}: a pergunta fica com o motivo, e ele é anunciado`, async ({
+      page,
+    }) => {
+      const campo = page.getByRole("textbox", { name: "Pergunta" });
+      const conversa = page.getByRole("main");
+      await preparar(page);
+      const ouvidos = await ouvirAnuncios(page);
+      await campo.fill(FORA_DO_AR);
+      await campo.press("Enter");
+
+      await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+      const motivo = conversa.getByText(/O serviço de IA está indisponível no momento\./);
+      await expect(motivo).toBeVisible();
+      await expect(conversa.getByRole("article")).toHaveCount(0);
+      await expect(page.getByRole("status", { name: "Andamento da resposta" })).toBeEmpty();
+      expect(await ouvidos()).toEqual([await motivo.textContent()]);
+
+      // Quem volta à conversa encontra o motivo nela, e não o ouve de novo.
+      await page.reload();
+      await expect(motivo).toBeVisible();
+      await ouvirAnuncios(page);
+    });
+  }
 });
 
 test.describe("campo da pergunta", () => {

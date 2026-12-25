@@ -8,13 +8,7 @@ import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { cx } from "@/lib/cx";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
-import {
-  MOTIVO_DA_ABSTENCAO,
-  formatarConfianca,
-  mensagemDaInterrupcao,
-  mensagemDoErro,
-  nivelDeConfianca,
-} from "./rotulos";
+import { MOTIVO_DA_ABSTENCAO, formatarConfianca, motivoSemResposta, nivelDeConfianca } from "./rotulos";
 import { TabelaDeDados } from "./tabela-de-dados";
 import { TextoComCodigos } from "./texto-com-codigos";
 
@@ -27,7 +21,7 @@ interface PropsDaPergunta {
 }
 
 export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaPergunta) {
-  const semResposta = mensagem.estado === "erro" || mensagem.estado === "interrompida";
+  const semResposta = motivoSemResposta(mensagem, motivo);
   // Parar é uma escolha da pessoa, e não um defeito: o aviso não leva a cor nem o ícone de erro.
   const escolha = mensagem.estado === "interrompida" && motivo === "usuario";
   return (
@@ -38,14 +32,9 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
       </p>
       {semResposta ? (
         <div className="flex max-w-[85%] flex-col items-end gap-2">
-          <p
-            role="status"
-            className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}
-          >
+          <p className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}>
             {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
-            {mensagem.estado === "erro"
-              ? mensagemDoErro(mensagem.erro_codigo)
-              : mensagemDaInterrupcao(motivo)}
+            {semResposta}
           </p>
           {aoTentarDeNovo ? (
             <Botao tamanho="sm" onClick={aoTentarDeNovo}>

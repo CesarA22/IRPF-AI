@@ -74,6 +74,15 @@ describe("Composer", () => {
       expect(aoEnviar).not.toHaveBeenCalled();
     });
 
+    it("o aviso da tela sai da vista, mas continua montado: a região dele não pode ir e voltar", async () => {
+      renderizar(<ComEstado aoEnviar={vi.fn()} aviso={<p role="status" aria-label="Andamento" />} />);
+      const regiao = screen.getByRole("status", { name: "Andamento" });
+      await userEvent.click(screen.getByLabelText("Pergunta"));
+      await userEvent.paste("a".repeat(2_001));
+      expect(screen.getByRole("status", { name: "Andamento" })).toBe(regiao);
+      expect(regiao.parentElement).toHaveClass("sr-only");
+    });
+
     it("cortar o texto libera o envio", async () => {
       const { aoEnviar, campo } = await colar("a".repeat(2_001));
       await userEvent.type(campo, "{Backspace}");

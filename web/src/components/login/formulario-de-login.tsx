@@ -60,7 +60,7 @@ export function FormularioDeLogin() {
           />
           <Campo rotulo="Senha" name="senha" type="password" autoComplete="current-password" required />
           <div className="flex flex-col gap-3 pt-2">
-            <p role="alert" className="text-sm text-danger empty:hidden">
+            <p role="alert" className="text-sm text-danger empty:sr-only">
               {entrar.isError ? mensagemDoErro(entrar.error) : null}
             </p>
             <Botao variante="primario" tamanho="lg" type="submit" disabled={!hidratado || entrar.isPending}>

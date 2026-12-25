@@ -4,6 +4,7 @@ import { Tooltip } from "radix-ui";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO } from "../../../mocks/dados.ts";
+import { ProvedorDeAnuncios } from "@/components/shell/anuncios";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { ProvedorDoChat } from "@/lib/chat/provedor";
 import { AGORA } from "@/test/servidor";
@@ -19,7 +20,9 @@ function noServidor(id: string): string {
       <Tooltip.Provider>
         <ProvedorDoChat>
           <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
-            <TelaConversa id={id} inicial={conversa} />
+            <ProvedorDeAnuncios>
+              <TelaConversa id={id} inicial={conversa} />
+            </ProvedorDeAnuncios>
           </ContextoDoShell>
         </ProvedorDoChat>
       </Tooltip.Provider>

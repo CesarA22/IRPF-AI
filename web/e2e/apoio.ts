@@ -81,3 +81,22 @@ export function conferirCabecalhos(
   expect(cabecalhos["permissions-policy"]).toContain("camera=()");
   expect(cabecalhos["x-robots-tag"]).toBe("noindex, nofollow");
 }
+
+/**
+ * O que o leitor de tela ouve daqui em diante, na ordem. A região dos avisos tem de já estar na árvore
+ * de acessibilidade, vazia: com `display: none` ela só entraria junto com o texto, e o jsdom não vê
+ * isso. Quem escuta é este mesmo nó: se a tela seguinte trouxesse outro, nada seria ouvido.
+ */
+export async function ouvirAnuncios(page: Page): Promise<() => Promise<string[]>> {
+  const regiao = page.getByRole("status").and(page.locator("[aria-live]"));
+  await expect(regiao).toBeEmpty();
+  const ouvidos = await regiao.evaluateHandle((no) => {
+    const textos: string[] = [];
+    new MutationObserver((mudancas) => {
+      for (const { addedNodes } of mudancas)
+        for (const novo of addedNodes) textos.push(novo.textContent ?? "");
+    }).observe(no, { childList: true, subtree: true });
+    return textos;
+  });
+  return () => ouvidos.jsonValue();
+}

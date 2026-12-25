@@ -3,22 +3,22 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
+import { conversaDeExemplo, ID_ABSTENCAO, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
-import { renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
 import { TelaConversa } from "./tela-conversa";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-const noShell = (elemento: ReactElement) =>
-  renderizar(
-    <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
-      {elemento}
-    </ContextoDoShell>,
-  );
+const comShell = (elemento: ReactElement) => (
+  <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+    {elemento}
+  </ContextoDoShell>
+);
+const noShell = (elemento: ReactElement) => renderizar(comShell(elemento));
 
 const painel = () => screen.getByRole("complementary", { name: "Fontes da resposta", hidden: true });
 
@@ -92,11 +92,11 @@ describe("TelaConversa", () => {
 
   it("mostra a pergunta que ficou sem resposta, sem botão de fontes", async () => {
     noShell(<TelaConversa id={ID_ERRO} />);
-    expect(await screen.findByText(/O serviço de IA está indisponível no momento\./)).toHaveAttribute(
-      "role",
-      "status",
-    );
+    const ouvidos = ouvirAnuncios();
+    expect(await screen.findByText(/O serviço de IA está indisponível no momento\./)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Fontes" })).not.toBeInTheDocument();
+    // Já estava na conversa: é lido com o resto dela, e não anunciado.
+    expect(ouvidos).toEqual([]);
   });
 
   it("explica quando a conversa não existe", async () => {
@@ -202,9 +202,68 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
     }, COM_FOLGA);
 
     await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
-    expect(andamento()).toBeEmptyDOMElement();
     // A pergunta aparece uma vez só.
     expect(screen.getAllByText(SEGUNDA)).toHaveLength(1);
+  });
+
+  it("diz ao leitor de tela que cada resposta chegou, uma vez por resposta", async () => {
+    const soltar = await aberta();
+    const ouvidos = ouvirAnuncios();
+    soltar();
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    expect(ouvidos).toEqual(["Resposta recebida."]);
+
+    await teclado.type(campo(), "E os imóveis?{Enter}");
+    await waitFor(() => expect(respostas()).toHaveLength(3), COM_FOLGA);
+    expect(ouvidos).toEqual(["Resposta recebida.", "Resposta recebida."]);
+  });
+
+  it("diz ao leitor de tela por que a resposta não chegou, e de novo se a nova tentativa também falha", async () => {
+    const soltar = await aberta();
+    const ouvidos = ouvirAnuncios();
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+    await teclado.type(campo(), "{Escape}");
+    await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA);
+    expect(ouvidos).toEqual(["Você interrompeu esta resposta."]);
+
+    await teclado.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await teclado.type(campo(), "{Escape}");
+    await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA);
+    expect(ouvidos).toEqual(["Você interrompeu esta resposta.", "Você interrompeu esta resposta."]);
+    soltar();
+  });
+
+  it("quem sai da conversa e volta com a pergunta em andamento ouve o desfecho", async () => {
+    servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+    const soltar = segurarOChat();
+    const { rerender } = noShell(<TelaConversa key={ID_DEMO} id={ID_DEMO} />);
+    await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+    const ouvidos = ouvirAnuncios();
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+
+    rerender(comShell(<TelaConversa key={ID_ERRO} id={ID_ERRO} />));
+    await screen.findByText(/O serviço de IA está indisponível no momento\./);
+    rerender(comShell(<TelaConversa key={ID_DEMO} id={ID_DEMO} />));
+    expect(ouvidos).toEqual([]);
+    soltar();
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    expect(ouvidos).toEqual(["Resposta recebida."]);
+  });
+
+  it("a pergunta que a pessoa parou continua com o mesmo aviso depois de ela enviar outra", async () => {
+    const soltar = await aberta();
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+    await teclado.type(campo(), "{Escape}");
+    await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA);
+
+    const ouvidos = ouvirAnuncios();
+    soltar();
+    await teclado.type(campo(), "E os imóveis?{Enter}");
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    expect(screen.getByText("Você interrompeu esta resposta.", NA_TELA)).not.toHaveClass("text-danger");
+    // Só o que é da pergunta nova é anunciado.
+    expect(ouvidos).toEqual(["Resposta recebida."]);
   });
 
   it("pergunta com CPF: aparece com [CPF] na hora, e a releitura não muda nada na tela", async () => {
@@ -287,7 +346,7 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       await teclado.type(campo(), `${SEGUNDA}{Enter}`);
       await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
 
-      const aviso = await screen.findByText("Você interrompeu esta resposta.", undefined, COM_FOLGA);
+      const aviso = await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA);
       expect(aviso).not.toHaveClass("text-danger");
       expect(andamento()).toBeEmptyDOMElement();
       expect(botao()).toBeInTheDocument();
@@ -295,7 +354,7 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
 
       soltar();
       await teclado.click(tentar());
-      expect(screen.queryByText("Você interrompeu esta resposta.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Você interrompeu esta resposta.", NA_TELA)).not.toBeInTheDocument();
       // O botão some com a nova tentativa: o foco não se perde, vai para o campo.
       expect(campo()).toHaveFocus();
       await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
@@ -308,7 +367,7 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       await teclado.type(campo(), `${SEGUNDA}{Enter}`);
       await teclado.type(campo(), "{Escape}");
       expect(
-        await screen.findByText("Você interrompeu esta resposta.", undefined, COM_FOLGA),
+        await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA),
       ).toBeInTheDocument();
     });
 
@@ -345,22 +404,27 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
     });
   });
 
-  describe("o foco ao abrir a conversa", () => {
-    /** Como a tela inicial faz ao ir para a conversa que acabou de criar. */
-    function VindoDeUmEnvio({ id }: { id: string }) {
+  describe("ao abrir a conversa: o foco e o anúncio", () => {
+    const turnoDe = (id: string) => conversaDeExemplo(id, AGORA)!.mensagens[0]!.turno_id;
+
+    /**
+     * Como a tela inicial faz ao ir para a conversa que acabou de criar. Com `desvio`, a pessoa
+     * escolhe outra conversa no meio da ida, e é essa que abre primeiro.
+     */
+    function VindoDeUmEnvio({ id, desvio = id }: { id: string; desvio?: string }) {
       const chegada = useChegada();
       const [anotado, setAnotado] = useState(false);
       const [visita, setVisita] = useState(0);
       useEffect(() => {
-        chegada.anotar(id);
+        chegada.anotar(id, turnoDe(id));
         setAnotado(true);
       }, [chegada, id]);
       return (
         <>
           <button type="button" onClick={() => setVisita((n) => n + 1)}>
-            Abrir de novo
+            Abrir pela lista
           </button>
-          {anotado ? <TelaConversa key={visita} id={id} /> : null}
+          {anotado ? <TelaConversa key={visita} id={visita === 0 ? desvio : id} /> : null}
         </>
       );
     }
@@ -371,20 +435,68 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       expect(campo()).toHaveFocus();
     });
 
-    it("quem abre a conversa pela lista não tem o foco levado ao campo", async () => {
-      noShell(<TelaConversa id={ID_DEMO} />);
+    it("resposta que terminou antes de a conversa montar: é anunciada numa região que já existia", async () => {
+      noShell(<VindoDeUmEnvio id={ID_DEMO} />);
+      const regiao = regiaoDeAnuncios();
+      const ouvidos = ouvirAnuncios();
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
-      expect(campo()).not.toHaveFocus();
+      await waitFor(() => expect(ouvidos).toEqual(["Resposta recebida."]));
+      expect(regiaoDeAnuncios()).toBe(regiao);
     });
 
-    it("a chegada vale uma vez: abrir a mesma conversa de novo não leva o foco", async () => {
+    it("falha que terminou antes de a conversa montar: o motivo é anunciado do mesmo jeito", async () => {
+      const conversa = conversaDeExemplo(ID_DEMO, AGORA)!;
+      const semResposta = conversa.mensagens
+        .filter((m) => m.papel === "user")
+        .map((m) => ({ ...m, estado: "erro", erro_codigo: "llm_indisponivel" }));
+      servidor.use(
+        http.get("*/v1/conversas/:id", () => HttpResponse.json({ ...conversa, mensagens: semResposta })),
+      );
       noShell(<VindoDeUmEnvio id={ID_DEMO} />);
+      const ouvidos = ouvirAnuncios();
+      await screen.findByText(/O serviço de IA está indisponível no momento\./, NA_TELA);
+      await waitFor(() => expect(ouvidos).toHaveLength(1));
+      expect(ouvidos[0]).toMatch(/^O serviço de IA está indisponível no momento\./);
+    });
+
+    it("quem abre a conversa pela lista não tem o foco levado ao campo, nem ouve o que já estava lá", async () => {
+      noShell(<TelaConversa id={ID_DEMO} />);
+      const ouvidos = ouvirAnuncios();
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(campo()).not.toHaveFocus();
+      expect(ouvidos).toEqual([]);
+    });
+
+    it("a chegada vale uma vez: abrir a mesma conversa de novo não leva o foco nem repete o anúncio", async () => {
+      noShell(<VindoDeUmEnvio id={ID_DEMO} />);
+      const ouvidos = ouvirAnuncios();
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
       expect(campo()).toHaveFocus();
 
-      await teclado.click(screen.getByRole("button", { name: "Abrir de novo" }));
+      await teclado.click(screen.getByRole("button", { name: "Abrir pela lista" }));
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
       expect(campo()).not.toHaveFocus();
+      expect(ouvidos).toEqual(["Resposta recebida."]);
     });
+
+    it.each([
+      ["a resposta", ID_DEMO, "Tipos de ativo por contribuinte", /A ontologia tem 4 tipos de ativo/],
+      ["a falha", ID_ERRO, "Pendências do dossiê CT-001", /O serviço de IA está indisponível no momento\./],
+    ])(
+      "quem foi para outra conversa no meio da ida não ouve %s ao abrir a primeira depois, nem perde o foco",
+      async (_, id, titulo, desfecho) => {
+        noShell(<VindoDeUmEnvio id={id} desvio={ID_ABSTENCAO} />);
+        const ouvidos = ouvirAnuncios();
+        await screen.findByRole("heading", { level: 1, name: "Cálculo do imposto devido" });
+        expect(campo()).not.toHaveFocus();
+
+        const naLista = screen.getByRole("button", { name: "Abrir pela lista" });
+        await teclado.click(naLista);
+        await screen.findByRole("heading", { level: 1, name: titulo });
+        expect(await screen.findByText(desfecho, NA_TELA)).toBeInTheDocument();
+        expect(naLista).toHaveFocus();
+        expect(ouvidos).toEqual([]);
+      },
+    );
   });
 });

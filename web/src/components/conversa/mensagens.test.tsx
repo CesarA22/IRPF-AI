@@ -157,7 +157,7 @@ describe("MensagemDoUsuario", () => {
   it("mostra a pergunta sem aviso quando houve resposta", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta()} />);
     expect(screen.getByText("Quais pendências tem o dossiê CT-001?")).toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(/interrompida|Não foi possível|indisponível/)).not.toBeInTheDocument();
   });
 
   it("mostra [CPF] no lugar do pseudônimo que a API guardou", () => {
@@ -169,19 +169,21 @@ describe("MensagemDoUsuario", () => {
     renderizar(
       <MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "llm_indisponivel" })} />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.",
-    );
+    expect(
+      screen.getByText(
+        "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.",
+      ),
+    ).toHaveClass("text-danger");
   });
 
   it("usa a mensagem genérica para código desconhecido, sem mostrar o código", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "erro_interno" })} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Não foi possível responder a esta pergunta.");
-    expect(screen.getByRole("status")).not.toHaveTextContent("erro_interno");
+    expect(screen.getByText(/^Não foi possível responder a esta pergunta\./)).toBeInTheDocument();
+    expect(screen.queryByText(/erro_interno/)).not.toBeInTheDocument();
   });
 
   it("avisa quando a resposta foi interrompida", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "interrompida" })} />);
-    expect(screen.getByRole("status")).toHaveTextContent("A resposta foi interrompida antes de terminar.");
+    expect(screen.getByText("A resposta foi interrompida antes de terminar.")).toBeInTheDocument();
   });
 });

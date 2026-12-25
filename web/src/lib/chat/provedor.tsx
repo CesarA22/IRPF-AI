@@ -11,25 +11,28 @@ const Contexto = createContext<Conversador | null>(null);
  * A tela inicial avisa a tela da conversa de que a pessoa está chegando pelo envio da primeira
  * pergunta. O turno sozinho não diz isso: uma resposta rápida termina antes de a página da
  * conversa montar, e aí a conversa chega igual a uma aberta pela lista.
+ *
+ * O aviso vale só para a próxima tela que abrir. Se a pessoa escolhe outro lugar no meio da ida,
+ * é essa outra tela que o gasta: abrir a conversa depois, pela lista, não é chegar pelo envio.
  */
 export interface Chegada {
-  /** A tela inicial vai para a conversa que a pergunta criou. */
-  anotar(conversaId: string): void;
-  /** Esta conversa está sendo aberta por um envio? */
-  vemDeUmEnvio(conversaId: string): boolean;
-  /** A tela da conversa já usou o aviso: ele vale para uma chegada só. */
-  esquecer(conversaId: string): void;
+  /** A tela inicial vai para a conversa que a pergunta criou, neste turno. */
+  anotar(conversaId: string, turnoId: string): void;
+  /** O turno do envio que está abrindo esta conversa, ou null se ela foi aberta de outro jeito. */
+  turnoDoEnvio(conversaId: string): string | null;
+  /** Uma tela abriu, a da conversa ou outra: o aviso não vale mais. */
+  esquecer(): void;
 }
 
 function novaChegada(): Chegada {
-  let destino: string | null = null;
+  let destino: { conversaId: string; turnoId: string } | null = null;
   return {
-    anotar: (conversaId) => {
-      destino = conversaId;
+    anotar: (conversaId, turnoId) => {
+      destino = { conversaId, turnoId };
     },
-    vemDeUmEnvio: (conversaId) => destino === conversaId,
-    esquecer: (conversaId) => {
-      if (destino === conversaId) destino = null;
+    turnoDoEnvio: (conversaId) => (destino?.conversaId === conversaId ? destino.turnoId : null),
+    esquecer: () => {
+      destino = null;
     },
   };
 }

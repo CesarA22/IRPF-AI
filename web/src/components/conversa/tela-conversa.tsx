@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { memo, useEffect, useRef, useState } from "react";
+import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
@@ -9,15 +10,16 @@ import { Estado } from "@/components/ui/estado";
 import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
-import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
+import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
-import { emAndamento, mensagensVisiveis, reenviavel } from "@/lib/chat/turno";
+import { emAndamento, mensagensVisiveis, reenviavel, type MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
 import { Compartilhar } from "./compartilhar";
 import { Composer, type ControleDoComposer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
 import { PainelFontes } from "./painel-fontes";
+import { motivoSemResposta } from "./rotulos";
 
 const LINK_BOTAO =
   "inline-flex h-8 items-center rounded-sm border border-line bg-raised px-3 text-base font-medium text-fg transition-colors hover:bg-hover";
@@ -94,28 +96,55 @@ export function TelaConversa({ id, inicial }: Props) {
   const conversa = useConversa(id, inicial);
   const conversador = useConversador();
   const chegada = useChegada();
+  const anunciar = useAnunciar();
   const turno = useTurnoDaConversa(id);
   const [rascunho, setRascunho] = useState("");
   const [fontes, setFontes] = useState<FontesAbertas | null>(null);
   /**
-   * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que já estava em andamento
-   * na chegada (a primeira pergunta, enviada da tela inicial).
+   * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que trouxe a pessoa até aqui
+   * (a primeira, enviada da tela inicial). Ela pode ter terminado antes de esta tela montar, e só o
+   * aviso da tela inicial diz qual é. Ele vale uma vez, mesmo que seja de outra conversa: é lido
+   * aqui e só esquecido depois de a tela entrar, para uma renderização descartada não gastá-lo.
    */
   const [acompanhado, setAcompanhado] = useState(() => {
     const chegou = conversador.daConversa(id);
-    return emAndamento(chegou) ? (chegou?.turnoId ?? null) : null;
+    return chegou !== null && emAndamento(chegou) ? chegou.turnoId : chegada.turnoDoEnvio(id);
   });
-  // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo. O aviso da
-  // tela inicial cobre a resposta que terminou antes de esta tela montar, e vale uma vez: é lido
-  // aqui e só esquecido depois de a tela entrar, para uma renderização descartada não gastá-lo.
-  const [chegouPerguntando] = useState(() => acompanhado !== null || chegada.vemDeUmEnvio(id));
-  useEffect(() => chegada.esquecer(id), [chegada, id]);
+  useEffect(() => chegada.esquecer(), [chegada]);
+  // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo.
+  const [chegouPerguntando] = useState(acompanhado !== null);
+  /**
+   * Por que parou cada pergunta que deu lugar a outra nesta visita. A API guarda só que ela foi
+   * interrompida: sem isto, o aviso que a pessoa já leu mudaria de texto e de cor ao enviar outra.
+   */
+  const [motivos, setMotivos] = useState<ReadonlyMap<string, MotivoDaInterrupcao>>(new Map());
   const area = useRef<HTMLElement>(null);
   const pergunta = useRef<HTMLDivElement>(null);
   const composer = useRef<ControleDoComposer>(null);
 
+  // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
+  const parado = turno !== null && !emAndamento(turno) ? turno : null;
   const mensagens = mensagensVisiveis(conversa.data?.mensagens ?? [], turno);
   const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
+  const perguntaAcompanhada = mensagens.find(
+    (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === acompanhado,
+  );
+
+  function motivoDe(turnoId: string): MotivoDaInterrupcao | undefined {
+    if (parado?.turnoId === turnoId && parado.fase === "interrompida") return parado.motivo;
+    return motivos.get(turnoId);
+  }
+
+  // O leitor de tela ouve o desfecho da pergunta acompanhada, uma vez por tentativa. O que já estava
+  // na conversa não é anunciado, nem o que ficou para trás quando a pessoa enviou outra pergunta.
+  const desfecho = respondido
+    ? "Resposta recebida."
+    : perguntaAcompanhada
+      ? motivoSemResposta(perguntaAcompanhada, motivoDe(perguntaAcompanhada.turno_id))
+      : null;
+  useEffect(() => {
+    if (desfecho !== null) anunciar(desfecho);
+  }, [anunciar, desfecho]);
 
   // A pergunta enviada sobe para o alto da área de leitura, e de novo quando a resposta chega,
   // para ela ser lida do começo. Se a pessoa rolou para outro ponto enquanto esperava, fica lá.
@@ -169,12 +198,12 @@ export function TelaConversa({ id, inicial }: Props) {
   function enviar(texto: string) {
     const turnoId = conversador.enviar(texto, id);
     if (turnoId === null) return;
+    if (parado?.fase === "interrompida") {
+      setMotivos((antes) => new Map(antes).set(parado.turnoId, parado.motivo));
+    }
     setRascunho("");
     setAcompanhado(turnoId);
   }
-
-  // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
-  const parado = turno !== null && !emAndamento(turno) ? turno : null;
 
   function tentarDeNovo(turnoId: string) {
     // O id pode mudar (turno_divergente): a tela passa a acompanhar o que estiver em uso.
@@ -224,11 +253,7 @@ export function TelaConversa({ id, inicial }: Props) {
                 >
                   <PerguntaDaConversa
                     mensagem={mensagem}
-                    motivo={
-                      parado?.turnoId === mensagem.turno_id && parado.fase === "interrompida"
-                        ? parado.motivo
-                        : undefined
-                    }
+                    motivo={motivoDe(mensagem.turno_id)}
                     aoTentarDeNovo={
                       parado?.turnoId === mensagem.turno_id && reenviavel(parado)
                         ? () => tentarDeNovo(parado.turnoId)

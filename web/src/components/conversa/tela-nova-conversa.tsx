@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { IconeUsar } from "@/components/ui/icones";
 import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
@@ -19,14 +20,25 @@ const EXEMPLOS = [
 ];
 
 /**
- * Estado vazio: começa uma conversa. A pergunta fica no campo até a API devolver a conversa, e aí
- * a tela vai para a página dela, onde o turno segue. Se o envio falha antes disso, a pergunta
- * continua no campo, com o motivo logo abaixo.
+ * Estado vazio: começa uma conversa. Quem pede "Nova conversa" com esta tela já indo para a página
+ * da que acabou de criar continua aqui, e a tela recomeça em branco: a pergunta enviada está na
+ * conversa dela, na lista.
  */
 export function TelaNovaConversa() {
+  const [vez, setVez] = useState(0);
+  return <PrimeiraPergunta key={vez} aoContinuarAqui={() => setVez((n) => n + 1)} />;
+}
+
+/**
+ * A pergunta fica no campo até a API devolver a conversa, e aí a tela vai para a página dela, onde
+ * o turno segue. Se o envio falha antes disso, a pergunta continua no campo, com o motivo logo
+ * abaixo.
+ */
+function PrimeiraPergunta({ aoContinuarAqui }: { aoContinuarAqui: () => void }) {
   const router = useRouter();
   const conversador = useConversador();
   const chegada = useChegada();
+  const anunciar = useAnunciar();
   const [rascunho, setRascunho] = useState("");
   /** A primeira pergunta, enquanto a API não devolve a conversa dela. */
   const [turnoId, setTurnoId] = useState<string | null>(null);
@@ -34,12 +46,17 @@ export function TelaNovaConversa() {
   const [enviada, setEnviada] = useState<string | null>(null);
   /** A conversa já existe, e a tela está indo para ela. */
   const [aCaminho, setACaminho] = useState(false);
+  /** A navegação até ela ainda não terminou, nem foi trocada por outra. */
+  const [indo, ir] = useTransition();
   const levado = useRef<string | null>(null);
   const turno = useTurno(turnoId);
   const enviando = emAndamento(turno);
   const falha = turno === null || aCaminho ? null : mensagemDoEnvio(turno);
   // Parar é uma escolha da pessoa: o aviso é anunciado sem urgência e sem a cor de erro.
   const parou = turno?.fase === "interrompida" && turno.motivo === "usuario";
+  useEffect(() => {
+    if (parou && falha !== null) anunciar(falha);
+  }, [anunciar, falha, parou]);
 
   // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
@@ -51,11 +68,21 @@ export function TelaNovaConversa() {
       if (!conversaId || levado.current === turnoId) return;
       levado.current = turnoId;
       setACaminho(true);
-      // Quem enviou estava escrevendo: a tela da conversa devolve o foco ao campo.
-      chegada.anotar(conversaId);
-      router.replace(`/conversas/${conversaId}`);
+      // A tela da conversa devolve o foco ao campo e anuncia o desfecho deste turno, mesmo que ele
+      // termine antes de ela montar.
+      chegada.anotar(conversaId, turnoId);
+      ir(() => router.replace(`/conversas/${conversaId}`));
     });
   }, [chegada, conversador, router, turnoId]);
+
+  // Esta tela também gasta o aviso ao abrir: a ida de antes foi trocada por ela.
+  useEffect(() => chegada.esquecer(), [chegada]);
+  // A ida que dá certo leva esta tela embora. Se ela terminou e a tela continua aqui, a pessoa
+  // pediu outra vez a tela inicial no meio do caminho.
+  const continuouAqui = aCaminho && !indo;
+  useEffect(() => {
+    if (continuouAqui) aoContinuarAqui();
+  }, [aoContinuarAqui, continuouAqui]);
 
   function enviar(pergunta: string) {
     const parado = turno !== null && !enviando ? turno : null;
@@ -92,7 +119,7 @@ export function TelaNovaConversa() {
                 <>
                   <Andamento turno={turno} className="text-xs" />
                   {enviando ? null : falha ? (
-                    <p role={parou ? "status" : "alert"} className={parou ? undefined : "text-danger"}>
+                    <p role={parou ? undefined : "alert"} className={parou ? undefined : "text-danger"}>
                       {falha}
                     </p>
                   ) : (
