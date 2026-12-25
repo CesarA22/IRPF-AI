@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import time
+import unicodedata
 from typing import Any
 
 import pytest
@@ -1111,13 +1112,11 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
     from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS, ROTULOS_DE_ANO
 
-    pistas = {"em": "em", "de": "de", "no": "no", "do": "do", "ano": "ano",
-              "ano-calendário": "calendario", "exercício": "exercicio", "até": "ate",
-              "desde": "desde", "entre": "entre", "a partir de": "de"}  # fmt: skip
+    pistas = ["em", "no", "ano", "ano-calendário", "exercício", "até", "desde", "entre"]
+    assert len(pistas) == len(PISTAS_TEMPORAIS)  # pista nova no código entra aqui também
     outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
     ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
-    for rotulo, normal in pistas.items():
-        assert normal in PISTAS_TEMPORAIS
+    for rotulo in pistas:
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
     for rotulo in outros:
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
@@ -1125,6 +1124,124 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     for rotulo in ("ano", "exercício", "ano-calendário"):
         assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
         assert _conferida(f"Imóvel no {rotulo} {{F1.v1}} itens.", quantidade).problemas, rotulo
+
+
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+         "setembro", "outubro", "novembro", "dezembro"]  # fmt: skip
+ANTES_DO_DE = {
+    # substantivo de tempo: o ano é tempo
+    "tempo": ["ano", "anos", "ano-calendário", "exercício", "exercícios", "mês", "meses", "período",
+              "períodos", "competência", "competências", *MESES],
+    # qualquer outra palavra: o ano poderia ser lido como quantidade
+    "outra": ["total", "número", "quantidade", "valor", "soma", "limite", "média", "acima",
+              "cerca", "mais", "menos", "lucros", "itens", "dossiês", "declaração", "partir",
+              "humano", "engano", "semanas", "dias"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("preposicao", ["de", "do"])
+@pytest.mark.parametrize("molde", ["{0} {1} {{F1.v1}}.", "Lucros apurados no {0} {1} {{F1.v1}}.",
+                                   "{0}  {1}  {{F1.v1}}."])  # fmt: skip
+def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
+    molde: str, preposicao: str
+) -> None:
+    """Coruja no #197, issue #206: "o total de 2025" passava, porque "de" sozinho contava como
+    pista temporal, para cobrir "a partir de"."""
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    for palavra in ANTES_DO_DE["tempo"]:
+        for forma in (palavra, palavra.capitalize()):
+            c = _conferida(molde.format(forma, preposicao), ano)
+            assert c.problemas == (), c.texto
+    for palavra in ANTES_DO_DE["outra"]:
+        c = _conferida(molde.format(palavra, preposicao), ano)
+        assert any("contexto do fato" in p for p in c.problemas), c.texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("A V14 vale a partir de {F1.v2}.", True),
+        ("A partir de {F1.v2}, a V14 vale.", True),
+        ("A V14 vale desde dezembro de {F1.v2}.", True),
+        ("Na V14, o total de {F1.v2}.", False),
+        ("Na V14, o total do {F1.v2}.", False),
+        ("Na V14, o valor é de {F1.v2}.", False),
+        ("De {F1.v2} em diante, a V14 vale.", False),  # sem substantivo antes: na dúvida, sai
+        ("O total por mês: de {F1.v2}.", False),  # a pontuação separa
+        ("O total, a partir, de {F1.v2}.", False),
+        ("O total do mês é de {F1.v2}.", False),
+        ("A V14 vale a partir do {F1.v2}.", False),  # só "a partir de"
+        # Coruja no #225: a normalização apagava o travessão, e o ano virava o limite do mês
+        ("A V14 prevê um limite por mês — de {F1.v2} — para os lucros.", False),
+        ("A V14 prevê um limite por mês \u2013 de {F1.v2} \u2013 para os lucros.", False),
+        ("A V14 prevê um limite por mês - de {F1.v2} - para os lucros.", False),
+        ("A V14 prevê um limite por ano — {F1.v2} — para os lucros.", False),
+        ("A V14 prevê um limite por ano: {F1.v2}.", False),
+        ("Na V14, o limite é o nº {F1.v2}.", False),  # "nº" não é "no"
+        ("A V14 vale para o mês de {F1.v2}.", True),
+        ("A V14 vale para o mês\u00a0de\u00a0{F1.v2}.", True),  # espaço que não quebra
+        # Coruja, rodada 2: a normalização fazia de "\u2116", "nº" e "nó" a pista "no"
+        ("A V14 se baseia na Lei \u2116 {F1.v2}.", False),
+        ("A V14 se baseia na Lei nº {F1.v2}.", False),
+        ("Na V14, a base é o nó {F1.v2}.", False),
+        ("A V14 vale no {F1.v2}.", True),
+        ("A V14 vale ATÉ {F1.v2}.", True),
+        ("A V14 prevê um limite por ano\n{F1.v2} para os lucros.", False),  # outra linha
+    ],
+)  # fmt: skip
+def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
+    c = _conferida(texto, FATOS_V14)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    "separador",
+    [" \u2014 ", "\u2014", " \u2013 ", "\u2013", " \u2015 ", " \u2011 ", " \u2212 ", " - ", ": ",
+     ", ", "; ", ". ", "\u2026 ", " (", " \u201c", " / ", " \u2022 "],
+)  # fmt: skip
+def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
+    """Qualquer sinal entre a pista e o ano quebra a leitura de tempo: "um limite por ano — 2025"
+    põe o ano no lugar do limite. Vale para toda pista e para as duas pontas do "de"."""
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    pistas = ["em", "no", "ano", "ano-calendário", "ano-calendario", "exercício", "exercicio",
+              "até", "ate", "desde", "entre"]  # fmt: skip
+    frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in pistas]
+    for palavra in ["a partir", *ANTES_DO_DE["tempo"]]:
+        frases += [f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}.",
+                   f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}."]  # fmt: skip
+    for frase in frases:
+        assert _conferida(frase.format(" "), ano).problemas == (), frase  # com espaço, passa
+        c = _conferida(frase.format(separador), ano)
+        assert c.problemas, c.texto
+
+
+def test_nenhum_caractere_se_passa_por_pista_ou_por_espaco() -> None:
+    """Todo caractere que alguma normalização troca por outro, em quatro posições: sozinho como
+    palavra, completando o "no", entre "mês" e "de" e entre a pista e o ano."""
+    from irpf_ai.agents.answer.explicacao import _pista_temporal
+
+    suspeitos = [c for c in map(chr, range(0x80, 0x110000))
+                 if c.isspace() or unicodedata.normalize("NFKD", c) != c]  # fmt: skip
+    assert "\u2116" in suspeitos
+    assert len(suspeitos) > 10_000
+    for c in suspeitos:
+        assert not _pista_temporal(f"Lei {c} "), hex(ord(c))
+        assert not _pista_temporal(f"Lei n{c} "), hex(ord(c))
+        espaco = c in "\u00a0\u202f"  # os que não quebram linha
+        assert _pista_temporal(f"limite por mês{c}de ") is espaco, hex(ord(c))
+        assert _pista_temporal(f"limite por ano{c}") is espaco, hex(ord(c))
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["O imóvel aparece em três—e só três—dossiês.", "O imóvel aparece em três\u2013dossiês.",
+     "O imóvel aparece em “três”dossiês.", "O imóvel aparece em tr\u200bês dossiês.",
+     "O imóvel soma seis…itens."],
+)  # fmt: skip
+def test_numero_por_extenso_colado_em_pontuacao_tambem_reprova(texto: str) -> None:
+    """A mesma raiz: sem o travessão, "três—e" virava "trese" e o número escapava."""
+    problemas = checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), FATOS_DEMO)
+    assert any("por extenso" in p for p in problemas), problemas
 
 
 # ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)

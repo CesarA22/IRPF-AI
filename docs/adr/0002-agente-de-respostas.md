@@ -242,7 +242,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **O modelo não escreve algarismos.** Cada número, data ou valor em R$ do texto de um fato ganha um marcador (`{F3.v1}` é o primeiro do F3), e o código troca o marcador pelo trecho exato do fato, já com o multiplicador ("R$ 50 mil"). Algarismo digitado pelo modelo reprova a frase, e o número da tela é sempre o do fato. Os códigos (CT-001, TI-IMOVEL, V04) continuam escritos e conferidos contra os fatos.
 - **O marcador é tipado pelo fato** (decisão do Maestro na revisão do Coruja, #197):
   - grandeza ou unidade colada ao marcador (mil, milhão, bilhão, R$, %, reais, sinal) reprova, porque quem formata o valor é só o código;
-  - ano só logo depois de uma pista temporal, numa lista POSITIVA e fechada: em, de, no, do, ano, ano-calendário, exercício, até, desde, entre e "a partir de";
+  - ano só logo depois de uma pista temporal, numa lista POSITIVA e fechada: em, no, ano, ano-calendário, exercício, até, desde e entre. "De" e "do" só contam logo depois de um substantivo de tempo (ano, exercício, mês, período, competência ou nome de mês), e o "de" também em "a partir de", porque em "o total de 2025" o ano se lê como quantidade (#206). Só espaço separa a pista do ano: com travessão, dois-pontos ou vírgula no meio ("um limite por mês — de 2025"), o ano pode ser lido como o limite, e a frase reprova;
   - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário".
 - **A grandeza continua conferida em código**, para o valor não trocar de sentido dentro do fato ("6 itens em 5 dossiês" nunca vira "5 itens"):
   - quando há palavra de grandeza dos dois lados, ela tem de ser a mesma, com singular e plural valendo igual;
