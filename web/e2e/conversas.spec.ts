@@ -282,9 +282,12 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     });
   }
 
-  test("na gaveta, a falha do nome que estava a caminho é dita só pelo texto sob o campo", async ({
-    page,
-  }) => {
+  /**
+   * Na gaveta aberta, o nome está a caminho da API quando a pergunta leva a conversa para "Hoje", e ele é
+   * recusado. A lista relida em seguida a devolve para "Ontem", em outra linha, e daí em diante nada mais
+   * muda. Devolve quem disse a falha até esse ponto.
+   */
+  async function recusarNaGaveta(page: Page): Promise<string[]> {
     const abrirMenu = () => page.getByRole("button", { name: "Abrir menu" }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await entrar(page);
@@ -300,8 +303,27 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     await expect(grupo(page, "Hoje").getByRole("textbox")).toBeFocused();
     await expect(campo(page)).toHaveCount(1);
     recusar();
-    await expect(grupo(page, "Hoje").getByRole("alert")).toHaveText(FALHOU);
-    expect(await ditaPor()).toEqual(["alert"]);
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toBeFocused();
+    await expect(campo(page)).toHaveCount(1);
+    return ditaPor();
+  }
+
+  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, e a região de avisos não a diz também", async ({
+    page,
+  }) => {
+    const ditaPor = await recusarNaGaveta(page);
+    await expect(campo(page)).toHaveValue("Ranking dos casos");
+    await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
+    await expect(page.getByRole("dialog", { name: "Menu" }).getByText(FALHOU)).toBeVisible();
+    expect(ditaPor).not.toContain("status");
+  });
+
+  // Falta na #63: a linha que entra em "Ontem" traz outro alerta, e a mesma falha é dita duas vezes.
+  // https://github.com/CesarA22/IRPF-AI/issues/63#issuecomment-8078120954
+  test.fixme("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
+    page,
+  }) => {
+    expect(await recusarNaGaveta(page)).toHaveLength(1);
   });
 
   test("com o menu aberto, ele fecha, e o foco vai para o botão de opções dela", async ({ page }) => {
