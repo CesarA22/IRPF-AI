@@ -21,8 +21,9 @@ frase; o número que sai na tela é sempre o do fato. Verificação:
      trecho sem número só cita códigos (CT-001, TI-IMOVEL, V04...) dos fatos apontados;
    - o marcador é TIPADO pelo fato: o valor já vem com o multiplicador ("R$ 50 mil"), e
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só logo depois
-     de uma pista temporal (`PISTAS_TEMPORAIS`), e quantidade nunca depois de "ano",
-     "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza.
+     de uma pista temporal (`PISTAS_TEMPORAIS`; "de" e "do" só depois de um substantivo de
+     tempo ou em "a partir de"), e quantidade nunca depois de "ano", "exercício" ou
+     "ano-calendário"; ordinal ("1º") diz a própria grandeza.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
    `nao_sustentada`).
@@ -200,6 +201,7 @@ class Token:
     valor: str  # normalizado: sem espaços, menos unicode vira "-", sinal na frente do R$
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
+    no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
 
 
 def tokens(texto: str) -> tuple[list[Token], bool]:
@@ -218,11 +220,16 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
         tipo = next(t for t in _TIPOS if m.group(t) is not None)
         antes = _PALAVRA_ANTES.search(texto[: m.start()])
         depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
+        valor = _normalizar(tipo, m.group(0))
+        palavra_antes = sem_acento(antes.group(1)) if antes else ""
         token = Token(
             tipo=tipo,
-            valor=_normalizar(tipo, m.group(0)),
-            antes=sem_acento(antes.group(1)) if antes else "",
+            valor=valor,
+            antes=palavra_antes,
             depois=sem_acento(depois.group(1)) if depois else "",
+            no_tempo=tipo == "numero"
+            and _ANO.fullmatch(valor) is not None
+            and _pista_temporal(texto[: m.start()], palavra_antes),
         )
         achados.append((m.start(), m.end(), token))
     sobra.append(texto[ultimo:])
@@ -428,13 +435,27 @@ _SEM_GRANDEZA = frozenset(
 
 _ANO = re.compile(r"(?:19|20)\d{2}")
 # Pistas temporais (sem acento, minúsculas): o marcador de ANO só vale logo depois de uma delas.
-# "a partir de 2026" chega como "de"; "ano-calendário 2025", como "calendario".
+# "ano-calendário 2025" chega como "calendario".
 PISTAS_TEMPORAIS = frozenset(
-    {"em", "de", "no", "do", "ano", "calendario", "exercicio", "ate", "desde", "entre"}
+    {"em", "no", "ano", "calendario", "exercicio", "ate", "desde", "entre"}
+)
+# "de" e "do" não bastam: em "o total de 2025" o ano se lê como quantidade (#206). Só contam em
+# "a partir de" e logo depois de um substantivo de tempo ("dezembro de 2025").
+_DE_TEMPORAL = re.compile(
+    r"\b(?:a\s+partir|anos?|calendario|exercicios?|mes(?:es)?|periodos?|competencias?|janeiro"
+    r"|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+    r"\s+d[eo]\s+$"
 )
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
 ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
+
+
+def _pista_temporal(antes: str, palavra: str) -> bool:
+    """O texto antes do ano o apresenta como tempo? `palavra` é a última dele, normalizada."""
+    if palavra in ("de", "do"):
+        return _DE_TEMPORAL.search(sem_acento(antes)) is not None
+    return palavra in PISTAS_TEMPORAIS
 
 
 def _autoexplicativo(valor: str) -> bool:
@@ -485,7 +506,7 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
             # Ano é tempo, nunca quantidade (lista POSITIVA, decisão do Maestro no #197): só
             # logo depois de uma pista temporal, e sem grandeza que o fato não traz depois.
             conflito = grandeza_na_frase and _singular(t.depois) != depois
-            return token.antes in PISTAS_TEMPORAIS and not conflito
+            return token.no_tempo and not conflito
         if token.tipo == "numero" and token.antes in ROTULOS_DE_ANO:
             return False  # quantidade nunca vem depois de "ano", "exercício", "ano-calendário"
         grandeza_no_fato = _de_conteudo(t.depois)

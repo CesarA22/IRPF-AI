@@ -1111,9 +1111,9 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
     from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS, ROTULOS_DE_ANO
 
-    pistas = {"em": "em", "de": "de", "no": "no", "do": "do", "ano": "ano",
-              "ano-calendário": "calendario", "exercício": "exercicio", "até": "ate",
-              "desde": "desde", "entre": "entre", "a partir de": "de"}  # fmt: skip
+    pistas = {"em": "em", "no": "no", "ano": "ano", "ano-calendário": "calendario",
+              "exercício": "exercicio", "até": "ate", "desde": "desde",
+              "entre": "entre"}  # fmt: skip
     outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
     ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     for rotulo, normal in pistas.items():
@@ -1125,6 +1125,57 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     for rotulo in ("ano", "exercício", "ano-calendário"):
         assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
         assert _conferida(f"Imóvel no {rotulo} {{F1.v1}} itens.", quantidade).problemas, rotulo
+
+
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+         "setembro", "outubro", "novembro", "dezembro"]  # fmt: skip
+ANTES_DO_DE = {
+    # substantivo de tempo: o ano é tempo
+    "tempo": ["ano", "anos", "ano-calendário", "exercício", "exercícios", "mês", "meses", "período",
+              "períodos", "competência", "competências", *MESES],
+    # qualquer outra palavra: o ano poderia ser lido como quantidade
+    "outra": ["total", "número", "quantidade", "valor", "soma", "limite", "média", "acima",
+              "cerca", "mais", "menos", "lucros", "itens", "dossiês", "declaração", "partir",
+              "humano", "engano", "semanas", "dias"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("preposicao", ["de", "do"])
+@pytest.mark.parametrize("molde", ["{0} {1} {{F1.v1}}.", "Lucros apurados no {0} {1} {{F1.v1}}.",
+                                   "{0}  {1}  {{F1.v1}}."])  # fmt: skip
+def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
+    molde: str, preposicao: str
+) -> None:
+    """Coruja no #197, issue #206: "o total de 2025" passava, porque "de" sozinho contava como
+    pista temporal, para cobrir "a partir de"."""
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    for palavra in ANTES_DO_DE["tempo"]:
+        for forma in (palavra, palavra.capitalize()):
+            c = _conferida(molde.format(forma, preposicao), ano)
+            assert c.problemas == (), c.texto
+    for palavra in ANTES_DO_DE["outra"]:
+        c = _conferida(molde.format(palavra, preposicao), ano)
+        assert any("contexto do fato" in p for p in c.problemas), c.texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("A V14 vale a partir de {F1.v2}.", True),
+        ("A partir de {F1.v2}, a V14 vale.", True),
+        ("A V14 vale desde dezembro de {F1.v2}.", True),
+        ("Na V14, o total de {F1.v2}.", False),
+        ("Na V14, o total do {F1.v2}.", False),
+        ("Na V14, o valor é de {F1.v2}.", False),
+        ("De {F1.v2} em diante, a V14 vale.", False),  # sem substantivo antes: na dúvida, sai
+        ("O total por mês: de {F1.v2}.", False),  # a pontuação separa
+        ("O total, a partir, de {F1.v2}.", False),
+        ("O total do mês é de {F1.v2}.", False),
+    ],
+)  # fmt: skip
+def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
+    c = _conferida(texto, FATOS_V14)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
 
 
 # ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)
