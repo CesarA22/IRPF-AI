@@ -20,10 +20,10 @@ frase; o número que sai na tela é sempre o do fato. Verificação:
      são do fato do número do trecho: o número de uma linha nunca vai para o código de outra;
      trecho sem número só cita códigos (CT-001, TI-IMOVEL, V04...) dos fatos apontados;
    - o marcador é TIPADO pelo fato: o valor já vem com o multiplicador ("R$ 50 mil"), e
-     grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só logo depois
-     de uma pista temporal (`PISTAS_TEMPORAIS`; "de" e "do" só depois de um substantivo de
-     tempo ou em "a partir de"), e quantidade nunca depois de "ano", "exercício" ou
-     "ano-calendário"; ordinal ("1º") diz a própria grandeza.
+     grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
+     uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
+     substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
    `nao_sustentada`).
@@ -47,6 +47,7 @@ ar: não conta para o disjuntor).
 
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -221,15 +222,14 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
         antes = _PALAVRA_ANTES.search(texto[: m.start()])
         depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
         valor = _normalizar(tipo, m.group(0))
-        palavra_antes = sem_acento(antes.group(1)) if antes else ""
         token = Token(
             tipo=tipo,
             valor=valor,
-            antes=palavra_antes,
+            antes=sem_acento(antes.group(1)) if antes else "",
             depois=sem_acento(depois.group(1)) if depois else "",
             no_tempo=tipo == "numero"
             and _ANO.fullmatch(valor) is not None
-            and _pista_temporal(texto[: m.start()], palavra_antes),
+            and _pista_temporal(texto[: m.start()]),
         )
         achados.append((m.start(), m.end(), token))
     sobra.append(texto[ultimo:])
@@ -319,7 +319,7 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         problemas.append("frase vazia ou longa demais")
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("dado pessoal na frase")
-    if _POR_EXTENSO.search(sem_acento(bruto)):
+    if _POR_EXTENSO.search(_normal(bruto)):
         problemas.append("número por extenso, que não dá para conferir")
     do_modelo, sobrou = tokens(_MARCADOR.sub(" ", bruto))
     if sobrou or any(t.tipo != "codigo" for t in do_modelo):
@@ -439,23 +439,37 @@ _ANO = re.compile(r"(?:19|20)\d{2}")
 PISTAS_TEMPORAIS = frozenset(
     {"em", "no", "ano", "calendario", "exercicio", "ate", "desde", "entre"}
 )
-# "de" e "do" não bastam: em "o total de 2025" o ano se lê como quantidade (#206). Só contam em
-# "a partir de" e logo depois de um substantivo de tempo ("dezembro de 2025").
-_DE_TEMPORAL = re.compile(
-    r"\b(?:a\s+partir|anos?|calendario|exercicios?|mes(?:es)?|periodos?|competencias?|janeiro"
-    r"|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
-    r"\s+d[eo]\s+$"
+# "De" e "do" não bastam: em "o total de 2025" o ano se lê como quantidade (#206). Contam logo
+# depois de um substantivo de tempo ("dezembro de 2025"); o "de", também em "a partir de".
+_SUBSTANTIVO_DE_TEMPO = (
+    r"(?:anos?|calendario|exercicios?|mes(?:es)?|periodos?|competencias?|janeiro|fevereiro|marco"
+    r"|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+)
+# Só ESPAÇO entre as palavras da pista e entre ela e o ano: em "um limite por mês — de 2025 —" e
+# "um limite por ano: 2025", o sinal põe o ano no lugar do limite (Coruja no #225).
+_PISTA = re.compile(
+    rf"\b(?:{'|'.join(sorted(PISTAS_TEMPORAIS))}|a\s+partir\s+de"
+    rf"|{_SUBSTANTIVO_DE_TEMPO}\s+d[eo])\s+$"
 )
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
 ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
 
 
-def _pista_temporal(antes: str, palavra: str) -> bool:
-    """O texto antes do ano o apresenta como tempo? `palavra` é a última dele, normalizada."""
-    if palavra in ("de", "do"):
-        return _DE_TEMPORAL.search(sem_acento(antes)) is not None
-    return palavra in PISTAS_TEMPORAIS
+_ORDINAIS = str.maketrans({"\u00ba": "\u00b0", "\u00aa": "\u00b0"})
+
+
+def _normal(texto: str) -> str:
+    """Minúsculas e sem acento, com a pontuação no lugar. `sem_acento` passa para ASCII: apaga
+    o travessão ("mês — de" vira "mes  de"; "três—e", "trese") e faz de "nº" um "no". Serve
+    para palavra solta, não para trecho de frase."""
+    decomposto = unicodedata.normalize("NFKD", texto.translate(_ORDINAIS))
+    return "".join(c for c in decomposto if unicodedata.category(c) not in ("Mn", "Cf")).lower()
+
+
+def _pista_temporal(antes: str) -> bool:
+    """O texto termina numa pista temporal, separada do ano só por espaço?"""
+    return _PISTA.search(_normal(antes)) is not None
 
 
 def _autoexplicativo(valor: str) -> bool:

@@ -1171,11 +1171,54 @@ def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
         ("O total por mês: de {F1.v2}.", False),  # a pontuação separa
         ("O total, a partir, de {F1.v2}.", False),
         ("O total do mês é de {F1.v2}.", False),
+        ("A V14 vale a partir do {F1.v2}.", False),  # só "a partir de"
+        # Coruja no #225: a normalização apagava o travessão, e o ano virava o limite do mês
+        ("A V14 prevê um limite por mês — de {F1.v2} — para os lucros.", False),
+        ("A V14 prevê um limite por mês \u2013 de {F1.v2} \u2013 para os lucros.", False),
+        ("A V14 prevê um limite por mês - de {F1.v2} - para os lucros.", False),
+        ("A V14 prevê um limite por ano — {F1.v2} — para os lucros.", False),
+        ("A V14 prevê um limite por ano: {F1.v2}.", False),
+        ("Na V14, o limite é o nº {F1.v2}.", False),  # "nº" não é "no"
+        ("A V14 vale para o mês de {F1.v2}.", True),
+        ("A V14 vale para o mês\u00a0de\u00a0{F1.v2}.", True),  # espaço que não quebra
     ],
 )  # fmt: skip
 def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
     c = _conferida(texto, FATOS_V14)
     assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    "separador",
+    [" \u2014 ", "\u2014", " \u2013 ", "\u2013", " \u2015 ", " \u2011 ", " \u2212 ", " - ", ": ",
+     ", ", "; ", ". ", "\u2026 ", " (", " \u201c", " / ", " \u2022 "],
+)  # fmt: skip
+def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
+    """Qualquer sinal entre a pista e o ano quebra a leitura de tempo: "um limite por ano — 2025"
+    põe o ano no lugar do limite. Vale para toda pista e para as duas pontas do "de"."""
+    from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS
+
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in sorted(PISTAS_TEMPORAIS)]
+    for palavra in ["a partir", *ANTES_DO_DE["tempo"]]:
+        frases += [f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}.",
+                   f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}."]  # fmt: skip
+    for frase in frases:
+        assert _conferida(frase.format(" "), ano).problemas == (), frase  # com espaço, passa
+        c = _conferida(frase.format(separador), ano)
+        assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["O imóvel aparece em três—e só três—dossiês.", "O imóvel aparece em três\u2013dossiês.",
+     "O imóvel aparece em “três”dossiês.", "O imóvel aparece em tr\u200bês dossiês.",
+     "O imóvel soma seis…itens."],
+)  # fmt: skip
+def test_numero_por_extenso_colado_em_pontuacao_tambem_reprova(texto: str) -> None:
+    """A mesma raiz: sem o travessão, "três—e" virava "trese" e o número escapava."""
+    problemas = checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), FATOS_DEMO)
+    assert any("por extenso" in p for p in problemas), problemas
 
 
 # ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)
