@@ -14,7 +14,14 @@ import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
 from irpf_ai.checks.verificador import consultas, decisoes
-from irpf_ai.checks.verificador.apontamentos import ENCERRAR, EvidenciaForaDoDossieError, gravar
+from irpf_ai.checks.verificador.apontamentos import (
+    ABRIR_RODADA,
+    ENCERRAR,
+    EvidenciaForaDoDossieError,
+    Gravacao,
+    RodadaUltrapassadaError,
+    gravar,
+)
 from irpf_ai.checks.verificador.contrato import Achado, LeitorGrafo, ValorComparado
 from irpf_ai.checks.verificador.motor import VERSAO_MOTOR, Relatorio, id_apontamento, rodar
 from irpf_ai.graph.client import GraphClient
@@ -180,6 +187,80 @@ async def test_decisao_humana_sobrevive_a_rodada_e_a_vigencia(
     await gravar(cliente, await _relatorio(dossie, alvo))
     [ap] = await _apontamentos(cliente, dossie)
     assert (ap["vigente"], ap.get("encerrado_em"), ap["decisao"]) == (True, None, "confirmado")
+
+
+# --------------------------------------------- rodadas concorrentes (revisão do #217)
+
+
+async def _lido_agora(cliente: GraphClient, relatorio: Relatorio) -> Relatorio:
+    """O relatório como se o motor tivesse começado a ler o dossiê neste momento."""
+    [d] = await cliente.read(consultas.DOSSIE, {"dossie": relatorio.dossie})
+    return relatorio.model_copy(update={"rodada_anterior": d["rodada"]})
+
+
+@pytest.mark.parametrize("o_antigo_achou", [False, True])
+async def test_relatorio_ultrapassado_nao_encerra_nem_reabre(
+    cliente: GraphClient, dossie: str, o_antigo_achou: bool
+) -> None:
+    """Duas rodadas leram o dossiê ao mesmo tempo e discordam: vale a que gravou primeiro. O
+    relatório antigo nem encerra o que ela apontou, nem aponta o que ela já não achou."""
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    com, sem = await _relatorio(dossie, alvo), await _relatorio(dossie)
+    antigo = await _lido_agora(cliente, com if o_antigo_achou else sem)
+    novo = await _lido_agora(cliente, sem if o_antigo_achou else com)
+
+    await gravar(cliente, novo)
+    depois_do_novo = await _apontamentos(cliente, dossie)
+    with pytest.raises(RodadaUltrapassadaError):
+        await gravar(cliente, antigo)
+    assert await _apontamentos(cliente, dossie) == depois_do_novo
+    assert len(depois_do_novo) == (0 if o_antigo_achou else 1)
+
+    await gravar(cliente, await _lido_agora(cliente, novo))  # lido de novo, grava
+
+
+async def test_o_motor_le_a_marca_que_a_gravacao_deixou(cliente: GraphClient, dossie: str) -> None:
+    primeira = await rodar(cliente, dossie, regras={})
+    assert primeira.rodada_anterior == "nenhuma"
+    await gravar(cliente, primeira)
+    segunda = await rodar(cliente, dossie, regras={})
+    assert segunda.rodada_anterior not in (None, "nenhuma")
+    await gravar(cliente, segunda)
+    with pytest.raises(RodadaUltrapassadaError):
+        await gravar(cliente, segunda)  # a marca é de uma rodada só
+
+
+async def test_evidencia_recusada_nao_conta_como_rodada(cliente: GraphClient, dossie: str) -> None:
+    alvo = f"ItemPatrimonial:{dossie}/conta"
+    ruim = await _lido_agora(cliente, await _relatorio(dossie, alvo, documentos=(HASH_DE_OUTRO,)))
+    bom = await _lido_agora(cliente, await _relatorio(dossie, alvo))
+    with pytest.raises(EvidenciaForaDoDossieError):
+        await gravar(cliente, ruim)
+    assert (await gravar(cliente, bom)).gravados == 1
+
+
+async def test_gravacoes_ao_mesmo_tempo_se_enfileiram_e_so_uma_vale(
+    cliente: GraphClient, dossie: str
+) -> None:
+    """A segunda espera a primeira confirmar e então lê a marca nova, não a que havia quando
+    começou: sem a trava antes da leitura, as duas gravariam."""
+    relatorio = await _lido_agora(cliente, await _relatorio(dossie))
+    async with cliente.write_session() as sessao:
+        outra = await sessao.begin_transaction()
+        await (await outra.run(ABRIR_RODADA, dossie=dossie)).consume()
+        espera = asyncio.create_task(gravar(cliente, relatorio))
+        await asyncio.sleep(1)
+        assert not espera.done()
+        await outra.commit()
+    with pytest.raises(RodadaUltrapassadaError):
+        await espera
+
+    relatorio = await _lido_agora(cliente, relatorio)
+    respostas = await asyncio.gather(
+        *(gravar(cliente, relatorio) for _ in range(8)), return_exceptions=True
+    )
+    assert sum(isinstance(r, Gravacao) for r in respostas) == 1
+    assert sum(isinstance(r, RodadaUltrapassadaError) for r in respostas) == 7
 
 
 async def test_verificacao_que_nao_rodou_nao_encerra_os_apontamentos_dela(

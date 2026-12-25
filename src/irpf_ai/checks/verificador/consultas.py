@@ -2,9 +2,11 @@
 
 from typing import LiteralString
 
+# `rodada`: o instante da última rodada gravada (`apontamentos.gravar`), lido antes dos fatos.
 DOSSIE: LiteralString = """
 MATCH (d:Dossie:Contribuinte {id: $dossie})
-RETURN d.id AS id, d.ano_calendario AS ano_calendario
+RETURN d.id AS id, d.ano_calendario AS ano_calendario,
+       coalesce(toString(d.verificado_em), 'nenhuma') AS rodada
 """
 
 # Todas as verificações do Grafo 1, com status (as rejeitadas voltam para o motor encerrar os

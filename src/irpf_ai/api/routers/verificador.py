@@ -19,6 +19,7 @@ pela pseudonimização de CPF antes de ir ao grafo, e o log não leva o usuário
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
@@ -44,6 +45,9 @@ ApontamentoId = Annotated[str, Path(pattern=r"^[0-9a-f]{64}$", description="Id d
 DOSSIE_404: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorResponse, "description": "Dossiê não encontrado no Grafo 2."}
 }
+
+
+RODADAS_SEGUIDAS = 3  # leituras do dossiê antes de desistir, se outras rodadas gravarem no meio
 
 
 def _dossie_nao_encontrado() -> ApiError:
@@ -194,10 +198,29 @@ def _apontamento(a: dict[str, Any]) -> ApontamentoOut:
     )
 
 
+async def _rodar_e_gravar(
+    graph: GraphClient, dossie_id: str
+) -> tuple[motor.Relatorio, apontamentos.Gravacao]:
+    """Se outra rodada gravou enquanto esta lia (um clique duplo, a orquestração), lê de novo."""
+    for _ in range(RODADAS_SEGUIDAS):
+        relatorio = await motor.rodar(graph, dossie_id)
+        with suppress(apontamentos.RodadaUltrapassadaError):
+            return relatorio, await apontamentos.gravar(graph, relatorio)
+    raise ApiError(
+        409,
+        "verificacao_concorrente",
+        "Outras verificações deste dossiê gravaram durante esta; nada foi gravado. Rode de novo.",
+    )
+
+
 @router.post(
     "/dossies/{dossie_id}/verificacoes",
     responses={
         **DOSSIE_404,
+        409: {
+            "model": ErrorResponse,
+            "description": "verificacao_concorrente: outras rodadas gravaram durante esta.",
+        },
         500: {"model": ErrorResponse, "description": "Regra fora do contrato; nada gravado."},
     },
 )
@@ -207,8 +230,7 @@ async def rodar(
     graph: Annotated[GraphClient, Depends(get_graph)],
 ) -> Rodada:
     try:
-        relatorio = await motor.rodar(graph, dossie_id)
-        gravacao = await apontamentos.gravar(graph, relatorio)
+        relatorio, gravacao = await _rodar_e_gravar(graph, dossie_id)
     except motor.DossieInexistenteError as exc:
         raise _dossie_nao_encontrado() from exc
     except (motor.RegraInvalidaError, apontamentos.EvidenciaForaDoDossieError) as exc:

@@ -18,7 +18,7 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 
 | Elemento | Propriedades / regra |
 |---|---|
-| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status` |
+| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status`; `verificado_em` (DATETIME) é a última rodada do Verificador, gravada só por ele (ADR 0011) |
 | `(PessoaFisica)-[:TITULAR_DE\|DEPENDENTE_EM]->(Dossie)` | `PessoaFisica {id_pseudonimo, rotulo}`. Os itens dos dependentes contam no dossiê do titular. |
 | `(PessoaFisica)-[:POSSUI {percentual}]->(ItemPatrimonial)` | `id`, `tipo_codigo` = `TipoItem.codigo`, `natureza` `ativo`\|`passivo`, `identificador`, `pais` ISO 3166-1 alfa-2 maiúsculo (`BR` = Brasil) |
 | `(ItemPatrimonial)-[:TEM_SALDO]->(Saldo)` | `id`, `data` DATE (31/12), `valor` FLOAT, `moeda` ISO 4217, `base` `custo`\|`mercado`\|`contabil`, **`fonte_dado`** `declaracao`\|`documento` |

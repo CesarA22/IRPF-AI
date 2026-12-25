@@ -1,6 +1,6 @@
 # ADR 0011: Orquestrador v0, do checklist à minuta de pendências
 
-- Status: aceito (parte 1, o checklist); as partes 2 a 4 entram nos PRs seguintes da #169.
+- Status: aceito (parte 1, o checklist; parte 2, a execução encadeada); as partes 3 e 4 entram nos PRs seguintes da #169.
 - Participantes:
   - Sinapse (domínio e rotas);
   - Forja (padrão da API, motor e apontamentos do Verificador);
@@ -37,10 +37,32 @@
    - **O que o checklist não faz:** não decide apontamento, que é do Verificador, e não avalia titularidade nem valor.
 2. **Rotas** (padrão do `routers/verificador.py`, combinado com o Forja): sessão, CSRF nas mutações e `404 dossie_nao_encontrado`.
    - Parte 1: `GET /v1/dossies/{id}/checklist`.
+   - Parte 2: `POST /v1/dossies/{id}/orquestracao` (`agents/orquestrador/execucao.py`). Cada chamada faz um passo:
+     - até `limite` documentos PENDENTES do dossiê (1 a 50, padrão 10) saem da fila, com `FOR UPDATE SKIP LOCKED`, e passam pelo Extrator e pelo Classificador, no mesmo laço;
+     - o Verificador roda e grava, de forma idempotente, só quando o dossiê não tem documento pendente nem em andamento;
+     - a resposta traz o estado de cada etapa (ingestão, extrator, classificador e verificador) e `chamar_de_novo`;
+     - chamar de novo sem nada pendente não reprocessa documento e só refaz a rodada;
+     - documento `em_andamento` há mais de 15 minutos, sem ninguém o processando, volta à fila, porque a chamada que o reservou morreu. Sem isso, o cliente chamaria para sempre e o Verificador nunca rodaria. O maior lote (50) levou 30 s na medição local, e reextrair é seguro (ADR 0009). Não há limite de tentativas: isso pediria uma coluna nova na fila;
+     - o classificador só sai `concluida` com todo documento da ingestão classificado ou em abstenção. Documento que saiu da fila sem isso dá `com_erro`, e o dossiê não fica `completa`. O estado no grafo e o estado na fila se cruzam documento a documento: comparar só as contagens deixaria um documento à espera do grafo esconder a falha de outro. A resposta leva só contagens;
+     - production responde `503 orquestracao_indisponivel`: a cadeia grava pelo Extrator, que não roda lá (ADR 0009).
    - Próximas partes:
-     - `POST /v1/dossies/{id}/orquestracao`: execução encadeada e idempotente, com limite de documentos por chamada e o estado de cada etapa;
      - `GET /v1/dossies/{id}/relatorio?formato=json|md|xlsx`;
      - `GET /v1/dossies/{id}/minuta`: montada por código a partir dos apontamentos `decisao = 'confirmado'` e `vigente = true`.
+3. **Chamadas concorrentes** (revisão do Coruja no #217). Duas chamadas para o mesmo dossiê podem correr juntas, e uma delas pode ser lenta. A mais antiga nunca desfaz o que a mais nova gravou.
+   - **Posse do documento** (`db.documentos.posse`):
+     - A tentativa é o id do documento mais o instante da reserva. A marcação de `concluida` ou `erro` só vale para a tentativa que ainda tem o documento.
+     - Durante o processamento, uma trava do Postgres por documento fica aberta numa transação própria. O documento travado não volta à fila, por mais lenta que seja a chamada.
+     - A posse é conferida de novo antes do Classificador e antes da gravação dos fatos.
+     - Se o processo morre, a trava cai na hora. Se a chamada pendura, o Postgres a derruba depois de 15 minutos sem uso.
+     - Cada documento em processamento usa até duas conexões: a da posse, do começo ao fim, e a do trabalho (leituras, Classificador e marcação). Por isso são no máximo 4 posses ao mesmo tempo por processo, e nunca mais que a metade do pool (`POSTGRES_POOL_SIZE` + `POSTGRES_MAX_OVERFLOW`). Sem esse teto, uma rajada de chamadas ficaria com o pool inteiro só para as posses e nenhuma terminaria.
+     - Com uma conexão só no pool, a extração é recusada antes de reservar documento: `503 orquestracao_indisponivel` na rota, saída 2 no comando.
+     - Se a conexão não vier no prazo, o documento volta à fila (`devolvidos`). Falta de capacidade não é defeito do documento e não vira `erro`.
+   - **Rodada do Verificador** (`Dossie.verificado_em`):
+     - O motor lê a marca da última rodada antes dos fatos. `gravar` a confere e a troca com o nó do dossiê travado, na mesma transação dos apontamentos.
+     - Se outra rodada gravou no meio, o relatório é velho e é recusado inteiro: ele encerraria o que a outra apontou e reabriria o que ela encerrou.
+     - A orquestração responde com o verificador `pendente` e `chamar_de_novo`. A rota `POST /v1/dossies/{id}/verificacoes` lê o dossiê de novo, até 3 vezes, e só então responde `409 verificacao_concorrente`.
+     - Alternativa descartada: travar o dossiê durante a leitura e a gravação. Uma rodada parada seguraria todas as outras.
+   - **O que sobra:** se a conexão da trava cair enquanto a gravação dos fatos está em curso, essa gravação ainda termina. Outra chamada só pega o documento depois dos 15 minutos, e gravar os mesmos fatos duas vezes não os duplica (ADR 0009).
 
 ## Medição
 
