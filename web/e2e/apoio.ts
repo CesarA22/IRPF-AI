@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
@@ -8,10 +9,14 @@ export async function fixarRelogio(page: Page): Promise<void> {
   await page.clock.setFixedTime(new Date(AGORA));
 }
 
-export async function entrar(page: Page): Promise<void> {
+/**
+ * Entra com um usuário só deste teste. Os testes rodam juntos contra o mesmo mock: com um só, as
+ * conversas que uns criam empurrariam as mais antigas para fora da primeira página da lista dos outros.
+ */
+export async function entrar(page: Page, usuario = `${USUARIO_MOCK}+${randomUUID()}`): Promise<void> {
   await fixarRelogio(page);
   await page.goto("/login");
-  await page.getByLabel("Usuário").fill(USUARIO_MOCK);
+  await page.getByLabel("Usuário").fill(usuario);
   await page.getByLabel("Senha").fill(SENHA_MOCK);
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
@@ -46,7 +51,7 @@ async function semMovimento(page: Page): Promise<() => Promise<void>> {
 /**
  * Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela como está, sem quadros
  * de passagem: no meio de um fade, o contraste do texto não é o que a pessoa lê. Um fade pode começar
- * durante a varredura, porque o mock é um só e a conversa criada por outro teste entra na lista.
+ * durante a varredura, como o da conversa que entra na lista.
  *
  * A varredura é uma só: o que ela acusa vale, mesmo que a tela mude logo depois.
  */

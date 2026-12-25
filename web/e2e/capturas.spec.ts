@@ -5,6 +5,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
+import { USUARIO_MOCK } from "../mocks/handlers.ts";
 import { abrirConversa, entrar } from "./apoio.ts";
 
 // Fora de test-results, que o Playwright apaga a cada execução.
@@ -16,7 +17,7 @@ test.describe("capturas", () => {
     test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
     test("01: barra lateral com conversas", async ({ page }) => {
-      await entrar(page);
+      await entrar(page, USUARIO_MOCK);
       await expect(page.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
       await page.getByRole("button", { name: "Quais tipos de ativo existem" }).click();
       await page.getByRole("link", { name: "Ranking de complexidade dos dossiês" }).hover();
@@ -24,7 +25,7 @@ test.describe("capturas", () => {
     });
 
     test("02: conversa com resposta e citações", async ({ page }) => {
-      await entrar(page);
+      await entrar(page, USUARIO_MOCK);
       await abrirConversa(page, ID_DEMO);
       await expect(async () => {
         await page
@@ -50,13 +51,13 @@ test.describe("capturas", () => {
     test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
 
     test("03: conversa no celular", async ({ page }) => {
-      await entrar(page);
+      await entrar(page, USUARIO_MOCK);
       await abrirConversa(page, ID_DEMO);
       await page.screenshot({ path: arquivo("03-mobile-conversa.png") });
     });
 
     test("03b: menu no celular", async ({ page }) => {
-      await entrar(page);
+      await entrar(page, USUARIO_MOCK);
       await abrirConversa(page, ID_DEMO);
       // O clique só vale depois da hidratação: repete até a gaveta abrir.
       await expect(async () => {

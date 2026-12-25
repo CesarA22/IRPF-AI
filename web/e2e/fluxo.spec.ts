@@ -281,8 +281,7 @@ test.describe("conversas", () => {
 
     await page.keyboard.press("Escape");
     await expect(busca).toBeHidden();
-    // A lista volta inteira: reaparece o que a busca tinha escondido. (Sem contar os itens: o
-    // teste do envio cria conversas no mesmo mock.)
+    // A lista volta inteira: reaparece o que a busca tinha escondido.
     await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
 
     await page.keyboard.press("Control+Shift+O");
@@ -347,7 +346,7 @@ test.describe("celular", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("a página não rola nem estoura a largura; o menu é uma gaveta", async ({ page }) => {
-    await entrar(page);
+    await entrar(page, USUARIO_MOCK);
     await abrirConversa(page, ID_DEMO);
 
     // Só a conversa rola: o documento tem exatamente o tamanho da tela.

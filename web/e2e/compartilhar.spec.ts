@@ -3,9 +3,8 @@ import { USUARIO_MOCK } from "../mocks/handlers.ts";
 import { AGORA } from "../playwright.config.ts";
 import { entrar, violacoes } from "./apoio.ts";
 
-// Cada teste cria a própria conversa: o mock é o mesmo para todos, e um link criado ou revogado
-// numa conversa de exemplo mudaria o que os outros testes encontram. Nenhuma pergunta daqui fala
-// de "imóvel" nem de "tipos de ativo", que são os títulos que os testes da lista procuram.
+// Cada teste cria a própria conversa: o link público da conversa de exemplo é o mesmo para todos os
+// usuários do mock, e revogá-lo aqui derrubaria os testes da página pública.
 const NO_COMPUTADOR = "Quais dossiês têm rendimentos de aluguel?";
 const NO_CELULAR = "Quais dossiês têm previdência privada?";
 const CRIACAO_LENTA = "Quais dossiês têm dependentes?";
