@@ -327,6 +327,40 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
     expect(ouvidos).toEqual(["Resposta recebida."]);
   });
 
+  it("a pergunta que não chegou à API continua no lugar, com o motivo, depois da resposta à seguinte", async () => {
+    const soltar = await aberta();
+    soltar();
+    // As duas caem com a retomada automática, e a API nunca soube de nenhuma.
+    const queda = () => http.post("*/v1/chat", () => HttpResponse.error(), { once: true });
+    const CAIU = "A conexão caiu antes de a resposta chegar.";
+    for (const [n, texto] of ["Primeira sem rede?", "Segunda sem rede?"].entries()) {
+      servidor.use(queda(), queda());
+      await teclado.type(campo(), `${texto}{Enter}`);
+      await waitFor(() => expect(screen.getAllByText(CAIU, NA_TELA)).toHaveLength(n + 1), COM_FOLGA);
+    }
+
+    const lidas: string[] = [];
+    servidor.events.on("response:mocked", async ({ request, response }) => {
+      if (request.method !== "GET" || !request.url.endsWith(`/v1/conversas/${ID_DEMO}`)) return;
+      lidas.push(await response.clone().text());
+    });
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    // A releitura traz só o que a API tem.
+    await waitFor(() => expect(lidas.at(-1)).toContain(SEGUNDA), COM_FOLGA);
+    expect(lidas.at(-1)).not.toContain("sem rede");
+
+    const conversa = screen.getByRole("main").textContent ?? "";
+    const ordem = ["Quais tipos de ativo", "Primeira sem rede?", "Segunda sem rede?", SEGUNDA].map((t) =>
+      conversa.indexOf(t),
+    );
+    expect(ordem).toEqual([...ordem].sort((a, b) => a - b));
+    expect(ordem).not.toContain(-1);
+    expect(screen.getAllByText(CAIU, NA_TELA)).toHaveLength(2);
+    // Só a última pergunta parada pode ser tentada de novo, e a última foi respondida.
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+  });
+
   it("pergunta com CPF: aparece com [CPF] na hora, e a releitura não muda nada na tela", async () => {
     // CPF sintético, com dígito verificador válido: o mesmo dos testes da API.
     const soltar = await aberta();

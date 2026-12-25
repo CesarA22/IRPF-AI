@@ -7,6 +7,7 @@ import { cx } from "@/lib/cx";
 import { focarNoDialogo } from "@/lib/foco";
 import { useAtalho } from "@/lib/hooks/use-atalho";
 import { useMedia } from "@/lib/hooks/use-media";
+import { useChegada } from "@/lib/chat/provedor";
 import { BarraLateral } from "./barra-lateral";
 import { ContextoDoShell } from "./contexto";
 
@@ -35,6 +36,7 @@ function lerPreferencia(): boolean {
 /** Estrutura do app: barra lateral recolhível (gaveta no celular) e a área de conteúdo. */
 export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const { escolher } = useChegada();
   const lateralAberta = useSyncExternalStore(assinarPreferencia, lerPreferencia, () => true);
   const [menuAberto, setMenuAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
@@ -62,9 +64,17 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const abrirMenu = useCallback(() => setMenuAberto(true), []);
   const fecharMenu = useCallback(() => setMenuAberto(false), []);
+  /** A pessoa escolheu um destino: a gaveta fecha, e a tela inicial fica sabendo. */
+  const aoNavegar = useCallback(
+    (caminho: string) => {
+      setMenuAberto(false);
+      escolher(caminho);
+    },
+    [escolher],
+  );
 
   useAtalho({ tecla: "o", ctrl: true, shift: true }, () => {
-    setMenuAberto(false);
+    aoNavegar("/");
     router.push("/");
   });
   useAtalho({ tecla: "k", ctrl: true }, () => {
@@ -103,7 +113,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         >
           <div className="h-full w-70 shrink-0 border-r border-line-subtle">
-            <BarraLateral recolhivel busca={busca} />
+            <BarraLateral recolhivel busca={busca} aoNavegar={aoNavegar} />
           </div>
         </aside>
 
@@ -117,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
               className="fixed inset-y-0 left-0 z-50 w-[min(20rem,86vw)] border-r border-line-subtle bg-sunken shadow-overlay outline-none data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in lg:hidden"
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
-              <BarraLateral busca={busca} aoNavegar={fecharMenu} aoFechar={fecharMenu} />
+              <BarraLateral busca={busca} aoNavegar={aoNavegar} aoFechar={fecharMenu} />
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>

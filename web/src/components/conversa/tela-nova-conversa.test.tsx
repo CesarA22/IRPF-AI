@@ -7,7 +7,7 @@ import { ID_DEMO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { lerSessao } from "@/lib/api/cliente";
 import { useChegada, type Chegada } from "@/lib/chat/provedor";
-import { segurarOChat, turnosEnviados } from "@/test/chat";
+import { pedidosDoChat, segurarOChat, turnosEnviados, type PedidoDoChat } from "@/test/chat";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
 import { TelaNovaConversa } from "./tela-nova-conversa";
@@ -15,15 +15,8 @@ import { TelaNovaConversa } from "./tela-nova-conversa";
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
-/** Termina a ida com esta tela ainda aberta, como quando a pessoa pede "Nova conversa" no meio dela. */
-let terminarAIda = (): void => undefined;
-
 beforeEach(async () => {
-  // A do teste anterior: o React segura uma transição enquanto outra estiver aberta.
-  terminarAIda();
   router.replace.mockReset();
-  // Como no app, a ida fica em curso até a navegação terminar.
-  router.replace.mockImplementation(() => new Promise<void>((resolver) => (terminarAIda = resolver)));
   // Como no app: a sessão é lida ao abrir, e o token de CSRF já está à mão no primeiro envio.
   await lerSessao();
 });
@@ -191,6 +184,12 @@ describe("TelaNovaConversa", () => {
       );
     const destino = (ida: number) =>
       /([0-9a-f]{32})$/.exec(String(router.replace.mock.calls[ida]?.[0]))?.[1] ?? "";
+    /** No menu ou pelo atalho. A navegação começa em seguida, e esta tela fica até ela terminar. */
+    const escolher = (lugar: string) => act(async () => visto.chegada!.escolher(lugar));
+    const OUTRA = `/conversas/${ID_DEMO}`;
+    /** Uma pergunta por conversa: diz quantas chegaram à API e se cada uma pediu a sua. */
+    const conversasCriadas = (pedidos: PedidoDoChat[]) =>
+      new Set(pedidos.filter((p) => p.nova).map((p) => p.conversa)).size;
 
     it("avisa que a chegada vem de um envio (o foco volta ao campo lá)", async () => {
       comSonda();
@@ -202,6 +201,116 @@ describe("TelaNovaConversa", () => {
       expect(visto.chegada?.turnoDoEnvio("f".repeat(32))).toBeNull();
     });
 
+    it("depois que a tela sai, a resposta da API não leva a pessoa a lugar nenhum", async () => {
+      servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+      const soltar = segurarOChat();
+      const { rerender } = comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      // Pelo botão Voltar do navegador, que não passa pelo menu.
+      rerender(noContextoDoShell(<Sonda />));
+      const respondida = new Promise((resolver) => servidor.events.on("response:mocked", resolver));
+      soltar();
+      await respondida;
+      await new Promise((resolver) => setTimeout(resolver, 100));
+      expect(router.replace).not.toHaveBeenCalled();
+    });
+
+    it("quem escolhe outra conversa antes de a API responder não é levado para a nova", async () => {
+      const soltar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await escolher(OUTRA);
+      soltar();
+
+      // A resposta chega inteira. A tela, que só espera a outra abrir, não deixa enviar de novo.
+      const andamento = screen.getByRole("status", { name: "Andamento da resposta" });
+      await waitFor(() => expect(andamento).toBeEmptyDOMElement(), COM_FOLGA);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(botao()).toBeDisabled();
+      expect(router.replace).not.toHaveBeenCalled();
+    });
+
+    it("quem pede 'Nova conversa' antes de a API responder recomeça em branco quando ela responde", async () => {
+      const pedidos = pedidosDoChat();
+      servidor.use(...handlers("sempre", { intervaloDoChatMs: 30 }));
+      const soltar = segurarOChat();
+      comSonda();
+      // A pergunta sai sem os espaços das pontas, e o campo ainda os tem.
+      await teclado.type(campo(), `${PERGUNTA} {Enter}`);
+      // O último pedido é o que vale, mesmo que ela tenha passado por outra conversa antes.
+      await escolher(OUTRA);
+      await escolher("/");
+      // Até lá o envio pode falhar, e a pergunta não pode sumir.
+      expect(campo()).toHaveValue(`${PERGUNTA} `);
+
+      soltar();
+      await waitFor(() => expect(campo()).toHaveValue(""), COM_FOLGA);
+      expect(campo()).toHaveFocus();
+      expect(router.replace).not.toHaveBeenCalled();
+      // A primeira ainda está sendo respondida, na conversa dela: aqui não aparece nada disso.
+      expect(screen.getByRole("status", { name: "Andamento da resposta" })).toBeEmptyDOMElement();
+
+      await teclado.type(campo(), "E quais estão sem documento?{Enter}");
+      await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1), COM_FOLGA);
+      expect(conversasCriadas(pedidos)).toBe(2);
+      expect(destino(0)).toBe(pedidos.at(-1)?.conversa);
+    });
+
+    it("o que a pessoa escreve depois de pedir 'Nova conversa' toma o lugar da pergunta e não se perde", async () => {
+      const soltar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA} {Enter}`);
+      screen.getByRole("button", { name: /mais complexos/ }).focus();
+      await escolher("/");
+      expect(campo()).toHaveFocus();
+      await teclado.keyboard("E quais estão sem documento?");
+      expect(campo()).toHaveValue("E quais estão sem documento?");
+
+      soltar();
+      await waitFor(() => expect(botao()).toBeEnabled(), COM_FOLGA);
+      expect(campo()).toHaveValue("E quais estão sem documento?");
+      expect(router.replace).not.toHaveBeenCalled();
+    });
+
+    it("o rascunho escrito durante a espera não é apagado nem selecionado", async () => {
+      const soltar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await teclado.clear(campo());
+      await teclado.type(campo(), "E quais estão");
+      await escolher("/");
+      await teclado.keyboard(" sem documento?");
+      expect(campo()).toHaveValue("E quais estão sem documento?");
+      soltar();
+      await waitFor(() => expect(botao()).toBeEnabled(), COM_FOLGA);
+      expect(campo()).toHaveValue("E quais estão sem documento?");
+    });
+
+    it("se o envio falha depois do pedido de 'Nova conversa', a pergunta continua no campo e ainda leva à conversa", async () => {
+      recusarUmaVez(503, "servico_indisponivel");
+      comSonda();
+      await teclado.type(campo(), PERGUNTA);
+      await teclado.click(botao());
+      await escolher("/");
+      await screen.findByRole("alert", undefined, COM_FOLGA);
+      expect(campo()).toHaveValue(PERGUNTA);
+      // Parada, ela é um rascunho: pedir de novo a tela em que ele está não o apaga.
+      await escolher("/");
+      expect(campo()).toHaveValue(PERGUNTA);
+
+      await teclado.click(botao());
+      await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1), COM_FOLGA);
+    });
+
+    it("quem escolhe outra conversa no meio dela espera na tela como ela estava", async () => {
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+      await escolher(OUTRA);
+      expect(campo()).toHaveValue(PERGUNTA);
+      await waitFor(() => expect(botao()).toBeDisabled(), COM_FOLGA);
+    });
+
     it("quem pede 'Nova conversa' no meio dela recomeça em branco, e o aviso não vale mais", async () => {
       comSonda();
       await teclado.type(campo(), `${PERGUNTA}{Enter}`);
@@ -211,9 +320,8 @@ describe("TelaNovaConversa", () => {
       await waitFor(() => expect(botao()).toBeDisabled(), COM_FOLGA);
       expect(visto.chegada?.turnoDoEnvio(destino(0))).not.toBeNull();
 
-      // A navegação nova toma o lugar da ida e termina nesta mesma tela.
       screen.getByRole("button", { name: /mais complexos/ }).focus();
-      await act(async () => terminarAIda());
+      await escolher("/");
       expect(campo()).toHaveValue("");
       expect(campo()).toHaveFocus();
       expect(visto.chegada?.turnoDoEnvio(destino(0))).toBeNull();

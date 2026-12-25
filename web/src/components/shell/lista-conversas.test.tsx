@@ -24,7 +24,7 @@ const titulosDe = (grupo: string) =>
 
 describe("ListaConversas", () => {
   it("mostra o esqueleto e depois as conversas agrupadas por data", async () => {
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     expect(screen.getByRole("status", { name: "Carregando conversas" })).toBeInTheDocument();
 
     await screen.findByRole("region", { name: "Hoje" });
@@ -48,14 +48,14 @@ describe("ListaConversas", () => {
   });
 
   it("não lista conversa arquivada", async () => {
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     await screen.findByRole("region", { name: "Hoje" });
     expect(screen.queryByText("Carnê-leão de aluguéis")).not.toBeInTheDocument();
   });
 
   it("marca a conversa aberta e leva cada item à sua rota", async () => {
     params.id = ID_DEMO;
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     const aberta = await screen.findByRole("link", { name: "Tipos de ativo por contribuinte" });
     expect(aberta).toHaveAttribute("aria-current", "page");
     expect(aberta).toHaveAttribute("href", `/conversas/${ID_DEMO}`);
@@ -72,20 +72,20 @@ describe("ListaConversas", () => {
 
     it("mostra [CPF], e é isso que o filtro encontra", async () => {
       comToken();
-      const { container } = renderizar(<ListaConversas filtro="[cpf]" />);
+      const { container } = renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="[cpf]" />);
       expect(await screen.findByRole("link", { name: "Pendências do CPF [CPF]" })).toBeInTheDocument();
       expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
     });
 
     it("o filtro não olha dentro do pseudônimo", async () => {
       comToken();
-      renderizar(<ListaConversas filtro="ab12" />);
+      renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="ab12" />);
       expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
     });
   });
 
   it("filtra pelo título, sem diferenciar maiúsculas", async () => {
-    renderizar(<ListaConversas filtro="IMÓVEL" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="IMÓVEL" />);
     await screen.findByRole("link", { name: "Documentos exigidos para imóvel" });
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual([
       "Documentos exigidos para imóvel",
@@ -94,13 +94,13 @@ describe("ListaConversas", () => {
   });
 
   it("avisa quando o filtro não encontra nada", async () => {
-    renderizar(<ListaConversas filtro="não existe" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="não existe" />);
     expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
   });
 
   it("mostra o estado vazio quando ainda não há conversa", async () => {
     servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens: [], proximo_cursor: null })));
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     expect(await screen.findByText("Suas conversas aparecem aqui.")).toBeInTheDocument();
   });
 
@@ -113,7 +113,7 @@ describe("ListaConversas", () => {
           : HttpResponse.json({ itens: conversasDeExemplo(AGORA).slice(0, 1), proximo_cursor: null }),
       ),
     );
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as conversas.");
 
     falhar = false;
@@ -133,7 +133,7 @@ describe("ListaConversas", () => {
           : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
       }),
     );
-    renderizar(<ListaConversas filtro="" />);
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
     await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
 
     await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });

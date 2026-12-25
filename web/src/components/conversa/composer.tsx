@@ -35,7 +35,8 @@ export function LembreteDoComposer() {
 
 /** O que a tela pode pedir ao campo da pergunta. */
 export interface ControleDoComposer {
-  focar(): void;
+  /** Se o campo ainda tem `aSubstituir`, o texto fica selecionado: o que for digitado toma o lugar. */
+  focar(aSubstituir?: string | null): void;
 }
 
 interface Props {
@@ -74,7 +75,16 @@ export function Composer({
   const podeEnviar = pergunta !== "" && !ocupado && passou === null;
   const parando = ocupado && aoParar !== undefined;
 
-  useImperativeHandle(ref, () => ({ focar: () => campo.current?.focus() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focar: (aSubstituir) => {
+        campo.current?.focus();
+        if (campo.current?.value.trim() === aSubstituir) campo.current?.select();
+      },
+    }),
+    [],
+  );
 
   // A resposta terminou com o foco no botão de parar, que volta a ser o de enviar e pode ficar
   // desabilitado: o foco vai para o campo, em vez de se perder. O navegador tira o foco de um

@@ -9,7 +9,7 @@ import { chaves } from "@/lib/api/conversas";
 import type { Conversa } from "@/lib/api/tipos";
 import { verificando } from "@/test/conversador";
 import { handlers, servidor } from "@/test/servidor";
-import { ProvedorDoChat, useConversador, useTurno, useTurnoDaConversa } from "./provedor";
+import { ProvedorDoChat, useChegada, useConversador, useTurno, useTurnoDaConversa } from "./provedor";
 
 const PERGUNTA = "Quais tipos de ativo existem e quais contribuintes os usam?";
 /** Um turno inteiro passa por rede simulada e cache: o segundo do padrão é pouco em máquina carregada. */
@@ -119,6 +119,18 @@ describe("ProvedorDoChat", () => {
     await verificando(conversador, id);
     unmount();
     expect(conversador.turno(id)).toBeNull();
+  });
+
+  it("o lugar escolhido no menu chega a quem está ouvindo, e só a quem ainda ouve", () => {
+    const { result } = montar(useChegada);
+    const [ficou, saiu] = [vi.fn(), vi.fn()];
+    result.current.aoEscolher(ficou);
+    const pararDeOuvir = result.current.aoEscolher(saiu);
+    result.current.escolher(`/conversas/${ID_DEMO}`);
+    pararDeOuvir();
+    result.current.escolher("/");
+    expect(ficou.mock.calls).toEqual([[`/conversas/${ID_DEMO}`], ["/"]]);
+    expect(saiu.mock.calls).toEqual([[`/conversas/${ID_DEMO}`]]);
   });
 
   it("fora do provedor, o erro diz o que falta", () => {

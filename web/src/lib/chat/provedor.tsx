@@ -8,12 +8,16 @@ import type { Turno } from "./turno";
 const Contexto = createContext<Conversador | null>(null);
 
 /**
- * A tela inicial avisa a tela da conversa de que a pessoa está chegando pelo envio da primeira
- * pergunta. O turno sozinho não diz isso: uma resposta rápida termina antes de a página da
- * conversa montar, e aí a conversa chega igual a uma aberta pela lista.
+ * O caminho entre a tela inicial e a da conversa que a primeira pergunta cria.
  *
- * O aviso vale só para a próxima tela que abrir. Se a pessoa escolhe outro lugar no meio da ida,
- * é essa outra tela que o gasta: abrir a conversa depois, pela lista, não é chegar pelo envio.
+ * A tela inicial avisa a da conversa de que a pessoa está chegando pelo envio. O turno sozinho não
+ * diz isso: uma resposta rápida termina antes de a página da conversa montar, e aí a conversa chega
+ * igual a uma aberta pela lista. O aviso vale só para a próxima tela que abrir. Se a pessoa escolhe
+ * outro lugar no meio da ida, é essa outra tela que o gasta: abrir a conversa depois, pela lista,
+ * não é chegar pelo envio.
+ *
+ * E o menu avisa a tela inicial do que a pessoa escolheu, para ela não ser levada à conversa nova
+ * depois de pedir outra coisa.
  */
 export interface Chegada {
   /** A tela inicial vai para a conversa que a pergunta criou, neste turno. */
@@ -22,10 +26,15 @@ export interface Chegada {
   turnoDoEnvio(conversaId: string): string | null;
   /** Uma tela abriu, a da conversa ou outra: o aviso não vale mais. */
   esquecer(): void;
+  /** A pessoa escolheu um lugar no menu ou pelo atalho. A navegação começa em seguida. */
+  escolher(caminho: string): void;
+  /** Chama o ouvinte a cada escolha. Devolve a função que para de ouvir. */
+  aoEscolher(ouvinte: (caminho: string) => void): () => void;
 }
 
 function novaChegada(): Chegada {
   let destino: { conversaId: string; turnoId: string } | null = null;
+  const ouvintes = new Set<(caminho: string) => void>();
   return {
     anotar: (conversaId, turnoId) => {
       destino = { conversaId, turnoId };
@@ -33,6 +42,11 @@ function novaChegada(): Chegada {
     turnoDoEnvio: (conversaId) => (destino?.conversaId === conversaId ? destino.turnoId : null),
     esquecer: () => {
       destino = null;
+    },
+    escolher: (caminho) => ouvintes.forEach((avisar) => avisar(caminho)),
+    aoEscolher: (ouvinte) => {
+      ouvintes.add(ouvinte);
+      return () => void ouvintes.delete(ouvinte);
     },
   };
 }
@@ -55,7 +69,7 @@ export function ProvedorDoChat({ children }: { children: ReactNode }) {
   );
 }
 
-/** O aviso entre a tela inicial e a tela da conversa criada pela primeira pergunta. */
+/** Os avisos entre o menu, a tela inicial e a tela da conversa criada pela primeira pergunta. */
 export function useChegada(): Chegada {
   const chegada = use(ContextoDaChegada);
   if (chegada === null) throw new Error("useChegada precisa do ProvedorDoChat acima dele.");
