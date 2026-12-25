@@ -318,10 +318,11 @@ dossies:
           - {tipo: TD-ATA-APROVACAO-LUCROS, suprimido: true, verificacao: V14, nota: "lucros acima de R$ 50 mil por mês da mesma empresa, sem retenção nem ata"}
       # V14 (#132): CONTROLES de borda, no mesmo mês de junho. A Beta paga EXATAMENTE
       # R$ 50.000,00 ("superior a R$ 50 mil" é estrito; o mês é outro que o do caso) e a Boreal,
-      # R$ 30.000,00 de dividendos das ações em custódia: somados passam do limite, mas a soma é
-      # por empresa (art. 6º-A, caput e § 2º). Nenhum dos dois aponta. No CT-006, que não tem
-      # e-CAC (os informes não mexem na V01 nem na V08), e sem item novo (as métricas de
-      # complexidade dos evals ficam).
+      # R$ 30.000,00 de dividendos: somados passam do limite, mas a soma é por empresa (art. 6º-A,
+      # caput e § 2º). Nenhum dos dois aponta. Os dois saem do informe de rendimentos de PJ, o
+      # tipo que a V14 CONFRONTA: por outro tipo (o informe financeiro) o pagamento ficaria fora
+      # da soma, e o controle não testaria nada. No CT-006, que não tem e-CAC (os informes não
+      # mexem na V01 nem na V08), e sem item novo (as métricas de complexidade dos evals ficam).
       - chave: lucros-beta-z-jun
         natureza: lucros_dividendos
         valor: 50000.00
@@ -334,7 +335,7 @@ dossies:
         valor: 30000.00
         data_pagamento: 2026-06-10
         contraparte: boreal
-        documentos: [TD-INFORME-FINANCEIRO]
+        documentos: [TD-INFORME-RENDIMENTOS-PJ]
         controle: {verificacao: V14, nota: "duas empresas no mesmo mês: só somadas passam de R$ 50 mil, e a soma é por empresa"}
       - {chave: rendimentos-exterior-z, natureza: aplicacao_exterior_14754, valor: 133000.00, documentos: [TD-EXTRATO-EXTERIOR]}
       - {chave: lucros-bvi, natureza: lucro_controlada_exterior, valor: 410000.00, documentos: [TD-DEMONSTRACOES-CONTROLADA]}

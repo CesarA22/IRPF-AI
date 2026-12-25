@@ -20,6 +20,7 @@ import yaml
 from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
 from pydantic import SecretStr
 
+from irpf_ai.checks.verificador.contrato import ATENCAO
 from irpf_ai.checks.verificador.motor import rodar
 from irpf_ai.checks.verificador.regras.v01 import V01
 from irpf_ai.checks.verificador.regras.v08 import V08
@@ -183,6 +184,23 @@ def _confronta(driver: Driver, codigo: str, tipo: str, status: str) -> Iterator[
     finally:
         driver.execute_query(
             cypher + "SET c.status = $s", {"v": codigo, "t": tipo, "s": r["antes"]}
+        )
+
+
+@contextmanager
+def _sem_relacao(driver: Driver, padrao: str) -> Iterator[None]:
+    """Tira do grafo a relação ``r`` do padrão e a devolve no fim, com as mesmas propriedades."""
+    (x,) = driver.execute_query(
+        f"MATCH {padrao} WITH r, elementId(startNode(r)) AS de, elementId(endNode(r)) AS para, "
+        "type(r) AS tipo, properties(r) AS props DELETE r RETURN de, para, tipo, props"
+    )[0]
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (a), (b) WHERE elementId(a) = $de AND elementId(b) = $para "
+            f"CREATE (a)-[r:{x['tipo']}]->(b) SET r = $props",
+            {"de": x["de"], "para": x["para"], "props": x["props"]},
         )
 
 
@@ -388,6 +406,91 @@ async def test_v14_aponta_o_caso_do_gabarito_e_nenhum_controle(leitor: GraphClie
         assert any(r.startswith("Documento:") for r in a.documentos)  # o informe
 
 
+@contextmanager
+def _paga_por(driver: Driver, fato: str, modelo: str) -> Iterator[None]:
+    """Só durante o teste, o ``fato`` passa a ser pago pela empresa do fato ``modelo``."""
+    (r,) = driver.execute_query(
+        "MATCH (:FatoFiscal {id: $f})-[c:CONTRAPARTE]->(pj:PessoaJuridica) "
+        "RETURN pj.cnpj AS cnpj, properties(c) AS props",
+        {"f": fato},
+    )[0]
+    driver.execute_query(
+        "MATCH (f:FatoFiscal {id: $f})-[c:CONTRAPARTE]->() "
+        "MATCH (:FatoFiscal {id: $m})-[:CONTRAPARTE]->(pj:PessoaJuridica) "
+        "DELETE c CREATE (f)-[:CONTRAPARTE]->(pj)",
+        {"f": fato, "m": modelo},
+    )
+    try:
+        yield
+    finally:
+        driver.execute_query(
+            "MATCH (f:FatoFiscal {id: $f})-[c:CONTRAPARTE]->() "
+            "MATCH (pj:PessoaJuridica {cnpj: $cnpj}) "
+            "DELETE c CREATE (f)-[n:CONTRAPARTE]->(pj) SET n = $props",
+            {"f": fato, "cnpj": r["cnpj"], "props": r["props"]},
+        )
+
+
+async def test_v14_o_controle_das_duas_empresas_testa_a_soma_por_empresa(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Observação do Farol na #208: o controle precisa entrar na conta para testá-la. Com os dois
+    pagamentos de junho da MESMA empresa, o mês soma R$ 80 mil e os dois apontam; pagos por
+    empresas diferentes, como no spec, nenhum aponta."""
+    from irpf_ai.checks.verificador.regras.v14 import V14
+
+    fatos = "SINT-CT-006/fato/"
+    caso, beta, boreal = (f"{fatos}{c}" for c in
+                          ("lucros-beta-z", "lucros-beta-z-jun", "dividendos-boreal-z"))  # fmt: skip
+    with _paga_por(grafo_ecac, boreal, beta):
+        juntos = {a.alvo: a for a in await V14().avaliar(leitor, "SINT-CT-006")}
+    separados = {a.alvo for a in await V14().avaliar(leitor, "SINT-CT-006")}
+
+    assert set(juntos) == {f"FatoFiscal:{f}" for f in (caso, beta, boreal)}
+    assert "R$ 80.000,00" in juntos[f"FatoFiscal:{boreal}"].explicacao
+    assert separados == {f"FatoFiscal:{caso}"}
+
+
+async def test_v14_a_ata_so_atende_o_lucro_da_empresa_que_a_emitiu(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Revisão do Coruja no #218 (item 2): no CT-001, a ata do lucro é da Beta e o atende. Só com
+    o ``EMITIDO_POR`` trocado para a Boreal, ela deixa de valer; sem ele, como na ata que entra
+    pela ingestão, não dá para saber de quem é, e a V14 não decide."""
+    from irpf_ai.checks.verificador.regras.v14 import ATA, V14
+
+    ata = "MATCH (:FatoFiscal {id: 'SINT-CT-001/fato/lucros-beta'})-[:EXTRAIDO_DE]->(a:Documento {tipo_codigo: $ata})"
+    (r,) = grafo_ecac.execute_query(
+        ata + "-[e:EMITIDO_POR]->(pj) RETURN pj.cnpj AS beta, properties(e) AS props", {"ata": ATA}
+    )[0]
+    (b,) = grafo_ecac.execute_query(
+        "MATCH (:FatoFiscal {id: 'SINT-CT-006/fato/dividendos-boreal-z'})-[:CONTRAPARTE]->(pj) "
+        "RETURN pj.cnpj AS boreal"
+    )[0]
+
+    def emissor(cnpj: str | None) -> None:
+        grafo_ecac.execute_query(ata + "-[e:EMITIDO_POR]->() DELETE e", {"ata": ATA})
+        grafo_ecac.execute_query(
+            ata
+            + " MATCH (pj:PessoaJuridica {cnpj: $c}) CREATE (a)-[n:EMITIDO_POR]->(pj) SET n = $p",
+            {"ata": ATA, "c": cnpj, "p": r["props"]},
+        )
+
+    async def achados() -> set[tuple[str, str]]:
+        return {(a.alvo, a.situacao) for a in await V14().avaliar(leitor, "SINT-CT-001")}
+
+    alvo = "FatoFiscal:SINT-CT-001/fato/lucros-beta"
+    assert await achados() == set()
+    try:
+        emissor(b["boreal"])
+        assert await achados() == {(alvo, "pendente")}
+        emissor(None)
+        assert await achados() == {(alvo, "inconclusivo")}
+    finally:
+        emissor(r["beta"])
+    assert await achados() == set()
+
+
 async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
     leitor: GraphClient, grafo_ecac: Driver
 ) -> None:
@@ -415,3 +518,77 @@ async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
     assert alvo not in _alvos(proposto.apontamentos)
     assert alvo not in todos(confronta_rejeitado)
     assert alvo not in todos(tipo_rejeitado)
+
+
+# ------------------------------------------------------------------------------- V15
+
+
+async def test_v15_sinaliza_so_o_caso_de_atencao_do_gabarito(leitor: GraphClient) -> None:
+    """Só o CT-006 passa de R$ 600 mil. O gabarito o traz em ``atencao``, fora das supressões e
+    divergências (ADR 0014). O CT-001 (salário e lucro COM ata) fica abaixo."""
+    from irpf_ai.checks.verificador.regras.v15 import V15
+
+    esperado = [(a["dossie"], a["alvo"], a["situacao"]) for a in GABARITO_SINT["atencao"]
+                if a["verificacao"] == "V15"]  # fmt: skip
+    achados = [(d, a) for d in DOSSIES for a in await V15().avaliar(leitor, d)]
+
+    assert [(d, a.alvo, a.situacao) for d, a in achados] == esperado
+    ((_, a),) = achados
+    # o lucro da controlada entra na soma, com o CONFRONTA das demonstrações ainda proposto
+    assert "Soma dos rendimentos do ano: R$ 1.381.000,00" in a.explicacao
+    assert "sem eles, R$ 971.000,00, já acima do limite" in a.explicacao
+
+
+async def test_v15_sem_beneficiario_vale_em_nome_de_quem_esta_o_documento(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Como na V01. Sem o ``BENEFICIARIO`` do fato nem o ``EM_NOME_DE`` do documento, os lucros da
+    Beta (R$ 720 mil) podem ser a renda de alguém já somada: ficam em dúvida, fora da soma."""
+    from irpf_ai.checks.verificador.regras.v15 import DUVIDAS, V15
+
+    lucros = "(f:FatoFiscal {id: 'SINT-CT-006/fato/lucros-beta-z'})"
+    [antes] = await V15().avaliar(leitor, "SINT-CT-006")
+    with _sem_relacao(grafo_ecac, lucros + "-[r:BENEFICIARIO]->()"):
+        [pelo_documento] = await V15().avaliar(leitor, "SINT-CT-006")
+        with _sem_relacao(grafo_ecac, lucros + "-[:EXTRAIDO_DE]->()-[r:EM_NOME_DE]->()"):
+            [sem_dono] = await V15().avaliar(leitor, "SINT-CT-006")
+
+    assert pelo_documento == antes
+    assert "Soma dos rendimentos do ano: R$ 661.000,00" in sem_dono.explicacao
+    assert f"R$ 720.000,00 {DUVIDAS['beneficiario']}" in sem_dono.explicacao
+    assert await V15().avaliar(leitor, "SINT-CT-006") == [antes]  # o grafo voltou ao que era
+
+
+async def test_v15_no_motor_grava_o_sinalizado_e_o_informe_proposto_o_segura(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Com a parcela certa acima do limite, o achado vira apontamento de situação ``sinalizado``
+    no próprio Dossie, mesmo com as demonstrações propostas. Com o CONFRONTA do informe de PJ
+    proposto, o limite só é passado com fonte proposta: destino ``sinalizados``."""
+    from irpf_ai.checks.verificador.apontamentos import gravar
+    from irpf_ai.checks.verificador.regras.v15 import INFORME_PJ, V15
+
+    regras, alvo = {"V15": V15()}, "Dossie:SINT-CT-006"
+    aprovado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V15", INFORME_PJ, "proposto"):
+        proposto = await rodar(leitor, "SINT-CT-006", regras=regras)
+
+    assert _alvos(aprovado.apontamentos) == {alvo}
+    assert (_alvos(proposto.apontamentos), _alvos(proposto.sinalizados)) == (set(), {alvo})
+    try:
+        await gravar(leitor, aprovado)
+        (r,) = await leitor.read(
+            "MATCH (:Dossie {id: 'SINT-CT-006'})-[:TEM_APONTAMENTO]->(a:Apontamento) "
+            "RETURN a.verificacao_codigo AS v, a.situacao AS s, a.alvo AS alvo, a.vigente AS vigente,"
+            " COUNT { (a)-[:FUNDAMENTADO_EM]->(:Documento) } AS docs"
+        )
+        # os seis rendimentos do CT-006, cada um com o seu documento
+        assert (r["v"], r["s"], r["alvo"], r["vigente"], r["docs"]) == (
+            "V15",
+            ATENCAO,
+            alvo,
+            True,
+            6,
+        )
+    finally:
+        grafo_ecac.execute_query("MATCH (a:Apontamento) DETACH DELETE a")

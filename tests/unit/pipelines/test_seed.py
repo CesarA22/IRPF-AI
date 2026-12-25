@@ -38,9 +38,16 @@ def test_nucleo_completo_e_integro(seed: Seed) -> None:
 def test_nos_e_relacoes_aprovados_e_manuais(seed: Seed) -> None:
     """Relação sem status conta como proposta nas ferramentas do #13."""
     nos, rels = grafo(seed)
-    for elemento in [*(n.props for n in nos), *(r.props for r in rels)]:
+    propostos = [r for r in rels if r.props["status"] == "proposto"]
+    for elemento in [*(n.props for n in nos), *(r.props for r in rels if r not in propostos)]:
         assert (elemento["origem"], elemento["status"]) == ("manual", "aprovado")
         assert elemento["carga"] == "seed-nucleo"  # dono explícito
+    # a ÚNICA exceção: o CONFRONTA proposto, explícito no seed (o consultor aprova ou não)
+    assert {(r.tipo, r.de[1], r.para[1]) for r in propostos} == {
+        ("CONFRONTA", "V15", "TD-DEMONSTRACOES-CONTROLADA")
+    }
+    assert all(r.props["origem"] == "manual" and r.props["carga"] == "seed-nucleo"
+               for r in propostos)  # fmt: skip
     exige = [r for r in rels if r.tipo == "EXIGE"]
     assert all("grupo" in r.props for r in exige)
     assert all("condicao" in r.props for r in exige)  # null explícito = incondicional
@@ -119,3 +126,32 @@ def test_plano_preserva_propriedades_de_outras_etapas(seed: Seed) -> None:
 
 def plano_seed_nos(seed: Seed) -> list[No]:
     return grafo(seed)[0]
+
+
+def test_confronta_proposto_da_v15_para_as_demonstracoes_da_controlada(seed: Seed) -> None:
+    """Decisão do Maestro (#132, V15): o lucro de controlada no exterior entra na soma dos
+    rendimentos; o documento dele, as demonstrações, entra no CONFRONTA da V15 como PROPOSTO:
+    enquanto o consultor não aprova, a regra não o cobra e o mostra como proposto."""
+    v15 = next(v for v in seed.verificacoes if v.codigo == "V15")
+    assert v15.confronta_propostos == ["TD-DEMONSTRACOES-CONTROLADA"]
+    assert "TD-DEMONSTRACOES-CONTROLADA" not in v15.confronta
+
+
+@pytest.mark.parametrize(
+    ("propostos", "erro"),
+    [(["TD-NAO-EXISTE"], "TD-NAO-EXISTE inexistente"),
+     (["TD-INFORME-RENDIMENTOS-PJ"], "aprovado e proposto")],
+)  # fmt: skip
+def test_confronta_proposto_inexistente_ou_repetido_e_recusado(
+    tmp_path: Path, propostos: list[str], erro: str
+) -> None:
+    for arquivo in DIR_PADRAO.glob("*.yaml"):
+        (tmp_path / arquivo.name).write_text(arquivo.read_text(encoding="utf-8"), encoding="utf-8")
+    dados = yaml.safe_load((tmp_path / "verificacoes.yaml").read_text(encoding="utf-8"))
+    v15 = next(v for v in dados["verificacoes"] if v["codigo"] == "V15")
+    v15["confronta_propostos"] = propostos
+    (tmp_path / "verificacoes.yaml").write_text(
+        yaml.safe_dump(dados, allow_unicode=True), encoding="utf-8"
+    )
+    with pytest.raises(ValidationError, match=erro):
+        carregar_seed(tmp_path)

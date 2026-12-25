@@ -11,6 +11,7 @@ from irpf_ai.checks.verificador.regras.v14 import (
     ATA,
     CONSULTA,
     INFORME,
+    MOTIVO_ATA_SEM_EMPRESA,
     MOTIVO_SEM_DISCRIMINACAO,
     V14,
 )
@@ -41,9 +42,9 @@ class _Leitor:
 
 def _lucro(chave: str, valor: str, data: str | None = "2026-04-15", cnpj: str | None = BETA,
            imposto: str | None = None, beneficiario: str | None = TITULAR,
-           documentos: Any = ((1, INFORME),)) -> dict[str, Any]:  # fmt: skip
+           documentos: Any = ((1, INFORME),), ano: int | None = None) -> dict[str, Any]:  # fmt: skip
     return {"id": f"D/fato/{chave}", "valor": valor, "imposto": imposto, "data": data,
-            "periodo": None, "cnpjs": [cnpj] if cnpj else [],
+            "periodo": None, "ano": ano, "cnpjs": [cnpj] if cnpj else [],
             "beneficiarios": [beneficiario] if beneficiario else [],
             "documentos": [{"hash": _h(n), "tipo": t} for n, t in documentos]}  # fmt: skip
 
@@ -56,7 +57,7 @@ async def test_acima_do_limite_sem_retencao_nem_ata_e_pendente() -> None:
     # o caso do gabarito (CT-006): um pagamento de R$ 720 mil num mês, sem retenção nem ata
     (a,) = await _v14([_lucro("lucros", "720000.00")])
     assert (a.verificacao, a.alvo, a.situacao) == ("V14", "FatoFiscal:D/fato/lucros", "pendente")
-    assert "R$ 720000.00" in a.explicacao
+    assert "R$ 720.000,00" in a.explicacao
     assert "2026-04" in a.explicacao
     assert a.documentos == (f"Documento:{_h(1)}",)  # o informe
     assert set(a.refs) == {f"TipoDocumento:{INFORME}", f"TipoDocumento:{ATA}"}
@@ -79,7 +80,7 @@ async def test_dois_pagamentos_da_mesma_empresa_no_mes_se_somam() -> None:
     pagos = [_lucro("p1", "30000.00"), _lucro("p2", "25000.00", data="2026-04-28")]
     achados = await _v14(pagos)
     assert [a.alvo for a in achados] == ["FatoFiscal:D/fato/p1", "FatoFiscal:D/fato/p2"]
-    assert all(a.situacao == "pendente" and "R$ 55000.00" in a.explicacao for a in achados)
+    assert all(a.situacao == "pendente" and "R$ 55.000,00" in a.explicacao for a in achados)
     assert "FatoFiscal:D/fato/p2" in achados[0].refs  # cita o outro pagamento do mês
 
 
@@ -117,21 +118,51 @@ async def test_retencao_e_a_do_proprio_pagamento_e_o_achado_cita_o_mes_todo() ->
         assert v.ref_documento == f"Documento:{h}"
 
 
+def _ata(n: int, *cnpjs: str) -> dict[str, Any]:
+    return {"hash": _h(n), "cnpjs": list(cnpjs)}
+
+
 async def test_ata_da_mesma_empresa_atende_e_a_de_outra_nao() -> None:
-    com_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
-    assert await _v14([com_ata]) == []  # a ata de onde o fato saiu (o controle do CT-001)
-    pela_pj = [{"hash": _h(3), "cnpjs": [BETA]}]
-    assert await _v14([_lucro("l", "180000.00")], atas=pela_pj) == []
-    de_outra = [{"hash": _h(3), "cnpjs": [OMEGA]}]
-    (a,) = await _v14([_lucro("l", "180000.00")], atas=de_outra)
+    lucro = _lucro("l", "180000.00")
+    assert await _v14([lucro], atas=[_ata(3, BETA)]) == []
+    (a,) = await _v14([lucro], atas=[_ata(3, OMEGA)])
     assert a.situacao == "pendente"
+    # também quando o fato saiu da ata (revisão do Coruja, #218, item 2): o controle do CT-001 é
+    # a ata da Beta; a emitida por outra empresa não vale, mesmo ligada ao fato
+    da_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
+    assert await _v14([da_ata], atas=[_ata(2, BETA)]) == []
+    (b,) = await _v14([da_ata], atas=[_ata(2, OMEGA)])
+    assert b.situacao == "pendente"
+
+
+async def test_ata_que_nao_identifica_a_empresa_nao_decide() -> None:
+    # nem em dia, nem em falta: falta o CNPJ da ata ou o do pagamento. É o caso da ata que entra
+    # pela ingestão: ninguém lê ainda quem a emitiu, e nenhum fato sai dela
+    da_ata = [(1, INFORME), (2, ATA)]
+    (s,) = await _v14([_lucro("l", "180000.00")], atas=[_ata(3)])
+    assert (s.situacao, s.motivo) == ("inconclusivo", MOTIVO_ATA_SEM_EMPRESA)
+    assert f"Documento:{_h(3)}" in s.documentos  # citada, para o consultor abrir
+    for fato, ata in ((_lucro("l", "180000.00", documentos=da_ata), _ata(2)),
+                      (_lucro("l", "180000.00", documentos=da_ata, cnpj=None), _ata(2, BETA))):  # fmt: skip
+        (a,) = await _v14([fato], atas=[ata])
+        assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_ATA_SEM_EMPRESA)
+        assert f"Documento:{_h(2)}" in a.documentos
+    # com a retenção de 10%, em dia, seja de quem for a ata
+    retido = _lucro("l", "180000.00", documentos=da_ata, imposto="18000.00")
+    assert await _v14([retido], atas=[_ata(2)]) == []
+    # no mesmo mês, só o pagamento sem retenção própria fica em dúvida, e cita o outro
+    (b,) = await _v14([_lucro("p1", "40000.00", imposto="4000.00", documentos=[(1, INFORME)]),
+                       _lucro("p2", "40000.00", documentos=[(3, INFORME), (2, ATA)])],
+                      atas=[_ata(2)])  # fmt: skip
+    assert (b.alvo, b.motivo) == ("FatoFiscal:D/fato/p2", MOTIVO_ATA_SEM_EMPRESA)
+    assert "FatoFiscal:D/fato/p1" in b.refs
 
 
 async def test_sem_confronta_da_ata_so_a_retencao_atende() -> None:
     so_informe = [{"tipo": INFORME, "status": ["aprovado", "aprovado"]}]
     com_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
-    (a,) = await _v14([com_ata], tipos=so_informe)
-    assert a.refs == (f"TipoDocumento:{INFORME}",)
+    (a,) = await _v14([com_ata], tipos=so_informe, atas=[_ata(2, BETA)])
+    assert (a.situacao, a.refs) == ("pendente", (f"TipoDocumento:{INFORME}",))
     proposto = [{"tipo": INFORME, "status": ["proposto", "aprovado"]}]
     (b,) = await _v14([_lucro("l", "180000.00")], tipos=proposto)
     assert b.status_grafo1 == ("proposto",)
@@ -154,6 +185,9 @@ async def test_total_anual_sem_mes_nunca_e_o_mes_dele() -> None:
              _lucro("solto", "30000.00", data=None, documentos=[(2, INFORME)])]  # fmt: skip
     achados = {a.alvo: a for a in await _v14(pagos)}
     assert set(achados) == {"FatoFiscal:D/fato/abr", "FatoFiscal:D/fato/solto"}
+    # cada um cita o outro: a conclusão depende da soma dos dois (sugestão do Coruja, #208)
+    assert "FatoFiscal:D/fato/solto" in achados["FatoFiscal:D/fato/abr"].refs
+    assert "FatoFiscal:D/fato/abr" in achados["FatoFiscal:D/fato/solto"].refs
     assert {(a.situacao, a.motivo) for a in achados.values()} == {
         ("inconclusivo", MOTIVO_SEM_DISCRIMINACAO)
     }
@@ -178,6 +212,12 @@ async def test_beneficiario_fora_do_dossie_ou_sem_cnpj_nao_se_soma() -> None:
 
 async def test_outro_ano_fica_fora_e_limite_vem_do_grafo() -> None:
     assert await _v14([_lucro("velho", "720000.00", data="2025-12-20")]) == []
+    # o informe anual de 2025, sem data: o ano é o do próprio fato
+    assert await _v14([_lucro("velho", "720000.00", data=None, ano=2025)]) == []
+    assert len(await _v14([_lucro("novo", "720000.00", data=None, ano=2026)])) == 1
+    # com data, vale o ano do pagamento: o de janeiro de 2026 lido no informe de 2025 entra
+    (jan,) = await _v14([_lucro("jan", "60000.00", data="2026-01-10", ano=2025)])
+    assert jan.situacao == "pendente"
     assert await _v14([_lucro("l", "60000.00")], limite="70000.0") == []
     (a,) = await _v14([_lucro("l", "60000.00")], limite=None)  # sem limite: o da lei
     assert a.situacao == "pendente"

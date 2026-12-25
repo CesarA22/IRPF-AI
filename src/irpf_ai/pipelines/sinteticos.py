@@ -22,6 +22,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from irpf_ai.checks.verificador.contrato import ATENCAO
 from irpf_ai.pipelines.carga import (
     Comando,
     No,
@@ -179,7 +180,9 @@ class DivergenciaSpec(_Modelo):
 
 
 class GabaritoExtra(_Modelo):
-    """Apontamento esperado sobre o próprio dossiê (o alvo é gerado: ``Dossie:<id>``)."""
+    """Achado ``sinalizado`` esperado sobre o próprio dossiê (o alvo é gerado: ``Dossie:<id>``).
+    Vai para ``atencao`` no gabarito: exige atenção humana, não é falta nem divergência (ADR
+    0014), então é medido à parte das supressões e divergências."""
 
     verificacao: str
     nota: str
@@ -296,6 +299,7 @@ class _Gerador:
         self.supressoes: list[dict[str, Any]] = []
         self.divergencias: list[dict[str, Any]] = []
         self.outros: list[dict[str, Any]] = []
+        self.atencao: list[dict[str, Any]] = []
         self.controles: list[dict[str, Any]] = []
         self.resumo: list[dict[str, Any]] = []
         # MERGE da pessoa pelo id sintético; o HMAC (que muda com a chave) é só propriedade.
@@ -334,11 +338,12 @@ class _Gerador:
             self.fato(d, f)
         for v in d.divergencias:
             self.divergencia(d, v, docs_por_item)
-        self.outros += [
+        self.atencao += [
             {
                 "dossie": _did(d),
                 "verificacao": e.verificacao,
                 "alvo": f"Dossie:{_did(d)}",
+                "situacao": ATENCAO,
                 "nota": e.nota,
             }
             for e in d.gabarito_extra
@@ -541,6 +546,7 @@ def gerar(spec: Spec, pseudonimizar: Callable[[str], str]) -> Gerado:
         "dossies": g.resumo,
         "supressoes": g.supressoes,
         "divergencias": g.divergencias,
+        "atencao": g.atencao,
         "controles": g.controles,
         "outros": g.outros,
     }

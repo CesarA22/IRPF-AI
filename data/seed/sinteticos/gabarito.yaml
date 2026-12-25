@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-043927dc01d2
+versao_carga: sint-848d7afcc8e8
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
@@ -182,6 +182,12 @@ divergencias:
   declarado: 240000.0
   no_documento: 201340.0
   base_documento: mercado
+atencao:
+- dossie: SINT-CT-006
+  verificacao: V15
+  alvo: Dossie:SINT-CT-006
+  situacao: sinalizado
+  nota: 'rendimentos totais acima de R$ 600 mil no ano: sinalizar'
 controles:
 - dossie: SINT-CT-001
   verificacao: V14
@@ -203,7 +209,3 @@ outros:
   nota: sem verificação de fato que confronte as demonstrações; a causa é medida no item holding-cayman
     (V02)
   medido: false
-- dossie: SINT-CT-006
-  verificacao: V15
-  alvo: Dossie:SINT-CT-006
-  nota: 'rendimentos totais acima de R$ 600 mil no ano: sinalizar'
