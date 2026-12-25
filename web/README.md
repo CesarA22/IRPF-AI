@@ -36,18 +36,19 @@ escreva endereço de deploy em arquivo versionado.
 
 ## Scripts
 
-| Comando          | O que faz                                                                         |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `pnpm dev`       | Servidor de desenvolvimento                                                       |
-| `pnpm build`     | Build de produção                                                                 |
-| `pnpm start`     | Serve o build                                                                     |
-| `pnpm lint`      | ESLint e conferência de formatação (Prettier)                                     |
-| `pnpm format`    | Formata o código                                                                  |
-| `pnpm typecheck` | Gera os tipos das rotas e roda o `tsc`                                            |
-| `pnpm test`      | Testes de unidade e de componente (Vitest, Testing Library, MSW)                  |
-| `pnpm e2e`       | Fluxos principais no navegador, com checagem de acessibilidade (Playwright e axe) |
-| `pnpm capturas`  | Gera as capturas de tela para aprovação visual                                    |
-| `pnpm mock:api`  | Sobe a API de mock                                                                |
+| Comando                | O que faz                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `pnpm dev`             | Servidor de desenvolvimento                                                       |
+| `pnpm build`           | Build de produção                                                                 |
+| `pnpm start`           | Serve o build                                                                     |
+| `pnpm lint`            | ESLint e conferência de formatação (Prettier)                                     |
+| `pnpm format`          | Formata o código                                                                  |
+| `pnpm typecheck`       | Gera os tipos das rotas e roda o `tsc`                                            |
+| `pnpm test`            | Testes de unidade e de componente (Vitest, Testing Library, MSW)                  |
+| `pnpm e2e`             | Fluxos principais no navegador, com checagem de acessibilidade (Playwright e axe) |
+| `pnpm e2e:development` | A pergunta e a resposta no ambiente de development, só a pedido                   |
+| `pnpm capturas`        | Gera as capturas de tela para aprovação visual                                    |
+| `pnpm mock:api`        | Sobe a API de mock                                                                |
 
 O `e2e` e as `capturas` usam o build de produção: rode `pnpm build` antes. Na primeira vez, instale o
 navegador com `pnpm exec playwright install chromium`. As capturas saem em `.capturas/`, ou na pasta
@@ -61,6 +62,16 @@ Os testes rodam juntos contra a mesma API de mock, e cada um entra com um usuár
 conversas que um cria não aparecem na lista do outro.
 
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
+
+O `e2e:development` faz uma pergunta ao app de development, no navegador, com a API e o grafo do
+ambiente. Fica fora do CI, porque precisa de credencial:
+
+```bash
+railway run -e development -s api -- pnpm e2e:development
+```
+
+O endereço e as credenciais vêm das variáveis da `api` e não ficam gravados. A conversa criada é
+apagada no fim, também quando o teste falha. Com as variáveis de outro ambiente, ele se recusa a rodar.
 
 ## Deploy
 

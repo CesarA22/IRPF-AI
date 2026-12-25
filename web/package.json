@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "mock:api": "node mocks/servidor.ts",
     "e2e": "playwright test --project=chromium",
+    "e2e:development": "playwright test --config playwright.development.config.ts",
     "capturas": "playwright test --project=capturas"
   },
   "dependencies": {
