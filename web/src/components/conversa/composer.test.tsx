@@ -44,6 +44,52 @@ describe("Composer", () => {
     expect(enviar).toBeDisabled();
   });
 
+  describe("limite de 2.000 caracteres da API", () => {
+    const colar = async (texto: string) => {
+      const aoEnviar = vi.fn();
+      renderizar(<ComEstado aoEnviar={aoEnviar} />);
+      const campo = screen.getByLabelText("Pergunta");
+      await userEvent.click(campo);
+      await userEvent.paste(texto);
+      return { aoEnviar, campo, botao: screen.getByRole("button", { name: "Enviar pergunta" }) };
+    };
+
+    it("no limite, envia", async () => {
+      const { aoEnviar, campo, botao } = await colar("a".repeat(2_000));
+      expect(botao).toBeEnabled();
+      expect(campo).not.toHaveAttribute("aria-invalid", "true");
+      await userEvent.type(campo, "{Enter}");
+      expect(aoEnviar).toHaveBeenCalledOnce();
+    });
+
+    it("acima dele, diz quanto passou e não envia, nem com Enter", async () => {
+      const { aoEnviar, campo, botao } = await colar("a".repeat(2_431));
+      expect(screen.getByText("Ela tem 2.431.")).toBeInTheDocument();
+      expect(screen.queryByText(LEMBRETE)).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("A pergunta passou do limite de 2.000 caracteres.");
+      expect(campo).toHaveAttribute("aria-invalid", "true");
+      expect(campo).toHaveAccessibleDescription("A pergunta passou do limite de 2.000 caracteres.");
+      expect(botao).toBeDisabled();
+      await userEvent.type(campo, "{Enter}");
+      expect(aoEnviar).not.toHaveBeenCalled();
+    });
+
+    it("cortar o texto libera o envio", async () => {
+      const { aoEnviar, campo } = await colar("a".repeat(2_001));
+      await userEvent.type(campo, "{Backspace}");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await userEvent.type(campo, "{Enter}");
+      expect(aoEnviar).toHaveBeenCalledOnce();
+    });
+
+    it("conta como a API: espaços nas pontas não contam, e um caractere de 32 bits conta uma vez", async () => {
+      const { aoEnviar, campo } = await colar(`  ${"\u{1D7D8}".repeat(2_000)}  `);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      await userEvent.type(campo, "{Enter}");
+      expect(aoEnviar).toHaveBeenCalledOnce();
+    });
+  });
+
   it("envia pelo botão", async () => {
     const aoEnviar = vi.fn();
     renderizar(<ComEstado aoEnviar={aoEnviar} />);

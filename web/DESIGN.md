@@ -231,6 +231,7 @@ não escreva duração solta.
 | `PainelFontes`  | Lista plana de fontes, com divisórias. A fonte em foco ganha fundo e barra de destaque |
 | `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
 |                 | Durante a resposta, o botão de enviar vira o de parar: neutro, sem a cor de marca      |
+|                 | Acima de 2.000 caracteres (teto da API) não envia, e o motivo aparece sob o campo      |
 
 Sobre a resposta do assistente:
 
@@ -239,6 +240,8 @@ Sobre a resposta do assistente:
 - Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
   e o motivo.
 - O texto que chega da API é renderizado como texto. Nada de HTML vindo do modelo.
+- O pseudônimo que a API põe no lugar de um CPF aparece como `[CPF]`, igual ao link público, na
+  pergunta, na resposta, nas fontes e no título. Ele é uma chave técnica de 70 caracteres.
 
 ## 9. Acessibilidade
 

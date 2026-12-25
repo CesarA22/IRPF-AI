@@ -217,3 +217,60 @@ test.describe("envio da pergunta", () => {
     await expect(page.getByRole("status", { name: "Andamento da resposta" })).toBeEmpty();
   });
 });
+
+test.describe("campo da pergunta", () => {
+  // No computador o campo fica em uma coluna; no toque, em uma linha com o botão. A altura é do
+  // navegador, e só aqui dá para conferir: o jsdom não calcula layout.
+  for (const [nome, opcoes] of [
+    ["no computador", {}],
+    ["no toque", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
+  ] as const) {
+    test.describe(nome, () => {
+      test.use(opcoes);
+
+      test("cresce com o texto até o teto, rola depois dele e volta a uma linha", async ({ page }) => {
+        await entrar(page);
+        const campo = page.getByRole("textbox", { name: "Pergunta" });
+        const medidas = () =>
+          campo.evaluate((el: HTMLTextAreaElement) => ({
+            altura: el.offsetHeight,
+            escondido: el.scrollHeight - el.clientHeight,
+          }));
+        const vazio = await medidas();
+
+        await campo.fill("uma linha\nduas\ntrês\nquatro");
+        await expect.poll(async () => (await medidas()).altura).toBeGreaterThan(vazio.altura * 2);
+        expect((await medidas()).escondido).toBe(0);
+
+        await campo.fill("linha\n".repeat(40));
+        await expect.poll(async () => (await medidas()).altura).toBe(200);
+        expect((await medidas()).escondido).toBeGreaterThan(0);
+
+        await campo.fill("");
+        await expect.poll(medidas).toEqual(vazio);
+      });
+
+      test("acima do limite, diz o motivo sob o campo e não envia; no limite, a API aceita", async ({
+        page,
+      }) => {
+        await entrar(page);
+        const campo = page.getByRole("textbox", { name: "Pergunta" });
+        const enviar = page.getByRole("button", { name: "Enviar pergunta" });
+        const largura = (await campo.boundingBox())!.width;
+
+        await campo.fill("a".repeat(2_431));
+        await expect(campo).toHaveAccessibleDescription("A pergunta passou do limite de 2.000 caracteres.");
+        await expect(page.getByText("Ela tem 2.431.")).toBeVisible();
+        await expect(enviar).toBeDisabled();
+        expect((await campo.boundingBox())!.width).toBe(largura);
+        expect(await violacoes(page)).toEqual([]);
+
+        // O que o campo deixa passar a API aceita: a tela só vai à conversa depois de ela confirmar.
+        await campo.fill("a".repeat(2_000));
+        await expect(page.getByRole("alert").filter({ hasText: "limite" })).toHaveCount(0);
+        await enviar.click();
+        await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+      });
+    });
+  }
+});

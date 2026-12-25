@@ -17,6 +17,16 @@ import { Teclas } from "@/components/ui/tecla";
 import { cx } from "@/lib/cx";
 
 const ALTURA_MAXIMA = 200;
+/** O teto da API para uma pergunta, em caracteres (`CHAT_MAX_QUESTION_CHARS`, no padrão). */
+const LIMITE = 2_000;
+
+/** Quantos caracteres a pergunta tem, contados como a API conta, se ela passou do limite. */
+function excesso(pergunta: string): number | null {
+  // `length` conta unidades de 16 bits, que nunca são menos que os caracteres.
+  if (pergunta.length <= LIMITE) return null;
+  const total = [...pergunta].length;
+  return total > LIMITE ? total : null;
+}
 
 /** O lembrete que fica sob o campo quando não há nada mais urgente a dizer. */
 export function LembreteDoComposer() {
@@ -58,8 +68,10 @@ export function Composer({
   const id = useId();
   const campo = useRef<HTMLTextAreaElement>(null);
   const botao = useRef<HTMLButtonElement>(null);
+  const idDoLimite = useId();
   const pergunta = valor.trim();
-  const podeEnviar = pergunta !== "" && !ocupado;
+  const passou = excesso(pergunta);
+  const podeEnviar = pergunta !== "" && !ocupado && passou === null;
   const parando = ocupado && aoParar !== undefined;
 
   useImperativeHandle(ref, () => ({ focar: () => campo.current?.focus() }), []);
@@ -142,7 +154,10 @@ export function Composer({
           onChange={(evento) => aoMudar(evento.target.value)}
           onKeyDown={aoPressionar}
           placeholder="Faça uma pergunta"
-          className="block w-full min-w-0 flex-1 resize-none bg-transparent px-4 pt-3 pb-1 text-md text-fg placeholder:text-fg-subtle focus-visible:outline-none pointer-coarse:py-3 pointer-coarse:text-lg"
+          aria-invalid={passou !== null}
+          aria-describedby={passou === null ? undefined : idDoLimite}
+          // `flex-1` só na linha (toque): na coluna ele faz o navegador ignorar a altura, e o campo não cresce.
+          className="block w-full min-w-0 resize-none bg-transparent px-4 pt-3 pb-1 text-md text-fg placeholder:text-fg-subtle focus-visible:outline-none pointer-coarse:flex-1 pointer-coarse:py-3 pointer-coarse:text-lg"
         />
         <div className="flex items-center justify-between gap-3 pt-1 pr-2 pb-2 pl-4 pointer-coarse:p-1">
           <p className="flex items-center gap-1.5 text-xs text-fg-subtle pointer-coarse:hidden">
@@ -182,7 +197,17 @@ export function Composer({
         </div>
       </form>
       <div className="mt-2 flex min-h-4 flex-col items-center text-center text-xs text-fg-subtle">
-        {aviso ?? <LembreteDoComposer />}
+        {passou === null ? (
+          (aviso ?? <LembreteDoComposer />)
+        ) : (
+          <p className="text-danger">
+            {/* O alerta não muda enquanto a pessoa corta o texto: o leitor de tela o anuncia uma vez. */}
+            <span id={idDoLimite} role="alert">
+              A pergunta passou do limite de {LIMITE.toLocaleString("pt-BR")} caracteres.
+            </span>{" "}
+            <span className="tabular-nums">Ela tem {passou.toLocaleString("pt-BR")}.</span>
+          </p>
+        )}
       </div>
     </div>
   );
