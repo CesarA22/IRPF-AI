@@ -37,12 +37,12 @@ async function segurar(page: Page, metodo: "POST" | "DELETE"): Promise<() => voi
   return () => soltar();
 }
 
-/** O status com que o endereço abre para quem não tem sessão. */
-async function abreSemSessao(browser: Browser, endereco: string): Promise<number | undefined> {
+/** O status com que o endereço abre para quem não tem sessão. Só o pedido: a página tem teste próprio. */
+async function abreSemSessao(browser: Browser, endereco: string): Promise<number> {
   const contexto = await browser.newContext();
-  const resposta = await (await contexto.newPage()).goto(endereco);
+  const resposta = await contexto.request.get(endereco);
   await contexto.close();
-  return resposta?.status();
+  return resposta.status();
 }
 
 test.describe("diálogo de compartilhar", () => {
@@ -61,6 +61,10 @@ test.describe("diálogo de compartilhar", () => {
     const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
     await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeFocused();
     expect(await violacoes(page)).toEqual([]);
+    // Um cartão no centro, e não uma faixa de ponta a ponta.
+    const caixa = (await dialogo.boundingBox())!;
+    expect(caixa.width).toBeLessThanOrEqual(480);
+    expect(caixa.x + caixa.width / 2).toBeCloseTo(page.viewportSize()!.width / 2, 0);
 
     // Criar: o endereço aparece, e o foco vai para copiar.
     await page.keyboard.press("Enter");
