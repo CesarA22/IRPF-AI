@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "radix-ui";
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type ReactNode, useEffect, useRef } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFechar } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
@@ -13,7 +13,17 @@ import { descreverFonte } from "./fonte";
 import { rotuloDoLabel } from "./rotulos";
 import { TextoComCodigos } from "./texto-com-codigos";
 
-function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; emFoco: boolean }) {
+interface PropsDaFonte {
+  numero: number;
+  citacao: Citacao;
+  emFoco: boolean;
+}
+
+/**
+ * Uma fonte da lista. O painel é desenhado junto com a tela, mesmo fechado, e uma resposta pode ter
+ * dezenas de fontes: cada uma só é redesenhada quando ela muda.
+ */
+const Fonte = memo(function Fonte({ numero, citacao, emFoco }: PropsDaFonte) {
   const item = useRef<HTMLLIElement>(null);
   const { titulo, chave, mono, descricao, propriedades } = descreverFonte(citacao);
 
@@ -78,7 +88,7 @@ function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; 
       </div>
     </li>
   );
-}
+});
 
 function ConteudoDoPainel({
   citacoes,
