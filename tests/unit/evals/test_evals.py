@@ -1,14 +1,11 @@
 import contextlib
 import json
-import logging
 import re
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-import structlog
 from evals.alvos import AlvoHttp, carregar_respostas, cliente_offline, gravar_respostas
 from evals.avaliar import Execucao, avaliar, markdown, pendencias, percentil, resumir
 from evals.casos import Caso, Espera, carregar
@@ -16,18 +13,6 @@ from evals.run import RESPOSTAS_PADRAO, main, rodar
 
 from irpf_ai.agents.contract import AnswerResult, Citation, ClaimOut, QueryRun, Tabela
 from irpf_ai.core.config import Settings
-
-
-@pytest.fixture(autouse=True)
-def _restaura_logging() -> Iterator[None]:
-    config_structlog = structlog.get_config()
-    raiz = logging.getLogger()
-    handlers, nivel = list(raiz.handlers), raiz.level
-    yield
-    structlog.configure(**config_structlog)
-    raiz.handlers[:] = handlers
-    raiz.setLevel(nivel)
-
 
 # ---------------------------------------------------------------------- golden
 
