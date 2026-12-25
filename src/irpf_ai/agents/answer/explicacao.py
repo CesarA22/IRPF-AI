@@ -14,7 +14,7 @@ na tela é sempre o do fato. Verificação:
 1. **Camada 1 (código, sempre):**
    - todo fato e todo marcador apontados existem; frase sem CPF e de tamanho razoável;
    - fora dos marcadores, nenhum algarismo (só os dos códigos) e nenhum número ou posição por
-     extenso ("três dossiês", "o segundo");
+     extenso ("três dossiês", "o segundo", "aparece primeiro");
    - cada marcador fica no contexto do fato: a palavra logo depois da contagem é a mesma do
      fato ("{F2.v1} itens" quando o fato diz "6 itens"; nunca "{F2.v1} dossiês"); data e
      dinheiro, com a mesma palavra vizinha. A vizinha é do mesmo trecho: não atravessa `;`.
@@ -26,16 +26,18 @@ na tela é sempre o do fato. Verificação:
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
      uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
-     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza.
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
+   - a frase se entende SOZINHA: o juiz vê cada uma isolada, e a de cima pode não ficar. Ela
+     começa com sujeito próprio (nunca "Soma...", "Esse dossiê...") e perde o conectivo
+     ("Também..."); cada número está num trecho que diz de quem ele é, pelo código, pelo nome
+     do titular ou pelo rótulo do tipo; e liderança dita em palavras só vale para quem está no
+     "1º" do ranking. Ordem e comparação em palavras ("logo atrás", "menos que") reprovam.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
    `nao_sustentada`).
 3. **Score:** só fica a frase `sustentada` (s = 0,9; p = 0,9 se apontar fato proposto) com
    s·p no limiar do agente ou acima. As demais saem; os fatos ficam.
-4. **Frase que depende da anterior (código):** o juiz vê cada frase isolada. Se a anterior não
-   ficou, sai também a que a retoma ("Esse dossiê...") ou ficou sem sujeito ("Também
-   verificam..."); a que se entende sozinha fica, sem o conectivo (`sem_a_anterior`).
-5. **Retentativa:** se NENHUMA frase ficou (e o modelo não se absteve), uma nova geração com o
+4. **Retentativa:** se NENHUMA frase ficou (e o modelo não se absteve), uma nova geração com o
    feedback do verificador (frase reprovada + motivo neutro), se ainda houver tempo para gerar
    e julgar. Persistindo, a explicação é omitida com o motivo na trilha (a "abstenção" da prosa:
    os fatos verificados seguem). O texto reprovado só volta ao MODELO, nunca à trilha.
@@ -54,6 +56,7 @@ ar: não conta para o disjuntor).
 import re
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -143,13 +146,18 @@ _POR_EXTENSO = re.compile(
     r"|mil|milhar|milhares|milhao|milhoes|bilhao|bilhoes|trilhao|trilhoes"
     r"|dezena|dezenas|centena|centenas|duzia|duzias|dobro|metade|triplo|quadruplo)\b"
 )
-# A posição por extenso ("o segundo", "terceiro lugar") também é número digitado. Pede o artigo
-# antes ou "lugar" depois: "segundo o critério" e "bens de terceiros" não são posição.
-_POSICAO = r"(?:primeir|segund|terceir|quart|quint|sext|setim|oitav|non|decim)[ao]s?"
-_POSICAO_POR_EXTENSO = re.compile(
-    rf"\b(?:[ao]s?|em|n[ao]s?|d[ao]s?|pel[ao]s?)\s+{_POSICAO}\b"
-    rf"|\b{_POSICAO}\s+(?:lugar|posicao|colocad[ao])\b"
+# A posição por extenso ("o segundo", "aparece primeiro") também é número digitado. Todo ordinal
+# reprova, menos os dois que não são posição: "segundo o critério" e "bens de terceiros".
+_ORDINAL_POR_EXTENSO = re.compile(
+    r"\b(?:(?:primeir|segund|terceir|quart|quint|sext|setim|oitav|non|decim|ultim|penultim)[ao]s?"
+    r"|primeiramente|numero um)\b"
 )
+_ARTIGO_OU_PREPOSICAO_ANTES = re.compile(
+    r"\b(?:[ao]s?|em|como|por|d[aeo]s?|n[ao]s?|pel[ao]s?|aos?)\s+$"
+)
+_DETERMINANTE_DEPOIS = re.compile(r"\s+(?:[ao]s?|uma?|cada|ess[ea]s?|est[ea]s?)\s+\w")
+_DE_PESSOAS_ANTES = re.compile(r"\b(?:de|a|para|por|com|entre|contra|sobre)\s+$")
+_COLOCACAO_DEPOIS = re.compile(r"\s+(?:lugar|colocad|posic)")
 # A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
 _PALAVRA_ANTES = re.compile(r"(\w+)[^\w;]*$")
 _PALAVRA_DEPOIS = re.compile(r"^[^\w;]*(\w+)")
@@ -306,8 +314,10 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     def reprovada(*problemas: str) -> Conferida:
         return Conferida(afirmacao, afirmacao.texto, tuple(afirmacao.fatos), problemas)
 
-    bruto = afirmacao.texto
-    if not 1 <= len(bruto.strip()) <= MAX_FRASE:
+    # O juiz e quem lê veem a mesma frase, sem o "Também" do começo: ele se liga a uma frase que
+    # pode não ficar.
+    bruto = sem_conectivo_inicial(afirmacao.texto.strip())
+    if not 1 <= len(bruto) <= MAX_FRASE:
         return reprovada("frase vazia ou longa demais")
     if any(not 1 <= i <= len(fatos) for i in afirmacao.fatos):
         return reprovada("aponta fato inexistente")
@@ -357,6 +367,7 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     if sobrou or any(t.tipo != "codigo" for t in do_modelo):
         problemas.append("algarismo escrito pelo modelo: número só pelo marcador do fato")
     problemas += _codigos_por_trecho(texto, marcados, citados, do_fato)
+    problemas += _sozinha(texto, marcados, citados, fatos)
     do_texto, _ = _tokens_com_posicao(texto)
     for n, inicio, fim in marcados:
         token = _token_do_valor(do_texto, inicio, fim)
@@ -368,7 +379,11 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
 
 # Separador de trecho: o código e o número de um mesmo trecho falam da mesma coisa. Parênteses
 # NÃO separam ("TI-IMOVEL ({F3.v1} itens)": o código qualifica o valor do parêntese).
-_TRECHO = re.compile(r";")
+_TRECHO = re.compile(r"[^;]+")
+
+
+def _trechos(texto: str) -> list[tuple[int, int]]:
+    return [m.span() for m in _TRECHO.finditer(texto)]
 
 
 def _codigos_por_trecho(
@@ -386,17 +401,315 @@ def _codigos_por_trecho(
         return {t.valor for i in indices for t in do_fato(i) if t.tipo == "codigo"}
 
     problemas: list[str] = []
-    inicio = 0
-    for fim in [m.start() for m in _TRECHO.finditer(texto)] + [len(texto)]:
-        trecho = texto[inicio:fim]
-        codigos = [t.valor for t in tokens(trecho)[0] if t.tipo == "codigo"]
+    for inicio, fim in _trechos(texto):
+        codigos = [t.valor for t in tokens(texto[inicio:fim])[0] if t.tipo == "codigo"]
         dele = list(dict.fromkeys(n for n, a, b in marcados if a >= inicio and b <= fim))
         if codigos and len(dele) > 1:
             problemas.append("frase com número usa os marcadores de um único fato")
         elif any(c not in codigos_de(dele or list(citados)) for c in codigos):
             problemas.append("código fora dos fatos apontados")
-        inicio = fim + 1
     return list(dict.fromkeys(problemas))
+
+
+# ------------------------------------------------------------------ a frase se entende sozinha
+#
+# O juiz vê cada frase isolada, e a de cima pode não ficar. Por isso a frase diz sozinha, conferido
+# em código, de quem fala: sem isso, "Soma 4 ativos", do 2º do ranking, era lida como do 1º (Coruja
+# no #226). O nome do titular e o do tipo valem como o código.
+
+# De quem um fato fala: o item da pendência (o dossiê é o mesmo em todas) ou o primeiro dossiê,
+# tipo, verificação ou seção do texto dele. O total de uma lista e o critério do ranking não são
+# de ninguém.
+_DONO = re.compile(
+    r"\b(?:(?:SINT-)?CT-\d{3}|TI-[A-Z0-9]+(?:-[A-Z0-9]+)*|V\d{2}|(?i:se[çc][ãa]o) \d{1,2})\b"
+)
+_ITEM = re.compile(r"\bo item (“[^”]+”)")
+_DOSSIE = re.compile(r"(?:sint-)?ct-\d{3}")
+_TITULAR = re.compile(r"CT-\d{3} \(([^()]+)")
+_ROTULO = re.compile(r"“([^”]+)”")
+
+_DEPENDENTE = "a frase tem de se entender sozinha: diga de quem ela fala, com sujeito próprio"
+_SEM_DONO = "o trecho do número não diz de quem ele é"
+_NOME_DE_FORA = "nome fora dos fatos apontados"
+_EM_PALAVRAS = "posição ou comparação em palavras: a posição só sai pelo marcador do fato"
+
+
+def _codigos_de_dono(texto: str) -> set[str]:
+    return {sem_acento(m.group(0)) for m in _DONO.finditer(texto)}
+
+
+def _palavras(texto: str) -> frozenset[str]:
+    """As palavras de conteúdo do texto, sem acento e no singular."""
+    achadas = re.findall(r"[a-z]{3,}", sem_acento(texto))
+    return frozenset(_singular(p) for p in achadas if p not in _SEM_GRANDEZA)
+
+
+def _nomes_proprios(texto: str) -> list[str]:
+    return [sem_acento(p) for p in re.findall(r"\w{3,}", texto) if p[0].isupper()]
+
+
+@dataclass(frozen=True)
+class _Donos:
+    """De quem é cada fato da resposta e como a frase pode chamar o dono: pelo código, pelo nome
+    do titular do dossiê ou pelo rótulo inteiro do item, do tipo, da seção ou da verificação
+    ("contas bancárias ou aplicações financeiras")."""
+
+    por_fato: tuple[str | None, ...]
+    titulares: dict[str, str]  # palavra do nome, se for de um dossiê só
+    rotulos: dict[str, frozenset[str]]
+    primeiros: frozenset[str]  # quem está no "1º" do ranking
+
+    @classmethod
+    def dos_fatos(cls, fatos: Sequence[ClaimOut]) -> "_Donos":
+        por_fato: list[str | None] = []
+        titulares: dict[str, set[str]] = {}
+        rotulos: dict[str, frozenset[str]] = {}
+        primeiros: set[str] = set()
+        for fato in fatos:
+            item = _ITEM.search(fato.texto)
+            achado = item or _DONO.search(fato.texto)
+            dono = sem_acento(achado.group(0)) if achado else None
+            por_fato.append(dono)
+            if dono is None:
+                continue
+            if fato.texto.startswith("1\u00ba"):
+                primeiros.add(dono)
+            if _DOSSIE.fullmatch(dono):
+                for palavra in _nomes_proprios(" ".join(_TITULAR.findall(fato.texto))):
+                    titulares.setdefault(palavra, set()).add(dono)
+            elif rotulo := _ROTULO.search(fato.texto):
+                palavras = _palavras(re.sub(r"\([^)]*\)", " ", rotulo.group(1)))
+                if palavras:  # vazio estaria contido em qualquer frase
+                    rotulos[dono] = palavras
+        de_um_so = {p: next(iter(d)) for p, d in titulares.items() if len(d) == 1}
+        return cls(tuple(por_fato), de_um_so, rotulos, frozenset(primeiros))
+
+    def outro_na_conta(self, trecho: str, fato: str) -> bool:
+        """O trecho traz uma palavra que só o rótulo de outro tem? "Imóveis e contas somam 6
+        itens", com os 6 dos imóveis. Para aceitar, o rótulo inteiro; para reprovar, uma palavra."""
+        sobram = _palavras(trecho) - _palavras(fato)
+        em_quantos = Counter(p for r in self.rotulos.values() for p in r)
+        return any(em_quantos[p] == 1 for p in sobram)
+
+    @property
+    def todos(self) -> set[str]:
+        return {d for d in self.por_fato if d is not None}
+
+    def por_nome(self, texto: str, fato: str = "", dono: str | None = None) -> set[str]:
+        """Quem o texto nomeia sem o código. O rótulo de OUTRO que já está nas palavras do próprio
+        fato não conta: a V08 fala de "informes" e "fontes pagadoras" sem falar da V01."""
+        palavras, no_fato = _palavras(texto), _palavras(fato)
+        return {self.titulares[p] for p in _nomes_proprios(texto) if p in self.titulares} | {
+            d for d, r in self.rotulos.items() if r <= palavras and (d == dono or not r <= no_fato)
+        }
+
+    def nomeados(self, texto: str, fato: str = "", dono: str | None = None) -> set[str]:
+        return _codigos_de_dono(texto) | self.por_nome(texto, fato, dono)
+
+
+def _sozinha(
+    texto: str,
+    marcados: Sequence[tuple[int, int, int]],
+    citados: Sequence[int],
+    fatos: Sequence[ClaimOut],
+) -> list[str]:
+    """O que falta para a frase se entender sozinha: sujeito próprio, o dono de cada número e o de
+    cada posição dita em palavras."""
+    donos = _Donos.dos_fatos(fatos)
+    apontados = [fatos[n - 1].texto for n in citados]
+    problemas: list[str] = []
+    if len(fatos) > 1 and not _comeca_sozinha(texto, apontados, donos):
+        problemas.append(_DEPENDENTE)
+    if donos.por_nome(texto, " ".join(apontados)) - _codigos_de_dono(" ".join(apontados)):
+        problemas.append(_NOME_DE_FORA)
+    ja: set[str] = set()  # quem a frase nomeou nos trechos anteriores
+    for inicio, fim in _trechos(texto):
+        trecho = texto[inicio:fim]
+        for n, a, b in marcados:
+            if a < inicio or b > fim:
+                continue
+            dono = donos.por_fato[n - 1]
+            if dono is not None:
+                partes = (texto[inicio:a], texto[a:b], texto[b:fim])
+                ok = _numero_do_dono(donos, dono, fatos[n - 1].texto, partes, ja)
+            else:  # o total da resposta não pode soar como de quem a frase acabou de nomear
+                ok = not donos.nomeados(texto[inicio:a]) and (
+                    not ja or _comeca_sozinha(trecho, apontados, donos)
+                )
+            if not ok:
+                problemas.append(_SEM_DONO)
+        no_trecho = donos.nomeados(trecho)
+        ja |= no_trecho
+        com_posicao = any(
+            a >= inicio and b <= fim and _ORDINAL.fullmatch(texto[a:b]) for _, a, b in marcados
+        )
+        if _posicao_em_palavras(trecho, no_trecho or ja, com_posicao, apontados, donos):
+            problemas.append(_EM_PALAVRAS)
+    if len(donos.todos) > 1 and not ja and any(donos.por_fato[n - 1] for n in citados):
+        problemas.append(_DEPENDENTE)
+    return list(dict.fromkeys(problemas))
+
+
+# Antes do nome do dono, o número é do sujeito que já apareceu ("O total é de 8, e o SINT-CT-006
+# aparece"). Vale se nada ali faz de sujeito: "Com score de 5, o...", "Há 6 itens de imóvel",
+# "Falta a posição de 31/12 da carteira", "Os 6 itens de imóvel". Lista POSITIVA, lida como está
+# escrita, e curta: numa abertura longa já cabe outro sujeito.
+_SEM_SUJEITO_ANTES = re.compile(
+    r"\W*(?:(?:com|há|são|existem?|faltam?|constam?) (?:\w+ ){0,5}|(?:os|as) )?", re.IGNORECASE
+)
+
+
+def _numero_do_dono(
+    donos: _Donos, dono: str, fato: str, partes: tuple[str, str, str], ja: set[str]
+) -> bool:
+    """O trecho diz que o número é do dono do fato? `partes`: o que vem antes do número no trecho,
+    o número e o que vem depois; `ja`: quem a frase nomeou nos trechos anteriores.
+
+    - Antes do número, só o dono: em "SINT-CT-001 tem 6 itens de TI-IMOVEL", os itens de todos os
+      dossiês iriam para um. Se o fato só tem um dossiê, o número também é dele.
+    - Se a resposta tem vários donos, o trecho nomeia o do número e nenhum outro. O trecho que não
+      nomeia ninguém vale se a frase só falou do dono até ali ("SINT-CT-006 lidera; seu score...").
+    - Se o nome só vem depois do número, nada antes dele pode fazer de sujeito.
+    """
+    antes, valor, depois = partes
+    trecho = antes + valor + depois
+    varios = len(donos.todos) > 1
+    dossies = {c for c in _codigos_de_dono(fato) if _DOSSIE.fullmatch(c)}
+    podem = {dono} | (dossies if len(dossies) == 1 else set())
+    nomeados_antes = donos.nomeados(antes + valor, fato, dono)  # "Seção 9": o número é do nome
+    nomeados = nomeados_antes | (donos.nomeados(trecho, fato, dono) & donos.todos)
+    if not nomeados <= podem or donos.outro_na_conta(trecho, fato):
+        return False
+    if not nomeados:
+        return ja == {dono} if varios else ja <= podem
+    if nomeados_antes:
+        return dono in nomeados or not varios
+    no_rotulo = any(valor in r for r in _ROTULO.findall(fato))
+    return ja <= {dono} and (
+        no_rotulo
+        or _autoexplicativo(valor)
+        or _SEM_SUJEITO_ANTES.fullmatch(unicodedata.normalize("NFC", antes)) is not None
+    )
+
+
+# Posição e comparação ditas em palavras, no texto sem acento e em minúsculas: comparar valores é
+# do código, nunca do modelo. Listas NEGATIVAS: o que elas não pegam é sentido, e fica com o juiz.
+# "Lidera" e "o mais complexo" valem para quem está no "1º" do ranking, e só para ele.
+_LIDERANCA = re.compile(
+    r"\b(?:lider\w*|encabec\w*|topo|(?:a|na) (?:frente|dianteira)|maior(?:es)?|melhor(?:es)?|mais)\b"
+)
+_ORDEM = re.compile(
+    r"\b(?:a?tras|em seguida|na sequencia|seguid[oa]s? (?:d[aeo]s?|por|pel[ao]s?)|vice(?!-versa)"
+    r"|(?<!\bao )(?<!\bpelo )menos|menor(?:es)?|pior(?:es)?)\b"
+)
+_COMPARA = re.compile(r"\b(?:empat\w*|iguala\w*|super\w*|ultrapass\w*)\b")
+# Só nas linhas de um ranking: "lucros acima de R$ 50 mil" e "a mesma empresa" são de uma regra.
+_ORDEM_NO_RANKING = re.compile(r"\b(?:acima|abaixo|antes|depois|apos|mesm[ao]s?)\b")
+_ENTRE_OS_MAIS = re.compile(r"\bentre os (?:dossies )?mais\b")  # "em 2º lugar entre os mais..."
+# Quem fala do lugar de alguém no ranking diz qual é, pelo marcador: "abre o ranking" e "aparece no
+# início da lista" não se conferem.
+_FALA_DO_RANKING = re.compile(r"\b(?:ranking|lista|fila|lugar|posicao|colocac\w+|classificac\w+)\b")
+
+
+def _posicao_em_palavras(
+    trecho: str, de_quem: set[str], com_posicao: bool, apontados: Sequence[str], donos: _Donos
+) -> bool:
+    normal = sem_acento(trecho)
+    if com_posicao:
+        normal = _ENTRE_OS_MAIS.sub(" ", normal)
+    lidera = len(de_quem) == 1 and de_quem == donos.primeiros  # no empate, ninguém lidera
+    compara = _COMPARA.search(normal) is not None
+    if any(_ORDINAL.match(f) for f in apontados) and (
+        len(de_quem) > 1  # "o 002 perde para o 006", "têm totais próximos"
+        or compara
+        or _ORDEM_NO_RANKING.search(normal)
+        or (de_quem and _FALA_DO_RANKING.search(normal) and not (lidera or com_posicao))
+    ):
+        return True
+    return bool(
+        _ORDEM.search(normal)
+        or (_LIDERANCA.search(normal) and not lidera)
+        or (compara and len(de_quem) > 1)
+    )
+
+
+# O começo que não depende da frase de cima. Lista POSITIVA, lida como está escrita ("dá" não é
+# "da"): verbo no começo, qualquer um ("Soma...", "Detém..."), é lido com o sujeito de cima.
+_DETERMINANTE = re.compile(
+    r"(?:[oa]s?|uma?|uns|umas|cada|tod[oa]s?|nenhuma?|algum(?:as?)?|alguns|qualquer)\b"
+)
+_SEM_PRECISAR_DE_SUJEITO = re.compile(
+    r"(?:(?:não )?(?:há|existem?|faltam?|constam?|bastam?|restam?|cabem?)"
+    r"|(?:não )?(?:é|são|foi|foram) (?:exigid|necessári|precis|aceit|obrigatóri)[oa]s?"
+    r"|(?:exige|verifica|confere|pede|aceita|compara|declara|considera)m?-se)\b(?!-)"
+)
+# Depois dele e da vírgula, a oração também começa sozinha: "No exterior, tem..." não serve. Em
+# "Com o SINT-CT-002, soma...", o nome não é o sujeito.
+_ADVERBIAL = re.compile(
+    r"(?:em|n[oa]s?|de|d[oa]s?|por|pel[oa]s?|para|entre|sobre|quanto|conforme|segundo|se|quando"
+    r"|aos?|às?|a(?= (?:partir|seguir|princípio|rigor|exemplo)\b)"
+    r"|(?:com|sem)(?= (?!sint|v\d)(?:\d|r\$|\w{4})))\b"
+)
+# Substantivo sem artigo: a 3ª pessoa do verbo nunca termina em "-s", "-ção", "-mento" ou "-dade".
+_SUBSTANTIVO = re.compile(
+    r"(?!(?:mais|menos|demais|ademais|depois|antes|após|atrás|através|aliás|apenas|jamais|pois"
+    r"|eis|juntos|juntas|tais|quais)\b)(?:\w{3,}s\b(?<!mos)(?<!ad[oa]s)(?<!id[oa]s)|\w{3,}(?:ção|são|mento|dade)\b)"
+)
+# Retoma outra frase. Lista NEGATIVA, no texto sem acento: pegar demais só tira uma frase, e os
+# fatos ficam. A primeira vale para o começo; a segunda, para a frase toda.
+_RETOMADA = re.compile(
+    r"(?:(?:d?entre|para|com|por|sobre|em|sem|de|a|quanto a) )?"
+    r"(?:[nd]?(?:ess|est|aquel)[ea]s?|isso|isto|outr[ao]s?|amb[ao]s|tal|tais|seus?|suas?"
+    r"|[nd]?[ao]s? (?:mesm[ao]s?|outr[ao]s?|anterior(?:es)?|(?:\w+ )?seguintes?"
+    r"|(?:item|bem|tipo|documento) (?:esta|tem|nao|tambem|precisa|exige|aparece)"
+    r"|(?:dossies?|titular(?:es)?|contribuintes?)(?! (?:(?:sint-)?ct-|d[aeo]s? |com |mais ))))\b"
+)
+_RETOMADA_EM_QUALQUER_LUGAR = re.compile(r"\b(?:[nd]?el[ea]s?|demais|restantes?)\b")
+
+
+def _comeca_sozinha(texto: str, apontados: Sequence[str], donos: _Donos) -> bool:
+    """O começo da frase (ou do trecho) tem sujeito próprio, ou não precisa de um?"""
+    inicio = sem_conectivo_inicial(re.sub(r"^\W+", "", unicodedata.normalize("NFC", texto)))
+    normal = sem_acento(inicio)
+    if _RETOMADA.match(normal) or _RETOMADA_EM_QUALQUER_LUGAR.search(normal):
+        return False
+    escrito = inicio.lower()
+    if _ADVERBIAL.match(escrito):
+        _, virgula, oracao = inicio.partition(", ")
+        if not virgula:
+            return not escrito.startswith(("com ", "sem "))  # "Sem escritura."
+        return _comeca_sozinha(oracao, apontados, donos)
+    if _TOKEN.match(inicio) or any(
+        abre.match(escrito) for abre in (_DETERMINANTE, _SEM_PRECISAR_DE_SUJEITO, _SUBSTANTIVO)
+    ):
+        return True
+    nomes = _nomes_proprios(re.split(r"\W", inicio, maxsplit=1)[0])
+    return any(p in donos.titulares for p in nomes) or any(
+        _comeca_com_nome_do_fato(inicio, f) for f in apontados
+    )
+
+
+# Uma palavra e a seguinte, se só um espaço as separa.
+_PAR = re.compile(r"\b(\w+)(?=(?: (\w+))?)")
+_PODE_SER_VERBO = re.compile(r"[aeiu]m?\Z")
+
+
+def _comeca_com_nome_do_fato(inicio: str, fato: str) -> bool:
+    """O começo é um nome do fato (o que lá começa por maiúscula), nas duas primeiras palavras:
+    "Conta bancária" é o tipo, "Conta com" não. O nome de uma palavra só ("Imóvel") vale se não
+    puder ser um verbo."""
+    comeco = _PAR.match(inicio)
+    if comeco is None:
+        return False
+    nomes = {_par(m) for m in _PAR.finditer(fato) if m.group(1)[0].isupper()}
+    primeira, segunda = _par(comeco)
+    if segunda and (primeira, segunda) in nomes:
+        return True
+    return (primeira, "") in nomes and not (segunda and _PODE_SER_VERBO.search(primeira))
+
+
+def _par(m: re.Match[str]) -> tuple[str, str]:
+    return _singular(sem_acento(m.group(1))), _singular(sem_acento(m.group(2) or ""))
 
 
 def checar_camada_1(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> list[str]:
@@ -505,10 +818,29 @@ def _tem_numero_por_extenso(texto: str) -> bool:
     decomposto = unicodedata.normalize("NFKD", texto)
     com_pontuacao = "".join(c for c in decomposto if unicodedata.category(c) not in ("Mn", "Cf"))
     return any(
-        regra.search(t)
+        _POR_EXTENSO.search(t) or _tem_posicao_por_extenso(t)
         for t in (com_pontuacao.lower(), sem_acento(texto))
-        for regra in (_POR_EXTENSO, _POSICAO_POR_EXTENSO)
     )
+
+
+def _tem_posicao_por_extenso(normal: str) -> bool:
+    """No texto já sem acento e em minúsculas."""
+    for m in _ORDINAL_POR_EXTENSO.finditer(normal):
+        antes, depois = normal[: m.start()], normal[m.end() :]
+        if (
+            m.group(0) == "segundo"
+            and _DETERMINANTE_DEPOIS.match(depois)
+            and not _ARTIGO_OU_PREPOSICAO_ANTES.search(antes)
+        ):
+            continue  # "segundo o critério"
+        if (
+            m.group(0) == "terceiros"
+            and _DE_PESSOAS_ANTES.search(antes)
+            and not _COLOCACAO_DEPOIS.match(depois)
+        ):
+            continue  # "bens de terceiros"
+        return True
+    return False
 
 
 def _autoexplicativo(valor: str) -> bool:
@@ -698,43 +1030,12 @@ _CONECTIVO_INICIAL = re.compile(
 
 
 def sem_conectivo_inicial(texto: str) -> str:
-    """A frase sem o conectivo de continuação do começo, com a maiúscula acertada. Muda só o
+    """A frase sem os conectivos de continuação do começo, com a maiúscula acertada. Muda só o
     início da frase: números, códigos e citações ficam como estão."""
-    m = _CONECTIVO_INICIAL.match(texto)
-    if m is None or not texto[m.end() :].strip():
-        return texto
-    resto = texto[m.end() :]
-    return resto[:1].upper() + resto[1:]
-
-
-# Frase que não se sustenta sem a anterior (#209), no texto sem acento e em minúsculas. Lista
-# NEGATIVA: pegar demais só tira uma frase, e os fatos ficam.
-# Retoma alguém: sem a frase dele, "esse dossiê tem..." seria lido como o dossiê da frase de cima.
-_RETOMADA = re.compile(
-    r"(?:(?:d?entre|para|com|por|sobre|em|sem) )?"
-    r"(?:[nd]?(?:el|ess|est|aquel)[ea]s?|isso|isto|outr[oa]s?|amb[oa]s|seus?|suas?"
-    r"|[nd]?[oa]s? (?:demais|mesm[oa]s?|outr[oa]s?))\b"
-)
-# Começa pelo verbo, sem sujeito ("Verificam despesas..."): plural em -am e -em, menos os verbos
-# que costumam vir antes do sujeito e os substantivos; no singular, os verbos mais usados. Com
-# "-se", o sujeito vem depois ("Exige-se o extrato").
-_SEM_SUJEITO = re.compile(
-    r"(?!(?:existem|faltam|constam|bastam|cabem|restam|tambem|porem|quem|alguem|ninguem|origem"
-    r"|ordem|margem|contagem|listagem|porcentagem|imagem|mensagem|homem)\b)"
-    r"(?:\w{3,}[ae]m|tem|estao?|trata|aponta|verifica|confere|compara|exige|inclui|abrange|cobre"
-    r"|considera|precisa|aparece|reune|gera|envolve|mostra|indica|sinaliza|possui|declara)\b(?!-se\b)"
-)
-_DEPENDENTE = "sem sujeito próprio: depende de outra frase, que não ficou"
-
-
-def sem_a_anterior(texto: str, *, abre: bool) -> str | None:
-    """A frase como ela fica quando a anterior não aparece: sem o conectivo do começo, ou None
-    quando ela depende da anterior. Na que `abre` a explicação, a retomada é da pergunta."""
-    sozinha = sem_conectivo_inicial(texto)
-    normal = sem_acento(sozinha)
-    if _SEM_SUJEITO.match(normal) or (not abre and _RETOMADA.match(normal)):
-        return None
-    return sozinha
+    while (m := _CONECTIVO_INICIAL.match(texto)) and texto[m.end() :].strip():
+        resto = texto[m.end() :]
+        texto = resto[:1].upper() + resto[1:]
+    return texto
 
 
 def _em_pausa(resultado: ResultadoExplicacao) -> None:
@@ -812,20 +1113,17 @@ def _camada_1(
     for i, afirmacao in enumerate(gerada.afirmacoes):
         conferida = replace(conferir_frase(afirmacao, fatos), ordem=i)
         problemas = "; ".join(conferida.problemas)
-        resultado.passos.append(_passo_da_frase(rotulo, i, problemas))
+        resultado.passos.append(
+            VerificationStep(
+                camada=1, regra="prosa_valores_e_citacoes", ok=not problemas,
+                detalhe=f"{rotulo} {i + 1} da explicação" + (f": {problemas}" if problemas else ""),
+            )
+        )  # fmt: skip
         if problemas:
             reprovadas.append(_Reprovada(afirmacao, problemas))
         else:
             aprovadas.append(conferida)
     return aprovadas, reprovadas
-
-
-def _passo_da_frase(rotulo: str, ordem: int, problema: str) -> VerificationStep:
-    """Passo da camada 1 (código) para uma frase, pelo número em que ela foi gerada."""
-    return VerificationStep(
-        camada=1, regra="prosa_valores_e_citacoes", ok=not problema,
-        detalhe=f"{rotulo} {ordem + 1} da explicação" + (f": {problema}" if problema else ""),
-    )  # fmt: skip
 
 
 async def _camada_2(
@@ -853,7 +1151,6 @@ async def _camada_2(
         cache=False,
     )
     por_indice = {v.indice: v.veredito for v in julgado.value.vereditos}
-    ultima: int | None = None  # a última frase que ficou, na ordem da geração
     for i, frase in enumerate(candidatas):
         decisao = por_indice.get(i, "nao_sustentada")
         apontados = [fatos[n - 1] for n in frase.fatos]
@@ -873,14 +1170,6 @@ async def _camada_2(
                 motivo = "confiança abaixo do limiar"
             reprovadas.append(_Reprovada(frase.afirmacao, motivo))
             continue
-        texto: str | None = frase.texto
-        if ultima is None or ultima != frase.ordem - 1:
-            texto = sem_a_anterior(frase.texto, abre=frase.ordem == 0)
-        if texto is None:
-            reprovadas.append(_Reprovada(frase.afirmacao, _DEPENDENTE))
-            resultado.passos.append(_passo_da_frase(rotulo, frase.ordem, _DEPENDENTE))
-            continue
-        ultima = frase.ordem
         # Só a frase que fica entra nos componentes do score (o resto não pesa no mínimo).
         prefixo = "" if resultado.tentativas <= 1 else f"t{resultado.tentativas}."
         resultado.componentes[f"{prefixo}e{i}.s"] = s
@@ -888,7 +1177,7 @@ async def _camada_2(
         citacoes = [r for f in apontados for r in f.citacoes]
         resultado.claims.append(
             ClaimOut(
-                texto=texto, citacoes=list(dict.fromkeys(citacoes)),
+                texto=frase.texto, citacoes=list(dict.fromkeys(citacoes)),
                 natureza="fato_grafo", origem="llm", confianca=confianca,
                 sinalizacoes=["proposto"] if proposto else [],
             )

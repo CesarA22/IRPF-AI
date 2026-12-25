@@ -84,7 +84,7 @@ def _sem_cpf(texto: str) -> bool:
         ("O imóvel aparece em um dossiê, o CT-001.", [2], None),  # "um" é também artigo
         ("O imóvel aparece em {F2.v2} dossiê.", [99], "fato inexistente"),
         ("O imóvel aparece em {F2.v2} dossiê.", [1, 2], None),  # aponta mais um fato: pode
-        ("O imóvel aparece em {F1.v1} tipo e {F2.v2} dossiê.", [1, 2], None),  # sem código
+        ("O imóvel aparece em {F1.v1} tipo e {F2.v2} dossiê.", [1, 2], "de quem"),  # o total não
         ("O CT-001 tem {F1.v1} tipo e {F2.v2} dossiê.", [1, 2], "único fato"),  # com código
         ("Há {F1.v1} tipo; o CT-001 tem {F2.v1} item.", [1, 2], None),  # um fato por trecho
         ("O titular 529.982.247-25 tem {F2.v1} item.", [2], "dado pessoal"),
@@ -931,12 +931,12 @@ def test_grandeza_aceita_plural_e_rotulo_mas_nao_verbo(texto: str, ok: bool) -> 
          " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", True),  # um fato por trecho
         # o código de um fato dentro do parêntese do outro
         ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-005).", False),
-        ("Lucros acima de {F3.v1} no mês.", True),  # o marcador já leva "R$ 50 mil"
-        ("Lucros acima de {F3.v1} mil no mês.", False),  # grandeza colada ao marcador
-        ("Lucros acima de {F3.v1} milhões no mês.", False),
+        ("A V14 trata de lucros acima de {F3.v1} no mês.", True),  # já leva "R$ 50 mil"
+        ("A V14 trata de lucros acima de {F3.v1} mil no mês.", False),  # grandeza colada
+        ("A V14 trata de lucros acima de {F3.v1} milhões no mês.", False),
         ("O SINT-CT-006 está em {F4.v1} lugar.", True),  # ordinal: o valor diz o que é
-        ("Lucros apurados até {F3.v2}.", True),  # ano como tempo
-        ("Lucros apurados até {F3.v2} entram.", False),  # palavra que o fato não traz: na dúvida
+        ("A V14 vale para lucros apurados até {F3.v2}.", True),  # ano como tempo
+        ("A V14 vale até {F3.v2} entram.", False),  # palavra que o fato não traz: na dúvida
     ],
 )  # fmt: skip
 def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
@@ -1057,11 +1057,12 @@ def test_gerativo_todo_valor_que_sai_e_o_do_fato_com_a_grandeza_do_fato() -> Non
     depois = ["", " mil", " milhões", "%", " reais", " itens", " dossiês", " lucros", " no mês",
               " ativos e passivos", "º"]  # fmt: skip
     aceitas = 0
-    for n, fato in enumerate(fatos, start=1):
+    for fato in fatos:
         do_fato = tokens(fato.texto)[0]
         for v, (a, d) in itertools.product(range(1, len(valores_do_fato(fato.texto)) + 1),
                                            itertools.product(antes, depois)):  # fmt: skip
-            c = _conferida(f"Texto {a}{{F{n}.v{v}}}{d} conferido.", fatos)
+            # Só o fato na resposta: aqui se prova o valor, não de quem ele é.
+            c = conferir(f"O texto {a}{{F1.v{v}}}{d} conferido.", [1], [fato])
             if c.problemas:
                 continue
             aceitas += 1
@@ -1329,7 +1330,7 @@ def test_dia_e_mes_sem_ano_sao_uma_data_so(texto: str, passa: bool) -> None:
     from irpf_ai.agents.answer.explicacao import valores_do_fato
 
     assert valores_do_fato(FATOS_PENDENCIA[0].texto) == ["31/12"]
-    assert (conferir(texto, [1], FATOS_PENDENCIA).problemas == ()) is passa
+    assert (conferir(texto, [1], FATOS_PENDENCIA[:1]).problemas == ()) is passa
 
 
 def test_dia_e_mes_com_ano_colado_por_marcador_reprova() -> None:
@@ -1378,9 +1379,23 @@ def test_ponto_e_virgula_nao_deixa_o_numero_trocar_de_grandeza(texto: str) -> No
         ("Primeira posição: SINT-CT-004.", False),
         ("Na décima posição está o SINT-CT-004.", False),
         ("O SINT-CT-004, no segundo—e não no terceiro—lugar.", False),
+        # Coruja no #226: depois do verbo, sem artigo e sem "lugar"
+        ("O SINT-CT-004 aparece primeiro no ranking.", False),
+        ("O SINT-CT-004 vem primeiro, com score de {F2.v2}.", False),
+        ("O SINT-CT-004 vem segundo no ranking.", False),
+        ("O SINT-CT-004 ficou segundo.", False),
+        ("O SINT-CT-004 (terceiro) tem score de {F2.v2}.", False),
+        ("Primeiro, o SINT-CT-004.", False),
+        ("O SINT-CT-004 é o segundo o ranking todo.", False),
+        ("O SINT-CT-004 está entre os terceiros colocados.", False),
+        ("O SINT-CT-004 aparece por último.", False),
+        ("O SINT-CT-004 é o penúltimo.", False),
         # "segundo" preposição e "terceiros" pessoas não são posição
         ("Segundo o score ponderado, o SINT-CT-004 tem {F2.v2}.", True),
         ("O SINT-CT-004, segundo o critério, tem score de {F2.v2}.", True),
+        ("O SINT-CT-004 está em {F2.v1} lugar segundo o critério.", True),
+        ("O SINT-CT-004 é o número um.", False),
+        ("O SINT-CT-004 aparece primeiramente.", False),
         ("O SINT-CT-004 declara bens de terceiros.", True),
     ],
 )
@@ -1390,6 +1405,85 @@ def test_posicao_por_extenso_nao_e_conferivel(texto: str, passa: bool) -> None:
     assert (problemas == ()) is passa, problemas
     if not passa:
         assert any("por extenso" in p for p in problemas), problemas
+
+
+@pytest.mark.parametrize(
+    ("texto", "apontados", "passa"),
+    [
+        ("O SINT-CT-006 lidera o ranking.", [1], True),  # o fato dele é o "1º"
+        ("O líder do ranking é o SINT-CT-006.", [1], True),
+        ("Zilda está no topo do ranking.", [1], True),
+        ("O SINT-CT-006 é o mais complexo.", [1], True),
+        ("O SINT-CT-006 lidera; SINT-CT-004 tem score de {F2.v2}.", [1, 2], True),
+        ("O SINT-CT-006 tem score de {F1.v2}; lidera o ranking.", [1], True),
+        ("O SINT-CT-004 lidera o ranking.", [2], False),
+        ("O SINT-CT-004 encabeça o ranking.", [2], False),
+        ("O SINT-CT-004 está no topo.", [2], False),
+        ("Débora está à frente.", [2], False),
+        ("O SINT-CT-004 é o mais complexo.", [2], False),
+        ("O SINT-CT-004 tem o maior score.", [2], False),
+        ("O SINT-CT-002 tem o menor score.", [3], False),
+        ("O SINT-CT-006 aparece; SINT-CT-004 lidera.", [1, 2], False),
+        # quem fala do ranking diz a posição, pelo marcador
+        ("O SINT-CT-004 está em {F2.v1} lugar no ranking.", [2], True),
+        ("O SINT-CT-004 está em {F2.v1} lugar entre os mais complexos.", [2], True),
+        ("O SINT-CT-004 está em {F2.v1} lugar entre os dossiês mais complexos.", [2], True),
+        ("O SINT-CT-004 está entre os mais complexos.", [2], False),
+        ("O SINT-CT-004 é o mais complexo, em {F2.v1} lugar.", [2], False),
+        ("O SINT-CT-004 abre o ranking.", [2], False),
+        ("O SINT-CT-004 aparece no início da lista.", [2], False),
+        ("O SINT-CT-004 é o campeão do ranking.", [2], False),
+        # comparar valores é do código, nunca do modelo
+        ("O SINT-CT-006 tem score maior que o SINT-CT-004.", [1, 2], False),
+        # a ordem relativa depende de outro dossiê, e a frase dele pode cair
+        ("O SINT-CT-004 aparece logo atrás.", [2], False),
+        ("Em seguida, o SINT-CT-004 tem score de {F2.v2}.", [2], False),
+        ("Na sequência vem o SINT-CT-004.", [2], False),
+        ("O SINT-CT-006 aparece, seguido do SINT-CT-004.", [1, 2], False),
+        ("O SINT-CT-004 fica abaixo do SINT-CT-006.", [1, 2], False),
+        ("O SINT-CT-004 fica para trás.", [2], False),
+        ("O SINT-CT-004 é o vice.", [2], False),
+        ("O SINT-CT-004 vem depois.", [2], False),
+        ("O SINT-CT-004 tem o mesmo score.", [2], False),
+        ("O SINT-CT-004 supera todos.", [2], False),
+        # dois dossiês no mesmo trecho é comparação, com qualquer verbo
+        ("O SINT-CT-004 perde para o SINT-CT-006.", [1, 2], False),
+        ("Débora não alcança Zilda.", [1, 2], False),
+        ("O SINT-CT-006 e o SINT-CT-004 têm scores próximos.", [1, 2], False),
+        ("O SINT-CT-006 aparece; o SINT-CT-004, também.", [1, 2], True),
+    ],
+)
+def test_lideranca_e_ordem_em_palavras(texto: str, apontados: list[int], passa: bool) -> None:
+    c = conferir(texto, apontados, FATOS_RANKING_SCORE)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+    if not passa:
+        assert any("em palavras" in p for p in c.problemas), c.problemas
+
+
+def test_quem_divide_o_1o_lugar_nao_lidera() -> None:
+    """O fato de um não diz que há outro no mesmo lugar, e o juiz só vê o fato apontado."""
+    empate = [FATOS_RANKING_SCORE[0],
+              _fato("1º: SINT-CT-004 (Débora (sintética)), com score ponderado de 5,0000.",
+                    "Consulta:1")]  # fmt: skip
+    assert conferir("O SINT-CT-006 é o mais complexo.", [1], empate).problemas
+    assert conferir("O SINT-CT-006 está em {F1.v1} lugar.", [1], empate).problemas == ()
+
+
+def test_comparacao_fora_do_ranking_e_do_codigo() -> None:
+    for texto in ("O imóvel é o tipo mais comum.", "O imóvel tem mais itens."):
+        assert conferir(texto, [2], TIPOS).problemas, texto
+    assert conferir("Imóveis superam os empréstimos concedidos.", [2, 4], TIPOS).problemas
+    assert conferir("Imóveis e TI-CONTA-APLICACAO aparecem.", [2, 3], TIPOS).problemas == ()
+    for texto, n in (("Há {F1.v1} tipos de ativo, todos em ao menos um dossiê.", 1),
+                     ("O imóvel aparece em pelo menos um dossiê.", 2)):  # fmt: skip
+        assert conferir(texto, [n], TIPOS).problemas == (), texto
+    for texto in ("A V14 trata de lucros acima de {F1.v1} no mês.",  # limite da regra, não ordem
+                  "A V14 trata de lucros que superam {F1.v1} no mês.",
+                  "A V14 compara os lucros com a ata e vice-versa."):  # fmt: skip
+        assert conferir(texto, [1], FATOS_V14).problemas == (), texto
+    criterio = _fato("Critério “Ativos e passivos”: total de itens do dossiê.", "Consulta:1")
+    so_um = [criterio, FATOS_RANKING[0]]  # falar do ranking sem falar de ninguém
+    assert conferir("O ranking usa o total de itens.", [1, 2], so_um).problemas == ()
 
 
 def test_ano_nao_usa_pista_temporal_de_outro_trecho() -> None:
@@ -1427,8 +1521,8 @@ def test_sem_conectivo_inicial(texto: str, esperado: str) -> None:
 async def test_resumo_nao_comeca_por_tambem_quando_a_primeira_frase_cai(
     settings: Settings,
 ) -> None:
-    """A 1ª frase gerada é reprovada (algarismo digitado) e a 2ª fica: o resumo começa por
-    ela sem o "Também", com a maiúscula; a 2ª frase que ficar mantém o conectivo."""
+    """A 1ª frase gerada é reprovada (algarismo digitado) e a 2ª fica: o resumo começa por ela sem
+    o "Também", com a maiúscula. O conectivo sai de toda frase: o juiz vê o que se mostra."""
     gerada = ExplicacaoGerada(
         afirmacoes=[
             AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê.", fatos=[2]),
@@ -1446,11 +1540,11 @@ async def test_resumo_nao_comeca_por_tambem_quando_a_primeira_frase_cai(
     r = resultado(await rodar(_agente(settings, fake), requisicao()))
 
     prosa = [c.texto for c in r.claims if c.origem == "llm"]
-    assert prosa == ["O imóvel aparece em 1 dossiê, o CT-001.", "Além disso, o imóvel tem 1 item."]
+    assert prosa == ["O imóvel aparece em 1 dossiê, o CT-001.", "O imóvel tem 1 item."]
     assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")
 
 
-# ------------------------------- frase que depende da anterior (#209, smoke do Farol na #19)
+# --------------------- cada frase se entende sozinha (#209; smoke do Farol, Coruja no #226)
 
 LISTA = [
     _fato("Há 7 verificações de consistência.", "Consulta:1"),
@@ -1459,19 +1553,330 @@ LISTA = [
     _fato("V13 (consistencia), “Doações”: doador e donatário batem.", "Consulta:1",
           "Verificacao:V13"),
 ]  # fmt: skip
-TOTAL = ("Há {F1.v1} verificações de consistência.", "sustentada")
-CAIU = ("As de fontes conferem informes e saldos.", "parcial")
+TIPOS = [
+    _fato("A ontologia tem 3 tipos de ativo; 3 aparecem em ao menos um dossiê.", "Consulta:1"),
+    _fato("“Imóvel” (TI-IMOVEL): 6 itens em 2 dossiês: SINT-CT-001 e SINT-CT-003.", "Consulta:1"),
+    _fato("“Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO): 4 itens em 3 dossiês:"
+          " SINT-CT-001, SINT-CT-002 e SINT-CT-003.", "Consulta:1"),
+    _fato("“Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO): 1 item em 1 dossiê: SINT-CT-004.",
+          "Consulta:1"),
+]  # fmt: skip
+SECOES = [
+    _fato("A declaração tem 14 seções.", "Consulta:1"),
+    _fato("Seção 9, “Pagamentos efetuados”: subsidiada por 5 tipos de documento.", "Consulta:1"),
+    _fato("Seção 11, “Bens e direitos”: subsidiada por 13 tipos de documento; nela se declaram"
+          " TI-IMOVEL e TI-CONTA-APLICACAO.", "Consulta:1"),
+]  # fmt: skip
+UM_DOSSIE = [
+    _fato("No dossiê SINT-CT-006, o item “Carteira de ações” (Ações) está sem o documento"
+          " exigido: Posição de custódia (TD-POSICAO-CUSTODIA).", "Consulta:1"),
+    _fato("No dossiê SINT-CT-006, o item “Sala comercial” (Imóvel) está sem documento exigido;"
+          " basta um destes: Escritura (TD-ESCRITURA) ou Matrícula (TD-MATRICULA).",
+          "Consulta:1"),
+]  # fmt: skip
 
 
-def _explicacao_julgada(*frases: tuple[str, str]) -> FakeLLMGateway:
-    return FakeLLMGateway({
-        "agente.explicacao": ExplicacaoGerada(
-            afirmacoes=[AfirmacaoGerada(texto=t, fatos=[1, 2, 3]) for t, _ in frases],
-            abstencao=None,
+@pytest.mark.parametrize(
+    ("texto", "apontados", "passa"),
+    [
+        # Coruja no #226: o score do 004 ia para o 006, porque o trecho do meio não tem código
+        ("O SINT-CT-006 lidera; seu score é {F2.v2}; SINT-CT-004 vem em seguida.", [1, 2], False),
+        ("O SINT-CT-006 aparece; seu score é {F2.v2}; SINT-CT-004 aparece.", [1, 2], False),
+        ("O SINT-CT-006 tem score de {F1.v2}; o outro, de {F2.v2}.", [1, 2], False),
+        ("O SINT-CT-006 aparece; SINT-CT-004 aparece; o score é {F2.v2}.", [1, 2], False),
+        ("O score é {F2.v2}; SINT-CT-004 aparece.", [2], False),  # o dono só vem depois
+        ("O score ponderado é {F2.v2}.", [2], False),  # de quem?
+        # controles: cada trecho nomeia o dono, ou a frase só falou dele até ali
+        ("O SINT-CT-006 tem score de {F1.v2}; SINT-CT-004 tem score de {F2.v2}.", [1, 2], True),
+        ("O SINT-CT-006 ocupa o {F1.v1} lugar; seu score é {F1.v2}.", [1], True),
+        ("Com score de {F2.v2}, o SINT-CT-004 ocupa o {F2.v1} lugar.", [2], True),
+        # o nome só vem depois do número: até ali ele é do sujeito de antes
+        ("O SINT-CT-004 aparece; tem score de {F1.v2}, e o SINT-CT-006 aparece.", [1, 2], False),
+        ("O SINT-CT-004 aparece; com score de {F1.v2}, o SINT-CT-006 aparece.", [1, 2], False),
+        ("O total é de {F1.v2}, e o SINT-CT-006 aparece.", [1], False),
+        ("O dossiê tem score de {F1.v2} — SINT-CT-006 aparece.", [1], False),
+        ("O {F2.v1} lugar é do SINT-CT-004, com score de {F2.v2}.", [2], True),
+        ("Pelo critério, {F2.v1} lugar: SINT-CT-004, com score de {F2.v2}.", [2], True),
+        # o nome da pessoa vale como o código do dossiê, para aceitar e para reprovar
+        ("Débora tem score de {F2.v2}.", [2], True),
+        ("Zilda tem score de {F2.v2}.", [2], False),
+        ("O SINT-CT-004 (Zilda) tem score de {F2.v2}.", [2], False),
+        ("O SINT-CT-004 aparece; o score de Zilda é {F2.v2}.", [2], False),
+    ],
+)
+def test_numero_so_vale_no_trecho_que_nomeia_o_dono(
+    texto: str, apontados: list[int], passa: bool
+) -> None:
+    c = conferir(texto, apontados, FATOS_RANKING_SCORE)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    ("texto", "apontados", "fatos", "passa"),
+    [
+        ("Imóveis somam {F2.v1} itens em {F2.v2} dossiês.", [2], TIPOS, True),
+        ("Imóveis somam {F3.v1} itens.", [3], TIPOS, False),  # os 4 itens são das contas
+        ("Contas bancárias ou aplicações financeiras somam {F3.v1} itens.", [3], TIPOS, True),
+        ("Há {F2.v1} itens de imóvel.", [2], TIPOS, True),
+        ("Os {F2.v1} itens de imóvel ficam em {F2.v2} dossiês.", [2], TIPOS, True),
+        ("{F2.v1} itens são de imóvel.", [2], TIPOS, True),
+        ("A lista soma {F2.v1} itens, e TI-IMOVEL aparece.", [2], TIPOS, False),
+        ("A lista soma {F2.v1} itens, e TI-IMOVEL aparece.", [2], TIPOS[:2], False),
+        ("Contas somam {F3.v1} itens.", [3], TIPOS, False),  # rótulo pela metade: na dúvida, sai
+        ("Imóveis e contas somam {F2.v1} itens.", [2], TIPOS, False),  # para reprovar, basta ela
+        # os 6 itens são do tipo, em dois dossiês; o 1 item do empréstimo é mesmo do 004
+        ("O SINT-CT-001 tem {F2.v1} itens de TI-IMOVEL.", [2], TIPOS, False),
+        ("O SINT-CT-001 tem {F2.v1} itens.", [2], TIPOS, False),
+        ("O SINT-CT-001 tem {F2.v1} itens.", [2], TIPOS[:2], False),  # nem com um dono só
+        ("O SINT-CT-003 tem imóveis; são {F2.v1} itens.", [2], TIPOS[:2], False),
+        ("O SINT-CT-004 tem {F4.v1} item de empréstimo concedido.", [4], TIPOS, True),
+        ("O SINT-CT-004 tem {F4.v1} item.", [4], TIPOS, False),  # item de quê?
+        # o total não é de ninguém
+        ("Há {F1.v1} tipos de ativo; TI-IMOVEL soma {F2.v1} itens.", [1, 2], TIPOS, True),
+        ("TI-IMOVEL aparece; há {F1.v1} tipos de ativo.", [1, 2], TIPOS, True),
+        (
+            "Imóveis aparecem; empréstimos concedidos, também; há {F4.v1} item.",
+            [2, 4],
+            TIPOS,
+            False,
         ),
-        "agente.juiz": {"vereditos": [{"indice": i, "veredito": v}
-                                      for i, (_, v) in enumerate(frases)]},
-    })  # fmt: skip
+        ("TI-IMOVEL aparece; tem {F1.v1} tipos de ativo.", [1, 2], TIPOS, False),
+        ("Imóveis têm {F1.v1} tipos de ativo.", [1, 2], TIPOS, False),
+        # seção: pelo número (que vem do marcador) ou pelo nome
+        (
+            "A seção {F2.v1}, “Pagamentos efetuados”, recebe {F2.v2} tipos de documento.",
+            [2],
+            SECOES,
+            True,
+        ),
+        (
+            "A seção {F2.v1}, “Pagamentos efetuados”, recebe {F3.v2} tipos de documento.",
+            [2, 3],
+            SECOES,
+            False,
+        ),
+        ("“Bens e direitos” recebe {F3.v2} tipos de documento.", [3], SECOES, True),
+        ("“Bens e direitos” recebe {F2.v2} tipos de documento.", [2], SECOES, False),
+        ("O TI-IMOVEL recebe {F3.v2} tipos de documento.", [3], SECOES, False),
+    ],
+)
+def test_dono_do_numero_na_ontologia(
+    texto: str, apontados: list[int], fatos: list[ClaimOut], passa: bool
+) -> None:
+    c = conferir(texto, apontados, fatos)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def test_gerativo_numero_nunca_vai_para_outro_dono() -> None:
+    """Todo par (quem a frase nomeia, fato do marcador), em várias construções: ou os dois são o
+    mesmo, ou a frase sai. É a invariante que o caso do Coruja no #226 quebrava."""
+    familias: list[tuple[list[ClaimOut], str, dict[int, list[str]]]] = [
+        (FATOS_RANKING_SCORE, "score ponderado de {{F{n}.v2}}",
+         {1: ["SINT-CT-006", "Zilda"], 2: ["SINT-CT-004", "Débora"], 3: ["SINT-CT-002", "Bruna"]}),
+        (TIPOS, "{{F{n}.v2}} dossiês",
+         {2: ["TI-IMOVEL", "“Imóvel”", "Imóveis"],
+          3: ["TI-CONTA-APLICACAO", "Contas bancárias ou aplicações financeiras"],
+          4: ["TI-EMPRESTIMO-CONCEDIDO", "Empréstimos concedidos"]}),
+        (SECOES, "{{F{n}.v2}} tipos de documento",
+         {2: ["A seção {F2.v1}, “Pagamentos efetuados”,", "Pagamentos efetuados"],
+          3: ["A seção {F3.v1}, “Bens e direitos”,", "Bens e direitos"]}),
+    ]  # fmt: skip
+    moldes = ["{quem} tem {valor}.", "{quem} aparece; tem {valor}.",
+              "{quem} aparece; seu total é de {valor}.", "Com {valor}, {quem} aparece.",
+              "{quem} aparece — com {valor}.", "{quem} ({valor})."]  # fmt: skip
+    aceitas = 0
+    for fatos, valor, nomes in familias:
+        for dono, quem, n, molde in (
+            (d, x, n, m) for d, xs in nomes.items() for x in xs for n in nomes for m in moldes
+        ):
+            texto = molde.format(quem=quem, valor=valor.format(n=n))
+            c = conferir(texto, sorted({dono, n}), fatos)
+            assert n == dono or c.problemas, c.texto
+            aceitas += c.problemas == ()
+        # sem nomear ninguém, nenhum número passa numa resposta com vários donos
+        for n in nomes:
+            for quem in ("O dossiê", "Esse dossiê", "Ele", "O total", "A lista"):
+                c = conferir(f"{quem} tem {valor.format(n=n)}.", [n], fatos)
+                assert c.problemas, c.texto
+    assert aceitas > 60  # o caminho que aceita também é exercitado
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        # sem sujeito: quem lê completa com o da frase de cima, que o juiz não vê
+        ("Soma bens no exterior, como o SINT-CT-002.", False),
+        ("Conta com bens no exterior, como o SINT-CT-002.", False),
+        ("Tem bens no exterior, como o SINT-CT-002.", False),
+        ("  Reúne bens no exterior, como o SINT-CT-002.", False),
+        ("— Detém bens no exterior, como o SINT-CT-002.", False),
+        ("Aparece\nBruna, com bens no exterior.", False),
+        ("Destaca-se pelos bens no exterior, como o SINT-CT-002.", False),
+        ("Pois tem bens no exterior, como o SINT-CT-002.", False),
+        ("A seguir, tem bens no exterior, como o SINT-CT-002.", False),
+        ("A partir do critério, o SINT-CT-002 tem bens no exterior.", True),
+        ("Não tem bens no exterior, como o SINT-CT-002.", False),
+        ("Também acumula bens no exterior, como o SINT-CT-002.", False),
+        ("Além disso, também possui bens no exterior, como o SINT-CT-002.", False),
+        # retoma outra frase
+        ("Esse dossiê tem bens no exterior, como o SINT-CT-002.", False),
+        (" Esse dossiê tem bens no exterior, como o SINT-CT-002.", False),
+        ("“Ele” tem bens no exterior, como o SINT-CT-002.", False),
+        ("Já ele tem bens no exterior, como o SINT-CT-002.", False),
+        ("Como o SINT-CT-002, ele tem bens no exterior.", False),
+        ("Com o SINT-CT-002, tem bens no exterior.", False),
+        ("No exterior, tem bens, como o SINT-CT-002.", False),  # depois da vírgula, também
+        ("Esses bens ficam no exterior, como os do SINT-CT-002.", False),
+        ("Entre esses, há bens no exterior, como os do SINT-CT-002.", False),
+        ("O SINT-CT-002 tem bens no exterior; ele aparece no Brasil.", False),
+        ("O SINT-CT-002 tem bens no exterior, e os demais, no Brasil.", False),
+        # não diz de quem fala
+        ("O dossiê tem bens no exterior.", False),
+        ("O dossiê possui bens no exterior, como o SINT-CT-002.", False),  # qual dossiê?
+        ("O titular possui bens no exterior, como o SINT-CT-002.", False),
+        ("O contribuinte possui bens no exterior, como o SINT-CT-002.", False),
+        ("O dossiê SINT-CT-002 tem bens no exterior.", True),
+        ("O dossiê de Bruna tem bens no exterior.", True),
+        ("Os bens ficam no exterior.", False),
+        # controles
+        ("O SINT-CT-002 tem bens no exterior.", True),
+        ("SINT-CT-002 tem bens no exterior.", True),
+        ("Bruna tem bens no exterior.", True),
+        ("Há bens no exterior no SINT-CT-002.", True),
+        ("No SINT-CT-002, há bens no exterior.", True),
+        ("Também há bens no exterior no SINT-CT-002.", True),
+    ],
+)
+def test_frase_sem_sujeito_proprio_sai(texto: str, passa: bool) -> None:
+    c = conferir(texto, [3], FATOS_RANKING_SCORE)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("Também está sem a matrícula.", False),
+        ("Também verificam a documentação da sala comercial.", False),  # smoke do Farol na #19
+        ("Além disso, exigem a escritura.", False),
+        ("Contêm os documentos aceitos.", False),
+        ("Aguarda a escritura.", False),
+        ("Além disso, ela está sem escritura.", False),
+        ("Nesse item, falta a escritura.", False),
+        ("As demais pendências são de imóvel.", False),
+        ("As pendências seguintes são de imóvel.", False),
+        ("Outra pendência é a escritura.", False),
+        ("Entre elas, falta a escritura.", False),
+        ("Nas demais, falta a escritura.", False),
+        ("O item está sem escritura.", False),  # qual item?
+        ("É o item sem escritura.", False),
+        ("Falta a escritura.", False),
+        ("A escritura está pendente.", False),
+        ("Entre as pendências, falta a escritura.", False),
+        ("No dossiê SINT-CT-006, falta a escritura da sala comercial.", True),
+        ("Falta a escritura da sala comercial.", True),
+        ("Faltam a escritura e a matrícula da sala comercial.", True),
+        ("Exige-se a posição de custódia da carteira de ações.", True),  # sujeito depois do verbo
+        ("Também exigem-se a escritura e a matrícula da sala comercial.", True),
+        ("É exigida a posição de custódia da carteira de ações.", True),
+        ("Também são exigidos documentos da sala comercial.", True),
+        ("Também há pendência na sala comercial.", True),
+        ("Não há escritura da sala comercial.", True),
+        ("Existem pendências na sala comercial.", True),
+        ("Além disso, documentos da sala comercial estão pendentes.", True),
+        ("Da mesma forma, a sala comercial está sem escritura.", True),
+        ("Documentação da sala comercial está pendente.", True),
+        ("Se houver matrícula, a escritura da sala comercial não é exigida.", True),
+        ("Entre as pendências, a sala comercial está sem escritura.", True),
+        ("Entre as pendências, está sem escritura.", False),  # depois da vírgula, também
+        ("No imóvel, consta a sala comercial.", True),
+        ("Dá baixa na escritura da sala comercial.", False),  # "dá" não é "da"
+        (unicodedata.normalize("NFD", "Dá baixa na escritura da sala comercial."), False),
+        (unicodedata.normalize("NFD", "Há pendência na sala comercial."), True),
+        ("Sem escritura da sala comercial.", False),
+        ("Nenhum documento da sala comercial foi recebido.", True),
+        ("O item “Sala comercial” está sem documento.", True),
+        ("“Sala comercial” está sem documento.", True),
+        ("Sala comercial está sem escritura.", True),  # começa como o nome que está no fato
+    ],
+)
+def test_comeco_da_frase(texto: str, passa: bool) -> None:
+    """Nem na resposta de um dossiê só a frase começa no ar: o que falta num item seria lido como
+    do item de cima. O que se aceita é lista positiva: verbo novo ("Aguarda") já fica de fora."""
+    c = conferir(texto, [1, 2], UM_DOSSIE)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+    if not passa:
+        assert any("sozinha" in p for p in c.problemas), c.problemas
+
+
+@pytest.mark.parametrize(
+    ("texto", "apontados", "passa"),
+    [
+        ("A carteira de ações está sem a posição de {F1.v1}.", [1], True),
+        ("No dossiê SINT-CT-006, a carteira de ações está sem a posição de {F1.v1}.", [1], True),
+        ("A sala comercial está sem a posição de {F1.v1}.", [1, 2], False),
+        ("A sala comercial está pendente; a posição é de {F1.v1}.", [1, 2], False),
+        ("A posição de {F1.v1} está pendente.", [1], False),
+        ("A sala comercial está sem a posição de custódia.", [1], False),  # é do item do F2
+        ("A sala comercial e a carteira de ações têm documentos pendentes.", [1, 2], True),
+        ("O item de {F3.v1} das quotas da Ômega está sem o balanço.", [3], True),
+        ("A sala comercial e {F3.v1} das quotas da Ômega estão pendentes.", [2, 3], False),
+    ],
+)
+def test_na_pendencia_o_dono_e_o_item(texto: str, apontados: list[int], passa: bool) -> None:
+    """Os fatos são todos do mesmo dossiê: dizer o dossiê não basta para o que falta num item não
+    ser lido como de outro."""
+    quotas = _fato("No dossiê SINT-CT-006, o item “20% das quotas da Ômega (recebidas em doação)”"
+                   " (Participação) está sem o documento exigido: Balanço (TD-BALANCO).",
+                   "Consulta:1")  # fmt: skip
+    fatos = [*FATOS_PENDENCIA[:1], *UM_DOSSIE[1:], quotas]
+    c = conferir(texto, apontados, fatos)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def test_nome_do_fato_abre_a_frase_e_o_verbo_igual_a_ele_nao() -> None:
+    """ "Conta bancária..." é o nome de um tipo; "Conta com...", um verbo sem sujeito."""
+    for texto, n in [("Conta bancária ou aplicação financeira aparece no SINT-CT-001.", 3),
+                     ("Imóvel (TI-IMOVEL) aparece no SINT-CT-001.", 2)]:  # fmt: skip
+        assert conferir(texto, [n], TIPOS).problemas == (), texto
+    for texto in ("Conta com o SINT-CT-001.", "Conta {F3.v1} itens de TI-CONTA-APLICACAO."):
+        assert conferir(texto, [3], TIPOS).problemas, texto
+    conta = _fato("“Conta” (TI-CONTA): 4 itens em 1 dossiê: SINT-CT-001.", "Consulta:1")
+    assert conferir("Conta com o SINT-CT-001.", [1], [conta, TIPOS[0]]).problemas
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("Clara tem score de {F1.v2}.", True),
+        ("Campos tem score de {F1.v2}.", False),  # os dois se chamam assim
+        ("Clara Campos tem score de {F1.v2}.", True),
+        ("A posição clara do SINT-CT-004 é o {F2.v1} lugar.", True),  # palavra, e não o nome
+        ("A posição de Clara, do SINT-CT-004, é o {F2.v1} lugar.", False),
+    ],
+)
+def test_o_nome_do_titular_vale_se_for_de_um_dossie_so(texto: str, passa: bool) -> None:
+    fatos = [
+        _fato("1º: SINT-CT-006 (Clara Campos (sintética)), com score de 5,0000.", "Consulta:1"),
+        _fato("2º: SINT-CT-004 (Davi Campos (sintético)), com score de 4,1346.", "Consulta:1"),
+    ]
+    c = conferir(texto, [1 if "{F1" in texto else 2], fatos)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def _julgada(frases: list[tuple[str, list[int]]], reprova: tuple[str, ...]) -> FakeLLMGateway:
+    """A explicação gerada e um juiz que acha `parcial` só a frase com um dos trechos dados."""
+
+    def juiz(chamada: Any) -> dict[str, Any]:
+        lidas = re.findall(r"^\[(\d+)\] (.*)$", chamada.variables["afirmacoes"], re.MULTILINE)
+        return {"vereditos": [
+            {"indice": int(i), "veredito": "parcial" if any(r in x for r in reprova)
+             else "sustentada"} for i, x in lidas
+        ]}  # fmt: skip
+
+    gerada = ExplicacaoGerada(
+        afirmacoes=[AfirmacaoGerada(texto=t, fatos=f) for t, f in frases], abstencao=None
+    )
+    return FakeLLMGateway({"agente.explicacao": gerada, "agente.juiz": juiz})
 
 
 async def _explicar(gateway: FakeLLMGateway, fatos: list[ClaimOut]) -> Any:
@@ -1480,121 +1885,66 @@ async def _explicar(gateway: FakeLLMGateway, fatos: list[ClaimOut]) -> Any:
     return await explicar(gateway, pergunta="p", fatos=fatos, restante_s=lambda: 10.0, limiar=0.7)
 
 
+@pytest.mark.parametrize("juiz_reprova", [(), ("exterior",), ("lidera",), ("exterior", "lidera")])
 @pytest.mark.parametrize(
-    ("frases", "ficam"),
+    ("ultima", "fica"),
     [
-        # a do meio caiu, e com ela o sujeito
-        ([TOTAL, CAIU, ("Também conferem doações.", "sustentada")],
-         ["Há 7 verificações de consistência."]),
-        # tem sujeito: fica, sem o conectivo
-        ([TOTAL, CAIU, ("Também há verificação de doações.", "sustentada")],
-         ["Há 7 verificações de consistência.", "Há verificação de doações."]),
-        # retoma quem caiu: seria lida como sendo da frase de cima
-        ([TOTAL, CAIU, ("Essa verificação compara doador e donatário.", "sustentada")],
-         ["Há 7 verificações de consistência."]),
-        # a anterior ficou: nada muda
-        ([TOTAL, ("Elas conferem informes.", "sustentada"),
-          ("Também conferem doações.", "sustentada")],
-         ["Há 7 verificações de consistência.", "Elas conferem informes.",
-          "Também conferem doações."]),
-        # em cadeia: a que dependia da que caiu também sai, e leva a seguinte
-        ([TOTAL, CAIU, ("Elas conferem informes.", "sustentada"),
-          ("Também conferem doações.", "sustentada")],
-         ["Há 7 verificações de consistência."]),
-        # a primeira gerada já veio sem sujeito
-        ([("Verificam despesas e doações.", "sustentada"),
-          ("As verificações conferem informes.", "sustentada")],
-         ["As verificações conferem informes."]),
-        # na primeira, "essa" retoma a pergunta: fica
-        ([("Essa verificação confere informes.", "sustentada")],
-         ["Essa verificação confere informes."]),
+        # Coruja no #226: sem a do meio, os 4 do 002 eram lidos como do 006, que tem 8
+        ("Soma {F2.v2} ativos e passivos.", None),
+        ("Conta com {F2.v2} ativos e passivos.", None),
+        (" Esse dossiê tem {F2.v2} ativos e passivos.", None),
+        ("— São {F2.v2} ativos e passivos.", None),
+        ("O total é de {F2.v2} ativos e passivos.", None),
+        ("O SINT-CT-002 tem {F2.v2} ativos e passivos.",
+         "O SINT-CT-002 tem 4 ativos e passivos."),
+        ("Além disso, o SINT-CT-002 tem {F2.v2} ativos e passivos.",
+         "O SINT-CT-002 tem 4 ativos e passivos."),
     ],
 )  # fmt: skip
-async def test_frase_que_depende_da_anterior_sai_com_ela(
-    frases: list[tuple[str, str]], ficam: list[str]
+async def test_frase_que_fica_nao_depende_da_que_caiu(
+    ultima: str, fica: str | None, juiz_reprova: tuple[str, ...]
 ) -> None:
-    r = await _explicar(_explicacao_julgada(*frases), LISTA)
+    """Quem fica não muda com o que caiu: a frase é a mesma, e com o mesmo sentido, qualquer que
+    seja o veredito das outras."""
+    outras = {"O SINT-CT-006 lidera o ranking.": [1], "O SINT-CT-002 tem bens no exterior.": [2]}
+    gateway = _julgada([*outras.items(), (ultima, [2])], juiz_reprova)
 
-    assert [c.texto for c in r.claims] == ficam
+    r = await _explicar(gateway, FATOS_RANKING)
+
+    esperadas = [t for t in outras if not any(x in t for x in juiz_reprova)]
+    assert [c.texto for c in r.claims] == esperadas + ([fica] if fica else [])
     # Só a frase que fica pesa no score.
-    assert sum(k.endswith(".s") for k in r.componentes) == len(ficam)
+    assert sum(k.endswith(".s") for k in r.componentes) == len(r.claims)
 
 
 async def test_trilha_aponta_a_frase_pelo_numero_em_que_foi_gerada() -> None:
-    """A 1ª cai na camada 1 e o juiz só vê as outras: a trilha segue a numeração da geração."""
-    gerada = ExplicacaoGerada(
-        afirmacoes=[
-            AfirmacaoGerada(texto="Há 7 verificações.", fatos=[1]),  # algarismo digitado
-            AfirmacaoGerada(texto="A V08 confere informes.", fatos=[2]),
-            AfirmacaoGerada(texto="Também conferem doações.", fatos=[3]),
-        ],
-        abstencao=None,
-    )
-    fake = FakeLLMGateway({
-        "agente.explicacao": gerada,
-        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "parcial"},
-                                      {"indice": 1, "veredito": "sustentada"}]},
-    })  # fmt: skip
+    """A 1ª e a 3ª caem na camada 1 e o juiz só vê a 2ª: a trilha segue a numeração da geração."""
+    frases = [("Há 7 verificações.", [1]),  # algarismo digitado
+              ("A V08 confere informes.", [2]),
+              ("Também conferem doações.", [3])]  # fmt: skip
 
-    r = await _explicar(fake, LISTA)
+    r = await _explicar(_julgada(frases, ("informes",)), LISTA)
 
     reprovadas = [p.detalhe for p in r.passos if not p.ok and not p.detalhe.startswith("tent")]
     assert reprovadas[0].startswith("frase 1 da explicação: algarismo")
-    assert reprovadas[1] == "frase 2: parcial"
-    assert reprovadas[2].startswith("frase 3 da explicação: sem sujeito próprio")
+    assert reprovadas[1].startswith("frase 3 da explicação: ")
+    assert "sozinha" in reprovadas[1]
+    assert reprovadas[2] == "frase 2: parcial"
 
 
-async def test_so_frase_dependente_vai_para_a_retentativa_com_o_motivo() -> None:
+async def test_frase_dependente_vai_para_a_retentativa_com_o_motivo() -> None:
     fake = FakeLLMGateway({
         "agente.explicacao": _sequencia(
             _gerada("Verificam despesas e doações.", [2]),
-            _gerada("As verificações conferem informes.", [2]),
+            _gerada("A V08 confere informes.", [2]),
         ),
         "agente.juiz": JUIZ_OK,
     })  # fmt: skip
 
     r = await _explicar(fake, LISTA)
 
-    assert [c.texto for c in r.claims] == ["As verificações conferem informes."]
-    pedidos = [c for c in fake.calls if c.prompt_id == "agente.explicacao"]
-    assert "sem sujeito próprio" in pedidos[1].variables["feedback"]
-
-
-@pytest.mark.parametrize(
-    ("texto", "depende"),
-    [
-        ("Também verificam a documentação de doações.", True),
-        ("Além disso, exigem balanço.", True),
-        ("Também aponta que participações precisam de balanço.", True),
-        ("Contêm os documentos aceitos.", True),
-        ("Está sem documento.", True),
-        ("Além disso, ele aparece no exterior.", True),
-        ("Nesse dossiê, falta a escritura.", True),
-        ("As demais tratam de doações.", True),
-        ("Outra verificação trata de lucros.", True),
-        ("Entre elas, a V08 confere informes.", True),
-        ("Nas demais, falta a escritura.", True),
-        ("Entre os destaques, a V08 confere informes.", False),
-        ("Exige-se extrato para aplicação no exterior.", False),  # sujeito depois do verbo
-        ("Também exigem-se o contrato e o extrato.", False),
-        ("Também há verificações de doações.", False),
-        ("Também são exigidos o contrato e o extrato.", False),
-        ("Também constam aplicações no exterior.", False),
-        ("Além disso, doações requerem instrumento.", False),
-        ("Da mesma forma, o imóvel aparece no CT-001.", False),
-        ("Existem verificações de doações.", False),
-        ("Faltam a escritura e o IPTU.", False),
-        ("Origem dos recursos é informada na declaração.", False),
-        ("Rendimentos altos geram sinalização.", False),
-        ("Nenhum item está sem documento.", False),
-        ("SINT-CT-002 ocupa o lugar seguinte.", False),
-        ("“Imóvel” aparece no CT-001.", False),
-    ],
-)
-def test_depende_da_anterior(texto: str, depende: bool) -> None:
-    from irpf_ai.agents.answer.explicacao import sem_a_anterior
-
-    assert (sem_a_anterior(texto, abre=False) is None) is depende
+    assert [c.texto for c in r.claims] == ["A V08 confere informes."]
+    assert "sozinha" in str(fake.calls_for("agente.explicacao")[1].variables["feedback"])
 
 
 async def test_frase_do_conjunto_cita_todos_os_fatos_que_resume() -> None:
@@ -1603,7 +1953,7 @@ async def test_frase_do_conjunto_cita_todos_os_fatos_que_resume() -> None:
     fatos = [_fato(f"V0{n} (completude), “Regra {n}”.", "Consulta:1", f"Verificacao:V0{n}")
              for n in range(1, 9)]  # fmt: skip
     gerada = ExplicacaoGerada(
-        afirmacoes=[AfirmacaoGerada(texto="As verificações cobrem documentos de bens e de renda.",
+        afirmacoes=[AfirmacaoGerada(texto="As verificações V01 a V08 cobrem bens e renda.",
                                     fatos=list(range(1, 9)))],
         abstencao=None,
     )  # fmt: skip

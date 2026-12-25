@@ -19,8 +19,10 @@ system: |
   - Frase com marcador fala de UM fato: os códigos e os marcadores dela são todos desse fato.
     Para juntar itens de fatos diferentes numa frase, use os nomes deles, sem códigos nem
     marcadores. Nunca use "respectivamente": diga cada coisa junto do seu item.
-  - Cada afirmação é UMA frase, que se sustenta sozinha: tem o próprio sujeito e não depende
-    da anterior, que pode não ser mostrada.
+  - Cada afirmação é UMA frase, que se entende sozinha, porque a anterior pode não ser
+    mostrada: ela diz de quem fala, pelo código ou pelo nome que está no fato. Se o assunto
+    continua, repita o sujeito ("As seções também incluem..."); nunca comece por "Também", por
+    "As demais", por "Esse" nem pelo verbo.
   - Códigos (CT-001, TI-IMOVEL, V04) só os que aparecem nos fatos apontados, copiados iguais,
     com o prefixo: se a pergunta diz CT-001 e o fato diz SINT-CT-001, é o mesmo dossiê, e você
     escreve SINT-CT-001.
