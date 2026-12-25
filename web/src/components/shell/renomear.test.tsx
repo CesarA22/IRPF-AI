@@ -10,7 +10,7 @@ import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
 import type { ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
 import { Lista } from "@/test/lista";
-import { ouvirAnuncios, renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
 import { BarraSuperior } from "./barra-superior";
 import { ContextoDoShell } from "./contexto";
@@ -23,6 +23,7 @@ vi.mock("@/lib/api/cliente", async (original) => ({
 
 const NOME = "Tipos de ativo por contribuinte";
 const FALHOU = "Não foi possível confirmar o novo nome.";
+const LONGO = "O nome passou do limite de 120 caracteres.";
 
 beforeEach(() => {
   vi.mocked(irParaLogin).mockClear();
@@ -33,6 +34,8 @@ beforeEach(() => {
 
 const campo = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Nome da conversa" });
 const botao = (name: string) => screen.getByRole("button", { name });
+/** O texto da falha sob o campo. */
+const falha = () => screen.findByText(FALHOU, NA_TELA);
 const linkDe = (nome: string) => screen.findByRole("link", { name: nome });
 
 /** Os nomes que chegaram à API, na ordem. */
@@ -189,7 +192,7 @@ describe("renomear a conversa na lista", () => {
     },
   );
 
-  it("a conversa muda de grupo com o nome a caminho: a falha é dita uma vez, pelo texto sob o campo", async () => {
+  it("a falha é dita uma vez por tentativa, por mais que a conversa mude de grupo, e o texto dela vai junto", async () => {
     servidor.use(recusar(500, "erro_interno"));
     const soltar = segurar();
     const { queryClient } = await abrirCampo();
@@ -199,9 +202,20 @@ describe("renomear a conversa na lista", () => {
     await mudarDeGrupo(queryClient, "Ontem");
     await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
     soltar();
-    expect(await screen.findByRole("alert")).toHaveTextContent(FALHOU);
-    expect(campo()).toHaveValue("Ativos por titular");
-    expect(ouvidos).toEqual([]);
+    await falha();
+
+    for (const grupo of ["Hoje", "Ontem"] as const) {
+      await mudarDeGrupo(queryClient, grupo);
+      await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+      expect(campo()).toHaveValue("Ativos por titular");
+      expect(campo()).toHaveAccessibleDescription(FALHOU);
+    }
+    expect(ouvidos).toEqual([FALHOU]);
+    // Um alerta na linha falaria a cada vez que ela entra na página.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
   });
 
   it("a lista sai da tela com o pedido em curso: a que volta mostra o mesmo pedido, sem deixar fazer outro", async () => {
@@ -239,38 +253,14 @@ describe("renomear a conversa na lista", () => {
 
     rerender(<Lista />);
     expect(campo()).toHaveValue("Ativos por titular");
-    expect(screen.getByRole("alert")).toHaveTextContent(FALHOU);
+    expect(campo()).toHaveAccessibleDescription(FALHOU);
     expect(pedidos).toHaveLength(1);
+    expect(ouvidos).toEqual([FALHOU]);
 
     servidor.resetHandlers();
     await userEvent.click(botao("Tentar de novo"));
     await linkDe("Ativos por titular");
     expect(pedidos).toHaveLength(2);
-  });
-
-  it.each([
-    ["na barra que não aparece ou na gaveta que está fechando", { inert: true }],
-    ["atrás de um diálogo", { "aria-hidden": true }],
-  ])("%s, o aviso sob o campo não se ouve, e a falha é anunciada", async (_, foraDeAlcance) => {
-    const barra = (atributos = {}) => (
-      <div {...atributos}>
-        <Lista />
-      </div>
-    );
-    const { rerender } = renderizar(barra());
-    const ouvidos = ouvirAnuncios();
-    servidor.use(recusar(503, "indisponivel"));
-    await linkDe(NOME);
-    await pedirNome(NOME);
-    await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
-    expect(ouvidos).toEqual([]);
-
-    await userEvent.keyboard(" e ano");
-    const aberto = campo();
-    act(() => aberto.blur());
-    rerender(barra(foraDeAlcance));
-    await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
   });
 
   it("o botão que abre a lista diz que há um nome sem confirmação, até ele ser gravado ou largado", async () => {
@@ -295,7 +285,7 @@ describe("renomear a conversa na lista", () => {
     await userEvent.keyboard("Ativos por titular");
     expect(nomes()).toEqual(SEM_SINAL);
     await userEvent.keyboard("{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     // Com a lista fora da tela, o sinal é o que resta.
     rerender(tela(null));
     expect(nomes()).toEqual(COM_SINAL);
@@ -310,11 +300,11 @@ describe("renomear a conversa na lista", () => {
     const semRede = () => HttpResponse.error();
     servidor.use(http.patch("*/v1/conversas/:id", semRede), http.get("*/v1/conversas", semRede));
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     await waitFor(() => expect(queryClient.getQueryState(chaves.lista(false))?.status).toBe("error"));
     const conferir = () => {
       expect(campo()).toHaveValue("Ativos por titular");
-      expect(screen.getByRole("alert")).toHaveTextContent(FALHOU);
+      expect(campo()).toHaveAccessibleDescription(FALHOU);
       expect(screen.getByRole("link", { name: "Cálculo do imposto devido" })).toBeInTheDocument();
     };
     conferir();
@@ -340,7 +330,7 @@ describe("renomear a conversa na lista", () => {
     expect(guardado()).not.toMatch(/529/);
     await userEvent.keyboard("{Enter}");
     expect(guardado()).not.toMatch(/529/);
-    await screen.findByRole("alert");
+    await falha();
     expect(guardado()).not.toMatch(/529/);
     await userEvent.keyboard("{Escape}");
     await linkDe(NOME);
@@ -359,25 +349,42 @@ describe("renomear a conversa na lista", () => {
 
   it("acima do teto da API, avisa e não envia nem corta; caracteres são contados como na API", async () => {
     const pedidos = anotarPedidos();
-    const LONGO = "😀".repeat(121);
+    const nome = "😀".repeat(121);
     await abrirCampo();
-    await userEvent.paste(`  ${LONGO}  `);
-    expect(campo()).toHaveValue(`  ${LONGO}  `);
-    expect(screen.getByRole("alert")).toHaveTextContent(/^O nome passou do limite de 120 caracteres\.$/);
+    await userEvent.paste(`  ${nome}  `);
+    expect(campo()).toHaveValue(`  ${nome}  `);
     expect(screen.getByText("Ele tem 121.")).toBeInTheDocument();
-    expect(campo()).toHaveAccessibleDescription("O nome passou do limite de 120 caracteres.");
+    expect(campo()).toHaveAccessibleDescription(LONGO);
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
     await userEvent.tab();
-    expect(campo()).toHaveValue(`  ${LONGO}  `);
+    expect(campo()).toHaveValue(`  ${nome}  `);
     expect(pedidos).toEqual([]);
 
     await userEvent.clear(campo());
     await userEvent.paste("😀".repeat(120));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(LONGO, NA_TELA)).not.toBeInTheDocument();
+    expect(campo()).toBeValid();
     await userEvent.keyboard("{Enter}");
     await linkDe("😀".repeat(120));
     expect(pedidos).toEqual([{ titulo: "😀".repeat(120) }]);
+  });
+
+  it("o limite é dito quando o nome passa dele e a cada tentativa de gravar, e não a cada tecla", async () => {
+    const { queryClient } = await abrirCampo();
+    const ouvidos = ouvirAnuncios();
+    await userEvent.paste("a".repeat(120));
+    expect(ouvidos).toEqual([]);
+    await userEvent.keyboard("bcd");
+    await mudarDeGrupo(queryClient, "Ontem");
+    expect(ouvidos).toEqual([LONGO]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}e");
+    expect(ouvidos).toEqual([LONGO, LONGO]);
+    // Quem tenta gravar assim mesmo ouve por que o nome não foi.
+    await userEvent.keyboard("{Enter}");
+    expect(ouvidos).toEqual([LONGO, LONGO, LONGO]);
   });
 
   it("a conversa que não existe mais sai da lista, e o campo sai com ela", async () => {
@@ -453,7 +460,7 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(500, "erro_interno"));
     await abrirCampo();
     await userEvent.keyboard("Ativos por titular{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent(FALHOU);
+    await falha();
     expect(campo()).toHaveFocus();
     expect(campo()).toHaveAccessibleDescription(FALHOU);
     expect(campo()).toBeInvalid();
@@ -474,13 +481,13 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(500, "erro_interno"));
     await abrirCampo();
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     await userEvent.tab();
     expect(botao("Tentar de novo")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(campo()).toHaveFocus();
     await waitFor(() => expect(pedidos).toHaveLength(2));
-    await screen.findByRole("alert");
+    await falha();
 
     await userEvent.tab();
     await userEvent.tab();
@@ -501,7 +508,7 @@ describe("renomear a conversa na lista", () => {
     const semRede = () => HttpResponse.error();
     servidor.use(http.patch("*/v1/conversas/:id", semRede), http.get("*/v1/conversas", semRede));
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     await waitFor(() => expect(queryClient.getQueryState(chaves.lista(false))?.status).toBe("error"));
     const [pagina] = (lida as { pages: PaginaConversas[] }).pages;
     const itens = pagina!.itens.map((c) => (c.titulo === NOME ? { ...c, titulo: "Ativos por titular" } : c));
@@ -522,7 +529,7 @@ describe("renomear a conversa na lista", () => {
     await linkDe(NOME);
     await pedirNome(NOME);
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     servidor.resetHandlers();
     const soltar = segurar();
     await userEvent.click(botao("Tentar de novo"));
@@ -539,9 +546,9 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(500, "erro_interno"));
     await abrirCampo();
     await userEvent.keyboard("Ativos{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     await userEvent.keyboard(" por titular");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
     expect(campo()).toBeValid();
   });
 
@@ -584,7 +591,7 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(504, "tempo_esgotado"));
     await abrirCampo();
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
     servidor.resetHandlers();
     await userEvent.clear(campo());
     await userEvent.keyboard(`${NOME}{Enter}`);
@@ -616,11 +623,11 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(503, "indisponivel"));
     const { rerender } = await abrirCampo();
     await userEvent.keyboard("Ativos por titular{Enter}");
-    await screen.findByRole("alert");
+    await falha();
 
     rerender(<Lista filtro="não existe" />);
     expect(campo()).toHaveValue("Ativos por titular");
-    expect(screen.getByRole("alert")).toHaveTextContent(FALHOU);
+    expect(campo()).toHaveAccessibleDescription(FALHOU);
     expect(screen.queryAllByRole("link")).toEqual([]);
 
     servidor.resetHandlers();

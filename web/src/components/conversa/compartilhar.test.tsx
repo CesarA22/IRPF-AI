@@ -387,7 +387,7 @@ describe("Compartilhar: copiar o link", () => {
     await usuario.click(copiado);
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(within(dialogo).getByRole("button", { name: "Copiado" })).toBeVisible();
-    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(() => vi.advanceTimersByTimeAsync(1500));
     expect(within(dialogo).getByRole("button", { name: "Copiar link" })).toBeVisible();
   });
 

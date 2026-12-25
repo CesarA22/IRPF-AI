@@ -308,19 +308,16 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     return ditaPor();
   }
 
-  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, e a região de avisos não a diz também", async ({
+  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, no grupo a que a conversa voltou", async ({
     page,
   }) => {
-    const ditaPor = await recusarNaGaveta(page);
+    await recusarNaGaveta(page);
     await expect(campo(page)).toHaveValue("Ranking dos casos");
     await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
     await expect(page.getByRole("dialog", { name: "Menu" }).getByText(FALHOU)).toBeVisible();
-    expect(ditaPor).not.toContain("status");
   });
 
-  // Falta na #63: a linha que entra em "Ontem" traz outro alerta, e a mesma falha é dita duas vezes.
-  // https://github.com/CesarA22/IRPF-AI/issues/63#issuecomment-8078120954
-  test.fixme("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
+  test("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
     page,
   }) => {
     expect(await recusarNaGaveta(page)).toHaveLength(1);
@@ -441,7 +438,7 @@ test.describe("no celular", () => {
     expect(await violacoes(page)).toEqual([]);
     await comSinal.tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(gaveta.getByRole("alert")).toHaveText(FALHOU);
+    await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
     expect(await violacoes(page)).toEqual([]);
     expect(nomes).toHaveLength(1);
 
@@ -471,13 +468,14 @@ test.describe("no celular", () => {
     await entrar(page);
     const ditaPor = await quemDiz(page, FALHOU);
     /** O texto sob o campo entrou no menu que estava fechando. */
-    const entrouNaSaida = await page.evaluateHandle(() => {
+    const entrouNaSaida = await page.evaluateHandle((texto) => {
       const visto = { valor: false };
       new MutationObserver(() => {
-        visto.valor ||= document.querySelector('[data-state="closed"] nav [role="alert"]') !== null;
+        const fechando = document.querySelector('[data-state="closed"] nav');
+        visto.valor ||= fechando?.textContent.includes(texto) ?? false;
       }).observe(document.body, { childList: true, subtree: true });
       return visto;
-    });
+    }, FALHOU);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
@@ -491,6 +489,6 @@ test.describe("no celular", () => {
 
     await page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" }).tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(menu.getByRole("alert")).toHaveText(FALHOU);
+    await expect(menu.getByText(FALHOU)).toBeVisible();
   });
 });

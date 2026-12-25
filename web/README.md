@@ -291,9 +291,8 @@ e2e/                   Playwright: fluxos e capturas
       e nada é reenviado sem a pessoa pedir. O texto como foi escrito pode ter um CPF: fica só no
       campo e no pedido, e por isso a gravação não é uma mutação do TanStack Query, que o guardaria.
       Quem desiste de um nome sem confirmação vê a lista relida: o pedido pode ter valido. A falha é dita
-      uma vez: pelo texto sob o campo, se a pessoa o alcança, ou pela região de avisos. O campo pode estar
-      na página sem estar ao alcance: na barra que não aparece, atrás de um diálogo ou na gaveta que está
-      fechando (`linhaDa`, em `linhas.ts`).
+      uma vez por tentativa, pela região de avisos, esteja o campo onde estiver. O texto sob ele só o
+      descreve: a linha entra na página outra vez quando a conversa muda de grupo ou a gaveta reabre.
     - **A conversa que muda de grupo** é outra linha na página, porque cada data é uma lista. A de antes
       sai com animação e já não responde (`inert`): não grava o nome que estava sendo escrito. Quem estava
       nela continua na nova, no mesmo controle e com a mesma seleção (`acompanharOFoco`, em `linhas.ts`). A

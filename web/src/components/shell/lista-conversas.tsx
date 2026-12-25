@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
@@ -13,8 +13,11 @@ import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
+import { useAnunciar } from "./anuncios";
 import { ItemConversa } from "./item-conversa";
 import { acompanharOFoco } from "./linhas";
+
+const FALHOU = "Não foi possível carregar as mais antigas.";
 
 const LARGURAS = ["w-40", "w-32", "w-44", "w-28", "w-36", "w-40", "w-24"];
 
@@ -65,6 +68,8 @@ interface Props {
 
 export function ListaConversas({ filtro, aoNavegar }: Props) {
   const conversas = useConversas();
+  const anunciar = useAnunciar();
+  const idDaFalha = useId();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");
@@ -97,6 +102,11 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
         </Botao>
       </div>
     );
+  }
+
+  async function mostrarMaisAntigas() {
+    const { isFetchNextPageError } = await conversas.fetchNextPage();
+    if (isFetchNextPageError) anunciar(FALHOU);
   }
 
   const itens = conversas.data.pages
@@ -134,15 +144,16 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
       {conversas.hasNextPage ? (
         <div className="flex flex-col items-start gap-1">
           {conversas.isFetchNextPageError ? (
-            <p role="alert" className="px-2 text-sm text-danger">
-              Não foi possível carregar as mais antigas.
+            <p id={idDaFalha} className="px-2 text-sm text-danger">
+              {FALHOU}
             </p>
           ) : null}
           <Botao
+            aria-describedby={conversas.isFetchNextPageError ? idDaFalha : undefined}
             variante="quieto"
             tamanho="sm"
             disabled={conversas.isFetchingNextPage}
-            onClick={() => conversas.fetchNextPage()}
+            onClick={() => void mostrarMaisAntigas()}
           >
             {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
           </Botao>

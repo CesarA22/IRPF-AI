@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import type { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
 import { chaves } from "@/lib/api/conversas";
 import { Lista } from "@/test/lista";
-import { renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
 
 const params = vi.hoisted(() => ({ id: undefined as string | undefined }));
@@ -197,7 +197,8 @@ describe("ListaConversas", () => {
     expect(screen.queryByRole("button", { name: "Mostrar mais antigas" })).not.toBeInTheDocument();
   });
 
-  it("as mais antigas que falham deixam na tela as que já estavam, e dá para tentar de novo", async () => {
+  it("as mais antigas que falham deixam na tela as que já estavam; cada tentativa é dita uma vez, e dá para repetir", async () => {
+    const FALHOU = "Não foi possível carregar as mais antigas.";
     const todas = conversasDeExemplo(AGORA);
     let falhar = true;
     servidor.use(
@@ -210,13 +211,22 @@ describe("ListaConversas", () => {
       }),
     );
     renderizar(<Lista />);
-    await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as mais antigas.");
+    const maisAntigas = await screen.findByRole("button", { name: "Mostrar mais antigas" });
+    const ouvidos = ouvirAnuncios();
+    await userEvent.click(maisAntigas);
+    expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
+    expect(maisAntigas).toHaveAccessibleDescription(FALHOU);
     expect(screen.getAllByRole("link")).toHaveLength(2);
+    await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
+    // O texto continua na tela enquanto a nova tentativa corre: parado, ele não diz que ela também falhou.
+    await userEvent.click(maisAntigas);
+    await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     falhar = false;
-    await userEvent.click(screen.getByRole("button", { name: "Mostrar mais antigas" }));
+    await userEvent.click(maisAntigas);
     await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
+    expect(ouvidos).toHaveLength(2);
   });
 });

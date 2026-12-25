@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { USUARIO_MOCK } from "../../../mocks/handlers.ts";
 import { irParaLogin } from "@/lib/api/cliente";
-import { renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { servidor } from "@/test/servidor";
 import { Conta } from "./conta";
 
@@ -12,6 +12,8 @@ vi.mock("@/lib/api/cliente", async (original) => ({
   ...(await original<typeof import("@/lib/api/cliente")>()),
   irParaLogin: vi.fn(),
 }));
+
+const FALHOU = "Não foi possível sair. A sessão pode continuar ativa neste navegador.";
 
 const erroDaApi = (status: number, code: string) =>
   HttpResponse.json({ error: { code, message: "x", request_id: "req-1" } }, { status });
@@ -36,7 +38,7 @@ describe("Conta", () => {
 
     await clicarEmSair();
     await vi.waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(FALHOU)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -47,9 +49,7 @@ describe("Conta", () => {
     renderizar(<Conta />);
 
     await clicarEmSair();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Não foi possível sair. A sessão pode continuar ativa neste navegador.",
-    );
+    expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
     expect(irParaLogin).not.toHaveBeenCalled();
     // Continua logado na tela: o usuário e o botão de sair seguem lá.
     expect(screen.getByText(USUARIO_MOCK)).toBeInTheDocument();
@@ -64,12 +64,37 @@ describe("Conta", () => {
     await vi.waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
   });
 
+  it("cada saída que falha é dita uma vez, também com o menu fechado antes da resposta", async () => {
+    const falha = () => erroDaApi(503, "api_indisponivel");
+    saidaResponde(falha, falha);
+    const { rerender } = renderizar(<Conta />);
+    await screen.findByText(USUARIO_MOCK);
+    const ouvidos = ouvirAnuncios();
+    await clicarEmSair();
+    await vi.waitFor(() => expect(ouvidos).toEqual([FALHOU]));
+    // O texto continua na tela enquanto a nova tentativa corre: parado, ele não diz que ela também falhou.
+    const tentar = screen.getByRole("button", { name: "Tentar de novo" });
+    expect(tentar).toHaveAccessibleDescription(FALHOU);
+    await userEvent.click(tentar);
+    await vi.waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    let responder = () => undefined as void;
+    const espera = new Promise<void>((resolver) => (responder = resolver));
+    servidor.use(http.delete("*/v1/sessao", () => espera.then(falha)));
+    await clicarEmSair();
+    rerender(<></>);
+    responder();
+    await vi.waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU, FALHOU]));
+    expect(irParaLogin).not.toHaveBeenCalled();
+  });
+
   it("se a sessão já tinha acabado no servidor (401), a saída está feita", async () => {
     saidaResponde(() => erroDaApi(401, "sessao_necessaria"));
     renderizar(<Conta />);
 
     await clicarEmSair();
     await vi.waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(FALHOU)).not.toBeInTheDocument();
   });
 });
