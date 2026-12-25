@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
 import { entrar, violacoes } from "./apoio.ts";
 
@@ -7,6 +7,8 @@ import { entrar, violacoes } from "./apoio.ts";
 // de "imóvel" nem de "tipos de ativo", que são os títulos que os testes da lista procuram.
 const NO_COMPUTADOR = "Quais dossiês têm rendimentos de aluguel?";
 const NO_CELULAR = "Quais dossiês têm previdência privada?";
+const CRIACAO_LENTA = "Quais dossiês têm dependentes?";
+const REVOGACAO_LENTA = "Quais dossiês têm despesas médicas?";
 
 const ENDERECO = /^http:\/\/localhost:\d+\/c\/[A-Za-z0-9_-]{43}$/;
 
@@ -22,6 +24,25 @@ async function conversaNova(page: Page, pergunta: string): Promise<string> {
   // Com a resposta inteira na tela, o campo volta a aceitar a pergunta seguinte.
   await expect(page.getByRole("button", { name: "Parar" })).toHaveCount(0);
   return new URL(page.url()).pathname.split("/").at(-1)!;
+}
+
+/** Segura no navegador os pedidos de um método, antes de eles saírem para a API, até soltar. */
+async function segurar(page: Page, metodo: "POST" | "DELETE"): Promise<() => void> {
+  let soltar = () => {};
+  const solto = new Promise<void>((resolve) => (soltar = resolve));
+  await page.route("**/v1/conversas/*/compartilhar", async (rota) => {
+    if (rota.request().method() === metodo) await solto;
+    await rota.continue();
+  });
+  return () => soltar();
+}
+
+/** O status com que o endereço abre para quem não tem sessão. */
+async function abreSemSessao(browser: Browser, endereco: string): Promise<number | undefined> {
+  const contexto = await browser.newContext();
+  const resposta = await (await contexto.newPage()).goto(endereco);
+  await contexto.close();
+  return resposta?.status();
 }
 
 test.describe("diálogo de compartilhar", () => {
@@ -83,7 +104,10 @@ test.describe("diálogo de compartilhar", () => {
 
     await dialogo.getByRole("button", { name: "Revogar link" }).click();
     await expect(dialogo.getByRole("status")).toHaveText("Link revogado. Ele não abre mais.");
-    await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeFocused();
+    await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeVisible();
+    // Um Enter a mais não cria outro link: o foco fica no diálogo, e não no botão de criar.
+    await expect(dialogo).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(link).toHaveCount(0);
 
     // Na hora: a mesma página neutra de um link que nunca existiu.
@@ -101,6 +125,84 @@ test.describe("diálogo de compartilhar", () => {
     await gatilho.click();
     await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeVisible();
     await expect(dialogo.getByRole("textbox")).toHaveCount(0);
+  });
+
+  test("fechar com a criação ainda no caminho a cancela: o link que nasce depois não fica no ar", async ({
+    page,
+    browser,
+  }) => {
+    await entrar(page);
+    await conversaNova(page, CRIACAO_LENTA);
+    const soltar = await segurar(page, "POST");
+    const gatilho = page.getByRole("button", { name: "Compartilhar" });
+    const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
+    await gatilho.click();
+    await dialogo.getByRole("button", { name: "Criar link" }).click();
+    await expect(dialogo.getByRole("button", { name: "Criando link…" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialogo).toBeHidden();
+
+    await gatilho.click();
+    await expect(dialogo.getByRole("button", { name: "Cancelando…" })).toBeFocused();
+    await expect(dialogo.getByRole("button", { name: "Criar link" })).toHaveCount(0);
+    expect(await violacoes(page)).toEqual([]);
+    const criacao = page.waitForResponse(
+      (resposta) => resposta.request().method() === "POST" && resposta.url().endsWith("/compartilhar"),
+    );
+    soltar();
+    const { token } = (await (await criacao).json()) as { token: string };
+    await expect(dialogo.getByRole("status")).toHaveText("Criação cancelada. Nenhum link ficou no ar.");
+    expect(await abreSemSessao(browser, `/c/${token}`)).toBe(404);
+
+    // O link criado depois é outro, e fica.
+    await dialogo.getByRole("button", { name: "Criar link" }).click();
+    const link = dialogo.getByRole("textbox", { name: "Link público" });
+    await expect(link).toHaveValue(ENDERECO);
+    expect(await link.inputValue()).not.toContain(token);
+    expect(await abreSemSessao(browser, await link.inputValue())).toBe(200);
+  });
+
+  test("a revogação ainda no caminho segura as outras: ela não derruba o link criado depois", async ({
+    page,
+    browser,
+  }) => {
+    await entrar(page);
+    await conversaNova(page, REVOGACAO_LENTA);
+    const gatilho = page.getByRole("button", { name: "Compartilhar" });
+    const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
+    const link = dialogo.getByRole("textbox", { name: "Link público" });
+    await gatilho.click();
+    await dialogo.getByRole("button", { name: "Criar link" }).click();
+    await expect(link).toHaveValue(ENDERECO);
+    const antigo = await link.inputValue();
+
+    const soltar = await segurar(page, "DELETE");
+    await dialogo.getByRole("button", { name: "Revogar link" }).click();
+    await dialogo.getByRole("button", { name: "Revogar link" }).click();
+    await expect(dialogo.getByRole("button", { name: "Revogando…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialogo).toBeHidden();
+    await gatilho.click();
+    // Com o pedido no caminho, o link ainda abre, e o diálogo não diz o contrário.
+    await expect(dialogo.getByRole("button", { name: "Revogando…" })).toBeFocused();
+    await expect(dialogo.getByRole("button", { name: "Voltar" })).toBeDisabled();
+    await expect(dialogo.getByRole("button", { name: "Criar link" })).toHaveCount(0);
+    expect(await abreSemSessao(browser, antigo)).toBe(200);
+    expect(await violacoes(page)).toEqual([]);
+
+    soltar();
+    await expect(dialogo.getByRole("status")).toHaveText("Link revogado. Ele não abre mais.");
+    expect(await abreSemSessao(browser, antigo)).toBe(404);
+    await dialogo.getByRole("button", { name: "Criar link" }).click();
+    await expect(link).toHaveValue(ENDERECO);
+    const novo = await link.inputValue();
+    expect(novo).not.toBe(antigo);
+
+    // Lida de novo, a conversa tem o link novo, e ele abre.
+    await page.reload();
+    await gatilho.click();
+    await expect(link).toHaveValue(novo);
+    expect(await abreSemSessao(browser, novo)).toBe(200);
   });
 
   test.describe("no celular", () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ID_COMPARTILHADA, ID_DEMO, ID_ERRO, TOKEN_COMPARTILHADO } from "../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../mocks/handlers.ts";
 import type { Compartilhado, Conversa, PaginaConversas } from "@/lib/api/tipos";
+import { novoTurnoId } from "@/lib/chat/turno-id";
 import { AGORA, handlers, servidor } from "@/test/servidor";
 
 const CSRF = { "X-CSRF-Token": CSRF_MOCK };
@@ -25,11 +26,7 @@ async function perguntar(id: string, pergunta: string): Promise<void> {
   const resposta = await fetch("/api/v1/chat", {
     method: "POST",
     headers: { ...CSRF, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      question: pergunta,
-      conversation_id: id,
-      turno_id: crypto.randomUUID().replaceAll("-", ""),
-    }),
+    body: JSON.stringify({ question: pergunta, conversation_id: id, turno_id: novoTurnoId() }),
   });
   expect(resposta.status).toBe(200);
   expect(await resposta.text()).toContain("event: done");
