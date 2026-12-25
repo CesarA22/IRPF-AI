@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Conversador } from "./conversador";
+import { Edicoes, type Edicao } from "./edicoes";
 import type { Turno } from "./turno";
 
 const Contexto = createContext<Conversador | null>(null);
@@ -53,6 +54,8 @@ function novaChegada(): Chegada {
 
 const ContextoDaChegada = createContext<Chegada | null>(null);
 
+const ContextoDasEdicoes = createContext<Edicoes | null>(null);
+
 /**
  * Um Conversador para a aba, acima das telas: o turno segue quando a pessoa troca de conversa.
  * Ao desmontar (a aba saiu do app), os pedidos em curso são interrompidos.
@@ -61,10 +64,13 @@ export function ProvedorDoChat({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [conversador] = useState(() => new Conversador({ queryClient }));
   const [chegada] = useState(novaChegada);
+  const [edicoes] = useState(() => new Edicoes(queryClient));
   useEffect(() => () => conversador.encerrar(), [conversador]);
   return (
     <Contexto value={conversador}>
-      <ContextoDaChegada value={chegada}>{children}</ContextoDaChegada>
+      <ContextoDaChegada value={chegada}>
+        <ContextoDasEdicoes value={edicoes}>{children}</ContextoDasEdicoes>
+      </ContextoDaChegada>
     </Contexto>
   );
 }
@@ -74,6 +80,37 @@ export function useChegada(): Chegada {
   const chegada = use(ContextoDaChegada);
   if (chegada === null) throw new Error("useChegada precisa do ProvedorDoChat acima dele.");
   return chegada;
+}
+
+/** Abrir, escrever, gravar e desistir do nome de uma conversa. */
+export function useEdicoes(): Edicoes {
+  const edicoes = use(ContextoDasEdicoes);
+  if (edicoes === null) throw new Error("useEdicoes precisa do ProvedorDoChat acima dele.");
+  return edicoes;
+}
+
+/** O nome que a pessoa está dando a esta conversa, ou null se não está. */
+export function useEdicaoDa(conversaId: string): Edicao | null {
+  const edicoes = useEdicoes();
+  return useSyncExternalStore(
+    edicoes.assinar,
+    () => edicoes.da(conversaId),
+    () => null,
+  );
+}
+
+const NENHUMA: readonly string[] = [];
+
+/** As conversas com o nome em edição, inclusive o que a API não confirmou. */
+export function useConversasEmEdicao(): readonly string[] {
+  const edicoes = useEdicoes();
+  return useSyncExternalStore(edicoes.assinar, edicoes.emEdicao, () => NENHUMA);
+}
+
+/** Algum nome ficou sem a confirmação da API e espera a pessoa, na lista. */
+export function useNomeSemConfirmacao(): boolean {
+  const edicoes = useEdicoes();
+  return useSyncExternalStore(edicoes.assinar, edicoes.algumaFalhou, () => false);
 }
 
 /** Enviar, parar, tentar de novo e descartar. */

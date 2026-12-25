@@ -1,18 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
+import { useState } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
-import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
+import { useConversasEmEdicao } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
+import { ItemConversa } from "./item-conversa";
 
 const LARGURAS = ["w-40", "w-32", "w-44", "w-28", "w-36", "w-40", "w-24"];
 
@@ -40,10 +41,21 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   const conversas = useConversas();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
+  const termo = filtro.trim().toLocaleLowerCase("pt-BR");
+  const emEdicao = useConversasEmEdicao();
+  /**
+   * O nome em edição fica à vista em qualquer busca, para o que a API não confirmou não sumir. Depois,
+   * a conversa segue na lista até a busca mudar, mesmo que o nome novo não tenha o termo.
+   */
+  const [busca, setBusca] = useState({ termo, editadas: emEdicao });
+  if (busca.termo !== termo) setBusca({ termo, editadas: emEdicao });
+  else if (!emEdicao.every((id) => busca.editadas.includes(id)))
+    setBusca({ termo, editadas: [...busca.editadas, ...emEdicao] });
 
   if (conversas.isPending || hoje === null) return <ListaCarregando />;
 
-  if (conversas.isError) {
+  // A releitura que falha não tira da tela a lista que já foi lida, nem o nome em edição que há nela.
+  if (conversas.data === undefined) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3 px-2 py-4">
         <p className="text-sm text-fg-muted">Não foi possível carregar as conversas.</p>
@@ -54,10 +66,12 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
     );
   }
 
-  const termo = filtro.trim().toLocaleLowerCase("pt-BR");
   const itens = conversas.data.pages
     .flatMap((pagina) => pagina.itens)
-    .filter((c) => !termo || textoLegivel(c.titulo).toLocaleLowerCase("pt-BR").includes(termo));
+    .filter(
+      ({ id, titulo }) =>
+        textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.editadas.includes(id),
+    );
 
   if (itens.length === 0) {
     return (
@@ -95,65 +109,22 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
       ))}
 
       {conversas.hasNextPage ? (
-        <Botao
-          variante="quieto"
-          tamanho="sm"
-          className="self-start"
-          disabled={conversas.isFetchingNextPage}
-          onClick={() => conversas.fetchNextPage()}
-        >
-          {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
-        </Botao>
+        <div className="flex flex-col items-start gap-1">
+          {conversas.isFetchNextPageError ? (
+            <p role="alert" className="px-2 text-sm text-danger">
+              Não foi possível carregar as mais antigas.
+            </p>
+          ) : null}
+          <Botao
+            variante="quieto"
+            tamanho="sm"
+            disabled={conversas.isFetchingNextPage}
+            onClick={() => conversas.fetchNextPage()}
+          >
+            {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
+          </Botao>
+        </div>
       ) : null}
     </div>
-  );
-}
-
-function ItemConversa({
-  conversa,
-  aberta,
-  aoNavegar,
-}: {
-  conversa: ConversaResumo;
-  aberta: boolean;
-  aoNavegar: Props["aoNavegar"];
-}) {
-  const provisorio = conversa.titulo_origem === "provisorio";
-  const titulo = textoLegivel(conversa.titulo);
-  const caminho = `/conversas/${conversa.id}` as const;
-  return (
-    <m.li
-      layout="position"
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={transicao.layout}
-      className="relative overflow-hidden"
-    >
-      <Link
-        href={caminho}
-        aria-current={aberta ? "page" : undefined}
-        onNavigate={() => aoNavegar(caminho)}
-        className={cx(
-          "flex h-8 items-center rounded-sm px-2 text-sm -outline-offset-2 transition-colors pointer-coarse:h-10",
-          aberta ? "bg-active text-fg-strong" : "hover:bg-hover hover:text-fg",
-          !aberta && (provisorio ? "text-fg-subtle" : "text-fg-muted"),
-        )}
-      >
-        {/* O título troca com crossfade quando o automático substitui o provisório (#60). */}
-        <AnimatePresence mode="popLayout" initial={false}>
-          <m.span
-            key={titulo}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={transicao.base}
-            className="truncate"
-          >
-            {titulo}
-          </m.span>
-        </AnimatePresence>
-      </Link>
-    </m.li>
   );
 }

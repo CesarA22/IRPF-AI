@@ -658,7 +658,7 @@ describe("o stream do mock e o sinal do pedido", () => {
     const aoInterromper = vi.fn();
     const stream = transmitir(eventos, {
       intervaloMs: 0,
-      antesDeEmitir: () => undefined,
+      antesDeEmitir: () => true,
       aoInterromper,
       sinal,
     });

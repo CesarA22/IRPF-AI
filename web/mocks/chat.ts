@@ -207,8 +207,11 @@ export function roteiro(pergunta: string, { primeiroTurno, tentativa }: Contexto
 interface Transmissao {
   /** Pausa entre um evento e o seguinte. Zero nos testes de unidade. */
   intervaloMs: number;
-  /** Chamado logo antes de cada evento sair: é onde o handler grava o que a API grava antes de emitir. */
-  antesDeEmitir: (evento: EventoDeMock) => void;
+  /**
+   * Chamado logo antes de cada evento sair: é onde o handler grava o que a API grava antes de emitir.
+   * Devolve se ele sai mesmo.
+   */
+  antesDeEmitir: (evento: EventoDeMock) => boolean;
   /** A conexão fechou antes de o evento final sair: o cliente saiu, ou o roteiro acabou sem ele. */
   aoInterromper: () => void;
   /**
@@ -241,14 +244,13 @@ export function transmitir(eventos: EventoDeMock[], opcoes: Transmissao): Readab
         await new Promise((resolver) => setTimeout(resolver, opcoes.intervaloMs));
       }
       if (encerrado) return;
-      const evento = eventos[proximo];
+      let evento = eventos[proximo++];
+      while (evento !== undefined && !opcoes.antesDeEmitir(evento)) evento = eventos[proximo++];
       if (evento === undefined) {
         encerrar();
         controle.close();
         return;
       }
-      proximo += 1;
-      opcoes.antesDeEmitir(evento);
       finalEmitido = ehFinal(evento);
       controle.enqueue(codificador.encode(quadro(evento)));
     },

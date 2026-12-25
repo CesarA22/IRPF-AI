@@ -96,29 +96,48 @@ function tirarASubida(queryClient: QueryClient, { chave, antes, depois }: Subida
   return true;
 }
 
+/** O nome confirmado de cada conversa, pelo id dela. */
+type Nomes = Map<string, Pick<ConversaResumo, "titulo" | "titulo_origem">>;
+
+/** O que fazer quando a leitura em curso de uma consulta terminar, nesta ordem. */
+interface FimDaLeitura {
+  /** As subidas a tirar: a leitura pode gravá-las de novo. */
+  subidas: { subida: Subida; vida?: AbortSignal }[];
+  /** Os nomes confirmados desde que ela começou, o último de cada conversa: ela pode trazer um anterior. */
+  nomes: Nomes;
+  /** Quem pediu para reler depois dela. A releitura é uma só. */
+  releituras: { vida?: AbortSignal }[];
+}
+
+const finsDeLeitura = new WeakMap<Query, FimDaLeitura>();
+
+const relerConsulta = (queryClient: QueryClient, { queryKey }: Query) =>
+  void queryClient.invalidateQueries({ queryKey, exact: true });
+
 /**
- * Chama `depois` quando a leitura em curso da consulta terminar: bem, com erro ou cancelada. Se
- * `vida` for abortado antes disso, desiste: a leitura segue, e `depois` não é chamado.
+ * O que está marcado para o fim da leitura em curso desta consulta: bem, com erro ou cancelada. É uma
+ * espera só por leitura, e não uma por pedido: gravar no cache avisa quem espera na hora, no meio da
+ * própria gravação, e um pedido velho terminaria depois do novo.
+ *
+ * O pedido cuja `vida` foi abortada até lá não é feito.
  */
-function aoFimDaLeitura(
-  queryClient: QueryClient,
-  consulta: Query,
-  depois: () => void,
-  vida?: AbortSignal,
-): void {
-  if (vida?.aborted) return;
+function noFimDaLeitura(queryClient: QueryClient, consulta: Query): FimDaLeitura {
+  const marcado = finsDeLeitura.get(consulta);
+  if (marcado !== undefined) return marcado;
+  const fim: FimDaLeitura = { subidas: [], nomes: new Map(), releituras: [] };
+  finsDeLeitura.set(consulta, fim);
   const parar = queryClient.getQueryCache().subscribe((evento) => {
     if (evento.query !== consulta) return;
-    if (evento.type === "removed") return largar();
-    if (consulta.state.fetchStatus !== "idle") return;
-    largar();
-    depois();
-  });
-  const largar = () => {
+    if (evento.type !== "removed" && consulta.state.fetchStatus !== "idle") return;
     parar();
-    vida?.removeEventListener("abort", largar);
-  };
-  vida?.addEventListener("abort", largar, { once: true });
+    finsDeLeitura.delete(consulta);
+    if (evento.type === "removed") return;
+    const emVida = ({ vida }: { vida?: AbortSignal }) => !vida?.aborted;
+    for (const { subida } of fim.subidas.filter(emVida)) tirarASubida(queryClient, subida);
+    if (fim.nomes.size > 0) porNomes(queryClient, consulta, fim.nomes);
+    if (fim.releituras.some(emVida)) relerConsulta(queryClient, consulta);
+  });
+  return fim;
 }
 
 /**
@@ -136,22 +155,23 @@ export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas, v
   for (const subida of foto) {
     const consulta = queryClient.getQueryCache().find({ queryKey: subida.chave, exact: true });
     if (!consulta) continue;
-    const reler = () => void queryClient.invalidateQueries({ queryKey: subida.chave, exact: true });
     const desfeita = tirarASubida(queryClient, subida);
     if (consulta.state.fetchStatus === "idle") {
-      if (!desfeita) reler();
+      if (!desfeita) relerConsulta(queryClient, consulta);
       continue;
     }
-    aoFimDaLeitura(
-      queryClient,
-      consulta,
-      () => {
-        tirarASubida(queryClient, subida);
-        if (!desfeita) reler();
-      },
-      vida,
-    );
+    const fim = noFimDaLeitura(queryClient, consulta);
+    fim.subidas.push({ subida, vida });
+    if (!desfeita) fim.releituras.push({ vida });
   }
+}
+
+/** A conversa como cada lista carregada a tem. */
+function nasListas(queryClient: QueryClient, conversaId: string): ConversaResumo[] {
+  return queryClient
+    .getQueriesData<Listas>(LISTAS)
+    .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
+    .filter((c) => c.id === conversaId);
 }
 
 /** Conversa que acabou de nascer: entra no topo das ativas, se a lista já estiver carregada. */
@@ -208,6 +228,8 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
     compartilhada: false,
     criada_em: turno.inicio,
     atualizada_em: turno.inicio,
+    // A lista já tem a conversa nova, e o nome dela pode ser o que a pessoa deu durante a resposta.
+    ...nasListas(queryClient, conversaId)[0],
     mensagens: [],
     compartilhamento: null,
   };
@@ -232,15 +254,65 @@ export function reler(
   if (vida?.aborted) return;
   for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
     // Reler no meio de uma leitura a cancelaria, e a página que ela traz se perderia.
-    const relerLista = () => void queryClient.invalidateQueries({ queryKey: lista.queryKey, exact: true });
-    if (lista.state.fetchStatus === "idle") relerLista();
-    else aoFimDaLeitura(queryClient, lista, relerLista, vida);
+    if (lista.state.fetchStatus === "idle") relerConsulta(queryClient, lista);
+    else noFimDaLeitura(queryClient, lista).releituras.push({ vida });
   }
   if (conversaId === null) return;
   void queryClient.invalidateQueries({
     queryKey: chaves.conversa(conversaId),
     refetchType: conversaJa ? "active" : "none",
   });
+}
+
+/** Põe os nomes no que uma consulta guarda: uma lista ou a conversa aberta. */
+function porNomes(queryClient: QueryClient, { queryKey }: Query, nomes: Nomes): void {
+  if (queryKey[0] === "conversa") {
+    queryClient.setQueryData<Conversa>(queryKey, (c) => c && { ...c, ...nomes.get(c.id) });
+  } else {
+    queryClient.setQueryData<Listas>(
+      queryKey,
+      (lista) => lista && comItens(lista, (itens) => itens.map((c) => ({ ...c, ...nomes.get(c.id) }))),
+    );
+  }
+}
+
+/**
+ * O nome que a API confirmou vale já nas listas e na conversa aberta. Uma leitura que começou antes
+ * ainda pode trazer um anterior: quando ela termina, o último confirmado volta ao lugar, sem o outro
+ * passar pela tela. Só no que ela leu: o resto pode já ter um nome mais novo.
+ */
+export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_origem }: ConversaResumo): void {
+  const nome = { titulo, titulo_origem };
+  const cache = queryClient.getQueryCache();
+  const conversa = cache.find({ queryKey: chaves.conversa(id) });
+  for (const consulta of conversa ? [...cache.findAll(LISTAS), conversa] : cache.findAll(LISTAS)) {
+    porNomes(queryClient, consulta, new Map([[id, nome]]));
+    if (consulta.state.fetchStatus === "idle") continue;
+    // Da conversa, só a primeira leitura espera. As outras, `reler` cancela e pede de novo.
+    if (consulta === conversa && conversa.state.data !== undefined) continue;
+    noFimDaLeitura(queryClient, consulta).nomes.set(id, nome);
+  }
+  reler(queryClient, id);
+}
+
+/** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */
+const PESO: Record<TituloOrigem, number> = { provisorio: 0, automatico: 1, manual: 2 };
+
+/**
+ * A página da conversa pode ter sido lida antes de o título mudar e só chegar depois. Se ela e a lista
+ * discordam, as mensagens são as da página, e o título é o que prevalece: na dúvida, o da lista, onde
+ * está o nome que a API confirmou. Daqui não se sabe qual das duas é a mais velha: quem chama relê
+ * ambas (`divergem`).
+ */
+export function conferirComALista(
+  queryClient: QueryClient,
+  lida: Conversa,
+): { conversa: Conversa; divergem: boolean } {
+  const [daLista] = nasListas(queryClient, lida.id);
+  if (daLista === undefined || daLista.titulo === lida.titulo) return { conversa: lida, divergem: false };
+  const { titulo, titulo_origem } = daLista;
+  const conversa = PESO[titulo_origem] < PESO[lida.titulo_origem] ? lida : { ...lida, titulo, titulo_origem };
+  return { conversa, divergem: true };
 }
 
 /**
@@ -260,13 +332,7 @@ export function tituloPodeChegarDepois(queryClient: QueryClient, turno: Turno): 
   if (conversaId === null) return false;
   if (turno.titulo !== null && !turno.titulo.provisorio) return false;
   const conversa = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
-  const origens = new Set<TituloOrigem>(
-    queryClient
-      .getQueriesData<Listas>(LISTAS)
-      .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
-      .filter((c) => c.id === conversaId)
-      .map((c) => c.titulo_origem),
-  );
+  const origens = new Set<TituloOrigem>(nasListas(queryClient, conversaId).map((c) => c.titulo_origem));
   if (conversa) origens.add(conversa.titulo_origem);
   if (origens.has("manual")) return false;
   if (origens.has("provisorio")) return true;

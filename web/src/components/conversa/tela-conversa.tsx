@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { memo, useEffect, useRef, useState } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
@@ -11,6 +12,7 @@ import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { conferirComALista, reler } from "@/lib/chat/cache";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
 import {
@@ -101,7 +103,13 @@ interface Props {
 }
 
 export function TelaConversa({ id, inicial }: Props) {
-  const conversa = useConversa(id, inicial);
+  const queryClient = useQueryClient();
+  // Só ao montar: daí em diante, a conversa é a do cache.
+  const [daPagina] = useState(() => (inicial ? conferirComALista(queryClient, inicial) : null));
+  const conversa = useConversa(id, daPagina?.conversa);
+  useEffect(() => {
+    if (daPagina?.divergem) reler(queryClient, id);
+  }, [daPagina, queryClient, id]);
   const conversador = useConversador();
   const chegada = useChegada();
   const anunciar = useAnunciar();
@@ -166,7 +174,8 @@ export function TelaConversa({ id, inicial }: Props) {
   if (conversa.isPending) return <ConversaCarregando />;
 
   // A releitura que falha não tira da tela a conversa que já foi lida. Só a que não existe mais sai.
-  const naoEncontrada = conversa.error instanceof ErroApi && conversa.error.status === 404;
+  // O id fora do formato é recusado com 422: para a pessoa, é o mesmo endereço que não leva a nada.
+  const naoEncontrada = conversa.error instanceof ErroApi && [404, 422].includes(conversa.error.status);
   if (conversa.isError && (naoEncontrada || conversa.data === undefined)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">

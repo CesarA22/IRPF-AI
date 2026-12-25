@@ -45,6 +45,8 @@ const HEX_32 = /^[0-9a-f]{32}$/;
 /** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
 const PARECE_DOCUMENTO = /[0-9]{11}/;
 const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
+const CAMPOS_DA_EDICAO = new Set(["titulo", "arquivada"]);
+const MAXIMO_DO_TITULO = 120;
 /** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
 const TEXTOS_DE_VERDADEIRO = new Set(["1", "on", "t", "true", "y", "yes"]);
 const TEXTOS_DE_FALSO = new Set(["0", "off", "f", "false", "n", "no"]);
@@ -104,6 +106,22 @@ function tokenNovo(): string {
 
 function erro(status: number, code: string, message: string, headers?: HeadersInit) {
   return HttpResponse.json({ error: { code, message, request_id: "req-mock" } }, { status, headers });
+}
+
+const invalida = () => erro(422, "validation_error", "Requisição inválida.");
+
+/** O corpo do pedido, ou null se não for um objeto JSON só com estes campos. */
+async function lerCorpo(request: Request, campos: ReadonlySet<string>) {
+  const corpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (corpo === null || typeof corpo !== "object" || Array.isArray(corpo)) return null;
+  return Object.keys(corpo).every((campo) => campos.has(campo)) ? corpo : null;
+}
+
+function resumoDe(conversa: Conversa): ConversaResumo {
+  const resumo: Partial<Conversa> = { ...conversa };
+  delete resumo.mensagens;
+  delete resumo.compartilhamento;
+  return resumo as ConversaResumo;
 }
 
 export function criarHandlers({
@@ -180,12 +198,7 @@ export function criarHandlers({
   }
 
   function resumos({ alteradas, excluidas }: Conta): ConversaResumo[] {
-    const daqui = [...alteradas.values()].map((conversa) => {
-      const resumo: Partial<Conversa> = { ...conversa };
-      delete resumo.mensagens;
-      delete resumo.compartilhamento;
-      return resumo as ConversaResumo;
-    });
+    const daqui = [...alteradas.values()].map(resumoDe);
     const dasSementes = conversasDeExemplo(agora()).filter((c) => !alteradas.has(c.id));
     return [...daqui, ...dasSementes]
       .filter((c) => !excluidas.has(c.id))
@@ -242,6 +255,9 @@ export function criarHandlers({
 
   const semSessao = (cookies: Record<string, string>) =>
     usuarioDe(cookies) === null ? erro(401, "sessao_necessaria", "Entre para continuar.") : null;
+
+  /** O id fora do formato é recusado antes de a API procurar a conversa. */
+  const idInvalido = (id: unknown) => (HEX_32.test(String(id)) ? null : invalida());
 
   const semCsrf = (request: Request) =>
     request.headers.get("x-csrf-token") === CSRF_MOCK
@@ -312,7 +328,7 @@ export function criarHandlers({
     }),
 
     http.get("*/v1/conversas/:id", ({ params, cookies }) => {
-      const negado = semSessao(cookies);
+      const negado = semSessao(cookies) ?? idInvalido(params.id);
       if (negado) return negado;
       const conversa = conversaDe(contaDe(cookies), String(params.id));
       return conversa
@@ -320,9 +336,34 @@ export function criarHandlers({
         : erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
     }),
 
+    // Renomear e/ou arquivar. `atualizada_em` não muda, e o link público segue com o nome de quando nasceu.
+    http.patch("*/v1/conversas/:id", async ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const corpo = await lerCorpo(request, CAMPOS_DA_EDICAO);
+      if (corpo === null) return invalida();
+      const titulo = corpo.titulo ?? null;
+      const arquivada = (corpo.arquivada ?? null) === null ? null : booleano(corpo.arquivada, false);
+      if (arquivada === undefined || (titulo === null && arquivada === null)) return invalida();
+      if (titulo !== null) {
+        if (typeof titulo !== "string" || !titulo.trim() || titulo.includes("\u0000")) return invalida();
+        if ([...titulo].length > MAXIMO_DO_TITULO) return invalida();
+      }
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (titulo !== null) {
+        conversa.titulo = pseudonimizar(titulo).trim();
+        conversa.titulo_origem = "manual";
+      }
+      if (arquivada !== null) conversa.arquivada = arquivada;
+      conta.alteradas.set(conversa.id, conversa);
+      return HttpResponse.json(resumoDe(conversa));
+    }),
+
     // Excluir tira a conversa da lista e o link dela do ar. O id não volta a servir para outra.
     http.delete("*/v1/conversas/:id", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
@@ -347,7 +388,7 @@ export function criarHandlers({
 
     // Um link ativo por conversa: repetir devolve o mesmo, com o retrato de quando foi criado.
     http.post("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
@@ -364,7 +405,7 @@ export function criarHandlers({
 
     // Revogar apaga o link na hora. Sem link para apagar, responde 204 do mesmo jeito.
     http.delete("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
@@ -382,10 +423,8 @@ export function criarHandlers({
       const negado = semSessao(cookies) ?? semCsrf(request);
       if (negado) return negado;
 
-      const invalida = () => erro(422, "validation_error", "Requisição inválida.");
-      const corpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-      if (corpo === null || typeof corpo !== "object" || Array.isArray(corpo)) return invalida();
-      if (Object.keys(corpo).some((campo) => !CAMPOS_DO_CHAT.has(campo))) return invalida();
+      const corpo = await lerCorpo(request, CAMPOS_DO_CHAT);
+      if (corpo === null) return invalida();
       const idValido = (valor: unknown): valor is string | null | undefined =>
         valor === undefined ||
         valor === null ||
@@ -458,7 +497,7 @@ export function criarHandlers({
         "X-Conversation-ID": conversaId,
         "X-Turno-ID": turnoId,
       };
-      const semMudanca = { antesDeEmitir: () => undefined, aoInterromper: () => undefined };
+      const semMudanca = { antesDeEmitir: () => true, aoInterromper: () => undefined };
 
       if (existente?.estado === "respondida" && existente.resultado) {
         // Reenvio de um turno já respondido: a resposta gravada sai de novo, sem rodar o agente.
@@ -505,10 +544,12 @@ export function criarHandlers({
           // que sai em qualquer um dos dois encontra o turno já concluído.
           const tituloDefinitivo = evento.type === "title" && evento.provisional === false;
           if (tituloDefinitivo || evento.type === "done" || evento.type === "error") gravarDesfecho();
-          if (evento.type === "title") {
-            aberta.titulo = String(evento.title);
-            aberta.titulo_origem = evento.provisional ? "provisorio" : "automatico";
-          }
+          if (evento.type !== "title") return true;
+          // O nome que a pessoa deu nunca é trocado, e o título gerado nem sai.
+          if (aberta.titulo_origem === "manual") return false;
+          aberta.titulo = String(evento.title);
+          aberta.titulo_origem = evento.provisional ? "provisorio" : "automatico";
+          return true;
         },
         aoInterromper() {
           // O cliente saiu antes do desfecho. Depois dele, a saída não muda mais nada.

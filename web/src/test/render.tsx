@@ -10,7 +10,7 @@ import { ProvedorDoChat } from "@/lib/chat/provedor";
  * Renderiza com os provedores do app, sem repetição de consulta e sem animação. Os provedores
  * entram como `wrapper`: o `rerender` troca só o elemento, e o que está montado continua montado.
  */
-export function renderizar(elemento: ReactElement): RenderResult {
+export function renderizar(elemento: ReactElement): RenderResult & { queryClient: QueryClient } {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -27,7 +27,7 @@ export function renderizar(elemento: ReactElement): RenderResult {
       </QueryClientProvider>
     );
   }
-  return render(elemento, { wrapper: Provedores });
+  return Object.assign(render(elemento, { wrapper: Provedores }), { queryClient });
 }
 
 /** A região única de avisos do app, a que o leitor de tela acompanha. */

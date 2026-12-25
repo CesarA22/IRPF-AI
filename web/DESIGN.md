@@ -171,7 +171,7 @@ Regras:
 Círculo só em avatar e em marcador de lista.
 
 **Elevação:** existe uma sombra, `shadow-overlay`, e ela só entra no que flutua sobre a tela: dica,
-gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
+menu, gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
 luminosidade. Nenhum cartão tem sombra.
 
 ## 6. Movimento
@@ -207,7 +207,8 @@ não escreva duração solta.
 - Um conjunto só: Lucide, traço de 1,75 px, em 16 px (14 em linha de tabela, 20 em destaque de estado).
 - Ícone só entra por `src/components/ui/icones.tsx`, que é uma lista fechada com nome em português.
   Precisa de um novo? Acrescente lá, com o significado. Não importe `lucide-react` direto na tela.
-- Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`).
+- Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`). O botão de opções
+  da lista não tem dica: o menu que ele abre já diz o que faz.
 - Bloco recolhido (as fontes do link público) usa `IconeExpandir`: aponta para a direita e gira ao abrir.
 - Nenhum emoji na interface.
 
@@ -221,6 +222,8 @@ não escreva duração solta.
 | `Campo`         | Rótulo sempre visível, acima do campo. Placeholder não substitui rótulo                |
 | `Dialogo`       | Modal no centro, com título e descrição. Um passo por vez: confirmar troca o conteúdo  |
 |                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
+| `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
+|                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
 | `Teclas`        | Atalho de teclado; some em tela de toque                                               |
 | `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
@@ -234,6 +237,17 @@ não escreva duração solta.
 | `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
 |                 | Durante a resposta, o botão de enviar vira o de parar: neutro, sem a cor de marca      |
 |                 | Acima de 2.000 caracteres (teto da API) não envia, e o motivo aparece sob o campo      |
+
+Sobre a lista de conversas:
+
+- Renomear acontece na própria linha: o campo entra no lugar do nome, com ele selecionado, sem mover nada.
+  Enter e sair do campo gravam, `Esc` desiste. A lista só muda com a resposta da API.
+- A falha aparece sob o campo, que continua com o texto, com "Tentar de novo" e "Desistir". Nada é
+  reenviado sem a pessoa pedir.
+- O nome sem confirmação espera a pessoa: fica à vista em qualquer busca e continua lá quando o menu
+  reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
+  o motivo.
+- Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
 
 Sobre a resposta do assistente:
 
@@ -250,7 +264,8 @@ Sobre a resposta do assistente:
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
 - Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha e
-  diálogo. No campo da pergunta, `Esc` interrompe a resposta em andamento.
+  diálogo. No campo da pergunta, `Esc` interrompe a resposta em andamento. No de renomear, desiste do
+  nome.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
