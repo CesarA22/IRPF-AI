@@ -162,8 +162,10 @@ export interface Faixa {
  */
 function marcasDe(lido: string): Map<number, number[]> {
   const marcas = new Map<number, number[]>();
-  // Onde fecha o próximo comentário. Só avança: a procura não recomeça a cada `<!--`.
-  let fecho = lido.indexOf("-->");
+  // Onde fecha o próximo comentário, ou -1 quando não há mais nenhum. Só avança: a procura não
+  // recomeça a cada `<!--`, e só é feita quando há um. Feita aqui, antes do laço, o V8 a adiaria
+  // para dentro dele, e o texto inteiro seria percorrido a cada caractere (ver `custo.test.ts`).
+  let fecho = 0;
   for (let i = 0; i < lido.length; i += 1) {
     const forma = MARCAS[lido[i] ?? ""];
     if (forma === undefined) continue;
