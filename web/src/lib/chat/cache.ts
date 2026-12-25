@@ -154,6 +154,14 @@ export function restaurarListas(queryClient: QueryClient, foto: FotoDasListas, v
   }
 }
 
+/** A conversa como cada lista carregada a tem. */
+function nasListas(queryClient: QueryClient, conversaId: string): ConversaResumo[] {
+  return queryClient
+    .getQueriesData<Listas>(LISTAS)
+    .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
+    .filter((c) => c.id === conversaId);
+}
+
 /** Conversa que acabou de nascer: entra no topo das ativas, se a lista já estiver carregada. */
 export function inserirNaLista(queryClient: QueryClient, conversa: ConversaResumo): void {
   queryClient.setQueryData<Listas>(chaves.lista(false), (lista) => {
@@ -208,6 +216,8 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
     compartilhada: false,
     criada_em: turno.inicio,
     atualizada_em: turno.inicio,
+    // A lista já tem a conversa nova, e o nome dela pode ser o que a pessoa deu durante a resposta.
+    ...nasListas(queryClient, conversaId)[0],
     mensagens: [],
     compartilhamento: null,
   };
@@ -244,6 +254,30 @@ export function reler(
 }
 
 /**
+ * O nome que a API confirmou vale já nas listas e na conversa aberta. Uma leitura da lista que começou
+ * antes ainda pode trazer o anterior: quando ela termina, o confirmado volta ao lugar, sem o outro
+ * passar pela tela.
+ */
+export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_origem }: ConversaResumo): void {
+  const edicao = { titulo, titulo_origem };
+  const aplicar = () => {
+    queryClient.setQueriesData<Listas>(LISTAS, (lista) => {
+      if (!lista?.pages.some((pagina) => pagina.itens.some((c) => c.id === id))) return lista;
+      return comItens(lista, (itens) => itens.map((c) => (c.id === id ? { ...c, ...edicao } : c)));
+    });
+    queryClient.setQueryData<Conversa>(
+      chaves.conversa(id),
+      (conversa) => conversa && { ...conversa, ...edicao },
+    );
+  };
+  aplicar();
+  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
+    if (lista.state.fetchStatus !== "idle") aoFimDaLeitura(queryClient, lista, aplicar);
+  }
+  reler(queryClient, id);
+}
+
+/**
  * Turnos em que a API gera o título de novo mesmo com um automático no lugar (o assunto pode ter
  * mudado). Espelha `TURNOS_DE_TITULO` do `chat_service.py`: se mudar lá, muda aqui.
  */
@@ -260,13 +294,7 @@ export function tituloPodeChegarDepois(queryClient: QueryClient, turno: Turno): 
   if (conversaId === null) return false;
   if (turno.titulo !== null && !turno.titulo.provisorio) return false;
   const conversa = queryClient.getQueryData<Conversa>(chaves.conversa(conversaId));
-  const origens = new Set<TituloOrigem>(
-    queryClient
-      .getQueriesData<Listas>(LISTAS)
-      .flatMap(([, lista]) => lista?.pages.flatMap((pagina) => pagina.itens) ?? [])
-      .filter((c) => c.id === conversaId)
-      .map((c) => c.titulo_origem),
-  );
+  const origens = new Set<TituloOrigem>(nasListas(queryClient, conversaId).map((c) => c.titulo_origem));
   if (conversa) origens.add(conversa.titulo_origem);
   if (origens.has("manual")) return false;
   if (origens.has("provisorio")) return true;

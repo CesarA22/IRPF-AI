@@ -11,9 +11,11 @@ import {
   CircleCheck,
   CircleHelp,
   Copy,
+  Ellipsis,
   LogOut,
   Menu,
   PanelLeft,
+  Pencil,
   Search,
   Share,
   Square,
@@ -50,8 +52,11 @@ export const IconeExpandir = icone(ChevronRight);
 export const IconeFontes = icone(BookOpenText);
 export const IconeMenu = icone(Menu);
 export const IconeNovaConversa = icone(SquarePen);
+/** O menu de ações de um item da lista. */
+export const IconeOpcoes = icone(Ellipsis);
 /** Interromper a resposta em andamento. */
 export const IconeParar = icone(Square);
+export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
 export const IconeUsar = icone(ArrowUpRight);
 export const IconeVerificada = icone(CircleCheck);

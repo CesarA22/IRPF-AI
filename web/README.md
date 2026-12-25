@@ -528,6 +528,9 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
   404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API
   (43 caracteres de base64 de URL).
+- `PATCH /v1/conversas/{id}` renomeia e arquiva com as mesmas recusas do modelo da API
+  (`AtualizarConversa`), comparadas caso a caso. O CPF do nome vira o pseudônimo, `atualizada_em` não
+  muda e o link público segue com o nome de quando nasceu.
 - `DELETE /v1/conversas/{id}` tira a conversa da lista, diz até quando dá para desfazer (30 segundos),
   derruba o link público dela e não deixa o id servir para outra. O desfazer ainda não existe no mock.
 - `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de

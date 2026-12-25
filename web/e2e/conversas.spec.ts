@@ -1,0 +1,78 @@
+import { expect, test, type Page } from "@playwright/test";
+import { ID_DEMO } from "../mocks/dados.ts";
+import { abrirConversa, entrar, violacoes } from "./apoio.ts";
+
+const NOME = "Tipos de ativo por contribuinte";
+const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
+const campo = (page: Page) => page.getByRole("textbox", { name: "Nome da conversa" });
+
+test.describe("renomear a conversa", () => {
+  test("pelo teclado: o nome novo vale na lista e na conversa aberta, e continua lá", async ({ page }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    await lista(page).getByRole("link", { name: NOME }).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
+    expect(await violacoes(page)).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(campo(page)).toBeFocused();
+    expect(await violacoes(page)).toEqual([]);
+
+    await page.keyboard.type("Ativos por titular");
+    await page.keyboard.press("Enter");
+    await expect(lista(page).getByRole("link", { name: "Ativos por titular" })).toBeFocused();
+    await expect(page.getByRole("heading", { level: 1, name: "Ativos por titular" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "Ativos por titular" })).toBeVisible();
+    await expect(lista(page).getByRole("link", { name: "Ativos por titular" })).toBeVisible();
+  });
+
+  test("pelo mouse: o botão aparece sob o ponteiro, e clicar em outra conversa grava e abre a outra", async ({
+    page,
+  }) => {
+    await entrar(page);
+    const link = lista(page).getByRole("link", { name: NOME });
+    const opcoes = lista(page).getByRole("button", { name: `Opções de ${NOME}` });
+    await expect(opcoes).toHaveCSS("opacity", "0");
+    await link.hover();
+    await expect(opcoes).toHaveCSS("opacity", "1");
+    await opcoes.click();
+    // Com o menu aberto, a linha e o botão dela continuam marcados.
+    await page.getByRole("menuitem", { name: "Renomear" }).hover();
+    await expect(opcoes).toHaveCSS("opacity", "1");
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+
+    await page.keyboard.type("Ativos por titular");
+    await lista(page).getByRole("link", { name: "Cálculo do imposto devido" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" })).toBeVisible();
+    await expect(lista(page).getByRole("link", { name: "Ativos por titular" })).toBeVisible();
+  });
+});
+
+test.describe("no celular", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("o botão de opções está sempre à vista, e o Esc no campo não fecha o menu lateral", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    const gaveta = page.getByRole("dialog", { name: "Menu" });
+    const opcoes = gaveta.getByRole("button", { name: `Opções de ${NOME}` });
+    await expect(opcoes).toHaveCSS("opacity", "1");
+    await opcoes.tap();
+    await page.getByRole("menuitem", { name: "Renomear" }).tap();
+    await expect(campo(page)).toBeFocused();
+    // Menos que isso, e o iOS aproxima a tela ao focar o campo.
+    await expect(campo(page)).toHaveCSS("font-size", "16px");
+    expect(await violacoes(page)).toEqual([]);
+
+    await page.keyboard.type("Outro nome");
+    await page.keyboard.press("Escape");
+    await expect(gaveta.getByRole("link", { name: NOME })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(gaveta).toBeHidden();
+  });
+});

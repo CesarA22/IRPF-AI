@@ -1,18 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
+import { useState } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
-import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
+import { ItemConversa } from "./item-conversa";
 
 const LARGURAS = ["w-40", "w-32", "w-44", "w-28", "w-36", "w-40", "w-24"];
 
@@ -40,6 +40,10 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   const conversas = useConversas();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
+  const termo = filtro.trim().toLocaleLowerCase("pt-BR");
+  /** O que foi renomeado nesta busca segue na lista até ela mudar, mesmo que o nome novo não tenha o termo. */
+  const [busca, setBusca] = useState<{ termo: string; renomeadas: string[] }>({ termo, renomeadas: [] });
+  if (busca.termo !== termo) setBusca({ termo, renomeadas: [] });
 
   if (conversas.isPending || hoje === null) return <ListaCarregando />;
 
@@ -54,10 +58,12 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
     );
   }
 
-  const termo = filtro.trim().toLocaleLowerCase("pt-BR");
   const itens = conversas.data.pages
     .flatMap((pagina) => pagina.itens)
-    .filter((c) => !termo || textoLegivel(c.titulo).toLocaleLowerCase("pt-BR").includes(termo));
+    .filter(
+      ({ id, titulo }) =>
+        textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.renomeadas.includes(id),
+    );
 
   if (itens.length === 0) {
     return (
@@ -87,6 +93,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
                   conversa={conversa}
                   aberta={conversa.id === idAberto}
                   aoNavegar={aoNavegar}
+                  aoRenomear={() => setBusca({ termo, renomeadas: [...busca.renomeadas, conversa.id] })}
                 />
               ))}
             </AnimatePresence>
@@ -106,54 +113,5 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
         </Botao>
       ) : null}
     </div>
-  );
-}
-
-function ItemConversa({
-  conversa,
-  aberta,
-  aoNavegar,
-}: {
-  conversa: ConversaResumo;
-  aberta: boolean;
-  aoNavegar: Props["aoNavegar"];
-}) {
-  const provisorio = conversa.titulo_origem === "provisorio";
-  const titulo = textoLegivel(conversa.titulo);
-  const caminho = `/conversas/${conversa.id}` as const;
-  return (
-    <m.li
-      layout="position"
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: "auto" }}
-      exit={{ opacity: 0, height: 0 }}
-      transition={transicao.layout}
-      className="relative overflow-hidden"
-    >
-      <Link
-        href={caminho}
-        aria-current={aberta ? "page" : undefined}
-        onNavigate={() => aoNavegar(caminho)}
-        className={cx(
-          "flex h-8 items-center rounded-sm px-2 text-sm -outline-offset-2 transition-colors pointer-coarse:h-10",
-          aberta ? "bg-active text-fg-strong" : "hover:bg-hover hover:text-fg",
-          !aberta && (provisorio ? "text-fg-subtle" : "text-fg-muted"),
-        )}
-      >
-        {/* O título troca com crossfade quando o automático substitui o provisório (#60). */}
-        <AnimatePresence mode="popLayout" initial={false}>
-          <m.span
-            key={titulo}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={transicao.base}
-            className="truncate"
-          >
-            {titulo}
-          </m.span>
-        </AnimatePresence>
-      </Link>
-    </m.li>
   );
 }

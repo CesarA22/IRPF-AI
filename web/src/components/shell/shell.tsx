@@ -148,6 +148,11 @@ export function Shell({ children }: { children: ReactNode }) {
               tabIndex={-1}
               onOpenAutoFocus={focarNoDialogo}
               onCloseAutoFocus={() => aoSair.current?.()}
+              // No campo de renomear, o Esc desiste do nome, e a gaveta fica.
+              onEscapeKeyDown={(evento) => {
+                if (evento.target instanceof Element && evento.target.closest("form"))
+                  evento.preventDefault();
+              }}
               className="fixed inset-y-0 left-0 z-50 w-[min(20rem,86vw)] border-r border-line-subtle bg-sunken shadow-overlay outline-none data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in lg:hidden"
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
