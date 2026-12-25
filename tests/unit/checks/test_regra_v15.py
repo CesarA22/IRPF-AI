@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import re
 from decimal import Decimal
+from itertools import pairwise, permutations
 from typing import Any
 
 import pytest
@@ -44,6 +45,7 @@ PJ = "rendimento_tributavel_pj"
 LUCROS = "lucros_dividendos"
 CONTROLADA = "lucro_controlada_exterior"
 EXTERIOR = "aplicacao_exterior_14754"
+MES, MARCO, MARCO_20, ABRIL = "2026-03", "2026-03-10", "2026-03-20", "2026-04-10"
 
 
 def _h(n: int) -> str:
@@ -580,6 +582,184 @@ async def test_a_diferenca_para_o_documento_nao_e_falta_mesmo_sem_cnpj() -> None
     assert await falta(sal, beta, sem_cnpj, *informes) == []
 
 
+type _Valor = tuple[int, str | None, str | None]  # milhares de reais, CNPJ, data (None: o ano)
+
+
+async def _cobrado(natureza: str, documentos: list[_Valor], linhas: list[_Valor]) -> int:
+    """Quantos milhares a V15 cobra pelas linhas declaradas, com esses documentos no dossiê."""
+    fatos = [_fato("base", "900000.00")]  # outra renda, que já passa do limite e tem documento
+    for n, (valor, cnpj, data) in enumerate([*documentos, *linhas]):
+        docs = [(10 + n, INFORME_PJ)] if n < len(documentos) else ()
+        fatos.append(_fato(f"f{n}", f"{valor}000.00", natureza, cnpj=cnpj, data=data, docs=docs))
+    explicacao = (await _um(*fatos)).explicacao
+    faltas = re.findall(r", R\$ ([\d.]+),00 \(TD-", explicacao)
+    assert len(faltas) == ("Falta documento" in explicacao)
+    return sum(int(v.replace(".", "")) for v in faltas) // 1000
+
+
+@pytest.mark.parametrize(
+    ("natureza", "documentos", "linhas", "falta"),
+    [
+        # os dois casos da #235: a segunda leitura de março não cobre abril (nem sem o CNPJ), e o
+        # extrato de R$ 136 mil não reduz a conta de R$ 90 mil
+        (LUCROS, [(350, BETA, MARCO), (340, BETA, MARCO)], [(300, BETA, ABRIL)], 300),
+        (LUCROS, [(350, None, MARCO), (340, None, MARCO)], [(300, BETA, ABRIL)], 300),
+        (EXTERIOR, [(136, None, None)], [(133, None, None), (90, None, None)], 90),
+        # as sobras de vários extratos, juntas, também não cobrem a conta que não tem o seu
+        (
+            EXTERIOR,
+            [(110, None, None), (210, None, None), (310, None, None)],
+            [(100, None, None), (200, None, None), (300, None, None), (28, None, None)],
+            28,
+        ),
+        # o caso do Coruja: a sobra do informe de A não reduz a outra linha de A
+        (
+            LUCROS,
+            [(360, BETA, None), (200, OMEGA, None)],
+            [(350, BETA, None), (200, BETA, None)],
+            200,
+        ),
+        (
+            LUCROS,
+            [(136, None, None)],
+            [(133, BETA, None), (90, OMEGA, None), (300, GAMA, None)],
+            390,
+        ),
+        # o total do mês cobre os dias dele, e só eles
+        (LUCROS, [(300, BETA, MES)], [(100, BETA, MARCO), (200, BETA, ABRIL)], 200),
+        (LUCROS, [(100, BETA, MARCO), (200, BETA, MARCO_20)], [(300, BETA, MES)], 0),
+    ],
+)
+async def test_a_sobra_do_comprovante_fica_na_sua_linha_e_na_sua_data(
+    natureza: str, documentos: list[_Valor], linhas: list[_Valor], falta: int
+) -> None:
+    assert await _cobrado(natureza, documentos, linhas) == falta
+
+
+@pytest.mark.parametrize(
+    ("documentos", "linhas", "falta"),
+    [
+        # o informe e o retificado são um informe só: para os pagamentos datados e para outra linha
+        (
+            [(350, BETA, None), (340, BETA, None)],
+            [(350, BETA, MARCO), (300, BETA, ABRIL)],
+            300,
+        ),
+        ([(350, BETA, None), (340, BETA, None)], [(350, BETA, None), (200, BETA, None)], 200),
+        # o recibo lido duas vezes, com até 10% de diferença, comprova um pagamento do total do ano
+        ([(100, BETA, MARCO), (90, BETA, MARCO)], [(190, BETA, None)], 90),
+        # controles: com mais diferença, dois recibos do mesmo dia são dois pagamentos; duas linhas
+        # parecidas, com dois informes parecidos, são duas rendas; e documentos parecidos de duas
+        # empresas, ou sem o CNPJ, não são o mesmo
+        ([(100, BETA, MARCO), (85, BETA, MARCO)], [(185, BETA, None)], 0),
+        ([(350, BETA, None), (340, BETA, None)], [(360, BETA, None), (345, BETA, None)], 0),
+        (
+            [(350, BETA, None), (340, OMEGA, None)],
+            [(350, BETA, None), (200, OMEGA, None), (140, OMEGA, None)],
+            0,
+        ),
+        (
+            [(350, None, None), (340, None, None)],
+            [(350, BETA, None), (200, OMEGA, None), (140, OMEGA, None)],
+            0,
+        ),
+    ],
+)
+async def test_leituras_do_mesmo_comprovante_contam_uma_vez(
+    documentos: list[_Valor], linhas: list[_Valor], falta: int
+) -> None:
+    assert await _cobrado(LUCROS, documentos, linhas) == falta
+
+
+@pytest.mark.parametrize(
+    ("documentos", "linhas", "falta"),
+    [
+        # um informe pode ser o total de várias linhas da empresa, mesmo com valor divergente
+        ([(400, BETA, None)], [(100, BETA, None), (300, BETA, None)], 0),
+        ([(399, BETA, None)], [(100, BETA, None), (300, BETA, None)], 0),
+        ([(350, BETA, None)], [(200, BETA, None), (150, None, None)], 0),
+        # e a linha que não cabe nele é cobrada inteira
+        ([(401, BETA, None)], [(100, BETA, None), (300, BETA, None), (90, BETA, None)], 90),
+        ([(401, None, None)], [(100, BETA, None), (300, BETA, None), (90, BETA, None)], 90),
+        ([(133, BETA, None)], [(50, BETA, None), (83, BETA, None), (90, BETA, None)], 90),
+        ([(400, BETA, None)], [(380, BETA, None), (150, BETA, None), (250, BETA, None)], 380),
+        # tão perto de uma linha quanto da soma das outras duas: cobra o menor valor
+        ([(110, BETA, None)], [(100, BETA, None), (60, BETA, None), (60, BETA, None)], 100),
+        # o do ano também pode ser o total de linhas anuais e de pagamentos datados
+        ([(400, BETA, None)], [(100, BETA, None), (120, BETA, MARCO), (180, BETA, ABRIL)], 0),
+        # com o informe antigo e o recibo de tudo, por valor nada falta, e nada se cobra
+        (
+            [(108, BETA, None), (120, BETA, MARCO), (150, OMEGA, None)],
+            [(66, BETA, None), (36, BETA, None), (18, BETA, None), (150, OMEGA, None)],
+            0,
+        ),
+        # três informes, cada um com o total de duas linhas, algumas quase iguais a outro informe
+        (
+            [(100, None, None), (88, None, None), (70, None, None)],
+            [(v, None, None) for v in (76, 24, 61, 27, 35, 35)],
+            0,
+        ),
+        # o informe sem CNPJ é de uma empresa só: a de valor mais próximo, em qualquer data
+        ([(700, None, None)], [(350, BETA, MARCO), (300, OMEGA, ABRIL)], 300),
+        (
+            [(350, None, None)],
+            [(100, BETA, None), (100, OMEGA, MARCO), (250, OMEGA, ABRIL)],
+            100,
+        ),
+        # e os informes sem CNPJ, juntos, não comprovam mais do que o valor deles, ou do que as
+        # linhas mais próximas dele, das empresas em que falta documento
+        (
+            [(433, None, MARCO), (48, None, ABRIL)],
+            [(113, BETA, None), (433, OMEGA, MARCO), (48, OMEGA, ABRIL)],
+            113,
+        ),
+        ([(174, None, None)], [(174, BETA, None), (166, OMEGA, MARCO), (250, OMEGA, ABRIL)], 416),
+        (
+            [(300, None, None), (36, GAMA, None)],
+            [
+                *((100, BETA, None), (204, BETA, None), (36, GAMA, None)),
+                *((166, OMEGA, MARCO), (250, OMEGA, ABRIL)),
+            ],
+            416,
+        ),
+        # a linha que já tem o seu documento não paga a diferença entre as outras e o informe delas
+        (
+            [(530, BETA, None), (286, None, None), (5, GAMA, None)],
+            [(528, BETA, None), (234, None, None), (58, None, None), (5, GAMA, None)],
+            0,
+        ),
+        # as linhas que já têm par contam: o informe de R$ 42 mil é de duas, e nada falta
+        (
+            [(350, None, MARCO), (50, None, MARCO_20), (42, OMEGA, None), (8, GAMA, None)],
+            [(400, BETA, None), (40, None, None), (2, None, None), (8, GAMA, MARCO_20)],
+            0,
+        ),
+        # o recibo sem CNPJ mais perto do pagamento de uma empresa pode ser do total anual da outra
+        (
+            [(150, None, None), (50, None, MARCO), (150, BETA, ABRIL)],
+            [(110, BETA, None), (90, BETA, None), (40, OMEGA, MARCO), (110, OMEGA, ABRIL)],
+            0,
+        ),
+        # a linha sem CNPJ não comprova nada, e a sobra do informe de uma empresa não cobre outra
+        ([(400, GAMA, None)], [(300, BETA, None), (100, None, MARCO)], 300),
+        # com linhas demais para comparar todos os grupos, conta o valor
+        ([(60, BETA, None)], [(50, BETA, None), *[(100, BETA, None)] * 11], 1090),
+    ],
+)
+async def test_o_informe_pode_ser_o_total_de_varias_linhas_de_uma_empresa(
+    documentos: list[_Valor], linhas: list[_Valor], falta: int
+) -> None:
+    assert await _cobrado(LUCROS, documentos, linhas) == falta
+
+
+async def test_a_cobranca_nao_depende_da_ordem_dos_fatos() -> None:
+    # o comprovante sem o CNPJ está tão perto da linha de uma empresa quanto da outra
+    linhas = [(200, BETA, None), (50, BETA, MES), (150, OMEGA, MARCO), (150, BETA, MARCO)]
+    comprovante = [(100, None, MARCO)]
+    cobrados = {await _cobrado(LUCROS, comprovante, [*ordem]) for ordem in permutations(linhas)}
+    assert len(cobrados) == 1
+
+
 async def test_o_documento_de_uma_via_sem_cnpj_vale_para_a_renda_igual_de_uma_empresa() -> None:
     # um dos lados tem o documento do ano: não se cobra o informe de uma renda já documentada
     for com_cnpj, sem_cnpj in (((), [(3, INFORME_PJ)]), ([(3, INFORME_PJ)], ())):
@@ -596,10 +776,18 @@ async def test_o_documento_de_uma_via_sem_cnpj_vale_para_a_renda_igual_de_uma_em
                   _fato("c", "400000.00", cnpj=None, docs=[(3, INFORME_PJ)]),
                   _fato("d", "400000.00", cnpj=None, docs=[(4, INFORME_PJ)]))  # fmt: skip
     assert d.situacao == ATENCAO
-    # um documento cobre uma renda: das duas empresas sem informe, uma continua cobrada
-    b = await _um(_fato("a", "400000.00", docs=()), _fato("b", "400000.00", docs=(), cnpj=OMEGA),
-                  _fato("c", "400000.00", cnpj=None, docs=[(3, INFORME_PJ)]))  # fmt: skip
-    assert (b.situacao, b.explicacao.count("R$ 400.000,00 (")) == ("pendente", 1)
+    # um informe é de uma empresa só, qualquer que seja o valor: a outra continua cobrada
+    gama = _fato("g", "300000.00", LUCROS, cnpj=GAMA, docs=[(9, INFORME_PJ)])
+    for da_beta, da_omega, do_informe, falta in (
+        ("400000.00", "400000.00", "400000.00", "400.000,00"),
+        ("400000.00", "400000.00", "800000.00", "400.000,00"),
+        ("100000.00", "300000.00", "350000.00", "100.000,00"),
+    ):
+        b = await _um(gama, _fato("a", da_beta, docs=()), _fato("b", da_omega, docs=(), cnpj=OMEGA),
+                      _fato("c", do_informe, cnpj=None, docs=[(3, INFORME_PJ)]))  # fmt: skip
+        assert (b.situacao, f"de PJ, R$ {falta} (" in b.explicacao) == ("pendente", True), (
+            do_informe
+        )
 
 
 @pytest.mark.parametrize(("velho", "novo"), [("a", "b"), ("b", "a")])
@@ -676,10 +864,11 @@ async def test_fato_a_mais_nunca_enfraquece_e_os_ids_nao_decidem() -> None:
         antes = await _v15(*fatos)
         assert nivel(await _v15(*fatos, qualquer(9))) >= nivel(antes), fatos
         vistos.add(nivel(antes))
-        # os ids não decidem nada: embaralhá-los não muda a situação nem o texto
+        # os ids não decidem nada: embaralhá-los (e, com eles, a ordem em que a consulta traz os
+        # fatos) não muda a situação nem o texto
         ids = [f["id"] for f in fatos]
         trocados = [
-            {**f, "id": x} for f, x in zip(fatos, sorteio.sample(ids, len(ids)), strict=True)
+            {**f, "id": x} for f, x in zip(sorteio.sample(fatos, len(fatos)), ids, strict=True)
         ]
         depois = await _v15(*trocados)
         assert [(a.situacao, a.explicacao) for a in depois] == [
@@ -691,13 +880,13 @@ async def test_fato_a_mais_nunca_enfraquece_e_os_ids_nao_decidem() -> None:
 def _mundo(sorteio: random.Random, *, todos_com_documento: bool = False, cnpj_lido: bool = False,
            divergente: bool = False) -> tuple[list[dict[str, Any]], Decimal]:  # fmt: skip
     """Uma renda verdadeira e leituras dela: a declaração (cada renda no máximo uma vez, inteira,
-    em duas linhas, por pagamento ou consolidada com as outras) e os documentos (o informe, a
-    segunda via, a versão antiga, os comprovantes dos pagamentos), com ou sem o CNPJ.
+    em duas ou três linhas, por pagamento ou consolidada com as outras) e os documentos (o informe
+    ou os comprovantes de todos os pagamentos, a segunda via, a versão antiga), com ou sem o CNPJ.
     ``divergente``: uma linha declarada por renda, a mais ou a menos do que o informe."""
     fatos: list[dict[str, Any]] = []
     verdade = Decimal(0)
     docs = iter(range(10, 1000))
-    formas = ["inteira", "fora"] if divergente else ["inteira", "duas", "pagos", "fora"]
+    formas = ["inteira", "fora"] if divergente else ["inteira", "linhas", "pagos", "fora"]
     # na soma conta a maior leitura: só a menos ela não passa da renda verdadeira
     fatores = [Decimal(x) for x in (("0.5", "1", "1.02", "3") if divergente else ("1", "1", "0.9"))]
 
@@ -735,13 +924,16 @@ def _mundo(sorteio: random.Random, *, todos_com_documento: bool = False, cnpj_li
                 declarado = talvez(cnpj)
                 if forma == "inteira":  # às vezes difere do informe
                     le(valor * sorteio.choice(fatores), natureza, pessoa, declarado, None)
-                elif forma == "duas":
-                    for v in (parte, valor - parte):
-                        le(v, natureza, pessoa, declarado, None)
+                elif forma == "linhas":  # em vigésimos da renda
+                    cortes = [0, *sorted(sorteio.sample(range(1, 20), sorteio.randint(1, 2))), 20]
+                    for de, ate in pairwise(cortes):
+                        le(valor * (ate - de) / 20, natureza, pessoa, declarado, None)
                 elif forma == "pagos":
                     for data, v in pagos:
                         le(v, natureza, pessoa, declarado, None, data)
-                if todos_com_documento or sorteio.random() < 0.6:
+                # a soma é um piso: só com os recibos de uma renda, ela pode ficar abaixo da verdadeira
+                so_recibos = not (divergente or cnpj_lido) and sorteio.random() < 0.2
+                if not so_recibos and (todos_com_documento or sorteio.random() < 0.6):
                     le(valor, natureza, pessoa, talvez(cnpj), tipo)
                 if sorteio.random() < 0.3:  # a segunda via; do informe brasileiro, talvez a antiga
                     antiga = natureza != EXTERIOR and sorteio.random() < 0.5
@@ -752,7 +944,7 @@ def _mundo(sorteio: random.Random, *, todos_com_documento: bool = False, cnpj_li
                         talvez(cnpj),
                         tipo,
                     )
-                if sorteio.random() < 0.3:
+                if so_recibos or sorteio.random() < 0.3:
                     for data, v in pagos:
                         le(v, natureza, pessoa, talvez(cnpj), tipo, data)
     sorteio.shuffle(fatos)
@@ -824,9 +1016,9 @@ async def test_sem_repeticao_a_soma_e_a_cobranca_sao_exatas() -> None:
 
 
 async def test_com_todos_os_documentos_nada_e_cobrado() -> None:
-    """Oráculo: cada renda tem o informe do ano, com ou sem o CNPJ lido, e a declaração a repete
-    de qualquer forma. Nunca falta documento, nem com valores divergentes; com o CNPJ lido, a soma
-    certa é a verdadeira."""
+    """Oráculo: cada renda tem o informe do ano ou todos os comprovantes, com ou sem o CNPJ lido, e
+    a declaração a repete de qualquer forma. Nunca falta documento, nem com valores divergentes; com
+    o CNPJ lido, a soma certa é a verdadeira."""
     sorteio = random.Random(132)  # noqa: S311
     for _ in range(500):
         for divergente in (False, True):
