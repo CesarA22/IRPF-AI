@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.8"
+versao: "2026-12-25.1"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
