@@ -339,6 +339,15 @@ async def test_segunda_via_do_informe_nao_soma_de_novo() -> None:
     assert (await _um(pago[0], outro_dia)).situacao == ATENCAO
 
 
+async def test_total_anual_igual_aos_pagamentos_conta_o_lado_com_documento() -> None:
+    # empate de valor: o suporte de um lado basta, e nada é cobrado (nem conforme o id)
+    for a, d in (("a", "z"), ("z", "a")):
+        for docs_anual, docs_pago in (((), [(2, INFORME_PJ)]), ([(2, INFORME_PJ)], ())):
+            anual = _fato(a, "700000.00", LUCROS, docs=docs_anual)
+            pago = _fato(d, "700000.00", LUCROS, docs=docs_pago, data="2026-03-10")
+            assert (await _um(anual, pago)).situacao == ATENCAO
+
+
 async def test_fato_sem_cnpj_pode_ser_de_empresa_conhecida() -> None:
     # a renda declarada sem empresa e o informe que chega depois: pode ser a mesma
     informe = _fato("inf", "400000.00", LUCROS)

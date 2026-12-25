@@ -147,13 +147,19 @@ async def test_ata_que_nao_identifica_a_empresa_nao_decide() -> None:
     assert (await _v14([_lucro("l", "180000.00")], atas=[_ata(3)]))[0].situacao == "pendente"
     retido = _lucro("l", "180000.00", documentos=da_ata, imposto="18000.00")
     assert await _v14([retido], atas=[_ata(2)]) == []
+    # no mesmo mês, só o pagamento sem retenção própria fica em dúvida, e cita o outro
+    (b,) = await _v14([_lucro("p1", "40000.00", imposto="4000.00", documentos=[(1, INFORME)]),
+                       _lucro("p2", "40000.00", documentos=[(3, INFORME), (2, ATA)])],
+                      atas=[_ata(2)])  # fmt: skip
+    assert (b.alvo, b.motivo) == ("FatoFiscal:D/fato/p2", MOTIVO_ATA_SEM_EMPRESA)
+    assert "FatoFiscal:D/fato/p1" in b.refs
 
 
 async def test_sem_confronta_da_ata_so_a_retencao_atende() -> None:
     so_informe = [{"tipo": INFORME, "status": ["aprovado", "aprovado"]}]
     com_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
-    (a,) = await _v14([com_ata], tipos=so_informe)
-    assert a.refs == (f"TipoDocumento:{INFORME}",)
+    (a,) = await _v14([com_ata], tipos=so_informe, atas=[_ata(2, BETA)])
+    assert (a.situacao, a.refs) == ("pendente", (f"TipoDocumento:{INFORME}",))
     proposto = [{"tipo": INFORME, "status": ["proposto", "aprovado"]}]
     (b,) = await _v14([_lucro("l", "180000.00")], tipos=proposto)
     assert b.status_grafo1 == ("proposto",)
