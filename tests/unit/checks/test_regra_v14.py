@@ -136,15 +136,18 @@ async def test_ata_da_mesma_empresa_atende_e_a_de_outra_nao() -> None:
 
 
 async def test_ata_que_nao_identifica_a_empresa_nao_decide() -> None:
-    # nem em dia, nem em falta: a ata de onde o pagamento saiu, sem o CNPJ de um dos lados
+    # nem em dia, nem em falta: falta o CNPJ da ata ou o do pagamento. É o caso da ata que entra
+    # pela ingestão: ninguém lê ainda quem a emitiu, e nenhum fato sai dela
     da_ata = [(1, INFORME), (2, ATA)]
+    (s,) = await _v14([_lucro("l", "180000.00")], atas=[_ata(3)])
+    assert (s.situacao, s.motivo) == ("inconclusivo", MOTIVO_ATA_SEM_EMPRESA)
+    assert f"Documento:{_h(3)}" in s.documentos  # citada, para o consultor abrir
     for fato, ata in ((_lucro("l", "180000.00", documentos=da_ata), _ata(2)),
                       (_lucro("l", "180000.00", documentos=da_ata, cnpj=None), _ata(2, BETA))):  # fmt: skip
         (a,) = await _v14([fato], atas=[ata])
         assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_ATA_SEM_EMPRESA)
         assert f"Documento:{_h(2)}" in a.documentos
-    # sem relação com o fato, a ata sem empresa não segura a pendência; com retenção, em dia
-    assert (await _v14([_lucro("l", "180000.00")], atas=[_ata(3)]))[0].situacao == "pendente"
+    # com a retenção de 10%, em dia, seja de quem for a ata
     retido = _lucro("l", "180000.00", documentos=da_ata, imposto="18000.00")
     assert await _v14([retido], atas=[_ata(2)]) == []
     # no mesmo mês, só o pagamento sem retenção própria fica em dúvida, e cita o outro

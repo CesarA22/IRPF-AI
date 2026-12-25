@@ -278,7 +278,7 @@ def _classe(f: _Fato, ctx: _Contexto) -> str:
     if f.natureza == LUCROS:
         if ctx.atas.da_empresa(f.cnpj):
             return COM_ATA if ctx.ata_aprovada else "ata"
-        if ctx.atas.sem_empresa(f.cnpj, (d.hash for d in f.documentos)):
+        if ctx.atas.sem_empresa(f.cnpj):
             return "ata"
     fontes = ctx.do_ano(f)
     if not fontes and f.documentos and not f.do_ano:
@@ -354,7 +354,10 @@ def _avaliar(r: Mapping[str, Any], dossie: str) -> list[Achado]:
                 f"Soma dos rendimentos do ano: {reais(_total(somados))}. Só passaria de"
                 f" {reais(ctx.limite)} com renda que não conta com certeza: {_texto(duvidas)}."
             ),
-            documentos=_documentos(d.hash for f in (*somados, *em_duvida) for d in f.documentos),
+            documentos=_documentos(
+                [d.hash for f in (*somados, *em_duvida) for d in f.documentos]
+                + [h for f in classes["ata"] for h in ctx.atas.possiveis(f.cnpj)]
+            ),
             refs=tuple(f.ref for f in (*somados, *em_duvida)),
         )
     ]

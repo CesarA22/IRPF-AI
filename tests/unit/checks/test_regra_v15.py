@@ -227,12 +227,15 @@ async def test_ata_que_nao_da_para_conferir_deixa_em_duvida() -> None:
     sal = _fato("sal", "500000.00")
     luc = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ), (7, ATA)])
     sem_cnpj = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ), (7, ATA)], cnpj=None)
+    solto = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ)])
     for fato, kw in ((luc, {"atas": [_ata(7)]}),  # a ata não identifica a empresa
+                     (solto, {"atas": [_ata(7)]}),  # nem precisa estar ligada ao fato
                      (sem_cnpj, {"atas": [_ata(7, BETA)]}),  # o fato não identifica a empresa
                      (luc, {"atas": [_ata(7, BETA)], "ata_aprovada": False})):  # tipo só proposto  # fmt: skip
         a = await _um(sal, fato, **kw)
         assert a.situacao == "inconclusivo"
         assert DUVIDAS["ata"] in a.explicacao
+        assert f"Documento:{_h(7)}" in a.documentos  # citada, para o consultor abrir
     # com o tipo da ata rejeitado, ela não existe para a regra: o lucro soma
     b = await _um(sal, luc, atas=[_ata(7, BETA)], ata_aprovada=False, rejeitados=[ATA])
     assert b.situacao == ATENCAO

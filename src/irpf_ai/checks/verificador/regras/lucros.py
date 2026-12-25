@@ -4,10 +4,11 @@
   ter nó) ou o da ``CONTRAPARTE``, na mesma ordem da V01 e da V08 (``regras.fontes``).
 - **Ata (TD-ATA-APROVACAO-LUCROS):** vale para o lucro quando quem a emitiu (``EMITIDO_POR``) é
   a empresa que pagou, também quando o fato saiu da própria ata: a de outra empresa nunca vale.
-  Se o fato saiu de uma ata e falta o CNPJ de um dos lados, não dá para conferir, e a regra não
-  decide por ela (nem em dia, nem em falta). A ata vale pela presença: o conteúdo (lucros
-  apurados até 2025, aprovação até 31/12/2025) é o que o tipo define, e o Extrator ainda não lê
-  os campos dela.
+  Se falta o CNPJ de um dos lados, qualquer ata do dossiê pode ser a da empresa: não dá para
+  conferir, e a regra não decide por ela (nem em dia, nem em falta). É o caso de toda ata que
+  entra pela ingestão hoje, porque o Extrator ainda não lê quem a emitiu. A ata vale pela
+  presença: o conteúdo (lucros apurados até 2025, aprovação até 31/12/2025) é o que o tipo
+  define (#222).
 """
 
 from __future__ import annotations
@@ -62,11 +63,14 @@ class Atas:
         """As atas emitidas pela empresa que pagou."""
         return {h for h, e in self.emissores.items() if cnpj is not None and cnpj in e}
 
-    def sem_empresa(self, cnpj: str | None, documentos: Iterable[str]) -> set[str]:
-        """As atas de onde o fato saiu sem como conferir a empresa (falta um dos CNPJs)."""
-        return {
-            h for h in documentos if h in self.emissores and (cnpj is None or not self.emissores[h])
-        }
+    def sem_empresa(self, cnpj: str | None) -> set[str]:
+        """As atas que podem ser da empresa que pagou, sem como conferir: falta o CNPJ do fato
+        (qualquer ata) ou o da ata."""
+        return {h for h, e in self.emissores.items() if cnpj is None or not e}
+
+    def possiveis(self, cnpj: str | None) -> set[str]:
+        """As da empresa e as que não dá para conferir."""
+        return self.da_empresa(cnpj) | self.sem_empresa(cnpj)
 
 
 __all__ = ["ATA", "ATAS_DO_DOSSIE", "CNPJS_DO_FATO", "Atas", "ano_do_fato", "um_so"]

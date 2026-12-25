@@ -16,8 +16,8 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
   conferido, nunca por nome) e mês (``AAAA-MM`` de ``data_pagamento``, ou ``periodo``).
   "Acima" é estrito: R$ 50.000,00 exatos não passam. Empresas diferentes não se somam.
 - **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
-  (``regras.lucros``); a de outra empresa não vale, e a que não identifica a empresa deixa o
-  pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
+  (``regras.lucros``); a de outra empresa não vale, e a que não dá para conferir de quem é deixa
+  o pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
   mesmo documento), nunca a de outro documento da mesma PJ. O mês está em dia quando as
   retenções dos pagamentos dele somam 10% do total (±0,01; o § 2º manda recalcular no último
   pagamento); senão cada pagamento é conferido pela retenção própria, de 10% do valor dele.
@@ -34,7 +34,7 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar, LiteralString
@@ -63,7 +63,7 @@ ALIQUOTA = Decimal("0.10")
 TOLERANCIA = Decimal("0.01")
 CENTAVO = Decimal("0.01")
 MOTIVO_SEM_DISCRIMINACAO = "sem discriminação mensal dos pagamentos"
-MOTIVO_ATA_SEM_EMPRESA = "a ata de onde o pagamento saiu não identifica a empresa"
+MOTIVO_ATA_SEM_EMPRESA = "há ata de lucros no dossiê sem como conferir se é da empresa que pagou"
 
 CONSULTA: LiteralString = (
     """
@@ -186,9 +186,6 @@ class _Contexto:
     def com_ata(self, p: _Pagamento) -> bool:
         return bool(self.atas.da_empresa(p.cnpj))
 
-    def ata_sem_empresa(self, p: _Pagamento) -> bool:
-        return bool(self.atas.sem_empresa(p.cnpj, (h for h, _ in p.documentos)))
-
     def em_dia(self, p: _Pagamento) -> bool:
         """Ata da empresa, ou a retenção própria de 10%: em dia, qualquer que seja o mês."""
         return self.com_ata(p) or p.retencao_propria
@@ -248,13 +245,10 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
         f"Lucros de {reais(total_valor)} pagos pela mesma empresa ao mesmo beneficiário em {mes},"
         f" acima de {reais(ctx.limite)}"
     )
-    if any(ctx.ata_sem_empresa(p) for p in grupo):
-        texto = (
-            f"{base}: um pagamento saiu de ata de lucros que não identifica a empresa. Não dá para"
-            " conferir se ela é de quem pagou."
-        )
+    if atas := {h for p in grupo for h in ctx.atas.sem_empresa(p.cnpj)}:
+        texto = f"{base}, sem a retenção de 10%: {MOTIVO_ATA_SEM_EMPRESA}."
         faltam = [p for p in grupo if not p.retencao_propria]
-        return [_inconclusivo(p, grupo, ctx, MOTIVO_ATA_SEM_EMPRESA, texto) for p in faltam]
+        return [_inconclusivo(p, grupo, ctx, MOTIVO_ATA_SEM_EMPRESA, texto, atas) for p in faltam]
     achados = []
     for p in grupo:
         if p.retencao_propria:
@@ -311,9 +305,15 @@ def _sem_discriminacao(p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto
 
 
 def _inconclusivo(
-    p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto, motivo: str, explicacao: str
+    p: _Pagamento,
+    soma: Sequence[_Pagamento],
+    ctx: _Contexto,
+    motivo: str,
+    explicacao: str,
+    atas: Iterable[str] = (),
 ) -> Achado:
-    """``soma``: os pagamentos que, juntos, passam do limite; o achado cita os outros."""
+    """``soma``: os pagamentos que, juntos, passam do limite; o achado cita os outros. ``atas``:
+    as que não dá para conferir, citadas para o consultor abrir."""
     usados, tipos_ref = ctx.citacoes([p])
     return Achado(
         verificacao="V14",
@@ -321,7 +321,9 @@ def _inconclusivo(
         situacao="inconclusivo",
         motivo=motivo,
         explicacao=explicacao,
-        documentos=tuple(f"Documento:{h}" for h, _ in p.documentos),
+        documentos=tuple(
+            f"Documento:{h}" for h in dict.fromkeys([*(h for h, _ in p.documentos), *sorted(atas)])
+        ),
         refs=(*tipos_ref, *(o.ref for o in soma if o is not p)),
         status_grafo1=_status(ctx.tipos, usados),
     )
