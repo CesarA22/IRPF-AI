@@ -44,6 +44,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -61,13 +62,6 @@ _ENTIDADE = re.compile(r"&(?!lt;cpf:)#?[0-9a-z]{1,32};", re.IGNORECASE)
 _LETRA = frozenset({"Lu", "Ll", "Lt", "Lo"})
 _DIGITOS = frozenset("0123456789")
 _HEXADECIMAL = frozenset("0123456789abcdefABCDEF")
-# Pseudônimo: "<cpf:...>" com qualquer miolo, ou "cpf:" com 4+ hexadecimais em que, entre um e o
-# seguinte, cabem até 3 separadores (não letra, não algarismo, não vírgula), como na regra de
-# números, e sem letra ou algarismo logo depois ("CPF: de acordo" não é). A formatação e os
-# invisíveis do meio já saíram da leitura.
-_PSEUDONIMO = re.compile(
-    r"<\s*cpf\s*:[^<>]*>|cpf\s*:\s*[0-9a-f](?:[^0-9a-z,]{0,3}[0-9a-f]){3,}(?![0-9a-z])"
-)
 _FORMATACAO = frozenset("*_~`")
 
 
@@ -84,6 +78,7 @@ class _Projecao:
             self.origem.append((inicio, fim))
 
 
+@lru_cache(maxsize=1 << 14)
 def _caractere(c: str) -> str:
     if c in "\n\r\t":
         return " "
@@ -294,24 +289,144 @@ class Trilha:
         self.texto, self.inicio, self.fim = "".join(texto), inicio, fim
 
 
+# ---------------------------------------------------------------- o pseudônimo
+# O pseudônimo é "<cpf:...>", com qualquer miolo até o ">", ou "cpf:" e 4+ hexadecimais. Cada
+# parte (cada letra do prefixo, os dois-pontos, cada hexadecimal) se liga à seguinte por nada ou
+# por até 3 separadores (o que não é a-z, 0-9 nem vírgula), como os algarismos de um número; no
+# fim, nem letra nem algarismo colado, salvo com 8 hexadecimais seguidos ("CPF: de acordo" não
+# é). A marca escrita como texto ("<i>", o comentário, a entidade, o "%XX") é tentada dos dois
+# jeitos, saltada e lida: ela pode estar no meio do pseudônimo ou ter uma parte dele dentro. É a
+# mesma busca do web (pseudonimo.ts, PR #216), passo a passo, com cada ponto visitado uma vez por
+# passo e por número de separadores: custo linear no tamanho do texto.
+_MARCA_AQUI = re.compile(r"<(?!cpf:)[^\s<>][^<>]*>", re.IGNORECASE)
+_ENTIDADE_AQUI = re.compile(r"&#?[0-9a-z]{1,32};", re.IGNORECASE)
+_BYTE_AQUI = re.compile(r"%[0-9a-f]{2}", re.IGNORECASE)
+_MARCAS_AQUI = {"<": _MARCA_AQUI, "&": _ENTIDADE_AQUI, "%": _BYTE_AQUI}
+_INICIO_DE_MARCA = re.compile(r"[<&%]")
+# Onde a busca pode começar: o "<" ou o "c" seguido, depois de até 3 separadores, da parte
+# seguinte ou do começo de uma marca (o que não for isso morre no primeiro passo). Condição
+# necessária, então o corte é exato.
+_COMECO = re.compile(r"[<cC](?=[^0-9A-Za-z,]{0,3}[cCpP<&%\\])")
+# Os passos: depois do "<", o prefixo e o miolo até o ">"; depois do "c" solto, o resto do prefixo,
+# quatro hexadecimais e, no último passo, quantos mais houver. None é o miolo do "<cpf:...>".
+_PASSOS: tuple[frozenset[str] | None, ...] = (
+    frozenset("cC"), frozenset("pP"), frozenset("fF"), frozenset(":"), None,
+    frozenset("pP"), frozenset("fF"), frozenset(":"), *([_HEXADECIMAL] * 5),
+)  # fmt: skip
+_DENTRO = 4
+_DEPOIS_DO_C = 5
+_QUARTO_HEXADECIMAL = len(_PASSOS) - 2
+_DO_QUINTO_EM_DIANTE = len(_PASSOS) - 1
+
+
+def _alfanumerico_ascii(c: str) -> bool:
+    return c.isascii() and c.isalnum()
+
+
+def _marcas(lido: str) -> dict[int, list[int]]:
+    """Onde começa cada marca escrita como texto e onde ela pode terminar (o "<!--" tem dois fins:
+    o do comentário e o da marca comum), com a barra invertida de escape logo antes."""
+    marcas: dict[int, list[int]] = {}
+    fecho = lido.find("-->")
+    for achada in _INICIO_DE_MARCA.finditer(lido):
+        i = achada.start()
+        forma = _MARCAS_AQUI[lido[i]]
+        fins: list[int] = []
+        if fecho >= 0 and lido.startswith("<!--", i):
+            if fecho < i + 4:
+                fecho = lido.find("-->", i + 4)
+            if fecho >= 0:
+                fins.append(fecho + 3)
+        if m := forma.match(lido, i):
+            fins.append(m.end())
+        if not fins:
+            continue
+        marcas[i] = fins
+        if i > 0 and lido[i - 1] == "\\":
+            marcas[i - 1] = fins
+    return marcas
+
+
+def _termina_em(lido: str, posicao: int) -> bool:
+    """O miolo pode terminar aqui: sem letra nem algarismo colado, ou com 8 hexadecimais
+    seguidos logo antes."""
+    if posicao >= len(lido) or not _alfanumerico_ascii(lido[posicao]):
+        return True
+    return posicao >= 8 and all(c in _HEXADECIMAL for c in lido[posicao - 8 : posicao])
+
+
+def _pseudonimos(lido: str) -> list[tuple[int, int]]:
+    """[início, fim) de cada pseudônimo no texto lido. Os trechos podem se cruzar."""
+    achados: list[tuple[int, int]] = []
+    if ":" not in lido:
+        return achados  # os dois-pontos são uma das partes
+    marcas = _marcas(lido)
+    n, total = len(lido), len(_PASSOS)
+    vistos = bytearray(n * total)  # por ponto e passo, os números de separadores já vistos
+    fecho = -1  # onde fechou o último "<cpf:...>": o miolo dele não vai além
+    for comeco in _COMECO.finditer(lido):
+        de = comeco.start()
+        delimitado = lido[de] == "<"
+        # Corte exato: sem o alvo do primeiro passo nem marca nas 4 posições seguintes (3
+        # separadores e a parte), nenhum caminho sai daqui.
+        alvo = "cC" if delimitado else "pP"
+        proximas = range(de + 1, min(de + 2 + _MAX_SEPARADORES, n))
+        if not any(lido[k] in alvo or k in marcas for k in proximas):
+            continue
+        ate = 0
+        por_ver = [(de + 1, 0 if delimitado else _DEPOIS_DO_C, 0)]
+        while por_ver:
+            i, passo, separadores = por_ver.pop()
+            if i >= n:
+                continue
+            estado, bit = i * total + passo, 1 << separadores
+            if vistos[estado] & bit:
+                continue
+            vistos[estado] |= bit
+            por_ver += [(fim, passo, separadores) for fim in marcas.get(i, ())]
+            c, depois = lido[i], i + 1
+            esperado = _PASSOS[passo]
+            if (c not in "<>") if esperado is None else (c in esperado):
+                if passo >= _QUARTO_HEXADECIMAL and _termina_em(lido, depois):
+                    ate = max(ate, depois)
+                seguinte = _DENTRO if passo == _DENTRO else min(passo + 1, _DO_QUINTO_EM_DIANTE)
+                por_ver.append((depois, seguinte, 0))
+            elif passo == _DENTRO and c == ">":
+                ate, fecho = max(ate, depois), i
+            if passo == _DENTRO or (passo == _DO_QUINTO_EM_DIANTE and i == fecho):
+                continue
+            if separadores < _MAX_SEPARADORES and c != "," and not _alfanumerico_ascii(c):
+                por_ver.append((depois, passo, separadores + 1))
+        if ate > 0:
+            achados.append((de, ate))
+    return achados
+
+
 def _pode_ter_pseudonimo(texto: str) -> bool:
-    """Atalho EXATO (superconjunto da busca): "cpf" nas letras e algarismos do texto, em
-    NFKD e casefold, sem nada do que a leitura tira (invisível, acento, formatação)."""
-    letras = "".join(c for c in unicodedata.normalize("NFKD", texto).casefold() if c.isalnum())
-    return "cpf" in letras
+    """Atalho EXATO: a leitura (`_ler`, caractere a caractere) tem os dois-pontos e as letras c, p
+    e f, sem as quais nenhuma forma do pseudônimo existe."""
+    lidos = {x for c in set(texto) for x in _caractere(c)}
+    return ":" in lidos and all(lidos & set(par) for par in ("cC", "pP", "fF"))
 
 
 def trechos_pseudonimo(texto: str) -> list[Faixa]:
-    """`<cpf:hex>` e `cpf:hex`, com a formatação e os invisíveis do meio ignorados: [CPF]."""
+    """O pseudônimo no texto lido (NFKC, sem invisíveis), como está e sem a formatação do markdown
+    no meio (campo de texto plano): [CPF]."""
     if not _pode_ter_pseudonimo(texto):
         return []
     p = _ler(texto)
-    limpo = [(k, c.lower()) for k, c in enumerate(p.chars) if c not in _FORMATACAO]
-    junto = "".join(c for _, c in limpo)
-    return [
-        (p.origem[limpo[m.start()][0]][0], p.origem[limpo[m.end() - 1][0]][1], CPF)
-        for m in _PSEUDONIMO.finditer(junto)
-    ]
+    lido = "".join(p.chars)
+    if ":" not in lido:
+        return []
+    faixas = [(p.origem[a][0], p.origem[b - 1][1], CPF) for a, b in _pseudonimos(lido)]
+    if any(c in _FORMATACAO for c in lido):
+        limpo = [k for k, c in enumerate(lido) if c not in _FORMATACAO]
+        sem_formatacao = "".join(lido[k] for k in limpo)
+        faixas += [
+            (p.origem[limpo[a]][0], p.origem[limpo[b - 1]][1], CPF)
+            for a, b in _pseudonimos(sem_formatacao)
+        ]
+    return faixas
 
 
 def trechos_numeros(texto: str) -> list[Faixa]:
@@ -371,11 +486,27 @@ def _invisivel(c: str) -> bool:
     return c not in "\n\t" and (c in _INVISIVEIS or unicodedata.category(c) in ("Cc", "Cf"))
 
 
+def _sem_caractere(c: str) -> bool:
+    """O sinal que a tela mostra onde não há caractere: o de substituição (o markdown o põe no
+    lugar do controle escrito em código, "c&#1;pf:"), o uso privado, o código sem uso e a metade
+    de um par."""
+    return c == "\ufffd" or unicodedata.category(c) in ("Cs", "Co", "Cn")
+
+
+def _sem_vazios(leitura: Leitura) -> Leitura:
+    """Sem os sinais que estão no lugar do que não é caractere: lidos também como nada."""
+    texto, origem = leitura
+    if texto.isascii() or not any(_sem_caractere(c) for c in set(texto)):
+        return leitura
+    pares = [(c, o) for c, o in zip(texto, origem, strict=True) if not _sem_caractere(c)]
+    return "".join(c for c, _ in pares), [o for _, o in pares]
+
+
 def _sem_invisiveis(leitura: Leitura) -> Leitura:
     """Sem invisíveis nem caracteres de controle (o nome partido por um U+200B volta a ser o
     nome)."""
     texto, origem = leitura
-    if not any(_invisivel(c) for c in texto):
+    if not any(_invisivel(c) for c in set(texto)):
         return leitura
     pares = [(c, o) for c, o in zip(texto, origem, strict=True) if not _invisivel(c)]
     return "".join(c for c, _ in pares), [o for _, o in pares]
@@ -442,16 +573,21 @@ def _entidades(leitura: Leitura) -> Leitura:
     return "".join(saida), mapa
 
 
+@lru_cache(maxsize=1 << 14)
+def _nfkc(c: str) -> str:
+    return unicodedata.normalize("NFKC", c)
+
+
 def _normalizado(leitura: Leitura) -> Leitura:
     """A normalização de compatibilidade (NFKC) de cada caractere, com a origem dele: o percentual e
     os algarismos de largura inteira viram ASCII e podem formar um percent-encoding novo."""
     texto, origem = leitura
-    if texto.isascii():
+    if texto.isascii() or all(_nfkc(c) == c for c in set(texto)):
         return leitura
     saida: list[str] = []
     mapa: Origem = []
     for c, o in zip(texto, origem, strict=True):
-        lido = unicodedata.normalize("NFKC", c)
+        lido = _nfkc(c)
         saida += lido
         mapa += [o] * len(lido)
     return "".join(saida), mapa
@@ -459,15 +595,16 @@ def _normalizado(leitura: Leitura) -> Leitura:
 
 def leituras(texto: str) -> list[Leitura]:
     """Todas as leituras do texto: o fecho de percent-decoding, entidades, remoção de
-    invisíveis e normalização, em qualquer ordem, até não haver leitura nova (as três primeiras
-    encurtam o texto e a normalização é idempotente, então o fecho acaba). Acima de
+    invisíveis, remoção do que não é caractere e normalização, em qualquer ordem, até não haver
+    leitura nova (as quatro primeiras encurtam o texto e a normalização é idempotente, então o
+    fecho acaba). Acima de
     `LIMITE_DE_LEITURAS`, `SemConvergencia`."""
     inicial: Leitura = (texto, [(i, i + 1) for i in range(len(texto))])
     vistas: dict[str, Leitura] = {texto: inicial}
     fila = [inicial]
     while fila:
         atual = fila.pop()
-        for operacao in (_por_cento, _entidades, _sem_invisiveis, _normalizado):
+        for operacao in (_por_cento, _entidades, _sem_invisiveis, _sem_vazios, _normalizado):
             nova = operacao(atual)
             if nova[0] in vistas:
                 continue

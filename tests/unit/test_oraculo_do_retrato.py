@@ -37,6 +37,14 @@ def _sem_invisiveis(texto: str) -> str:
     ).replace("\u00ad", "")
 
 
+def _sem_vazios(texto: str) -> str:
+    """O sinal onde não há caractere (U+FFFD, uso privado, código sem uso, metade de par) lido
+    como nada: o markdown põe U+FFFD no lugar do controle escrito em código."""
+    return "".join(
+        c for c in texto if c != "\ufffd" and unicodedata.category(c) not in ("Cs", "Co", "Cn")
+    )
+
+
 _LIMITE_DO_ORACULO = 4000
 
 
@@ -46,12 +54,13 @@ def _nfkc(texto: str) -> str:
 
 def _fecho(textos: set[str]) -> set[str]:
     """O fecho, com a BIBLIOTECA PADRÃO (independente da implementação), de `unquote`,
-    `html.unescape`, remoção de invisíveis e NFKC, em qualquer ordem, até não haver leitura
+    `html.unescape`, remoção de invisíveis, remoção do que não é caractere e NFKC, em qualquer
+    ordem, até não haver leitura
     nova: TODAS as leituras intermediárias entram."""
     vistas, fila = set(textos), list(textos)
     while fila:
         atual = fila.pop()
-        for operacao in (unquote, html.unescape, _sem_invisiveis, _nfkc):
+        for operacao in (unquote, html.unescape, _sem_invisiveis, _sem_vazios, _nfkc):
             nova = operacao(atual)
             if nova not in vistas:
                 vistas.add(nova)
@@ -85,7 +94,10 @@ def _revela(texto: str) -> list[str]:
     for leitura in _leituras(texto):
         reduzido = re.sub(r"[^0-9A-Za-z:]", "", unicodedata.normalize("NFKC", leitura))
         achados += [p for p in _PROIBIDOS if p in reduzido]
-        if PSEUDO_MIOLO[:16] in reduzido.lower():
+        # O miolo partido por marca de HTML escrita como texto ("7b3e<i>7b3e"): também sem ela.
+        sem_marcas = re.sub(r"<[^<>]*>", "", unicodedata.normalize("NFKC", leitura))
+        juntos = (reduzido, re.sub(r"[^0-9A-Za-z:]", "", sem_marcas))
+        if any(PSEUDO_MIOLO[:16] in j.lower() for j in juntos):
             achados.append("pseudônimo")
         if faixas_numeros(_sem_invisiveis(leitura)):
             achados.append("sequência proibida")
@@ -278,6 +290,34 @@ def _gerados(quantos: int) -> list[str]:
 
 @pytest.mark.parametrize("markdown", _gerados(240))
 def test_oraculo_nenhuma_leitura_da_saida_revela_o_dado(markdown: str) -> None:
+    _sem_revelar(markdown)
+
+
+# O pseudônimo nas formas da revisão do #216 (Vitral): sinal no prefixo e antes do miolo, o que
+# não é caractere no prefixo, marca de HTML no meio, palavra colada no fim (com 8 hexadecimais
+# seguidos no fim, sai mesmo assim).
+_PREFIXOS = [
+    "cpf:", "<cpf:", "&lt;cpf:", "C.P.F.: ", "c pf:", "c-pf:", "cpf \U0001f539: ", "cpf:\"",
+    "c\ufffdpf:", "c\ue000pf:", "c&#1;pf:", "c&#0;pf:", "cp&#xFDD0;f:", "c<b>pf</b>:",
+    "**cpf**: ", "c%EF%BF%BDpf:",
+]  # fmt: skip
+_MARCAS_NO_MIOLO = ["", "<i>", "</i>", "<!-- n -->", "<br>", "&#8203;", " ", "\U0001f539"]
+_SUFIXOS = ["", ">", "&gt;", "xyz", "o", '"', " consta"]
+
+
+def _gerados_pseudonimo(quantos: int) -> list[str]:
+    rng = random.Random(216)  # noqa: S311 (semente fixa, não é criptografia)
+    casos = []
+    for _ in range(quantos):
+        corte = rng.randrange(1, len(PSEUDO_MIOLO))
+        miolo = PSEUDO_MIOLO[:corte] + rng.choice(_MARCAS_NO_MIOLO) + PSEUDO_MIOLO[corte:]
+        dado = rng.choice(_PREFIXOS) + miolo + rng.choice(_SUFIXOS)
+        casos.append(rng.choice(_EMBRULHOS).format(dado))
+    return casos
+
+
+@pytest.mark.parametrize("markdown", _gerados_pseudonimo(160))
+def test_oraculo_pseudonimo_nas_formas_novas(markdown: str) -> None:
     _sem_revelar(markdown)
 
 

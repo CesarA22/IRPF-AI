@@ -46,7 +46,7 @@
      - O item numerado começa pelo número que o navegador escreve ("529. ...").
      - Os atributos (endereço e título de link e de imagem, info do bloco de código) também são conferidos.
    - **Duas vistas** (princípio do Maestro nos bloqueantes do #210): como a API devolve o markdown cru no JSON, cada bloco é conferido pelo texto visível (a) e também pelo TEXTO-FONTE inteiro do bloco (b).
-     - A vista (b) é lida em TODAS as leituras: o fecho de percent-decoding (octetos em UTF-8, o inválido como U+FFFD, como o `urllib.parse.unquote`), referências de caractere (como o `html.unescape`), remoção de invisíveis e NFKC, em qualquer ordem e em cadeia até não haver leitura nova.
+     - A vista (b) é lida em TODAS as leituras: o fecho de percent-decoding (octetos em UTF-8, o inválido como U+FFFD, como o `urllib.parse.unquote`), referências de caractere (como o `html.unescape`), remoção de invisíveis, remoção do que não é caractere e NFKC, em qualquer ordem e em cadeia até não haver leitura nova. O sinal que a tela mostra onde não há caractere (U+FFFD, uso privado, código sem uso, metade de par) é lido como sinal e também como nada: o markdown põe U+FFFD no lugar do controle escrito em código, e `c&#1;pf:` chega à tela como `c`, U+FFFD e `pf:` (#207, revisão do #216).
      - As faixas proibidas de CADA leitura, inclusive as intermediárias, são levadas aos deslocamentos do original e unidas; a máscara cobre a união (rodada dirigida do #210). Assim o "%" literal antes do DV, o separador em UTF-8 codificado (`%C2%A0`, `%E2%80%8B`) e o ponto em quatro camadas não salvam o dado.
      - Sem estabilizar dentro dos limites (de leituras ou de voltas da máscara), o trecho sai `[omitido]`.
      - Ela vê o destino de link e de referência, as cercas e o conteúdo de código multilinha.
@@ -66,7 +66,7 @@
      - A marca de HTML escrita como texto e a entidade são zona: dentro dela nada corta nem conta no limite, mas algarismo é algarismo (ajuste do Vitral); o rótulo usa os algarismos de fora quando eles já são 11.
      - 11 algarismos viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais `[número]`; o dígito verificador não importa.
      - O rótulo já trocado vale por algarismo: ligado a algarismo, vira `[número]`.
-   - **Pseudônimo:** `<cpf:...>` com qualquer miolo, ou `cpf:` seguido de 4 ou mais hexadecimais. Entre um hexadecimal e o seguinte cabem até 3 separadores, como na regra de números, e não pode haver letra ou algarismo logo depois.
+   - **Pseudônimo:** `<cpf:...>` com qualquer miolo até o `>`, ou `cpf:` seguido de 4 ou mais hexadecimais. Cada parte (cada letra do prefixo, os dois-pontos, cada hexadecimal) se liga à seguinte por nada ou por até 3 separadores (o que não é a-z, 0-9 nem vírgula), como os algarismos de um número: `C.P.F.: 5a3c...` e `cpf:"5a3c..."` são pseudônimos. No fim, nem letra nem algarismo colado, salvo com 8 hexadecimais seguidos (`CPF: de acordo` não é; o miolo inteiro com `xyz` colado é). A marca escrita como texto (`<i>`, o comentário, a entidade, o `%XX`) é tentada dos dois jeitos, saltada e lida, porque pode estar no meio do pseudônimo (`c<b>pf</b>:`) ou ter uma parte dele dentro; basta um caminho que o complete. É a mesma busca do web (`pseudonimo.ts`, PR #216), passo a passo e com custo linear; as fixtures comuns têm 174 casos (#207).
    - **Fixtures:** as mesmas nos dois lados, em `data/seed/privacidade/retrato_publico_casos.json`.
 
 ## Consequências
