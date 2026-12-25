@@ -10,11 +10,12 @@ etapa, sem trabalho longo preso numa requisição):
    pegam o mesmo documento). O Classificador roda no mesmo laço do Extrator (o gancho do #92).
 2. **Verificador:** só quando o dossiê não tem documento pendente nem em andamento (antes
    disso, a rodada sairia incompleta). Roda o motor e grava os apontamentos, que é idempotente
-   (`MERGE` pelo id estável; o que a rodada não repete é encerrado).
+   (`MERGE` pelo id estável; o que a rodada não repete é encerrado). Se outra rodada gravou
+   enquanto esta lia, o relatório é velho: não grava nada e pede nova chamada.
 3. **Reexecução segura:** chamar de novo sem nada pendente não reprocessa documento e só refaz
-   a rodada do Verificador, com o mesmo resultado. Documento que ficou `em_andamento` por mais
-   de `ABANDONO_S` (a chamada que o reservou morreu) volta à fila: sem isso, o cliente chamaria
-   para sempre. Reextrair é seguro (ADR 0009).
+   a rodada do Verificador, com o mesmo resultado. Documento `em_andamento` por mais de
+   `ABANDONO_S` que ninguém está processando (a chamada que o reservou morreu) volta à fila:
+   sem isso, o cliente chamaria para sempre. Reextrair é seguro (ADR 0009).
 4. **Production é recusada** (`AmbienteRecusadoError`), como no comando do Extrator (ADR 0009).
 
 Nada aqui leva CPF nem texto de documento: só ids opacos, códigos e contagens.
@@ -22,6 +23,7 @@ Nada aqui leva CPF nem texto de documento: só ids opacos, códigos e contagens.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal, LiteralString
 
@@ -42,20 +44,21 @@ Estado = Literal[
 NomeEtapa = Literal["ingestao", "extrator", "classificador", "verificador"]
 
 # A reserva marca a hora do lote inteiro, então o prazo cobre o maior lote com folga: 50
-# documentos levaram 30 s (medido em 25/12, com Neo4j e Postgres em contêiner local).
+# documentos levaram 30 s (medido em 25/12, com Neo4j e Postgres em contêiner local). O que está
+# sendo processado não volta à fila nem vencido (`documentos.posse`).
 ABANDONO_S = 15 * 60
+SEM_CLASSIFICACAO = "sem_classificacao"
 _FEITAS = ("concluida", "sem_documentos")
 
 # Só os da ingestão: a declaração e o e-CAC já nascem tipados pela própria carga.
 CONSULTA_CLASSIFICACAO: LiteralString = """
 MATCH (d:Dossie:Contribuinte {id: $dossie})<-[:INTEGRA]-(doc:Documento)
 WHERE doc.recebido_via = 'ingestao'
-RETURN coalesce(doc.classificacao_status, 'sem_classificacao') AS status, count(*) AS n
-ORDER BY status
+RETURN doc.hash AS hash, coalesce(doc.classificacao_status, 'sem_classificacao') AS status
 """
 
 ProcessarLote = Callable[..., Awaitable[dict[str, Any]]]
-ContarFila = Callable[[AsyncEngine, str], Awaitable[dict[str, int]]]
+LerFila = Callable[[AsyncEngine, str], Awaitable[dict[str, str]]]
 DevolverAbandonados = Callable[[AsyncEngine, str, int], Awaitable[int]]
 
 
@@ -86,9 +89,10 @@ class ResumoVerificador(_Modelo):
 class Orquestracao(_Modelo):
     dossie: str
     etapas: tuple[Etapa, ...]
-    verificador: ResumoVerificador | None  # None: a fila ainda não acabou
+    verificador: ResumoVerificador | None  # None: nada gravado nesta chamada
     completa: bool  # fila vazia, tudo extraído e classificado sem erro, e o Verificador rodou
-    chamar_de_novo: bool  # há documento pendente ou em andamento
+    # há documento pendente ou em andamento, ou outra rodada do Verificador ultrapassou esta
+    chamar_de_novo: bool
 
 
 def _ingestao(fila: Mapping[str, int]) -> Etapa:
@@ -126,26 +130,40 @@ def _extrator(fila: Mapping[str, int], lote: Mapping[str, Any], retomados: int) 
         "retomados_nesta_chamada": retomados,
         "processados_nesta_chamada": int(lote.get("reservados", 0)),
         **{f"nesta_chamada_{k}": int(lote.get(k, 0))
-           for k in ("ok", "revisao", "divergencia_periodo", "erro")},
+           for k in ("ok", "revisao", "divergencia_periodo", "erro", "perdidos")},
         "a_recuperar": len(lote.get("a_recuperar") or ()),
     }  # fmt: skip
     return Etapa(nome="extrator", estado=estado, contagem=contagem)
 
 
-def _classificador(classes: Mapping[str, int], falta_extrair: bool, na_ingestao: int) -> Etapa:
-    sem_classificacao = classes.get("sem_classificacao", 0)
+def _classificador(
+    classes: Mapping[str, str], situacao: Mapping[str, str], falta_extrair: bool
+) -> Etapa:
+    """`classes` e `situacao`: o status de cada documento no grafo e na fila, pelo hash. Eles se
+    cruzam documento a documento, porque a contagem de um esconderia a falha de outro."""
+    sem_classe = [h for h, status in classes.items() if status == SEM_CLASSIFICACAO]
     estado: Estado
     if not classes:
         estado = "sem_documentos"
     elif falta_extrair:
         estado = "pendente"  # o Classificador roda no laço do Extrator
-    elif sem_classificacao > na_ingestao:
-        estado = "com_erro"  # saiu da fila sem proposta nem abstenção
-    elif sem_classificacao:
+    elif any(situacao.get(h) != "aguardando_grafo" for h in sem_classe):
+        estado = "com_erro"  # saiu da fila (ou nunca entrou nela) sem proposta nem abstenção
+    elif sem_classe:
         estado = "aguardando"  # só o que a ingestão ainda não confirmou no grafo
     else:
         estado = "concluida"
-    return Etapa(nome="classificador", estado=estado, contagem=dict(sorted(classes.items())))
+    contagem = dict(sorted(Counter(classes.values()).items()))
+    return Etapa(nome="classificador", estado=estado, contagem=contagem)
+
+
+def _verificador(resumo: ResumoVerificador | None, ultrapassada: bool) -> Etapa:
+    if resumo is None:
+        return Etapa(nome="verificador", estado="pendente" if ultrapassada else "aguardando",
+                     contagem={})  # fmt: skip
+    contagem = {"apontamentos": resumo.apontamentos, "gravados": resumo.gravados,
+                "encerrados": resumo.encerrados}  # fmt: skip
+    return Etapa(nome="verificador", estado="concluida", contagem=contagem)
 
 
 async def orquestrar(
@@ -159,7 +177,7 @@ async def orquestrar(
     classificar: extrator_processar.Classificar,
     devolver_abandonados: DevolverAbandonados = documentos.devolver_abandonados,
     processar_lote: ProcessarLote = extrator_processar.processar,
-    contar_fila: ContarFila = documentos.contar_extracao,
+    ler_fila: LerFila = documentos.situacao_extracao,
     rodar: Callable[..., Awaitable[motor.Relatorio]] = motor.rodar,
     gravar: Callable[..., Awaitable[apontamentos.Gravacao]] = apontamentos.gravar,
 ) -> Orquestracao:
@@ -177,34 +195,36 @@ async def orquestrar(
         engine, graph, ambiente=ambiente, executar_plano=executar_plano, limite=limite,
         classificar=classificar, dossie=dossie,
     )  # fmt: skip
-    fila = await contar_fila(engine, dossie)
+    situacao = await ler_fila(engine, dossie)
     linhas = await graph.read(CONSULTA_CLASSIFICACAO, {"dossie": dossie}, timeout_s=10.0)
-    classes = {str(r["status"]): int(r["n"]) for r in linhas}
-    falta_extrair = bool(fila.get("pendente", 0) or fila.get("em_andamento", 0))
+    classes = {str(r["hash"]): str(r["status"]) for r in linhas}
+    if classes.keys() - situacao.keys():  # chegou documento entre as duas leituras
+        situacao = {**await ler_fila(engine, dossie), **situacao}
+    fila = Counter(situacao.values())
+    falta_extrair = bool(fila["pendente"] or fila["em_andamento"])
 
     resumo: ResumoVerificador | None = None
+    ultrapassada = False
     if not falta_extrair:
         relatorio = await rodar(graph, dossie)
-        gravacao = await gravar(graph, relatorio)
-        resumo = ResumoVerificador(
-            versao_motor=relatorio.versao_motor,
-            gravados=gravacao.gravados,
-            encerrados=gravacao.encerrados,
-            apontamentos=len(relatorio.apontamentos),
-            sinalizados=len(relatorio.sinalizados),
-            rejeitados=len(relatorio.rejeitados),
-            inconclusivos=len(relatorio.inconclusivos),
-        )
-    verificador = Etapa(
-        nome="verificador",
-        estado="aguardando" if resumo is None else "concluida",
-        contagem={} if resumo is None else {"apontamentos": resumo.apontamentos,
-                                            "gravados": resumo.gravados,
-                                            "encerrados": resumo.encerrados},
-    )  # fmt: skip
+        try:
+            gravacao = await gravar(graph, relatorio)
+        except apontamentos.RodadaUltrapassadaError:
+            ultrapassada = True
+        else:
+            resumo = ResumoVerificador(
+                versao_motor=relatorio.versao_motor,
+                gravados=gravacao.gravados,
+                encerrados=gravacao.encerrados,
+                apontamentos=len(relatorio.apontamentos),
+                sinalizados=len(relatorio.sinalizados),
+                rejeitados=len(relatorio.rejeitados),
+                inconclusivos=len(relatorio.inconclusivos),
+            )
     ingestao = _ingestao(fila)
     extrator = _extrator(fila, lote, retomados)
-    classificador = _classificador(classes, falta_extrair, fila.get("aguardando_grafo", 0))
+    classificador = _classificador(classes, situacao, falta_extrair)
+    verificador = _verificador(resumo, ultrapassada)
     return Orquestracao(
         dossie=dossie,
         etapas=(ingestao, extrator, classificador, verificador),
@@ -213,7 +233,7 @@ async def orquestrar(
         and extrator.estado in _FEITAS
         and classificador.estado in _FEITAS
         and ingestao.estado != "em_andamento",
-        chamar_de_novo=falta_extrair,
+        chamar_de_novo=falta_extrair or ultrapassada,
     )
 
 

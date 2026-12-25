@@ -4,13 +4,17 @@ O texto das páginas, a origem e os metadados chegam aqui já pseudonimizados (C
 `<cpf:HEX64>`, o mesmo HMAC do `id_pseudonimo` da PessoaFisica no grafo) e sem U+0000.
 """
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.db.models import documento_paginas, documentos
@@ -208,10 +212,23 @@ async def obter(engine: AsyncEngine, documento_id: str) -> DocumentoGravado | No
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Reserva:
+    """Uma tentativa de extração. O instante distingue esta tentativa de outra do mesmo
+    documento: depois de vencida e retomada, a reserva antiga não vale mais."""
+
+    id: str
+    reservado_em: datetime
+
+
+class ReservaPerdidaError(RuntimeError):
+    """O documento já é de outra tentativa (ou saiu da fila): esta não grava nem marca nada."""
+
+
 async def reservar_pendentes(
     engine: AsyncEngine, limite: int = 20, *, dossie: str | None = None
-) -> list[str]:
-    """Passa até `limite` pendentes (os mais antigos) para `em_andamento` e devolve os ids.
+) -> list[Reserva]:
+    """Passa até `limite` pendentes (os mais antigos) para `em_andamento` e devolve as reservas.
     Com `dossie`, só os desse dossiê (a orquestração por dossiê, #169).
 
     FOR UPDATE SKIP LOCKED: dois extratores ao mesmo tempo nunca reservam o mesmo documento.
@@ -232,44 +249,124 @@ async def reservar_pendentes(
             update(documentos)
             .where(documentos.c.id.in_(escolhidos))
             .values(extracao_status="em_andamento", extracao_atualizada_em=func.now())
-            .returning(documentos.c.id, documentos.c.recebido_em)
+            .returning(
+                documentos.c.id, documentos.c.recebido_em, documentos.c.extracao_atualizada_em
+            )
         )
-        return [r.id for r in sorted(reservados, key=lambda r: (r.recebido_em, r.id))]
+        return [
+            Reserva(r.id, r.extracao_atualizada_em)
+            for r in sorted(reservados, key=lambda r: (r.recebido_em, r.id))
+        ]
+
+
+# A posse segura uma conexão enquanto o documento é processado. Sem teto por engine, uma rajada de
+# chamadas ficaria com o pool inteiro (5 + 10) e nenhuma terminaria.
+POSSES_SIMULTANEAS = 4
+# Uma chamada pendurada (ou uma máquina que caiu sem fechar a conexão) solta a trava neste prazo.
+POSSE_OCIOSA_S = 15 * 60
+_vagas: WeakKeyDictionary[AsyncEngine, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+def _vaga(engine: AsyncEngine) -> asyncio.Semaphore:
+    return _vagas.setdefault(engine, asyncio.Semaphore(POSSES_SIMULTANEAS))
+
+
+def _trava(documento_id: str) -> ColumnElement[bool]:
+    """Tenta a trava do documento em processamento, sem esperar. Dura até o fim da transação."""
+    return func.pg_try_advisory_xact_lock(func.hashtextextended(f"extracao:{documento_id}", 0))
+
+
+def _da_tentativa(reserva: Reserva) -> ColumnElement[bool]:
+    return and_(
+        documentos.c.id == reserva.id,
+        documentos.c.extracao_status == "em_andamento",
+        documentos.c.extracao_atualizada_em == reserva.reservado_em,
+    )
+
+
+@asynccontextmanager
+async def posse(
+    engine: AsyncEngine, reserva: Reserva
+) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+    """A posse do documento enquanto esta tentativa o processa. Entrega a conferência, para
+    repetir antes de cada escrita no grafo; ela (e a entrada) levanta `ReservaPerdidaError` se
+    o documento já é de outra tentativa ou se a trava caiu.
+
+    É uma trava numa transação própria: por mais lenta que seja a chamada, o documento dela não
+    volta à fila (`devolver_abandonados`), e se o processo morrer a trava cai sozinha."""
+    async with _vaga(engine), engine.connect() as conn:
+        prazo = func.set_config(
+            "idle_in_transaction_session_timeout", str(POSSE_OCIOSA_S * 1000), True
+        )
+        travado = await conn.scalar(select(_trava(reserva.id), prazo))
+
+        async def conferir() -> None:
+            try:
+                minha = travado and await conn.scalar(
+                    select(func.count()).select_from(documentos).where(_da_tentativa(reserva))
+                )
+            except DBAPIError as erro:  # a conexão caiu, e a trava com ela
+                raise ReservaPerdidaError(reserva.id) from erro
+            if not minha:
+                raise ReservaPerdidaError(reserva.id)
+
+        await conferir()
+        try:
+            yield conferir
+        finally:
+            with suppress(Exception):  # nada a desfazer; se a conexão caiu, a trava já caiu
+                await conn.rollback()
 
 
 async def devolver_abandonados(engine: AsyncEngine, dossie: str, vence_s: int) -> int:
-    """Devolve à fila os documentos do dossiê `em_andamento` há mais de `vence_s` segundos: quem
-    os reservou morreu no meio ou não conseguiu marcar o resultado. Devolve quantos foram."""
+    """Devolve à fila os documentos do dossiê `em_andamento` há mais de `vence_s` segundos que
+    ninguém está processando (a trava da `posse` está livre): quem os reservou morreu no meio ou
+    não conseguiu marcar o resultado. Devolve quantos foram."""
     async with engine.begin() as conn:
-        resultado = await conn.execute(
-            update(documentos)
+        vencidos = await conn.scalars(
+            select(documentos.c.id)
             .where(
                 documentos.c.dossie_id == dossie,
                 documentos.c.extracao_status == "em_andamento",
                 documentos.c.extracao_atualizada_em < func.now() - timedelta(seconds=vence_s),
             )
-            .values(extracao_status="pendente", extracao_atualizada_em=func.now())
+            .with_for_update(skip_locked=True)
         )
-    return int(resultado.rowcount)
+        livres = [i for i in vencidos if await conn.scalar(select(_trava(i)))]
+        if livres:
+            await conn.execute(
+                update(documentos)
+                .where(documentos.c.id.in_(livres))
+                .values(extracao_status="pendente", extracao_atualizada_em=func.now())
+            )
+    return len(livres)
 
 
-async def contar_extracao(engine: AsyncEngine, dossie: str) -> dict[str, int]:
-    """Quantos documentos do dossiê há em cada estado da fila (sem PII: só contagens)."""
+async def situacao_extracao(engine: AsyncEngine, dossie: str) -> dict[str, str]:
+    """O estado de cada documento do dossiê na fila, pelo hash (a chave dele no grafo)."""
     async with engine.connect() as conn:
         linhas = await conn.execute(
-            select(documentos.c.extracao_status, func.count())
-            .where(documentos.c.dossie_id == dossie)
-            .group_by(documentos.c.extracao_status)
+            select(documentos.c.hash_sha256, documentos.c.extracao_status).where(
+                documentos.c.dossie_id == dossie
+            )
         )
-        return {str(status): int(n) for status, n in linhas}
+        return {str(hash_sha256): str(status) for hash_sha256, status in linhas}
 
 
-async def marcar_extracao(engine: AsyncEngine, documento_id: str, status: ExtracaoStatus) -> bool:
-    """Grava o estado da extração (`pendente` devolve o documento à fila). False se não existe."""
+async def marcar_extracao(
+    engine: AsyncEngine,
+    documento_id: str,
+    status: ExtracaoStatus,
+    *,
+    reserva: Reserva | None = None,
+) -> bool:
+    """Grava o estado da extração (`pendente` devolve o documento à fila). False se não existe.
+    Com `reserva`, só marca se o documento ainda é dessa tentativa."""
+    alvo = documentos.c.id == documento_id if reserva is None else _da_tentativa(reserva)
     async with engine.begin() as conn:
         resultado = await conn.execute(
             update(documentos)
-            .where(documentos.c.id == documento_id)
+            .where(alvo)
             .values(extracao_status=status, extracao_atualizada_em=func.now())
         )
     return bool(resultado.rowcount)

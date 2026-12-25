@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -53,15 +55,30 @@ def _gravado(documento_id: str) -> documentos.DocumentoGravado:
     )  # fmt: skip
 
 
-def _falsos(monkeypatch: pytest.MonkeyPatch, obter: Any, marcar: Any, ids: list[str]) -> None:
-    async def reservar(_engine: Any, _limite: int, *, dossie: str | None = None) -> list[str]:
-        return ids
+async def _sempre_minha() -> None:
+    """A conferência da posse de quem não a perdeu."""
+
+
+def _falsos(
+    monkeypatch: pytest.MonkeyPatch, obter: Any, marcar: Any, ids: list[str],
+    conferir: Any = _sempre_minha,
+) -> None:  # fmt: skip
+    async def reservar(
+        _engine: Any, _limite: int, *, dossie: str | None = None
+    ) -> list[documentos.Reserva]:
+        return [documentos.Reserva(i, datetime.now(UTC)) for i in ids]
+
+    @asynccontextmanager
+    async def posse(_engine: Any, _reserva: documentos.Reserva) -> AsyncIterator[Any]:
+        await conferir()
+        yield conferir
 
     async def membros(_graph: Any, _hash: str) -> Membros:
         pseudo = pseudonimizar_cpf(DARF.cpfs["contribuinte"], CHAVE)
         return Membros("SINT-CT-900", 2025, True, frozenset({pseudo}))
 
     monkeypatch.setattr(documentos, "reservar_pendentes", reservar)
+    monkeypatch.setattr(documentos, "posse", posse)
     monkeypatch.setattr(documentos, "obter", obter)
     monkeypatch.setattr(documentos, "marcar_extracao", marcar)
 
@@ -82,7 +99,8 @@ def test_falha_na_marcacao_nao_derruba_o_lote(monkeypatch: pytest.MonkeyPatch) -
             raise RuntimeError(MARCADOR)
         return _gravado(documento_id)
 
-    async def marcar(_engine: Any, documento_id: str, status: str) -> bool:
+    async def marcar(_engine: Any, documento_id: str, status: str, *, reserva: Any) -> bool:
+        assert reserva.id == documento_id  # só marca a própria tentativa
         if documento_id == "id-1":
             raise ConnectionError("falha transitória")
         marcados.append((documento_id, status))
@@ -97,6 +115,71 @@ def test_falha_na_marcacao_nao_derruba_o_lote(monkeypatch: pytest.MonkeyPatch) -
     assert marcados == [("id-2", "concluida")]
     assert (resumo["ok"], resumo["a_recuperar"]) == (1, ["id-1"])
     assert len(planos) == 1
+
+
+@pytest.mark.parametrize(
+    ("conferencias_boas", "passos"),
+    [
+        (0, []),  # outra chamada já está com o documento: nem o lê
+        (1, ["obter"]),  # perdeu durante a extração: não classifica
+        (2, ["obter", "classificar"]),  # perdeu durante a classificação: não grava o plano
+    ],
+)
+def test_quem_perde_a_posse_para_antes_da_proxima_escrita(
+    monkeypatch: pytest.MonkeyPatch, conferencias_boas: int, passos: list[str]
+) -> None:
+    feitos: list[str] = []
+    restam = conferencias_boas
+
+    async def conferir() -> None:
+        nonlocal restam
+        if restam == 0:
+            raise documentos.ReservaPerdidaError("id-1")
+        restam -= 1
+
+    async def obter(_engine: Any, documento_id: str) -> documentos.DocumentoGravado:
+        feitos.append("obter")
+        return _gravado(documento_id)
+
+    async def marcar(*_: Any, **__: Any) -> bool:
+        feitos.append("marcar")
+        return True
+
+    async def classificar(_extracao: Any, _membros: Any) -> None:
+        feitos.append("classificar")
+
+    _falsos(monkeypatch, obter, marcar, ["id-1"], conferir)
+    resumo = asyncio.run(extrator_processar.processar(
+        None, None, ambiente="test", classificar=classificar,  # type: ignore[arg-type]
+        executar_plano=lambda _plano: feitos.append("plano"),
+    ))  # fmt: skip
+    assert feitos == passos  # nem o plano, nem a marcação
+    assert (resumo["reservados"], resumo["perdidos"], resumo["erro"]) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("falha", [False, True])
+def test_marcacao_que_nao_acha_a_reserva_conta_como_perdida(
+    monkeypatch: pytest.MonkeyPatch, falha: bool
+) -> None:
+    """A posse caiu durante o plano e outra tentativa ficou com o documento: nem o sucesso nem
+    o erro desta contam."""
+
+    async def obter(_engine: Any, documento_id: str) -> documentos.DocumentoGravado:
+        return _gravado(documento_id)
+
+    async def marcar(*_: Any, **__: Any) -> bool:
+        return False
+
+    def plano(_plano: dict[str, Any]) -> None:
+        if falha:
+            raise TimeoutError
+
+    _falsos(monkeypatch, obter, marcar, ["id-1"])
+    resumo = asyncio.run(extrator_processar.processar(
+        None, None, ambiente="test", executar_plano=plano,  # type: ignore[arg-type]
+    ))  # fmt: skip
+    assert (resumo["perdidos"], resumo["ok"], resumo["erro"]) == (1, 0, 0)
+    assert resumo["a_recuperar"] == []
 
 
 class _Fechavel:
@@ -119,7 +202,7 @@ def test_cli_loga_so_id_e_tipo_do_erro(
     async def obter(_engine: Any, _documento_id: str) -> None:
         raise RuntimeError(f"{MARCADOR} 529.982.247-25 texto da página")
 
-    async def marcar(_engine: Any, _documento_id: str, _status: str) -> bool:
+    async def marcar(_engine: Any, _documento_id: str, _status: str, *, reserva: Any) -> bool:
         return True
 
     _falsos(monkeypatch, obter, marcar, ["id-x"])

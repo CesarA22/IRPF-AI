@@ -325,8 +325,8 @@ def test_extrator_le_o_documento_e_reserva_os_pendentes_sem_repetir(
         engine = create_db_engine(postgres_isolado)
         try:
             lido = await obter(engine, documento_id)
-            primeira = await reservar_pendentes(engine, limite=10)
-            segunda = await reservar_pendentes(engine, limite=10)  # já reservado: nada
+            primeira = [r.id for r in await reservar_pendentes(engine, limite=10)]
+            segunda = [r.id for r in await reservar_pendentes(engine, limite=10)]  # nada
             marcado = await marcar_extracao(engine, documento_id, "concluida")
             return lido, primeira, segunda, marcado, await obter(engine, documento_id)
         finally:
