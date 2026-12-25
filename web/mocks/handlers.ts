@@ -39,6 +39,8 @@ const SESSAO_DE = "sessao-de-mock:";
 const LIMITE_DE_FALHAS = 5;
 /** O teto de `chat_max_question_chars` da API. */
 const MAXIMO_DA_PERGUNTA = 2000;
+/** O prazo da API para desfazer a exclusão (`DESFAZER_S`). */
+const DESFAZER_MS = 30_000;
 const HEX_32 = /^[0-9a-f]{32}$/;
 /** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
 const PARECE_DOCUMENTO = /[0-9]{11}/;
@@ -70,6 +72,7 @@ interface Opcoes {
 /** O que um usuário criou ou mudou nesta instância. O resto das conversas dele sai de `dados.ts`. */
 interface Conta {
   alteradas: Map<string, Conversa>;
+  excluidas: Set<string>;
   turnos: Map<string, Turno>;
 }
 
@@ -125,13 +128,13 @@ export function criarHandlers({
 
   function contaDe(cookies: Record<string, string>): Conta {
     const usuario = usuarioDe(cookies) ?? USUARIO_MOCK;
-    const conta = contas.get(usuario) ?? { alteradas: new Map(), turnos: new Map() };
+    const conta = contas.get(usuario) ?? { alteradas: new Map(), excluidas: new Set(), turnos: new Map() };
     contas.set(usuario, conta);
     return conta;
   }
 
-  const conversaDe = ({ alteradas }: Conta, id: string) =>
-    alteradas.get(id) ?? conversaDeExemplo(id, agora());
+  const conversaDe = ({ alteradas, excluidas }: Conta, id: string) =>
+    excluidas.has(id) ? null : (alteradas.get(id) ?? conversaDeExemplo(id, agora()));
 
   /** O retrato do link, ou null: token fora do formato, desconhecido ou revogado. */
   function retratoDoLink(token: string): Compartilhado | null {
@@ -176,7 +179,7 @@ export function criarHandlers({
     return turno;
   }
 
-  function resumos({ alteradas }: Conta): ConversaResumo[] {
+  function resumos({ alteradas, excluidas }: Conta): ConversaResumo[] {
     const daqui = [...alteradas.values()].map((conversa) => {
       const resumo: Partial<Conversa> = { ...conversa };
       delete resumo.mensagens;
@@ -184,7 +187,9 @@ export function criarHandlers({
       return resumo as ConversaResumo;
     });
     const dasSementes = conversasDeExemplo(agora()).filter((c) => !alteradas.has(c.id));
-    return [...daqui, ...dasSementes].sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
+    return [...daqui, ...dasSementes]
+      .filter((c) => !excluidas.has(c.id))
+      .sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
   }
 
   /** O turno inicial da conversa: o da pergunta de menor id, como na API. */
@@ -315,6 +320,22 @@ export function criarHandlers({
         : erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
     }),
 
+    // Excluir tira a conversa da lista e o link dela do ar. O id não volta a servir para outra.
+    http.delete("*/v1/conversas/:id", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request);
+      if (negado) return negado;
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      conta.excluidas.add(conversa.id);
+      if (conversa.compartilhamento) retratos.set(conversa.compartilhamento.token, null);
+      const excluidaEm = agora();
+      return HttpResponse.json({
+        excluida_em: excluidaEm.toISOString(),
+        desfazer_ate: new Date(excluidaEm.getTime() + DESFAZER_MS).toISOString(),
+      });
+    }),
+
     // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.
     http.get("*/v1/compartilhados/:token", ({ params }) => {
       const retrato = retratoDoLink(String(params.token));
@@ -392,8 +413,9 @@ export function criarHandlers({
       const turnoId = corpo.turno_id ?? idNovo();
       const conta = contaDe(cookies);
       let conversa = semId ? null : conversaDe(conta, conversaId);
-      // Só nasce conversa sem id (a API escolhe um) ou com `nova_conversa` (o id é o do cliente).
-      if (conversa === null && !semId && !comIdDoCliente) {
+      // Só nasce conversa sem id (a API escolhe um) ou com `nova_conversa` (o id é o do cliente, e não
+      // pode ser o de uma conversa excluída).
+      if (conversa === null && !semId && (!comIdDoCliente || conta.excluidas.has(conversaId))) {
         return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
       }
       // O id do cliente que já existe só vale como reenvio da primeira pergunta dela.
