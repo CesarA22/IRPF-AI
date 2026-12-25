@@ -89,9 +89,11 @@ def test_resposta_sem_contato_documento_nem_eco_de_nome() -> None:
     resposta = _snapshot()["mensagens"][1]
 
     assert resposta["resumida"] is False
+    # #193 (decisão do Maestro): o número é uma UNIDADE de 11+ algarismos; o telefone com DDD
+    # sem parênteses tem 11 e vira [CPF] (aceito); o CNPJ vira [CNPJ].
     assert resposta["conteudo"] == (
-        "[nome] tem 1 conta no exterior ([pessoa-1]); contato [e-mail], fone [telefone], "
-        "CNPJ <cnpj>. Id [pessoa-1]."
+        "[nome] tem 1 conta no exterior ([pessoa-1]); contato [e-mail], fone [CPF], "
+        "CNPJ [CNPJ]. Id [pessoa-1]."
     )
 
 
@@ -165,10 +167,13 @@ def test_telefones_com_e_sem_ddd_saem_e_anos_e_valores_ficam() -> None:
         ],
     )
 
+    # #193 (decisão do Maestro): entre algarismos, até 3 caracteres que não sejam letra nem
+    # vírgula ligam; "(00) 90000 - 0000" tem 11 do primeiro ao último e vira [CPF] (o "(" de
+    # antes do primeiro algarismo fica).
     esperado = (
-        "Central: [telefone]. Atendimento: [telefone]. Celular [telefone]. "
+        "Central: ([CPF]. Atendimento: [telefone]. Celular [telefone]. "
         "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
-        "SAC [telefone]."
+        "SAC [CPF]."  # 11 algarismos ligados por espaço (#193): vira [CPF], aceito
     )
     assert snapshot["mensagens"][1]["conteudo"] == esperado
     assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperado

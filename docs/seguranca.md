@@ -98,6 +98,9 @@ O retrato público de uma conversa (`api/publico.py`, ADR 0013) só mostra o tí
   - A leitura só substitui por marcadores, nunca regenera conteúdo.
   - As perguntas da conversa servem só de fonte de ecos, inclusive as que ficaram fora do retrato.
   - O gravado não muda.
+- **Números** (#193):
+  - Toda sequência máxima de 11+ algarismos, com até 3 caracteres que não sejam letra nem vírgula entre um e o seguinte, é mascarada: `[CPF]` (11), `[CNPJ]` (14), `[número]` (12+).
+  - No markdown da resposta, a regra vale por bloco visível, e o bloco proibido vira texto plano mascarado.
 - Vale só no link público: o chat privado mostra o texto como é.
 
 ## Segredos

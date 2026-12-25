@@ -39,9 +39,45 @@
    - As perguntas da conversa, inclusive as de turnos fora do retrato (em erro, ou feitas depois do link), servem só como **fonte de ecos**, nunca como conteúdo.
    - No retrato que a máscara vigente monta, a leitura não muda nada (os testes do retrato conferem isso em todos os casos).
 
+6. **Número e pseudônimo por BLOCO visível** (#193; decisões do Maestro na rodada dirigida e na rodada 4 do #186, iguais na API e no web).
+   - **Onde vale:** só o conteúdo da resposta do assistente é markdown. Título, pergunta, texto, ref e label das citações são texto plano, e o web os mostra como vieram.
+   - **Unidade:** o bloco visível (parágrafo, título, item de lista, célula, bloco de código), lido pelo markdown-it-py no servidor.
+     - O texto visível atravessa os nós inline (negrito, itálico, riscado, código, link, entidade decodificada, escape resolvido).
+     - O item numerado começa pelo número que o navegador escreve ("529. ...").
+     - Os atributos (endereço e título de link e de imagem, info do bloco de código) também são conferidos.
+   - **Duas vistas** (princípio do Maestro nos bloqueantes do #210): como a API devolve o markdown cru no JSON, cada bloco é conferido pelo texto visível (a) e também pelo TEXTO-FONTE inteiro do bloco (b).
+     - A vista (b) é lida em TODAS as leituras: o fecho de percent-decoding (octetos em UTF-8, o inválido como U+FFFD, como o `urllib.parse.unquote`), referências de caractere (como o `html.unescape`), remoção de invisíveis, remoção do que não é caractere e NFKC, em qualquer ordem e em cadeia até não haver leitura nova. O sinal que a tela mostra onde não há caractere (U+FFFD, uso privado, código sem uso, metade de par) é lido como sinal e também como nada: o markdown põe U+FFFD no lugar do controle escrito em código, e `c&#1;pf:` chega à tela como `c`, U+FFFD e `pf:` (#207, revisão do #216).
+     - As faixas proibidas de CADA leitura, inclusive as intermediárias, são levadas aos deslocamentos do original e unidas; a máscara cobre a união (rodada dirigida do #210). Assim o "%" literal antes do DV, o separador em UTF-8 codificado (`%C2%A0`, `%E2%80%8B`) e o ponto em quatro camadas não salvam o dado.
+     - Sem estabilizar dentro dos limites (de leituras ou de voltas da máscara), o trecho sai `[omitido]`.
+     - Ela vê o destino de link e de referência, as cercas e o conteúdo de código multilinha.
+     - O que o parser descarta ou esconde também é conferido, e sai: a definição de referência (mesmo em várias linhas), a célula excedente de tabela legada e a linha sem bloco.
+     - O número do item é o que o navegador escreve (início da lista + posição), no primeiro bloco do item, título inclusive.
+   - **Saída GERADA DE NOVO** (princípio do Maestro nos bloqueantes da rodada 2 do #210): quando qualquer vista marca o bloco, a saída dele não é editada, e sim gerada de novo.
+     - O bloco vira um parágrafo de texto plano sem sintaxe de markdown: sem marcador de lista nem número escrito, sem link, sem cerca de código, sem tabela (a tabela com célula marcada vira um parágrafo por célula).
+     - Toda URL do bloco, como link ou escrita como texto, codificada ou não, vira `[link]` inteira.
+     - A URL é delimitada no texto ORIGINAL, antes de decodificar (termina em espaço real, `<`, `>` ou no fim), e aplicada junto com as faixas das leituras: o número que atravessa a URL sai inteiro.
+     - O trecho original que gerou a sequência proibida, em qualquer leitura, sai inteiro, inclusive a parte codificada.
+     - O número escrito do item de lista e o que o navegador escreve entram no texto como algarismos. Se algum deles completa o número, é mascarado junto e a lista perde a numeração.
+   - **Bloco EXCLUSIVAMENTE com nome** (decisão do Maestro no #210, depois da sonda do Farol: 8 das 41 respostas do roteiro perdiam lista e tabela só pelo `[nome]` dos nomes sintéticos do grafo):
+     - Quando as faixas do bloco, em TODAS as leituras e vistas, são só `[nome]`, e nenhuma leitura tem URL, rótulo já trocado (`[CPF]`, `[CNPJ]`, `[número]`, o pseudônimo literal trocado antes do markdown) nem apelido de pessoa, a estrutura fica: marcador de lista, número do item, título e tabela, com a célula trocada no lugar.
+     - Só o texto do bloco vira plano mascarado e escapado, sem formatação nem link. O nome não compõe número, endereço nem cerca.
+     - Nome junto com número, pseudônimo (solto ou literal), URL ou contato: o bloco é gerado de novo, sem sintaxe, como acima.
+     - A célula excedente da tabela legada sai sempre: a linha é refeita sem ela.
+     - A passada se repete até a saída ficar estável, porque partir uma lista muda o número que o navegador escreve nos itens seguintes.
+     - O escape é conferido relendo o resultado.
+     - Nenhuma substituição parcial no markdown cru; só a troca atômica dos ids pessoais por apelido vem antes.
+   - **Números:** a unidade é a sequência MÁXIMA de algarismos, com até 3 separadores entre um e o seguinte.
+     - Separador é qualquer caractere que não seja letra, algarismo nem vírgula; cada sequência de espaços conta como um.
+     - A marca de HTML escrita como texto e a entidade são zona: dentro dela nada corta nem conta no limite, mas algarismo é algarismo (ajuste do Vitral); o rótulo usa os algarismos de fora quando eles já são 11.
+     - 11 algarismos viram `[CPF]`, 14 `[CNPJ]` e 12 ou mais `[número]`; o dígito verificador não importa.
+     - O rótulo já trocado vale por algarismo: ligado a algarismo, vira `[número]`.
+   - **Pseudônimo:** `<cpf:...>` com qualquer miolo até o `>`, ou `cpf:` seguido de 4 ou mais hexadecimais. Cada parte (cada letra do prefixo, os dois-pontos, cada hexadecimal) se liga à seguinte por nada ou por até 3 separadores (o que não é a-z, 0-9 nem vírgula), como os algarismos de um número: `C.P.F.: 5a3c...` e `cpf:"5a3c..."` são pseudônimos. No fim, nem letra nem algarismo colado, salvo com 8 hexadecimais seguidos (`CPF: de acordo` não é; o miolo inteiro com `xyz` colado é). A marca escrita como texto (`<i>`, o comentário, a entidade, o `%XX`) é tentada dos dois jeitos, saltada e lida, porque pode estar no meio do pseudônimo (`c<b>pf</b>:`) ou ter uma parte dele dentro; basta um caminho que o complete. É a mesma busca do web (`pseudonimo.ts`, PR #216), passo a passo e com custo linear; as fixtures comuns têm 174 casos (#207).
+   - **Fixtures:** as mesmas nos dois lados. A verdade é a do web (`web/src/test/retrato-publico.casos.json`, 174 casos); a cópia da API em `data/seed/privacidade/retrato_publico_casos.json` é idêntica byte a byte, e um teste falha se divergir.
+
 ## Consequências
 
 - Na dúvida, mascara: o retrato público pode mostrar mais `[nome]` do que o necessário, inclusive em termo fiscal e em link antigo relido.
 - Isso vale **só no retrato público**. O chat privado continua mostrando o texto como é.
 - Um código novo no seed exige atualizar `codigos_do_dominio`, e o teste de sincronia barra o esquecimento no CI. Um código do seed privado não está na lista e é conferido como palavra.
-- A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição.
+- A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição. Medido: de 16 a 55 ms na primeira leitura de 5 a 20 turnos, com cache das máscaras de texto.
+- Falsos positivos aceitos, só no retrato público: telefone com DDD vira `[CPF]`; anos seguidos sem vírgula ("2021 2022 2023") e período com hífen viram `[número]`; o bloco mascarado perde a formatação.

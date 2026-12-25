@@ -7,29 +7,46 @@ Dois regimes, conforme quem escreveu o texto:
   códigos permitidos (`agents.titulo`, a mesma regra do título automático). Sem termo
   nenhum, o trecho é omitido. A mensagem leva `resumida: true`.
 - **Escrito pelo sistema** (resposta e texto de citação, que vêm do grafo e do agente):
-  saem e-mail, telefone, CPF e CNPJ. Pseudônimos e ids pessoais viram apelidos, e as palavras
-  que a própria pergunta trouxe fora do vocabulário conhecido (eco de um nome) viram `[nome]`.
-  O vocabulário conhecido é o léxico de assunto do título, o do Grafo 1 e o português comum
-  (`nao_nomes.yaml`). Dentro de um nome composto da pergunta (depois de "titular", ao lado de
-  uma palavra desconhecida ou em sequência com maiúscula), até palavra do vocabulário é nome:
-  sai da resposta, a não ser que esteja ao lado de outro termo do domínio ("fontes pagadoras").
+  saem e-mail, telefone, CPF, CNPJ e número longo, e pseudônimos e ids pessoais viram apelidos
+  (ADR 0013). Toda palavra igual a uma parte de nome ecoada das perguntas da conversa vira
+  `[nome]`, MESMO QUE SEJA PALAVRA COMUM ("fontes pagadoras" numa conversa sobre Custódia
+  Fontes vira "[nome] pagadoras"). Os ecos são as palavras da pergunta fora do vocabulário
+  conhecido (léxico de assunto do título, Grafo 1 e português comum, `nao_nomes.yaml`) e as
+  do vocabulário que, na pergunta, formavam um nome (depois de "titular", ao lado de uma
+  palavra desconhecida ou em sequência com maiúscula). Os códigos do domínio (lista exata do
+  seed) nunca saem.
+- **Markdown da resposta** (#193): a unidade é o BLOCO visível (`api/blindagem.py`). O bloco
+  com algo proibido no texto visível ou num atributo vira, inteiro, texto plano mascarado.
+  Título, pergunta, texto das citações, ref e label são texto plano, como o web os mostra.
 
 Refs de pessoa (`PessoaFisica:<id_pseudonimo>` e `<cpf:...>`) viram apelidos locais ao
 snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam.
 """
 
+import bisect
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
-from irpf_ai.core.security import mascarar_pii, parece_documento
+from irpf_ai.api.blindagem import (
+    CNPJ,
+    Faixa,
+    Trilha,
+    aplicar,
+    blindar_simples,
+    mascarar_ate_estabilizar,
+    por_bloco,
+    trechos_numeros,
+    trechos_pseudonimo,
+)
+from irpf_ai.core.security import trechos_cnpj_alfanumerico
 
 PERGUNTA_OMITIDA = "(pergunta omitida no link público)"
 CPF_PUBLICO = "[CPF]"
@@ -164,10 +181,15 @@ def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
     )
 
 
+@cache
+def _maior_expressao() -> int:
+    return max((len(e) for e in _expressoes_exatas()), default=0)
+
+
 def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
     """Posições cobertas por uma expressão exata (a mais longa primeiro, na mesma corrida)."""
     expressoes = _expressoes_exatas()
-    maior = max((len(e) for e in expressoes), default=0)
+    maior = _maior_expressao()
     cobertas: set[int] = set()
     k = 0
     while k < len(palavras):
@@ -295,10 +317,11 @@ def _ligada_a_pista(pista: re.Match[str], seguinte: re.Match[str], mesma_corrida
 class _Ecos:
     """O que a resposta não pode repetir.
 
-    `desconhecidas`: palavras da pergunta fora do vocabulário e do léxico; saem sempre.
+    `desconhecidas`: palavras da pergunta fora do vocabulário e do léxico.
     `do_vocabulario`: palavras do vocabulário que, na pergunta, faziam parte de um nome
-    ("Custódia Fontes"); saem, a não ser que a resposta as use ao lado de outro termo do
-    domínio ("fontes pagadoras").
+    ("Custódia Fontes").
+    No retrato público, as duas saem sempre, mesmo como palavra comum ("[nome] pagadoras";
+    rodada dirigida do #194, ADR 0013).
     """
 
     desconhecidas: frozenset[str]
@@ -453,16 +476,26 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
 
 
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
+NOME, TELEFONE = "[nome]", "[telefone]"
 
 
 # Marcadores que o próprio retrato escreve: a palavra dentro deles não é texto do usuário.
 _MARCADOR = re.compile(
-    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|pessoa-\d+)\]|<(?:cpf|cnpj)>", re.IGNORECASE
+    r"\[(?:nome|CPF|CNPJ|número|telefone|e-mail|link|omitido|pessoa-\d+)\]|<(?:cpf|cnpj)>",
+    re.IGNORECASE,
 )
 _MARCADOR_DE_NOME = "[nome]"
 
 
 def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
+    """O texto com as faixas de nome trocadas por [nome] e os [nome] seguidos juntos (#183)."""
+    saida = aplicar(
+        texto, [(i, f, NOME) for i, f in _trechos_de_nome(texto, ecos, so_ecos=so_ecos)]
+    )
+    return _NOMES_SEGUIDOS.sub(NOME, saida)
+
+
+def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[tuple[int, int]]:
     """Troca por [nome] o que pode ser nome. Na dúvida, mascara.
 
     Regra do retrato público (rodada dirigida do #194, decisão do Maestro, ADR 0013):
@@ -488,9 +521,11 @@ def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
     total = len(palavras)
     exatas = _em_expressao_exata(palavras, normais)
     marcadores = [(m.start(), m.end()) for m in _MARCADOR.finditer(texto)]
+    inicios = [a for a, _ in marcadores]  # em ordem, sem sobreposição
 
     def no_marcador(m: re.Match[str]) -> bool:
-        return any(a <= m.start() and m.end() <= b for a, b in marcadores)
+        k = bisect.bisect_right(inicios, m.start()) - 1
+        return k >= 0 and m.end() <= marcadores[k][1]
 
     intocada = [_protegido(texto, m) or no_marcador(m) for m, _ in palavras]
 
@@ -550,18 +585,13 @@ def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
                 if not sai[k] and vizinha and maiuscula(k):
                     sai[k] = mudou = True
 
-    partes: list[str] = []
-    fim = 0
+    trechos: list[tuple[int, int]] = []
     for k, (m, _) in enumerate(palavras):
         if sai[k]:
-            elisao = _ELISAO.match(m.group(0))  # "d'Ávila" vira "d'[nome]"
-            # A elisão sai como estava no texto (o apóstrofo original), não na forma canônica.
-            antes = texto[m.start() : m.start() + elisao.end()] if elisao else ""
-            partes += [texto[fim : m.start()], antes, "[nome]"]
-            fim = m.end()
-    # As partes seguidas de um nome (separadas só por espaço) viram um token só (#183): é
-    # depois da máscara, e só junta tokens; nenhuma parte volta a aparecer.
-    return _NOMES_SEGUIDOS.sub("[nome]", "".join(partes) + texto[fim:])
+            # A elisão fica como estava no texto ("d'Ávila" vira "d'[nome]").
+            elisao = _ELISAO.match(m.group(0))
+            trechos.append((m.start() + (elisao.end() if elisao else 0), m.end()))
+    return trechos
 
 
 def _numero_de_contato(m: re.Match[str]) -> str:
@@ -582,11 +612,17 @@ def _telefone_local(m: re.Match[str]) -> str:
 
 
 def texto_do_sistema(
-    texto: str | None, apelidos: _Apelidos, ecos: _Ecos, *, so_ecos: bool = False
+    texto: str | None,
+    apelidos: _Apelidos,
+    ecos: _Ecos,
+    *,
+    so_ecos: bool = False,
+    markdown: bool = False,
 ) -> str | None:
-    """Resposta ou texto de citação, sem contato, documento, pseudônimo nem eco de nome. Só
+    """Texto do retrato sem contato, documento, número longo, pseudônimo nem eco de nome. Só
     SUBSTITUI por marcadores. Com `so_ecos` (título e resumo da pergunta), o nome sai só como
-    eco das perguntas, sem as regras de forma de nome (a caixa de título não é nome)."""
+    eco das perguntas, sem as regras de forma de nome (a caixa de título não é nome). Com
+    `markdown` (a resposta do assistente), a regra vale por BLOCO visível (#193)."""
     if texto is None:
         return None
 
@@ -601,23 +637,94 @@ def texto_do_sistema(
     saida = _TOKEN_CPF.sub(CPF_PUBLICO, saida)
     saida = _HEX64.sub(lambda m: f"[{apelidos.de(m.group(1))}]" if apelidos.conhecido(
         m.group(1)) else m.group(0), saida)  # fmt: skip
-    # Documento antes de telefone: o regex de telefone comeria pedaços de um CNPJ.
-    if parece_documento(saida):
-        saida = mascarar_pii(saida)
-    saida = _EMAIL.sub("[e-mail]", saida)
-    saida = _TELEFONE.sub("[telefone]", saida)
-    saida = _TELEFONE_LOCAL.sub(_telefone_local, saida)
-    saida = _CONTATO_COM_NUMERO.sub(_numero_de_contato, saida)
-    return _sem_ecos(saida, ecos, so_ecos=so_ecos)
+    # Os ids pessoais acima são trocas ATÔMICAS de um token inteiro, antes do markdown ser
+    # lido; o resto da máscara só vê o texto visível (do bloco ou do campo de texto plano).
+
+    if markdown:
+        return _markdown_mascarado(saida, ecos, so_ecos=so_ecos)
+    return _texto_plano_mascarado(saida, ecos, so_ecos=so_ecos)
+
+
+@lru_cache(maxsize=1024)
+def _markdown_mascarado(texto: str, ecos: _Ecos, *, so_ecos: bool) -> str:
+    """A resposta em markdown mascarada por bloco, em cache: a leitura seguinte do mesmo
+    retrato não refaz o trabalho (nem o do texto patológico que sai [omitido])."""
+    return por_bloco(texto, _faixas(ecos, so_ecos))
+
+
+_FORMATACAO = frozenset("*_~`")
+
+
+def _trechos_de_nome_sem_formatacao(
+    texto: str, ecos: _Ecos, *, so_ecos: bool
+) -> list[tuple[int, int]]:
+    """O nome partido pela formatação do markdown ("**Ful**ana"), achado sem ela e levado de
+    volta ao texto: no campo de texto plano, quem lê junta as partes. Só para nome; para número,
+    o asterisco continua separador ("1234567 ** 8901" fica)."""
+    if not any(c in _FORMATACAO for c in texto):
+        return []
+    posicoes = [i for i, c in enumerate(texto) if c not in _FORMATACAO]
+    limpo = "".join(texto[i] for i in posicoes)
+    return [
+        (posicoes[a], posicoes[b - 1] + 1)
+        for a, b in _trechos_de_nome(limpo, ecos, so_ecos=so_ecos)
+        if a < b
+    ]
+
+
+@lru_cache(maxsize=4096)
+def _faixas_do_texto_plano(texto: str, ecos: _Ecos, so_ecos: bool) -> tuple[Faixa, ...]:
+    """As faixas proibidas de um texto como a pessoa o lê (o bloco do markdown ou o campo de
+    texto plano), em etapas sobre o texto já mascarado e levadas ao texto dado (`Trilha`): o
+    pseudônimo; o e-mail antes do número (o número dentro dele deixaria o domínio); o número
+    como UNIDADE antes do CNPJ alfanumérico e do telefone, cujos regex partiriam a sequência
+    máxima (decisão do Maestro: telefone com DDD vira [CPF], aceito); o nome; os [nome] seguidos
+    viram um só (#183)."""
+    trilha = Trilha.de(texto)
+    trilha.trocar(trechos_pseudonimo(trilha.texto))
+    trilha.trocar([(m.start(), m.end(), "[e-mail]") for m in _EMAIL.finditer(trilha.texto)])
+    trilha.trocar(trechos_numeros(trilha.texto))
+    trilha.trocar([(i, f, CNPJ) for i, f in trechos_cnpj_alfanumerico(trilha.texto)])
+    trilha.trocar([(m.start(), m.end(), TELEFONE) for m in _TELEFONE.finditer(trilha.texto)])
+    trilha.trocar([
+        (m.start(), m.end(), TELEFONE) for m in _TELEFONE_LOCAL.finditer(trilha.texto)
+        if _telefone_local(m) != m.group(0)
+    ])  # fmt: skip
+    trilha.trocar([
+        (m.start(2), m.end(2), TELEFONE) for m in _CONTATO_COM_NUMERO.finditer(trilha.texto)
+        if _numero_de_contato(m) != m.group(0)
+    ])  # fmt: skip
+    nomes = _trechos_de_nome(trilha.texto, ecos, so_ecos=so_ecos)
+    nomes += _trechos_de_nome_sem_formatacao(trilha.texto, ecos, so_ecos=so_ecos)
+    trilha.trocar([(i, f, NOME) for i, f in nomes])
+    trilha.trocar([(m.start(), m.end(), NOME) for m in _NOMES_SEGUIDOS.finditer(trilha.texto)])
+    return tuple(trilha.faixas)
+
+
+@lru_cache(maxsize=4096)
+def _texto_plano_mascarado(texto: str, ecos: _Ecos, *, so_ecos: bool) -> str:
+    """A máscara de um campo de texto plano: as faixas de TODAS as leituras (a original, as
+    decodificadas e as intermediárias) saem pela união, nos deslocamentos do texto, até ficar
+    estável; sem estabilizar, o campo sai [omitido] (rodada dirigida do #210)."""
+    return mascarar_ate_estabilizar(texto, _faixas(ecos, so_ecos))
+
+
+def _faixas(ecos: _Ecos, so_ecos: bool) -> Callable[[str], list[Faixa]]:
+    def faixas(texto: str) -> list[Faixa]:
+        return list(_faixas_do_texto_plano(texto, ecos, so_ecos))
+
+    return faixas
 
 
 def _citacao_publica(citacao: dict[str, Any], apelidos: _Apelidos, ecos: _Ecos) -> dict[str, Any]:
     original = str(citacao.get("ref", ""))
     ref = ref_publica(original, apelidos)
+    # Ref de pessoa apelidada: o label acompanha (um Documento:<cpf:...> vira pessoa).
+    label = "PessoaFisica" if ref != original else citacao.get("label")
     return {
-        "ref": ref,
-        # Ref de pessoa apelidada: o label acompanha (um Documento:<cpf:...> vira pessoa).
-        "label": "PessoaFisica" if ref != original else citacao.get("label"),
+        # O web mostra a ref (a chave da fonte) e o label como texto plano (#193).
+        "ref": blindar_simples(ref),
+        "label": blindar_simples(label) if isinstance(label, str) else label,
         "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos),
         "status": citacao.get("status"),
     }
@@ -679,7 +786,7 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             conteudo = texto_do_sistema(resumo, apelidos, ecos, so_ecos=True) or ""
             citacoes: list[dict[str, Any]] = []
         else:
-            conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos) or ""
+            conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos, markdown=True) or ""
             resumida = False
             citacoes = [
                 _citacao_publica(c, apelidos, ecos)
@@ -718,10 +825,21 @@ def retrato_vigente(snapshot: dict[str, Any], perguntas: list[str]) -> dict[str,
     for mensagem in snapshot.get("mensagens", []):
         do_usuario = mensagem.get("papel") == "user"
         citacoes = [
-            {**citacao, "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos)}
+            {
+                **citacao,
+                "ref": blindar_simples(str(citacao.get("ref", ""))),
+                "label": (
+                    blindar_simples(citacao["label"])
+                    if isinstance(citacao.get("label"), str)
+                    else citacao.get("label")
+                ),
+                "texto": texto_do_sistema(citacao.get("texto"), apelidos, ecos),
+            }
             for citacao in mensagem.get("citacoes", [])
         ]
-        conteudo = texto_do_sistema(mensagem.get("conteudo"), apelidos, ecos, so_ecos=do_usuario)
+        conteudo = texto_do_sistema(
+            mensagem.get("conteudo"), apelidos, ecos, so_ecos=do_usuario, markdown=not do_usuario
+        )
         mensagens.append({**mensagem, "conteudo": conteudo or "", "citacoes": citacoes})
     titulo = texto_do_sistema(str(snapshot.get("titulo", "")), apelidos, ecos, so_ecos=True)
     return {**snapshot, "titulo": titulo or "", "mensagens": mensagens}
