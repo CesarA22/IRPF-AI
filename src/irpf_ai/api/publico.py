@@ -102,6 +102,7 @@ _PALAVRA = re.compile(r"[^\W\d_](?:[^\W_]|[\u0300-\u036f]|'(?=[^\W\d_])|-(?=[^\W
 # As partes de uma palavra composta (a resposta confere a palavra inteira E as partes).
 _PARTE = re.compile(r"[^'-]+")
 NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
+VOCABULARIO_DO_DOMINIO = Path(__file__).with_name("vocabulario_do_dominio.yaml")
 
 
 class _Apelidos:
@@ -182,18 +183,35 @@ def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
 
 
 @cache
+def _termos_do_dominio() -> frozenset[tuple[str, ...]]:
+    """O vocabulário do domínio (#207, `vocabulario_do_dominio.yaml`) e as siglas de
+    `nao_nomes.yaml`, como termos EXATOS de uma ou mais palavras: nunca são nome de pessoa."""
+    dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
+    termos = [str(t) for chave in ("siglas", "orgaos", "termos") for t in dados[chave]]
+    tuplas = {tuple(_normal(p) for p in _PALAVRA.findall(_canonico(t))) for t in termos}
+    tuplas |= {(sigla,) for sigla in _listas()["siglas"]}
+    return frozenset(t for t in tuplas if t)
+
+
+@cache
+def _exatas_e_dominio() -> frozenset[tuple[str, ...]]:
+    return _expressoes_exatas() | _termos_do_dominio()
+
+
+@cache
 def _maior_expressao() -> int:
-    return max((len(e) for e in _expressoes_exatas()), default=0)
+    return max((len(e) for e in _exatas_e_dominio()), default=0)
 
 
 def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
-    """Posições cobertas por uma expressão exata (a mais longa primeiro, na mesma corrida)."""
-    expressoes = _expressoes_exatas()
+    """Posições cobertas por uma expressão exata ou por um termo do domínio (o mais longo
+    primeiro, na mesma corrida; o termo do domínio vale também com uma palavra só)."""
+    expressoes = _exatas_e_dominio()
     maior = _maior_expressao()
     cobertas: set[int] = set()
     k = 0
     while k < len(palavras):
-        for n in range(min(maior, len(palavras) - k), 1, -1):
+        for n in range(min(maior, len(palavras) - k), 0, -1):
             trecho = range(k, k + n)
             mesma = all(palavras[j][1] == palavras[k][1] for j in trecho)
             if mesma and tuple(normais[k : k + n]) in expressoes:
@@ -326,6 +344,9 @@ class _Ecos:
 
     desconhecidas: frozenset[str]
     do_vocabulario: frozenset[str]
+    # Parte de nome de 2 letras ("Sá"): sai ao lado de nome ou de [nome] e depois de pista de
+    # pessoa; sozinha, fica (senão "de" e "da" sairiam) (#207).
+    curtas: frozenset[str] = frozenset()
 
     @property
     def partes_de_nome(self) -> frozenset[str]:
@@ -373,7 +394,8 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     def desconhecida(k: int) -> bool:
         palavra = palavras[k][0].group(0)
         return (
-            len(normais[k]) >= 3
+            k not in exatas
+            and len(normais[k]) >= 3
             and normais[k] not in nominais | funcionais
             and not termos_de_assunto(palavra)
         )
@@ -452,15 +474,22 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
     desconhecidas: set[str] = set()
     do_vocabulario: set[str] = set()
+    curtas: set[str] = set()
     conhecidas = _nao_nomes()
+    funcionais = _listas()["funcionais"] | _CONECTIVOS_DE_NOME
     for pergunta in perguntas:
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>"). Código do
         # domínio não é nome: sai da pergunta e corta a corrida.
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
         palavras = [(m, c) for m, c in _corridas(limpa) if not _protegido(limpa, m)]
+        normais = [_normal(m.group(0)) for m, _ in palavras]
+        # Termo do domínio (DARF, Receita Federal, Informe de Rendimentos) nunca é eco (#207).
+        do_dominio = _em_expressao_exata(palavras, normais)
         for k in _nomes_na_pergunta(palavras):
             palavra = palavras[k][0].group(0)
-            normal = _normal(palavra)
+            normal = normais[k]
+            if len(normal) == 2 and normal not in funcionais:
+                curtas.add(normal)
             if len(normal) < 3:
                 continue
             for parte in _partes_de_nome(normal):
@@ -468,11 +497,26 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
                     do_vocabulario.add(parte)
                 else:
                     desconhecidas.add(parte)
-        for m, _ in palavras:
-            normal = _normal(m.group(0))
-            if len(normal) >= 3 and normal not in conhecidas and not termos_de_assunto(m.group(0)):
+            if (junto := _colado(normal)) is not None:
+                desconhecidas.add(junto)
+        for k, (m, _) in enumerate(palavras):
+            normal = normais[k]
+            if k in do_dominio or len(normal) < 3:
+                continue
+            if normal not in conhecidas and not termos_de_assunto(m.group(0)):
                 desconhecidas |= {p for p in _partes_de_nome(normal) if p not in conhecidas}
-    return _Ecos(frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas))
+                if (junto := _colado(normal)) is not None:
+                    desconhecidas.add(junto)
+    return _Ecos(
+        frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas), frozenset(curtas)
+    )
+
+
+def _colado(normal: str) -> str | None:
+    """A grafia colada do nome com elisão ou hífen ("d'avila" dá "davila", "fulvia-marisol" dá
+    "fulviamarisol"), que também é eco (#207)."""
+    junto = re.sub(r"['-]", "", normal)
+    return junto if junto != normal and len(junto) >= 3 else None
 
 
 _NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
@@ -584,6 +628,18 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
                 )
                 if not sai[k] and vizinha and maiuscula(k):
                     sai[k] = mudou = True
+
+    # A parte de 2 letras do nome ("Sá") sai ao lado de nome ou de [nome] e depois de pista;
+    # sozinha, fica (#207). Vale também no título e no resumo da pergunta.
+    mudou = bool(ecos.curtas)
+    while mudou:
+        mudou = False
+        for k in range(total):
+            if sai[k] or intocada[k] or normais[k] not in ecos.curtas:
+                continue
+            vizinha = (juntas(k - 1, k) and sai[k - 1]) or (juntas(k, k + 1) and sai[k + 1])
+            if vizinha or depois_de_pista(k) or ao_lado_de_nome_gravado(k):
+                sai[k] = mudou = True
 
     trechos: list[tuple[int, int]] = []
     for k, (m, _) in enumerate(palavras):
