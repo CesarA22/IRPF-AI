@@ -1,12 +1,4 @@
-import {
-  CNPJ_PUBLICO,
-  comRotulos,
-  CPF_PUBLICO,
-  emBranco,
-  faixasDeNumero,
-  NUMERO_PUBLICO,
-  temNumero,
-} from "@/lib/publico/numeros";
+import { emBranco, limparLinha, temNumero, temRotulo } from "@/lib/publico/numeros";
 import type { No } from "./tabelas";
 
 /** O que fica na mesma linha de leitura: o texto de dentro continua o texto de fora. */
@@ -35,35 +27,9 @@ const EM_LINHA = new Set([
   "var",
 ]);
 
-/** Quantas vezes, no máximo, a codificação de URL é desfeita: um endereço pode vir codificado mais de uma vez. */
-const VOLTAS = 5;
-
-/**
- * O endereço como quem o abre vai ler: sem a codificação de URL (`%2E` é ponto), por mais de uma
- * vez que ela tenha sido aplicada. Cada trecho codificado é aberto sozinho, para um `%` solto em
- * outro ponto do endereço não impedir a leitura do resto.
- */
-function decodificado(valor: string): string {
-  let lido = valor;
-  for (let volta = 0; volta < VOLTAS; volta += 1) {
-    const aberto = lido.replace(/(?:%[0-9a-f]{2})+/gi, (trecho) => {
-      try {
-        return decodeURIComponent(trecho);
-      } catch {
-        return trecho;
-      }
-    });
-    if (aberto === lido) break;
-    lido = aberto;
-  }
-  return lido;
-}
-
-/** O valor de atributo que tem CPF, CNPJ ou número longo, lido sem a codificação de URL. */
-function sensivel(valor: unknown): boolean {
-  if (typeof valor !== "string" && typeof valor !== "number") return false;
-  return temNumero(decodificado(String(valor)));
-}
+/** O valor de atributo que tem CPF, CNPJ ou número longo, à vista ou codificado. */
+const sensivel = (valor: unknown): boolean =>
+  (typeof valor === "string" || typeof valor === "number") && temNumero(String(valor));
 
 /** O texto que a pessoa lê em um nó, na ordem. O HTML escrito no markdown aparece como texto. */
 const textoLido = (no: No): string =>
@@ -73,9 +39,7 @@ const textoLido = (no: No): string =>
  * O endereço que já chegou com um rótulo no lugar de um número, trocado antes de vir para cá: ele
  * não leva mais a lugar nenhum.
  */
-const cortado = (valor: unknown): boolean =>
-  typeof valor === "string" &&
-  [CPF_PUBLICO, CNPJ_PUBLICO, NUMERO_PUBLICO].some((rotulo) => decodificado(valor).includes(rotulo));
+const cortado = (valor: unknown): boolean => typeof valor === "string" && temRotulo(valor);
 
 /**
  * Antes de olhar o texto: a imagem vira o texto alternativo dela (a página não carrega imagem), e
@@ -166,19 +130,10 @@ function limpar(pai: No, antes: Antes = NADA): void {
     }
     const { texto: numeros, listas } = naLinha;
     naLinha = NADA;
-    const faixas = faixasDeNumero(numeros + texto);
-    const noNumeroDaLista = faixas.some((faixa) => faixa.de < numeros.length);
-    if (noNumeroDaLista) semNumeracao(listas);
-    // O que há para trocar no texto do trecho, já sem contar o número da lista.
-    const noTexto = faixas
-      .filter((faixa) => faixa.ate > numeros.length)
-      .map((faixa) => ({
-        ...faixa,
-        de: Math.max(0, faixa.de - numeros.length),
-        ate: faixa.ate - numeros.length,
-      }));
-    if (noTexto.length === 0) limpos.push(...trecho);
-    else limpos.push({ type: "text", value: comRotulos(texto, noTexto) });
+    const limpa = limparLinha(texto, numeros);
+    if (limpa.semAntes) semNumeracao(listas);
+    if (limpa.texto === texto) limpos.push(...trecho);
+    else limpos.push({ type: "text", value: limpa.texto });
     trecho = [];
   };
   for (const filho of pai.children ?? []) {

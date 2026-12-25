@@ -348,6 +348,43 @@ describe("compartilhadoDe", () => {
     });
   });
 
+  it("no texto simples, a codificação de URL e a entidade não escondem o número", () => {
+    const lida = compartilhadoDe({
+      titulo: "Dossiê de 529.982.247%25",
+      compartilhado_em: CONVERSA.compartilhado_em,
+      mensagens: [
+        {
+          papel: "user",
+          conteudo: "E o CPF 529%2E982%2E247%2D25, ou 529%C2%A0982%C2%A0247%C2%A025?",
+          resumida: true,
+          criada_em: "2026-12-22T13:05:00Z",
+          citacoes: [],
+        },
+        {
+          papel: "assistant",
+          conteudo: "Consta no dossiê.",
+          criada_em: "2026-12-22T13:05:03Z",
+          citacoes: [
+            {
+              ref: `Documento:${PSEUDONIMO.replace(":", "%3A")}`,
+              label: "Fonte 12.345.678%2F0001-00",
+              texto: "Informe de 529%2E982%2E247%2525, de 100%25 do total em 2024",
+              status: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(lida?.titulo).toBe("Dossiê de [CPF]");
+    expect(lida?.mensagens[0]?.conteudo).toBe("E o CPF [CPF], ou [CPF]?");
+    expect(lida?.mensagens[1]?.citacoes[0]).toEqual({
+      ref: "Documento:[CPF]",
+      label: "Fonte [CNPJ]",
+      texto: "Informe de [CPF], de 100%25 do total em 2024",
+      status: null,
+    });
+  });
+
   it("o markdown da resposta sai daqui como a API mandou: é conferido uma vez só, depois de interpretado", () => {
     // Trocar um pedaço agora partiria o número: o negrito esconde daqui que os grupos são um
     // número só, e o que sobrasse ficaria na tela ao lado do rótulo.
