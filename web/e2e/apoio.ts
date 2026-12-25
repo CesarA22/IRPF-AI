@@ -23,29 +23,41 @@ export async function abrirConversa(page: Page, id: string): Promise<void> {
   await expect(page.getByRole("article").first()).toBeVisible();
 }
 
-/** Espera acabar o que tem fim. Os pontos do andamento e os esqueletos se repetem para sempre. */
-async function semMovimento(page: Page): Promise<void> {
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity),
-  );
+/**
+ * Leva direto ao fim todo fade e toda transição, os de agora e os que começarem, até ser parado. Os
+ * pontos do andamento e os esqueletos se repetem para sempre, e ficam como estão.
+ */
+async function semMovimento(page: Page): Promise<() => Promise<void>> {
+  const parar = await page.evaluateHandle(() => {
+    let quadro = 0;
+    const irAoFim = () => {
+      for (const animacao of document.getAnimations()) {
+        const temFim = animacao.effect?.getComputedTiming().endTime !== Infinity;
+        if (temFim && animacao.playState === "running") animacao.finish();
+      }
+      quadro = requestAnimationFrame(irAoFim);
+    };
+    irAoFim();
+    return () => cancelAnimationFrame(quadro);
+  });
+  return () => parar.evaluate((cancelar) => cancelar());
 }
 
 /**
- * Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela parada. No meio de um
- * fade, o contraste do texto é o de um quadro de passagem, que ninguém lê.
+ * Violações de acessibilidade (WCAG 2.1 A e AA, contraste incluído) na tela como está, sem quadros
+ * de passagem: no meio de um fade, o contraste do texto não é o que a pessoa lê. Um fade pode começar
+ * durante a varredura, porque o mock é um só e a conversa criada por outro teste entra na lista.
  *
- * Um fade pode começar durante a varredura: o mock é um só para todos os testes, e a conversa criada
- * por outro entra na lista. Por isso, o que ela acusa é conferido de novo. O que é defeito continua lá.
+ * A varredura é uma só: o que ela acusa vale, mesmo que a tela mude logo depois.
  */
 export async function violacoes(page: Page): Promise<string[]> {
-  for (let vez = 1; ; vez += 1) {
-    await semMovimento(page);
+  const parar = await semMovimento(page);
+  try {
     const varredura = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]);
     const { violations } = await varredura.analyze();
-    if (violations.length > 0 && vez < 3) continue;
     return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
+  } finally {
+    await parar();
   }
 }
 

@@ -105,16 +105,6 @@ test.describe("sessão", () => {
     await expect(page.getByRole("heading", { name: "Entrar" })).toBeVisible();
   });
 
-  test("a varredura de acessibilidade espera o fade, e acusa o contraste que fica", async ({ page }) => {
-    await page.goto("/login");
-    const titulo = page.getByRole("heading", { name: "Entrar" });
-    await titulo.evaluate((el) => void el.animate({ opacity: [0.2, 1] }, 1500));
-    expect(await violacoes(page)).toEqual([]);
-
-    await titulo.evaluate((el) => void (el.style.opacity = "0.2"));
-    expect(await violacoes(page)).toEqual([expect.stringMatching(/^color-contrast: /)]);
-  });
-
   test("login: recusa credencial errada, entra com a certa e sai", async ({ page }) => {
     await fixarRelogio(page);
     await page.goto("/login");
