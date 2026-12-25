@@ -1,19 +1,20 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { useConversasEmEdicao } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
-import { ROTULO_DO_GRUPO, agruparPorData } from "@/lib/datas";
+import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
 import { ItemConversa } from "./item-conversa";
+import { acompanharOFoco } from "./linhas";
 
 const LARGURAS = ["w-40", "w-32", "w-44", "w-28", "w-36", "w-40", "w-24"];
 
@@ -27,6 +28,31 @@ export function ListaCarregando() {
         </div>
       ))}
     </div>
+  );
+}
+
+/** As conversas de uma data. Entra e sai da lista como elas. */
+function Grupo({ grupo, children }: { grupo: GrupoDeData; children: ReactNode }) {
+  const naLista = useIsPresent();
+  return (
+    <m.section
+      layout="position"
+      inert={!naLista}
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: "auto" }}
+      exit={{ opacity: 0, height: 0 }}
+      transition={transicao.layout}
+      aria-labelledby={`grupo-${grupo}`}
+      className="relative overflow-hidden"
+    >
+      <h3 id={`grupo-${grupo}`} className="flex h-7 items-center px-2 text-xs font-medium text-fg-subtle">
+        {ROTULO_DO_GRUPO[grupo]}
+      </h3>
+      {/* O vão até o grupo seguinte é deste: some com ele, no mesmo movimento. */}
+      <ul className="flex flex-col gap-px pb-4">
+        <AnimatePresence initial={false}>{children}</AnimatePresence>
+      </ul>
+    </m.section>
   );
 }
 
@@ -51,6 +77,13 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   if (busca.termo !== termo) setBusca({ termo, editadas: emEdicao });
   else if (!emEdicao.every((id) => busca.editadas.includes(id)))
     setBusca({ termo, editadas: [...busca.editadas, ...emEdicao] });
+
+  const lista = useRef<HTMLDivElement>(null);
+  // A cada desenho, e não só quando entra uma linha: a conversa que volta ao grupo com a animação no meio
+  // retoma a linha que estava saindo.
+  useLayoutEffect(() => {
+    if (lista.current) acompanharOFoco(lista.current);
+  });
 
   if (conversas.isPending || hoje === null) return <ListaCarregando />;
 
@@ -82,31 +115,21 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   }
 
   return (
-    <div className="flex flex-col gap-4 pt-1">
-      {agruparPorData(itens, new Date(hoje)).map(({ grupo, itens: doGrupo }) => (
-        <m.section
-          key={grupo}
-          layout="position"
-          transition={transicao.layout}
-          aria-labelledby={`grupo-${grupo}`}
-        >
-          <h3 id={`grupo-${grupo}`} className="flex h-7 items-center px-2 text-xs font-medium text-fg-subtle">
-            {ROTULO_DO_GRUPO[grupo]}
-          </h3>
-          <ul className="flex flex-col gap-px">
-            <AnimatePresence initial={false}>
-              {doGrupo.map((conversa) => (
-                <ItemConversa
-                  key={conversa.id}
-                  conversa={conversa}
-                  aberta={conversa.id === idAberto}
-                  aoNavegar={aoNavegar}
-                />
-              ))}
-            </AnimatePresence>
-          </ul>
-        </m.section>
-      ))}
+    <div ref={lista} className="flex flex-col pt-1">
+      <AnimatePresence initial={false}>
+        {agruparPorData(itens, new Date(hoje)).map(({ grupo, itens: doGrupo }) => (
+          <Grupo key={grupo} grupo={grupo}>
+            {doGrupo.map((conversa) => (
+              <ItemConversa
+                key={conversa.id}
+                conversa={conversa}
+                aberta={conversa.id === idAberto}
+                aoNavegar={aoNavegar}
+              />
+            ))}
+          </Grupo>
+        ))}
+      </AnimatePresence>
 
       {conversas.hasNextPage ? (
         <div className="flex flex-col items-start gap-1">

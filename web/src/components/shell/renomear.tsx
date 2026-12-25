@@ -8,6 +8,7 @@ import { excessoDoNome, MAXIMO_DO_NOME, type Edicao } from "@/lib/chat/edicoes";
 import { useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { useAnunciar } from "./anuncios";
+import { linhaDa } from "./linhas";
 
 const FALHOU = "Não foi possível confirmar o novo nome.";
 
@@ -42,10 +43,8 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   async function gravar() {
     const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
     if (desfecho === "confirmada") anunciar("Conversa renomeada.");
-    // Com o campo à vista, quem avisa é o texto sob ele. Ele sai da tela com a gaveta, e fica inerte com a
-    // barra recolhida.
-    else if (desfecho === "falhou" && (form.current === null || form.current.closest("[inert]")))
-      anunciar(FALHOU);
+    // Com o campo ao alcance da pessoa, quem avisa é o texto sob ele, mesmo que a linha já seja outra.
+    else if (desfecho === "falhou" && !linhaDa(conversa.id)?.querySelector("form")) anunciar(FALHOU);
   }
 
   function aoTeclar(evento: KeyboardEvent) {
@@ -73,8 +72,9 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
         onChange={(evento) => edicoes.escrever(conversa.id, evento.target.value)}
         onBlur={(evento) => {
           // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
-          // deixou.
-          if (fase === "escrevendo" && document.activeElement !== evento.target) void gravar();
+          // deixou. Inerte: foi a linha que saiu daqui, e não a pessoa.
+          const daPessoa = document.activeElement !== evento.target && !evento.target.closest("[inert]");
+          if (fase === "escrevendo" && daPessoa) void gravar();
         }}
         readOnly={gravando}
         autoComplete="off"

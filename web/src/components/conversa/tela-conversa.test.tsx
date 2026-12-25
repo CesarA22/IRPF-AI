@@ -12,10 +12,10 @@ import {
   ID_ERRO,
 } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
-import { ListaConversas } from "@/components/shell/lista-conversas";
 import type { Citacao } from "@/lib/api/tipos";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
+import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
 import { TelaConversa } from "./tela-conversa";
@@ -198,13 +198,13 @@ describe("TelaConversa", () => {
           return HttpResponse.json({ ...antiga, ...nova(daApi) });
         }),
       );
-      const { rerender } = noShell(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+      const { rerender } = noShell(<Lista />);
       await screen.findByRole("link", { name: "Ativos por titular" });
       daLista = daApi;
       rerender(
         comShell(
           <>
-            <ListaConversas aoNavegar={vi.fn()} filtro="" />
+            <Lista />
             <TelaConversa id={ID_DEMO} inicial={antiga} />
           </>,
         ),

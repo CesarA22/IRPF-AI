@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
@@ -22,6 +22,7 @@ interface Props {
 
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
 export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
+  const naLista = useIsPresent();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
   const link = useRef<HTMLAnchorElement>(null);
@@ -49,7 +50,10 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
 
   return (
     <m.li
+      data-conversa={conversa.id}
       layout="position"
+      // Quem está saindo da lista ainda aparece por um instante, e já não responde.
+      inert={!naLista}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}

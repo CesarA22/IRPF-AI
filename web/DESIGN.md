@@ -190,7 +190,8 @@ O movimento explica uma mudança de estado. Se não explica nada, não existe.
   que precisa empurrar o conteúdo.
 - **Carregamento:** esqueleto com pulso de opacidade, na forma do conteúdo que vai chegar. Sem brilho
   correndo e sem spinner de página.
-- **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion.
+- **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion. O grupo de data
+  entra e sai do mesmo jeito que as conversas dele, e o espaço até o grupo seguinte vai junto.
 - **Motion sob demanda:** use os componentes `m` (`import * as m from "motion/react-m"`), nunca
   `motion.*`. O motor de animação é baixado depois da primeira pintura (`LazyMotion` em modo estrito,
   em `src/app/provedores.tsx`), e `motion.*` o traria de volta para o JavaScript inicial.
@@ -248,6 +249,8 @@ Sobre a lista de conversas:
   reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
   o motivo.
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
+- A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
+  edição, com a mesma seleção. O menu de opções aberto fecha.
 
 Sobre a resposta do assistente:
 
@@ -268,7 +271,9 @@ Sobre a resposta do assistente:
   nome.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
-- Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
+- Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
+  foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
+  diante é dito uma vez, pela região de avisos.
 - Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
   sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por

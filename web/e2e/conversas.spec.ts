@@ -1,10 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
-import { abrirConversa, entrar, violacoes } from "./apoio.ts";
+import { abrirConversa, entrar, quemDiz, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
+const FALHOU = "Não foi possível confirmar o novo nome.";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
 const campo = (page: Page) => page.getByRole("textbox", { name: "Nome da conversa" });
+
+/** A API recusa os nomes, só quando o teste mandar. `nomes`: os que chegaram a ela. */
+async function recusarNomes(page: Page) {
+  const nomes: string[] = [];
+  const recusa = Promise.withResolvers<void>();
+  let fora = true;
+  await page.route("**/api/v1/conversas/*", async (rota) => {
+    if (rota.request().method() !== "PATCH") return rota.continue();
+    nomes.push((rota.request().postDataJSON() as { titulo: string }).titulo);
+    if (!fora) return rota.continue();
+    await recusa.promise;
+    await rota.fulfill({ status: 503, json: { error: { code: "indisponivel", message: "x" } } });
+  });
+  return { nomes, recusar: () => recusa.resolve(), voltar: () => void (fora = false) };
+}
 
 test.describe("renomear a conversa", () => {
   test("pelo teclado: o nome novo vale na lista e na conversa aberta, e continua lá", async ({ page }) => {
@@ -89,6 +105,26 @@ test.describe("renomear a conversa", () => {
     await expect(page.getByRole("article", { name: "Resposta do assistente" })).toBeVisible();
   });
 
+  test("a falha que chega com um diálogo por cima da lista é dita uma vez, pela região de avisos", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    const { recusar } = await recusarNomes(page);
+    const ditaPor = await quemDiz(page, FALHOU);
+    await lista(page)
+      .getByRole("button", { name: `Opções de ${NOME}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.type("Ativos por titular");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Compartilhar" }).click();
+    await expect(page.getByRole("dialog", { name: "Compartilhar conversa" })).toBeVisible();
+    recusar();
+    await expect.poll(ditaPor).toEqual(["status"]);
+  });
+
   test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
     page,
   }) => {
@@ -137,6 +173,175 @@ test.describe("renomear a conversa", () => {
     for (const nome of ["Beta", "Imposto de 2026"])
       await expect(lista(page).getByRole("link", { name: nome })).toBeVisible();
     await expect(titulo).toHaveText("Beta");
+  });
+});
+
+test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
+  const DE_ONTEM = "Ranking de complexidade dos dossiês";
+  const grupo = (page: Page, name: "Hoje" | "Ontem") => lista(page).getByRole("region", { name });
+  const opcoes = (page: Page) => page.getByRole("button", { name: `Opções de ${DE_ONTEM}` });
+
+  /**
+   * Abre uma conversa de ontem, com uma pergunta escrita. Enviada, a pergunta leva a conversa para "Hoje".
+   * A API a recusa quando o teste mandar, e a conversa volta. `nomes`: os que chegaram à API.
+   */
+  async function comPerguntaEscrita(page: Page) {
+    const nomes: unknown[] = [];
+    page.on("request", (pedido) => {
+      if (pedido.method() === "PATCH") nomes.push(pedido.postDataJSON());
+    });
+    const recusada = Promise.withResolvers<void>();
+    await page.route("**/api/v1/chat", async (rota) => {
+      await recusada.promise;
+      await rota.fulfill({ status: 503, json: { error: { code: "servico_indisponivel", message: "x" } } });
+    });
+    await grupo(page, "Ontem").getByRole("link", { name: DE_ONTEM }).click();
+    await expect(page.getByRole("heading", { level: 1, name: DE_ONTEM })).toBeVisible();
+    // A gaveta aberta esconde do leitor de tela a página que está atrás dela.
+    const pergunta = page.getByRole("textbox", { name: "Pergunta", includeHidden: true });
+    await pergunta.fill("Quais tipos de ativo existem?");
+    // Sem passar pelo teclado, para o foco continuar onde a pessoa está.
+    const enviar = () => pergunta.evaluate((campo: HTMLTextAreaElement) => campo.form!.requestSubmit());
+    return { nomes, enviar, recusar: () => recusada.resolve() };
+  }
+
+  /** Abre o nome e seleciona o fim dele, de trás para a frente. */
+  async function escreverNome(page: Page) {
+    await opcoes(page).click();
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.type("Ranking dos casos");
+    for (let n = 0; n < 4; n += 1) await page.keyboard.press("Shift+ArrowLeft");
+  }
+
+  /** A seleção é a mesma e cresce para o mesmo lado. Só o Enter grava. */
+  async function terminarNome(page: Page, nomes: unknown[]) {
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.type("dossiês");
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toHaveValue("Ranking dos dossiês");
+    expect(nomes).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(grupo(page, "Ontem").getByRole("link", { name: "Ranking dos dossiês" })).toBeFocused();
+    expect(nomes).toEqual([{ titulo: "Ranking dos dossiês" }]);
+  }
+
+  test("no meio de um nome, a pessoa segue nele, com a mesma seleção", async ({ page }) => {
+    await entrar(page);
+    const { nomes, enviar, recusar } = await comPerguntaEscrita(page);
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("link", { name: DE_ONTEM })).toBeVisible();
+    await expect(opcoes(page)).toHaveCount(1);
+    await escreverNome(page);
+
+    recusar();
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toBeFocused();
+    await terminarNome(page, nomes);
+  });
+
+  for (const { saindo, busca, celular } of [
+    { saindo: "a linha" },
+    { saindo: "o grupo inteiro", busca: "ranking" },
+    { saindo: "a linha da gaveta, no celular,", celular: true },
+  ]) {
+    test(`de volta com ${saindo} ainda saindo, ela retoma a linha que tinha`, async ({ page }) => {
+      const abrirMenu = () => page.getByRole("button", { name: "Abrir menu" }).click();
+      if (celular) await page.setViewportSize({ width: 390, height: 844 });
+      // Com os quadros parados, nada do que sai da lista termina de sair.
+      await page.addInitScript(() => {
+        const pedir = window.requestAnimationFrame.bind(window);
+        const espera: FrameRequestCallback[] = [];
+        let parados = false;
+        window.requestAnimationFrame = (quadro) => (parados ? espera.push(quadro) : pedir(quadro));
+        window.addEventListener("quadros", (evento) => {
+          parados = (evento as CustomEvent<boolean>).detail;
+          if (!parados) for (const quadro of espera.splice(0)) pedir(quadro);
+        });
+      });
+      const parar = (sim: boolean) =>
+        page.evaluate((detail) => window.dispatchEvent(new CustomEvent("quadros", { detail })), sim);
+
+      await entrar(page);
+      if (celular) await abrirMenu();
+      const { nomes, enviar, recusar } = await comPerguntaEscrita(page);
+      if (celular) await abrirMenu();
+      if (busca) {
+        await page.keyboard.press("Control+k");
+        await page.keyboard.type(busca);
+        await expect(lista(page).getByRole("link")).toHaveCount(1);
+      }
+      await escreverNome(page);
+      await campo(page).evaluate((no) => no.closest("li")!.setAttribute("data-primeira", ""));
+
+      await parar(true);
+      await enviar();
+      await expect(grupo(page, "Hoje").getByRole("textbox")).toBeFocused();
+      recusar();
+      await expect(page.locator("[data-primeira] input")).toBeFocused();
+      await parar(false);
+      await terminarNome(page, nomes);
+    });
+  }
+
+  /**
+   * Na gaveta aberta, o nome está a caminho da API quando a pergunta leva a conversa para "Hoje", e ele é
+   * recusado. A lista relida em seguida a devolve para "Ontem", em outra linha, e daí em diante nada mais
+   * muda. Devolve quem disse a falha até esse ponto.
+   */
+  async function recusarNaGaveta(page: Page): Promise<string[]> {
+    const abrirMenu = () => page.getByRole("button", { name: "Abrir menu" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await entrar(page);
+    await abrirMenu();
+    const { enviar } = await comPerguntaEscrita(page);
+    const { recusar } = await recusarNomes(page);
+    const ditaPor = await quemDiz(page, FALHOU);
+    await abrirMenu();
+    await escreverNome(page);
+    await page.keyboard.press("Enter");
+    await expect(campo(page)).toHaveAttribute("readonly");
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("textbox")).toBeFocused();
+    await expect(campo(page)).toHaveCount(1);
+    recusar();
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toBeFocused();
+    await expect(campo(page)).toHaveCount(1);
+    return ditaPor();
+  }
+
+  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, e a região de avisos não a diz também", async ({
+    page,
+  }) => {
+    const ditaPor = await recusarNaGaveta(page);
+    await expect(campo(page)).toHaveValue("Ranking dos casos");
+    await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
+    await expect(page.getByRole("dialog", { name: "Menu" }).getByText(FALHOU)).toBeVisible();
+    expect(ditaPor).not.toContain("status");
+  });
+
+  // Falta na #63: a linha que entra em "Ontem" traz outro alerta, e a mesma falha é dita duas vezes.
+  // https://github.com/CesarA22/IRPF-AI/issues/63#issuecomment-8078120954
+  test.fixme("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
+    page,
+  }) => {
+    expect(await recusarNaGaveta(page)).toHaveLength(1);
+  });
+
+  test("com o menu aberto, ele fecha, e o foco vai para o botão de opções dela", async ({ page }) => {
+    await entrar(page);
+    const { enviar, recusar } = await comPerguntaEscrita(page);
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("link", { name: DE_ONTEM })).toBeVisible();
+    await expect(opcoes(page)).toHaveCount(1);
+    await opcoes(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
+
+    recusar();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    const deLa = grupo(page, "Ontem").getByRole("button", { name: `Opções de ${DE_ONTEM}` });
+    await expect(deLa).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
   });
 });
 
@@ -218,14 +423,8 @@ test.describe("no celular", () => {
 
   test("a falha que chega com o menu fechado deixa sinal, e o texto espera a pessoa", async ({ page }) => {
     await entrar(page);
-    const nomes = gravados(page);
-    const falhar = Promise.withResolvers<void>();
-    let fora = true;
-    await page.route("**/api/v1/conversas/*", async (rota) => {
-      if (rota.request().method() !== "PATCH" || !fora) return rota.continue();
-      await falhar.promise;
-      await rota.fulfill({ status: 503, json: { error: { code: "indisponivel", message: "x" } } });
-    });
+    const { nomes, recusar, voltar } = await recusarNomes(page);
+    const ditaPor = await quemDiz(page, FALHOU);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
@@ -235,20 +434,63 @@ test.describe("no celular", () => {
     await expect(gaveta).toBeHidden();
     await expect(page.getByRole("button", { name: "Abrir menu", exact: true })).toBeVisible();
 
-    falhar.resolve();
+    recusar();
     const comSinal = page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" });
     await expect(comSinal).toBeVisible();
+    await expect.poll(ditaPor).toEqual(["status"]);
     expect(await violacoes(page)).toEqual([]);
     await comSinal.tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(gaveta.getByRole("alert")).toHaveText("Não foi possível confirmar o novo nome.");
+    await expect(gaveta.getByRole("alert")).toHaveText(FALHOU);
     expect(await violacoes(page)).toEqual([]);
     expect(nomes).toHaveLength(1);
 
-    fora = false;
+    voltar();
     await gaveta.getByRole("button", { name: "Tentar de novo" }).tap();
     await expect(gaveta.getByRole("link", { name: "Ativos por titular" })).toBeVisible();
     await expect(comSinal).toHaveCount(0);
     expect(nomes).toHaveLength(2);
+  });
+
+  test("a falha que chega com o menu ainda fechando é dita uma vez, na página inteira", async ({ page }) => {
+    // Quem recusa o nome é a própria página, no instante em que o menu começa a fechar.
+    await page.addInitScript(() => {
+      const buscar = window.fetch.bind(window);
+      window.fetch = async (pedido, opcoes) => {
+        if (opcoes?.method !== "PATCH") return buscar(pedido, opcoes);
+        await new Promise<void>((resolver) => {
+          new MutationObserver((_, observador) => {
+            if (document.querySelector('[role="dialog"][data-state="closed"]') === null) return;
+            observador.disconnect();
+            resolver();
+          }).observe(document, { subtree: true, attributeFilter: ["data-state"] });
+        });
+        return Response.json({ error: { code: "indisponivel", message: "x" } }, { status: 503 });
+      };
+    });
+    await entrar(page);
+    const ditaPor = await quemDiz(page, FALHOU);
+    /** O texto sob o campo entrou no menu que estava fechando. */
+    const entrouNaSaida = await page.evaluateHandle(() => {
+      const visto = { valor: false };
+      new MutationObserver(() => {
+        visto.valor ||= document.querySelector('[data-state="closed"] nav [role="alert"]') !== null;
+      }).observe(document.body, { childList: true, subtree: true });
+      return visto;
+    });
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    await abrirCampo(page);
+    await page.keyboard.type("Ativos por titular");
+    await page.getByRole("link", { name: "Cálculo do imposto devido" }).tap();
+    const menu = page.getByRole("dialog", { name: "Menu" });
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" })).toBeVisible();
+    expect(await entrouNaSaida.jsonValue()).toEqual({ valor: true });
+    // Durante a saída e depois dela.
+    expect(await ditaPor()).toEqual(["status"]);
+
+    await page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" }).tap();
+    await expect(campo(page)).toHaveValue("Ativos por titular");
+    await expect(menu.getByRole("alert")).toHaveText(FALHOU);
   });
 });
