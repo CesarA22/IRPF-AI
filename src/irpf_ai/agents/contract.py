@@ -294,7 +294,9 @@ class AnswerResult(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
     route: list[Route] = Field(default_factory=list)  # mais de uma quando rodam em paralelo
     usage: UsageSummary = Field(default_factory=UsageSummary)  # inclui o custo total derivado
-    usage_calls: list[CallUsage] = Field(default_factory=list)  # por chamada (#202)
+    # Por chamada (#202). None: não registrado (turno anterior ao #215). Lista vazia é medida:
+    # nenhuma chamada (acerto de cache ou resposta sem LLM).
+    usage_calls: list[CallUsage] | None = None
     latency_ms: dict[str, NonNegative] = Field(default_factory=dict)  # por etapa
     prompt_versions: dict[str, str] = Field(default_factory=dict)  # id do prompt -> versão
     versao_carga: str | None = None

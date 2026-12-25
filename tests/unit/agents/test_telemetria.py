@@ -209,3 +209,43 @@ def test_omissao_antiga_nao_vira_ausencia_de_omissao(
     assert t.prosa.omitida == esperado
     for trecho in ("LLMQuotaError", "desconhece", "retentativa"):
         assert trecho not in _texto(t)  # só o código sai, nunca o texto do passo
+
+
+# ---------------------------------------- não registrado não parece medida (Forja, #202)
+
+
+def _medidas(t: telemetria.TelemetriaTurno) -> tuple[object, ...]:
+    return (t.chamadas, t.custo_usd, t.prosa.tentativas, t.erros_provedor)
+
+
+def test_turno_sem_registro_de_chamadas_sai_none_e_nao_zero() -> None:
+    from irpf_ai.agents.contract import AnswerResult
+
+    antigo = AnswerResult.model_validate(  # como foi gravado antes do #215: sem `usage_calls`
+        {"answer": "x", "confidence": 0.0, "agent_version": "t", "abstained": True,
+         "abstention_reason": "consulta_vazia"}
+    )  # fmt: skip
+    assert _medidas(telemetria.telemetria_do_turno(antigo)) == (None, None, None, None)
+    medido = antigo.model_copy(update={"usage_calls": []})  # nenhuma chamada: zero é medida
+    assert _medidas(telemetria.telemetria_do_turno(medido)) == ((), 0.0, 0, ())
+
+
+async def test_agente_sempre_registra_as_chamadas(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Abstenção antes do LLM registra que não houve chamada. Abstenção depois de uma chamada
+    paga (a última guarda contra CPF) não perde o custo dela."""
+    sem_llm = resultado(await rodar(_agente(settings, FakeLLMGateway({})),
+                                    requisicao("Qual a cor do céu?")))  # fmt: skip
+    assert sem_llm.abstained
+    assert _medidas(telemetria.telemetria_do_turno(sem_llm)) == ((), 0.0, 0, ())
+
+    fake = FakeLLMGateway(
+        {"agente.explicacao": ExplicacaoGerada(afirmacoes=[], abstencao="não dá")}
+    )
+    guardas = iter([False, False, True])  # os fatos, a prosa e a última, antes de emitir
+    monkeypatch.setattr(agent, "_tem_cpf", lambda *_: next(guardas))
+    pago = resultado(await rodar(_agente(settings, fake), requisicao()))
+    assert pago.abstention_reason == "entrada_com_pii"
+    assert [c.prompt_id for c in pago.usage_calls or []] == ["agente.explicacao"]
+    assert pago.usage.calls == 1

@@ -32,6 +32,7 @@ class StubAnswerAgent:
             result=AnswerResult(
                 answer=STUB_ANSWER,
                 confidence=0.0,
+                usage_calls=[],
                 agent_version=STUB_VERSION,
                 abstained=True,
                 abstention_reason="sem_contexto",

@@ -8,6 +8,8 @@ deste modelo). Nada aqui guarda texto livre:
 - motivo da abstenção, omissão da prosa e erro das chamadas são conjuntos FECHADOS (`Literal`);
   o que o código não reconhece vira `outro`/`erro_desconhecido`, nunca o texto original;
 - dos erros do provedor, só o NOME da classe, de uma lista fechada;
+- o que não foi registrado é None, nunca zero nem lista vazia: turno anterior ao #215 não tem
+  `usage_calls`, e zero pareceria medida (pedido do Forja no #202);
 - das citações, só contagens por rótulo e por status, e as refs NORMATIVAS do Grafo 1
   (Dispositivo, Verificacao, TipoDocumento...: ids da ontologia, sem PII). Refs do Grafo 2
   (dossiês, documentos, itens) só entram nas contagens.
@@ -102,7 +104,8 @@ class ProsaTelemetria(_Modelo):
     julgadas: int
     aprovadas_juiz: int
     ficaram: int  # afirmações do LLM na resposta (no acerto de cache, as da resposta guardada)
-    tentativas: int  # chamadas de geração DESTE turno (0 no acerto de cache)
+    # Chamadas de geração DESTE turno (0 no acerto de cache; None: não registradas).
+    tentativas: int | None
     omitida: OmissaoProsa | None
 
 
@@ -122,11 +125,12 @@ class TelemetriaTurno(_Modelo):
     motivo_abstencao: AbstentionReason | None
     confianca: float
     latencia_ms: dict[str, float]
-    chamadas: tuple[ChamadaTelemetria, ...]
-    custo_usd: float | None  # derivado das chamadas; None se alguma não tem preço
+    chamadas: tuple[ChamadaTelemetria, ...] | None  # None: não registradas
+    # Derivado das chamadas; None se não foram registradas ou se alguma não tem preço.
+    custo_usd: float | None
     citacoes: CitacoesTelemetria
     prosa: ProsaTelemetria
-    erros_provedor: tuple[ErroLLM, ...]
+    erros_provedor: tuple[ErroLLM, ...] | None  # None: chamadas não registradas
 
 
 def erro_fechado(nome: str | None) -> ErroLLM | None:
@@ -175,8 +179,9 @@ def _prosa(result: AnswerResult) -> ProsaTelemetria:
     camada_1 = [] if hit else [p for p in passos if p.regra == "prosa_valores_e_citacoes"]
     juiz = [] if hit else [p for p in passos if p.regra == "juiz"]
     # Uma tentativa = uma chamada de geração paga (não os retries HTTP, que são `attempts`).
-    tentativas = sum(1 for c in result.usage_calls
-                     if c.prompt_id == PROMPT_DA_GERACAO and not c.cached)  # fmt: skip
+    tentativas = None if result.usage_calls is None else sum(
+        1 for c in result.usage_calls if c.prompt_id == PROMPT_DA_GERACAO and not c.cached
+    )  # fmt: skip
     return ProsaTelemetria(
         geradas=len(camada_1),
         aprovadas_camada_1=sum(1 for p in camada_1 if p.ok),
@@ -205,10 +210,16 @@ def _citacoes(result: AnswerResult) -> CitacoesTelemetria:
     )
 
 
+def _custo(chamadas: tuple[ChamadaTelemetria, ...]) -> float | None:
+    custos = [c.custo_usd for c in chamadas]
+    return None if None in custos else round(sum(c or 0.0 for c in custos), 8)
+
+
 def telemetria_do_turno(result: AnswerResult) -> TelemetriaTurno:
     """Os campos do agente para a telemetria do turno, sem nenhum texto livre."""
-    chamadas = tuple(_chamada(c) for c in result.usage_calls)
-    custos = [c.custo_usd for c in chamadas]
+    chamadas = None
+    if result.usage_calls is not None:
+        chamadas = tuple(_chamada(c) for c in result.usage_calls)
     return TelemetriaTurno(
         versao=VERSAO,
         agent_version=result.agent_version,
@@ -223,10 +234,12 @@ def telemetria_do_turno(result: AnswerResult) -> TelemetriaTurno:
         confianca=result.confidence,
         latencia_ms={k: float(v) for k, v in sorted(result.latency_ms.items())},
         chamadas=chamadas,
-        custo_usd=None if None in custos else round(sum(c or 0.0 for c in custos), 8),
+        custo_usd=None if chamadas is None else _custo(chamadas),
         citacoes=_citacoes(result),
         prosa=_prosa(result),
-        erros_provedor=tuple(c.erro for c in chamadas if c.erro is not None),
+        erros_provedor=None
+        if chamadas is None
+        else tuple(c.erro for c in chamadas if c.erro is not None),
     )
 
 
