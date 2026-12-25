@@ -50,9 +50,10 @@ os ids não mudam o resultado.
 **Um achado, no ``Dossie``** ("acima" é estrito):
 
 - a soma dos fatos certos passa do limite: ``pendente`` quando ela tem renda que nenhum documento
-  do ano pode comprovar (``_falta``; cobrado só o tipo aprovado), senão ``sinalizado``
-  (atenção humana, não pendência; ADR 0014). O texto diz quanto tem fonte proposta e que o
-  limite já passa sem isso;
+  do ano pode comprovar (``_falta``), senão ``sinalizado`` (atenção humana, não pendência; ADR
+  0014). Cada documento vale para uma linha declarada sem documento, e a diferença de valor
+  entre os dois é divergência, não falta. Só se cobra o tipo aprovado. O texto diz quanto tem
+  fonte proposta e que o limite já passa sem isso;
 - só passa com os de fonte proposta: o mesmo achado, com os vínculos propostos, e o motor o
   deixa nos sinalizados até o consultor aprovar;
 - só passa com o que está em dúvida: ``inconclusivo``.
@@ -372,20 +373,44 @@ def _por_dono(fatos: Iterable[_Fato]) -> dict[_Dono, Decimal]:
 
 
 def _conciliados(fatos: Iterable[_Fato], ctx: _Contexto) -> list[_Fato]:
-    """Para a cobrança, a linha sem documento vale no máximo o que diz o documento da mesma empresa
-    e da mesma data (ou do total do ano) de valor mais próximo, um para cada linha: entre os dois,
-    a diferença é divergência, e não falta de documento."""
-    fatos = list(fatos)
-    linhas = [f for f in fatos if not ctx.do_ano(f)]
-    prontos = [f for f in fatos if ctx.do_ano(f)]
-    for cnpj, quando, valor in sorted(
-        {(f.cnpj, f.quando or "", f.valor) for f in prontos if f.cnpj}
-    ):
-        if pares := [f for f in linhas if (f.cnpj, f.quando or "") == (cnpj, quando)]:
-            par = min(pares, key=lambda f: (abs(f.valor - valor), f.valor))
-            linhas.remove(par)
-            prontos.append(replace(par, valor=min(par.valor, valor)))
-    return [*prontos, *linhas]
+    """Para a cobrança, cada documento do ano vale para uma linha sem documento, a de valor mais
+    próximo: da mesma data (ou do total do ano) e da mesma empresa, ou de qualquer uma se um dos
+    dois não traz o CNPJ. A linha fica no máximo com o valor dele: a diferença é divergência, e
+    não falta de documento. A segunda via (mesma fonte, data e valor) só vale para outra linha
+    igual."""
+    linhas: dict[int, _Fato] = {}
+    documentos: dict[int, _Fato] = {}
+    vias: set[int] = set()
+    vistos: set[tuple[object, ...]] = set()
+    for n, f in enumerate(fatos):
+        if not ctx.do_ano(f):
+            linhas[n] = f
+            continue
+        documentos[n] = f
+        if (chave := (f.fonte, f.quando, f.valor)) in vistos and f.fonte is not None:
+            vias.add(n)
+        vistos.add(chave)
+    pares = sorted(
+        (
+            # primeiro a empresa conhecida dos dois lados; a linha sem CNPJ fica com o que sobrar
+            2 if linha.cnpj is None else int(doc.cnpj is None),
+            abs(linha.valor - doc.valor),
+            d in vias,
+            *(linha.valor, linha.cnpj or "", doc.valor, doc.cnpj or ""),  # nunca pela ordem dos ids
+            *(n, d),
+        )
+        for n, linha in linhas.items()
+        for d, doc in documentos.items()
+        if linha.quando == doc.quando
+        and (linha.cnpj == doc.cnpj or None in (linha.cnpj, doc.cnpj))
+        and (linha.valor == doc.valor or d not in vias)
+    )
+    saida = []
+    for *_, n, d in pares:
+        if n in linhas and d in documentos:
+            linha, doc = linhas.pop(n), documentos.pop(d)
+            saida += [doc, replace(linha, valor=min(linha.valor, doc.valor))]
+    return [*saida, *linhas.values(), *(f for d, f in documentos.items() if d not in vias)]
 
 
 def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
@@ -395,10 +420,9 @@ def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
     empresas = _grupos(fatos, lambda f: f.cnpj)
     sem_cnpj = _total(f for f in empresas.pop(None, []) if ctx.do_ano(f))
     comprovam = {
-        # a segunda via (mesma data e mesmo valor) comprova uma vez; o total do ano, os datados
-        cnpj: max(
-            _soma({f.valor for f in fs if ctx.do_ano(f) and f.quando is None}),
-            _soma(v for _, v in {(f.quando, f.valor) for f in fs if ctx.do_ano(f) and f.quando}),
+        cnpj: max(  # o total do ano já inclui os pagamentos datados
+            _total(f for f in fs if ctx.do_ano(f) and f.quando is None),
+            _total(f for f in fs if ctx.do_ano(f) and f.quando),
         )
         for cnpj, fs in empresas.items()
     }
