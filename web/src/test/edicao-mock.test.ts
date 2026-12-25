@@ -77,6 +77,7 @@ describe("o mock de renomear e arquivar segue a API (#59)", () => {
   it.each([
     ["GET", ""],
     ["PATCH", ""],
+    ["DELETE", ""],
     ["POST", "/compartilhar"],
     ["DELETE", "/compartilhar"],
   ])("id fora do formato é 422, e não 404: %s %s", async (method, resto) => {

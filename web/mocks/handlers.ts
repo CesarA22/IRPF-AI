@@ -363,7 +363,7 @@ export function criarHandlers({
 
     // Excluir tira a conversa da lista e o link dela do ar. O id não volta a servir para outra.
     http.delete("*/v1/conversas/:id", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
