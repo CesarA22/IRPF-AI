@@ -36,16 +36,21 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
       <p className="max-w-[85%] rounded-lg bg-raised px-4 py-2.5 text-md break-words whitespace-pre-wrap text-fg">
         {textoLegivel(mensagem.conteudo)}
       </p>
-      {semResposta ? (
-        <div className="flex max-w-[85%] flex-col items-end gap-2">
+      {/* A região do aviso já espera a resposta, vazia: o leitor de tela anuncia o que entra nela. */}
+      {mensagem.estado === "respondida" ? null : (
+        <div className={semResposta ? "flex max-w-[85%] flex-col items-end gap-2" : "sr-only"}>
           <p
             role="status"
             className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}
           >
-            {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
-            {mensagem.estado === "erro"
-              ? mensagemDoErro(mensagem.erro_codigo)
-              : mensagemDaInterrupcao(motivo)}
+            {semResposta ? (
+              <>
+                {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
+                {mensagem.estado === "erro"
+                  ? mensagemDoErro(mensagem.erro_codigo)
+                  : mensagemDaInterrupcao(motivo)}
+              </>
+            ) : null}
           </p>
           {aoTentarDeNovo ? (
             <Botao tamanho="sm" onClick={aoTentarDeNovo}>
@@ -53,7 +58,7 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
             </Botao>
           ) : null}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }

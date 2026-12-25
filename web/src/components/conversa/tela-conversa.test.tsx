@@ -202,9 +202,26 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
     }, COM_FOLGA);
 
     await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
-    expect(andamento()).toBeEmptyDOMElement();
     // A pergunta aparece uma vez só.
     expect(screen.getAllByText(SEGUNDA)).toHaveLength(1);
+  });
+
+  it("diz ao leitor de tela que cada resposta chegou, fora da vista", async () => {
+    const soltar = await aberta();
+    soltar();
+    await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    expect(andamento()).toHaveTextContent(/^Resposta recebida\.$/);
+    expect(andamento()).toHaveClass("sr-only");
+
+    // O aviso sai com a pergunta seguinte: só assim ele é lido de novo quando a resposta dela chega.
+    const soltarDeNovo = segurarOChat();
+    await teclado.type(campo(), "E os imóveis?{Enter}");
+    expect(andamento()).toHaveTextContent(/^Enviando a pergunta$/);
+    expect(andamento()).not.toHaveClass("sr-only");
+    soltarDeNovo();
+    await waitFor(() => expect(respostas()).toHaveLength(3), COM_FOLGA);
+    expect(andamento()).toHaveTextContent(/^Resposta recebida\.$/);
   });
 
   it("pergunta com CPF: aparece com [CPF] na hora, e a releitura não muda nada na tela", async () => {

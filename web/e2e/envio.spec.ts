@@ -47,7 +47,7 @@ test.describe("envio da pergunta", () => {
     let soltar = await segurarOChat(page);
     await campo.fill(PRIMEIRA);
     await campo.press("Enter");
-    await expect(andamento).not.toBeEmpty();
+    await expect(andamento).toHaveText("Enviando a pergunta");
     await soltar();
 
     // A conversa nasce com endereço próprio, com a pergunta nela.
@@ -58,7 +58,7 @@ test.describe("envio da pergunta", () => {
     await expect(campo).toHaveValue("");
 
     await expect(respostas).toHaveCount(1);
-    await expect(andamento).toBeEmpty();
+    await expect(andamento).toHaveText("Resposta recebida.");
     // A conversa nova entra na barra lateral, marcada como a atual.
     const lista = page.getByRole("navigation", { name: "Conversas" });
     await expect(lista.locator('a[aria-current="page"]')).toHaveAttribute(
@@ -75,11 +75,11 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(SEGUNDA)).toBeVisible();
     // Enquanto a resposta não chega, o botão é o de parar, e a conversa mostra o andamento.
     await expect(page.getByRole("button", { name: "Parar resposta" })).toBeVisible();
-    await expect(andamento).not.toBeEmpty();
+    await expect(andamento).toHaveText("Enviando a pergunta");
     await expect(respostas).toHaveCount(1);
     await soltar();
     await expect(respostas).toHaveCount(2);
-    await expect(andamento).toBeEmpty();
+    await expect(andamento).toHaveText("Resposta recebida.");
     // O botão volta a ser o de enviar, desabilitado, e o foco de quem clicou nele vai para o campo.
     await expect(enviar).toBeDisabled();
     await expect(campo).toBeFocused();
@@ -89,6 +89,8 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(PRIMEIRA)).toBeVisible();
     await expect(conversa.getByText(SEGUNDA)).toBeVisible();
     await expect(respostas).toHaveCount(2);
+    // Nada chegou agora: não há o que anunciar.
+    await expect(andamento).toBeEmpty();
   });
 
   test("parar interrompe o envio e a resposta, e tentar de novo responde no mesmo lugar", async ({
@@ -157,6 +159,8 @@ test.describe("envio da pergunta", () => {
     await campo.press("Enter");
     await expect(parar).toBeVisible();
     await expect.poll(() => envios).toBe(5);
+    // O andamento e a região vazia que espera o aviso: as duas já na árvore de acessibilidade.
+    await expect(conversa.getByRole("status")).toHaveCount(2);
     await campo.fill(RASCUNHO);
     // Clique duplo: o primeiro para, e o segundo cai no botão já como enviar, com texto no campo.
     await parar.dblclick();

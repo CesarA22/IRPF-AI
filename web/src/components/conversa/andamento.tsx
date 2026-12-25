@@ -14,14 +14,22 @@ function Pontos() {
   );
 }
 
+interface Props {
+  turno: Turno | null;
+  /** A resposta da pergunta que esta tela acompanha já chegou. */
+  respondida?: boolean;
+  className?: string;
+}
+
 /**
  * O que a API está fazendo enquanto a resposta não chega. Só a etapa, nunca o texto: o ADR 0002
- * retém a resposta até a verificação terminar.
+ * retém a resposta até a verificação terminar. Quando ela chega, quem vê a tela a vê; o leitor de
+ * tela fica sabendo por aqui.
  *
  * A região de status existe desde o começo, vazia e fora da vista, para o leitor de tela anunciar
  * cada etapa: uma região criada já com o texto nem sempre é anunciada.
  */
-export function Andamento({ turno, className }: { turno: Turno | null; className?: string }) {
+export function Andamento({ turno, respondida = false, className }: Props) {
   const ativo = turno !== null && emAndamento(turno);
   return (
     <p
@@ -34,6 +42,8 @@ export function Andamento({ turno, className }: { turno: Turno | null; className
           <Pontos />
           {rotuloDoAndamento(turno)}
         </>
+      ) : respondida ? (
+        "Resposta recebida."
       ) : null}
     </p>
   );

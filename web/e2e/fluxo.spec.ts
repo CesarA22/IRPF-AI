@@ -108,10 +108,12 @@ test.describe("sessão", () => {
   test("login: recusa credencial errada, entra com a certa e sai", async ({ page }) => {
     await fixarRelogio(page);
     await page.goto("/login");
+    const aviso = page.locator("form").getByRole("alert");
+    await expect(aviso).toBeEmpty(); // na árvore de acessibilidade desde o começo
     await page.getByLabel("Usuário").fill(USUARIO_MOCK);
     await page.getByLabel("Senha").fill("errada");
     await page.getByRole("button", { name: "Entrar" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Usuário ou senha incorretos." })).toBeVisible();
+    await expect(aviso).toHaveText("Usuário ou senha incorretos.");
     expect(await violacoes(page)).toEqual([]);
 
     await page.getByLabel("Senha").fill(SENHA_MOCK);

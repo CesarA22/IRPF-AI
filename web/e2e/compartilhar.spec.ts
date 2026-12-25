@@ -100,6 +100,9 @@ test.describe("diálogo de compartilhar", () => {
     await page.keyboard.press("Enter");
     const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
     await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeFocused();
+    // A região do aviso já está na árvore de acessibilidade, vazia: com `display: none` ela só
+    // entraria junto com o texto, e o leitor de tela poderia não anunciar. O jsdom não vê isso.
+    await expect(dialogo.getByRole("status")).toBeEmpty();
     expect(await violacoes(page)).toEqual([]);
     // Um cartão no centro, e não uma faixa de ponta a ponta.
     const caixa = (await dialogo.boundingBox())!;

@@ -180,6 +180,19 @@ describe("MensagemDoUsuario", () => {
     expect(screen.getByRole("status")).not.toHaveTextContent("erro_interno");
   });
 
+  it.each([
+    ["erro", { estado: "erro", erro_codigo: "llm_indisponivel" }, /O serviço de IA está indisponível/],
+    ["interrupção", { estado: "interrompida" }, "A resposta foi interrompida antes de terminar."],
+  ] as const)("%s: o motivo entra numa região que já esperava vazia", (_, fim, motivo) => {
+    const { rerender } = renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "pendente" })} />);
+    const regiao = screen.getByRole("status");
+    expect(regiao).toBeEmptyDOMElement();
+
+    rerender(<MensagemDoUsuario mensagem={pergunta(fim)} />);
+    expect(screen.getByRole("status")).toBe(regiao);
+    expect(regiao).toHaveTextContent(motivo);
+  });
+
   it("avisa quando a resposta foi interrompida", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "interrompida" })} />);
     expect(screen.getByRole("status")).toHaveTextContent("A resposta foi interrompida antes de terminar.");

@@ -91,8 +91,11 @@ export function TelaNovaConversa() {
               aviso={
                 <>
                   <Andamento turno={turno} className="text-xs" />
-                  {enviando ? null : falha ? (
-                    <p role={parou ? "status" : "alert"} className={parou ? undefined : "text-danger"}>
+                  <p role="status" className="empty:sr-only">
+                    {parou ? falha : null}
+                  </p>
+                  {enviando || parou ? null : falha ? (
+                    <p role="alert" className="text-danger">
                       {falha}
                     </p>
                   ) : (

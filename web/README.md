@@ -235,7 +235,8 @@ e2e/                   Playwright: fluxos e capturas
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
       a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
       a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
-      escrever a pergunta seguinte, que só sai quando a resposta chega.
+      escrever a pergunta seguinte, que só sai quando a resposta chega. O leitor de tela ouve cada
+      etapa e, no fim, "Resposta recebida." ou o motivo da falha.
     - **Parar.** Com uma resposta em andamento, o botão de enviar vira o de parar, e `Esc` no campo
       faz o mesmo. Na conversa, a pergunta fica com o aviso "Você interrompeu esta resposta." (sem
       cor de erro: foi uma escolha) e com **Tentar de novo**, que repete o mesmo turno no mesmo

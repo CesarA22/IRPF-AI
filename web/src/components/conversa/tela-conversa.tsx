@@ -246,7 +246,7 @@ export function TelaConversa({ id, inicial }: Props) {
                 </div>
               );
             })}
-            <Andamento turno={turno} />
+            <Andamento turno={turno} respondida={respondido} />
           </div>
         </main>
 

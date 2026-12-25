@@ -143,6 +143,7 @@ describe("TelaNovaConversa", () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
     noShell(<TelaNovaConversa />);
+    const regioes = screen.getAllByRole("status");
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
 
@@ -151,7 +152,8 @@ describe("TelaNovaConversa", () => {
       undefined,
       COM_FOLGA,
     );
-    expect(aviso).toHaveRole("status");
+    // Numa região que já estava na tela, vazia.
+    expect(regioes).toContain(aviso);
     expect(aviso).not.toHaveClass("text-danger");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(campo()).toHaveValue(PERGUNTA);
