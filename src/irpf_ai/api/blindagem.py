@@ -355,8 +355,10 @@ Leitura = tuple[str, Origem]  # o texto lido e, para cada caractere, a faixa de 
 # prefixo mais longo): a mesma expressão da biblioteca padrão.
 _REFERENCIA = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
 _PERCENT = re.compile(r"(?:%[0-9a-fA-F]{2})+")
-# Acima disto, as leituras não estabilizaram: o trecho sai oculto (rodada dirigida do #210).
-LIMITE_DE_LEITURAS = 256
+# Acima disto, as leituras não estabilizaram: o trecho sai oculto (rodada dirigida do #210). O
+# conteúdo real pede poucas (no máximo 8 nas fixtures comuns); o teto corta o custo do texto
+# patológico (o ponto codificado em milhares de camadas).
+LIMITE_DE_LEITURAS = 64
 LIMITE_DE_VOLTAS = 8
 OMITIDO = "[omitido]"
 
@@ -608,6 +610,7 @@ class _Bloco:
     escrito: str = ""  # "1. " escrito no fonte para o mesmo item
     listas: tuple[int, ...] = ()  # as listas numeradas (índice do token) que deram o número
     tabela: int | None = None  # a tabela da célula (índice do token table_open)
+    setext: bool = False  # título sublinhado ("===" ou "---" na linha de baixo)
 
 
 def _visivel(inline: Token) -> tuple[str, list[str]]:
@@ -690,6 +693,7 @@ def _blocos(tokens: list[Token], linhas: list[str]) -> Iterator[_Bloco]:
                     "paragrafo" if aberto.type == "paragraph_open" else "titulo",
                     (mapa[0], mapa[1]), visivel, fonte(mapa), atributos,
                     renderizado=renderizado, escrito=escrito, listas=de_quem,
+                    setext=aberto.type == "heading_open" and aberto.markup in ("=", "-"),
                 )  # fmt: skip
             elif aberto.type in ("th_open", "td_open"):
                 linha = token.map[0]
@@ -721,6 +725,19 @@ def _sem_numeracao(linhas: list[str], tokens: list[Token], lista: int) -> None:
             if m := _MARCADOR_NUMERADO.match(linhas[j]):
                 largura = min(len(m.group(2)) - 1, 3)
                 linhas[j] = m.group(1) + "-" + " " * largura + linhas[j][m.end() :]
+
+
+_NOME = "[nome]"
+
+
+def _prefixo_da_linha(linha: str, bloco: _Bloco) -> str:
+    """O começo estrutural da linha do bloco: ">" de citação, recuo, marcadores de lista (com o
+    número escrito) e, no título, as cerquilhas."""
+    m = _MARCADORES.match(linha)
+    if m is None:
+        return ""
+    cerquilhas = (m.group(3) or "") if bloco.tipo == "titulo" and not bloco.setext else ""
+    return m.group(1) + m.group(2) + cerquilhas
 
 
 def _linhas(texto: str) -> list[str]:
@@ -775,28 +792,46 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     linhas = _linhas(texto)
 
     def proibido(trecho: str) -> bool:  # em todas as leituras; sem estabilizar, é proibido
+        return rotulos(trecho) != set()
+
+    def rotulos(trecho: str) -> set[str] | None:
+        """Os rótulos achados em todas as leituras (None: não estabilizou)."""
         try:
-            return bool(faixas_em_todas_as_leituras(trecho, faixas))
+            return {rotulo for _, _, rotulo in faixas_em_todas_as_leituras(trecho, faixas)}
         except SemConvergencia:
-            return True
+            return None
 
     def plano(trecho: str) -> str:
         return _plano(trecho, faixas)
 
     blocos = list(_blocos(tokens, linhas))
     marcados: list[tuple[_Bloco, str]] = []  # (bloco, texto plano gerado de novo)
+    com_estrutura: list[tuple[_Bloco, str]] = []  # (bloco só com nome, o texto plano dele)
     tabelas_marcadas: set[int] = set()
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
+    celulas_trocadas: dict[int, dict[int, str]] = {}  # linha da tabela -> posição -> texto
     for bloco in blocos:
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
-        marcado = (
-            proibido(bloco.renderizado + bloco.visivel)  # a vista (a)
-            or proibido(bloco.fonte)  # a vista (b), com o número escrito
-            or any(proibido(a) for a in bloco.atributos)
-        )
-        if not marcado:
+        vistas = [bloco.renderizado + bloco.visivel, bloco.fonte, *bloco.atributos]
+        achados = [rotulos(v) for v in vistas]  # as vistas (a) e (b) e os atributos
+        if all(a is not None and not a for a in achados):
+            continue
+        so_nome = all(a is not None for a in achados) and set().union(
+            *(a for a in achados if a is not None)
+        ) == {_NOME}
+        if so_nome and bloco.tipo in ("paragrafo", "titulo", "celula"):
+            # Só nome (o [nome] não compõe número, endereço nem cerca): a estrutura do bloco
+            # fica (marcador de lista, número, título, tabela), e o texto dele vira plano
+            # mascarado, sem formatação nem link (pedido do Maestro no #210).
+            if bloco.tipo == "celula":
+                linha = bloco.linhas[0]
+                posicao = len(celulas_da_linha[linha]) - 1
+                texto = escapar(plano(bloco.visivel)).replace("|", "\\|")
+                celulas_trocadas.setdefault(linha, {})[posicao] = texto
+            else:
+                com_estrutura.append((bloco, plano(bloco.visivel)))
             continue
         if bloco.tipo == "celula" and bloco.tabela is not None:
             tabelas_marcadas.add(bloco.tabela)
@@ -817,16 +852,13 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
                 gerado = plano(bloco.renderizado + gerado)
         marcados.append((bloco, gerado))
 
-    # A célula excedente de uma tabela legada (o parser a descarta, mas ela fica no JSON):
-    # proibida, a tabela é gerada de novo; inofensiva, a linha é refeita sem ela.
-    excedentes: dict[int, int] = {}
+    # A célula excedente de uma tabela legada: o parser a descarta, mas ela fica no JSON. A
+    # linha é refeita sem ela (e com as células trocadas no lugar).
+    linhas_refeitas: dict[int, int] = {}  # linha da tabela -> quantas células ficam
     for indice, celulas in celulas_da_linha.items():
         cruas = _celulas_cruas(linhas[indice])
-        if len(cruas) > len(celulas):
-            tabela = celulas[0].tabela
-            if tabela is not None and any(proibido(c) for c in cruas[len(celulas) :]):
-                tabelas_marcadas.add(tabela)
-            excedentes[indice] = len(celulas)
+        if len(cruas) > len(celulas) or indice in celulas_trocadas:
+            linhas_refeitas[indice] = len(celulas)
 
     base = list(linhas)
     for lista in listas_sem_numero:
@@ -847,15 +879,24 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
 
     for bloco, gerado in marcados:
         gerar(bloco.linhas[0], bloco.linhas[1], [gerado])
+    for bloco, gerado in com_estrutura:
+        inicio, fim = bloco.linhas
+        final = fim - 1 if bloco.setext else fim  # o sublinhado do título fica
+        novas[inicio] = _prefixo_da_linha(base[inicio], bloco) + escapar(gerado) + "\n"
+        for j in range(inicio + 1, final):
+            novas[j] = None
     for indice_tabela in tabelas_marcadas:
         mapa = tokens[indice_tabela].map
         if mapa is None:
             continue
         celulas = [b for b in blocos if b.tabela == indice_tabela]
         gerar(mapa[0], mapa[1], [plano(b.visivel) for b in celulas])
-    for indice, quantas in excedentes.items():
+    for indice, quantas in linhas_refeitas.items():
         if indice not in novas:
             cruas = _celulas_cruas(base[indice])[:quantas]
+            for posicao, texto in celulas_trocadas.get(indice, {}).items():
+                if posicao < len(cruas):
+                    cruas[posicao] = texto
             novas[indice] = _container(base[indice]) + "| " + " | ".join(cruas) + " |\n"
 
     cobertas = {j for b in blocos for j in range(*b.linhas)}

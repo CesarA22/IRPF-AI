@@ -641,8 +641,35 @@ def texto_do_sistema(
     # lido; o resto da máscara só vê o texto visível (do bloco ou do campo de texto plano).
 
     if markdown:
-        return por_bloco(saida, _faixas(ecos, so_ecos))
+        return _markdown_mascarado(saida, ecos, so_ecos=so_ecos)
     return _texto_plano_mascarado(saida, ecos, so_ecos=so_ecos)
+
+
+@lru_cache(maxsize=1024)
+def _markdown_mascarado(texto: str, ecos: _Ecos, *, so_ecos: bool) -> str:
+    """A resposta em markdown mascarada por bloco, em cache: a leitura seguinte do mesmo
+    retrato não refaz o trabalho (nem o do texto patológico que sai [omitido])."""
+    return por_bloco(texto, _faixas(ecos, so_ecos))
+
+
+_FORMATACAO = frozenset("*_~`")
+
+
+def _trechos_de_nome_sem_formatacao(
+    texto: str, ecos: _Ecos, *, so_ecos: bool
+) -> list[tuple[int, int]]:
+    """O nome partido pela formatação do markdown ("**Ful**ana"), achado sem ela e levado de
+    volta ao texto: no campo de texto plano, quem lê junta as partes. Só para nome; para número,
+    o asterisco continua separador ("1234567 ** 8901" fica)."""
+    if not any(c in _FORMATACAO for c in texto):
+        return []
+    posicoes = [i for i, c in enumerate(texto) if c not in _FORMATACAO]
+    limpo = "".join(texto[i] for i in posicoes)
+    return [
+        (posicoes[a], posicoes[b - 1] + 1)
+        for a, b in _trechos_de_nome(limpo, ecos, so_ecos=so_ecos)
+        if a < b
+    ]
 
 
 @lru_cache(maxsize=4096)
@@ -668,6 +695,7 @@ def _faixas_do_texto_plano(texto: str, ecos: _Ecos, so_ecos: bool) -> tuple[Faix
         if _numero_de_contato(m) != m.group(0)
     ])  # fmt: skip
     nomes = _trechos_de_nome(trilha.texto, ecos, so_ecos=so_ecos)
+    nomes += _trechos_de_nome_sem_formatacao(trilha.texto, ecos, so_ecos=so_ecos)
     trilha.trocar([(i, f, NOME) for i, f in nomes])
     trilha.trocar([(m.start(), m.end(), NOME) for m in _NOMES_SEGUIDOS.finditer(trilha.texto)])
     return tuple(trilha.faixas)
