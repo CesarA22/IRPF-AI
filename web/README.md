@@ -254,8 +254,14 @@ e2e/                   Playwright: fluxos e capturas
       conversa por `useChegada`. O aviso diz também qual turno a tela acompanha, para anunciar o
       desfecho, e vale só para a próxima tela que abrir, seja ela qual for. Quem desiste da ida e
       abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco.
-    - Erros com ação própria, a tela de sessão expirada e a apresentação dos tokens `<cpf:...>`
-      entram no PR seguinte da #62.
+    - **Fontes** (`painel-fontes.tsx`): cada uma tem o nome do nó como título e a chave estável
+      embaixo. Saldo, movimento e fato fiscal não têm nome: vale o que registram ("R$ 915.400,00",
+      "Doação efetuada"). As propriedades saem sempre na mesma ordem, e nada se repete.
+      `vocabulario.ts` tem os nomes em português e o que cada propriedade guarda (ADRs 0001 e
+      0003): só a de vocabulário é traduzida e só a de data muda de formato. O texto livre, como a
+      discriminação de um bem, sai como veio, com `[CPF]` no lugar do pseudônimo. Propriedade ou
+      termo que ele não conhece só perde os sublinhados: o que for novo na API pede uma entrada lá
+      quando isso não bastar.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
@@ -483,8 +489,8 @@ turnos pelo `turno_id` e aplica as mesmas recusas (404, 409 e 422). A conversa c
 aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também nestes pontos:
 
 - Cada CPF válido da pergunta vira `<cpf:...>` antes de ela ser comparada, guardada ou virar título
-  (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real. O título
-  definitivo sai sem o pseudônimo.
+  (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real. Os
+  títulos saem sem o pseudônimo.
 - O desfecho do turno é gravado antes do título definitivo e do evento final. Quem sai antes disso
   deixa o turno interrompido; quem sai depois encontra a resposta gravada.
 - O mock sabe que o cliente saiu em qualquer momento. Por HTTP, o fechamento da conexão cancela o

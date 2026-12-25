@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
+import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
@@ -231,7 +231,7 @@ test.describe("conversas", () => {
     await expect(page.getByRole("table")).toBeVisible();
     await expect(fontes(page)).toBeHidden();
 
-    await page.getByRole("button", { name: "Fonte 3: Tipo de item TI-IMOVEL" }).first().click();
+    await page.getByRole("button", { name: "Fonte 3: Tipo de item, Imóvel" }).first().click();
     await expect(fontes(page)).toBeVisible();
     const emFoco = fontes(page).locator('li[aria-current="true"]');
     await expect(emFoco).toHaveCount(1);
@@ -241,6 +241,29 @@ test.describe("conversas", () => {
 
     await fontes(page).getByRole("button", { name: "Fechar fontes" }).click();
     await expect(fontes(page)).toBeHidden();
+  });
+
+  test("o texto legal longo abre recortado, e recolher não perde a fonte de vista", async ({ page }) => {
+    // Numa janela baixa o texto inteiro não cabe no painel, como o de um dispositivo de 3 mil caracteres.
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await abrirConversa(page, ID_BASE_LEGAL);
+    await page.getByRole("button", { name: "Fonte 5: Dispositivo legal, Carnê-Leão" }).first().click();
+    const fonte = fontes(page).locator('li[aria-current="true"]');
+    const texto = fonte.getByText(/^Imposto pago no Carnê-Leão/);
+    const linhas = () =>
+      texto.evaluate((p) => Math.round(p.clientHeight / parseFloat(getComputedStyle(p).lineHeight)));
+    expect(await linhas()).toBe(6);
+
+    // A última também fica inteira: sem ela não sobraria lista abaixo, e a rolagem não teria para onde ir.
+    await fontes(page).getByRole("button", { name: "Ver o texto inteiro" }).last().click();
+    await fonte.getByRole("button", { name: "Ver o texto inteiro" }).click();
+    expect(await linhas()).toBeGreaterThan(20);
+    // As quebras de linha do texto da lei continuam lá.
+    expect((await texto.innerText()).split("\n").length).toBeGreaterThan(5);
+
+    await fonte.getByRole("button", { name: "Recolher o texto" }).click();
+    expect(await linhas()).toBe(6);
+    await expect(fonte.getByRole("heading", { name: "Carnê-Leão" })).toBeInViewport();
   });
 
   test("teclado: Ctrl+K busca pelo título, Esc fecha, Ctrl+Shift+O abre nova conversa", async ({ page }) => {

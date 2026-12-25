@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_ABSTENCAO, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
+import type { Citacao } from "@/lib/api/tipos";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
 import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/render";
@@ -87,7 +88,67 @@ describe("TelaConversa", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Fontes" }));
     const cripto = within(painel()).getByRole("heading", { name: "Criptoativo" }).closest("li")!;
     expect(within(cripto).getByText("proposto")).toBeInTheDocument();
-    expect(within(cripto).getByText("llm")).toBeInTheDocument();
+    expect(within(cripto).getByText("IA")).toBeInTheDocument();
+  });
+
+  describe("com citações hostis, na resposta e no painel aberto", () => {
+    const TOKEN = `<cpf:${"ab12".repeat(16)}>`;
+
+    /** A API devolve a conversa de exemplo com outras citações, todas na primeira afirmação. */
+    async function abrir(citacoes: Partial<Citacao>[]) {
+      const conversa = conversaDeExemplo(ID_DEMO, AGORA)!;
+      const todas = citacoes.map((c) => ({ status: null, origem: null, texto: null, props: {}, ...c }));
+      const mensagens = conversa.mensagens.map((m) => {
+        if (m.papel !== "assistant") return m;
+        const afirmacao = { ...m.afirmacoes[0]!, citacoes: todas.map((c) => c.ref) };
+        return { ...m, citacoes: todas, tabelas: [], afirmacoes: [afirmacao] };
+      });
+      servidor.use(http.get("*/v1/conversas/:id", () => HttpResponse.json({ ...conversa, mensagens })));
+      noShell(<TelaConversa id={ID_DEMO} />);
+      await userEvent.click(await screen.findByRole("button", { name: /^Fonte 1: / }));
+      return within(painel()).getAllByRole("listitem");
+    }
+
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+      "o nome `%s`, que todo objeto herda, é um texto como outro",
+      async (nome) => {
+        const props = JSON.parse(`{"${nome}": "${nome}", "situacao": "${nome}"}`) as Citacao["props"];
+        const [item, saldo, consulta, novo] = await abrir([
+          { ref: "ItemPatrimonial:I-1", label: "ItemPatrimonial", props: { ...props, identificador: nome } },
+          { ref: "Saldo:S-1", label: "Saldo", props: { valor: 1234.5, moeda: nome } },
+          { ref: "Consulta:1", label: "Consulta", props: { ferramenta: nome } },
+          { ref: `${nome}:N-1`, label: nome, props: { ...props, nome: "Nó novo" } },
+        ]);
+        expect(screen.getByRole("button", { name: `Fonte 1: Item patrimonial, ${nome}` })).toBeVisible();
+        expect(within(item!).getByRole("heading")).toHaveTextContent(nome);
+        expect(within(item!).getByText("situação").nextSibling).toHaveTextContent(
+          nome.replaceAll("_", " ").trim(),
+        );
+        expect(within(saldo!).getByRole("heading")).toHaveTextContent("1.234,50");
+        expect(within(saldo!).getByText("moeda").nextSibling).toHaveTextContent(nome);
+        expect(within(consulta!).getAllByText(nome).length).toBeGreaterThan(0);
+        expect(within(novo!).getAllByText(nome).length).toBeGreaterThan(0);
+        expect(within(novo!).getByRole("heading")).toHaveTextContent("Nó novo");
+      },
+    );
+
+    it("o pseudônimo de CPF não aparece em lugar nenhum, e cada marcador leva à fonte dele", async () => {
+      const fontes = await abrir([
+        { ref: "Consulta:1", label: "Consulta", props: { ferramenta: `itens de ${TOKEN}` } },
+        { ref: `PessoaJuridica:${TOKEN}`, label: "PessoaJuridica", props: { nome: `Firma de ${TOKEN}` } },
+        {
+          ref: `Documento:${TOKEN}`,
+          label: "Documento",
+          texto: `Titular ${TOKEN}`,
+          props: { versao: TOKEN },
+        },
+        { ref: "Novo:N-1", label: TOKEN, props: { [TOKEN]: TOKEN } },
+      ]);
+      expect(within(fontes[0]!).getAllByText("itens de [CPF]")).toHaveLength(2);
+      expect(document.body.innerHTML).not.toMatch(/cpf:|ab12/i);
+      await userEvent.click(screen.getByRole("button", { name: "Fonte 2: Pessoa jurídica, Firma de [CPF]" }));
+      expect(fontes[1]).toHaveAttribute("aria-current", "true");
+    });
   });
 
   it("mostra a pergunta que ficou sem resposta, sem botão de fontes", async () => {

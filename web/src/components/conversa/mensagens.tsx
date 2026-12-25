@@ -7,8 +7,15 @@ import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { cx } from "@/lib/cx";
+import { nomeDaFonte } from "./fonte";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
-import { MOTIVO_DA_ABSTENCAO, formatarConfianca, motivoSemResposta, nivelDeConfianca } from "./rotulos";
+import {
+  MOTIVO_DA_ABSTENCAO,
+  formatarConfianca,
+  motivoSemResposta,
+  nivelDeConfianca,
+  rotuloDoLabel,
+} from "./rotulos";
 import { TabelaDeDados } from "./tabela-de-dados";
 import { TextoComCodigos } from "./texto-com-codigos";
 
@@ -57,10 +64,12 @@ interface PropsDaResposta {
 
 export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta) {
   const posicoes = new Map(mensagem.citacoes.map((citacao, i) => [citacao.ref, i + 1]));
-  const labels = new Map(mensagem.citacoes.map((citacao) => [citacao.ref, citacao.label]));
+  const nomes = new Map(
+    mensagem.citacoes.map((c) => [c.ref, `${rotuloDoLabel(c.label)}, ${nomeDaFonte(c).titulo}`]),
+  );
   const indice: IndiceDeFontes = {
     numero: (ref) => posicoes.get(ref) ?? null,
-    label: (ref) => labels.get(ref) ?? "",
+    nome: (ref) => nomes.get(ref) ?? "",
   };
   const temProposto = mensagem.afirmacoes.some((a) => a.sinalizacoes.includes("proposto"));
 

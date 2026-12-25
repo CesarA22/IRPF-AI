@@ -1,7 +1,6 @@
 "use client";
 
 import { cx } from "@/lib/cx";
-import { chaveDaRef, rotuloDoLabel } from "./rotulos";
 
 const VISIVEIS = 3;
 
@@ -11,7 +10,8 @@ const MARCADOR =
 export interface IndiceDeFontes {
   /** Posição (a partir de 1) de cada ref na lista de fontes da resposta. */
   numero: (ref: string) => number | null;
-  label: (ref: string) => string;
+  /** O tipo e o nome da fonte, para quem não vê o painel saber qual é. */
+  nome: (ref: string) => string;
 }
 
 interface Props {
@@ -35,7 +35,7 @@ export function Marcadores({ refs, indice, refEmFoco, aoAbrir }: Props) {
           key={ref}
           type="button"
           onClick={() => aoAbrir(ref)}
-          aria-label={`Fonte ${indice.numero(ref)}: ${rotuloDoLabel(indice.label(ref))} ${chaveDaRef(ref)}`}
+          aria-label={`Fonte ${indice.numero(ref)}: ${indice.nome(ref)}`}
           className={cx(
             MARCADOR,
             ref === refEmFoco

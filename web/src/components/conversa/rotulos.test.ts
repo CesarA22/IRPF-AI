@@ -33,7 +33,9 @@ describe("rotuloDoAndamento", () => {
   });
 
   it("etapa que a tela não conhece não aparece com o nome técnico", () => {
-    expect(rotuloDoAndamento(depois(status("reordenando_v2")))).toBe("Preparando a resposta");
+    for (const etapa of ["reordenando_v2", "constructor", "__proto__"]) {
+      expect(rotuloDoAndamento(depois(status(etapa)))).toBe("Preparando a resposta");
+    }
   });
 
   it("com a verificação concluída, a resposta está chegando", () => {

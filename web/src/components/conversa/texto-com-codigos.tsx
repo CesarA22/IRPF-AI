@@ -1,7 +1,7 @@
 import { textoLegivel } from "@/lib/chat/cpf";
 
-/** Código do grafo no meio do texto: `TI-IMOVEL`, `CT-001`, `V-012`. */
-const CODIGO = /([A-Z]{1,4}(?:-[A-Z0-9]+)+)/;
+/** Código do grafo no meio do texto: `TI-IMOVEL`, `CT-001`, `V03`. */
+const CODIGO = /([A-Z]{1,4}(?:-[A-Z0-9]+)+|\bV\d{2}\b)/;
 
 /**
  * Texto com os códigos em mono e sem quebra no meio: o navegador quebraria `CT-001` depois do

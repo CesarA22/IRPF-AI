@@ -58,7 +58,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                       tipos[i] === "numero" ? "text-right" : "text-left",
                     )}
                   >
-                    {coluna}
+                    {textoLegivel(coluna)}
                   </th>
                 ))}
                 <th scope="col" className="w-9">
@@ -133,7 +133,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                   const tipo = tipos[coluna] ?? "texto";
                   return (
                     <div key={coluna} className="contents">
-                      <dt className="text-fg-subtle">{tabela.colunas[coluna]}</dt>
+                      <dt className="text-fg-subtle">{textoLegivel(tabela.colunas[coluna] ?? "")}</dt>
                       <dd className={cx("text-fg-muted", tipo === "numero" && "font-mono text-fg")}>
                         <Celula tipo={tipo} valor={celula} />
                       </dd>

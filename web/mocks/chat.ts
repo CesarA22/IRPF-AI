@@ -112,22 +112,24 @@ function emPedacos(texto: string, quantos = 5): string[] {
   return pedacos;
 }
 
-/** O título de regra: o começo da pergunta, cortado em palavra inteira. */
+/** Como na API, o pseudônimo de CPF sai da pergunta antes de tudo: nem um pedaço dele vira título. */
+const semPseudonimo = (pergunta: string) => pergunta.replace(/<cpf:[^>]*>/g, " ");
+
+/**
+ * O título de regra. O da API só tem os termos de assunto da pergunta; aqui, sem o léxico dela, é o
+ * começo da pergunta, cortado em palavra inteira.
+ */
 export function tituloProvisorio(pergunta: string, limite = 57): string {
-  const texto = pergunta.split(/\s+/).filter(Boolean).join(" ");
+  const texto = semPseudonimo(pergunta).split(/\s+/).filter(Boolean).join(" ");
   if (texto.length <= limite) return texto || "Nova conversa";
   const corte = texto.slice(0, limite);
   return `${corte.slice(0, corte.lastIndexOf(" ")) || corte}...`;
 }
 
-/**
- * O título definitivo, que na API vem do modelo: aqui, as primeiras palavras sem a pontuação. Como
- * na API, o pseudônimo de CPF não entra no título.
- */
+/** O título definitivo, que na API vem do modelo: aqui, as primeiras palavras sem a pontuação. */
 export function tituloDefinitivo(pergunta: string): string {
   if (/tipos de ativo/i.test(pergunta)) return "Tipos de ativo por contribuinte";
-  const palavras = pergunta
-    .replace(/<cpf:[^>]*>/g, " ")
+  const palavras = semPseudonimo(pergunta)
     .replace(/[?!.#]/g, " ")
     .split(/\s+/)
     .filter(Boolean)
