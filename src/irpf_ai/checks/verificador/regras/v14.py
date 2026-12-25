@@ -7,21 +7,20 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
 ``Verificacao`` (``limite_brl``); a vigência (``ano_inicio`` 2026) e a base legal são do motor.
 
 - **Fatos:** ``FatoFiscal`` ``lucros_dividendos`` do dossiê, fora das linhas do e-CAC, do
-  ano-calendário dele. O fato entra pelos documentos de onde saiu de um tipo que a V14
-  CONFRONTA (não rejeitado: o status vai em ``status_grafo1``); o que só tem documento de tipo
-  rejeitado ou fora do CONFRONTA não entra na soma nem é citado. Sem documento, entra pela
-  declaração.
-- **Soma, em código (``Decimal``):** por CNPJ da ``CONTRAPARTE``, beneficiário (o
+  ano-calendário dele (o da data do pagamento; sem ela, o do próprio fato). O fato entra pelos
+  documentos de onde saiu de um tipo que a V14 CONFRONTA (não rejeitado: o status vai em
+  ``status_grafo1``); o que só tem documento de tipo rejeitado ou fora do CONFRONTA não entra na
+  soma nem é citado. Sem documento, entra pela declaração.
+- **Soma, em código (``Decimal``):** por CNPJ de quem pagou (``regras.lucros``), beneficiário (o
   ``id_pseudonimo`` do ``BENEFICIARIO``, que precisa ser titular ou dependente do dossiê:
   conferido, nunca por nome) e mês (``AAAA-MM`` de ``data_pagamento``, ou ``periodo``).
   "Acima" é estrito: R$ 50.000,00 exatos não passam. Empresas diferentes não se somam.
-- **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) da mesma PJ no dossiê (emitida por ela ou de
-  onde o fato saiu), pela presença: o conteúdo (apuração até 2025, aprovação até 31/12/2025) é
-  o que o tipo define, e o Extrator ainda não lê os campos dela. Ou a retenção: a do próprio
-  pagamento (o ``imposto`` do fato, do mesmo documento), nunca a de outro documento da mesma
-  PJ. O mês está em dia quando as retenções dos pagamentos dele somam 10% do total (±0,01; o
-  § 2º manda recalcular no último pagamento); senão cada pagamento é conferido pela retenção
-  própria, de 10% do valor dele.
+- **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
+  (``regras.lucros``); a de outra empresa não vale, e a que não identifica a empresa deixa o
+  pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
+  mesmo documento), nunca a de outro documento da mesma PJ. O mês está em dia quando as
+  retenções dos pagamentos dele somam 10% do total (±0,01; o § 2º manda recalcular no último
+  pagamento); senão cada pagamento é conferido pela retenção própria, de 10% do valor dele.
 - **Achado, um por pagamento do mês acima do limite sem a retenção própria:** ``pendente`` sem
   retenção nem ata; ``divergente`` com retenção parcial (os 10% do pagamento contra o retido,
   com o documento de onde o pagamento saiu de um lado). Cita os documentos de todo o mês.
@@ -48,17 +47,26 @@ from irpf_ai.checks.verificador.contrato import (
     registrar,
 )
 from irpf_ai.checks.verificador.regras.fontes import reais
+from irpf_ai.checks.verificador.regras.lucros import (
+    ATA,
+    ATAS_DO_DOSSIE,
+    CNPJS_DO_FATO,
+    Atas,
+    ano_do_fato,
+    um_so,
+)
 
 INFORME = "TD-INFORME-RENDIMENTOS-PJ"
-ATA = "TD-ATA-APROVACAO-LUCROS"
 NATUREZA = "lucros_dividendos"
 LIMITE_PADRAO = Decimal("50000")
 ALIQUOTA = Decimal("0.10")
 TOLERANCIA = Decimal("0.01")
 CENTAVO = Decimal("0.01")
 MOTIVO_SEM_DISCRIMINACAO = "sem discriminação mensal dos pagamentos"
+MOTIVO_ATA_SEM_EMPRESA = "a ata de onde o pagamento saiu não identifica a empresa"
 
-CONSULTA: LiteralString = """
+CONSULTA: LiteralString = (
+    """
 MATCH (v:Verificacao:Normativo {codigo: 'V14'})
 WHERE coalesce(v.status, 'proposto') <> 'rejeitado'
 WITH v,
@@ -75,8 +83,10 @@ RETURN toString(v.limite_brl) AS limite, tipos, d.ano_calendario AS ano,
     MATCH (d)-[:CONTEM]->(f:FatoFiscal {natureza: $natureza})
     WHERE coalesce(f.fonte_dado, 'declaracao') <> $ecac
     RETURN {id: f.id, valor: toString(f.valor), imposto: toString(f.imposto),
-            data: toString(f.data_pagamento), periodo: f.periodo,
-            cnpjs: [(f)-[:CONTRAPARTE]->(pj:PessoaJuridica) | pj.cnpj],
+            data: toString(f.data_pagamento), periodo: f.periodo, ano: f.ano_calendario,
+            cnpjs: """
+    + CNPJS_DO_FATO
+    + """,
             beneficiarios: [(f)-[:BENEFICIARIO]->(pf:PessoaFisica)
                             WHERE EXISTS { (pf)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }
                             | pf.id_pseudonimo],
@@ -86,15 +96,9 @@ RETURN toString(v.limite_brl) AS limite, tipos, d.ano_calendario AS ano,
               RETURN {hash: doc.hash, tipo: coalesce(doc.tipo_codigo, doc.tipo_extraido)} AS x
                 ORDER BY x.hash
             }} AS fato ORDER BY fato.id
-  } AS fatos,
-  COLLECT {
-    MATCH (doc:Documento)-[:INTEGRA]->(d)
-    WHERE coalesce(doc.tipo_codigo, doc.tipo_extraido) = $ata
-    WITH DISTINCT doc
-    RETURN {hash: doc.hash, cnpjs: [(doc)-[:EMITIDO_POR]->(pj:PessoaJuridica) | pj.cnpj]} AS x
-      ORDER BY x.hash
-  } AS atas
-"""
+  } AS fatos,"""
+    + ATAS_DO_DOSSIE
+)
 
 
 @dataclass(frozen=True)
@@ -103,6 +107,7 @@ class _Pagamento:
     valor: Decimal
     imposto: Decimal
     mes: str | None
+    cnpj: str | None
     chave: tuple[str, str] | None  # (CNPJ, beneficiário) conferidos; None: não se soma
     documentos: tuple[tuple[str, str], ...]  # (hash, tipo), só de tipo do CONFRONTA
 
@@ -144,20 +149,20 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
         if valor is None or valor <= 0:
             continue
         mes = _mes(f)
-        if mes is not None and (ano is None or mes[:4] != str(ano)):
+        if ano_do_fato(mes, f["ano"]) not in (None, str(ano)):
             continue  # de outro ano-calendário: fora da V14 (o período é da V11)
         documentos = tuple((x["hash"], x["tipo"]) for x in f["documentos"] if x["tipo"] in tipos)
         if f["documentos"] and not documentos:
             continue  # só documento de tipo rejeitado ou fora do CONFRONTA: não entra
-        cnpjs, beneficiarios = set(f["cnpjs"]) - {None}, set(f["beneficiarios"]) - {None}
-        conferido = len(cnpjs) == 1 and len(beneficiarios) == 1
+        cnpj, beneficiario = um_so(f["cnpjs"]), um_so(f["beneficiarios"])
         saida.append(
             _Pagamento(
                 id=f["id"],
                 valor=valor,
                 imposto=_decimal(f["imposto"]) or Decimal(0),
                 mes=mes,
-                chave=(cnpjs.pop(), beneficiarios.pop()) if conferido else None,
+                cnpj=cnpj,
+                chave=(cnpj, beneficiario) if cnpj and beneficiario else None,
                 documentos=documentos,
             )
         )
@@ -176,18 +181,17 @@ def _status(tipos: Mapping[str, Sequence[str]], usados: set[str]) -> tuple[Statu
 class _Contexto:
     tipos: Mapping[str, Sequence[str]]
     limite: Decimal
-    atas_por_cnpj: Mapping[str, Sequence[str]]
+    atas: Atas  # nenhuma sem o CONFRONTA da ata: aí só a retenção atende
 
-    def atas(self, p: _Pagamento) -> list[str]:
-        if ATA not in self.tipos:
-            return []  # sem o CONFRONTA da ata, só a retenção atende
-        proprias = [h for h, t in p.documentos if t == ATA]
-        da_pj = self.atas_por_cnpj.get(p.chave[0], []) if p.chave else []
-        return sorted({*proprias, *da_pj})
+    def com_ata(self, p: _Pagamento) -> bool:
+        return bool(self.atas.da_empresa(p.cnpj))
+
+    def ata_sem_empresa(self, p: _Pagamento) -> bool:
+        return bool(self.atas.sem_empresa(p.cnpj, (h for h, _ in p.documentos)))
 
     def em_dia(self, p: _Pagamento) -> bool:
-        """Ata, ou a retenção própria de 10%: em dia, qualquer que seja o mês."""
-        return bool(self.atas(p)) or p.retencao_propria
+        """Ata da empresa, ou a retenção própria de 10%: em dia, qualquer que seja o mês."""
+        return self.com_ata(p) or p.retencao_propria
 
     def citacoes(self, pagamentos: Sequence[_Pagamento]) -> tuple[set[str], tuple[str, ...]]:
         """Os tipos de onde os pagamentos saíram e a ata (do CONFRONTA, não rejeitados)."""
@@ -199,11 +203,8 @@ class _Contexto:
 
 def _avaliar(r: Mapping[str, Any]) -> list[Achado]:
     tipos: dict[str, Sequence[str]] = {x["tipo"]: x["status"] for x in r["tipos"]}
-    atas_por_cnpj: dict[str, list[str]] = defaultdict(list)
-    for ata in r["atas"]:
-        for cnpj in set(ata["cnpjs"]) - {None}:
-            atas_por_cnpj[cnpj].append(ata["hash"])
-    ctx = _Contexto(tipos, _decimal(r["limite"]) or LIMITE_PADRAO, atas_por_cnpj)
+    atas = Atas.ler(r["atas"] if ATA in tipos else [])
+    ctx = _Contexto(tipos, _decimal(r["limite"]) or LIMITE_PADRAO, atas)
     pagamentos = _pagamentos(r, tipos)
 
     meses: dict[Any, list[_Pagamento]] = defaultdict(list)  # (chave, mês); sem chave: sozinho
@@ -234,7 +235,7 @@ def _avaliar(r: Mapping[str, Any]) -> list[Achado]:
 
 def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
     """O mês passa do limite: em dia com ata ou com as retenções somando 10% do total."""
-    if any(ctx.atas(p) for p in grupo):
+    if any(ctx.com_ata(p) for p in grupo):
         return []
     total_valor = sum((p.valor for p in grupo), Decimal(0))
     esperado_mes = (total_valor * ALIQUOTA).quantize(CENTAVO)
@@ -247,6 +248,13 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
         f"Lucros de {reais(total_valor)} pagos pela mesma empresa ao mesmo beneficiário em {mes},"
         f" acima de {reais(ctx.limite)}"
     )
+    if any(ctx.ata_sem_empresa(p) for p in grupo):
+        texto = (
+            f"{base}: um pagamento saiu de ata de lucros que não identifica a empresa. Não dá para"
+            " conferir se ela é de quem pagou."
+        )
+        faltam = [p for p in grupo if not p.retencao_propria]
+        return [_inconclusivo(p, grupo, ctx, MOTIVO_ATA_SEM_EMPRESA, texto) for p in faltam]
     achados = []
     for p in grupo:
         if p.retencao_propria:
@@ -294,19 +302,25 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
 
 
 def _sem_discriminacao(p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto) -> Achado:
+    texto = (
+        f"Lucros de {reais(p.valor)} sem a data do pagamento (ou que só passariam de"
+        f" {reais(ctx.limite)} somados a eles), da mesma empresa ao mesmo beneficiário, com o total"
+        " do ano acima do limite: sem a discriminação mensal, não dá para conferir a soma do mês."
+    )
+    return _inconclusivo(p, soma, ctx, MOTIVO_SEM_DISCRIMINACAO, texto)
+
+
+def _inconclusivo(
+    p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto, motivo: str, explicacao: str
+) -> Achado:
     """``soma``: os pagamentos que, juntos, passam do limite; o achado cita os outros."""
     usados, tipos_ref = ctx.citacoes([p])
     return Achado(
         verificacao="V14",
         alvo=p.ref,
         situacao="inconclusivo",
-        motivo=MOTIVO_SEM_DISCRIMINACAO,
-        explicacao=(
-            f"Lucros de {reais(p.valor)} sem a data do pagamento (ou que só passariam de"
-            f" {reais(ctx.limite)} somados a eles), da mesma empresa ao mesmo beneficiário,"
-            " com o total do ano acima do limite: sem a discriminação mensal, não dá para"
-            " conferir a soma do mês."
-        ),
+        motivo=motivo,
+        explicacao=explicacao,
         documentos=tuple(f"Documento:{h}" for h, _ in p.documentos),
         refs=(*tipos_ref, *(o.ref for o in soma if o is not p)),
         status_grafo1=_status(ctx.tipos, usados),
@@ -316,7 +330,7 @@ def _sem_discriminacao(p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto
 @registrar
 class V14:
     codigo: ClassVar[str] = "V14"
-    versao: ClassVar[str] = "v14-0.2"  # 0.2: o inconclusivo cita os fatos da soma
+    versao: ClassVar[str] = "v14-0.2"  # 0.2: CNPJ do Extrator e ata só da empresa que pagou
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(
@@ -329,4 +343,11 @@ class V14:
         return _avaliar(linhas[0])
 
 
-__all__ = ["ATA", "CONSULTA", "INFORME", "MOTIVO_SEM_DISCRIMINACAO", "V14"]
+__all__ = [
+    "ATA",
+    "CONSULTA",
+    "INFORME",
+    "MOTIVO_ATA_SEM_EMPRESA",
+    "MOTIVO_SEM_DISCRIMINACAO",
+    "V14",
+]

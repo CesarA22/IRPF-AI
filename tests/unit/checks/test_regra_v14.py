@@ -11,6 +11,7 @@ from irpf_ai.checks.verificador.regras.v14 import (
     ATA,
     CONSULTA,
     INFORME,
+    MOTIVO_ATA_SEM_EMPRESA,
     MOTIVO_SEM_DISCRIMINACAO,
     V14,
 )
@@ -41,9 +42,9 @@ class _Leitor:
 
 def _lucro(chave: str, valor: str, data: str | None = "2026-04-15", cnpj: str | None = BETA,
            imposto: str | None = None, beneficiario: str | None = TITULAR,
-           documentos: Any = ((1, INFORME),)) -> dict[str, Any]:  # fmt: skip
+           documentos: Any = ((1, INFORME),), ano: int | None = None) -> dict[str, Any]:  # fmt: skip
     return {"id": f"D/fato/{chave}", "valor": valor, "imposto": imposto, "data": data,
-            "periodo": None, "cnpjs": [cnpj] if cnpj else [],
+            "periodo": None, "ano": ano, "cnpjs": [cnpj] if cnpj else [],
             "beneficiarios": [beneficiario] if beneficiario else [],
             "documentos": [{"hash": _h(n), "tipo": t} for n, t in documentos]}  # fmt: skip
 
@@ -117,14 +118,35 @@ async def test_retencao_e_a_do_proprio_pagamento_e_o_achado_cita_o_mes_todo() ->
         assert v.ref_documento == f"Documento:{h}"
 
 
+def _ata(n: int, *cnpjs: str) -> dict[str, Any]:
+    return {"hash": _h(n), "cnpjs": list(cnpjs)}
+
+
 async def test_ata_da_mesma_empresa_atende_e_a_de_outra_nao() -> None:
-    com_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
-    assert await _v14([com_ata]) == []  # a ata de onde o fato saiu (o controle do CT-001)
-    pela_pj = [{"hash": _h(3), "cnpjs": [BETA]}]
-    assert await _v14([_lucro("l", "180000.00")], atas=pela_pj) == []
-    de_outra = [{"hash": _h(3), "cnpjs": [OMEGA]}]
-    (a,) = await _v14([_lucro("l", "180000.00")], atas=de_outra)
+    lucro = _lucro("l", "180000.00")
+    assert await _v14([lucro], atas=[_ata(3, BETA)]) == []
+    (a,) = await _v14([lucro], atas=[_ata(3, OMEGA)])
     assert a.situacao == "pendente"
+    # também quando o fato saiu da ata (revisão do Coruja, #218, item 2): o controle do CT-001 é
+    # a ata da Beta; a emitida por outra empresa não vale, mesmo ligada ao fato
+    da_ata = _lucro("l", "180000.00", documentos=[(1, INFORME), (2, ATA)])
+    assert await _v14([da_ata], atas=[_ata(2, BETA)]) == []
+    (b,) = await _v14([da_ata], atas=[_ata(2, OMEGA)])
+    assert b.situacao == "pendente"
+
+
+async def test_ata_que_nao_identifica_a_empresa_nao_decide() -> None:
+    # nem em dia, nem em falta: a ata de onde o pagamento saiu, sem o CNPJ de um dos lados
+    da_ata = [(1, INFORME), (2, ATA)]
+    for fato, ata in ((_lucro("l", "180000.00", documentos=da_ata), _ata(2)),
+                      (_lucro("l", "180000.00", documentos=da_ata, cnpj=None), _ata(2, BETA))):  # fmt: skip
+        (a,) = await _v14([fato], atas=[ata])
+        assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_ATA_SEM_EMPRESA)
+        assert f"Documento:{_h(2)}" in a.documentos
+    # sem relação com o fato, a ata sem empresa não segura a pendência; com retenção, em dia
+    assert (await _v14([_lucro("l", "180000.00")], atas=[_ata(3)]))[0].situacao == "pendente"
+    retido = _lucro("l", "180000.00", documentos=da_ata, imposto="18000.00")
+    assert await _v14([retido], atas=[_ata(2)]) == []
 
 
 async def test_sem_confronta_da_ata_so_a_retencao_atende() -> None:
@@ -181,6 +203,12 @@ async def test_beneficiario_fora_do_dossie_ou_sem_cnpj_nao_se_soma() -> None:
 
 async def test_outro_ano_fica_fora_e_limite_vem_do_grafo() -> None:
     assert await _v14([_lucro("velho", "720000.00", data="2025-12-20")]) == []
+    # o informe anual de 2025, sem data: o ano é o do próprio fato
+    assert await _v14([_lucro("velho", "720000.00", data=None, ano=2025)]) == []
+    assert len(await _v14([_lucro("novo", "720000.00", data=None, ano=2026)])) == 1
+    # com data, vale o ano do pagamento: o de janeiro de 2026 lido no informe de 2025 entra
+    (jan,) = await _v14([_lucro("jan", "60000.00", data="2026-01-10", ano=2025)])
+    assert jan.situacao == "pendente"
     assert await _v14([_lucro("l", "60000.00")], limite="70000.0") == []
     (a,) = await _v14([_lucro("l", "60000.00")], limite=None)  # sem limite: o da lei
     assert a.situacao == "pendente"

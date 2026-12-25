@@ -434,6 +434,35 @@ async def test_v14_o_controle_das_duas_empresas_testa_a_soma_por_empresa(
     assert separados == {f"FatoFiscal:{caso}"}
 
 
+async def test_v14_ata_emitida_por_outra_empresa_nao_atende(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Revisão do Coruja no #218 (item 2): no CT-001, a ata de onde o lucro saiu é da Beta e o
+    atende. Só com o ``EMITIDO_POR`` trocado para a Boreal, ela deixa de valer."""
+    from irpf_ai.checks.verificador.regras.v14 import ATA, V14
+
+    def emissor(fato: str) -> None:
+        grafo_ecac.execute_query(
+            "MATCH (:FatoFiscal {id: 'SINT-CT-001/fato/lucros-beta'})-[:EXTRAIDO_DE]->"
+            "(ata:Documento {tipo_codigo: $ata})-[e:EMITIDO_POR]->() "
+            "MATCH (:FatoFiscal {id: $f})-[:CONTRAPARTE]->(pj:PessoaJuridica) "
+            "WITH ata, e, pj, properties(e) AS props DELETE e "
+            "CREATE (ata)-[n:EMITIDO_POR]->(pj) SET n = props",
+            {"ata": ATA, "f": fato},
+        )
+
+    async def alvos() -> set[tuple[str, str]]:
+        return {(a.alvo, a.situacao) for a in await V14().avaliar(leitor, "SINT-CT-001")}
+
+    assert await alvos() == set()
+    emissor("SINT-CT-006/fato/dividendos-boreal-z")
+    try:
+        assert await alvos() == {("FatoFiscal:SINT-CT-001/fato/lucros-beta", "pendente")}
+    finally:
+        emissor("SINT-CT-006/fato/lucros-beta-z")
+    assert await alvos() == set()
+
+
 async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
     leitor: GraphClient, grafo_ecac: Driver
 ) -> None:
