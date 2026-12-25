@@ -87,7 +87,7 @@ describe("TelaConversa", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Fontes" }));
     const cripto = within(painel()).getByRole("heading", { name: "Criptoativo" }).closest("li")!;
     expect(within(cripto).getByText("proposto")).toBeInTheDocument();
-    expect(within(cripto).getByText("llm")).toBeInTheDocument();
+    expect(within(cripto).getByText("IA")).toBeInTheDocument();
   });
 
   it("mostra a pergunta que ficou sem resposta, sem botão de fontes", async () => {

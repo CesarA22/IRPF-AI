@@ -27,22 +27,6 @@ export function rotuloDoLabel(label: string): string {
   return ROTULO_DO_LABEL[label] ?? label;
 }
 
-/** Nome em português das propriedades do grafo que aparecem no painel de fontes. */
-const ROTULO_DA_PROPRIEDADE: Record<string, string> = {
-  ano_calendario: "ano-calendário",
-  // Como o número foi obtido: "contado em código a partir de…".
-  derivacao: "cálculo",
-  descricao: "descrição",
-  exercicio: "exercício",
-  pais: "país",
-  tipo_codigo: "tipo",
-};
-
-/** Propriedade desconhecida aparece com o próprio nome, só sem os sublinhados. */
-export function rotuloDaPropriedade(nome: string): string {
-  return ROTULO_DA_PROPRIEDADE[nome] ?? nome.replaceAll("_", " ");
-}
-
 /** A parte da ref depois de `Label:`: a chave estável do nó. */
 export function chaveDaRef(ref: string): string {
   const corte = ref.indexOf(":");

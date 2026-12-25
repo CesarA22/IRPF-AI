@@ -33,14 +33,17 @@ describe("Resposta", () => {
     const mensagem = respostaDe(ID_DEMO);
     const [afirmacao] = mensagem.afirmacoes;
     const [tabela] = mensagem.tabelas;
+    const colunas = [tabela!.colunas[0]!, `Itens de ${TOKEN}`, ...tabela!.colunas.slice(2)];
     const linha = [`Titular ${TOKEN}`, ...tabela!.linhas[0]!.slice(1)];
+    const [citacao, ...outras] = mensagem.citacoes;
     const { container } = renderizar(
       <>
         <Resposta
           mensagem={{
             ...mensagem,
             afirmacoes: [{ ...afirmacao!, texto: `O titular ${TOKEN} tem 2 itens.` }],
-            tabelas: [{ ...tabela!, titulo: `Itens de ${TOKEN}`, linhas: [linha] }],
+            citacoes: [{ ...citacao!, props: { ferramenta: `itens de ${TOKEN}` } }, ...outras],
+            tabelas: [{ ...tabela!, titulo: `Itens de ${TOKEN}`, colunas, linhas: [linha] }],
           }}
           refEmFoco={null}
           aoAbrirFontes={vi.fn()}
@@ -55,8 +58,12 @@ describe("Resposta", () => {
     expect(screen.getByText("O titular [CPF] tem 2 itens.")).toBeInTheDocument();
     expect(screen.getAllByText("Titular [CPF]")).not.toHaveLength(0);
     expect(screen.getByRole("region", { name: "Itens de [CPF]" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Itens de [CPF]" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Fonte 1: Consulta ao grafo, itens de [CPF]" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Não há dados de [CPF].")).toBeInTheDocument();
-    // Nem no texto nem em atributo (rótulo da tabela e do botão das fontes da linha).
+    // Nem no texto nem em atributo (rótulo da tabela, dos marcadores e do botão das fontes da linha).
     expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
   });
 
@@ -67,7 +74,7 @@ describe("Resposta", () => {
     const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
     const marcadores = within(imovel).getAllByRole("button");
     expect(marcadores.map((m) => m.textContent)).toEqual(["1", "3", "6", "+2"]);
-    expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item TI-IMOVEL");
+    expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item, Imóvel");
 
     await userEvent.click(marcadores[1]!);
     expect(aoAbrirFontes).toHaveBeenLastCalledWith("TipoItem:TI-IMOVEL");

@@ -229,6 +229,8 @@ não escreva duração solta.
 |                 | 18 px no mouse, com 6 px entre eles; 24 px no toque                                    |
 | `TabelaDeDados` | Tabela do agente: número à direita em mono, status em selo, fontes por linha           |
 | `PainelFontes`  | Lista plana de fontes, com divisórias. A fonte em foco ganha fundo e barra de destaque |
+|                 | O título é o nome da fonte; a chave vem embaixo, em mono. Acima de 400 caracteres, o   |
+|                 | texto abre em 6 linhas, com "Ver o texto inteiro"                                      |
 | `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
 |                 | Durante a resposta, o botão de enviar vira o de parar: neutro, sem a cor de marca      |
 |                 | Acima de 2.000 caracteres (teto da API) não envia, e o motivo aparece sob o campo      |

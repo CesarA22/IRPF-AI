@@ -9,7 +9,7 @@ import { TextoComCodigos } from "./texto-com-codigos";
 export type TipoDeColuna = "numero" | "codigo" | "status" | "texto";
 
 const NUMERO = /^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?\s?%?$/;
-const CODIGO = /^[A-Z]{1,4}(?:-[A-Z0-9]+)+$/;
+const CODIGO = /^(?:[A-Z]{1,4}(?:-[A-Z0-9]+)+|V\d{2})$/;
 const STATUS = new Set(["aprovado", "proposto"]);
 const VAZIO = "—";
 

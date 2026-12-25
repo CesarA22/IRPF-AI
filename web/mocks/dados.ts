@@ -23,6 +23,7 @@ const DIA = 24 * HORA;
 export const ID_DEMO = "a1f0c3d2e4b5a6978877f6e5d4c3b2a1";
 export const ID_ABSTENCAO = "b2e1d4c3f5a6b7089988a7f6e5d4c3b2";
 export const ID_ERRO = "c3d2e5f4a6b7c8190a99b8a7f6e5d4c3";
+export const ID_BASE_LEGAL = "a7b6c9d8e0f1a25d4e3dfcebdac9b8a7";
 /** A conversa de exemplo que tem link público. */
 export const ID_COMPARTILHADA = "d4e3f6a5b7c8d92a1b0ac9b8a7f6e5d4";
 /** O token do link dela. Tem o formato da API (43 caracteres de base64 de URL) e nenhum segredo. */
@@ -57,8 +58,8 @@ const SEMENTES: Semente[] = [
   },
   { id: "f6a5b8c7d9e0f14c3d2cebdac9b8a7f6", titulo: "Itens sem documento em CT-004", idade: 3 * DIA },
   {
-    id: "a7b6c9d8e0f1a25d4e3dfcebdac9b8a7",
-    titulo: "Base legal da verificação V-012",
+    id: ID_BASE_LEGAL,
+    titulo: "Base legal da verificação V03",
     idade: 4 * DIA,
     origem: "manual",
   },
@@ -156,10 +157,10 @@ function plural(n: number, um: string, varios: string): string {
   return `${n} ${n === 1 ? um : varios}`;
 }
 
-export function respostaDaDemo(): Pick<
-  Extract<Mensagem, { papel: "assistant" }>,
-  "afirmacoes" | "citacoes" | "tabelas" | "conteudo"
-> {
+type MensagemAssistente = Extract<Mensagem, { papel: "assistant" }>;
+type RespostaDeExemplo = Pick<MensagemAssistente, "afirmacoes" | "citacoes" | "tabelas" | "conteudo">;
+
+export function respostaDaDemo(): RespostaDeExemplo {
   const citacoes: Citacao[] = [
     {
       ref: "Consulta:1",
@@ -233,23 +234,28 @@ export function respostaDaDemo(): Pick<
     ]),
   };
 
-  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, tabela) };
+  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, [tabela]) };
 }
 
-/** O mesmo markdown que o agente monta: afirmações em lista, tabela e a nota de proposto. */
-function markdownDaResposta(afirmacoes: Afirmacao[], tabela: Tabela): string {
+/** O mesmo markdown que o agente monta: resumo da IA, fatos em lista, tabelas e a nota de proposto. */
+function markdownDaResposta(afirmacoes: Afirmacao[], tabelas: Tabela[]): string {
   const temProposto = afirmacoes.some((a) => a.sinalizacoes.includes("proposto"));
+  const daIa = afirmacoes.filter((a) => a.origem === "llm").map((a) => a.texto);
   return [
+    ...(daIa.length > 0 ? [`**Resumo:** ${daIa.join(" ")}`] : []),
     afirmacoes
+      .filter((a) => a.origem === "codigo")
       .map((a) => `- ${a.texto}${a.sinalizacoes.includes("proposto") ? " _(proposto)_" : ""}`)
       .join("\n"),
-    [
-      `**${tabela.titulo}**`,
-      "",
-      `| ${tabela.colunas.join(" | ")} |`,
-      `|${tabela.colunas.map(() => "---").join("|")}|`,
-      ...tabela.linhas.map((l) => `| ${l.join(" | ")} |`),
-    ].join("\n"),
+    ...tabelas.map((tabela) =>
+      [
+        `**${tabela.titulo}**`,
+        "",
+        `| ${tabela.colunas.join(" | ")} |`,
+        `|${tabela.colunas.map(() => "---").join("|")}|`,
+        ...tabela.linhas.map((l) => `| ${l.join(" | ")} |`),
+      ].join("\n"),
+    ),
     ...(temProposto ? ["_Itens marcados como proposto ainda não foram aprovados pelo escritório._"] : []),
   ].join("\n\n");
 }
@@ -268,8 +274,8 @@ interface Colocado {
   exterior: number;
   volume: string;
   familiares: number;
-  /** Itens patrimoniais citados do dossiê. */
-  citados: string[];
+  /** Itens patrimoniais citados do dossiê: a chave, o identificador, o tipo e o país. */
+  citados: [chave: string, identificador: string, tipo: string, pais: string][];
 }
 
 const RANKING: Colocado[] = [
@@ -284,7 +290,10 @@ const RANKING: Colocado[] = [
     exterior: 3,
     volume: "R$ 11.215.400,00",
     familiares: 1,
-    citados: ["apto-moema", "conta-zurique"],
+    citados: [
+      ["apto-moema", "Apartamento em São Paulo/SP", "TI-IMOVEL", "BR"],
+      ["conta-zurique", "Depósito em banco na Suíça", "TI-APLICACAO-EXTERIOR", "CH"],
+    ],
   },
   {
     dossie: "CT-002",
@@ -297,7 +306,7 @@ const RANKING: Colocado[] = [
     exterior: 2,
     volume: "R$ 4.870.150,00",
     familiares: 0,
-    citados: ["acoes-boreal"],
+    citados: [["acoes-boreal", "Carteira de ações na Boreal Corretora", "TI-ACOES-CUSTODIA", "BR"]],
   },
   {
     dossie: "CT-001",
@@ -310,7 +319,7 @@ const RANKING: Colocado[] = [
     exterior: 0,
     volume: "R$ 2.310.000,00",
     familiares: 2,
-    citados: ["casa-campinas"],
+    citados: [["casa-campinas", "Casa em Campinas/SP", "TI-IMOVEL", "BR"]],
   },
   {
     dossie: "CT-003",
@@ -327,13 +336,10 @@ const RANKING: Colocado[] = [
   },
 ];
 
-export function respostaDoRanking(): Pick<
-  Extract<Mensagem, { papel: "assistant" }>,
-  "afirmacoes" | "citacoes" | "tabelas" | "conteudo"
-> {
+export function respostaDoRanking(): RespostaDeExemplo {
   const refsDe = (c: Colocado) => [
     `Dossie:${c.dossie}`,
-    ...c.citados.map((i) => `ItemPatrimonial:${c.dossie}/${i}`),
+    ...c.citados.map(([chave]) => `ItemPatrimonial:${c.dossie}/${chave}`),
   ];
   const citacoes: Citacao[] = [
     {
@@ -343,7 +349,7 @@ export function respostaDoRanking(): Pick<
       origem: null,
       texto: null,
       props: {
-        ferramenta: "dossies_mais_complexos",
+        ferramenta: "ranking_complexidade",
         linhas: RANKING.length,
         derivacao: "score calculado em código a partir dos critérios de complexidade",
       },
@@ -357,13 +363,13 @@ export function respostaDoRanking(): Pick<
         texto: null,
         props: { id: c.dossie, exercicio: 2027, ano_calendario: 2026 },
       },
-      ...c.citados.map<Citacao>((item) => ({
-        ref: `ItemPatrimonial:${c.dossie}/${item}`,
+      ...c.citados.map<Citacao>(([chave, identificador, tipo_codigo, pais]) => ({
+        ref: `ItemPatrimonial:${c.dossie}/${chave}`,
         label: "ItemPatrimonial",
         status: null,
         origem: null,
         texto: null,
-        props: { id: `${c.dossie}/${item}` },
+        props: { identificador, natureza: "ativo", id: `${c.dossie}/${chave}`, pais, tipo_codigo },
       })),
     ]),
   ];
@@ -419,7 +425,139 @@ export function respostaDoRanking(): Pick<
     citacoes_por_linha: RANKING.map((c) => ["Consulta:1", ...refsDe(c)]),
   };
 
-  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, tabela) };
+  return { afirmacoes, citacoes, tabelas: [tabela], conteudo: markdownDaResposta(afirmacoes, [tabela]) };
+}
+
+// -------------------------------------------------------- resposta da base legal
+
+/** Um trecho do Manual da Receita Federal (público), como a carga o guarda. */
+interface DispositivoDeExemplo {
+  id: string;
+  referencia: string;
+  texto: string;
+}
+
+const MANUAL = "Fonte:rfb:manual-receita-federal";
+const DISPOSITIVOS: DispositivoDeExemplo[] = [
+  {
+    id: "rfb:preenchimento:manual-mir/resumo#total-do-imposto-pago",
+    referencia: "(-) Total do Imposto Pago",
+    texto: [
+      "Apresenta o somatório dos valores, do titular e dos dependentes, de:",
+      "- Imposto de renda retido na fonte",
+      "- Imposto complementar",
+      "- Carnê-Leão",
+      "- Imposto retido na fonte - Renda Variável",
+      "- Imposto retido na fonte – RRA",
+    ].join("\n"),
+  },
+  {
+    id: "rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis#carne-leao",
+    referencia: "Carnê-Leão",
+    texto: [
+      "Imposto pago no Carnê-Leão pelo titular ou pelos seus dependentes",
+      "Informe os pagamentos efetuados por meio de Darf (Documento de Arrecadação de Receitas Federais) no código de receita 0190.",
+      "Preencha apenas com o valor do principal do Darf, independentemente da data em que tenha ocorrido o pagamento do imposto. O imposto vence no último dia útil do mês subsequente àquele em que os ganhos houverem sido percebidos. O carnê-leão está sujeito a encargos em caso de pagamento em atraso.",
+      "Verifique os campos a serem preenchidos. Lembre-se que campos obrigatórios impedem a entrega da declaração se não preenchidos.",
+      "A pessoa física residente no País que recebe rendimentos de pessoa física ou do exterior, quando não tributados na fonte no Brasil, está obrigada a efetuar o recolhimento mensal (carnê-leão) do imposto sobre a renda.",
+      "O não pagamento do carnê-leão sujeita o contribuinte à multa de ofício de 50% do imposto devido.",
+      "Para mais informações acesse: Como pagar .",
+    ].join("\n"),
+  },
+  {
+    id: "rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/despesas-dedutiveis#imposto-complementar",
+    referencia: "Imposto complementar",
+    texto: [
+      "Pagamento de imposto complementar realizado durante o ano",
+      "Informe os pagamentos efetuados por meio de Darf (Documento de Arrecadação de Receitas Federais) no código de receita 0246, no curso do ano-calendário, até o último dia útil do mês de dezembro.",
+      "O recolhimento complementar é um recolhimento facultativo que pode ser efetuado pelo contribuinte para antecipar o pagamento do imposto de renda devido na declaração, no caso de recebimento de rendimentos tributáveis de duas ou mais fontes pagadoras pessoa física e jurídica, ou mais de uma pessoa jurídica, ou, ainda, de apuração de resultado tributável da atividade rural.",
+      "Por ser facultativo, não há data de vencimento do imposto, sendo incabível multa por atraso no pagamento de recolhimento complementar.",
+      "Verifique os campos a serem preenchidos. Lembre-se que campos obrigatórios impedem a entrega da declaração se não preenchidos.",
+    ].join("\n"),
+  },
+];
+
+/** A base de uma verificação: a regra dela e os dispositivos que a fundamentam. */
+export function respostaDaBaseLegal(): RespostaDeExemplo {
+  const regra =
+    "Todo DARF da relação do e-CAC (códigos 0190, 0246, 4600 e 6015) precisa de comprovante de arrecadação.";
+  const doGrafo1 = { status: "aprovado", origem: "manual" } as const;
+  const [primeiro, ...outros] = DISPOSITIVOS.map<Citacao>(({ id, referencia, texto }) => ({
+    ref: `Dispositivo:${id}`,
+    label: "Dispositivo",
+    ...doGrafo1,
+    texto,
+    props: { texto, referencia, id },
+  }));
+  // Na ordem em que as afirmações as citam.
+  const citacoes: Citacao[] = [
+    {
+      ref: "Consulta:1",
+      label: "Consulta",
+      status: null,
+      origem: null,
+      texto: null,
+      props: { ferramenta: "base_da_verificacao", linhas: 1 },
+    },
+    {
+      ref: "Verificacao:V03",
+      label: "Verificacao",
+      ...doGrafo1,
+      texto: null,
+      props: {
+        nome: "DARFs sem comprovante",
+        tipo: "completude",
+        regra,
+        codigo: "V03",
+        fontes_confrontadas: "Relação de DARFs × comprovantes de arrecadação",
+      },
+    },
+    primeiro!,
+    {
+      ref: MANUAL,
+      label: "Fonte",
+      ...doGrafo1,
+      texto: null,
+      props: {
+        situacao: "vigente",
+        tipo: "manual_oficial",
+        id: "rfb:manual-receita-federal",
+        autoridade: 2,
+        titulo: "Manual da Receita Federal",
+        versao: "IRPF 2026 (exercício 2026, ano-calendário 2025)",
+      },
+    },
+    ...outros,
+  ];
+
+  const afirmacoes: Afirmacao[] = [
+    {
+      texto:
+        "A base legal indicada para a verificação V03 é “(-) Total do Imposto Pago”, no Manual da Receita Federal; também são citados Carnê-Leão e Imposto complementar, no mesmo manual.",
+      citacoes: citacoes.map((c) => c.ref),
+      natureza: "fato_grafo",
+      origem: "llm",
+      confianca: 0.81,
+      sinalizacoes: ["proposto"],
+    },
+    {
+      texto: `V03 (completude), “DARFs sem comprovante”: ${regra}`,
+      citacoes: ["Consulta:1", "Verificacao:V03"],
+      natureza: "fato_grafo",
+      origem: "codigo",
+      confianca: 1,
+      sinalizacoes: [],
+    },
+    ...DISPOSITIVOS.map<Afirmacao>(({ id, referencia }) => ({
+      texto: `Fundamenta V03: ${referencia} (Manual da Receita Federal), dispositivo.`,
+      citacoes: ["Consulta:1", "Verificacao:V03", `Dispositivo:${id}`, MANUAL],
+      natureza: "norma",
+      origem: "codigo",
+      confianca: 0.9,
+      sinalizacoes: ["proposto"],
+    })),
+  ];
+  return { afirmacoes, citacoes, tabelas: [], conteudo: markdownDaResposta(afirmacoes, []) };
 }
 
 export const ABSTENCAO_FORA_DE_ESCOPO =
@@ -442,6 +580,7 @@ export function comoNaApi(mensagem: Mensagem): Mensagem {
 
 const PERGUNTA_DA_DEMO = "Quais tipos de ativo existem e quais contribuintes os usam?";
 const PERGUNTA_DO_RANKING = "Quais são os dossiês mais complexos?";
+const PERGUNTA_DA_BASE_LEGAL = "Qual é a base legal da verificação V03?";
 
 function mensagensDe(resumo: ConversaResumo): Mensagem[] {
   // Na API o id da mensagem é um inteiro. Aqui ele sai do id da conversa, para ser estável.
@@ -460,24 +599,25 @@ function mensagensDe(resumo: ConversaResumo): Mensagem[] {
     { camada: 3, regra: "score", ok: true, detalhe: `min(s·f·p) = ${score}`, refs: [] },
   ];
 
-  if (resumo.id === ID_DEMO) {
+  if (resumo.id === ID_DEMO || resumo.id === ID_BASE_LEGAL) {
+    const daDemo = resumo.id === ID_DEMO;
     return [
       {
         ...base,
         id: serie + 1,
         papel: "user",
-        conteudo: PERGUNTA_DA_DEMO,
+        conteudo: daDemo ? PERGUNTA_DA_DEMO : PERGUNTA_DA_BASE_LEGAL,
         estado: "respondida",
         erro_codigo: null,
       },
       {
         ...base,
-        ...respostaDaDemo(),
+        ...(daDemo ? respostaDaDemo() : respostaDaBaseLegal()),
         id: serie + 2,
         papel: "assistant",
         criada_em: resumo.atualizada_em,
-        verificacao: verificacao("0,90"),
-        confianca: 0.9,
+        verificacao: verificacao(daDemo ? "0,90" : "0,81"),
+        confianca: daDemo ? 0.9 : 0.81,
         abstencao: null,
       },
     ];
@@ -593,6 +733,7 @@ export const PERGUNTA_OMITIDA = "(pergunta omitida no link público)";
 const PERGUNTA_PUBLICA: Record<string, string> = {
   [PERGUNTA_DA_DEMO]: "Pergunta sobre tipos, ativo, contribuintes",
   [PERGUNTA_DO_RANKING]: "Pergunta sobre dossiês, mais, complexos",
+  [PERGUNTA_DA_BASE_LEGAL]: "Pergunta sobre base, legal, verificação, V03",
 };
 
 /** Os nomes dos titulares de exemplo, palavra por palavra: no link público cada uma vira `[nome]`. */
