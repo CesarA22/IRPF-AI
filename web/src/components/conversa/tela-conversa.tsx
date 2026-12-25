@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
@@ -58,6 +58,30 @@ interface FontesAbertas {
   chave: string;
   ref: string | null;
 }
+
+// Uma mensagem só é redesenhada quando ela muda. Numa conversa longa, redesenhar todas a cada tecla
+// e a cada evento da resposta em andamento atrasa a digitação. As mensagens que não mudaram mantêm
+// a mesma referência no cache, mesmo depois da releitura.
+const PerguntaDaConversa = memo(MensagemDoUsuario);
+
+const RespostaDaConversa = memo(function RespostaDaConversa({
+  mensagem,
+  refEmFoco,
+  aoAbrirFontes,
+}: {
+  mensagem: MensagemAssistente;
+  refEmFoco: string | null;
+  /** Precisa ser sempre a mesma função: uma nova a cada desenho da tela anula o `memo`. */
+  aoAbrirFontes: (fontes: FontesAbertas) => void;
+}) {
+  return (
+    <Resposta
+      mensagem={mensagem}
+      refEmFoco={refEmFoco}
+      aoAbrirFontes={(ref) => aoAbrirFontes({ chave: chaveDe(mensagem), ref: ref ?? null })}
+    />
+  );
+});
 
 interface Props {
   id: string;
@@ -197,7 +221,7 @@ export function TelaConversa({ id, inicial }: Props) {
                   ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
                   className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
                 >
-                  <MensagemDoUsuario
+                  <PerguntaDaConversa
                     mensagem={mensagem}
                     motivo={
                       parado?.turnoId === mensagem.turno_id && parado.fase === "interrompida"
@@ -213,10 +237,10 @@ export function TelaConversa({ id, inicial }: Props) {
                 </div>
               ) : (
                 <div key={chave} className={chegando}>
-                  <Resposta
+                  <RespostaDaConversa
                     mensagem={mensagem}
                     refEmFoco={fontes?.chave === chave ? fontes.ref : null}
-                    aoAbrirFontes={(ref) => setFontes({ chave, ref: ref ?? null })}
+                    aoAbrirFontes={setFontes}
                   />
                 </div>
               );
