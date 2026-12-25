@@ -8,6 +8,7 @@ import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
 import type { ConversaResumo } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
@@ -55,7 +56,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");
   const itens = conversas.data.pages
     .flatMap((pagina) => pagina.itens)
-    .filter((c) => !termo || c.titulo.toLocaleLowerCase("pt-BR").includes(termo));
+    .filter((c) => !termo || textoLegivel(c.titulo).toLocaleLowerCase("pt-BR").includes(termo));
 
   if (itens.length === 0) {
     return (
@@ -117,6 +118,7 @@ function ItemConversa({
   aoNavegar?: () => void;
 }) {
   const provisorio = conversa.titulo_origem === "provisorio";
+  const titulo = textoLegivel(conversa.titulo);
   return (
     <m.li
       layout="position"
@@ -139,14 +141,14 @@ function ItemConversa({
         {/* O título troca com crossfade quando o automático substitui o provisório (#60). */}
         <AnimatePresence mode="popLayout" initial={false}>
           <m.span
-            key={conversa.titulo}
+            key={titulo}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={transicao.base}
             className="truncate"
           >
-            {conversa.titulo}
+            {titulo}
           </m.span>
         </AnimatePresence>
       </Link>

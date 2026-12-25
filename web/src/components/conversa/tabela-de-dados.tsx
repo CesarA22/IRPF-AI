@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFontes } from "@/components/ui/icones";
 import type { Tabela } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import { cx } from "@/lib/cx";
 import { useSobraLateral } from "@/lib/hooks/use-sobra-lateral";
 import { Celula, CLASSE_DA_CELULA, TEXTO_LONGO, tipoDaColuna } from "./celula";
@@ -23,6 +24,7 @@ interface Props {
 export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
   const rolagem = useRef<HTMLDivElement>(null);
   const sobra = useSobraLateral(rolagem);
+  const titulo = textoLegivel(tabela.titulo);
   const colunas = tabela.colunas.map((_, coluna) => tabela.linhas.map((linha) => linha[coluna] ?? ""));
   const tipos = colunas.map(tipoDaColuna);
   const longas = colunas.map(
@@ -30,17 +32,17 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
   );
   const refsDaLinha = (n: number) => tabela.citacoes_por_linha[n] ?? [];
   const rotuloDasFontes = (linha: readonly string[], n: number) =>
-    `Fontes de ${linha[0] ?? `linha ${n + 1}`} (${refsDaLinha(n).length})`;
+    `Fontes de ${textoLegivel(linha[0] ?? `linha ${n + 1}`)} (${refsDaLinha(n).length})`;
 
   return (
     <figure className="@container flex flex-col gap-2">
-      <figcaption className="text-sm font-medium text-fg">{tabela.titulo}</figcaption>
+      <figcaption className="text-sm font-medium text-fg">{titulo}</figcaption>
 
       <div className="relative hidden @tabela:block">
         <div
           ref={rolagem}
           role="region"
-          aria-label={tabela.titulo}
+          aria-label={titulo}
           tabIndex={0}
           className="relative overflow-x-auto rounded-md border border-line-subtle"
         >
@@ -116,7 +118,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
       </div>
 
       <ul
-        aria-label={tabela.titulo}
+        aria-label={titulo}
         className="divide-y divide-line-subtle rounded-md border border-line-subtle @tabela:hidden"
       >
         {tabela.linhas.map((linha, n) => (

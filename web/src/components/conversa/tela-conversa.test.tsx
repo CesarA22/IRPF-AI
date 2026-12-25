@@ -45,6 +45,13 @@ describe("TelaConversa", () => {
     expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
   });
 
+  it("mostra [CPF] no título que a pessoa deu com um CPF", () => {
+    const conversa = conversaDeExemplo(ID_DEMO, AGORA)!;
+    const titulo = `Titular <cpf:${"ab12".repeat(16)}>`;
+    noShell(<TelaConversa id={ID_DEMO} inicial={{ ...conversa, titulo, titulo_origem: "manual" }} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Titular [CPF]" })).toBeVisible();
+  });
+
   it("abre o painel na fonte clicada e fecha pelo botão", async () => {
     noShell(<TelaConversa id={ID_DEMO} />);
     const imovel = (await screen.findByText(/“Imóvel”/)).closest("li")!;
@@ -198,6 +205,24 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
     expect(andamento()).toBeEmptyDOMElement();
     // A pergunta aparece uma vez só.
     expect(screen.getAllByText(SEGUNDA)).toHaveLength(1);
+  });
+
+  it("pergunta com CPF: aparece com [CPF] na hora, e a releitura não muda nada na tela", async () => {
+    // CPF sintético, com dígito verificador válido: o mesmo dos testes da API.
+    const soltar = await aberta();
+    await teclado.type(campo(), "Pendências do CPF 529.982.247-25?{Enter}");
+    expect(screen.getByText("Pendências do CPF [CPF]?")).toBeInTheDocument();
+
+    const releituras = vi.fn();
+    servidor.events.on("response:mocked", ({ request }) => {
+      if (request.method === "GET" && request.url.endsWith(`/v1/conversas/${ID_DEMO}`)) releituras();
+    });
+    soltar();
+    await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
+    await waitFor(() => expect(releituras).toHaveBeenCalled(), COM_FOLGA);
+
+    expect(screen.getByText("Pendências do CPF [CPF]?")).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toMatch(/529|cpf:/);
   });
 
   it("o botão envia do mesmo jeito", async () => {

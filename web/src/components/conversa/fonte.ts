@@ -1,4 +1,5 @@
 import type { Citacao } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import { chaveDaRef, rotuloDaPropriedade } from "./rotulos";
 
 const MAX_PROPRIEDADES = 5;
@@ -35,7 +36,7 @@ export function descreverFonte(citacao: Citacao): FonteDescrita {
   const chave = chaveDaRef(citacao.ref);
   const titulo =
     typeof props.nome === "string"
-      ? { titulo: props.nome, chave, mono: false }
+      ? { titulo: textoLegivel(props.nome), chave, mono: false }
       : typeof props.ferramenta === "string"
         ? { titulo: props.ferramenta, chave: null, mono: true }
         : { titulo: chave, chave: null, mono: true };
@@ -53,9 +54,9 @@ export function descreverFonte(citacao: Citacao): FonteDescrita {
     .map(([nome, valor]) => ({
       nome,
       rotulo: rotuloDaPropriedade(nome),
-      valor: String(valor),
+      valor: textoLegivel(String(valor)),
       prosa: typeof valor === "string" && /\s/.test(valor),
     }));
 
-  return { ...titulo, descricao, propriedades };
+  return { ...titulo, descricao: descricao && textoLegivel(descricao), propriedades };
 }

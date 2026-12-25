@@ -25,7 +25,41 @@ const pergunta = (extras: Partial<MensagemUsuario> = {}): MensagemUsuario => ({
   ...extras,
 });
 
+/** O que a API guarda no lugar de um CPF, e que não é para a pessoa ler. */
+const TOKEN = `<cpf:${"ab12".repeat(16)}>`;
+
 describe("Resposta", () => {
+  it("mostra [CPF] no lugar do pseudônimo, na afirmação, na tabela e na abstenção", () => {
+    const mensagem = respostaDe(ID_DEMO);
+    const [afirmacao] = mensagem.afirmacoes;
+    const [tabela] = mensagem.tabelas;
+    const linha = [`Titular ${TOKEN}`, ...tabela!.linhas[0]!.slice(1)];
+    const { container } = renderizar(
+      <>
+        <Resposta
+          mensagem={{
+            ...mensagem,
+            afirmacoes: [{ ...afirmacao!, texto: `O titular ${TOKEN} tem 2 itens.` }],
+            tabelas: [{ ...tabela!, titulo: `Itens de ${TOKEN}`, linhas: [linha] }],
+          }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+        <Resposta
+          mensagem={{ ...respostaDe(ID_ABSTENCAO), conteudo: `Não há dados de ${TOKEN}.` }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+      </>,
+    );
+    expect(screen.getByText("O titular [CPF] tem 2 itens.")).toBeInTheDocument();
+    expect(screen.getAllByText("Titular [CPF]")).not.toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Itens de [CPF]" })).toBeInTheDocument();
+    expect(screen.getByText("Não há dados de [CPF].")).toBeInTheDocument();
+    // Nem no texto nem em atributo (rótulo da tabela e do botão das fontes da linha).
+    expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
+  });
+
   it("numera as fontes de cada afirmação e abre a fonte clicada", async () => {
     const aoAbrirFontes = vi.fn();
     renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
@@ -124,6 +158,11 @@ describe("MensagemDoUsuario", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta()} />);
     expect(screen.getByText("Quais pendências tem o dossiê CT-001?")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("mostra [CPF] no lugar do pseudônimo que a API guardou", () => {
+    renderizar(<MensagemDoUsuario mensagem={pergunta({ conteudo: `Pendências do CPF ${TOKEN}?` })} />);
+    expect(screen.getByText("Pendências do CPF [CPF]?")).toBeInTheDocument();
   });
 
   it("explica o erro llm_indisponivel em linguagem clara", () => {

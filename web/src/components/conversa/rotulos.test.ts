@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { avancar, novoTurno, type AcaoDoTurno, type Turno } from "@/lib/chat/turno";
-import { mensagemDoEnvio, rotuloDoAndamento } from "./rotulos";
+import { mensagemDoEnvio, mensagemDoErro, rotuloDoAndamento } from "./rotulos";
 
 const pendente = () =>
   novoTurno({
@@ -42,6 +42,25 @@ describe("rotuloDoAndamento", () => {
       evento: { type: "citations", citations: [] },
     });
     expect(rotuloDoAndamento(recebendo)).toBe("Recebendo a resposta");
+  });
+});
+
+describe("mensagemDoErro", () => {
+  it("erro que não se resolve repetindo não manda tentar de novo", () => {
+    expect(mensagemDoErro("conversa_nao_encontrada")).toBe(
+      "Esta conversa não existe mais. A pergunta não foi enviada.",
+    );
+    for (const codigo of ["validation_error", "payload_too_large"]) {
+      expect(mensagemDoErro(codigo)).toBe(
+        "A pergunta não pôde ser enviada como está. Revise o texto e envie de novo.",
+      );
+    }
+  });
+
+  it("os outros mandam tentar de novo", () => {
+    for (const codigo of ["llm_indisponivel", "tempo_esgotado", "erro_interno", null]) {
+      expect(mensagemDoErro(codigo)).toMatch(/tente de novo/i);
+    }
   });
 });
 

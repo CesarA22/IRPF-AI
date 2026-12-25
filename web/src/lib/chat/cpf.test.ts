@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CPF_OCULTO, ocultarCpfs, trocarCpfs } from "./cpf";
+import { CPF_PUBLICO } from "@/lib/publico/numeros";
+import { CPF_NA_TELA, CPF_OCULTO, ocultarCpfs, textoLegivel, trocarCpfs } from "./cpf";
 
 /** CPFs sintéticos, com dígito verificador válido: os mesmos dos testes da API. */
 const CPF = "529.982.247-25";
@@ -58,6 +59,36 @@ describe("ocultarCpfs", () => {
   it("texto sem CPF sai igual", () => {
     expect(ocultarCpfs("Quais tipos de ativo existem?")).toBe("Quais tipos de ativo existem?");
     expect(ocultarCpfs("Rendimento de R$ 12.345,67 em 2026.")).toBe("Rendimento de R$ 12.345,67 em 2026.");
+  });
+});
+
+describe("textoLegivel", () => {
+  const TOKEN = `<cpf:${"ab12".repeat(16)}>`;
+
+  it("mostra [CPF] no lugar do token da API e do provisório do navegador", () => {
+    expect(textoLegivel(`Pendências do CPF ${TOKEN}?`)).toBe("Pendências do CPF [CPF]?");
+    expect(textoLegivel(ocultarCpfs(`Pendências do CPF ${CPF}?`))).toBe("Pendências do CPF [CPF]?");
+  });
+
+  it("troca cada token de um texto com mais de um, até colados", () => {
+    expect(textoLegivel(`De ${TOKEN} para ${CPF_OCULTO}, e ${TOKEN}${TOKEN}.`)).toBe(
+      "De [CPF] para [CPF], e [CPF][CPF].",
+    );
+  });
+
+  it("o que não é token sai igual", () => {
+    const textos = [
+      "Quais tipos de ativo existem?",
+      "a < b e b > c",
+      "<cpf:>",
+      "cpf: não informado",
+      "[CPF]",
+    ];
+    expect(textos.map(textoLegivel)).toEqual(textos);
+  });
+
+  it("é o mesmo texto do link público", () => {
+    expect(CPF_NA_TELA).toBe(CPF_PUBLICO);
   });
 });
 

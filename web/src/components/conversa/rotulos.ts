@@ -61,8 +61,15 @@ export const MOTIVO_DA_ABSTENCAO: Record<MotivoAbstencao, string> = {
   prazo_esgotado: "a consulta não terminou no tempo previsto",
 };
 
+const NAO_VAI_COMO_ESTA = "A pergunta não pôde ser enviada como está. Revise o texto e envie de novo.";
+
 /** Texto do erro de um turno que não teve resposta. Código desconhecido cai no genérico. */
 export function mensagemDoErro(codigo: string | null): string {
+  // Repetir estes não adianta, e a tela não oferece a nova tentativa: o texto também não a pede.
+  if (codigo === "conversa_nao_encontrada") {
+    return "Esta conversa não existe mais. A pergunta não foi enviada.";
+  }
+  if (codigo === "validation_error" || codigo === "payload_too_large") return NAO_VAI_COMO_ESTA;
   if (codigo === "llm_indisponivel") {
     return "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.";
   }
@@ -125,8 +132,7 @@ export function mensagemDoEnvio(turno: Turno): string | null {
   if (tentarEmSegundos !== null) {
     return `Muitas perguntas em pouco tempo. Envie de novo em ${tentarEmSegundos} s.`;
   }
-  if (saida === "nenhuma")
-    return "A pergunta não pôde ser enviada como está. Revise o texto e envie de novo.";
+  if (saida === "nenhuma") return NAO_VAI_COMO_ESTA;
   if (codigo === "llm_indisponivel") return mensagemDoErro(codigo);
   return "Não foi possível enviar a pergunta. Envie de novo.";
 }

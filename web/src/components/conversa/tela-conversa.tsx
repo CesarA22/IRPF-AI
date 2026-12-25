@@ -10,6 +10,7 @@ import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
 import { emAndamento, mensagensVisiveis, reenviavel } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
@@ -154,7 +155,7 @@ export function TelaConversa({ id, inicial }: Props) {
     );
   }
 
-  const { titulo } = conversa.data;
+  const titulo = textoLegivel(conversa.data.titulo);
   const respostas = mensagens.filter((m): m is MensagemAssistente => m.papel === "assistant");
   const comFontes = respostas.filter((m) => m.citacoes.length > 0);
   const ultimaComFontes = comFontes.at(-1);

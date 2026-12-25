@@ -167,7 +167,9 @@ e2e/                   Playwright: fluxos e capturas
     ou para URL. A que vai para o histórico (`pergunta`, a única que o turno guarda) tem cada CPF
     trocado por `<cpf:oculto>`, pela mesma busca que a API faz antes de guardar a pergunta
     (`cpf.ts`). Quando a conversa já tem a pergunta do turno como a API a
-    guardou, é essa que aparece e que fica no cache; o turno local só lhe dá o estado.
+    guardou, é essa que aparece e que fica no cache; o turno local só lhe dá o estado. Na tela, os
+    dois tokens aparecem como `[CPF]` (`textoLegivel`), e por isso nada muda quando a versão da API
+    chega. A troca é só para mostrar: o cache guarda o texto como veio.
 
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
@@ -475,7 +477,8 @@ turnos pelo `turno_id` e aplica as mesmas recusas (404, 409 e 422). A conversa c
 aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também nestes pontos:
 
 - Cada CPF válido da pergunta vira `<cpf:...>` antes de ela ser comparada, guardada ou virar título
-  (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real.
+  (`mocks/pseudonimo.ts`). A chave é sorteada a cada execução do mock: não há chave real. O título
+  definitivo sai sem o pseudônimo.
 - O desfecho do turno é gravado antes do título definitivo e do evento final. Quem sai antes disso
   deixa o turno interrompido; quem sai depois encontra a resposta gravada.
 - O mock sabe que o cliente saiu em qualquer momento. Por HTTP, o fechamento da conexão cancela o
