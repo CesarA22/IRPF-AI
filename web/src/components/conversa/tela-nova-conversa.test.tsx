@@ -1,8 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useEffect, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ID_DEMO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { lerSessao } from "@/lib/api/cliente";
 import { useChegada, type Chegada } from "@/lib/chat/provedor";
@@ -14,18 +15,25 @@ import { TelaNovaConversa } from "./tela-nova-conversa";
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
+/** Termina a ida com esta tela ainda aberta, como quando a pessoa pede "Nova conversa" no meio dela. */
+let terminarAIda = (): void => undefined;
+
 beforeEach(async () => {
+  // A do teste anterior: o React segura uma transição enquanto outra estiver aberta.
+  terminarAIda();
   router.replace.mockReset();
+  // Como no app, a ida fica em curso até a navegação terminar.
+  router.replace.mockImplementation(() => new Promise<void>((resolver) => (terminarAIda = resolver)));
   // Como no app: a sessão é lida ao abrir, e o token de CSRF já está à mão no primeiro envio.
   await lerSessao();
 });
 
-const noShell = (elemento: ReactElement) =>
-  renderizar(
-    <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
-      {elemento}
-    </ContextoDoShell>,
-  );
+const noContextoDoShell = (elemento: ReactElement) => (
+  <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+    {elemento}
+  </ContextoDoShell>
+);
+const noShell = (elemento: ReactElement) => renderizar(noContextoDoShell(elemento));
 
 const PERGUNTA = "Quais são os cinco dossiês mais complexos?";
 const DA_CONVERSA = /^\/conversas\/[0-9a-f]{32}$/;
@@ -164,7 +172,8 @@ describe("TelaNovaConversa", () => {
     expect(new Set(enviados).size).toBe(1);
   });
 
-  it("ao ir para a conversa, avisa que a chegada vem de um envio (o foco volta ao campo lá)", async () => {
+  describe("a ida para a conversa criada", () => {
+    /** O aviso que a tela inicial deixa para a da conversa. */
     const visto: { chegada: Chegada | null } = { chegada: null };
     function Sonda() {
       const chegada = useChegada();
@@ -173,18 +182,53 @@ describe("TelaNovaConversa", () => {
       }, [chegada]);
       return null;
     }
-    noShell(
-      <>
-        <TelaNovaConversa />
-        <Sonda />
-      </>,
-    );
-    await teclado.type(campo(), `${PERGUNTA}{Enter}`);
-    await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+    const comSonda = () =>
+      noShell(
+        <>
+          <TelaNovaConversa />
+          <Sonda />
+        </>,
+      );
+    const destino = (ida: number) =>
+      /([0-9a-f]{32})$/.exec(String(router.replace.mock.calls[ida]?.[0]))?.[1] ?? "";
 
-    const id = /([0-9a-f]{32})$/.exec(String(router.replace.mock.calls[0]?.[0]))?.[1] ?? "";
-    expect(id).toHaveLength(32);
-    expect(visto.chegada?.turnoDoEnvio(id)).toMatch(/^[0-9a-f]{32}$/);
-    expect(visto.chegada?.turnoDoEnvio("f".repeat(32))).toBeNull();
+    it("avisa que a chegada vem de um envio (o foco volta ao campo lá)", async () => {
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+
+      expect(destino(0)).toHaveLength(32);
+      expect(visto.chegada?.turnoDoEnvio(destino(0))).toMatch(/^[0-9a-f]{32}$/);
+      expect(visto.chegada?.turnoDoEnvio("f".repeat(32))).toBeNull();
+    });
+
+    it("quem pede 'Nova conversa' no meio dela recomeça em branco, e o aviso não vale mais", async () => {
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
+      // Durante a ida, a pergunta continua no campo e não pode ser enviada de novo.
+      expect(campo()).toHaveValue(PERGUNTA);
+      await waitFor(() => expect(botao()).toBeDisabled(), COM_FOLGA);
+      expect(visto.chegada?.turnoDoEnvio(destino(0))).not.toBeNull();
+
+      // A navegação nova toma o lugar da ida e termina nesta mesma tela.
+      screen.getByRole("button", { name: /mais complexos/ }).focus();
+      await act(async () => terminarAIda());
+      expect(campo()).toHaveValue("");
+      expect(campo()).toHaveFocus();
+      expect(visto.chegada?.turnoDoEnvio(destino(0))).toBeNull();
+
+      await teclado.type(campo(), "E quais estão sem documento?{Enter}");
+      await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(2), COM_FOLGA);
+      expect(destino(1)).not.toBe(destino(0));
+      expect(visto.chegada?.turnoDoEnvio(destino(1))).not.toBeNull();
+    });
+
+    it("quem volta à tela inicial antes de a conversa abrir também gasta o aviso", () => {
+      const { rerender } = noShell(<Sonda />);
+      visto.chegada?.anotar(ID_DEMO, "0a".repeat(16));
+      rerender(noContextoDoShell(<TelaNovaConversa />));
+      expect(visto.chegada?.turnoDoEnvio(ID_DEMO)).toBeNull();
+    });
   });
 });

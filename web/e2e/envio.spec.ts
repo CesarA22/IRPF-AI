@@ -10,6 +10,10 @@ const QUARTA = "E em quantas jurisdições?";
 const RASCUNHO = "E quais deles têm conta em corretora?";
 const QUINTA = "Quais dossiês têm dependentes?";
 const SEXTA = "E quais têm pensão alimentícia?";
+const SETIMA = "Quais dossiês receberam herança?";
+const OITAVA = "E quais têm inventário aberto?";
+const NONA = "Quais dossiês têm consórcio em andamento?";
+const DECIMA = "Quais dossiês têm veículo financiado?";
 const FORA_DO_AR = "Quais dossiês têm pendência? #llm_indisponivel";
 
 /**
@@ -28,6 +32,37 @@ async function segurarOChat(page: Page): Promise<() => Promise<void>> {
     abrir();
     await page.unroute("**/api/v1/chat");
   };
+}
+
+/**
+ * Envia a primeira pergunta e segura no navegador a ida para a conversa que ela cria, para a pessoa
+ * escolher outro lugar no meio dela. Devolve o link da conversa na lista e a função que solta a ida.
+ */
+async function enviarESegurarAIda(page: Page, pergunta: string) {
+  let caminho = "";
+  let soltar = (): void => undefined;
+  const porta = new Promise<void>((resolver) => (soltar = resolver));
+  await page.route(
+    (url) => url.pathname === caminho,
+    async (rota) => {
+      await porta;
+      // A navegação que a pessoa trocou por outra não tem mais para onde seguir.
+      await rota.continue().catch(() => undefined);
+    },
+  );
+  // O id da conversa nasce no navegador e vai com a pergunta.
+  const enviada = page
+    .waitForRequest((pedido) => pedido.method() === "POST" && pedido.url().endsWith("/api/v1/chat"))
+    .then((pedido) => {
+      caminho = `/conversas/${(pedido.postDataJSON() as { conversation_id: string }).conversation_id}`;
+    });
+  const campo = page.getByRole("textbox", { name: "Pergunta" });
+  await campo.fill(pergunta);
+  await campo.press("Enter");
+  await enviada;
+  const naLista = page.getByRole("navigation", { name: "Conversas" }).locator(`a[href="${caminho}"]`);
+  await expect(naLista).toBeVisible();
+  return { naLista, soltar };
 }
 
 test.describe("envio da pergunta", () => {
@@ -225,6 +260,51 @@ test.describe("envio da pergunta", () => {
     await expect(respostas).toHaveCount(2);
     await expect(campo).toBeFocused();
     expect(await ouvidos()).toEqual(["Resposta recebida.", "Resposta recebida."]);
+  });
+
+  test("quem vai para outra conversa no meio da ida não ouve o desfecho antigo ao abrir a primeira pela lista", async ({
+    page,
+  }) => {
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    const conversa = page.getByRole("main");
+    const outra = page.getByRole("link", { name: "Cálculo do imposto devido" });
+    await responderDeUmaVez(page);
+    const ouvidos = await ouvirAnuncios(page);
+    const { naLista, soltar } = await enviarESegurarAIda(page, SETIMA);
+    await outra.click();
+    soltar();
+    await expect(page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" })).toBeVisible();
+
+    await naLista.click();
+    await expect(conversa.getByText(SETIMA)).toBeVisible();
+    await expect(naLista).toBeFocused();
+    // O primeiro anúncio é o da pergunta seguinte: ao abrir a conversa, não houve nenhum.
+    await campo.fill(OITAVA);
+    await campo.press("Enter");
+    await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(2);
+    await expect.poll(ouvidos).toEqual(["Resposta recebida."]);
+  });
+
+  test("quem pede 'Nova conversa' no meio da ida recomeça em branco, e a pergunta fica na conversa dela", async ({
+    page,
+  }) => {
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    const conversa = page.getByRole("main");
+    const { naLista, soltar } = await enviarESegurarAIda(page, NONA);
+    await page.getByRole("link", { name: "Nova conversa Ctrl Shift O" }).click();
+    await expect(campo).toHaveValue("");
+    await expect(campo).toBeFocused();
+    soltar();
+
+    // A pergunta seguinte abre outra conversa, e a primeira está inteira na dela.
+    await campo.fill(DECIMA);
+    await campo.press("Enter");
+    await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+    await expect(conversa.getByText(DECIMA)).toBeVisible();
+    await naLista.click();
+    await expect(conversa.getByText(NONA)).toBeVisible();
+    await expect(conversa.getByText(DECIMA)).toHaveCount(0);
+    await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(1);
   });
 
   for (const [quando, preparar] of [

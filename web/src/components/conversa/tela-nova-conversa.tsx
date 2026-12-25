@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { IconeUsar } from "@/components/ui/icones";
@@ -20,11 +20,21 @@ const EXEMPLOS = [
 ];
 
 /**
- * Estado vazio: começa uma conversa. A pergunta fica no campo até a API devolver a conversa, e aí
- * a tela vai para a página dela, onde o turno segue. Se o envio falha antes disso, a pergunta
- * continua no campo, com o motivo logo abaixo.
+ * Estado vazio: começa uma conversa. Quem pede "Nova conversa" com esta tela já indo para a página
+ * da que acabou de criar continua aqui, e a tela recomeça em branco: a pergunta enviada está na
+ * conversa dela, na lista.
  */
 export function TelaNovaConversa() {
+  const [vez, setVez] = useState(0);
+  return <PrimeiraPergunta key={vez} aoContinuarAqui={() => setVez((n) => n + 1)} />;
+}
+
+/**
+ * A pergunta fica no campo até a API devolver a conversa, e aí a tela vai para a página dela, onde
+ * o turno segue. Se o envio falha antes disso, a pergunta continua no campo, com o motivo logo
+ * abaixo.
+ */
+function PrimeiraPergunta({ aoContinuarAqui }: { aoContinuarAqui: () => void }) {
   const router = useRouter();
   const conversador = useConversador();
   const chegada = useChegada();
@@ -36,6 +46,8 @@ export function TelaNovaConversa() {
   const [enviada, setEnviada] = useState<string | null>(null);
   /** A conversa já existe, e a tela está indo para ela. */
   const [aCaminho, setACaminho] = useState(false);
+  /** A navegação até ela ainda não terminou, nem foi trocada por outra. */
+  const [indo, ir] = useTransition();
   const levado = useRef<string | null>(null);
   const turno = useTurno(turnoId);
   const enviando = emAndamento(turno);
@@ -59,9 +71,18 @@ export function TelaNovaConversa() {
       // A tela da conversa devolve o foco ao campo e anuncia o desfecho deste turno, mesmo que ele
       // termine antes de ela montar.
       chegada.anotar(conversaId, turnoId);
-      router.replace(`/conversas/${conversaId}`);
+      ir(() => router.replace(`/conversas/${conversaId}`));
     });
   }, [chegada, conversador, router, turnoId]);
+
+  // Esta tela também gasta o aviso ao abrir: a ida de antes foi trocada por ela.
+  useEffect(() => chegada.esquecer(), [chegada]);
+  // A ida que dá certo leva esta tela embora. Se ela terminou e a tela continua aqui, a pessoa
+  // pediu outra vez a tela inicial no meio do caminho.
+  const continuouAqui = aCaminho && !indo;
+  useEffect(() => {
+    if (continuouAqui) aoContinuarAqui();
+  }, [aoContinuarAqui, continuouAqui]);
 
   function enviar(pergunta: string) {
     const parado = turno !== null && !enviando ? turno : null;

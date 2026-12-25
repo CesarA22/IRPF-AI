@@ -103,14 +103,14 @@ export function TelaConversa({ id, inicial }: Props) {
   /**
    * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que trouxe a pessoa até aqui
    * (a primeira, enviada da tela inicial). Ela pode ter terminado antes de esta tela montar, e só o
-   * aviso da tela inicial diz qual é. Ele vale uma vez: é lido aqui e só esquecido depois de a tela
-   * entrar, para uma renderização descartada não gastá-lo.
+   * aviso da tela inicial diz qual é. Ele vale uma vez, mesmo que seja de outra conversa: é lido
+   * aqui e só esquecido depois de a tela entrar, para uma renderização descartada não gastá-lo.
    */
   const [acompanhado, setAcompanhado] = useState(() => {
     const chegou = conversador.daConversa(id);
     return chegou !== null && emAndamento(chegou) ? chegou.turnoId : chegada.turnoDoEnvio(id);
   });
-  useEffect(() => chegada.esquecer(id), [chegada, id]);
+  useEffect(() => chegada.esquecer(), [chegada]);
   // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo.
   const [chegouPerguntando] = useState(acompanhado !== null);
   /**

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
+import { conversaDeExemplo, ID_ABSTENCAO, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
@@ -407,8 +407,11 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
   describe("ao abrir a conversa: o foco e o anúncio", () => {
     const turnoDe = (id: string) => conversaDeExemplo(id, AGORA)!.mensagens[0]!.turno_id;
 
-    /** Como a tela inicial faz ao ir para a conversa que acabou de criar. */
-    function VindoDeUmEnvio({ id }: { id: string }) {
+    /**
+     * Como a tela inicial faz ao ir para a conversa que acabou de criar. Com `desvio`, a pessoa
+     * escolhe outra conversa no meio da ida, e é essa que abre primeiro.
+     */
+    function VindoDeUmEnvio({ id, desvio = id }: { id: string; desvio?: string }) {
       const chegada = useChegada();
       const [anotado, setAnotado] = useState(false);
       const [visita, setVisita] = useState(0);
@@ -419,9 +422,9 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       return (
         <>
           <button type="button" onClick={() => setVisita((n) => n + 1)}>
-            Abrir de novo
+            Abrir pela lista
           </button>
-          {anotado ? <TelaConversa key={visita} id={id} /> : null}
+          {anotado ? <TelaConversa key={visita} id={visita === 0 ? desvio : id} /> : null}
         </>
       );
     }
@@ -470,10 +473,30 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
       expect(campo()).toHaveFocus();
 
-      await teclado.click(screen.getByRole("button", { name: "Abrir de novo" }));
+      await teclado.click(screen.getByRole("button", { name: "Abrir pela lista" }));
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
       expect(campo()).not.toHaveFocus();
       expect(ouvidos).toEqual(["Resposta recebida."]);
     });
+
+    it.each([
+      ["a resposta", ID_DEMO, "Tipos de ativo por contribuinte", /A ontologia tem 4 tipos de ativo/],
+      ["a falha", ID_ERRO, "Pendências do dossiê CT-001", /O serviço de IA está indisponível no momento\./],
+    ])(
+      "quem foi para outra conversa no meio da ida não ouve %s ao abrir a primeira depois, nem perde o foco",
+      async (_, id, titulo, desfecho) => {
+        noShell(<VindoDeUmEnvio id={id} desvio={ID_ABSTENCAO} />);
+        const ouvidos = ouvirAnuncios();
+        await screen.findByRole("heading", { level: 1, name: "Cálculo do imposto devido" });
+        expect(campo()).not.toHaveFocus();
+
+        const naLista = screen.getByRole("button", { name: "Abrir pela lista" });
+        await teclado.click(naLista);
+        await screen.findByRole("heading", { level: 1, name: titulo });
+        expect(await screen.findByText(desfecho, NA_TELA)).toBeInTheDocument();
+        expect(naLista).toHaveFocus();
+        expect(ouvidos).toEqual([]);
+      },
+    );
   });
 });

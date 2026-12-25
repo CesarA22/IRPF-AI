@@ -232,6 +232,8 @@ e2e/                   Playwright: fluxos e capturas
     - **Conversa nova** (`tela-nova-conversa.tsx`): a pergunta fica no campo até a API devolver a
       conversa, e aí a tela vai para a página dela, onde o turno segue. Se o envio falha antes
       disso, o motivo aparece sob o campo; enviar o mesmo texto de novo repete o mesmo turno.
+      Quem pede "Nova conversa" no meio dessa ida continua na tela, que recomeça em branco; a
+      pergunta enviada segue na conversa dela, na lista.
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
       a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
       a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
@@ -249,8 +251,9 @@ e2e/                   Playwright: fluxos e capturas
       interrupção, queda de conexão e erro que a API aceita reenviar.
     - **Foco.** Quem chega à conversa pelo envio da primeira pergunta continua com o foco no campo,
       mesmo que a resposta tenha terminado antes de a página montar: a tela inicial avisa a da
-      conversa por `useChegada`, e o aviso vale para uma chegada. Ele diz também qual turno a tela
-      acompanha, para anunciar o desfecho.
+      conversa por `useChegada`. O aviso diz também qual turno a tela acompanha, para anunciar o
+      desfecho, e vale só para a próxima tela que abrir, seja ela qual for. Quem desiste da ida e
+      abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco.
     - Erros com ação própria, a tela de sessão expirada e a apresentação dos tokens `<cpf:...>`
       entram no PR seguinte da #62.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
