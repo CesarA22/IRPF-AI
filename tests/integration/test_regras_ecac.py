@@ -352,3 +352,66 @@ async def test_nenhum_alvo_em_duas_regras_nos_sint_ct(leitor: GraphClient) -> No
         if r := alvos_repetidos(achados):
             repetidos[dossie] = r
     assert repetidos == {}
+
+
+# ------------------------------------------------------------------------------- V14
+
+GABARITO_SINT = yaml.safe_load(
+    Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8")
+)
+
+
+async def test_v14_aponta_o_caso_do_gabarito_e_nenhum_controle(leitor: GraphClient) -> None:
+    """O lucro de R$ 720 mil da Beta num mês, sem retenção nem ata (CT-006), é o único achado
+    da V14, pendente. Os controles do gabarito (R$ 50 mil exatos, duas empresas que só somadas
+    passam do limite, acima do limite com ata) e os dividendos pequenos sem mês não apontam."""
+    from irpf_ai.checks.verificador.regras.v14 import V14
+
+    esperado = {(s["dossie"], s["alvo"]) for s in GABARITO_SINT["supressoes"]
+                if s["verificacao"] == "V14"}  # fmt: skip
+    controles = {(c["dossie"], c["alvo"]) for c in GABARITO_SINT["controles"]
+                 if c["verificacao"] == "V14"}  # fmt: skip
+    assert len(esperado) == 1
+    assert len(controles) == 3
+
+    achados: dict[tuple[str, str], Any] = {}
+    for d in DOSSIES:
+        for a in await V14().avaliar(leitor, d):
+            assert (d, a.alvo) not in achados, "um achado por alvo"
+            achados[(d, a.alvo)] = a
+
+    assert set(achados) == esperado
+    assert not set(achados) & controles
+    for a in achados.values():
+        assert a.situacao == "pendente"
+        assert "TipoDocumento:TD-ATA-APROVACAO-LUCROS" in a.refs
+        assert any(r.startswith("Documento:") for r in a.documentos)  # o informe
+
+
+async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Revisão do Coruja no #208 (item 1): o lucro do CT-006 sai do informe. Com o CONFRONTA
+    do informe proposto, o motor sinaliza; com o CONFRONTA ou o TipoDocumento rejeitados, o fato
+    sustentado só por ele não entra na soma nem é citado, e não há achado."""
+    from irpf_ai.checks.verificador.regras.v14 import INFORME, V14
+
+    regras = {"V14": V14()}
+    alvo = "FatoFiscal:SINT-CT-006/fato/lucros-beta-z"
+
+    def todos(r: Any) -> set[str]:
+        return _alvos([*r.apontamentos, *r.sinalizados, *r.rejeitados, *r.inconclusivos])
+
+    aprovado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V14", INFORME, "proposto"):
+        proposto = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _confronta(grafo_ecac, "V14", INFORME, "rejeitado"):
+        confronta_rejeitado = await rodar(leitor, "SINT-CT-006", regras=regras)
+    with _tipo(grafo_ecac, INFORME, "rejeitado"):
+        tipo_rejeitado = await rodar(leitor, "SINT-CT-006", regras=regras)
+
+    assert alvo in _alvos(aprovado.apontamentos)
+    assert alvo in _alvos(proposto.sinalizados)
+    assert alvo not in _alvos(proposto.apontamentos)
+    assert alvo not in todos(confronta_rejeitado)
+    assert alvo not in todos(tipo_rejeitado)

@@ -289,3 +289,35 @@ def test_casos_da_v09_na_abertura_e_controle_que_confere(gerado: Gerado) -> None
     assert not any(
         s["id"] == "SINT-CT-004/conta-aurora-d/saldo/2025-12-31/declaracao" for s in saldos
     )
+
+
+def test_controles_da_v14_no_gabarito_e_lucros_com_mes(gerado: Gerado) -> None:
+    """V14 (#132, commit próprio do gabarito): a soma é por mês, então todo lucro de mais de
+    R$ 50 mil traz a data do pagamento. Os controles (o que NÃO pode virar achado) entram no
+    gabarito com alvo resolvido: R$ 50 mil exatos, duas empresas que só somadas passam do
+    limite e o lucro acima do limite com ata."""
+    refs = {f"{n.label}:{n.chave}" for n in gerado.nos}
+    controles = gerado.gabarito["controles"]
+    assert {(c["dossie"], c["verificacao"], c["alvo"]) for c in controles} == {
+        ("SINT-CT-001", "V14", "FatoFiscal:SINT-CT-001/fato/lucros-beta"),
+        ("SINT-CT-006", "V14", "FatoFiscal:SINT-CT-006/fato/lucros-beta-z-jun"),
+        ("SINT-CT-006", "V14", "FatoFiscal:SINT-CT-006/fato/dividendos-boreal-z"),
+    }
+    assert all(c["alvo"] in refs and c["nota"] for c in controles)
+    lucros = [f for f in _nos(gerado, "FatoFiscal") if f["natureza"] == "lucros_dividendos"]
+    assert all("data_pagamento" in f for f in lucros if float(str(f["valor"])) > 50000)
+    exato = next(f for f in lucros if str(f["id"]).endswith("/lucros-beta-z-jun"))
+    assert exato["valor"] == 50000.0
+    # o caso da V14 continua o mesmo alvo do gabarito, agora com o mês
+    caso = next(f for f in lucros if str(f["id"]).endswith("/lucros-beta-z"))
+    assert str(caso["data_pagamento"]).startswith("2026-04")
+
+
+def test_controle_so_em_fato_e_com_verificacao(tmp_path: Path) -> None:
+    from irpf_ai.pipelines.sinteticos import FatoSpec
+
+    with pytest.raises(ValueError, match="verificacao"):
+        FatoSpec.model_validate(
+            {"chave": "x", "natureza": "lucros_dividendos", "valor": 1.0,
+             "controle": {"verificacao": "", "nota": "sem verificação"}}
+        )  # fmt: skip
