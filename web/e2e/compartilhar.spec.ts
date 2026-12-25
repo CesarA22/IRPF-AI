@@ -1,5 +1,6 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
+import { AGORA } from "../playwright.config.ts";
 import { entrar, violacoes } from "./apoio.ts";
 
 // Cada teste cria a própria conversa: o mock é o mesmo para todos, e um link criado ou revogado
@@ -9,6 +10,8 @@ const NO_COMPUTADOR = "Quais dossiês têm rendimentos de aluguel?";
 const NO_CELULAR = "Quais dossiês têm previdência privada?";
 const CRIACAO_LENTA = "Quais dossiês têm dependentes?";
 const REVOGACAO_LENTA = "Quais dossiês têm despesas médicas?";
+const CRIACAO_SEM_RESPOSTA = "Quais dossiês têm pensão alimentícia?";
+const CRIACAO_QUE_NAO_VALEU = "Quais dossiês têm doações?";
 
 const ENDERECO = /^http:\/\/localhost:\d+\/c\/[A-Za-z0-9_-]{43}$/;
 
@@ -26,15 +29,52 @@ async function conversaNova(page: Page, pergunta: string): Promise<string> {
   return new URL(page.url()).pathname.split("/").at(-1)!;
 }
 
-/** Segura no navegador os pedidos de um método, antes de eles saírem para a API, até soltar. */
-async function segurar(page: Page, metodo: "POST" | "DELETE"): Promise<() => void> {
+/**
+ * Segura no navegador os pedidos de um método, antes de eles saírem para a API, até soltar. Soltos,
+ * eles seguem, a menos que o teste diga outra coisa.
+ */
+async function segurar(
+  page: Page,
+  metodo: "POST" | "DELETE",
+  aoSoltar = (rota: Route) => rota.continue(),
+): Promise<() => void> {
   let soltar = () => {};
   const solto = new Promise<void>((resolve) => (soltar = resolve));
   await page.route("**/v1/conversas/*/compartilhar", async (rota) => {
-    if (rota.request().method() === metodo) await solto;
-    await rota.continue();
+    if (rota.request().method() !== metodo) return rota.continue();
+    await solto;
+    await aoSoltar(rota);
   });
   return () => soltar();
+}
+
+/**
+ * Cria o link e fecha o diálogo com o pedido no caminho. O navegador recebe um 502 no lugar da
+ * resposta da API, e a revogação que vai em seguida é confirmada. O pedido em si fica com a API.
+ */
+async function cancelarSemResposta(page: Page): Promise<void> {
+  const erro = { error: { code: "api_indisponivel", message: "Sem resposta da API.", request_id: null } };
+  const derrubar = await segurar(page, "POST", (rota) => rota.fulfill({ status: 502, json: erro }));
+  const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
+  await page.getByRole("button", { name: "Compartilhar" }).click();
+  await dialogo.getByRole("button", { name: "Criar link" }).click();
+  await expect(dialogo.getByRole("button", { name: "Criando link…" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialogo).toBeHidden();
+  const revogacao = page.waitForResponse(
+    (resposta) => resposta.request().method() === "DELETE" && resposta.url().endsWith("/compartilhar"),
+  );
+  derrubar();
+  expect((await revogacao).status()).toBe(204);
+}
+
+/** A API grava o pedido que tinha perdido a resposta: o navegador não participa. Devolve o token. */
+async function gravarAtrasada(page: Page, id: string): Promise<string> {
+  const { csrf_token } = (await (await page.request.get("/api/v1/sessao")).json()) as { csrf_token: string };
+  const resposta = await page.request.post(`/api/v1/conversas/${id}/compartilhar`, {
+    headers: { "X-CSRF-Token": csrf_token },
+  });
+  return ((await resposta.json()) as { token: string }).token;
 }
 
 /** O status com que o endereço abre para quem não tem sessão. Só o pedido: a página tem teste próprio. */
@@ -164,6 +204,69 @@ test.describe("diálogo de compartilhar", () => {
     await expect(link).toHaveValue(ENDERECO);
     expect(await link.inputValue()).not.toContain(token);
     expect(await abreSemSessao(browser, await link.inputValue())).toBe(200);
+  });
+
+  test("a criação cancelada que ficou sem resposta avisa; o link que nasce depois aparece e se revoga", async ({
+    page,
+    browser,
+  }) => {
+    await entrar(page);
+    const id = await conversaNova(page, CRIACAO_SEM_RESPOSTA);
+    const gatilho = page.getByRole("button", { name: "Compartilhar" });
+    const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
+    const aviso = page.getByText("O link pode estar no ar", { exact: true });
+    await cancelarSemResposta(page);
+    await expect(aviso).toBeVisible();
+    expect(await violacoes(page)).toEqual([]);
+
+    // Revogada e relida, a conversa não tem link. Mesmo assim, nada diz que ele não ficou no ar.
+    await gatilho.click();
+    await expect(dialogo.getByRole("alert")).toHaveText(
+      "Não foi possível confirmar o cancelamento. O link pode estar no ar: se ele aparecer aqui, revogue.",
+    );
+    await expect(dialogo.getByText("Nenhum link ficou no ar")).toHaveCount(0);
+    await expect(dialogo.getByRole("textbox")).toHaveCount(0);
+    expect(await violacoes(page)).toEqual([]);
+
+    // A API grava o pedido agora. O link abre para qualquer um, e o diálogo o mostra sozinho.
+    const token = await gravarAtrasada(page, id);
+    expect(await abreSemSessao(browser, `/c/${token}`)).toBe(200);
+    const link = dialogo.getByRole("textbox", { name: "Link público" });
+    await expect(link).toHaveValue(ENDERECO, { timeout: 15_000 });
+    expect(await link.inputValue()).toContain(token);
+    await expect(dialogo.getByRole("alert")).toHaveText(
+      "Não foi possível cancelar a criação. O link pode estar no ar.",
+    );
+
+    await dialogo.getByRole("button", { name: "Revogar link" }).click();
+    await dialogo.getByRole("button", { name: "Revogar link" }).click();
+    await expect(dialogo.getByRole("status")).toHaveText("Link revogado. Ele não abre mais.");
+    expect(await abreSemSessao(browser, `/c/${token}`)).toBe(404);
+    await page.keyboard.press("Escape");
+    await expect(dialogo).toBeHidden();
+    await expect(aviso).toHaveCount(0);
+  });
+
+  test("a criação cancelada que não valeu até o fim do prazo da API deixa de avisar", async ({ page }) => {
+    await entrar(page);
+    await conversaNova(page, CRIACAO_QUE_NAO_VALEU);
+    const aviso = page.getByText("O link pode estar no ar", { exact: true });
+    await cancelarSemResposta(page);
+    await expect(aviso).toBeVisible();
+
+    // Em tela estreita, o aviso não empurra os outros botões para fora.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(aviso).toBeVisible();
+    const vizinho = (await page.getByRole("banner").getByRole("link").boundingBox())!;
+    expect(vizinho.x + vizinho.width).toBeLessThanOrEqual(320);
+
+    // Passam dois minutos, e a leitura seguinte continua sem link: agora dá para afirmar.
+    await page.clock.setFixedTime(new Date(Date.parse(AGORA) + 121_000));
+    await expect(aviso).toHaveCount(0, { timeout: 15_000 });
+    await page.getByRole("button", { name: "Compartilhar" }).click();
+    await expect(page.getByRole("dialog").getByRole("status")).toHaveText(
+      "Criação cancelada. Nenhum link ficou no ar.",
+    );
   });
 
   test("a revogação ainda no caminho segura as outras: ela não derruba o link criado depois", async ({

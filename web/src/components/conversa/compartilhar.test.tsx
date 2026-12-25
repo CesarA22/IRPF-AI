@@ -1,4 +1,4 @@
-import { onlineManager } from "@tanstack/react-query";
+import { MutationCache, notifyManager, onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -30,6 +30,25 @@ const SEM_PAUSA = { delay: null };
 const ORIGEM = window.location.origin;
 const ENDERECO = new RegExp(`^${ORIGEM}/c/[A-Za-z0-9_-]{43}$`);
 const ROTA = "*/v1/conversas/:id/compartilhar";
+
+/** A API recusou: não há link. */
+const FALHOU_AO_CRIAR = "Não foi possível criar o link. Tente de novo.";
+/** Sem resposta que garanta: o link pode ter sido gravado, ou ainda ser. */
+const SEM_CONFIRMACAO =
+  "Não foi possível confirmar a criação. O link pode estar no ar: se ele não aparecer aqui, tente de novo.";
+const CANCELADA = "Criação cancelada. Nenhum link ficou no ar.";
+const CANCELAMENTO_SEM_CONFIRMACAO =
+  "Não foi possível confirmar o cancelamento. O link pode estar no ar: se ele aparecer aqui, revogue.";
+const REVOGADO = "Link revogado. Ele não abre mais.";
+const REVOGADO_COM_DUVIDA =
+  "Link revogado, mas uma criação anterior ficou sem resposta. Outro link pode estar no ar: se ele aparecer aqui, revogue.";
+const REVOGACAO_FALHOU = "Não foi possível revogar. O link pode continuar no ar. Tente de novo.";
+const CANCELAMENTO_FALHOU = "Não foi possível cancelar a criação. O link pode estar no ar.";
+const OUTRO_LINK =
+  "Há outro link no ar. Ele veio de outra aba ou de uma criação que tinha ficado sem resposta.";
+const SAIU_DO_AR = "O link criado saiu do ar. Se ainda precisar dele, crie outro.";
+/** O aviso ao lado do botão, com o diálogo fechado. */
+const FORA_DO_DIALOGO = "O link pode estar no ar";
 
 const erroDaApi = (status: number, code: string) =>
   HttpResponse.json({ error: { code, message: "x", request_id: "req-1" } }, { status });
@@ -68,16 +87,20 @@ const mutacoes = (feitos: string[]) => feitos.filter((pedido) => /^(POST|DELETE)
  * Segura os pedidos de um método ANTES de eles chegarem ao mock, até o teste soltar: é o pedido
  * lento no caminho. Solto, ele segue para o mock, ou recebe a resposta que o teste der.
  */
-function segurar(metodo: "post" | "delete", resposta?: () => Response) {
+function segurar(metodo: "post" | "delete", resposta?: () => Response, opcoes?: { once: boolean }) {
   let soltar = () => {};
   const solto = new Promise<void>((resolve) => (soltar = resolve));
   const barreira = { soltar, chegaram: 0 };
   servidor.use(
-    http[metodo](ROTA, async () => {
-      barreira.chegaram += 1;
-      await solto;
-      return resposta?.();
-    }),
+    http[metodo](
+      ROTA,
+      async () => {
+        barreira.chegaram += 1;
+        await solto;
+        return resposta?.();
+      },
+      opcoes,
+    ),
   );
   return barreira;
 }
@@ -98,6 +121,31 @@ function perderAResposta(metodo: "post" | "delete") {
     ),
   );
 }
+
+/**
+ * A criação que chega à API e perde a resposta: o navegador recebe a falha quando o teste mandar, e o
+ * link só é gravado depois, também quando o teste mandar. As criações seguintes vão direto ao mock.
+ */
+function perderACriacao(falha: () => Response = () => erroDaApi(502, "api_indisponivel")) {
+  const barreira = segurar("post", falha, { once: true });
+  return { chegou: () => waitFor(() => expect(barreira.chegaram).toBe(1)), falhar: barreira.soltar };
+}
+
+/** A API grava a criação que tinha perdido a resposta. Quem pediu não fica sabendo. */
+async function gravarAtrasada(id: string): Promise<string> {
+  const resposta = await fetch(`/api/v1/conversas/${id}/compartilhar`, {
+    method: "POST",
+    headers: { "X-CSRF-Token": CSRF_MOCK },
+  });
+  return ((await resposta.json()) as { token: string }).token;
+}
+
+/** O mesmo com a revogação: a API a grava depois de quem pediu ter recebido a falha. */
+const revogarAtrasada = (id: string) =>
+  fetch(`/api/v1/conversas/${id}/compartilhar`, {
+    method: "DELETE",
+    headers: { "X-CSRF-Token": CSRF_MOCK },
+  });
 
 /** Os tokens de todo link que a API criou durante o teste, mesmo os que não chegaram à tela. */
 function linksCriados(): string[] {
@@ -209,28 +257,35 @@ describe("Compartilhar: criar o link", () => {
   });
 
   it.each([
-    ["a API responde 502", () => erroDaApi(502, "api_indisponivel")],
-    ["a rede cai", () => HttpResponse.error()],
-    ["o token vem fora do formato", () => HttpResponse.json({ token: "../login", criado_em: "2026-12-22" })],
+    ["a API recusa", () => erroDaApi(409, "conflito"), FALHOU_AO_CRIAR],
+    ["a API pede para esperar", () => erroDaApi(429, "muitas_tentativas"), FALHOU_AO_CRIAR],
+    ["a API responde 500", () => erroDaApi(500, "erro_interno"), SEM_CONFIRMACAO],
+    ["a API responde 502", () => erroDaApi(502, "api_indisponivel"), SEM_CONFIRMACAO],
+    ["a rede cai", () => HttpResponse.error(), SEM_CONFIRMACAO],
+    [
+      "o token vem fora do formato",
+      () => HttpResponse.json({ token: "../login", criado_em: "2026-12-22" }),
+      SEM_CONFIRMACAO,
+    ],
     [
       "o token vem com um caractere a mais",
       () => HttpResponse.json({ token: `${TOKEN_COMPARTILHADO}A`, criado_em: "2026-12-22" }),
+      SEM_CONFIRMACAO,
     ],
     [
       "a data vem fora do formato",
       () => HttpResponse.json({ token: TOKEN_COMPARTILHADO, criado_em: "ontem" }),
+      SEM_CONFIRMACAO,
     ],
-    ["a resposta vem vazia", () => new HttpResponse(null, { status: 204 })],
-  ])("quando %s, avisa, não mostra link nenhum e deixa tentar de novo", async (_caso, falha) => {
+    ["a resposta vem vazia", () => new HttpResponse(null, { status: 204 }), SEM_CONFIRMACAO],
+  ])("quando %s, avisa, não mostra link nenhum e deixa tentar de novo", async (_caso, falha, aviso) => {
     const usuario = userEvent.setup(SEM_PAUSA);
     servidor.use(http.post(ROTA, falha, { once: true }));
     renderizar(<NaConversa id={ID_DEMO} />);
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
 
-    expect(await within(dialogo).findByRole("alert")).toHaveTextContent(
-      "Não foi possível criar o link. Tente de novo.",
-    );
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(aviso);
     expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
     expect(irParaLogin).not.toHaveBeenCalled();
@@ -517,9 +572,7 @@ describe("Compartilhar: revogar o link", () => {
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
 
-    expect(await within(dialogo).findByRole("alert")).toHaveTextContent(
-      "Não foi possível revogar. O link pode continuar no ar. Tente de novo.",
-    );
+    expect(await within(dialogo).findByRole("alert")).toHaveTextContent(REVOGACAO_FALHOU);
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
     expect(within(dialogo).getByRole("group", { name: "Revogar o link?" })).toBeVisible();
     expect((await publico(TOKEN_COMPARTILHADO)).status).toBe(200);
@@ -546,9 +599,6 @@ describe("Compartilhar: revogar o link", () => {
 });
 
 describe("Compartilhar: uma operação de cada vez", () => {
-  const CANCELADA = "Criação cancelada. Nenhum link ficou no ar.";
-  const REVOGADO = "Link revogado. Ele não abre mais.";
-
   it("fechar durante a criação a cancela: o link que nascer depois é revogado", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
     const feitos = pedidos();
@@ -679,9 +729,7 @@ describe("Compartilhar: uma operação de cada vez", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("O link pode estar no ar");
 
     const dialogo = await abrir(usuario);
-    expect(within(dialogo).getByRole("alert")).toHaveTextContent(
-      "Não foi possível revogar. O link pode continuar no ar. Tente de novo.",
-    );
+    expect(within(dialogo).getByRole("alert")).toHaveTextContent(REVOGACAO_FALHOU);
     // O aviso curto é só de quem está fora: não fica atrás do diálogo.
     expect(screen.queryByText("O link pode estar no ar")).not.toBeInTheDocument();
     expect(campo()).toHaveValue(`${ORIGEM}/c/${TOKEN_COMPARTILHADO}`);
@@ -706,9 +754,7 @@ describe("Compartilhar: uma operação de cada vez", () => {
 
     tela.rerender(<NaConversa key="b" id={ID_COMPARTILHADA} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("O link pode estar no ar");
-    expect(within(await abrir(usuario)).getByRole("alert")).toHaveTextContent(
-      "Não foi possível revogar. O link pode continuar no ar. Tente de novo.",
-    );
+    expect(within(await abrir(usuario)).getByRole("alert")).toHaveTextContent(REVOGACAO_FALHOU);
   });
 
   it("pedir de novo para revogar começa sem o erro da vez anterior", async () => {
@@ -747,10 +793,10 @@ describe("Compartilhar: uma operação de cada vez", () => {
     expect((await publico(token)).status).toBe(404);
   });
 
-  it("cancelar uma criação que falhou também confere com a API que não há link", async () => {
+  it("cancelar uma criação que a API recusou termina sem dúvida: não há link", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
     const feitos = pedidos();
-    const criacao = segurar("post", () => erroDaApi(502, "api_indisponivel"));
+    const criacao = segurar("post", () => erroDaApi(429, "muitas_tentativas"));
     renderizar(<NaConversa id={ID_DEMO} />);
     await usuario.click(within(await abrir(usuario)).getByRole("button", { name: "Criar link" }));
     await waitFor(() => expect(criacao.chegaram).toBe(1));
@@ -760,7 +806,9 @@ describe("Compartilhar: uma operação de cada vez", () => {
 
     const dialogo = await abrir(usuario);
     await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(CANCELADA));
-    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("a tela segue a resposta de cada ação, mesmo que a releitura da conversa falhe", async () => {
@@ -813,9 +861,7 @@ describe("Compartilhar: uma operação de cada vez", () => {
     onlineManager.setOnline(false);
     try {
       await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
-      expect(await within(dialogo).findByRole("alert")).toHaveTextContent(
-        "Não foi possível criar o link. Tente de novo.",
-      );
+      expect(await within(dialogo).findByRole("alert")).toHaveTextContent(SEM_CONFIRMACAO);
     } finally {
       onlineManager.setOnline(true);
     }
@@ -877,6 +923,499 @@ describe("Compartilhar: uma operação de cada vez", () => {
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
     // Quem ia copiar com Enter não cria um link sem querer.
     expect(dialogo).toHaveFocus();
+  });
+
+  it("a leitura que já estava a caminho não tira da tela o link que acabou de nascer", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await screen.findByRole("button", { name: "Compartilhar" });
+    const semLink = await lida(ID_DEMO);
+    let responder = () => {};
+    const respondida = new Promise<void>((resolve) => (responder = resolve));
+    servidor.use(
+      http.get("*/v1/conversas/:id", () => respondida.then(() => HttpResponse.json(semLink)), { once: true }),
+    );
+    const dialogo = await abrir(usuario);
+    await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    responder();
+    await act(() => delay(50));
+    expect(campo()).toBeVisible();
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("o pedido recusado também relê a conversa: ela pode ter mudado em outra aba", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    const outro = await gravarAtrasada(ID_DEMO);
+    servidor.use(http.post(ROTA, () => erroDaApi(429, "muitas_tentativas"), { once: true }));
+    await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(tokenDoCampo()).toBe(outro);
+  });
+});
+
+describe("Compartilhar: o pedido que ficou sem resposta", () => {
+  /** Até quando a API ainda pode gravar um pedido que perdeu a resposta. */
+  const PRAZO_MS = 120_000;
+  const daDemo = (metodo: "POST" | "DELETE") => `${metodo} /v1/conversas/${ID_DEMO}/compartilhar`;
+
+  // O relógio anda sozinho, no passo do real, e o teste o adianta quando precisa.
+  beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+  const passar = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  const criar = (usuario: UserEvent, dialogo: HTMLElement) =>
+    usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));
+
+  /** Cria e fecha antes da resposta, que se perde. Termina com a revogação já confirmada pela API. */
+  async function cancelarSemResposta(usuario: UserEvent, falha?: () => Response) {
+    const feitos = pedidos();
+    const criacao = perderACriacao(falha);
+    await criar(usuario, await abrir(usuario));
+    await criacao.chegou();
+    await fechar(usuario);
+    criacao.falhar();
+    expect(await screen.findByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    expect(mutacoes(feitos)).toEqual([daDemo("POST"), daDemo("DELETE")]);
+  }
+
+  it.each([
+    ["a API responde 502", () => erroDaApi(502, "api_indisponivel")],
+    ["a rede cai", () => HttpResponse.error()],
+  ])("cancelada, e %s: avisa fora do diálogo, e o link que nasce depois se revoga", async (_caso, falha) => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await cancelarSemResposta(usuario, falha);
+    // Revogada e relida, a conversa não tem link: a criação ainda não foi gravada.
+    await passar(1000);
+    expect((await lida(ID_DEMO)).compartilhamento).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+
+    const token = await gravarAtrasada(ID_DEMO);
+    expect((await publico(token)).status).toBe(200);
+    const dialogo = await abrir(usuario);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_FALHOU);
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+
+    // O link que apareceu era o da criação perdida: revogado, não resta dúvida.
+    await revogar(usuario, dialogo);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect((await publico(token)).status).toBe(404);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("com o diálogo reaberto antes da falha, nada confirma o cancelamento, e o link aparece sozinho", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const feitos = pedidos();
+    const criacao = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await criar(usuario, await abrir(usuario));
+    await criacao.chegou();
+    await fechar(usuario);
+    const dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("button", { name: "Cancelando…" })).toHaveFocus();
+    criacao.falhar();
+
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(CANCELAMENTO_SEM_CONFIRMACAO);
+    expect(mutacoes(feitos)).toEqual([daDemo("POST"), daDemo("DELETE")]);
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+    expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
+
+    const token = await gravarAtrasada(ID_DEMO);
+    await passar(5000);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_FALHOU);
+    await revogar(usuario, dialogo);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect((await publico(token)).status).toBe(404);
+  });
+
+  it("o aviso continua depois de visto, enquanto a API pode gravar, e sai quando não pode mais", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await cancelarSemResposta(usuario);
+    let dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_SEM_CONFIRMACAO);
+    await fechar(usuario);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+
+    await passar(PRAZO_MS - 20_000);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_SEM_CONFIRMACAO);
+    await fechar(usuario);
+    await passar(30_000);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+
+    // Lida depois do prazo, a conversa não tem link: agora dá para afirmar, uma vez.
+    dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("status")).toHaveTextContent(CANCELADA);
+    await fechar(usuario);
+    expect(within(await abrir(usuario)).getByRole("status")).toBeEmptyDOMElement();
+    // E a conversa deixa de ser relida.
+    await passar(1000);
+    const feitos = pedidos();
+    await passar(60_000);
+    expect(feitos).toEqual([]);
+  });
+
+  it("a leitura que falha não encerra a dúvida, nem depois do prazo", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await cancelarSemResposta(usuario);
+    let fora = true;
+    servidor.use(
+      http.get("*/v1/conversas/:id", () => (fora ? erroDaApi(502, "api_indisponivel") : undefined)),
+    );
+    await passar(PRAZO_MS + 30_000);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+
+    fora = false;
+    await passar(5000);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("sem cancelar, o link que nasce com o diálogo fechado também avisa, até ser visto", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const criacao = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    let dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    criacao.falhar();
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(SEM_CONFIRMACAO);
+    await fechar(usuario);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+
+    const token = await gravarAtrasada(ID_DEMO);
+    // O prazo não encerra este aviso: o link está no ar, e a pessoa ainda não sabe.
+    await passar(PRAZO_MS + 10_000);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    dialogo = await abrir(usuario);
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("status")).toHaveTextContent("Link criado.");
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("sem cancelar e sem link até o fim do prazo, a criação falhou: o aviso de fora sai", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const criacao = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    criacao.falhar();
+    await within(dialogo).findByText(SEM_CONFIRMACAO);
+    await fechar(usuario);
+    await passar(PRAZO_MS + 10_000);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(within(await abrir(usuario)).getByRole("alert").textContent).toBe(FALHOU_AO_CRIAR);
+  });
+
+  it("enquanto ela pode ser gravada, nenhum pedido seguinte afirma que não há link", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const perdida = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    let dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    perdida.falhar();
+    await within(dialogo).findByText(SEM_CONFIRMACAO);
+
+    // A segunda criação dá certo e é revogada. Só o link dela está fora do ar com certeza.
+    await criar(usuario, dialogo);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(within(dialogo).getByRole("status")).toHaveTextContent("Link criado.");
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+    const segundo = tokenDoCampo();
+    await revogar(usuario, dialogo);
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(REVOGADO_COM_DUVIDA);
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+    expect((await publico(segundo)).status).toBe(404);
+
+    // A terceira é cancelada, com a criação e a revogação confirmadas.
+    const terceira = segurar("post", undefined, { once: true });
+    await criar(usuario, dialogo);
+    await waitFor(() => expect(terceira.chegaram).toBe(1));
+    await fechar(usuario);
+    terceira.soltar();
+    expect(await screen.findByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_SEM_CONFIRMACAO);
+
+    // A primeira é gravada, enfim. Revogado o link dela, não resta dúvida.
+    const token = await gravarAtrasada(ID_DEMO);
+    await passar(5000);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(OUTRO_LINK);
+    await revogar(usuario, dialogo);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect((await publico(token)).status).toBe(404);
+  });
+
+  it("o link que a pessoa já viu não avisa, mesmo com outra criação ainda sem resposta", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const perdida = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    perdida.falhar();
+    await within(dialogo).findByText(SEM_CONFIRMACAO);
+    await criar(usuario, dialogo);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await passar(10_000);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("o link que nasce depois de uma revogação confirmada também avisa, até ser visto", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const perdida = perderACriacao();
+    renderizar(<NaConversa id={ID_DEMO} />);
+    let dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    perdida.falhar();
+    await within(dialogo).findByText(SEM_CONFIRMACAO);
+    await criar(usuario, dialogo);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    await revogar(usuario, dialogo);
+    await within(dialogo).findByText(REVOGADO_COM_DUVIDA);
+    await fechar(usuario);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+
+    const token = await gravarAtrasada(ID_DEMO);
+    await passar(PRAZO_MS + 10_000);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    dialogo = await abrir(usuario);
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(OUTRO_LINK);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("com o link revogado aqui, o que foi criado em outra aba também avisa", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    let dialogo = await abrir(usuario);
+    await revogar(usuario, dialogo);
+    await within(dialogo).findByText(REVOGADO);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const outro = await gravarAtrasada(ID_COMPARTILHADA);
+    dialogo = await abrir(usuario);
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(OUTRO_LINK);
+    expect(tokenDoCampo()).toBe(outro);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("com duas criações sem resposta, o link que aparece encerra a dúvida de uma só", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    for (let vez = 0; vez < 2; vez += 1) {
+      const criacao = perderACriacao();
+      await criar(usuario, dialogo);
+      await criacao.chegou();
+      criacao.falhar();
+      await within(dialogo).findByText(SEM_CONFIRMACAO);
+    }
+    // Uma só, por mais vezes que se peça para revogar o mesmo link.
+    for (const desfecho of [REVOGADO_COM_DUVIDA, REVOGADO]) {
+      await gravarAtrasada(ID_DEMO);
+      await passar(5000);
+      await within(dialogo).findByRole("textbox", { name: "Link público" });
+      servidor.use(http.delete(ROTA, () => erroDaApi(429, "muitos_pedidos"), { once: true }));
+      await revogar(usuario, dialogo);
+      await within(dialogo).findByText(REVOGACAO_FALHOU);
+      await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
+      await within(dialogo).findByText(desfecho);
+    }
+  });
+
+  it("entre duas criações sem resposta, a dúvida dura o prazo da mais recente", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    for (let vez = 0; vez < 2; vez += 1) {
+      const criacao = perderACriacao();
+      await criar(usuario, dialogo);
+      await criacao.chegou();
+      criacao.falhar();
+      await within(dialogo).findByText(SEM_CONFIRMACAO);
+      await passar(vez === 0 ? PRAZO_MS / 2 : 1000);
+    }
+    await gravarAtrasada(ID_DEMO);
+    await passar(5000);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    await revogar(usuario, dialogo);
+    await within(dialogo).findByText(REVOGADO_COM_DUVIDA);
+
+    // O prazo da primeira acabou. O da segunda, que ainda pode ser gravada, não.
+    await passar(PRAZO_MS / 2 + 10_000);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(REVOGADO_COM_DUVIDA);
+    await passar(PRAZO_MS / 2);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a leitura que começou antes do fim do prazo não encerra a dúvida, por mais que demore", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await cancelarSemResposta(usuario);
+    await passar(PRAZO_MS - 20_000);
+    let soltar = () => {};
+    const solta = new Promise<void>((resolve) => (soltar = resolve));
+    let chegou = false;
+    servidor.use(
+      http.get(
+        "*/v1/conversas/:id",
+        async () => {
+          chegou = true;
+          await solta;
+        },
+        { once: true },
+      ),
+    );
+    await passar(5000);
+    await waitFor(() => expect(chegou).toBe(true));
+    await passar(20_000);
+
+    // Já passou do prazo, mas ela pode ter lido a conversa antes de a criação ser gravada.
+    const respondida = new Promise((resolve) => servidor.events.on("response:mocked", resolve));
+    soltar();
+    await respondida;
+    await passar(1000);
+    expect(screen.getByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    await passar(5000);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("a revogação sem resposta também pode ser gravada depois, e a tela acompanha", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    servidor.use(http.delete(ROTA, () => erroDaApi(502, "api_indisponivel"), { once: true }));
+    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    let dialogo = await abrir(usuario);
+    await revogar(usuario, dialogo);
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(REVOGACAO_FALHOU);
+    // Relida, a conversa ainda tem o link. Quem fecha já sabe disso.
+    await passar(1000);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(REVOGACAO_FALHOU);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    dialogo = await abrir(usuario);
+    expect(campo()).toHaveValue(`${ORIGEM}/c/${TOKEN_COMPARTILHADO}`);
+    expect(within(dialogo).queryByRole("alert")).not.toBeInTheDocument();
+    await revogarAtrasada(ID_COMPARTILHADA);
+    await passar(5000);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(dialogo).getByRole("button", { name: "Criar link" })).toBeVisible();
+
+    // Passado o prazo, a conversa deixa de ser relida.
+    await passar(PRAZO_MS);
+    const feitos = pedidos();
+    await passar(60_000);
+    expect(feitos).toEqual([]);
+  });
+
+  it("se ela tira do ar um link criado depois dela, o diálogo diz que ele não vale mais", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    servidor.use(http.delete(ROTA, () => erroDaApi(502, "api_indisponivel"), { once: true }));
+    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const dialogo = await abrir(usuario);
+    await revogar(usuario, dialogo);
+    await within(dialogo).findByText(REVOGACAO_FALHOU);
+    await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
+    await within(dialogo).findByText(REVOGADO);
+    await criar(usuario, dialogo);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(within(dialogo).getByRole("status")).toHaveTextContent("Link criado.");
+
+    await revogarAtrasada(ID_COMPARTILHADA);
+    await passar(5000);
+    expect((await within(dialogo).findByRole("alert")).textContent).toBe(SAIU_DO_AR);
+    expect(within(dialogo).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("o link que chega no instante em que a pessoa fecha avisa: ela não o viu", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const operacoes = vi.spyOn(MutationCache.prototype, "build");
+    const criacao = segurar("post");
+    renderizar(<NaConversa id={ID_DEMO} />);
+    await criar(usuario, await abrir(usuario));
+    await waitFor(() => expect(criacao.chegaram).toBe(1));
+
+    // A criação termina, e a tela ainda não foi avisada: quem fecha agora vê "Criando link…".
+    const naFila: (() => void)[] = [];
+    notifyManager.setScheduler((avisar) => void naFila.push(avisar));
+    criacao.soltar();
+    await vi.waitFor(() => expect(operacoes.mock.results.at(-1)?.value.state.status).toBe("success"));
+    expect(screen.getByRole("button", { name: "Criando link…" })).toBeVisible();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    notifyManager.setScheduler((avisar) => void setTimeout(avisar, 0));
+    act(() => naFila.forEach((avisar) => avisar()));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    const dialogo = await abrir(usuario);
+    expect(within(dialogo).getByRole("status")).toHaveTextContent("Link criado.");
+    expect((await publico(tokenDoCampo())).status).toBe(200);
+    await fechar(usuario);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("sair da conversa e voltar não encerra a dúvida, e ela não passa para outra conversa", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const tela = renderizar(<NaConversa key="a" id={ID_DEMO} />);
+    await cancelarSemResposta(usuario);
+    tela.rerender(<NaConversa key="b" id={ID_COMPARTILHADA} />);
+    await screen.findByRole("button", { name: "Compartilhar" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    tela.rerender(<NaConversa key="c" id={ID_DEMO} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(FORA_DO_DIALOGO);
+    const token = await gravarAtrasada(ID_DEMO);
+    const dialogo = await abrir(usuario);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    expect(tokenDoCampo()).toBe(token);
+    expect(within(dialogo).getByRole("alert").textContent).toBe(CANCELAMENTO_FALHOU);
+  });
+
+  it("a dúvida que já acabou não volta, por mais que a pessoa demore a voltar à conversa", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const tela = renderizar(<NaConversa key="a" id={ID_DEMO} />);
+    await cancelarSemResposta(usuario);
+    await passar(PRAZO_MS + 10_000);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+
+    tela.rerender(<p>Outra tela</p>);
+    await passar(30 * 60_000);
+    tela.rerender(<NaConversa key="b" id={ID_DEMO} />);
+    await screen.findByRole("button", { name: "Compartilhar" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("sem dúvida, a conversa não é relida de tempos em tempos", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    renderizar(<NaConversa id={ID_DEMO} />);
+    const dialogo = await abrir(usuario);
+    await criar(usuario, dialogo);
+    await within(dialogo).findByRole("textbox", { name: "Link público" });
+    await revogar(usuario, dialogo);
+    await waitFor(() => expect(within(dialogo).getByRole("status")).toHaveTextContent(REVOGADO));
+    await passar(1000);
+    const feitos = pedidos();
+    await passar(60_000);
+    expect(feitos).toEqual([]);
   });
 });
 
@@ -941,7 +1480,7 @@ describe("Compartilhar: abrir e fechar", () => {
 
   it("o erro de uma tentativa não volta na abertura seguinte", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
-    servidor.use(http.post(ROTA, () => erroDaApi(502, "api_indisponivel"), { once: true }));
+    servidor.use(http.post(ROTA, () => erroDaApi(429, "muitas_tentativas"), { once: true }));
     renderizar(<NaConversa id={ID_DEMO} />);
     let dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Criar link" }));

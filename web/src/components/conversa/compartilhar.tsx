@@ -6,7 +6,7 @@ import { Campo } from "@/components/ui/campo";
 import { Dialogo } from "@/components/ui/dialogo";
 import { IconeCompartilhar, IconeCopiar, IconeFeito } from "@/components/ui/icones";
 import { sessaoExpirou } from "@/lib/api/cliente";
-import { enderecoPublico, useLinkPublico, type UltimoPedido } from "@/lib/api/compartilhamento";
+import { enderecoPublico, useLinkPublico } from "@/lib/api/compartilhamento";
 import type { Conversa } from "@/lib/api/tipos";
 
 const DATA = new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeStyle: "short" });
@@ -29,24 +29,52 @@ interface Desfecho {
   texto: string;
 }
 
+type Operacao = ReturnType<typeof useLinkPublico>;
+
+const deuCerto = (texto: string): Desfecho => ({ falhou: false, texto });
+const falha = (texto: string): Desfecho => ({ falhou: true, texto });
+
 /**
  * O que dizer do último pedido, conferido com o link que a API devolveu por último. Se o pedido
- * falhou e a releitura mostra que ele valeu, é isso que se diz.
+ * falhou e a releitura mostra que ele valeu, é isso que se diz. Que não há link só se afirma quando
+ * não há dúvida: ela pode ser deste pedido ou de uma criação antes dele.
  */
-function desfechoDe(ultimo: UltimoPedido | null, temLink: boolean): Desfecho | null {
+function desfechoDe({ ultimo, emDuvida }: Operacao, temLink: boolean): Desfecho | null {
   if (ultimo === null || ultimo.estado === "pending" || sessaoExpirou(ultimo.erro)) return null;
-  const falhou = ultimo.estado === "error";
-  if (ultimo.pedido.acao === "revogar") {
-    if (!temLink) return { falhou: false, texto: "Link revogado. Ele não abre mais." };
-    if (!falhou) return null;
-    return { falhou, texto: "Não foi possível revogar. O link pode continuar no ar. Tente de novo." };
+  const { acao, desistiu } = ultimo.pedido;
+  const comErro = ultimo.estado === "error";
+
+  if (temLink) {
+    if (acao === "criar" && !desistiu) return deuCerto("Link criado.");
+    if (!comErro) {
+      return falha(
+        "Há outro link no ar. Ele veio de outra aba ou de uma criação que tinha ficado sem resposta.",
+      );
+    }
+    return falha(
+      acao === "revogar"
+        ? "Não foi possível revogar. O link pode continuar no ar. Tente de novo."
+        : "Não foi possível cancelar a criação. O link pode estar no ar.",
+    );
   }
-  if (falhou && ultimo.pedido.desistiu) {
-    return { falhou, texto: "Não foi possível cancelar a criação. O link pode estar no ar." };
+
+  if (emDuvida) {
+    if (acao === "revogar") {
+      return falha(
+        "Link revogado, mas uma criação anterior ficou sem resposta. Outro link pode estar no ar: se ele aparecer aqui, revogue.",
+      );
+    }
+    return falha(
+      desistiu
+        ? "Não foi possível confirmar o cancelamento. O link pode estar no ar: se ele aparecer aqui, revogue."
+        : "Não foi possível confirmar a criação. O link pode estar no ar: se ele não aparecer aqui, tente de novo.",
+    );
   }
-  if (temLink) return { falhou: false, texto: "Link criado." };
-  if (falhou) return { falhou, texto: "Não foi possível criar o link. Tente de novo." };
-  return ultimo.pedido.desistiu ? { falhou, texto: "Criação cancelada. Nenhum link ficou no ar." } : null;
+
+  if (acao === "revogar") return deuCerto("Link revogado. Ele não abre mais.");
+  if (desistiu) return deuCerto("Criação cancelada. Nenhum link ficou no ar.");
+  if (comErro) return falha("Não foi possível criar o link. Tente de novo.");
+  return falha("O link criado saiu do ar. Se ainda precisar dele, crie outro.");
 }
 
 /**
@@ -55,11 +83,13 @@ function desfechoDe(ultimo: UltimoPedido | null, temLink: boolean): Desfecho | n
  */
 export function Compartilhar({ conversa }: { conversa: Conversa }) {
   const [aberto, setAberto] = useState(false);
-  const operacao = useLinkPublico(conversa.id);
+  const operacao = useLinkPublico(conversa);
   /** O botão que recebe o foco ao abrir: a ação do passo em que o diálogo está. */
   const principal = useRef<HTMLButtonElement>(null);
-  const { ultimo } = operacao;
-  const desfecho = desfechoDe(ultimo, conversa.compartilhamento !== null);
+  const temLink = conversa.compartilhamento !== null;
+  const desfecho = desfechoDe(operacao, temLink);
+  /** Pode haver um link no ar sem a pessoa saber: ela saiu antes de o diálogo mostrar o que houve. */
+  const avisar = desfecho !== null && !operacao.visto && (temLink || operacao.emDuvida);
 
   function mudar(abrir: boolean) {
     if (abrir) operacao.abrir();
@@ -75,9 +105,13 @@ export function Compartilhar({ conversa }: { conversa: Conversa }) {
 
   return (
     <>
-      {/* O diálogo fechou antes do desfecho, e ele não foi o esperado: avisa sem precisar abrir. */}
-      {!aberto && desfecho?.falhou && !ultimo?.pedido.visto ? (
-        <p role="alert" className="px-1 text-sm whitespace-nowrap text-danger">
+      {/* Fora do diálogo, basta o aviso: o que houve e o que fazer estão nele. Em tela estreita ele
+          fica em duas linhas, para não empurrar os outros botões para fora. */}
+      {!aberto && avisar ? (
+        <p
+          role="alert"
+          className="px-1 text-sm text-danger max-sm:w-21 max-sm:leading-4 sm:whitespace-nowrap"
+        >
           O link pode estar no ar
         </p>
       ) : null}
@@ -102,7 +136,7 @@ export function Compartilhar({ conversa }: { conversa: Conversa }) {
 
 interface PropsDosPassos {
   conversa: Conversa;
-  operacao: ReturnType<typeof useLinkPublico>;
+  operacao: Operacao;
   desfecho: Desfecho | null;
   principal: RefObject<HTMLButtonElement | null>;
 }
@@ -116,8 +150,8 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
   const { ultimo } = operacao;
   const link = conversa.compartilhamento;
   const emCurso = ultimo?.estado === "pending" ? ultimo.pedido : null;
-  /** O pedido cujo desfecho já foi visto, ou ficou para trás: não se fala mais dele. */
-  const [passado, setPassado] = useState(() => (ultimo?.pedido.visto ? ultimo.pedido : null));
+  /** O pedido que ficou para trás quando a pessoa começou outra ação: não se fala mais dele. */
+  const [passado, setPassado] = useState<object | null>(null);
   /** O token que a pessoa pediu para revogar e ainda não confirmou: vale para esse link só. */
   const [aRevogar, setARevogar] = useState<string | null>(null);
   const [copia, setCopia] = useState<Copia | null>(null);
@@ -168,8 +202,8 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
     }
   }
 
-  const resultado = ultimo?.pedido === passado ? null : desfecho;
-  const falha = resultado?.falhou ? (
+  const resultado = operacao.visto || ultimo?.pedido === passado ? null : desfecho;
+  const erro = resultado?.falhou ? (
     <p role="alert" className="text-sm text-danger">
       {resultado.texto}
     </p>
@@ -187,7 +221,7 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
         {temResposta ? null : (
           <p className="text-sm text-fg-muted">Esta conversa ainda não tem resposta para compartilhar.</p>
         )}
-        {falha}
+        {erro}
         <div className="flex justify-end">
           <Botao
             ref={principal}
@@ -219,7 +253,7 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
             endereço.
           </p>
         </div>
-        {falha}
+        {erro}
         <div className="flex justify-end gap-2">
           <Botao
             ref={emCurso ? undefined : principal}
@@ -270,7 +304,7 @@ function Passos({ conversa, operacao, desfecho, principal }: PropsDosPassos) {
               : null}
           </p>
         </div>
-        {falha}
+        {erro}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Botao
             ref={botaoRevogar}
