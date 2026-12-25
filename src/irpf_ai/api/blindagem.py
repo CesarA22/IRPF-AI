@@ -865,6 +865,18 @@ def _sem_numeracao(linhas: list[str], tokens: list[Token], lista: int) -> None:
 
 
 _NOME = "[nome]"
+# O que já chegou trocado antes do markdown ser lido (o pseudônimo literal "<cpf:...>" vira
+# [CPF]; o id de pessoa vira apelido) ou é rótulo: o bloco que tem isso não é "só nome".
+_TROCADO = re.compile(r"\[(?:CPF|CNPJ|número|numero|pessoa-\d+)\]", re.IGNORECASE)
+
+
+def _tem_url_ou_troca(texto: str) -> bool:
+    """Alguma leitura do texto tem URL, rótulo ou apelido (sem estabilizar, tem)."""
+    try:
+        todas = leituras(texto)
+    except SemConvergencia:
+        return True
+    return any(_URL.search(lido) or _TROCADO.search(lido) for lido, _ in todas)
 
 
 def _prefixo_da_linha(linha: str, bloco: _Bloco) -> str:
@@ -955,13 +967,16 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
         achados = [rotulos(v) for v in vistas]  # as vistas (a) e (b) e os atributos
         if all(a is not None and not a for a in achados):
             continue
-        so_nome = all(a is not None for a in achados) and set().union(
-            *(a for a in achados if a is not None)
-        ) == {_NOME}
+        so_nome = (
+            all(a is not None for a in achados)
+            and set().union(*(a for a in achados if a is not None)) == {_NOME}
+            and not any(_tem_url_ou_troca(v) for v in vistas)
+        )
         if so_nome and bloco.tipo in ("paragrafo", "titulo", "celula"):
-            # Só nome (o [nome] não compõe número, endereço nem cerca): a estrutura do bloco
-            # fica (marcador de lista, número, título, tabela), e o texto dele vira plano
-            # mascarado, sem formatação nem link (pedido do Maestro no #210).
+            # EXCLUSIVAMENTE nome (decisão do Maestro no #210): a estrutura do bloco fica
+            # (marcador de lista, número, título, tabela com a célula trocada no lugar), e o
+            # texto dele vira plano mascarado, sem formatação nem link. Nome junto com número,
+            # pseudônimo (inclusive o literal, já trocado), URL ou contato: sem sintaxe.
             if bloco.tipo == "celula":
                 linha = bloco.linhas[0]
                 posicao = len(celulas_da_linha[linha]) - 1

@@ -35,6 +35,18 @@ FIXTURES = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
 CASOS = FIXTURES["casos"]
+_DO_WEB = Path("web/src/test/retrato-publico.casos.json")
+
+
+def test_fixtures_da_api_iguais_as_do_web() -> None:
+    """As fixtures comuns do web (dev) são a verdade (decisão do Maestro no #210): a cópia da
+    API é idêntica, byte a byte."""
+    assert Path("data/seed/privacidade/retrato_publico_casos.json").read_bytes() == (
+        _DO_WEB.read_bytes()
+    )
+    assert len(CASOS) == 174
+
+
 _HTML = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 _ROTULOS = ("[CPF]", "[CNPJ]", "[número]")
 AGORA = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)

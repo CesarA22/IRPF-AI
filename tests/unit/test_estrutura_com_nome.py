@@ -135,3 +135,55 @@ def test_nome_escondido_nao_aparece_em_nenhuma_leitura(markdown: str) -> None:
     for retrato in _retratos(markdown):
         for texto in _textos(retrato):
             assert not _sem_nome(texto), (markdown, texto)
+
+
+# ------------ (3) nome JUNTO com outra coisa a trocar: o bloco sai sem sintaxe
+
+PSEUDO = "7b3e" * 16
+JUNTO_DO_NOME = {
+    "url": "Fulana Ficticia, veja https://example.com/doc",
+    "link": "[Fulana Ficticia](https://example.com/doc)",
+    "url_codificada": "Fulana Ficticia, veja https%3A%2F%2Fexample.com/doc",
+    "pseudonimo_literal": f"Fulana Ficticia, <cpf:{PSEUDO}>",
+    "pseudonimo_solto": f"Fulana Ficticia, cpf:{PSEUDO}",
+    "id_de_pessoa": f"Fulana Ficticia, PessoaFisica:{PSEUDO}",
+    "cpf": "Fulana Ficticia 529.982.247-25",
+    "email": "Fulana Ficticia, fulana@example.com",
+    "telefone": "Fulana Ficticia, (11) 98765-4321",
+}
+CONTEXTOS = {
+    "item": ("- {} tem 2 informes\n- outro item", "list_item_open", 1),
+    "celula": ("| Titular |\n|---|\n| {} |", "table_open", 0),
+    "titulo": ("## {}", "heading_open", 0),
+}
+_DADOS = ("7b3e7b3e", "52998224725", "fulana@", "98765")
+
+
+@pytest.mark.parametrize("contexto", CONTEXTOS)
+@pytest.mark.parametrize("junto", JUNTO_DO_NOME)
+def test_nome_junto_com_outra_troca_sai_sem_sintaxe(junto: str, contexto: str) -> None:
+    molde, elemento, restam = CONTEXTOS[contexto]
+    markdown = molde.format(JUNTO_DO_NOME[junto])
+    for retrato in _retratos(markdown):
+        saida = retrato["mensagens"][1]["conteudo"]
+        assert _estrutura(saida).get(elemento, 0) == restam, saida
+        assert "example.com" not in saida  # no conteúdo gerado de novo, a URL vira [link]
+        for texto in _textos(retrato):
+            assert not _sem_nome(texto), (markdown, texto)
+            reduzido = re.sub(r"[^0-9a-z@.]", "", _normal(texto))
+            assert not [d for d in _DADOS if d in reduzido], (markdown, texto)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "esperado"),
+    [
+        ("- **Fulana** Ficticia https://example.org/fonte", "[nome] [link]"),
+        (f"- **Fulana** Ficticia <cpf:{'5a3c' * 16}>", "[nome] [CPF]"),
+        ("- **Fulana** Ficticia", "- [nome]"),  # o controle: só nome, a lista fica
+    ],
+)
+def test_reproducoes_do_lince_no_5a7ee1a(markdown: str, esperado: str) -> None:
+    """Revisão focada do Lince no 5a7ee1a: nome com URL e nome com pseudônimo literal mantinham
+    o marcador da lista; o conteúdo sai exato no retrato novo e no legado."""
+    for retrato in _retratos(markdown):
+        assert retrato["mensagens"][1]["conteudo"] == esperado
