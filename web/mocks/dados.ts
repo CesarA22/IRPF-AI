@@ -662,7 +662,8 @@ export function compartilhadoHostil(agora: Date): Compartilhado {
   const [a, b, c, d] = CPF_DE_TESTE.split(/[.-]/);
   const instante = new Date(agora.getTime() - DIA).toISOString();
   return {
-    titulo: `Titular ${a}  ${b}  ${c}  ${d}`,
+    // Um emoji entre os hexadecimais do pseudônimo: três sinais, embora sejam quatro unidades UTF-16.
+    titulo: `Titular cpf:5a \u{1f539} ${"3c5a".repeat(15)}3c`,
     compartilhado_em: instante,
     mensagens: [
       {

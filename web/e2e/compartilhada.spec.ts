@@ -5,9 +5,10 @@ import {
   blocosDeCada,
   CASOS,
   junto,
+  leituras,
   lidoComNumeros,
+  revelado,
   ROTULOS,
-  semCodificacao,
   type BlocoLido,
 } from "../src/test/retrato-publico.ts";
 import { conferirCabecalhos, entrar, violacoes } from "./apoio.ts";
@@ -302,10 +303,11 @@ for (const comJavaScript of [false, true]) {
           visto.textContent,
           visto.lido,
           visto.html,
-          semCodificacao(visto.html),
+          ...leituras(visto.html),
         ]) {
           for (const dado of caso.esconde) expect(junto(onde), caso.id).not.toContain(dado);
         }
+        for (const bloco of visto.blocos) expect(revelado(bloco.texto), caso.id).toBeNull();
         for (const trecho of caso.mostra) expect(visto.innerText, caso.id).toContain(trecho);
         const rotulos = ROTULOS.filter((rotulo) => visto.innerText.includes(rotulo));
         if (caso.grupo === "fica") expect(rotulos, caso.id).toEqual([]);

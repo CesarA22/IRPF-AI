@@ -278,16 +278,17 @@ do shell do app.
   2. A unidade é a **sequência inteira** de algarismos ligados por nada ou por até três
      separadores seguidos. Separador é **qualquer caractere que não seja letra, algarismo nem
      vírgula**: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de
-     mais, símbolo. Não há lista para furar. A letra corta a sequência, e a vírgula também: é
-     ela que deixa o valor em reais em claro. A letra modificadora (`ʼ`, `ˋ`, `ー`) é sinal, e
-     liga. Não importa o dígito verificador (CPF digitado errado é dado pessoal).
-  3. **A marca de HTML escrita como texto é transparente.** O HTML da resposta não é
-     interpretado: aparece na tela como foi escrito. Por isso `<b>529</b>.982.247-25` é um CPF
-     que a pessoa lê. Dentro da marca (`<b>`, `</b>`, `<br>`, o comentário `<!-- -->`, a
-     entidade `&nbsp;`, com ou sem a barra de escape antes) nada corta a sequência e nada conta
-     no limite de três. O algarismo escrito dentro da marca aparece na tela como os outros, e
-     conta: o número em um `title="…"` sai, e `529<982>247<b>25` também. `a < b`, com espaço,
-     não é marca, e o pseudônimo `<cpf:…>` continua sendo pseudônimo.
+     mais, símbolo, emoji (um só, embora ocupe duas unidades UTF-16). Não há lista para furar. A
+     letra corta a sequência, e a vírgula também: é ela que deixa o valor em reais em claro. A
+     letra modificadora (`ʼ`, `ˋ`, `ー`) é sinal, e liga. Não importa o dígito verificador (CPF
+     digitado errado é dado pessoal).
+  3. **A marca escrita como texto é transparente.** O HTML da resposta não é interpretado: aparece
+     na tela como foi escrito. Por isso `<b>529</b>.982.247-25` é um CPF que a pessoa lê. Dentro
+     da marca (`<b>`, `</b>`, `<br>`, o comentário `<!-- -->`, a entidade `&nbsp;`, o byte em
+     codificação de URL `%2F`, com ou sem a barra de escape antes) nada corta a sequência e nada
+     conta no limite de três. O algarismo escrito dentro da marca aparece na tela como os outros,
+     e conta: o número em um `title="…"` sai, e `529<982>247<b>25` e `529.982.247%25` também.
+     `a < b`, com espaço, não é marca, e o pseudônimo `<cpf:…>` continua sendo pseudônimo.
   4. Toda sequência com **11 dígitos ou mais** sai, do primeiro ao último algarismo: 11 vira
      `[CPF]`, 14 vira `[CNPJ]`, qualquer outro tamanho vira `[número]`. Um CPF seguido de um ano
      forma 15 dígitos e sai inteiro. Com menos de 11, fica como veio: data, ano, e valor em reais.
@@ -296,8 +297,30 @@ do shell do app.
   5. O que já chega trocado (`[CPF]`, `[CNPJ]`, `[número]` ou o pseudônimo `<cpf:…>`) **vale por
      algarismo**: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira
      `[número]` (`12.[número]`, `[CPF] 2024`). Rótulo sem algarismo ligado fica como está.
+  6. **O texto é conferido em toda leitura possível**: como está na tela e, se tem codificação de
+     URL ou entidade, também com elas abertas, em qualquer ordem, até não haver leitura nova. A
+     entidade é lida como o HTML a lê: em código, ou pelo nome, também sem o ponto e vírgula nos
+     nomes antigos (`529&nbsp982`). Sai a união do que cada leitura acha, porque nenhuma dispensa
+     as outras: em `529.982.247%25` só a da tela vê o CPF (aberto, o `%25` leva os dois últimos
+     dígitos), e em `529%252E982…` ou `cpf%3A9f2c…` só a aberta vê. O sinal que a tela mostra onde
+     não há caractere (código sem uso, sinal de substituição) é lido como sinal e também como
+     nada: o markdown põe um U+FFFD no lugar do controle escrito em código, e `c&#1;pf:` chega à
+     regra com ele entre o `c` e o `pf:`. Um texto com mais de 32 leituras sai inteiro, como
+     `[número]`: não dá para dizer o que há ali.
+  7. **A regra é reaplicada ao resultado até não achar mais nada**: o rótulo que entrou pode ficar
+     ao lado de um algarismo que antes nada ligava a ele. Se cinco voltas não bastam, o texto sai
+     inteiro.
 
-  O pseudônimo `<cpf:…>` também vira `[CPF]`. Onde a regra é aplicada:
+  **O pseudônimo também vira `[CPF]`** (`lib/publico/pseudonimo.ts`): `<cpf:…>`, com qualquer
+  miolo, ou só `cpf:` e o miolo, que são quatro hexadecimais ou mais. As partes dele (cada letra,
+  os dois-pontos, cada hexadecimal) se ligam como os algarismos do número: por nada ou por até
+  três separadores, com a marca transparente (`cpf: 5a3c 5a3c…`, `C.P.F.: 5a3c…`,
+  `cpf:5a3c<i>5a3c…</i>`). A marca também pode ter uma parte dele dentro
+  (`<!-- cpf:5a3c<i>5a3c…</i> -->`): cada uma é tentada dos dois jeitos, saltada e lida. "CPF: de
+  acordo com…" não é um, porque o miolo não termina com letra colada; com oito hexadecimais
+  seguidos no fim já não é palavra, e sai mesmo assim (`cpf:5a3c…5a3cxyz`).
+
+  Onde a regra é aplicada:
   - no título, na pergunta e nas fontes, que são texto simples e a página mostra como vieram
     (`compartilhadoDe`);
   - na resposta, **uma vez só, no servidor, na árvore do markdown já interpretado**
@@ -308,8 +331,8 @@ do shell do app.
     montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra
     vale para esse texto inteiro. O bloco que tem algo a trocar vira **texto simples, inteiro**:
     perde a formatação, e não sobra pedaço do número. Atributo com número longo (endereço de
-    link, lido sem a codificação de URL; dica; id de nota) sai inteiro, e o link fica na página
-    só como texto;
+    link, dica, id de nota, classe), conferido nas mesmas leituras, sai inteiro, e o link fica na
+    página só como texto;
   - no número que o navegador escreve antes do item de uma lista numerada, que aparece na tela e
     não está no texto: ele conta como começo do item. Se completa um número longo (`529.` e
     `982.247-25`), o texto sai e a lista vira lista de marcadores.
@@ -329,26 +352,31 @@ do shell do app.
   ou `2024 (01/01/2024 a 31/12/2024)`, anos seguidos sem vírgula, número de processo, linha
   digitável, a conta com 11 algarismos ou mais (`123456 * 789012`), o algarismo escrito logo
   depois de um `[CPF]` (`[CPF]: 3 documentos` vira `[número] documentos`), o número curto ao
-  lado de uma marca de HTML com algarismo dentro, e o endereço de link com muitos números. O
-  bloco que perde um número perde também o negrito, o itálico e os links dele. Na dúvida, esconde.
+  lado de uma marca com algarismo dentro (`Lei%2014.754%2F2023`, em que os bytes somam três
+  algarismos), a vírgula e a letra escritas em codificação de URL, que não cortam, o endereço de
+  link com muitos números, e o ano ou a palavra só com letras de "a" a "f" logo depois de "CPF:"
+  (`CPF: 2024`, `CPF: cada titular`), que se confundem com o miolo do pseudônimo. O bloco que
+  perde um número perde também o negrito, o itálico e os links dele. Na dúvida, esconde.
 
-  **O que a regra não lê.** Letra corta a sequência, de qualquer alfabeto, mesmo a que parece um
-  traço (`一`). Algarismo escrito por extenso, em hexadecimal ou em codificação de URL no texto
-  (`529%2E982`) não é sequência de algarismos. No endereço de link, a codificação de URL é
-  desfeita antes.
+  **O que a regra não lê.** Letra à vista corta a sequência, de qualquer alfabeto, mesmo a que
+  parece um traço (`一`). Algarismo escrito por extenso ou em outra codificação (hexadecimal solto,
+  base64) não é sequência de algarismos. Do pseudônimo, o miolo sozinho não é reconhecido, nem o
+  prefixo sem os dois-pontos ou com letra de outro alfabeto no lugar do "c", do "p" ou do "f".
 
-  **O custo da leitura cresce com o tamanho do texto**, e não com o quadrado dele: a busca é uma
-  passada só, sem expressão regular que volte atrás. Há teste com textos de centenas de milhares
-  de caracteres.
+  **O custo da leitura cresce com o tamanho do texto**, e não com o quadrado dele: cada busca é uma
+  passada só, sem expressão regular que volte atrás, e o número de leituras e de voltas tem teto.
+  Há teste com textos de centenas de milhares de caracteres.
 
   **Os casos** estão em `src/test/retrato-publico.casos.json`, com o que cada um tem de esconder
   e de mostrar e o **texto exato de cada bloco** (`blocos`): é ele que pega o pedaço de número
   que sobra ao lado do rótulo. São os mesmos da API. O teste de componente passa cada caso pela
   renderização sozinha e pelo caminho inteiro, e varre o número partido por negrito, itálico,
   código, riscado, link e marca de HTML em todo ponto, comparando a página com a regra escrita
-  de outro jeito (`pelaRegra` e `algarismosQueSobram`, em `src/test/retrato-publico.ts`). O
-  teste da regra compara as duas escritas em milhares de textos sorteados. O e2e abre todos no build de produção, com e sem JavaScript, e confere bloco a
-  bloco o HTML inicial do servidor, o `textContent` e o `innerText`. **Ao mexer nesse caminho,
+  de outro jeito (`pelaRegra`, `algarismosQueSobram` e `revelado`, em
+  `src/test/retrato-publico.ts`). O teste da regra compara as duas escritas em milhares de textos
+  sorteados, e exige que nenhuma leitura do que a página mostra revele algo (`revelado`). O e2e
+  abre todos no build de produção, com e sem JavaScript, e confere bloco a bloco o HTML inicial do
+  servidor, o `textContent` e o `innerText`. **Ao mexer nesse caminho,
   acrescente o caso ao arquivo, com os blocos, e teste o HTML renderizado**, e não o objeto.
 
 - **Link que não abre.** Inexistente, revogado, de conversa excluída ou com o token fora do formato:

@@ -11,10 +11,11 @@ import {
   blocosLidos,
   CASOS,
   junto,
+  leituras,
   lidoComNumeros,
   pelaRegra,
+  revelado,
   ROTULOS,
-  semCodificacao,
   TROCADA,
   type Caso,
 } from "@/test/retrato-publico";
@@ -86,7 +87,8 @@ function daApi(markdown: string): Visto {
 function conferir(caso: Caso, visto: Visto): void {
   // O texto exato de cada bloco: é o que pega o pedaço de número que sobra ao lado do rótulo.
   expect(visto.blocos).toEqual(caso.blocos);
-  for (const onde of [visto.texto, visto.lido, visto.html, semCodificacao(visto.html)]) {
+  for (const bloco of visto.blocos) expect(revelado(bloco)).toBeNull();
+  for (const onde of [visto.texto, visto.lido, visto.html, ...leituras(visto.html)]) {
     for (const dado of caso.esconde) expect(junto(onde)).not.toContain(dado);
   }
   for (const trecho of caso.mostra) expect(visto.texto).toContain(trecho);
@@ -134,8 +136,50 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       "cpf_com_marca_em_celula",
       "virgula_corta_a_sequencia",
       "sinal_de_menor_com_espaco_nao_e_marca",
+      // Os casos que a revisão da API (#193) trouxe: valem nos dois lados.
+      "cpf_em_cerca_de_tils_partido_em_duas_linhas",
+      "cpf_em_codigo_recuado_partido_em_duas_linhas",
+      "cpf_em_celula_que_sobra_na_linha_da_tabela",
+      "pseudonimo_com_caractere_invisivel_no_prefixo",
+      "pseudonimo_sem_algarismo_com_caractere_de_controle_no_prefixo",
+      "lista_que_comeca_em_528_com_o_segundo_item_escrito_como_1",
+      "cpf_no_numero_da_lista_com_titulo_no_item",
+      "cpf_codificado_na_definicao_do_link",
+      "separador_de_linha_antes_do_paragrafo_com_cpf",
+      // O número codificado: cada leitura vê o que as outras não veem.
+      "cpf_com_porcento_no_lugar_do_hifen",
+      "cpf_com_porcento_no_lugar_do_hifen_em_celula",
+      "cpf_com_porcento_no_lugar_do_hifen_em_codigo",
+      "cpf_sem_pontuacao_com_porcento_no_meio",
+      "cpf_com_separadores_em_codificacao_de_url",
+      "cpf_com_separadores_codificados_duas_vezes",
+      "cpf_com_ponto_codificado_quatro_vezes",
+      "cpf_que_so_a_leitura_do_meio_mostra",
+      "cpf_com_separadores_codificados_e_um_porcento",
+      "cpf_com_espacos_em_codificacao_de_url",
+      "cpf_com_espaco_que_nao_quebra_em_codificacao_de_url",
+      "cpf_com_largura_zero_em_codificacao_de_url",
+      "cpf_com_o_porcento_escrito_como_entidade",
+      "cnpj_com_barra_em_codificacao_de_url",
+      "pseudonimo_em_codificacao_de_url",
+      "pseudonimo_com_largura_zero_codificada_no_prefixo",
+      "pseudonimo_com_dois_pontos_como_entidade_em_codigo",
+      "cpf_com_porcento_depois_do_numero_da_lista",
+      "cpf_com_porcento_no_endereco_do_link",
+      "cpf_com_porcento_na_definicao_do_link",
+      "cpf_com_espaco_que_nao_quebra_codificado_no_endereco_do_link",
+      "codificacao_de_url_sem_numero_longo",
     ]) {
       expect(ids).toContain(pedido);
+    }
+    // O e2e procura cada trecho escondido na página INTEIRA, que mostra todos os casos juntos: o
+    // que um caso esconde não pode estar no que outro mostra, nem na emenda entre dois blocos.
+    const pagina = junto(CASOS.map((caso) => caso.blocos.join(" ")).join(" "));
+    for (const caso of CASOS) {
+      for (const dado of caso.esconde) {
+        expect(junto(dado), `${caso.id}: "${dado}" fora da forma reduzida`).toBe(dado);
+        expect(pagina.includes(dado), `${caso.id}: "${dado}" está no que outro caso mostra`).toBe(false);
+      }
     }
     for (const caso of CASOS) {
       // Quem esconde algo diz o quê, e quem fica não esconde nada. No grupo do rótulo que já
@@ -143,11 +187,8 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       if (caso.grupo !== "rotulo") expect(caso.esconde.length > 0, caso.id).toBe(caso.grupo !== "fica");
       expect(caso.mostra.length, caso.id).toBeGreaterThan(0);
       expect(caso.blocos.length, caso.id).toBeGreaterThan(0);
-      // Nenhum bloco esperado tem número longo: o esperado não pode pedir o que a regra proíbe.
-      if (caso.grupo !== "rotulo") {
-        for (const bloco of caso.blocos)
-          expect(algarismosQueSobram(bloco.normalize("NFKC")), caso.id).not.toContain(TROCADA);
-      }
+      // O esperado não pode pedir o que a regra proíbe, em nenhuma leitura.
+      for (const bloco of caso.blocos) expect(revelado(bloco), caso.id).toBeNull();
     }
   });
 
@@ -297,6 +338,18 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         "https://example.com/100%/529%2E982%2E247%2D25",
         "https://example.com/?q=529+982+247+25",
         "https://example.com/?q=529%2B982%2B247%2B25",
+        // O número que só a leitura fechada vê: aberto, o %25 leva os dois últimos dígitos.
+        "https://example.com/529.982.247%25",
+        "https://example.com/52998%224725",
+        "https://example.com/529%2E982%2E247%25",
+        // O que só a leitura do meio vê, e o caractere de mais de um byte.
+        "https://example.com/529%2E982%2E247%2525",
+        "https://example.com/529%C2%A0982%C2%A0247%C2%A025",
+        "https://example.com/?cnpj=12.345.678%2F0001-00",
+        "https://example.com/529&#46;982&#46;247-25",
+        "https://example.com/?titular=cpf%3A9f2c9f2c9f2c",
+        // Codificado mais vezes do que se lê: não dá para dizer o que há ali.
+        `https://example.com/a%${"25".repeat(40)}2Eb`,
       ]) {
         const link = elemento("a", [texto("a fonte")], { href });
         limpa({ type: "root", children: [elemento("p", [link])] });
@@ -307,6 +360,7 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         "https://example.com/lei%2014.754",
         "https://example.com/a+b?ano=2024",
         "https://example.com/100%",
+        "https://example.com/declara%C3%A7%C3%A3o-2024?a=1&ano=2025",
       ]) {
         const link = elemento("a", [texto("a fonte")], { href });
         limpa({ type: "root", children: [elemento("p", [link])] });
@@ -314,11 +368,48 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
       }
     });
 
+    it("o número codificado sai de qualquer atributo, e o resto do elemento fica", () => {
+      for (const nome of ["href", "title", "id", "className"]) {
+        const valor = nome === "className" ? ["nota", "n-529.982.247%25"] : "n-529.982.247%25";
+        const link = elemento("a", [texto("a fonte")], { [nome]: valor, rel: "nofollow" });
+        limpa({ type: "root", children: [elemento("p", [link])] });
+        expect(link, nome).toEqual(elemento("a", [texto("a fonte")], { rel: "nofollow" }));
+      }
+    });
+
+    it("o atributo que é número, e não texto, também é conferido", () => {
+      const celula = elemento("td", [texto("12")], { colSpan: 52998224725, rowSpan: 2 });
+      limpa({ type: "root", children: [celula] });
+      expect(celula).toEqual(elemento("td", [texto("12")], { rowSpan: 2 }));
+    });
+
+    it("o bloco codificado mais vezes do que se lê sai inteiro, e o vizinho fica como veio", () => {
+      const [fundo, vizinho] = [
+        elemento("p", [
+          texto("Registro "),
+          elemento("strong", [texto(`a%${"25".repeat(40)}2Eb`)]),
+          texto(" ok"),
+        ]),
+        elemento("p", [elemento("strong", [texto("outro")]), texto(" texto")]),
+      ];
+      limpa({ type: "root", children: [fundo, vizinho] });
+      expect(fundo).toEqual(elemento("p", [texto("[número]")]));
+      expect(vizinho).toEqual(elemento("p", [elemento("strong", [texto("outro")]), texto(" texto")]));
+    });
+
+    it("o rótulo que entrou por último ainda se liga ao número do item da lista", () => {
+      const lista = elemento("ol", [elemento("li", [texto("<a 529<982.247-25>")])], { start: 7 });
+      limpa({ type: "root", children: [lista] });
+      expect(lista).toEqual(elemento("ul", [elemento("li", [texto("[número]>")])]));
+    });
+
     it("o endereço que já chega com um rótulo no meio não leva a lugar nenhum: sai", () => {
       for (const href of [
         "https://example.com/[CPF]/informe",
         "https://example.com/?cnpj=%5BCNPJ%5D",
         "https://example.com/%5Bn%C3%BAmero%5D",
+        "https://example.com/%255BCPF%255D",
+        "https://example.com/&#91;CPF&#93;/informe",
       ]) {
         const link = elemento("a", [texto("a fonte")], { href });
         limpa({ type: "root", children: [elemento("p", [link])] });
@@ -344,12 +435,15 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         expect(paragrafo.children, miolo).toEqual([texto("Titular [CPF], do dossiê")]);
       }
       // Em maiúsculas também, e o link comum não é confundido com ele.
-      const maiusculo = elemento("p", [elemento("a", [texto("CPF:ab12")], { href: "CPF:ab12" })]);
-      limpa({ type: "root", children: [maiusculo] });
-      expect(maiusculo.children).toEqual([texto("[CPF]")]);
-      const comum = elemento("a", [texto("a norma")], { href: "https://example.com/cpf:ab12" });
+      // O miolo que não é hexadecimal só sai por ter vindo do link automático.
+      for (const miolo of ["ab12", "titular-1"]) {
+        const maiusculo = elemento("p", [elemento("a", [texto(`CPF:${miolo}`)], { href: `CPF:${miolo}` })]);
+        limpa({ type: "root", children: [maiusculo] });
+        expect(maiusculo.children, miolo).toEqual([texto("[CPF]")]);
+      }
+      const comum = elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" });
       limpa({ type: "root", children: [elemento("p", [comum])] });
-      expect(comum).toEqual(elemento("a", [texto("a norma")], { href: "https://example.com/cpf:ab12" }));
+      expect(comum).toEqual(elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" }));
     });
 
     it("a lista que perde a numeração perde também o número em que começava", () => {

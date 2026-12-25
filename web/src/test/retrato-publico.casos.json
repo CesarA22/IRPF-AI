@@ -3,11 +3,14 @@
   "regra": [
     "A busca é no texto VISÍVEL normalizado: markdown interpretado, entidade decodificada, NFKC, sem caractere invisível, e toda sequência de espaços (inclusive a quebra de linha dentro de um bloco) como um espaço só.",
     "A unidade é o BLOCO (parágrafo, título, item de lista, célula, bloco de código): o texto visível dele é montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra é aplicada UMA vez a esse texto inteiro, na árvore do markdown já interpretado. Nada é trocado no markdown cru: trocar um pedaço antes parte o número, e o resto dele fica na tela.",
-    "Sequência de dígitos: algarismos ligados por nada ou por até 3 separadores seguidos. Separador é QUALQUER caractere visível que não seja letra, algarismo nem vírgula: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de mais, igual, cerquilha, símbolo. A letra corta a sequência, e a vírgula também (é ela que deixa o valor em reais em claro). A letra modificadora (categoria Unicode Lm: ʼ ˋ ー) é sinal, e liga. Não se conferem dígitos verificadores.",
-    "A marca de HTML escrita como texto é transparente: dentro dela nada corta a sequência e nada conta no limite de 3. Marca é o comentário <!-- … -->, o que vai de < (sem espaço logo depois) até o > seguinte, e a entidade &nome; ou &#número;, com a barra invertida de escape logo antes. O pseudônimo <cpf:…> não é marca, e a < b com espaço também não. O algarismo escrito dentro da marca aparece na tela e conta como qualquer outro.",
+    "Sequência de dígitos: algarismos ligados por nada ou por até 3 separadores seguidos, contados em caracteres (o emoji é um, embora ocupe duas unidades UTF-16). Separador é QUALQUER caractere visível que não seja letra, algarismo nem vírgula: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de mais, igual, cerquilha, símbolo. A letra corta a sequência, e a vírgula também (é ela que deixa o valor em reais em claro). A letra modificadora (categoria Unicode Lm: ʼ ˋ ー) é sinal, e liga. Não se conferem dígitos verificadores.",
+    "A marca escrita como texto é transparente: dentro dela nada corta a sequência e nada conta no limite de 3. Marca é o comentário <!-- … -->, o que vai de < (sem espaço logo depois) até o > seguinte, a entidade &nome; ou &#número;, e o byte em codificação de URL (% e dois hexadecimais), com a barra invertida de escape logo antes. O pseudônimo <cpf:…> não é marca, e a < b com espaço também não. O algarismo escrito dentro da marca aparece na tela e conta como qualquer outro.",
     "Sequência com 11 dígitos vira [CPF]; com 14, [CNPJ]; com 12, 13, 15 ou mais, [número]. Com menos de 11, fica como veio. O rótulo conta os algarismos de fora das marcas quando eles são 11 ou mais; senão, todos. O trecho trocado vai do primeiro ao último algarismo: a marca de antes do primeiro fica na tela.",
+    "O texto é conferido em mais de uma leitura: como está na tela e com a codificação de URL (%2F é barra; UTF-8 de um a quatro bytes) e as entidades abertas, em qualquer ordem, até não haver leitura nova. Sai o que QUALQUER leitura achar, porque cada uma vê o que a outra não vê: aberto, o %25 de 529.982.247%25 deixa de ter algarismo; e 529%252E982 só aberto deixa de ter letra. O sinal que a tela mostra onde não há caractere (código sem uso, uso privado, U+FFFD) é lido como sinal e também como nada: o markdown põe um U+FFFD no lugar do controle escrito em código, e c&#1;pf: chega à tela como c, U+FFFD e pf:. O trecho trocado é a união dos trechos que se cruzam, nas posições do texto original, com o rótulo do mais largo (no empate, o da leitura mais aberta). Se as leituras passam de um limite, o bloco sai inteiro, como [número]. Vale para o texto visível e para o valor de atributo.",
+    "A regra é reaplicada ao resultado até não achar mais nada: o rótulo que entrou por uma leitura pode ficar ao lado de um algarismo que só outra liga a ele.",
     "O bloco que tem algo a trocar vira texto simples, inteiro, já com o rótulo: perde a formatação e não sobra pedaço do número.",
     "O que já chega trocado ([CPF], [CNPJ], [número] ou o pseudônimo <cpf:…>) vale por algarismo: o algarismo ligado a ele é o resto do mesmo número, e o trecho inteiro vira [número]. Rótulo sem algarismo ligado fica como está.",
+    "O pseudônimo é <cpf:…>, com qualquer coisa até o >, ou só as letras c, p e f, os dois-pontos e quatro hexadecimais ou mais, sem letra (a-z) nem algarismo colado no fim (com oito hexadecimais seguidos no fim, sai mesmo com letra colada). As partes se ligam como os algarismos: por nada ou por até 3 separadores entre uma e a seguinte (aqui, qualquer caractere que não seja a-z, 0-9 nem vírgula). Cada marca pode ser transparente ou ter uma parte dele dentro, e basta um jeito de ler que o complete. Vira [CPF].",
     "Blocos diferentes não se juntam: célula com célula, item com item, parágrafo com parágrafo.",
     "O número que o navegador escreve antes do item de uma lista numerada conta como começo do texto do item. Se ele completa um número longo, a lista perde a numeração."
   ],
@@ -16,7 +19,7 @@
     "esconde": "Não pode aparecer no texto visível nem em atributo: compare depois de reduzir a saída a algarismos, letras e dois-pontos (NFKC e, em seguida, tirar tudo que não for [0-9a-z:]). Pode trazer um pedaço do número com a palavra que vem antes dele (\"pagadora12\"): é a sobra que não pode ficar ao lado do rótulo.",
     "mostra": "Trechos que têm de estar no texto visível.",
     "blocos": "O texto EXATO de cada bloco visível da resposta, na ordem em que aparece (parágrafo, título, item de lista, célula, bloco de código), com toda sequência de espaços reduzida a um espaço e sem espaço nas pontas. O item de lista numerada começa pelo número que o navegador escreve (\"7. texto\"); a lista que perdeu a numeração não tem esse número. No web, \"feito\" e \"a fazer\" são o que a página escreve no lugar da caixa de uma lista de tarefas.",
-    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. marca: o dado está partido por marca de HTML escrita como texto, ou dentro dela. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço, dica, rótulo de nota ou classe, e sai de lá. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece."
+    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. marca: o dado está partido por marca de HTML escrita como texto, ou dentro dela. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço (também o da definição de link), dica, rótulo de nota ou classe, ou em trecho que a página não mostra (a célula que sobra na linha da tabela), e sai de lá; a API, que devolve o markdown, confere esses casos pelo JSON inteiro. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece."
   },
   "casos": [
     {
@@ -110,7 +113,7 @@
     {
       "id": "cpf_largura_zero",
       "grupo": "cpf",
-      "markdown": "O CPF 529​.982.247-25 consta.",
+      "markdown": "O CPF 529\u200b.982.247-25 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -118,7 +121,7 @@
     {
       "id": "cpf_hifen_invisivel_e_marca_combinante",
       "grupo": "cpf",
-      "markdown": "O CPF 529.982.247-­2́5 consta.",
+      "markdown": "O CPF 529.982.247-\u00ad2́5 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -198,7 +201,7 @@
     {
       "id": "cpf_largura_zero_entre_os_grupos",
       "grupo": "cpf",
-      "markdown": "O CPF 529​982​247​25 consta.",
+      "markdown": "O CPF 529\u200b982\u200b247\u200b25 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -278,7 +281,7 @@
     {
       "id": "cpf_em_bloco_de_codigo",
       "grupo": "cpf",
-      "markdown": "```\n529​.982.247-25\n```",
+      "markdown": "```\n529\u200b.982.247-25\n```",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["[CPF]"]
@@ -394,6 +397,30 @@
       "esconde": ["76543210987", "Lotes7654321"],
       "mostra": ["[CPF]"],
       "blocos": ["Lotes [CPF]) no cálculo."]
+    },
+    {
+      "id": "cpf_em_cerca_de_tils_partido_em_duas_linhas",
+      "grupo": "cpf",
+      "markdown": "~~~\n529.982.\n247-25\n~~~",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["[CPF]"]
+    },
+    {
+      "id": "cpf_em_codigo_recuado_partido_em_duas_linhas",
+      "grupo": "cpf",
+      "markdown": "Antes do trecho.\n\n    529.982.\n    247-25\n\nDepois do trecho.",
+      "esconde": ["52998224725"],
+      "mostra": ["Antes do trecho.", "[CPF]", "Depois do trecho."],
+      "blocos": ["Antes do trecho.", "[CPF]", "Depois do trecho."]
+    },
+    {
+      "id": "separador_de_linha_antes_do_paragrafo_com_cpf",
+      "grupo": "cpf",
+      "markdown": "Informe\u2028seguinte\n\nO CPF 529.982.247-25 consta.",
+      "esconde": ["52998224725", "CPF529"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Informe seguinte", "O CPF [CPF] consta."]
     },
     {
       "id": "cnpj_com_pontuacao",
@@ -700,6 +727,22 @@
       "blocos": ["feito[CPF]"]
     },
     {
+      "id": "lista_que_comeca_em_528_com_o_segundo_item_escrito_como_1",
+      "grupo": "lista",
+      "markdown": "528. primeiro item\n1. 982.247-25",
+      "esconde": ["52998224725"],
+      "mostra": ["primeiro item", "[CPF]"],
+      "blocos": ["primeiro item", "[CPF]"]
+    },
+    {
+      "id": "cpf_no_numero_da_lista_com_titulo_no_item",
+      "grupo": "lista",
+      "markdown": "529. # 982.247-25",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["[CPF]"]
+    },
+    {
       "id": "pseudonimo_com_delimitadores_como_entidade",
       "grupo": "pseudonimo",
       "markdown": "Titular &lt;cpf:9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c&gt;, do dossiê CT-001.",
@@ -762,6 +805,22 @@
       "esconde": ["cpf:9f2c9f2c9f2c"],
       "mostra": ["[CPF]"],
       "blocos": ["Titular <b>[CPF]</b>, do dossiê CT-001."]
+    },
+    {
+      "id": "pseudonimo_com_caractere_invisivel_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular <c\u200bpf:7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e> consta.",
+      "esconde": ["cpf:7b3e7b3e7b3e", "7b3e7b3e7b3e7b3e"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_sem_algarismo_com_caractere_de_controle_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular <c\u0001pf:abcdefabcdefabcd> e c\u007fpf:abcdefabcdef constam.",
+      "esconde": ["cpf:abcdefabcdef", "abcdefabcdefabcd"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] e [CPF] constam."]
     },
     {
       "id": "resto_de_cnpj_ligado_ao_rotulo",
@@ -884,6 +943,22 @@
       "esconde": ["52998224725"],
       "mostra": ["Imóvel"],
       "blocos": ["Bens de [CPF]", "Bem", "Valor", "Imóvel", "R$ 1.000,00"]
+    },
+    {
+      "id": "cpf_codificado_na_definicao_do_link",
+      "grupo": "atributo",
+      "markdown": "[doc]: https://example.com/529%2E982%2E247%2D25\n\nVeja [doc].",
+      "esconde": ["52998224725"],
+      "mostra": ["Veja doc."],
+      "blocos": ["Veja doc."]
+    },
+    {
+      "id": "cpf_em_celula_que_sobra_na_linha_da_tabela",
+      "grupo": "atributo",
+      "markdown": "| Coluna |\n| --- |\n| Item | 529.982.247-25 |",
+      "esconde": ["52998224725", "Item529"],
+      "mostra": ["Item"],
+      "blocos": ["Coluna", "Item"]
     },
     {
       "id": "valor_em_reais",
@@ -1012,6 +1087,334 @@
       "esconde": [],
       "mostra": ["Lei 14.754/2023", "Exercícios de 2024 e 2025", "1.204 itens"],
       "blocos": ["7. Lei 14.754/2023", "8. Exercícios de 2024 e 2025", "9. 1.204 itens"]
+    },
+    {
+      "id": "cpf_com_porcento_no_lugar_do_hifen",
+      "grupo": "cpf",
+      "markdown": "Registro 529.982.247%25 no informe.",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_porcento_no_lugar_do_hifen_em_celula",
+      "grupo": "cpf",
+      "markdown": "| Registro |\n|---|\n| Titular 529.982.247%25 no informe |",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro", "Titular [CPF] no informe"]
+    },
+    {
+      "id": "cpf_com_porcento_no_lugar_do_hifen_em_codigo",
+      "grupo": "cpf",
+      "markdown": "Registro `529.982.247%25` no informe.",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_sem_pontuacao_com_porcento_no_meio",
+      "grupo": "cpf",
+      "markdown": "Registro 52998%224725 no informe.",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_separadores_em_codificacao_de_url",
+      "grupo": "cpf",
+      "markdown": "Registro 529%2E982%2E247%2D25 no informe.",
+      "esconde": ["52998224725", "5292E9822E2472D25"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_separadores_codificados_duas_vezes",
+      "grupo": "cpf",
+      "markdown": "Registro 529%252E982%252E247%252D25 no informe.",
+      "esconde": ["52998224725", "529252E982252E247252D25"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_espacos_em_codificacao_de_url",
+      "grupo": "cpf",
+      "markdown": "Registro 529%20982%20247%2025 no informe.",
+      "esconde": ["52998224725", "52920982202472025"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cnpj_com_barra_em_codificacao_de_url",
+      "grupo": "cnpj",
+      "markdown": "Empresa 12.345.678%2F0001-00 no informe.",
+      "esconde": ["12345678000100", "123456782F000100"],
+      "mostra": ["[CNPJ]"],
+      "blocos": ["Empresa [CNPJ] no informe."]
+    },
+    {
+      "id": "pseudonimo_em_codificacao_de_url",
+      "grupo": "pseudonimo",
+      "markdown": "Titular %3Ccpf%3A4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a4d1a%3E consta.",
+      "esconde": ["cpf:4d1a4d1a4d1a", "4d1a4d1a4d1a4d1a"],
+      "mostra": ["Titular [CPF] consta."],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_porcento_depois_do_numero_da_lista",
+      "grupo": "lista",
+      "markdown": "529. 982.247%25 no informe.",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["[CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_porcento_no_endereco_do_link",
+      "grupo": "atributo",
+      "markdown": "[a fonte](https://example.com/529.982.247%25) consta.",
+      "esconde": ["52998224725"],
+      "mostra": ["a fonte consta."],
+      "blocos": ["a fonte consta."]
+    },
+    {
+      "id": "cpf_com_porcento_na_definicao_do_link",
+      "grupo": "atributo",
+      "markdown": "[doc]: https://example.com/52998%224725\n\nVeja [doc].",
+      "esconde": ["52998224725"],
+      "mostra": ["Veja doc."],
+      "blocos": ["Veja doc."]
+    },
+    {
+      "id": "porcentagem_e_ano",
+      "grupo": "fica",
+      "markdown": "Alíquota de 15%, de 27,5% e de 100%2026 em 31/12/2026.",
+      "esconde": [],
+      "mostra": ["15%, de 27,5% e de 100%2026"],
+      "blocos": ["Alíquota de 15%, de 27,5% e de 100%2026 em 31/12/2026."]
+    },
+    {
+      "id": "cpf_com_espaco_que_nao_quebra_em_codificacao_de_url",
+      "grupo": "cpf",
+      "markdown": "Registro 529%C2%A0982%C2%A0247%C2%A025 no informe.",
+      "esconde": ["52998224725", "529C2A0982C2A0247C2A025"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_largura_zero_em_codificacao_de_url",
+      "grupo": "cpf",
+      "markdown": "Registro 529%E2%80%8B982%E2%80%8B247%E2%80%8B25 no informe.",
+      "esconde": ["52998224725", "529E2808B982E2808B247E2808B25"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_que_so_a_leitura_do_meio_mostra",
+      "grupo": "cpf",
+      "markdown": "Registro 529%2E982%2E247%2525 no informe.",
+      "esconde": ["52998224725", "5292E9822E2472525"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_ponto_codificado_quatro_vezes",
+      "grupo": "cpf",
+      "markdown": "Registro 529%2525252E982%2525252E247-25 no informe.",
+      "esconde": ["52998224725", "5292525252E9822525252E24725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "cpf_com_separadores_codificados_e_um_porcento",
+      "grupo": "numero",
+      "markdown": "Registro 529%2E982%2E247%25 no informe.",
+      "esconde": ["52998224725", "5292E9822E24725"],
+      "mostra": ["[número]"],
+      "blocos": ["Registro [número] no informe."]
+    },
+    {
+      "id": "cpf_com_o_porcento_escrito_como_entidade",
+      "grupo": "cpf",
+      "markdown": "Registro 529&amp;#37;2E982&amp;#37;2E247-25 no informe.",
+      "esconde": ["52998224725", "529372E982372E24725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Registro [CPF] no informe."]
+    },
+    {
+      "id": "pseudonimo_com_largura_zero_codificada_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular c%E2%80%8Bpf:6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b6e2b consta.",
+      "esconde": ["cpf:6e2b6e2b6e2b", "6e2b6e2b6e2b6e2b"],
+      "mostra": ["Titular [CPF] consta."],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_dois_pontos_como_entidade_em_codigo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular `cpf&#58;8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d8c5d` consta.",
+      "esconde": ["cpf:8c5d8c5d8c5d", "8c5d8c5d8c5d8c5d"],
+      "mostra": ["Titular [CPF] consta."],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "cpf_com_espaco_que_nao_quebra_codificado_no_endereco_do_link",
+      "grupo": "atributo",
+      "markdown": "[a fonte](https://example.com/529%C2%A0982%C2%A0247%C2%A025) consta.",
+      "esconde": ["52998224725"],
+      "mostra": ["a fonte consta."],
+      "blocos": ["a fonte consta."]
+    },
+    {
+      "id": "codificacao_de_url_sem_numero_longo",
+      "grupo": "fica",
+      "markdown": "Busca por lei%2014.754 e por a%2Cb, com &amp;nbsp; em 2024.",
+      "esconde": [],
+      "mostra": ["lei%2014.754 e por a%2Cb, com &nbsp; em 2024"],
+      "blocos": ["Busca por lei%2014.754 e por a%2Cb, com &nbsp; em 2024."]
+    },
+    {
+      "id": "pseudonimo_com_espaco_no_miolo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c 5a3c 5a3c 5a3c 5a3c 5a3c 5a3c 5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_hifen_no_miolo",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c-5a3c-5a3c-5a3c-5a3c-5a3c-5a3c-5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_espaco_depois_dos_dois_pontos",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf: 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_codigo_de_controle_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares c&#1;pf:ddceabfaddceabfaddceabfaddceabfa, c&#127;pf:ddceabfaddceabfaddceabfaddceabfa constam.",
+      "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], [CPF] constam."]
+    },
+    {
+      "id": "pseudonimo_com_codigo_que_nao_e_caractere_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares c&#0;pf:ddceabfaddceabfaddceabfaddceabfa, cp&#xD800;f:ddceabfaddceabfaddceabfaddceabfa, cpf&#xFDD0;:ddceabfaddceabfaddceabfaddceabfa, c&#x110000;pf:ddceabfaddceabfaddceabfaddceabfa constam.",
+      "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], [CPF], [CPF], [CPF] constam."]
+    },
+    {
+      "id": "pseudonimo_com_sinal_de_substituicao_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares c\ufffdpf:ddceabfaddceabfaddceabfaddceabfa, <cp\ufffd\ufffd\ufffd\ufffdf:ddceabfaddceabfaddceabfaddceabfa>, c\ue000pf:ddceabfaddceabfaddceabfaddceabfa constam.",
+      "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], [CPF], [CPF] constam."]
+    },
+    {
+      "id": "pseudonimo_com_codigo_de_controle_no_endereco_do_link",
+      "grupo": "atributo",
+      "markdown": "[a fonte](https://example.org/c&#1;pf:ddceabfaddceabfaddceabfaddceabfa) consta.",
+      "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
+      "mostra": ["a fonte consta."],
+      "blocos": ["a fonte consta."]
+    },
+    {
+      "id": "pseudonimo_com_sinal_de_substituicao_no_endereco_do_link",
+      "grupo": "atributo",
+      "markdown": "[a fonte](https://example.org/c%EF%BF%BDpf:ddceabfaddceabfaddceabfaddceabfa) consta.",
+      "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
+      "mostra": ["a fonte consta."],
+      "blocos": ["a fonte consta."]
+    },
+    {
+      "id": "cpf_com_codigos_de_controle_entre_os_grupos",
+      "grupo": "cpf",
+      "markdown": "O CPF 529&#1;&#2;&#3;&#4;982.247-25 consta.",
+      "esconde": ["52998224725"],
+      "mostra": ["[CPF]"],
+      "blocos": ["O CPF [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_emoji_depois_de_dois_hexadecimais",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a 🔹 3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_emoji_depois_de_quatro_hexadecimais",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c 🔹 5a3c5a3c5a3c5a3c5a3c5a3c5a3c consta.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF] consta."]
+    },
+    {
+      "id": "pseudonimo_com_sinais_antes_do_miolo",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares cpf: 🔹 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c, cpf:\"5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c\", **cpf**: 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c constam.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], [CPF]\", [CPF] constam."]
+    },
+    {
+      "id": "pseudonimo_com_sinais_no_prefixo",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares C.P.F.: 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c, c-pf:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c, c pf:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c, cpf 🔹: 5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c constam.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], [CPF], [CPF], [CPF] constam."]
+    },
+    {
+      "id": "pseudonimo_partido_por_marcas_de_html",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares cpf:5a3c<i>5a3c5a3c5a3c5a3c5a3c5a3c5a3c</i>, c<b>pf</b>:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c, cpf:5a3c<!-- nota -->5a3c5a3c5a3c5a3c5a3c5a3c5a3c constam.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF]</i>, [CPF], [CPF] constam."]
+    },
+    {
+      "id": "item_c_com_a_sigla_pf_fica",
+      "grupo": "fica",
+      "markdown": "Alíquotas: c) PF: 27,5%; d) PJ: 34%. O cpf, abcd.",
+      "esconde": [],
+      "mostra": ["c) PF: 27,5%"],
+      "blocos": ["Alíquotas: c) PF: 27,5%; d) PJ: 34%. O cpf, abcd."]
+    },
+    {
+      "id": "pseudonimo_com_palavra_colada_no_fim",
+      "grupo": "pseudonimo",
+      "markdown": "Titular cpf:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3cxyz consta, e cpf:ddceabfaddceabfaddceabfaddceabfao também.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c", "ddceabfaddceabfa"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titular [CPF]xyz consta, e [CPF]o também."]
+    },
+    {
+      "id": "pseudonimos_colados_um_no_outro",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares cpf:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3ccpf:9b7e9b7e9b7e9b7e9b7e9b7e9b7e9b7e, constam.",
+      "esconde": ["5a3c5a3c5a3c5a3c", "9b7e9b7e9b7e9b7e"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares [CPF], constam."]
+    },
+    {
+      "id": "pseudonimo_com_marca_dentro_de_comentario_de_html",
+      "grupo": "pseudonimo",
+      "markdown": "Titulares <!-- cpf:5a3c<i>5a3c5a3c5a3c5a3c5a3c5a3c5a3c</i> --> e <!--c<i>pf</i>:5a3c5a3c5a3c5a3c5a3c5a3c5a3c5a3c--> constam.",
+      "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
+      "mostra": ["[CPF]"],
+      "blocos": ["Titulares <!-- [CPF]</i> --> e [CPF] constam."]
     }
   ]
 }
