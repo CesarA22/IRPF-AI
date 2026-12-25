@@ -104,7 +104,8 @@ async def processar_um(
             membros = await membros_do_dossie(graph, doc.hash_sha256)
         except DossieAmbiguoError:
             membros = None
-        ext = extrair(_entrada(doc))
+        # CPU: fora do laço de eventos (a orquestração do #169 roda o lote dentro da api)
+        ext = await asyncio.to_thread(extrair, _entrada(doc))
         if membros is None:
             ext.revisar("documento sem um dossiê único no grafo")
         elif ext.status == "ok" and await _lido_por_outra_carga(graph, doc.hash_sha256):
@@ -141,10 +142,11 @@ async def processar(
     executar_plano: ExecutarPlano,
     limite: int = 20,
     classificar: Classificar | None = None,
+    dossie: str | None = None,
 ) -> dict[str, Any]:
-    """Um lote da fila. Saída sem PII: contagens por status e os ids (opacos) que ficaram
-    ``em_andamento`` por falha na marcação, para recuperação."""
-    ids = await documentos.reservar_pendentes(engine, limite)
+    """Um lote da fila (com ``dossie``, só os documentos dele). Saída sem PII: contagens por
+    status e os ids (opacos) que ficaram ``em_andamento`` por falha na marcação."""
+    ids = await documentos.reservar_pendentes(engine, limite, dossie=dossie)
     contagem: Counter[str] = Counter()
     a_recuperar: list[str] = []
     for documento_id in ids:

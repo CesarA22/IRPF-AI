@@ -6,7 +6,7 @@ O texto das páginas, a origem e os metadados chegam aqui já pseudonimizados (C
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import delete, func, insert, select, update
@@ -208,15 +208,21 @@ async def obter(engine: AsyncEngine, documento_id: str) -> DocumentoGravado | No
         )
 
 
-async def reservar_pendentes(engine: AsyncEngine, limite: int = 20) -> list[str]:
+async def reservar_pendentes(
+    engine: AsyncEngine, limite: int = 20, *, dossie: str | None = None
+) -> list[str]:
     """Passa até `limite` pendentes (os mais antigos) para `em_andamento` e devolve os ids.
+    Com `dossie`, só os desse dossiê (a orquestração por dossiê, #169).
 
     FOR UPDATE SKIP LOCKED: dois extratores ao mesmo tempo nunca reservam o mesmo documento.
     """
     async with engine.begin() as conn:
+        filtro = documentos.c.extracao_status == "pendente"
+        if dossie is not None:
+            filtro = filtro & (documentos.c.dossie_id == dossie)
         escolhidos = (
             select(documentos.c.id)
-            .where(documentos.c.extracao_status == "pendente")
+            .where(filtro)
             .order_by(documentos.c.recebido_em, documentos.c.id)
             .limit(limite)
             .with_for_update(skip_locked=True)
@@ -229,6 +235,33 @@ async def reservar_pendentes(engine: AsyncEngine, limite: int = 20) -> list[str]
             .returning(documentos.c.id, documentos.c.recebido_em)
         )
         return [r.id for r in sorted(reservados, key=lambda r: (r.recebido_em, r.id))]
+
+
+async def devolver_abandonados(engine: AsyncEngine, dossie: str, vence_s: int) -> int:
+    """Devolve à fila os documentos do dossiê `em_andamento` há mais de `vence_s` segundos: quem
+    os reservou morreu no meio ou não conseguiu marcar o resultado. Devolve quantos foram."""
+    async with engine.begin() as conn:
+        resultado = await conn.execute(
+            update(documentos)
+            .where(
+                documentos.c.dossie_id == dossie,
+                documentos.c.extracao_status == "em_andamento",
+                documentos.c.extracao_atualizada_em < func.now() - timedelta(seconds=vence_s),
+            )
+            .values(extracao_status="pendente", extracao_atualizada_em=func.now())
+        )
+    return int(resultado.rowcount)
+
+
+async def contar_extracao(engine: AsyncEngine, dossie: str) -> dict[str, int]:
+    """Quantos documentos do dossiê há em cada estado da fila (sem PII: só contagens)."""
+    async with engine.connect() as conn:
+        linhas = await conn.execute(
+            select(documentos.c.extracao_status, func.count())
+            .where(documentos.c.dossie_id == dossie)
+            .group_by(documentos.c.extracao_status)
+        )
+        return {str(status): int(n) for status, n in linhas}
 
 
 async def marcar_extracao(engine: AsyncEngine, documento_id: str, status: ExtracaoStatus) -> bool:

@@ -54,7 +54,7 @@ def _gravado(documento_id: str) -> documentos.DocumentoGravado:
 
 
 def _falsos(monkeypatch: pytest.MonkeyPatch, obter: Any, marcar: Any, ids: list[str]) -> None:
-    async def reservar(_engine: Any, _limite: int) -> list[str]:
+    async def reservar(_engine: Any, _limite: int, *, dossie: str | None = None) -> list[str]:
         return ids
 
     async def membros(_graph: Any, _hash: str) -> Membros:
