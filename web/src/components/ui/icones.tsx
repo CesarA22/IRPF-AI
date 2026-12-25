@@ -6,13 +6,16 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpenText,
+  Check,
   ChevronRight,
   CircleCheck,
   CircleHelp,
+  Copy,
   LogOut,
   Menu,
   PanelLeft,
   Search,
+  Share,
   Square,
   SquarePen,
   TriangleAlert,
@@ -36,8 +39,12 @@ export const IconeAjuda = icone(CircleHelp);
 export const IconeAlerta = icone(TriangleAlert);
 export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
+export const IconeCompartilhar = icone(Share);
+export const IconeCopiar = icone(Copy);
 export const IconeEnviar = icone(ArrowUp);
 export const IconeFechar = icone(X);
+/** A ação acabou de dar certo (o link foi copiado). */
+export const IconeFeito = icone(Check);
 /** Abre e fecha um bloco recolhido: aponta para a direita e gira ao abrir. */
 export const IconeExpandir = icone(ChevronRight);
 export const IconeFontes = icone(BookOpenText);

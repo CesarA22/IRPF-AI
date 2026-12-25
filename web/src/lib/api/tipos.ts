@@ -116,9 +116,20 @@ export interface MensagemAssistente extends MensagemBase {
 
 export type Mensagem = MensagemUsuario | MensagemAssistente;
 
+/**
+ * O link público de uma conversa (`POST /v1/conversas/{id}/compartilhar`). Só existe um por
+ * conversa, e ele mostra a conversa como estava em `criado_em`.
+ */
+export interface LinkPublico {
+  /** Abre `/c/<token>`. 43 caracteres de base64 de URL. */
+  token: string;
+  /** ISO 8601 em UTC. */
+  criado_em: string;
+}
+
 export interface Conversa extends ConversaResumo {
   mensagens: Mensagem[];
-  compartilhamento: { token: string; criado_em: string } | null;
+  compartilhamento: LinkPublico | null;
 }
 
 /**

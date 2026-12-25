@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cx } from "@/lib/cx";
 import { Teclas } from "./tecla";
 
-type Variante = "primario" | "secundario" | "quieto";
+type Variante = "primario" | "secundario" | "quieto" | "perigo";
 type Tamanho = "sm" | "md" | "lg";
 
 const BASE =
@@ -16,6 +16,9 @@ const VARIANTES: Record<Variante, string> = {
     "border border-line bg-raised text-fg enabled:hover:bg-hover enabled:active:bg-active disabled:text-fg-disabled",
   quieto:
     "text-fg-muted enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-active disabled:text-fg-disabled",
+  // Só para confirmar o que não tem volta (revogar, excluir). Nunca é a primeira ação da tela.
+  perigo:
+    "bg-danger-solid text-on-brand enabled:hover:bg-danger-solid/90 enabled:active:bg-danger-solid/80 disabled:bg-active disabled:text-fg-disabled",
 };
 
 const TAMANHOS: Record<Tamanho, string> = {

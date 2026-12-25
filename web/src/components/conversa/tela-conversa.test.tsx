@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { conversaDeExemplo, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
+import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
@@ -120,10 +120,47 @@ describe("TelaConversa", () => {
   });
 });
 
+describe("TelaConversa: a releitura que falha", () => {
+  /** A conversa lida, e a leitura seguinte (a do diálogo de compartilhar) com esta resposta. */
+  async function reler(status: number, code: string) {
+    noShell(<TelaConversa id={ID_COMPARTILHADA} />);
+    await screen.findAllByRole("article", { name: "Resposta do assistente" });
+    let leituras = 0;
+    servidor.use(
+      http.get("*/v1/conversas/:id", () => {
+        leituras += 1;
+        return HttpResponse.json({ error: { code, message: "x" } }, { status });
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Compartilhar" }));
+    await waitFor(() => expect(leituras).toBe(1));
+    // A resposta chega à tela um instante depois de sair do mock.
+    await act(() => delay(50));
+  }
+
+  it("deixa na tela a conversa que já foi lida, com o diálogo aberto e o link", async () => {
+    await reler(502, "api_indisponivel");
+    const dialogo = screen.getByRole("dialog", { name: "Compartilhar conversa" });
+    expect(within(dialogo).getByRole("textbox", { name: "Link público" })).toBeVisible();
+    expect(
+      screen.getAllByRole("article", { name: "Resposta do assistente", hidden: true }).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("Não foi possível carregar a conversa")).not.toBeInTheDocument();
+  });
+
+  it("tira da tela a conversa que não existe mais", async () => {
+    await reler(404, "conversa_nao_encontrada");
+    expect(screen.getByRole("heading", { name: "Conversa não encontrada" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+  });
+});
+
 // Sem pausa entre as teclas: em máquina carregada, a pausa padrão estoura o prazo do teste.
 const teclado = userEvent.setup({ delay: null });
 
-describe("TelaConversa: enviar uma pergunta", () => {
+// Vários passos por teste, cada um com a sua folga: em máquina carregada, a soma passa do prazo padrão.
+describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
   const SEGUNDA = "E quais itens estão sem documento?";
   const campo = () => screen.getByLabelText("Pergunta");
   const botao = () => screen.getByRole("button", { name: "Enviar pergunta" });
@@ -216,8 +253,8 @@ describe("TelaConversa: enviar uma pergunta", () => {
     expect(botao()).toBeEnabled();
   });
 
-  // Vários passos por teste, cada um com a sua folga, e a retomada automática espera 1 s de verdade.
-  describe("parar e tentar de novo", { timeout: 20_000 }, () => {
+  // A retomada automática espera 1 s de verdade.
+  describe("parar e tentar de novo", () => {
     const tentar = () => screen.getByRole("button", { name: "Tentar de novo" });
 
     it("parar: a pergunta fica com o aviso, sem alarme, e tentar de novo responde no mesmo lugar", async () => {

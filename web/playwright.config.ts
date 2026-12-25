@@ -45,6 +45,9 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   // Folga para a primeira requisição de cada rota com o servidor recém-iniciado e vários testes em paralelo.
   expect: { timeout: 10_000 },
+  // Os fluxos longos abrem várias páginas: em máquina carregada, passam dos 30 s do padrão. Um passo
+  // preso continua falhando no limite dele, logo acima.
+  timeout: 60_000,
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL: `http://localhost:${PORTA_WEB}`,

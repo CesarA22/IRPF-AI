@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_DEMO } from "../mocks/dados.ts";
+import { ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
@@ -193,6 +193,13 @@ test.describe("conversas", () => {
     expect(html).toContain("Tipos de ativo por contribuinte");
     expect(html).toContain("Quais tipos de ativo existem e quais contribuintes os usam?");
     expect(html).toContain("TI-CONTA-APLICACAO");
+  });
+
+  test("a conversa com link público ativo também vem inteira no HTML da página", async ({ page }) => {
+    // O endereço do link depende do navegador: montá-lo no servidor derrubava a conversa inteira.
+    const html = await (await page.request.get(`/conversas/${ID_COMPARTILHADA}`)).text();
+    expect(html).toContain('aria-label="Resposta do assistente"');
+    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Compartilhar<\/span>/);
   });
 
   test("a barra lateral agrupa por data e abre a conversa", async ({ page }) => {

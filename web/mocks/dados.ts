@@ -616,37 +616,55 @@ function citacaoPublica(citacao: Citacao): CitacaoPublica {
   };
 }
 
+/** O título que a API publica quando o da conversa não passa na validação dela. */
+const TITULO_PUBLICO_VAZIO = "Nova conversa";
+/** Os títulos de exemplo só têm termos de assunto. Qualquer outro pode repetir o que foi digitado. */
+const TITULOS_DE_ASSUNTO = new Set(SEMENTES.map((semente) => semente.titulo));
+
 /**
- * O retrato público da conversa compartilhada de exemplo (`GET /v1/compartilhados/{token}`), ou
- * null para qualquer outro token. Segue a política da API: a pergunta sai resumida, a resposta e
- * as citações saem sem dado pessoal, e nada interno (verificação, afirmações, propriedades do nó,
- * ids, `request_id`) entra.
+ * O retrato público de uma conversa, como a API o congela ao compartilhar
+ * (`POST /v1/conversas/{id}/compartilhar`). Segue a política dela: entram as respostas e as
+ * perguntas respondidas, na ordem da conversa; a pergunta sai resumida, a resposta e as citações
+ * saem sem dado pessoal, e nada interno (verificação, afirmações, propriedades do nó, ids,
+ * `request_id`) entra. O título só sai se for um dos de assunto: o que veio do texto digitado
+ * vira o genérico.
+ */
+export function retratoPublico(conversa: Conversa, criadoEm: string): Compartilhado {
+  return {
+    titulo: TITULOS_DE_ASSUNTO.has(conversa.titulo) ? conversa.titulo : TITULO_PUBLICO_VAZIO,
+    compartilhado_em: criadoEm,
+    mensagens: conversa.mensagens
+      .filter((mensagem) => mensagem.papel === "assistant" || mensagem.estado === "respondida")
+      .map((mensagem) =>
+        mensagem.papel === "user"
+          ? {
+              papel: "user",
+              conteudo: PERGUNTA_PUBLICA[mensagem.conteudo] ?? PERGUNTA_OMITIDA,
+              resumida: true,
+              criada_em: mensagem.criada_em,
+              citacoes: [],
+            }
+          : {
+              papel: "assistant",
+              conteudo: textoPublico(mensagem.conteudo),
+              resumida: false,
+              criada_em: mensagem.criada_em,
+              citacoes: mensagem.citacoes.map(citacaoPublica),
+            },
+      ),
+  };
+}
+
+/**
+ * O retrato da conversa compartilhada de exemplo (`GET /v1/compartilhados/{token}`), ou null
+ * para qualquer outro token. Sai sempre da conversa como ela nasce: o que entrar nela depois não
+ * aparece no link.
  */
 export function compartilhadoDeExemplo(token: string, agora: Date): Compartilhado | null {
   if (token !== TOKEN_COMPARTILHADO) return null;
   const conversa = conversaDeExemplo(ID_COMPARTILHADA, agora);
   if (!conversa?.compartilhamento) return null;
-  return {
-    titulo: conversa.titulo,
-    compartilhado_em: conversa.compartilhamento.criado_em,
-    mensagens: conversa.mensagens.map((mensagem) =>
-      mensagem.papel === "user"
-        ? {
-            papel: "user",
-            conteudo: PERGUNTA_PUBLICA[mensagem.conteudo] ?? PERGUNTA_OMITIDA,
-            resumida: true,
-            criada_em: mensagem.criada_em,
-            citacoes: [],
-          }
-        : {
-            papel: "assistant",
-            conteudo: textoPublico(mensagem.conteudo),
-            resumida: false,
-            criada_em: mensagem.criada_em,
-            citacoes: mensagem.citacoes.map(citacaoPublica),
-          },
-    ),
-  };
+  return retratoPublico(conversa, conversa.compartilhamento.criado_em);
 }
 
 /** CPF de teste: válido pelos dígitos verificadores e de ninguém. */

@@ -251,6 +251,73 @@ e2e/                   Playwright: fluxos e capturas
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
+## Compartilhar a conversa
+
+O botão "Compartilhar" fica no cabeçalho da conversa e abre um diálogo
+(`src/components/conversa/compartilhar.tsx`) com três ações: criar o link público somente leitura,
+copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
+
+- **Criar.** `POST /v1/conversas/{id}/compartilhar`. Há um link ativo por conversa: repetir devolve o
+  mesmo. O link mostra a conversa como estava ao ser criado; se ela mudou depois, o diálogo avisa e
+  diz como compartilhar a versão atual (revogar e criar outro). Sem resposta na conversa, o botão
+  fica desligado e diz por quê.
+- **O endereço** é montado no navegador: a origem do próprio app, `/c/` e o token. Nada da conta nem
+  da conversa vai nele. O token que a API devolve só vira endereço se estiver no formato (43
+  caracteres de base64 de URL); fora dele, é falha ao criar, e não um link que não abre.
+- **Copiar.** Usa a área de transferência do navegador e confirma na tela, no botão ("Copiado") e
+  no aviso. Sem permissão para copiar, o diálogo seleciona o link no campo e diz para usar o atalho
+  do teclado.
+- **Revogar.** Pede confirmação, dizendo a consequência. `DELETE` na mesma rota. A página pública
+  passa a responder 404 na hora, com a mesma página neutra de um link que nunca existiu. Um link
+  novo tem outro endereço. Só o 204 confirma a revogação.
+- **Nada muda na tela antes de a API responder.** O link só aparece quando existe, e só some quando
+  foi revogado. Depois da resposta, o link (ou a falta dele) é gravado na conversa em cache e na
+  lista, e a conversa é lida de novo. Ela também é lida ao abrir o diálogo e quando um pedido falha:
+  a API pode ter feito o que foi pedido e a resposta ter se perdido. O diálogo diz o que a leitura
+  mostrar; se nem ela responde, diz que o link pode continuar no ar. Com a sessão expirada, vai ao
+  login.
+- **Pedido sem resposta é dúvida, e não falha.** Só um 4xx garante que nada foi feito. Se a conexão
+  cai, vem um 5xx ou a resposta está fora do contrato, a API ainda pode gravar o pedido, até depois da
+  revogação que o cancelou e de uma leitura que não mostrou link nenhum.
+  - Enquanto ela pode, a conversa é relida a cada 5 segundos. Sem link na leitura, o diálogo diz que
+    ele pode estar no ar, e nunca que não ficou. Se ele aparecer, dá para revogar ali mesmo.
+  - Vale também para os pedidos seguintes: revogar outro link nesse meio-tempo diz que a criação
+    anterior ficou sem resposta.
+  - A dúvida acaba quando o link aparece, ou com uma leitura sem link iniciada 2 minutos depois da
+    falha. O prazo vem dos limites da API (`core/config.py`): a sessão no Redis (2 s), a espera por
+    conexão e a conexão ao Postgres (5 s cada) e até seis comandos de 15 s somam 102 s. Se eles
+    mudarem, `PODE_GRAVAR_MS` muda junto.
+  - A revogação sem resposta também pode ser gravada depois. A conversa é relida pelo mesmo prazo, e
+    a tela acompanha.
+- **Uma operação de cada vez por conversa** (`useLinkPublico`, em `src/lib/api/compartilhamento.ts`).
+  Dois pedidos que se cruzam no caminho podem terminar na ordem trocada e deixar no ar um link que a
+  tela diz não existir. Por isso o pedido em curso segura os outros, mesmo que o diálogo feche e
+  abra de novo ou que a pessoa troque de conversa e volte: ao reabrir, é ele que aparece.
+  - **Fechar o diálogo, ou sair da conversa, cancela a criação em curso.** Não basta interromper o
+    pedido no navegador, porque a API pode já tê-lo recebido: a resposta é esperada, e o link que
+    nasceu é revogado em seguida, como parte da mesma operação.
+  - **A revogação em curso não se cancela.** Fechar não pode deixar no ar um link que a pessoa
+    mandou tirar.
+  - Com o diálogo fechado, o aviso "O link pode estar no ar" aparece ao lado do botão se a operação
+    falha e o link continua lá, se um link aparece sem a pessoa ter visto ou se há dúvida. Ele sai
+    quando ela vê no diálogo o que houve; na dúvida, só quando ela acaba.
+  - A trava e a dúvida são desta aba. Recarregar a página perde as duas: a conversa é lida de novo, e
+    o que a API tiver feito até ali aparece.
+    Se outra aba tiver acabado de criar o link desta conversa, cancelar a criação aqui revoga esse
+    mesmo link: há um só por conversa, e a API devolve o que já existe.
+- **O conteúdo do diálogo só existe com ele aberto**, em um componente à parte: a conversa também é
+  montada no servidor, onde não há `window` para dizer a origem do endereço.
+- **Teclado e leitor de tela.** O foco começa na ação do passo (criar, ou copiar se já há link), vai
+  para o controle que entra a cada passo e volta ao botão "Compartilhar" ao fechar. Depois de
+  revogar, vai para o diálogo, e não para "Criar link": um Enter a mais criaria outro link. O
+  resultado de cada ação é anunciado.
+
+Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco, os pedidos atrasados, seguros antes
+de chegar ao mock, e os que ficam sem resposta e são gravados depois),
+`compartilhar.servidor.test.tsx` (a conversa montada sem navegador) e `e2e/compartilhar.spec.ts`
+(pelo teclado, com o link aberto em uma janela sem sessão antes e depois de revogar; a criação e a
+revogação atrasadas; a criação sem resposta, até o link nascer ou o prazo acabar; e no celular).
+
 ## Link público (`/c/<token>`)
 
 A página que abre o link somente leitura de uma conversa. Abre sem sessão (`rotaPublica`) e fica fora
@@ -417,6 +484,10 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+- `POST` e `DELETE /v1/conversas/{id}/compartilhar` seguem a API: um link ativo por conversa
+  (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
+  404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API
+  (43 caracteres de base64 de URL).
 - `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
   complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
   retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos

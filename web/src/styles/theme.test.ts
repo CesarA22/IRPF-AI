@@ -72,6 +72,7 @@ const PARES_DE_TEXTO: [string, string][] = [
   ["danger", "canvas"],
   ["danger", "sunken"],
   ["danger", "raised"],
+  ["danger", "overlay"], // erro dentro do diálogo
   ["danger", "danger-bg"],
 ];
 
