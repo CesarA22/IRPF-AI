@@ -1,18 +1,19 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { InfiniteData } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { conversasDeExemplo } from "../../../mocks/dados.ts";
+import { conversasDeExemplo, ID_DEMO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
-import type { PaginaConversas } from "@/lib/api/tipos";
+import type { ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
+import { Lista } from "@/test/lista";
 import { ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
 import { BarraSuperior } from "./barra-superior";
 import { ContextoDoShell } from "./contexto";
-import { ListaConversas } from "./lista-conversas";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({}) }));
 vi.mock("@/lib/api/cliente", async (original) => ({
@@ -71,7 +72,7 @@ async function pedirNome(nome: string) {
 }
 
 async function abrirCampo(nome = NOME, filtro = "") {
-  const tela = renderizar(<ListaConversas aoNavegar={vi.fn()} filtro={filtro} />);
+  const tela = renderizar(<Lista filtro={filtro} />);
   await pedirNome(nome);
   return tela;
 }
@@ -92,7 +93,7 @@ describe("renomear a conversa na lista", () => {
   });
 
   it("funciona só com o teclado, e o Esc no menu devolve o foco ao botão de opções", async () => {
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     (await linkDe(NOME)).focus();
     await userEvent.tab();
     const opcoes = screen.getByRole("button", { name: `Opções de ${NOME}` });
@@ -140,6 +141,44 @@ describe("renomear a conversa na lista", () => {
     expect(pedidos).toEqual([{ titulo: "Ativos por titular" }]);
   });
 
+  it.each([
+    ["fica com outras", () => true],
+    ["fica vazio", (id: string) => id === ID_DEMO],
+  ])(
+    "a conversa muda de grupo no meio do nome, e o grupo de antes %s: a pessoa segue no mesmo ponto, e nada é gravado",
+    async (_, ficam) => {
+      const pedidos = anotarPedidos();
+      const { queryClient } = await abrirCampo();
+      const mudar = (mudanca: (conversas: ConversaResumo[]) => ConversaResumo[]) =>
+        act(() =>
+          queryClient.setQueryData<InfiniteData<PaginaConversas>>(
+            chaves.lista(false),
+            (lista) =>
+              lista && { ...lista, pages: lista.pages.map((p) => ({ ...p, itens: mudanca(p.itens) })) },
+          ),
+        );
+      mudar((conversas) => conversas.filter(({ id }) => ficam(id)));
+      await waitFor(() => expect(screen.queryByText("Ontem") !== null).toBe(ficam("outra")));
+      await userEvent.keyboard("Ativos titular");
+      campo().setSelectionRange(7, 7);
+
+      const ontem = new Date(AGORA.getTime() - 24 * 3_600_000).toISOString();
+      mudar((conversas) => conversas.map((c) => (c.id === ID_DEMO ? { ...c, atualizada_em: ontem } : c)));
+      const deOntem = await waitFor(() =>
+        within(screen.getByRole("region", { name: "Ontem" })).getByRole("textbox"),
+      );
+      expect(deOntem).toHaveFocus();
+      await userEvent.keyboard("por ");
+      expect(campo()).toHaveValue("Ativos por titular");
+      expect(pedidos).toEqual([]);
+
+      await userEvent.keyboard("{Enter}");
+      // A lista relida a devolve para "Hoje", e o foco vai com ela.
+      await waitFor(() => expect(screen.getByRole("link", { name: "Ativos por titular" })).toHaveFocus());
+      expect(pedidos).toEqual([{ titulo: "Ativos por titular" }]);
+    },
+  );
+
   it("a lista sai da tela com o pedido em curso: a que volta mostra o mesmo pedido, sem deixar fazer outro", async () => {
     const pedidos = anotarPedidos();
     const soltar = segurar();
@@ -148,7 +187,7 @@ describe("renomear a conversa na lista", () => {
     await waitFor(() => expect(pedidos).toHaveLength(1));
 
     rerender(<></>);
-    rerender(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    rerender(<Lista />);
     expect(campo()).toHaveValue("Nome A");
     expect(campo()).toHaveAttribute("readonly");
     expect(campo()).not.toHaveFocus();
@@ -173,7 +212,7 @@ describe("renomear a conversa na lista", () => {
     rerender(<></>);
     await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
 
-    rerender(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    rerender(<Lista />);
     expect(campo()).toHaveValue("Ativos por titular");
     expect(screen.getByRole("alert")).toHaveTextContent(FALHOU);
     expect(pedidos).toHaveLength(1);
@@ -187,7 +226,7 @@ describe("renomear a conversa na lista", () => {
   it("com a barra recolhida, o aviso sob o campo não se ouve, e a falha é anunciada", async () => {
     const barra = (recolhida: boolean) => (
       <div inert={recolhida}>
-        <ListaConversas aoNavegar={vi.fn()} filtro="" />
+        <Lista />
       </div>
     );
     const { rerender } = renderizar(barra(false));
@@ -201,8 +240,8 @@ describe("renomear a conversa na lista", () => {
 
     await userEvent.keyboard(" e ano");
     const aberto = campo();
-    rerender(barra(true));
     act(() => aberto.blur());
+    rerender(barra(true));
     await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
   });
 
@@ -215,7 +254,7 @@ describe("renomear a conversa na lista", () => {
         {lista}
       </ContextoDoShell>
     );
-    const comLista = tela(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    const comLista = tela(<Lista />);
     const SEM_SINAL = ["Abrir menu", "Abrir barra lateral"];
     const COM_SINAL = SEM_SINAL.map((nome) => `${nome}: há um nome sem confirmação`);
     const nomes = () =>
@@ -260,35 +299,34 @@ describe("renomear a conversa na lista", () => {
 
   it("o nome como foi escrito fica só no campo e no pedido", async () => {
     const DIGITADO = "Dossiê 529.982.247-25";
-    // Só "529" aparece, por acaso, em cerca de um a cada 70 pseudônimos do mock.
-    const CPF_DIGITADO = /529\.?982/;
     const { container, queryClient } = await abrirCampo();
+    // Sem os pseudônimos do mock: em um deles, os mesmos algarismos podem aparecer por acaso.
     const guardado = () =>
       JSON.stringify(
         [...queryClient.getMutationCache().getAll(), ...queryClient.getQueryCache().getAll()].map(
           ({ state }) => state,
         ),
-      );
+      ).replace(/<cpf:[0-9a-f]{64}>/g, "[CPF]");
     servidor.use(recusar(500, "erro_interno"));
     await userEvent.keyboard(DIGITADO);
-    expect(guardado()).not.toMatch(CPF_DIGITADO);
+    expect(guardado()).not.toMatch(/529/);
     await userEvent.keyboard("{Enter}");
-    expect(guardado()).not.toMatch(CPF_DIGITADO);
+    expect(guardado()).not.toMatch(/529/);
     await screen.findByRole("alert");
-    expect(guardado()).not.toMatch(CPF_DIGITADO);
+    expect(guardado()).not.toMatch(/529/);
     await userEvent.keyboard("{Escape}");
     await linkDe(NOME);
-    expect(guardado() + container.innerHTML).not.toMatch(CPF_DIGITADO);
+    expect(guardado() + container.innerHTML).not.toMatch(/529/);
 
     servidor.resetHandlers();
     const soltar = segurar();
     await pedirNome(NOME);
     await userEvent.keyboard(`${DIGITADO}{Enter}`);
     await waitFor(() => expect(campo()).toHaveAttribute("readonly"));
-    expect(guardado()).not.toMatch(CPF_DIGITADO);
+    expect(guardado()).not.toMatch(/529/);
     soltar();
     await linkDe("Dossiê [CPF]");
-    expect(guardado() + container.innerHTML).not.toMatch(CPF_DIGITADO);
+    expect(guardado() + container.innerHTML).not.toMatch(/529/);
   });
 
   it("acima do teto da API, avisa e não envia nem corta; caracteres são contados como na API", async () => {
@@ -449,7 +487,7 @@ describe("renomear a conversa na lista", () => {
     servidor.use(recusar(500, "erro_interno"));
     renderizar(
       <>
-        <ListaConversas aoNavegar={vi.fn()} filtro="" />
+        <Lista />
         <input aria-label="Pergunta" />
       </>,
     );
@@ -536,7 +574,7 @@ describe("renomear a conversa na lista", () => {
     await linkDe("Venda da casa");
     expect(nomes()).toEqual(["Papéis da casa", "Venda da casa"]);
 
-    const buscar = (filtro: string) => rerender(<ListaConversas aoNavegar={vi.fn()} filtro={filtro} />);
+    const buscar = (filtro: string) => rerender(<Lista filtro={filtro} />);
     buscar("dossiê");
     expect(nomes()).toEqual(["Pendências do dossiê CT-001", "Ranking de complexidade dos dossiês"]);
     // A mesma busca, feita de novo, é outra: vale só o que os nomes têm agora.
@@ -552,7 +590,7 @@ describe("renomear a conversa na lista", () => {
     await userEvent.keyboard("Ativos por titular{Enter}");
     await screen.findByRole("alert");
 
-    rerender(<ListaConversas aoNavegar={vi.fn()} filtro="não existe" />);
+    rerender(<Lista filtro="não existe" />);
     expect(campo()).toHaveValue("Ativos por titular");
     expect(screen.getByRole("alert")).toHaveTextContent(FALHOU);
     expect(screen.queryAllByRole("link")).toEqual([]);
@@ -560,7 +598,7 @@ describe("renomear a conversa na lista", () => {
     servidor.resetHandlers();
     await userEvent.type(campo(), "{Enter}");
     expect(await linkDe("Ativos por titular")).toHaveFocus();
-    rerender(<ListaConversas aoNavegar={vi.fn()} filtro="nada" />);
+    rerender(<Lista filtro="nada" />);
     expect(screen.getByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
   });
 
@@ -568,10 +606,10 @@ describe("renomear a conversa na lista", () => {
     renderizar(
       <>
         <section aria-label="Barra">
-          <ListaConversas aoNavegar={vi.fn()} filtro="" />
+          <Lista />
         </section>
         <section aria-label="Gaveta">
-          <ListaConversas aoNavegar={vi.fn()} filtro="" />
+          <Lista />
         </section>
       </>,
     );

@@ -73,8 +73,9 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
         onChange={(evento) => edicoes.escrever(conversa.id, evento.target.value)}
         onBlur={(evento) => {
           // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
-          // deixou.
-          if (fase === "escrevendo" && document.activeElement !== evento.target) void gravar();
+          // deixou. Inerte: foi a linha que saiu daqui, e não a pessoa.
+          const daPessoa = document.activeElement !== evento.target && !evento.target.closest("[inert]");
+          if (fase === "escrevendo" && daPessoa) void gravar();
         }}
         readOnly={gravando}
         autoComplete="off"

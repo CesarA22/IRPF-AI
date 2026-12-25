@@ -1,11 +1,12 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
+import { chaves } from "@/lib/api/conversas";
+import { Lista } from "@/test/lista";
 import { renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
-import { ListaConversas } from "./lista-conversas";
 
 const params = vi.hoisted(() => ({ id: undefined as string | undefined }));
 vi.mock("next/navigation", () => ({ useParams: () => params }));
@@ -24,7 +25,7 @@ const titulosDe = (grupo: string) =>
 
 describe("ListaConversas", () => {
   it("mostra o esqueleto e depois as conversas agrupadas por data", async () => {
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     expect(screen.getByRole("status", { name: "Carregando conversas" })).toBeInTheDocument();
 
     await screen.findByRole("region", { name: "Hoje" });
@@ -48,18 +49,51 @@ describe("ListaConversas", () => {
   });
 
   it("não lista conversa arquivada", async () => {
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     await screen.findByRole("region", { name: "Hoje" });
     expect(screen.queryByText("Carnê-leão de aluguéis")).not.toBeInTheDocument();
   });
 
   it("marca a conversa aberta e leva cada item à sua rota", async () => {
     params.id = ID_DEMO;
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     const aberta = await screen.findByRole("link", { name: "Tipos de ativo por contribuinte" });
     expect(aberta).toHaveAttribute("aria-current", "page");
     expect(aberta).toHaveAttribute("href", `/conversas/${ID_DEMO}`);
     expect(screen.getAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
+  });
+
+  describe("o foco no link de uma conversa", () => {
+    const UMA = "Tipos de ativo por contribuinte";
+    const lista = <Lista />;
+
+    it("vai com ela para o grupo novo, mesmo que outra conversa chegue ao grupo antes dela", async () => {
+      const { queryClient } = renderizar(lista);
+      (await screen.findByRole("link", { name: UMA })).focus();
+      const [uma, ...outras] = conversasDeExemplo(AGORA).filter((c) => !c.arquivada);
+      const deOntem = { ...uma!, atualizada_em: new Date(AGORA.getTime() - 24 * 3_600_000).toISOString() };
+      const itens = [{ ...deOntem, id: "f".repeat(32), titulo: "De outro aparelho" }, deOntem, ...outras];
+      servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
+      await act(() => queryClient.refetchQueries({ queryKey: chaves.lista(false) }));
+      await waitFor(() => expect(titulosDe("Ontem").slice(0, 2)).toEqual(["De outro aparelho", UMA]));
+      const ontem = within(screen.getByRole("region", { name: "Ontem" }));
+      expect(ontem.getByRole("link", { name: UMA })).toHaveFocus();
+    });
+
+    it("fica onde está quando a lista aparece em mais um lugar", async () => {
+      const tela = (gaveta: boolean) => (
+        <>
+          <section aria-label="Barra">{lista}</section>
+          {gaveta ? <section aria-label="Gaveta">{lista}</section> : null}
+        </>
+      );
+      const { rerender } = renderizar(tela(false));
+      const link = await screen.findByRole("link", { name: UMA });
+      link.focus();
+      rerender(tela(true));
+      expect(screen.getAllByRole("link", { name: UMA })).toHaveLength(2);
+      expect(link).toHaveFocus();
+    });
   });
 
   describe("título com o pseudônimo de um CPF", () => {
@@ -72,20 +106,20 @@ describe("ListaConversas", () => {
 
     it("mostra [CPF], e é isso que o filtro encontra", async () => {
       comToken();
-      const { container } = renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="[cpf]" />);
+      const { container } = renderizar(<Lista filtro="[cpf]" />);
       expect(await screen.findByRole("link", { name: "Pendências do CPF [CPF]" })).toBeInTheDocument();
       expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
     });
 
     it("o filtro não olha dentro do pseudônimo", async () => {
       comToken();
-      renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="ab12" />);
+      renderizar(<Lista filtro="ab12" />);
       expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
     });
   });
 
   it("filtra pelo título, sem diferenciar maiúsculas", async () => {
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="IMÓVEL" />);
+    renderizar(<Lista filtro="IMÓVEL" />);
     await screen.findByRole("link", { name: "Documentos exigidos para imóvel" });
     expect(screen.getAllByRole("link").map((l) => l.textContent)).toEqual([
       "Documentos exigidos para imóvel",
@@ -94,13 +128,13 @@ describe("ListaConversas", () => {
   });
 
   it("avisa quando o filtro não encontra nada", async () => {
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="não existe" />);
+    renderizar(<Lista filtro="não existe" />);
     expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
   });
 
   it("mostra o estado vazio quando ainda não há conversa", async () => {
     servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens: [], proximo_cursor: null })));
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     expect(await screen.findByText("Suas conversas aparecem aqui.")).toBeInTheDocument();
   });
 
@@ -113,7 +147,7 @@ describe("ListaConversas", () => {
           : HttpResponse.json({ itens: conversasDeExemplo(AGORA).slice(0, 1), proximo_cursor: null }),
       ),
     );
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as conversas.");
 
     falhar = false;
@@ -133,7 +167,7 @@ describe("ListaConversas", () => {
           : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
       }),
     );
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
 
     await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
@@ -154,7 +188,7 @@ describe("ListaConversas", () => {
           : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
       }),
     );
-    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    renderizar(<Lista />);
     await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as mais antigas.");
     expect(screen.getAllByRole("link")).toHaveLength(2);

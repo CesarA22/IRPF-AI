@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
@@ -22,6 +22,7 @@ interface Props {
 
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
 export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
+  const naLista = useIsPresent();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
   const link = useRef<HTMLAnchorElement>(null);
@@ -30,6 +31,16 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
   const provisorio = conversa.titulo_origem === "provisorio";
   const titulo = textoLegivel(conversa.titulo);
   const caminho = `/conversas/${conversa.id}` as const;
+
+  // A conversa mudou de grupo: a linha de antes está saindo, e quem estava nela continua nesta, no mesmo
+  // ponto do nome que escrevia.
+  useLayoutEffect(() => {
+    const deAntes = document.activeElement;
+    if (!deAntes?.closest(`[data-conversa="${conversa.id}"]`)?.closest("[inert]")) return;
+    (campo.current ?? link.current)?.focus();
+    if (deAntes instanceof HTMLInputElement)
+      campo.current?.setSelectionRange(deAntes.selectionStart, deAntes.selectionEnd);
+  }, [conversa.id]);
 
   // A edição saiu da tela com o foco nela: ele volta para a conversa. O navegador não avisa quando o
   // elemento com o foco some, e por isso quem lembra onde ele estava é a ref.
@@ -49,7 +60,10 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
 
   return (
     <m.li
+      data-conversa={conversa.id}
       layout="position"
+      // Quem está saindo da lista ainda aparece por um instante, e já não responde.
+      inert={!naLista}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}

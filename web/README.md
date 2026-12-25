@@ -291,6 +291,10 @@ e2e/                   Playwright: fluxos e capturas
       e nada é reenviado sem a pessoa pedir. O texto como foi escrito pode ter um CPF: fica só no
       campo e no pedido, e por isso a gravação não é uma mutação do TanStack Query, que o guardaria.
       Quem desiste de um nome sem confirmação vê a lista relida: o pedido pode ter valido.
+    - **A conversa que muda de grupo** é outra linha na página, porque cada data é uma lista. A de antes
+      sai com animação e já não responde (`inert`): não grava o nome que estava sendo escrito. A nova
+      recebe o foco, no mesmo ponto do texto. Acontece, por exemplo, quando a API recusa a pergunta de uma
+      conversa antiga, e ela volta de "Hoje" para a data que tinha.
     - **O nome confirmado e as leituras em curso.** Ele vale na hora, na lista e na conversa aberta. Uma
       leitura que começou antes pode trazer um anterior: quando ela termina, o último confirmado de cada
       conversa volta ao lugar, e só depois vem a releitura (`noFimDaLeitura`, em `cache.ts`). A espera é

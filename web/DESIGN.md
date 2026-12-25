@@ -190,7 +190,8 @@ O movimento explica uma mudança de estado. Se não explica nada, não existe.
   que precisa empurrar o conteúdo.
 - **Carregamento:** esqueleto com pulso de opacidade, na forma do conteúdo que vai chegar. Sem brilho
   correndo e sem spinner de página.
-- **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion.
+- **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion. O grupo de data
+  entra e sai do mesmo jeito que as conversas dele, e o espaço até o grupo seguinte vai junto.
 - **Motion sob demanda:** use os componentes `m` (`import * as m from "motion/react-m"`), nunca
   `motion.*`. O motor de animação é baixado depois da primeira pintura (`LazyMotion` em modo estrito,
   em `src/app/provedores.tsx`), e `motion.*` o traria de volta para o JavaScript inicial.

@@ -89,6 +89,44 @@ test.describe("renomear a conversa", () => {
     await expect(page.getByRole("article", { name: "Resposta do assistente" })).toBeVisible();
   });
 
+  test("a pergunta recusada devolve a conversa ao grupo dela no meio de um nome, e a pessoa segue nele", async ({
+    page,
+  }) => {
+    await entrar(page);
+    const gravacoes: string[] = [];
+    page.on("request", (pedido) => {
+      if (pedido.method() === "PATCH") gravacoes.push(pedido.postData() ?? "");
+    });
+    const recusar = Promise.withResolvers<void>();
+    await page.route("**/api/v1/chat", async (rota) => {
+      await recusar.promise;
+      await rota.fulfill({ status: 503, json: { error: { code: "servico_indisponivel", message: "x" } } });
+    });
+    const deOntem = "Ranking de complexidade dos dossiês";
+    const grupo = (name: string) => lista(page).getByRole("region", { name });
+    await grupo("Ontem").getByRole("link", { name: deOntem }).click();
+    await expect(page.getByRole("heading", { level: 1, name: deOntem })).toBeVisible();
+    await page.getByRole("textbox", { name: "Pergunta" }).fill("Quais tipos de ativo existem?");
+    await page.keyboard.press("Enter");
+    await grupo("Hoje").getByRole("link", { name: deOntem }).hover();
+    await grupo("Hoje")
+      .getByRole("button", { name: `Opções de ${deOntem}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.type("Ranking");
+
+    recusar.resolve();
+    const naVolta = grupo("Ontem").getByRole("textbox", { name: "Nome da conversa" });
+    await expect(naVolta).toBeFocused();
+    await page.keyboard.type(" por score");
+    await expect(naVolta).toHaveValue("Ranking por score");
+    expect(gravacoes).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(grupo("Ontem").getByRole("link", { name: "Ranking por score" })).toBeFocused();
+    expect(gravacoes).toEqual(['{"titulo":"Ranking por score"}']);
+  });
+
   test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
     page,
   }) => {
