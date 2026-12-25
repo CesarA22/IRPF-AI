@@ -125,3 +125,47 @@ def test_condicao_retirada_do_yaml_sai_do_grafo(driver: Driver, exclusivo: Neo4j
     assert _um(driver, consulta)["c"] is None
     assert segunda["contadores"]["relationships_created"] == 0
     assert segunda["contadores"]["relationships_deleted"] == 0
+
+
+def _com_verificacao(seed: Seed, codigo: str, **campos: Any) -> Seed:
+    vs = [v.model_copy(update=campos) if v.codigo == codigo else v for v in seed.verificacoes]
+    return seed.model_copy(update={"verificacoes": vs})
+
+
+@pytest.mark.parametrize("decisao", ["aprovado", "rejeitado"])
+def test_recarga_preserva_a_decisao_do_consultor_sobre_a_proposta(
+    driver: Driver, exclusivo: Neo4jConn, decisao: str
+) -> None:
+    """Revisão do Coruja no #218 (item 4): o CONFRONTA proposto nasce ``proposto``; decidido pelo
+    consultor, recarregar o mesmo YAML não o reabre. O seed só muda o status quando o tipo muda de
+    lista: promover é explícito, e voltar a propor também."""
+    seed = carregar_seed(DIR_PADRAO)
+    v15 = next(v for v in seed.verificacoes if v.codigo == "V15")
+    (tipo,) = v15.confronta_propostos
+    par = {"v": "V15", "t": tipo}
+    vinculo = "MATCH (:Verificacao {codigo: $v})-[c:CONFRONTA]->(:TipoDocumento {codigo: $t}) "
+
+    def status() -> str:
+        r = _um(driver, vinculo + "RETURN collect(c.status) AS s", par)["s"]
+        assert len(r) == 1  # nunca um segundo vínculo entre as mesmas pontas
+        return str(r[0])
+
+    _carregar(exclusivo, seed)
+    assert status() == "proposto"
+    driver.execute_query(vinculo + "SET c.status = $d", {**par, "d": decisao})
+    for _ in range(2):
+        assert _carregar(exclusivo, seed)["contadores"]["relationships_created"] == 0
+        assert status() == decisao
+    # outra mudança no seed não é decisão sobre esta proposta
+    _carregar(exclusivo, _com_verificacao(seed, "V13", nome="Outro nome"))
+    assert status() == decisao
+
+    promovido = _com_verificacao(
+        seed, "V15", confronta=[*v15.confronta, tipo], confronta_propostos=[]
+    )
+    _carregar(exclusivo, promovido)
+    assert status() == "aprovado"
+    _carregar(exclusivo, seed)  # volta para a lista de propostas: precisa de nova decisão
+    assert status() == "proposto"
+    _carregar(exclusivo, _com_verificacao(seed, "V15", confronta_propostos=[]))
+    assert _um(driver, vinculo + "RETURN count(c) AS n", par)["n"] == 0

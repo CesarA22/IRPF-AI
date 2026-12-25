@@ -34,7 +34,18 @@ VERSAO_GERADOR = "4"
 APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
 # Nos nós: estado atual. Um nó que voltou ao seed deixa de estar "retirado" (null remove).
 NO_DO_SEED = {**APROVADO, "retirado_do_seed": None}
-PROPOSTO = {**APROVADO, "status": "proposto"}  # proposta versionada no seed, para o consultor
+PROPOSTO = {**APROVADO, "status": "proposto", "proposta_do_seed": True}
+# O CONFRONTA proposto nasce "proposto", e a decisão é do consultor: recarregar a mesma proposta
+# preserva aprovado e rejeitado, como na curadoria do FUNDAMENTA. ``proposta_do_seed`` distingue
+# a proposta já carregada do vínculo que o seed aprovava: quem muda de lista no YAML muda de
+# status (promover é pôr em ``confronta``; voltar a propor, em ``confronta_propostos``).
+_MERGE_PROPOSTAS = (
+    "UNWIND $linhas AS l "
+    "MATCH (a:Verificacao {codigo: l.de}) MATCH (b:TipoDocumento {codigo: l.para}) "
+    "MERGE (a)-[r:CONFRONTA]->(b) "
+    "SET r.status = CASE WHEN r.proposta_do_seed THEN r.status ELSE l.status END "
+    "SET r += l.props, r.versao_carga = $versao_carga"
+)
 
 
 class _Modelo(BaseModel):
@@ -72,8 +83,9 @@ class Verificacao(_Modelo):
     fontes_confrontadas: str
     nos_grafo2: list[str]
     confronta: list[str]
-    # CONFRONTA com status=proposto: entra no grafo para o consultor aprovar; até lá a regra
-    # não cobra o documento e o mostra como proposto (V15 e as demonstrações da controlada).
+    # CONFRONTA que entra como proposto, para o consultor decidir: até lá a regra não cobra o
+    # documento e o mostra como proposto (V15 e as demonstrações da controlada). A recarga
+    # preserva a decisão; para o seed aprovar, o tipo passa para ``confronta``.
     confronta_propostos: list[str] = []
     codigos_receita: list[str] = []
     aplica_a_todos: bool = False
@@ -209,7 +221,12 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
         sem = {"confronta", "confronta_propostos"}
         nos.append(No("Verificacao", v.codigo, {**_props(v, sem), **NO_DO_SEED}))
         rels += [
-            Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), APROVADO)
+            Rel(
+                "CONFRONTA",
+                ("Verificacao", v.codigo),
+                ("TipoDocumento", c),
+                {**APROVADO, "proposta_do_seed": None},
+            )
             for c in v.confronta
         ]
         rels += [
@@ -266,8 +283,23 @@ def varredura_seed() -> list[Comando]:
 def plano_seed(seed: Seed, ambiente: str, pastas: dict[str, str] | None = None) -> dict[str, Any]:
     pastas = pastas or {}
     nos, rels = grafo(seed, pastas)
+    propostas = [r for r in rels if r.props.get("proposta_do_seed")]
+    comandos = comandos_merge(
+        nos, [r for r in rels if r not in propostas], extras={}, substituir=False
+    )
+    if propostas:
+        linhas = [
+            {
+                "de": r.de[1],
+                "para": r.para[1],
+                "status": r.props["status"],
+                "props": {k: v for k, v in r.props.items() if k != "status"},
+            }
+            for r in propostas
+        ]
+        comandos.append(Comando(_MERGE_PROPOSTAS, {"linhas": linhas}))
     return plano(
-        comandos_merge(nos, rels, extras={}, substituir=False),
+        comandos,
         ambiente=ambiente,
         versao_carga=versao_carga(seed, pastas),
         controle=CONTROLE,
