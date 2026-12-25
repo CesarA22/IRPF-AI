@@ -235,7 +235,8 @@ e2e/                   Playwright: fluxos e capturas
       conversa, e aí a tela vai para a página dela, onde o turno segue. Se o envio falha antes
       disso, o motivo aparece sob o campo; enviar o mesmo texto de novo repete o mesmo turno.
       Quem escolhe outro lugar no menu depois de enviar não é levado à conversa nova: o Shell
-      avisa a tela por `useChegada`, e por isso todo link do menu usa `aoNavegar`. "Nova conversa"
+      avisa a tela por `useChegada`, e por isso todo link do menu usa `aoNavegar`. A gaveta segura o
+      foco até sair da tela: quem precisa movê-lo depois da escolha usa `depoisDoMenu`. "Nova conversa"
       recomeça a tela em branco, e a pergunta enviada segue na conversa dela, na lista. Antes de a
       API criar a conversa o envio ainda pode falhar: a pergunta só sai do campo depois.
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
+import { useShell } from "@/components/shell/contexto";
 import { IconeUsar } from "@/components/ui/icones";
 import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
 import { emAndamento } from "@/lib/chat/turno";
@@ -32,6 +33,7 @@ export function TelaNovaConversa() {
   const conversador = useConversador();
   const chegada = useChegada();
   const anunciar = useAnunciar();
+  const { depoisDoMenu } = useShell();
   const composer = useRef<ControleDoComposer>(null);
   const [rascunho, setRascunho] = useState("");
   /** A primeira pergunta, enquanto a API não devolve a conversa dela. */
@@ -57,7 +59,6 @@ export function TelaNovaConversa() {
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
   // id só vem depois de a API responder, quando este efeito já assinou.
   useEffect(() => {
-    if (turnoId === null) return;
     const recomecar = () => {
       // Se a pessoa já escreveu outra coisa, o texto é dela e fica.
       setRascunho((texto) => (texto.trim() === enviada ? "" : texto));
@@ -66,7 +67,7 @@ export function TelaNovaConversa() {
       chegada.esquecer();
     };
     const pararDeAssinar = conversador.assinar(() => {
-      const conversaId = conversador.turno(turnoId)?.conversaId;
+      const conversaId = turnoId !== null && conversador.turno(turnoId)?.conversaId;
       if (!conversaId || comConversa.current === turnoId) return;
       comConversa.current = turnoId;
       if (escolhido.current === "/") return recomecar();
@@ -80,7 +81,9 @@ export function TelaNovaConversa() {
     const pararDeOuvir = chegada.aoEscolher((caminho) => {
       escolhido.current = caminho;
       if (caminho !== "/") return;
-      composer.current?.focar(enviada);
+      depoisDoMenu(() => {
+        if (escolhido.current === "/") composer.current?.focar(enviada);
+      });
       // Antes de a conversa existir, o envio ainda pode falhar: a pergunta só sai do campo depois.
       if (comConversa.current === turnoId) recomecar();
     });
@@ -88,7 +91,7 @@ export function TelaNovaConversa() {
       pararDeAssinar();
       pararDeOuvir();
     };
-  }, [chegada, conversador, enviada, router, turnoId]);
+  }, [chegada, conversador, depoisDoMenu, enviada, router, turnoId]);
 
   // Esta tela também gasta o aviso ao abrir: a ida de antes foi trocada por ela.
   useEffect(() => chegada.esquecer(), [chegada]);

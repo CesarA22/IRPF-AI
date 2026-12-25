@@ -372,6 +372,12 @@ test.describe("celular", () => {
     await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
     expect(await violacoes(page)).toEqual([]);
 
+    // Fechar sem escolher nada devolve o foco ao botão que abriu.
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Abrir menu" })).toBeFocused();
+    await page.keyboard.press("Enter");
+
     await menu.getByRole("link", { name: "Cálculo do imposto devido" }).click();
     await expect(menu).toBeHidden();
     await expect(page.getByText("Não sei responder com segurança")).toBeVisible();

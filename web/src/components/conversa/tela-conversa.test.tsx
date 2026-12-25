@@ -15,7 +15,9 @@ import { TelaConversa } from "./tela-conversa";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const comShell = (elemento: ReactElement) => (
-  <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+  <ContextoDoShell
+    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu: vi.fn() }}
+  >
     {elemento}
   </ContextoDoShell>
 );

@@ -17,12 +17,17 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 beforeEach(async () => {
   router.replace.mockReset();
+  depoisDoMenu.mockReset().mockImplementation((acao) => acao());
   // Como no app: a sessão é lida ao abrir, e o token de CSRF já está à mão no primeiro envio.
   await lerSessao();
 });
 
+/** Sem gaveta, o foco se move na hora. O teste que tem uma aberta guarda a ação e a solta depois. */
+const depoisDoMenu = vi.fn<(acao: () => void) => void>();
 const noContextoDoShell = (elemento: ReactElement) => (
-  <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+  <ContextoDoShell
+    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu }}
+  >
     {elemento}
   </ContextoDoShell>
 );
@@ -32,6 +37,7 @@ const PERGUNTA = "Quais são os cinco dossiês mais complexos?";
 const DA_CONVERSA = /^\/conversas\/[0-9a-f]{32}$/;
 const campo = () => screen.getByLabelText("Pergunta");
 const botao = () => screen.getByRole("button", { name: "Enviar pergunta" });
+const botaoDeParar = () => screen.getByRole("button", { name: "Parar resposta" });
 const COM_FOLGA = { timeout: 4000 };
 
 /** A API recusa o próximo envio, uma vez só. */
@@ -284,6 +290,35 @@ describe("TelaNovaConversa", () => {
       soltar();
       await waitFor(() => expect(botao()).toBeEnabled(), COM_FOLGA);
       expect(campo()).toHaveValue("E quais estão sem documento?");
+    });
+
+    it("'Nova conversa' sem nada enviado também leva o foco ao campo, e o texto fica", async () => {
+      comSonda();
+      await teclado.type(campo(), "Quais");
+      act(() => botao().focus());
+      await escolher("/");
+      await teclado.keyboard(" dossiês?");
+      expect(campo()).toHaveValue("Quais dossiês?");
+    });
+
+    it("com a gaveta aberta, o foco espera ela fechar, e quem mudou de ideia nesse meio tempo não o recebe", async () => {
+      segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      const daGaveta = botaoDeParar();
+      act(() => daGaveta.focus());
+      depoisDoMenu.mockImplementation(() => undefined);
+      const fechar = () => act(() => depoisDoMenu.mock.lastCall![0]());
+
+      await escolher("/");
+      await escolher(OUTRA);
+      fechar();
+      expect(daGaveta).toHaveFocus();
+
+      await escolher("/");
+      expect(daGaveta).toHaveFocus();
+      fechar();
+      expect(campo()).toHaveFocus();
     });
 
     it("se o envio falha depois do pedido de 'Nova conversa', a pergunta continua no campo e ainda leva à conversa", async () => {
