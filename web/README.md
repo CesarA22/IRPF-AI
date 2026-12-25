@@ -278,9 +278,10 @@ do shell do app.
   2. A unidade é a **sequência inteira** de algarismos ligados por nada ou por até três
      separadores seguidos. Separador é **qualquer caractere que não seja letra, algarismo nem
      vírgula**: espaço, ponto, hífen, barra, parêntese, dois-pontos, aspas, asterisco, sinal de
-     mais, símbolo. Não há lista para furar. A letra corta a sequência, e a vírgula também: é
-     ela que deixa o valor em reais em claro. A letra modificadora (`ʼ`, `ˋ`, `ー`) é sinal, e
-     liga. Não importa o dígito verificador (CPF digitado errado é dado pessoal).
+     mais, símbolo, emoji (um só, embora ocupe duas unidades UTF-16). Não há lista para furar. A
+     letra corta a sequência, e a vírgula também: é ela que deixa o valor em reais em claro. A
+     letra modificadora (`ʼ`, `ˋ`, `ー`) é sinal, e liga. Não importa o dígito verificador (CPF
+     digitado errado é dado pessoal).
   3. **A marca escrita como texto é transparente.** O HTML da resposta não é interpretado: aparece
      na tela como foi escrito. Por isso `<b>529</b>.982.247-25` é um CPF que a pessoa lê. Dentro
      da marca (`<b>`, `</b>`, `<br>`, o comentário `<!-- -->`, a entidade `&nbsp;`, o byte em
@@ -301,15 +302,23 @@ do shell do app.
      entidade é lida como o HTML a lê: em código, ou pelo nome, também sem o ponto e vírgula nos
      nomes antigos (`529&nbsp982`). Sai a união do que cada leitura acha, porque nenhuma dispensa
      as outras: em `529.982.247%25` só a da tela vê o CPF (aberto, o `%25` leva os dois últimos
-     dígitos), e em `529%252E982…` ou `cpf%3A9f2c…` só a aberta vê. Um texto com mais de 32
-     leituras sai inteiro, como `[número]`: não dá para dizer o que há ali.
+     dígitos), e em `529%252E982…` ou `cpf%3A9f2c…` só a aberta vê. O sinal que a tela mostra onde
+     não há caractere (código sem uso, sinal de substituição) é lido como sinal e também como
+     nada: o markdown põe um U+FFFD no lugar do controle escrito em código, e `c&#1;pf:` chega à
+     regra com ele entre o `c` e o `pf:`. Um texto com mais de 32 leituras sai inteiro, como
+     `[número]`: não dá para dizer o que há ali.
   7. **A regra é reaplicada ao resultado até não achar mais nada**: o rótulo que entrou pode ficar
      ao lado de um algarismo que antes nada ligava a ele. Se cinco voltas não bastam, o texto sai
      inteiro.
 
-  **O pseudônimo também vira `[CPF]`**: `<cpf:…>`, com qualquer miolo, ou só `cpf:` e o miolo, que
-  são quatro hexadecimais ou mais, com até três separadores entre um e o seguinte
-  (`cpf: 5a3c 5a3c…`). "CPF: de acordo com…" não é um: depois do miolo não vem letra.
+  **O pseudônimo também vira `[CPF]`** (`lib/publico/pseudonimo.ts`): `<cpf:…>`, com qualquer
+  miolo, ou só `cpf:` e o miolo, que são quatro hexadecimais ou mais. As partes dele (cada letra,
+  os dois-pontos, cada hexadecimal) se ligam como os algarismos do número: por nada ou por até
+  três separadores, com a marca transparente (`cpf: 5a3c 5a3c…`, `C.P.F.: 5a3c…`,
+  `cpf:5a3c<i>5a3c…</i>`). A marca também pode ter uma parte dele dentro
+  (`<!-- cpf:5a3c<i>5a3c…</i> -->`): cada uma é tentada dos dois jeitos, saltada e lida. "CPF: de
+  acordo com…" não é um, porque o miolo não termina com letra colada; com oito hexadecimais
+  seguidos no fim já não é palavra, e sai mesmo assim (`cpf:5a3c…5a3cxyz`).
 
   Onde a regra é aplicada:
   - no título, na pergunta e nas fontes, que são texto simples e a página mostra como vieram
@@ -346,12 +355,13 @@ do shell do app.
   lado de uma marca com algarismo dentro (`Lei%2014.754%2F2023`, em que os bytes somam três
   algarismos), a vírgula e a letra escritas em codificação de URL, que não cortam, o endereço de
   link com muitos números, e o ano ou a palavra só com letras de "a" a "f" logo depois de "CPF:"
-  (`CPF: 2024`, `CPF: cada titular`), que se confundem com o miolo do pseudônimo. O bloco que perde um número perde também o negrito, o itálico e os
-  links dele. Na dúvida, esconde.
+  (`CPF: 2024`, `CPF: cada titular`), que se confundem com o miolo do pseudônimo. O bloco que
+  perde um número perde também o negrito, o itálico e os links dele. Na dúvida, esconde.
 
   **O que a regra não lê.** Letra à vista corta a sequência, de qualquer alfabeto, mesmo a que
   parece um traço (`一`). Algarismo escrito por extenso ou em outra codificação (hexadecimal solto,
-  base64) não é sequência de algarismos.
+  base64) não é sequência de algarismos. Do pseudônimo, o miolo sozinho não é reconhecido, nem o
+  prefixo sem os dois-pontos ou com letra de outro alfabeto no lugar do "c", do "p" ou do "f".
 
   **O custo da leitura cresce com o tamanho do texto**, e não com o quadrado dele: cada busca é uma
   passada só, sem expressão regular que volte atrás, e o número de leituras e de voltas tem teto.

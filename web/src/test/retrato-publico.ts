@@ -144,6 +144,10 @@ const aoOlho = (texto: string): string =>
     .replace(/[\p{Cf}\p{Mn}\p{Me}]|(?!\s)\p{Cc}/gu, "")
     .replace(/\s+/g, " ");
 
+/** Sem o que a tela mostra onde não há caractere: uso privado, metade de par, código sem uso, U+FFFD. */
+const semSubstituicao = (texto: string): string =>
+  [...texto].filter((caractere) => !/^[\p{Cs}\p{Co}\p{Cn}\ufffd]$/u.test(caractere)).join("");
+
 const semUrl = (texto: string): string =>
   texto.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
     new TextDecoder().decode(Uint8Array.from(bytes.slice(1).split("%"), (byte) => parseInt(byte, 16))),
@@ -155,6 +159,7 @@ const NOMES: Record<string, string> = {
   colon: ":",
   comma: ",",
   middot: "\u00b7",
+  not: "\u00ac",
   gt: ">",
   hyphen: "\u2010",
   lt: "<",
@@ -165,10 +170,10 @@ const NOMES: Record<string, string> = {
   ZeroWidthSpace: "\u200b",
 };
 /** Dos nomes de cima, os que o HTML aceita sem o ponto e vírgula, com mais texto logo depois. */
-const SEM_PONTO_E_VIRGULA = /^&(amp|gt|lt|middot|nbsp|quot)/;
+const SEM_PONTO_E_VIRGULA = /^&(amp|gt|lt|middot|nbsp|not|quot)/;
 const semEntidade = (texto: string): string =>
   texto.replace(
-    /&#([0-9]+);?|&#x([0-9a-f]+);?|&([a-z][0-9a-z]{1,31});|&(?:amp|gt|lt|middot|nbsp|quot)/gi,
+    /&#([0-9]+);?|&#x([0-9a-f]+);?|&([a-z][0-9a-z]{1,31});|&(?:amp|gt|lt|middot|nbsp|not|quot)/gi,
     (tudo: string, decimal?: string, hexa?: string, nome?: string) => {
       const codigo = parseInt(decimal ?? hexa ?? "", decimal ? 10 : 16);
       if (codigo > 0x10ffff) return "\ufffd";
@@ -180,26 +185,27 @@ const semEntidade = (texto: string): string =>
   );
 
 /**
+ * A marca escrita como texto: comentário, marca de HTML, entidade e byte em codificação de URL, com
+ * a barra de escape antes.
+ */
+const MARCA = /\\?(?:<!--[^]*?-->|<(?!cpf:)[^\s<>][^<>]*>|&#?[0-9a-z]{1,32};|%[0-9a-f]{2})/gi;
+
+/**
  * Toda leitura possível de um texto (ou de um HTML), já como a tela a mostra: o texto recebido, e o
- * que se vê ao normalizar, ao abrir a codificação de URL e ao abrir as entidades, em qualquer ordem
- * e quantas vezes for, até não haver leitura nova.
+ * que se vê ao normalizar, ao abrir a codificação de URL, ao abrir as entidades e ao tirar o que não
+ * é caractere, em qualquer ordem e quantas vezes for, até não haver leitura nova.
  */
 export function leituras(texto: string): string[] {
   const todas = new Set([texto]);
   // O conjunto cresce enquanto é percorrido: cada leitura nova também é aberta.
   for (const lida of todas) {
-    for (const abrir of [aoOlho, semUrl, semEntidade]) todas.add(abrir(lida));
+    for (const abrir of [aoOlho, semUrl, semEntidade, semSubstituicao]) todas.add(abrir(lida));
   }
   return [...new Set([...todas].map(aoOlho))];
 }
 
 /** A sequência: algarismos ligados por até três caracteres que não são letra, algarismo nem vírgula. */
 const SEQUENCIA = /[0-9](?:(?:[^\p{L}0-9,]|\p{Lm}){0,3}[0-9])*/gu;
-/**
- * A marca escrita como texto: comentário, marca de HTML, entidade e byte em codificação de URL, com
- * a barra de escape antes.
- */
-const MARCA = /\\?(?:<!--[^]*?-->|<(?!cpf:)[^\s<>][^<>]*>|&#?[0-9a-z]{1,32};|%[0-9a-f]{2})/gi;
 const ROTULO = /\[(?:CPF|CNPJ|n[uú]mero)\]/gi;
 
 const digitosDe = (texto: string): number => texto.replace(/[^0-9]/g, "").length;
@@ -230,11 +236,25 @@ export function algarismosQueSobram(texto: string): string {
     .replace(/[^0-9X]/g, "");
 }
 
-/** O pseudônimo com os delimitadores, ou só o miolo: hexadecimais, com até três sinais entre eles. */
-const PSEUDONIMO =
-  /<\s*cpf\s*:[^<>]*>|cpf\s*:[\s*_~`]{0,3}(?:[0-9a-f][^0-9a-z,]{0,3}){3,}[0-9a-f](?![0-9a-z])/i;
 /** O que fica no lugar de cada rótulo em `revelado`: um caractere que nenhum texto usa. */
 const POSTO = "\ue000";
+/** A marca, como em `MARCA`, para dentro de outra expressão. O comentário vai até o primeiro fim. */
+const UMA_MARCA = String.raw`\\?(?:<!--(?:(?!-->)[^])*-->|<(?!cpf:)[^\s<>][^<>]*>|&#?[0-9a-z]{1,32};|%[0-9a-f]{2})`;
+/** O que pode vir entre duas partes do pseudônimo: até três sinais, e quantas marcas houver. */
+const ENTRE = `(?:${UMA_MARCA})*(?:[^0-9a-z,](?:${UMA_MARCA})*){0,3}`;
+const PREFIXO = ["c", "p", "f", ":"].join(ENTRE);
+/**
+ * O pseudônimo de CPF: o que vier entre `<cpf:` e `>`, ou só `cpf:` e quatro hexadecimais ou mais,
+ * sem letra nem algarismo colado no fim (com oito seguidos, com qualquer coisa colada). A página o
+ * procura por caminhos, e não por expressão regular: esta, com a marca opcional em cada ponto, pode
+ * demorar demais em um texto hostil, e só serve para os textos curtos dos testes. Com `u`, o limite
+ * conta caracteres, e não as duas metades de um emoji.
+ */
+const PSEUDONIMO = new RegExp(
+  `<${ENTRE}${PREFIXO}(?:${UMA_MARCA}|[^<>])*>|` +
+    `${PREFIXO}(?:${ENTRE}[0-9a-f]){4,}(?:(?<=[0-9a-f]{8})|(?![0-9a-z]))`,
+  "iu",
+);
 /** Algarismos e rótulos ligados: o que a regra não deixa na tela quando há dos dois. */
 const COM_ROTULO = /[0-9\ue000](?:(?:[^\p{L}0-9,\ue000]|\p{Lm}){0,3}[0-9\ue000])*/gu;
 

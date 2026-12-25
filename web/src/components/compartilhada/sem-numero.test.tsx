@@ -435,9 +435,12 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
         expect(paragrafo.children, miolo).toEqual([texto("Titular [CPF], do dossiê")]);
       }
       // Em maiúsculas também, e o link comum não é confundido com ele.
-      const maiusculo = elemento("p", [elemento("a", [texto("CPF:ab12")], { href: "CPF:ab12" })]);
-      limpa({ type: "root", children: [maiusculo] });
-      expect(maiusculo.children).toEqual([texto("[CPF]")]);
+      // O miolo que não é hexadecimal só sai por ter vindo do link automático.
+      for (const miolo of ["ab12", "titular-1"]) {
+        const maiusculo = elemento("p", [elemento("a", [texto(`CPF:${miolo}`)], { href: `CPF:${miolo}` })]);
+        limpa({ type: "root", children: [maiusculo] });
+        expect(maiusculo.children, miolo).toEqual([texto("[CPF]")]);
+      }
       const comum = elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" });
       limpa({ type: "root", children: [elemento("p", [comum])] });
       expect(comum).toEqual(elemento("a", [texto("a norma")], { href: "https://example.com/cpf:titular" }));

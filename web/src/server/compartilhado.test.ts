@@ -385,6 +385,35 @@ describe("compartilhadoDe", () => {
     });
   });
 
+  it("no texto simples, o pseudônimo partido por emoji, por marca ou pelo sinal de substituição sai inteiro", () => {
+    const hex = "5a3c".repeat(16);
+    for (const partido of [
+      `cpf:${hex.slice(0, 2)} \u{1f539} ${hex.slice(2)}`,
+      `cpf:${hex.slice(0, 4)} \u{1f539} ${hex.slice(4)}`,
+      `c\ufffdpf:${hex}`,
+      `c&#1;pf:${hex}`,
+      `**cpf**: ${hex}`,
+      `c<b>pf</b>:${hex}`,
+    ]) {
+      const lida = compartilhadoDe({
+        titulo: `Titular ${partido}`,
+        compartilhado_em: CONVERSA.compartilhado_em,
+        mensagens: [
+          {
+            papel: "user",
+            conteudo: `E o titular ${partido}, consta?`,
+            resumida: true,
+            criada_em: "2026-12-22T13:05:00Z",
+            citacoes: [],
+          },
+        ],
+      });
+      const negrito = partido.startsWith("**") ? "**" : "";
+      expect(lida?.titulo, partido).toBe(`Titular ${negrito}[CPF]`);
+      expect(lida?.mensagens[0]?.conteudo, partido).toBe(`E o titular ${negrito}[CPF], consta?`);
+    }
+  });
+
   it("o markdown da resposta sai daqui como a API mandou: é conferido uma vez só, depois de interpretado", () => {
     // Trocar um pedaço agora partiria o número: o negrito esconde daqui que os grupos são um
     // número só, e o que sobrasse ficaria na tela ao lado do rótulo.

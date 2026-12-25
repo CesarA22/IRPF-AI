@@ -8,15 +8,15 @@
  *
  * 1. Leitura, com o mapa de volta para o texto recebido. Cada caractere passa pela compatibilidade
  *    Unicode (NFKC), com os algarismos de qualquer escrita em ASCII. Sai o que não ocupa lugar na
- *    tela (largura zero, hífen invisível, marca combinante, caractere de controle). Toda
- *    sequência de espaços (espaço, tabulação, espaço que não quebra, espaço fino, preenchimento
- *    em branco, quebra de linha) vira um espaço só, que é como o navegador a mostra.
+ *    tela (largura zero, hífen invisível, marca combinante, caractere de controle). Toda sequência
+ *    de espaços (espaço, tabulação, espaço que não quebra, espaço fino, preenchimento em branco,
+ *    quebra de linha) vira um espaço só, que é como o navegador a mostra.
  * 2. Sequência: algarismos ligados por nada ou por até três separadores seguidos. Separador é
  *    QUALQUER caractere que não seja letra, algarismo nem vírgula: espaço, ponto, hífen, barra,
- *    parêntese, dois-pontos, asterisco, til, crase, aspas, sinal de mais. Não há lista para
- *    furar. A letra corta, e a vírgula também: é ela que deixa o valor em reais em claro. A
- *    letra modificadora (ʼ, ˋ, ー) é sinal, e liga. Os dígitos verificadores não importam: um
- *    CPF digitado errado continua sendo dado pessoal.
+ *    parêntese, dois-pontos, asterisco, til, crase, aspas, sinal de mais, emoji (que é um, embora
+ *    ocupe duas unidades do texto). Não há lista para furar. A letra corta, e a vírgula também: é
+ *    ela que deixa o valor em reais em claro. A letra modificadora (ʼ, ˋ, ー) é sinal, e liga. Os
+ *    dígitos verificadores não importam: um CPF digitado errado continua sendo dado pessoal.
  * 3. A marca que aparece como texto é transparente: dentro dela nada corta e nada conta no limite
  *    de três. Marca é a de HTML (`<b>`, `</b>`, `<br>`, o comentário `<!-- -->`), a entidade
  *    (`&nbsp;`) e o caractere em codificação de URL (`%2F`), com ou sem a barra de escape antes.
@@ -33,16 +33,18 @@
  *    ordem, até não haver leitura nova. Sai o que QUALQUER leitura achar, e nenhuma dispensa as
  *    outras: em `529.982.247%25` só a da tela vê o CPF, porque aberto o `%25` deixa de ter
  *    algarismo; em `529%252E982%252E247-25`, codificado duas vezes, só a aberta vê; e
- *    `cpf%3A9f2c…` só aberto é um pseudônimo. Se as leituras passam do limite, não dá para dizer o
- *    que há ali, e o texto sai inteiro.
+ *    `cpf%3A9f2c…` só aberto é um pseudônimo. O sinal que a tela mostra onde não há caractere é
+ *    lido como sinal e também como nada. O principal é o de substituição (U+FFFD), que o markdown
+ *    põe no lugar do controle escrito em código: `c&#1;pf:` chega aqui com um entre o "c" e o
+ *    "pf:". Se as leituras passam do limite, não dá para dizer o que há ali, e o texto sai inteiro.
  * 6. A regra é reaplicada ao resultado até não achar mais nada: a troca que veio de uma leitura
  *    pode deixar o rótulo ao lado de um algarismo que só outra liga.
  *
- * Sai também o pseudônimo que a API põe no lugar do CPF (`<cpf:…>`, ou só `cpf:` e os
- * hexadecimais, com a mesma tolerância a separador do número). E o que já chega trocado
- * (`[CPF]`, `[CNPJ]`, `[número]`, o pseudônimo) continua valendo por algarismo: o algarismo
- * ligado a ele é o resto do mesmo número e sai junto, como `[número]`. Assim a troca feita antes,
- * em um pedaço só, não deixa o outro pedaço na tela. O resto do texto não muda.
+ * Sai também o pseudônimo que a API põe no lugar do CPF (`pseudonimo.ts`), procurado nas mesmas
+ * leituras. E o que já chega trocado (`[CPF]`, `[CNPJ]`, `[número]`, o pseudônimo) continua valendo
+ * por algarismo: o algarismo ligado a ele é o resto do mesmo número e sai junto, como `[número]`.
+ * Assim a troca feita antes, em um pedaço só, não deixa o outro pedaço na tela. O resto do texto
+ * não muda.
  * Vale só para o retrato público: na conversa, CNPJ e números aparecem como sempre.
  *
  * A sequência só é a sequência inteira se o texto for o texto inteiro. Por isso a regra é aplicada
@@ -52,6 +54,7 @@
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import { emAscii } from "@/lib/chat/cpf";
+import { pseudonimosDe } from "@/lib/publico/pseudonimo";
 
 /** O que a página pública mostra no lugar de cada número. São os mesmos textos da API. */
 export const CPF_PUBLICO = "[CPF]";
@@ -72,26 +75,18 @@ const MAXIMO_DE_VOLTAS = 5;
  * caracteres de controle. Tabulação e quebra de linha são controle e ficam: valem como espaço.
  */
 const INVISIVEL = /(?![\t\n\v\f\r])[\p{Cf}\p{Mn}\p{Me}\p{Cc}]/u;
+/**
+ * O sinal que a tela mostra onde não há caractere: o de substituição, que o markdown põe no lugar do
+ * controle escrito em código, e o código sem caractere. É lido como sinal e também como nada.
+ */
+const SEM_CARACTERE = /[\p{Cs}\p{Co}\p{Cn}\ufffd]/u;
 /** Espaço de qualquer largura, e o que ocupa lugar sem mostrar nada (preenchimento, braille vazio). */
 const ESPACO = /[\s\p{Zs}\u115f\u1160\u2800\u3164\uffa0]/u;
 /** A letra, que corta a sequência. A letra modificadora (ʼ, ˋ, ー) é sinal, e fica de fora. */
 const LETRA = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]/u;
 
-/**
- * O pseudônimo do CPF: `<cpf:…>`, com qualquer miolo, ou só `cpf:` e o miolo, que são quatro
- * hexadecimais ou mais, com até três separadores entre um e o seguinte. "CPF: de acordo" não é um:
- * depois do miolo não vem letra. Os delimitadores escritos como entidade (`&lt;` e `&gt;`) saem
- * junto: a leitura que abre as entidades os vê.
- */
-const PSEUDONIMO =
-  "<\\s*cpf\\s*:[^<>]*>|cpf\\s*:[\\s*_~`]{0,3}[0-9a-f](?:[^0-9a-z,]{0,3}[0-9a-f]){3,}(?![0-9a-z])";
 /** O rótulo que já está no lugar de um número, posto pela API ou por quem veio antes. */
-const ROTULO = "\\[(?:CPF|CNPJ|n[uú]mero)\\]";
-const ROTULO_NO_TEXTO = new RegExp(ROTULO, "i");
-/** O que já está no lugar de um número, a partir de um ponto do texto: continua valendo por ele. */
-const TROCADO_AQUI = new RegExp(`${ROTULO}|${PSEUDONIMO}`, "iy");
-/** Onde um rótulo ou um pseudônimo pode começar. */
-const COMECO_DE_TROCADO = "[<cC";
+const ROTULO = /\[(?:CPF|CNPJ|n[uú]mero)\]/gi;
 /**
  * A marca de HTML escrita como texto, a partir de um ponto do texto: `<` sem espaço logo depois,
  * até o `>`. `a < b` não é marca, e o pseudônimo `<cpf:…>` é pseudônimo.
@@ -122,16 +117,6 @@ const CODIFICACOES: [sinal: string, partes: RegExp][] = [
   ],
   ["&", new RegExp(`&#[0-9]+;?|&#x[0-9a-f]+;?|&[a-z][0-9a-z]{1,31};|${ANTIGA}|[^]`, "giu")],
 ];
-/**
- * O texto que dispensa a leitura: só ASCII que aparece na tela e espaço comum, sem algarismo, sem
- * "cpf:" e sem o começo de um caractere codificado (`%`, `&`). Esse texto é lido como está
- * escrito, e nele não há o que procurar. Qualquer outro caractere (de controle, invisível, de
- * outra escrita) pode mudar o que a leitura vê: "c", um caractere de controle e "pf:" são lidos
- * como "cpf:". A triagem olha o texto como ele chega, e por isso só descarta o que a leitura não
- * mudaria.
- */
-const podeTer = (texto: string): boolean => /[0-9%&]|cpf\s*:|[^\t\n\v\f\r\x20-\x7e]/i.test(texto);
-
 /** Um caractere já normalizado, como é lido. Vazio quando não aparece na tela. */
 function simples(caractere: string): string {
   if (INVISIVEL.test(caractere)) return "";
@@ -171,45 +156,46 @@ export interface Faixa {
 }
 
 /**
- * Onde o texto lido é marca escrita como texto: a de HTML, o comentário, a entidade e o byte em
- * codificação de URL, com a barra de escape de antes. Ali nada corta a sequência e nada conta no
- * limite de separadores.
+ * As marcas escritas como texto: a de HTML, o comentário, a entidade e o byte em codificação de URL,
+ * com a barra de escape de antes. Para cada ponto em que uma começa, onde ela termina. Um `<!--` tem
+ * dois fins possíveis, o do comentário e o da marca comum: o primeiro é o que vale para o número.
  */
-function marcasDe(lido: string): Uint8Array {
-  const marca = new Uint8Array(lido.length);
-  // Depois do primeiro comentário que não fecha, nenhum outro fecha: não se procura de novo.
-  let comentarioFecha = true;
+function marcasDe(lido: string): Map<number, number[]> {
+  const marcas = new Map<number, number[]>();
+  // Onde fecha o próximo comentário. Só avança: a procura não recomeça a cada `<!--`.
+  let fecho = lido.indexOf("-->");
   for (let i = 0; i < lido.length; i += 1) {
     const forma = MARCAS[lido[i] ?? ""];
     if (forma === undefined) continue;
-    let ate = -1;
-    if (comentarioFecha && lido.startsWith("<!--", i)) {
-      const fim = lido.indexOf("-->", i + 4);
-      if (fim < 0) comentarioFecha = false;
-      else ate = fim + 3;
+    const fins: number[] = [];
+    if (fecho >= 0 && lido.startsWith("<!--", i)) {
+      if (fecho < i + 4) fecho = lido.indexOf("-->", i + 4);
+      if (fecho >= 0) fins.push(fecho + 3);
     }
-    if (ate < 0) {
-      forma.lastIndex = i;
-      const achado = forma.exec(lido);
-      if (achado === null) continue;
-      ate = i + achado[0].length;
-    }
-    marca.fill(1, lido[i - 1] === "\\" ? i - 1 : i, ate);
-    i = ate - 1;
+    forma.lastIndex = i;
+    const achada = forma.exec(lido);
+    if (achada !== null) fins.push(i + achada[0].length);
+    if (fins.length === 0) continue;
+    marcas.set(i, fins);
+    if (lido[i - 1] === "\\") marcas.set(i - 1, fins);
   }
-  return marca;
+  return marcas;
 }
 
-/** O tamanho do rótulo ou do pseudônimo que começa neste ponto do texto lido. Zero se não há. */
-function trocadoEm(lido: string, posicao: number): number {
-  if (!COMECO_DE_TROCADO.includes(lido[posicao] ?? "")) return 0;
-  TROCADO_AQUI.lastIndex = posicao;
-  return TROCADO_AQUI.exec(lido)?.[0].length ?? 0;
+/** Onde o texto lido é marca. Ali nada corta a sequência e nada conta no limite de separadores. */
+function dentroDe(marcas: Map<number, number[]>, tamanho: number): Uint8Array {
+  const dentro = new Uint8Array(tamanho);
+  for (let i = 0; i < tamanho;) {
+    const ate = marcas.get(i)?.[0] ?? i;
+    dentro.fill(1, i, ate);
+    i = Math.max(ate, i + 1);
+  }
+  return dentro;
 }
 
 /**
- * O que uma parte representa. O byte que não forma caractere e o código que não existe são lidos
- * como sinal; a entidade de nome desconhecido fica como está.
+ * O que uma parte representa. O byte que não forma caractere e o código que não existe viram o
+ * sinal de substituição, como no navegador; a entidade de nome desconhecido fica como está.
  */
 function aberta(parte: string): string {
   // Um caractere tem uma ou duas unidades. Com três ou mais, a parte está fechada.
@@ -272,9 +258,10 @@ function naTela(leitura: Leitura): Leitura {
 }
 
 /**
- * As leituras de um texto: como a tela o mostra, e com a codificação de URL e as entidades abertas,
- * em qualquer ordem, até não haver leitura nova. O texto recebido também é aberto antes de ser
- * normalizado: o caractere invisível separa `&#58` do que vem depois. Null quando passam do limite.
+ * As leituras de um texto: como a tela o mostra, com a codificação de URL e as entidades abertas, e
+ * sem os sinais que estão no lugar do que não é caractere, em qualquer ordem, até não haver leitura
+ * nova. O texto recebido também é aberto antes de ser normalizado: o caractere invisível separa
+ * `&#58` do que vem depois. Null quando passam do limite.
  */
 function leiturasDe(texto: string): Leitura[] | null {
   const unidades = Array.from({ length: texto.length }, (_, i) => i);
@@ -289,6 +276,9 @@ function leiturasDe(texto: string): Leitura[] | null {
     for (const [sinal, partes] of CODIFICACOES) {
       if (leitura.lido.includes(sinal)) novas.push(reler(leitura, leitura.lido.match(partes) ?? [], aberta));
     }
+    if (SEM_CARACTERE.test(leitura.lido)) {
+      novas.push(reler(leitura, leitura.lido, (sinal) => (SEM_CARACTERE.test(sinal) ? "" : sinal)));
+    }
     for (const nova of novas) {
       if (vistas.has(nova.lido)) continue;
       if (todas.length === MAXIMO_DE_LEITURAS) return null;
@@ -301,9 +291,15 @@ function leiturasDe(texto: string): Leitura[] | null {
 
 /** O que uma leitura acha, com as posições do texto recebido. Os trechos podem se cobrir. */
 function achadasEm({ lido, inicio, fim }: Leitura): Faixa[] {
-  const marca = marcasDe(lido);
-
-  const achadas: Faixa[] = [];
+  const marcas = marcasDe(lido);
+  const marca = dentroDe(marcas, lido.length);
+  // O rótulo sozinho fica como está; o pseudônimo vira o rótulo do CPF. Com algarismo ligado a ele,
+  // o trecho achado ao fechar é maior e o cobre.
+  const pseudonimos = pseudonimosDe(lido, marcas);
+  const achadas: Faixa[] = pseudonimos.map((trecho) => ({ ...trecho, rotulo: CPF_PUBLICO }));
+  /** Onde começa e onde termina o que já está no lugar de um número: continua valendo por ele. */
+  const trocados = new Map(pseudonimos.map(({ de, ate }) => [de, ate]));
+  for (const { 0: rotulo, index } of lido.matchAll(ROTULO)) trocados.set(index, index + rotulo.length);
   // A sequência aberta: do primeiro ao último algarismo (ou trocado) achado até aqui.
   let de = -1;
   let ate = -1;
@@ -328,20 +324,16 @@ function achadasEm({ lido, inicio, fim }: Leitura): Faixa[] {
   let i = 0;
   while (i < lido.length) {
     const caractere = String.fromCodePoint(lido.codePointAt(i) ?? 0);
-    const trocado = trocadoEm(lido, i);
-    const depois = i + (trocado || caractere.length);
-    if (trocado > 0 || (caractere >= "0" && caractere <= "9")) {
+    const fimDoTrocado = trocados.get(i);
+    const depois = fimDoTrocado ?? i + caractere.length;
+    if (fimDoTrocado !== undefined || (caractere >= "0" && caractere <= "9")) {
       if (de < 0) de = i;
       ate = depois;
       separadores = 0;
-      if (trocado === 0) {
+      if (fimDoTrocado !== undefined) temTrocado = true;
+      else {
         todos += 1;
         if (marca[i] !== 1) fora += 1;
-      } else {
-        temTrocado = true;
-        // O rótulo sozinho fica como está; o pseudônimo vira o rótulo do CPF. Com algarismo ligado
-        // a ele, o trecho achado ao fechar é maior e o cobre.
-        if (lido[i] !== "[") achadas.push({ de: i, ate: depois, rotulo: CPF_PUBLICO });
       }
     } else if (marca[i] === 1) {
       // Dentro da marca nada corta e nada conta.
@@ -392,7 +384,6 @@ function unidas(leituras: Leitura[]): Faixa[] {
  * do texto recebido (e não do texto normalizado).
  */
 export function faixasDeNumero(texto: string): Faixa[] {
-  if (!podeTer(texto)) return [];
   const leituras = leiturasDe(texto);
   // Codificado mais vezes do que se lê: não dá para dizer o que há ali.
   if (leituras === null) return [{ de: 0, ate: texto.length, rotulo: NUMERO_PUBLICO }];
@@ -409,7 +400,7 @@ export function temNumero(texto: string): boolean {
  * que está codificado além do limite: não dá para dizer que não tem.
  */
 export function temRotulo(texto: string): boolean {
-  return leiturasDe(texto)?.some(({ lido }) => ROTULO_NO_TEXTO.test(lido)) ?? true;
+  return leiturasDe(texto)?.some(({ lido }) => lido.search(ROTULO) >= 0) ?? true;
 }
 
 /** O texto com o rótulo de cada faixa no lugar dela. As faixas vêm em ordem, sem sobreposição. */
