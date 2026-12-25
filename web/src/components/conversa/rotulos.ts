@@ -1,30 +1,26 @@
 import type { MensagemUsuario, MotivoAbstencao } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao, Turno } from "@/lib/chat/turno";
 
-/** Nome legível de cada label do grafo (ADR 0001). Label desconhecido aparece como veio. */
-const ROTULO_DO_LABEL: Record<string, string> = {
-  Apontamento: "Apontamento",
-  Consulta: "Consulta ao grafo",
-  Dispositivo: "Dispositivo legal",
-  Documento: "Documento",
-  Dossie: "Dossiê",
-  FatoFiscal: "Fato fiscal",
-  Fonte: "Fonte",
-  Interpretacao: "Interpretação do escritório",
-  ItemPatrimonial: "Item patrimonial",
-  Movimento: "Movimento",
-  PessoaFisica: "Contribuinte",
-  PessoaJuridica: "Pessoa jurídica",
-  Saldo: "Saldo",
-  SecaoDeclaracao: "Seção da declaração",
-  TipoDocumento: "Tipo de documento",
-  TipoItem: "Tipo de item",
-  Trecho: "Trecho",
-  Verificacao: "Verificação",
-};
+/** Nome legível de cada label do grafo (ADR 0001) que não é igual ao próprio label. */
+const ROTULO_DO_LABEL = new Map([
+  ["Consulta", "Consulta ao grafo"],
+  ["Dispositivo", "Dispositivo legal"],
+  ["Dossie", "Dossiê"],
+  ["FatoFiscal", "Fato fiscal"],
+  ["Interpretacao", "Interpretação do escritório"],
+  ["ItemPatrimonial", "Item patrimonial"],
+  ["PessoaFisica", "Contribuinte"],
+  ["PessoaJuridica", "Pessoa jurídica"],
+  ["SecaoDeclaracao", "Seção da declaração"],
+  ["TipoDocumento", "Tipo de documento"],
+  ["TipoItem", "Tipo de item"],
+  ["Verificacao", "Verificação"],
+]);
 
+/** Os outros labels, conhecidos ou não, aparecem como vieram. */
 export function rotuloDoLabel(label: string): string {
-  return ROTULO_DO_LABEL[label] ?? label;
+  return ROTULO_DO_LABEL.get(label) ?? textoLegivel(label);
 }
 
 /** A parte da ref depois de `Label:`: a chave estável do nó. */
@@ -92,19 +88,19 @@ export function formatarConfianca(confianca: number): string {
 }
 
 /** Nome de cada etapa que a API informa enquanto trabalha (evento `status`). */
-const ROTULO_DA_ETAPA: Record<string, string> = {
-  roteando: "Entendendo a pergunta",
-  consultando_grafo: "Consultando o grafo",
-  verificando: "Verificando as fontes",
-  gerando: "Redigindo a explicação",
-};
+const ROTULO_DA_ETAPA = new Map([
+  ["roteando", "Entendendo a pergunta"],
+  ["consultando_grafo", "Consultando o grafo"],
+  ["verificando", "Verificando as fontes"],
+  ["gerando", "Redigindo a explicação"],
+]);
 
 /**
  * O que a tela diz enquanto o turno anda. Só a etapa: o texto fica retido até a verificação
  * terminar (ADR 0002). Etapa que a tela não conhece cai no genérico.
  */
 export function rotuloDoAndamento(turno: Turno): string {
-  if (turno.fase === "verificando") return ROTULO_DA_ETAPA[turno.etapa] ?? "Preparando a resposta";
+  if (turno.fase === "verificando") return ROTULO_DA_ETAPA.get(turno.etapa) ?? "Preparando a resposta";
   if (turno.fase === "recebendo") return "Recebendo a resposta";
   return turno.tentativa > 1 ? "Tentando de novo" : "Enviando a pergunta";
 }

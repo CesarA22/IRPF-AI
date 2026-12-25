@@ -17,18 +17,18 @@ const MAX_PROPRIEDADES = 8;
  * A propriedade que diz o que o nó é, quando não é `nome`. Saldo, movimento e fato fiscal não têm
  * nome: vale o que eles registram.
  */
-const NOME_DO_NO: Record<string, string> = {
-  Consulta: "ferramenta",
-  Dispositivo: "referencia",
-  Documento: "tipo_codigo",
-  FatoFiscal: "natureza",
-  Fonte: "titulo",
-  Interpretacao: "referencia",
-  ItemPatrimonial: "identificador",
-  Movimento: "tipo",
-  PessoaFisica: "rotulo",
-  Saldo: "valor",
-};
+const NOME_DO_NO = new Map([
+  ["Consulta", "ferramenta"],
+  ["Dispositivo", "referencia"],
+  ["Documento", "tipo_codigo"],
+  ["FatoFiscal", "natureza"],
+  ["Fonte", "titulo"],
+  ["Interpretacao", "referencia"],
+  ["ItemPatrimonial", "identificador"],
+  ["Movimento", "tipo"],
+  ["PessoaFisica", "rotulo"],
+  ["Saldo", "valor"],
+]);
 
 /** As propriedades que são a chave de algum tipo de nó. */
 const CHAVES = new Set(["id", "codigo", "numero", "hash", "cnpj", "id_pseudonimo"]);
@@ -56,15 +56,17 @@ export interface FonteDescrita {
   propriedades: PropriedadeDaFonte[];
 }
 
-function chaveLegivel(label: string, chave: string): string {
+/** A chave como aparece. Quem abre a fonte ou compara com as propriedades usa a original. */
+function chaveLegivel(label: string, original: string): string {
+  const chave = textoLegivel(original);
   if (label === "SecaoDeclaracao" || label === "Consulta") return `nº ${chave}`;
   if (label === "PessoaJuridica") return chave.replace(CNPJ, "$1.$2.$3/$4-$5");
-  return HASH.test(chave) ? `${chave.slice(0, 12)}…` : textoLegivel(chave);
+  return HASH.test(chave) ? `${chave.slice(0, 12)}…` : chave;
 }
 
 /** O nome do nó e a propriedade de onde ele saiu. Sem nome, o título é a chave. */
 export function nomeDaFonte({ ref, label, props }: Citacao) {
-  const campo = NOME_DO_NO[label] ?? "nome";
+  const campo = NOME_DO_NO.get(label) ?? "nome";
   const cru = props[campo];
   if (!ehValorSimples(cru)) {
     return { titulo: chaveLegivel(label, chaveDaRef(ref)), mono: true, campo: null };
@@ -80,7 +82,9 @@ export function descreverFonte(citacao: Citacao): FonteDescrita {
   const props = origem === null ? citacao.props : { ...citacao.props, origem };
   const { titulo, mono, campo } = nomeDaFonte(citacao);
   const chave = chaveDaRef(ref);
-  const embaixo = campo === "ferramenta" ? String(props.ferramenta) : chaveLegivel(label, chave);
+  // A consulta não tem chave própria: embaixo vai o nome da ferramenta como a API o mandou.
+  const embaixo =
+    campo === "ferramenta" ? textoLegivel(String(props.ferramenta)) : chaveLegivel(label, chave);
 
   const doNo = TEXTOS.map((nome) => props[nome]).find((texto) => typeof texto === "string");
   const descricao = citacao.texto ?? doNo ?? null;

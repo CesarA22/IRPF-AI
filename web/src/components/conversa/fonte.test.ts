@@ -280,7 +280,31 @@ describe("descreverFonte", () => {
       ]);
     });
 
-    it("a que a tela não conhece vai para o fim, só sem os sublinhados; nulo, lista e objeto não aparecem", () => {
+    it("só o campo de vocabulário é traduzido e só o de data vira data; o texto livre sai como veio", () => {
+      const item = (props: Citacao["props"]) =>
+        descreverFonte(
+          citacao({ ref: "ItemPatrimonial:I-1", label: "ItemPatrimonial", origem: "llm", props }),
+        );
+      const LIVRES = ["llm", "consistencia", "2026-03", "2026-03-31", "conta_corrente", "conta `principal`"];
+      for (const livre of LIVRES) {
+        const fonte = item({ identificador: livre, periodo: "2026-03", data: "2026-03-31", versao: livre });
+        expect(fonte.titulo).toBe(livre);
+        expect(lista(fonte)).toEqual([
+          ["período", "03/2026"],
+          ["data", "31/03/2026"],
+          ["origem", "IA"],
+          ["versão", livre],
+        ]);
+      }
+      // Valor novo em campo de vocabulário só perde os sublinhados, e o de data não é traduzido.
+      expect(lista(item({ situacao: "em_revisao", periodo: "llm" }))).toEqual([
+        ["situação", "em revisao"],
+        ["período", "llm"],
+        ["origem", "IA"],
+      ]);
+    });
+
+    it("a que a tela não conhece vai para o fim, com o nome sem os sublinhados; nulo, lista e objeto não aparecem", () => {
       const fonte = descreverFonte(
         citacao({
           ref: "Dispositivo:D-1",
@@ -298,7 +322,7 @@ describe("descreverFonte", () => {
       expect(lista(fonte)).toEqual([
         ["vigência até", "2026"],
         ["precedência", "4"],
-        ["campo novo", "valor novo"],
+        ["campo novo", "valor_novo"],
       ]);
     });
 
@@ -307,6 +331,19 @@ describe("descreverFonte", () => {
       const fonte = descreverFonte(citacao({ ref: "Novo:N-1", label: "Novo", props }));
       expect(fonte.propriedades.map((p) => p.nome)).toEqual(["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
     });
+  });
+
+  it("a chave sai sem o pseudônimo em todo tipo de nó, com nome ou sem", () => {
+    const token = `<cpf:${"ab12".repeat(16)}>`;
+    const labels = ["Consulta", "SecaoDeclaracao", "PessoaJuridica", "PessoaFisica", "Documento", "Novo"];
+    const comNome = { nome: "Nome", ferramenta: `de ${token}`, rotulo: "Nome", tipo_codigo: "TD-X" };
+    for (const label of labels) {
+      for (const props of [{}, comNome] as Citacao["props"][]) {
+        const fonte = descreverFonte(citacao({ ref: `${label}:${token}`, label, props }));
+        expect(JSON.stringify(fonte)).toContain("[CPF]");
+        expect(JSON.stringify(fonte)).not.toMatch(/cpf:|ab12/);
+      }
+    }
   });
 
   it("mostra [CPF] no lugar do pseudônimo, na chave, no nome, no texto e nas propriedades", () => {

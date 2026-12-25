@@ -257,9 +257,11 @@ e2e/                   Playwright: fluxos e capturas
     - **Fontes** (`painel-fontes.tsx`): cada uma tem o nome do nó como título e a chave estável
       embaixo. Saldo, movimento e fato fiscal não têm nome: vale o que registram ("R$ 915.400,00",
       "Doação efetuada"). As propriedades saem sempre na mesma ordem, e nada se repete.
-      `vocabulario.ts` tem os nomes e os valores em português (ADRs 0001 e 0003). O que ele não
-      conhece aparece como veio, só sem os sublinhados: propriedade, valor ou consulta nova na API
-      pede uma entrada lá quando isso não bastar.
+      `vocabulario.ts` tem os nomes em português e o que cada propriedade guarda (ADRs 0001 e
+      0003): só a de vocabulário é traduzida e só a de data muda de formato. O texto livre, como a
+      discriminação de um bem, sai como veio, com `[CPF]` no lugar do pseudônimo. Propriedade ou
+      termo que ele não conhece só perde os sublinhados: o que for novo na API pede uma entrada lá
+      quando isso não bastar.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
