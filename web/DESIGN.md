@@ -254,7 +254,8 @@ Sobre a resposta do assistente:
   sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por
   CSS, ele deixaria a página bloqueada sem nada visível para fechar.
 - Diálogo: foco preso e devolvido a quem abriu. Quando um passo troca os controles (criar, copiar,
-  confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela. O
+  confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela.
+  Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação. O
   resultado da ação ("Link copiado.") aparece em um `role="status"` que já estava na tela, para o
   leitor de tela anunciar. Erro é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
@@ -269,6 +270,9 @@ Sobre a resposta do assistente:
   ver a conversa na hora." O botão que confirma repete a ação ("Revogar link"); o outro é "Voltar".
 - A tela só diz que algo aconteceu depois que a API confirmou. Se a ação falha, diz o que pode ter
   ficado como estava: "Não foi possível revogar. O link pode continuar no ar."
+- Ação em curso não some com o diálogo: ao reabrir, é ela que aparece ("Cancelando…"), e nenhuma
+  outra começa antes. Se ela falha com o diálogo fechado, um aviso curto fica ao lado do botão que o
+  abre, até a pessoa ver o motivo.
 - Erro diz o que houve e o que fazer: "Não foi possível carregar a conversa. Confira a conexão e tente de
   novo."
 - Não mostre código de erro, rastro de pilha nem termo interno (Cypher, custo, nome de modelo).

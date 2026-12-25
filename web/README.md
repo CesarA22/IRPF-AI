@@ -269,18 +269,37 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
   do teclado.
 - **Revogar.** Pede confirmação, dizendo a consequência. `DELETE` na mesma rota. A página pública
   passa a responder 404 na hora, com a mesma página neutra de um link que nunca existiu. Um link
-  novo tem outro endereço.
+  novo tem outro endereço. Só o 204 confirma a revogação.
 - **Nada muda na tela antes de a API responder.** O link só aparece quando existe, e só some quando
-  foi revogado. Se revogar falha, o diálogo diz que o link pode continuar no ar. Com a sessão
-  expirada, vai ao login.
-- **Depois da resposta**, o link (ou a falta dele) é gravado na conversa em cache e na lista
-  (`src/lib/api/compartilhamento.ts`), e a conversa é lida de novo.
+  foi revogado. Depois da resposta, o link (ou a falta dele) é gravado na conversa em cache e na
+  lista, e a conversa é lida de novo. Ela também é lida ao abrir o diálogo e quando um pedido falha:
+  a API pode ter feito o que foi pedido e a resposta ter se perdido. O diálogo diz o que a leitura
+  mostrar; se nem ela responde, diz que o link pode continuar no ar. Com a sessão expirada, vai ao
+  login.
+- **Uma operação de cada vez por conversa** (`useLinkPublico`, em `src/lib/api/compartilhamento.ts`).
+  Dois pedidos que se cruzam no caminho podem terminar na ordem trocada e deixar no ar um link que a
+  tela diz não existir. Por isso o pedido em curso segura os outros, mesmo que o diálogo feche e
+  abra de novo ou que a pessoa troque de conversa e volte: ao reabrir, é ele que aparece.
+  - **Fechar o diálogo, ou sair da conversa, cancela a criação em curso.** Não basta interromper o
+    pedido no navegador, porque a API pode já tê-lo recebido: a resposta é esperada, e o link que
+    nasceu é revogado em seguida, como parte da mesma operação.
+  - **A revogação em curso não se cancela.** Fechar não pode deixar no ar um link que a pessoa
+    mandou tirar.
+  - Se a operação falha com o diálogo fechado, o aviso "O link pode estar no ar" aparece ao lado do
+    botão, até a pessoa abrir o diálogo.
+  - A trava é desta aba. Recarregar a página perde o acompanhamento: a conversa é lida de novo, e o
+    que a API tiver feito aparece.
+- **O conteúdo do diálogo só existe com ele aberto**, em um componente à parte: a conversa também é
+  montada no servidor, onde não há `window` para dizer a origem do endereço.
 - **Teclado e leitor de tela.** O foco começa na ação do passo (criar, ou copiar se já há link), vai
-  para o controle que entra a cada passo e volta ao botão "Compartilhar" ao fechar. O resultado de
-  cada ação é anunciado.
+  para o controle que entra a cada passo e volta ao botão "Compartilhar" ao fechar. Depois de
+  revogar, vai para o diálogo, e não para "Criar link": um Enter a mais criaria outro link. O
+  resultado de cada ação é anunciado.
 
-Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco) e `e2e/compartilhar.spec.ts` (pelo
-teclado, com o link aberto em uma janela sem sessão antes e depois de revogar; e no celular).
+Testes: `compartilhar.test.tsx` (cada passo, as falhas, o foco e os pedidos atrasados, seguros antes
+de chegar ao mock), `compartilhar.servidor.test.tsx` (a conversa montada sem navegador) e
+`e2e/compartilhar.spec.ts` (pelo teclado, com o link aberto em uma janela sem sessão antes e depois
+de revogar; a criação e a revogação atrasadas; e no celular).
 
 ## Link público (`/c/<token>`)
 
