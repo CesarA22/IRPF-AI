@@ -32,6 +32,7 @@ from irpf_ai.agents.answer.context import (
     resolver_refs,
 )
 from irpf_ai.agents.answer.explicacao import (
+    DETALHE_DESCARTADA,
     PROMPT_VERSIONS,
     ResultadoExplicacao,
     explicar,
@@ -51,6 +52,7 @@ from irpf_ai.agents.contract import (
     AnswerRequest,
     AnswerResult,
     CacheInfo,
+    CallUsage,
     Citation,
     CitationsEvent,
     ClaimOut,
@@ -251,7 +253,7 @@ class AgenteRespostas:
                 bilhete = self._disjuntor.permitir()
                 pausa = bilhete is None
             if pausa:
-                passos.append(omitida("serviço de IA em pausa depois de falhas recentes"))
+                passos.append(omitida("em_pausa"))
                 explicacao_omitida = True
             elif self._gateway is not None and self._usar_llm() and bilhete is not None:
                 explicacao: ResultadoExplicacao | None = None
@@ -310,6 +312,7 @@ class AgenteRespostas:
                 confidence_components=componentes,
                 route=list(rota),
                 usage=_uso(usos),
+                usage_calls=_chamadas(usos),
                 latency_ms=latencia,
                 prompt_versions=prompt_versions,
                 versao_carga=versao_carga,
@@ -568,6 +571,7 @@ class AgenteRespostas:
                 "cache": CacheInfo(hit=True, origin_request_id=entrada.request_id),
                 "latency_ms": dict(latencia),
                 "usage": UsageSummary(),
+                "usage_calls": [],
             }
         )
         async for evento in self._emitir(result):
@@ -685,8 +689,21 @@ _MARGEM_EMISSAO_S = 0.3  # tempo reservado para emitir a resposta depois da expl
 def _explicacao_descartada() -> VerificationStep:
     return VerificationStep(
         camada=1, regra="explicacao", ok=True,
-        detalhe="explicação descartada: dado pessoal na prosa gerada",
+        detalhe=DETALHE_DESCARTADA,
     )  # fmt: skip
+
+
+def _chamadas(usos: Sequence[Usage]) -> list[CallUsage]:
+    """As chamadas desta resposta, uma a uma e sem conteúdo (telemetria do #202)."""
+    return [
+        CallUsage(
+            kind=u.kind, model=u.model, prompt_id=u.prompt_id, prompt_version=u.prompt_version,
+            input_tokens=u.input_tokens, cached_input_tokens=u.cached_input_tokens,
+            output_tokens=u.output_tokens, cost_usd=u.cost_usd, latency_ms=u.latency_ms,
+            cached=u.cached, attempts=u.attempts, error=u.error,
+        )
+        for u in usos
+    ]  # fmt: skip
 
 
 def _uso(usos: Sequence[Usage]) -> UsageSummary:
