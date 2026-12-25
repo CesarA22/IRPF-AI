@@ -62,6 +62,28 @@ describe("ListaConversas", () => {
     expect(screen.getAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
   });
 
+  describe("título com o pseudônimo de um CPF", () => {
+    const comToken = () => {
+      const [primeira] = conversasDeExemplo(AGORA);
+      const titulo = `Pendências do CPF <cpf:${"ab12".repeat(16)}>`;
+      const itens = [{ ...primeira!, titulo, titulo_origem: "manual" }];
+      servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
+    };
+
+    it("mostra [CPF], e é isso que o filtro encontra", async () => {
+      comToken();
+      const { container } = renderizar(<ListaConversas filtro="[cpf]" />);
+      expect(await screen.findByRole("link", { name: "Pendências do CPF [CPF]" })).toBeInTheDocument();
+      expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
+    });
+
+    it("o filtro não olha dentro do pseudônimo", async () => {
+      comToken();
+      renderizar(<ListaConversas filtro="ab12" />);
+      expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
+    });
+  });
+
   it("filtra pelo título, sem diferenciar maiúsculas", async () => {
     renderizar(<ListaConversas filtro="IMÓVEL" />);
     await screen.findByRole("link", { name: "Documentos exigidos para imóvel" });

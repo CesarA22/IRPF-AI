@@ -120,10 +120,14 @@ export function tituloProvisorio(pergunta: string, limite = 57): string {
   return `${corte.slice(0, corte.lastIndexOf(" ")) || corte}...`;
 }
 
-/** O título definitivo, que na API vem do modelo: aqui, as primeiras palavras sem a pontuação. */
+/**
+ * O título definitivo, que na API vem do modelo: aqui, as primeiras palavras sem a pontuação. Como
+ * na API, o pseudônimo de CPF não entra no título.
+ */
 export function tituloDefinitivo(pergunta: string): string {
   if (/tipos de ativo/i.test(pergunta)) return "Tipos de ativo por contribuinte";
   const palavras = pergunta
+    .replace(/<cpf:[^>]*>/g, " ")
     .replace(/[?!.#]/g, " ")
     .split(/\s+/)
     .filter(Boolean)

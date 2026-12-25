@@ -41,6 +41,20 @@ describe("descreverFonte", () => {
     expect(fonte.propriedades).toEqual([]);
   });
 
+  it("mostra [CPF] no lugar do pseudônimo, no nome, no texto e nas propriedades", () => {
+    const token = `<cpf:${"ab12".repeat(16)}>`;
+    const fonte = descreverFonte(
+      citacao({
+        ref: "ItemPatrimonial:it-1",
+        label: "ItemPatrimonial",
+        texto: `Conta conjunta com ${token}.`,
+        props: { nome: `Conta de ${token}`, identificador: token },
+      }),
+    );
+    expect(fonte).toMatchObject({ titulo: "Conta de [CPF]", descricao: "Conta conjunta com [CPF]." });
+    expect(fonte.propriedades.map((p) => p.valor)).toEqual(["[CPF]"]);
+  });
+
   it("com trecho da fonte, o trecho é o texto e a descrição segue como propriedade", () => {
     const fonte = descreverFonte(
       citacao({

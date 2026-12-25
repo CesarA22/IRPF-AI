@@ -97,3 +97,16 @@ export const CPF_OCULTO = "<cpf:oculto>";
 export function ocultarCpfs(texto: string): string {
   return trocarCpfs(texto, () => CPF_OCULTO);
 }
+
+/** O que a pessoa lê no lugar de um CPF: o mesmo texto do link público. */
+export const CPF_NA_TELA = "[CPF]";
+
+const TOKEN = /<cpf:(?:oculto|[0-9a-f]+)>/gi;
+
+/**
+ * O texto para a pessoa ler, com `[CPF]` no lugar de cada token. O da API tem 70 caracteres e só
+ * serve a ela. Vale só para mostrar: o cache e os pedidos seguem com o texto como a API o deu.
+ */
+export function textoLegivel(texto: string): string {
+  return texto.replace(TOKEN, CPF_NA_TELA);
+}

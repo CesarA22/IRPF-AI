@@ -4,6 +4,7 @@ import { Botao } from "@/components/ui/botao";
 import { IconeAjuda, IconeAlerta, IconeVerificada } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
 import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { cx } from "@/lib/cx";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
@@ -33,7 +34,7 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
     <div className="flex flex-col items-end gap-2">
       <h2 className="sr-only">Você perguntou</h2>
       <p className="max-w-[85%] rounded-lg bg-raised px-4 py-2.5 text-md break-words whitespace-pre-wrap text-fg">
-        {mensagem.conteudo}
+        {textoLegivel(mensagem.conteudo)}
       </p>
       {semResposta ? (
         <div className="flex max-w-[85%] flex-col items-end gap-2">
@@ -81,7 +82,9 @@ export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta
           <IconeAjuda className="mt-0.5 shrink-0 text-fg-subtle" tamanho={20} />
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="text-base font-semibold text-fg-strong">Não sei responder com segurança</h2>
-            <p className="text-md text-fg-muted">{mensagem.conteudo}</p>
+            <p className="text-md text-fg-muted">
+              <TextoComCodigos texto={mensagem.conteudo} />
+            </p>
             <p className="pt-1 text-xs text-fg-subtle">Motivo: {MOTIVO_DA_ABSTENCAO[mensagem.abstencao]}.</p>
           </div>
         </div>
