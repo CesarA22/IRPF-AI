@@ -1,25 +1,10 @@
 import json
-import logging
-from collections.abc import Iterator
 
 import pytest
-import structlog
 
 from irpf_ai.agents.answer.__main__ import main
 from irpf_ai.core import config
 from tests.conftest import TEST_ENV
-
-
-@pytest.fixture(autouse=True)
-def _restaura_logging() -> Iterator[None]:
-    """O CLI configura o logging do processo; o teste devolve o estado para os demais."""
-    config_structlog = structlog.get_config()
-    raiz = logging.getLogger()
-    handlers, nivel = list(raiz.handlers), raiz.level
-    yield
-    structlog.configure(**config_structlog)
-    raiz.handlers[:] = handlers
-    raiz.setLevel(nivel)
 
 
 def test_cli_json_sai_puro_no_stdout_mesmo_com_log_de_abstencao(

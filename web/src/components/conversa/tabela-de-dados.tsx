@@ -3,45 +3,12 @@
 import { useRef } from "react";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFontes } from "@/components/ui/icones";
-import { Selo } from "@/components/ui/selo";
 import type { Tabela } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
 import { cx } from "@/lib/cx";
 import { useSobraLateral } from "@/lib/hooks/use-sobra-lateral";
+import { Celula, CLASSE_DA_CELULA, TEXTO_LONGO, tipoDaColuna } from "./celula";
 import { TextoComCodigos } from "./texto-com-codigos";
-
-type Tipo = "numero" | "codigo" | "status" | "texto";
-
-const NUMERO = /^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?\s?%?$/;
-const CODIGO = /^[A-Z]{1,4}(?:-[A-Z0-9]+)+$/;
-const STATUS = new Set(["aprovado", "proposto"]);
-const VAZIO = "—";
-
-/** O tipo vale para a coluna inteira: decide alinhamento e fonte. Célula vazia (—) não conta. */
-export function tipoDaColuna(celulas: readonly string[]): Tipo {
-  const preenchidas = celulas.filter((celula) => celula !== VAZIO && celula !== "");
-  if (preenchidas.length === 0) return "texto";
-  if (preenchidas.every((celula) => NUMERO.test(celula))) return "numero";
-  if (preenchidas.every((celula) => CODIGO.test(celula))) return "codigo";
-  if (preenchidas.every((celula) => STATUS.has(celula))) return "status";
-  return "texto";
-}
-
-/** A partir daqui a coluna de texto ganha largura mínima, e a tabela rola de lado se faltar espaço. */
-const TEXTO_LONGO = 24;
-
-const CELULA: Record<Tipo, string> = {
-  numero: "text-right font-mono text-fg whitespace-nowrap",
-  codigo: "text-fg-muted whitespace-nowrap",
-  status: "whitespace-nowrap",
-  texto: "text-fg-muted",
-};
-
-function Celula({ tipo, valor }: { tipo: Tipo; valor: string }) {
-  if (tipo === "status" && STATUS.has(valor)) {
-    return <Selo tom={valor === "proposto" ? "aviso" : "neutro"}>{valor}</Selo>;
-  }
-  return <TextoComCodigos texto={valor} />;
-}
 
 interface Props {
   tabela: Tabela;
@@ -57,6 +24,7 @@ interface Props {
 export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
   const rolagem = useRef<HTMLDivElement>(null);
   const sobra = useSobraLateral(rolagem);
+  const titulo = textoLegivel(tabela.titulo);
   const colunas = tabela.colunas.map((_, coluna) => tabela.linhas.map((linha) => linha[coluna] ?? ""));
   const tipos = colunas.map(tipoDaColuna);
   const longas = colunas.map(
@@ -64,17 +32,17 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
   );
   const refsDaLinha = (n: number) => tabela.citacoes_por_linha[n] ?? [];
   const rotuloDasFontes = (linha: readonly string[], n: number) =>
-    `Fontes de ${linha[0] ?? `linha ${n + 1}`} (${refsDaLinha(n).length})`;
+    `Fontes de ${textoLegivel(linha[0] ?? `linha ${n + 1}`)} (${refsDaLinha(n).length})`;
 
   return (
     <figure className="@container flex flex-col gap-2">
-      <figcaption className="text-sm font-medium text-fg">{tabela.titulo}</figcaption>
+      <figcaption className="text-sm font-medium text-fg">{titulo}</figcaption>
 
       <div className="relative hidden @tabela:block">
         <div
           ref={rolagem}
           role="region"
-          aria-label={tabela.titulo}
+          aria-label={titulo}
           tabIndex={0}
           className="relative overflow-x-auto rounded-md border border-line-subtle"
         >
@@ -90,7 +58,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                       tipos[i] === "numero" ? "text-right" : "text-left",
                     )}
                   >
-                    {coluna}
+                    {textoLegivel(coluna)}
                   </th>
                 ))}
                 <th scope="col" className="w-9">
@@ -108,7 +76,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                         key={i}
                         className={cx(
                           "h-9 px-2 py-1.5 first:pl-3",
-                          CELULA[tipo],
+                          CLASSE_DA_CELULA[tipo],
                           i === 0 && "text-fg",
                           longas[i] && "min-w-36",
                         )}
@@ -150,7 +118,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
       </div>
 
       <ul
-        aria-label={tabela.titulo}
+        aria-label={titulo}
         className="divide-y divide-line-subtle rounded-md border border-line-subtle @tabela:hidden"
       >
         {tabela.linhas.map((linha, n) => (
@@ -165,7 +133,7 @@ export function TabelaDeDados({ tabela, aoAbrirFontes }: Props) {
                   const tipo = tipos[coluna] ?? "texto";
                   return (
                     <div key={coluna} className="contents">
-                      <dt className="text-fg-subtle">{tabela.colunas[coluna]}</dt>
+                      <dt className="text-fg-subtle">{textoLegivel(tabela.colunas[coluna] ?? "")}</dt>
                       <dd className={cx("text-fg-muted", tipo === "numero" && "font-mono text-fg")}>
                         <Celula tipo={tipo} valor={celula} />
                       </dd>

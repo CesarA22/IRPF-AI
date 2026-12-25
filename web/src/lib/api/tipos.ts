@@ -116,9 +116,52 @@ export interface MensagemAssistente extends MensagemBase {
 
 export type Mensagem = MensagemUsuario | MensagemAssistente;
 
+/**
+ * O link público de uma conversa (`POST /v1/conversas/{id}/compartilhar`). Só existe um por
+ * conversa, e ele mostra a conversa como estava em `criado_em`.
+ */
+export interface LinkPublico {
+  /** Abre `/c/<token>`. 43 caracteres de base64 de URL. */
+  token: string;
+  /** ISO 8601 em UTC. */
+  criado_em: string;
+}
+
 export interface Conversa extends ConversaResumo {
   mensagens: Mensagem[];
-  compartilhamento: { token: string; criado_em: string } | null;
+  compartilhamento: LinkPublico | null;
+}
+
+/**
+ * O link público somente leitura (`GET /v1/compartilhados/{token}`, a única rota sem sessão): o
+ * retrato da conversa no momento em que foi compartilhada. Sem custo, consulta ao grafo,
+ * verificação, `request_id` nem ids internos, e sem dado pessoal: a API troca nomes por `[nome]`
+ * e CPF por `[CPF]`.
+ */
+export interface CitacaoPublica {
+  /** `Label:chave`. Ref de pessoa chega como apelido do retrato (`PessoaFisica:pessoa-1`). */
+  ref: string;
+  label: string;
+  texto: string | null;
+  status: StatusCitavel | null;
+}
+
+export interface MensagemPublica {
+  papel: "user" | "assistant";
+  conteudo: string;
+  /**
+   * Pergunta: sai só a versão segura (termos de assunto e códigos) ou a indicação de omitida,
+   * nunca o texto digitado.
+   */
+  resumida: boolean;
+  criada_em: string;
+  citacoes: CitacaoPublica[];
+}
+
+export interface Compartilhado {
+  titulo: string;
+  compartilhado_em: string;
+  mensagens: MensagemPublica[];
 }
 
 export interface Sessao {

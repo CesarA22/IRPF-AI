@@ -112,6 +112,11 @@ export function emAndamento(turno: Turno | null): boolean {
   );
 }
 
+/** Parado de um jeito que a repetição pode resolver: interrompido, ou com erro que dá para reenviar. */
+export function reenviavel(turno: Turno): boolean {
+  return turno.fase === "interrompida" || (turno.fase === "erro" && turno.erro.saida === "reenviar");
+}
+
 /** Só os campos comuns: o que era da fase anterior fica para trás. */
 function base(turno: Turno): Base {
   const { turnoId, conversaId, pergunta, ordem, inicio, tentativa, titulo } = turno;
@@ -239,4 +244,41 @@ export function mensagensVisiveis(
     (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === turno.turnoId,
   );
   return [...daConversa.filter((m) => m.turno_id !== turno.turnoId), ...mensagensDoTurno(turno, guardada)];
+}
+
+/** Uma pergunta que parou e deu lugar a outra, como estava na tela. */
+export interface PerguntaDeixada {
+  mensagem: MensagemUsuario;
+  /** Os turnos que estavam na tela com ela, que era a última: o lugar dela é depois deles. */
+  antes: readonly string[];
+  /** Por que o turno foi interrompido. A API guarda só que ele foi. */
+  motivo?: MotivoDaInterrupcao;
+}
+
+/** O turno parado sai da frente para outra pergunta. `mensagens` são as que a tela mostra com ele. */
+export function deixarPergunta(mensagens: Mensagem[], parado: Turno): PerguntaDeixada | null {
+  const mensagem = mensagens.find(
+    (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === parado.turnoId,
+  );
+  if (!mensagem) return null;
+  return {
+    mensagem,
+    antes: mensagens.map((m) => m.turno_id),
+    motivo: parado.fase === "interrompida" ? parado.motivo : undefined,
+  };
+}
+
+/**
+ * As mensagens com as perguntas deixadas para trás que a API não tem. A que não chegou a ela (a rede
+ * caiu, ou o pedido foi recusado) não vem na releitura, e some da tela sem a pessoa ter feito nada.
+ * A que a API tem é a dela.
+ */
+export function comDeixadas(mensagens: Mensagem[], deixadas: readonly PerguntaDeixada[]): Mensagem[] {
+  let todas = mensagens;
+  for (const { mensagem, antes } of deixadas) {
+    if (todas.some((m) => m.turno_id === mensagem.turno_id)) continue;
+    const posicao = todas.findLastIndex((m) => antes.includes(m.turno_id)) + 1;
+    todas = [...todas.slice(0, posicao), mensagem, ...todas.slice(posicao)];
+  }
+  return todas;
 }

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 from typing import Any
 
@@ -16,7 +17,7 @@ from irpf_ai.agents.answer.explicacao import (
 )
 from irpf_ai.agents.contract import AnswerResult, ClaimOut, StatusEvent
 from irpf_ai.core.config import Settings
-from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
+from irpf_ai.llm import FakeLLMGateway, LLMQuotaError, LLMTruncatedError
 from tests.unit.agents.test_agente import (
     FerramentaFalsa,
     GrafoFalso,
@@ -63,23 +64,30 @@ def _sem_cpf(texto: str) -> bool:
 @pytest.mark.parametrize(
     ("texto", "fatos", "problema"),
     [
-        ("O imóvel aparece em 1 dossiê, o CT-001.", [2], None),
-        ("O imóvel tem 1 item.", [2], None),
-        ("O imóvel aparece em 3 dossiês.", [2], "número diferente"),
-        ("O imóvel aparece em 10 dossiês.", [2], "número diferente"),  # "1" não casa com "10"
-        ("O imóvel aparece em 1 item.", [2], None),  # 1 antes de "item" e depois de "em"
-        ("O imóvel aparece em 1 lugar.", [2], "número diferente"),  # grandeza diferente
-        ("Há 1 lugar com imóvel.", [2], "número diferente"),
-        ("O imóvel aparece em 1.", [2], "número diferente"),  # contagem sem grandeza
+        # F2 = FATO_IMOVEL: {F2.v1} = 1 (item), {F2.v2} = 1 (dossiê)
+        ("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2], None),
+        ("O imóvel tem {F2.v1} item.", [2], None),
+        ("O imóvel aparece em {F2.v1} dossiê.", [2], None),  # o "1 dossiê" é verdade no fato
+        ("O imóvel aparece em 1 dossiê.", [2], "algarismo escrito"),  # número só por marcador
+        ("O imóvel aparece em 3 dossiês.", [2], "algarismo escrito"),
+        ("O imóvel aparece em {F2.v2}0 dossiês.", [2], "algarismo escrito"),  # "10" montado
+        ("O imóvel aparece em {F2.v2} lugar.", [2], "contexto do fato"),  # grandeza diferente
+        ("Há {F2.v1} lugar com imóvel.", [2], "contexto do fato"),
+        ("O imóvel aparece em {F2.v2}.", [2], "contexto do fato"),  # contagem sem grandeza
+        ("O imóvel aparece em {F2.v9} dossiês.", [2], "marcador inexistente"),
+        ("O imóvel aparece em {F7.v1} dossiês.", [2], "marcador inexistente"),
         ("O imóvel aparece no CT-00.", [2], "código fora"),
         ("O imóvel aparece no CT-002.", [2], "código fora"),
         ("O imóvel aparece em três dossiês.", [2], "por extenso"),
         ("Há quatrocentos imóveis.", [2], "por extenso"),
         ("O imóvel aparece em um dossiê, o CT-001.", [2], None),  # "um" é também artigo
-        ("O imóvel aparece em 1 dossiê.", [99], "fato inexistente"),
-        ("O imóvel aparece em 1 dossiê.", [1, 2], "único fato"),
-        ("O titular 529.982.247-25 tem 1 item.", [2], "dado pessoal"),
-        ("O titular x52998224725 tem 1 item.", [2], "não dá para conferir"),
+        ("O imóvel aparece em {F2.v2} dossiê.", [99], "fato inexistente"),
+        ("O imóvel aparece em {F2.v2} dossiê.", [1, 2], None),  # aponta mais um fato: pode
+        ("O imóvel aparece em {F1.v1} tipo e {F2.v2} dossiê.", [1, 2], None),  # sem código
+        ("O CT-001 tem {F1.v1} tipo e {F2.v2} dossiê.", [1, 2], "único fato"),  # com código
+        ("Há {F1.v1} tipo; o CT-001 tem {F2.v1} item.", [1, 2], None),  # um fato por trecho
+        ("O titular 529.982.247-25 tem {F2.v1} item.", [2], "dado pessoal"),
+        ("O titular x52998224725 tem {F2.v1} item.", [2], "algarismo escrito"),
     ],
 )  # fmt: skip
 def test_camada_1_da_prosa(texto: str, fatos: list[int], problema: str | None) -> None:
@@ -93,33 +101,44 @@ def test_camada_1_da_prosa(texto: str, fatos: list[int], problema: str | None) -
     assert all(_sem_cpf(p) for p in problemas)  # diagnóstico neutro, sem valores
 
 
+def test_marcador_vira_o_valor_do_fato_e_o_fato_entra_nas_citacoes() -> None:
+    from irpf_ai.agents.answer.explicacao import conferir_frase, valores_do_fato
+
+    base = [_fato("A ontologia tem 7 tipos de ativo.", "Consulta:1"),
+            _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1")]  # fmt: skip
+    assert valores_do_fato(base[1].texto) == ["6", "5"]  # o código não é valor
+    c = conferir_frase(AfirmacaoGerada(texto="O TI-IMOVEL tem {F2.v1} itens.", fatos=[1]), base)
+    assert (c.texto, c.fatos, c.problemas) == ("O TI-IMOVEL tem 6 itens.", (1, 2), ())
+
+
 @pytest.mark.parametrize(
     ("texto", "fatos"),
-    [("O CT-001 tem 10 ativos.", [1]),  # valor de outra linha da mesma consulta
-     ("O CT-001 tem 10 ativos.", [1, 2]),
-     ("O CT-001 tem 10 ativos.", [2])],
+    [("O CT-001 tem {F2.v1} ativos.", [1]),  # valor de outra linha da mesma consulta
+     ("O CT-001 tem {F2.v1} ativos.", [1, 2]),
+     ("O CT-002 tem {F1.v1} ativo.", [2])],  # código de uma linha, número de outra
 )  # fmt: skip
 def test_linhas_da_mesma_consulta_nao_se_misturam(texto: str, fatos: list[int]) -> None:
     """Revisão do Lince (#73): Consulta:1 compartilhada não junta as linhas."""
     base = [_fato("CT-001: 1 ativo.", "Consulta:1", "Dossie:CT-001"),
             _fato("CT-002: 10 ativos.", "Consulta:1", "Dossie:CT-002")]  # fmt: skip
     assert checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base)
-    assert not checar_camada_1(AfirmacaoGerada(texto="O CT-001 tem 1 ativo.", fatos=[1]), base)
+    ok = AfirmacaoGerada(texto="O CT-001 tem {F1.v1} ativo.", fatos=[1])
+    assert not checar_camada_1(ok, base)
 
 
 @pytest.mark.parametrize(
     "texto",
-    ["O pagamento foi em 03/02/2025.",  # dia e mês trocados
-     "O pagamento foi de -R$ 42,00 em 02/03/2025.",  # sinal
-     "O pagamento foi de R$ 42,00 em 2025.",  # data parcial
-     "Foram 10% dos itens.",  # unidade
-     "Foi o 10º item.",
-     "Foram 10 mil itens."],
+    ["O pagamento foi em 03/02/2025.",  # dia e mês trocados, digitados
+     "O pagamento foi de -{F1.v1} em {F1.v2}.",  # sinal digitado em volta do marcador
+     "O pagamento foi de {F1.v1} em 2025.",  # data parcial digitada
+     "Foram {F1.v3}% dos itens.",  # unidade
+     "Foi o {F1.v3}º item.",
+     "Foram {F1.v3} mil itens."],
 )  # fmt: skip
 def test_data_sinal_e_unidade_fazem_parte_do_valor(texto: str) -> None:
     base = [_fato("O pagamento foi de R$ 42,00 em 02/03/2025; foram 10 itens.", "Consulta:1")]
     assert checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base)
-    ok = "O pagamento foi de R$ 42,00 em 02/03/2025."
+    ok = "O pagamento foi de {F1.v1} em {F1.v2}."
     assert checar_camada_1(AfirmacaoGerada(texto=ok, fatos=[1]), base) == []
 
 
@@ -127,7 +146,7 @@ def test_data_sinal_e_unidade_fazem_parte_do_valor(texto: str) -> None:
 
 
 async def test_explicacao_aprovada_entra_antes_dos_fatos(settings: Settings) -> None:
-    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
     eventos = await rodar(_agente(settings, fake), requisicao())
 
     r = resultado(eventos)
@@ -206,7 +225,7 @@ async def test_prosa_abaixo_do_limiar_sai_e_o_score_e_dos_fatos(settings: Settin
     """Revisão do Lince (#73): limiar 0,95 e prosa de 0,9 não podem dar resposta de 0,9."""
     redis = RedisFalso()
     exigente = settings.model_copy(update={"agent_confidence_threshold": 0.95})
-    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
     ag = _agente(exigente, fake, cache=CacheRespostas(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
@@ -222,7 +241,7 @@ async def test_prosa_abaixo_do_limiar_sai_e_o_score_e_dos_fatos(settings: Settin
 
 async def test_acerto_de_cache_nao_repete_o_consumo(settings: Settings) -> None:
     """Revisão do Lince (#73): o hit não herda o `usage` da resposta original (ADR 0002 §7)."""
-    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
     ag = _agente(settings, fake, cache=CacheRespostas(RedisFalso(), ttl_s=60))
 
     primeira = resultado(await rodar(ag, requisicao(rid="r1")))
@@ -248,7 +267,9 @@ async def test_sem_credito_responde_com_os_fatos_e_grava_marcado(settings: Setti
     assert not r.abstained
     assert all(c.origem == "codigo" for c in r.claims)
     passo = next(p for p in r.verification if p.regra == "explicacao")
-    assert "serviço de IA indisponível" in (passo.detalhe or "")
+    # Texto fixo, sem o nome da classe do erro (#162): ele chega ao navegador.
+    assert passo.detalhe == "explicação omitida: serviço de IA indisponível"
+    assert "LLMQuotaError" not in json.dumps([p.model_dump() for p in r.verification])
     [gravado] = redis.dados.values()
     assert json.loads(gravado)["explicacao_omitida"] is True  # recalculada quando o LLM voltar
 
@@ -267,7 +288,7 @@ async def test_frase_reprovada_pelo_juiz_vai_para_o_cache(settings: Settings) ->
 
 
 async def test_sem_tempo_nem_chama_o_llm(settings: Settings) -> None:
-    fake = _fake("O imóvel aparece em 1 dossiê.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê.", [2])
 
     r = resultado(await rodar(_agente(settings, fake), requisicao(prazo_s=1.0)))
 
@@ -296,11 +317,12 @@ def test_esquemas_de_saida_aceitos_no_modo_estrito(modelo: type[Any]) -> None:
 
 @pytest.mark.parametrize(
     ("texto", "ok"),
-    [("O tipo Imóvel aparece em 5 itens.", False),  # caso do Lince: "em" não basta
-     ("O tipo Imóvel aparece em 6 dossiês.", False),
-     ("O tipo Imóvel tem 5 itens.", False),
-     ("O tipo Imóvel tem 6 itens em 5 dossiês.", True),
-     ("O tipo Imóvel aparece em 5 dossiês.", True)],
+    [("O tipo Imóvel aparece em {F1.v2} itens.", False),  # caso do Lince: "em" não basta
+     ("O tipo Imóvel aparece em {F1.v1} dossiês.", False),
+     ("O tipo Imóvel tem {F1.v2} itens.", False),
+     ("O tipo Imóvel tem 6 itens em 5 dossiês.", False),  # digitado: nunca
+     ("O tipo Imóvel tem {F1.v1} itens em {F1.v2} dossiês.", True),
+     ("O tipo Imóvel aparece em {F1.v2} dossiês.", True)],
 )  # fmt: skip
 def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
     """Revisão do Lince (#73, rodada 2): valor e grandeza em código, antes do juiz."""
@@ -310,7 +332,7 @@ def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
 
 async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Settings) -> None:
     redis = RedisFalso()
-    fake = _fake("O imóvel aparece em 1 lugar.", [2])  # juiz diria "sustentada"
+    fake = _fake("O imóvel aparece em {F2.v2} lugar.", [2])  # juiz diria "sustentada"
     ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
@@ -344,7 +366,9 @@ JUIZ_SUSTENTADA = {"vereditos": [{"indice": 0, "veredito": "sustentada"}]}
 
 def _gerada_ok() -> ExplicacaoGerada:
     return ExplicacaoGerada(
-        afirmacoes=[AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê, o CT-001.", fatos=[2])],
+        afirmacoes=[
+            AfirmacaoGerada(texto="O imóvel aparece em {F2.v2} dossiê, o CT-001.", fatos=[2])
+        ],
         abstencao=None,
     )
 
@@ -489,7 +513,7 @@ async def test_resposta_suspensa_no_gerando_nao_chama_depois_da_abertura(
 
 async def test_explicacao_llm_off_nunca_chama_o_gateway(settings: Settings) -> None:
     desligada = settings.model_copy(update={"explicacao_llm": "off"})
-    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
 
     r = resultado(await rodar(_agente(desligada, fake), requisicao()))
 
@@ -540,7 +564,7 @@ JUIZ_OK = {"vereditos": [{"indice": 0, "veredito": "sustentada"}]}
 async def test_retentativa_com_feedback_recupera_a_explicacao(settings: Settings) -> None:
     fake = FakeLLMGateway({
         "agente.explicacao": _sequencia(_gerada("O imóvel aparece em 3 dossiês.", [2]),
-                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+                                        _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])),
         "agente.juiz": JUIZ_OK,
     })  # fmt: skip
 
@@ -550,7 +574,7 @@ async def test_retentativa_com_feedback_recupera_a_explicacao(settings: Settings
     assert len(geracoes) == 2
     assert geracoes[0].variables["feedback"] == "(nenhum)"
     feedback = str(geracoes[1].variables["feedback"])
-    assert "número diferente" in feedback
+    assert "algarismo escrito pelo modelo" in feedback
     assert "3 dossiês" in feedback  # o texto reprovado volta só ao MODELO
     assert r.claims[0].origem == "llm"
     assert any("retentativa" in (p.detalhe or "") for p in r.verification)
@@ -572,7 +596,7 @@ async def test_retentativa_que_falha_de_novo_omite_a_explicacao(settings: Settin
 @pytest.mark.parametrize(
     "primeira",
     [ExplicacaoGerada(afirmacoes=[], abstencao="não dá"),  # o modelo se absteve
-     ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê.",
+     ExplicacaoGerada(afirmacoes=[AfirmacaoGerada(texto="O imóvel aparece em {F2.v2} dossiê.",
                                                   fatos=[2]),
                                   AfirmacaoGerada(texto="O imóvel aparece em 3 dossiês.",
                                                   fatos=[2])],
@@ -605,7 +629,7 @@ async def test_sem_retentativa_quando_falta_tempo(settings: Settings) -> None:
 async def test_frase_com_cpf_nao_volta_nem_ao_modelo(settings: Settings) -> None:
     fake = FakeLLMGateway({
         "agente.explicacao": _sequencia(_gerada("O titular 529.982.247-25 tem 1 item.", [2]),
-                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+                                        _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])),
         "agente.juiz": JUIZ_OK,
     })  # fmt: skip
 
@@ -620,7 +644,7 @@ async def test_frase_com_cpf_nao_volta_nem_ao_modelo(settings: Settings) -> None
 
 
 async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> None:
-    fake = _fake("O imóvel aparece em 1 dossiê, o CT-001.", [2])
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
 
     r = resultado(await rodar(_agente(settings, fake), requisicao()))
 
@@ -630,7 +654,9 @@ async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> Non
 def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
     fatos = [_fato(f"“Tipo {i}” (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
                    "Consulta:1", f"Dossie:SINT-CT-{i:03d}") for i in range(1, 301)]  # fmt: skip
-    frases = [AfirmacaoGerada(texto=f"O tipo {i} tem {i} itens.", fatos=[i]) for i in (1, 150, 300)]
+    frases = [
+        AfirmacaoGerada(texto=f"O tipo tem {{F{i}.v2}} itens.", fatos=[i]) for i in (1, 150, 300)
+    ]
 
     inicio = time.perf_counter()
     for _ in range(10):
@@ -659,7 +685,7 @@ async def test_dado_pessoal_nunca_volta_ao_modelo_no_feedback(
     settings: Settings, primeira: ExplicacaoGerada
 ) -> None:
     fake = FakeLLMGateway({
-        "agente.explicacao": _sequencia(primeira, _gerada("O imóvel aparece em 1 dossiê.", [2])),
+        "agente.explicacao": _sequencia(primeira, _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])),
         "agente.juiz": JUIZ_OK,
     })  # fmt: skip
 
@@ -676,7 +702,7 @@ async def test_dado_pessoal_nunca_volta_ao_modelo_no_feedback(
 async def test_sem_tempo_para_retentar_marca_e_a_proxima_recupera(settings: Settings) -> None:
     relogio = Relogio()
     respostas = [_gerada("O imóvel aparece em 3 dossiês.", [2]),
-                 _gerada("O imóvel aparece em 1 dossiê.", [2])]  # fmt: skip
+                 _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])]  # fmt: skip
 
     def explicacao(_: Any) -> ExplicacaoGerada:
         if len(respostas) == 2:
@@ -724,7 +750,7 @@ async def test_retentativa_e_juiz_nao_saem_depois_que_outra_resposta_abre_o_disj
     relogio = Relogio()
     avaliacoes: list[Any] = [LLMQuotaError("sem crédito"),  # B (A está segurada)
                              _gerada("O imóvel aparece em 3 dossiês.", [2]),  # A, reprovada
-                             _gerada("O imóvel aparece em 1 dossiê.", [2])]  # fmt: skip
+                             _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])]  # fmt: skip
 
     def explicacao(_: Any) -> Any:
         valor = avaliacoes.pop(0)
@@ -751,8 +777,8 @@ async def test_recupera_depois_que_o_primeiro_juiz_reprova(settings: Settings) -
     """Sugestão do Coruja (#94): o máximo são 4 chamadas (geração e juiz nas 2 tentativas)."""
     vereditos = ["parcial", "sustentada"]
     fake = FakeLLMGateway({
-        "agente.explicacao": _sequencia(_gerada("O imóvel aparece em 1 dossiê.", [2]),
-                                        _gerada("O imóvel aparece em 1 dossiê, o CT-001.", [2])),
+        "agente.explicacao": _sequencia(_gerada("O imóvel aparece em {F2.v2} dossiê.", [2]),
+                                        _gerada("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])),
         "agente.juiz": lambda _: {"vereditos": [{"indice": 0, "veredito": vereditos.pop(0)}]},
     })  # fmt: skip
 
@@ -776,7 +802,7 @@ async def test_telefone_sem_email_com_qualquer_pontuacao_nao_volta(
     """Revisão do Coruja (#94, rodada 2): conta os dígitos sem depender da pontuação."""
     fake = FakeLLMGateway({
         "agente.explicacao": _sequencia(_gerada(frase, [2]),
-                                        _gerada("O imóvel aparece em 1 dossiê.", [2])),
+                                        _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])),
         "agente.juiz": JUIZ_OK,
     })  # fmt: skip
 
@@ -813,3 +839,342 @@ def test_prefixo_de_contato_com_telefone_nunca_e_codigo_permitido(
 
     assert _tem_dado_pessoal(f"Ligue {prefixo}-{numero}: 3 itens.")
     assert _tem_dado_pessoal(f"O {prefixo} {numero} tem 3 itens.")
+
+
+# ------------------------------- muitos fatos, JSON cortado e marcadores (demo de 28/12, #19)
+
+
+async def test_json_cortado_nao_e_passageiro_vai_ao_cache_e_nao_abre_o_disjuntor(
+    settings: Settings,
+) -> None:
+    """Smoke do Farol (eval_run 9): a saída cortada no limite virava omissão passageira, e o
+    usuário esperava a cada vez. Agora a resposta só com os fatos vai ao cache sem marca."""
+    redis = RedisFalso()
+    relogio = Relogio()
+    fake = FakeLLMGateway({"agente.explicacao": LLMTruncatedError("resposta incompleta")})
+    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60), relogio=relogio)
+
+    r = resultado(await rodar(ag, _req(relogio, "r1")))
+    await ag.aguardar_segundo_plano()
+
+    assert all(c.origem == "codigo" for c in r.claims)
+    passo = next(p for p in r.verification if p.regra == "explicacao")
+    assert passo.detalhe == "explicação omitida: a explicação não coube no limite de tamanho"
+    [gravado] = redis.dados.values()
+    assert json.loads(gravado)["explicacao_omitida"] is False  # decisão: a espera não se repete
+    assert not ag._disjuntor.aberto()  # o provedor está no ar
+
+    de_novo = resultado(await rodar(ag, _req(relogio, "r2")))
+    assert de_novo.cache.hit
+    assert len(fake.calls) == 1  # não gera de novo
+
+
+def test_orcamento_de_tokens_proporcional_aos_fatos_com_teto() -> None:
+    from irpf_ai.agents.answer import explicacao as e
+
+    assert e.orcamento_tokens(2) == e.BASE_TOKENS + 2 * e.POR_FATO_TOKENS
+    assert e.orcamento_tokens(10) > e.orcamento_tokens(2)
+    assert e.orcamento_tokens(500) == e.TETO_TOKENS
+    assert e.modo(e.LIMITE_ITEM_A_ITEM) == e.MODO_POUCOS
+    assert e.modo(e.LIMITE_ITEM_A_ITEM + 1) == e.MODO_CONJUNTO
+
+
+async def test_geracao_leva_o_orcamento_o_esforco_e_os_marcadores(settings: Settings) -> None:
+    from irpf_ai.agents.answer import explicacao as e
+
+    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    [geracao] = fake.calls_for("agente.explicacao")
+    assert geracao.max_output_tokens == e.orcamento_tokens(2)
+    assert geracao.reasoning_effort == e.ESFORCO_GERACAO
+    fatos = str(geracao.variables["fatos"])
+    assert "{F2.v1} = 1; {F2.v2} = 1" in fatos  # os marcadores do fato, com o valor
+    assert geracao.variables["modo"] == e.MODO_POUCOS
+    # O número da tela é o do fato, inserido pelo código.
+    assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")
+    assert "{F2" not in r.answer
+
+
+def test_ate_quatro_frases_quando_os_fatos_sao_muitos() -> None:
+    from pydantic import ValidationError
+
+    frase = {"texto": "O conjunto tem tipos.", "fatos": [1]}
+    ExplicacaoGerada.model_validate({"afirmacoes": [frase] * 4, "abstencao": None})
+    with pytest.raises(ValidationError):
+        ExplicacaoGerada.model_validate({"afirmacoes": [frase] * 5, "abstencao": None})
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [("A seção tem {F1.v2} tipos de documento.", True),  # plural do fato, singular aqui: igual
+     ("A Seção {F1.v1} é a de identificação.", True),  # rótulo antes do número
+     ("Há {F1.v2} seções.", False),  # outra grandeza
+     ("São {F1.v2}.", False),  # verbo antes: não diz a grandeza
+     ("Ela tem {F1.v2}.", False)],
+)  # fmt: skip
+def test_grandeza_aceita_plural_e_rotulo_mas_nao_verbo(texto: str, ok: bool) -> None:
+    base = [_fato("Seção 1, “Identificação do contribuinte”: subsidiada por 2 tipos de documento.",
+                  "Consulta:1")]  # fmt: skip
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=[1]), base) == []) is ok
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [
+        # código e número de fatos diferentes no mesmo trecho, mesmo com parênteses: na dúvida,
+        # sai (decisão do Maestro no #197)
+        ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-001) e conta"
+         " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", False),
+        ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-001); e conta"
+         " ({F2.v1} itens em {F2.v2} dossiês: SINT-CT-005).", True),  # um fato por trecho
+        # o código de um fato dentro do parêntese do outro
+        ("Há imóvel ({F1.v1} itens em {F1.v2} dossiês: SINT-CT-005).", False),
+        ("Lucros acima de {F3.v1} no mês.", True),  # o marcador já leva "R$ 50 mil"
+        ("Lucros acima de {F3.v1} mil no mês.", False),  # grandeza colada ao marcador
+        ("Lucros acima de {F3.v1} milhões no mês.", False),
+        ("O SINT-CT-006 está em {F4.v1} lugar.", True),  # ordinal: o valor diz o que é
+        ("Lucros apurados até {F3.v2}.", True),  # ano como tempo
+        ("Lucros apurados até {F3.v2} entram.", False),  # palavra que o fato não traz: na dúvida
+    ],
+)  # fmt: skip
+def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
+    """Frases que o modelo escreveu em development (dados sintéticos), com as regras da v3."""
+    base = [
+        _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1"),
+        _fato("“Conta” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-005.", "Consulta:1"),
+        _fato("V14: lucros acima de R$ 50 mil no mês, apurados até 2025.", "Consulta:2"),
+        _fato("1º: SINT-CT-006, score ponderado 5,0000.", "Consulta:3"),
+    ]
+    fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base) == []) is ok
+
+
+@pytest.mark.parametrize(
+    ("texto", "ok"),
+    [
+        ("O SINT-CT-006 ocupa a {F1.v1} posição, com score ponderado de {F1.v2}.", True),
+        ("O SINT-CT-006 tem {F1.v2} pontos.", False),  # grandeza inventada
+        ("O SINT-CT-006 tem volume de {F2.v1}.", True),  # um só valor em R$ no fato
+        ("O imóvel tem {F3.v2} itens.", False),  # dois números no fato: grandeza em conflito
+        ("O imóvel aparece em {F3.v2}.", False),  # dois números, sem grandeza: ambíguo
+    ],
+)  # fmt: skip
+def test_grandeza_sem_palavra_vizinha_so_quando_nao_ha_com_o_que_trocar(
+    texto: str, ok: bool
+) -> None:
+    base = [_fato("1º: SINT-CT-006, com score ponderado igual a 5,0000.", "Consulta:1"),
+            _fato("1º: SINT-CT-006, com R$ 11.215.400,00.", "Consulta:2"),
+            _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:3")]  # fmt: skip
+    fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
+    assert (checar_camada_1(AfirmacaoGerada(texto=texto, fatos=fatos), base) == []) is ok
+
+
+# ----------------------------------------- marcador tipado (rodada 1 do Coruja no #197, Maestro)
+
+FATOS_DEMO = [
+    _fato("A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.", "Consulta:1"),
+    _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001 e SINT-CT-003.", "Consulta:1"),
+    _fato("“Conta” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-005.", "Consulta:1"),
+]
+FATOS_V14 = [
+    _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem retenção nem ata”:"
+          " ata que aprove lucros apurados até 2025.", "Consulta:1"),
+    _fato("V15 (completude): rendimentos totais acima de R$ 600 mil no ano.", "Consulta:1"),
+]  # fmt: skip
+FATOS_RANKING = [
+    _fato("1º: SINT-CT-006, com 8 ativos e passivos.", "Consulta:1"),
+    _fato("2º: SINT-CT-002, com 4 ativos e passivos.", "Consulta:1"),
+]
+
+
+def _conferida(texto: str, fatos: list[ClaimOut]) -> Any:
+    from irpf_ai.agents.answer.explicacao import conferir_frase
+
+    apontados = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)}) or [1]
+    return conferir_frase(AfirmacaoGerada(texto=texto, fatos=apontados), fatos)
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "final"),
+    [
+        ("A V14 considera lucros acima de {F1.v1} no mês.", FATOS_V14,
+         "A V14 considera lucros acima de R$ 50 mil no mês."),
+        ("A V15 olha rendimentos acima de {F2.v1} no ano.", FATOS_V14,
+         "A V15 olha rendimentos acima de R$ 600 mil no ano."),
+        ("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14,
+         "A V14 vale para lucros apurados até 2025."),
+        ("O TI-IMOVEL tem {F2.v1} itens.", FATOS_DEMO, "O TI-IMOVEL tem 6 itens."),
+        ("{F2.v1} itens (TI-IMOVEL).", FATOS_DEMO, "6 itens (TI-IMOVEL)."),  # código no parêntese
+    ],
+)  # fmt: skip
+def test_marcador_tipado_aceita_o_uso_do_tipo(
+    texto: str, fatos: list[ClaimOut], final: str
+) -> None:
+    c = _conferida(texto, fatos)
+    assert (c.problemas, c.texto) == ((), final)  # o valor completo, uma única vez
+
+
+@pytest.mark.parametrize(
+    ("texto", "fatos", "problema"),
+    [
+        # 1. o multiplicador é do valor: repetido ou trocado, sai
+        ("A V14 considera lucros acima de {F1.v1} mil no mês.", FATOS_V14, "grandeza ou unidade"),
+        ("A V15 olha rendimentos acima de {F2.v1} milhões.", FATOS_V14, "grandeza ou unidade"),
+        ("A V15 olha rendimentos acima de R$ {F2.v1}.", FATOS_V14, "grandeza ou unidade"),
+        ("Foram {F2.v1}% dos itens.", FATOS_DEMO, "grandeza ou unidade"),
+        ("Foram {F2.v1} reais.", FATOS_DEMO, "grandeza ou unidade"),
+        # 2. ano nunca como quantidade
+        ("A V14 envolve {F1.v2} dossiês.", FATOS_V14, "contexto do fato"),
+        ("Há {F2.v1} {F1.v2} lucros.", FATOS_V14, "contexto do fato"),
+        # 3. código e valor de fatos diferentes no mesmo trecho, inclusive com parênteses
+        ("TI-IMOVEL ({F3.v1} itens) e TI-CONTA-APLICACAO ({F2.v1} itens).", FATOS_DEMO,
+         "único fato"),
+        ("TI-IMOVEL ({F2.v1} itens) e TI-CONTA-APLICACAO ({F3.v1} itens).", FATOS_DEMO,
+         "único fato"),  # a ordem certa também sai: na dúvida, descarta
+        ("SINT-CT-006 ({F2.v2}) e SINT-CT-002 ({F1.v2}).", FATOS_RANKING, "único fato"),
+        ("{F3.v1} itens (TI-IMOVEL).", FATOS_DEMO, "código fora"),  # formato inverso, trocado
+    ],
+)  # fmt: skip
+def test_marcador_tipado_reprova_o_uso_fora_do_tipo(
+    texto: str, fatos: list[ClaimOut], problema: str
+) -> None:
+    c = _conferida(texto, fatos)
+    assert any(problema in p for p in c.problemas), c.problemas
+
+
+def test_gerativo_todo_valor_que_sai_e_o_do_fato_com_a_grandeza_do_fato() -> None:
+    """Para cada marcador dos fatos e cada vizinhança (unidade, multiplicador, grandeza certa,
+    errada ou nenhuma): ou a frase sai, ou cada número do texto final é um valor do próprio fato,
+    do mesmo tipo e com o multiplicador do fato, e nada de unidade foi colado ao marcador."""
+    import itertools
+
+    from irpf_ai.agents.answer.explicacao import tokens, valores_do_fato
+
+    fatos = [*FATOS_DEMO, *FATOS_V14, *FATOS_RANKING]
+    antes = ["", "R$ ", "-", "acima de ", "em ", "até ", "Seção "]
+    depois = ["", " mil", " milhões", "%", " reais", " itens", " dossiês", " lucros", " no mês",
+              " ativos e passivos", "º"]  # fmt: skip
+    aceitas = 0
+    for n, fato in enumerate(fatos, start=1):
+        do_fato = tokens(fato.texto)[0]
+        for v, (a, d) in itertools.product(range(1, len(valores_do_fato(fato.texto)) + 1),
+                                           itertools.product(antes, depois)):  # fmt: skip
+            c = _conferida(f"Texto {a}{{F{n}.v{v}}}{d} conferido.", fatos)
+            if c.problemas:
+                continue
+            aceitas += 1
+            assert d.strip() not in {"mil", "milhões", "%", "reais", "º"}, c.texto
+            assert a.strip() not in {"R$", "-"}, c.texto
+            for t in tokens(c.texto)[0]:
+                if t.tipo != "codigo":
+                    assert any(t.tipo == u.tipo and t.valor == u.valor for u in do_fato), c.texto
+    assert aceitas > 0  # o teste também exercita o caminho que aceita
+
+
+def test_corte_nao_zera_a_sequencia_de_falhas_do_disjuntor(settings: Settings) -> None:
+    """Coruja (#197, 4): 503, 503, corte, 503 abre com o limiar 3."""
+    from irpf_ai.llm import LLMUnavailableError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = Relogio()
+    d = Disjuntor(falhas_para_abrir=3, pausa_s=60, relogio=relogio)
+    for erro in (LLMUnavailableError, LLMUnavailableError, LLMTruncatedError, LLMUnavailableError):
+        bilhete = d.permitir()
+        assert bilhete is not None
+        d.concluir(bilhete, chamou=True, erro=erro)
+    assert d.aberto()
+
+
+async def test_corte_informa_o_erro_sem_marcar_passageira(settings: Settings) -> None:
+    from irpf_ai.agents.answer.explicacao import explicar
+
+    fake = FakeLLMGateway({"agente.explicacao": LLMTruncatedError("resposta incompleta")})
+    r = await explicar(fake, pergunta="p", fatos=[_fato(FATO_IMOVEL, "Consulta:1")],
+                       restante_s=lambda: 10.0, limiar=0.7)  # fmt: skip
+    assert (r.erro, r.transitoria, r.claims) == (LLMTruncatedError, False, [])
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["Na V14, o número de dossiês é {F1.v2}.", "Dossiês: {F1.v2}.", "Seção {F1.v2}."],
+)
+def test_ano_com_rotulo_antes_nao_vira_quantidade(texto: str) -> None:
+    """Coruja (#197, rodada 2): sem pista temporal logo antes, o marcador de ano sai."""
+    c = _conferida(texto, FATOS_V14)
+    assert any("contexto do fato" in p for p in c.problemas), (c.texto, c.problemas)
+    assert _conferida("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14).problemas == ()
+
+
+def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_ano() -> None:
+    """Lista POSITIVA (Maestro no #197): para cada rótulo, o ano passa só depois das pistas
+    temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
+    from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS, ROTULOS_DE_ANO
+
+    pistas = {"em": "em", "de": "de", "no": "no", "do": "do", "ano": "ano",
+              "ano-calendário": "calendario", "exercício": "exercicio", "até": "ate",
+              "desde": "desde", "entre": "entre", "a partir de": "de"}  # fmt: skip
+    outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
+    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
+    for rotulo, normal in pistas.items():
+        assert normal in PISTAS_TEMPORAIS
+        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
+    for rotulo in outros:
+        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
+    quantidade = [_fato("“Imóvel” (TI-IMOVEL): 6 itens.", "Consulta:1")]
+    for rotulo in ("ano", "exercício", "ano-calendário"):
+        assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
+        assert _conferida(f"Imóvel no {rotulo} {{F1.v1}} itens.", quantidade).problemas, rotulo
+
+
+# ------------------------------- conectivo da 1ª frase que ficou (smoke do Farol, eval_run 43)
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("Também há verificações de consistência.", "Há verificações de consistência."),
+        ("Além disso, há {x} itens.", "Há {x} itens."),
+        ("ainda há verificações.", "Há verificações."),
+        # locuções em que "ainda" muda o sentido: ficam (revisão do Coruja no #211)
+        ("Ainda que o imóvel apareça, falta a escritura.",
+         "Ainda que o imóvel apareça, falta a escritura."),
+        ("Ainda assim, o imóvel aparece.", "Ainda assim, o imóvel aparece."),
+        ("Ainda mais itens aparecem.", "Ainda mais itens aparecem."),
+        ("Ainda não há escritura.", "Ainda não há escritura."),
+        ("Da mesma forma, o imóvel aparece.", "O imóvel aparece."),
+        ("Por outro lado, o CT-001 aparece.", "O CT-001 aparece."),
+        ("Há também verificações.", "Há também verificações."),  # só no começo
+        ("Também", "Também"),  # sem resto: fica
+    ],
+)  # fmt: skip
+def test_sem_conectivo_inicial(texto: str, esperado: str) -> None:
+    from irpf_ai.agents.answer.explicacao import sem_conectivo_inicial
+
+    assert sem_conectivo_inicial(texto) == esperado
+
+
+async def test_resumo_nao_comeca_por_tambem_quando_a_primeira_frase_cai(
+    settings: Settings,
+) -> None:
+    """A 1ª frase gerada é reprovada (algarismo digitado) e a 2ª fica: o resumo começa por
+    ela sem o "Também", com a maiúscula; a 2ª frase que ficar mantém o conectivo."""
+    gerada = ExplicacaoGerada(
+        afirmacoes=[
+            AfirmacaoGerada(texto="O imóvel aparece em 1 dossiê.", fatos=[2]),
+            AfirmacaoGerada(texto="Também, o imóvel aparece em {F2.v2} dossiê, o CT-001.",
+                            fatos=[2]),
+            AfirmacaoGerada(texto="Além disso, o imóvel tem {F2.v1} item.", fatos=[2]),
+        ],
+        abstencao=None,
+    )  # fmt: skip
+    fake = FakeLLMGateway({
+        "agente.explicacao": gerada,
+        "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "sustentada"},
+                                      {"indice": 1, "veredito": "sustentada"}]},
+    })  # fmt: skip
+    r = resultado(await rodar(_agente(settings, fake), requisicao()))
+
+    prosa = [c.texto for c in r.claims if c.origem == "llm"]
+    assert prosa == ["O imóvel aparece em 1 dossiê, o CT-001.", "Além disso, o imóvel tem 1 item."]
+    assert r.answer.startswith("**Resumo:** O imóvel aparece em 1 dossiê, o CT-001.")

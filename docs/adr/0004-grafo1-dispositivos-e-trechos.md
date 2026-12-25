@@ -42,6 +42,22 @@ lado de outras (seed do #9, sintéticos do #11), no mesmo banco.
    e uma guarda aborta a transação se faltarem. A carga usa `SET +=`, para recarregar sem
    apagar o `embedding` que a parte 2 grava.
 
+## Embeddings (parte 2, 2026-12-23)
+
+- **Alvos:** os três índices vetoriais da migração (cosseno, `OPENAI_EMBEDDING_DIMENSIONS`).
+  - `Trecho`: o `texto`.
+  - `TipoDocumento` e `TipoItem`: `nome. descricao`, a rota de classificação por similaridade.
+  - Em development: 1.433 trechos (1,3 milhão de caracteres, uns 325 mil tokens), 31 tipos de documento e 8 tipos de item.
+- **PII:** o texto é pseudonimizado antes de ir ao provedor, e a etapa aborta se sobrar CPF em claro. O vetor e o hash são do texto enviado.
+- **Idempotência:** `embedding_hash` é o sha256 de modelo, dimensões e texto.
+  - Texto igual não chama o gateway; texto, modelo ou dimensão diferentes geram vetor novo.
+  - Trocar de modelo revetoriza tudo.
+- **Gravação:** tudo é vetorizado antes do primeiro lote, para nada parcial ser gravado se a dimensão vier errada.
+  - Os lotes usam `db.create.setNodeVectorProperty`, com guarda de existência.
+  - A `versao_carga` e a `carga` dos nós não mudam (são da carga do Grafo 1).
+  - O controle é `embeddings`.
+- **Rota vetorial:** o teste usa `db.index.vector.queryNodes` com a pergunta pseudonimizada. O relatório traz ids, fonte e score, nunca o texto.
+
 ## Consequências
 
 - `base_da_verificacao` continua vazia até existir `FUNDAMENTA` (estruturação por LLM, #9

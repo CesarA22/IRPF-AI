@@ -69,6 +69,10 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
   - `neo4j_severidade` e `neo4j_classificacao`;
   - `neo4j_linha`, `neo4j_coluna` e `neo4j_offset`.
 
+  Os de nome inexistente (01N50, 01N51 e 01N52) saem em DEBUG: as consultas leem de propósito o
+  que pode ainda não existir num ambiente (ex.: o `Apontamento` antes da primeira rodada do
+  Verificador), e cada leitura gerava um aviso. Os demais seguem no nível do servidor.
+
   O texto da consulta, os parâmetros e o `str()`/`repr()` do objeto nunca saem. Se o driver
   mudar o objeto, o evento sai sem campos. Só esse logger ganha os campos; nos demais, objeto
   desconhecido continua virando o rótulo do tipo.
@@ -80,6 +84,24 @@ Regras curtas e o que o código já garante. Detalhes de implementação ficam e
 
 - Erro no formato `{"error": {code, message, request_id, details}}`, sem stack trace.
 - 422 não devolve o valor enviado (`input`), que pode conter CPF.
+
+## Link público (retrato da conversa)
+
+O retrato público de uma conversa (`api/publico.py`, ADR 0013) só mostra o título, as perguntas resumidas, as respostas e as citações. Não leva custo, Cypher, verificação nem id interno, e passa por estas máscaras:
+- **Ids pessoais** (pseudônimo de CPF, `PessoaFisica:<hex>`) viram apelido (`[pessoa-1]`) ou `[CPF]`. Documento, e-mail e telefone viram marcador.
+- **Nome:** toda palavra igual a uma parte de nome ecoada das perguntas da conversa vira `[nome]`, mesmo que seja palavra comum.
+  - A comparação ignora caixa, acento e as variantes de apóstrofo, hífen e espaço.
+  - A palavra composta com uma parte assim sai inteira.
+  - Os códigos do domínio (lista exata do seed) nunca são mascarados.
+  - A palavra com forma de nome (maiúscula depois de pista de pessoa, sequência de maiúsculas) também sai.
+- **Leitura:** o retrato é congelado na criação, mas o `GET /v1/compartilhados/{token}` aplica a máscara **vigente** ao retrato gravado.
+  - A leitura só substitui por marcadores, nunca regenera conteúdo.
+  - As perguntas da conversa servem só de fonte de ecos, inclusive as que ficaram fora do retrato.
+  - O gravado não muda.
+- **Números** (#193):
+  - Toda sequência máxima de 11+ algarismos, com até 3 caracteres que não sejam letra nem vírgula entre um e o seguinte, é mascarada: `[CPF]` (11), `[CNPJ]` (14), `[número]` (12+).
+  - No markdown da resposta, a regra vale por bloco visível, e o bloco proibido vira texto plano mascarado.
+- Vale só no link público: o chat privado mostra o texto como é.
 
 ## Segredos
 

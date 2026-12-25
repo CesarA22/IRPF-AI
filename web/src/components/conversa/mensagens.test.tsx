@@ -25,7 +25,48 @@ const pergunta = (extras: Partial<MensagemUsuario> = {}): MensagemUsuario => ({
   ...extras,
 });
 
+/** O que a API guarda no lugar de um CPF, e que não é para a pessoa ler. */
+const TOKEN = `<cpf:${"ab12".repeat(16)}>`;
+
 describe("Resposta", () => {
+  it("mostra [CPF] no lugar do pseudônimo, na afirmação, na tabela e na abstenção", () => {
+    const mensagem = respostaDe(ID_DEMO);
+    const [afirmacao] = mensagem.afirmacoes;
+    const [tabela] = mensagem.tabelas;
+    const colunas = [tabela!.colunas[0]!, `Itens de ${TOKEN}`, ...tabela!.colunas.slice(2)];
+    const linha = [`Titular ${TOKEN}`, ...tabela!.linhas[0]!.slice(1)];
+    const [citacao, ...outras] = mensagem.citacoes;
+    const { container } = renderizar(
+      <>
+        <Resposta
+          mensagem={{
+            ...mensagem,
+            afirmacoes: [{ ...afirmacao!, texto: `O titular ${TOKEN} tem 2 itens.` }],
+            citacoes: [{ ...citacao!, props: { ferramenta: `itens de ${TOKEN}` } }, ...outras],
+            tabelas: [{ ...tabela!, titulo: `Itens de ${TOKEN}`, colunas, linhas: [linha] }],
+          }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+        <Resposta
+          mensagem={{ ...respostaDe(ID_ABSTENCAO), conteudo: `Não há dados de ${TOKEN}.` }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+      </>,
+    );
+    expect(screen.getByText("O titular [CPF] tem 2 itens.")).toBeInTheDocument();
+    expect(screen.getAllByText("Titular [CPF]")).not.toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Itens de [CPF]" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Itens de [CPF]" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Fonte 1: Consulta ao grafo, itens de [CPF]" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Não há dados de [CPF].")).toBeInTheDocument();
+    // Nem no texto nem em atributo (rótulo da tabela, dos marcadores e do botão das fontes da linha).
+    expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
+  });
+
   it("numera as fontes de cada afirmação e abre a fonte clicada", async () => {
     const aoAbrirFontes = vi.fn();
     renderizar(<Resposta mensagem={respostaDe(ID_DEMO)} refEmFoco={null} aoAbrirFontes={aoAbrirFontes} />);
@@ -33,7 +74,7 @@ describe("Resposta", () => {
     const imovel = screen.getByText(/“Imóvel”/).closest("li")!;
     const marcadores = within(imovel).getAllByRole("button");
     expect(marcadores.map((m) => m.textContent)).toEqual(["1", "3", "6", "+2"]);
-    expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item TI-IMOVEL");
+    expect(marcadores[1]).toHaveAccessibleName("Fonte 3: Tipo de item, Imóvel");
 
     await userEvent.click(marcadores[1]!);
     expect(aoAbrirFontes).toHaveBeenLastCalledWith("TipoItem:TI-IMOVEL");
@@ -123,26 +164,33 @@ describe("MensagemDoUsuario", () => {
   it("mostra a pergunta sem aviso quando houve resposta", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta()} />);
     expect(screen.getByText("Quais pendências tem o dossiê CT-001?")).toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(/interrompida|Não foi possível|indisponível/)).not.toBeInTheDocument();
+  });
+
+  it("mostra [CPF] no lugar do pseudônimo que a API guardou", () => {
+    renderizar(<MensagemDoUsuario mensagem={pergunta({ conteudo: `Pendências do CPF ${TOKEN}?` })} />);
+    expect(screen.getByText("Pendências do CPF [CPF]?")).toBeInTheDocument();
   });
 
   it("explica o erro llm_indisponivel em linguagem clara", () => {
     renderizar(
       <MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "llm_indisponivel" })} />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.",
-    );
+    expect(
+      screen.getByText(
+        "O serviço de IA está indisponível no momento. A pergunta ficou guardada: tente de novo mais tarde.",
+      ),
+    ).toHaveClass("text-danger");
   });
 
   it("usa a mensagem genérica para código desconhecido, sem mostrar o código", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "erro", erro_codigo: "erro_interno" })} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Não foi possível responder a esta pergunta.");
-    expect(screen.getByRole("status")).not.toHaveTextContent("erro_interno");
+    expect(screen.getByText(/^Não foi possível responder a esta pergunta\./)).toBeInTheDocument();
+    expect(screen.queryByText(/erro_interno/)).not.toBeInTheDocument();
   });
 
   it("avisa quando a resposta foi interrompida", () => {
     renderizar(<MensagemDoUsuario mensagem={pergunta({ estado: "interrompida" })} />);
-    expect(screen.getByRole("status")).toHaveTextContent("A resposta foi interrompida antes de terminar.");
+    expect(screen.getByText("A resposta foi interrompida antes de terminar.")).toBeInTheDocument();
   });
 });

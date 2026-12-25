@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from neo4j import Driver, GraphDatabase
+from neo4j import AsyncGraphDatabase, Driver, GraphDatabase
 from pydantic import SecretStr
 
+from irpf_ai.checks.verificador.regras.v11 import V11
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_texto
+from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.documentos import INTEGRAR
 from irpf_ai.pipelines import ecac_sinteticos as ecac
 from irpf_ai.pipelines.carga_remota import ColisaoError, executar
@@ -26,6 +29,7 @@ pytestmark = pytest.mark.integration
 
 CHAVE = SecretStr("chave-de-teste-ecac-integracao-" + "s" * 32)
 SPEC, CASOS = carregar_spec(SPEC_PADRAO), ecac.carregar_ecac()
+GABARITO_11 = yaml.safe_load(Path("data/seed/sinteticos/gabarito.yaml").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -72,6 +76,15 @@ def test_gabarito_do_ecac_existe_no_grafo_e_a_carga_e_idempotente(
     g = yaml.safe_load(ecac.GABARITO_ECAC.read_text(encoding="utf-8"))
     for caso in g["casos"]:
         alvo, documento = caso["alvo"].split(":", 1)[1], caso["documento"].split(":", 1)[1]
+        if "/fato/" in alvo:  # fonte ausente do relatório: o alvo é o recebido do #11
+            registros, _, _ = driver.execute_query(
+                "MATCH (d:Dossie {id: $dossie})-[:CONTEM]->(f:FatoFiscal {id: $alvo}) "
+                "WHERE f.fonte_dado IS NULL MATCH (doc:Documento {hash: $doc})-[:INTEGRA]->(d) "
+                "RETURN count(f) AS n",
+                {"dossie": caso["dossie"], "alvo": alvo, "doc": documento},
+            )
+            assert registros[0]["n"] == 1, caso
+            continue
         registros, _, _ = driver.execute_query(
             "MATCH (d:Dossie {id: $dossie})-[:CONTEM]->(f:FatoFiscal {id: $alvo, fonte_dado: 'ecac'})"
             "-[:EXTRAIDO_DE]->(doc:Documento {hash: $doc})-[:INTEGRA]->(d) RETURN count(f) AS n",
@@ -167,3 +180,35 @@ def test_troca_de_pdf_preserva_ingestao_evidencia_e_vinculo_externo(
     for p in novos:  # de novo: nada duplica
         _executar(conn, p)
     assert _retrato(driver) == uma_vez
+
+
+async def test_v11_segue_nas_divergencias_do_gabarito_com_o_ecac_e_o_beneficiario(
+    conn: Neo4jConn, driver: Driver
+) -> None:
+    """Com as consultas do e-CAC pelo Extrator, que agora liga cada fato ao beneficiário
+    conferido (#132), a V11 continua exatamente nas divergências do gabarito do #11."""
+    _carregar(conn)
+    gabarito = GABARITO_11
+    esperadas = {(d["dossie"], d["alvo"]) for d in gabarito["divergencias"]
+                 if d["verificacao"] == "V11"}  # fmt: skip
+    (r,) = driver.execute_query(
+        "MATCH (:FatoFiscal {fonte_dado: 'ecac'})-[b:BENEFICIARIO {carga: 'extrator'}]->"
+        "(:PessoaFisica) RETURN count(b) AS n"
+    )[0]
+    assert r["n"] > 0  # os fatos do e-CAC ficaram ligados ao beneficiário
+    leitor = GraphClient(
+        AsyncGraphDatabase.driver(conn.uri, auth=(conn.username, conn.password)),
+        database="neo4j",
+        query_timeout_s=10,
+    )
+    try:
+        achados = {
+            (d["dossie"], a.alvo)
+            for d in gabarito["dossies"]
+            for a in await V11().avaliar(leitor, d["dossie"])
+        }
+    finally:
+        await leitor.close()
+
+    assert achados == esperadas
+    assert len(esperadas) == 2

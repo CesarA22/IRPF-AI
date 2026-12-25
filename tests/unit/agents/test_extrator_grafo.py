@@ -242,3 +242,55 @@ def test_consultas_do_ecac_viram_fatos_esperados_por_linha() -> None:
     periodo = g["periodo_apuracao:01"]
     assert linha["periodo"] == f"{periodo.year:04d}-{periodo.month:02d}"  # type: ignore[union-attr]
     assert len(m.nos) == len([k for k in g if k.startswith("valor_total:")])
+
+
+# ------------------------------------------- beneficiário do fato (#132, V01 e V08)
+
+
+@pytest.mark.parametrize(
+    "tipo", ["TD-INFORME-RENDIMENTOS-PJ", "TD-INFORME-FINANCEIRO", "TD-RELATORIO-FONTES-PAGADORAS"]
+)
+def test_fato_fica_ligado_ao_beneficiario_conferido_nos_membros(tipo: str) -> None:
+    doc = _primeiro(tipo)
+    ext = _extrair(doc)
+    assert ext.status == "ok", ext.motivos
+
+    m = mapear(ext, documento=HASH, membros=_membros(doc))
+
+    fatos = [str(n.chave) for n in m.nos if n.label == "FatoFiscal"]
+    assert fatos
+    pseudonimo = pseudonimizar_cpf(doc.cpfs["beneficiario"], CHAVE)
+    assert m.beneficiarios == [{"fato": f, "pseudonimo": pseudonimo} for f in fatos]
+
+
+def test_beneficiario_fora_dos_membros_ou_darf_nao_ligam() -> None:
+    informe = _primeiro("TD-INFORME-RENDIMENTOS-PJ")
+    outro = Membros("SINT-CT-900", 2025, True, frozenset({"f" * 64}))
+    darf = _primeiro("TD-DARF")
+
+    assert mapear(_extrair(informe), documento=HASH, membros=outro).beneficiarios == []
+    assert mapear(_extrair(darf), documento=HASH, membros=_membros(darf)).beneficiarios == []
+
+
+def test_beneficiario_entra_na_versao_e_o_plano_liga_so_membro_do_dossie() -> None:
+    doc = _primeiro("TD-INFORME-RENDIMENTOS-PJ")
+    ext = _extrair(doc)
+    com = mapear(ext, documento=HASH, membros=_membros(doc))
+    membros = _membros(doc)
+    sem = mapear(ext, documento=HASH, membros=Membros(
+        membros.dossie, membros.ano_calendario, membros.sintetico,
+        membros.pseudonimos | {"e" * 64},
+    ))  # fmt: skip
+    assert com.versao_carga == sem.versao_carga  # mesmo beneficiário: mesma versão
+    sem_ligacao = mapear(ext, documento=HASH, membros=Membros(
+        membros.dossie, membros.ano_calendario, membros.sintetico, frozenset({"e" * 64}),
+    ))  # fmt: skip
+    assert sem_ligacao.beneficiarios == []
+    assert sem_ligacao.versao_carga != com.versao_carga  # o vínculo entra na versão
+
+    plano = plano_extracao(com, "test")
+    [cmd] = [c for c in plano["comandos"] if "BENEFICIARIO" in c["cypher"]]
+    assert "TITULAR_DE|DEPENDENTE_EM" in cmd["cypher"]
+    assert "coalesce(x.carga, '') <> $dono" in cmd["cypher"]
+    assert (cmd["params"]["dossie"], cmd["params"]["dono"]) == (com.dossie, DONO)
+    assert cmd["params"]["linhas"] == com.beneficiarios

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tipoDaColuna } from "./tabela-de-dados";
+import { tipoDaColuna } from "./celula";
 
 describe("tipoDaColuna", () => {
   it.each([
@@ -8,7 +8,7 @@ describe("tipoDaColuna", () => {
     [["35 %", "7%"], "numero"],
     [["14", "—"], "numero"],
     [["TI-IMOVEL", "TI-CONTA-APLICACAO"], "codigo"],
-    [["CT-001", "V-012"], "codigo"],
+    [["CT-001", "V03"], "codigo"],
     [["aprovado", "proposto"], "status"],
     [["ativo", "passivo"], "texto"],
     [["CT-001 e CT-003", "—"], "texto"],

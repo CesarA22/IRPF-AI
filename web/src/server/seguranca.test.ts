@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { CABECALHOS_FIXOS, gerarNonce, POLITICA_DA_API, politicaDeConteudo } from "./seguranca";
+import {
+  CABECALHOS_DO_LINK_PUBLICO,
+  CABECALHOS_FIXOS,
+  gerarNonce,
+  POLITICA_DA_API,
+  politicaDeConteudo,
+} from "./seguranca";
 
 const diretivas = (politica: string) =>
   Object.fromEntries(
@@ -68,6 +74,10 @@ describe("cabeçalhos fixos", () => {
     expect(fixos["referrer-policy"]).toBe("strict-origin-when-cross-origin");
   });
 
+  it("nenhuma resposta é para buscador: nem página, nem repasse da API, nem arquivo", () => {
+    expect(fixos["x-robots-tag"]).toBe("noindex, nofollow");
+  });
+
   it("HSTS vale por dois anos e não alcança subdomínios, que podem não ser nossos", () => {
     expect(fixos["strict-transport-security"]).toBe("max-age=63072000");
   });
@@ -81,5 +91,19 @@ describe("cabeçalhos fixos", () => {
 
   it("resposta da API pelo repasse não carrega nada nem entra em frame", () => {
     expect(POLITICA_DA_API).toBe("default-src 'none'; frame-ancestors 'none'");
+  });
+});
+
+describe("cabeçalhos do link público", () => {
+  const doLink = Object.fromEntries(
+    CABECALHOS_DO_LINK_PUBLICO.map(({ key, value }) => [key.toLowerCase(), value]),
+  );
+
+  it("o endereço tem o token: a página não passa a origem a nenhum outro lugar", () => {
+    expect(doLink["referrer-policy"]).toBe("no-referrer");
+  });
+
+  it("nada guarda a página: o link revogado para de abrir na hora", () => {
+    expect(doLink["cache-control"]).toBe("no-store");
   });
 });

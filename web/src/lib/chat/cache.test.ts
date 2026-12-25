@@ -1,10 +1,17 @@
-import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import {
+  InfiniteQueryObserver,
+  notifyManager,
+  QueryClient,
+  QueryObserver,
+  type InfiniteData,
+} from "@tanstack/react-query";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
 import {
+  aplicarEdicao,
   aplicarTitulo,
-  gravarLeitura,
+  conferirComALista,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -256,6 +263,33 @@ describe("restaurarListas com a lista paginada de verdade", () => {
       await pausa(30);
       expect(ids(lista.cliente)).toEqual(esperado);
       expect(lista.observador.getCurrentResult().data?.pageParams).toEqual([null, "1"]);
+    } finally {
+      lista.largar();
+    }
+  });
+
+  it("a conversa que ganhou nome com a página em voo: a ordem de antes volta com o nome novo", async () => {
+    const lista = listaObservada();
+    try {
+      await vi.waitFor(() => expect(ids(lista.cliente)).toEqual([["a", "b"]]));
+      const foto = await subirNaLista(lista.cliente, "b", AGORA);
+      lista.leituras.segurar = true;
+      const pagina = lista.observador.fetchNextPage();
+      await lista.emVoo();
+      restaurarListas(lista.cliente, foto);
+      aplicarEdicao(lista.cliente, resumo("b", { titulo: "Nome novo", titulo_origem: "manual" }));
+
+      // Só a página é solta. A releitura, que vem depois dela, espera.
+      lista.leituras.presas.splice(0).forEach((soltar) => soltar());
+      await pagina;
+      await lista.emVoo();
+      expect(ids(lista.cliente)).toEqual([
+        ["a", "b"],
+        ["c", "d"],
+      ]);
+      expect(lista.cliente.getQueryData<Listas>(chaves.lista(false))?.pages[0]?.itens[1]).toEqual(
+        resumo("b", { titulo: "Nome novo", titulo_origem: "manual" }),
+      );
     } finally {
       lista.largar();
     }
@@ -551,7 +585,263 @@ describe("aplicarTitulo", () => {
   });
 });
 
+describe("aplicarEdicao", () => {
+  const EDITADA = resumo("a", { titulo: "Nome da pessoa", titulo_origem: "manual" });
+  const nomes = (cliente: QueryClient, arquivadas = false) =>
+    cliente
+      .getQueryData<Listas>(chaves.lista(arquivadas))
+      ?.pages.flatMap((p) => p.itens.map((c) => `${c.titulo} (${c.titulo_origem})`));
+
+  it("leva o nome confirmado à lista e à conversa, e mais nada muda", () => {
+    const antes = paginas([resumo("b")], [resumo("a", { compartilhada: true })]);
+    const cliente = clienteCom(antes, paginas([resumo("x", { arquivada: true })]));
+    const aberta = { ...resumo("a"), mensagens: [], compartilhamento: null };
+    cliente.setQueryData(chaves.conversa("a"), aberta);
+    aplicarEdicao(cliente, EDITADA);
+    expect(nomes(cliente)).toEqual(["Conversa b (automatico)", "Nome da pessoa (manual)"]);
+    expect(nomes(cliente, true)).toEqual(["Conversa x (automatico)"]);
+    expect(cliente.getQueryData<Listas>(chaves.lista(false))?.pages[1]?.itens[0]).toEqual({
+      ...EDITADA,
+      compartilhada: true,
+    });
+    expect(cliente.getQueryData(chaves.conversa("a"))).toEqual({
+      ...aberta,
+      titulo: "Nome da pessoa",
+      titulo_origem: "manual",
+    });
+  });
+
+  it("o título automático que chega depois não toma o lugar do nome", () => {
+    const cliente = clienteCom(paginas([resumo("a", { titulo_origem: "provisorio" })]));
+    aplicarEdicao(cliente, EDITADA);
+    aplicarTitulo(cliente, "a", "Título do modelo", false);
+    expect(nomes(cliente)).toEqual(["Nome da pessoa (manual)"]);
+  });
+
+  describe("com a lista no meio de uma leitura", () => {
+    /** A lista e a conversa "a" na tela. Cada leitura espera o teste responder. */
+    async function abrirTela() {
+      const cliente = new QueryClient();
+      const daLista: ((conversas: ConversaResumo[]) => void)[] = [];
+      const daConversa: ((titulo: string) => void)[] = [];
+      const lista = new InfiniteQueryObserver<PaginaConversas>(cliente, {
+        queryKey: chaves.lista(false),
+        queryFn: () =>
+          new Promise<PaginaConversas>((resolver) =>
+            daLista.push((itens) => resolver({ itens, proximo_cursor: null })),
+          ),
+        initialPageParam: null,
+        getNextPageParam: () => null,
+      });
+      const conversa = new QueryObserver<Conversa>(cliente, {
+        queryKey: chaves.conversa("a"),
+        queryFn: () =>
+          new Promise<Conversa>((resolver) =>
+            daConversa.push((titulo) =>
+              resolver({ ...resumo("a", { titulo }), mensagens: [], compartilhamento: null }),
+            ),
+          ),
+      });
+      // O que a tela desenha: como o `useQuery`, lê o resultado depois de cada lote de avisos.
+      const vistos = { lista: [] as string[], conversa: [] as string[] };
+      const anotar = (onde: string[], visto?: string) => {
+        if (visto !== undefined && visto !== onde.at(-1)) onde.push(visto);
+      };
+      const desenhar = notifyManager.batchCalls(() => {
+        const dados = lista.getCurrentResult().data as Listas | undefined;
+        anotar(vistos.lista, dados?.pages[0]?.itens.map((c) => c.titulo).join(", "));
+        anotar(vistos.conversa, conversa.getCurrentResult().data?.titulo);
+      });
+      onTestFinished(lista.subscribe(desenhar));
+      onTestFinished(conversa.subscribe(desenhar));
+
+      const responder = async <T>(leituras: ((dados: T) => void)[], dados: T) => {
+        await vi.waitFor(() => expect(leituras).not.toHaveLength(0));
+        // A última pedida: as de antes dela foram canceladas.
+        leituras.splice(0).at(-1)!(dados);
+        // O fim da leitura, e o que ele provoca, até a tela.
+        await new Promise((seguir) => setTimeout(seguir, 5));
+      };
+      const tela = {
+        cliente,
+        vistos,
+        responderLista: (...conversas: ConversaResumo[]) => responder(daLista, conversas),
+        responderConversa: (titulo: string) => responder(daConversa, titulo),
+      };
+      await tela.responderLista(resumo("a"), resumo("b"));
+      await tela.responderConversa("Conversa a");
+      // A leitura que fica no caminho enquanto os nomes mudam.
+      void cliente.invalidateQueries({ queryKey: chaves.lista(false) });
+      await vi.waitFor(() => expect(daLista).toHaveLength(1));
+      return tela;
+    }
+    const comNome = (titulo: string, id = "a") => resumo(id, { titulo, titulo_origem: "manual" });
+
+    it.each([[["Alfa"]], [["Alfa", "Beta"]], [["Alfa", "Beta", "Gama"]]])(
+      "ela não traz de volta nenhum nome anterior, nem à lista nem à conversa: %j",
+      async (seguidos) => {
+        const { cliente, vistos, responderLista, responderConversa } = await abrirTela();
+        for (const nome of seguidos) {
+          aplicarEdicao(cliente, comNome(nome));
+          await responderConversa(nome);
+        }
+        await responderLista(resumo("a"), resumo("b"));
+        const naTela = {
+          lista: ["Conversa a", ...seguidos].map((nome) => `${nome}, Conversa b`),
+          conversa: ["Conversa a", ...seguidos],
+        };
+        expect(vistos).toEqual(naTela);
+        // A lista é relida, e a partir daí vale o que a API tem.
+        await responderLista(comNome("Nome de outra aba"), resumo("b"));
+        naTela.lista.push("Nome de outra aba, Conversa b");
+        expect(vistos).toEqual(naTela);
+      },
+    );
+
+    it("vale para cada conversa que ganhou nome durante a leitura", async () => {
+      const { cliente, vistos, responderLista } = await abrirTela();
+      aplicarEdicao(cliente, comNome("Alfa"));
+      aplicarEdicao(cliente, comNome("Um", "b"));
+      aplicarEdicao(cliente, comNome("Beta"));
+      await responderLista(resumo("a"), resumo("b"));
+      expect(vistos.lista.at(-1)).toBe("Beta, Um");
+      expect(vistos.conversa).toEqual(["Conversa a", "Beta"]);
+    });
+
+    it("quando ela termina, só a lista é acertada: a conversa pode já ter um nome mais novo", async () => {
+      const { cliente, vistos, responderLista, responderConversa } = await abrirTela();
+      aplicarEdicao(cliente, comNome("Alfa"));
+      await responderConversa("Nome de outra aba");
+      await responderLista(resumo("a"), resumo("b"));
+      expect(vistos.lista.at(-1)).toBe("Alfa, Conversa b");
+      expect(vistos.conversa.at(-1)).toBe("Nome de outra aba");
+    });
+
+    it("com releituras já à espera do fim dela, o nome anterior não aparece entre uma leitura e outra", async () => {
+      const { cliente, vistos, responderLista } = await abrirTela();
+      // Dois turnos terminaram no meio da leitura.
+      reler(cliente, null);
+      reler(cliente, null);
+      aplicarEdicao(cliente, comNome("Alfa"));
+      await responderLista(resumo("a"), resumo("b"));
+      expect(vistos.lista).toEqual(["Conversa a, Conversa b", "Alfa, Conversa b"]);
+      // As releituras pedidas, as dos turnos e a do nome, são uma só.
+      await responderLista(comNome("Nome de outra aba"), resumo("b"));
+      expect(vistos.lista.at(-1)).toBe("Nome de outra aba, Conversa b");
+      expect(cliente.isFetching({ queryKey: chaves.lista(false) })).toBe(0);
+    });
+
+    it("o nome confirmado durante a releitura também vale sobre o que ela traz", async () => {
+      const { cliente, vistos, responderLista } = await abrirTela();
+      aplicarEdicao(cliente, comNome("Alfa"));
+      await responderLista(resumo("a"), resumo("b"));
+      // A releitura que o nome pediu leu a API antes do nome seguinte.
+      aplicarEdicao(cliente, comNome("Beta"));
+      await responderLista(comNome("Alfa"), resumo("b"));
+      expect(vistos.lista).toEqual(["Conversa a, Conversa b", "Alfa, Conversa b", "Beta, Conversa b"]);
+    });
+
+    it("uma leitura cancelada, que volta ao que era antes dela, também fica com o último nome", async () => {
+      const { cliente, vistos } = await abrirTela();
+      aplicarEdicao(cliente, comNome("Alfa"));
+      aplicarEdicao(cliente, comNome("Beta"));
+      await cliente.cancelQueries({ queryKey: chaves.lista(false) });
+      await vi.waitFor(() => expect(vistos.lista.at(-1)).toBe("Beta, Conversa b"));
+      expect(vistos.lista).not.toContain("Alfa, Conversa b");
+    });
+  });
+});
+
+describe("aplicarEdicao, com a conversa no meio de uma leitura", () => {
+  const EDITADA = resumo("a", { titulo: "Nome da pessoa", titulo_origem: "manual" });
+  const lida = (titulo: string): Conversa => ({
+    ...resumo("a", { titulo }),
+    mensagens: mensagensDoTurno(respondido("a")),
+    compartilhamento: null,
+  });
+
+  it.each([
+    ["a primeira, que o TanStack não refaz", undefined, []],
+    ["uma releitura, que é refeita e traz o que a API tem", lida("Nome antigo"), ["Nome de outra aba"]],
+  ])("%s: o nome anterior não volta, e as mensagens chegam", async (_, noCache, depois) => {
+    const respostas: ((conversa: Conversa) => void)[] = [];
+    const cliente = new QueryClient();
+    if (noCache) cliente.setQueryData(chaves.conversa("a"), noCache);
+    const observador = new QueryObserver<Conversa>(cliente, {
+      queryKey: chaves.conversa("a"),
+      queryFn: () => new Promise<Conversa>((responder) => respostas.push(responder)),
+    });
+    const vistos: string[] = [];
+    const desenhar = () => {
+      const titulo = observador.getCurrentResult().data?.titulo;
+      if (titulo !== undefined && titulo !== vistos.at(-1)) vistos.push(titulo);
+    };
+    const largar = observador.subscribe(notifyManager.batchCalls(desenhar));
+    expect(respostas).toHaveLength(1);
+
+    aplicarEdicao(cliente, EDITADA);
+    respostas.shift()!(lida("Nome antigo"));
+    await vi.waitFor(() => expect(vistos).toEqual(["Nome da pessoa"]));
+    expect(respostas).toHaveLength(depois.length);
+    for (const titulo of depois) respostas.shift()!(lida(titulo));
+    await vi.waitFor(() => expect(vistos).toEqual(["Nome da pessoa", ...depois]));
+    expect(observador.getCurrentResult().fetchStatus).toBe("idle");
+    expect(observador.getCurrentResult().data?.mensagens).toHaveLength(2);
+    largar();
+  });
+});
+
+describe("conferirComALista", () => {
+  type Titulo = Pick<ConversaResumo, "titulo" | "titulo_origem">;
+  const PROVISORIO: Titulo = { titulo: "Pergunta cortada", titulo_origem: "provisorio" };
+  const AUTOMATICO: Titulo = { titulo: "Título do modelo", titulo_origem: "automatico" };
+  const OUTRO_AUTOMATICO: Titulo = { titulo: "Título refeito", titulo_origem: "automatico" };
+  const MANUAL: Titulo = { titulo: "Nome da pessoa", titulo_origem: "manual" };
+  const OUTRO_MANUAL: Titulo = { titulo: "Nome de outra aba", titulo_origem: "manual" };
+  const MENSAGENS = mensagensDoTurno(respondido("a"));
+  const lida = (titulo: Titulo): Conversa => ({
+    ...resumo("a", titulo),
+    mensagens: MENSAGENS,
+    compartilhamento: null,
+  });
+
+  it.each([
+    ["o nome da pessoa vale sobre o automático", MANUAL, AUTOMATICO, MANUAL],
+    ["entre dois nomes da pessoa, fica o da lista", MANUAL, OUTRO_MANUAL, MANUAL],
+    ["entre dois automáticos, fica o da lista", OUTRO_AUTOMATICO, AUTOMATICO, OUTRO_AUTOMATICO],
+    ["o automático vale sobre o provisório", AUTOMATICO, PROVISORIO, AUTOMATICO],
+    ["o nome que só a página tem vale sobre o automático da lista", AUTOMATICO, MANUAL, MANUAL],
+    ["o automático que só a página tem vale sobre o provisório", PROVISORIO, AUTOMATICO, AUTOMATICO],
+  ])("%s, com as mensagens da página", (_, daLista, daPagina, esperado) => {
+    const cliente = clienteCom(paginas([resumo("b")], [resumo("a", daLista)]));
+    const { conversa, divergem } = conferirComALista(cliente, lida(daPagina));
+    expect(conversa).toEqual({ ...lida(daPagina), ...esperado });
+    expect(divergem).toBe(true);
+  });
+
+  it("sem lista, fora dela ou com o mesmo título, a página entra como veio", () => {
+    const conversa = lida(MANUAL);
+    const semMudanca = { conversa, divergem: false };
+    expect(conferirComALista(new QueryClient(), conversa)).toEqual(semMudanca);
+    expect(conferirComALista(clienteCom(paginas([resumo("b")])), conversa)).toEqual(semMudanca);
+    expect(conferirComALista(clienteCom(paginas([resumo("a", MANUAL)])), conversa)).toEqual(semMudanca);
+  });
+});
+
 describe("gravarTurno", () => {
+  it("a conversa nova entra com o nome que a pessoa deu durante a primeira resposta", () => {
+    const cliente = clienteCom(paginas([resumo("a", { titulo: "Nome da pessoa", titulo_origem: "manual" })]));
+    const turno = avancar(respondido("a"), {
+      tipo: "evento",
+      evento: { type: "title", title: "Título do modelo", provisional: false },
+    });
+    expect(gravarTurno(cliente, turno, { nova: true })).toBe(true);
+    expect(cliente.getQueryData<Conversa>(chaves.conversa("a"))).toMatchObject({
+      titulo: "Nome da pessoa",
+      titulo_origem: "manual",
+    });
+  });
+
   it("acrescenta a pergunta e a resposta à conversa aberta", () => {
     const cliente = new QueryClient();
     const antiga = mensagensDoTurno(respondido("a")).map((m) => ({
@@ -683,55 +973,6 @@ describe("gravarTurno", () => {
   it("conversa antiga que não está no cache: não inventa uma conversa de um turno só", () => {
     const cliente = new QueryClient();
     expect(gravarTurno(cliente, respondido("a"))).toBe(false);
-    expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
-  });
-});
-
-describe("gravarLeitura", () => {
-  const lida = (estado: "pendente" | "respondida" | "erro" | "interrompida"): Conversa => {
-    const [pergunta, resposta] = mensagensDoTurno(respondido("a"));
-    return {
-      ...resumo("a"),
-      mensagens:
-        estado === "respondida"
-          ? [pergunta!, resposta!]
-          : [{ ...pergunta!, estado } as Conversa["mensagens"][number]],
-      compartilhamento: null,
-    };
-  };
-  const noCache = (cliente: QueryClient) =>
-    cliente
-      .getQueryData<Conversa>(chaves.conversa("a"))
-      ?.mensagens.map((m) => (m.papel === "user" ? `user:${m.estado}` : "assistant"));
-  const comConversa = () => {
-    const cliente = new QueryClient();
-    cliente.setQueryData(chaves.conversa("a"), { ...resumo("a"), mensagens: [], compartilhamento: null });
-    return cliente;
-  };
-
-  it("a resposta que a API já tinha guardado fica no cache", () => {
-    const cliente = comConversa();
-    gravarLeitura(cliente, lida("respondida"), TURNO);
-    expect(noCache(cliente)).toEqual(["user:respondida", "assistant"]);
-  });
-
-  it("só a pergunta ainda pendente na API passa a aparecer como interrompida", () => {
-    for (const estado of ["pendente", "interrompida", "erro"] as const) {
-      const cliente = comConversa();
-      gravarLeitura(cliente, lida(estado), TURNO);
-      expect(noCache(cliente), estado).toEqual([`user:${estado === "pendente" ? "interrompida" : estado}`]);
-    }
-  });
-
-  it("a pendente de outro turno segue pendente", () => {
-    const cliente = comConversa();
-    gravarLeitura(cliente, lida("pendente"), "outro-turno");
-    expect(noCache(cliente)).toEqual(["user:pendente"]);
-  });
-
-  it("conversa que não está no cache segue fora dele", () => {
-    const cliente = new QueryClient();
-    gravarLeitura(cliente, lida("respondida"), TURNO);
     expect(cliente.getQueryData(chaves.conversa("a"))).toBeUndefined();
   });
 });

@@ -34,6 +34,7 @@ from irpf_ai.api.routers import (
     conversas,
     documents,
     health,
+    orquestrador,
     sessao,
     verificador,
 )
@@ -243,6 +244,8 @@ def create_app(
     app.include_router(classificacao.router)
     # Verificador: rodar, listar apontamentos, decisão do consultor e precisão (#132).
     app.include_router(verificador.router)
+    # Checklist, orquestração, relatório e minuta do dossiê (#169).
+    app.include_router(orquestrador.router)
     # Playground (#15): só com PLAYGROUND_USER e PLAYGROUND_PASSWORD, atrás de HTTP Basic.
     montar_playground(app, settings)
     return app

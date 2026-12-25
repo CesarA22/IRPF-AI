@@ -6,12 +6,19 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpenText,
+  Check,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
+  Copy,
+  Ellipsis,
   LogOut,
   Menu,
   PanelLeft,
+  Pencil,
   Search,
+  Share,
+  Square,
   SquarePen,
   TriangleAlert,
   X,
@@ -34,11 +41,22 @@ export const IconeAjuda = icone(CircleHelp);
 export const IconeAlerta = icone(TriangleAlert);
 export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
+export const IconeCompartilhar = icone(Share);
+export const IconeCopiar = icone(Copy);
 export const IconeEnviar = icone(ArrowUp);
 export const IconeFechar = icone(X);
+/** A ação acabou de dar certo (o link foi copiado). */
+export const IconeFeito = icone(Check);
+/** Abre e fecha um bloco recolhido: aponta para a direita e gira ao abrir. */
+export const IconeExpandir = icone(ChevronRight);
 export const IconeFontes = icone(BookOpenText);
 export const IconeMenu = icone(Menu);
 export const IconeNovaConversa = icone(SquarePen);
+/** O menu de ações de um item da lista. */
+export const IconeOpcoes = icone(Ellipsis);
+/** Interromper a resposta em andamento. */
+export const IconeParar = icone(Square);
+export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
 export const IconeUsar = icone(ArrowUpRight);
 export const IconeVerificada = icone(CircleCheck);

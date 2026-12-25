@@ -14,16 +14,21 @@
     "test:watch": "vitest",
     "mock:api": "node mocks/servidor.ts",
     "e2e": "playwright test --project=chromium",
+    "e2e:development": "node e2e/development.ts",
     "capturas": "playwright test --project=capturas"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.9",
+    "character-entities-legacy": "3.0.0",
+    "decode-named-character-reference": "1.3.0",
     "lucide-react": "^1.94.0",
     "motion": "^15.0.3",
     "next": "16.5.3",
     "radix-ui": "^1.9.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "server-only": "^0.0.1"
   },
   "devDependencies": {

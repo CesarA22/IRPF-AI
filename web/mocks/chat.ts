@@ -112,9 +112,15 @@ function emPedacos(texto: string, quantos = 5): string[] {
   return pedacos;
 }
 
-/** O título de regra: o começo da pergunta, cortado em palavra inteira. */
+/** Como na API, o pseudônimo de CPF sai da pergunta antes de tudo: nem um pedaço dele vira título. */
+const semPseudonimo = (pergunta: string) => pergunta.replace(/<cpf:[^>]*>/g, " ");
+
+/**
+ * O título de regra. O da API só tem os termos de assunto da pergunta; aqui, sem o léxico dela, é o
+ * começo da pergunta, cortado em palavra inteira.
+ */
 export function tituloProvisorio(pergunta: string, limite = 57): string {
-  const texto = pergunta.split(/\s+/).filter(Boolean).join(" ");
+  const texto = semPseudonimo(pergunta).split(/\s+/).filter(Boolean).join(" ");
   if (texto.length <= limite) return texto || "Nova conversa";
   const corte = texto.slice(0, limite);
   return `${corte.slice(0, corte.lastIndexOf(" ")) || corte}...`;
@@ -123,7 +129,7 @@ export function tituloProvisorio(pergunta: string, limite = 57): string {
 /** O título definitivo, que na API vem do modelo: aqui, as primeiras palavras sem a pontuação. */
 export function tituloDefinitivo(pergunta: string): string {
   if (/tipos de ativo/i.test(pergunta)) return "Tipos de ativo por contribuinte";
-  const palavras = pergunta
+  const palavras = semPseudonimo(pergunta)
     .replace(/[?!.#]/g, " ")
     .split(/\s+/)
     .filter(Boolean)
@@ -201,10 +207,19 @@ export function roteiro(pergunta: string, { primeiroTurno, tentativa }: Contexto
 interface Transmissao {
   /** Pausa entre um evento e o seguinte. Zero nos testes de unidade. */
   intervaloMs: number;
-  /** Chamado logo antes de cada evento sair: é onde o handler grava o que a API grava antes de emitir. */
-  antesDeEmitir: (evento: EventoDeMock) => void;
+  /**
+   * Chamado logo antes de cada evento sair: é onde o handler grava o que a API grava antes de emitir.
+   * Devolve se ele sai mesmo.
+   */
+  antesDeEmitir: (evento: EventoDeMock) => boolean;
   /** A conexão fechou antes de o evento final sair: o cliente saiu, ou o roteiro acabou sem ele. */
   aoInterromper: () => void;
+  /**
+   * O sinal do pedido. Por HTTP, quem avisa que o cliente saiu é o fechamento da conexão, que
+   * cancela o stream. Dentro do processo (nos testes) o pedido pode ser cancelado antes de a
+   * resposta chegar a ele: aí ninguém lê nem cancela o stream, e só o sinal conta que ele saiu.
+   */
+  sinal?: AbortSignal;
 }
 
 /** O corpo `text/event-stream`: um evento por leitura, na ordem. */
@@ -220,20 +235,22 @@ export function transmitir(eventos: EventoDeMock[], opcoes: Transmissao): Readab
     if (!finalEmitido) opcoes.aoInterromper();
   }
 
+  if (opcoes.sinal?.aborted) encerrar();
+  else opcoes.sinal?.addEventListener("abort", encerrar, { once: true });
+
   return new ReadableStream<Uint8Array>({
     async pull(controle) {
       if (proximo > 0 && opcoes.intervaloMs > 0) {
         await new Promise((resolver) => setTimeout(resolver, opcoes.intervaloMs));
       }
       if (encerrado) return;
-      const evento = eventos[proximo];
+      let evento = eventos[proximo++];
+      while (evento !== undefined && !opcoes.antesDeEmitir(evento)) evento = eventos[proximo++];
       if (evento === undefined) {
         encerrar();
         controle.close();
         return;
       }
-      proximo += 1;
-      opcoes.antesDeEmitir(evento);
       finalEmitido = ehFinal(evento);
       controle.enqueue(codificador.encode(quadro(evento)));
     },

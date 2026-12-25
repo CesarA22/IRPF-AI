@@ -7,17 +7,16 @@
  *
  * Retomada sem duplicar: a API reconhece um turno pelo par conversa + `turno_id`. Toda nova
  * tentativa manda os mesmos dois, e a API responde de novo no mesmo lugar ou reemite a resposta
- * que já tinha gravado.
+ * que já tinha gravado. Vale desde a primeira pergunta: o id da conversa nova também é gerado
+ * aqui (#141), e o pedido que cai antes dos cabeçalhos é reenviado para a mesma conversa.
  */
 import type { QueryClient } from "@tanstack/react-query";
-import { api, ErroApi, irParaLogin } from "@/lib/api/cliente";
+import { irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
-import type { Conversa, PaginaConversas } from "@/lib/api/tipos";
 import { abrirTurno, type TurnoAberto } from "./abrir-turno";
 import {
   TITULO_DA_CONVERSA_NOVA,
   aplicarTitulo,
-  gravarLeitura,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -26,10 +25,16 @@ import {
   tituloPodeChegarDepois,
   type FotoDasListas,
 } from "./cache";
-import { erroDaFalha, pedeOutroTurnoId, turnoEmAndamento, type ErroDoTurno } from "./erros";
+import {
+  erroDaFalha,
+  pedeOutraConversa,
+  pedeOutroTurnoId,
+  turnoEmAndamento,
+  type ErroDoTurno,
+} from "./erros";
 import { ehFinal, type EventoChat } from "./eventos";
-import { avancar, emAndamento, novoTurno, type AcaoDoTurno, type Turno } from "./turno";
-import { novoTurnoId } from "./turno-id";
+import { avancar, emAndamento, novoTurno, reenviavel, type AcaoDoTurno, type Turno } from "./turno";
+import { novoConversaId, novoTurnoId } from "./turno-id";
 
 /**
  * Esperas enquanto a API responde 409 `turno_em_andamento`: o pedido anterior do mesmo turno ainda
@@ -47,9 +52,6 @@ const RETOMADAS_AUTOMATICAS = 1;
  * O turno em que isso pode acontecer pede mais uma releitura, passada esta espera.
  */
 export const RELEITURA_DO_TITULO_MS = 5000;
-
-/** Onde procurar a conversa de um turno que caiu antes dos cabeçalhos: entre as mais recentes. */
-const CONVERSAS_RECENTES = 5;
 
 /** Uma tentativa de um turno: do pedido ao desfecho. */
 interface Execucao {
@@ -74,8 +76,12 @@ interface Registro {
    * cache, para log ou para URL.
    */
   perguntaOriginal: string;
-  /** A conversa nasce com este turno. */
-  nova: boolean;
+  /**
+   * O id, gerado aqui, da conversa que nasce com este turno; null se a conversa já existia. Ele
+   * vai em todo pedido até a API confirmar a conversa (os cabeçalhos chegam), e só então passa a
+   * ser o `conversaId` do turno: as telas não vão para uma conversa que pode não existir.
+   */
+  conversaNova: string | null;
   /** A conversa nova já entrou na lista. */
   naLista: boolean;
   /** A API já abriu este turno em alguma tentativa: a conversa subiu de verdade na lista. */
@@ -84,8 +90,7 @@ interface Registro {
   execucao: Execucao | null;
 }
 
-/** `cedeu`: a conversa do turno já tinha outra pergunta em andamento, e ele parou. */
-type Desfecho = "final" | "queda" | "cedeu" | ErroDoTurno;
+type Desfecho = "final" | "queda" | ErroDoTurno;
 
 export interface OpcoesDoConversador {
   queryClient: QueryClient;
@@ -100,21 +105,23 @@ export interface OpcoesDoConversador {
   aoDefeito?: (falha: unknown) => void;
 }
 
+/**
+ * O id da conversa que o turno está criando, enquanto ele ainda pode ser o dela. Recusado pela API
+ * (`conversa_existente`, ou `turno_divergente` na primeira pergunta), o id é de uma conversa que
+ * não é a desta pergunta: ela não aparece lá nem entra no cache de lá, e a nova tentativa sorteia
+ * outro.
+ */
+function conversaQueCria({ turno, conversaNova }: Registro): string | null {
+  if (turno.conversaId !== null || conversaNova === null) return null;
+  const recusada = turno.fase === "erro" && (pedeOutraConversa(turno.erro) || pedeOutroTurnoId(turno.erro));
+  return recusada ? null : conversaNova;
+}
+
 /** A falha aparece no console como qualquer exceção, sem interromper quem a encontrou. */
 function relancarDepois(falha: unknown): void {
   queueMicrotask(() => {
     throw falha;
   });
-}
-
-/** A conversa, ou null se ela não existe mais. */
-async function lerSeExistir(id: string, signal: AbortSignal): Promise<Conversa | null> {
-  try {
-    return await api<Conversa>(`/v1/conversas/${encodeURIComponent(id)}`, { signal });
-  } catch (falha) {
-    if (falha instanceof ErroApi && falha.status === 404) return null;
-    throw falha;
-  }
 }
 
 function esperarDeVerdade(ms: number, signal: AbortSignal): Promise<void> {
@@ -170,7 +177,13 @@ export class Conversador {
     return this.registros.get(turnoId)?.turno ?? null;
   }
 
-  /** O turno local da conversa: em andamento, ou parado em erro ou interrupção. */
+  /**
+   * O turno local da conversa: em andamento, ou parado em erro ou interrupção. Vale também para
+   * a conversa que o turno está criando e a API ainda não confirmou a ele: se o primeiro pedido
+   * chegou lá e a resposta se perdeu, a conversa existe, e quem a abre pela lista encontra a
+   * primeira pergunta como ela está aqui. Não vale para o id que a API recusou: essa conversa é
+   * outra.
+   */
   daConversa(conversaId: string): Turno | null {
     return this.registroDaConversa(conversaId)?.turno ?? null;
   }
@@ -199,7 +212,7 @@ export class Conversador {
     const registro: Registro = {
       turno,
       perguntaOriginal: texto,
-      nova: conversaId === null,
+      conversaNova: conversaId === null ? novoConversaId() : null,
       naLista: false,
       aberto: false,
       execucao: null,
@@ -223,12 +236,16 @@ export class Conversador {
     const registro = this.registros.get(turnoId);
     if (!registro) return null;
     const { turno } = registro;
-    const reenviavel =
-      turno.fase === "interrompida" || (turno.fase === "erro" && turno.erro.saida === "reenviar");
-    if (!reenviavel) return null;
+    if (!reenviavel(turno)) return null;
 
     let seguinte = avancar(turno, { tipo: "reenviado" });
     const comOutroId = turno.fase === "erro" && pedeOutroTurnoId(turno.erro);
+    // A conversa que a API ainda não confirmou ganha outro id quando o turno muda (a antiga, se
+    // chegou a existir, tem outro turno inicial) e quando a API a recusou como já existente.
+    const comOutraConversa = comOutroId || (turno.fase === "erro" && pedeOutraConversa(turno.erro));
+    if (comOutraConversa && turno.conversaId === null && registro.conversaNova !== null) {
+      registro.conversaNova = novoConversaId();
+    }
     if (comOutroId) {
       this.registros.delete(turnoId);
       seguinte = { ...seguinte, turnoId: novoTurnoId() };
@@ -260,17 +277,27 @@ export class Conversador {
     if (abertos.length > 0) this.avisar();
   }
 
+  /** A conversa do registro é a que a API confirmou ao turno ou, antes disso, a que ele cria. */
   private registroDaConversa(conversaId: string): Registro | undefined {
     for (const registro of this.registros.values()) {
-      if (registro.turno.conversaId === conversaId) return registro;
+      if ((registro.turno.conversaId ?? conversaQueCria(registro)) === conversaId) return registro;
     }
     return undefined;
   }
 
   /** O turno parado sai daqui, e a pergunta dele fica na conversa do cache, como parou. */
   private darLugar(parado: Registro): void {
-    gravarTurno(this.queryClient, parado.turno, { nova: parado.nova });
-    this.registros.delete(parado.turno.turnoId);
+    const { turno, conversaNova } = parado;
+    const criando = conversaQueCria(parado);
+    if (turno.conversaId !== null) {
+      gravarTurno(this.queryClient, turno, { nova: conversaNova !== null });
+    } else if (criando !== null) {
+      // A API não confirmou a conversa a este turno. A pergunta entra na conversa só se ela já
+      // está no cache (alguém a abriu pela lista): não cabe criar aqui a entrada de uma conversa
+      // que pode nem existir.
+      gravarTurno(this.queryClient, { ...turno, conversaId: criando });
+    }
+    this.registros.delete(turno.turnoId);
   }
 
   /** Um ouvinte que lança não prende o turno nem cala os outros ouvintes. */
@@ -326,7 +353,7 @@ export class Conversador {
       }
       for (let quedas = 0; ; quedas += 1) {
         const desfecho = await this.tentar(registro, execucao);
-        if (desfecho === "final" || desfecho === "cedeu") break;
+        if (desfecho === "final") break;
         if (desfecho !== "queda") {
           this.despachar(registro, execucao, { tipo: "falhou", erro: desfecho });
           break;
@@ -355,7 +382,6 @@ export class Conversador {
   private async tentar(registro: Registro, execucao: Execucao): Promise<Desfecho> {
     const { signal } = execucao.controle;
     try {
-      if (await this.adotarConversa(registro, execucao)) return "cedeu";
       const aberto = await this.abrirQuandoDer(registro, execucao);
       execucao.aceita = true;
       registro.aberto = true;
@@ -375,74 +401,21 @@ export class Conversador {
     }
   }
 
-  /**
-   * A primeira pergunta de uma conversa vai sem `conversation_id`. Se o pedido anterior caiu antes
-   * dos cabeçalhos, a conversa pode ter sido criada sem o navegador saber, e reenviar sem o id
-   * criaria outra. Antes de reenviar, o turno é procurado nas conversas mais recentes. A que foi
-   * excluída no meio da busca é pulada.
-   *
-   * A conversa achada pode já ter outro turno desta aba: a pessoa a abriu pela lista e perguntou
-   * de novo. Cada conversa tem um turno local só. Se o outro está parado, dá lugar a este, como em
-   * `enviar`. Se está em andamento, é este que cede (e a função devolve true).
-   */
-  private async adotarConversa(registro: Registro, execucao: Execucao): Promise<boolean> {
-    const { turno } = execucao;
-    if (turno.conversaId !== null || turno.tentativa === 1) return false;
-    const { signal } = execucao.controle;
-    const recentes = await api<PaginaConversas>(
-      `/v1/conversas?arquivadas=false&limite=${CONVERSAS_RECENTES}`,
-      { signal },
-    );
-    for (const resumo of recentes.itens) {
-      const conversa = await lerSeExistir(resumo.id, signal);
-      // Parado, descartado ou encerrado durante a leitura: nada do que segue mexe em outro turno.
-      signal.throwIfAborted();
-      if (!conversa?.mensagens.some((mensagem) => mensagem.turno_id === turno.turnoId)) continue;
-      const ocupante = this.registroDaConversa(resumo.id);
-      if (ocupante && emAndamento(ocupante.turno)) {
-        this.ceder(registro, execucao, conversa);
-        return true;
-      }
-      if (ocupante) this.darLugar(ocupante);
-      registro.aberto = true;
-      this.despachar(registro, execucao, { tipo: "aberto", conversaId: resumo.id });
-      return false;
-    }
-    return false;
-  }
-
-  /**
-   * A conversa deste turno já tem outra pergunta em andamento. Ele deixa de ser acompanhado e sai
-   * daqui sem nunca ter sido o turno da conversa, e a pergunta em andamento segue na tela.
-   *
-   * O que fica no histórico é o que a API tem dele, na leitura que acabou de achá-lo: se ela já
-   * tinha respondido (a resposta se perdeu só no caminho de volta), a resposta fica. Só a pergunta
-   * que a API ainda dá como pendente passa a aparecer como interrompida.
-   */
-  private ceder(registro: Registro, execucao: Execucao, lida: Conversa): void {
-    if (registro.execucao !== execucao || execucao.vida.aborted) return;
-    const parado = avancar(
-      { ...registro.turno, conversaId: lida.id },
-      { tipo: "interrompido", motivo: "conexao" },
-    );
-    const acompanhado = this.registros.get(parado.turnoId) === registro;
-    this.registros.delete(parado.turnoId);
-    registro.turno = parado;
-    execucao.turno = parado;
-    gravarLeitura(this.queryClient, lida, parado.turnoId);
-    if (acompanhado) this.avisar();
-  }
-
   /** Abre o turno, esperando enquanto a API disser que o pedido anterior dele ainda não terminou. */
   private async abrirQuandoDer(registro: Registro, execucao: Execucao): Promise<TurnoAberto> {
     const { signal } = execucao.controle;
     const { conversaId, turnoId } = execucao.turno;
     for (let n = 0; ; n += 1) {
+      // Até a API confirmar a conversa que este turno cria, todo pedido leva o id gerado aqui e
+      // pede a conversa nova: se o anterior caiu antes dos cabeçalhos, a API reconhece o reenvio
+      // da primeira pergunta e não cria outra conversa.
+      const criando = conversaId === null ? registro.conversaNova : null;
       try {
         return await abrirTurno({
           // A pergunta como a pessoa escreveu: é a API que troca o CPF pelo token dela.
           pergunta: registro.perguntaOriginal,
-          conversaId,
+          conversaId: conversaId ?? criando,
+          novaConversa: criando !== null,
           turnoId,
           signal,
         });
@@ -461,7 +434,7 @@ export class Conversador {
     if (execucao.vida.aborted) return;
     const { conversaId, inicio } = execucao.turno;
     if (conversaId === null) return;
-    if (registro.nova && !registro.naLista) {
+    if (registro.conversaNova !== null && !registro.naLista) {
       registro.naLista = true;
       inserirNaLista(this.queryClient, {
         id: conversaId,
@@ -498,7 +471,7 @@ export class Conversador {
       // Uma leitura da conversa em curso traria o turno ainda pendente e apagaria a resposta.
       await queryClient.cancelQueries({ queryKey: chaves.conversa(turno.conversaId) });
       if (vida.aborted) return;
-      gravarTurno(queryClient, turno, { nova: registro.nova });
+      gravarTurno(queryClient, turno, { nova: registro.conversaNova !== null });
       if (this.registros.get(turno.turnoId) === registro && registro.turno === turno) {
         this.registros.delete(turno.turnoId);
         this.avisar();

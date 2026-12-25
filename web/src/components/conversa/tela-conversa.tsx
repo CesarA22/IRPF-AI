@@ -1,7 +1,9 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
@@ -9,13 +11,25 @@ import { Estado } from "@/components/ui/estado";
 import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
-import type { Conversa, Mensagem, MensagemAssistente } from "@/lib/api/tipos";
-import { useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
-import { emAndamento, mensagensVisiveis } from "@/lib/chat/turno";
+import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { conferirComALista, reler } from "@/lib/chat/cache";
+import { textoLegivel } from "@/lib/chat/cpf";
+import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
+import {
+  comDeixadas,
+  deixarPergunta,
+  emAndamento,
+  mensagensVisiveis,
+  reenviavel,
+  type MotivoDaInterrupcao,
+  type PerguntaDeixada,
+} from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
-import { Composer } from "./composer";
+import { Compartilhar } from "./compartilhar";
+import { Composer, type ControleDoComposer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
 import { PainelFontes } from "./painel-fontes";
+import { motivoSemResposta } from "./rotulos";
 
 const LINK_BOTAO =
   "inline-flex h-8 items-center rounded-sm border border-line bg-raised px-3 text-base font-medium text-fg transition-colors hover:bg-hover";
@@ -58,6 +72,30 @@ interface FontesAbertas {
   ref: string | null;
 }
 
+// Uma mensagem só é redesenhada quando ela muda. Numa conversa longa, redesenhar todas a cada tecla
+// e a cada evento da resposta em andamento atrasa a digitação. As mensagens que não mudaram mantêm
+// a mesma referência no cache, mesmo depois da releitura.
+const PerguntaDaConversa = memo(MensagemDoUsuario);
+
+const RespostaDaConversa = memo(function RespostaDaConversa({
+  mensagem,
+  refEmFoco,
+  aoAbrirFontes,
+}: {
+  mensagem: MensagemAssistente;
+  refEmFoco: string | null;
+  /** Precisa ser sempre a mesma função: uma nova a cada desenho da tela anula o `memo`. */
+  aoAbrirFontes: (fontes: FontesAbertas) => void;
+}) {
+  return (
+    <Resposta
+      mensagem={mensagem}
+      refEmFoco={refEmFoco}
+      aoAbrirFontes={(ref) => aoAbrirFontes({ chave: chaveDe(mensagem), ref: ref ?? null })}
+    />
+  );
+});
+
 interface Props {
   id: string;
   /** A conversa lida no servidor junto com a página. Sem ela, a tela busca no navegador. */
@@ -65,26 +103,64 @@ interface Props {
 }
 
 export function TelaConversa({ id, inicial }: Props) {
-  const conversa = useConversa(id, inicial);
+  const queryClient = useQueryClient();
+  // Só ao montar: daí em diante, a conversa é a do cache.
+  const [daPagina] = useState(() => (inicial ? conferirComALista(queryClient, inicial) : null));
+  const conversa = useConversa(id, daPagina?.conversa);
+  useEffect(() => {
+    if (daPagina?.divergem) reler(queryClient, id);
+  }, [daPagina, queryClient, id]);
   const conversador = useConversador();
+  const chegada = useChegada();
+  const anunciar = useAnunciar();
   const turno = useTurnoDaConversa(id);
   const [rascunho, setRascunho] = useState("");
   const [fontes, setFontes] = useState<FontesAbertas | null>(null);
   /**
-   * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que já estava em andamento
-   * na chegada (a primeira pergunta, enviada da tela inicial).
+   * O turno que esta visita acompanha: a pergunta enviada daqui, ou a que trouxe a pessoa até aqui
+   * (a primeira, enviada da tela inicial). Ela pode ter terminado antes de esta tela montar, e só o
+   * aviso da tela inicial diz qual é. Ele vale uma vez, mesmo que seja de outra conversa: é lido
+   * aqui e só esquecido depois de a tela entrar, para uma renderização descartada não gastá-lo.
    */
   const [acompanhado, setAcompanhado] = useState(() => {
     const chegou = conversador.daConversa(id);
-    return emAndamento(chegou) ? (chegou?.turnoId ?? null) : null;
+    return chegou !== null && emAndamento(chegou) ? chegou.turnoId : chegada.turnoDoEnvio(id);
   });
-  // Quem chega com a pergunta em andamento estava escrevendo: o foco continua no campo.
+  useEffect(() => chegada.esquecer(), [chegada]);
+  // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo.
   const [chegouPerguntando] = useState(acompanhado !== null);
+  /**
+   * As perguntas que pararam e deram lugar a outra nesta visita. Sem isto, ao enviar outra, a que não
+   * chegou à API sumiria da tela, e o aviso da interrompida mudaria de texto e de cor.
+   */
+  const [deixadas, setDeixadas] = useState<readonly PerguntaDeixada[]>([]);
   const area = useRef<HTMLElement>(null);
   const pergunta = useRef<HTMLDivElement>(null);
+  const composer = useRef<ControleDoComposer>(null);
 
-  const mensagens = mensagensVisiveis(conversa.data?.mensagens ?? [], turno);
+  // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
+  const parado = turno !== null && !emAndamento(turno) ? turno : null;
+  const mensagens = comDeixadas(mensagensVisiveis(conversa.data?.mensagens ?? [], turno), deixadas);
   const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
+  const perguntaAcompanhada = mensagens.find(
+    (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === acompanhado,
+  );
+
+  function motivoDe(turnoId: string): MotivoDaInterrupcao | undefined {
+    if (parado?.turnoId === turnoId && parado.fase === "interrompida") return parado.motivo;
+    return deixadas.find(({ mensagem }) => mensagem.turno_id === turnoId)?.motivo;
+  }
+
+  // O leitor de tela ouve o desfecho da pergunta acompanhada, uma vez por tentativa. O que já estava
+  // na conversa não é anunciado, nem o que ficou para trás quando a pessoa enviou outra pergunta.
+  const desfecho = respondido
+    ? "Resposta recebida."
+    : perguntaAcompanhada
+      ? motivoSemResposta(perguntaAcompanhada, motivoDe(perguntaAcompanhada.turno_id))
+      : null;
+  useEffect(() => {
+    if (desfecho !== null) anunciar(desfecho);
+  }, [anunciar, desfecho]);
 
   // A pergunta enviada sobe para o alto da área de leitura, e de novo quando a resposta chega,
   // para ela ser lida do começo. Se a pessoa rolou para outro ponto enquanto esperava, fica lá.
@@ -97,8 +173,10 @@ export function TelaConversa({ id, inicial }: Props) {
 
   if (conversa.isPending) return <ConversaCarregando />;
 
-  if (conversa.isError) {
-    const naoEncontrada = conversa.error instanceof ErroApi && conversa.error.status === 404;
+  // A releitura que falha não tira da tela a conversa que já foi lida. Só a que não existe mais sai.
+  // O id fora do formato é recusado com 422: para a pessoa, é o mesmo endereço que não leva a nada.
+  const naoEncontrada = conversa.error instanceof ErroApi && [404, 422].includes(conversa.error.status);
+  if (conversa.isError && (naoEncontrada || conversa.data === undefined)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <BarraSuperior />
@@ -123,7 +201,7 @@ export function TelaConversa({ id, inicial }: Props) {
     );
   }
 
-  const { titulo } = conversa.data;
+  const titulo = textoLegivel(conversa.data.titulo);
   const respostas = mensagens.filter((m): m is MensagemAssistente => m.papel === "assistant");
   const comFontes = respostas.filter((m) => m.citacoes.length > 0);
   const ultimaComFontes = comFontes.at(-1);
@@ -137,8 +215,19 @@ export function TelaConversa({ id, inicial }: Props) {
   function enviar(texto: string) {
     const turnoId = conversador.enviar(texto, id);
     if (turnoId === null) return;
+    const deixada = parado && deixarPergunta(mensagens, parado);
+    if (deixada) setDeixadas((antes) => [...antes, deixada]);
     setRascunho("");
     setAcompanhado(turnoId);
+  }
+
+  function tentarDeNovo(turnoId: string) {
+    // O id pode mudar (turno_divergente): a tela passa a acompanhar o que estiver em uso.
+    const emUso = conversador.tentarDeNovo(turnoId);
+    if (emUso === null) return;
+    setAcompanhado(emUso);
+    // O botão some com a nova tentativa. O foco vai para o campo, de onde Esc interrompe.
+    composer.current?.focar();
   }
 
   return (
@@ -157,6 +246,7 @@ export function TelaConversa({ id, inicial }: Props) {
               <span className="max-sm:sr-only">Fontes</span>
             </Botao>
           ) : null}
+          <Compartilhar conversa={conversa.data} />
           <Link href="/" aria-label="Nova conversa" className="lg:hidden">
             <BotaoIcone rotulo="Nova conversa" tabIndex={-1}>
               <IconeNovaConversa />
@@ -177,14 +267,22 @@ export function TelaConversa({ id, inicial }: Props) {
                   ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
                   className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
                 >
-                  <MensagemDoUsuario mensagem={mensagem} />
+                  <PerguntaDaConversa
+                    mensagem={mensagem}
+                    motivo={motivoDe(mensagem.turno_id)}
+                    aoTentarDeNovo={
+                      parado?.turnoId === mensagem.turno_id && reenviavel(parado)
+                        ? () => tentarDeNovo(parado.turnoId)
+                        : undefined
+                    }
+                  />
                 </div>
               ) : (
                 <div key={chave} className={chegando}>
-                  <Resposta
+                  <RespostaDaConversa
                     mensagem={mensagem}
                     refEmFoco={fontes?.chave === chave ? fontes.ref : null}
-                    aoAbrirFontes={(ref) => setFontes({ chave, ref: ref ?? null })}
+                    aoAbrirFontes={setFontes}
                   />
                 </div>
               );
@@ -201,10 +299,12 @@ export function TelaConversa({ id, inicial }: Props) {
           />
           <div className="mx-auto w-full max-w-reading">
             <Composer
+              ref={composer}
               valor={rascunho}
               aoMudar={setRascunho}
               aoEnviar={enviar}
               ocupado={emAndamento(turno)}
+              aoParar={turno ? () => conversador.parar(turno.turnoId) : undefined}
               focarAoAbrir={chegouPerguntando}
             />
           </div>

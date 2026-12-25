@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -184,7 +184,7 @@ async def obter(engine: AsyncEngine, conversa_id: str) -> ConversaCompleta | Non
         if registro is None:
             return None
         linhas = await conn.execute(
-            select(mensagens).where(mensagens.c.conversa_id == conversa_id).order_by(mensagens.c.id)
+            select(mensagens).where(mensagens.c.conversa_id == conversa_id).order_by(*POR_TURNO)
         )
         link = (
             await conn.execute(
@@ -256,6 +256,18 @@ async def restaurar(engine: AsyncEngine, conversa_id: str) -> ConversaLinha | No
         if resultado.rowcount == 0:
             return None
         return await _devolver(conn, conversa_id)
+
+
+# A leitura da conversa (e o retrato do link público) vai por TURNO (#182): os turnos pela ordem
+# da pergunta (o menor id do turno é sempre o da pergunta: a resposta é gravada depois) e, dentro
+# do turno, a pergunta seguida da resposta. Com duas abas, a resposta de um turno retomado sai
+# depois da sua pergunta, não depois do turno que respondeu antes. A retentativa reaproveita a
+# linha da pergunta, então fica no lugar.
+POR_TURNO = (
+    func.min(mensagens.c.id).over(partition_by=mensagens.c.turno_id),
+    case((mensagens.c.papel == "user", 0), else_=1),
+    mensagens.c.id,
+)
 
 
 # ----------------------------------------------------------------- turnos do /v1/chat
@@ -555,6 +567,9 @@ class PostgresConversas:
 # Monta o snapshot público a partir do título e das mensagens (a política de texto público
 # fica em `irpf_ai.api.publico`; o repositório não decide o que é seguro mostrar).
 MontarSnapshot = Callable[[str, list[dict[str, Any]]], dict[str, Any]]
+# Passa o snapshot GRAVADO pela máscara vigente na leitura, com as perguntas da conversa (#194):
+# o gravado não muda, e o link antigo não sai com o vazamento de uma máscara já corrigida.
+ProjetarSnapshot = Callable[[dict[str, Any], list[str]], dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -596,7 +611,7 @@ async def compartilhar(
             )
             .where(mensagens.c.conversa_id == conversa_id)
             .where(or_(mensagens.c.papel == "assistant", mensagens.c.estado == "respondida"))
-            .order_by(mensagens.c.id)
+            .order_by(*POR_TURNO)
         )
         snapshot = montar(conversa.titulo, [dict(m._mapping) for m in linhas])
         criado = (
@@ -627,18 +642,34 @@ async def revogar(engine: AsyncEngine, conversa_id: str) -> bool:
     return True
 
 
-async def obter_compartilhado(engine: AsyncEngine, token: str) -> dict[str, Any] | None:
-    """Snapshot do link, ou None se não existe, foi revogado ou a conversa foi excluída."""
+async def obter_compartilhado(
+    engine: AsyncEngine, token: str, projetar: ProjetarSnapshot
+) -> dict[str, Any] | None:
+    """Snapshot do link passado por `projetar` (a máscara vigente), ou None se não existe, foi
+    revogado ou a conversa foi excluída. As perguntas vão TODAS (qualquer estado, também as
+    feitas depois do link): mais ecos de nome só podem mascarar mais."""
     async with engine.connect() as conn:
         registro = (
             await conn.execute(
-                select(compartilhamentos.c.snapshot, compartilhamentos.c.criado_em)
+                select(
+                    compartilhamentos.c.snapshot,
+                    compartilhamentos.c.criado_em,
+                    compartilhamentos.c.conversa_id,
+                )
                 .join(conversas, conversas.c.id == compartilhamentos.c.conversa_id)
                 .where(compartilhamentos.c.token == token, conversas.c.excluida_em.is_(None))
             )
         ).first()
-    if registro is None:
-        return None
-    snapshot: dict[str, Any] = dict(registro.snapshot)
+        if registro is None:
+            return None
+        perguntas = (
+            await conn.execute(
+                select(mensagens.c.conteudo)
+                .where(mensagens.c.conversa_id == registro.conversa_id, mensagens.c.papel == "user")
+                .order_by(*POR_TURNO)
+            )
+        ).scalars()
+        perguntas_da_conversa = [str(p) for p in perguntas]
+    snapshot: dict[str, Any] = projetar(dict(registro.snapshot), perguntas_da_conversa)
     snapshot["compartilhado_em"] = registro.criado_em
     return snapshot

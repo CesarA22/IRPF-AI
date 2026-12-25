@@ -17,7 +17,7 @@ VALOR = "marcador-de-parametro-de-teste"
 async def test_propriedade_inexistente_vira_evento_sem_a_consulta(
     neo4j_conn: Neo4jConn, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    configure_logging(level="INFO", json_logs=True)
+    configure_logging(level="DEBUG", json_logs=True)  # nome inexistente só sai em DEBUG
     async with AsyncGraphDatabase.driver(
         neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
     ) as driver:
@@ -37,6 +37,7 @@ async def test_propriedade_inexistente_vira_evento_sem_a_consulta(
                    e.get("neo4j_descricao", "")]  # fmt: skip
     assert propriedade
     assert propriedade[0]["neo4j_gql_status"]
+    assert propriedade[0]["level"] == "debug"
     assert "neo4j_linha" in propriedade[0]
     assert LITERAL not in out
     assert VALOR not in out
@@ -69,3 +70,22 @@ async def test_produto_cartesiano_com_literal_nao_leva_o_padrao_ao_log(
     for linha in cartesiano:
         assert "neo4j_descricao" not in linha
         assert "cartesian" not in linha.lower()
+
+
+async def test_propriedade_inexistente_nao_sai_em_info(
+    neo4j_conn: Neo4jConn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """O ruído de staging: leitura de propriedade que ainda não existe no banco. Em INFO, o
+    01N52 do servidor não vira linha de log."""
+    configure_logging(level="INFO", json_logs=True)
+    async with AsyncGraphDatabase.driver(
+        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+    ) as driver:
+        await driver.execute_query(
+            "MATCH (n:TesteNotificacaoLog) RETURN n.propriedade_que_nao_existe_ruido AS x",
+            database_="neo4j",
+        )
+
+    out = capsys.readouterr().out
+    assert "propriedade_que_nao_existe_ruido" not in out
+    assert "01N52" not in out

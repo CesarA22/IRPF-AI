@@ -1,7 +1,8 @@
 # GERADO por `pipelines ecac-sinteticos` a partir de ecac.yaml e dossies.yaml. Não
 # edite à mão. Casos do e-CAC para o Verificador (#132, ADR 0010): alvo = o fato
-# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido.
-versao_ecac: 1
+# esperado (fonte_dado 'ecac'), situação esperada e, quando há, o recebido. Fonte
+# ausente do relatório: não há esperado, o alvo é o fato recebido.
+versao_ecac: 3
 casos:
 - dossie: SINT-CT-001
   verificacao: V03
@@ -15,6 +16,13 @@ casos:
   alvo: FatoFiscal:SINT-CT-002/documento/8308f9a2ceb1be94/linha-01
   documento: Documento:8308f9a2ceb1be94cfb54954b828c76aab84b6706f4c4dac7eb92f62ee2395c1
   nota: fonte no relatório do e-CAC sem informe recebido
+- dossie: SINT-CT-002
+  verificacao: V10
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-002/documento/9130b26dc2ffc5dd/linha-01
+  documento: Documento:9130b26dc2ffc5ddeb4e9cca57d06bbc3f61d410695d57caf14a4ec006a6777c
+  tipo: atraso
+  nota: carnê-leão pago depois do vencimento
 - dossie: SINT-CT-003
   verificacao: V08
   situacao: divergente
@@ -22,6 +30,20 @@ casos:
   documento: Documento:fab396ac4cf8c80dc085f004a3a7688fc8e900de1cefd37bf20b51951e549249
   recebido: FatoFiscal:SINT-CT-003/fato/salario-lumen
   nota: IRRF do relatório do e-CAC diferente do informe
+- dossie: SINT-CT-003
+  verificacao: V10
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-003/documento/36e8033df235c84b/linha-01
+  documento: Documento:36e8033df235c84b752f13f1f6aca0b5f03bae6a83c617bea192ad8e2ad6a894
+  tipo: codigo
+  nota: relação com o código 0246; o comprovante é do 0190
+- dossie: SINT-CT-003
+  verificacao: V10
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-003/documento/36e8033df235c84b/linha-02
+  documento: Documento:36e8033df235c84b752f13f1f6aca0b5f03bae6a83c617bea192ad8e2ad6a894
+  tipo: periodo
+  nota: relação com o período 02/2026; o comprovante é de 03/2026
 - dossie: SINT-CT-004
   verificacao: V03
   situacao: inconclusivo
@@ -39,9 +61,15 @@ casos:
 - dossie: SINT-CT-005
   verificacao: V01
   situacao: inconclusivo
-  alvo: FatoFiscal:SINT-CT-005/documento/b6faee14527fd5ce/linha-01
-  documento: Documento:b6faee14527fd5cec251e21b833bb88c52afd616f7f84f0365a57fe487795483
+  alvo: FatoFiscal:SINT-CT-005/documento/91abfcb3a812fe8a/linha-01
+  documento: Documento:91abfcb3a812fe8a54c8d171c17325f48cd566835bb01afe85f0e5c23f9d1de5
   nota: 'informe recebido, mas ilegível: extração em revisão'
+- dossie: SINT-CT-005
+  verificacao: V08
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-005/fato/salario-vertice
+  documento: Documento:91abfcb3a812fe8a54c8d171c17325f48cd566835bb01afe85f0e5c23f9d1de5
+  nota: informe recebido de fonte ausente do relatório do e-CAC
 - dossie: SINT-CT-007
   verificacao: V01
   situacao: pendente
@@ -56,3 +84,11 @@ casos:
   documento: Documento:b9f69176642d222b82c50d51afab81579ff50178018c3cc35ace419339d56bcd
   recebido: FatoFiscal:SINT-CT-008/fato/darf-renda-variavel
   nota: 'DARF pago em duplicidade: a segunda guia sem comprovante'
+- dossie: SINT-CT-008
+  verificacao: V10
+  situacao: divergente
+  alvo: FatoFiscal:SINT-CT-008/documento/b9f69176642d222b/linha-01
+  documento: Documento:b9f69176642d222b82c50d51afab81579ff50178018c3cc35ace419339d56bcd
+  tipo: duplicidade
+  recebido: FatoFiscal:SINT-CT-008/fato/darf-renda-variavel
+  nota: 'DARF pago em duplicidade: há outra guia do mesmo código, período e valor na relação'

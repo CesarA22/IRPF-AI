@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from irpf_ai.core.security import cnpj_valido, cpf_valido, pseudonimizar_cpf
 from irpf_ai.pipelines import carga_remota
 from irpf_ai.pipelines.carga import No, PlanoInvalidoError, Rel, comandos_merge, validar
+from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed
 from irpf_ai.pipelines.sinteticos import (
     GABARITO_PADRAO,
     SPEC_PADRAO,
@@ -74,15 +75,19 @@ def test_cobre_o_que_a_demo_e_o_verificador_precisam(gerado: Gerado) -> None:
     assert len({i["id"] for i in itens} - com_doc) >= 3
     gab = gerado.gabarito
     assert len(gab["supressoes"]) >= 8
-    assert {d["tipo"] for d in gab["divergencias"]} == {"valor", "titularidade", "periodo"}
+    assert {d["tipo"] for d in gab["divergencias"]} == {
+        "valor", "saldo_ausente", "titularidade", "periodo"
+    }  # fmt: skip
     assert all(s["verificacao"] and s["nota"] for s in gab["supressoes"])
 
 
 def test_contrato_das_propriedades_lidas_pelo_sinapse(gerado: Gerado) -> None:
     for s in _nos(gerado, "Saldo"):
         assert re.fullmatch(r"\d{4}-12-31", str(s["data"]))
-        assert (s["moeda"], s["base"]) == ("BRL", "custo")
+        assert s["moeda"] == "BRL"
         assert s["fonte_dado"] in {"declaracao", "documento"}
+        # a declaração é sempre a custo; o documento pode estar a mercado (custódia, V09)
+        assert s["base"] == "custo" or (s["fonte_dado"], s["base"]) == ("documento", "mercado")
         assert isinstance(s["valor"], float)
     for i in _nos(gerado, "ItemPatrimonial"):
         assert re.fullmatch(r"[A-Z]{2}", str(i["pais"]))
@@ -228,7 +233,7 @@ def test_cli_recusa_variaveis_de_outro_ambiente(
 def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
     refs = {f"{n.label}:{n.chave}" for n in gerado.nos}
     gab = gerado.gabarito
-    entradas = [*gab["supressoes"], *gab["divergencias"], *gab["outros"]]
+    entradas = [*gab["supressoes"], *gab["divergencias"], *gab["atencao"], *gab["outros"]]
     assert entradas
     for e in entradas:
         assert e["alvo"] in refs, e
@@ -236,9 +241,18 @@ def test_todo_alvo_do_gabarito_resolve_nos_nos_gerados(gerado: Gerado) -> None:
         assert str(e["alvo"]).split(":", 1)[1].startswith(e["dossie"]), e
     for d in gab["divergencias"]:
         assert d["documento"] in refs, d
-    assert sorted(o["alvo"] for o in gab["outros"]) == [
-        "Dossie:SINT-CT-006", "FatoFiscal:SINT-CT-002/fato/lucros-cayman",
-    ]  # fmt: skip
+    assert [o["alvo"] for o in gab["outros"]] == ["FatoFiscal:SINT-CT-002/fato/lucros-cayman"]
+
+
+def test_sinalizado_da_v15_fica_em_atencao_fora_das_pendencias(gerado: Gerado) -> None:
+    """ADR 0014: o sinalizado exige atenção humana, mas não é falta nem divergência. O gabarito o
+    separa, para a medição não o misturar com supressões e divergências."""
+    gab = gerado.gabarito
+    assert [(a["verificacao"], a["alvo"], a["situacao"]) for a in gab["atencao"]] == [
+        ("V15", "Dossie:SINT-CT-006", "sinalizado")
+    ]
+    medidos = [*gab["supressoes"], *gab["divergencias"], *gab["outros"], *gab["controles"]]
+    assert not [m for m in medidos if m["verificacao"] == "V15"]
 
 
 def test_v02_e_medida_so_sobre_itens_e_a_supressao_fora_do_gabarito_medido(
@@ -254,3 +268,77 @@ def test_v02_e_medida_so_sobre_itens_e_a_supressao_fora_do_gabarito_medido(
     fora = next(o for o in gab["outros"] if o["alvo"].endswith("/lucros-cayman"))
     assert (fora["verificacao"], fora["medido"]) == (None, False)
     assert fora["nota"].startswith("sem verificação de fato que confronte as demonstrações")
+
+
+def test_casos_da_v09_na_abertura_e_controle_que_confere(gerado: Gerado) -> None:
+    """V09 (#132): saldo inicial do documento (31/12 do ano anterior) contra a declaração anterior."""
+    abertura = f"{gerado.gabarito['ano_calendario'] - 1}-12-31"
+    casos = {
+        (c["dossie"], c["tipo"]): c for c in gerado.gabarito["divergencias"]
+        if c["verificacao"] == "V09"
+    }  # fmt: skip
+    assert {k: (c["situacao"], c["base_documento"]) for k, c in casos.items()} == {
+        ("SINT-CT-001", "valor"): ("divergente", "custo"),
+        ("SINT-CT-004", "saldo_ausente"): ("divergente", "custo"),
+        ("SINT-CT-008", "valor"): ("inconclusivo", "mercado"),  # base diferente: nunca diverge
+    }
+    assert all(c["data"] == abertura for c in casos.values())
+    assert casos[("SINT-CT-004", "saldo_ausente")]["declarado"] == 0.0
+    saldos = _nos(gerado, "Saldo")
+    documento = {str(s["id"]): s for s in saldos if s["fonte_dado"] == "documento"}
+    assert all(str(s["data"]) == abertura for s in documento.values())
+    # o controle do CT-005: o informe confere com a declaração anterior, na mesma base
+    controle = documento[
+        "SINT-CT-005/conta-aurora-e/saldo/2025-12-31/documento/TD-INFORME-FINANCEIRO"
+    ]
+    declarado = next(
+        s for s in saldos if s["id"] == "SINT-CT-005/conta-aurora-e/saldo/2025-12-31/declaracao"
+    )
+    assert (controle["valor"], controle["base"]) == (declarado["valor"], "custo")
+    # o item do saldo ausente não tem saldo declarado na abertura
+    assert not any(
+        s["id"] == "SINT-CT-004/conta-aurora-d/saldo/2025-12-31/declaracao" for s in saldos
+    )
+
+
+def test_controles_da_v14_no_gabarito_e_lucros_com_mes(gerado: Gerado) -> None:
+    """V14 (#132, commit próprio do gabarito): a soma é por mês, então todo lucro de mais de
+    R$ 50 mil traz a data do pagamento. Os controles (o que NÃO pode virar achado) entram no
+    gabarito com alvo resolvido: R$ 50 mil exatos, duas empresas que só somadas passam do
+    limite e o lucro acima do limite com ata."""
+    refs = {f"{n.label}:{n.chave}" for n in gerado.nos}
+    controles = gerado.gabarito["controles"]
+    assert {(c["dossie"], c["verificacao"], c["alvo"]) for c in controles} == {
+        ("SINT-CT-001", "V14", "FatoFiscal:SINT-CT-001/fato/lucros-beta"),
+        ("SINT-CT-006", "V14", "FatoFiscal:SINT-CT-006/fato/lucros-beta-z-jun"),
+        ("SINT-CT-006", "V14", "FatoFiscal:SINT-CT-006/fato/dividendos-boreal-z"),
+    }
+    assert all(c["alvo"] in refs and c["nota"] for c in controles)
+    lucros = [f for f in _nos(gerado, "FatoFiscal") if f["natureza"] == "lucros_dividendos"]
+    assert all("data_pagamento" in f for f in lucros if float(str(f["valor"])) > 50000)
+    exato = next(f for f in lucros if str(f["id"]).endswith("/lucros-beta-z-jun"))
+    assert exato["valor"] == 50000.0
+    # o caso da V14 continua o mesmo alvo do gabarito, agora com o mês
+    caso = next(f for f in lucros if str(f["id"]).endswith("/lucros-beta-z"))
+    assert str(caso["data_pagamento"]).startswith("2026-04")
+
+
+def test_controle_sai_de_documento_que_a_verificacao_confronta(gerado: Gerado) -> None:
+    """Observação do Farol na #208: a regra só soma o que saiu de documento de um tipo do
+    CONFRONTA dela. O controle em outro tipo fica fora da conta e não controla nada."""
+    confronta = {v.codigo: set(v.confronta) for v in carregar_seed(DIR_PADRAO).verificacoes}
+    tipo = {n.chave: n.props["tipo_codigo"] for n in gerado.nos if n.label == "Documento"}
+    for c in gerado.gabarito["controles"]:
+        docs = {tipo[r.para[1]] for r in gerado.rels
+                if r.tipo == "EXTRAIDO_DE" and f"{r.de[0]}:{r.de[1]}" == c["alvo"]}  # fmt: skip
+        assert docs & confronta[c["verificacao"]], f"{c['alvo']} sai só de {docs}"
+
+
+def test_controle_so_em_fato_e_com_verificacao(tmp_path: Path) -> None:
+    from irpf_ai.pipelines.sinteticos import FatoSpec
+
+    with pytest.raises(ValueError, match="verificacao"):
+        FatoSpec.model_validate(
+            {"chave": "x", "natureza": "lucros_dividendos", "valor": 1.0,
+             "controle": {"verificacao": "", "nota": "sem verificação"}}
+        )  # fmt: skip

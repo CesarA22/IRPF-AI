@@ -88,7 +88,7 @@ Uma ação primária por tela. O azul de marca não é usado em texto: sobre o f
 | `success`      | `oklch(0.78 0.13 155)` | "Verificada"                                            |
 | `warning`      | `oklch(0.82 0.12 82)`  | "Proposto": conteúdo ainda não aprovado pelo escritório |
 | `danger`       | `oklch(0.73 0.15 25)`  | Erro, pergunta sem resposta                             |
-| `danger-solid` | `oklch(0.55 0.2 27)`   | Fundo de ação destrutiva confirmada (excluir)           |
+| `danger-solid` | `oklch(0.55 0.2 27)`   | Botão que confirma o que não tem volta (revogar)        |
 
 Cada estado tem o fundo correspondente (`success-bg`, `warning-bg`, `danger-bg`) para selos. `scrim` é o
 véu atrás de gaveta e diálogo.
@@ -144,7 +144,7 @@ Regras:
 - **Alturas de controle:** 28 (botão pequeno), 32 (padrão: botão, linha de lista, campo de busca), 40
   (campo de formulário e todo alvo em tela de toque).
 - **Medidas:** barra lateral 280 px, painel de fontes 360 px, coluna de leitura até 800 px
-  (`max-w-reading`), formulário até 360 px (`max-w-form`).
+  (`max-w-reading`), formulário até 360 px (`max-w-form`), diálogo até 480 px (`max-w-dialogo`).
 - **Breakpoints:** `sm` 640, `md` 768, `lg` 1024, `xl` 1280.
 
 | Largura     | Barra lateral            | Fontes                                   |
@@ -171,7 +171,7 @@ Regras:
 Círculo só em avatar e em marcador de lista.
 
 **Elevação:** existe uma sombra, `shadow-overlay`, e ela só entra no que flutua sobre a tela: dica,
-gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
+menu, gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
 luminosidade. Nenhum cartão tem sombra.
 
 ## 6. Movimento
@@ -207,7 +207,9 @@ não escreva duração solta.
 - Um conjunto só: Lucide, traço de 1,75 px, em 16 px (14 em linha de tabela, 20 em destaque de estado).
 - Ícone só entra por `src/components/ui/icones.tsx`, que é uma lista fechada com nome em português.
   Precisa de um novo? Acrescente lá, com o significado. Não importe `lucide-react` direto na tela.
-- Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`).
+- Ícone acompanha um rótulo ou tem nome acessível e dica (`BotaoIcone` exige `rotulo`). O botão de opções
+  da lista não tem dica: o menu que ele abre já diz o que faz.
+- Bloco recolhido (as fontes do link público) usa `IconeExpandir`: aponta para a direita e gira ao abrir.
 - Nenhum emoji na interface.
 
 ## 8. Componentes
@@ -215,8 +217,13 @@ não escreva duração solta.
 | Componente      | Regra                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------- |
 | `Botao`         | `primario` (um por tela), `secundario` (padrão) e `quieto` (barras e listas)           |
+|                 | `perigo` só confirma o que não tem volta. Nunca é a primeira ação da tela              |
 | `BotaoIcone`    | Sempre com `rotulo`; 32 px no mouse, 40 px no toque                                    |
 | `Campo`         | Rótulo sempre visível, acima do campo. Placeholder não substitui rótulo                |
+| `Dialogo`       | Modal no centro, com título e descrição. Um passo por vez: confirmar troca o conteúdo  |
+|                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
+| `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
+|                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
 | `Teclas`        | Atalho de teclado; some em tela de toque                                               |
 | `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
@@ -225,7 +232,22 @@ não escreva duração solta.
 |                 | 18 px no mouse, com 6 px entre eles; 24 px no toque                                    |
 | `TabelaDeDados` | Tabela do agente: número à direita em mono, status em selo, fontes por linha           |
 | `PainelFontes`  | Lista plana de fontes, com divisórias. A fonte em foco ganha fundo e barra de destaque |
+|                 | O título é o nome da fonte; a chave vem embaixo, em mono. Acima de 400 caracteres, o   |
+|                 | texto abre em 6 linhas, com "Ver o texto inteiro"                                      |
 | `Composer`      | Enter envia, Shift+Enter quebra a linha. Cresce até 200 px e passa a rolar             |
+|                 | Durante a resposta, o botão de enviar vira o de parar: neutro, sem a cor de marca      |
+|                 | Acima de 2.000 caracteres (teto da API) não envia, e o motivo aparece sob o campo      |
+
+Sobre a lista de conversas:
+
+- Renomear acontece na própria linha: o campo entra no lugar do nome, com ele selecionado, sem mover nada.
+  Enter e sair do campo gravam, `Esc` desiste. A lista só muda com a resposta da API.
+- A falha aparece sob o campo, que continua com o texto, com "Tentar de novo" e "Desistir". Nada é
+  reenviado sem a pessoa pedir.
+- O nome sem confirmação espera a pessoa: fica à vista em qualquer busca e continua lá quando o menu
+  reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
+  o motivo.
+- Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
 
 Sobre a resposta do assistente:
 
@@ -234,12 +256,16 @@ Sobre a resposta do assistente:
 - Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
   e o motivo.
 - O texto que chega da API é renderizado como texto. Nada de HTML vindo do modelo.
+- O pseudônimo que a API põe no lugar de um CPF aparece como `[CPF]`, igual ao link público, na
+  pergunta, na resposta, nas fontes e no título. Ele é uma chave técnica de 70 caracteres.
 
 ## 9. Acessibilidade
 
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
-- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta e folha.
+- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha e
+  diálogo. No campo da pergunta, `Esc` interrompe a resposta em andamento. No de renomear, desiste do
+  nome.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel recolhido fica `inert` e invisível: não recebe foco nem é lido.
@@ -247,6 +273,17 @@ Sobre a resposta do assistente:
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
   sua faixa de largura: ao sair dela (a janela alargou), o diálogo fecha de verdade. Escondido só por
   CSS, ele deixaria a página bloqueada sem nada visível para fechar.
+- Diálogo: foco preso e devolvido a quem abriu. Quando um passo troca os controles (criar, copiar,
+  confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela.
+  Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
+- O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da
+  falha, o resultado de uma ação ("Link copiado."). O texto entra em um `role="status"` que já estava
+  na página, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da
+  vista com `sr-only`, nunca com `hidden`, que a tira da árvore de acessibilidade.
+  - O que pode acontecer enquanto a tela troca usa a região única do app (`useAnunciar`), que fica
+    acima das telas: a resposta pode terminar antes de a conversa montar.
+  - Só o que acabou de acontecer é anunciado. O que já estava na conversa é lido com ela.
+  - O que impede o que a pessoa acabou de pedir (entrar, enviar) é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).
 
@@ -255,6 +292,16 @@ Sobre a resposta do assistente:
 - Português claro e sóbrio, na segunda pessoa ("Entre para continuar"). Sem exclamação, sem gíria, sem
   humor.
 - Botão diz a ação: "Entrar", "Tentar de novo", "Nova conversa". Nunca "OK" ou "Clique aqui".
+- O que não tem volta diz a consequência antes de pedir a confirmação: "Quem tiver o link deixa de
+  ver a conversa na hora." O botão que confirma repete a ação ("Revogar link"); o outro é "Voltar".
+- A tela só diz que algo aconteceu depois que a API confirmou. Se a ação falha, diz o que pode ter
+  ficado como estava: "Não foi possível revogar. O link pode continuar no ar."
+- Resposta que não veio é dúvida, e não falha. O texto diz o que pode ter acontecido e o que fazer se
+  aconteceu ("O link pode estar no ar: se ele aparecer aqui, revogue."). A tela não afirma o que não dá
+  para saber, e a certeza só volta com o que a API mostrar depois.
+- Ação em curso não some com o diálogo: ao reabrir, é ela que aparece ("Cancelando…"), e nenhuma
+  outra começa antes. Se ela falha, ou fica em dúvida, com o diálogo fechado, um aviso curto fica ao
+  lado do botão que o abre, até a pessoa ver o motivo e a dúvida acabar.
 - Erro diz o que houve e o que fazer: "Não foi possível carregar a conversa. Confira a conexão e tente de
   novo."
 - Não mostre código de erro, rastro de pilha nem termo interno (Cypher, custo, nome de modelo).

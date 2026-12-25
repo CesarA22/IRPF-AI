@@ -1,6 +1,8 @@
+import logging
 from collections.abc import Iterator
 
 import pytest
+import structlog
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,20 @@ TEST_ENV = {
     # Explícito para vencer o ambiente (ex.: `railway run pytest`): teste não chama a OpenAI.
     "openai_api_key": None,
 }
+
+
+@pytest.fixture(autouse=True)
+def _logging_isolado() -> Iterator[None]:
+    """O logging é global no processo (structlog e logger raiz), e a app e os CLIs o configuram:
+    o que um teste muda é desfeito no fim dele, para não depender da ordem dos arquivos (#223)."""
+    config = structlog.get_config()
+    raiz = logging.getLogger()
+    handlers, nivel, mostra_erros = list(raiz.handlers), raiz.level, logging.raiseExceptions
+    yield
+    structlog.configure(**config)
+    raiz.handlers[:] = handlers
+    raiz.setLevel(nivel)
+    logging.raiseExceptions = mostra_erros
 
 
 @pytest.fixture

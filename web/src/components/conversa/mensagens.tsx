@@ -1,28 +1,54 @@
 "use client";
 
+import { Botao } from "@/components/ui/botao";
 import { IconeAjuda, IconeAlerta, IconeVerificada } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
 import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
+import { textoLegivel } from "@/lib/chat/cpf";
+import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
+import { cx } from "@/lib/cx";
+import { nomeDaFonte } from "./fonte";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
-import { MOTIVO_DA_ABSTENCAO, formatarConfianca, mensagemDoErro, nivelDeConfianca } from "./rotulos";
+import {
+  MOTIVO_DA_ABSTENCAO,
+  formatarConfianca,
+  motivoSemResposta,
+  nivelDeConfianca,
+  rotuloDoLabel,
+} from "./rotulos";
 import { TabelaDeDados } from "./tabela-de-dados";
 import { TextoComCodigos } from "./texto-com-codigos";
 
-export function MensagemDoUsuario({ mensagem }: { mensagem: MensagemUsuario }) {
-  const semResposta = mensagem.estado === "erro" || mensagem.estado === "interrompida";
+interface PropsDaPergunta {
+  mensagem: MensagemUsuario;
+  /** Por que o turno desta aba parou. Sem ele (pergunta que veio da API), o aviso é o genérico. */
+  motivo?: MotivoDaInterrupcao;
+  /** Repete o turno. Só vem quando a repetição pode resolver. */
+  aoTentarDeNovo?: () => void;
+}
+
+export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaPergunta) {
+  const semResposta = motivoSemResposta(mensagem, motivo);
+  // Parar é uma escolha da pessoa, e não um defeito: o aviso não leva a cor nem o ícone de erro.
+  const escolha = mensagem.estado === "interrompida" && motivo === "usuario";
   return (
     <div className="flex flex-col items-end gap-2">
       <h2 className="sr-only">Você perguntou</h2>
       <p className="max-w-[85%] rounded-lg bg-raised px-4 py-2.5 text-md break-words whitespace-pre-wrap text-fg">
-        {mensagem.conteudo}
+        {textoLegivel(mensagem.conteudo)}
       </p>
       {semResposta ? (
-        <p role="status" className="flex max-w-[85%] items-start gap-2 text-sm text-danger">
-          <IconeAlerta className="mt-0.5 shrink-0" />
-          {mensagem.estado === "interrompida"
-            ? "A resposta foi interrompida antes de terminar."
-            : mensagemDoErro(mensagem.erro_codigo)}
-        </p>
+        <div className="flex max-w-[85%] flex-col items-end gap-2">
+          <p className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}>
+            {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
+            {semResposta}
+          </p>
+          {aoTentarDeNovo ? (
+            <Botao tamanho="sm" onClick={aoTentarDeNovo}>
+              Tentar de novo
+            </Botao>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -38,10 +64,12 @@ interface PropsDaResposta {
 
 export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta) {
   const posicoes = new Map(mensagem.citacoes.map((citacao, i) => [citacao.ref, i + 1]));
-  const labels = new Map(mensagem.citacoes.map((citacao) => [citacao.ref, citacao.label]));
+  const nomes = new Map(
+    mensagem.citacoes.map((c) => [c.ref, `${rotuloDoLabel(c.label)}, ${nomeDaFonte(c).titulo}`]),
+  );
   const indice: IndiceDeFontes = {
     numero: (ref) => posicoes.get(ref) ?? null,
-    label: (ref) => labels.get(ref) ?? "",
+    nome: (ref) => nomes.get(ref) ?? "",
   };
   const temProposto = mensagem.afirmacoes.some((a) => a.sinalizacoes.includes("proposto"));
 
@@ -52,7 +80,9 @@ export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta
           <IconeAjuda className="mt-0.5 shrink-0 text-fg-subtle" tamanho={20} />
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="text-base font-semibold text-fg-strong">Não sei responder com segurança</h2>
-            <p className="text-md text-fg-muted">{mensagem.conteudo}</p>
+            <p className="text-md text-fg-muted">
+              <TextoComCodigos texto={mensagem.conteudo} />
+            </p>
             <p className="pt-1 text-xs text-fg-subtle">Motivo: {MOTIVO_DA_ABSTENCAO[mensagem.abstencao]}.</p>
           </div>
         </div>

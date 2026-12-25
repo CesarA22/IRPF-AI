@@ -1,7 +1,8 @@
 "use client";
 
 import { Dialog } from "radix-ui";
-import { type ReactNode, useEffect, useRef } from "react";
+import { memo, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { BotaoIcone } from "@/components/ui/botao";
 import { IconeFechar } from "@/components/ui/icones";
 import { Selo } from "@/components/ui/selo";
@@ -13,7 +14,58 @@ import { descreverFonte } from "./fonte";
 import { rotuloDoLabel } from "./rotulos";
 import { TextoComCodigos } from "./texto-com-codigos";
 
-function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; emFoco: boolean }) {
+/** Acima disto o texto passa com folga das seis linhas do recorte. */
+const TEXTO_LONGO = 400;
+
+/**
+ * O trecho citado ou a descrição do nó, com as quebras de linha do original. Um dispositivo legal
+ * passa de três mil caracteres: o longo abre recortado, para as outras fontes continuarem à vista.
+ */
+function TextoDaFonte({ texto }: { texto: string }) {
+  const [inteiro, setInteiro] = useState(false);
+  const longo = texto.length > TEXTO_LONGO;
+
+  function alternar({ currentTarget }: MouseEvent<HTMLButtonElement>) {
+    flushSync(() => setInteiro(!inteiro));
+    // O botão fica no fim do texto. Recolhido, o texto sobe, e a lista pararia fontes adiante.
+    if (inteiro) currentTarget.closest("li")?.scrollIntoView({ block: "nearest" });
+  }
+
+  return (
+    <>
+      <p
+        className={cx(
+          "mt-1.5 text-sm wrap-anywhere whitespace-pre-line text-fg-muted",
+          longo && !inteiro && "line-clamp-6",
+        )}
+      >
+        {texto}
+      </p>
+      {longo ? (
+        <button
+          type="button"
+          aria-expanded={inteiro}
+          onClick={alternar}
+          className="mt-1 rounded-xs text-xs text-accent underline-offset-2 hover:text-accent-strong hover:underline pointer-coarse:min-h-10"
+        >
+          {inteiro ? "Recolher o texto" : "Ver o texto inteiro"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+interface PropsDaFonte {
+  numero: number;
+  citacao: Citacao;
+  emFoco: boolean;
+}
+
+/**
+ * Uma fonte da lista. O painel é desenhado junto com a tela, mesmo fechado, e uma resposta pode ter
+ * dezenas de fontes: cada uma só é redesenhada quando ela muda.
+ */
+const Fonte = memo(function Fonte({ numero, citacao, emFoco }: PropsDaFonte) {
   const item = useRef<HTMLLIElement>(null);
   const { titulo, chave, mono, descricao, propriedades } = descreverFonte(citacao);
 
@@ -48,37 +100,31 @@ function Fonte({ numero, citacao, emFoco }: { numero: number; citacao: Citacao; 
           ) : null}
         </div>
         <h3 className={cx("mt-0.5 text-sm font-medium wrap-anywhere text-fg", mono && "font-mono")}>
-          {titulo}
+          {mono ? titulo : <TextoComCodigos texto={titulo} />}
         </h3>
         {chave ? <p className="font-mono text-xs wrap-anywhere text-fg-subtle">{chave}</p> : null}
-        {descricao ? <p className="mt-1.5 text-sm wrap-anywhere text-fg-muted">{descricao}</p> : null}
-        {propriedades.length > 0 || citacao.origem ? (
+        {descricao ? <TextoDaFonte texto={descricao} /> : null}
+        {propriedades.length > 0 ? (
           <dl className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
             {/* Quebra entre palavras e, se um código não couber, onde der: nunca no meio de uma palavra à toa. */}
-            {propriedades.map(({ nome, rotulo, valor, prosa }) => (
-              <div key={nome} className={cx("flex min-w-0 gap-1.5", prosa && "basis-full")}>
+            {propriedades.map(({ nome, rotulo, valor, forma }) => (
+              <div key={nome} className={cx("flex min-w-0 gap-1.5", forma === "prosa" && "basis-full")}>
                 <dt className="shrink-0 text-fg-subtle">{rotulo}</dt>
-                {prosa ? (
+                {forma === "codigo" ? (
+                  <dd className="min-w-0 font-mono wrap-anywhere text-fg-muted">{valor}</dd>
+                ) : (
                   <dd className="min-w-0 wrap-anywhere text-fg-muted">
                     <TextoComCodigos texto={valor} />
                   </dd>
-                ) : (
-                  <dd className="min-w-0 font-mono wrap-anywhere text-fg-muted">{valor}</dd>
                 )}
               </div>
             ))}
-            {citacao.origem ? (
-              <div className="flex gap-1.5">
-                <dt className="text-fg-subtle">origem</dt>
-                <dd className="font-mono text-fg-muted">{citacao.origem}</dd>
-              </div>
-            ) : null}
           </dl>
         ) : null}
       </div>
     </li>
   );
-}
+});
 
 function ConteudoDoPainel({
   citacoes,
@@ -99,7 +145,7 @@ function ConteudoDoPainel({
           <IconeFechar />
         </BotaoIcone>
       </div>
-      {/* Focável: a lista rola e não tem controle dentro, então o teclado precisa alcançá-la. */}
+      {/* Focável: a lista rola e nem sempre tem controle dentro, então o teclado precisa alcançá-la. */}
       <ol
         tabIndex={0}
         aria-label="Fontes citadas"

@@ -274,6 +274,19 @@ def _mascara_cnpj(match: re.Match[str]) -> str:
     return match.group(0)
 
 
+def trechos_cnpj_alfanumerico(texto: str) -> list[tuple[int, int]]:
+    """As faixas [início, fim) de CNPJ com letra e DV válido, fora dos trechos protegidos (o
+    numérico fica para a regra de números do retrato público, que o cobre)."""
+    protegidos = [m.span() for m in _PROTEGIDO.finditer(texto)]
+    faixas = []
+    for m in _CNPJ.finditer(texto):
+        dentro = any(a <= m.start() < b or a < m.end() <= b for a, b in protegidos)
+        cru = _SEPARADORES.sub("", m.group(0)).upper()
+        if not dentro and not cru.isdigit() and _cnpj_cru_valido(cru):
+            faixas.append(m.span())
+    return faixas
+
+
 def mascarar_pii(texto: str) -> str:
     """Troca CPF/CNPJ por `<cpf>`/`<cnpj>`.
 

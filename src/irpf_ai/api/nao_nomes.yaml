@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.7"
+versao: "2026-12-23.8"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
@@ -272,3 +272,21 @@ nomes_do_grafo1:
   - saldos de abertura
   - sinalizacao e documentos de suporte
   - titularidade e periodo
+
+# Códigos do domínio (#194, rodada 3): os de TipoDocumento, TipoItem e Verificacao e os de DARF
+# do seed (data/seed/ontologia). Comparados contra o token ORIGINAL inteiro, nunca recebem
+# máscara de nome (TI-ACOES-CUSTODIA, TD-RELATORIO-FONTES-PAGADORAS). Nada é liberado pelo
+# formato: um código parecido fora desta lista é conferido como qualquer palavra. A imagem da
+# api não leva data/seed: um teste confere que a lista é igual à do seed.
+codigos_do_dominio: >-
+  0190 0246 4600 6015 TD-ATA-APROVACAO-LUCROS TD-ATO-SOCIETARIO TD-BALANCO-PARTICIPACAO
+  TD-COMPROVANTE-CARNE-LEAO TD-CONFIRMACAO-CADASTRAL TD-CONTRATO-FINANCIAMENTO TD-CONTRATO-MUTUO
+  TD-DARF TD-DECLARACAO-ANTERIOR TD-DEMONSTRACOES-CONTROLADA TD-DEMONSTRATIVO-GCAP
+  TD-DOCUMENTO-ATIVIDADE-RURAL TD-DOCUMENTO-DEPENDENTE TD-ESCRITURA TD-EXTRATO-BANCARIO
+  TD-EXTRATO-DIVIDA TD-EXTRATO-EXTERIOR TD-INFORME-ALUGUEIS TD-INFORME-FINANCEIRO
+  TD-INFORME-PLANO-SAUDE TD-INFORME-PREVIDENCIA TD-INFORME-RENDIMENTOS-PJ TD-INSTRUMENTO-DOACAO
+  TD-IPTU TD-ITCMD-GARE TD-MATRICULA TD-NOTA-CORRETAGEM TD-POSICAO-CUSTODIA
+  TD-RECIBO-DESPESA-DEDUTIVEL TD-RELACAO-DARFS TD-RELATORIO-FONTES-PAGADORAS TI-ACOES-CUSTODIA
+  TI-APLICACAO-EXTERIOR TI-CONTA-APLICACAO TI-DIVIDA-FINANCIAMENTO TI-EMPRESTIMO-CONCEDIDO
+  TI-ENTIDADE-CONTROLADA-EXTERIOR TI-IMOVEL TI-PARTICIPACAO-SOCIETARIA V01 V02 V03 V04 V05 V06
+  V07 V08 V09 V10 V11 V12 V13 V14 V15

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_DEMO } from "../mocks/dados.ts";
+import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, entrar, fixarRelogio, violacoes } from "./apoio.ts";
+import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -20,22 +20,9 @@ test.afterEach(({ page }) => {
 
 const nonceDe = (politica: string | undefined) => /'nonce-([^']+)'/.exec(politica ?? "")?.[1];
 
-function conferirCabecalhos(cabecalhos: Record<string, string>) {
-  const politica = cabecalhos["content-security-policy"] ?? "";
-  const scripts = politica.split(";").find((diretiva) => diretiva.trim().startsWith("script-src")) ?? "";
-  expect(scripts.trim()).toMatch(/^script-src 'self' 'nonce-[A-Za-z0-9+/]+={0,2}' 'strict-dynamic'$/);
-  expect(politica).toContain("frame-ancestors 'none'");
-  expect(politica).toContain("object-src 'none'");
-  expect(cabecalhos["x-frame-options"]).toBe("DENY");
-  expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
-  expect(cabecalhos["referrer-policy"]).toBe("strict-origin-when-cross-origin");
-  expect(cabecalhos["strict-transport-security"]).toBe("max-age=63072000");
-  expect(cabecalhos["permissions-policy"]).toContain("camera=()");
-}
-
 test.describe("cabeçalhos de segurança", () => {
-  // `/` sem sessão é o redirecionamento ao login; `/c/<token>` ainda não tem tela (#63).
-  for (const caminho of ["/login", "/", "/c/token-de-exemplo"]) {
+  // `/` sem sessão é o redirecionamento ao login. O link público tem os dele em compartilhada.spec.ts.
+  for (const caminho of ["/login", "/"]) {
     test(`${caminho} sem sessão responde com todos eles`, async ({ request }) => {
       conferirCabecalhos((await request.get(caminho, { maxRedirects: 0 })).headers());
     });
@@ -63,6 +50,7 @@ test.describe("cabeçalhos de segurança", () => {
     expect(cabecalhos["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
     expect(cabecalhos["x-frame-options"]).toBe("DENY");
     expect(cabecalhos["x-content-type-options"]).toBe("nosniff");
+    expect(cabecalhos["x-robots-tag"]).toBe("noindex, nofollow");
   });
 });
 
@@ -120,10 +108,12 @@ test.describe("sessão", () => {
   test("login: recusa credencial errada, entra com a certa e sai", async ({ page }) => {
     await fixarRelogio(page);
     await page.goto("/login");
+    const aviso = page.locator("form").getByRole("alert");
+    await expect(aviso).toBeEmpty(); // na árvore de acessibilidade desde o começo
     await page.getByLabel("Usuário").fill(USUARIO_MOCK);
     await page.getByLabel("Senha").fill("errada");
     await page.getByRole("button", { name: "Entrar" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Usuário ou senha incorretos." })).toBeVisible();
+    await expect(aviso).toHaveText("Usuário ou senha incorretos.");
     expect(await violacoes(page)).toEqual([]);
 
     await page.getByLabel("Senha").fill(SENHA_MOCK);
@@ -207,6 +197,13 @@ test.describe("conversas", () => {
     expect(html).toContain("TI-CONTA-APLICACAO");
   });
 
+  test("a conversa com link público ativo também vem inteira no HTML da página", async ({ page }) => {
+    // O endereço do link depende do navegador: montá-lo no servidor derrubava a conversa inteira.
+    const html = await (await page.request.get(`/conversas/${ID_COMPARTILHADA}`)).text();
+    expect(html).toContain('aria-label="Resposta do assistente"');
+    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Compartilhar<\/span>/);
+  });
+
   test("a barra lateral agrupa por data e abre a conversa", async ({ page }) => {
     const lista = page.getByRole("navigation", { name: "Conversas" });
     await expect(lista.getByRole("heading")).toHaveText([
@@ -234,7 +231,7 @@ test.describe("conversas", () => {
     await expect(page.getByRole("table")).toBeVisible();
     await expect(fontes(page)).toBeHidden();
 
-    await page.getByRole("button", { name: "Fonte 3: Tipo de item TI-IMOVEL" }).first().click();
+    await page.getByRole("button", { name: "Fonte 3: Tipo de item, Imóvel" }).first().click();
     await expect(fontes(page)).toBeVisible();
     const emFoco = fontes(page).locator('li[aria-current="true"]');
     await expect(emFoco).toHaveCount(1);
@@ -244,6 +241,29 @@ test.describe("conversas", () => {
 
     await fontes(page).getByRole("button", { name: "Fechar fontes" }).click();
     await expect(fontes(page)).toBeHidden();
+  });
+
+  test("o texto legal longo abre recortado, e recolher não perde a fonte de vista", async ({ page }) => {
+    // Numa janela baixa o texto inteiro não cabe no painel, como o de um dispositivo de 3 mil caracteres.
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await abrirConversa(page, ID_BASE_LEGAL);
+    await page.getByRole("button", { name: "Fonte 5: Dispositivo legal, Carnê-Leão" }).first().click();
+    const fonte = fontes(page).locator('li[aria-current="true"]');
+    const texto = fonte.getByText(/^Imposto pago no Carnê-Leão/);
+    const linhas = () =>
+      texto.evaluate((p) => Math.round(p.clientHeight / parseFloat(getComputedStyle(p).lineHeight)));
+    expect(await linhas()).toBe(6);
+
+    // A última também fica inteira: sem ela não sobraria lista abaixo, e a rolagem não teria para onde ir.
+    await fontes(page).getByRole("button", { name: "Ver o texto inteiro" }).last().click();
+    await fonte.getByRole("button", { name: "Ver o texto inteiro" }).click();
+    expect(await linhas()).toBeGreaterThan(20);
+    // As quebras de linha do texto da lei continuam lá.
+    expect((await texto.innerText()).split("\n").length).toBeGreaterThan(5);
+
+    await fonte.getByRole("button", { name: "Recolher o texto" }).click();
+    expect(await linhas()).toBe(6);
+    await expect(fonte.getByRole("heading", { name: "Carnê-Leão" })).toBeInViewport();
   });
 
   test("teclado: Ctrl+K busca pelo título, Esc fecha, Ctrl+Shift+O abre nova conversa", async ({ page }) => {
@@ -261,8 +281,7 @@ test.describe("conversas", () => {
 
     await page.keyboard.press("Escape");
     await expect(busca).toBeHidden();
-    // A lista volta inteira: reaparece o que a busca tinha escondido. (Sem contar os itens: o
-    // teste do envio cria conversas no mesmo mock.)
+    // A lista volta inteira: reaparece o que a busca tinha escondido.
     await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
 
     await page.keyboard.press("Control+Shift+O");
@@ -327,7 +346,7 @@ test.describe("celular", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("a página não rola nem estoura a largura; o menu é uma gaveta", async ({ page }) => {
-    await entrar(page);
+    await entrar(page, USUARIO_MOCK);
     await abrirConversa(page, ID_DEMO);
 
     // Só a conversa rola: o documento tem exatamente o tamanho da tela.
@@ -352,6 +371,16 @@ test.describe("celular", () => {
     const menu = page.getByRole("dialog", { name: "Menu" });
     await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
     expect(await violacoes(page)).toEqual([]);
+
+    // Fechar sem escolher nada devolve o foco ao botão que abriu, mesmo depois do atalho da busca.
+    for (const atalho of [null, "Control+K"]) {
+      if (atalho) await page.keyboard.press(atalho);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Abrir menu" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(menu).toBeVisible();
+    }
 
     await menu.getByRole("link", { name: "Cálculo do imposto devido" }).click();
     await expect(menu).toBeHidden();

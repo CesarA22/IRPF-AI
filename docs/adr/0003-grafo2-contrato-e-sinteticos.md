@@ -53,6 +53,12 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
   `id_sintetico` (`SINT-PF-<chave>`) e guarda o HMAC como propriedade, e os dossiês usam
   `SINT-CT-<n>`, que nunca colide com dossiê real. Trocar a chave atualiza o `id_pseudonimo`
   dos mesmos nós, sem duplicar nada. O gabarito cita pessoas pela chave da especificação.
+- **Seções do gabarito.** `supressoes` (documento tirado de propósito) e `divergencias` são o
+  que as verificações têm de apontar. `atencao` é o `sinalizado` (ADR 0014): exige atenção
+  humana, não é pendência e é medido à parte. `controles` são os casos de borda que NÃO podem
+  virar achado: vêm do `controle` do fato, na especificação, e saem de documento de um tipo que
+  a verificação CONFRONTA (por outro tipo, o fato fica fora da conta e não controla nada).
+  `outros` é o que nenhuma verificação mede.
 - Todo nó tem `sintetico = true` e `versao_carga = sint-<sha256 da especificação>`. Numa só
   transação, a carga faz quatro coisas, em ordem:
   1. **guardas**: aborta, sem gravar nada, se algum nó NÃO sintético já usa uma chave do plano

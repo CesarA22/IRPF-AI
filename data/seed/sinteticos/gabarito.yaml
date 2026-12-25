@@ -2,7 +2,7 @@
 # Supressões e divergências introduzidas de propósito, com a verificação que deve
 # apontá-las. Refs no formato `Label:chave` (ADR 0001); pessoas pela chave da
 # especificação (o pseudônimo no grafo depende da PSEUDONIMO_KEY do ambiente).
-versao_carga: sint-d9c113376f82
+versao_carga: sint-848d7afcc8e8
 ano_calendario: 2026
 dossies:
 - dossie: SINT-CT-001
@@ -40,7 +40,7 @@ dossies:
   dependentes: 0
 - dossie: SINT-CT-006
   itens: 8
-  fatos: 4
+  fatos: 6
   paises:
   - BR
   - CH
@@ -137,22 +137,38 @@ divergencias:
   tipo: valor
   alvo: ItemPatrimonial:SINT-CT-001/conta-aurora
   documento: Documento:c2b3b68fdf026a62eaa8d13a9d0108cedb712bb661b41c554c97d21ca81a1574
-  nota: saldo do informe difere do declarado
-  declarado: 78150.4
+  nota: saldo inicial do informe difere da situação em 31/12 na declaração anterior
+  situacao: divergente
+  data: '2025-12-31'
+  declarado: 62400.0
   no_documento: 81234.56
+  base_documento: custo
 - dossie: SINT-CT-003
   verificacao: V11
   tipo: titularidade
   alvo: ItemPatrimonial:SINT-CT-003/poupanca-aurora
   documento: Documento:5721406eb62fb878ffbe2d827f5427a92f8c942b63432bfc28cb4cc2e7424e25
   nota: informe da poupança em nome da cônjuge
+  situacao: divergente
   em_nome_de: gustavo-conjuge
+- dossie: SINT-CT-004
+  verificacao: V09
+  tipo: saldo_ausente
+  alvo: ItemPatrimonial:SINT-CT-004/conta-aurora-d
+  documento: Documento:ab05ed4ae0fd28b00e27720db44e24cde2afccd250da5fe494f4b891b1f50fca
+  nota: extrato com saldo em 31/12 do ano anterior, conta fora da declaração anterior
+  situacao: divergente
+  data: '2025-12-31'
+  declarado: 0.0
+  no_documento: 35200.0
+  base_documento: custo
 - dossie: SINT-CT-006
   verificacao: V11
   tipo: periodo
   alvo: ItemPatrimonial:SINT-CT-006/acoes-boreal-z
   documento: Documento:8cdcf9835f769197bcd3eaa766229c7fc1583671941ca102e61116c326d562b7
   nota: posição de custódia entregue é a de 2025
+  situacao: divergente
   ano_esperado: 2026
   ano_no_documento: 2025
 - dossie: SINT-CT-008
@@ -160,9 +176,31 @@ divergencias:
   tipo: valor
   alvo: ItemPatrimonial:SINT-CT-008/acoes-boreal-t
   documento: Documento:7888b4ed88e94a610edbf9f3374e4fd495d28b72f84b2e59dc00f557adca9a5e
-  nota: posição de custódia difere do declarado
-  declarado: 198500.0
+  nota: 'posição de custódia a mercado: não se compara com o custo declarado'
+  situacao: inconclusivo
+  data: '2025-12-31'
+  declarado: 240000.0
   no_documento: 201340.0
+  base_documento: mercado
+atencao:
+- dossie: SINT-CT-006
+  verificacao: V15
+  alvo: Dossie:SINT-CT-006
+  situacao: sinalizado
+  nota: 'rendimentos totais acima de R$ 600 mil no ano: sinalizar'
+controles:
+- dossie: SINT-CT-001
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-001/fato/lucros-beta
+  nota: 'acima de R$ 50 mil no mês, com ata de lucros apurados até 2025: não aponta'
+- dossie: SINT-CT-006
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-006/fato/lucros-beta-z-jun
+  nota: 'exatamente R$ 50 mil da mesma empresa no mês: não passa do limite'
+- dossie: SINT-CT-006
+  verificacao: V14
+  alvo: FatoFiscal:SINT-CT-006/fato/dividendos-boreal-z
+  nota: 'duas empresas no mesmo mês: só somadas passam de R$ 50 mil, e a soma é por empresa'
 outros:
 - dossie: SINT-CT-002
   verificacao: null
@@ -171,7 +209,3 @@ outros:
   nota: sem verificação de fato que confronte as demonstrações; a causa é medida no item holding-cayman
     (V02)
   medido: false
-- dossie: SINT-CT-006
-  verificacao: V15
-  alvo: Dossie:SINT-CT-006
-  nota: 'rendimentos totais acima de R$ 600 mil no ano: sinalizar'

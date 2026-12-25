@@ -18,6 +18,7 @@ from irpf_ai.llm import (
     LLMRequestError,
     LLMSchemaError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnavailableError,
     OpenAIGateway,
     get_gateway,
@@ -249,7 +250,8 @@ async def test_timeout_e_retentado_e_vira_llm_timeout(
         (error(401), LLMRequestError),
         (response_refusal(), LLMRefusalError),
         (response_incomplete("content_filter"), LLMRefusalError),
-        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_incomplete("max_output_tokens"), LLMTruncatedError),  # um LLMSchemaError
+        (response_incomplete("outro_motivo"), LLMSchemaError),
         (response_ok({"nome": "a"}), LLMSchemaError),
     ],
 )
@@ -527,7 +529,7 @@ async def test_retry_after_acima_do_teto_sem_prazo_tambem_encerra(
     ("response", "expected"),
     [
         (response_refusal(), LLMRefusalError),
-        (response_incomplete("max_output_tokens"), LLMSchemaError),
+        (response_incomplete("max_output_tokens"), LLMTruncatedError),
         (response_ok({"nome": "a"}, input_tokens=10, output_tokens=5), LLMSchemaError),
     ],
 )
@@ -726,3 +728,32 @@ async def test_reasoning_effort_vai_para_a_requisicao_e_para_a_chave_de_cache(
     assert corpos[2]["reasoning"] == {"effort": "low"}
     assert len(server.requests) == 3  # cada esforço tem a sua chave; a repetição veio do cache
     assert repetida.usage.cached is True
+
+
+async def test_embed_dimensao_errada_para_a_fila_e_diz_o_lote(
+    llm_settings: Settings, server: FakeOpenAI
+) -> None:
+    """Critério da #10 (revisão do Lince no #195): seis entradas, lote e concorrência 1, a
+    segunda resposta com uma dimensão a menos. Só as duas chamadas saem, e o erro diz o lote
+    e as dimensões, sem texto."""
+    from irpf_ai.llm.errors import LLMEmbeddingDimensionError
+
+    settings = llm_settings.model_copy(
+        update={"llm_max_concurrency": 1, "llm_embedding_batch_size": 1}
+    )
+
+    def uma_a_menos(_request: httpx2.Request) -> httpx2.Response:
+        data = [{"object": "embedding", "index": 0, "embedding": [0.1] * (DIMS - 1)}]
+        usage = {"prompt_tokens": 1, "total_tokens": 1}
+        return httpx2.Response(
+            200, json={"object": "list", "data": data, "model": EMBEDDING, "usage": usage}
+        )
+
+    server.responses += [embeddings_response, uma_a_menos, *([embeddings_response] * 4)]
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(settings, server, http, cache=None)
+        with pytest.raises(LLMEmbeddingDimensionError) as erro:
+            await gw.embed(["a", "b", "c", "d", "e", "f"])
+    assert len(server.requests) == 2
+    assert (erro.value.lote, erro.value.esperado, erro.value.recebido) == (2, DIMS, (DIMS - 1,))
+    assert all(t not in str(erro.value) for t in ("'a'", "'b'"))

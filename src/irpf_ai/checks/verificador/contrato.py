@@ -14,12 +14,26 @@ status da verificação e pelo `status_grafo1` que a regra informa.
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any, ClassVar, Literal, LiteralString, Protocol
+from typing import Annotated, Any, ClassVar, Final, Literal, LiteralString, Protocol
 
 from neo4j import Record
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    model_validator,
+)
 
-Situacao = Literal["pendente", "divergente", "inconclusivo"]
+# `sinalizado` (ADR 0014): exige atenção humana, mas não é falta nem divergência (ex.: a V15,
+# contribuinte acima de R$ 600 mil, sujeito à tributação mínima que a PoC não calcula). Não
+# confundir com o DESTINO `sinalizados` do motor (achado com elemento do Grafo 1 só proposto).
+Situacao = Literal["pendente", "divergente", "inconclusivo", "sinalizado"]
+# O que é pendência (vai à minuta do e-mail e conta na detecção e na precisão) e o que é só
+# atenção (seção própria no relatório, contado à parte).
+PENDENCIAS: frozenset[str] = frozenset({"pendente", "divergente"})
+ATENCAO: Final = "sinalizado"
 StatusGrafo1 = Literal["aprovado", "proposto", "rejeitado"]
 
 CODIGO = re.compile(r"V\d{2}")
@@ -32,10 +46,15 @@ class _Modelo(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+Ref = Annotated[str, StringConstraints(pattern=REF)]
+
+
 class ValorComparado(_Modelo):
     """Um valor do declarado contra o do documento, cada lado com a sua ref (citação própria).
 
-    `diferenca` e `confere` são calculados aqui: a regra não tem como informá-los errados.
+    `diferenca` e `confere` são calculados aqui: a regra não tem como informá-los errados. Um
+    lado fica sem ref (`None`) só quando o motor tira dele uma referência legal REJEITADA pelo
+    consultor (ADR 0012): a norma some, os valores e os documentos ficam.
     """
 
     campo: str = Field(min_length=1)
@@ -43,8 +62,8 @@ class ValorComparado(_Modelo):
     declarado: Decimal
     no_documento: Decimal
     tolerancia: Decimal = Field(default=Decimal(0), ge=0)
-    ref_declarado: str = Field(pattern=REF)
-    ref_documento: str = Field(pattern=REF)
+    ref_declarado: Ref | None
+    ref_documento: Ref | None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -55,6 +74,16 @@ class ValorComparado(_Modelo):
     @property
     def confere(self) -> bool:
         return abs(self.diferenca) <= self.tolerancia
+
+
+class Vinculo(_Modelo):
+    """Uma relação do Grafo 1 que a regra usou (ex.: o EXIGE de um grupo), com as pontas e o
+    status: o motor a usa no destino e a nomeia em `motivos` quando não está aprovada."""
+
+    relacao: str = Field(pattern=r"^[A-Z][A-Z_]+$")  # EXIGE, CONFRONTA...
+    de: str = Field(pattern=REF)
+    para: str = Field(pattern=REF)
+    status: StatusGrafo1
 
 
 class Achado(_Modelo):
@@ -70,21 +99,25 @@ class Achado(_Modelo):
     refs: tuple[str, ...] = ()  # tudo o que foi citado (TipoDocumento esperado, TipoItem...)
     valores: tuple[ValorComparado, ...] = ()
     status_grafo1: tuple[StatusGrafo1, ...] = ()  # dos elementos do Grafo 1 que a regra usou
+    vinculos: tuple[Vinculo, ...] = ()  # as relações usadas, com pontas e status (motivos)
 
     @property
     def citacoes(self) -> tuple[str, ...]:
         """TUDO o que o achado cita, sem repetição e em ordem estável: o alvo, as refs, os
         documentos e os dois lados de cada valor comparado. É a coleção única que o motor usa
         para o status do Grafo 1 e a gravação, para o pertencimento ao dossiê e as `refs`."""
-        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
-        return tuple(dict.fromkeys((self.alvo, *self.refs, *self.documentos, *lados)))
+        return tuple(dict.fromkeys((self.alvo, *self.refs, *self.documentos, *self._lados())))
 
     @property
     def documentos_confrontados(self) -> tuple[str, ...]:
         """Os `Documento:` de `documentos` e os de cada lado dos valores (viram
         FUNDAMENTADO_EM)."""
-        lados = (ref for v in self.valores for ref in (v.ref_declarado, v.ref_documento))
+        lados = self._lados()
         return tuple(r for r in dict.fromkeys((*self.documentos, *lados)) if r.startswith(_DOC))
+
+    def _lados(self) -> list[str]:
+        """As refs dos dois lados de cada valor comparado (o lado sem ref não conta)."""
+        return [r for v in self.valores for r in (v.ref_declarado, v.ref_documento) if r]
 
     @model_validator(mode="after")
     def _coerente(self) -> "Achado":
@@ -115,7 +148,12 @@ class LeitorGrafo(Protocol):
 
 class Regra(Protocol):
     """Implementação determinística de uma `Verificacao`. `versao` entra no Apontamento, para
-    auditoria e vigência: mude-a quando a regra mudar o que aponta."""
+    auditoria e vigência: mude-a quando a regra mudar o que aponta.
+
+    Opcional: `confronta: ClassVar[tuple[str, ...]]`, os `TipoDocumento` que a regra usa pelo
+    `CONFRONTA` da verificação. O motor confere o status desses vínculos (o ausente conta como
+    proposto) e o dos CONFRONTA para os tipos que o achado cita; a regra não precisa repetir
+    essa conferência em `status_grafo1`."""
 
     codigo: ClassVar[str]
     versao: ClassVar[str]

@@ -396,3 +396,302 @@ async def test_ref_normativa_so_na_comparacao_tem_o_status_resolvido(
         "rejeitados": relatorio.rejeitados,
     }
     assert {k: len(v) for k, v in resultados.items()} == {k: int(k == destino) for k in resultados}
+
+
+# ------------------------------- aprovação no motor (decisão do Maestro, base legal pendente)
+
+
+async def test_sem_base_legal_aprovada_o_apontamento_sai_com_a_base_pendente() -> None:
+    verificacao = _verificacao("V02") | {"base_legal_proposta": ["Dispositivo:lei-x-art-1"]}
+    relatorio = await rodar(
+        Leitor([verificacao]), DOSSIE, regras=_regras(_achado()), resolver=APROVADOS
+    )
+    (r,) = relatorio.apontamentos  # a base legal não é pré-condição
+    assert r.base_legal == ()
+    assert r.base_legal_pendente is True
+    assert r.base_legal_proposta == ("Dispositivo:lei-x-art-1",)  # listada, nunca como base
+    assert r.sinalizacoes == ()
+    assert r.motivos == ()
+
+
+async def test_com_base_legal_aprovada_nao_ha_pendencia_de_base() -> None:
+    relatorio = await rodar(
+        Leitor([_verificacao("V02", base=("Dispositivo:lei-y-art-2",))]),
+        DOSSIE,
+        regras=_regras(_achado()),
+        resolver=APROVADOS,
+    )
+    (r,) = relatorio.apontamentos
+    assert (r.base_legal, r.base_legal_pendente) == (("Dispositivo:lei-y-art-2",), False)
+
+
+@pytest.mark.parametrize(
+    ("verificacao", "achado", "resolver", "destino", "motivo"),
+    [
+        ("proposto", {}, APROVADOS, "sinalizados", "Verificacao:V02 proposto"),
+        ("aprovado", {"status_grafo1": ("aprovado", "proposto")}, APROVADOS, "sinalizados",
+         "vínculo do Grafo 1 usado pela regra proposto"),
+        ("aprovado", {}, _resolver({"TipoDocumento:TD-ESCRITURA": "proposto"}), "sinalizados",
+         "TipoDocumento:TD-ESCRITURA proposto"),
+        ("aprovado", {}, _resolver({}), "sinalizados", "TipoDocumento:TD-ESCRITURA ausente"),
+        ("aprovado", {}, _resolver({"TipoDocumento:TD-ESCRITURA": "rejeitado"}), "rejeitados",
+         "TipoDocumento:TD-ESCRITURA rejeitado"),
+    ],
+)  # fmt: skip
+async def test_elemento_estrutural_nao_aprovado_nao_aponta_e_diz_o_motivo(
+    verificacao: str, achado: dict[str, Any], resolver: Any, destino: str, motivo: str
+) -> None:
+    relatorio = await rodar(
+        Leitor([_verificacao("V02", status=verificacao)]),
+        DOSSIE,
+        regras=_regras(_achado(**achado)),
+        resolver=resolver,
+    )
+    assert relatorio.apontamentos == ()
+    (r,) = getattr(relatorio, destino)
+    assert any(m.startswith(motivo) for m in r.motivos), r.motivos
+
+
+# ------------------------------------------------ CONFRONTA no motor, num lugar só (Maestro)
+
+
+class _RegraQueConfronta(_Regra):
+    confronta: ClassVar[tuple[str, ...]] = ("TD-ESCRITURA", "TD-RELATORIO")
+
+
+def _com_confronta(*vinculos: tuple[str, str]) -> dict[str, Any]:
+    return _verificacao("V02") | {"confronta": [{"tipo": t, "status": s} for t, s in vinculos]}
+
+
+DOIS_TIPOS = _resolver(
+    {"TipoDocumento:TD-ESCRITURA": "aprovado", "TipoDocumento:TD-RELATORIO": "aprovado"}
+)
+
+
+@pytest.mark.parametrize(
+    ("regra", "vinculos", "destino", "motivo"),
+    [
+        # a regra declara o que confronta: o vínculo ausente conta como proposto
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado")], "sinalizados",
+         "CONFRONTA V02 -> TipoDocumento:TD-RELATORIO ausente (conta como proposto)"),
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado"), ("TD-RELATORIO", "proposto")],
+         "sinalizados", "CONFRONTA V02 -> TipoDocumento:TD-RELATORIO proposto"),
+        # o tipo citado pelo achado, quando a verificação o confronta, também conta
+        (_Regra, [("TD-ESCRITURA", "rejeitado")], "rejeitados",
+         "CONFRONTA V02 -> TipoDocumento:TD-ESCRITURA rejeitado"),
+        (_RegraQueConfronta, [("TD-ESCRITURA", "aprovado"), ("TD-RELATORIO", "aprovado")],
+         "apontamentos", None),
+        # tipo citado sem CONFRONTA (vem do EXIGE, por exemplo) e não declarado: não conta
+        (_Regra, [], "apontamentos", None),
+    ],
+)  # fmt: skip
+async def test_motor_confere_o_confronta_da_verificacao(
+    regra: type[_Regra],
+    vinculos: list[tuple[str, str]],
+    destino: str,
+    motivo: str | None,
+) -> None:
+    relatorio = await rodar(
+        Leitor([_com_confronta(*vinculos)]),
+        DOSSIE,
+        regras={"V02": regra([_achado()])},
+        resolver=DOIS_TIPOS,  # os dois nós aprovados: só o vínculo decide
+    )
+    (r,) = getattr(relatorio, destino)
+    if motivo is None:
+        assert r.motivos == ()
+    else:
+        assert motivo in r.motivos
+
+
+async def test_base_legal_citada_nao_aprovada_nao_bloqueia_e_vai_para_a_proposta() -> None:
+    achado = _achado(refs=("TipoDocumento:TD-ESCRITURA", "Dispositivo:lei-z-art-3"))
+    resolver = _resolver(
+        {"TipoDocumento:TD-ESCRITURA": "aprovado", "Dispositivo:lei-z-art-3": "proposto"}
+    )
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.apontamentos
+    assert r.base_legal_proposta == ("Dispositivo:lei-z-art-3",)
+    assert r.base_legal_pendente is True
+
+
+async def test_base_legal_rejeitada_citada_some_da_base_e_fica_so_no_rastro(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Decisão do Maestro (#185): o Dispositivo rejeitado pelo consultor não aparece como base
+    de forma alguma, nem como proposto. O apontamento não é bloqueado, mantém os documentos e
+    a referência rejeitada fica só em base_legal_ignorada (e no log, sem PII)."""
+    achado = _achado(
+        refs=("TipoDocumento:TD-ESCRITURA", "Dispositivo:lei-z-art-3"),
+        documentos=(f"Documento:{'d' * 64}",),
+    )
+    resolver = _resolver(
+        {"TipoDocumento:TD-ESCRITURA": "aprovado", "Dispositivo:lei-z-art-3": "rejeitado"}
+    )
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.apontamentos
+    assert "Dispositivo:lei-z-art-3" not in r.achado.citacoes
+    assert r.achado.documentos == (f"Documento:{'d' * 64}",)
+    assert (r.base_legal, r.base_legal_proposta, r.base_legal_pendente) == ((), (), True)
+    assert r.base_legal_ignorada == ("Dispositivo:lei-z-art-3 rejeitado",)
+
+
+@pytest.mark.parametrize(
+    ("no", "destino"), [("proposto", "sinalizados"), ("rejeitado", "rejeitados")]
+)
+async def test_tipo_declarado_e_nao_citado_tambem_tem_o_no_conferido(no: str, destino: str) -> None:
+    """Lince (#185, 1): a regra declara TD-ESCRITURA e TD-RELATORIO, os dois CONFRONTA estão
+    aprovados e o achado só cita TD-ESCRITURA. O nó TD-RELATORIO conta no destino."""
+    resolver = _resolver(
+        {"TipoDocumento:TD-ESCRITURA": "aprovado", "TipoDocumento:TD-RELATORIO": no}
+    )
+    relatorio = await rodar(
+        Leitor([_com_confronta(("TD-ESCRITURA", "aprovado"), ("TD-RELATORIO", "aprovado"))]),
+        DOSSIE,
+        regras={"V02": _RegraQueConfronta([_achado()])},
+        resolver=resolver,
+    )
+    assert relatorio.apontamentos == ()
+    (r,) = getattr(relatorio, destino)
+    assert f"TipoDocumento:TD-RELATORIO {no}" in r.motivos
+    assert "TipoDocumento:TD-RELATORIO" not in r.achado.refs  # não entra nas refs
+
+
+def _linha_exige(tipo: str, status_e: str) -> dict[str, Any]:
+    return {"item": ITEM, "ano": 2026, "tipo_item": "TI-IMOVEL", "status_ti": "aprovado",
+            "grupo": "G1", "condicao": None, "status_e": status_e, "tipo_documento": tipo,
+            "status_td": "aprovado", "documentos": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("escritura", "matricula", "proposto"),
+    [("proposto", "aprovado", "TD-ESCRITURA"), ("aprovado", "proposto", "TD-MATRICULA")],
+)
+async def test_motivo_nomeia_o_exige_que_nao_esta_aprovado(
+    escritura: str, matricula: str, proposto: str
+) -> None:
+    """Lince (#185, 4): alternar qual de dois EXIGE do mesmo grupo está proposto muda o
+    motivo, que diz a relação, as pontas e o status."""
+    from irpf_ai.checks.verificador.regras import exigencias
+
+    (achado,) = exigencias.achados(
+        "V02", [_linha_exige("TD-ESCRITURA", escritura), _linha_exige("TD-MATRICULA", matricula)]
+    )
+    resolver = _resolver({"TipoItem:TI-IMOVEL": "aprovado", "TipoDocumento:TD-ESCRITURA":
+                          "aprovado", "TipoDocumento:TD-MATRICULA": "aprovado"})  # fmt: skip
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.sinalizados
+    assert r.motivos == (f"EXIGE TipoItem:TI-IMOVEL -> TipoDocumento:{proposto} proposto",)
+
+
+# --------------------------------------------------------- rodada 3 do Lince no #185 (Maestro)
+
+
+async def test_base_rejeitada_sai_tambem_dos_valores_comparados() -> None:
+    """O Dispositivo rejeitado não aparece em lugar nenhum: nem nas refs nem num lado dos
+    valores comparados (que viram valores_json). Só em base_legal_ignorada. O valor comparado
+    fica, com aquele lado sem ref."""
+    rejeitado = "Dispositivo:lei-z-art-3"
+    achado = _achado(
+        refs=("TipoDocumento:TD-ESCRITURA", rejeitado),
+        documentos=(f"Documento:{'d' * 64}",),
+        valores=(
+            ValorComparado(campo="limite", unidade="BRL", declarado=Decimal("10"),
+                           no_documento=Decimal("12"), ref_declarado=rejeitado,
+                           ref_documento=f"Documento:{'d' * 64}"),
+            ValorComparado(campo="saldo", unidade="BRL", declarado=Decimal("1"),
+                           no_documento=Decimal("1"), ref_declarado="Saldo:declarado",
+                           ref_documento=f"Documento:{'d' * 64}"),
+        ),
+    )  # fmt: skip
+    resolver = _resolver({"TipoDocumento:TD-ESCRITURA": "aprovado", rejeitado: "rejeitado"})
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]), DOSSIE, regras=_regras(achado), resolver=resolver
+    )
+    (r,) = relatorio.apontamentos
+    assert rejeitado not in r.achado.citacoes
+    # Decisão do Maestro (rodada dirigida): a norma some, os VALORES e os DOCUMENTOS ficam.
+    assert [v.campo for v in r.achado.valores] == ["limite", "saldo"]
+    limite = r.achado.valores[0]
+    assert (limite.ref_declarado, limite.ref_documento) == (None, f"Documento:{'d' * 64}")
+    assert (limite.declarado, limite.no_documento, limite.confere) == (10, 12, False)
+    assert r.base_legal_ignorada == (f"{rejeitado} rejeitado",)
+    assert r.achado.documentos == (f"Documento:{'d' * 64}",)
+
+
+def _linha_v04(exige_ancora: str = "aprovado") -> dict[str, Any]:
+    return {"item": ITEM, "ano": 2026, "tipo_item": "TI-PARTICIPACAO-SOCIETARIA",
+            "status_ti": "aprovado", "status_ancora": ["aprovado", exige_ancora],
+            "ancora": [{"tipo_documento": "TD-BALANCO-PARTICIPACAO", "exige": exige_ancora}],
+            "grupo": "G2", "condicao": None, "status_e": "aprovado",
+            "tipo_documento": "TD-ATO-SOCIETARIO", "status_td": "aprovado", "documentos": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("exige", "confronta", "no", "motivo"),
+    [
+        ("proposto", "aprovado", "aprovado",
+         "EXIGE TipoItem:TI-PARTICIPACAO-SOCIETARIA -> TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+        ("aprovado", "proposto", "aprovado",
+         "CONFRONTA V04 -> TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+        ("aprovado", "aprovado", "proposto", "TipoDocumento:TD-BALANCO-PARTICIPACAO proposto"),
+    ],
+)  # fmt: skip
+async def test_ancora_da_v04_nomeia_o_elemento_nao_aprovado(
+    exige: str, confronta: str, no: str, motivo: str
+) -> None:
+    """Lince (#185, item 4): EXIGE, CONFRONTA e nó da âncora (o balanço), cada um pelo nome."""
+    from irpf_ai.checks.verificador.regras import exigencias
+
+    (achado,) = exigencias.achados("V04", [_linha_v04(exige)])
+    achado = achado.model_copy(update={"verificacao": "V04"})
+    resolver = _resolver({"TipoItem:TI-PARTICIPACAO-SOCIETARIA": "aprovado",
+                          "TipoDocumento:TD-ATO-SOCIETARIO": "aprovado",
+                          "TipoDocumento:TD-BALANCO-PARTICIPACAO": no})  # fmt: skip
+    verificacao = _verificacao("V04") | {
+        "confronta": [{"tipo": "TD-BALANCO-PARTICIPACAO", "status": confronta}]
+    }
+
+    class _V04(_Regra):
+        codigo: ClassVar[str] = "V04"
+
+    relatorio = await rodar(
+        Leitor([verificacao]), DOSSIE, regras={"V04": _V04([achado])}, resolver=resolver
+    )
+    (r,) = relatorio.sinalizados
+    assert r.motivos == (motivo,)
+
+
+# ---------------------------------------- situação `sinalizado` (ADR 0014, primeiro uso: V15)
+
+
+def test_sinalizado_e_situacao_do_contrato_sem_motivo() -> None:
+    from irpf_ai.checks.verificador.contrato import ATENCAO, PENDENCIAS
+
+    a = _achado(situacao="sinalizado", explicacao="Rendimentos acima do limite: atenção.")
+    assert a.situacao == ATENCAO
+    assert ATENCAO not in PENDENCIAS
+    with pytest.raises(ValidationError):
+        _achado(situacao="sinalizado", motivo="não cabe aqui")  # motivo só no inconclusivo
+
+
+@pytest.mark.parametrize(
+    ("resolver", "destino"), [(APROVADOS, "apontamentos"), (_resolver({}), "sinalizados")]
+)
+async def test_achado_sinalizado_segue_o_destino_dos_outros(resolver: Any, destino: str) -> None:
+    """Com tudo aprovado, vira apontamento (gravado, para o consultor marcar ciente); com
+    elemento só proposto, vai para o DESTINO sinalizados como qualquer achado."""
+    relatorio = await rodar(
+        Leitor([_verificacao("V02")]),
+        DOSSIE,
+        regras=_regras(_achado(situacao="sinalizado")),
+        resolver=resolver,
+    )
+    (r,) = getattr(relatorio, destino)
+    assert r.achado.situacao == "sinalizado"

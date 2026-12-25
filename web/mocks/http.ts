@@ -21,6 +21,14 @@ export function servirPorHttp(handlers: RequestHandler[]): Server {
         (await getResponse(handlers, request)) ??
         Response.json({ error: { code: "not_found", message: "Rota não encontrada." } }, { status: 404 });
 
+      // O cliente fechou a conexão enquanto o handler trabalhava: não há a quem responder, e o
+      // `pipeline` nem chegaria a ser instalado (ele recusa um destino já fechado). O corpo é
+      // cancelado aqui, para o handler ficar sabendo que o cliente saiu, como fica no meio da resposta.
+      if (res.destroyed || res.writableEnded) {
+        await resposta.body?.cancel();
+        return;
+      }
+
       res.statusCode = resposta.status;
       for (const [nome, valor] of resposta.headers) {
         if (nome !== "set-cookie") res.setHeader(nome, valor);
