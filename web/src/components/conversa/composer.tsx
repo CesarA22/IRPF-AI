@@ -197,9 +197,14 @@ export function Composer({
         </div>
       </form>
       <div className="mt-2 flex min-h-4 flex-col items-center text-center text-xs text-fg-subtle">
-        {passou === null ? (
-          (aviso ?? <LembreteDoComposer />)
-        ) : (
+        {/* Com o texto longo demais, o aviso da tela sai da vista, mas não da página: a região do
+            andamento que some e volta já preenchida nem sempre é anunciada. */}
+        {aviso ? (
+          <div className={passou === null ? "contents" : "sr-only"}>{aviso}</div>
+        ) : passou === null ? (
+          <LembreteDoComposer />
+        ) : null}
+        {passou === null ? null : (
           <p className="text-danger">
             {/* O alerta não muda enquanto a pessoa corta o texto: o leitor de tela o anuncia uma vez. */}
             <span id={idDoLimite} role="alert">

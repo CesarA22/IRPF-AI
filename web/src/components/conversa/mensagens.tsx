@@ -8,13 +8,7 @@ import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { cx } from "@/lib/cx";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
-import {
-  MOTIVO_DA_ABSTENCAO,
-  formatarConfianca,
-  mensagemDaInterrupcao,
-  mensagemDoErro,
-  nivelDeConfianca,
-} from "./rotulos";
+import { MOTIVO_DA_ABSTENCAO, formatarConfianca, motivoSemResposta, nivelDeConfianca } from "./rotulos";
 import { TabelaDeDados } from "./tabela-de-dados";
 import { TextoComCodigos } from "./texto-com-codigos";
 
@@ -27,7 +21,7 @@ interface PropsDaPergunta {
 }
 
 export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaPergunta) {
-  const semResposta = mensagem.estado === "erro" || mensagem.estado === "interrompida";
+  const semResposta = motivoSemResposta(mensagem, motivo);
   // Parar é uma escolha da pessoa, e não um defeito: o aviso não leva a cor nem o ícone de erro.
   const escolha = mensagem.estado === "interrompida" && motivo === "usuario";
   return (
@@ -36,21 +30,11 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
       <p className="max-w-[85%] rounded-lg bg-raised px-4 py-2.5 text-md break-words whitespace-pre-wrap text-fg">
         {textoLegivel(mensagem.conteudo)}
       </p>
-      {/* A região do aviso já espera a resposta, vazia: o leitor de tela anuncia o que entra nela. */}
-      {mensagem.estado === "respondida" ? null : (
-        <div className={semResposta ? "flex max-w-[85%] flex-col items-end gap-2" : "sr-only"}>
-          <p
-            role="status"
-            className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}
-          >
-            {semResposta ? (
-              <>
-                {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
-                {mensagem.estado === "erro"
-                  ? mensagemDoErro(mensagem.erro_codigo)
-                  : mensagemDaInterrupcao(motivo)}
-              </>
-            ) : null}
+      {semResposta ? (
+        <div className="flex max-w-[85%] flex-col items-end gap-2">
+          <p className={cx("flex items-start gap-2 text-sm", escolha ? "text-fg-muted" : "text-danger")}>
+            {escolha ? null : <IconeAlerta className="mt-0.5 shrink-0" />}
+            {semResposta}
           </p>
           {aoTentarDeNovo ? (
             <Botao tamanho="sm" onClick={aoTentarDeNovo}>
@@ -58,7 +42,7 @@ export function MensagemDoUsuario({ mensagem, motivo, aoTentarDeNovo }: PropsDaP
             </Botao>
           ) : null}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

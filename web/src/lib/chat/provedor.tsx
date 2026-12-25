@@ -13,23 +13,23 @@ const Contexto = createContext<Conversador | null>(null);
  * conversa montar, e aí a conversa chega igual a uma aberta pela lista.
  */
 export interface Chegada {
-  /** A tela inicial vai para a conversa que a pergunta criou. */
-  anotar(conversaId: string): void;
-  /** Esta conversa está sendo aberta por um envio? */
-  vemDeUmEnvio(conversaId: string): boolean;
+  /** A tela inicial vai para a conversa que a pergunta criou, neste turno. */
+  anotar(conversaId: string, turnoId: string): void;
+  /** O turno do envio que está abrindo esta conversa, ou null se ela foi aberta de outro jeito. */
+  turnoDoEnvio(conversaId: string): string | null;
   /** A tela da conversa já usou o aviso: ele vale para uma chegada só. */
   esquecer(conversaId: string): void;
 }
 
 function novaChegada(): Chegada {
-  let destino: string | null = null;
+  let destino: { conversaId: string; turnoId: string } | null = null;
   return {
-    anotar: (conversaId) => {
-      destino = conversaId;
+    anotar: (conversaId, turnoId) => {
+      destino = { conversaId, turnoId };
     },
-    vemDeUmEnvio: (conversaId) => destino === conversaId,
+    turnoDoEnvio: (conversaId) => (destino?.conversaId === conversaId ? destino.turnoId : null),
     esquecer: (conversaId) => {
-      if (destino === conversaId) destino = null;
+      if (destino?.conversaId === conversaId) destino = null;
     },
   };
 }

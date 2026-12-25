@@ -261,9 +261,12 @@ Sobre a resposta do assistente:
   Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
 - O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da
   falha, o resultado de uma ação ("Link copiado."). O texto entra em um `role="status"` que já estava
-  na tela, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da
-  vista com `sr-only`, nunca com `hidden`, que a tira da árvore de acessibilidade. Erro é
-  `role="alert"`.
+  na página, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da
+  vista com `sr-only`, nunca com `hidden`, que a tira da árvore de acessibilidade.
+  - O que pode acontecer enquanto a tela troca usa a região única do app (`useAnunciar`), que fica
+    acima das telas: a resposta pode terminar antes de a conversa montar.
+  - Só o que acabou de acontecer é anunciado. O que já estava na conversa é lido com ela.
+  - O que impede o que a pessoa acabou de pedir (entrar, enviar) é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).
 

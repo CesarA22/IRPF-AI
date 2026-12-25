@@ -1,4 +1,4 @@
-import type { MotivoAbstencao } from "@/lib/api/tipos";
+import type { MensagemUsuario, MotivoAbstencao } from "@/lib/api/tipos";
 import type { MotivoDaInterrupcao, Turno } from "@/lib/chat/turno";
 
 /** Nome legível de cada label do grafo (ADR 0001). Label desconhecido aparece como veio. */
@@ -87,6 +87,16 @@ export function mensagemDaInterrupcao(motivo: MotivoDaInterrupcao | undefined): 
   if (motivo === "usuario") return "Você interrompeu esta resposta.";
   if (motivo === "conexao") return "A conexão caiu antes de a resposta chegar.";
   return "A resposta foi interrompida antes de terminar.";
+}
+
+/** Por que a pergunta está sem resposta. null: ela foi respondida, ou ainda está sendo. */
+export function motivoSemResposta(
+  { estado, erro_codigo }: MensagemUsuario,
+  motivo: MotivoDaInterrupcao | undefined,
+): string | null {
+  if (estado === "erro") return mensagemDoErro(erro_codigo);
+  if (estado === "interrompida") return mensagemDaInterrupcao(motivo);
+  return null;
 }
 
 export function nivelDeConfianca(confianca: number): string {

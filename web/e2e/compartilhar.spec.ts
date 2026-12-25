@@ -103,6 +103,8 @@ test.describe("diálogo de compartilhar", () => {
     // A região do aviso já está na árvore de acessibilidade, vazia: com `display: none` ela só
     // entraria junto com o texto, e o leitor de tela poderia não anunciar. O jsdom não vê isso.
     await expect(dialogo.getByRole("status")).toBeEmpty();
+    // A região do app também: a resposta que chega com o diálogo aberto ainda é anunciada.
+    await expect(page.getByRole("status").and(page.locator("[aria-live]"))).toBeAttached();
     expect(await violacoes(page)).toEqual([]);
     // Um cartão no centro, e não uma faixa de ponta a ponta.
     const caixa = (await dialogo.boundingBox())!;

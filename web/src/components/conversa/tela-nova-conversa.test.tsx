@@ -7,7 +7,7 @@ import { ContextoDoShell } from "@/components/shell/contexto";
 import { lerSessao } from "@/lib/api/cliente";
 import { useChegada, type Chegada } from "@/lib/chat/provedor";
 import { segurarOChat, turnosEnviados } from "@/test/chat";
-import { renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
 import { TelaNovaConversa } from "./tela-nova-conversa";
 
@@ -100,11 +100,14 @@ describe("TelaNovaConversa", () => {
     recusarUmaVez(503, "servico_indisponivel");
     const enviados = turnosEnviados();
     noShell(<TelaNovaConversa />);
+    const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
     expect(await screen.findByRole("alert", undefined, COM_FOLGA)).toHaveTextContent(
       "Não foi possível enviar a pergunta. Envie de novo.",
     );
+    // O alerta já é lido por si: o mesmo texto na outra região seria lido duas vezes.
+    expect(ouvidos).toEqual([]);
     expect(campo()).toHaveValue(PERGUNTA);
     expect(botao()).toBeEnabled();
     expect(router.replace).not.toHaveBeenCalled();
@@ -143,17 +146,13 @@ describe("TelaNovaConversa", () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
     noShell(<TelaNovaConversa />);
-    const regioes = screen.getAllByRole("status");
+    const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
 
-    const aviso = await screen.findByText(
-      "O envio foi interrompido. A pergunta continua aqui.",
-      undefined,
-      COM_FOLGA,
-    );
-    // Numa região que já estava na tela, vazia.
-    expect(regioes).toContain(aviso);
+    const INTERROMPIDO = "O envio foi interrompido. A pergunta continua aqui.";
+    const aviso = await screen.findByText(INTERROMPIDO, NA_TELA, COM_FOLGA);
+    expect(ouvidos).toEqual([INTERROMPIDO]);
     expect(aviso).not.toHaveClass("text-danger");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(campo()).toHaveValue(PERGUNTA);
@@ -185,7 +184,7 @@ describe("TelaNovaConversa", () => {
 
     const id = /([0-9a-f]{32})$/.exec(String(router.replace.mock.calls[0]?.[0]))?.[1] ?? "";
     expect(id).toHaveLength(32);
-    expect(visto.chegada?.vemDeUmEnvio(id)).toBe(true);
-    expect(visto.chegada?.vemDeUmEnvio("f".repeat(32))).toBe(false);
+    expect(visto.chegada?.turnoDoEnvio(id)).toMatch(/^[0-9a-f]{32}$/);
+    expect(visto.chegada?.turnoDoEnvio("f".repeat(32))).toBeNull();
   });
 });
