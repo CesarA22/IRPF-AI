@@ -12,6 +12,7 @@ from neo4j import Driver, GraphDatabase
 
 from irpf_ai.pipelines.carga_remota import ColisaoError, executar
 from irpf_ai.pipelines.comum import Unidade
+from irpf_ai.pipelines.manifesto import CONSULTA_CARGAS
 from irpf_ai.pipelines.normativo import fatiar, plano_fonte
 from irpf_ai.pipelines.relatorio import plano_relatorio
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
@@ -358,3 +359,23 @@ def test_carga_parcial_nao_toca_a_lei_ausente_nem_o_altera_dela(
     r = _um(driver, "MATCH (d:Dispositivo {fonte_id: 'urn:lex:br:federal:lei:1995-12-26;9250'}) "
                     "RETURN collect(DISTINCT d.situacao) AS s")  # fmt: skip
     assert "retirado" not in r["s"]
+
+
+def test_o_manifesto_acha_no_grafo_o_que_ja_foi_carregado(
+    driver: Driver, neo4j_exclusivo: Neo4jConn
+) -> None:
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    plano = plano_fonte(TREINO, [_u("cp:s01", "Slide.", fonte=TREINO, tipo="slide")], "development")
+    _carregar(neo4j_exclusivo, plano)
+    driver.execute_query(
+        "CREATE (:Documento {hash: 'declaracao', versao_carga: 'decl-1'}), "
+        "(:Documento {hash: 'sem carga'}), "
+        "(:Dispositivo {id: 'x', hash_origem: 'antigo', versao_carga: 'g1-0', "
+        " retirado_da_carga: 'g1-1'})"
+    )
+    hashes = ["h", "declaracao", "sem carga", "antigo", "nunca visto"]
+    registros, _, _ = driver.execute_query(CONSULTA_CARGAS, {"hashes": hashes})
+    assert {r["sha256"]: r["versao"] for r in registros} == {
+        "h": plano["versao_carga"],
+        "declaracao": "decl-1",
+    }
