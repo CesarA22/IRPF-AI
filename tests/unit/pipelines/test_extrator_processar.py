@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-import structlog
 from pydantic import SecretStr
 
 from irpf_ai.core.config import Settings
@@ -19,19 +16,6 @@ from irpf_ai.graph.membros import Membros
 from irpf_ai.pipelines import extrator_processar
 from irpf_ai.pipelines.documentos_sinteticos import lote
 from tests.conftest import TEST_ENV
-
-
-@pytest.fixture(autouse=True)
-def _restaura_logging() -> Iterator[None]:
-    """O ponto de entrada configura o logging do processo; o teste devolve o estado para os
-    demais (o CLI de pipelines reconfigura o structlog só em parte)."""
-    config_structlog = structlog.get_config()
-    raiz = logging.getLogger()
-    handlers, nivel = list(raiz.handlers), raiz.level
-    yield
-    structlog.configure(**config_structlog)
-    raiz.handlers[:] = handlers
-    raiz.setLevel(nivel)
 
 
 def test_recusa_ambiente_diferente_do_container(monkeypatch: pytest.MonkeyPatch) -> None:
