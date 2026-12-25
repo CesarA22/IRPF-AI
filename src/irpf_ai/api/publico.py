@@ -204,22 +204,20 @@ def _maior_expressao() -> int:
 
 
 def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
-    """Posições cobertas por uma expressão exata ou por um termo do domínio (o mais longo
-    primeiro, na mesma corrida; o termo do domínio vale também com uma palavra só)."""
+    """Posições cobertas por uma expressão exata ou por um termo do domínio, na mesma corrida (o
+    termo do domínio vale também com uma palavra só). É a UNIÃO das expressões que começam em
+    cada posição: "Manual da Receita" e "Receita Federal" se cruzam em "Manual da Receita
+    Federal", e as duas contam (rodada 1 do Lince no PR #245)."""
     expressoes = _exatas_e_dominio()
     maior = _maior_expressao()
     cobertas: set[int] = set()
-    k = 0
-    while k < len(palavras):
+    for k in range(len(palavras)):
         for n in range(min(maior, len(palavras) - k), 0, -1):
             trecho = range(k, k + n)
             mesma = all(palavras[j][1] == palavras[k][1] for j in trecho)
             if mesma and tuple(normais[k : k + n]) in expressoes:
                 cobertas |= set(trecho)
-                k += n
-                break
-        else:
-            k += 1
+                break  # a mais longa deste início; o próximo início é conferido também
     return cobertas
 
 
@@ -488,8 +486,9 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
         for k in _nomes_na_pergunta(palavras):
             palavra = palavras[k][0].group(0)
             normal = normais[k]
-            if len(normal) == 2 and normal not in funcionais:
-                curtas.add(normal)
+            # As partes de 2 letras do nome, também as da composta ("Sá" de "d'Ávila-Sá"),
+            # menos conectivos e funcionais (#207).
+            curtas |= {p for p in normal.split("-") if len(p) == 2 and p not in funcionais}
             if len(normal) < 3:
                 continue
             for parte in _partes_de_nome(normal):
@@ -497,29 +496,29 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
                     do_vocabulario.add(parte)
                 else:
                     desconhecidas.add(parte)
-            if (junto := _colado(normal)) is not None:
-                desconhecidas.add(junto)
+            desconhecidas |= _colados(normal)
         for k, (m, _) in enumerate(palavras):
             normal = normais[k]
             if k in do_dominio or len(normal) < 3:
                 continue
             if normal not in conhecidas and not termos_de_assunto(m.group(0)):
                 desconhecidas |= {p for p in _partes_de_nome(normal) if p not in conhecidas}
-                if (junto := _colado(normal)) is not None:
-                    desconhecidas.add(junto)
+                desconhecidas |= _colados(normal)
     return _Ecos(
         frozenset(desconhecidas), frozenset(do_vocabulario - desconhecidas), frozenset(curtas)
     )
 
 
-def _colado(normal: str) -> str | None:
-    """A grafia colada do nome com elisão ou hífen ("d'avila" dá "davila", "fulvia-marisol" dá
-    "fulviamarisol"), que também é eco (#207)."""
-    junto = re.sub(r"['-]", "", normal)
-    return junto if junto != normal and len(junto) >= 3 else None
+def _colados(normal: str) -> set[str]:
+    """As grafias coladas do nome, que também são eco (#207): a do nome inteiro, sem elisão nem
+    hífen ("fulvia-marisol" dá "fulviamarisol"; "d'avila-sa" dá "davilasa"), e a da elisão de
+    cada parte do hífen ("d'avila-sa" dá "davila")."""
+    inteiro = re.sub(r"['-]", "", normal)
+    por_parte = {p.replace("'", "") for p in normal.split("-") if "'" in p}
+    return {c for c in {inteiro} | por_parte if c != normal and len(c) >= 3}
 
 
-_NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]+\[nome\])+")
+_NOMES_SEGUIDOS = re.compile(r"\[nome\](?:[ \t]*\[nome\])+")
 NOME, TELEFONE = "[nome]", "[telefone]"
 
 
@@ -529,6 +528,9 @@ _MARCADOR = re.compile(
     re.IGNORECASE,
 )
 _MARCADOR_DE_NOME = "[nome]"
+# Entre partes de um nome (regra 1 do ADR 0013), além do espaço: hífen, U+2010, U+2011,
+# meia-risca, travessão e crase.
+_DELIMITADORES_DE_NOME = frozenset("-\u2010\u2011\u2013\u2014`")
 
 
 def _sem_ecos(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> str:
@@ -629,6 +631,39 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
                 if not sai[k] and vizinha and maiuscula(k):
                     sai[k] = mudou = True
 
+    def so_delimitador(a: int, b: int) -> bool:
+        return all(c.isspace() or c in _DELIMITADORES_DE_NOME for c in texto[a:b])
+
+    def trecho_de_nome(j: int) -> tuple[int, int] | None:
+        """O trecho do vizinho `j` se ele é nome: a palavra que sai ou o [nome] gravado."""
+        m = palavras[j][0]
+        if sai[j]:
+            return m.start(), m.end()
+        k = bisect.bisect_right(inicios, m.start()) - 1
+        if k >= 0 and m.end() <= marcadores[k][1]:
+            a, b = marcadores[k]
+            if texto[a:b].lower() == _MARCADOR_DE_NOME:
+                return a, b
+        return None
+
+    def ligada_a_nome(k: int) -> bool:
+        """Ao lado de um nome que sai ou de um [nome] gravado, nos dois sentidos: colada, ou com
+        só espaço e os delimitadores de nome da regra 1 do ADR 0013 no meio (hífen, U+2010,
+        U+2011, meia-risca, travessão, crase), também depois de um conectivo ("Fulano de Sá")."""
+        m = palavras[k][0]
+        for lado in (-1, 1):
+            borda, j = (m.start() if lado < 0 else m.end()), k + lado
+            if 0 <= j < total and normais[j] in _CONECTIVOS_DE_NOME:
+                c = palavras[j][0]
+                if so_delimitador(*((c.end(), borda) if lado < 0 else (borda, c.start()))):
+                    borda, j = (c.start() if lado < 0 else c.end()), j + lado
+            vizinho = trecho_de_nome(j) if 0 <= j < total else None
+            if vizinho is None:
+                continue
+            if so_delimitador(*((vizinho[1], borda) if lado < 0 else (borda, vizinho[0]))):
+                return True
+        return False
+
     # A parte de 2 letras do nome ("Sá") sai ao lado de nome ou de [nome] e depois de pista;
     # sozinha, fica (#207). Vale também no título e no resumo da pergunta.
     mudou = bool(ecos.curtas)
@@ -637,8 +672,7 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
         for k in range(total):
             if sai[k] or intocada[k] or normais[k] not in ecos.curtas:
                 continue
-            vizinha = (juntas(k - 1, k) and sai[k - 1]) or (juntas(k, k + 1) and sai[k + 1])
-            if vizinha or depois_de_pista(k) or ao_lado_de_nome_gravado(k):
+            if ligada_a_nome(k) or depois_de_pista(k):
                 sai[k] = mudou = True
 
     trechos: list[tuple[int, int]] = []

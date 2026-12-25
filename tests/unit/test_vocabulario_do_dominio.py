@@ -6,6 +6,7 @@ sem nome de pessoa com a MESMA resposta, (B) dez controles e (C) as grafias que 
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -232,3 +233,95 @@ def test_nome_e_codigo_do_seed_nunca_viram_eco_de_nome(molde: str) -> None:
             com_eco[texto] = sorted(ecos.desconhecidas | ecos.do_vocabulario | ecos.curtas)
 
     assert com_eco == {}
+
+
+# ------------ rodada 1 do Lince no PR #245 (nos dois retratos, no título e na citação)
+
+
+def _todos_os_campos(pergunta: str, resposta: str) -> list[str]:
+    """Conteúdo e texto da citação do retrato novo; título, conteúdo e texto da citação do
+    legado relido (o caso cru gravado em todos os campos). O título do retrato novo sai do
+    assunto da pergunta, não da resposta."""
+    novo = snapshot_publico(resposta, [_u(pergunta), _a(resposta)])
+    gravado = {"titulo": resposta, "mensagens": [
+        {"papel": "assistant", "conteudo": resposta, "resumida": False,
+         "criada_em": AGORA.isoformat(),
+         "citacoes": [{"ref": "Documento:x", "label": "Documento", "texto": resposta,
+                       "status": None}]}]}  # fmt: skip
+    lido = retrato_vigente(gravado, [pergunta])
+    do_novo, do_lido = novo["mensagens"][-1], lido["mensagens"][-1]
+    return [do_novo["conteudo"], do_novo["citacoes"][0]["texto"], lido["titulo"],
+            do_lido["conteudo"], do_lido["citacoes"][0]["texto"]]  # fmt: skip
+
+
+_CURTA_EM_CLARO = re.compile(r"(?<![^\W\d_])s[aá](?![^\W\d_])", re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a parte curta e a elisão colada de cada parte da composta
+        ("Informes do titular d'Ávila-Sá?",
+         "Não encontrei “davila sa” nos dossiês.", "Não encontrei “[nome]” nos dossiês."),
+        ("Informes do titular d'Ávila-Sá?",
+         "O titular sa tem 2 informes.", "O titular [nome] tem 2 informes."),
+        # os dois sentidos do hífen, com e sem acento
+        ("Informes do titular Fulano-Sá?",
+         "Não encontrei “fulano sá” nos dossiês.", "Não encontrei “[nome]” nos dossiês."),
+        ("Informes do titular Fulano-Sá?",
+         "O titular sa tem 2 informes.", "O titular [nome] tem 2 informes."),
+        ("Informes do titular Sá-Fulano?",
+         "Não encontrei “sa fulano” nos dossiês.", "Não encontrei “[nome]” nos dossiês."),
+        ("Informes do titular Sa-Fulano?",
+         "O titular sá tem 2 informes.", "O titular [nome] tem 2 informes."),
+    ],
+)  # fmt: skip
+def test_parte_curta_e_elisao_de_cada_parte_da_composta(
+    pergunta: str, resposta: str, esperado: str
+) -> None:
+    conteudo, citacao = _retrato(pergunta, resposta)
+
+    assert (conteudo, citacao) == (esperado, esperado)
+    assert not [c for c in _todos_os_campos(pergunta, resposta) if _CURTA_EM_CLARO.search(c)]
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        "Não encontrei “[nome]sa” nos dossiês.",
+        "Não encontrei “sa[nome]” nos dossiês.",
+        "Não encontrei “[nome]\u2011sá” nos dossiês.",
+        "Não encontrei “[nome] \u2014 sá” nos dossiês.",
+        "Não encontrei “fulano\u2014sá” nos dossiês.",
+        "Não encontrei “sá\u2013fulano” nos dossiês.",
+        "Não encontrei “fulano de sá” nos dossiês.",
+        "Não encontrei “[nome] de sá” nos dossiês.",
+    ],
+)
+def test_parte_curta_colada_ou_com_delimitador_de_nome_sai(resposta: str) -> None:
+    """Regra 1 do ADR 0013 na vizinhança da parte curta: o [nome] colado e os delimitadores de
+    nome (hífen, U+2011, meia-risca, travessão, crase), nos dois sentidos, e o conectivo."""
+    campos = _todos_os_campos("Quais informes do titular Fulano Sá faltam?", resposta)
+
+    assert not [c for c in campos if _CURTA_EM_CLARO.search(c)], campos
+
+
+def test_parte_curta_sozinha_fica_nos_dois_retratos() -> None:
+    campos = _todos_os_campos(
+        "Quais informes do titular Fulano Sá faltam?", "Não sei se sá é o termo."
+    )
+
+    assert campos == ["Não sei se sá é o termo."] * 5
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        ("O que diz o Manual da Receita Federal?", "A Receita Federal exige o DARF."),
+        ("O Informe de Rendimentos Isentos chegou?", "Os Rendimentos Isentos constam no informe."),
+    ],
+)
+def test_expressoes_exatas_sobrepostas_cobrem_a_uniao(pergunta: str, resposta: str) -> None:
+    """ "Manual da Receita" e "Receita Federal" se cruzam: cada início conta (a união), e
+    nenhuma palavra do vocabulário vira eco."""
+    assert _todos_os_campos(pergunta, resposta) == [resposta] * 5
