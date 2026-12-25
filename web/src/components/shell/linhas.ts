@@ -1,12 +1,18 @@
 /**
  * As linhas das conversas na página. A mesma conversa pode ter mais de uma: a que está saindo de um grupo
- * de data e a que entrou em outro, a da barra e a da gaveta. Só uma responde: as outras são `inert`.
+ * de data e a que entrou em outro, a da barra e a da gaveta. A pessoa alcança no máximo uma.
  */
 
-/** A linha em que a pessoa mexe na conversa, se ela está à vista. */
+/**
+ * Na página, mas fora do alcance da pessoa: o que está saindo da lista e a barra que não aparece (`inert`),
+ * o que ficou atrás de um diálogo e a gaveta que está fechando.
+ */
+const FORA_DE_ALCANCE = '[inert], [aria-hidden="true"], [data-state="closed"]';
+
+/** A linha em que a pessoa mexe na conversa, se há uma ao alcance dela. */
 export function linhaDa(conversaId: string, onde: ParentNode = document): HTMLElement | undefined {
   const linhas = onde.querySelectorAll<HTMLElement>(`[data-conversa="${conversaId}"]`);
-  return [...linhas].find((linha) => linha.closest("[inert]") === null);
+  return [...linhas].find((linha) => linha.closest(FORA_DE_ALCANCE) === null);
 }
 
 const controlesDe = (linha: HTMLElement) => [

@@ -248,13 +248,17 @@ describe("renomear a conversa na lista", () => {
     expect(pedidos).toHaveLength(2);
   });
 
-  it("com a barra recolhida, o aviso sob o campo não se ouve, e a falha é anunciada", async () => {
-    const barra = (recolhida: boolean) => (
-      <div inert={recolhida}>
+  it.each([
+    ["na barra que não aparece", { inert: true }],
+    ["atrás de um diálogo", { "aria-hidden": true }],
+    ["na gaveta que está fechando", { "data-state": "closed" }],
+  ])("%s, o aviso sob o campo não se ouve, e a falha é anunciada", async (_, foraDeAlcance) => {
+    const barra = (atributos = {}) => (
+      <div {...atributos}>
         <Lista />
       </div>
     );
-    const { rerender } = renderizar(barra(false));
+    const { rerender } = renderizar(barra());
     const ouvidos = ouvirAnuncios();
     servidor.use(recusar(503, "indisponivel"));
     await linkDe(NOME);
@@ -266,7 +270,7 @@ describe("renomear a conversa na lista", () => {
     await userEvent.keyboard(" e ano");
     const aberto = campo();
     act(() => aberto.blur());
-    rerender(barra(true));
+    rerender(barra(foraDeAlcance));
     await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
   });
 

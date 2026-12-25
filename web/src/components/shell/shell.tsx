@@ -127,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <aside
           aria-label="Barra lateral"
-          inert={!lateralAberta}
+          inert={!telaLarga || !lateralAberta}
           className={cx(
             // O miolo fica preso à direita: ao recolher, a barra desliza para fora com a borda.
             "relative hidden shrink-0 justify-end overflow-hidden bg-sunken transition-[width,visibility] duration-250 lg:flex",

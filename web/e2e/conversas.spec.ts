@@ -1,10 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
-import { abrirConversa, entrar, violacoes } from "./apoio.ts";
+import { abrirConversa, entrar, ouvirAnuncios, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
+const FALHOU = "Não foi possível confirmar o novo nome.";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
 const campo = (page: Page) => page.getByRole("textbox", { name: "Nome da conversa" });
+
+/** A API recusa os nomes, só quando o teste mandar. `nomes`: os que chegaram a ela. */
+async function recusarNomes(page: Page) {
+  const nomes: string[] = [];
+  const recusa = Promise.withResolvers<void>();
+  let fora = true;
+  await page.route("**/api/v1/conversas/*", async (rota) => {
+    if (rota.request().method() !== "PATCH") return rota.continue();
+    nomes.push((rota.request().postDataJSON() as { titulo: string }).titulo);
+    if (!fora) return rota.continue();
+    await recusa.promise;
+    await rota.fulfill({ status: 503, json: { error: { code: "indisponivel", message: "x" } } });
+  });
+  return { nomes, recusar: () => recusa.resolve(), voltar: () => void (fora = false) };
+}
 
 test.describe("renomear a conversa", () => {
   test("pelo teclado: o nome novo vale na lista e na conversa aberta, e continua lá", async ({ page }) => {
@@ -87,6 +103,26 @@ test.describe("renomear a conversa", () => {
     expect(await (await releitura).json()).toMatchObject({ titulo: "Ativos por titular" });
     await expect(titulo).toHaveText("Ativos por titular");
     await expect(page.getByRole("article", { name: "Resposta do assistente" })).toBeVisible();
+  });
+
+  test("a falha que chega com um diálogo por cima da lista é dita uma vez, pela região de avisos", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    const { recusar } = await recusarNomes(page);
+    const ouvidos = await ouvirAnuncios(page);
+    await lista(page)
+      .getByRole("button", { name: `Opções de ${NOME}` })
+      .click();
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.type("Ativos por titular");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Compartilhar" }).click();
+    await expect(page.getByRole("dialog", { name: "Compartilhar conversa" })).toBeVisible();
+    recusar();
+    await expect.poll(ouvidos).toEqual([FALHOU]);
   });
 
   test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
@@ -246,6 +282,28 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     });
   }
 
+  test("na gaveta, a falha do nome que estava a caminho é dita só pelo texto sob o campo", async ({
+    page,
+  }) => {
+    const abrirMenu = () => page.getByRole("button", { name: "Abrir menu" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await entrar(page);
+    await abrirMenu();
+    const { enviar } = await comPerguntaEscrita(page);
+    const { recusar } = await recusarNomes(page);
+    const ouvidos = await ouvirAnuncios(page);
+    await abrirMenu();
+    await escreverNome(page);
+    await page.keyboard.press("Enter");
+    await expect(campo(page)).toHaveAttribute("readonly");
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("textbox")).toBeFocused();
+    await expect(campo(page)).toHaveCount(1);
+    recusar();
+    await expect(grupo(page, "Hoje").getByRole("alert")).toHaveText(FALHOU);
+    expect(await ouvidos()).not.toContain(FALHOU);
+  });
+
   test("com o menu aberto, ele fecha, e o foco vai para o botão de opções dela", async ({ page }) => {
     await entrar(page);
     const { enviar, recusar } = await comPerguntaEscrita(page);
@@ -343,14 +401,8 @@ test.describe("no celular", () => {
 
   test("a falha que chega com o menu fechado deixa sinal, e o texto espera a pessoa", async ({ page }) => {
     await entrar(page);
-    const nomes = gravados(page);
-    const falhar = Promise.withResolvers<void>();
-    let fora = true;
-    await page.route("**/api/v1/conversas/*", async (rota) => {
-      if (rota.request().method() !== "PATCH" || !fora) return rota.continue();
-      await falhar.promise;
-      await rota.fulfill({ status: 503, json: { error: { code: "indisponivel", message: "x" } } });
-    });
+    const { nomes, recusar, voltar } = await recusarNomes(page);
+    const ouvidos = await ouvirAnuncios(page);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
@@ -360,20 +412,49 @@ test.describe("no celular", () => {
     await expect(gaveta).toBeHidden();
     await expect(page.getByRole("button", { name: "Abrir menu", exact: true })).toBeVisible();
 
-    falhar.resolve();
+    recusar();
     const comSinal = page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" });
     await expect(comSinal).toBeVisible();
+    await expect.poll(ouvidos).toEqual([FALHOU]);
     expect(await violacoes(page)).toEqual([]);
     await comSinal.tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(gaveta.getByRole("alert")).toHaveText("Não foi possível confirmar o novo nome.");
+    await expect(gaveta.getByRole("alert")).toHaveText(FALHOU);
     expect(await violacoes(page)).toEqual([]);
+    expect(await ouvidos()).toEqual([FALHOU]);
     expect(nomes).toHaveLength(1);
 
-    fora = false;
+    voltar();
     await gaveta.getByRole("button", { name: "Tentar de novo" }).tap();
     await expect(gaveta.getByRole("link", { name: "Ativos por titular" })).toBeVisible();
     await expect(comSinal).toHaveCount(0);
     expect(nomes).toHaveLength(2);
+  });
+
+  test("a falha que chega com o menu ainda fechando é dita uma vez, pela região de avisos", async ({
+    page,
+  }) => {
+    await entrar(page);
+    const { recusar } = await recusarNomes(page);
+    const ouvidos = await ouvirAnuncios(page);
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    await abrirCampo(page);
+    await page.keyboard.type("Ativos por titular");
+    // O menu para no meio da saída, até o teste mandar.
+    await page.evaluate(() => {
+      document.addEventListener("animationstart", ({ target }) => {
+        if (target instanceof HTMLElement && target.dataset.state === "closed")
+          for (const animacao of target.getAnimations()) animacao.pause();
+      });
+    });
+    await page.getByRole("link", { name: "Cálculo do imposto devido" }).tap();
+    await expect(page.locator('[role="dialog"][data-state="closed"]')).toBeVisible();
+    recusar();
+    await expect.poll(ouvidos).toEqual([FALHOU]);
+    await page.evaluate(() => {
+      for (const animacao of document.getAnimations()) if (animacao.playState === "paused") animacao.finish();
+    });
+    await expect(page.getByRole("dialog", { name: "Menu" })).toHaveCount(0);
+    expect(await ouvidos()).toEqual([FALHOU]);
   });
 });

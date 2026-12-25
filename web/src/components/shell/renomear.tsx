@@ -43,7 +43,7 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   async function gravar() {
     const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
     if (desfecho === "confirmada") anunciar("Conversa renomeada.");
-    // Com o campo à vista, quem avisa é o texto sob ele, mesmo que a conversa tenha mudado de grupo.
+    // Com o campo ao alcance da pessoa, quem avisa é o texto sob ele, mesmo que a linha já seja outra.
     else if (desfecho === "falhou" && !linhaDa(conversa.id)?.querySelector("form")) anunciar(FALHOU);
   }
 
