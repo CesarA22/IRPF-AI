@@ -20,7 +20,7 @@ from typing import Literal
 import structlog
 from pydantic import BaseModel, Field
 
-from irpf_ai.pipelines.carga import PlanoInvalidoError, executar_no_railway
+from irpf_ai.pipelines.carga import executar_no_railway
 from irpf_ai.pipelines.comum import agora, sem_acento, sha256_bytes
 
 log = structlog.get_logger(__name__)
@@ -37,13 +37,18 @@ Classificacao = Literal[
     "outro",
 ]
 
-# Toda carga grava o sha256 do arquivo de origem: a do Grafo 1 em cada ``Dispositivo``, e a das
-# declarações no ``Documento``. O dispositivo que saiu da carga não conta.
+# Toda carga grava o sha256 do arquivo de origem: a do Grafo 1 em cada ``Dispositivo`` (e, a das
+# leis, na ``Fonte``), e a das declarações no ``Documento``. Se este chegou antes pela ingestão, a
+# versão está só nos vínculos da carga. Não conta o nó que saiu da carga e ficou sem dono; o que
+# voltou a ela conta, mesmo com a marca antiga.
 CONSULTA_CARGAS = """
-MATCH (n:Dispositivo|Documento)
+MATCH (n:Fonte|Dispositivo|Documento)
 WHERE coalesce(n.hash_origem, n.hash) IN $hashes
-  AND n.versao_carga IS NOT NULL AND n.retirado_da_carga IS NULL
-RETURN coalesce(n.hash_origem, n.hash) AS sha256, max(n.versao_carga) AS versao
+  AND (n.carga IS NOT NULL OR n.retirado_da_carga IS NULL)
+UNWIND [n.versao_carga]
+  + [(n:Documento)-[r {carga: 'declaracao'}]-() | r.versao_carga] AS versao
+WITH n, versao WHERE versao IS NOT NULL
+RETURN coalesce(n.hash_origem, n.hash) AS sha256, max(versao) AS versao
 """
 
 # Ordem importa: a primeira regra que casa vence. Padrões sobre caminho relativo, sem acento e
@@ -69,10 +74,14 @@ _REGRAS: list[tuple[Classificacao, re.Pattern[str]]] = [
             r"|^(?!.*anonimizad).*declarac"
         ),
     ),
+    # A pasta que o navegador cria ao salvar uma página: imagens, estilos e scripts, com nomes
+    # quaisquer. Um documento numa pasta com esse nome continua sendo o que é.
+    (
+        "recurso_de_pagina",
+        re.compile(r"_(files|arquivos)/(?!.*\.(eml|msg|pdf|docx?|pptx?|xlsx?|csv)$)"),
+    ),
     ("declaracao_anonimizada", re.compile(r"anonimizad")),
     ("caso_interno", re.compile(r"\.(eml|msg)$|e-?mails?\b|(^|/)casos?([ _-]|/|$)")),
-    # A pasta que o navegador cria ao salvar uma página: imagens, estilos e scripts.
-    ("recurso_de_pagina", re.compile(r"_(files|arquivos)/")),
     (
         "fonte_normativa",
         re.compile(
@@ -145,15 +154,16 @@ def _arquivos(raiz: Path) -> list[Path]:
 
 def cargas_do_grafo(hashes: list[str], ambiente: str) -> dict[str, str] | None:
     """A versão de carga de cada arquivo que o grafo do ambiente já tem (só leitura); ``None``,
-    sem acesso a ele."""
+    sem acesso a ele ou sem resposta válida. O log só leva o tipo do erro: a mensagem traz o fim
+    da saída do processo remoto."""
     consulta = {"nome": "cargas", "cypher": CONSULTA_CARGAS, "params": {"hashes": hashes}}
     plano = {"ambiente": ambiente, "modo": "consulta", "consultas": [consulta]}
     try:
         linhas = executar_no_railway(plano, ambiente)["resultados"]["cargas"]
-    except (PlanoInvalidoError, OSError, subprocess.SubprocessError) as e:
-        log.warning("manifesto_sem_grafo", ambiente=ambiente, erro=str(e))
+        return {x["sha256"]: x["versao"] for x in linhas}
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as e:
+        log.warning("manifesto_sem_grafo", ambiente=ambiente, erro=type(e).__name__)
         return None
-    return {x["sha256"]: x["versao"] for x in linhas}
 
 
 def gerar_manifesto(

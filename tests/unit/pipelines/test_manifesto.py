@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from irpf_ai.pipelines import manifesto
 from irpf_ai.pipelines.__main__ import main
@@ -32,6 +33,8 @@ ARQUIVOS = {
     EMAIL: b"From: ficticio",
     DECLARACAO: b"%PDF declaracao",
     "legislacao/L7713compilada_files/brasao.gif": b"GIF89a",
+    "legislacao/L7713compilada_arquivos/icone-email.svg": b"<svg/>",
+    "casos/artigo_files/avatar.png": b"PNG",
     "planilha solta.xlsx": b"xlsx",
     ".oculto/segredo.txt": b"nao listar",
     "~$temporario.docx": b"lock do office",
@@ -97,12 +100,18 @@ def pasta(tmp_path: Path) -> Path:
         ("a_anonimizar/D02.pdf", "declaracao_nao_anonimizada"),
         ("conhecimento/declaracao cliente 2025.pdf", "declaracao_nao_anonimizada"),
         ("conhecimento/declaracoes anonimizadas/D03.pdf", "declaracao_anonimizada"),
-        # o que o navegador salva junto com a página não é fonte; credencial e e-mail na pasta
-        # dela continuam sendo o que são
+        # o que o navegador salva junto com a página não é fonte, qualquer que seja o nome;
+        # credencial e documento de verdade numa pasta assim continuam sendo o que são
         ("legislacao/L7713compilada.htm", "fonte_normativa"),
         ("legislacao/L7713compilada_files/brasao.gif", "recurso_de_pagina"),
         ("legislacao/Lei 9250_arquivos/estilo.css", "recurso_de_pagina"),
+        ("legislacao/L7713compilada_files/email.png", "recurso_de_pagina"),
+        ("legislacao/L7713compilada_arquivos/icone-email.svg", "recurso_de_pagina"),
+        ("casos/artigo_files/avatar.png", "recurso_de_pagina"),
+        ("noticia_files/dados-anonimizados.js.download", "recurso_de_pagina"),
         ("legislacao/L7713compilada_files/token.txt", "credencial"),
+        ("recebidos_arquivos/declaração do cliente.pdf", "declaracao_nao_anonimizada"),
+        ("recebidos_arquivos/declaração anonimizada D04.pdf", "declaracao_anonimizada"),
         ("recebidos_arquivos/dúvida sobre dividendos.eml", "caso_interno"),
     ],
 )
@@ -131,8 +140,8 @@ def test_manifesto_status_e_nao_le_credencial_nem_transcricao(
     assert itens["REUNIAO 21dez.txt"].status == "ignorado"
     assert itens["Proposta tecnica Rev3.pdf"].status == "ignorado"
     assert itens["planilha solta.xlsx"].motivo is not None
-    recurso = itens["legislacao/L7713compilada_files/brasao.gif"]
-    assert (recurso.status, bool(recurso.motivo)) == ("ignorado", True)
+    recursos = [i for i in itens.values() if i.classificacao == "recurso_de_pagina"]
+    assert [(i.status, bool(i.motivo)) for i in recursos] == [("ignorado", True)] * 3
     treino = itens[TREINO]
     assert (treino.status, treino.tipo, treino.novidade) == ("pendente", "pdf", "novo")
     assert treino.sha256 == sha256_bytes(ARQUIVOS[TREINO])
@@ -198,23 +207,37 @@ def _cli(pasta: Path, data: Path, *opcoes: str) -> int:
 
 
 @pytest.mark.parametrize(
-    "erro",
-    [PlanoInvalidoError("sem CLI"), OSError("sem rede"), subprocess.TimeoutExpired("ssh", 600)],
+    "resposta",
+    [
+        PlanoInvalidoError("carga falhou (1): SEGREDO no stderr"),
+        OSError("sem rede"),
+        subprocess.TimeoutExpired("ssh", 600),
+        json.JSONDecodeError("cortado", '{"resultados": SEGREDO', 15),
+        {"resultados": {}},
+        {"resultados": {"cargas": [{"versao": "g1-1"}]}},
+        {"resultados": {"cargas": None}},
+    ],
 )
-def test_falha_ao_consultar_o_grafo_e_falta_de_acesso(
+def test_falha_ou_resposta_invalida_do_grafo_e_falta_de_acesso(
     pasta: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    erro: Exception,
+    resposta: Exception | dict[str, Any],
 ) -> None:
-    def falhar(plano: dict[str, Any], ambiente: str) -> dict[str, Any]:
-        raise erro
+    def responder(plano: dict[str, Any], ambiente: str) -> dict[str, Any]:
+        if isinstance(resposta, Exception):
+            raise resposta
+        return resposta
 
-    monkeypatch.setattr(manifesto, "executar_no_railway", falhar)
-    assert _cli(pasta, tmp_path / "data") == 0
+    monkeypatch.setattr(manifesto, "executar_no_railway", responder)
+    with structlog.testing.capture_logs() as logs:
+        assert _cli(pasta, tmp_path / "data") == 0
     saida = json.loads(capsys.readouterr().out)
     assert (saida["pendentes"], saida["sem_estado"]) == ([], [EMAIL, TREINO, DECLARACAO])
+    (aviso,) = [x for x in logs if x["event"] == "manifesto_sem_grafo"]
+    assert aviso["ambiente"] == "development"
+    assert "SEGREDO" not in str(aviso)  # do erro remoto, o log só leva o tipo
 
 
 def test_cli_salva_em_cache_e_imprime_resumo(
@@ -227,8 +250,8 @@ def test_cli_salva_em_cache_e_imprime_resumo(
     assert _cli(pasta, data, "--resumo") == 0
     assert (data / "cache" / "manifesto-development.json").exists()
     texto = capsys.readouterr().out
-    assert texto.startswith("Manifesto da pasta de conhecimento: 8 arquivos")
-    assert "Situação em development: carregado 1, ignorado 5, pendente 2" in texto
+    assert texto.startswith("Manifesto da pasta de conhecimento: 10 arquivos")
+    assert "Situação em development: carregado 1, ignorado 7, pendente 2" in texto
     # só leitura, no ambiente pedido, e só com o hash do que é carregável
     (plano,) = railway
     assert (plano["ambiente"], plano["modo"]) == ("development", "consulta")

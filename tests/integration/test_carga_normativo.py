@@ -364,18 +364,42 @@ def test_carga_parcial_nao_toca_a_lei_ausente_nem_o_altera_dela(
 def test_o_manifesto_acha_no_grafo_o_que_ja_foi_carregado(
     driver: Driver, neo4j_exclusivo: Neo4jConn
 ) -> None:
-    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
-    plano = plano_fonte(TREINO, [_u("cp:s01", "Slide.", fonte=TREINO, tipo="slide")], "development")
-    _carregar(neo4j_exclusivo, plano)
-    driver.execute_query(
-        "CREATE (:Documento {hash: 'declaracao', versao_carga: 'decl-1'}), "
-        "(:Documento {hash: 'sem carga'}), "
-        "(:Dispositivo {id: 'x', hash_origem: 'antigo', versao_carga: 'g1-0', "
-        " retirado_da_carga: 'g1-1'})"
+    def cargas() -> dict[str, str]:
+        hashes = ["pdf-1", "pdf-2", "da-fonte", "nunca visto"]
+        registros, _, _ = driver.execute_query(CONSULTA_CARGAS, {"hashes": hashes})
+        return {r["sha256"]: r["versao"] for r in registros}
+
+    def carregar(*unidades: Unidade) -> str:
+        plano = plano_fonte(TREINO, list(unidades), "development")
+        _carregar(neo4j_exclusivo, plano)
+        return str(plano["versao_carga"])
+
+    um, dois = (
+        _u(f"cp:s0{n}", "Slide.", fonte=TREINO, tipo="slide", hash_origem=f"pdf-{n}")
+        for n in (1, 2)
     )
-    hashes = ["h", "declaracao", "sem carga", "antigo", "nunca visto"]
-    registros, _, _ = driver.execute_query(CONSULTA_CARGAS, {"hashes": hashes})
-    assert {r["sha256"]: r["versao"] for r in registros} == {
-        "h": plano["versao_carga"],
-        "declaracao": "decl-1",
-    }
+    _carregar(neo4j_exclusivo, plano_seed(carregar_seed(DIR_PADRAO), "development"))
+    assert cargas() == {}
+    v = carregar(um, dois)
+    assert cargas() == {"pdf-1": v, "pdf-2": v}
+    # o slide que saiu da carga fica no grafo, pelo vínculo do consultor, mas não conta mais
+    driver.execute_query(
+        "MATCH (d:Dispositivo {id: 'cp:s01'})-->(t:Trecho), (v:Verificacao {codigo: 'V03'}) "
+        "CREATE (d)-[:FUNDAMENTA {status: 'aprovado', carga: 'curadoria'}]->(v), "
+        "(t)-[:SUBSIDIA {carga: 'curadoria'}]->(v)"
+    )
+    v = carregar(dois)
+    assert cargas() == {"pdf-2": v}
+    # de volta à carga, conta e perde a marca; e conta mesmo com a marca de uma carga antiga
+    marcados = "MATCH (n:Normativo) WHERE n.retirado_da_carga IS NOT NULL RETURN count(n) AS n"
+    assert _um(driver, marcados)["n"] == 2
+    v = carregar(um, dois)
+    assert (cargas(), _um(driver, marcados)["n"]) == ({"pdf-1": v, "pdf-2": v}, 0)
+    driver.execute_query("MATCH (d:Dispositivo {id: 'cp:s01'}) SET d.retirado_da_carga = 'g1-0'")
+    assert cargas() == {"pdf-1": v, "pdf-2": v}
+    # a fonte que guarda o hash do arquivo também responde por ele
+    driver.execute_query(
+        "MATCH (f:Fonte {id: $f}) SET f.hash_origem = 'da-fonte', f.versao_carga = 'g1-9'",
+        {"f": RECEITA},
+    )
+    assert cargas() == {"pdf-1": v, "pdf-2": v, "da-fonte": "g1-9"}
