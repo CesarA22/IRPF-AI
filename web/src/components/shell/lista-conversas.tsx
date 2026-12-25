@@ -32,7 +32,8 @@ export function ListaCarregando() {
 interface Props {
   /** Texto da busca. Filtra pelo título o que já foi carregado. */
   filtro: string;
-  aoNavegar?: () => void;
+  /** A pessoa escolheu uma conversa nesta aba. Vem antes de a navegação começar. */
+  aoNavegar: (caminho: string) => void;
 }
 
 export function ListaConversas({ filtro, aoNavegar }: Props) {
@@ -115,10 +116,11 @@ function ItemConversa({
 }: {
   conversa: ConversaResumo;
   aberta: boolean;
-  aoNavegar?: () => void;
+  aoNavegar: Props["aoNavegar"];
 }) {
   const provisorio = conversa.titulo_origem === "provisorio";
   const titulo = textoLegivel(conversa.titulo);
+  const caminho = `/conversas/${conversa.id}` as const;
   return (
     <m.li
       layout="position"
@@ -129,9 +131,9 @@ function ItemConversa({
       className="relative overflow-hidden"
     >
       <Link
-        href={`/conversas/${conversa.id}`}
+        href={caminho}
         aria-current={aberta ? "page" : undefined}
-        onClick={aoNavegar}
+        onNavigate={() => aoNavegar(caminho)}
         className={cx(
           "flex h-8 items-center rounded-sm px-2 text-sm -outline-offset-2 transition-colors pointer-coarse:h-10",
           aberta ? "bg-active text-fg-strong" : "hover:bg-hover hover:text-fg",

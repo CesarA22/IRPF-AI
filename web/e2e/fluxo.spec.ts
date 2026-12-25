@@ -281,8 +281,7 @@ test.describe("conversas", () => {
 
     await page.keyboard.press("Escape");
     await expect(busca).toBeHidden();
-    // A lista volta inteira: reaparece o que a busca tinha escondido. (Sem contar os itens: o
-    // teste do envio cria conversas no mesmo mock.)
+    // A lista volta inteira: reaparece o que a busca tinha escondido.
     await expect(lista.getByRole("link", { name: "Tipos de ativo por contribuinte" })).toBeVisible();
 
     await page.keyboard.press("Control+Shift+O");
@@ -347,7 +346,7 @@ test.describe("celular", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("a página não rola nem estoura a largura; o menu é uma gaveta", async ({ page }) => {
-    await entrar(page);
+    await entrar(page, USUARIO_MOCK);
     await abrirConversa(page, ID_DEMO);
 
     // Só a conversa rola: o documento tem exatamente o tamanho da tela.
@@ -372,6 +371,16 @@ test.describe("celular", () => {
     const menu = page.getByRole("dialog", { name: "Menu" });
     await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
     expect(await violacoes(page)).toEqual([]);
+
+    // Fechar sem escolher nada devolve o foco ao botão que abriu, mesmo depois do atalho da busca.
+    for (const atalho of [null, "Control+K"]) {
+      if (atalho) await page.keyboard.press(atalho);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Abrir menu" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(menu).toBeVisible();
+    }
 
     await menu.getByRole("link", { name: "Cálculo do imposto devido" }).click();
     await expect(menu).toBeHidden();

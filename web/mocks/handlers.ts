@@ -23,17 +23,19 @@ import {
   compartilhadoHostil,
   conversaDeExemplo,
   conversasDeExemplo,
-  ID_COMPARTILHADA,
   retratoPublico,
   TOKEN_HOSTIL,
 } from "./dados.ts";
 import { criarPseudonimizador } from "./pseudonimo.ts";
 
+/** "consultor+<qualquer coisa>" também entra, e cada um tem as suas conversas: o e2e usa um por teste. */
 export const USUARIO_MOCK = "consultor";
+const USUARIO = /^consultor(\+[\w-]+)?$/;
 export const SENHA_MOCK = "irpf-demo";
 export const CSRF_MOCK = "csrf-de-mock";
 const COOKIE = "irpf_sessao";
-const VALOR_DO_COOKIE = "sessao-de-mock";
+/** O valor do cookie é isto mais o nome do usuário. */
+const SESSAO_DE = "sessao-de-mock:";
 const LIMITE_DE_FALHAS = 5;
 /** O teto de `chat_max_question_chars` da API. */
 const MAXIMO_DA_PERGUNTA = 2000;
@@ -63,6 +65,12 @@ interface Opcoes {
   sessao?: "sempre" | "cookie";
   /** Pausa entre os eventos do chat. Zero nos testes; o servidor de mock usa uma pausa visível. */
   intervaloDoChatMs?: number;
+}
+
+/** O que um usuário criou ou mudou nesta instância. O resto das conversas dele sai de `dados.ts`. */
+interface Conta {
+  alteradas: Map<string, Conversa>;
+  turnos: Map<string, Turno>;
 }
 
 /** O que a API guarda de um turno, pela chave conversa + `turno_id`. */
@@ -103,25 +111,35 @@ export function criarHandlers({
   let falhasDeLogin = 0;
   // Acima do id de qualquer mensagem de exemplo: a mensagem nova é sempre a de maior id.
   let proximoIdDeMensagem = 9_000_000_001;
-  /** Conversas criadas ou que ganharam turno nesta instância. As demais saem de `dados.ts`. */
-  const alteradas = new Map<string, Conversa>();
-  const turnos = new Map<string, Turno>();
-  /** Os retratos dos links criados nesta instância, pelo token. Revogar apaga o retrato. */
-  const retratos = new Map<string, Compartilhado>();
+  const contas = new Map<string, Conta>();
+  /** Os retratos dos links criados nesta instância, pelo token, ou null se já foram revogados. */
+  const retratos = new Map<string, Compartilhado | null>();
   const pseudonimizar = criarPseudonimizador();
 
-  const conversaDe = (id: string) => alteradas.get(id) ?? conversaDeExemplo(id, agora());
+  /** O usuário da sessão, ou null sem sessão válida. */
+  function usuarioDe(cookies: Record<string, string>): string | null {
+    if (sessao === "sempre") return USUARIO_MOCK;
+    const valor = cookies[COOKIE] ?? "";
+    return valor.startsWith(SESSAO_DE) ? valor.slice(SESSAO_DE.length) : null;
+  }
+
+  function contaDe(cookies: Record<string, string>): Conta {
+    const usuario = usuarioDe(cookies) ?? USUARIO_MOCK;
+    const conta = contas.get(usuario) ?? { alteradas: new Map(), turnos: new Map() };
+    contas.set(usuario, conta);
+    return conta;
+  }
+
+  const conversaDe = ({ alteradas }: Conta, id: string) =>
+    alteradas.get(id) ?? conversaDeExemplo(id, agora());
 
   /** O retrato do link, ou null: token fora do formato, desconhecido ou revogado. */
   function retratoDoLink(token: string): Compartilhado | null {
     // O retrato hostil não existe na API: é o que o e2e usa para provar a barreira de CPF do web.
     if (token === TOKEN_HOSTIL) return compartilhadoHostil(agora());
     const criado = retratos.get(token);
-    if (criado) return criado;
     // O link da conversa de exemplo vale enquanto não for revogado aqui.
-    return conversaDe(ID_COMPARTILHADA)?.compartilhamento?.token === token
-      ? compartilhadoDeExemplo(token, agora())
-      : null;
+    return criado === undefined ? compartilhadoDeExemplo(token, agora()) : criado;
   }
 
   /**
@@ -129,7 +147,7 @@ export function criarHandlers({
    * primeira vez, o registro sai delas, com a resposta gravada, para o reenvio e o 409 valerem
    * também para eles.
    */
-  function turnoGuardado(conversa: Conversa, turnoId: string): Turno | undefined {
+  function turnoGuardado({ turnos }: Conta, conversa: Conversa, turnoId: string): Turno | undefined {
     const chave = `${conversa.id}:${turnoId}`;
     const registrado = turnos.get(chave);
     if (registrado) return registrado;
@@ -158,7 +176,7 @@ export function criarHandlers({
     return turno;
   }
 
-  function resumos(): ConversaResumo[] {
+  function resumos({ alteradas }: Conta): ConversaResumo[] {
     const daqui = [...alteradas.values()].map((conversa) => {
       const resumo: Partial<Conversa> = { ...conversa };
       delete resumo.mensagens;
@@ -218,9 +236,7 @@ export function criarHandlers({
   }
 
   const semSessao = (cookies: Record<string, string>) =>
-    sessao === "cookie" && cookies[COOKIE] !== VALOR_DO_COOKIE
-      ? erro(401, "sessao_necessaria", "Entre para continuar.")
-      : null;
+    usuarioDe(cookies) === null ? erro(401, "sessao_necessaria", "Entre para continuar.") : null;
 
   const semCsrf = (request: Request) =>
     request.headers.get("x-csrf-token") === CSRF_MOCK
@@ -235,24 +251,25 @@ export function criarHandlers({
         });
       }
       const corpo = (await request.json()) as { usuario?: unknown; senha?: unknown };
-      if (corpo.usuario !== USUARIO_MOCK || corpo.senha !== SENHA_MOCK) {
+      const usuario = typeof corpo.usuario === "string" ? corpo.usuario : "";
+      if (!USUARIO.test(usuario) || corpo.senha !== SENHA_MOCK) {
         falhasDeLogin += 1;
         return erro(401, "credenciais_invalidas", "Usuário ou senha incorretos.");
       }
       falhasDeLogin = 0;
       return HttpResponse.json(
-        { usuario: USUARIO_MOCK, csrf_token: CSRF_MOCK },
+        { usuario, csrf_token: CSRF_MOCK },
         {
           headers: {
             // Cookie de sessão, sem Max-Age: a validade é do servidor.
-            "Set-Cookie": `${COOKIE}=${VALOR_DO_COOKIE}; HttpOnly; Secure; SameSite=Lax; Path=/`,
+            "Set-Cookie": `${COOKIE}=${SESSAO_DE}${usuario}; HttpOnly; Secure; SameSite=Lax; Path=/`,
           },
         },
       );
     }),
 
     http.get("*/v1/sessao", ({ cookies }) => {
-      return semSessao(cookies) ?? HttpResponse.json({ usuario: USUARIO_MOCK, csrf_token: CSRF_MOCK });
+      return semSessao(cookies) ?? HttpResponse.json({ usuario: usuarioDe(cookies), csrf_token: CSRF_MOCK });
     }),
 
     http.delete("*/v1/sessao", ({ request, cookies }) => {
@@ -279,7 +296,7 @@ export function criarHandlers({
       const cursor = busca.get("cursor");
       if (cursor !== null && !/^\d+$/.test(cursor)) return erro(422, "cursor_invalido", "Cursor inválido.");
       const inicio = Number(cursor ?? 0);
-      const todas = resumos().filter(
+      const todas = resumos(contaDe(cookies)).filter(
         (c) => c.arquivada === arquivadas && (!q || c.titulo.toLowerCase().includes(q)),
       );
       const fim = inicio + limite;
@@ -292,7 +309,7 @@ export function criarHandlers({
     http.get("*/v1/conversas/:id", ({ params, cookies }) => {
       const negado = semSessao(cookies);
       if (negado) return negado;
-      const conversa = conversaDe(String(params.id));
+      const conversa = conversaDe(contaDe(cookies), String(params.id));
       return conversa
         ? HttpResponse.json(conversa)
         : erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
@@ -311,14 +328,15 @@ export function criarHandlers({
     http.post("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
       const negado = semSessao(cookies) ?? semCsrf(request);
       if (negado) return negado;
-      const conversa = conversaDe(String(params.id));
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
       if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
       if (!conversa.compartilhamento) {
         const link = { token: tokenNovo(), criado_em: agora().toISOString() };
         retratos.set(link.token, retratoPublico(conversa, link.criado_em));
         conversa.compartilhada = true;
         conversa.compartilhamento = link;
-        alteradas.set(conversa.id, conversa);
+        conta.alteradas.set(conversa.id, conversa);
       }
       return HttpResponse.json(conversa.compartilhamento);
     }),
@@ -327,13 +345,14 @@ export function criarHandlers({
     http.delete("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
       const negado = semSessao(cookies) ?? semCsrf(request);
       if (negado) return negado;
-      const conversa = conversaDe(String(params.id));
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
       if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
       if (conversa.compartilhamento) {
-        retratos.delete(conversa.compartilhamento.token);
+        retratos.set(conversa.compartilhamento.token, null);
         conversa.compartilhada = false;
         conversa.compartilhamento = null;
-        alteradas.set(conversa.id, conversa);
+        conta.alteradas.set(conversa.id, conversa);
       }
       return new HttpResponse(null, { status: 204 });
     }),
@@ -371,7 +390,8 @@ export function criarHandlers({
       const semId = corpo.conversation_id === undefined || corpo.conversation_id === null;
       const conversaId = corpo.conversation_id ?? idNovo();
       const turnoId = corpo.turno_id ?? idNovo();
-      let conversa = semId ? null : conversaDe(conversaId);
+      const conta = contaDe(cookies);
+      let conversa = semId ? null : conversaDe(conta, conversaId);
       // Só nasce conversa sem id (a API escolhe um) ou com `nova_conversa` (o id é o do cliente).
       if (conversa === null && !semId && !comIdDoCliente) {
         return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
@@ -384,7 +404,7 @@ export function criarHandlers({
       }
 
       const chave = `${conversaId}:${turnoId}`;
-      const existente = conversa ? turnoGuardado(conversa, turnoId) : undefined;
+      const existente = conversa ? turnoGuardado(conta, conversa, turnoId) : undefined;
       if (existente && existente.pergunta !== pergunta) {
         return erro(409, "turno_divergente", "Este turno_id já foi usado com outra pergunta.");
       }
@@ -407,7 +427,7 @@ export function criarHandlers({
         };
       }
       const aberta = conversa;
-      alteradas.set(conversaId, aberta);
+      conta.alteradas.set(conversaId, aberta);
 
       const headers = {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -438,7 +458,7 @@ export function criarHandlers({
       turno.estado = "pendente";
       turno.erroCodigo = null;
       turno.tentativas += 1;
-      turnos.set(chave, turno);
+      conta.turnos.set(chave, turno);
       const primeiroTurno = aberta.mensagens.every((m) => m.turno_id === turnoId);
       gravarTurno(aberta, turnoId, turno);
 

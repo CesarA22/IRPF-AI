@@ -19,7 +19,14 @@ function noServidor(id: string): string {
     <QueryClientProvider client={new QueryClient()}>
       <Tooltip.Provider>
         <ProvedorDoChat>
-          <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+          <ContextoDoShell
+            value={{
+              lateralAberta: true,
+              alternarLateral: vi.fn(),
+              abrirMenu: vi.fn(),
+              depoisDoMenu: vi.fn(),
+            }}
+          >
             <ProvedorDeAnuncios>
               <TelaConversa id={id} inicial={conversa} />
             </ProvedorDeAnuncios>

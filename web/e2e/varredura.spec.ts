@@ -44,7 +44,7 @@ test.describe("varredura de acessibilidade", () => {
   });
 
   test("não acusa o contraste de um fade que começa durante ela", async ({ page }) => {
-    // Como o da conversa criada por outro teste, que entra na lista nessa hora.
+    // Como o da conversa que entra na lista nessa hora.
     noMeioDaVarredura({ antes: () => comFade(page) });
     expect(await violacoes(page)).toEqual([]);
   });

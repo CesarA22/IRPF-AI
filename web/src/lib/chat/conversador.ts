@@ -105,7 +105,6 @@ export interface OpcoesDoConversador {
   aoDefeito?: (falha: unknown) => void;
 }
 
-/** A falha aparece no console como qualquer exceção, sem interromper quem a encontrou. */
 /**
  * O id da conversa que o turno está criando, enquanto ele ainda pode ser o dela. Recusado pela API
  * (`conversa_existente`, ou `turno_divergente` na primeira pergunta), o id é de uma conversa que
@@ -118,6 +117,7 @@ function conversaQueCria({ turno, conversaNova }: Registro): string | null {
   return recusada ? null : conversaNova;
 }
 
+/** A falha aparece no console como qualquer exceção, sem interromper quem a encontrou. */
 function relancarDepois(falha: unknown): void {
   queueMicrotask(() => {
     throw falha;

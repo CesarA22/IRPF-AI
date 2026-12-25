@@ -52,7 +52,9 @@ const painel = () => screen.getByRole("complementary", { name: "Fontes da respos
 
 function abrir(conversa: Conversa = conversaDeExemplo(ID_DEMO, AGORA)!) {
   renderizar(
-    <ContextoDoShell value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn() }}>
+    <ContextoDoShell
+      value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu: vi.fn() }}
+    >
       <TelaConversa id={conversa.id} inicial={conversa} />
     </ContextoDoShell>,
   );

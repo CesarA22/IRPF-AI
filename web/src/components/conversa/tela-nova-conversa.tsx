@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
+import { useShell } from "@/components/shell/contexto";
 import { IconeUsar } from "@/components/ui/icones";
 import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
 import { emAndamento } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
-import { Composer, LembreteDoComposer } from "./composer";
+import { Composer, LembreteDoComposer, type ControleDoComposer } from "./composer";
 import { mensagemDoEnvio } from "./rotulos";
 
 /** Perguntas que o agente já responde com ferramenta determinística (ADR 0002, seção 5). */
@@ -20,81 +21,100 @@ const EXEMPLOS = [
 ];
 
 /**
- * Estado vazio: começa uma conversa. Quem pede "Nova conversa" com esta tela já indo para a página
- * da que acabou de criar continua aqui, e a tela recomeça em branco: a pergunta enviada está na
- * conversa dela, na lista.
+ * Estado vazio: começa uma conversa. A pergunta fica no campo até a API devolver a conversa, e aí a
+ * tela vai para a página dela, onde o turno segue. Se o envio falha antes disso, a pergunta continua
+ * no campo, com o motivo logo abaixo.
+ *
+ * Quem escolhe outro lugar no menu depois de enviar não é levado à conversa nova. Se o lugar é esta
+ * mesma tela ("Nova conversa"), ela recomeça em branco: a pergunta está na conversa dela, na lista.
  */
 export function TelaNovaConversa() {
-  const [vez, setVez] = useState(0);
-  return <PrimeiraPergunta key={vez} aoContinuarAqui={() => setVez((n) => n + 1)} />;
-}
-
-/**
- * A pergunta fica no campo até a API devolver a conversa, e aí a tela vai para a página dela, onde
- * o turno segue. Se o envio falha antes disso, a pergunta continua no campo, com o motivo logo
- * abaixo.
- */
-function PrimeiraPergunta({ aoContinuarAqui }: { aoContinuarAqui: () => void }) {
   const router = useRouter();
   const conversador = useConversador();
   const chegada = useChegada();
   const anunciar = useAnunciar();
+  const { depoisDoMenu } = useShell();
+  const composer = useRef<ControleDoComposer>(null);
   const [rascunho, setRascunho] = useState("");
-  /** A primeira pergunta, enquanto a API não devolve a conversa dela. */
-  const [turnoId, setTurnoId] = useState<string | null>(null);
-  /** O texto que foi enviado nesse turno. */
-  const [enviada, setEnviada] = useState<string | null>(null);
-  /** A conversa já existe, e a tela está indo para ela. */
-  const [aCaminho, setACaminho] = useState(false);
-  /** A navegação até ela ainda não terminou, nem foi trocada por outra. */
-  const [indo, ir] = useTransition();
-  const levado = useRef<string | null>(null);
-  const turno = useTurno(turnoId);
+  /** A primeira pergunta, enquanto a API não devolve a conversa dela: o turno e o texto enviado. */
+  const [envio, setEnvio] = useState<{ turnoId: string; pergunta: string } | null>(null);
+  /** A conversa já existe, e esta tela só espera a seguinte abrir: a dela ou a que a pessoa escolheu. */
+  const [deSaida, setDeSaida] = useState(false);
+  /** O último turno que já tem conversa. O que a tela faz com isso, ela decide uma vez só. */
+  const comConversa = useRef<string | null>(null);
+  /** O lugar que a pessoa escolheu no menu depois de enviar. */
+  const escolhido = useRef<string | null>(null);
+  const turno = useTurno(envio?.turnoId ?? null);
   const enviando = emAndamento(turno);
-  const falha = turno === null || aCaminho ? null : mensagemDoEnvio(turno);
+  const falha = turno === null || deSaida ? null : mensagemDoEnvio(turno);
   // Parar é uma escolha da pessoa: o aviso é anunciado sem urgência e sem a cor de erro.
   const parou = turno?.fase === "interrompida" && turno.motivo === "usuario";
   useEffect(() => {
     if (parou && falha !== null) anunciar(falha);
   }, [anunciar, falha, parou]);
+  // Parada, a pergunta não vai mais sair do campo: a próxima tecla não pode apagá-la.
+  useEffect(() => {
+    if (falha !== null) composer.current?.desmarcar();
+  }, [falha]);
 
   // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
   // id só vem depois de a API responder, quando este efeito já assinou.
   useEffect(() => {
-    if (turnoId === null) return;
-    return conversador.assinar(() => {
-      const conversaId = conversador.turno(turnoId)?.conversaId;
-      if (!conversaId || levado.current === turnoId) return;
-      levado.current = turnoId;
-      setACaminho(true);
+    const recomecar = () => {
+      // Se a pessoa já escreveu outra coisa, o texto é dela e fica.
+      setRascunho((texto) => (texto.trim() === envio?.pergunta ? "" : texto));
+      setEnvio(null);
+      setDeSaida(false);
+      chegada.esquecer();
+    };
+    const pararDeAssinar = conversador.assinar(() => {
+      if (envio === null || comConversa.current === envio.turnoId) return;
+      const conversaId = conversador.turno(envio.turnoId)?.conversaId;
+      if (!conversaId) return;
+      comConversa.current = envio.turnoId;
+      if (escolhido.current === "/") return recomecar();
+      setDeSaida(true);
+      if (escolhido.current !== null) return;
       // A tela da conversa devolve o foco ao campo e anuncia o desfecho deste turno, mesmo que ele
       // termine antes de ela montar.
-      chegada.anotar(conversaId, turnoId);
-      ir(() => router.replace(`/conversas/${conversaId}`));
+      chegada.anotar(conversaId, envio.turnoId);
+      router.replace(`/conversas/${conversaId}`);
     });
-  }, [chegada, conversador, router, turnoId]);
+    const pararDeOuvir = chegada.aoEscolher((caminho) => {
+      escolhido.current = caminho;
+      if (caminho !== "/") return;
+      depoisDoMenu(() => {
+        if (escolhido.current !== "/") return;
+        // A pergunta em envio ainda vai sair do campo: o que a pessoa digitar toma o lugar dela. A que
+        // falhou ou parou é um rascunho, como qualquer outro texto, e só continua.
+        const saindo = envio !== null && emAndamento(conversador.turno(envio.turnoId));
+        composer.current?.focar(saindo ? envio.pergunta : null);
+      });
+      // Antes de a conversa existir, o envio ainda pode falhar: a pergunta só sai do campo depois.
+      if (envio !== null && comConversa.current === envio.turnoId) recomecar();
+    });
+    return () => {
+      pararDeAssinar();
+      pararDeOuvir();
+    };
+  }, [chegada, conversador, depoisDoMenu, envio, router]);
 
   // Esta tela também gasta o aviso ao abrir: a ida de antes foi trocada por ela.
   useEffect(() => chegada.esquecer(), [chegada]);
-  // A ida que dá certo leva esta tela embora. Se ela terminou e a tela continua aqui, a pessoa
-  // pediu outra vez a tela inicial no meio do caminho.
-  const continuouAqui = aCaminho && !indo;
-  useEffect(() => {
-    if (continuouAqui) aoContinuarAqui();
-  }, [aoContinuarAqui, continuouAqui]);
 
   function enviar(pergunta: string) {
+    escolhido.current = null;
     const parado = turno !== null && !enviando ? turno : null;
     // A mesma pergunta é tentada de novo no mesmo turno: se a conversa chegou a ser criada sem a
     // tela saber, é nela que a resposta entra, e nenhuma outra é criada.
-    if (parado && pergunta === enviada) {
+    if (parado && pergunta === envio?.pergunta) {
       const repetido = conversador.tentarDeNovo(parado.turnoId);
-      if (repetido !== null) return setTurnoId(repetido);
+      if (repetido !== null) return setEnvio({ turnoId: repetido, pergunta });
     }
     if (parado) conversador.descartar(parado.turnoId);
-    setEnviada(pergunta);
-    setTurnoId(conversador.enviar(pergunta, null));
+    const turnoId = conversador.enviar(pergunta, null);
+    setEnvio(turnoId === null ? null : { turnoId, pergunta });
   }
 
   return (
@@ -109,10 +129,11 @@ function PrimeiraPergunta({ aoContinuarAqui }: { aoContinuarAqui: () => void }) 
 
           <div className="mt-6">
             <Composer
+              ref={composer}
               valor={rascunho}
               aoMudar={setRascunho}
               aoEnviar={enviar}
-              ocupado={enviando || aCaminho}
+              ocupado={enviando || deSaida}
               aoParar={turno && enviando ? () => conversador.parar(turno.turnoId) : undefined}
               focarAoAbrir
               aviso={

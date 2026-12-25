@@ -13,7 +13,15 @@ import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
-import { emAndamento, mensagensVisiveis, reenviavel, type MotivoDaInterrupcao } from "@/lib/chat/turno";
+import {
+  comDeixadas,
+  deixarPergunta,
+  emAndamento,
+  mensagensVisiveis,
+  reenviavel,
+  type MotivoDaInterrupcao,
+  type PerguntaDeixada,
+} from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
 import { Compartilhar } from "./compartilhar";
 import { Composer, type ControleDoComposer } from "./composer";
@@ -114,17 +122,17 @@ export function TelaConversa({ id, inicial }: Props) {
   // Quem chega pelo envio da pergunta estava escrevendo: o foco continua no campo.
   const [chegouPerguntando] = useState(acompanhado !== null);
   /**
-   * Por que parou cada pergunta que deu lugar a outra nesta visita. A API guarda só que ela foi
-   * interrompida: sem isto, o aviso que a pessoa já leu mudaria de texto e de cor ao enviar outra.
+   * As perguntas que pararam e deram lugar a outra nesta visita. Sem isto, ao enviar outra, a que não
+   * chegou à API sumiria da tela, e o aviso da interrompida mudaria de texto e de cor.
    */
-  const [motivos, setMotivos] = useState<ReadonlyMap<string, MotivoDaInterrupcao>>(new Map());
+  const [deixadas, setDeixadas] = useState<readonly PerguntaDeixada[]>([]);
   const area = useRef<HTMLElement>(null);
   const pergunta = useRef<HTMLDivElement>(null);
   const composer = useRef<ControleDoComposer>(null);
 
   // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
   const parado = turno !== null && !emAndamento(turno) ? turno : null;
-  const mensagens = mensagensVisiveis(conversa.data?.mensagens ?? [], turno);
+  const mensagens = comDeixadas(mensagensVisiveis(conversa.data?.mensagens ?? [], turno), deixadas);
   const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
   const perguntaAcompanhada = mensagens.find(
     (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === acompanhado,
@@ -132,7 +140,7 @@ export function TelaConversa({ id, inicial }: Props) {
 
   function motivoDe(turnoId: string): MotivoDaInterrupcao | undefined {
     if (parado?.turnoId === turnoId && parado.fase === "interrompida") return parado.motivo;
-    return motivos.get(turnoId);
+    return deixadas.find(({ mensagem }) => mensagem.turno_id === turnoId)?.motivo;
   }
 
   // O leitor de tela ouve o desfecho da pergunta acompanhada, uma vez por tentativa. O que já estava
@@ -198,9 +206,8 @@ export function TelaConversa({ id, inicial }: Props) {
   function enviar(texto: string) {
     const turnoId = conversador.enviar(texto, id);
     if (turnoId === null) return;
-    if (parado?.fase === "interrompida") {
-      setMotivos((antes) => new Map(antes).set(parado.turnoId, parado.motivo));
-    }
+    const deixada = parado && deixarPergunta(mensagens, parado);
+    if (deixada) setDeixadas((antes) => [...antes, deixada]);
     setRascunho("");
     setAcompanhado(turnoId);
   }

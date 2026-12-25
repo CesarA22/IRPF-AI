@@ -18,8 +18,8 @@ interface Props {
   busca: { aberta: boolean; aoMudar: (aberta: boolean) => void };
   /** Na barra fixa do desktop, mostra o botão de recolher. */
   recolhivel?: boolean;
-  /** Na gaveta do celular: fecha a gaveta ao escolher um destino. */
-  aoNavegar?: () => void;
+  /** A pessoa escolheu um destino nesta aba. Vem antes de a navegação começar. */
+  aoNavegar: (caminho: string) => void;
   aoFechar?: () => void;
 }
 
@@ -35,7 +35,12 @@ export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }:
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between pr-2 pl-4">
-        <Link href="/" onClick={aoNavegar} aria-label="IRPF AI, nova conversa" className="rounded-sm">
+        <Link
+          href="/"
+          onNavigate={() => aoNavegar("/")}
+          aria-label="IRPF AI, nova conversa"
+          className="rounded-sm"
+        >
           <Marca />
         </Link>
         {recolhivel ? (
@@ -51,7 +56,7 @@ export function BarraLateral({ busca, recolhivel = false, aoNavegar, aoFechar }:
       </div>
 
       <div className="flex shrink-0 flex-col gap-px px-2 pt-1 pb-3">
-        <Link href="/" onClick={aoNavegar} className={LINHA}>
+        <Link href="/" onNavigate={() => aoNavegar("/")} className={LINHA}>
           <IconeNovaConversa className="shrink-0 text-fg-subtle" />
           <span className="flex-1">Nova conversa</span>
           <Teclas teclas={["Ctrl", "Shift", "O"]} />

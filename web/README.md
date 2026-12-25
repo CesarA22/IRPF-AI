@@ -57,6 +57,8 @@ O `e2e` sobe a API de mock e o app em portas livres, escolhidas a cada execuçã
 um servidor que já estava no ar: duas execuções na mesma máquina (em worktrees diferentes) não se
 cruzam, e um serviço de outro projeto numa porta comum não atrapalha. Para fixar as portas, use
 `E2E_PORTA_WEB` e `E2E_PORTA_MOCK`; se a porta fixada estiver ocupada, a execução falha logo.
+Os testes rodam juntos contra a mesma API de mock, e cada um entra com um usuário só dele: as
+conversas que um cria não aparecem na lista do outro.
 
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
 
@@ -232,12 +234,17 @@ e2e/                   Playwright: fluxos e capturas
     - **Conversa nova** (`tela-nova-conversa.tsx`): a pergunta fica no campo até a API devolver a
       conversa, e aí a tela vai para a página dela, onde o turno segue. Se o envio falha antes
       disso, o motivo aparece sob o campo; enviar o mesmo texto de novo repete o mesmo turno.
-      Quem pede "Nova conversa" no meio dessa ida continua na tela, que recomeça em branco; a
-      pergunta enviada segue na conversa dela, na lista.
+      Quem escolhe outro lugar no menu depois de enviar não é levado à conversa nova: o Shell
+      avisa a tela por `useChegada`, e por isso todo link do menu usa `aoNavegar`. A gaveta segura o
+      foco até sair da tela: quem precisa movê-lo depois da escolha usa `depoisDoMenu`. "Nova conversa"
+      recomeça a tela em branco, e a pergunta enviada segue na conversa dela, na lista. Antes de a
+      API criar a conversa o envio ainda pode falhar: a pergunta só sai do campo depois.
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
       a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
       a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
-      escrever a pergunta seguinte, que só sai quando a resposta chega. O leitor de tela ouve cada
+      escrever a pergunta seguinte, que só sai quando a resposta chega. A que parou e deu lugar a
+      outra continua no lugar dela, com o mesmo aviso, enquanto a pessoa está na conversa, mesmo
+      que não tenha chegado à API (`comDeixadas`, em `turno.ts`). O leitor de tela ouve cada
       etapa e, no fim, "Resposta recebida." ou o motivo da falha. O desfecho sai pela região única
       do app (`src/components/shell/anuncios.tsx`), que já está na página quando a conversa monta.
     - **Parar.** Com uma resposta em andamento, o botão de enviar vira o de parar, e `Esc` no campo
@@ -499,6 +506,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
+- Cada usuário tem as suas conversas: além de `consultor`, entra qualquer `consultor+<nome>`. O que
+  um cria ou muda não aparece para o outro, e o link público abre sem sessão, seja de quem for.
 - `POST` e `DELETE /v1/conversas/{id}/compartilhar` seguem a API: um link ativo por conversa
   (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
   404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API

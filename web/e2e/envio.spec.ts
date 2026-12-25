@@ -14,53 +14,57 @@ const SETIMA = "Quais dossiês receberam herança?";
 const OITAVA = "E quais têm inventário aberto?";
 const NONA = "Quais dossiês têm consórcio em andamento?";
 const DECIMA = "Quais dossiês têm veículo financiado?";
+const NA_BARRA = "Quais dossiês têm previdência privada?";
+const NA_GAVETA = "Quais dossiês têm bens de família?";
+const RESPONDIDA = "Quais dossiês têm atividade rural?";
+const SEM_REDE = "E quais têm arrendamento?";
+const COM_REDE = "E quais têm parceria agrícola?";
 const FORA_DO_AR = "Quais dossiês têm pendência? #llm_indisponivel";
 
 /**
- * Segura o `POST /v1/chat` no navegador até o teste soltar: parar deixa de depender de quanto o
- * mock demora. Devolve a função que solta e deixa os pedidos seguintes passarem.
+ * Segura no navegador os pedidos a um endereço, até o teste soltar. Devolve a função que solta e
+ * deixa os seguintes passarem.
  */
-async function segurarOChat(page: Page): Promise<() => Promise<void>> {
+async function segurar(page: Page, endereco: string | ((url: URL) => boolean)): Promise<() => Promise<void>> {
   let abrir = (): void => undefined;
   const porta = new Promise<void>((resolver) => (abrir = resolver));
-  await page.route("**/api/v1/chat", async (rota) => {
+  await page.route(endereco, async (rota) => {
     await porta;
     // O pedido que a tela cancelou enquanto esperava não tem mais para onde seguir.
     await rota.continue().catch(() => undefined);
   });
   return async () => {
     abrir();
-    await page.unroute("**/api/v1/chat");
+    await page.unroute(endereco);
   };
 }
 
-/**
- * Envia a primeira pergunta e segura no navegador a ida para a conversa que ela cria, para a pessoa
- * escolher outro lugar no meio dela. Devolve o link da conversa na lista e a função que solta a ida.
- */
-async function enviarESegurarAIda(page: Page, pergunta: string) {
-  let caminho = "";
-  let soltar = (): void => undefined;
-  const porta = new Promise<void>((resolver) => (soltar = resolver));
-  await page.route(
-    (url) => url.pathname === caminho,
-    async (rota) => {
-      await porta;
-      // A navegação que a pessoa trocou por outra não tem mais para onde seguir.
-      await rota.continue().catch(() => undefined);
-    },
+/** Segura o envio da pergunta: parar deixa de depender de quanto o mock demora. */
+const segurarOChat = (page: Page) => segurar(page, "**/api/v1/chat");
+
+/** Segura a ida para a página de uma conversa: a tela de onde a pessoa sai fica até o teste soltar. */
+const segurarAIda = (page: Page) => segurar(page, (url) => url.pathname.startsWith("/conversas/"));
+
+/** Envia a primeira pergunta. Devolve o link da conversa dela na lista, que aparece quando a API a cria. */
+async function enviarAPrimeira(page: Page, pergunta: string) {
+  const enviada = page.waitForRequest(
+    (pedido) => pedido.method() === "POST" && pedido.url().endsWith("/api/v1/chat"),
   );
-  // O id da conversa nasce no navegador e vai com a pergunta.
-  const enviada = page
-    .waitForRequest((pedido) => pedido.method() === "POST" && pedido.url().endsWith("/api/v1/chat"))
-    .then((pedido) => {
-      caminho = `/conversas/${(pedido.postDataJSON() as { conversation_id: string }).conversation_id}`;
-    });
   const campo = page.getByRole("textbox", { name: "Pergunta" });
   await campo.fill(pergunta);
   await campo.press("Enter");
-  await enviada;
-  const naLista = page.getByRole("navigation", { name: "Conversas" }).locator(`a[href="${caminho}"]`);
+  // O id da conversa nasce no navegador e vai com a pergunta.
+  const { conversation_id: id } = (await enviada).postDataJSON() as { conversation_id: string };
+  return page.getByRole("navigation", { name: "Conversas" }).locator(`a[href="/conversas/${id}"]`);
+}
+
+/**
+ * Envia a primeira pergunta e segura a ida para a conversa que ela cria, para a pessoa escolher outro
+ * lugar no meio dela. Devolve o link da conversa na lista e a função que solta a ida.
+ */
+async function enviarESegurarAIda(page: Page, pergunta: string) {
+  const soltar = await segurarAIda(page);
+  const naLista = await enviarAPrimeira(page, pergunta);
   await expect(naLista).toBeVisible();
   return { naLista, soltar };
 }
@@ -305,6 +309,127 @@ test.describe("envio da pergunta", () => {
     await expect(conversa.getByText(NONA)).toBeVisible();
     await expect(conversa.getByText(DECIMA)).toHaveCount(0);
     await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(1);
+  });
+
+  for (const [onde, pergunta, opcoes] of [
+    ["na barra lateral", NA_BARRA, {}],
+    ["na gaveta", NA_GAVETA, { viewport: { width: 390, height: 844 } }],
+  ] as const) {
+    test.describe(onde, () => {
+      test.use(opcoes);
+
+      const abrirALista = async (page: Page) => {
+        const menu = page.getByRole("button", { name: "Abrir menu" });
+        if (await menu.isVisible()) await menu.click();
+      };
+
+      for (const [como, pedir] of [
+        ["pelo link", (page: Page) => page.getByRole("link", { name: /^Nova conversa/ }).press("Enter")],
+        ["pela marca", (page: Page) => page.getByRole("link", { name: "IRPF AI, nova conversa" }).click()],
+        ["pelo atalho", (page: Page) => page.keyboard.press("Control+Shift+O")],
+      ] as const) {
+        test(`quem pede 'Nova conversa' ${como} antes de a API responder já digita no campo, e nada se perde`, async ({
+          page,
+        }) => {
+          const campo = page.getByRole("textbox", { name: "Pergunta" });
+          const gaveta = page.getByRole("dialog", { name: "Menu" });
+          const pedirNova = async () => {
+            await abrirALista(page);
+            await pedir(page);
+            await expect(gaveta).toHaveCount(0);
+            await expect(campo).toBeFocused();
+          };
+
+          // A pergunta enviada sai do campo quando a API cria a conversa: até lá o envio pode falhar.
+          let soltar = await segurarOChat(page);
+          await enviarAPrimeira(page, pergunta);
+          await pedirNova();
+          await expect(campo).toHaveValue(pergunta);
+          await soltar();
+          await expect(campo).toHaveValue("");
+          await expect(campo).toBeFocused();
+          // Dali em diante ela é um texto como outro qualquer: escrita de novo, só continua.
+          await campo.fill(pergunta);
+          await pedirNova();
+          await page.keyboard.type(" Aqui.");
+          await expect(campo).toHaveValue(`${pergunta} Aqui.`);
+
+          // O que a pessoa digita antes disso toma o lugar da pergunta. O rascunho dela só continua.
+          soltar = await segurarOChat(page);
+          await enviarAPrimeira(page, pergunta);
+          await pedirNova();
+          await page.keyboard.type("E quais estão");
+          await expect(campo).toHaveValue("E quais estão");
+          await pedirNova();
+          await page.keyboard.type(" sem documento?");
+          await expect(campo).toHaveValue("E quais estão sem documento?");
+
+          const criada = page.waitForResponse("**/api/v1/chat");
+          await soltar();
+          await criada;
+          await expect(page.getByRole("button", { name: "Enviar pergunta" })).toBeEnabled();
+          await expect(campo).toHaveValue("E quais estão sem documento?");
+          await expect(page).toHaveURL(/\/$/);
+        });
+      }
+
+      test("quem escolhe outra conversa antes de a API responder fica nela, e a pergunta segue na lista", async ({
+        page,
+      }) => {
+        const conversa = page.getByRole("main");
+        const andamento = page.getByRole("status", { name: "Andamento da resposta" });
+        // A outra conversa demora a abrir, e a API cria a nova antes disso.
+        const soltarAIda = await segurarAIda(page);
+        const soltarOChat = await segurarOChat(page);
+        const naLista = await enviarAPrimeira(page, pergunta);
+        await abrirALista(page);
+        await page.getByRole("link", { name: "Cálculo do imposto devido" }).click();
+        await expect(andamento).toHaveText("Enviando a pergunta");
+        await soltarOChat();
+        await expect(andamento).not.toHaveText("Enviando a pergunta");
+        await soltarAIda();
+        await expect(
+          page.getByRole("heading", { level: 1, name: "Cálculo do imposto devido" }),
+        ).toBeVisible();
+
+        await abrirALista(page);
+        await naLista.click();
+        await expect(conversa.getByText(pergunta)).toBeVisible();
+        await expect(conversa.getByRole("article", { name: "Resposta do assistente" })).toHaveCount(1);
+      });
+    });
+  }
+
+  test("a pergunta que não chegou à API continua na conversa depois da resposta à seguinte", async ({
+    page,
+  }) => {
+    const campo = page.getByRole("textbox", { name: "Pergunta" });
+    const conversa = page.getByRole("main");
+    const respostas = conversa.getByRole("article", { name: "Resposta do assistente" });
+    const caiu = conversa.getByText("A conexão caiu antes de a resposta chegar.");
+    await enviarAPrimeira(page, RESPONDIDA);
+    await expect(respostas).toHaveCount(1);
+
+    await page.route("**/api/v1/chat", (rota) => rota.abort());
+    await campo.fill(SEM_REDE);
+    await campo.press("Enter");
+    await expect(caiu).toBeVisible();
+    await page.unroute("**/api/v1/chat");
+
+    // A releitura da conversa traz só o que a API tem.
+    const releitura = page.waitForResponse(
+      async (resposta) =>
+        /\/api\/v1\/conversas\/[0-9a-f]{32}$/.test(resposta.url()) &&
+        (await resposta.text()).includes(COM_REDE),
+    );
+    await campo.fill(COM_REDE);
+    await campo.press("Enter");
+    await expect(respostas).toHaveCount(2);
+    expect(await (await releitura).text()).not.toContain(SEM_REDE);
+    await expect(conversa.getByText(SEM_REDE)).toHaveCount(1);
+    await expect(caiu).toHaveCount(1);
+    // Nada saiu de cima dela: a pergunta respondida fica à vista, no alto da área de leitura.
+    await expect(conversa.getByText(COM_REDE)).toBeInViewport({ ratio: 1 });
   });
 
   for (const [quando, preparar] of [

@@ -4,6 +4,8 @@ import { CPF_OCULTO } from "./cpf";
 import type { EventoChat, ResultadoDaResposta } from "./eventos";
 import {
   avancar,
+  comDeixadas,
+  deixarPergunta,
   emAndamento,
   mensagensDoTurno,
   mensagensVisiveis,
@@ -387,6 +389,76 @@ describe("mensagensVisiveis", () => {
       inicio: INICIO,
     });
     expect(mensagensVisiveis(doServidor, deOutra, CONVERSA)).toBe(doServidor);
+  });
+});
+
+describe("a pergunta parada que deu lugar a outra", () => {
+  const turnoDe = (letra: string, ...acoes: AcaoDoTurno[]) =>
+    aplicar(
+      novoTurno({
+        turnoId: letra.repeat(32),
+        conversaId: CONVERSA,
+        pergunta: `Pergunta ${letra}?`,
+        ordem: letra.charCodeAt(0),
+        inicio: INICIO,
+      }),
+      ...acoes,
+    );
+  const respondida = (letra: string) => mensagensDoTurno(turnoDe(letra, FIM));
+  const parada = (letra: string) => turnoDe(letra, { tipo: "interrompido", motivo: "conexao" });
+  const conteudos = (mensagens: Mensagem[]) => mensagens.map((m) => m.conteudo);
+
+  /** A tela com a conversa da API e o turno parado no fim, e o que ela guarda dele. */
+  function deixar(daApi: Mensagem[], letra: string, antes = comDeixadas(daApi, [])) {
+    return deixarPergunta(mensagensVisiveis(antes, parada(letra)), parada(letra))!;
+  }
+
+  it("a que a API não tem volta para o lugar dela, uma depois da outra", () => {
+    const daApi = respondida("a");
+    const b = deixar(daApi, "b");
+    const c = deixar(daApi, "c", comDeixadas(daApi, [b]));
+    expect(b).toMatchObject({ motivo: "conexao", mensagem: { estado: "interrompida" } });
+
+    const releitura = [...daApi, ...respondida("d")];
+    const naTela = comDeixadas(releitura, [b, c]);
+    expect(conteudos(naTela)).toEqual([
+      "Pergunta a?",
+      "Resposta final.",
+      "Pergunta b?",
+      "Pergunta c?",
+      "Pergunta d?",
+      "Resposta final.",
+    ]);
+    // É a mesma mensagem que estava na tela: ela não é redesenhada.
+    expect(naTela[2]).toBe(b.mensagem);
+    // A `b` é de uma visita anterior e a releitura a levou: a `c` continua depois da resposta da `a`.
+    expect(conteudos(comDeixadas(releitura, [c])).indexOf("Pergunta c?")).toBe(2);
+  });
+
+  it("a primeira da conversa volta para o começo", () => {
+    const b = deixar([], "b");
+    expect(conteudos(comDeixadas(respondida("d"), [b]))).toEqual([
+      "Pergunta b?",
+      "Pergunta d?",
+      "Resposta final.",
+    ]);
+  });
+
+  it("a que a API tem é a dela, e nada muda nas mensagens", () => {
+    const b = deixar(respondida("a"), "b");
+    const daApi = [...respondida("a"), ...respondida("b"), ...respondida("d")];
+    expect(comDeixadas(daApi, [b])).toBe(daApi);
+    expect(comDeixadas(daApi, [])).toBe(daApi);
+  });
+
+  it("guarda o motivo só da interrompida; o erro já está na mensagem", () => {
+    const comErro = turnoDe("b", {
+      tipo: "falhou",
+      erro: { codigo: "llm_indisponivel", saida: "reenviar", tentarEmSegundos: null },
+    });
+    const b = deixarPergunta(mensagensVisiveis([], comErro), comErro);
+    expect(b).toMatchObject({ motivo: undefined, mensagem: { erro_codigo: "llm_indisponivel" } });
+    expect(deixarPergunta([], comErro)).toBeNull();
   });
 });
 
