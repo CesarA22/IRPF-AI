@@ -319,7 +319,7 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         problemas.append("frase vazia ou longa demais")
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("dado pessoal na frase")
-    if _POR_EXTENSO.search(_normal(bruto)):
+    if _tem_numero_por_extenso(bruto):
         problemas.append("número por extenso, que não dá para conferir")
     do_modelo, sobrou = tokens(_MARCADOR.sub(" ", bruto))
     if sobrou or any(t.tipo != "codigo" for t in do_modelo):
@@ -434,42 +434,44 @@ _SEM_GRANDEZA = frozenset(
 
 
 _ANO = re.compile(r"(?:19|20)\d{2}")
-# Pistas temporais (sem acento, minúsculas): o marcador de ANO só vale logo depois de uma delas.
-# "ano-calendário 2025" chega como "calendario".
-PISTAS_TEMPORAIS = frozenset(
-    {"em", "no", "ano", "calendario", "exercicio", "ate", "desde", "entre"}
-)
+# Pistas temporais, como se escrevem (com ou sem o acento): o marcador de ANO só vale logo depois
+# de uma delas. "Ano-calendário 2025" casa por "calendário".
+PISTAS_TEMPORAIS = ("em", "no", "ano", "calend[áa]rio", "exerc[íi]cio", "at[ée]", "desde", "entre")
 # "De" e "do" não bastam: em "o total de 2025" o ano se lê como quantidade (#206). Contam logo
 # depois de um substantivo de tempo ("dezembro de 2025"); o "de", também em "a partir de".
 _SUBSTANTIVO_DE_TEMPO = (
-    r"(?:anos?|calendario|exercicios?|mes(?:es)?|periodos?|competencias?|janeiro|fevereiro|marco"
-    r"|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+    r"(?:anos?|calend[áa]rio|exerc[íi]cios?|m[êe]s(?:es)?|per[íi]odos?|compet[êe]ncias?|janeiro"
+    r"|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
 )
-# Só ESPAÇO entre as palavras da pista e entre ela e o ano: em "um limite por mês — de 2025 —" e
-# "um limite por ano: 2025", o sinal põe o ano no lugar do limite (Coruja no #225).
+# Só ESPAÇO (o comum e os que não quebram linha) entre as palavras da pista e entre ela e o ano:
+# em "um limite por mês — de 2025 —" e "um limite por ano: 2025", o sinal põe o ano no lugar do
+# limite (Coruja no #225).
+_ESPACO = "[ \u00a0\u202f]+"
 _PISTA = re.compile(
-    rf"\b(?:{'|'.join(sorted(PISTAS_TEMPORAIS))}|a\s+partir\s+de"
-    rf"|{_SUBSTANTIVO_DE_TEMPO}\s+d[eo])\s+$"
+    rf"\b(?:{'|'.join(PISTAS_TEMPORAIS)}|a{_ESPACO}partir{_ESPACO}de"
+    rf"|{_SUBSTANTIVO_DE_TEMPO}{_ESPACO}d[eo]){_ESPACO}$",
+    re.IGNORECASE,
 )
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
 ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
 
 
-_ORDINAIS = str.maketrans({"\u00ba": "\u00b0", "\u00aa": "\u00b0"})
-
-
-def _normal(texto: str) -> str:
-    """Minúsculas e sem acento, com a pontuação no lugar. `sem_acento` passa para ASCII: apaga
-    o travessão ("mês — de" vira "mes  de"; "três—e", "trese") e faz de "nº" um "no". Serve
-    para palavra solta, não para trecho de frase."""
-    decomposto = unicodedata.normalize("NFKD", texto.translate(_ORDINAIS))
-    return "".join(c for c in decomposto if unicodedata.category(c) not in ("Mn", "Cf")).lower()
-
-
 def _pista_temporal(antes: str) -> bool:
-    """O texto termina numa pista temporal, separada do ano só por espaço?"""
-    return _PISTA.search(_normal(antes)) is not None
+    """O texto termina numa pista temporal, separada do ano só por espaço?
+
+    A pista é lida como está escrita: normalizar junta grafias diferentes, e numa lista
+    POSITIVA isso cria pista falsa. O ASCII apagava o travessão ("mês — de"), e o NFKD sem
+    acento fazia de "№", "nº" e "nó" um "no" (Coruja no #225). O NFC só compõe letra e acento."""
+    return _PISTA.search(unicodedata.normalize("NFC", antes)) is not None
+
+
+def _tem_numero_por_extenso(texto: str) -> bool:
+    """Lista NEGATIVA: aqui normalizar mais só reprova mais, então valem as duas leituras. A
+    ASCII apaga a pontuação e perdia "três—e" ("trese"); a outra mantém a pontuação."""
+    decomposto = unicodedata.normalize("NFKD", texto)
+    com_pontuacao = "".join(c for c in decomposto if unicodedata.category(c) not in ("Mn", "Cf"))
+    return any(_POR_EXTENSO.search(t) for t in (com_pontuacao.lower(), sem_acento(texto)))
 
 
 def _autoexplicativo(valor: str) -> bool:

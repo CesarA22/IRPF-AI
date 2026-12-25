@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import time
+import unicodedata
 from typing import Any
 
 import pytest
@@ -1111,13 +1112,11 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
     from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS, ROTULOS_DE_ANO
 
-    pistas = {"em": "em", "no": "no", "ano": "ano", "ano-calendário": "calendario",
-              "exercício": "exercicio", "até": "ate", "desde": "desde",
-              "entre": "entre"}  # fmt: skip
+    pistas = ["em", "no", "ano", "ano-calendário", "exercício", "até", "desde", "entre"]
+    assert len(pistas) == len(PISTAS_TEMPORAIS)  # pista nova no código entra aqui também
     outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
     ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
-    for rotulo, normal in pistas.items():
-        assert normal in PISTAS_TEMPORAIS
+    for rotulo in pistas:
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
     for rotulo in outros:
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
@@ -1181,6 +1180,13 @@ def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
         ("Na V14, o limite é o nº {F1.v2}.", False),  # "nº" não é "no"
         ("A V14 vale para o mês de {F1.v2}.", True),
         ("A V14 vale para o mês\u00a0de\u00a0{F1.v2}.", True),  # espaço que não quebra
+        # Coruja, rodada 2: a normalização fazia de "\u2116", "nº" e "nó" a pista "no"
+        ("A V14 se baseia na Lei \u2116 {F1.v2}.", False),
+        ("A V14 se baseia na Lei nº {F1.v2}.", False),
+        ("Na V14, a base é o nó {F1.v2}.", False),
+        ("A V14 vale no {F1.v2}.", True),
+        ("A V14 vale ATÉ {F1.v2}.", True),
+        ("A V14 prevê um limite por ano\n{F1.v2} para os lucros.", False),  # outra linha
     ],
 )  # fmt: skip
 def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
@@ -1196,10 +1202,10 @@ def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
 def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
     """Qualquer sinal entre a pista e o ano quebra a leitura de tempo: "um limite por ano — 2025"
     põe o ano no lugar do limite. Vale para toda pista e para as duas pontas do "de"."""
-    from irpf_ai.agents.answer.explicacao import PISTAS_TEMPORAIS
-
     ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
-    frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in sorted(PISTAS_TEMPORAIS)]
+    pistas = ["em", "no", "ano", "ano-calendário", "ano-calendario", "exercício", "exercicio",
+              "até", "ate", "desde", "entre"]  # fmt: skip
+    frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in pistas]
     for palavra in ["a partir", *ANTES_DO_DE["tempo"]]:
         frases += [f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}.",
                    f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}."]  # fmt: skip
@@ -1207,6 +1213,23 @@ def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
         assert _conferida(frase.format(" "), ano).problemas == (), frase  # com espaço, passa
         c = _conferida(frase.format(separador), ano)
         assert c.problemas, c.texto
+
+
+def test_nenhum_caractere_se_passa_por_pista_ou_por_espaco() -> None:
+    """Todo caractere que alguma normalização troca por outro, em quatro posições: sozinho como
+    palavra, completando o "no", entre "mês" e "de" e entre a pista e o ano."""
+    from irpf_ai.agents.answer.explicacao import _pista_temporal
+
+    suspeitos = [c for c in map(chr, range(0x80, 0x110000))
+                 if c.isspace() or unicodedata.normalize("NFKD", c) != c]  # fmt: skip
+    assert "\u2116" in suspeitos
+    assert len(suspeitos) > 10_000
+    for c in suspeitos:
+        assert not _pista_temporal(f"Lei {c} "), hex(ord(c))
+        assert not _pista_temporal(f"Lei n{c} "), hex(ord(c))
+        espaco = c in "\u00a0\u202f"  # os que não quebram linha
+        assert _pista_temporal(f"limite por mês{c}de ") is espaco, hex(ord(c))
+        assert _pista_temporal(f"limite por ano{c}") is espaco, hex(ord(c))
 
 
 @pytest.mark.parametrize(
