@@ -32,16 +32,6 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
   const titulo = textoLegivel(conversa.titulo);
   const caminho = `/conversas/${conversa.id}` as const;
 
-  // A conversa mudou de grupo: a linha de antes está saindo, e quem estava nela continua nesta, no mesmo
-  // ponto do nome que escrevia.
-  useLayoutEffect(() => {
-    const deAntes = document.activeElement;
-    if (!deAntes?.closest(`[data-conversa="${conversa.id}"]`)?.closest("[inert]")) return;
-    (campo.current ?? link.current)?.focus();
-    if (deAntes instanceof HTMLInputElement)
-      campo.current?.setSelectionRange(deAntes.selectionStart, deAntes.selectionEnd);
-  }, [conversa.id]);
-
   // A edição saiu da tela com o foco nela: ele volta para a conversa. O navegador não avisa quando o
   // elemento com o foco some, e por isso quem lembra onde ele estava é a ref.
   const emEdicao = edicao !== null;

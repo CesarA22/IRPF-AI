@@ -1,4 +1,5 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,34 +64,54 @@ describe("ListaConversas", () => {
     expect(screen.getAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
   });
 
-  describe("o foco no link de uma conversa", () => {
+  describe("o foco na linha de uma conversa", () => {
     const UMA = "Tipos de ativo por contribuinte";
     const lista = <Lista />;
+    const naBarraENaGaveta = ({ barra = true, gaveta = true } = {}) => (
+      <>
+        <section aria-label="Barra" inert={!barra}>
+          {lista}
+        </section>
+        {gaveta ? <section aria-label="Gaveta">{lista}</section> : null}
+      </>
+    );
 
-    it("vai com ela para o grupo novo, mesmo que outra conversa chegue ao grupo antes dela", async () => {
-      const { queryClient } = renderizar(lista);
-      (await screen.findByRole("link", { name: UMA })).focus();
+    /** A releitura a traz com a data de ontem, abaixo de uma que chegou de outro aparelho. */
+    async function mudarParaOntem(queryClient: QueryClient) {
       const [uma, ...outras] = conversasDeExemplo(AGORA).filter((c) => !c.arquivada);
       const deOntem = { ...uma!, atualizada_em: new Date(AGORA.getTime() - 24 * 3_600_000).toISOString() };
       const itens = [{ ...deOntem, id: "f".repeat(32), titulo: "De outro aparelho" }, deOntem, ...outras];
       servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
       await act(() => queryClient.refetchQueries({ queryKey: chaves.lista(false) }));
-      await waitFor(() => expect(titulosDe("Ontem").slice(0, 2)).toEqual(["De outro aparelho", UMA]));
+      await screen.findAllByRole("link", { name: "De outro aparelho" });
+    }
+
+    it.each([
+      ["link", UMA],
+      ["button", `Opções de ${UMA}`],
+    ])("vai com ela para o grupo novo, no mesmo controle (%s), e não para a vizinha", async (papel, name) => {
+      const { queryClient } = renderizar(lista);
+      (await screen.findByRole(papel, { name })).focus();
+      await mudarParaOntem(queryClient);
+      expect(titulosDe("Ontem").slice(0, 2)).toEqual(["De outro aparelho", UMA]);
       const ontem = within(screen.getByRole("region", { name: "Ontem" }));
+      expect(ontem.getByRole(papel, { name })).toHaveFocus();
+    });
+
+    it("continua na mesma lista, com a conversa à vista em duas", async () => {
+      const { queryClient } = renderizar(naBarraENaGaveta());
+      const gaveta = within(screen.getByRole("region", { name: "Gaveta" }));
+      (await gaveta.findByRole("link", { name: UMA })).focus();
+      await mudarParaOntem(queryClient);
+      const ontem = within(gaveta.getByRole("region", { name: "Ontem" }));
       expect(ontem.getByRole("link", { name: UMA })).toHaveFocus();
     });
 
-    it("fica onde está quando a lista aparece em mais um lugar", async () => {
-      const tela = (gaveta: boolean) => (
-        <>
-          <section aria-label="Barra">{lista}</section>
-          {gaveta ? <section aria-label="Gaveta">{lista}</section> : null}
-        </>
-      );
-      const { rerender } = renderizar(tela(false));
+    it("a gaveta que abre não o tira da barra que se recolheu", async () => {
+      const { rerender } = renderizar(naBarraENaGaveta({ gaveta: false }));
       const link = await screen.findByRole("link", { name: UMA });
       link.focus();
-      rerender(tela(true));
+      rerender(naBarraENaGaveta({ barra: false }));
       expect(screen.getAllByRole("link", { name: UMA })).toHaveLength(2);
       expect(link).toHaveFocus();
     });

@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { InfiniteData } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
@@ -63,6 +63,25 @@ function segurar() {
 
 const recusar = (status: number, code: string) =>
   http.patch("*/v1/conversas/:id", () => HttpResponse.json({ error: { code, message: "x" } }, { status }));
+
+/** A lista relida passa a trazer outra coisa. */
+const relida = (queryClient: QueryClient, mudar: (conversas: ConversaResumo[]) => ConversaResumo[]) =>
+  act(() =>
+    queryClient.setQueryData<InfiniteData<PaginaConversas>>(
+      chaves.lista(false),
+      (lista) => lista && { ...lista, pages: lista.pages.map((p) => ({ ...p, itens: mudar(p.itens) })) },
+    ),
+  );
+
+/** A conversa de exemplo vai para o grupo da data nova. Devolve o campo de lá, já com o foco. */
+async function mudarDeGrupo(queryClient: QueryClient, grupo: "Hoje" | "Ontem") {
+  const atualizada_em = new Date(AGORA.getTime() - (grupo === "Hoje" ? 0 : 24 * 3_600_000)).toISOString();
+  relida(queryClient, (conversas) => conversas.map((c) => (c.id === ID_DEMO ? { ...c, atualizada_em } : c)));
+  const deLa = () =>
+    within(screen.getByRole("region", { name: grupo })).getByRole<HTMLInputElement>("textbox");
+  await waitFor(() => expect(deLa()).toHaveFocus());
+  return deLa();
+}
 
 async function pedirNome(nome: string) {
   await linkDe(nome);
@@ -145,30 +164,21 @@ describe("renomear a conversa na lista", () => {
     ["fica com outras", () => true],
     ["fica vazio", (id: string) => id === ID_DEMO],
   ])(
-    "a conversa muda de grupo no meio do nome, e o grupo de antes %s: a pessoa segue no mesmo ponto, e nada é gravado",
+    "a conversa muda de grupo no meio do nome, e o grupo de antes %s: a seleção vai junto, e nada é gravado",
     async (_, ficam) => {
       const pedidos = anotarPedidos();
       const { queryClient } = await abrirCampo();
-      const mudar = (mudanca: (conversas: ConversaResumo[]) => ConversaResumo[]) =>
-        act(() =>
-          queryClient.setQueryData<InfiniteData<PaginaConversas>>(
-            chaves.lista(false),
-            (lista) =>
-              lista && { ...lista, pages: lista.pages.map((p) => ({ ...p, itens: mudanca(p.itens) })) },
-          ),
-        );
-      mudar((conversas) => conversas.filter(({ id }) => ficam(id)));
+      relida(queryClient, (conversas) => conversas.filter(({ id }) => ficam(id)));
       await waitFor(() => expect(screen.queryByText("Ontem") !== null).toBe(ficam("outra")));
-      await userEvent.keyboard("Ativos titular");
-      campo().setSelectionRange(7, 7);
+      await userEvent.keyboard("Ativos do titular");
+      campo().setSelectionRange(7, 9, "backward");
 
-      const ontem = new Date(AGORA.getTime() - 24 * 3_600_000).toISOString();
-      mudar((conversas) => conversas.map((c) => (c.id === ID_DEMO ? { ...c, atualizada_em: ontem } : c)));
-      const deOntem = await waitFor(() =>
-        within(screen.getByRole("region", { name: "Ontem" })).getByRole("textbox"),
-      );
-      expect(deOntem).toHaveFocus();
-      await userEvent.keyboard("por ");
+      // De volta com a animação no meio, a conversa retoma a linha que estava saindo.
+      for (const grupo of ["Ontem", "Hoje", "Ontem"] as const) {
+        const { selectionStart, selectionEnd, selectionDirection } = await mudarDeGrupo(queryClient, grupo);
+        expect([selectionStart, selectionEnd, selectionDirection]).toEqual([7, 9, "backward"]);
+      }
+      await userEvent.keyboard("por");
       expect(campo()).toHaveValue("Ativos por titular");
       expect(pedidos).toEqual([]);
 
@@ -178,6 +188,21 @@ describe("renomear a conversa na lista", () => {
       expect(pedidos).toEqual([{ titulo: "Ativos por titular" }]);
     },
   );
+
+  it("a conversa muda de grupo com o nome a caminho: a falha é dita uma vez, pelo texto sob o campo", async () => {
+    servidor.use(recusar(500, "erro_interno"));
+    const soltar = segurar();
+    const { queryClient } = await abrirCampo();
+    const ouvidos = ouvirAnuncios();
+    await userEvent.keyboard("Ativos por titular{Enter}");
+    await waitFor(() => expect(campo()).toHaveAttribute("readonly"));
+    await mudarDeGrupo(queryClient, "Ontem");
+    await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+    soltar();
+    expect(await screen.findByRole("alert")).toHaveTextContent(FALHOU);
+    expect(campo()).toHaveValue("Ativos por titular");
+    expect(ouvidos).toEqual([]);
+  });
 
   it("a lista sai da tela com o pedido em curso: a que volta mostra o mesmo pedido, sem deixar fazer outro", async () => {
     const pedidos = anotarPedidos();

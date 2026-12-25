@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
@@ -14,6 +14,7 @@ import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
 import { ItemConversa } from "./item-conversa";
+import { acompanharOFoco } from "./linhas";
 
 const LARGURAS = ["w-40", "w-32", "w-44", "w-28", "w-36", "w-40", "w-24"];
 
@@ -77,6 +78,13 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   else if (!emEdicao.every((id) => busca.editadas.includes(id)))
     setBusca({ termo, editadas: [...busca.editadas, ...emEdicao] });
 
+  const lista = useRef<HTMLDivElement>(null);
+  // A cada desenho, e não só quando entra uma linha: a conversa que volta ao grupo com a animação no meio
+  // retoma a linha que estava saindo.
+  useLayoutEffect(() => {
+    if (lista.current) acompanharOFoco(lista.current);
+  });
+
   if (conversas.isPending || hoje === null) return <ListaCarregando />;
 
   // A releitura que falha não tira da tela a lista que já foi lida, nem o nome em edição que há nela.
@@ -107,7 +115,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   }
 
   return (
-    <div className="flex flex-col pt-1">
+    <div ref={lista} className="flex flex-col pt-1">
       <AnimatePresence initial={false}>
         {agruparPorData(itens, new Date(hoje)).map(({ grupo, itens: doGrupo }) => (
           <Grupo key={grupo} grupo={grupo}>

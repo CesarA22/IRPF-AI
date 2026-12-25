@@ -249,6 +249,8 @@ Sobre a lista de conversas:
   reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
   o motivo.
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
+- A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
+  edição, com a mesma seleção. O menu de opções aberto fecha.
 
 Sobre a resposta do assistente:
 

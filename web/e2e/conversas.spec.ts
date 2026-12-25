@@ -89,44 +89,6 @@ test.describe("renomear a conversa", () => {
     await expect(page.getByRole("article", { name: "Resposta do assistente" })).toBeVisible();
   });
 
-  test("a pergunta recusada devolve a conversa ao grupo dela no meio de um nome, e a pessoa segue nele", async ({
-    page,
-  }) => {
-    await entrar(page);
-    const gravacoes: string[] = [];
-    page.on("request", (pedido) => {
-      if (pedido.method() === "PATCH") gravacoes.push(pedido.postData() ?? "");
-    });
-    const recusar = Promise.withResolvers<void>();
-    await page.route("**/api/v1/chat", async (rota) => {
-      await recusar.promise;
-      await rota.fulfill({ status: 503, json: { error: { code: "servico_indisponivel", message: "x" } } });
-    });
-    const deOntem = "Ranking de complexidade dos dossiês";
-    const grupo = (name: string) => lista(page).getByRole("region", { name });
-    await grupo("Ontem").getByRole("link", { name: deOntem }).click();
-    await expect(page.getByRole("heading", { level: 1, name: deOntem })).toBeVisible();
-    await page.getByRole("textbox", { name: "Pergunta" }).fill("Quais tipos de ativo existem?");
-    await page.keyboard.press("Enter");
-    await grupo("Hoje").getByRole("link", { name: deOntem }).hover();
-    await grupo("Hoje")
-      .getByRole("button", { name: `Opções de ${deOntem}` })
-      .click();
-    await page.getByRole("menuitem", { name: "Renomear" }).click();
-    await expect(campo(page)).toBeFocused();
-    await page.keyboard.type("Ranking");
-
-    recusar.resolve();
-    const naVolta = grupo("Ontem").getByRole("textbox", { name: "Nome da conversa" });
-    await expect(naVolta).toBeFocused();
-    await page.keyboard.type(" por score");
-    await expect(naVolta).toHaveValue("Ranking por score");
-    expect(gravacoes).toEqual([]);
-    await page.keyboard.press("Enter");
-    await expect(grupo("Ontem").getByRole("link", { name: "Ranking por score" })).toBeFocused();
-    expect(gravacoes).toEqual(['{"titulo":"Ranking por score"}']);
-  });
-
   test("uma leitura antiga da lista, que chega depois de dois nomes, não traz nenhum de volta", async ({
     page,
   }) => {
@@ -175,6 +137,131 @@ test.describe("renomear a conversa", () => {
     for (const nome of ["Beta", "Imposto de 2026"])
       await expect(lista(page).getByRole("link", { name: nome })).toBeVisible();
     await expect(titulo).toHaveText("Beta");
+  });
+});
+
+test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
+  const DE_ONTEM = "Ranking de complexidade dos dossiês";
+  const grupo = (page: Page, name: "Hoje" | "Ontem") => lista(page).getByRole("region", { name });
+  const opcoes = (page: Page) => page.getByRole("button", { name: `Opções de ${DE_ONTEM}` });
+
+  /**
+   * Abre uma conversa de ontem, com uma pergunta escrita. Enviada, a pergunta leva a conversa para "Hoje".
+   * A API a recusa quando o teste mandar, e a conversa volta. `nomes`: os que chegaram à API.
+   */
+  async function comPerguntaEscrita(page: Page) {
+    const nomes: unknown[] = [];
+    page.on("request", (pedido) => {
+      if (pedido.method() === "PATCH") nomes.push(pedido.postDataJSON());
+    });
+    const recusada = Promise.withResolvers<void>();
+    await page.route("**/api/v1/chat", async (rota) => {
+      await recusada.promise;
+      await rota.fulfill({ status: 503, json: { error: { code: "servico_indisponivel", message: "x" } } });
+    });
+    await grupo(page, "Ontem").getByRole("link", { name: DE_ONTEM }).click();
+    await expect(page.getByRole("heading", { level: 1, name: DE_ONTEM })).toBeVisible();
+    // A gaveta aberta esconde do leitor de tela a página que está atrás dela.
+    const pergunta = page.getByRole("textbox", { name: "Pergunta", includeHidden: true });
+    await pergunta.fill("Quais tipos de ativo existem?");
+    // Sem passar pelo teclado, para o foco continuar onde a pessoa está.
+    const enviar = () => pergunta.evaluate((campo: HTMLTextAreaElement) => campo.form!.requestSubmit());
+    return { nomes, enviar, recusar: () => recusada.resolve() };
+  }
+
+  /** Abre o nome e seleciona o fim dele, de trás para a frente. */
+  async function escreverNome(page: Page) {
+    await opcoes(page).click();
+    await page.getByRole("menuitem", { name: "Renomear" }).click();
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.type("Ranking dos casos");
+    for (let n = 0; n < 4; n += 1) await page.keyboard.press("Shift+ArrowLeft");
+  }
+
+  /** A seleção é a mesma e cresce para o mesmo lado. Só o Enter grava. */
+  async function terminarNome(page: Page, nomes: unknown[]) {
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.type("dossiês");
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toHaveValue("Ranking dos dossiês");
+    expect(nomes).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(grupo(page, "Ontem").getByRole("link", { name: "Ranking dos dossiês" })).toBeFocused();
+    expect(nomes).toEqual([{ titulo: "Ranking dos dossiês" }]);
+  }
+
+  test("no meio de um nome, a pessoa segue nele, com a mesma seleção", async ({ page }) => {
+    await entrar(page);
+    const { nomes, enviar, recusar } = await comPerguntaEscrita(page);
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("link", { name: DE_ONTEM })).toBeVisible();
+    await expect(opcoes(page)).toHaveCount(1);
+    await escreverNome(page);
+
+    recusar();
+    await expect(grupo(page, "Ontem").getByRole("textbox")).toBeFocused();
+    await terminarNome(page, nomes);
+  });
+
+  for (const { saindo, busca, celular } of [
+    { saindo: "a linha" },
+    { saindo: "o grupo inteiro", busca: "ranking" },
+    { saindo: "a linha da gaveta, no celular,", celular: true },
+  ]) {
+    test(`de volta com ${saindo} ainda saindo, ela retoma a linha que tinha`, async ({ page }) => {
+      const abrirMenu = () => page.getByRole("button", { name: "Abrir menu" }).click();
+      if (celular) await page.setViewportSize({ width: 390, height: 844 });
+      // Com os quadros parados, nada do que sai da lista termina de sair.
+      await page.addInitScript(() => {
+        const pedir = window.requestAnimationFrame.bind(window);
+        const espera: FrameRequestCallback[] = [];
+        let parados = false;
+        window.requestAnimationFrame = (quadro) => (parados ? espera.push(quadro) : pedir(quadro));
+        window.addEventListener("quadros", (evento) => {
+          parados = (evento as CustomEvent<boolean>).detail;
+          if (!parados) for (const quadro of espera.splice(0)) pedir(quadro);
+        });
+      });
+      const parar = (sim: boolean) =>
+        page.evaluate((detail) => window.dispatchEvent(new CustomEvent("quadros", { detail })), sim);
+
+      await entrar(page);
+      if (celular) await abrirMenu();
+      const { nomes, enviar, recusar } = await comPerguntaEscrita(page);
+      if (celular) await abrirMenu();
+      if (busca) {
+        await page.keyboard.press("Control+k");
+        await page.keyboard.type(busca);
+        await expect(lista(page).getByRole("link")).toHaveCount(1);
+      }
+      await escreverNome(page);
+      await campo(page).evaluate((no) => no.closest("li")!.setAttribute("data-primeira", ""));
+
+      await parar(true);
+      await enviar();
+      await expect(grupo(page, "Hoje").getByRole("textbox")).toBeFocused();
+      recusar();
+      await expect(page.locator("[data-primeira] input")).toBeFocused();
+      await parar(false);
+      await terminarNome(page, nomes);
+    });
+  }
+
+  test("com o menu aberto, ele fecha, e o foco vai para o botão de opções dela", async ({ page }) => {
+    await entrar(page);
+    const { enviar, recusar } = await comPerguntaEscrita(page);
+    await enviar();
+    await expect(grupo(page, "Hoje").getByRole("link", { name: DE_ONTEM })).toBeVisible();
+    await expect(opcoes(page)).toHaveCount(1);
+    await opcoes(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
+
+    recusar();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    const deLa = grupo(page, "Ontem").getByRole("button", { name: `Opções de ${DE_ONTEM}` });
+    await expect(deLa).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
   });
 });
 
