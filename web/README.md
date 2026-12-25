@@ -289,6 +289,8 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
     botão, até a pessoa abrir o diálogo.
   - A trava é desta aba. Recarregar a página perde o acompanhamento: a conversa é lida de novo, e o
     que a API tiver feito aparece.
+    Se outra aba tiver acabado de criar o link desta conversa, cancelar a criação aqui revoga esse
+    mesmo link: há um só por conversa, e a API devolve o que já existe.
 - **O conteúdo do diálogo só existe com ele aberto**, em um componente à parte: a conversa também é
   montada no servidor, onde não há `window` para dizer a origem do endereço.
 - **Teclado e leitor de tela.** O foco começa na ação do passo (criar, ou copiar se já há link), vai
