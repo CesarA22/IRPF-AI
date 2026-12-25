@@ -4,8 +4,8 @@ pergunta aberta que nenhuma regra reconhece, a rota vetorial.
 Pipeline curto e previsível: PII na entrada → regras → ferramenta ou busca → resolvedor de refs →
 camada 1 determinística → explicação, do cache ou gerada → eventos. Os fatos saem prontos do
 código (`origem = codigo`): da consulta, na ferramenta; do texto literal da fonte, na rota
-vetorial. O LLM só explica os fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se
-com motivo tipado.
+vetorial. O LLM só explica os fatos da ferramenta e aponta o texto da fonte. Quando a explicação
+ainda vai ser gerada, os fatos saem antes dela (#198). Na dúvida, abstém-se com motivo tipado.
 """
 
 import asyncio
@@ -63,6 +63,7 @@ from irpf_ai.agents.contract import (
     CitationsEvent,
     ClaimOut,
     DoneEvent,
+    FactsEvent,
     ModelUsage,
     Natureza,
     OrigemElemento,
@@ -92,7 +93,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve explicação escrita por código anterior.
-AGENT_VERSION = "respostas-0.11"
+AGENT_VERSION = "respostas-0.12"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -184,6 +185,7 @@ class AgenteRespostas:
         versao_carga: str | None = None
         cache = CacheInfo()
         nova: tuple[str, ExplicacaoGuardada] | None = None  # a explicação a guardar, com a chave
+        adiantado = False  # os fatos já saíram, antes da explicação
 
         def marcar(etapa: str, desde: float) -> float:
             agora = self._relogio()
@@ -278,6 +280,11 @@ class AgenteRespostas:
                     )
             if confianca < self._settings.agent_confidence_threshold:
                 raise _Abstencao("nao_sustentada")
+            # Última guarda antes de qualquer evento com conteúdo: a trilha também sai. Daqui em
+            # diante a resposta não vira abstenção, porque os fatos podem já estar na tela.
+            if _tem_cpf("", passos):
+                raise _Abstencao("entrada_com_pii", "os dados encontrados contêm um CPF em claro")
+            latencia["fatos"] = round((self._relogio() - inicio) * 1000, 1)
 
             # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
@@ -296,6 +303,11 @@ class AgenteRespostas:
                 else:
                     bilhete: Bilhete | None = None
                     if not self._disjuntor.aberto():
+                        # Os fatos não esperam pela explicação.
+                        for evento in _abertura(citacoes, passos, confianca, componentes):
+                            yield evento
+                        yield FactsEvent(claims=claims, tables=tabelas)
+                        adiantado = True
                         yield StatusEvent(stage="gerando")
                         # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta
                         # resposta estava suspensa, ela não chama o LLM.
@@ -327,13 +339,6 @@ class AgenteRespostas:
                         passos=explicacao.passos, componentes=explicacao.componentes,
                     )  # fmt: skip
 
-            # Última guarda antes de qualquer evento com conteúdo e da gravação no cache: CPF em
-            # QUALQUER campo que sai, inclusive a trilha de verificação.
-            if _tem_cpf(texto, claims, tabelas, citacoes, passos):
-                raise _Abstencao("entrada_com_pii", "os dados encontrados contêm um CPF em claro")
-            if confianca < self._settings.agent_confidence_threshold:
-                raise _Abstencao("nao_sustentada")
-
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = AnswerResult(
                 answer=texto,
@@ -358,9 +363,9 @@ class AgenteRespostas:
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga, usos)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
-        if nova is not None and self._cache is not None and not result.abstained:
+        if nova is not None and self._cache is not None:
             self._em_segundo_plano(self._cache.gravar(*nova))
-        async for evento in self._emitir(result):
+        async for evento in self._emitir(result, adiantado=adiantado):
             yield evento
 
     # ------------------------------------------------------------------ etapas
@@ -638,14 +643,17 @@ class AgenteRespostas:
 
     # ------------------------------------------------------------------ eventos e cache
 
-    async def _emitir(self, result: AnswerResult) -> AsyncIterator[AgentEvent]:
-        if result.citations:
-            yield CitationsEvent(citations=result.citations)
-        yield VerificationEvent(
-            steps=result.verification,
-            confidence=result.confidence,
-            confidence_components=result.confidence_components,
-        )
+    async def _emitir(
+        self, result: AnswerResult, *, adiantado: bool = False
+    ) -> AsyncIterator[AgentEvent]:
+        if not adiantado:
+            for evento in _abertura(
+                result.citations,
+                result.verification,
+                result.confidence,
+                result.confidence_components,
+            ):
+                yield evento
         for i in range(0, len(result.answer), _PEDACO_TOKEN):
             yield TokenEvent(text=result.answer[i : i + _PEDACO_TOKEN])
         yield DoneEvent(result=result)
@@ -777,6 +785,18 @@ def _conferir_limite(
 
 
 _MARGEM_EMISSAO_S = 0.3  # tempo reservado para emitir a resposta depois da explicação
+
+
+def _abertura(
+    citacoes: list[Citation],
+    passos: list[VerificationStep],
+    confianca: float,
+    componentes: dict[str, float],
+) -> Iterator[AgentEvent]:
+    """O que sai antes do conteúdo: as citações e a verificação."""
+    if citacoes:
+        yield CitationsEvent(citations=citacoes)
+    yield VerificationEvent(steps=passos, confidence=confianca, confidence_components=componentes)
 
 
 def _explicacao_descartada() -> VerificationStep:

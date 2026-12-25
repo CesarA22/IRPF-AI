@@ -6,7 +6,10 @@ carrega o `AnswerResult` inteiro, que é tudo o que a auditoria grava.
 
 Regras da sequência de eventos (o `/v1/chat` confere):
 - termina com exatamente um `done` ou um `error`, e nada vem depois;
-- `token` só sai depois da verificação (texto já verificado).
+- `token` só sai depois da verificação (texto já verificado);
+- `facts` sai no máximo uma vez, só quando ainda falta gerar a explicação (#198). Depois dele,
+  o `done` nunca é abstenção, traz as mesmas tabelas e citações, e as últimas afirmações são
+  as do `facts`; as da explicação, no máximo 4, ficam acima.
 
 As invariantes que cabem no tipo ficam no tipo:
 - citação `rejeitado` não existe; a ref começa pelo label da citação;
@@ -367,6 +370,22 @@ class VerificationEvent(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
 
 
+class FactsEvent(_Model):
+    """Os fatos já verificados, sem esperar pela explicação (#198). As citações deles saem
+    antes, no `citations`."""
+
+    type: Literal["facts"] = "facts"
+    claims: list[ClaimOut] = Field(min_length=1)
+    tables: list[Tabela] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _so_do_codigo(self) -> Self:
+        if any(c.origem != "codigo" for c in self.claims):
+            msg = "facts só leva afirmação escrita pelo código"
+            raise ValueError(msg)
+        return self
+
+
 class TokenEvent(_Model):
     type: Literal["token"] = "token"
     text: NonEmpty
@@ -400,6 +419,7 @@ AgentEvent = Annotated[
     StatusEvent
     | CitationsEvent
     | VerificationEvent
+    | FactsEvent
     | TokenEvent
     | DoneEvent
     | ErrorEvent

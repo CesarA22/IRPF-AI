@@ -181,6 +181,10 @@ async def test_pergunta_aberta_responde_com_a_citacao_literal(settings: Settings
         (1, "citacao_existe", True), (1, "status_citavel", True), (1, "citacao_literal", True),
         (1, "cpf_em_claro", True), (2, "pertinencia", True),
     ]  # fmt: skip
+    # Sem prosa por vir, a rota não adianta os fatos (#198): o `done` sai em seguida.
+    assert [e.type for e in eventos] == [
+        *["status"] * 3, "citations", "verification", "token", "done",
+    ]  # fmt: skip
     # O consumo é o das três chamadas, e a prosa da explicação não entra nesta rota.
     assert r.prompt_versions == vetorial.PROMPT_VERSIONS
     assert [c.prompt_id for c in r.usage_calls or []] == [None, SELECAO, JUIZ]
@@ -653,7 +657,7 @@ async def test_a_resposta_da_rota_nao_e_guardada_nem_lida_do_cache(settings: Set
 
 
 async def test_o_sinal_da_pergunta_chega_ao_modelo(settings: Settings) -> None:
-    """Para a chave da explicação, "-100" e "+100" são a mesma pergunta."""
+    """ "-100" e "+100" são perguntas diferentes: a escolha de uma não serve à outra."""
 
     def so_a_perda(call: FakeCall) -> Mapping[str, Any]:
         perda = "saldo de -100 reais" in str(call.variables["pergunta"])
