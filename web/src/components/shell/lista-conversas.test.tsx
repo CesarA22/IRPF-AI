@@ -141,4 +141,27 @@ describe("ListaConversas", () => {
     expect(cursores).toEqual([null, "2"]);
     expect(screen.queryByRole("button", { name: "Mostrar mais antigas" })).not.toBeInTheDocument();
   });
+
+  it("as mais antigas que falham deixam na tela as que já estavam, e dá para tentar de novo", async () => {
+    const todas = conversasDeExemplo(AGORA);
+    let falhar = true;
+    servidor.use(
+      http.get("*/v1/conversas", ({ request }) => {
+        if (!new URL(request.url).searchParams.has("cursor"))
+          return HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: "2" });
+        return falhar
+          ? HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 })
+          : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
+      }),
+    );
+    renderizar(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as mais antigas.");
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+
+    falhar = false;
+    await userEvent.click(screen.getByRole("button", { name: "Mostrar mais antigas" }));
+    await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

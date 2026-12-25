@@ -1,10 +1,17 @@
-import { InfiniteQueryObserver, notifyManager, QueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  InfiniteQueryObserver,
+  notifyManager,
+  QueryClient,
+  QueryObserver,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
 import {
   aplicarEdicao,
   aplicarTitulo,
+  conferirComALista,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -617,6 +624,82 @@ describe("aplicarEdicao", () => {
     await vi.waitFor(() => expect(vistos.at(-1)).toBe("Nome de outra aba"));
     expect(vistos).toEqual(["Conversa a", "Nome da pessoa", "Nome de outra aba"]);
     largar();
+  });
+});
+
+describe("aplicarEdicao, com a conversa no meio de uma leitura", () => {
+  const EDITADA = resumo("a", { titulo: "Nome da pessoa", titulo_origem: "manual" });
+  const lida = (titulo: string): Conversa => ({
+    ...resumo("a", { titulo }),
+    mensagens: mensagensDoTurno(respondido("a")),
+    compartilhamento: null,
+  });
+
+  it.each([
+    ["a primeira, que o TanStack não refaz", undefined, []],
+    ["uma releitura, que é refeita e traz o que a API tem", lida("Nome antigo"), ["Nome de outra aba"]],
+  ])("%s: o nome anterior não volta, e as mensagens chegam", async (_, noCache, depois) => {
+    const respostas: ((conversa: Conversa) => void)[] = [];
+    const cliente = new QueryClient();
+    if (noCache) cliente.setQueryData(chaves.conversa("a"), noCache);
+    const observador = new QueryObserver<Conversa>(cliente, {
+      queryKey: chaves.conversa("a"),
+      queryFn: () => new Promise<Conversa>((responder) => respostas.push(responder)),
+    });
+    const vistos: string[] = [];
+    const desenhar = () => {
+      const titulo = observador.getCurrentResult().data?.titulo;
+      if (titulo !== undefined && titulo !== vistos.at(-1)) vistos.push(titulo);
+    };
+    const largar = observador.subscribe(notifyManager.batchCalls(desenhar));
+    expect(respostas).toHaveLength(1);
+
+    aplicarEdicao(cliente, EDITADA);
+    respostas.shift()!(lida("Nome antigo"));
+    await vi.waitFor(() => expect(vistos).toEqual(["Nome da pessoa"]));
+    expect(respostas).toHaveLength(depois.length);
+    for (const titulo of depois) respostas.shift()!(lida(titulo));
+    await vi.waitFor(() => expect(vistos).toEqual(["Nome da pessoa", ...depois]));
+    expect(observador.getCurrentResult().fetchStatus).toBe("idle");
+    expect(observador.getCurrentResult().data?.mensagens).toHaveLength(2);
+    largar();
+  });
+});
+
+describe("conferirComALista", () => {
+  type Titulo = Pick<ConversaResumo, "titulo" | "titulo_origem">;
+  const PROVISORIO: Titulo = { titulo: "Pergunta cortada", titulo_origem: "provisorio" };
+  const AUTOMATICO: Titulo = { titulo: "Título do modelo", titulo_origem: "automatico" };
+  const OUTRO_AUTOMATICO: Titulo = { titulo: "Título refeito", titulo_origem: "automatico" };
+  const MANUAL: Titulo = { titulo: "Nome da pessoa", titulo_origem: "manual" };
+  const OUTRO_MANUAL: Titulo = { titulo: "Nome de outra aba", titulo_origem: "manual" };
+  const MENSAGENS = mensagensDoTurno(respondido("a"));
+  const lida = (titulo: Titulo): Conversa => ({
+    ...resumo("a", titulo),
+    mensagens: MENSAGENS,
+    compartilhamento: null,
+  });
+
+  it.each([
+    ["o nome da pessoa vale sobre o automático", MANUAL, AUTOMATICO, MANUAL],
+    ["entre dois nomes da pessoa, fica o da lista", MANUAL, OUTRO_MANUAL, MANUAL],
+    ["entre dois automáticos, fica o da lista", OUTRO_AUTOMATICO, AUTOMATICO, OUTRO_AUTOMATICO],
+    ["o automático vale sobre o provisório", AUTOMATICO, PROVISORIO, AUTOMATICO],
+    ["o nome que só a página tem vale sobre o automático da lista", AUTOMATICO, MANUAL, MANUAL],
+    ["o automático que só a página tem vale sobre o provisório", PROVISORIO, AUTOMATICO, AUTOMATICO],
+  ])("%s, com as mensagens da página", (_, daLista, daPagina, esperado) => {
+    const cliente = clienteCom(paginas([resumo("b")], [resumo("a", daLista)]));
+    const { conversa, divergem } = conferirComALista(cliente, lida(daPagina));
+    expect(conversa).toEqual({ ...lida(daPagina), ...esperado });
+    expect(divergem).toBe(true);
+  });
+
+  it("sem lista, fora dela ou com o mesmo título, a página entra como veio", () => {
+    const conversa = lida(MANUAL);
+    const semMudanca = { conversa, divergem: false };
+    expect(conferirComALista(new QueryClient(), conversa)).toEqual(semMudanca);
+    expect(conferirComALista(clienteCom(paginas([resumo("b")])), conversa)).toEqual(semMudanca);
+    expect(conferirComALista(clienteCom(paginas([resumo("a", MANUAL)])), conversa)).toEqual(semMudanca);
   });
 });
 

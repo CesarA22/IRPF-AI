@@ -256,6 +256,9 @@ export function criarHandlers({
   const semSessao = (cookies: Record<string, string>) =>
     usuarioDe(cookies) === null ? erro(401, "sessao_necessaria", "Entre para continuar.") : null;
 
+  /** O id fora do formato é recusado antes de a API procurar a conversa. */
+  const idInvalido = (id: unknown) => (HEX_32.test(String(id)) ? null : invalida());
+
   const semCsrf = (request: Request) =>
     request.headers.get("x-csrf-token") === CSRF_MOCK
       ? null
@@ -325,7 +328,7 @@ export function criarHandlers({
     }),
 
     http.get("*/v1/conversas/:id", ({ params, cookies }) => {
-      const negado = semSessao(cookies);
+      const negado = semSessao(cookies) ?? idInvalido(params.id);
       if (negado) return negado;
       const conversa = conversaDe(contaDe(cookies), String(params.id));
       return conversa
@@ -335,7 +338,7 @@ export function criarHandlers({
 
     // Renomear e/ou arquivar. `atualizada_em` não muda, e o link público segue com o nome de quando nasceu.
     http.patch("*/v1/conversas/:id", async ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const corpo = await lerCorpo(request, CAMPOS_DA_EDICAO);
       if (corpo === null) return invalida();
@@ -385,7 +388,7 @@ export function criarHandlers({
 
     // Um link ativo por conversa: repetir devolve o mesmo, com o retrato de quando foi criado.
     http.post("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
@@ -402,7 +405,7 @@ export function criarHandlers({
 
     // Revogar apaga o link na hora. Sem link para apagar, responde 204 do mesmo jeito.
     http.delete("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
-      const negado = semSessao(cookies) ?? semCsrf(request);
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));

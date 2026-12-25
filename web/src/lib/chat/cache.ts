@@ -254,9 +254,9 @@ export function reler(
 }
 
 /**
- * O nome que a API confirmou vale já nas listas e na conversa aberta. Uma leitura da lista que começou
- * antes ainda pode trazer o anterior: quando ela termina, o confirmado volta ao lugar, sem o outro
- * passar pela tela.
+ * O nome que a API confirmou vale já nas listas e na conversa aberta. Uma leitura que começou antes
+ * ainda pode trazer o anterior: quando ela termina, o confirmado volta ao lugar, sem o outro passar
+ * pela tela.
  */
 export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_origem }: ConversaResumo): void {
   const edicao = { titulo, titulo_origem };
@@ -271,10 +271,34 @@ export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_ori
     );
   };
   aplicar();
-  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
-    if (lista.state.fetchStatus !== "idle") aoFimDaLeitura(queryClient, lista, aplicar);
+  const leituras = queryClient.getQueryCache().findAll(LISTAS);
+  // A primeira leitura da conversa. A releitura não entra: `reler` a cancela e pede outra.
+  const conversa = queryClient.getQueryCache().find({ queryKey: chaves.conversa(id) });
+  if (conversa && conversa.state.data === undefined) leituras.push(conversa);
+  for (const leitura of leituras) {
+    if (leitura.state.fetchStatus !== "idle") aoFimDaLeitura(queryClient, leitura, aplicar);
   }
   reler(queryClient, id);
+}
+
+/** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */
+const PESO: Record<TituloOrigem, number> = { provisorio: 0, automatico: 1, manual: 2 };
+
+/**
+ * A página da conversa pode ter sido lida antes de o título mudar e só chegar depois. Se ela e a lista
+ * discordam, as mensagens são as da página, e o título é o que prevalece: na dúvida, o da lista, onde
+ * está o nome que a API confirmou. Daqui não se sabe qual das duas é a mais velha: quem chama relê
+ * ambas (`divergem`).
+ */
+export function conferirComALista(
+  queryClient: QueryClient,
+  lida: Conversa,
+): { conversa: Conversa; divergem: boolean } {
+  const [daLista] = nasListas(queryClient, lida.id);
+  if (daLista === undefined || daLista.titulo === lida.titulo) return { conversa: lida, divergem: false };
+  const { titulo, titulo_origem } = daLista;
+  const conversa = PESO[titulo_origem] < PESO[lida.titulo_origem] ? lida : { ...lida, titulo, titulo_origem };
+  return { conversa, divergem: true };
 }
 
 /**

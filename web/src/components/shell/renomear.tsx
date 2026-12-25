@@ -1,99 +1,133 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useRenomear } from "@/lib/api/edicao";
+import { useId, useRef, type KeyboardEvent, type Ref } from "react";
+import { Botao } from "@/components/ui/botao";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
+import { excessoDoNome, MAXIMO_DO_NOME, type Edicao } from "@/lib/chat/edicoes";
+import { useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { useAnunciar } from "./anuncios";
 
-/** O teto do nome na API. */
-const MAXIMO = 120;
+const FALHOU = "Não foi possível confirmar o novo nome.";
 
 interface Props {
+  /** O campo, para a linha levar o foco a ele quando a pessoa o abre. */
+  ref: Ref<HTMLInputElement>;
   conversa: ConversaResumo;
-  /** A edição acabou, com nome novo ou sem ele. `noCampo`: o foco ainda estava aqui. */
-  aoSair: (noCampo: boolean) => void;
+  edicao: Edicao;
+  /** O foco entrou na edição ou saiu dela. */
+  aoMudarOFoco: (dentro: boolean) => void;
 }
 
 /**
- * O nome da conversa em edição, no lugar dele na lista. Enter e sair do campo gravam; Esc desiste.
- * Vazio, ou sem mudança, não há o que gravar.
+ * O nome da conversa em edição, no lugar dele na lista. Enter e sair do campo gravam; Esc desiste. O
+ * que a API não confirmou espera a pessoa: nada é reenviado sozinho.
  */
-export function Renomear({ conversa, aoSair }: Props) {
+export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
+  const edicoes = useEdicoes();
   const anunciar = useAnunciar();
-  const { mutate, reset, isPending, isError } = useRenomear(conversa.id);
-  const atual = textoLegivel(conversa.titulo);
-  // O título automático pode chegar com o campo aberto: o que a pessoa não mudou não é nome dela.
-  const [inicial] = useState(atual);
-  const [nome, setNome] = useState(inicial);
-  const campo = useRef<HTMLInputElement>(null);
-  const idDoErro = useId();
+  const form = useRef<HTMLFormElement>(null);
+  const idDoAviso = useId();
+  const { texto, fase } = edicao;
+  const gravando = fase === "gravando";
+  const passou = excessoDoNome(texto);
+  const aviso =
+    passou !== null
+      ? `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`
+      : fase === "falhou"
+        ? FALHOU
+        : null;
 
-  useEffect(() => {
-    campo.current?.focus();
-    campo.current?.select();
-  }, []);
-
-  const noCampo = () => document.activeElement === campo.current;
-
-  function salvar() {
-    if (isPending) return;
-    const novo = nome.trim();
-    if (novo === "" || novo === inicial || novo === atual) return aoSair(noCampo());
-    mutate(novo, {
-      onSuccess: () => {
-        anunciar("Conversa renomeada.");
-        aoSair(noCampo());
-      },
-    });
-  }
-
-  function aoPerderFoco() {
-    // Quem perdeu o foco foi a janela: a pessoa volta ao campo como o deixou.
-    if (noCampo()) return;
-    // O mesmo nome acabou de falhar: só tenta de novo quem pedir.
-    if (!isError) salvar();
+  async function gravar() {
+    const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
+    if (desfecho === "confirmada") anunciar("Conversa renomeada.");
+    // Com o campo à vista, quem avisa é o texto sob ele. Ele sai da tela com a gaveta, e fica inerte com a
+    // barra recolhida.
+    else if (desfecho === "falhou" && (form.current === null || form.current.closest("[inert]")))
+      anunciar(FALHOU);
   }
 
   function aoTeclar(evento: KeyboardEvent) {
-    if (evento.key === "Escape" && !evento.nativeEvent.isComposing && !isPending) aoSair(true);
+    if (evento.key === "Escape" && !evento.nativeEvent.isComposing) edicoes.desistir(conversa.id);
   }
 
   return (
     <form
+      ref={form}
+      tabIndex={-1}
+      className="outline-none"
       onSubmit={(evento) => {
         evento.preventDefault();
-        salvar();
+        void gravar();
       }}
+      onFocus={() => aoMudarOFoco(true)}
+      onBlur={({ currentTarget, relatedTarget }) =>
+        aoMudarOFoco(currentTarget.contains(relatedTarget) || currentTarget.contains(document.activeElement))
+      }
+      onKeyDown={aoTeclar}
     >
       <input
-        ref={campo}
-        value={nome}
-        onChange={(evento) => {
-          setNome(evento.target.value);
-          if (isError) reset();
+        ref={ref}
+        value={texto}
+        onChange={(evento) => edicoes.escrever(conversa.id, evento.target.value)}
+        onBlur={(evento) => {
+          // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
+          // deixou.
+          if (fase === "escrevendo" && document.activeElement !== evento.target) void gravar();
         }}
-        onBlur={aoPerderFoco}
-        onKeyDown={aoTeclar}
-        readOnly={isPending}
-        maxLength={MAXIMO}
+        readOnly={gravando}
         autoComplete="off"
         enterKeyHint="done"
         aria-label="Nome da conversa"
-        aria-busy={isPending}
-        aria-invalid={isError}
-        aria-describedby={isError ? idDoErro : undefined}
+        aria-busy={gravando}
+        aria-invalid={aviso !== null}
+        aria-describedby={aviso === null ? undefined : idDoAviso}
         className={cx(
           "block h-8 w-full rounded-sm bg-canvas px-2 text-sm outline-2 -outline-offset-2 outline-line-strong focus-visible:outline-focus pointer-coarse:h-10 pointer-coarse:text-lg",
-          isPending ? "text-fg-muted" : "text-fg",
+          gravando ? "text-fg-muted" : "text-fg",
         )}
       />
-      {isError ? (
-        <p id={idDoErro} role="alert" className="animate-fade-in px-2 py-1 text-xs text-danger">
-          Não foi possível confirmar o novo nome. Tente de novo.
-        </p>
-      ) : null}
+      {aviso === null ? null : (
+        <div className="flex animate-fade-in flex-col items-start gap-1.5 px-2 pt-1.5 pb-2">
+          <p className="text-xs text-danger">
+            {/* A contagem fica fora do alerta, que é anunciado uma vez, e não a cada tecla. */}
+            <span id={idDoAviso} role="alert">
+              {aviso}
+            </span>
+            {passou === null ? null : (
+              <>
+                {" "}
+                <span className="whitespace-nowrap tabular-nums">Ele tem {passou}.</span>
+              </>
+            )}
+          </p>
+          {passou !== null ? null : (
+            <div className="flex gap-1">
+              <Botao
+                tamanho="sm"
+                className="pointer-coarse:h-10"
+                onClick={({ detail }) => {
+                  // O botão some com a nova tentativa, e o foco precisa continuar na edição. Quem usa o
+                  // teclado volta ao campo; no toque, o campo abriria o teclado do celular.
+                  (detail === 0 ? form.current?.querySelector("input") : form.current)?.focus();
+                  void gravar();
+                }}
+              >
+                Tentar de novo
+              </Botao>
+              <Botao
+                variante="quieto"
+                tamanho="sm"
+                className="pointer-coarse:h-10"
+                onClick={() => edicoes.desistir(conversa.id)}
+              >
+                Desistir
+              </Botao>
+            </div>
+          )}
+        </div>
+      )}
     </form>
   );
 }

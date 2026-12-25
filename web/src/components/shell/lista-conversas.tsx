@@ -8,6 +8,7 @@ import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { useConversas } from "@/lib/api/conversas";
 import { textoLegivel } from "@/lib/chat/cpf";
+import { useConversasEmEdicao } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
@@ -41,13 +42,20 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");
-  /** O que foi renomeado nesta busca segue na lista até ela mudar, mesmo que o nome novo não tenha o termo. */
-  const [busca, setBusca] = useState<{ termo: string; renomeadas: string[] }>({ termo, renomeadas: [] });
-  if (busca.termo !== termo) setBusca({ termo, renomeadas: [] });
+  const emEdicao = useConversasEmEdicao();
+  /**
+   * O nome em edição fica à vista em qualquer busca, para o que a API não confirmou não sumir. Depois,
+   * a conversa segue na lista até a busca mudar, mesmo que o nome novo não tenha o termo.
+   */
+  const [busca, setBusca] = useState({ termo, editadas: emEdicao });
+  if (busca.termo !== termo) setBusca({ termo, editadas: emEdicao });
+  else if (!emEdicao.every((id) => busca.editadas.includes(id)))
+    setBusca({ termo, editadas: [...busca.editadas, ...emEdicao] });
 
   if (conversas.isPending || hoje === null) return <ListaCarregando />;
 
-  if (conversas.isError) {
+  // A releitura que falha não tira da tela a lista que já foi lida, nem o nome em edição que há nela.
+  if (conversas.data === undefined) {
     return (
       <div role="alert" className="flex flex-col items-start gap-3 px-2 py-4">
         <p className="text-sm text-fg-muted">Não foi possível carregar as conversas.</p>
@@ -62,7 +70,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
     .flatMap((pagina) => pagina.itens)
     .filter(
       ({ id, titulo }) =>
-        textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.renomeadas.includes(id),
+        textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.editadas.includes(id),
     );
 
   if (itens.length === 0) {
@@ -93,7 +101,6 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
                   conversa={conversa}
                   aberta={conversa.id === idAberto}
                   aoNavegar={aoNavegar}
-                  aoRenomear={() => setBusca({ termo, renomeadas: [...busca.renomeadas, conversa.id] })}
                 />
               ))}
             </AnimatePresence>
@@ -102,15 +109,21 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
       ))}
 
       {conversas.hasNextPage ? (
-        <Botao
-          variante="quieto"
-          tamanho="sm"
-          className="self-start"
-          disabled={conversas.isFetchingNextPage}
-          onClick={() => conversas.fetchNextPage()}
-        >
-          {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
-        </Botao>
+        <div className="flex flex-col items-start gap-1">
+          {conversas.isFetchNextPageError ? (
+            <p role="alert" className="px-2 text-sm text-danger">
+              Não foi possível carregar as mais antigas.
+            </p>
+          ) : null}
+          <Botao
+            variante="quieto"
+            tamanho="sm"
+            disabled={conversas.isFetchingNextPage}
+            onClick={() => conversas.fetchNextPage()}
+          >
+            {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
+          </Botao>
+        </div>
       ) : null}
     </div>
   );

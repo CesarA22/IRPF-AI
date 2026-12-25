@@ -74,6 +74,23 @@ describe("o mock de renomear e arquivar segue a API (#59)", () => {
     expect((await editar({ titulo: "😀".repeat(120) })).status).toBe(200);
   });
 
+  it.each([
+    ["GET", ""],
+    ["PATCH", ""],
+    ["POST", "/compartilhar"],
+    ["DELETE", "/compartilhar"],
+  ])("id fora do formato é 422, e não 404: %s %s", async (method, resto) => {
+    const body = method === "PATCH" ? JSON.stringify({ titulo: "Nome" }) : undefined;
+    const chamar = (id: string, headers: HeadersInit = CSRF) =>
+      fetch(`/api/v1/conversas/${id}${resto}`, { method, headers, body });
+    for (const id of ["invalida", ID_DEMO.toUpperCase(), `${ID_DEMO}0`, ID_DEMO.slice(1)])
+      expect((await chamar(id)).status, id).toBe(422);
+    expect((await chamar("0".repeat(32))).status).toBe(404);
+    if (method !== "GET") expect((await chamar("invalida", {})).status).toBe(403);
+    servidor.resetHandlers(...handlers("cookie"));
+    expect((await chamar("invalida")).status).toBe(401);
+  });
+
   it("exige sessão e CSRF antes de olhar o corpo, e responde 404 para o que não existe", async () => {
     expect((await editar({}, { headers: {} })).status).toBe(403);
     expect((await editar({ titulo: "Nome" }, { id: "f".repeat(8).padEnd(32, "a") })).status).toBe(404);

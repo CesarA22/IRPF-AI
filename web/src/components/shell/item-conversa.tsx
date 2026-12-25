@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
 import { Menu } from "@/components/ui/menu";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
+import { useEdicaoDa, useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { transicao } from "@/lib/motion";
 import { Renomear } from "./renomear";
@@ -17,22 +18,33 @@ interface Props {
   conversa: ConversaResumo;
   aberta: boolean;
   aoNavegar: (caminho: string) => void;
-  /** A pessoa vai dar outro nome a esta conversa. */
-  aoRenomear: () => void;
 }
 
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
-export function ItemConversa({ conversa, aberta, aoNavegar, aoRenomear }: Props) {
-  const [renomeando, setRenomeando] = useState(false);
+export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
+  const edicoes = useEdicoes();
+  const edicao = useEdicaoDa(conversa.id);
   const link = useRef<HTMLAnchorElement>(null);
+  const campo = useRef<HTMLInputElement>(null);
+  const focoNaEdicao = useRef(false);
   const provisorio = conversa.titulo_origem === "provisorio";
   const titulo = textoLegivel(conversa.titulo);
   const caminho = `/conversas/${conversa.id}` as const;
 
-  function sairDaEdicao(noCampo: boolean) {
-    // O link precisa estar na página para receber o foco.
-    flushSync(() => setRenomeando(false));
-    if (noCampo) link.current?.focus();
+  // A edição saiu da tela com o foco nela: ele volta para a conversa. O navegador não avisa quando o
+  // elemento com o foco some, e por isso quem lembra onde ele estava é a ref.
+  const emEdicao = edicao !== null;
+  useLayoutEffect(() => {
+    if (emEdicao || !focoNaEdicao.current) return;
+    focoNaEdicao.current = false;
+    link.current?.focus();
+  }, [emEdicao]);
+
+  function renomear() {
+    // O campo precisa estar na página para receber o foco.
+    flushSync(() => edicoes.abrir(conversa.id, titulo));
+    campo.current?.focus();
+    campo.current?.select();
   }
 
   return (
@@ -44,8 +56,13 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoRenomear }: Props)
       transition={transicao.layout}
       className="group/linha relative overflow-hidden"
     >
-      {renomeando ? (
-        <Renomear conversa={conversa} aoSair={sairDaEdicao} />
+      {edicao ? (
+        <Renomear
+          ref={campo}
+          conversa={conversa}
+          edicao={edicao}
+          aoMudarOFoco={(dentro) => (focoNaEdicao.current = dentro)}
+        />
       ) : (
         <>
           <Link
@@ -90,16 +107,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoRenomear }: Props)
                 <IconeOpcoes />
               </button>
             }
-            acoes={[
-              {
-                rotulo: "Renomear",
-                icone: <IconeRenomear />,
-                aoEscolher: () => {
-                  aoRenomear();
-                  setRenomeando(true);
-                },
-              },
-            ]}
+            acoes={[{ rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear }]}
           />
         </>
       )}

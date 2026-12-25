@@ -3,8 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { useEffect, useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { conversaDeExemplo, ID_ABSTENCAO, ID_COMPARTILHADA, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
+import {
+  conversaDeExemplo,
+  conversasDeExemplo,
+  ID_ABSTENCAO,
+  ID_COMPARTILHADA,
+  ID_DEMO,
+  ID_ERRO,
+} from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
+import { ListaConversas } from "@/components/shell/lista-conversas";
 import type { Citacao } from "@/lib/api/tipos";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
@@ -12,7 +20,7 @@ import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/ren
 import { AGORA, handlers, servidor } from "@/test/servidor";
 import { TelaConversa } from "./tela-conversa";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: vi.fn() }) }));
 
 const comShell = (elemento: ReactElement) => (
   <ContextoDoShell
@@ -162,10 +170,64 @@ describe("TelaConversa", () => {
     expect(ouvidos).toEqual([]);
   });
 
-  it("explica quando a conversa não existe", async () => {
-    noShell(<TelaConversa id={"0".repeat(32)} />);
+  it.each([
+    ["a conversa não existe", "0".repeat(32)],
+    // A API responde 422, e não 404: tentar de novo não resolveria.
+    ["o endereço está incompleto", ID_DEMO.slice(1)],
+  ])("explica quando %s", async (_, id) => {
+    noShell(<TelaConversa id={id} />);
     expect(await screen.findByRole("heading", { name: "Conversa não encontrada" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Nova conversa" })).toHaveAttribute("href", "/");
+  });
+
+  describe("a página lida antes de o nome mudar", () => {
+    /** A lista já tem o nome novo quando a página, ainda com o antigo, chega. */
+    async function abrir(daApi: string) {
+      const antiga = conversaDeExemplo(ID_DEMO, AGORA)!;
+      const pedidos: string[] = [];
+      const nova = (titulo: string) => ({ titulo, titulo_origem: "manual" as const });
+      const resumo = conversasDeExemplo(AGORA).find((c) => c.id === ID_DEMO)!;
+      let daLista = "Ativos por titular";
+      servidor.use(
+        http.get("*/v1/conversas", () => {
+          pedidos.push("lista");
+          return HttpResponse.json({ itens: [{ ...resumo, ...nova(daLista) }], proximo_cursor: null });
+        }),
+        http.get("*/v1/conversas/:id", () => {
+          pedidos.push("conversa");
+          return HttpResponse.json({ ...antiga, ...nova(daApi) });
+        }),
+      );
+      const { rerender } = noShell(<ListaConversas aoNavegar={vi.fn()} filtro="" />);
+      await screen.findByRole("link", { name: "Ativos por titular" });
+      daLista = daApi;
+      rerender(
+        comShell(
+          <>
+            <ListaConversas aoNavegar={vi.fn()} filtro="" />
+            <TelaConversa id={ID_DEMO} inicial={antiga} />
+          </>,
+        ),
+      );
+      return pedidos;
+    }
+    const titulo = () => screen.getByRole("heading", { level: 1 });
+
+    it("abre com o nome da lista e as mensagens da página, e relê as duas", async () => {
+      const pedidos = await abrir("Ativos por titular");
+      expect(titulo()).toHaveTextContent("Ativos por titular");
+      expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
+      await waitFor(() => expect(pedidos).toEqual(["lista", "lista", "conversa"]));
+      await act(() => delay(50));
+      expect(titulo()).toHaveTextContent("Ativos por titular");
+      expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
+    });
+
+    it("se a lista é que estava velha, as duas ficam com o que a API tem", async () => {
+      await abrir("Nome de outra aba");
+      await waitFor(() => expect(titulo()).toHaveTextContent("Nome de outra aba"));
+      expect(await screen.findByRole("link", { name: "Nome de outra aba" })).toBeInTheDocument();
+    });
   });
 
   it("oferece nova tentativa quando a API falha", async () => {

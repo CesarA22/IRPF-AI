@@ -242,7 +242,12 @@ Sobre a lista de conversas:
 
 - Renomear acontece na própria linha: o campo entra no lugar do nome, com ele selecionado, sem mover nada.
   Enter e sair do campo gravam, `Esc` desiste. A lista só muda com a resposta da API.
-- A falha aparece sob o campo, que continua com o texto. Nada é reenviado sem a pessoa pedir.
+- A falha aparece sob o campo, que continua com o texto, com "Tentar de novo" e "Desistir". Nada é
+  reenviado sem a pessoa pedir.
+- O nome sem confirmação espera a pessoa: fica à vista em qualquer busca e continua lá quando o menu
+  reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
+  o motivo.
+- Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
 
 Sobre a resposta do assistente:
 
