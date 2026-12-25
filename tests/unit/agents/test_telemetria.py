@@ -41,7 +41,7 @@ def test_todo_motivo_de_omissao_tem_codigo_na_origem() -> None:
     for codigo in explicacao.TEXTO_OMISSAO:
         assert telemetria.omissao(explicacao.omitida(codigo).detalhe) == codigo
     assert telemetria.omissao(explicacao.DETALHE_DESCARTADA) == "descartada_pii"
-    assert telemetria.omissao("qualquer outro texto") == "outro"
+    assert telemetria.omissao("qualquer outro texto") is None  # não é passo de omissão
 
 
 def _texto(t: telemetria.TelemetriaTurno) -> str:
@@ -180,3 +180,32 @@ async def test_cache_depois_da_retentativa_nao_conta_geracao(settings: Settings)
     assert t.cache_hit
     assert (t.prosa.tentativas, t.prosa.geradas, t.prosa.julgadas) == (0, 0, 0)
     assert t.prosa.ficaram == 1  # a prosa da resposta guardada continua na tela
+
+
+# ------------------------------------------ turnos gravados por outra versão do agente
+
+
+@pytest.mark.parametrize(
+    ("detalhe", "esperado"),
+    [
+        # até o #177 o texto trazia a classe do erro (há turnos gravados assim)
+        ("explicação omitida: serviço de IA indisponível (LLMQuotaError)", "indisponivel"),
+        ("explicação omitida: motivo que esta versão desconhece", "outro"),
+        ("retentativa da explicação com o feedback do verificador", None),  # não é omissão
+        (None, None),
+    ],
+)
+def test_omissao_antiga_nao_vira_ausencia_de_omissao(
+    detalhe: str | None, esperado: str | None
+) -> None:
+    from irpf_ai.agents.contract import AnswerResult, VerificationStep
+
+    r = AnswerResult(
+        answer="x", confidence=0.0, agent_version="t", abstained=True,
+        abstention_reason="consulta_vazia",
+        verification=[VerificationStep(camada=2, regra="explicacao", ok=True, detalhe=detalhe)],
+    )  # fmt: skip
+    t = telemetria.telemetria_do_turno(r)
+    assert t.prosa.omitida == esperado
+    for trecho in ("LLMQuotaError", "desconhece", "retentativa"):
+        assert trecho not in _texto(t)  # só o código sai, nunca o texto do passo

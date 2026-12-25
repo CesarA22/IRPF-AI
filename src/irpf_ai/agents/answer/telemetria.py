@@ -19,7 +19,11 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from irpf_ai.agents.answer.explicacao import DETALHE_DESCARTADA, TEXTO_OMISSAO
+from irpf_ai.agents.answer.explicacao import (
+    DETALHE_DESCARTADA,
+    PREFIXO_OMISSAO,
+    TEXTO_OMISSAO,
+)
 from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.agents.contract import AbstentionReason, AnswerResult, CallUsage
 
@@ -58,9 +62,12 @@ OmissaoProsa = Literal[
     "outro",
 ]
 _OMISSOES: dict[str, OmissaoProsa] = {
-    **{f"explicação omitida: {texto}": codigo for codigo, texto in TEXTO_OMISSAO.items()},
+    **{PREFIXO_OMISSAO + texto: codigo for codigo, texto in TEXTO_OMISSAO.items()},
     DETALHE_DESCARTADA: "descartada_pii",
 }
+# Até o #177, o texto de `indisponivel` trazia a classe do erro: "... (LLMQuotaError)". Só
+# existe em turno gravado antes dele (o cache muda de chave a cada build).
+_INDISPONIVEL_ANTIGO = PREFIXO_OMISSAO + TEXTO_OMISSAO["indisponivel"] + " ("
 StatusCitado = Literal["aprovado", "proposto", "rejeitado"]
 
 
@@ -129,9 +136,15 @@ def erro_fechado(nome: str | None) -> ErroLLM | None:
     return nome if nome in _ERROS else "erro_desconhecido"  # type: ignore[return-value]
 
 
-def omissao(detalhe: str | None) -> OmissaoProsa:
-    """O código da omissão a partir do texto FIXO do passo de verificação."""
-    return _OMISSOES.get(detalhe or "", "outro")
+def omissao(detalhe: str | None) -> OmissaoProsa | None:
+    """O código da omissão pelo texto do passo; None se o passo não é de omissão. Omissão com
+    texto que esta versão não conhece é `outro`: nunca some da contagem."""
+    texto = detalhe or ""
+    if codigo := _OMISSOES.get(texto):
+        return codigo
+    if texto.startswith(_INDISPONIVEL_ANTIGO):
+        return "indisponivel"
+    return "outro" if texto.startswith(PREFIXO_OMISSAO) else None
 
 
 def versao_carga_opaca(versao_carga: str | None) -> str | None:
@@ -157,8 +170,7 @@ def _prosa(result: AnswerResult) -> ProsaTelemetria:
     """A prosa do turno. As contagens de geração são DESTE turno: no acerto de cache não houve
     geração (0), e `ficaram`/`omitida` descrevem a resposta mostrada."""
     passos = result.verification
-    explicacao = [p for p in passos if p.regra == "explicacao"]
-    omitidas = [p for p in explicacao if (p.detalhe or "") in _OMISSOES]
+    omissoes = [o for p in passos if p.regra == "explicacao" and (o := omissao(p.detalhe))]
     hit = result.cache.hit
     camada_1 = [] if hit else [p for p in passos if p.regra == "prosa_valores_e_citacoes"]
     juiz = [] if hit else [p for p in passos if p.regra == "juiz"]
@@ -172,7 +184,7 @@ def _prosa(result: AnswerResult) -> ProsaTelemetria:
         aprovadas_juiz=sum(1 for p in juiz if p.ok),
         ficaram=sum(1 for c in result.claims if c.origem == "llm"),
         tentativas=tentativas,
-        omitida=omissao(omitidas[-1].detalhe) if omitidas else None,
+        omitida=omissoes[-1] if omissoes else None,
     )
 
 
