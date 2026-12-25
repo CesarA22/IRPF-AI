@@ -28,21 +28,31 @@ isentos" e deduz exclusivamente o que lista:
 - **em dúvida** (``DUVIDAS``): a natureza que o § 1º só inclui em parte (o isento do informe pode
   ser poupança ou LCI, incs. IV a VI; da doação recebida só o adiantamento da legítima ou da
   herança é deduzido, inc. III) ou que a soma não conhece, o documento só de outro ano, o
-  beneficiário de fora do dossiê e a ata que não dá para conferir.
+  beneficiário de fora do dossiê ou não identificado e a ata que não dá para conferir.
 
 O fato sustentado só por documento de tipo REJEITADO não entra na soma nem é citado, como na
 V14.
 
-**A mesma renda não conta duas vezes** (``_piso``): a soma é a MENOR que os fatos permitem, e o
-resto fica em dúvida. A segunda via do informe conta uma vez, e o total do ano já inclui os
-pagamentos datados da mesma empresa. Por isso um fato a mais nunca enfraquece um achado, e os
-ids não mudam o resultado.
+**A mesma renda não conta duas vezes.** Ela aparece na declaração e nos documentos, às vezes em
+mais de um e com valores diferentes (segunda via, informe retificado, divergência que é da V08).
+A soma é um PISO, por natureza e beneficiário (``_piso``): só o que certamente são rendas
+diferentes. O resto fica em dúvida. São rendas diferentes:
+
+- as linhas da mesma leitura (cada documento, e a declaração, é uma **leitura**);
+- as de empresas conhecidas diferentes, e as de datas diferentes. Mas o total do ano já inclui os
+  pagamentos datados;
+- a única presunção: onde a fonte nunca tem CNPJ (exterior, pessoa física), as de documentos com
+  valores diferentes, que são de fontes diferentes.
+
+Já a renda sem CNPJ pode ser a de qualquer empresa. Um fato a mais nunca enfraquece um achado, e
+os ids não mudam o resultado.
 
 **Um achado, no ``Dossie``** ("acima" é estrito):
 
-- a soma dos fatos certos passa do limite: ``pendente`` quando algum deles não tem documento de
-  suporte do ano (cobrado só o tipo aprovado), senão ``sinalizado`` (atenção humana, não
-  pendência; ADR 0014). O texto diz quanto tem fonte proposta e que o limite já passa sem isso;
+- a soma dos fatos certos passa do limite: ``pendente`` quando ela tem renda que nenhum documento
+  do ano pode comprovar (``_falta``; cobrado só o tipo aprovado), senão ``sinalizado``
+  (atenção humana, não pendência; ADR 0014). O texto diz quanto tem fonte proposta e que o
+  limite já passa sem isso;
 - só passa com os de fonte proposta: o mesmo achado, com os vínculos propostos, e o motor o
   deixa nos sinalizados até o consultor aprovar;
 - só passa com o que está em dúvida: ``inconclusivo``.
@@ -51,8 +61,8 @@ ids não mudam o resultado.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar, LiteralString
 
@@ -80,13 +90,16 @@ EXTRATO_EXTERIOR = "TD-EXTRATO-EXTERIOR"
 DEMONSTRACOES = "TD-DEMONSTRACOES-CONTROLADA"
 LUCROS = "lucros_dividendos"
 LIMITE_PADRAO = Decimal("600000")
+TOLERANCIA = Decimal("0.01")
+DECLARACAO = "declaração"  # a leitura dos fatos sem documento
 ANOS_DA_ATA = range(2026, 2029)  # inc. XII, c, 1: pagamento de 2026 a 2028
 
 
 @dataclass(frozen=True)
 class _Natureza:
     rotulo: str
-    suporte: tuple[str, ...]  # o que se cobra quando o fato não tem documento do ano
+    suporte: tuple[str, ...]  # o que se cobra quando a renda não tem documento do ano
+    sem_cnpj: bool = False  # a fonte é do exterior ou pessoa física: nunca tem CNPJ
 
 
 SOMA: dict[str, _Natureza] = {
@@ -94,11 +107,15 @@ SOMA: dict[str, _Natureza] = {
     "rendimento_exclusivo_pj": _Natureza("rendimento exclusivo de PJ", (INFORME_PJ,)),
     "rendimento_exclusivo": _Natureza("rendimento exclusivo", (INFORME_FINANCEIRO,)),
     LUCROS: _Natureza("lucros e dividendos", (INFORME_PJ, INFORME_FINANCEIRO)),
-    "aplicacao_exterior_14754": _Natureza("aplicação no exterior", (EXTRATO_EXTERIOR,)),
-    "rendimento_tributavel_pf_exterior": _Natureza(
-        "rendimento de pessoa física ou do exterior", (EXTRATO_EXTERIOR,)
+    "aplicacao_exterior_14754": _Natureza(
+        "aplicação no exterior", (EXTRATO_EXTERIOR,), sem_cnpj=True
     ),
-    "lucro_controlada_exterior": _Natureza("lucro de controlada no exterior", (DEMONSTRACOES,)),
+    "rendimento_tributavel_pf_exterior": _Natureza(
+        "rendimento de pessoa física ou do exterior", (EXTRATO_EXTERIOR,), sem_cnpj=True
+    ),
+    "lucro_controlada_exterior": _Natureza(
+        "lucro de controlada no exterior", (DEMONSTRACOES,), sem_cnpj=True
+    ),
 }
 DEDUZIDOS = frozenset({"ganho_capital"})
 AMBIGUOS = frozenset({"rendimento_isento", "doacao_recebida"})
@@ -109,9 +126,9 @@ CERTO, PROPOSTO, COM_ATA, REPETIDO = "certo", "proposto", "com_ata", "repetido"
 DUVIDAS: dict[str, str] = {
     "natureza": "de natureza que o art. 16-A só inclui em parte ou que a soma não conhece",
     "ano": "só com documento de outro ano",
-    "beneficiario": "de beneficiário de fora do dossiê",
+    "beneficiario": "de beneficiário de fora do dossiê ou não identificado",
     "ata": "com ata que não dá para conferir (a empresa dela ou a aprovação do tipo)",
-    REPETIDO: "que pode já estar em outro documento da mesma fonte",
+    REPETIDO: "que pode ser a mesma já somada, lida em outro lugar",
 }
 MOTIVO_DUVIDA = (
     "o total só passaria do limite com rendimento que a soma do art. 16-A não conta com certeza"
@@ -143,10 +160,14 @@ RETURN toString(v.limite_brl) AS limite, tipos, d.ano_calendario AS ano,
             cnpjs: """
     + CNPJS_DO_FATO
     + """,
-            pessoas: [(f)-[:BENEFICIARIO]->(pf:PessoaFisica)
-                      | {id: pf.id_pseudonimo,
-                         titular: EXISTS { (pf)-[:TITULAR_DE]->(d) },
-                         dependente: EXISTS { (pf)-[:DEPENDENTE_EM]->(d) }}],
+            // o BENEFICIARIO do fato; sem ele, em nome de quem está o documento (como na V01)
+            pessoas: CASE WHEN EXISTS { (f)-[:BENEFICIARIO]->(:PessoaFisica) }
+              THEN [(f)-[:BENEFICIARIO]->(p:PessoaFisica)
+                    | {id: p.id_pseudonimo, titular: EXISTS { (p)-[:TITULAR_DE]->(d) },
+                       dependente: EXISTS { (p)-[:DEPENDENTE_EM]->(d) }}]
+              ELSE [(f)-[:EXTRAIDO_DE]->(:Documento)-[:EM_NOME_DE]->(p:PessoaFisica)
+                    | {id: p.id_pseudonimo, titular: EXISTS { (p)-[:TITULAR_DE]->(d) },
+                       dependente: EXISTS { (p)-[:DEPENDENTE_EM]->(d) }}] END,
             documentos: COLLECT {
               MATCH (f)-[:EXTRAIDO_DE]->(doc:Documento)-[:INTEGRA]->(d)
               WITH DISTINCT doc
@@ -156,6 +177,9 @@ RETURN toString(v.limite_brl) AS limite, tipos, d.ano_calendario AS ano,
   } AS fatos,"""
     + ATAS_DO_DOSSIE
 )
+
+
+type _Dono = tuple[str, str]  # (natureza, beneficiário)
 
 
 @dataclass(frozen=True)
@@ -172,8 +196,7 @@ class _Fato:
     valor: Decimal
     quando: str | None  # a data do pagamento (ou o mês); None: o total do ano
     cnpj: str | None
-    pessoa: str | None
-    de_fora: bool  # tem beneficiário, e nenhum é titular ou dependente do dossiê
+    pessoa: str | None  # titular ou dependente do dossiê; None: de fora ou não identificado
     dependente: bool  # a renda é só de dependente
     do_ano: bool  # a data ou o ano do próprio fato é o do dossiê
     documentos: tuple[_Doc, ...]  # sem os de tipo rejeitado
@@ -181,6 +204,17 @@ class _Fato:
     @property
     def ref(self) -> str:
         return f"FatoFiscal:{self.id}"
+
+    @property
+    def dono(self) -> _Dono:
+        return self.natureza or "", self.pessoa or ""
+
+    @property
+    def fonte(self) -> str | Decimal | None:
+        """Quem pagou: o CNPJ. Onde a fonte nunca tem CNPJ, o valor é que separa os documentos."""
+        if self.cnpj is None and self.documentos and SOMA[self.natureza or ""].sem_cnpj:
+            return self.valor
+        return self.cnpj
 
 
 def _decimal(bruto: Any) -> Decimal | None:
@@ -199,8 +233,12 @@ def _status_do_par(status: Sequence[str]) -> StatusGrafo1:
     return "aprovado" if all(s == "aprovado" for s in status) else "proposto"
 
 
+def _soma(valores: Iterable[Decimal]) -> Decimal:
+    return sum(valores, Decimal(0))
+
+
 def _total(fatos: Iterable[_Fato]) -> Decimal:
-    return sum((f.valor for f in fatos), Decimal(0))
+    return _soma(f.valor for f in fatos)
 
 
 @dataclass(frozen=True)
@@ -221,8 +259,9 @@ class _Contexto:
         """Os documentos que suportam o fato: do ano-calendário, ou sem ano."""
         return [d for d in f.documentos if d.ano is None or d.ano == self.ano]
 
-    def sem_suporte(self, fatos: Iterable[_Fato]) -> Decimal:
-        return _total(f for f in fatos if not self.do_ano(f))
+    def cobrados(self, natureza: str) -> list[str]:
+        """Os tipos que suportam a natureza e a V15 já pode cobrar: os aprovados."""
+        return [t for t in SOMA[natureza].suporte if self.status(t) == "aprovado"]
 
 
 def _contexto(r: Mapping[str, Any], ano: int) -> _Contexto:
@@ -244,7 +283,7 @@ def _fatos(r: Mapping[str, Any], ctx: _Contexto) -> list[_Fato]:
         valor = _decimal(f["valor"])
         if valor is None or valor <= 0 or f["natureza"] in FORA | DEDUZIDOS:
             continue
-        quando = str(f["data"] or f["periodo"] or "") or None
+        quando = str(f["data"] or f["periodo"] or "")[:10] or None
         ano = ano_do_fato(quando, f["ano"])
         if ano not in (None, str(ctx.ano)):
             continue  # o próprio fato é de outro ano-calendário
@@ -260,7 +299,6 @@ def _fatos(r: Mapping[str, Any], ctx: _Contexto) -> list[_Fato]:
                 quando=quando,
                 cnpj=um_so(f["cnpjs"]),
                 pessoa=um_so(p["id"] for p in do_dossie),
-                de_fora=bool(f["pessoas"]) and not do_dossie,
                 dependente=bool(do_dossie) and not any(p["titular"] for p in do_dossie),
                 do_ano=ano is not None,
                 documentos=tuple(_Doc(x["hash"], x["tipo"], x["ano"]) for x in validos),
@@ -273,7 +311,7 @@ def _classe(f: _Fato, ctx: _Contexto) -> str:
     """``CERTO``, ``PROPOSTO``, ``COM_ATA`` ou a razão da dúvida (``DUVIDAS``)."""
     if f.natureza not in SOMA:
         return "natureza"
-    if f.de_fora:
+    if f.pessoa is None:
         return "beneficiario"
     if f.natureza == LUCROS:
         if ctx.atas.da_empresa(f.cnpj):
@@ -289,41 +327,93 @@ def _classe(f: _Fato, ctx: _Contexto) -> str:
     return PROPOSTO
 
 
-def _sem_repetir(mesma_fonte: Sequence[_Fato], ctx: _Contexto) -> list[_Fato]:
-    """Fatos da mesma natureza, empresa e beneficiário, sem contar a mesma renda duas vezes:
-
-    - mesmo valor e mesma data (ou os dois sem data): é a segunda via, e conta uma vez, pela que
-      tem documento do ano;
-    - o total do ano (sem data) já inclui os pagamentos datados: conta o maior dos dois lados."""
-    vias: dict[tuple[str | None, Decimal], _Fato] = {}
-    for f in sorted(mesma_fonte, key=lambda f: (not ctx.do_ano(f), not f.documentos, f.id)):
-        vias.setdefault((f.quando, f.valor), f)
-    lados = (
-        [f for f in vias.values() if f.quando is None],
-        [f for f in vias.values() if f.quando is not None],
-    )
-    return max(lados, key=lambda fs: (_total(fs), -ctx.sem_suporte(fs)))
-
-
-def _piso(fatos: Iterable[_Fato], ctx: _Contexto) -> list[_Fato]:
-    """Os fatos que contam na MENOR soma possível. O fato sem CNPJ pode ser de qualquer empresa
-    conhecida da mesma natureza e beneficiário, ou de outra: vale a hipótese de menor total."""
-    donos: dict[tuple[str, str], dict[str, list[_Fato]]] = defaultdict(lambda: defaultdict(list))
+def _grupos[K](fatos: Iterable[_Fato], chave: Callable[[_Fato], K]) -> dict[K, list[_Fato]]:
+    grupos: dict[K, list[_Fato]] = defaultdict(list)
     for f in fatos:
-        donos[(f.natureza or "", f.pessoa or "")][f.cnpj or ""].append(f)
-    contam: list[_Fato] = []
-    for _, empresas in sorted(donos.items()):
-        sem_cnpj = empresas.pop("", [])
-        conhecidas = [e for _, e in sorted(empresas.items())]
-        hipoteses = [[*conhecidas, sem_cnpj]]
-        if sem_cnpj:
-            hipoteses += [
-                [*conhecidas[:i], [*e, *sem_cnpj], *conhecidas[i + 1 :]]
-                for i, e in enumerate(conhecidas)
-            ]
-        somas = [[f for fonte in h for f in _sem_repetir(fonte, ctx)] for h in hipoteses]
-        contam += min(somas, key=lambda fs: (_total(fs), ctx.sem_suporte(fs)))
-    return sorted(contam, key=lambda f: f.id)
+        grupos[chave(f)].append(f)
+    return grupos
+
+
+def _numa_data(fatos: Iterable[_Fato]) -> Decimal:
+    """O que se recebeu numa data (ou no total do ano), pelo menos: a maior leitura de cada fonte
+    conhecida, somadas, ou uma leitura inteira (com o que não traz o CNPJ), se ela for maior."""
+    leituras: dict[str, Decimal] = defaultdict(Decimal)
+    fontes: dict[str | Decimal, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    for f in fatos:
+        for leitura in {d.hash for d in f.documentos} or {DECLARACAO}:
+            leituras[leitura] += f.valor
+            if f.fonte is not None:
+                fontes[f.fonte][leitura] += f.valor
+    return max(_soma(max(da_fonte.values()) for da_fonte in fontes.values()), *leituras.values())
+
+
+def _no_ano(fatos: Iterable[_Fato]) -> Decimal:
+    """O que se recebeu no ano, pelo menos. Datas diferentes somam; o total de um mês
+    (``AAAA-MM``) já inclui os dias dele, e o total do ano, todos os pagamentos datados."""
+    datas = {q: _numa_data(fs) for q, fs in _grupos(fatos, lambda f: f.quando or "").items()}
+    do_ano = datas.pop("", Decimal(0))
+    meses: dict[str, Decimal] = defaultdict(Decimal)
+    for quando in sorted(datas, key=len, reverse=True):  # os dias, e só depois o mês inteiro
+        mes, valor = quando[:7], datas[quando]
+        meses[mes] = max(meses[mes], valor) if quando == mes else meses[mes] + valor
+    return max(do_ano, _soma(meses.values()))
+
+
+def _piso(fatos: Iterable[_Fato]) -> Decimal:
+    """A soma certa de uma natureza e de um beneficiário: empresa por empresa ou tudo junto (com o
+    que não tem CNPJ). As duas contas são pisos, e vale a maior."""
+    fatos = list(fatos)
+    empresas = _grupos((f for f in fatos if f.cnpj), lambda f: f.cnpj)
+    return max(_soma(map(_no_ano, empresas.values())), _no_ano(fatos))
+
+
+def _por_dono(fatos: Iterable[_Fato]) -> dict[_Dono, Decimal]:
+    return {dono: _piso(fs) for dono, fs in _grupos(fatos, lambda f: f.dono).items()}
+
+
+def _conciliados(fatos: Iterable[_Fato], ctx: _Contexto) -> list[_Fato]:
+    """Para a cobrança, a linha sem documento vale no máximo o que diz o documento da mesma empresa
+    e da mesma data (ou do total do ano) de valor mais próximo, um para cada linha: entre os dois,
+    a diferença é divergência, e não falta de documento."""
+    fatos = list(fatos)
+    linhas = [f for f in fatos if not ctx.do_ano(f)]
+    prontos = [f for f in fatos if ctx.do_ano(f)]
+    for cnpj, quando, valor in sorted(
+        {(f.cnpj, f.quando or "", f.valor) for f in prontos if f.cnpj}
+    ):
+        if pares := [f for f in linhas if (f.cnpj, f.quando or "") == (cnpj, quando)]:
+            par = min(pares, key=lambda f: (abs(f.valor - valor), f.valor))
+            linhas.remove(par)
+            prontos.append(replace(par, valor=min(par.valor, valor)))
+    return [*prontos, *linhas]
+
+
+def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
+    """Da soma certa, o que nenhum documento do ano pode comprovar: as duas contas do ``_piso``,
+    menos tudo o que os documentos somam. O documento sem CNPJ pode ser de qualquer empresa."""
+    fatos = _conciliados(fatos, ctx)
+    empresas = _grupos(fatos, lambda f: f.cnpj)
+    sem_cnpj = _total(f for f in empresas.pop(None, []) if ctx.do_ano(f))
+    comprovam = {
+        # a segunda via (mesma data e mesmo valor) comprova uma vez; o total do ano, os datados
+        cnpj: max(
+            _soma({f.valor for f in fs if ctx.do_ano(f) and f.quando is None}),
+            _soma(v for _, v in {(f.quando, f.valor) for f in fs if ctx.do_ano(f) and f.quando}),
+        )
+        for cnpj, fs in empresas.items()
+    }
+    por_empresa = _soma(max(Decimal(0), _no_ano(fs) - comprovam[c]) for c, fs in empresas.items())
+    return max(por_empresa, _no_ano(fatos) - _soma(comprovam.values())) - sem_cnpj
+
+
+def _cobrancas(certos: Iterable[_Fato], ctx: _Contexto) -> list[tuple[str, Decimal]]:
+    """A natureza e o valor sem documento, por beneficiário, do que a V15 já pode cobrar. Um
+    centavo de arredondamento por valor somado não é falta."""
+    donos = _grupos(certos, lambda f: f.dono)
+    faltas = [(natureza, _falta(fs, ctx), len(fs)) for (natureza, _), fs in donos.items()]
+    return sorted(
+        (n, v) for n, v, valores in faltas if v > TOLERANCIA * valores and ctx.cobrados(n)
+    )
 
 
 def _avaliar(r: Mapping[str, Any], dossie: str) -> list[Achado]:
@@ -334,16 +424,17 @@ def _avaliar(r: Mapping[str, Any], dossie: str) -> list[Achado]:
     classes: dict[str, list[_Fato]] = defaultdict(list)
     for f in _fatos(r, ctx):
         classes[_classe(f, ctx)].append(f)
-    candidatos = [*classes[CERTO], *classes[PROPOSTO]]
-    certos, somados = _piso(classes[CERTO], ctx), _piso(candidatos, ctx)
-    contam = {f.id for f in somados}
-    classes[REPETIDO] = [f for f in candidatos if f.id not in contam]
-    duvidas = {razao: classes[razao] for razao in DUVIDAS if classes[razao]}
-    if _total(somados) > ctx.limite:
-        return [_acima(certos, somados, classes[COM_ATA], duvidas, ctx, dossie)]
-    em_duvida = [f for fs in duvidas.values() for f in fs]
-    if _total(somados) + _total(em_duvida) <= ctx.limite:
+    somaveis = [*classes[CERTO], *classes[PROPOSTO]]
+    soma = _por_dono(somaveis)
+    total = _soma(soma.values())
+    duvidas = {razao: _total(classes[razao]) for razao in DUVIDAS if classes[razao]}
+    if (repetido := _total(somaveis) - total) > 0:
+        duvidas[REPETIDO] = repetido
+    if total > ctx.limite:
+        return [_acima(classes, soma, duvidas, ctx, dossie)]
+    if total + _soma(duvidas.values()) <= ctx.limite:
         return []
+    citados = [*somaveis, *(f for razao in DUVIDAS for f in classes[razao])]
     return [
         Achado(
             verificacao="V15",
@@ -351,20 +442,24 @@ def _avaliar(r: Mapping[str, Any], dossie: str) -> list[Achado]:
             situacao="inconclusivo",
             motivo=MOTIVO_DUVIDA,
             explicacao=(
-                f"Soma dos rendimentos do ano: {reais(_total(somados))}. Só passaria de"
+                f"Soma dos rendimentos do ano: {reais(total)}. Só passaria de"
                 f" {reais(ctx.limite)} com renda que não conta com certeza: {_texto(duvidas)}."
             ),
             documentos=_documentos(
-                [d.hash for f in (*somados, *em_duvida) for d in f.documentos]
+                [d.hash for f in citados for d in f.documentos]
                 + [h for f in classes["ata"] for h in ctx.atas.possiveis(f.cnpj)]
             ),
-            refs=tuple(f.ref for f in (*somados, *em_duvida)),
+            refs=_refs(citados),
         )
     ]
 
 
-def _texto(duvidas: Mapping[str, Sequence[_Fato]]) -> str:
-    return "; ".join(f"{reais(_total(fs))} {DUVIDAS[razao]}" for razao, fs in duvidas.items())
+def _texto(duvidas: Mapping[str, Decimal]) -> str:
+    return "; ".join(f"{reais(valor)} {DUVIDAS[razao]}" for razao, valor in duvidas.items())
+
+
+def _refs(fatos: Iterable[_Fato]) -> tuple[str, ...]:
+    return tuple(sorted({f.ref for f in fatos}))
 
 
 def _documentos(hashes: Iterable[str]) -> tuple[str, ...]:
@@ -372,29 +467,30 @@ def _documentos(hashes: Iterable[str]) -> tuple[str, ...]:
 
 
 def _acima(
-    certos: Sequence[_Fato],
-    somados: Sequence[_Fato],
-    com_ata: Sequence[_Fato],
-    duvidas: Mapping[str, Sequence[_Fato]],
+    classes: Mapping[str, Sequence[_Fato]],
+    soma: Mapping[_Dono, Decimal],
+    duvidas: Mapping[str, Decimal],
     ctx: _Contexto,
     dossie: str,
 ) -> Achado:
-    """A soma passa do limite: só com os fatos certos, ou também com os de fonte proposta."""
-    depende = _total(certos) <= ctx.limite  # só passa com os de fonte proposta
-    faltam = {
-        f.id: tipos
-        for f in certos
-        if not ctx.do_ano(f)
-        and (tipos := [t for t in SOMA[f.natureza or ""].suporte if ctx.status(t) == "aprovado"])
+    """``soma`` passa do limite: só com os fatos certos, ou também com os de fonte proposta."""
+    somaveis, com_ata = [*classes[CERTO], *classes[PROPOSTO]], classes[COM_ATA]
+    certa = _por_dono(classes[CERTO])
+    total, total_certo = _soma(soma.values()), _soma(certa.values())
+    depende = total_certo <= ctx.limite  # só passa com os de fonte proposta
+    faltas = _cobrancas(classes[CERTO], ctx)
+    citados = {
+        d.tipo
+        for f in classes[CERTO]
+        for d in ctx.do_ano(f)
+        if d.tipo and ctx.status(d.tipo) == "aprovado"
     }
-    tipos_dos_certos = {d.tipo for f in certos for d in ctx.do_ano(f) if d.tipo}
-    citados = {t for t in tipos_dos_certos if ctx.status(t) == "aprovado"}
-    citados |= {t for tipos in faltam.values() for t in tipos}
+    citados |= {t for natureza, _ in faltas for t in ctx.cobrados(natureza)}
     propostos = sorted(
         {
             d.tipo
-            for f in somados
-            if _classe(f, ctx) == PROPOSTO
+            for f in classes[PROPOSTO]
+            if soma[f.dono] > certa.get(f.dono, Decimal(0))  # é ele que aumenta a soma
             for d in f.documentos
             if d.tipo and ctx.status(d.tipo) == "proposto"
         }
@@ -403,46 +499,43 @@ def _acima(
         f"Rendimentos acima de {reais(ctx.limite)}: sujeito à tributação mínima (art. 16-A), que a"
         " PoC não calcula; revisão humana.",
     ]
-    if faltam:
-        lista = sorted(
-            f"{SOMA[f.natureza or ''].rotulo}, {reais(f.valor)} ({' ou '.join(faltam[f.id])})"
-            for f in certos
-            if f.id in faltam
+    if faltas:
+        lista = "; ".join(
+            f"{SOMA[n].rotulo}, {reais(v)} ({' ou '.join(ctx.cobrados(n))})" for n, v in faltas
         )
-        partes.append(f"Falta documento de suporte de: {'; '.join(lista)}.")
-    partes.append(f"Soma dos rendimentos do ano: {reais(_total(somados))}.")
-    if de_dependentes := [f for f in somados if f.dependente]:
-        partes.append(f"Inclui {reais(_total(de_dependentes))} de dependentes.")
-    if a_mais := _total(somados) - _total(certos):
+        partes.append(f"Falta documento de suporte de: {lista}.")
+    partes.append(f"Soma dos rendimentos do ano: {reais(total)}.")
+    if de_dependentes := {f.dono for f in somaveis if f.dependente}:
+        partes.append(f"Inclui {reais(_soma(soma[d] for d in de_dependentes))} de dependentes.")
+    if a_mais := total - total_certo:
         sem_eles = (
             "o total só passa do limite com eles"
             if depende
-            else f"sem eles, {reais(_total(certos))}, já acima do limite"
+            else f"sem eles, {reais(total_certo)}, já acima do limite"
         )
         partes.append(
             f"Desse total, {reais(a_mais)} são de documento de tipo ainda proposto para a V15"
             f" ({', '.join(propostos) or 'não classificado'}), que não é cobrado; {sem_eles}."
         )
     if com_ata:  # a mesma renda em mais de um documento é deduzida uma vez, e todos são citados
-        deduzido = _total(_piso(com_ata, ctx))
+        deduzido = _soma(_por_dono(com_ata).values())
         partes.append(f"Já sem {reais(deduzido)} de lucros com ata de lucros apurados até 2025.")
         citados.add(ATA)
     if duvidas:
         partes.append(f"Fora da soma, por não contar com certeza: {_texto(duvidas)}.")
     if depende:
         citados |= set(propostos)
-    hashes = [d.hash for f in (*certos, *somados) for d in ctx.do_ano(f)]
+    hashes = [d.hash for f in somaveis for d in ctx.do_ano(f)]
     hashes += [d.hash for f in com_ata for d in f.documentos]
     hashes += [h for f in com_ata for h in ctx.atas.da_empresa(f.cnpj)]
-    refs = [f.ref for f in (*certos, *somados, *com_ata)]
-    refs += [f.ref for fs in duvidas.values() for f in fs]
+    refs = _refs([*somaveis, *com_ata, *(f for razao in DUVIDAS for f in classes[razao])])
     return Achado(
         verificacao="V15",
         alvo=f"Dossie:{dossie}",
-        situacao="pendente" if faltam else ATENCAO,
+        situacao="pendente" if faltas else ATENCAO,
         explicacao=" ".join(partes),
         documentos=_documentos(hashes),
-        refs=(*dict.fromkeys(refs), *(f"TipoDocumento:{t}" for t in sorted(citados))),
+        refs=(*refs, *(f"TipoDocumento:{t}" for t in sorted(citados))),
         status_grafo1=("proposto",) if depende else (),
         vinculos=tuple(
             Vinculo(

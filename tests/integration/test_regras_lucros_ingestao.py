@@ -7,14 +7,17 @@ verdade, e as regras precisam ler o CNPJ do próprio fato.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from decimal import Decimal
 
 import pytest
 
+from irpf_ai.checks.verificador.motor import Relatorio, rodar
 from irpf_ai.checks.verificador.regras.v14 import MOTIVO_SEM_DISCRIMINACAO, V14
 from irpf_ai.checks.verificador.regras.v15 import MOTIVO_DUVIDA, V15
 from irpf_ai.core.config import Settings
+from irpf_ai.graph.client import GraphClient
 from irpf_ai.pipelines.carga_remota import executar
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
 from tests.integration.conftest import Neo4jConn
@@ -81,6 +84,46 @@ def test_v15_dois_informes_iguais_so_sao_segunda_via_na_mesma_empresa(
     else:  # controle: a mesma empresa e o mesmo valor, uma renda só com certeza
         assert a.motivo == MOTIVO_DUVIDA
         assert "Soma dos rendimentos do ano: R$ 400.000,00" in a.explicacao
+
+
+@pytest.mark.parametrize("de_a", [False, True])
+def test_v15_renda_declarada_sem_cnpj_pode_repetir_os_informes(
+    settings: Settings, dossie_2026: str, de_a: bool  # noqa: F811
+) -> None:  # fmt: skip
+    """Segunda revisão do Coruja no #218, pelo motor: informes A (R$ 350 mil) e B (R$ 200 mil) e
+    as mesmas duas rendas declaradas, sem documento. Sem CNPJ, uma pode repetir A e a outra, B: só
+    R$ 550 mil são certos. Controle: declaradas como de A, os R$ 200 mil dela não são os de B, e
+    falta o informe deles."""
+    valores = {"350000.00": FONTE, "200000.00": OUTRA}
+    for v, c in valores.items():
+        doc = _informe(f"inf-{c}", TITULAR, rendimento=Decimal(v), cnpj=c, ano=ANO)
+        _registrar(settings, doc, dossie_2026)
+    _processar_e_avaliar(settings, dossie_2026, V15())
+    with _driver(settings) as d:
+        d.execute_query(
+            "MATCH (t:PessoaFisica)-[:TITULAR_DE]->(d:Dossie {id: $d}) UNWIND $valores AS v "
+            "CREATE (d)-[:CONTEM]->(f:FatoFiscal:Contribuinte {id: $d + '/fato/declarado-' + v, "
+            "natureza: 'rendimento_tributavel_pj', valor: toFloat(v), contraparte_cnpj: $cnpj})"
+            "-[:BENEFICIARIO]->(t)",
+            {"d": dossie_2026, "valores": list(valores), "cnpj": FONTE if de_a else None},
+        )
+
+    async def pelo_motor() -> Relatorio:
+        graph = GraphClient.from_settings(settings)
+        try:
+            return await rodar(graph, dossie_2026, regras={"V15": V15()})
+        finally:
+            await graph.close()
+
+    r = asyncio.run(pelo_motor())
+
+    ([x], outro) = (r.apontamentos, r.inconclusivos) if de_a else (r.inconclusivos, r.apontamentos)
+    assert outro == ()
+    if de_a:
+        assert x.achado.situacao == "pendente"
+        assert "Soma dos rendimentos do ano: R$ 750.000,00" in x.achado.explicacao
+    else:
+        assert "Soma dos rendimentos do ano: R$ 550.000,00" in x.achado.explicacao
 
 
 @pytest.mark.parametrize(("cnpj", "aponta"), [(FONTE, True), (OUTRA, False)])
