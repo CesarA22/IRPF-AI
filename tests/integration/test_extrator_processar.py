@@ -16,6 +16,8 @@ import pytest
 from neo4j import Driver, GraphDatabase
 from pydantic import SecretStr
 
+from irpf_ai.agents.extrator import ata_lucros
+from irpf_ai.checks.verificador.regras.v11 import V11
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_documento
 from irpf_ai.db import documentos, migrate
@@ -24,11 +26,13 @@ from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.documentos import INTEGRAR
 from irpf_ai.pipelines.documentos_sinteticos import DocSintetico, lote
 from irpf_ai.pipelines.extrator_processar import executor_local, processar
+from irpf_ai.pipelines.sinteticos import cpf_sintetico
 from tests.integration.conftest import Neo4jConn, postgres_sql
 
 pytestmark = pytest.mark.integration
 
 DOCS = [d for d in lote(2, semente=11) if d.esperado == "ok"]
+ATA = ata_lucros.TIPO
 
 
 def _primeiro(tipo: str) -> DocSintetico:
@@ -630,3 +634,118 @@ def test_beneficiario_segue_o_membro_e_o_de_outra_carga_prevalece(
         {"d": dossie},
     )
     assert por_fato["maximo"] == 1  # nunca dois vínculos do mesmo fato à mesma pessoa
+
+
+# ------------------------------------------- a ata de lucros no próprio :Documento (#222)
+
+
+def _documento(driver: Driver, dossie: str) -> dict[str, Any]:
+    return dict(
+        _um(driver, "MATCH (n:Documento {teste_extrator: $d}) RETURN n", {"d": dossie})["n"]
+    )
+
+
+def _v11(settings: Settings, dossie: str) -> list[Any]:
+    async def rodar() -> list[Any]:
+        graph = GraphClient.from_settings(settings)
+        try:
+            return await V11().avaliar(graph, dossie)
+        finally:
+            await graph.close()
+
+    return asyncio.run(rodar())
+
+
+def test_a_ata_pela_fila_grava_os_campos_no_documento_e_a_v11_nao_cobra_o_ano(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    ata = _primeiro(ATA)
+    _membro(driver, settings, dossie, cpf_sintetico("titular-da-ata"), None, ano=2026)
+    documento_id = _registrar(settings, driver, ata, dossie)  # o ano da ingestão é 2025
+    driver.execute_query(  # o que uma leitura antiga, do próprio Extrator, deixou
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-ATA', "
+        "n.tipo_extraido_por = 'extrator', n.cnpj_empresa = 'antigo', n.valor_aprovado = 1.0",
+        {"d": dossie},
+    )
+
+    assert _processar(settings) == _resumo(reservados=1, ok=1)
+    lido = _documento(driver, dossie)
+    g = ata.gabarito
+    assert {n: lido.get(n) for n in ata_lucros.Esquema.model_fields} == {
+        "cnpj_empresa": g["cnpj_empresa"],
+        "data_ata": g["data_ata"].isoformat(),  # type: ignore[union-attr]
+        "periodo_apuracao": g["periodo_apuracao"],
+        "valor_aprovado": float(g["valor_aprovado"]),  # type: ignore[arg-type]
+        "forma_pagamento": g["forma_pagamento"],
+    }
+    assert lido["extracao_campos"] == list(ata_lucros.Esquema.model_fields)
+    assert len(lido["extracao_paginas"]) == len(lido["extracao_trechos_sha256"]) == 5
+    assert (lido["tipo_extraido"], lido["tipo_extraido_por"]) == (ATA, "extrator")
+    assert _fatos(driver, dossie)["fatos"] == 0
+    assert _um(driver, "MATCH (n:Documento {teste_extrator: $d})-[r:EMITIDO_POR]->() "
+                       "RETURN count(r) AS n", {"d": dossie})["n"] == 0  # fmt: skip
+    assert _v11(settings, dossie) == []  # ata de 2025 num dossiê de 2026
+    driver.execute_query(  # e, se fosse um informe, a V11 cobraria
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_codigo = 'TD-INFORME-RENDIMENTOS-PJ'",
+        {"d": dossie},
+    )
+    assert [a.situacao for a in _v11(settings, dossie)] == ["divergente"]
+    driver.execute_query(
+        "MATCH (n:Documento {teste_extrator: $d}) REMOVE n.tipo_codigo", {"d": dossie}
+    )
+
+    assert _de_novo(settings, documento_id)["ok"] == 1  # a mesma leitura não muda nada
+    assert {**_documento(driver, dossie), "extraido_em": 0} == {**lido, "extraido_em": 0}
+
+
+def _trocar_texto(settings: Settings, documento_id: str, paginas: list[list[str]]) -> None:
+    """O documento com outro texto, como se o Extrator novo lesse outra coisa nele."""
+    postgres_sql(settings, "DELETE FROM documento_paginas WHERE documento_id = :i",
+                 {"i": documento_id})  # fmt: skip
+    for n, p in enumerate(paginas, start=1):
+        postgres_sql(settings, "INSERT INTO documento_paginas (documento_id, numero, texto) "
+                     "VALUES (:i, :n, :t)", {"i": documento_id, "n": n, "t": "\n".join(p)})  # fmt: skip
+
+
+def test_a_leitura_nova_apaga_o_campo_que_nao_le_mais(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    ata = _primeiro(ATA)
+    _membro(driver, settings, dossie, cpf_sintetico("titular-da-ata"), None)
+    documento_id = _registrar(settings, driver, ata, dossie)
+    assert _processar(settings)["ok"] == 1
+    paginas = [
+        [
+            "ATA DE REUNIÃO DE SÓCIOS",
+            "Data: 22/12/2025.",
+            "Assunto: distribuição de lucros de 2025.",
+        ]
+    ]
+    _trocar_texto(settings, documento_id, paginas)
+
+    assert _de_novo(settings, documento_id)["revisao"] == 1  # sem o CNPJ da empresa
+    lido = _documento(driver, dossie)
+    assert (lido["data_ata"], lido["periodo_apuracao"]) == ("2025-12-22", 2025)
+    assert lido["extracao_campos"] == ["data_ata", "periodo_apuracao"]
+    assert not {"cnpj_empresa", "valor_aprovado", "forma_pagamento"} & set(lido)
+
+    _trocar_texto(settings, documento_id, [["Texto sem layout conhecido"]])
+    assert _de_novo(settings, documento_id)["revisao"] == 1
+    lido = _documento(driver, dossie)
+    assert not {*ata_lucros.Esquema.model_fields, "extracao_campos", "tipo_extraido"} & set(lido)
+
+
+def test_a_ata_lida_por_outra_carga_nao_recebe_os_campos(
+    settings: Settings, driver: Driver, dossie: str
+) -> None:
+    _membro(driver, settings, dossie, cpf_sintetico("titular-da-ata"), None)
+    _registrar(settings, driver, _primeiro(ATA), dossie)
+    driver.execute_query(
+        "MATCH (n:Documento {teste_extrator: $d}) SET n.tipo_extraido = 'TD-DECLARACAO-ANTERIOR', "
+        "n.tipo_extraido_por = 'declaracao', n.data_ata = 'de outra carga'",
+        {"d": dossie},
+    )
+    assert _processar(settings) == _resumo(reservados=1, revisao=1)
+    lido = _documento(driver, dossie)
+    assert (lido["tipo_extraido"], lido["data_ata"]) == ("TD-DECLARACAO-ANTERIOR", "de outra carga")
+    assert not {"cnpj_empresa", "periodo_apuracao", "extracao_campos"} & set(lido)

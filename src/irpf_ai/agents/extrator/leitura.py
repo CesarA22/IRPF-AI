@@ -48,7 +48,7 @@ class Linha:
 
 
 def chave(texto: str) -> str:
-    base = unicodedata.normalize("NFKD", texto)
+    base = unicodedata.normalize("NFKD", texto).replace("\u2010", "-")  # o hífen do Word
     return "".join(c for c in base if not unicodedata.combining(c)).upper()
 
 

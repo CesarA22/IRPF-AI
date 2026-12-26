@@ -61,6 +61,14 @@ ARMADILHAS_FINANCEIRO = ("cnpj_dv", "cpf_dv", "total_saldos", "sem_total", "ano"
 ARMADILHAS_RECIBO = ("cpf_dv", "cnpj_dv", "data_fora", "sem_natureza", "vias_divergentes", "ocr")
 ARMADILHAS_FONTES = ("cpf_dv", "cnpj_dv", "total", "irrf_maior", "ano", "ocr")
 ARMADILHAS_RELACAO = ("cpf_dv", "total", "arrecadacao_fora", "ocr")
+ARMADILHAS_ATA = (
+    "cnpj_dv",
+    "cnpj_da_socia",
+    "datas_divergentes",
+    "periodo_fora",
+    "rejeitada",
+    "ocr",
+)
 BANCOS = ("Banco Aurora S.A. (sintético)", "Boreal Corretora de Valores S.A. (sintética)",
           "Banco Austral S.A. (sintético)")  # fmt: skip
 PRODUTOS = ("Conta corrente", "Poupança", "CDB", "LCI", "Fundo DI", "Tesouro Direto")
@@ -638,6 +646,113 @@ def relacao_darfs(
     )  # fmt: skip
 
 
+# ------------------------------------------------------------- ata de lucros (#222)
+
+MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
+         "outubro", "novembro", "dezembro")  # fmt: skip
+_ATE_VINTE = ("um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze",
+              "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove",
+              "vinte")  # fmt: skip
+
+
+def _numero_por_extenso(n: int) -> str:
+    """De 1 a 39: o dia do mês e o fim do ano (dois mil e ...)."""
+    if n <= 20:
+        return _ATE_VINTE[n - 1]
+    dezena = "vinte" if n < 30 else "trinta"
+    return f"{dezena} e {_ATE_VINTE[n % 10 - 1]}" if n % 10 else dezena
+
+
+def ata_lucros(rng: random.Random, i: int, ano: int, armadilha: str | None = None) -> DocSintetico:
+    """Ata de ``ano`` que aprova lucros já apurados, em texto corrido: as frases quebram entre as
+    linhas e, em duas páginas, no meio delas. Traz sempre o CNPJ de uma sócia, que não é o campo."""
+    variante = rng.randrange(3)
+    cnpj, socia = cnpj_sintetico(f"extrator-ata-{i}"), cnpj_sintetico(f"extrator-ata-socia-{i}")
+    impresso = _dv_errado(cnpj) if armadilha == "cnpj_dv" else cnpj
+    empresa = rng.choice(EMPRESAS)
+    quando = date(ano, rng.randint(4, 12), rng.randint(1, 28))
+    outra = quando + timedelta(days=1)
+    periodo = ano + 1 if armadilha == "periodo_fora" else ano - rng.randint(0, 1)
+    valor = _reais(rng, 20_000, 3_000_000)
+    reais = f"R$ {brl(valor, rng.choice(MILHARES))}"
+    aprovada = "rejeitada" if armadilha == "rejeitada" else "aprovada"
+    forma, pagamento = rng.choice([
+        ("parcela_unica", f"a pagar em parcela única em 30/05/{ano + 1}"),
+        ("parcelado", f"em {rng.randint(2, 6)} parcelas semestrais, a primeira em junho de {ano + 1}"),
+        (None, "na proporção das quotas de cada um"),
+    ])  # fmt: skip
+    extenso = f"{quando.day} de {MESES[quando.month - 1]} de {ano}"
+
+    def inscrita(texto: str) -> str:  # a armadilha tira o CNPJ da empresa e deixa o da sócia
+        return "" if armadilha == "cnpj_da_socia" else f"{texto} {_fmt_cnpj(impresso)}"
+
+    def realizada(titulo: str) -> str:
+        return f"{titulo} REALIZADA EM {d(outra)}" if armadilha == "datas_divergentes" else titulo
+
+    # com muitos sócios qualificados, a decisão fica bem depois do título
+    socios = "; ".join([
+        *(f"Sócio Sintético {i}-{n}, brasileiro, casado, empresário, inscrito no CPF sob o nº"
+          f" {_fmt_cpf(cpf_sintetico(f'extrator-ata-socio-{i}-{n}'))}, residente e domiciliado na Rua"
+          f" Exemplo, {n}00, Cidade Exemplo, CEP 01000-000" for n in range(1, rng.choice((1, 4, 8)))),
+        f"Sócio Sintético {i}, CPF {_fmt_cpf(cpf_sintetico(f'extrator-ata-socio-{i}'))}, e"
+        f" Holding Sintética Ltda., CNPJ {_fmt_cnpj(socia)}",
+    ])  # fmt: skip
+    if variante == 0:
+        paragrafos = [
+            empresa.upper(),
+            inscrita("NIRE 35.200.000.000 - CNPJ nº") or "NIRE 35.200.000.000",
+            realizada("ATA DE REUNIÃO DE SÓCIOS"),
+            f"Data, hora e local: {extenso}, às 10h, na sede social, Avenida Exemplo, 1500.",
+            f"Presença: a totalidade do capital social: {socios}.",
+            f"Ordem do dia: deliberar sobre a distribuição dos lucros acumulados até {periodo}.",
+            f"Deliberação: {aprovada} por unanimidade a distribuição de {reais} de lucros apurados"
+            f" nos exercícios de {periodo - 2} a {periodo}, {pagamento}.",
+            "Nada mais havendo a tratar, lavrou-se a presente ata, lida por todos.",
+            f"Cidade Exemplo, {extenso}.",
+        ]
+    elif variante == 1:
+        dia = (
+            "Ao primeiro dia" if quando.day == 1 else f"Aos {_numero_por_extenso(quando.day)} dias"
+        )
+        paragrafos = [
+            realizada("ATA DE REUNIÃO DE SÓCIOS PARA DISTRIBUIÇÃO DE LUCROS"),
+            f"{dia} do mês de {MESES[quando.month - 1]} do ano de dois mil e"
+            f" {_numero_por_extenso(ano - 2000)}, às dez horas, na sede da empresa {empresa}, situada na"
+            f" Avenida Exemplo, 1500, conjunto 12, CEP 01000-000{inscrita(', inscrita no CNPJ sob o nº')},"
+            f" reuniram-se os sócios, representando a totalidade do capital social: {socios}.",
+            f"Foi {aprovada}, sem ressalvas, a distribuição de lucros acumulados, conforme balanço"
+            f" levantado em 31/03/{periodo}, no valor total de {reais}, {pagamento}.",
+            "Nada mais havendo a tratar, foi encerrada a reunião e lavrada esta ata.",
+        ]
+    else:
+        titulo = "ATA DA ASSEMBLEIA GERAL EXTRAORDINÁRIA"
+        paragrafos = [
+            f"{empresa.upper()} | NIRE 35.300.000.000{inscrita(' | CNPJ/MF nº')}",
+            realizada(titulo)
+            if armadilha == "datas_divergentes"
+            else f"{titulo} DE {extenso.upper()}",
+            f"1. Data, hora e local: realizada no dia {d(quando)}, às 10 horas, na sede da companhia.",
+            f"2. Presença: acionistas com 100% do capital social: {socios}.",
+            f"3. Deliberações: {aprovada} a distribuição de dividendos no montante de {reais}, à conta"
+            f" de lucros apurados até 31/12/{periodo}, {pagamento}.",
+            "4. Encerramento: lavrada a ata em forma de sumário, assinada pelos presentes.",
+        ]
+    largura = rng.randint(60, 110)
+    linhas = [linha for p in paragrafos for linha in textwrap.wrap(p, largura)]
+    corte = rng.randint(3, len(linhas) - 1) if rng.random() < 0.5 else len(linhas)
+    gabarito: dict[str, str | int | Decimal | date] = {
+        "cnpj_empresa": impresso, "data_ata": quando, "periodo_apuracao": periodo,
+        "valor_aprovado": valor, **({"forma_pagamento": forma} if forma else {}),
+    }  # fmt: skip
+    return DocSintetico(
+        nome=f"ata-lucros-{i:03d}", tipo="TD-ATA-APROVACAO-LUCROS",
+        paginas=[p for p in (linhas[:corte], linhas[corte:]) if p], gabarito=gabarito,
+        esperado="revisao" if armadilha else "ok", armadilha=armadilha, ano_calendario=ano,
+        confianca_ocr=0.8 if armadilha == "ocr" else None,
+        secoes=None,  # o Classificador já tem cenários próprios de ata (evals/classificador)
+    )  # fmt: skip
+
+
 def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetico]:
     """``n_por_tipo`` documentos limpos de cada tipo e uma armadilha de cada espécie."""
     rng = random.Random(semente)  # noqa: S311  (dado sintético reprodutível, não criptografia)
@@ -654,4 +769,7 @@ def lote(n_por_tipo: int, semente: int = 7, ano: int = 2025) -> list[DocSintetic
     docs += [relacao_darfs(rng, i, ano) for i in range(n_por_tipo)]
     docs += [relatorio_fontes(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_FONTES)]
     docs += [relacao_darfs(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_RELACAO)]
+    # no fim: um tipo novo não muda o sorteio dos outros
+    docs += [ata_lucros(rng, i, ano) for i in range(n_por_tipo)]
+    docs += [ata_lucros(rng, 900 + k, ano, a) for k, a in enumerate(ARMADILHAS_ATA)]
     return docs
