@@ -8,14 +8,13 @@ import { tituloLegivel } from "@/lib/chat/cpf";
 import type { AvisoDeSaida as DaSaida } from "@/lib/chat/saidas";
 import { useAvisosDeSaida, useSaidas } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
+import { TOQUE_DUPLO_MS } from "@/lib/toque-duplo";
 import { useAnunciar } from "./anuncios";
 import { focarNaLista } from "./linhas";
 import { useMira } from "./mira";
 
 /** Quanto o aviso fica na tela sem ninguém nele. */
 const NA_TELA_MS = 5_000;
-/** Mais que o intervalo entre os dois toques de um toque duplo. */
-const TOQUE_DUPLO_MS = 500;
 
 /** Cada um cabe em uma linha, até na gaveta da tela de 320 px: o aviso não muda de altura com a fase. */
 const TEXTO: Record<DaSaida["fase"], string> = {

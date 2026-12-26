@@ -3,6 +3,7 @@
 import { DropdownMenu } from "radix-ui";
 import { useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
+import { guardarOLugar } from "@/lib/toque-duplo";
 
 export interface AcaoDoMenu {
   rotulo: string;
@@ -69,6 +70,8 @@ function moverOFoco(evento: KeyboardEvent<HTMLElement>) {
 /** Menu de ações. Fechado com Esc, o foco volta ao botão que o abriu. */
 export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonly AcaoDoMenu[] }) {
   const escolhida = useRef<AcaoDoMenu | null>(null);
+  /** O ponteiro acabou de soltar em um item: o clique que vem é dele, e não do teclado. */
+  const comPonteiro = useRef(false);
   return (
     // Sem modal: ele esconderia do leitor de tela a página inteira, com o que nela recebe foco.
     <DropdownMenu.Root modal={false}>
@@ -91,6 +94,14 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
           {acoes.map((acao) => (
             <DropdownMenu.Item
               key={acao.rotulo}
+              // Quem arrasta desde o botão e solta no item também escolhe, e esse clique é igual ao do teclado.
+              onPointerUp={({ button }) => {
+                comPonteiro.current = button === 0;
+              }}
+              onClick={({ currentTarget, timeStamp }) => {
+                if (comPonteiro.current) guardarOLugar(currentTarget, timeStamp);
+                comPonteiro.current = false;
+              }}
               onSelect={() => {
                 escolhida.current = acao;
               }}
