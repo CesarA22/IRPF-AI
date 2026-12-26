@@ -9,6 +9,7 @@ import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
 import type { ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
+import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -401,12 +402,32 @@ describe("renomear a conversa na lista", () => {
     expect(ouvidos).toEqual([FALHOU]);
   });
 
-  it("o pseudônimo de um CPF aparece no campo como na lista", async () => {
-    const itens = [{ ...conversasDeExemplo(AGORA)[0]!, titulo: `Dossiê <cpf:${"ab12".repeat(16)}>` }];
-    servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
-    await abrirCampo("Dossiê [CPF]");
-    expect(campo()).toHaveValue("Dossiê [CPF]");
-  });
+  it.each(COM_CPF)(
+    "o CPF %s aparece no campo como na lista, e sem mudança nada é gravado",
+    async (_, titulo) => {
+      const itens = [{ ...conversasDeExemplo(AGORA)[0]!, titulo }];
+      servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
+      const pedidos = anotarPedidos();
+      await abrirCampo(NOME_LEGIVEL);
+      expect(campo()).toHaveValue(NOME_LEGIVEL);
+      await userEvent.keyboard("{End} de 2026{Backspace>8/}{Enter}");
+      expect(await linkDe(NOME_LEGIVEL)).toHaveFocus();
+      expect(pedidos).toEqual([]);
+    },
+  );
+
+  it.each(COM_CPF)(
+    "o nome com um CPF %s que chega com o campo aberto, escrito como se lê, não é gravado",
+    async (_, titulo) => {
+      const pedidos = anotarPedidos();
+      const { queryClient } = await abrirCampo();
+      relida(queryClient, (conversas) => conversas.map((c) => (c.id === ID_DEMO ? { ...c, titulo } : c)));
+      await userEvent.paste(NOME_LEGIVEL);
+      await userEvent.keyboard("{Enter}");
+      expect(await linkDe(NOME_LEGIVEL)).toHaveFocus();
+      expect(pedidos).toEqual([]);
+    },
+  );
 
   it("Esc desiste, sem pedido, e o foco volta à conversa", async () => {
     const pedidos = anotarPedidos();

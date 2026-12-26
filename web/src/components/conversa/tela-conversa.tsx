@@ -13,7 +13,7 @@ import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { conferirComALista, reler } from "@/lib/chat/cache";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { useChegada, useConversador, useExcluidas, useTurnoDaConversa } from "@/lib/chat/provedor";
 import {
   comDeixadas,
@@ -220,7 +220,7 @@ export function TelaConversa({ id, inicial }: Props) {
     );
   }
 
-  const titulo = textoLegivel(conversa.data.titulo);
+  const titulo = tituloLegivel(conversa.data.titulo);
   const respostas = mensagens.filter((m): m is MensagemAssistente => m.papel === "assistant");
   const comFontes = respostas.filter((m) => m.citacoes.length > 0);
   const ultimaComFontes = comFontes.at(-1);

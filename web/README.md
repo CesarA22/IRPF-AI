@@ -189,6 +189,11 @@ e2e/                   Playwright: fluxos e capturas
     dois tokens aparecem como `[CPF]` (`textoLegivel`), e por isso nada muda quando a versão da API
     chega. A troca é só para mostrar: o cache guarda o texto como veio.
 
+    O nome da conversa tem uma barreira a mais (`tituloLegivel`): a API o guarda sem CPF, e, se um chegar em
+    claro, ele também aparece como `[CPF]`, na lista, no cabeçalho, na confirmação, no aviso e no que o
+    leitor de tela ouve. A busca lê o nome como a API lê: normalizado inteiro, em que a letra e o acento
+    solto viram um caractere só, e com os mesmos separadores. Só o CPF muda: "1º" e "m²" ficam como vieram.
+
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
     mais, pedido inválido). O `turno_divergente` pede um `turno_id` novo; o `turno_em_andamento`
@@ -311,10 +316,26 @@ e2e/                   Playwright: fluxos e capturas
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
       página a caminho não as traz de volta. O aviso fica 5 s na tela; a API desfaz por 30 s, e é o menor
-      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista. Outra exclusão toma o
-      lugar do aviso. O fim do desfazer da anterior é dito como dela, e não tira do aviso quem está nele.
+      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista.
       Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
+    - **Quem volta com o foco termina inteiro à vista** (`mostrarOFoco`, em `linhas.ts`). A linha cresce do
+      zero, e no fim a lista rola até onde o link dela vai ficar, e não até onde ele está: o grupo pode ainda
+      estar deslizando, e com ele parado o link passaria da borda. A conta usa `offsetTop`, que o deslize
+      não muda.
+    - **Cada conversa que sai tem o seu aviso**, com o nome dela. O que acontece com uma não mexe no aviso
+      das outras, nem em quem está nele. Com a pessoa em um deles, nenhum some.
+    - **Nenhum aviso muda de lugar enquanto está na tela** (`lugaresDe`, em `aviso-de-saida.tsx`). Se os de
+      cima descessem quando um de baixo sai, o clique de quem ia desfazer uma conversa cairia em outra. O
+      lugar de quem sai fica vazio, e quem entra depois o ocupa; com a pessoa ali, quem entra vai para
+      cima. A altura do aviso também é a mesma em todas as fases dele.
+    - **Os avisos juntos ocupam no máximo metade do espaço que dividem com a lista**, e daí em diante rolam,
+      até o que acabou de entrar. Na tela mais baixa cabe sempre um inteiro. Sem a pessoa ali e sem nenhum
+      inteiro à vista, a pilha rola até o mais perto.
+    - **O clique vale no aviso em que a pessoa deixou o mouse** (`useMira`, em `mira.ts`). Ao excluir pelo
+      teclado, o foco vai para o aviso novo e a pilha rola até ele: outro aviso pode ficar debaixo do mouse
+      parado, e o clique ali não faz nada até o mouse se mover. O teclado e o toque valem sempre, e a roda
+      escolhe o que ela traz.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a

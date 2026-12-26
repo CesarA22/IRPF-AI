@@ -138,9 +138,9 @@ describe("ProvedorDoChat", () => {
     );
     const { result, unmount } = montar(useSaidas);
     const saidas = result.current;
-    await saidas.excluir(ID_DEMO);
-    expect(await saidas.desfazer()).toBe("naoVoltou");
-    saidas.fechar();
+    await saidas.excluir({ id: ID_DEMO, titulo: "Tipos de ativo" });
+    expect(await saidas.desfazer(ID_DEMO)).toBe("naoVoltou");
+    saidas.fechar(ID_DEMO);
     await vi.waitFor(() => expect(lida).toHaveBeenCalledTimes(2));
     unmount();
     await vi.advanceTimersByTimeAsync(90_000);

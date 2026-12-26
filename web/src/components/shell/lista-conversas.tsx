@@ -8,7 +8,7 @@ import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { chaves, useConversas, useMaisAntigas } from "@/lib/api/conversas";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { useConversasEmEdicao, useExcluidas } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
@@ -16,7 +16,7 @@ import { useHoje } from "@/lib/hooks/use-hoje";
 import { transicao } from "@/lib/motion";
 import { useAnunciar } from "./anuncios";
 import { ItemConversa } from "./item-conversa";
-import { acompanharOFoco } from "./linhas";
+import { acompanharOFoco, mostrarOFoco } from "./linhas";
 
 const FALHOU = "Não foi possível carregar as mais antigas.";
 
@@ -38,14 +38,17 @@ export function ListaCarregando() {
 /** As conversas de uma data. Entra e sai da lista como elas. */
 function Grupo({ grupo, children }: { grupo: GrupoDeData; children: ReactNode }) {
   const naLista = useIsPresent();
+  const elemento = useRef<HTMLElement>(null);
   return (
     <m.section
+      ref={elemento}
       layout="position"
       inert={!naLista}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
       transition={transicao.layout}
+      onAnimationComplete={() => mostrarOFoco(elemento.current)}
       aria-labelledby={`grupo-${grupo}`}
       className="relative overflow-hidden"
     >
@@ -114,7 +117,7 @@ export function ListaConversas({ filtro, aoNavegar, aoExcluir }: Props) {
     .filter(({ id }) => !excluidas.has(id))
     .filter(
       ({ id, titulo }) =>
-        textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.editadas.includes(id),
+        tituloLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.editadas.includes(id),
     );
 
   if (itens.length === 0) {

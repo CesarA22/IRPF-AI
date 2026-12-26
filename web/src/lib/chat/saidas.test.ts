@@ -31,6 +31,9 @@ type Resposta = () => Response | Promise<Response>;
 const responderAoDesfazer = (aoDesfazer: Resposta, aoLer: Resposta) =>
   servidor.use(http.post("*/v1/conversas/:id/restaurar", aoDesfazer), http.get("*/v1/conversas/:id", aoLer));
 const naoAchou = () => erro(404);
+const DEMO = { id: ID_DEMO, titulo: "Tipos de ativo por contribuinte" };
+const OUTRA = { id: ID_ERRO, titulo: "Cálculo do imposto devido" };
+const avisoDa = (saidas: Saidas, id: string) => saidas.avisos().find(({ conversaId }) => conversaId === id);
 const voltou = () => HttpResponse.json(conversaDeExemplo(ID_DEMO, AGORA));
 
 /** Com o relógio falso, para o prazo da API e para a espera entre uma conferência e outra. */
@@ -45,7 +48,7 @@ describe("Saidas", () => {
     let pedidos = 0;
     servidor.events.on("request:start", ({ request }) => void (request.method === "DELETE" && pedidos++));
     const { saidas } = novas();
-    const desfechos = [saidas.excluir(ID_DEMO), saidas.excluir(ID_DEMO), saidas.excluir(ID_ERRO)];
+    const desfechos = [saidas.excluir(DEMO), saidas.excluir(DEMO), saidas.excluir(OUTRA)];
     expect(await Promise.all(desfechos)).toEqual(["feita", "nada", "feita"]);
     expect(pedidos).toBe(2);
     expect([...saidas.excluidas()].sort()).toEqual([ID_DEMO, ID_ERRO].sort());
@@ -55,7 +58,7 @@ describe("Saidas", () => {
     servidor.use(http.delete("*/v1/conversas/:id", () => erro(502, "api_indisponivel")));
     const { saidas, queryClient, pediuReleitura } = novas();
     queryClient.setQueryData(chaves.conversa(ID_DEMO), {});
-    expect(await saidas.excluir(ID_DEMO)).toBe("naoSaiu");
+    expect(await saidas.excluir(DEMO)).toBe("naoSaiu");
     expect(pediuReleitura()).toBe(true);
     expect(queryClient.getQueryState(chaves.conversa(ID_DEMO))?.isInvalidated).toBe(true);
   });
@@ -69,8 +72,8 @@ describe("Saidas", () => {
     );
     const { saidas } = novas();
     const antes = Date.now();
-    await saidas.excluir(ID_DEMO);
-    const { ate } = saidas.aviso()!;
+    await saidas.excluir(DEMO);
+    const { ate } = avisoDa(saidas, ID_DEMO)!;
     expect(ate).toBeGreaterThanOrEqual(antes + 12_000);
     expect(ate).toBeLessThanOrEqual(Date.now() + 12_000);
   });
@@ -83,37 +86,53 @@ describe("Saidas", () => {
       http.delete("*/v1/conversas/:id", () => (chegou(), new Promise<never>(() => {})), { once: true }),
     );
     const { saidas, pediuReleitura } = novas();
-    const desfecho = saidas.excluir(ID_DEMO);
+    const desfecho = saidas.excluir(DEMO);
     expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
     await vi.waitFor(() => expect(chegou).toHaveBeenCalled());
     prazo.abort(new DOMException("Passou do prazo.", "TimeoutError"));
     expect(await desfecho).toBe("naoSaiu");
     expect(saidas.excluidas().size).toBe(0);
-    expect(saidas.aviso()).toBeNull();
+    expect(saidas.avisos()).toEqual([]);
     expect(pediuReleitura()).toBe(true);
     timeout.mockRestore();
-    expect(await saidas.excluir(ID_DEMO)).toBe("feita");
+    expect(await saidas.excluir(DEMO)).toBe("feita");
   });
 
-  it("só acaba quando o aviso sai: por fechar, ou por outra exclusão tomar o lugar dele", async () => {
-    const { saidas, aoAcabar } = novas();
-    await saidas.excluir(ID_DEMO);
+  it("cada uma tem o seu aviso, a mais nova na frente, e só acaba quando o dela fecha", async () => {
+    const { saidas, aoAcabar, pediuReleitura } = novas();
+    await saidas.excluir(DEMO);
+    await saidas.excluir(OUTRA);
+    expect(saidas.avisos()).toMatchObject([
+      { conversaId: ID_ERRO, titulo: OUTRA.titulo, fase: "feita" },
+      { conversaId: ID_DEMO, titulo: DEMO.titulo, fase: "feita" },
+    ]);
     expect(aoAcabar).not.toHaveBeenCalled();
-    await saidas.excluir(ID_ERRO);
+    expect(pediuReleitura()).toBe(false);
+    saidas.fechar(ID_DEMO);
     expect(aoAcabar).toHaveBeenCalledExactlyOnceWith(ID_DEMO);
-    saidas.fechar();
+    expect(pediuReleitura()).toBe(true);
+    expect(saidas.avisos()).toMatchObject([{ conversaId: ID_ERRO }]);
+    saidas.fechar(ID_ERRO);
     expect(aoAcabar).toHaveBeenCalledTimes(2);
     expect(aoAcabar).toHaveBeenLastCalledWith(ID_ERRO);
-    saidas.fechar();
-    expect(aoAcabar).toHaveBeenCalledTimes(2);
+    expect(saidas.avisos()).toEqual([]);
+  });
+
+  it("fechar o aviso que já saiu não relê a lista de novo", async () => {
+    const { saidas, queryClient, pediuReleitura } = novas();
+    await saidas.excluir(DEMO);
+    saidas.fechar(ID_DEMO);
+    queryClient.setQueryData(chaves.lista(false), { pages: [], pageParams: [] });
+    saidas.fechar(ID_DEMO);
+    expect(pediuReleitura()).toBe(false);
   });
 
   it("a que voltou não acaba, nem quando o prazo da exclusão passa", async () => {
     const passar = comRelogio();
     const { saidas, aoAcabar } = novas();
-    await saidas.excluir(ID_DEMO);
-    expect(await saidas.desfazer()).toBe("voltou");
-    saidas.fechar();
+    await saidas.excluir(DEMO);
+    expect(await saidas.desfazer(ID_DEMO)).toBe("voltou");
+    saidas.fechar(ID_DEMO);
     await passar(31_000);
     expect(saidas.excluidas().size).toBe(0);
     expect(aoAcabar).not.toHaveBeenCalled();
@@ -124,14 +143,13 @@ describe("Saidas", () => {
     async function emDuvida() {
       const passar = comRelogio();
       const nova = novas();
-      await nova.saidas.excluir(ID_DEMO);
+      await nova.saidas.excluir(DEMO);
       responderAoDesfazer(HttpResponse.error, HttpResponse.error);
-      expect(await nova.saidas.desfazer()).toBe("naoVoltou");
+      expect(await nova.saidas.desfazer(ID_DEMO)).toBe("naoVoltou");
       return { ...nova, passar };
     }
     const largar: [string, (saidas: Saidas, passar: (ms: number) => Promise<unknown>) => unknown][] = [
-      ["o aviso fecha", (saidas) => saidas.fechar()],
-      ["outra exclusão toma o lugar do aviso", (saidas) => saidas.excluir(ID_ERRO)],
+      ["o aviso fecha", (saidas) => saidas.fechar(ID_DEMO)],
       ["o prazo passa com o aviso ainda na tela", (_, passar) => passar(31_000)],
     ];
 
@@ -146,7 +164,7 @@ describe("Saidas", () => {
         servidor.use(http.get("*/v1/conversas/:id", voltou));
         await passar(31_000);
         expect(saidas.excluidas().has(ID_DEMO)).toBe(false);
-        expect(saidas.aviso()?.conversaId).not.toBe(ID_DEMO);
+        expect(saidas.avisos()).toEqual([]);
         await passar(60_000);
         expect(aoAcabar).not.toHaveBeenCalledWith(ID_DEMO);
       },
@@ -157,7 +175,7 @@ describe("Saidas", () => {
       servidor.use(http.get("*/v1/conversas/:id", naoAchou));
       await sai(saidas, passar);
       await passar(60_000);
-      saidas.fechar();
+      saidas.fechar(ID_DEMO);
       await passar(60_000);
       expect(saidas.excluidas().has(ID_DEMO)).toBe(true);
       expect(aoAcabar.mock.calls.filter(([id]) => id === ID_DEMO)).toHaveLength(1);
@@ -166,7 +184,7 @@ describe("Saidas", () => {
     it("a sessão que vence no meio encerra a conferência, e o app fica sabendo", async () => {
       const { saidas, aoAcabar, passar, naConsulta } = await emDuvida();
       servidor.use(http.get("*/v1/conversas/:id", () => erro(401, "sessao_necessaria")));
-      saidas.fechar();
+      saidas.fechar(ID_DEMO);
       await passar(60_000);
       expect(naConsulta).toHaveBeenCalledOnce();
       expect(naConsulta.mock.calls[0]![0]).toMatchObject({ status: 401, codigo: "sessao_necessaria" });
@@ -177,7 +195,7 @@ describe("Saidas", () => {
       const { saidas, passar } = await emDuvida();
       const lidas = vi.fn();
       servidor.use(http.get("*/v1/conversas/:id", () => (lidas(), HttpResponse.error())));
-      saidas.fechar();
+      saidas.fechar(ID_DEMO);
       let vezes = 1;
       await vi.waitFor(() => expect(lidas).toHaveBeenCalledTimes(vezes));
       for (const segundos of [1, 2, 4, 8, 16, 30, 30, 30]) {
@@ -200,10 +218,10 @@ describe("Saidas", () => {
       );
       await passar(31_000);
       await vi.waitFor(() => expect(lida).toHaveBeenCalled());
-      const desfecho = saidas.desfazer();
+      const desfecho = saidas.desfazer(ID_DEMO);
       leitura.resolve(naoAchou());
       await passar(100);
-      expect(saidas.aviso()?.fase).toBe("desfazendo");
+      expect(avisoDa(saidas, ID_DEMO)?.fase).toBe("desfazendo");
       expect(aoAcabar).not.toHaveBeenCalled();
       pedido.resolve(voltou());
       expect(await desfecho).toBe("voltou");
@@ -217,25 +235,25 @@ describe("Saidas", () => {
     it("quando ele passa, a conversa acaba, uma vez só; o aviso é de quem o mostra", async () => {
       const passar = comRelogio();
       const { saidas, aoAcabar } = novas();
-      await saidas.excluir(ID_DEMO);
+      await saidas.excluir(DEMO);
       await passar(29_000);
       expect(aoAcabar).not.toHaveBeenCalled();
       await passar(1_500);
       expect(aoAcabar).toHaveBeenCalledExactlyOnceWith(ID_DEMO);
-      expect(saidas.aviso()?.fase).toBe("feita");
-      saidas.fechar();
+      expect(avisoDa(saidas, ID_DEMO)?.fase).toBe("feita");
+      saidas.fechar(ID_DEMO);
       expect(aoAcabar).toHaveBeenCalledOnce();
     });
 
     it("quem ainda está no aviso depois do prazo ouve que é tarde, sem outro pedido", async () => {
       const passar = comRelogio();
       const { saidas, aoAcabar } = novas();
-      await saidas.excluir(ID_DEMO);
+      await saidas.excluir(DEMO);
       await passar(30_500);
       const pedido = vi.fn();
       servidor.use(http.post("*/v1/conversas/:id/restaurar", () => (pedido(), undefined)));
-      expect(await saidas.desfazer()).toBe("tarde");
-      expect(saidas.aviso()?.fase).toBe("tarde");
+      expect(await saidas.desfazer(ID_DEMO)).toBe("tarde");
+      expect(avisoDa(saidas, ID_DEMO)?.fase).toBe("tarde");
       expect(pedido).not.toHaveBeenCalled();
       expect(aoAcabar).toHaveBeenCalledOnce();
     });
@@ -243,10 +261,10 @@ describe("Saidas", () => {
     it("excluída, devolvida e excluída de novo: o prazo que vale é o da segunda vez", async () => {
       const passar = comRelogio();
       const { saidas, aoAcabar } = novas();
-      await saidas.excluir(ID_DEMO);
-      await saidas.desfazer();
+      await saidas.excluir(DEMO);
+      await saidas.desfazer(ID_DEMO);
       await passar(20_000);
-      await saidas.excluir(ID_DEMO);
+      await saidas.excluir(DEMO);
       await passar(29_000);
       expect(aoAcabar).not.toHaveBeenCalled();
       await passar(1_500);
@@ -259,7 +277,7 @@ describe("Saidas", () => {
     ])("ele passa com o desfazer no ar: a resposta decide, e ela %s", async (_, api, acaba) => {
       const passar = comRelogio();
       const { saidas, aoAcabar } = novas();
-      await saidas.excluir(ID_DEMO);
+      await saidas.excluir(DEMO);
       let soltar = () => {};
       const solto = new Promise<void>((resolver) => (soltar = resolver));
       servidor.use(
@@ -267,7 +285,7 @@ describe("Saidas", () => {
         http.get("*/v1/conversas/:id", api),
       );
       await passar(25_000);
-      const desfecho = saidas.desfazer();
+      const desfecho = saidas.desfazer(ID_DEMO);
       await passar(8_000);
       expect(aoAcabar).not.toHaveBeenCalled();
       soltar();
@@ -280,11 +298,12 @@ describe("Saidas", () => {
     it("quem sai do app para os relógios e a conferência", async () => {
       const passar = comRelogio();
       const { saidas, aoAcabar } = novas();
-      await saidas.excluir(ID_ERRO);
+      await saidas.excluir(OUTRA);
       const lidas = vi.fn();
       responderAoDesfazer(HttpResponse.error, () => (lidas(), HttpResponse.error()));
-      await saidas.desfazer();
-      await saidas.excluir(ID_DEMO);
+      await saidas.desfazer(ID_ERRO);
+      saidas.fechar(ID_ERRO);
+      await saidas.excluir(DEMO);
       await vi.waitFor(() => expect(lidas).toHaveBeenCalledTimes(2));
       saidas.encerrar();
       await passar(90_000);
@@ -295,18 +314,18 @@ describe("Saidas", () => {
 
   it("com o desfazer no ar, não fecha nem desfaz de novo; depois do prazo, só fecha", async () => {
     const { saidas, aoAcabar } = novas();
-    expect(await saidas.desfazer()).toBe("nada");
-    await saidas.excluir(ID_DEMO);
+    expect(await saidas.desfazer(ID_DEMO)).toBe("nada");
+    await saidas.excluir(DEMO);
     responderAoDesfazer(naoAchou, naoAchou);
-    const desfecho = saidas.desfazer();
-    saidas.fechar();
-    expect(saidas.aviso()?.fase).toBe("desfazendo");
-    expect(await saidas.desfazer()).toBe("nada");
+    const desfecho = saidas.desfazer(ID_DEMO);
+    saidas.fechar(ID_DEMO);
+    expect(avisoDa(saidas, ID_DEMO)?.fase).toBe("desfazendo");
+    expect(await saidas.desfazer(ID_DEMO)).toBe("nada");
     expect(aoAcabar).not.toHaveBeenCalled();
     expect(await desfecho).toBe("tarde");
-    expect(await saidas.desfazer()).toBe("nada");
-    saidas.fechar();
-    expect(saidas.aviso()).toBeNull();
+    expect(await saidas.desfazer(ID_DEMO)).toBe("tarde");
+    saidas.fechar(ID_DEMO);
+    expect(saidas.avisos()).toEqual([]);
     expect(saidas.excluidas().has(ID_DEMO)).toBe(true);
     expect(aoAcabar).toHaveBeenCalledExactlyOnceWith(ID_DEMO);
   });
@@ -316,16 +335,16 @@ describe("Saidas", () => {
     ["a API não a achou e a leitura se perdeu", naoAchou, HttpResponse.error],
   ])("só é tarde quando a API diz as duas coisas: %s", async (_, aoDesfazer, aoLer) => {
     const { saidas } = novas();
-    await saidas.excluir(ID_DEMO);
+    await saidas.excluir(DEMO);
     responderAoDesfazer(aoDesfazer, aoLer);
-    expect(await saidas.desfazer()).toBe("naoVoltou");
+    expect(await saidas.desfazer(ID_DEMO)).toBe("naoVoltou");
   });
 
   it("a que voltou é relida, e a lista também", async () => {
     const { saidas, queryClient, pediuReleitura } = novas();
-    await saidas.excluir(ID_DEMO);
+    await saidas.excluir(DEMO);
     queryClient.setQueryData(chaves.conversa(ID_DEMO), {});
-    expect(await saidas.desfazer()).toBe("voltou");
+    expect(await saidas.desfazer(ID_DEMO)).toBe("voltou");
     expect(pediuReleitura()).toBe(true);
     expect(queryClient.getQueryState(chaves.conversa(ID_DEMO))?.isInvalidated).toBe(true);
   });
@@ -336,16 +355,16 @@ describe("Saidas", () => {
     ["ao conferir se ela voltou", () => erro(503, "api_indisponivel"), semSessao],
   ])("a sessão que venceu %s leva ao login", async (_, aoDesfazer, aoLer) => {
     const { saidas } = novas();
-    await saidas.excluir(ID_DEMO);
+    await saidas.excluir(DEMO);
     responderAoDesfazer(aoDesfazer, aoLer);
-    expect(await saidas.desfazer()).toBe("nada");
+    expect(await saidas.desfazer(ID_DEMO)).toBe("nada");
     expect(irParaLogin).toHaveBeenCalledOnce();
   });
 
   describe("o desfazer esgota os 15 s sem resposta", () => {
     async function desfazerSemResposta(aoLer: Resposta) {
       const { saidas } = novas();
-      await saidas.excluir(ID_DEMO);
+      await saidas.excluir(DEMO);
       const prazos: AbortController[] = [];
       const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
         expect(ms).toBe(15_000);
@@ -358,7 +377,7 @@ describe("Saidas", () => {
         http.post("*/v1/conversas/:id/restaurar", semResposta, { once: true }),
         http.get("*/v1/conversas/:id", () => (chegou(), aoLer())),
       );
-      const desfecho = saidas.desfazer();
+      const desfecho = saidas.desfazer(ID_DEMO);
       const esgotar = (vez: number) => prazos[vez]!.abort(new DOMException("Passou.", "TimeoutError"));
       await vi.waitFor(() => expect(chegou).toHaveBeenCalledTimes(1));
       esgotar(0);
@@ -373,7 +392,7 @@ describe("Saidas", () => {
     it("e ela não voltou: dá para tentar de novo", async () => {
       const { saidas, desfecho } = await desfazerSemResposta(naoAchou);
       expect(await desfecho).toBe("naoVoltou");
-      expect(await saidas.desfazer()).toBe("voltou");
+      expect(await saidas.desfazer(ID_DEMO)).toBe("voltou");
     });
 
     it("e a leitura também: ela tem os 15 s dela", async () => {
@@ -384,12 +403,13 @@ describe("Saidas", () => {
   });
 
   it.each([
-    ["voltou", () => undefined, { escondida: false, acabou: false }],
-    ["pode ter voltado", () => HttpResponse.error(), { escondida: true, acabou: false }],
-    ["não volta mais", naoAchou, { escondida: true, acabou: true }],
-  ])("outra exclusão no meio do desfazer: a primeira %s", async (_, api, esperado) => {
+    ["voltou", () => undefined, { fase: undefined, acabou: false }],
+    ["pode ter voltado", () => HttpResponse.error(), { fase: "naoVoltou", acabou: false }],
+    ["não volta mais", naoAchou, { fase: "tarde", acabou: true }],
+  ])("outra exclusão no meio do desfazer: a primeira %s, e o aviso da outra não muda", async (...caso) => {
+    const [, api, esperado] = caso;
     const { saidas, aoAcabar } = novas();
-    await saidas.excluir(ID_DEMO);
+    await saidas.excluir(DEMO);
     let soltar = () => {};
     const solto = new Promise<void>((resolver) => (soltar = resolver));
     // Sem resposta daqui, vale a do handler padrão: a conversa volta.
@@ -397,24 +417,26 @@ describe("Saidas", () => {
       http.post("*/v1/conversas/:id/restaurar", async () => (await solto, api())),
       http.get("*/v1/conversas/:id", api),
     );
-    const desfecho = saidas.desfazer();
-    await saidas.excluir(ID_ERRO);
+    const desfecho = saidas.desfazer(ID_DEMO);
+    await saidas.excluir(OUTRA);
+    const daOutra = avisoDa(saidas, ID_ERRO);
     expect(aoAcabar).not.toHaveBeenCalled();
     soltar();
     await desfecho;
-    expect(saidas.excluidas().has(ID_DEMO)).toBe(esperado.escondida);
+    expect(avisoDa(saidas, ID_DEMO)?.fase).toBe(esperado.fase);
+    expect(saidas.excluidas().has(ID_DEMO)).toBe(esperado.fase !== undefined);
     expect(aoAcabar.mock.calls).toEqual(esperado.acabou ? [[ID_DEMO]] : []);
-    expect(saidas.aviso()).toMatchObject({ conversaId: ID_ERRO, fase: "feita" });
+    expect(avisoDa(saidas, ID_ERRO)).toBe(daOutra);
   });
 
   it("quem para de assinar não é mais avisado", async () => {
     const { saidas } = novas();
     const avisos = vi.fn();
     const parar = saidas.assinar(avisos);
-    await saidas.excluir(ID_DEMO);
+    await saidas.excluir(DEMO);
     expect(avisos).toHaveBeenCalledOnce();
     parar();
-    saidas.fechar();
+    saidas.fechar(ID_DEMO);
     expect(avisos).toHaveBeenCalledOnce();
   });
 });

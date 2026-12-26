@@ -140,10 +140,12 @@ export function useExcluidas(): ReadonlySet<string> {
   return useSyncExternalStore(saidas.assinar, saidas.excluidas, () => NENHUMA_EXCLUIDA);
 }
 
-/** A última exclusão, enquanto há o que dizer dela. */
-export function useAvisoDeSaida(): AvisoDeSaida | null {
+const NENHUM_AVISO: readonly AvisoDeSaida[] = [];
+
+/** As conversas que acabaram de sair da lista, da mais nova para a mais antiga. */
+export function useAvisosDeSaida(): readonly AvisoDeSaida[] {
   const saidas = useSaidas();
-  return useSyncExternalStore(saidas.assinar, saidas.aviso, () => null);
+  return useSyncExternalStore(saidas.assinar, saidas.avisos, () => NENHUM_AVISO);
 }
 
 /** Enviar, parar, tentar de novo e descartar. */

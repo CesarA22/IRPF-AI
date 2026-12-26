@@ -8,10 +8,11 @@ import { flushSync } from "react-dom";
 import { IconeExcluir, IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
 import { Menu } from "@/components/ui/menu";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { useEdicaoDa, useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { transicao } from "@/lib/motion";
+import { mostrarOFoco } from "./linhas";
 import { Renomear } from "./renomear";
 
 interface Props {
@@ -26,11 +27,12 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
   const naLista = useIsPresent();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
+  const linha = useRef<HTMLLIElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
   const campo = useRef<HTMLInputElement>(null);
   const focoNaEdicao = useRef(false);
   const provisorio = conversa.titulo_origem === "provisorio";
-  const titulo = textoLegivel(conversa.titulo);
+  const titulo = tituloLegivel(conversa.titulo);
   const caminho = `/conversas/${conversa.id}` as const;
 
   // A edição saiu da tela com o foco nela: ele volta para a conversa. O navegador não avisa quando o
@@ -51,6 +53,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
 
   return (
     <m.li
+      ref={linha}
       data-conversa={conversa.id}
       layout="position"
       // Quem está saindo da lista ainda aparece por um instante, e já não responde.
@@ -59,6 +62,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
       transition={transicao.layout}
+      onAnimationComplete={() => mostrarOFoco(linha.current)}
       className="group/linha relative overflow-hidden"
     >
       {edicao ? (

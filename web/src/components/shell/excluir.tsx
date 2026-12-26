@@ -4,7 +4,7 @@ import { AlertDialog } from "radix-ui";
 import { useId, useRef, useState } from "react";
 import { Botao } from "@/components/ui/botao";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { useSaidas } from "@/lib/chat/provedor";
 import { useAnunciar } from "./anuncios";
 import { focarNoAviso } from "./aviso-de-saida";
@@ -43,7 +43,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
     if (respondida.current) return;
     respondida.current = true;
     setFase("excluindo");
-    const resultado = await saidas.excluir(conversa.id);
+    const resultado = await saidas.excluir(conversa);
     if (resultado === "nada") return;
     if (resultado === "naoSaiu") {
       respondida.current = false;
@@ -57,9 +57,9 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
   function aoSair() {
     const { excluida, peloTeclado } = desfecho.current;
     if (!excluida) return focarNaLista(conversa.id, "button");
-    if (peloTeclado && focarNoAviso()) return;
+    if (peloTeclado && focarNoAviso(conversa.id)) return;
     focarNaLista(null);
-    anunciar("Conversa excluída. Dá para desfazer no fim da lista.");
+    anunciar(`Conversa excluída. Dá para desfazer no fim da lista. ${tituloLegivel(conversa.titulo)}`);
   }
 
   return (
@@ -79,7 +79,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
                 Excluir a conversa?
               </AlertDialog.Title>
               <AlertDialog.Description className="text-sm wrap-anywhere text-fg-muted">
-                “{textoLegivel(conversa.titulo)}” sai da lista
+                “{tituloLegivel(conversa.titulo)}” sai da lista
                 {conversa.compartilhada ? ", e o link público dela deixa de abrir" : ""}. Dá para desfazer
                 logo em seguida; depois, não.
               </AlertDialog.Description>

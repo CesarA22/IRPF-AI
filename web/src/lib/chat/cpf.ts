@@ -11,9 +11,20 @@
  * (`mocks/pseudonimo.ts`) faz a mesma busca e é executada direto pelo Node.
  */
 
-/** Tokens já gerados e hashes hexadecimais longos: nunca são CPF, e ficam como estão. */
-const PROTEGIDO = /(<cpf:[0-9a-f]{64}>|(?<![0-9a-z])[0-9a-f]{32,}(?![0-9a-z]))/i;
-const CPF = /(?<![0-9])[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{3}[.\s/-]?[0-9]{2}(?![0-9])/g;
+/**
+ * Tokens já gerados e hashes hexadecimais longos: nunca são CPF, e ficam como estão. Sem distinguir
+ * maiúsculas, o Python conta `İ` e `ı` entre as letras de "a" a "z", e o JavaScript não.
+ */
+const PROTEGIDO = /(<cpf:[0-9a-f]{64}>|(?<![0-9a-zİı])[0-9a-f]{32,}(?![0-9a-zİı]))/i;
+/**
+ * O `\s` do JavaScript mais os espaços que só o Python conta: U+001C a U+001F e U+0085. O U+FEFF, que só o
+ * JavaScript conta, fica: mascarar a mais é o lado certo.
+ */
+const SEPARADOR = String.raw`[.\s\x1c-\x1f\x85/-]?`;
+const CPF = new RegExp(
+  `(?<![0-9])[0-9]{3}${SEPARADOR}[0-9]{3}${SEPARADOR}[0-9]{3}${SEPARADOR}[0-9]{2}(?![0-9])`,
+  "g",
+);
 
 const DECIMAL = /\p{Nd}/u;
 
@@ -73,20 +84,65 @@ function cpfValido(digitos: string): boolean {
   return digitos.slice(9) === primeiro + digitoVerificador(digitos.slice(0, 9) + primeiro);
 }
 
+/** Os CPFs válidos de um texto já em ASCII, fora dos trechos protegidos: de onde até onde, e os onze dígitos. */
+function cpfsDe(normal: string): { de: number; ate: number; digitos: string }[] {
+  let inicio = 0;
+  return normal.split(PROTEGIDO).flatMap((parte, n) => {
+    const daqui = inicio;
+    inicio += parte.length;
+    if (n % 2 === 1) return [];
+    return [...parte.matchAll(CPF)]
+      .map(({ 0: achado, index }) => {
+        const de = daqui + index;
+        return { de, ate: de + achado.length, digitos: achado.replace(/[^0-9]/g, "") };
+      })
+      .filter(({ digitos }) => cpfValido(digitos));
+  });
+}
+
 /**
  * O texto como a API o guarda, com cada CPF válido trocado pelo que `substituto` devolver para
  * os onze dígitos dele. O resto do texto sai como a API o deixa (`emAscii`).
  */
 export function trocarCpfs(texto: string, substituto: (digitos: string) => string): string {
   const normal = emAscii(texto);
-  if (!/[0-9]/.test(normal)) return normal;
-  const trocar = (achado: string) => {
-    const digitos = achado.replace(/[^0-9]/g, "");
-    return cpfValido(digitos) ? substituto(digitos) : achado;
-  };
-  return normal
-    .split(PROTEGIDO)
-    .map((parte, n) => (n % 2 === 1 ? parte : parte.replace(CPF, trocar)))
+  let saida = "";
+  let lido = 0;
+  for (const { de, ate, digitos } of cpfsDe(normal)) {
+    saida += normal.slice(lido, de) + substituto(digitos);
+    lido = ate;
+  }
+  return saida + normal.slice(lido);
+}
+
+/** Um caractere e as marcas que o seguem: a normalização junta "a" e o acento solto em um só. */
+const UNIDADE = /.\p{M}*/gsu;
+
+/**
+ * Como `trocarCpfs`, mas o resto do texto sai como veio: "1º" e "m²" não viram "1o" e "m2". A busca é a
+ * mesma, no texto inteiro normalizado, e as unidades só levam cada posição de volta. A unidade que um CPF
+ * divide com o texto sai normalizada, no que não é dele: "½" pode dar a um CPF o último algarismo, e ficam a
+ * barra e o 2.
+ */
+export function trocarSoOsCpfs(texto: string, substituto: (digitos: string) => string): string {
+  const normal = emAscii(texto);
+  const achados = cpfsDe(normal);
+  if (achados.length === 0) return texto;
+  const unidades = texto.match(UNIDADE)!;
+  const lidas = unidades.map(emAscii);
+  // A sílaba coreana escrita em partes também se junta. Sem o caminho de volta, perde-se o formato, e só ele.
+  if (lidas.join("") !== normal) return trocarCpfs(texto, substituto);
+  /** O que entra no lugar de cada posição de um CPF: tudo na primeira, e nada nas outras. */
+  const trocas = new Map<number, string>();
+  for (const { de, ate, digitos } of achados)
+    for (let i = de; i < ate; i += 1) trocas.set(i, i === de ? substituto(digitos) : "");
+  let i = 0;
+  return unidades
+    .map((unidade, n) => {
+      const partes = lidas[n]!.split("").map((parte) => ({ parte, troca: trocas.get(i++) }));
+      const intacta = partes.every(({ troca }) => troca === undefined);
+      return intacta ? unidade : partes.map(({ parte, troca }) => troca ?? parte).join("");
+    })
     .join("");
 }
 
@@ -109,4 +165,12 @@ const TOKEN = /<cpf:(?:oculto|[0-9a-f]+)>/gi;
  */
 export function textoLegivel(texto: string): string {
   return texto.replace(TOKEN, CPF_NA_TELA);
+}
+
+/**
+ * O nome de uma conversa para a pessoa ler. A API o guarda sem CPF; se um chegar em claro, ele também vira
+ * `[CPF]`. O nome que a API deu continua como está no cache e nos pedidos.
+ */
+export function tituloLegivel(titulo: string): string {
+  return trocarSoOsCpfs(textoLegivel(titulo), () => CPF_NA_TELA);
 }

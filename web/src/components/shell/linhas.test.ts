@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { focarNaLista } from "./linhas";
+import { focarNaLista, mostrarOFoco } from "./linhas";
 
 const ID = "a".repeat(32);
 
@@ -40,5 +40,53 @@ describe("focarNaLista", () => {
       focarNaLista(conversa);
       expect(desta).toHaveFocus();
     }
+  });
+});
+
+describe("mostrarOFoco", () => {
+  /** A lista mostra 46 px, e o link fica a 328 px do começo dela: a linha a 320, e ele a 8 da linha. */
+  function listaComLink({ altura = 40, rolada = 0 } = {}) {
+    const { aVista: lista } = duasListas({ escondida: 0 });
+    const linha = lista.querySelector<HTMLElement>("[data-conversa]")!;
+    const link = lista.querySelector("a")!;
+    // O jsdom não desenha a página, e nele toda medida é zero.
+    Object.defineProperties(lista, { offsetTop: { value: 145 }, clientHeight: { value: 46 } });
+    Object.defineProperties(linha, { offsetTop: { value: 320 }, offsetParent: { value: lista } });
+    Object.defineProperties(link, {
+      offsetTop: { value: 8 },
+      offsetHeight: { value: altura },
+      offsetParent: { value: linha },
+    });
+    lista.scrollTop = rolada;
+    return { lista, linha, link };
+  }
+
+  it.each([
+    ["acima da parte à vista", 500, 328],
+    ["abaixo dela", 100, 322],
+    ["cortado em cima", 330, 328],
+    ["cortado embaixo", 317, 322],
+    ["inteiro à vista", 325, 325],
+  ])("o link vai ficar %s: a lista rola o mínimo para ele aparecer inteiro", (_, rolada, depois) => {
+    const { lista, linha, link } = listaComLink({ rolada });
+    link.focus();
+    mostrarOFoco(linha);
+    expect(lista.scrollTop).toBe(depois);
+  });
+
+  it("mais alto que a lista, ele aparece pelo começo", () => {
+    const { lista, linha, link } = listaComLink({ altura: 60 });
+    link.focus();
+    mostrarOFoco(linha);
+    expect(lista.scrollTop).toBe(328);
+  });
+
+  it("não rola quando quem tem o foco não está no que cresceu", () => {
+    const { lista, linha, link } = listaComLink();
+    lista.focus();
+    mostrarOFoco(linha);
+    link.focus();
+    mostrarOFoco(null);
+    expect(lista.scrollTop).toBe(0);
   });
 });

@@ -15,6 +15,7 @@ import { ContextoDoShell } from "@/components/shell/contexto";
 import type { Citacao } from "@/lib/api/tipos";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
+import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
@@ -56,11 +57,10 @@ describe("TelaConversa", () => {
     expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
   });
 
-  it("mostra [CPF] no título que a pessoa deu com um CPF", () => {
+  it.each(COM_CPF)("mostra [CPF] no título que tem um CPF %s", (_, titulo) => {
     const conversa = conversaDeExemplo(ID_DEMO, AGORA)!;
-    const titulo = `Titular <cpf:${"ab12".repeat(16)}>`;
     noShell(<TelaConversa id={ID_DEMO} inicial={{ ...conversa, titulo, titulo_origem: "manual" }} />);
-    expect(screen.getByRole("heading", { level: 1, name: "Titular [CPF]" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: NOME_LEGIVEL })).toBeVisible();
   });
 
   it("abre o painel na fonte clicada e fecha pelo botão", async () => {
