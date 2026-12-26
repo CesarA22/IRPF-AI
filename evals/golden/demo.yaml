@@ -7,14 +7,14 @@
 # espera:
 #   abster / motivos: a resposta DEVE ser abstenção por um dos motivos, ou NÃO pode ser
 #   ferramenta: ferramenta da primeira consulta
-#   contem: trechos que precisam aparecer na resposta
+#   contem: trechos que precisam aparecer na resposta; com abster, na abstenção
 #   cita: refs que precisam ser USADAS (afirmação ou linha de tabela)
 #   propostos: refs usadas SÓ em afirmação sinalizada como proposto (nunca como aprovadas);
 #     com abster, a abstenção precisa mostrar o texto, com a marca
 #   valores: célula exata (coluna) na linha da entidade
 #   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
 #   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)
-versao: "2026-12-26.1"
+versao: "2026-12-26.2"
 casos:
   # --- contribuintes: tipos e complexidade (demo de 28/12, #19)
   - id: tipos-ativo-quem-usa
@@ -184,7 +184,9 @@ casos:
       ferramenta: base_da_verificacao
       # Os dispositivos ligados à V04 em development vêm da estruturação por LLM (#9, parte 2):
       # status proposto, então a resposta TEM de sinalizá-los.
-      contem: ["Fundamenta V04:", "_(proposto)_"]
+      # Sem ano na pergunta nem dossiê na conversa, vale o ano da configuração (#291): 2025.
+      contem: ["Fundamenta V04:", "_(proposto)_",
+               "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."]
       cita: ["Verificacao:V04"]
   - id: base-v15-proposto
     pergunta: "O que fundamenta a V15?"
@@ -194,10 +196,14 @@ casos:
       # o art. 16-A (incluído pela Lei nº 15.270/2025) à V15 por FUNDAMENTA PROPOSTO. A
       # resposta certa agora cita o dispositivo, marca o proposto e avisa que a base não foi
       # aprovada, no formato do base-v04; nunca o apresenta como base aprovada.
+      # O ano da configuração é 2025, em que a V15 não vale: a resposta usa o primeiro ano em que
+      # ela vale e diz isso (#291).
       abster: false
       ferramenta: base_da_verificacao
       contem: ["Fundamenta V15: Lei nº 9.250/1995, art. 16-A", "_(proposto)_",
-               "ainda não foram aprovados pelo escritório"]
+               "ainda não foram aprovados pelo escritório",
+               "A V15 vale a partir do ano-calendário 2026 e não se aplica a 2025. Considerei o
+               ano-calendário 2026, o primeiro em que ela vale."]
       cita: ["Verificacao:V15"]
       propostos: ["Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_cpt",
                   "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art16-A_par1"]
@@ -208,15 +214,27 @@ casos:
       # ano: em development, com a carga da legislação (#175), as 15 verificações têm vínculo
       # (proposto), mas os da V14 (arts. 6º-A, caput e § 3º, da Lei nº 9.250/1995, incluídos
       # pela Lei nº 15.270/2025) só valem a partir de 2026. Em 2025 não há base conhecida, e
-      # a resposta é "não sei", não um fato.
+      # a resposta é "não sei", não um fato. O ano está na pergunta, e a resposta não usa outro.
       abster: true
       motivos: [consulta_vazia]
+      contem: ["a V14 vale a partir do ano-calendário 2026 e não se aplica a 2025",
+               "Considerei o ano-calendário 2025."]
+  - id: base-v14-no-exercicio-2026
+    pergunta: "O que fundamenta a V14 na DIRPF 2026?"
+    espera:
+      # O exercício é o ano seguinte ao ano-calendário: a DIRPF 2026 é a de 2025. A resposta diz os
+      # dois (#291).
+      abster: true
+      motivos: [consulta_vazia]
+      contem: ["a V14 vale a partir do ano-calendário 2026 e não se aplica a 2025",
+               "Considerei o ano-calendário 2025 (exercício 2026)."]
   # --- completude: pendências por dossiê (conjunto exato, gabarito do #11)
   - id: pendencias-ct001
     pergunta: "O que falta no dossiê CT-001?"
     espera:
       abster: false
       ferramenta: itens_sem_documento
+      contem: ["Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."]
       pendencias: ["ItemPatrimonial:SINT-CT-001/apartamento-sp"]
       cita: ["TipoDocumento:TD-ESCRITURA"]
   - id: pendencias-ct002

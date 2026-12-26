@@ -284,6 +284,8 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
     # Em 23/12, depois da carga da legislação (#175), foram regravadas só as duas perguntas
     # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
+    # Em 26/12, com a #291 (respostas-0.13), foram regravadas as de base de verificação e as de
+    # pendências, que passaram a dizer o ano-calendário, e entrou a de base-v14-no-exercicio-2026.
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
