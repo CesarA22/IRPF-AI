@@ -43,7 +43,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
     if (respondida.current) return;
     respondida.current = true;
     setFase("excluindo");
-    const resultado = await saidas.excluir(conversa.id);
+    const resultado = await saidas.excluir(conversa);
     if (resultado === "nada") return;
     if (resultado === "naoSaiu") {
       respondida.current = false;
@@ -57,9 +57,9 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
   function aoSair() {
     const { excluida, peloTeclado } = desfecho.current;
     if (!excluida) return focarNaLista(conversa.id, "button");
-    if (peloTeclado && focarNoAviso()) return;
+    if (peloTeclado && focarNoAviso(conversa.id)) return;
     focarNaLista(null);
-    anunciar("Conversa excluída. Dá para desfazer no fim da lista.");
+    anunciar(`Conversa excluída. Dá para desfazer no fim da lista. ${textoLegivel(conversa.titulo)}`);
   }
 
   return (

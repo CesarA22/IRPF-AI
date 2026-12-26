@@ -7,7 +7,7 @@ import { IconeBarraLateral, IconeBusca, IconeFechar, IconeNovaConversa } from "@
 import { Marca } from "@/components/ui/marca";
 import { Teclas } from "@/components/ui/tecla";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { AvisoDeSaida } from "./aviso-de-saida";
+import { AvisosDeSaida } from "./aviso-de-saida";
 import { Conta } from "./conta";
 import { useShell } from "./contexto";
 import { ListaConversas } from "./lista-conversas";
@@ -18,7 +18,7 @@ const LINHA =
 interface Props {
   /** Estado do campo de busca, controlado pelo Shell por causa do atalho Ctrl+K. */
   busca: { aberta: boolean; aoMudar: (aberta: boolean) => void };
-  /** Esta barra está à vista. O aviso com o desfazer aparece em uma só, a que a pessoa está vendo. */
+  /** Esta barra está à vista. Os avisos com o desfazer aparecem em uma só, a que a pessoa está vendo. */
   visivel: boolean;
   /** Na barra fixa do desktop, mostra o botão de recolher. */
   recolhivel?: boolean;
@@ -112,7 +112,7 @@ export function BarraLateral({
       >
         <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} aoExcluir={aoExcluir} />
       </nav>
-      {visivel ? <AvisoDeSaida /> : null}
+      {visivel ? <AvisosDeSaida /> : null}
       <Conta />
     </div>
   );

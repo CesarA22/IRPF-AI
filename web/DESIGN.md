@@ -226,7 +226,8 @@ não escreva duração solta.
 | Confirmação     | Diálogo que espera resposta (`AlertDialog`). O foco começa em "Voltar", clicar fora    |
 |                 | não fecha, e ele só sai com a resposta da API                                          |
 | Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
-|                 | o ponteiro ou o foco estão nele                                                        |
+|                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
+|                 | linhas; o mais novo entra em cima, e com a pessoa em um nenhum some                    |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 |                 | A ação que tira algo da pessoa é a última, em `danger`                                 |

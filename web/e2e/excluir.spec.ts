@@ -17,7 +17,7 @@ const OUTRA = "Cálculo do imposto devido";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
 const linkDe = (page: Page, nome = NOME) => lista(page).getByRole("link", { name: nome });
 const dialogo = (page: Page) => page.getByRole("alertdialog", { name: "Excluir a conversa?" });
-const aviso = (page: Page) => page.getByRole("group", { name: "Conversa excluída." });
+const aviso = (page: Page, nome = NOME) => page.getByRole("group", { name: `Conversa excluída. ${nome}` });
 const titulo = (page: Page) => page.getByRole("heading", { level: 1 });
 
 const confirmar = (page: Page) => dialogo(page).getByRole("button", { name: "Excluir conversa" });
@@ -198,7 +198,7 @@ test.describe("excluir a conversa", () => {
     await expect(voltar(page)).toBeFocused();
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await expect(aviso(page)).toBeFocused();
+    await expect(aviso(page, OUTRA)).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(desfazer).toBeFocused();
     daPrimeira.soltar();
@@ -206,6 +206,43 @@ test.describe("excluir a conversa", () => {
     await expect(desfazer).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(linkDe(page, OUTRA)).toBeFocused();
+  });
+
+  test("o aviso que entra debaixo do ponteiro parado espera por ele, e o de antes não sai do lugar", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await excluir(page);
+    const daPrimeira = aviso(page);
+    await daPrimeira.hover();
+    const antes = (await daPrimeira.boundingBox())!;
+    // O fim do nome é o que distingue duas parecidas: uma linha só o cortaria.
+    const inteiro = (p: Element) => p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight;
+    expect(await daPrimeira.getByText(NOME).evaluate(inteiro)).toBe(true);
+    // O segundo entra logo acima, onde o ponteiro já está quando a confirmação sai da página.
+    await page.mouse.move(antes.x + 20, antes.y - 20);
+    await linkDe(page, OUTRA).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(page.getByRole("menuitem", { name: "Excluir" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(voltar(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(aviso(page, OUTRA)).toBeFocused();
+    expect(await daPrimeira.boundingBox()).toEqual(antes);
+    await titulo(page).evaluate((elemento) => {
+      elemento.tabIndex = -1;
+      elemento.focus();
+    });
+    await page.waitForTimeout(6_000);
+    await expect(aviso(page, OUTRA)).toBeVisible();
+    await expect(daPrimeira).toBeVisible();
+    await page.mouse.move(antes.x + 600, antes.y - 300);
+    await expect(aviso(page, OUTRA)).toHaveCount(0, { timeout: 7_000 });
+    await expect(daPrimeira).toHaveCount(0);
   });
 
   test.describe("a janela muda de largura e fica sem lista: o foco vai para o botão que a abre", () => {
@@ -361,6 +398,8 @@ test.describe("excluir a conversa", () => {
     await releitura.lida;
 
     await excluir(page);
+    // Com o ponteiro nele, o aviso não some enquanto as respostas chegam.
+    await aviso(page).hover();
     const entregue = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/conversas");
     pagina.soltar();
     releitura.soltar();

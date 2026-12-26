@@ -69,7 +69,8 @@ export const nomes = () =>
     .map((link) => link.textContent);
 export const linkDe = (nome: string) => within(lista()).findByRole("link", { name: nome });
 export const opcoesDe = (nome: string) => screen.getByRole("button", { name: `Opções de ${nome}` });
-export const aviso = () => screen.getByRole("group", { name: /./ });
+/** O aviso da conversa que saiu: o desta, ou o único que há. */
+export const aviso = (nome = "") => screen.getByRole("group", { name: (dito) => dito.endsWith(nome) });
 export const semAviso = () => expect(screen.queryByRole("group")).not.toBeInTheDocument();
 
 /** Os pedidos que mudam algo, na ordem. */

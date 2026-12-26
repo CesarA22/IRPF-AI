@@ -1,11 +1,12 @@
 /**
- * As conversas que saíram da lista porque a pessoa as excluiu nesta aba, e o desfazer da última.
+ * As conversas que saíram da lista porque a pessoa as excluiu nesta aba, cada uma com o desfazer dela.
  *
  * Vive acima da lista, como as Edicoes.
  *
  * - A lista esconde a excluída e a tela da conversa diz que ela foi excluída, venha o dado de onde vier: a
  *   leitura que começou antes e a página que ainda estava a caminho não a trazem de volta. Desfazer a
  *   devolve ao lugar dela na hora.
+ * - Cada uma tem o seu aviso. O que acontece com uma não mexe no aviso das outras, nem em quem está nele.
  * - Ela acaba quando não dá mais para desfazer: o aviso saiu da tela, ou o prazo da API passou. O prazo
  *   corre aqui, com ou sem o aviso à vista.
  * - O desfazer que ficou sem resposta pode ou não ter valido. Até a API dizer, ela continua excluída.
@@ -24,15 +25,18 @@ const CONFERENCIA = "conferencia-da-volta";
 /** Entre uma vez e outra: 1 s, 2, 4, até chegar a 30 s. */
 const esperaDaConferencia = (vez: number) => Math.min(1_000 * 2 ** vez, 30_000);
 
-/** A última saída, enquanto há o que dizer dela. */
+/** Uma conversa que saiu, enquanto há o que dizer dela. */
 export interface AvisoDeSaida {
   readonly conversaId: string;
+  /** O nome que ela tinha ao sair. */
+  readonly titulo: string;
   /** Até quando a API desfaz, no relógio deste navegador. */
   readonly ate: number;
   /** `naoVoltou`: a API não confirmou que ela voltou. `tarde`: a API não a devolve mais. */
   readonly fase: "feita" | "desfazendo" | "naoVoltou" | "tarde";
 }
 
+type DaLista = Pick<ConversaResumo, "id" | "titulo">;
 type DesfechoDaExclusao = "feita" | "naoSaiu" | "nada";
 
 /** Uma conversa excluída nesta aba. */
@@ -67,7 +71,7 @@ export class Saidas {
   private readonly porId = new Map<string, Excluida>();
   /** As de `porId`, num conjunto que só é outro quando elas mudam. */
   private ids: ReadonlySet<string> = new Set();
-  private ultima: AvisoDeSaida | null = null;
+  private naTela: readonly AvisoDeSaida[] = [];
   private readonly emCurso = new Set<string>();
   private readonly ouvintes = new Set<() => void>();
 
@@ -84,23 +88,24 @@ export class Saidas {
   };
 
   readonly excluidas = (): ReadonlySet<string> => this.ids;
-  readonly aviso = (): AvisoDeSaida | null => this.ultima;
+  /** Do mais novo para o mais antigo. */
+  readonly avisos = (): readonly AvisoDeSaida[] => this.naTela;
 
   /**
    * `naoSaiu`: a API não confirmou, e pode ou não ter excluído. A releitura mostra. `nada`: não há o que
    * contar, porque a sessão terminou ou porque já há um pedido no ar, e o desfecho é de quem o fez.
    */
-  async excluir(conversaId: string): Promise<DesfechoDaExclusao> {
-    if (this.emCurso.has(conversaId)) return "nada";
-    this.emCurso.add(conversaId);
+  async excluir(conversa: DaLista): Promise<DesfechoDaExclusao> {
+    if (this.emCurso.has(conversa.id)) return "nada";
+    this.emCurso.add(conversa.id);
     try {
-      return await this.pedirExclusao(conversaId);
+      return await this.pedirExclusao(conversa);
     } finally {
-      this.emCurso.delete(conversaId);
+      this.emCurso.delete(conversa.id);
     }
   }
 
-  private async pedirExclusao(conversaId: string): Promise<DesfechoDaExclusao> {
+  private async pedirExclusao({ id: conversaId, titulo }: DaLista): Promise<DesfechoDaExclusao> {
     let desfazerMs = DESFAZER_MS;
     try {
       const resposta = await api<ConversaExcluida>(rota(conversaId), {
@@ -116,20 +121,18 @@ export class Saidas {
         return "naoSaiu";
       }
     }
-    this.largarAviso();
     const prazo = setTimeout(() => this.perderDesfazer(conversaId), desfazerMs);
     this.porId.set(conversaId, { estado: "excluida", semDesfazer: false, prazo });
     this.ids = new Set(this.porId.keys());
-    this.ultima = { conversaId, ate: Date.now() + desfazerMs, fase: "feita" };
+    this.naTela = [{ conversaId, titulo, ate: Date.now() + desfazerMs, fase: "feita" }, ...this.naTela];
     this.avisar();
     return "feita";
   }
 
-  /** Devolve a última conversa excluída. */
-  async desfazer(): Promise<"voltou" | "naoVoltou" | "tarde" | "nada"> {
-    const excluida = this.ultima && this.porId.get(this.ultima.conversaId);
-    if (!this.ultima || !excluida || ["desfazendo", "tarde"].includes(this.ultima.fase)) return "nada";
-    const { conversaId } = this.ultima;
+  /** Devolve a conversa à lista. */
+  async desfazer(conversaId: string): Promise<"voltou" | "naoVoltou" | "tarde" | "nada"> {
+    const excluida = this.porId.get(conversaId);
+    if (!excluida || excluida.estado === "voltando") return "nada";
     if (excluida.estado === "acabou") return this.dizer(conversaId, "tarde");
     excluida.estado = "voltando";
     this.dizer(conversaId, "desfazendo");
@@ -149,10 +152,13 @@ export class Saidas {
     return this.dizer(conversaId, resposta);
   }
 
-  /** O aviso sai da tela, e não dá mais para desfazer. */
-  fechar(): void {
-    if (this.ultima === null || this.ultima.fase === "desfazendo") return;
-    this.largarAviso();
+  /** O aviso dela sai da tela, e não dá mais para desfazer. Com o desfazer no ar, ele espera a resposta. */
+  fechar(conversaId: string): void {
+    const aviso = this.naTela.find((aviso) => aviso.conversaId === conversaId);
+    if (!aviso || aviso.fase === "desfazendo") return;
+    this.tirarAviso(conversaId);
+    reler(this.queryClient, null);
+    this.perderDesfazer(conversaId);
     this.avisar();
   }
 
@@ -179,12 +185,8 @@ export class Saidas {
     }
   }
 
-  private largarAviso(): void {
-    if (this.ultima === null) return;
-    const { conversaId } = this.ultima;
-    this.ultima = null;
-    reler(this.queryClient, null);
-    this.perderDesfazer(conversaId);
+  private tirarAviso(conversaId: string): void {
+    this.naTela = this.naTela.filter((aviso) => aviso.conversaId !== conversaId);
   }
 
   private perderDesfazer(conversaId: string): void {
@@ -234,13 +236,13 @@ export class Saidas {
     this.ids = new Set(this.porId.keys());
     devolverConversa(this.queryClient, conversa);
     reler(this.queryClient, conversa.id);
-    if (this.ultima?.conversaId === conversa.id) this.ultima = null;
+    this.tirarAviso(conversa.id);
     this.avisar();
   }
 
-  /** O que o aviso diz dela, se ele ainda é dela: outra exclusão pode ter tomado o lugar dele. */
+  /** O que o aviso dela diz, se ainda está na tela. */
   private dizer<F extends AvisoDeSaida["fase"]>(conversaId: string, fase: F): F {
-    if (this.ultima?.conversaId === conversaId) this.ultima = { ...this.ultima, fase };
+    this.naTela = this.naTela.map((aviso) => (aviso.conversaId === conversaId ? { ...aviso, fase } : aviso));
     this.avisar();
     return fase;
   }

@@ -33,7 +33,10 @@ vi.mock(import("@/lib/api/cliente"), async (original) => ({ ...(await original()
 const NOME = "Tipos de ativo por contribuinte";
 const VIZINHA = "Cálculo do imposto devido";
 const NAO_CONFIRMOU = "Não foi possível confirmar a exclusão. Tente de novo.";
-const EXCLUIDA = "Conversa excluída. Dá para desfazer no fim da lista.";
+/** O que se diz de uma conversa leva o nome dela, no aviso e no que o leitor de tela ouve. */
+const de = (nome: string, texto: string) => `${texto} ${nome}`;
+const DA_PARA_DESFAZER = "Conversa excluída. Dá para desfazer no fim da lista.";
+const EXCLUIDA = de(NOME, DA_PARA_DESFAZER);
 const RESTAURADA = "Conversa restaurada.";
 
 beforeEach(() => {
@@ -85,7 +88,7 @@ describe("excluir a conversa", () => {
 
     // No aviso, e não no botão: um Enter a mais não desfaz.
     await waitFor(() => expect(aviso()).toHaveFocus());
-    expect(aviso()).toHaveAccessibleName("Conversa excluída.");
+    expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa excluída."));
     await usuario.keyboard("{Enter}");
     expect(nomes()).toEqual(antes.filter((nome) => nome !== NOME));
     expect(pedidos).toEqual([EXCLUIR]);
@@ -97,7 +100,7 @@ describe("excluir a conversa", () => {
     expect(nomes()).toEqual(antes);
     semAviso();
     expect(pedidos).toEqual([EXCLUIR, RESTAURAR]);
-    expect(ouvidos).toEqual(["Conversa restaurada."]);
+    expect(ouvidos).toEqual([de(NOME, RESTAURADA)]);
   });
 
   it("desistir não pede nada, e o foco volta ao botão de opções", async () => {
@@ -154,7 +157,7 @@ describe("excluir a conversa", () => {
       terminar();
       await waitFor(() => expect(aviso()).toHaveFocus());
       expect(pedidos).toEqual([EXCLUIR]);
-      expect(aviso()).toHaveAccessibleName("Conversa excluída.");
+      expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa excluída."));
     });
 
     it("depois de uma falha, a pergunta continua aberta e aceita outra resposta", async () => {
@@ -191,7 +194,7 @@ describe("excluir a conversa", () => {
     expect(lista()).toHaveFocus();
     await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
     expect(await linkDe(NOME)).toBeInTheDocument();
-    await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, "Conversa restaurada."]));
+    await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, de(NOME, RESTAURADA)]));
   });
 
   it("a conversa compartilhada avisa que o link também cai", async () => {
@@ -201,13 +204,21 @@ describe("excluir a conversa", () => {
     expect(dialogo()).toHaveAccessibleDescription(/sai da lista, e o link público dela deixa de abrir\. Dá/);
   });
 
-  it("o pseudônimo de um CPF no nome não aparece na pergunta", async () => {
+  it("o pseudônimo de um CPF no nome não aparece na pergunta, no aviso nem no que se ouve", async () => {
     const itens = [{ ...conversasDeExemplo(AGORA)[0]!, titulo: `Dossiê <cpf:${"ab12".repeat(16)}>` }];
     servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
     renderizar(tela());
     await pedirParaExcluir("Dossiê [CPF]");
     expect(dialogo()).toHaveAccessibleDescription(/“Dossiê \[CPF\]” sai/);
     expect(document.body.innerHTML).not.toMatch(/cpf:|ab12/);
+    const ouvidos = ouvirAnuncios();
+    await usuario.click(excluirNoDialogo());
+    expect(await screen.findByRole("group")).toHaveAccessibleName(de("Dossiê [CPF]", "Conversa excluída."));
+    expect(document.body.innerHTML).not.toMatch(/cpf:|ab12/);
+    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+    await waitFor(() =>
+      expect(ouvidos).toEqual([DA_PARA_DESFAZER, RESTAURADA].map((texto) => de("Dossiê [CPF]", texto))),
+    );
   });
 
   it("a lista só muda com a resposta, e até lá não dá para repetir nem fechar", async () => {
@@ -254,7 +265,7 @@ describe("excluir a conversa", () => {
     servidor.use(http.delete("*/v1/conversas/:id", () => erro(404, "conversa_nao_encontrada")));
     await usuario.click(excluirNoDialogo());
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(aviso()).toHaveAccessibleName("Conversa excluída.");
+    expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa excluída."));
     expect(screen.getByRole("button", { name: "Desfazer" })).toBeInTheDocument();
   });
 
@@ -438,7 +449,10 @@ describe("o aviso com o desfazer", () => {
     [
       "o navegador já tirou o foco dele",
       // O jsdom não tem `checkVisibility`.
-      () => Object.assign(aviso(), { checkVisibility: () => false }).blur(),
+      () => {
+        Object.assign(aviso().parentElement!, { checkVisibility: () => false });
+        aviso().blur();
+      },
     ],
   ])("a barra some com o aviso em foco, e %s: vai para o botão que abre a lista", async (_, antes) => {
     const largura = controlarLargura();
@@ -505,8 +519,8 @@ describe("o aviso com o desfazer", () => {
     );
     await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
     const fechar = await screen.findByRole("button", { name: "Fechar" });
-    expect(aviso()).toHaveAccessibleName("Não dá mais para desfazer.");
-    expect(ouvidos.at(-1)).toBe("Não dá mais para desfazer.");
+    expect(aviso()).toHaveAccessibleName(de(NOME, "Não dá mais para desfazer."));
+    expect(ouvidos.at(-1)).toBe(de(NOME, "Não dá mais para desfazer."));
     expect(fechar).toHaveFocus();
     await usuario.keyboard("{Enter}");
     await waitFor(semAviso);
@@ -579,7 +593,7 @@ describe("o aviso com o desfazer", () => {
   });
 
   describe("sem saber se ela voltou", () => {
-    const EM_DUVIDA = "Não foi possível confirmar que ela voltou.";
+    const EM_DUVIDA = de(NOME, "Não foi possível confirmar que ela voltou.");
     const semResposta = () => erro(503, "api_indisponivel");
     const naoAchou = () => erro(404, "conversa_nao_encontrada");
     const existe = () => HttpResponse.json(conversaDeExemplo(ID_DEMO, AGORA));
@@ -640,7 +654,7 @@ describe("o aviso com o desfazer", () => {
       await passar(31_000);
       await waitFor(semAviso);
       expect(await linkDe(NOME)).toHaveFocus();
-      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EM_DUVIDA, RESTAURADA]));
+      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EM_DUVIDA, de(NOME, RESTAURADA)]));
     });
 
     it("com a pessoa no aviso quando a API diz que não: o aviso muda, e o mesmo botão fecha", async () => {
@@ -648,9 +662,9 @@ describe("o aviso com o desfazer", () => {
       aoLer(naoAchou);
       await passar(31_000);
       const fechar = screen.getByRole("button", { name: "Fechar" });
-      expect(aviso()).toHaveAccessibleName("Não dá mais para desfazer.");
+      expect(aviso()).toHaveAccessibleName(de(NOME, "Não dá mais para desfazer."));
       expect(fechar).toHaveFocus();
-      expect(ouvidos).toEqual([EXCLUIDA, EM_DUVIDA, "Não dá mais para desfazer."]);
+      expect(ouvidos).toEqual([EXCLUIDA, EM_DUVIDA, de(NOME, "Não dá mais para desfazer.")]);
       await usuario.keyboard("{Enter}");
       await waitFor(semAviso);
       expect(lista()).toHaveFocus();
@@ -671,70 +685,129 @@ describe("o aviso com o desfazer", () => {
     });
   });
 
-  it("outra exclusão toma o lugar do aviso; o desfazer que já tinha saído ainda vale", async () => {
-    renderizar(tela());
-    await excluir();
-    const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
-    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
-    expect(screen.getByRole("button", { name: "Desfazendo…" })).toHaveAttribute("aria-busy", "true");
-    await usuario.keyboard("{Enter}{Escape}");
-    expect(aviso()).toBeInTheDocument();
-    await excluir(VIZINHA);
-    expect(screen.getByRole("button", { name: "Desfazer" })).toBeInTheDocument();
-    soltar();
-    expect(await linkDe(NOME)).toBeInTheDocument();
-    expect(nomes()).not.toContain(VIZINHA);
-    // O aviso é o da segunda, e continua valendo.
-    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
-    expect(await linkDe(VIZINHA)).toBeInTheDocument();
-  });
-
-  describe("a primeira volta com a pessoa já no aviso da segunda, e ela continua nele", () => {
-    const ANTERIOR_RESTAURADA = "A conversa excluída antes foi restaurada.";
-    const desfazer = () => screen.getByRole("button", { name: "Desfazer" });
-
-    it.each([
-      ["com o foco no aviso", () => act(() => aviso().focus())],
-      ["com o foco no Desfazer", () => act(() => desfazer().focus())],
-      ["com o ponteiro parado", () => usuario.hover(aviso())],
-    ])("%s", async (_, irAoAviso) => {
+  describe("uma exclusão depois da outra", () => {
+    const naOrdem = () => screen.queryAllByRole("group").map((um) => um.dataset.aviso);
+    const ID_VIZINHA = conversasDeExemplo(AGORA).find(({ titulo }) => titulo === VIZINHA)!.id;
+    const desfazer = (nome: string) => within(aviso(nome)).getByRole("button", { name: "Desfazer" });
+    async function excluirAsDuas() {
       renderizar(tela());
       const ouvidos = ouvirAnuncios();
       await excluir();
-      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
-      await usuario.click(desfazer());
       await excluir(VIZINHA);
-      await irAoAviso();
-      const comFoco = document.activeElement;
-      soltar();
-      await linkDe(NOME);
-      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, ANTERIOR_RESTAURADA]));
-      expect(comFoco).toHaveFocus();
-      await passar(10_000);
-      expect(comFoco).toHaveFocus();
-      act(() => desfazer().focus());
-      await usuario.keyboard("{Enter}");
+      return ouvidos;
+    }
+
+    it("cada uma tem o seu aviso, o mais novo em cima, e desfazer uma não mexe na outra", async () => {
+      await excluirAsDuas();
+      expect(naOrdem()).toEqual([ID_VIZINHA, ID_DEMO]);
+      await usuario.click(desfazer(NOME));
+      expect(await linkDe(NOME)).toHaveFocus();
+      expect(nomes()).not.toContain(VIZINHA);
+      await waitFor(() => expect(naOrdem()).toEqual([ID_VIZINHA]));
+      await usuario.click(desfazer(VIZINHA));
       expect(await linkDe(VIZINHA)).toHaveFocus();
-      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, ANTERIOR_RESTAURADA, RESTAURADA]));
+      semAviso();
     });
 
-    it("na segunda tentativa de desfazer a primeira", async () => {
+    it.each([
+      ["o ponteiro", () => usuario.hover(aviso(VIZINHA)), () => usuario.unhover(aviso(VIZINHA))],
+      [
+        "o foco",
+        () => act(() => aviso(VIZINHA).focus()),
+        () => act(() => opcoesDe("Doações entre familiares").focus()),
+      ],
+    ])("com %s em um, nenhum some; depois, os dois em 5 s", async (_, entrar, sair) => {
+      await excluirAsDuas();
+      await entrar();
+      await passar(10_000);
+      expect(naOrdem()).toEqual([ID_VIZINHA, ID_DEMO]);
+      await sair();
+      await passar(4_500);
+      expect(naOrdem()).toEqual([ID_VIZINHA, ID_DEMO]);
+      await passar(1_000);
+      semAviso();
+    });
+
+    it("Esc fecha só aquele em que a pessoa está", async () => {
+      await excluirAsDuas();
+      act(() => desfazer(VIZINHA).focus());
+      await usuario.keyboard("{Escape}");
+      await waitFor(() => expect(naOrdem()).toEqual([ID_DEMO]));
+      expect(lista()).toHaveFocus();
+    });
+
+    it("pelo teclado, o foco vai para o aviso da que acabou de sair", async () => {
       renderizar(tela());
       await excluir();
-      servidor.use(
-        http.post("*/v1/conversas/:id/restaurar", () => erro(503, "api_indisponivel"), { once: true }),
-        http.get("*/v1/conversas/:id", () => erro(503, "api_indisponivel"), { once: true }),
-      );
-      await usuario.click(desfazer());
-      const repetir = await screen.findByRole("button", { name: "Tentar de novo" });
-      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
-      await usuario.click(repetir);
-      await excluir(VIZINHA);
-      act(() => desfazer().focus());
-      soltar();
-      await linkDe(NOME);
-      await passar(10_000);
-      expect(desfazer()).toHaveFocus();
+      await pedirParaExcluir(VIZINHA);
+      act(() => excluirNoDialogo().focus());
+      await usuario.keyboard("{Enter}");
+      await waitFor(() => expect(aviso(VIZINHA)).toHaveFocus());
+      expect(naOrdem()).toEqual([ID_VIZINHA, ID_DEMO]);
+    });
+
+    describe("a primeira tem resposta com a pessoa no aviso da segunda, e ela continua nele", () => {
+      it.each([
+        ["com o foco no aviso", () => act(() => aviso(VIZINHA).focus())],
+        ["com o foco no Desfazer", () => act(() => desfazer(VIZINHA).focus())],
+        ["com o ponteiro parado", () => usuario.hover(aviso(VIZINHA))],
+      ])("%s", async (_, irAoAviso) => {
+        renderizar(tela());
+        const ouvidos = ouvirAnuncios();
+        await excluir();
+        const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+        await usuario.click(desfazer(NOME));
+        await excluir(VIZINHA);
+        await irAoAviso();
+        const comFoco = document.activeElement;
+        soltar();
+        await linkDe(NOME);
+        await waitFor(() =>
+          expect(ouvidos).toEqual([EXCLUIDA, de(VIZINHA, DA_PARA_DESFAZER), de(NOME, RESTAURADA)]),
+        );
+        await waitFor(() => expect(naOrdem()).toEqual([ID_VIZINHA]));
+        expect(comFoco).toHaveFocus();
+        await passar(10_000);
+        expect(comFoco).toHaveFocus();
+        act(() => desfazer(VIZINHA).focus());
+        await usuario.keyboard("{Enter}");
+        expect(await linkDe(VIZINHA)).toHaveFocus();
+        await waitFor(() => expect(ouvidos).toHaveLength(4));
+        expect(ouvidos[3]).toBe(de(VIZINHA, RESTAURADA));
+      });
+
+      it.each([
+        ["não volta mais", 404, "conversa_nao_encontrada", "Não dá mais para desfazer.", "Fechar"],
+        [
+          "pode ter voltado",
+          503,
+          "api_indisponivel",
+          "Não foi possível confirmar que ela voltou.",
+          "Tentar de novo",
+        ],
+      ])("ela %s: o aviso dela diz, com o nome", async (...caso) => {
+        const [, status, codigo, texto, acao] = caso;
+        renderizar(tela());
+        const ouvidos = ouvirAnuncios();
+        await excluir();
+        const recusar = () => erro(status, codigo);
+        servidor.use(
+          http.post("*/v1/conversas/:id/restaurar", recusar),
+          http.get("*/v1/conversas/:id", recusar),
+        );
+        const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+        await usuario.click(desfazer(NOME));
+        await excluir(VIZINHA);
+        act(() => desfazer(VIZINHA).focus());
+        soltar();
+        await waitFor(() =>
+          expect(ouvidos).toEqual([EXCLUIDA, de(VIZINHA, DA_PARA_DESFAZER), de(NOME, texto)]),
+        );
+        expect(aviso(NOME)).toHaveAccessibleName(de(NOME, texto));
+        expect(within(aviso(NOME)).getByRole("button", { name: acao })).toBeInTheDocument();
+        await passar(10_000);
+        expect(desfazer(VIZINHA)).toHaveFocus();
+      });
     });
   });
 
@@ -749,42 +822,13 @@ describe("o aviso com o desfazer", () => {
     largura(true);
     // A gaveta, ao sair, devolve o foco a quem a abriu, e só depois a pessoa vai ao aviso.
     await waitFor(() => expect(botaoDoMenu()).toHaveFocus());
-    act(() => screen.getByRole("button", { name: "Desfazendo…" }).focus());
+    const desfazendo = screen.getByRole("button", { name: "Desfazendo…" });
+    expect(desfazendo).toHaveAttribute("aria-busy", "true");
+    act(() => desfazendo.focus());
     soltar();
     await waitFor(semAviso);
     expect(await linkDe(NOME)).toHaveFocus();
   });
-
-  it.each([
-    ["ela não volta mais", 404, "conversa_nao_encontrada", "A conversa excluída antes não volta mais."],
-    [
-      "a API não responde",
-      503,
-      "api_indisponivel",
-      "Não foi possível confirmar que a conversa excluída antes voltou.",
-    ],
-  ])(
-    "com o aviso da segunda na tela, a primeira que não volta é dita como a de antes: %s",
-    async (...caso) => {
-      const [, status, codigo, dito] = caso;
-      renderizar(tela());
-      const ouvidos = ouvirAnuncios();
-      await excluir();
-      const recusar = () => erro(status, codigo);
-      servidor.use(
-        http.post("*/v1/conversas/:id/restaurar", recusar),
-        http.get("*/v1/conversas/:id", recusar),
-      );
-      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
-      await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
-      await excluir(VIZINHA);
-      act(() => screen.getByRole("button", { name: "Desfazer" }).focus());
-      soltar();
-      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, dito]));
-      await passar(10_000);
-      expect(screen.getByRole("button", { name: "Desfazer" })).toHaveFocus();
-    },
-  );
 
   it("o menu que fecha e reabre em tempo ainda oferece o desfazer; depois do prazo, não", async () => {
     controlarLargura()(false);
@@ -870,7 +914,7 @@ describe("a tela da conversa excluída", () => {
       await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
       await waitFor(() => expect(respostas()).toHaveLength(2));
       await passar(200);
-      expect(ouvidos.slice(1)).toEqual(["Conversa restaurada."]);
+      expect(ouvidos.slice(1)).toEqual([de(NOME, RESTAURADA)]);
     });
 
     it("com o menu fechado, a pergunta é interrompida quando o prazo da API passa", async () => {
