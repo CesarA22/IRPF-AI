@@ -204,6 +204,8 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
         ("O que falta no CT-001 na declaração de 2027?",
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
         ("O que falta no CT-001?", DO_CT001),
+        # A data do caso não é o ano da resposta.
+        ("O que falta no CT-001, que vendeu a casa em 2025?", DO_CT001),
         ("O que falta no CT-004?", "Considerei o ano-calendário 2025, o do dossiê CT-004."),
     ],
 )  # fmt: skip
