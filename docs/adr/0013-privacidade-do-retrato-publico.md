@@ -99,7 +99,7 @@
 - Um código novo no seed exige atualizar `codigos_do_dominio`, e o teste de sincronia barra o esquecimento no CI. Um código do seed privado não está na lista e é conferido como palavra.
 - A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição. Medido: de 16 a 55 ms na primeira leitura de 5 a 20 turnos, com cache das máscaras de texto.
 - O link com citação literal lê o grafo a cada abertura: uma consulta só de leitura, por id, com p50 de 5,5 ms para 1 citação e de 23 ms para 20 (medido no Neo4j local, com os 896 dispositivos). Não há busca de nome dentro da citação: a primeira leitura de um link com 20 citações caiu da faixa de 0,8 a 0,9 s para a de 0,4 a 0,5 s de processamento.
-- O rótulo da citação ainda pode perder uma palavra que a pergunta tornou eco ("Manual da [nome]"): foram 12 dos 868 textos, no pior caso, que é perguntar o próprio título. É a #272.
+- O rótulo da citação ainda pode perder uma palavra que a pergunta tornou eco ("Manual da [nome]"): foram 12 dos 868 textos, no pior caso, que é perguntar o próprio título. Com a #272, a palavra do `vocabulario_das_respostas` deixou de virar eco fora da posição de nome; o caso continua só para a palavra que não está nele.
 - Falsos positivos aceitos, só no retrato público: telefone com DDD vira `[CPF]`; anos seguidos sem vírgula ("2021 2022 2023") e período com hífen viram `[número]`; o bloco mascarado perde a formatação.
 
 ## Lado privado: o CPF na conversa e na auditoria (#254)
@@ -130,3 +130,30 @@ Outras consequências:
 - **Entrada do agente:** fica byte a byte a de antes sempre que as passadas novas não acham nada (provado no golden e nas 174 fixtures). Quando acham, o CPF que antes ia em claro ao LLM e ao Redis sai trocado.
 - **Formatação:** a marca dentro do CPF sai com ele: `**529.982.247**-25` vira `**<cpf:…>`.
 - **Regra central:** `contem_cpf`, ingestão, Extrator e `mascarar_pii` ficam como estão. O alinhamento é a #285.
+
+## O nome com palavra funcional, e a palavra comum da pergunta (#272)
+
+Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 1 (palavra comum mascarada): na dúvida, mascara-se.
+
+**O nome com palavra funcional (item 2).**
+- **Com maiúscula, depois de pista de pessoa:** toda palavra contígua ao nome faz parte dele e vira eco inteiro, mesmo a funcional ou a pista: "titular Kenji Dois", "titular Yumi Toda", "titular Kenji No". A partícula (de, da, do, dos, das, e) tem a regra dela e não vira eco: "Maria Da Silva" sai "[nome] Da [nome]".
+- **Em minúsculas, depois de pista:** com o nome também em minúsculas, o nome atravessa UMA palavra funcional ou pista contígua ("titular kenji dois") e para nela. Depois de um nome com maiúscula, a palavra em minúsculas não é dele: em "titular Custódia Fontes faltam", o "Faltam" das respostas fica. Essa palavra vira **eco de nome próprio**: sai `[nome]` sempre que estiver com maiúscula, em qualquer posição, também no começo da frase (falso positivo raro, aceito). Em minúsculas, fica: "Dois entregou" sai "[nome] entregou", e "dois informes" fica.
+- **A classe fechada em minúsculas** (a, o, as, os, um, uma, uns, umas, de, do, da, dos, das, em, no, na, nos, nas, num, numa, ao, aos, à, às, pelo, pela, pelos, pelas, por, com, sem, sob, para, pra, pro, e, ou, que, se) nunca vira eco de nome próprio:
+  - as partículas o nome atravessa até a palavra seguinte, que fica em posição de nome, e o eco vence o vocabulário ("titular maria da paz" faz "Maria da Paz" sair "[nome] da [nome]");
+  - as outras param o nome ("titular kenji no dossiê 3" deixa "No dossiê 4, nada." como está).
+- **Na resposta:** a palavra com maiúscula no meio da frase, colada a um nome, é parte dele, qualquer que seja: funcional, pista ou do vocabulário ("[nome] Dois", "[nome] Pessoa"). Ficam fora a sigla, o código, a expressão exata, a partícula e a palavra toda em maiúsculas, em que a caixa não diz nada ("O TITULAR [nome] DE [nome] TEM 2 INFORMES"). Isso cobre a pergunta sem pista em minúsculas ("de yumi toda") quando a resposta escreve o nome com maiúscula.
+- **Limite conhecido:** a palavra funcional digitada em minúsculas, sem pista, e repetida sozinha e em minúsculas na resposta ("de yumi toda" e depois "toda entregou") não sai. Em minúsculas e sem pista, ela não se distingue da palavra comum.
+
+**A palavra comum da pergunta (item 1).**
+- **`vocabulario_das_respostas`** (`api/nao_nomes.yaml`): as palavras que as respostas usam em minúsculas.
+  - Ela é gerada por script (`uv run python -m irpf_ai.api.vocabulario_das_respostas`) a partir do seed público do Grafo 1 e das respostas gravadas do roteiro (`evals/respostas`). Saem as palavras das outras listas, os `sobrenomes_comuns` e os nomes das pessoas sintéticas.
+  - A lista é revisada, e toda versão nova sobe `versao`, com o diff legível no PR. Um teste confere que a lista gravada é a que o script gera.
+- **Vale só fora da posição de nome:** sozinha na pergunta, a palavra não vira eco ("art", "trata", "limite"). Depois de pista, com maiúscula ou ao lado de um nome, o eco vence ("titular Kenji Limite" faz "o limite anual" sair "o [nome] anual" nessa conversa).
+- **`sobrenomes_comuns`:** os nomes e sobrenomes comuns no Brasil, também os prenomes que são palavras ("clara", "rosa"), nunca entram no vocabulário e continuam sempre eco.
+  - "quais informes do lima?" faz "Lima entregou" sair "[nome] entregou".
+  - Na conversa com "titular maria da paz", "a paz do contribuinte" sai "a [nome] do contribuinte".
+
+**Fixture compartilhada.**
+- **Grupo `nome`:** as fixtures comuns ao web ganharam o grupo `nome`, com as perguntas da conversa em `perguntas`, e controles em `fica` que também as trazem.
+- **No web:** o grupo fica marcado como pendente (`PENDENTES_NO_WEB`), com falha esperada estrita: se passar, o teste falha. Fica também fora do e2e e do link hostil do mock, até o web aplicar a regra.
+- **Staging:** nada da #272 vai para staging enquanto houver grupo pendente no web.

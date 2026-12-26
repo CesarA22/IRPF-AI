@@ -3,7 +3,8 @@ import { TOKEN_COMPARTILHADO, TOKEN_HOSTIL } from "../mocks/dados.ts";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
 import {
   blocosDeCada,
-  CASOS,
+  // O grupo pendente no web (#272) fica fora do link hostil, no mock e aqui.
+  CASOS_NO_WEB as CASOS,
   junto,
   leituras,
   lidoComNumeros,

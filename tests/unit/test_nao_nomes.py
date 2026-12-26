@@ -102,3 +102,43 @@ def test_codigos_do_dominio_sao_os_do_seed() -> None:
 
     assert set(copia) == seed
     assert len(copia) == len(set(copia))
+
+
+# ------------------------------------------------- #272: o vocabulário que as respostas usam
+
+
+@pytest.mark.parametrize("nome", NOMES_DE_PESSOA.split())
+def test_nome_de_pessoa_comum_fica_fora_do_vocabulario_das_respostas(nome: str) -> None:
+    from irpf_ai.api.publico import _vocabulario_das_respostas
+
+    assert nome not in _vocabulario_das_respostas()
+
+
+def test_sobrenome_comum_nunca_entra_no_vocabulario_das_respostas() -> None:
+    """Mesmo que alguém o acrescente à lista gerada, o sobrenome comum é sempre eco."""
+    from irpf_ai.api.publico import _vocabulario_das_respostas
+
+    assert _listas()["sobrenomes_comuns"] & _vocabulario_das_respostas() == frozenset()
+
+
+def test_vocabulario_das_respostas_e_o_que_o_script_gera() -> None:
+    """A lista é gerada por script e revisada (decisão do Maestro na #272). Mudou o seed ou as
+    respostas do roteiro? Rode `uv run python -m irpf_ai.api.vocabulario_das_respostas`, revise o
+    diff e suba a versão nova."""
+    from irpf_ai.api.vocabulario_das_respostas import CHAVE, gerar
+
+    gravada = yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))[CHAVE].split()
+
+    assert gravada == gerar()
+
+
+def test_regravar_troca_so_a_lista_e_sobe_a_versao() -> None:
+    from datetime import date
+
+    from irpf_ai.api.vocabulario_das_respostas import CHAVE, regravar
+
+    texto = f'versao: "2026-12-26.1"\n\n{CHAVE}: >-\n  velha\n\noutra: >-\n  fica\n'
+    novo = regravar(texto, ["alfa", "beta"], date(2026, 12, 26))
+
+    assert novo == f'versao: "2026-12-26.2"\n\n{CHAVE}: >-\n  alfa beta\n\noutra: >-\n  fica\n'
+    assert 'versao: "2026-12-27.1"' in regravar(texto, ["alfa"], date(2026, 12, 27))

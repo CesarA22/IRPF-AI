@@ -39,6 +39,9 @@ FIXTURES = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
 CASOS = FIXTURES["casos"]
+# O grupo "nome" sai pelo eco das perguntas da conversa (#272): os testes só da regra de números
+# o pulam, e `test_caso_com_perguntas_pelo_retrato_com_elas` o confere.
+_SO_PELO_ECO = "o nome sai pelo eco das perguntas: conferido pelo retrato com elas"
 _DO_WEB = Path("web/src/test/retrato-publico.casos.json")
 
 
@@ -48,7 +51,7 @@ def test_fixtures_da_api_iguais_as_do_web() -> None:
     assert Path("data/seed/privacidade/retrato_publico_casos.json").read_bytes() == (
         _DO_WEB.read_bytes()
     )
-    assert len(CASOS) == 174
+    assert len(CASOS) == 197
 
 
 _HTML = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
@@ -200,6 +203,8 @@ def _sem_o_que_esconde(caso: dict[str, Any], saida: str) -> None:
 
 @pytest.mark.parametrize("caso", CASOS, ids=_id)
 def test_caso_das_fixtures_no_markdown_da_resposta(caso: dict[str, Any]) -> None:
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)
     saida = _blindado(caso["markdown"])
 
     _sem_o_que_esconde(caso, saida)
@@ -216,6 +221,8 @@ def test_blocos_visiveis_iguais_aos_do_web(caso: dict[str, Any]) -> None:
     """O texto EXATO de cada bloco visível da saída, renderizada, é o das fixtures."""
     if caso["id"] in _BLOCOS_SO_DO_WEB:
         pytest.skip("o bloco depende do GFM do web (nota de rodapé, caixa de tarefa)")
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)
     assert _blocos_renderizados(_blindado(caso["markdown"])) == caso["blocos"]
 
 
@@ -271,6 +278,31 @@ def test_caso_das_fixtures_pelo_retrato_inteiro(caso: dict[str, Any]) -> None:
             for escondido in _inteiros(caso):
                 for citacao in assistente["citacoes"]:
                     assert _reduzido(escondido) not in _reduzido(citacao["texto"]), escondido
+
+
+@pytest.mark.parametrize("caso", [c for c in CASOS if "perguntas" in c], ids=_id)
+def test_caso_com_perguntas_pelo_retrato_com_elas(caso: dict[str, Any]) -> None:
+    """#272: as perguntas da conversa trazem o nome, e a resposta não pode repeti-lo. O que as
+    fixtures escondem não sai da resposta nem da citação; os blocos visíveis da resposta são os
+    das fixtures; e a releitura não muda nada."""
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": caso["markdown"]}
+    linhas = [
+        *({"papel": "user", "conteudo": p, "criada_em": AGORA, "resultado": None}
+          for p in caso["perguntas"]),
+        {"papel": "assistant", "conteudo": caso["markdown"], "criada_em": AGORA,
+         "resultado": {"citations": [citacao]}},
+    ]  # fmt: skip
+    snapshot = snapshot_publico("Conversa", linhas)
+    assistente = snapshot["mensagens"][-1]
+
+    _sem_o_que_esconde(caso, assistente["conteudo"])
+    for escondido in caso["esconde"]:
+        assert _reduzido(escondido) not in _reduzido(assistente["citacoes"][0]["texto"]), escondido
+    texto, _ = _como_se_ve(assistente["conteudo"])
+    for mostrado in caso["mostra"]:
+        assert mostrado in texto, (mostrado, texto)
+    assert _blocos_renderizados(assistente["conteudo"]) == caso["blocos"]
+    assert retrato_vigente(snapshot, caso["perguntas"]) == snapshot
 
 
 def test_releitura_do_retrato_novo_nao_muda() -> None:
