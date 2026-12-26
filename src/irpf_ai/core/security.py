@@ -4,9 +4,14 @@
   dão o mesmo pseudônimo) e não reversível sem a chave. É a ÚNICA forma de um CPF sair
   desta camada.
 - `pseudonimizar_texto`: troca CPFs válidos de um texto livre pelo pseudônimo.
+- `pseudonimizar_preservando` e `pseudonimizar_normalizando`: só o caminho do chat. A primeira
+  grava o texto como veio (#253); a segunda dá a forma normalizada do agente e da memória
+  (#265). As duas têm também a passada flexível da #254: os separadores do retrato (até 3 que
+  não sejam letra, algarismo nem vírgula) entre os grupos do CPF (ADR 0013).
 - `mascarar_pii`: troca padrões de CPF/CNPJ por marcadores em qualquer texto (logs).
 
-Um único reconhecedor de formato serve a validação, a pseudonimização e o mascaramento:
+A regra central (um único reconhecedor de formato) serve a validação, a pseudonimização e o
+mascaramento. O caminho do chat soma a ela a passada flexível da #254 (ADR 0013). A regra central:
 - dígitos Unicode (ex.: largura cheia) são normalizados para ASCII antes de tudo;
 - separadores aceitos entre os grupos: ponto, hífen, barra e espaço (ou nenhum);
 - a fronteira é alfanumérica, para não pegar pedaço de hash hex, com exceção dos prefixos
@@ -18,6 +23,7 @@ Um único reconhecedor de formato serve a validação, a pseudonimização e o m
 Validação de dígitos verificadores é código determinístico (regra de produto 1).
 """
 
+import functools
 import hashlib
 import hmac
 import re
@@ -87,6 +93,12 @@ def _ascii(texto: str) -> str:
         return caractere if digito is None else str(digito)
 
     return _NAO_ASCII.sub(para_ascii, texto)
+
+
+def normalizada(texto: str) -> str:
+    """A forma normalizada da detecção (NFKC e dígitos de qualquer escrita em ASCII), sem trocar
+    nada: compara um texto gravado como veio com o mesmo texto gravado normalizado."""
+    return _ascii(texto)
 
 
 # ----------------------------------------------------------------- CPF
@@ -214,6 +226,8 @@ def _ascii_com_mapa(texto: str) -> tuple[str, _Mapa]:
     combinantes que o seguem ("o" + til vira "õ", como no NFKC da cadeia inteira); os
     caracteres que o NFKC abre de uma unidade ("½" vira 1, barra de fração e 2) apontam todos
     para o trecho dela."""
+    if texto.isascii():
+        return texto, [(i, i + 1) for i in range(len(texto))]
     partes: list[str] = []
     mapa: _Mapa = []
     i, n = 0, len(texto)
@@ -318,32 +332,316 @@ def _fragmentos_de_token(texto: str) -> int:
     return _TOKEN_COMPLETO.sub("", texto).lower().count("cpf:")
 
 
-def pseudonimizar_preservando(texto: str, chave: SecretStr | None = None) -> str:
-    """Como `pseudonimizar_texto`, mas o texto fora dos CPFs é gravado como veio (#253).
+# --------------------------------------- CPF com separadores flexíveis (só o chat, #254)
 
-    A detecção é a mesma (as duas passadas, sobre a forma normalizada: NFKC e dígitos em ASCII),
-    numa CÓPIA com mapa de posições para o original, e a troca pelo token é feita no original:
-    "1º", "nº", "§ 1º" e "m²" ficam, e o CPF de largura total ou sobrescrito, que só a forma
-    normalizada revela, sai trocado. Só a unidade do original que um limite de troca atravessa
-    é escrita normalizada. Rede de segurança: se a forma normalizada do resultado ainda tiver
-    um CPF válido fora dos tokens, ou um token cortado, vale `pseudonimizar_texto` (perde
-    formatação, nunca privacidade). Para a conversa gravada e a auditoria do chat."""
-    if texto.isascii():
-        return pseudonimizar_texto(texto, chave)
+# A regra de separador do retrato público (api/blindagem.py, ADR 0013) entre os grupos do CPF,
+# no lado privado do chat (decisão do Maestro na #254). Entre dois grupos cabem até 3 caracteres
+# que não sejam letra, algarismo nem vírgula. Os invisíveis (formatação Cf, controle Cc fora tab e
+# quebra de linha, marca combinante de qualquer tipo) são tirados, e uma sequência de brancos
+# conta como um. Valem, com DV válido:
+# - o 3-3-3-2 com separador nos três intervalos: travessão, meia-risca, hífen não separável,
+#   ponto médio, sinal de menos, brancos ("529.982.247—25", "529 · 982 · 247 · 25");
+# - os dois primeiros intervalos na regra de sempre (nada ou um de ". espaço / -") e qualquer
+#   separador no último: o 9-2 ("529982247—25"), os 11 seguidos e a regra de sempre também
+#   através dos invisíveis ("529\u200b982.247-25" é "529982.247-25").
+# Outro agrupamento com separador incomum ("529982 / 24725", "52998 224725") é limite conhecido
+# (ADR 0013): o link público continua a mascará-lo pelo tamanho. O celular e o NIRE
+# ("(11) 98765-4321", "353.0000000-0") não têm esses agrupamentos e ficam.
+_GRUPOS_DO_CPF: Final = (3, 3, 3, 2)
+_SEPARADORES_ENTRE_GRUPOS: Final = 3
+_LETRAS: Final = frozenset({"Lu", "Ll", "Lt", "Lo"})
+# Os preenchimentos que o retrato lê como espaço (blindagem._PREENCHIMENTOS), além de tab e
+# quebra de linha e das categorias Zs, Zl e Zp.
+_BRANCOS: Final = frozenset("\t\n\r\u3164\u115f\u1160\uffa0\u2800")
+_ALGARISMO, _CORTA, _BRANCO, _INVISIVEL, _SEPARADOR = range(5)
+_ALGARISMO_ASCII = re.compile(r"[0-9]")
+
+
+@functools.lru_cache(maxsize=1 << 14)
+def _papel(c: str) -> int:
+    """O papel de um caractere da forma normalizada entre os grupos do CPF."""
+    if "0" <= c <= "9":
+        return _ALGARISMO
+    categoria = unicodedata.category(c)
+    if c in _BRANCOS or categoria in ("Zs", "Zl", "Zp"):
+        return _BRANCO
+    if c == "," or categoria in _LETRAS:
+        return _CORTA
+    if categoria in ("Cf", "Cc") or categoria.startswith("M"):
+        return _INVISIVEL
+    return _SEPARADOR
+
+
+def _vizinho(texto: str, k: int, passo: int) -> int | None:
+    """O caractere visível mais perto de `k`, para trás (-1) ou para a frente (1)."""
+    k += passo
+    while 0 <= k < len(texto) and _papel(texto[k]) == _INVISIVEL:
+        k += passo
+    return k if 0 <= k < len(texto) else None
+
+
+def _estreito(visiveis: str) -> bool:
+    """O intervalo que a regra de sempre aceita: nada ou um só de ". espaço / -" (a sequência de
+    brancos já vem colapsada num espaço)."""
+    return not visiveis or (len(visiveis) == 1 and (visiveis in "./-" or visiveis.isspace()))
+
+
+def _agrupamento_valido(intervalos: list[tuple[int, str]]) -> bool:
+    """Os formatos da decisão do Maestro na #254, pelos (separadores, visíveis) dos 3 intervalos:
+    o 3-3-3-2 com os três; ou os dois primeiros na regra de sempre (nada ou um de ". espaço / -")
+    e qualquer separador no último, que é o 9-2, os 11 seguidos e a regra de sempre através dos
+    invisíveis. O separador incomum no 1º ou no 2º intervalo sem os três ("529982 / 24725",
+    "529 98224725" com meia-risca no lugar do espaço) não é CPF aqui: limite conhecido."""
+    return all(conta for conta, _ in intervalos) or all(
+        _estreito(visiveis) for _, visiveis in intervalos[:2]
+    )
+
+
+def _cpf_flexivel_em(texto: str, inicio: int) -> tuple[int, str] | None:
+    """O CPF (só o formato) que começa no algarismo em `inicio`: (fim, os 11 algarismos)."""
+    k, n, digitos = inicio, len(texto), []
+    intervalos: list[tuple[int, str]] = []
+    for grupo, tamanho in enumerate(_GRUPOS_DO_CPF):
+        if grupo:
+            # A forma visível do intervalo já colapsada, a mesma da contagem: um espaço só por
+            # sequência de brancos (o invisível no meio não a interrompe), invisível nenhum.
+            separadores, em_branco, visiveis = 0, False, []
+            while k < n and _papel(texto[k]) != _ALGARISMO:
+                papel = _papel(texto[k])
+                if papel == _CORTA:
+                    return None
+                if papel == _BRANCO:
+                    if not em_branco:
+                        separadores += 1
+                        visiveis.append(" ")
+                    em_branco = True
+                elif papel == _SEPARADOR:
+                    separadores += 1
+                    visiveis.append(texto[k])
+                    em_branco = False
+                if separadores > _SEPARADORES_ENTRE_GRUPOS:
+                    return None
+                k += 1
+            intervalos.append((separadores, "".join(visiveis)))
+        lidos = 0
+        while lidos < tamanho:
+            papel = _papel(texto[k]) if k < n else _CORTA
+            if papel == _ALGARISMO:
+                digitos.append(texto[k])
+                lidos += 1
+            elif papel != _INVISIVEL:
+                return None
+            k += 1
+    return (k, "".join(digitos)) if _agrupamento_valido(intervalos) else None
+
+
+def _trocas_flexiveis(
+    normal: str, decimal: Callable[[int], bool], chave: SecretStr | None
+) -> list[tuple[int, int, str]]:
+    """[início, fim) e o token de cada CPF válido da regra flexível na forma normalizada, fora
+    dos protegidos. A fronteira é só numérica: letra encosta ("DOC52998224725"). Só emendam dois
+    algarismos decimais: `decimal(k)` diz se o algarismo em `k` veio de um caractere decimal do
+    texto de entrada, e o sobrescrito, o subscrito ou o circulado não vem. Assim o CPF colado a
+    um sobrescrito é reconhecido ("m²529.982.247-25", "52998224725¹", "m²" e o CPF todo em
+    sobrescrito), e 12 algarismos decimais seguidos continuam não sendo CPF. Se a janela que
+    começa num algarismo não decimal e a seguinte são as duas CPF válido, fica a seguinte: a
+    unidade de área à esquerda ("m²") é preservada (decisão do Maestro no PR #288)."""
+    trocas: list[tuple[int, int, str]] = []
+    base = 0
+    for i, parte in enumerate(_PROTEGIDO.split(normal)):
+        if i % 2:
+            base += len(parte)
+            continue
+
+        def candidato(k: int, parte: str = parte, base: int = base) -> tuple[int, str] | None:
+            achado = _cpf_flexivel_em(parte, k)
+            if achado is None:
+                return None
+            fim, digitos = achado
+            antes, depois = _vizinho(parte, k, -1), _vizinho(parte, fim - 1, 1)
+            emenda = any(
+                v is not None
+                and _papel(parte[v]) == _ALGARISMO
+                and decimal(base + v)
+                and decimal(base + d)
+                for v, d in ((antes, k), (depois, fim - 1))
+            )
+            return None if emenda or not cpf_valido(digitos) else achado
+
+        posicoes = [m.start() for m in _ALGARISMO_ASCII.finditer(parte)]
+        livre = 0  # o próximo CPF começa depois do último trocado
+        for indice, k in enumerate(posicoes):
+            if k < livre or (achado := candidato(k)) is None:
+                continue
+            seguinte = posicoes[indice + 1] if indice + 1 < len(posicoes) else None
+            if (
+                not decimal(base + k)
+                and seguinte is not None
+                and seguinte < achado[0]
+                and candidato(seguinte) is not None
+            ):
+                continue  # o algarismo não decimal fica com a unidade; o CPF é o seguinte
+            fim, digitos = achado
+            trocas.append((base + k, base + fim, f"<cpf:{pseudonimizar_cpf(digitos, chave)}>"))
+            livre = fim
+        base += len(parte)
+    return trocas
+
+
+def _preferir_a_flexivel(
+    normal: str,
+    trocas: list[tuple[int, int, str]],
+    decimal: Callable[[int], bool],
+    chave: SecretStr | None,
+) -> tuple[list[tuple[int, int, str]], bool]:
+    """As trocas de uma passada de sempre, com a escolha da flexível onde a janela de sempre tem
+    um algarismo não decimal na borda: "m²" + o CPF com um invisível antes do último algarismo dá
+    "2" + 10 algarismos e o CPF, os dois com DV válido, e a passada de sempre, que para no
+    invisível, levaria o "2" da unidade. Na mesma cópia, ainda intacta, se a passada flexível
+    escolhe outra janela que cruza essa, e só ela, vale a flexível: a unidade (ou a nota) fica,
+    como na regra de que o algarismo não decimal nunca emenda (decisão do Maestro no PR #288,
+    rodada 2 do Lince). Devolve as trocas e se alguma mudou: aí a entrada do agente sai da forma
+    gravada, e não volta à escolha de sempre."""
+    if all(decimal(ini) and decimal(fim - 1) for ini, fim, _ in trocas):
+        return trocas, False
+    flexiveis = _trocas_flexiveis(normal, decimal, chave)
+    saida: list[tuple[int, int, str]] = []
+    mudou = False
+    for ini, fim, token in trocas:
+        if not (decimal(ini) and decimal(fim - 1)):
+            cruzam = [f for f in flexiveis if f[0] < fim and ini < f[1]]
+            if len(cruzam) == 1 and cruzam[0][:2] != (ini, fim):
+                outra = cruzam[0]
+                sozinha = all(
+                    outra[1] <= a or b <= outra[0] for a, b, _ in trocas if (a, b) != (ini, fim)
+                )
+                if sozinha:
+                    saida.append(outra)
+                    mudou = True
+                    continue
+        saida.append((ini, fim, token))
+    return sorted(saida), mudou
+
+
+def _absorver_marcas(normal: str, trocas: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """A marca combinante logo depois do último algarismo entra na troca: solta depois do token,
+    a NFKC a compõe com o ">" ("≯") e o token perde o fecho (revisão do Lince no PR #288)."""
+    saida: list[tuple[int, int, str]] = []
+    for ini, fim, token in trocas:
+        while fim < len(normal) and unicodedata.category(normal[fim]).startswith("M"):
+            fim += 1
+        saida.append((ini, fim, token))
+    return saida
+
+
+def _reclassificar[T](valores: list[T], trocas: list[tuple[int, int, str]], novo: T) -> list[T]:
+    """Os valores por posição da cópia normalizada depois das trocas: o token leva `novo`."""
+    novos: list[T] = []
+    pos = 0
+    for ini, fim, token in trocas:
+        novos += valores[pos:ini]
+        novos += [novo] * len(token)
+        pos = fim
+    return novos + valores[pos:]
+
+
+def _passadas(texto: str, chave: SecretStr | None) -> tuple[str, str, bool, list[tuple[int, int]]]:
+    """As passadas de sempre e a flexível, repetidas até nenhuma achar mais nada (a troca de um
+    CPF pode soltar o vizinho para outra passada). Devolve (original trocado, cópia normalizada
+    trocada, se trocou algo além da primeira rodada das passadas de sempre, o trecho do texto de
+    entrada de cada CPF trocado, em ordem)."""
     normal, mapa = _ascii_com_mapa(texto)
     if not any(c.isdigit() for c in normal):
-        return texto
+        return texto, normal, False, []
     original = texto
-    for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA):
-        trocas = _trocas_de_cpf(normal, padrao, chave)
-        if trocas:
+    # A classe e o trecho de entrada vêm do texto de ENTRADA, uma vez: a unidade que uma troca
+    # reescreve no original ("½" cortada vira 1, barra de fração e 2) continua a não ser decimal.
+    classes = [unicodedata.decimal(texto[a], None) is not None for a, _ in mapa]
+    entrada: list[tuple[int, int] | None] = list(mapa)
+    trechos: list[tuple[int, int]] = []
+    alem, rodada = False, 0
+    while True:
+        rodada += 1
+        trocou = False
+        for passada in (_CPF, _CPF_FRONTEIRA_NUMERICA, None):
+            preferiu = False
+            if passada is None:
+                trocas = _trocas_flexiveis(normal, classes.__getitem__, chave)
+            else:
+                trocas, preferiu = _preferir_a_flexivel(
+                    normal, _trocas_de_cpf(normal, passada, chave), classes.__getitem__, chave
+                )
+            if not trocas:
+                continue
+            trocas = _absorver_marcas(normal, trocas)
+            trocou = True
+            alem = alem or passada is None or rodada > 1 or preferiu
+            for ini, fim, _ in trocas:
+                de, ate = entrada[ini], entrada[fim - 1]
+                if de is not None and ate is not None:
+                    trechos.append((de[0], ate[1]))
             original, mapa = _expandir_cortes(original, normal, mapa, trocas)
             original, normal, mapa = _trocar_nos_dois(original, normal, mapa, trocas)
-    if _candidatos_cpf(_ascii(original)) or _fragmentos_de_token(original) != (
-        _fragmentos_de_token(texto)
+            classes = _reclassificar(classes, trocas, False)
+            entrada = _reclassificar(entrada, trocas, None)
+        if not trocou:
+            return original, normal, alem, sorted(trechos)
+
+
+def _sobra_cpf(texto: str, chave: SecretStr | None) -> bool:
+    return bool(_candidatos_cpf(texto) or _trocas_flexiveis(texto, lambda _: True, chave))
+
+
+def _conversa(
+    texto: str, chave: SecretStr | None
+) -> tuple[str, bool, list[tuple[int, int]] | None]:
+    """(a forma gravada, se trocou algo além do que `pseudonimizar_texto` troca, o trecho do texto
+    de entrada de cada CPF trocado, ou None se a forma gravada saiu da rede de segurança).
+
+    A detecção roda numa CÓPIA normalizada (NFKC e dígitos em ASCII) com mapa de posições para o
+    original (`_passadas`), e a troca pelo token é feita no original e na cópia. Rede de
+    segurança: se a forma normalizada da cadeia inteira divergir da cópia e ainda tiver um CPF, ou
+    se sobrar um token cortado no original ou na forma normalizada (a do agente), a forma gravada
+    passa a ser a normalizada, passada de novo pelas mesmas passadas (perde formatação, nunca
+    privacidade)."""
+    original, normal, alem, trechos = _passadas(texto, chave)
+    inteira = _ascii(original)
+    fragmentos = _fragmentos_de_token(texto)
+    if (
+        _fragmentos_de_token(original) == fragmentos
+        and _fragmentos_de_token(inteira) == _fragmentos_de_token(_ascii(texto))
+        and (inteira == normal or not _sobra_cpf(inteira, chave))
     ):
-        return pseudonimizar_texto(texto, chave)
-    return original
+        return original, alem, trechos
+    segura, _, _, _ = _passadas(normal, chave)
+    return segura, True, None
+
+
+def pseudonimizar_preservando(texto: str, chave: SecretStr | None = None) -> str:
+    """Como `pseudonimizar_texto`, mas o texto fora dos CPFs é gravado como veio (#253), e com a
+    passada flexível do chat (#254). Para a conversa gravada e a auditoria do chat.
+
+    "1º", "nº", "§ 1º" e "m²" ficam, e o CPF de largura total ou sobrescrito, que só a forma
+    normalizada revela, sai trocado, como o de travessão, ponto médio ou colado a um sobrescrito.
+    Só a unidade do original que um limite de troca atravessa é escrita normalizada."""
+    return _conversa(texto, chave)[0]
+
+
+def trechos_de_cpf_da_conversa(texto: str) -> list[tuple[int, int]] | None:
+    """O trecho [início, fim) do texto de cada CPF que `pseudonimizar_preservando` troca, em ordem,
+    para a varredura do que já está gravado (#254). None se a troca não alinha com o texto (a
+    forma gravada saiu da rede de segurança). A chave não importa: só o lugar."""
+    return _conversa(texto, SecretStr("so-o-lugar-importa"))[2]
+
+
+def pseudonimizar_normalizando(texto: str, chave: SecretStr | None = None) -> str:
+    """A forma normalizada do chat: a entrada do agente, a memória e o termo do título (#265).
+
+    Byte a byte igual a `pseudonimizar_texto` sempre que as passadas novas não acham nada
+    (decisão do Maestro na #254); se acham, é a forma normalizada da gravada, com esses CPFs
+    também trocados, que antes iam em claro ao LLM e ao Redis."""
+    gravada, alem, _ = _conversa(texto, chave)
+    return _ascii(gravada) if alem else pseudonimizar_texto(texto, chave)
 
 
 def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:

@@ -46,7 +46,7 @@ from irpf_ai.cache.client import create_redis
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
-from irpf_ai.core.security import pseudonimizar_preservando, pseudonimizar_texto
+from irpf_ai.core.security import pseudonimizar_normalizando, pseudonimizar_preservando
 from irpf_ai.db.audit import PostgresChatAudit
 from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
@@ -175,9 +175,13 @@ def _chat_service(
     titulador: Titulador,
 ) -> ChatService:
     chave = settings.pseudonimo_key
+    # O agente, a memória e o titulador recebem a forma normalizada, byte a byte a de antes
+    # quando a passada flexível do CPF não acha nada (#254); a conversa, a auditoria e o título
+    # emitido, a forma como veio, só com o CPF trocado (#265).
     return ChatService(
         agent,
-        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        sanitize=lambda texto: pseudonimizar_normalizando(texto, chave),
+        sanitize_gravacao=lambda texto: pseudonimizar_preservando(texto, chave),
         memory=memory,
         audit=audit,
         timeout_s=settings.chat_timeout_s,

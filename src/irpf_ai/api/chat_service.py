@@ -181,12 +181,16 @@ TURNOS_DE_TITULO = frozenset({1, 3})
 
 @dataclass(frozen=True, slots=True)
 class TurnoAberto:
-    """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele."""
+    """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele.
+
+    `pergunta` é a forma normalizada, a de sempre (agente, memória, título); `pergunta_gravada`
+    é como veio, só com o CPF trocado (conversa e auditoria, #265)."""
 
     conversation_id: str
     request_id: str
     turno_id: str
     pergunta: str
+    pergunta_gravada: str
     abertura: Abertura
     inicio: float  # perf_counter da entrada
     limite: float  # loop.time() do teto total
@@ -284,10 +288,15 @@ class ChatService:
         agent_deadline_s: float,
         conversas: ConversaStore | None = None,
         titulador: Titulador | None = None,
+        sanitize_gravacao: Sanitizer | None = None,
     ) -> None:
+        """`sanitize` dá a forma normalizada, que o agente, a memória e o titulador recebem;
+        `sanitize_gravacao`, a forma gravada na conversa e na auditoria e emitida no título
+        (sem ela, a mesma)."""
         self._agent = agent
         self._titulador = titulador
         self._sanitize = sanitize
+        self._gravacao = sanitize_gravacao or sanitize
         self._memory = memory
         self._audit = audit
         self._conversas = conversas
@@ -319,6 +328,7 @@ class ChatService:
         limite = asyncio.get_running_loop().time() + self._timeout_s
         deadline_agente = time.monotonic() + self._agent_deadline_s
         pergunta = self._sanitize(question)
+        gravada = self._gravacao(question)
         turno = turno_id or id_opaco()
         if self._conversas is None:
             abertura = Abertura(
@@ -334,7 +344,7 @@ class ChatService:
                 conversa_id=conversation_id,
                 nova=nova,
                 turno_id=turno,
-                pergunta=pergunta,
+                pergunta=gravada,
                 request_id=request_id,
                 titulo_provisorio=self._titulo_provisorio(pergunta),
                 exigir_turno_inicial=exigir_turno_inicial,
@@ -344,6 +354,7 @@ class ChatService:
             request_id=request_id,
             turno_id=turno,
             pergunta=pergunta,
+            pergunta_gravada=gravada,
             abertura=abertura,
             inicio=inicio,
             limite=limite,
@@ -390,7 +401,7 @@ class ChatService:
             outcome = ChatOutcome(
                 request_id=request_id,
                 conversation_id=conversation_id,
-                question=pergunta,
+                question=turno.pergunta_gravada,
                 status=status,
                 error_code=final.code if isinstance(final, ErrorEvent) else None,
                 result=resultado,
@@ -507,7 +518,10 @@ class ChatService:
                 provisorio=provisorio,
                 origem="regra" if provisorio else "llm",
             )
-            return await self._titulador.gerar(abertura.perguntas, atual)
+            # As perguntas relidas do banco voltam à forma normalizada: a entrada do titulador
+            # (e a chave do cache do LLM) é a de antes da #265, byte a byte.
+            perguntas = [self._sanitize(p) for p in abertura.perguntas]
+            return await self._titulador.gerar(perguntas, atual)
         except Exception as exc:
             # Sem título novo (LLM fora, sem crédito, prazo): fica o que está.
             log.warning("chat_titulo_falhou", exc_info=exc)
@@ -524,7 +538,8 @@ class ChatService:
         novo = tarefa.result()
         if novo is None or not await self._gravar_titulo(turno, novo):
             return None
-        return TitleEvent(title=self._sanitize(novo.texto), provisional=False, source="llm")
+        # Ao vivo, o título sai na forma gravada: o relido é igual (#265).
+        return TitleEvent(title=self._gravacao(novo.texto), provisional=False, source="llm")
 
     async def _gravar_titulo_depois(
         self, turno: TurnoAberto, tarefa: asyncio.Task[Titulo | None]
@@ -617,9 +632,11 @@ class ChatService:
 
     def _gravar_memoria(self, conversation_id: str, pergunta: str, result: AnswerResult) -> None:
         anterior = self._memoria_pendente.get(conversation_id)
+        # A resposta entra com o CPF trocado como na conversa gravada (#254): sem CPF, como veio,
+        # byte a byte a de antes.
         turnos = [
             Turn(role="user", content=pergunta),
-            Turn(role="assistant", content=result.answer),
+            Turn(role="assistant", content=self._gravacao(result.answer)),
         ]
 
         async def gravar() -> None:

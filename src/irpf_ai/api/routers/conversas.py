@@ -6,6 +6,7 @@ Tudo exige sessão; as mutações, também o X-CSRF-Token. Contrato combinado co
 (`conversa_nao_encontrada`, `cursor_invalido`).
 """
 
+import unicodedata
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -28,7 +29,7 @@ from irpf_ai.api.session import (
     exigir_sessao_com_csrf,
 )
 from irpf_ai.core.config import Settings
-from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.core.security import pseudonimizar_preservando
 from irpf_ai.db import conversas as repo
 
 router = APIRouter(
@@ -286,7 +287,14 @@ def _mensagem(linha: dict[str, Any]) -> Mensagem:
 
 
 def _limpo(texto: str, settings: Settings) -> str:
-    return pseudonimizar_texto(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
+    """Como veio, só com o CPF trocado pela mesma regra da conversa gravada (#254 e #265)."""
+    return pseudonimizar_preservando(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
+
+
+def _termo(texto: str, settings: Settings) -> str:
+    """O termo da busca: o CPF trocado como na gravação e, depois, NFKC, a mesma forma em que o
+    banco compara o texto gravado (#265)."""
+    return unicodedata.normalize("NFKC", _limpo(texto, settings)).strip()
 
 
 @router.get(
@@ -310,7 +318,7 @@ async def listar(
     except ValueError:
         raise ApiError(422, "cursor_invalido", "Cursor inválido.") from None
     # Um CPF digitado na busca vira o pseudônimo, que é o que está gravado.
-    termo = _limpo(q, settings) if q else None
+    termo = _termo(q, settings) if q else None
     itens, proximo = await repo.listar(
         db, arquivadas=arquivadas, termo=termo or None, limite=limite, cursor=posicao
     )

@@ -101,3 +101,32 @@
 - O link com citação literal lê o grafo a cada abertura: uma consulta só de leitura, por id, com p50 de 5,5 ms para 1 citação e de 23 ms para 20 (medido no Neo4j local, com os 896 dispositivos). Não há busca de nome dentro da citação: a primeira leitura de um link com 20 citações caiu da faixa de 0,8 a 0,9 s para a de 0,4 a 0,5 s de processamento.
 - O rótulo da citação ainda pode perder uma palavra que a pergunta tornou eco ("Manual da [nome]"): foram 12 dos 868 textos, no pior caso, que é perguntar o próprio título. É a #272.
 - Falsos positivos aceitos, só no retrato público: telefone com DDD vira `[CPF]`; anos seguidos sem vírgula ("2021 2022 2023") e período com hífen viram `[número]`; o bloco mascarado perde a formatação.
+
+## Lado privado: o CPF na conversa e na auditoria (#254)
+
+Decisão do Maestro na #254. O caminho do chat usa a regra de separador do retrato para reconhecer o CPF: a conversa gravada, a auditoria, a entrada do agente, a memória do Redis (a pergunta e a resposta), o título e o termo da busca. A regra vale **só entre os grupos do CPF**:
+- Entre dois grupos cabem até 3 caracteres que não sejam letra, algarismo nem vírgula.
+- Os invisíveis são tirados: formatação (Cf), controle (Cc, fora tab e quebra de linha) e marca combinante de qualquer tipo.
+- Cada sequência de brancos conta como um.
+- Valem dois casos, sempre com DV válido:
+  - o 3-3-3-2 com separador nos três intervalos: travessão, meia-risca, hífen não separável, ponto médio, sinal de menos ou brancos;
+  - os dois primeiros intervalos na regra de sempre (nada ou um de `. espaço / -`) e qualquer separador no último: o 9-2 (`529982247-25`), os 11 algarismos seguidos e a regra de sempre também através dos invisíveis (`529982` + ZWSP + `24725`).
+
+Fronteira:
+- O CPF é reconhecido colado a letra ou a algarismo que não é decimal no texto de entrada (sobrescrito, subscrito, circulado): `m²529.982.247-25`, `52998224725¹`.
+- Só emendam dois algarismos decimais: 12 deles seguidos continuam não sendo CPF.
+- A classe de cada algarismo é a do texto de entrada, mesmo quando uma troca reescreve a unidade dele.
+- As passadas se repetem até nenhuma achar nada, porque a troca de um CPF pode soltar o vizinho.
+
+A forma livre do retrato (qualquer agrupamento, sem DV) não entra no lado privado, porque nada fora do CPF pode mudar no texto gravado. Por isso ficam intactos, mesmo com DV de CPF válido:
+- o celular `(DD) 9NNNN-NNNN` e o NIRE `353.0000000-0`;
+- o separador incomum no 1º ou no 2º intervalo sem os três: `529982 / 24725`, a tabela `| 529982 | 24725 |`, `529 – 98224725`, `529982 – 247 – 25`.
+
+**Falso positivo aceito:** um número de 11 algarismos com DV de CPF válido no 3-3-3-2 com separadores (a linha de tabela `| 529 | 982 | 247 | 25 |`) ou no 9-2 vira token, como já acontecia com os 11 seguidos.
+
+**Limite conhecido.** O CPF digitado em outro agrupamento com separador incomum (`529982 / 24725`, `52998 224725`, `5 2 9 9 8 ...`) não é pseudonimizado no lado privado; no link público ele continua mascarado pelo tamanho. Se um dia aparecer um caso real, ele vira dado medido e reabre esta decisão.
+
+Outras consequências:
+- **Entrada do agente:** fica byte a byte a de antes sempre que as passadas novas não acham nada (provado no golden e nas 174 fixtures). Quando acham, o CPF que antes ia em claro ao LLM e ao Redis sai trocado.
+- **Formatação:** a marca dentro do CPF sai com ele: `**529.982.247**-25` vira `**<cpf:…>`.
+- **Regra central:** `contem_cpf`, ingestão, Extrator e `mascarar_pii` ficam como estão. O alinhamento é a #285.
