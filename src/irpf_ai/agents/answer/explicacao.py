@@ -28,8 +28,9 @@ o número que sai na tela é sempre o do fato. Verificação:
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
      "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
    - a norma citada é um valor só, com a espécie do ato, o número, o ano e o artigo ("Lei nº
-     9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: "no
-     Decreto nº {F2.v1}" reprova, e "tem base em decreto", se o fato diz lei, também;
+     9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: a frase
+     que a cita só tem palavras dos fatos apontados e de uma lista fechada. "No Decreto nº {F2.v1}"
+     reprova, e "tem base em decreto", se o fato diz lei, também;
    - a frase se entende SOZINHA: o juiz vê cada uma isolada, e a de cima pode não ficar. Ela
      começa com sujeito próprio (nunca "Soma...", "Esse dossiê...") e perde o conectivo
      ("Também..."); cada número está num trecho que nomeia o dono dele (código, nome do titular
@@ -69,7 +70,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from irpf_ai.agents.answer.normas import APRESENTADA, NORMA, palavras_legais
+from irpf_ai.agents.answer.normas import NORMA, palavras_legais
 from irpf_ai.agents.contract import ClaimOut, VerificationStep
 from irpf_ai.checks.filtros import sem_acento
 from irpf_ai.core.logging import get_logger
@@ -408,35 +409,9 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         if token is None or not _no_fato(token, do_fato(n)):
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
-    if _escreve_norma(bruto, texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
+    if _escreve_norma(texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
         problemas.append(_NORMA_ESCRITA)
     return Conferida(afirmacao, texto, citados, tuple(problemas))
-
-
-_NORMA_ESCRITA = (
-    "a norma vem inteira no marcador: não escreva a espécie do ato, o artigo nem o nº por sua conta"
-)
-_ROTULO_DO_MARCADOR = re.compile(
-    r"(?:\b(?:arts?\.|artigos?|par[áa]grafos?)|§)\s*(?=\{F)", re.IGNORECASE
-)
-
-
-def _escreve_norma(
-    bruto: str, texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str
-) -> bool:
-    """O modelo escreveu parte de uma citação de norma? Em "no Decreto nº {F1.v1}", o número é do
-    fato e a espécie não (Coruja no #226): com citação na frase, a espécie e o artigo só saem pelo
-    marcador, mesmo os certos. Sem ela, têm de estar nos fatos apontados ("tem base em lei")."""
-    if any(
-        t.tipo == "norma" and not APRESENTADA.search(unicodedata.normalize("NFC", texto[:inicio]))
-        for inicio, _, t in do_texto
-    ):
-        return True
-    # O rótulo colado ao marcador de um número solto ("art. {F1.v2}") é conferido com o do fato.
-    escritas = palavras_legais(_ROTULO_DO_MARCADOR.sub(" ", bruto))
-    if any(t.tipo == "norma" or t.rotulo for _, _, t in do_texto):
-        return bool(escritas)
-    return not escritas <= palavras_legais(apontados)
 
 
 # Separador de trecho: o código e o número de um mesmo trecho falam da mesma coisa. Parênteses
@@ -746,6 +721,48 @@ def _escritas(texto: str, formulas: re.Pattern[str]) -> list[str]:
 def _normal(palavra: str) -> str:
     sem = sem_acento(palavra)
     return sem if sem in _DE_TODOS else _singular(sem)
+
+
+# Ao lado de uma norma, o modelo não escreve nenhuma parte dela, nem a espécie certa: em "no Decreto
+# nº {F1.v1}", o número é do fato e a espécie não (Coruja no #226). Uma lista das espécies não dá
+# conta ("I.N.", "Dec.", "art. 16-A b", "c/c II"). Então a frase inteira é lida por lista POSITIVA:
+# as palavras dos fatos apontados, fora das citações deles, e as daqui.
+_DA_NORMA = _DIZ.union(
+    {
+        "base", "legal", "fundamento", "fundamenta", "fundamentam", "fundamentada", "fundamentação",
+        "baseia", "baseada", "apoia", "prevista", "também", "como",
+    },
+    *(ditos for _, _, ditos in _DO_TIPO),
+)  # fmt: skip
+_NORMA_ESCRITA = (
+    "a norma vem inteira no marcador: não escreva a espécie do ato, o artigo nem o nº por sua"
+    " conta, e fale dela só com as palavras dos fatos"
+)
+_ROTULO_DO_NUMERO = re.compile(
+    r"(?:\b(?:arts?\.|artigos?|par[áa]grafos?|n[\u00ba\u00b0])|§)\s*(?=\d)", re.IGNORECASE
+)
+# O que a lista de palavras não vê: "a", "e" e "o" ligam palavras, mas antes de pontuação são alíneas
+# ("art. 16-A (a)", "art. 16-A a."); "nº", sem o acento, é "no"; e o fato pode ter um "II" solto.
+_PARTE_SOLTA = re.compile(
+    r"\b[^\W\d_]\b(?=[)”\"]|\s*(?:[.,;:]|\Z))|\bn[\u00ba\u00b0]|\b[IVXLC]{2,}\b", re.IGNORECASE
+)
+
+
+def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str) -> bool:
+    """O modelo escreveu parte de uma citação de norma? Sem norma na frase, a espécie tem de estar
+    nos fatos apontados: "tem base em lei" vale, "em decreto" não."""
+    # Sem as citações, que dariam palavras delas à lista ("III", "redação"); o V00 é um código, que as
+    # leituras daqui pulam. O rótulo do número solto ("art. 3º do Convênio") já é conferido.
+    em_volta = _ROTULO_DO_NUMERO.sub(" ", _CITACAO.sub("V00", texto))
+    escritas = palavras_legais(em_volta)
+    if not any(t.tipo == "norma" or t.rotulo for _, _, t in do_texto):
+        return not escritas <= palavras_legais(apontados)
+    do_fato = {_normal(p) for p in _escritas(_CITACAO.sub("V00", apontados), _FORMULA)}
+    return (
+        bool(escritas)
+        or _PARTE_SOLTA.search(_TOKEN.sub("0", em_volta)) is not None
+        or not all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(em_volta, _FORMULA))
+    )
 
 
 def _so_apresenta(texto: str, lista: frozenset[str], fatos: str) -> bool:

@@ -30,23 +30,19 @@ _DATA = (
     r"(?:/\d{2,4}(?:/[A-Z]{2,6})?"
     r"|,? de (?:\d{1,2}/\d{1,2}/\d{4}|(?:\d{1,2}[\u00ba\u00b0]? de [a-zç]+ de )?\d{4}))?"
 )
+# "art. 8º, a" pode ser a alínea ou o artigo de "a V15". Letra que não é palavra, ou antes de "e", é
+# alínea: "art. 8º, II, b e art. 9º", "art. 8º, II, a e b".
+_ALINEA = r"(?:[“\"][a-z][”\"]|[a-z](?:(?! ?\w)|(?= e )|(?<![aeo])))"
 _ARTIGO = (
     r"(?i:art\.) ?\d+(?:\.\d{3})*[\u00ba\u00b0]?(?:-[A-Z]{1,2})?"
     r"(?:, (?:§ ?\d+[\u00ba\u00b0]?(?:-[A-Z])?|parágrafo único|caput|item \d+"
-    r"|(?:inciso )?[IVXLC]+(?:-[A-Z])?|(?:alínea )?(?:[“\"][a-z][”\"]|[a-z](?! ?\w))))*"
+    rf"|(?:inciso )?[IVXLC]+(?:-[A-Z])?|(?:alínea )?{_ALINEA}))*"
     r"(?: \(redação anterior\))?"
 )
 # A citação inteira, nas duas ordens, sem nada colado no fim. Cada espaço do padrão vale qualquer
 # espaço (o texto da Receita tem os que não quebram linha).
 NORMA = (rf"(?<!\w)(?:{_ARTIGO},? d[ao] )?{_ATO}{_NUMERO}{_DATA}(?:, {_ARTIGO})?(?!-?\w)").replace(
     " ", r"\s"
-)
-
-# Antes da citação só cabe palavra de ligação ou pontuação: em "Dec. Lei nº...", "nº Lei nº..." e
-# "caput da...", alguém escreveu outra citação em volta. Lista POSITIVA, lida como está escrita.
-_LIGACAO = r"[ao]s?|às?|aos?|n[ao]s?|d[ao]s?|pel[ao]s?|e|em|de|com|por|é|são|conforme"
-APRESENTADA = re.compile(
-    rf"(?:\A|[(\[“\"'\u2018\u2013\u2014:;,]\s*|\b(?:{_LIGACAO})\s+)\Z", re.IGNORECASE
 )
 
 # As palavras que só uma citação diz, no texto sem acento e em minúsculas. Lista NEGATIVA: pegar

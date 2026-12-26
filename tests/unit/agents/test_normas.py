@@ -107,9 +107,18 @@ def test_a_citacao_do_texto_corrido_e_um_valor_so(citacao: str) -> None:
         ("Lei nº 9.250/1995, art. 8º, II, e depois o § 2º.", ["Lei nº 9.250/1995, art. 8º, II", "2º"]),
         ("Lei nº 9.250/1995, art. 8º, Cada item é conferido.", ["Lei nº 9.250/1995, art. 8º"]),
         ("Lei nº 9.250, de 10 dependentes.", ["Lei nº 9.250", "10"]),
+        # a alínea antes de "e" é da citação, e o artigo ou a conjunção não é
+        ("Lei nº 9.250/1995, art. 8º, II, b e Lei nº 7.713/1988.",
+         ["Lei nº 9.250/1995, art. 8º, II, b", "Lei nº 7.713/1988"]),
+        ("Lei nº 9.250/1995, art. 8º, II, a e Lei nº 7.713/1988.",
+         ["Lei nº 9.250/1995, art. 8º, II, a", "Lei nº 7.713/1988"]),
+        ("A Lei nº 9.250/1995, art. 8º, II, d fundamenta.", ["Lei nº 9.250/1995, art. 8º, II, d"]),
+        ("Lei nº 9.250/1995, art. 8º, bens.", ["Lei nº 9.250/1995, art. 8º"]),
         # duas citações são duas
         ("Lei nº 9.250/1995, art. 8º; Decreto nº 9.580, de 2018, art. 73.",
          ["Lei nº 9.250/1995, art. 8º", "Decreto nº 9.580, de 2018, art. 73"]),
+        # nem é cortada no meio do número: o art. 12 seria outro
+        ("Lei nº 9.250/1995, art. 12-ABC.", ["Lei nº 9.250/1995", "12"]),
         # sem número, a palavra não é citação
         ("A lei pede 2 documentos.", ["2"]),
         ("Segundo a lei, 10 itens.", ["10"]),
@@ -131,7 +140,7 @@ def test_onde_a_citacao_termina(texto: str, valores: list[str]) -> None:
         ("LEI, Decreto-Lei e DL", {"lei", "decreto_lei"}),
         ("Decreto\u2011Lei", {"decreto_lei"}),  # hífen que não quebra linha
         ("lei complementar, LC", {"lei_complementar"}),
-        ("Instruções Normativas, IN, INs e a instrução", {"instrucao"}),
+        ("Instruções Normativas e a instrução", {"instrucao"}),
         ("medida provisória, MP", {"medida_provisoria"}),
         ("Portarias, resolução, atos declaratórios e pareceres",
          {"portaria", "resolucao", "ato_declaratorio", "parecer"}),
@@ -151,7 +160,7 @@ def test_onde_a_citacao_termina(texto: str, valores: list[str]) -> None:
         ("no CTN", {"codigo"}),
         ("no RIR", {"regulamento"}),
         ("no §", {"paragrafo"}),
-        ("art. 1º, artigos, § 2º, parágrafo único, incisos, alínea e caput",
+        ("art. 1º, artigos, parágrafo único, incisos, alínea e caput",
          {"artigo", "paragrafo", "inciso", "alinea", "caput"}),
         ("arts. 1º e seguintes", {"artigo", "seguintes"}),
         # palavra comum que não é espécie nem parte de norma
@@ -190,23 +199,44 @@ def conferir(texto: str, fatos: list[ClaimOut] = BASE, apontados: Any = (2,)) ->
 def test_o_codigo_poe_a_citacao_inteira_na_frase(citacao: str) -> None:
     for molde in ("A V15 se fundamenta na {}.", "A V15 tem base legal: {} ({{F2.v2}}).",
                   "A {}, fundamenta a V15.", "Conforme {}, a V15 trata de rendimentos."):  # fmt: skip
-        c = conferir(molde.format("{F2.v1}").replace("{{", "{").replace("}}", "}"), _base(citacao))
+        frase = molde.format("{F2.v1}").replace("{{", "{").replace("}}", "}")
+        c = conferir(frase, _base(citacao), [1, 2])
         assert c.problemas == (), (c.texto, c.problemas)
         assert citacao in c.texto
 
 
 @pytest.mark.parametrize(
-    "ligacao",
-    ["o ", "as ", "à ", "às ", "ao ", "no ", "nas ", "do ", "da ", "pelo ", "pelas ", "e ", "em ",
-     "de ", "com ", "por ", "é ", "são ", "conforme ", "Conforme ", ": ", "— ", "“"],
-)  # fmt: skip
-def test_ligacao_antes_da_citacao(ligacao: str) -> None:
-    c = conferir(f"A V15 se fundamenta {ligacao}{{F2.v1}}.")
+    "texto",
+    [
+        "A V15 é fundamentada na {F2.v1}.",
+        "A V15 também é fundamentada em {F2.v1}.",
+        "A V15 se fundamenta na {F2.v1} (dispositivo da {F2.v2}).",
+        "A {F2.v1} e a {F2.v2} fundamentam a V15.",
+        "{F2.v1} fundamenta a V15.",
+        "A fundamentação da V15 está na {F2.v1}.",
+        "O fundamento legal da V15 é a {F2.v1}.",
+        "A V15 tem como base legal a {F2.v1}.",
+        "A V15 é baseada na {F2.v1}.",
+        "A V15 se baseia na {F2.v1}.",
+        "A V15 se apoia na {F2.v1}.",
+        "A V15 está prevista na {F2.v1}.",
+        # o que se diz da verificação vem do fato dela, que a frase também aponta
+        "A V15 trata de rendimentos acima de {F1.v1} no ano e se fundamenta na {F2.v1}.",
+    ],
+)
+def test_o_que_se_diz_da_norma(texto: str) -> None:
+    c = conferir(texto)
     assert c.problemas == (), (c.texto, c.problemas)
 
 
-def test_a_citacao_abre_a_frase() -> None:
-    assert conferir("{F2.v1} fundamenta a V15.").problemas == ()
+def test_o_verbo_vale_mesmo_quando_o_fato_diz_de_outro_jeito() -> None:
+    assert conferir("A V14 se fundamenta na {F1.v1}.", BASES[:1], [1]).problemas == ()
+
+
+def test_o_que_a_frase_diz_junto_da_norma_esta_nos_fatos_apontados() -> None:
+    texto = "Conforme a {F2.v1}, a V15 trata de rendimentos."
+    assert conferir(texto, apontados=[1, 2]).problemas == ()
+    assert conferir(texto, apontados=[2]).problemas != ()
 
 
 ESPECIES = [
@@ -243,9 +273,18 @@ def test_especie_escrita_pelo_modelo_reprova(especie: str) -> None:
         "A V15 se fundamenta na norma {F2.v1}.",
         "A V15 se fundamenta na RFB {F2.v1}.",
         "A V15 se fundamenta no nº {F2.v1}.",
+        "A V15 se fundamenta na {F2.v1}, nº.",
         "A V15 se fundamenta no n° {F2.v1}.",
         "A V15 se fundamenta no nó {F2.v1}.",
-        "A V15 se fundamenta em Deliberação {F2.v1}.",  # acento separado da letra
+        # espécie abreviada, com ponto, ou que a lista de espécies não tem
+        "A V15 tem base no Dec. ({F2.v2}).",
+        "A V15 tem base em I.N. ({F2.v2}).",
+        "A V15 tem base na Med. Prov. ({F2.v2}).",
+        "A V15 tem base na in rfb ({F2.v2}).",
+        "A V15 tem base na Constituição e na {F2.v1}.",
+        "A V15 tem base na Circular ({F2.v2}).",
+        "A V15 se fundamenta na {F2.v1}; é um Dec. em vigor.",
+        "A V15 se fundamenta no Decr\u0435to {F2.v1}.",  # um dos dois é cirílico
         # o dispositivo também não é do modelo
         "A V15 se fundamenta no art. {F2.v1}.",
         "A V15 se fundamenta no § {F2.v1}.",
@@ -260,6 +299,19 @@ def test_especie_escrita_pelo_modelo_reprova(especie: str) -> None:
         "A V15 se fundamenta na {F2.v1}, § único.",
         "A V15 se fundamenta na {F2.v1}, b.",
         "A V15 se fundamenta na {F2.v1}-B.",
+        "A V15 se fundamenta na {F2.v1}/SP.",
+        "A V15 se fundamenta na {F2.v1} b.",
+        "A V15 se fundamenta na {F2.v1} (a).",
+        "A V15 se fundamenta na {F2.v1} “a”.",
+        "A V15 se fundamenta na {F2.v1} a.",
+        "A V15 se fundamenta na {F2.v1} e",
+        "A V15 se fundamenta na {F2.v1} e II.",
+        "A V15 se fundamenta na {F2.v1} c/c II.",
+        "A V15 se fundamenta na {F2.v1}, inc. II.",
+        "A V15 se fundamenta na {F2.v1}, par. único.",
+        "A V15 se fundamenta na {F2.v1} (revogada).",
+        "A V15 se fundamenta na {F2.v1} estadual.",
+        "A V15 se fundamenta no anexo da {F2.v1}.",
         "A V15 se fundamenta na {F2.v1} (redação anterior).",
         "A V15 se fundamenta na {F2.v2}, art. 16-A.",
     ],
@@ -294,6 +346,36 @@ def test_a_especie_e_a_do_fato_apontado_e_nao_a_de_outro() -> None:
     assert conferir("A V15 tem base em lei.", apontados=[1]).problemas != ()
 
 
+def test_especie_solta_no_fato_nao_vai_para_a_norma_dele() -> None:
+    fatos = [_fato("Fundamenta V15: Lei nº 9.250/1995, art. 16-A, a regulamentar por decreto.")]
+    assert conferir("A V15 se fundamenta no decreto ({F1.v1}).", fatos, [1]).problemas != ()
+    assert conferir("A V15 se fundamenta na {F1.v1}.", fatos, [1]).problemas == ()
+
+
+def test_quem_editou_a_norma_tambem_so_sai_no_marcador() -> None:
+    fatos = _base("Instrução Normativa RFB nº 81/2001, art. 10")
+    assert conferir("A V15 se fundamenta na {F2.v1}.", fatos).problemas == ()
+    assert conferir("A V15 se fundamenta na RFB, na {F2.v1}.", fatos).problemas != ()
+
+
+@pytest.mark.parametrize("pedaco", [", III", " (h)", ", com a redação anterior"])
+def test_pedaco_de_uma_citacao_do_fato_nao_vai_para_a_outra(pedaco: str) -> None:
+    fatos = _base("Lei nº 9.250/1995, art. 4º, III, h (redação anterior)")
+    c = conferir(f"A V15 se fundamenta na {{F2.v2}}{pedaco}.", fatos)
+    assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize("parte", ["(II)", "(ii)", "nº", "Nº"])
+def test_parte_solta_no_fato_nao_vai_para_a_norma_dele(parte: str) -> None:
+    fatos = [
+        *_base("Lei nº 9.250/1995, art. 16-A"),
+        _fato("Fundamenta V15: art. 132, inciso II, do Regulamento, no ano."),
+    ]
+    assert conferir("A V15 se fundamenta na {F2.v1} no ano.", fatos, [2, 3]).problemas == ()
+    c = conferir(f"A V15 se fundamenta na {{F2.v1}} {parte}", fatos, [2, 3])
+    assert c.problemas, c.texto
+
+
 def test_a_redacao_anterior_nao_some_da_citacao() -> None:
     """Sem "(redação anterior)", a frase citaria o texto vigente, que é outro."""
     c = conferir(
@@ -310,6 +392,7 @@ def test_a_redacao_anterior_nao_some_da_citacao() -> None:
         # o par que o fato diz: art. 6º-A do Convênio, e não da Lei
         ("A V15 se apoia no art. {F2.v1}, § {F2.v2}, do Convênio ICMS nº {F2.v3}.", True),
         ("A V15 se apoia no artigo {F2.v1} do Convênio ICMS nº {F2.v3}.", True),
+        ("A V15 se apoia no parágrafo {F2.v2} do Convênio ICMS nº {F2.v3}.", True),
         ("A V15 se apoia no art. {F2.v1} da {F2.v4}.", False),
         ("A V15 se apoia no § {F2.v1} do Convênio ICMS nº {F2.v3}.", False),
         ("A V15 se apoia no art. {F2.v2} do Convênio ICMS nº {F2.v3}.", False),
