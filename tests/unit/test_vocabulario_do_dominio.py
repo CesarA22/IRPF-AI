@@ -19,7 +19,7 @@ from irpf_ai.api.publico import (
     _canonico,
     _ecos_de_nome,
     _normal,
-    _siglas_do_dominio,
+    _siglas_literais,
     _termos_do_dominio,
     retrato_vigente,
     snapshot_publico,
@@ -212,7 +212,7 @@ def test_vocabulario_do_dominio_e_versionado_e_cada_termo_e_lido() -> None:
             tupla = tuple(_normal(p) for p in _PALAVRA.findall(_canonico(str(termo))))
             assert tupla in _termos_do_dominio(), termo
     assert dados["siglas"]
-    assert {_normal(str(s)) for s in dados["siglas"]} <= _siglas_do_dominio()
+    assert {str(s) for s in dados["siglas"]} <= _siglas_literais()
 
 
 def _nomes_e_codigos_do_seed() -> list[str]:
@@ -406,3 +406,15 @@ def test_sobrenome_igual_a_termo_de_uma_palavra_sai(termo: str) -> None:
     campos = _todos_os_campos(pergunta, f"O titular Kenji {sobrenome} consta.")
 
     assert campos == ["O titular [nome] consta."] * 5, sobrenome
+
+
+@pytest.mark.parametrize("grafia", ["DÓI", "DO\u0301I", "DÔI"])
+def test_sigla_so_na_grafia_literal_sem_pista(grafia: str) -> None:
+    """Rodada do Lince em 26708f8: a sigla é a grafia LITERAL em maiúsculas, com acento (DOI;
+    DÓI não é). Sem a pista "titular", que recomporia o eco, a palavra acentuada é nome e o
+    sobrenome Doi sai nos cinco campos, como no dev."""
+    campos = _todos_os_campos(
+        f"Quais bens de {grafia} constam?", "Não encontrei “Doi” nos dossiês."
+    )
+
+    assert campos == ["Não encontrei “[nome]” nos dossiês."] * 5

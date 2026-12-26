@@ -1,19 +1,23 @@
 # Vocabulário do domínio (#207): termos que NUNCA são nome de pessoa no retrato público.
 #
-# Comparados EXATOS, na forma de comparação (`publico._normal`: sem acento, minúsculas, as
-# variantes de apóstrofo e hífen unificadas), e INTEIROS: a expressão de várias palavras só vale
-# com todas, na ordem, sem pontuação no meio ("Informe de Rendimentos"); o termo de uma palavra
-# vale como a palavra inteira ("DARF", "Carnê-Leão").
+# Os órgãos e os termos são comparados EXATOS, na forma de comparação (`publico._normal`: sem
+# acento, minúsculas, as variantes de apóstrofo e hífen unificadas), e INTEIROS: a expressão de
+# várias palavras só vale com todas, na ordem, sem pontuação no meio ("Informe de
+# Rendimentos"); o termo de uma palavra vale como a palavra inteira ("Carnê-Leão"). As SIGLAS só
+# valem na grafia LITERAL em maiúsculas, com o acento que tiverem, e no plural com "s" (DOI,
+# DARF, DARFs; Doi, doi e DÓI não são sigla). Decisão do Maestro no PR #245.
 #
-# Na pergunta, o termo não vira nome nem eco de nome. Na resposta, ele fica fora das regras de
-# FORMA de nome (maiúscula, sequência de maiúsculas). Não fica fora do ECO: se alguém na
-# conversa se chama como uma palavra do termo, a regra estrita do ADR 0013 vale ("[nome]
-# Pagadoras" numa conversa sobre Custódia Fontes).
+# O ECO DE NOME SEMPRE VENCE: o vocabulário só protege o que não coincide com um nome das
+# perguntas da conversa. Na pergunta, o termo não vira eco pela regra de palavra desconhecida
+# nem pelas de maiúscula sem pista, mas o nome reconhecido (depois de pista, como "titular
+# Kenji Doi", ou ao lado de palavra desconhecida) vira eco mesmo com um termo daqui. Na
+# resposta, o termo fica fora das regras de FORMA de nome (maiúscula, sequência de maiúsculas),
+# nunca do eco ("[nome] Pagadoras" numa conversa sobre Custódia Fontes; ADR 0013).
 #
 # Somam-se às listas de `nao_nomes.yaml` (siglas, expressões fiscais, conhecidas e compostas,
 # nomes do Grafo 1) e aos códigos do domínio. NÃO acrescente termo de uma palavra que também
 # seja nome ou sobrenome ("Leão" só vale dentro de "Carnê-Leão"): um teste barra os comuns.
-versao: "2026-12-25.1"
+versao: "2026-12-26.1"
 
 # Siglas do glossário do IRPF que não estão em `nao_nomes.yaml`.
 siglas:

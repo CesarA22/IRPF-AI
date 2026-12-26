@@ -187,7 +187,7 @@ def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
 def _termos_do_dominio() -> frozenset[tuple[str, ...]]:
     """Os órgãos e os termos do vocabulário do domínio (#207, `vocabulario_do_dominio.yaml`),
     como termos EXATOS de uma ou mais palavras, sem diferenciar caixa. As siglas ficam em
-    `_siglas_do_dominio`: só valem em maiúsculas."""
+    `_siglas_literais`: só valem na grafia literal em maiúsculas."""
     dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
     termos = [str(t) for chave in ("orgaos", "termos") for t in dados[chave]]
     tuplas = {tuple(_normal(p) for p in _PALAVRA.findall(_canonico(t))) for t in termos}
@@ -195,20 +195,19 @@ def _termos_do_dominio() -> frozenset[tuple[str, ...]]:
 
 
 @cache
-def _siglas_do_dominio() -> frozenset[str]:
-    """As siglas do vocabulário do domínio e as de `nao_nomes.yaml`, na forma de comparação. Só
-    protegem na forma EXATA em maiúsculas (decisão do Maestro no PR #245): DOI é sigla; Doi e
-    doi não são (o sobrenome Doi continua nome)."""
+def _siglas_literais() -> frozenset[str]:
+    """As siglas do vocabulário do domínio (como escritas) e as de `nao_nomes.yaml` (em
+    maiúsculas), na grafia LITERAL, e o plural com o "s" minúsculo ("DARFs"). Decisão do Maestro
+    no PR #245: só protege a grafia exata em maiúsculas, com o acento que tiver. DOI é sigla;
+    Doi, doi e DÓI não são (o sobrenome continua nome). O eco usa a forma sem acento depois."""
     dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
-    return frozenset(_normal(str(s)) for s in dados["siglas"]) | _listas()["siglas"]
+    literais = {str(s) for s in dados["siglas"]} | {s.upper() for s in _listas()["siglas"]}
+    return frozenset(literais | {f"{s}s" for s in literais})
 
 
-def _sigla_exata(palavra: str, normal: str) -> bool:
-    """A sigla em maiúsculas, também no plural com o "s" minúsculo ("DARFs")."""
-    plural = len(palavra) > 2 and palavra.endswith("s") and palavra[:-1].isupper()
-    nucleo = palavra[:-1] if plural else palavra
-    siglas = _siglas_do_dominio()
-    return nucleo.isupper() and (normal in siglas or _normal(nucleo) in siglas)
+def _sigla_exata(palavra: str) -> bool:
+    """A palavra é uma sigla na grafia literal (NFC: o acento combinante conta como acento)."""
+    return unicodedata.normalize("NFC", palavra) in _siglas_literais()
 
 
 @cache
@@ -235,7 +234,7 @@ def _em_expressao_exata(
     menor = 1 if uma_palavra else 2
     cobertas: set[int] = set()
     for k in range(len(palavras)):
-        if uma_palavra and _sigla_exata(palavras[k][0].group(0), normais[k]):
+        if uma_palavra and _sigla_exata(palavras[k][0].group(0)):
             cobertas.add(k)
         for n in range(min(maior, len(palavras) - k), menor - 1, -1):
             trecho = range(k, k + n)
@@ -465,10 +464,9 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     # frase, onde toda palavra tem maiúscula, só o bem do dia a dia que não é termo do domínio
     # ("Salas tem informes?", "Seguro tem pendência?"; "Financiamento precisa..." fica).
     # Siglas e códigos ficam de fora.
-    siglas = _listas()["siglas"]
     for k in range(len(palavras)):
         palavra = palavras[k][0].group(0)
-        sigla = palavra.isupper() and normais[k] in siglas
+        sigla = _sigla_exata(palavra)
         codigo = _CODIGO.fullmatch(palavra) is not None
         if not elegivel[k] or sigla or codigo:
             continue
@@ -510,7 +508,9 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
         palavras = [(m, c) for m, c in _corridas(limpa) if not _protegido(limpa, m)]
         normais = [_normal(m.group(0)) for m, _ in palavras]
-        # Termo do domínio (DARF, Receita Federal, Informe de Rendimentos) nunca é eco (#207).
+        # Termo do domínio (DARF, Receita Federal, Informe de Rendimentos) não vira eco pela
+        # regra de palavra desconhecida (#207). O nome reconhecido em `_nomes_na_pergunta` (depois
+        # de pista ou ao lado de palavra desconhecida) vence o vocabulário e vira eco.
         do_dominio = _em_expressao_exata(palavras, normais)
         for k in _nomes_na_pergunta(palavras):
             palavra = palavras[k][0].group(0)
@@ -589,7 +589,6 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     as palavras funcionais, as siglas e os códigos."""
     listas = _listas()
     funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
-    siglas = listas["siglas"]
     nomes = ecos.partes_de_nome
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
@@ -618,7 +617,7 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
             and _inicial_maiuscula(palavra)
             and not any(c.isdigit() for c in palavra)
             and _CODIGO.fullmatch(palavra) is None
-            and not (palavra.isupper() and normais[k] in siglas)
+            and not _sigla_exata(palavra)
             and normais[k] not in funcionais
             and normais[k] not in pistas
             and k not in exatas
