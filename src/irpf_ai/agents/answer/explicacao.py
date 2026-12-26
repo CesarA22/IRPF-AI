@@ -5,11 +5,11 @@ item por item) que ajudam a ler os fatos renderizados pelas ferramentas. Ele nã
 nova: cada frase aponta os FATOS (F1, F2...) que a sustentam, e as citações da frase são as
 desses fatos (montadas em código, nunca escritas pelo modelo).
 
-**Números por marcador (v3, demo de 28/12; v4, #209):** o modelo NÃO escreve algarismos. Cada
-número, data ou valor em R$ de um fato tem um marcador (`{F3.v1}` é o primeiro do F3). O modelo
-já lê o fato com os marcadores no lugar dos números, e o código troca o marcador pelo valor
-exatamente como está no fato. Algarismo digitado pelo modelo reprova a frase; o número que sai
-na tela é sempre o do fato. Verificação:
+**Números por marcador (v3, demo de 28/12; v4, #209; v5, #250):** o modelo NÃO escreve
+algarismos. Cada número, data, valor em R$ ou norma citada de um fato tem um marcador (`{F3.v1}`
+é o primeiro do F3). O modelo já lê o fato com os marcadores no lugar deles, e o código troca o
+marcador pelo valor exatamente como está no fato. Algarismo digitado pelo modelo reprova a frase;
+o número que sai na tela é sempre o do fato. Verificação:
 
 1. **Camada 1 (código, sempre):**
    - todo fato e todo marcador apontados existem; frase sem CPF e de tamanho razoável;
@@ -26,8 +26,11 @@ na tela é sempre o do fato. Verificação:
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
      uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
-     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza; em citação
-     de lei, "9.250/1995" e "16-A" são um valor só, com o rótulo do fato ("nº", "art.", "§");
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
+   - a norma citada é um valor só, com a espécie do ato, o número, o ano e o artigo ("Lei nº
+     9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: a frase
+     que a cita só tem palavras dos fatos apontados e de uma lista fechada. "No Decreto nº {F2.v1}"
+     reprova, e "tem base em decreto", se o fato diz lei, também;
    - a frase se entende SOZINHA: o juiz vê cada uma isolada, e a de cima pode não ficar. Ela
      começa com sujeito próprio (nunca "Soma...", "Esse dossiê...") e perde o conectivo
      ("Também..."); cada número está num trecho que nomeia o dono dele (código, nome do titular
@@ -67,6 +70,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from irpf_ai.agents.answer.normas import NORMA, palavras_legais
 from irpf_ai.agents.contract import ClaimOut, VerificationStep
 from irpf_ai.checks.filtros import sem_acento
 from irpf_ai.core.logging import get_logger
@@ -83,7 +87,7 @@ from irpf_ai.llm import (
 
 log = get_logger("irpf_ai.agents.answer")
 
-PROMPT_EXPLICACAO = ("agente.explicacao", "v4")
+PROMPT_EXPLICACAO = ("agente.explicacao", "v5")
 PROMPT_JUIZ = ("agente.juiz", "v1")
 PROMPT_VERSIONS = {PROMPT_EXPLICACAO[0]: PROMPT_EXPLICACAO[1], PROMPT_JUIZ[0]: PROMPT_JUIZ[1]}
 
@@ -114,18 +118,21 @@ MODO_CONJUNTO = (
     "categoria sua). Nunca descreva item por item e não repita as listas de códigos dos fatos."
 )
 
-TipoToken = Literal["codigo", "data", "dinheiro", "numero"]
-_TIPOS: tuple[TipoToken, ...] = ("codigo", "data", "dinheiro", "numero")
+TipoToken = Literal["norma", "codigo", "data", "dinheiro", "numero"]
+_TIPOS: tuple[TipoToken, ...] = ("norma", "codigo", "data", "dinheiro", "numero")
 
-# Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número. O grupo da
-# exigência ("G1") é código; "31/12", sem o ano, é uma data só, e não dois números.
-# O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto. O ano da
-# lei ("9.250/1995") e a letra do artigo também: o art. 16 não é o art. 16-A.
+# Tokens conferíveis, na ordem em que são tentados: norma, código, data, dinheiro, número. A citação
+# da norma é um valor só, com a espécie do ato e o artigo (`normas.py`). O grupo da exigência ("G1")
+# é código; "31/12", sem o ano, é uma data só, e não dois números.
+# O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto. O ano do
+# ato ("12/2020") e a letra do artigo também: o art. 16 não é o art. 16-A.
 _MULTIPLICADOR = (
     r"(?:\s+(?:mil|milh(?:ão|ao|ões|oes)|bilh(?:ão|ao|ões|oes)|trilh(?:ão|ao|ões|oes)))?(?!\w)"
 )
+_CITACAO = re.compile(NORMA)
 _TOKEN = re.compile(
-    r"(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b|\bG\d{1,2}\b)"
+    rf"(?P<norma>{NORMA})"
+    r"|(?P<codigo>\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b|\bV\d{2}\b|\bG\d{1,2}\b)"
     r"|(?P<data>\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b)"
     r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?"
     + _MULTIPLICADOR
@@ -168,6 +175,7 @@ _SUBSTANTIVO_DE_TEMPO = (
     r"(?:anos?|calend[áa]rio|exerc[íi]cios?|m[êe]s(?:es)?|per[íi]odos?|compet[êe]ncias?|janeiro"
     r"|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
 )
+_NOME_ABERTO = re.compile(r"“[^”]*\Z")
 # A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
 _PALAVRA_ANTES = re.compile(r"(\w+)[^\w;]*$")
 _PALAVRA_DEPOIS = re.compile(r"^[^\w;]*(\w+)")
@@ -241,7 +249,8 @@ class Token:
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
-    rotulo: str = ""  # o que o número é numa citação de lei: "nº", "art" ou "§"
+    rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
+    no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
 
 def tokens(texto: str) -> tuple[list[Token], bool]:
@@ -270,22 +279,26 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
             and _ANO.fullmatch(valor) is not None
             and _pista_temporal(texto[: m.start()]),
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
+            no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
         achados.append((m.start(), m.end(), token))
     sobra.append(texto[ultimo:])
     return achados, any(ch.isdigit() for ch in "".join(sobra))
 
 
-# "Lei nº 9.250/1995, art. 16-A, § 1º": o número é nome, e quem diz de quê é o rótulo de antes.
+# Na citação que a gramática não conhece ("arts. 3º e 4º do Convênio ICMS nº 12/2020"), o número é
+# nome, e quem diz de quê é o rótulo de antes. O do "nº" é a palavra que ele numera.
 _ROTULOS_LEGAIS = (
-    ("nº", re.compile(r"(?:\bn[\u00ba\u00b0]|\blei)\s*\Z", re.IGNORECASE)),
     ("art", re.compile(r"\bart(?:s?\.|igos?)\s*\Z", re.IGNORECASE)),
     ("§", re.compile(r"(?:§|\bpar[áa]grafo)\s*\Z", re.IGNORECASE)),
 )
+_NUMERO_DE = re.compile(r"(?:(\w+)\W{1,3})?\bn[\u00ba\u00b0]\s*\Z", re.IGNORECASE)
 
 
 def _rotulo_legal(antes: str) -> str:
-    normal = unicodedata.normalize("NFC", antes)
+    normal = unicodedata.normalize("NFC", antes[-40:])  # o rótulo está logo antes
+    if numera := _NUMERO_DE.search(normal):
+        return f"{sem_acento(numera.group(1) or '')} nº"
     return next((nome for nome, forma in _ROTULOS_LEGAIS if forma.search(normal)), "")
 
 
@@ -339,9 +352,11 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     def reprovada(*problemas: str) -> Conferida:
         return Conferida(afirmacao, afirmacao.texto, tuple(afirmacao.fatos), problemas)
 
-    # O juiz e quem lê veem a mesma frase, sem o "Também" do começo: ele se liga a uma frase que
-    # pode não ficar.
-    bruto = sem_conectivo_inicial(afirmacao.texto.strip())
+    # O juiz, quem lê e todas as conferências veem a mesma frase. O espaço é um só: com dois, uma
+    # leitura separava da norma o "inciso II" que a outra juntava (Coruja no #255). E sai o "Também"
+    # do começo, que se liga a uma frase que pode não ficar.
+    escrito = " ".join(unicodedata.normalize("NFC", afirmacao.texto).split())
+    bruto = sem_conectivo_inicial(escrito)
     if not 1 <= len(bruto) <= MAX_FRASE:
         return reprovada("frase vazia ou longa demais")
     if any(not 1 <= i <= len(fatos) for i in afirmacao.fatos):
@@ -386,6 +401,8 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         problemas.append("frase vazia ou longa demais")
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("dado pessoal na frase")
+    if any(unicodedata.category(c)[0] in "CM" for c in bruto):  # "De\u200bcreto"
+        problemas.append("caractere que não se vê")
     if _tem_numero_por_extenso(bruto):
         problemas.append("número por extenso, que não dá para conferir")
     do_modelo, sobrou = tokens(_MARCADOR.sub(" ", bruto))
@@ -399,6 +416,8 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         if token is None or not _no_fato(token, do_fato(n)):
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
+    if _escreve_norma(texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
+        problemas.append(_NORMA_ESCRITA)
     return Conferida(afirmacao, texto, citados, tuple(problemas))
 
 
@@ -419,19 +438,22 @@ def _codigos_por_trecho(
 ) -> list[str]:
     """Os códigos de cada TRECHO (entre `;`, com os parênteses dentro) são do fato do número:
     o número de uma linha nunca vai para o código de outra ("CT-001 tem {F2.v1} ativos" com o
-    F2 do CT-002). Trecho com código e números de fatos diferentes é reprovado; trecho sem
-    número só cita códigos dos fatos apontados."""
+    F2 do CT-002). Trecho com números de fatos diferentes é reprovado; trecho sem número só cita
+    códigos dos fatos apontados. A norma diz o que é: pode vir de outro fato, se ele também tiver
+    o código ("a V15 se fundamenta na {F2.v1} e na {F3.v1}")."""
 
     def codigos_de(indices: Sequence[int]) -> set[str]:
         return {t.valor for i in indices for t in do_fato(i) if t.tipo == "codigo"}
 
     problemas: list[str] = []
     for inicio, fim in _trechos(texto):
-        codigos = [t.valor for t in tokens(texto[inicio:fim])[0] if t.tipo == "codigo"]
-        dele = list(dict.fromkeys(n for n, a, b in marcados if a >= inicio and b <= fim))
-        if codigos and len(dele) > 1:
+        codigos = {t.valor for t in tokens(texto[inicio:fim])[0] if t.tipo == "codigo"}
+        dele = [(n, texto[a:b]) for n, a, b in marcados if a >= inicio and b <= fim]
+        numeros = {n for n, valor in dele if not _CITACAO.fullmatch(valor)}
+        fontes: list[Sequence[int]] = [[n] for n, _ in dele] or [citados]
+        if len(numeros) > 1:
             problemas.append("frase com número usa os marcadores de um único fato")
-        elif any(c not in codigos_de(dele or list(citados)) for c in codigos):
+        elif any(codigos - codigos_de(f) for f in fontes):
             problemas.append("código fora dos fatos apontados")
     return list(dict.fromkeys(problemas))
 
@@ -708,6 +730,92 @@ def _normal(palavra: str) -> str:
     return sem if sem in _DE_TODOS else _singular(sem)
 
 
+# Ao lado de uma norma, o modelo não escreve nenhuma parte dela, nem a espécie certa: em "no Decreto
+# nº {F1.v1}", o número é do fato e a espécie não (Coruja no #226). Uma lista das espécies não dá
+# conta ("I.N.", "Dec.", "art. 16-A b", "c/c II"). Então a frase inteira é lida por lista POSITIVA:
+# as palavras dos fatos apontados, fora das citações deles, e as daqui.
+_DA_NORMA = _DIZ.union(
+    {
+        "base", "legal", "fundamento", "fundamenta", "fundamentam", "fundamentada", "fundamentação",
+        "baseia", "baseada", "apoia", "prevista", "também", "como",
+    },
+    *(ditos for _, _, ditos in _DO_TIPO),
+)  # fmt: skip
+_NORMA_ESCRITA = (
+    "a norma vem inteira no marcador: não escreva a espécie do ato, o artigo nem o nº por sua"
+    " conta, e fale dela só com as palavras dos fatos"
+)
+_ROTULO_DO_NUMERO = re.compile(
+    r"(?:\b(?:arts?\.|artigos?|par[áa]grafos?|n[\u00ba\u00b0])|§)\s*(?=\d)", re.IGNORECASE
+)
+# O que a lista de palavras não vê. Para estas leituras, cada norma do texto vira 1, cada código vira 2
+# e cada número vira 0.
+_PARTE_SOLTA = re.compile(
+    r"\bn[\u00ba\u00b0]"  # "nº", sem o acento, é "no"
+    r"|\b[IVXLC]{2,}\b"  # o fato pode ter um "II" solto
+    r"|1\W*0|0\W*\bd[aeo] 1"  # "§ 1º, 2." e "no 2 da Lei"
+    r"|(?!(?<=0)/0)[^\w\s.,;:()“”\"-]",  # sinal que não é de frase ("§ 1º ⓐ"), fora "12/2020"
+    re.IGNORECASE,
+)
+_LETRA = re.compile(r"(?<![^\W\d_])[^\W\d_](?![^\W\d_])")
+_SEGUINTE = re.compile(r" (\d|[^\W\d_]+)")
+_ARTIGO_DE = {
+    "a": frozenset({"1", "2", "verificação", "regra", "seção", "base", "fundamentação"}),
+    "o": frozenset({"1", "contribuinte", "fundamento"}),
+}
+_JUNTO_DA_NORMA = re.compile(r"1\W*\Z")
+_OUTRA_NORMA = re.compile(r" (?:também )?(?:(?:[ao]|n[ao]|pel[ao]|em|por) )?1")
+_PEDE_NOME = re.compile(r"\b(?:[nd][ao]|pel[ao]|ao|em|de|por) \Z", re.IGNORECASE)
+
+
+def _alinea_solta(texto: str, fatos: str) -> bool:
+    """Uma letra sozinha é a alínea ("§ 1º, 'a'", "§ 1º ( a )"), a não ser que o que vem depois dela
+    mostre que é artigo ou conjunção (Coruja no #255)."""
+    for m in _LETRA.finditer(texto):
+        antes, letra, depois = texto[: m.start()], m.group(0), texto[m.end() :]
+        seguinte = _SEGUINTE.match(depois)
+        abre_frase = not antes or antes.endswith(". ")
+        if not seguinte or not (abre_frase or (letra.islower() and antes[-1] in " (")):
+            return True
+        letra, palavra = letra.lower(), seguinte.group(1)
+        if letra in _ARTIGO_DE:  # "a V15", "a verificação" ou o par que o fato diz ("o saldo")
+            liga = palavra in _ARTIGO_DE[letra] or bool(re.search(rf"\b{letra} {palavra}\b", fatos))
+        elif letra == "e" and _JUNTO_DA_NORMA.search(antes):  # "§ 1º, e fundamenta" é a alínea "e"
+            liga = _OUTRA_NORMA.match(depois) is not None
+        else:
+            liga = letra == "é" or (letra == "e" and not re.match(r" d[aeo] 1", depois))
+        if not liga or _PEDE_NOME.search(antes):  # "na a da Lei"
+            return True
+    return False
+
+
+def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str) -> bool:
+    """O modelo escreveu parte de uma citação de norma? Sem norma na frase, a espécie tem de estar
+    nos fatos apontados: "tem base em lei" vale, "em decreto" não."""
+
+    # Sem as citações, que dariam palavras delas à lista ("III", "redação"); o V00 é um código, que as
+    # leituras daqui pulam. Cada uma sai com os limites em que foi lida e comparada com a do fato: o
+    # que vier colado nela fica. O rótulo do número solto ("art. 3º do Convênio") já é conferido.
+    def sem_citacoes(t: str) -> str:
+        return _TOKEN.sub(lambda m: m.group(0) if m.group("norma") is None else "V00", t)
+
+    em_volta, fatos = _ROTULO_DO_NUMERO.sub(" ", sem_citacoes(texto)), sem_citacoes(apontados)
+    escritas = palavras_legais(em_volta)
+    if not any(t.tipo == "norma" or t.rotulo for _, _, t in do_texto):
+        return not escritas <= palavras_legais(apontados)
+    marcado = _TOKEN.sub(
+        lambda m: "0" if m.group("codigo") is None else "1" if m.group(0) == "V00" else "2",
+        em_volta,
+    )
+    do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
+    return (
+        bool(escritas)
+        or _PARTE_SOLTA.search(marcado) is not None
+        or _alinea_solta(marcado, fatos)
+        or not all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(em_volta, _FORMULA))
+    )
+
+
 def _so_apresenta(texto: str, lista: frozenset[str], fatos: str) -> bool:
     """Antes do nome valem a lista e as palavras de conteúdo dos fatos. O "e" liga dois nomes, e só
     vale o do fato ("ativos e passivos")."""
@@ -731,8 +839,8 @@ def _fala_de(texto: str, donos: _Donos, dono: str, apresenta: frozenset[str] = f
     antes = donos.antes_do_nome(texto, quem) if quem else ""
     resto = texto[len(antes) :]
     abertura = _CONECTIVO.sub("", unicodedata.normalize("NFC", antes), count=1)
-    if _ADVERBIAL.match(abertura.lower()) and ", " in abertura:
-        adverbial, _, abertura = abertura.partition(", ")
+    if _ADVERBIAL.match(abertura.lower()) and (partes := _na_virgula(abertura)):
+        adverbial, abertura = partes
         resto = f"{adverbial}, {resto}"
     return (
         _so_apresenta(abertura, _APRESENTA | nomes | apresenta, fatos)
@@ -912,10 +1020,10 @@ def _comeca_sozinha(texto: str, apontados: Sequence[str], donos: _Donos) -> bool
         return False
     escrito = inicio.lower()
     if _ADVERBIAL.match(escrito):
-        _, virgula, oracao = inicio.partition(", ")
-        if not virgula:
+        partes = _na_virgula(inicio)
+        if partes is None:
             return not escrito.startswith(("com ", "sem "))  # "Sem escritura."
-        return _comeca_sozinha(oracao, apontados, donos)
+        return _comeca_sozinha(partes[1], apontados, donos)
     if _TOKEN.match(inicio) or any(
         abre.match(escrito) for abre in (_DETERMINANTE, _SEM_PRECISAR_DE_SUJEITO, _SUBSTANTIVO)
     ):
@@ -924,6 +1032,16 @@ def _comeca_sozinha(texto: str, apontados: Sequence[str], donos: _Donos) -> bool
     return any(p in donos.titulares for p in nomes) or any(
         _comeca_com_nome_do_fato(inicio, f) for f in apontados
     )
+
+
+def _na_virgula(texto: str) -> tuple[str, str] | None:
+    """O adjunto do começo e a oração. A vírgula de uma citação de norma não os separa ("Conforme a
+    Lei nº 9.250/1995, art. 16-A, a V15...")."""
+    citacoes = [m.span() for m in _CITACAO.finditer(texto)]
+    for m in re.finditer(", ", texto):
+        if not any(a <= m.start() < b for a, b in citacoes):
+            return texto[: m.start()], texto[m.end() :]
+    return None
 
 
 # Uma palavra e a seguinte, se só um espaço as separa.
@@ -1077,8 +1195,9 @@ def _tem_posicao_por_extenso(normal: str) -> bool:
 
 
 def _autoexplicativo(valor: str) -> bool:
-    """Ordinal ("1º", "2ª") e ano ("2025") não disputam a grandeza com as contagens do fato."""
-    return _ORDINAL.fullmatch(valor) is not None or _ANO.fullmatch(valor) is not None
+    """Ordinal ("1º", "2ª"), ano ("2025") e citação de norma dizem o que são: não disputam a
+    grandeza com as contagens do fato."""
+    return any(forma.fullmatch(valor) for forma in (_ORDINAL, _ANO, _CITACAO))
 
 
 def _singular(palavra: str) -> str:
@@ -1099,7 +1218,9 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato. A regra existe para o valor
     não trocar de grandeza dentro do fato ("6 itens em 5 dossiês" não vira "5 itens").
 
-    - Em citação de lei, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
+    - Citação de norma: é um valor só, e o próprio valor diz o que é. A que faz parte de um nome só
+      sai depois da mesma palavra: a seção 7 é da declaração, e não da lei do título dela. No número
+      solto de uma citação, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
     - Ordinal e ano: o próprio valor diz o que é.
     - Com palavra de grandeza dos dois lados (logo depois do número), elas têm de ser a mesma
       (singular e plural iguais): "{F2.v2} dossiês" sim, "{F2.v2} itens" não.
@@ -1119,7 +1240,9 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     for t in do_fato:
         if t.tipo != token.tipo or t.valor != token.valor or t.rotulo != token.rotulo:
             continue
-        if token.rotulo:
+        if t.no_nome and token.antes != t.antes:
+            continue
+        if token.rotulo or token.tipo == "norma":
             return True
         if token.tipo == "numero" and _ORDINAL.fullmatch(token.valor):
             return True  # "1º": o próprio valor diz o que é
