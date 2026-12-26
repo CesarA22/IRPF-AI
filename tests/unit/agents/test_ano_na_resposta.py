@@ -507,6 +507,7 @@ async def test_a_abstencao_da_verificacao_tambem_diz_o_ano(settings: Settings) -
         # Um no lugar do outro, de longe.
         ("O exercício é o ano {F1.v1}.", False),
         ("No exercício, a base vale em {F1.v1}.", False),
+        ("Nos exercícios, a base vale em {F1.v1}.", False),
         ("O exercício {F1.v2} é o ano {F1.v1}.", True),
         ("O exercício do ano-calendário {F1.v1} é o exercício {F1.v2}.", False),
         # O ano escrito pelo modelo, e não pelo marcador.

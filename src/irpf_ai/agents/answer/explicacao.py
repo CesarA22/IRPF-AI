@@ -251,7 +251,7 @@ class Token:
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
-    no_exercicio: bool = False  # ano dito como exercício ("exercício 2026", "exercício de 2026")
+    no_exercicio: bool = False  # logo depois de "exercício" ("exercício 2026", "exercício de 2026")
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
     no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
@@ -273,14 +273,15 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
         antes = _PALAVRA_ANTES.search(texto[: m.start()])
         depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
         valor = _normalizar(tipo, m.group(0))
-        e_ano = tipo == "numero" and _ANO.fullmatch(valor) is not None
         token = Token(
             tipo=tipo,
             valor=valor,
             antes=sem_acento(antes.group(1)) if antes else "",
             depois=sem_acento(depois.group(1)) if depois else "",
-            no_tempo=e_ano and _pista_temporal(texto[: m.start()]),
-            no_exercicio=e_ano and _NO_EXERCICIO.search(texto[: m.start()]) is not None,
+            no_tempo=tipo == "numero"
+            and _ANO.fullmatch(valor) is not None
+            and _pista_temporal(texto[: m.start()]),
+            no_exercicio=_NO_EXERCICIO.search(texto[: m.start()]) is not None,
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
             no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
