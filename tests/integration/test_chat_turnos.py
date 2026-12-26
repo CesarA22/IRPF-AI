@@ -23,6 +23,7 @@ from irpf_ai.agents.contract import (
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_normalizando
 from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
 from tests.integration.conftest import postgres_sql
@@ -600,3 +601,92 @@ def test_resposta_com_ordinais_e_relida_e_auditada_como_veio(banco: Settings) ->
     bruto = repr(postgres_sql(banco, "SELECT conteudo, resultado::text FROM mensagens"))
     assert "52998224725" not in bruto
     assert CPF_LARGURA_TOTAL[:3] not in bruto
+
+
+# ------------------------------- a pergunta gravada como veio (#265) e o CPF de travessão (#254)
+
+
+def _com_dv(base: str) -> str:
+    def digito(parcial: str) -> str:
+        resto = sum(int(d) * (len(parcial) + 1 - i) for i, d in enumerate(parcial)) % 11
+        return "0" if resto < 2 else str(11 - resto)
+
+    primeiro = digito(base)
+    return base + primeiro + digito(base + primeiro)
+
+
+_TEL = _com_dv("119876543")  # DV de CPF válido, de propósito (aceite da #254)
+CELULAR = f"({_TEL[:2]}) {_TEL[2:7]}-{_TEL[7:]}"
+NIRE = "353.0000000-0"  # também com DV de CPF válido
+PERGUNTA_SINAIS = (
+    f"Pelo art. 8º da Lei nº 9.250, o imóvel de 85 m² do CPF 529.982.247\u201425 entra? "
+    f"Ligue {CELULAR}, NIRE {NIRE}."
+)
+
+
+class _AgenteQueGuarda(_Agente):
+    def __init__(self) -> None:
+        super().__init__()
+        self.perguntas: list[str] = []
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        self.perguntas.append(request.question)
+        async for evento in super().answer(request):
+            yield evento
+
+
+def test_pergunta_com_sinais_e_relida_e_auditada_como_veio(banco: Settings) -> None:
+    """#265: a pergunta relida e a auditada trazem "8º", "nº" e "m²" como vieram; o agente
+    recebe a forma normalizada de sempre. #254: o CPF de travessão sai trocado nos três lugares,
+    e o celular e o NIRE com DV válido ficam intactos."""
+    agente = _AgenteQueGuarda()
+    app = create_app(banco, answer_agent=agente, chat_memory=NoMemory())
+    with TestClient(liberar_sessao(app)) as client:
+        resposta = client.post("/v1/chat", json={"question": PERGUNTA_SINAIS})
+        conversa = resposta.headers["x-conversation-id"]
+        detalhe = client.get(f"/v1/conversas/{conversa}").json()
+        auditoria = _esperar_linhas(
+            banco,
+            "SELECT question FROM chat_audit WHERE request_id = :r",
+            {"r": resposta.headers["x-request-id"]},
+            1,
+        )
+
+    token = f"<cpf:{pseudonimizar_cpf(CPF, banco.pseudonimo_key)}>"
+    gravada = PERGUNTA_SINAIS.replace("529.982.247\u201425", token)
+    assert detalhe["mensagens"][0]["conteudo"] == gravada
+    assert auditoria, "a auditoria não foi gravada"
+    assert auditoria[0][0] == gravada
+    assert agente.perguntas == [pseudonimizar_normalizando(PERGUNTA_SINAIS, banco.pseudonimo_key)]
+    assert "art. 8o" in agente.perguntas[0]
+    assert token in agente.perguntas[0]
+    assert CELULAR in gravada
+    assert NIRE in gravada
+    bruto = repr(postgres_sql(banco, "SELECT conteudo, resultado::text FROM mensagens")) + repr(
+        postgres_sql(banco, "SELECT question, answer FROM chat_audit")
+    )
+    assert "52998224725" not in bruto
+    assert "529.982.247" not in bruto
+
+
+def test_reenvio_do_turno_aberto_antes_da_265_nao_diverge(
+    client: TestClient, agente: _Agente, banco: Settings
+) -> None:
+    """O turno aberto com a pergunta normalizada (antes da #265) e reenviado como veio, com o
+    mesmo turno_id, é o mesmo turno: não é 409."""
+    turno = "f" * 32
+    agente.falhar = True
+    primeira = client.post("/v1/chat", json={"question": "art. 8º e nº 12", "turno_id": turno})
+    conversa = primeira.headers["x-conversation-id"]
+    postgres_sql(
+        banco,
+        "UPDATE mensagens SET conteudo = :c WHERE turno_id = :t AND papel = 'user'",
+        {"c": "art. 8o e no 12", "t": turno},
+    )
+    agente.falhar = False
+
+    corpo = {"question": "art. 8º e nº 12", "conversation_id": conversa, "turno_id": turno}
+    resposta = client.post("/v1/chat", json=corpo)
+
+    assert resposta.status_code == 200
+    assert _eventos(resposta)[-1][0] == "done"

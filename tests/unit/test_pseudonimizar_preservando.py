@@ -8,12 +8,15 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import SecretStr
 
 from irpf_ai.core.security import (
     _ascii,
     contem_cpf,
+    cpf_valido,
     pseudonimizar_cpf,
+    pseudonimizar_normalizando,
     pseudonimizar_preservando,
     pseudonimizar_texto,
 )
@@ -92,15 +95,42 @@ def _corpus() -> list[str]:
     )
 
 
-@pytest.mark.parametrize("texto", _corpus())
-def test_normalizar_a_saida_nova_da_a_saida_antiga(texto: str) -> None:
-    """Nenhum enfraquecimento: a forma normalizada do texto gravado é exatamente o que a
-    pseudonimização antiga gravava (os mesmos CPFs trocados, nos mesmos lugares)."""
-    novo = pseudonimizar_preservando(texto, CHAVE)
+_TOKEN = re.compile(r"(<cpf:[0-9a-f]{64}>)")
 
+
+def _so_cpfs_novos(antigo: str, novo: str) -> list[str]:
+    """Confere que `novo` é `antigo` com mais CPFs trocados, e nada mais: cada pedaço de
+    `novo` fora dos tokens novos está em `antigo`, na ordem, e cada token novo cobre em `antigo`
+    um trecho cujos 11 algarismos são o CPF desse token. Devolve os trechos trocados."""
+    velhos = set(_TOKEN.findall(antigo))
+    partes = _TOKEN.split(novo)
+    molde = "".join(
+        re.escape(p) if i % 2 == 0 or p in velhos else "(.+?)" for i, p in enumerate(partes)
+    )
+    casado = re.fullmatch(molde, antigo, re.DOTALL)
+    assert casado is not None, "o texto fora dos CPFs novos mudou"
+    novos = [p for i, p in enumerate(partes) if i % 2 and p not in velhos]
+    for trecho, token in zip(casado.groups(), novos, strict=True):
+        digitos = "".join(c for c in trecho if c.isdigit())
+        assert len(digitos) == 11
+        assert token == f"<cpf:{pseudonimizar_cpf(digitos, CHAVE)}>"
+    return list(casado.groups())
+
+
+@pytest.mark.parametrize("texto", _corpus())
+def test_normalizar_a_saida_nova_da_a_entrada_do_agente(texto: str) -> None:
+    """A forma normalizada do texto gravado é a entrada do agente (`pseudonimizar_normalizando`),
+    e esta é a de antes com mais CPFs trocados (a passada flexível do #254), e nada mais: nenhum
+    token antigo some, e fora dos CPFs novos nada muda."""
+    novo = pseudonimizar_preservando(texto, CHAVE)
+    agente = pseudonimizar_normalizando(texto, CHAVE)
     antigo = pseudonimizar_texto(texto, CHAVE)
-    assert _ascii(novo) == antigo
-    assert contem_cpf(novo) == contem_cpf(antigo)
+
+    assert _ascii(novo) == agente
+    trocados = _so_cpfs_novos(antigo, agente)
+    if not trocados:
+        assert agente == antigo  # byte a byte igual quando a passada flexível não acha nada
+    assert not contem_cpf(novo)
 
 
 # ------------ revisão do Lince no PR #257: a troca que atravessa um caractere expandido
@@ -167,3 +197,196 @@ def test_acento_decomposto_na_fronteira_do_hash() -> None:
     texto = "§ 1º " + P + "a" * 21 + "o\u0303"
 
     assert _ascii(pseudonimizar_preservando(texto, CHAVE)) == pseudonimizar_texto(texto, CHAVE)
+
+
+# ------------ #254: a passada flexível do chat (decisão do Maestro na #254)
+
+
+def _com_dv(base: str) -> str:
+    """Os 9 algarismos com os 2 DVs de CPF (para montar exemplo com DV válido de propósito)."""
+
+    def digito(parcial: str) -> str:
+        resto = sum(int(d) * (len(parcial) + 1 - i) for i, d in enumerate(parcial)) % 11
+        return "0" if resto < 2 else str(11 - resto)
+
+    primeiro = digito(base)
+    return base + primeiro + digito(base + primeiro)
+
+
+_CELULAR = _com_dv("119876543")  # 11 algarismos com DV de CPF válido, escritos como celular
+CELULAR = f"({_CELULAR[:2]}) {_CELULAR[2:7]}-{_CELULAR[7:]}"
+
+
+@pytest.mark.parametrize(
+    "escrita",
+    [
+        "529.982.247\u201325",  # meia-risca
+        "529.982.247\u201425",  # travessão
+        "529.982.247\u201125",  # hífen não separável
+        "529.982.247\u201025",  # hífen U+2010
+        "529\u00b7982\u00b7247-25",  # ponto médio
+        "529.982.247\u221225",  # sinal de menos
+        "529\u200b982\u200b247\u200b25",  # invisíveis entre os grupos
+        "529\u00ad982\u00ad247\u00ad25",  # hífen suave
+        "529982247\u201425",  # 9-2 (acréscimo do Maestro)
+        "529 . 982 . 247 . 25",  # 3 separadores, com brancos
+        "529.\n982.\n247-\n25",  # quebra de linha
+        "529 \u2014 982 \u2014 247 \u2014 25",
+        "529_982_247_25",
+        "529:982:247:25",
+        "529 / 982 / 247 / 25",
+        "52\u2490982247\u201425",  # "⒐" é 9 e ponto: o 9-2 com o ponto que o caractere traz
+        "\u2075\u00b2\u2079\u00b7\u2079\u2078\u00b2\u00b7\u00b2\u2074\u2077\u2014\u00b2\u2075",
+    ],
+)
+def test_passada_flexivel_troca_o_cpf_com_separador_incomum(escrita: str) -> None:
+    texto = f"O CPF {escrita} consta."
+
+    assert pseudonimizar_preservando(texto, CHAVE) == f"O CPF {TOKEN} consta."
+    assert TOKEN in pseudonimizar_normalizando(texto, CHAVE)
+    assert not contem_cpf(pseudonimizar_normalizando(texto, CHAVE))
+
+
+@pytest.mark.parametrize(
+    ("texto", "gravado"),
+    [
+        ("85 m\u00b2529.982.247-25 fim", f"85 m\u00b2{TOKEN} fim"),  # sobrescrito antes
+        ("CPF 52998224725\u00b9 fim", f"CPF {TOKEN}\u00b9 fim"),  # e depois
+        ("1\u00ba529\u00b7982\u00b7247\u201425\u00aa", f"1\u00ba{TOKEN}\u00aa"),
+        ("\u33a1529.982.247-25", f"\u33a1{TOKEN}"),  # o "2" de ㎡ não emenda
+        (
+            f"85 m\u00b2{SOBRESCRITO}\u00ba",
+            f"85 m\u00b2{TOKEN}\u00ba",
+        ),  # sobrescrito com sobrescrito
+        (f"1{SOBRESCRITO}", f"1{TOKEN}"),  # o algarismo não decimal nunca emenda
+        ("DOC529982247\u201425DE", f"DOC{TOKEN}DE"),  # colado a letra
+        (f"{TOKEN}529.982.247\u201425", f"{TOKEN}{TOKEN}"),  # o token de antes fica
+    ],
+)
+def test_passada_flexivel_com_vizinho_colado(texto: str, gravado: str) -> None:
+    assert pseudonimizar_preservando(texto, CHAVE) == gravado
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "529....982.247-25",  # 4 separadores
+        "52998 224725",  # outro agrupamento: limite conhecido (ADR 0013)
+        "5 2 9 9 8 2 2 4 7 2 5",
+        "529.982.247\u201426",  # DV errado
+        "5299822472512",  # algarismos demais
+        "1529982247\u201425",  # o algarismo antes emenda
+        "529,982,247-25",  # vírgula corta
+        "529a982b247c25",  # letra corta
+        "R$ 1.234.567,89",
+        "NIRE 353.0000000-0",  # DV de CPF válido, de propósito (aceite da #254)
+        f"Ligue {CELULAR} amanhã",  # DV de CPF válido, de propósito (aceite da #254)
+    ],
+)
+def test_passada_flexivel_nao_toca_no_que_nao_e_cpf(texto: str) -> None:
+    assert cpf_valido(_CELULAR)
+    assert cpf_valido("35300000000")
+    assert pseudonimizar_preservando(texto, CHAVE) == texto
+    assert pseudonimizar_normalizando(texto, CHAVE) == pseudonimizar_texto(texto, CHAVE)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["O CPF 529.982.247\u201425 consta.", "85 m\u00b2529.982.247-25", f"Ligue {CELULAR}"],
+)
+def test_passada_flexivel_e_idempotente(texto: str) -> None:
+    uma = pseudonimizar_preservando(texto, CHAVE)
+    assert pseudonimizar_preservando(uma, CHAVE) == uma
+    assert pseudonimizar_normalizando(uma, CHAVE) == _ascii(uma)
+
+
+def _perguntas_do_golden() -> list[str]:
+    golden = yaml.safe_load(Path("evals/golden/demo.yaml").read_text(encoding="utf-8"))
+    return [caso["pergunta"] for caso in golden["casos"]]
+
+
+def test_entrada_do_agente_byte_a_byte_igual_no_golden_e_nas_fixtures() -> None:
+    """Decisão do Maestro na #254 (pedida pela #265): sempre que a passada flexível não acha
+    nada, a entrada do agente é exatamente a de antes. Nas 50 perguntas do golden ela não acha
+    nada; nas 174 fixtures do retrato e nas respostas do roteiro, só muda onde troca um CPF."""
+    perguntas = _perguntas_do_golden()
+    assert len(perguntas) == 50
+    for pergunta in perguntas:
+        assert pseudonimizar_normalizando(pergunta, CHAVE) == pseudonimizar_texto(pergunta, CHAVE)
+    mudaram = 0
+    for texto in _corpus():
+        antes, agora = pseudonimizar_texto(texto, CHAVE), pseudonimizar_normalizando(texto, CHAVE)
+        if agora != antes:
+            mudaram += 1
+            assert _so_cpfs_novos(antes, agora)  # só CPFs a mais, nada fora deles
+    assert mudaram > 0  # as fixtures do retrato têm CPF de separador incomum, de propósito
+
+
+# ------------ revisão adversarial do PR da #254: agrupamentos, invisíveis, ponto fixo
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        f"Protocolo {_com_dv('529982247')[:6]} / {_com_dv('529982247')[6:]}",  # 6-5 com " / "
+        f"| {_com_dv('380548673')[:6]} | {_com_dv('380548673')[6:]} |",  # tabela 6|5
+        "529 \u2013 98224725",  # 3-8 com meia-risca
+        "529982 \u2013 247 \u2013 25",  # 6-3-2 com meia-risca
+        "529 \u2013 982247 \u2013 25",  # 3-6-2
+        "529 \u2013 982 \u2013 24725",  # 3-3-5
+        "529982\u201424725",  # 6-5 com travessão
+    ],
+)
+def test_agrupamento_fora_da_decisao_com_separador_incomum_fica(texto: str) -> None:
+    """Decisão do Maestro na #254: só o 3-3-3-2, o 9-2 e os 11 seguidos com separador incomum
+    (o resto é limite conhecido). O número que não é CPF não muda, mesmo com DV válido."""
+    assert pseudonimizar_preservando(texto, CHAVE) == texto
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "529982\u200b24725",  # o invisível é tirado: 11 seguidos
+        "529\u200b982.247-25",  # a regra de sempre através do invisível (6-3-2 com ". -")
+        "529982.247-25",  # a regra de sempre, sem invisível
+        "529     .982.247-25",  # brancos seguidos contam como um: 2 no intervalo
+        "529 \u200b.\u200b \u200b982.247-25",  # os invisíveis não contam no limite de 3
+        "529 \u200b \u200b.982.247-25",  # o invisível não quebra a sequência de brancos
+    ],
+)
+def test_invisiveis_tirados_e_brancos_seguidos(texto: str) -> None:
+    assert pseudonimizar_preservando(texto, CHAVE) == TOKEN
+
+
+def test_troca_que_solta_o_vizinho_chega_ao_ponto_fixo() -> None:
+    """Revisão adversarial: a troca flexível de um CPF solta o vizinho para a regra de sempre; as
+    passadas se repetem até nenhuma achar nada, e a forma gravada é idempotente."""
+    vizinho = _com_dv("584653085")
+    texto = f"Veja 1\u200b{vizinho[:-1]}\u2070529.982.247-25 fim"  # o último algarismo é "⁰"
+
+    gravada = pseudonimizar_preservando(texto, CHAVE)
+
+    assert gravada.count("<cpf:") == 2
+    assert pseudonimizar_preservando(gravada, CHAVE) == gravada
+    assert not contem_cpf(gravada)
+    assert not contem_cpf(pseudonimizar_normalizando(texto, CHAVE))
+
+
+def test_unidade_cortada_continua_nao_decimal() -> None:
+    """A fração que fecha um CPF e encosta no outro ("½" é 1, barra de fração e 2): o "2" veio de
+    um caractere não decimal e não emenda, mesmo depois que o original é reescrito."""
+    outro = _com_dv("820313923")
+    texto = f"Veja {outro[:-1]}\u00bd529\u2014982\u2014247\u201425 fim"
+
+    gravada = pseudonimizar_preservando(texto, CHAVE)
+
+    assert gravada.count("<cpf:") == 2
+    assert not contem_cpf(gravada)
+
+
+@pytest.mark.parametrize("texto", _corpus())
+def test_corpus_idempotente_e_sem_cpf(texto: str) -> None:
+    gravada = pseudonimizar_preservando(texto, CHAVE)
+    assert pseudonimizar_preservando(gravada, CHAVE) == gravada
+    assert not contem_cpf(gravada)
+    assert not contem_cpf(pseudonimizar_normalizando(texto, CHAVE))

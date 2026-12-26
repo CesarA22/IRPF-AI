@@ -1,6 +1,9 @@
 """Conversas da interface de chat (#59): listar, obter, renomear, arquivar, excluir e restaurar.
 
 - Só SQLAlchemy Core com parâmetros; o termo de busca tem os curingas do LIKE escapados.
+- A busca compara o termo e o texto gravado na MESMA forma, NFKC, dos dois lados (#265): o termo
+  chega normalizado da rota, e o banco normaliza a coluna na hora da comparação. "art. 1º" acha
+  "art. 1º" e "art. 1o" (gravado antes do #257), e vice-versa; o texto gravado fica como veio.
 - `atualizada_em` só muda com turno novo (gravado pelo /v1/chat): renomear, arquivar e
   excluir não reordenam a lista.
 - Excluir é soft delete com `DESFAZER_S` para restaurar. Depois disso a conversa é apagada de
@@ -11,17 +14,30 @@ import base64
 import binascii
 import json
 import secrets
+import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, delete, exists, func, or_, select, tuple_, update
+from sqlalchemy import (
+    and_,
+    case,
+    delete,
+    exists,
+    func,
+    literal_column,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.contract import AnswerResult
+from irpf_ai.core.security import normalizada
 from irpf_ai.db.models import compartilhamentos, conversas, mensagens
 from irpf_ai.db.sanitizacao import Sanitizer, sanitizar_json
 
@@ -67,14 +83,43 @@ def _padrao_like(termo: str) -> str:
     return f"%{escapado}%"
 
 
+def _nfkc(coluna: Any) -> Any:
+    """A coluna em NFKC, no banco: `pg_catalog.normalize(coluna, 'NFKC')` (sem o esquema,
+    `normalize` é sintaxe especial e só aceita a forma como palavra-chave)."""
+    return func.pg_catalog.normalize(coluna, literal_column("'NFKC'"))
+
+
+def _forma_de_busca(texto: str) -> tuple[str, list[tuple[int, int]]]:
+    """NFKC e minúsculas, unidade a unidade (o caractere com as marcas que o seguem), e o trecho
+    do original de onde veio cada caractere: a posição achada na forma de busca volta ao texto
+    como foi gravado."""
+    partes: list[str] = []
+    mapa: list[tuple[int, int]] = []
+    i, n = 0, len(texto)
+    while i < n:
+        j = i + 1
+        while j < n and unicodedata.combining(texto[j]):
+            j += 1
+        lido = unicodedata.normalize("NFKC", texto[i:j]).lower()
+        partes.append(lido)
+        mapa += [(i, j)] * len(lido)
+        i = j
+    return "".join(partes), mapa
+
+
 def trecho_em_volta(texto: str, termo: str, tamanho: int = TRECHO_CARACTERES) -> str | None:
-    """~`tamanho` caracteres em volta da primeira ocorrência (sem diferenciar maiúsculas)."""
-    posicao = texto.lower().find(termo.lower())
+    """~`tamanho` caracteres do texto gravado em volta da primeira ocorrência do termo, as duas
+    na forma NFKC e sem diferenciar maiúsculas, como na consulta (#265): o trecho sai como foi
+    gravado, com "1º", "nº" e "m²"."""
+    procurado = unicodedata.normalize("NFKC", termo).lower()
+    forma, mapa = _forma_de_busca(texto)
+    posicao = forma.find(procurado) if procurado else -1
     if posicao < 0:
         return None
-    folga = max((tamanho - len(termo)) // 2, 0)
-    inicio = max(posicao - folga, 0)
-    fim = min(posicao + len(termo) + folga, len(texto))
+    de, ate = mapa[posicao][0], mapa[posicao + len(procurado) - 1][1]
+    folga = max((tamanho - (ate - de)) // 2, 0)
+    inicio = max(de - folga, 0)
+    fim = min(ate + folga, len(texto))
     trecho = " ".join(texto[inicio:fim].split())
     return ("…" if inicio > 0 else "") + trecho + ("…" if fim < len(texto) else "")
 
@@ -127,10 +172,10 @@ async def listar(
         if padrao is not None:
             no_conteudo = exists().where(
                 mensagens.c.conversa_id == conversas.c.id,
-                mensagens.c.conteudo.ilike(padrao, escape="\\"),
+                _nfkc(mensagens.c.conteudo).ilike(padrao, escape="\\"),
             )
             consulta = consulta.where(
-                or_(conversas.c.titulo.ilike(padrao, escape="\\"), no_conteudo)
+                or_(_nfkc(conversas.c.titulo).ilike(padrao, escape="\\"), no_conteudo)
             )
         if cursor is not None:
             consulta = consulta.where(
@@ -149,7 +194,7 @@ async def listar(
                 select(mensagens.c.conversa_id, mensagens.c.conteudo)
                 .where(
                     mensagens.c.conversa_id.in_(ids),
-                    mensagens.c.conteudo.ilike(padrao, escape="\\"),
+                    _nfkc(mensagens.c.conteudo).ilike(padrao, escape="\\"),
                 )
                 .order_by(mensagens.c.conversa_id, mensagens.c.id.desc())
             )
@@ -371,7 +416,9 @@ async def abrir_turno(
         ).first()
         resultado: dict[str, Any] | None = None
         tentativa: str | None = uuid.uuid4().hex
-        if existente is not None and existente.conteudo != pergunta:
+        # A comparação tolera a forma: o turno aberto antes da #265 (pergunta gravada
+        # normalizada) e reenviado depois (como veio) é o mesmo turno.
+        if existente is not None and normalizada(existente.conteudo) != normalizada(pergunta):
             raise TurnoDivergenteError
         if existente is None:
             await conn.execute(

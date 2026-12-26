@@ -119,6 +119,53 @@ def test_busca_por_cpf_acha_o_pseudonimo_gravado(client: TestClient, banco: Sett
     assert CPF not in resposta.text
 
 
+@pytest.mark.parametrize(
+    ("como_veio", "normalizado"),
+    [("art. 1º", "art. 1o"), ("80 m²", "80 m2"), ("nº 12", "no 12"), ("2ª via", "2a via")],
+)
+@pytest.mark.parametrize("termo", ["como_veio", "normalizado"])
+def test_busca_compara_as_duas_formas_dos_dois_lados(
+    client: TestClient, banco: Settings, como_veio: str, normalizado: str, termo: str
+) -> None:
+    """#265 (regra do Maestro): o termo e o texto gravado na MESMA forma, NFKC, dos dois lados.
+    O texto gravado como veio (depois do #257) e o gravado normalizado (antes dele) se acham
+    pelas duas grafias do termo; o trecho sai como foi gravado."""
+    depois = _conversa(banco, 1)
+    _mensagem(banco, depois, f"Pelo {como_veio} da Lei 7.713, entra no informe?")
+    antes = _conversa(banco, 2)
+    _mensagem(banco, antes, f"Pelo {normalizado} da Lei 7.713, entra no informe?")
+    pelo_titulo = _conversa(banco, 3, titulo=f"Dúvida sobre o {como_veio}")
+    _conversa(banco, 4, titulo="Outra coisa")
+
+    q = como_veio if termo == "como_veio" else normalizado
+    resposta = client.get("/v1/conversas", params={"q": q})
+
+    itens = {item["id"]: item for item in resposta.json()["itens"]}
+    assert set(itens) == {depois, antes, pelo_titulo}
+    assert como_veio in itens[depois]["trecho"]
+    assert normalizado in itens[antes]["trecho"]
+
+
+def test_busca_por_cpf_de_travessao_acha_o_pseudonimo(client: TestClient, banco: Settings) -> None:
+    """O termo passa pela mesma pseudonimização da conversa gravada (#254)."""
+    conversa = _conversa(banco, 1)
+    _mensagem(banco, conversa, pseudonimizar_texto(f"documentos do {CPF}", banco.pseudonimo_key))
+
+    resposta = client.get("/v1/conversas", params={"q": "529.982.247\u201425"})
+
+    assert _ids(resposta) == [conversa]
+    assert "529" not in resposta.text
+
+
+def test_curinga_de_largura_total_continua_literal(client: TestClient, banco: Settings) -> None:
+    """O NFKC faz do sinal de por cento de largura total (U+FF05) um "%": o termo é escapado
+    DEPOIS de normalizado."""
+    _conversa(banco, 1, titulo="Sem porcentagem")
+    com = _conversa(banco, 2, titulo="Alíquota de 15% no ganho")
+
+    assert _ids(client.get("/v1/conversas", params={"q": "\uff05"})) == [com]
+
+
 def test_curinga_do_like_e_literal(client: TestClient, banco: Settings) -> None:
     _conversa(banco, 1, titulo="Sem porcentagem")
     com = _conversa(banco, 2, titulo="Alíquota de 15% no ganho")
@@ -216,3 +263,66 @@ def test_checks_da_0003_sem_prefixo_dobrado(banco: Settings) -> None:
         ("ck_mensagens_estado_valido",),
         ("ck_mensagens_papel_valido",),
     ]
+
+
+async def _varrer(settings: Settings) -> Any:
+    from irpf_ai.db.varredura_cpf import motor_so_leitura, varrer
+
+    engine = motor_so_leitura(settings.database_url_async, settings.postgres_connect_args)
+    try:
+        return await varrer(engine)
+    finally:
+        await engine.dispose()
+
+
+def test_varredura_so_leitura_conta_o_cpf_em_claro(banco: Settings) -> None:
+    """#254, aceite 3: a varredura lê com a sessão só de leitura e acha o CPF que a regra de
+    sempre deixava em claro, sem mostrar o CPF."""
+    import asyncio
+
+    conversa = _conversa(banco, 1, titulo="Sem CPF")
+    _mensagem(banco, conversa, "documentos do 529.982.247\u201425?")  # gravado antes da #254
+    _mensagem(banco, conversa, pseudonimizar_texto(f"documentos do {CPF}", banco.pseudonimo_key))
+    postgres_sql(
+        banco,
+        "INSERT INTO chat_audit (evento_id, request_id, conversation_id, question, status, "
+        "latency_ms) VALUES ('ev-1', 'req-1', :c, :q, 'done', 1.0)",
+        {"c": conversa, "q": "o 529.982.247\u201425 consta?"},
+    )
+    postgres_sql(
+        banco,
+        "INSERT INTO compartilhamentos (token, conversa_id, snapshot) "
+        "VALUES ('tok-de-teste', :c, CAST(:s AS jsonb))",
+        {"c": conversa, "s": '{"mensagens": [{"conteudo": "o 529\u00b7982\u00b7247-25"}]}'},
+    )
+
+    contagens = asyncio.run(_varrer(banco))
+
+    conteudo = contagens["mensagens.conteudo"]
+    assert (conteudo.lidos, conteudo.com_cpf, conteudo.total, conteudo.estreita) == (2, 1, 1, 0)
+    assert contagens["conversas.titulo"].total == 0
+    assert contagens["chat_audit.question"].total == 1
+    assert contagens["compartilhamentos.snapshot"].total == 1
+    assert "529" not in repr(contagens)
+    assert "tok-de-teste" not in repr(contagens)  # o link aparece pela conversa, nunca pelo token
+
+
+def test_varredura_nao_consegue_gravar(banco: Settings) -> None:
+    """A sessão da varredura é só de leitura: o Postgres recusa qualquer escrita."""
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from irpf_ai.db.varredura_cpf import motor_so_leitura
+
+    async def tentar() -> None:
+        engine = motor_so_leitura(banco.database_url_async, banco.postgres_connect_args)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("UPDATE conversas SET titulo = 'x'"))
+        finally:
+            await engine.dispose()
+
+    with pytest.raises(DBAPIError, match="read-only"):
+        asyncio.run(tentar())

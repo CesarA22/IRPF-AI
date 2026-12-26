@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from irpf_ai.agents.contract import (
     AgentEvent,
@@ -27,6 +28,13 @@ from irpf_ai.api.chat_service import (
     ChatService,
     NoAudit,
     NoMemory,
+)
+from irpf_ai.core.security import (
+    contem_cpf,
+    pseudonimizar_cpf,
+    pseudonimizar_normalizando,
+    pseudonimizar_preservando,
+    pseudonimizar_texto,
 )
 
 RESULTADO = AnswerResult(
@@ -730,3 +738,96 @@ async def test_cliente_que_sai_no_titulo_definitivo_nao_perde_a_memoria() -> Non
 
     assert [c for c, _ in memoria.gravado] == ["conv-0001"]
     assert [t.role for t in memoria.gravado[0][1]] == ["user", "assistant"]
+
+
+# ------------ #265 e #254: a pergunta gravada como veio; o agente, a memória e o titulador
+# recebem a forma normalizada de antes, e o CPF de travessão também sai trocado.
+
+CHAVE = SecretStr("chave-de-teste-com-32-caracteres-ou-mais")
+TOKEN = f"<cpf:{pseudonimizar_cpf('52998224725', CHAVE)}>"
+
+
+def _pergunta(separador: str) -> str:
+    return f"Pelo art. 8º da Lei nº 9.250, o imóvel de 85 m² do CPF 529.982.247{separador}25 entra?"
+
+
+class _ConversasQueGravam(_ConversasComTitulo):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.perguntas_gravadas: list[str] = []
+
+    async def abrir(self, **kwargs: Any) -> Any:
+        self.perguntas_gravadas.append(kwargs["pergunta"])
+        return await super().abrir(**kwargs)
+
+
+def _servico_real(
+    agente: object,
+    *,
+    memoria: object | None = None,
+    auditoria: object | None = None,
+    conversas: object | None = None,
+    titulador: object | None = None,
+) -> ChatService:
+    return ChatService(
+        agente,  # type: ignore[arg-type]
+        sanitize=lambda texto: pseudonimizar_normalizando(texto, CHAVE),
+        sanitize_gravacao=lambda texto: pseudonimizar_preservando(texto, CHAVE),
+        memory=memoria or NoMemory(),  # type: ignore[arg-type]
+        audit=auditoria or NoAudit(),  # type: ignore[arg-type]
+        timeout_s=5,
+        agent_deadline_s=4,
+        conversas=conversas,  # type: ignore[arg-type]
+        titulador=titulador,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize("separador", ["-", "\u2014"], ids=["hifen", "travessao"])
+async def test_pergunta_gravada_como_veio_e_agente_na_forma_de_antes(separador: str) -> None:
+    agente, memoria, auditoria = _Agente([DONE]), _Memoria(), _Auditoria()
+    conversas = _ConversasQueGravam()
+    pergunta = _pergunta(separador)
+
+    await _coletar(
+        _servico_real(agente, memoria=memoria, auditoria=auditoria, conversas=conversas), pergunta
+    )
+
+    gravada = f"Pelo art. 8º da Lei nº 9.250, o imóvel de 85 m² do CPF {TOKEN} entra?"
+    normal = f"Pelo art. 8o da Lei no 9.250, o imóvel de 85 m2 do CPF {TOKEN} entra?"
+    assert conversas.perguntas_gravadas == [gravada]
+    assert auditoria.registros[0].question == gravada
+    assert agente.requests[0].question == normal
+    assert memoria.gravado[0][1][0].content == normal
+    if separador == "-":
+        # Byte a byte a entrada de antes (decisão do Maestro na #254, pedida pela #265).
+        assert agente.requests[0].question == pseudonimizar_texto(pergunta, CHAVE)
+    else:
+        # O travessão ia em claro ao agente, à memória e ao banco: agora sai trocado.
+        assert contem_cpf(pseudonimizar_texto(pergunta, CHAVE).replace("\u2014", "-"))
+
+
+async def test_titulador_recebe_as_perguntas_normalizadas_e_o_titulo_sai_como_gravado() -> None:
+    conversas = _ConversasQueGravam(numero=3)
+    titulador = _Titulador(novo="Lei nº 9.250 e imóveis")
+
+    eventos = await _coletar(
+        _servico_real(_Agente([DONE], espera_s=0.05), conversas=conversas, titulador=titulador),
+        _pergunta("-"),
+        com_titulo=True,
+    )
+
+    normal = f"Pelo art. 8o da Lei no 9.250, o imóvel de 85 m2 do CPF {TOKEN} entra?"
+    assert titulador.gerados == [(["p1", "p2", normal], "Título atual")]
+    assert _titulos(eventos) == [("Lei nº 9.250 e imóveis", False)]  # ao vivo como relido
+    assert conversas.titulos == [("Lei nº 9.250 e imóveis", "automatico")]
+
+
+async def test_resposta_vai_a_memoria_com_o_cpf_trocado() -> None:
+    """A memória do Redis é do caminho do chat (decisão do Maestro na #254): a resposta entra com
+    o CPF trocado, e sem CPF entra como veio."""
+    resultado = RESULTADO.model_copy(update={"answer": "O CPF 529.982.247\u201425 tem 1º item."})
+    agente, memoria = _Agente([DoneEvent(result=resultado)]), _Memoria()
+
+    await _coletar(_servico_real(agente, memoria=memoria), "quais ativos?")
+
+    assert memoria.gravado[0][1][1].content == f"O CPF {TOKEN} tem 1º item."
