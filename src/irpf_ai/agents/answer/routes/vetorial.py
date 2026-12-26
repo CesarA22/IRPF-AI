@@ -29,7 +29,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     strs,
     txt,
 )
-from irpf_ai.agents.answer.routes.tools import Fato, ResultadoFerramenta, normalizar, plural
+from irpf_ai.agents.answer.routes.tools import Fato, ResultadoFerramenta, plural
 from irpf_ai.agents.contract import Natureza, VerificationStep
 from irpf_ai.llm import LLMGateway, LLMUnavailableError, gather_or_cancel, load_prompt
 from irpf_ai.pipelines.embeddings import pergunta_segura
@@ -166,7 +166,7 @@ async def buscar(
     citados = [t for leitura in leituras for t in leitura.citados]
     fatos = [_fato(t, consulta.ref) for t in citados]
     situacoes = {leitura.situacao for leitura in leituras}
-    motivo = "os textos que tenho falam do assunto, mas não dão a regra do caso perguntado"
+    motivo = "os textos que li falam do assunto, mas não dão a regra do caso perguntado"
     return ResultadoBusca(
         ResultadoFerramenta(
             ferramenta=NOME, gera_apontamento=False, consultas=[consulta], fatos=fatos,
@@ -273,11 +273,9 @@ def _citacao(no: Mapping[str, JsonValue], fonte: Mapping[str, JsonValue]) -> str
     if any(x[0].isspace() for x in brutas):
         return None
     linhas = [" ".join(x.split()) for x in brutas]
-    if linhas and normalizar(linhas[0]) in (
-        normalizar(referencia),
-        normalizar(f"{numero.zfill(3)} {referencia}"),  # "096 — Como o espólio..."
-    ):
-        linhas = linhas[1:]  # o título já está no rótulo
+    # O título já está no rótulo. Só sai a linha idêntica a ele: "-10%" não é o título "10%".
+    if linhas and linhas[0] in (referencia, f"{numero.zfill(3)} — {referencia}"):
+        linhas = linhas[1:]
     # As quebras são da fonte: sem elas, o fim de uma linha de tabela emenda na seguinte.
     texto = "\n".join(linhas)
     if not 0 < len(texto) <= MAX_CITADO:

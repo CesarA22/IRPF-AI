@@ -20,7 +20,7 @@ from tests.unit.agents.test_contexto import LeitorFalso
 
 PERGUNTA = "Posso abater a despesa sintética?"
 SELECAO, JUIZ = "agente.selecao", "agente.pertinencia"
-FALA_DO_ASSUNTO = "os textos que tenho falam do assunto, mas não dão a regra do caso perguntado"
+FALA_DO_ASSUNTO = "os textos que li falam do assunto, mas não dão a regra do caso perguntado"
 
 
 def no(n: int = 375, corpo: str = "Sim, com recibo.", **campos: Any) -> dict[str, Any]:
@@ -475,6 +475,37 @@ SEM_NUMERO = {"numero": None, "texto": LIDO}
 async def test_o_que_mudou_na_fonte_reprova(antes: dict[str, Any], depois: dict[str, Any]) -> None:
     passo = await conferir({"texto": LIDO} | antes, depois)
     assert (passo.ok, passo.refs) == (False, [REF])
+
+
+# "-" é o hífen do teclado, e "\u2212", o sinal de menos.
+SINAIS = ["10%", "-10%", "\u221210%", "+10%", "10‰", "1º", "1ª", "10 m²", "R$ 10", "10"]
+
+
+@pytest.mark.parametrize("valor", SINAIS)
+async def test_sinal_e_unidade_saem_como_na_fonte_e_a_troca_reprova(valor: str) -> None:
+    """#268: a linha que só difere do título no sinal não é o título repetido."""
+
+    def linha(primeira: str, meio: str) -> dict[str, Any]:
+        html = f"""<main><h1>Alíquota de 10%</h1><p>Alíquota de {primeira}</p>
+          <p>O limite é de {meio}.</p><p>Vale para todos.</p></main>"""
+        [secao] = limpar_pagina(html, "https://exemplo.gov.br/aliquota").secoes
+        return no(numero=None, referencia=secao.titulo, texto=secao.texto)
+
+    r, _ = await rodar([linha(valor, valor)], selecao("A"))
+    titulo = [] if valor == "10%" else [f"Alíquota de {valor}"]
+    assert citacoes(r) == ["\n".join([*titulo, f"O limite é de {valor}.", "Vale para todos."])]
+    for outro in SINAIS:
+        for depois in (linha(outro, valor), linha(valor, outro)):
+            passo = citacao_literal(r, relidos(depois))
+            assert passo is not None
+            assert passo.ok is (outro == valor), outro
+
+
+@pytest.mark.parametrize("primeira", ["Não vale a Alíquota de 10%", "Alíquota de 10% no espólio"])
+async def test_linha_que_so_contem_o_titulo_fica_na_citacao(primeira: str) -> None:
+    texto = f"{primeira}\nVale para todos."
+    r, _ = await rodar([no(numero=None, referencia="Alíquota de 10%", texto=texto)], selecao("A"))
+    assert citacoes(r) == [texto]
 
 
 async def test_no_que_sumiu_ou_frase_trocada_reprova_e_sem_citacao_nao_ha_passo() -> None:
