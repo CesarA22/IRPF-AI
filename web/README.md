@@ -352,6 +352,8 @@ copiar e revogar. Só quem está na conversa, com sessão, chega a ele.
   Dois pedidos que se cruzam no caminho podem terminar na ordem trocada e deixar no ar um link que a
   tela diz não existir. Por isso o pedido em curso segura os outros, mesmo que o diálogo feche e
   abra de novo ou que a pessoa troque de conversa e volte: ao reabrir, é ele que aparece.
+  - **Nada começa com o diálogo fechado.** Ele continua na página, com o foco, enquanto sai da tela: o
+    Enter que vem logo depois do Esc não cria nem revoga.
   - **Fechar o diálogo, ou sair da conversa, cancela a criação em curso.** Não basta interromper o
     pedido no navegador, porque a API pode já tê-lo recebido: a resposta é esperada, e o link que
     nasceu é revogado em seguida, como parte da mesma operação.
