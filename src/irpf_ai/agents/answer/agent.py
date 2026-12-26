@@ -90,7 +90,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.9"
+AGENT_VERSION = "respostas-0.10"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -448,6 +448,7 @@ class AgenteRespostas:
                         pseudonimizar=lambda texto: pseudonimizar_texto(texto, chave),
                         restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
                         pode_chamar=lambda: self._disjuntor.valido(bilhete),
+                        cache_ttl_s=self._settings.rota_vetorial_cache_ttl_s,
                     ),
                     request.deadline,
                 )
@@ -463,7 +464,7 @@ class AgenteRespostas:
                 raise _Abstencao("sem_contexto", _SEM_BUSCA) from exc
             finally:
                 usos.extend(uso.calls)
-                # Vetor que veio do cache não diz nada do provedor.
+                # O que veio do cache (o vetor, as leituras) não diz nada do provedor.
                 chamou = any(not u.cached for u in uso.calls)
                 self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
 

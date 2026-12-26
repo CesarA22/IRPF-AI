@@ -3,6 +3,9 @@
 No CI os serviços (Neo4j 5, Redis 7, Postgres 16) já sobem como `services` do GitHub
 Actions e chegam por `TEST_*_URL`. Localmente, sem essas variáveis, sobem via testcontainers
 (precisa de Docker). Um container por sessão de testes.
+
+O serviço de `TEST_*_URL` pode ser compartilhado: um teste só apaga nele o que ele mesmo criou. O que
+varre ou apaga por padrão usa o container exclusivo do módulo (`neo4j_exclusivo`, `redis_exclusivo`).
 """
 
 import asyncio
@@ -13,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from redis.connection import parse_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -22,6 +26,7 @@ from tests.conftest import TEST_ENV
 NEO4J_IMAGE = "neo4j:5"
 REDIS_IMAGE = "redis:7"
 POSTGRES_IMAGE = "postgres:16"
+DESTA_MAQUINA = {"localhost", "127.0.0.1", "::1"}
 
 
 @dataclass(frozen=True)
@@ -50,9 +55,22 @@ def neo4j_conn() -> Iterator[Neo4jConn]:
         )
 
 
+def recusar_redis_de_fora(url: str) -> None:
+    """Os testes gravam e apagam chaves: `TEST_REDIS_URL` só vale para um Redis desta máquina. Quem lê a
+    URL é o leitor do cliente, que é quem vai se conectar. A recusa não a repete, porque ela pode ter
+    senha."""
+    if parse_url(url).get("host", "localhost") not in DESTA_MAQUINA:
+        pytest.fail(
+            "TEST_REDIS_URL não é desta máquina, e os testes gravam e apagam chaves. Use localhost "
+            "ou tire a variável, para subir um container.",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(scope="session")
 def redis_url() -> Iterator[str]:
     if url := os.environ.get("TEST_REDIS_URL"):
+        recusar_redis_de_fora(url)
         yield url
         return
     from testcontainers.community.redis import RedisContainer
@@ -123,6 +141,23 @@ def neo4j_exclusivo(neo4j_conn: Neo4jConn) -> Iterator[Neo4jConn]:
         compartilhado.execute_query(
             "MATCH (n) WHERE n.id IN [$id, $id + '-d'] DETACH DELETE n", {"id": marca}
         )
+
+
+@pytest.fixture(scope="module")
+def redis_exclusivo(redis_url: str) -> Iterator[str]:
+    """Redis descartável só do módulo, para o que varre ou apaga por padrão, como a limpeza das escolhas
+    (#284), mesmo com ``TEST_REDIS_URL`` definido. O endereço é o do container, sem nada da URL do
+    compartilhado, onde uma chave com o nome que a limpeza procura precisa sobreviver ao módulo inteiro."""
+    from redis import Redis
+    from testcontainers.community.redis import RedisContainer
+
+    alheia = f"irpf:llm:v1:escolha:sentinela-{uuid.uuid4().hex}"
+    with Redis.from_url(redis_url) as compartilhado:
+        compartilhado.set(alheia, "alheia", ex=3600)
+        with RedisContainer(REDIS_IMAGE) as container:
+            porta = container.get_exposed_port(container.port)
+            yield f"redis://{container.get_container_host_ip()}:{porta}/9"
+        assert compartilhado.getdel(alheia) == b"alheia", "o Redis compartilhado foi tocado"
 
 
 def postgres_sql(

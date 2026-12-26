@@ -112,7 +112,7 @@ A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") 
 
 A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave de cache.
 
-**Hoje (respostas-0.9)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção. As regras rodam antes do cache, que só guarda resposta de ferramenta (seção 7).
+**Hoje (respostas-0.10)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção. As regras rodam antes do cache, que só guarda resposta de ferramenta (seção 7).
 
 As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
 
@@ -168,6 +168,10 @@ O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRON
 7. **Proposto nunca embasa, por construção.** Aprovados e propostos são lidos em chamadas separadas e paralelas. O proposto não disputa lugar com o aprovado, e a citação dele sai sinalizada.
 8. **Camada 1:** o modelo leva segundos para ler, e o escritório pode mudar o grafo nesse meio-tempo. Por isso a consulta da busca roda de novo para os dispositivos citados, com a vigência e todos os elos do item 2, e `citacao_literal` compara o texto, o rótulo, a fonte e o status efetivo. Diferença em qualquer um deles reprova. O status efetivo é o do pior elo: se um elo passa de aprovado a proposto, a citação cai; se ela já era proposta e outro elo também fica proposto, continua sinalizada. Só passam linha em branco e espaço a mais dentro da linha. É a última leitura antes da resposta (6 ms no p50).
 9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir.
+10. **A mesma pergunta sobre os mesmos textos tem a mesma escolha (#284).** A seleção e o juiz rodam com `temperature: 0`, e as duas saídas ficam no cache do gateway. A chave é o que o modelo leu: se muda a pergunta, um texto, um título ou a ordem, ele lê de novo. A busca, o status e a releitura do item 8 são sempre os do grafo de agora. Se duas perguntas iguais chegam juntas, as duas leem, e vale a leitura que terminou primeiro: a outra responde com ela.
+    - **O que fica no cache do gateway:** letras e vereditos. O que o juiz escreve sobre o texto (`caso_da_regra`) não é gravado, porque o manual interno é confidencial. A pergunta, os textos e os ids deles só entram em hash, no nome da chave, e o CPF já chega como pseudônimo. Isso vale para o cache do gateway: a memória da conversa, no mesmo Redis, guarda a resposta com o texto citado (seção 7).
+    - **Prazo:** 7 dias (`ROTA_VETORIAL_CACHE_TTL_S`), como uma resposta em cache. As outras chamadas ao modelo seguem com o prazo geral do gateway (`LLM_CACHE_TTL_S`, 30 dias).
+    - **Limpeza:** quem opera o ambiente apaga as escolhas com `python -m irpf_ai.agents.answer.limpar_escolhas`, todas ou por pergunta e trecho, e a pergunta seguinte já é lida de novo (`docs/infra.md`).
 
 Como ela entra no agente:
 
@@ -204,6 +208,12 @@ O que a medida descartou:
 - **`NEXT_CHUNK` (±1):** o dispositivo já traz os vizinhos e o título.
 - **Citar só as linhas que respondem, com as que mandam nelas:** a citação cai para 670 caracteres no p50, mas exige decidir que linha manda em qual. Essa decisão errou em duas revisões seguidas (numeração, sublista, "a seguinte regra") e não olhava para a condição que vem depois. O texto inteiro responde o mesmo número de perguntas.
 - **Mostrar o começo do texto longo com "[...]":** o que ficava de fora mudava a regra. Na pergunta 335, a exceção do item 1 é o item 4. Também não respondia mais.
+
+**Por que o cache, além da temperatura (#284).** O caso do golden que oscilava só precisava da temperatura: o juiz recusou o texto certo em 7 de 1.000 leituras com a temperatura padrão e em nenhuma de 1.000 com 0. Para o resto, ela não basta. Nas 20 perguntas mais instáveis das 142, com o mesmo vetor e 20 repetições de cada, 18 mudavam de resposta com a temperatura padrão e 15 ainda mudavam com 0. Quase sempre o que varia é se um segundo texto é citado. Com o cache, nenhuma de 128 perguntas mudou em 3 repetições, e a repetida caiu de 1,9 s para 0,3 s no p50.
+
+O preço é que a primeira escolha vale até vencer, mesmo que seja a errada. Por isso o prazo dela é o de uma resposta em cache, e não os 30 dias do gateway: uma escolha errada não dura mais do que uma resposta errada já dura. Ela muda antes disso se mudar o texto, o prompt ou o modelo, se a pergunta for escrita de outro jeito ou se alguém a apagar.
+
+Apagar faz o modelo ler de novo, mas não garante outra escolha: com temperatura 0, 124 das 142 perguntas deram a mesma resposta em cinco leituras. Se a escolha errada voltar, o que resolve é o status do texto no grafo ou o prompt.
 
 O custo da regra são os 28 textos longos, que tratam de casos comuns: isenções do ganho de capital (575), carnê-leão (267), deduções (331). Eles voltam quando a carga os dividir pelos subtítulos da própria fonte.
 
@@ -333,11 +343,11 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 ### 7. Cache e memória
 
 - **Cache de resposta (Redis):** chave = hash da pergunta autônoma normalizada (minúsculas, sem acentos, espaços colapsados, sem pontuação final) + `versao_carga` + versões dos prompts + versão do agente. Trocar a carga ou um prompt invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram no cache; abstenções não entram. TTL configurável.
-- **A rota vetorial não usa o cache de resposta (#200).** O escritório aprova e rejeita no próprio nó ou relação do Grafo 1, sem carga nova, e a `versao_carga` não vê essa decisão: a resposta guardada mostraria por dias um texto já rejeitado. Pôr na chave uma impressão dos status não bastou, porque o status pode ir e voltar entre a leitura da versão e a gravação. A chave também ignora o sinal da pergunta: "-100" e "+100" são casos diferentes e davam a mesma resposta. Repetir a pergunta custa cerca de 2 s e menos de US$ 0,001, dentro da meta.
+- **A rota vetorial não usa o cache de resposta (#200).** O escritório aprova e rejeita no próprio nó ou relação do Grafo 1, sem carga nova, e a `versao_carga` não vê essa decisão: a resposta guardada mostraria por dias um texto já rejeitado. Pôr na chave uma impressão dos status não bastou, porque o status pode ir e voltar entre a leitura da versão e a gravação. A chave também ignora o sinal da pergunta: "-100" e "+100" são casos diferentes e davam a mesma resposta. O que se guarda é só a escolha do modelo, no cache do gateway, com a chave pelo conteúdo (seção 5a, item 10).
 - **Pendente nas ferramentas (#277):** a decisão gravada no grafo sem carga nova, no Grafo 1 ou no 2, só aparece quando a entrada do cache vence ou uma carga nova muda a versão.
 - **Hit de cache:** a entrada guarda o `AnswerResult` de origem. O agente reemite `citations`, `verification`, `token` e `done` a partir dele; a evidência continua válida porque a chave inclui `versao_carga`. O bloco `cache` do `done` traz `hit = true` e o `request_id` de origem; latência, tokens e custo são os da requisição atual (só a leitura, custo zero na rota sem histórico; o da reescrita, quando houver histórico). O custo original fica na auditoria da requisição de origem.
 - **Cache semântico (por similaridade de pergunta) foi descartado:** "rendimento isento" e "rendimento tributável" ficam próximos no vetor e têm tratamento oposto (nota técnica, 2.4).
-- **Cache do gateway (#12):** chave exata = modelo + id/versão do prompt + entrada. Cobre roteador, Text2Cypher, embeddings e juiz em repetições.
+- **Cache do gateway (#12):** chave exata = modelo + id/versão do prompt + entrada. A primeira saída gravada vale até vencer, também entre chamadas simultâneas: o vetor do mesmo texto varia, e com ele a ordem do que a busca acha. No agente, cobre os embeddings e as duas leituras da rota vetorial. A explicação gerada não o usa: a saída bruta dela não é guardada antes da verificação (seção 6).
 - **`versao_carga`:** lida de um nó de controle gravado pela carga (#10, a combinar com o Garimpo) e guardada em memória por 60 s.
 - **Memória de conversa:** os últimos N turnos (já sanitizados) ficam no Redis (#6). O agente usa o histórico só para gerar a pergunta autônoma. O resumo, quando o histórico passa do limite, roda fora do caminho crítico, depois do evento `done`.
 - **Auditoria:** gravada pelo #6 a partir do `done`. A gravação e o `set` do cache rodam em segundo plano, fora do caminho crítico.

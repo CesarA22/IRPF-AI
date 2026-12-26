@@ -40,7 +40,7 @@ from redis.exceptions import RedisError
 
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
-from irpf_ai.llm.cache import LLMCache, RedisLLMCache, cache_key
+from irpf_ai.llm.cache import CachePolicy, LLMCache, RedisLLMCache, cache_key
 from irpf_ai.llm.errors import (
     LLMConfigError,
     LLMEmbeddingDimensionError,
@@ -86,10 +86,11 @@ class LLMGateway(Protocol):
         variables: Mapping[str, object],
         schema: type[T],
         tier: Tier,
-        cache: bool = True,
+        cache: bool | CachePolicy = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         """Gera um objeto `schema` a partir do prompt renderizado com `variables`."""
         ...
@@ -192,10 +193,11 @@ class OpenAIGateway:
         variables: Mapping[str, object],
         schema: type[T],
         tier: Tier,
-        cache: bool = True,
+        cache: bool | CachePolicy = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         model = self._text_model(tier)
         rendered = prompt.render(variables)
@@ -207,11 +209,13 @@ class OpenAIGateway:
             rendered=rendered,
             content=content,
             schema=schema,
-            key_extra={},
+            # Só com temperatura: as entradas já gravadas continuam valendo.
+            key_extra={} if temperature is None else {"temperature": temperature},
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
 
     async def vision[T: BaseModel](
@@ -266,13 +270,15 @@ class OpenAIGateway:
         content: _MessageContent,
         schema: type[T],
         key_extra: Mapping[str, object],
-        cache: bool,
+        cache: bool | CachePolicy,
         max_output_tokens: int | None,
         timeout_s: float | None,
         reasoning_effort: ReasoningEffort | None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         run = self._start(timeout_s)
-        use_cache = cache and self._cache is not None
+        use_cache = bool(cache) and self._cache is not None
+        policy = cache if isinstance(cache, CachePolicy) else None
         key = cache_key(
             {
                 "kind": kind,
@@ -286,7 +292,8 @@ class OpenAIGateway:
                 "max_output_tokens": max_output_tokens,
                 "reasoning_effort": reasoning_effort,
                 **key_extra,
-            }
+            },
+            policy,
         )
         message: EasyInputMessageParam = {"role": "user", "content": content}
 
@@ -298,6 +305,7 @@ class OpenAIGateway:
                 text_format=schema,
                 max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
                 reasoning=omit if reasoning_effort is None else {"effort": reasoning_effort},
+                temperature=omit if temperature is None else temperature,
                 store=False,
                 timeout=limit_s,
             )
@@ -327,7 +335,13 @@ class OpenAIGateway:
             operation, run, kind=kind, model=model, prompt=prompt
         )
         if use_cache and not cached:
-            await self._cache_set({key: value.model_dump_json().encode()}, run.deadline)
+            first = await self._publish(
+                {key: value.model_dump_json().encode()},
+                lambda raw: _decode_model(raw, schema),
+                policy.ttl_s if policy else self._settings.llm_cache_ttl_s,
+                run.deadline,
+            )
+            value = first.get(key, value)
         return StructuredResult(value=value, usage=usage)
 
     # ------------------------------------------------------------------ embeddings
@@ -409,7 +423,13 @@ class OpenAIGateway:
             operation, run, kind="embedding", model=model, prompt=None
         )
         if use_cache:
-            await self._cache_set(new_entries, run.deadline)
+            first = await self._publish(
+                new_entries,
+                lambda raw: _decode_vector(raw, dimensions),
+                self._settings.llm_cache_ttl_s,
+                run.deadline,
+            )
+            final = [first.get(key, vector) for key, vector in zip(keys, final, strict=True)]
         return EmbeddingResult(vectors=final, model=model, dimensions=dimensions, usage=usage)
 
     # ------------------------------------------------------------------ infraestrutura
@@ -576,15 +596,33 @@ class OpenAIGateway:
             log.warning("llm_cache_indisponivel", op="get", error_type=type(exc).__name__)
             return [None] * len(keys)
 
-    async def _cache_set(self, items: Mapping[str, bytes], deadline: float | None) -> None:
-        """Grava sem estourar o prazo: o resultado já existe, então falha aqui só vira aviso."""
+    async def _publish[V](
+        self,
+        items: Mapping[str, bytes],
+        decode: Callable[[bytes], V | None],
+        ttl_s: int,
+        deadline: float | None,
+    ) -> dict[str, V]:
+        """Grava as saídas novas. Devolve as que uma chamada igual gravou enquanto esta corria: a
+        primeira vale, e quem chama responde com ela.
+
+        O resultado já existe, então falha ou fim do prazo aqui só viram aviso."""
+        first: dict[str, V] = {}
         if self._cache is None or not items:
-            return
+            return first
         try:
             async with asyncio.timeout_at(deadline):
-                await self._cache.set_many(items, self._settings.llm_cache_ttl_s)
+                unreadable: dict[str, bytes] = {}
+                for key, raw in (await self._cache.add_many(items, ttl_s)).items():
+                    value = decode(raw)
+                    if value is None:  # o contrato mudou desde a gravação: troca
+                        unreadable[key] = items[key]
+                    else:
+                        first[key] = value
+                await self._cache.set_many(unreadable, ttl_s)
         except (RedisError, OSError, TimeoutError) as exc:
             log.warning("llm_cache_indisponivel", op="set", error_type=type(exc).__name__)
+        return first
 
 
 def get_gateway(settings: Settings, *, cache: LLMCache | None = None) -> OpenAIGateway:

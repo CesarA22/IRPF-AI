@@ -34,6 +34,8 @@ from irpf_ai.llm.fake import FakeLLMGateway
 from tests.conftest import liberar_sessao
 from tests.integration.conftest import Neo4jConn
 from tests.unit.agents.test_agente import RedisFalso
+from tests.unit.agents.test_escolha_estavel import SIM, Indeciso, Rota
+from tests.unit.agents.test_vetorial import selecao
 
 pytestmark = pytest.mark.integration
 
@@ -146,7 +148,7 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
 
     r = await vetorial.buscar(
         gateway, Consultas(grafo, timeout_s=10), pergunta=PERGUNTA,
-        pseudonimizar=lambda t: t, restante_s=lambda: 8.0,
+        pseudonimizar=lambda t: t, restante_s=lambda: 8.0, cache_ttl_s=60,
     )  # fmt: skip
 
     # O que chega à leitura é o do ano-calendário 2025, não o que só vale no exercício.
@@ -194,13 +196,13 @@ ONDE: dict[str, LiteralString] = {
 
 
 class Conversa:
-    """O agente de verdade, com cache, e quem muda o grafo por fora dele."""
+    """O agente e o gateway de verdade, cada um com o seu cache, e quem muda o grafo por fora."""
 
-    def __init__(self, grafo: GraphClient, settings: Settings, conn: Neo4jConn) -> None:
+    def __init__(self, grafo: GraphClient, settings: Settings, conn: Neo4jConn, rota: Rota) -> None:
         ligada = {"openai_embedding_model": "modelo-de-vetores", "agent_query_timeout_s": 10}
-        self.redis = RedisFalso()
+        self.redis, self.provedor = RedisFalso(), rota.provedor
         self.agente = AgenteRespostas(
-            grafo, settings.model_copy(update=ligada), gateway=gateway_falso(),
+            grafo, settings.model_copy(update=ligada), gateway=rota.gateway,
             cache=CacheRespostas(self.redis, ttl_s=600),
         )  # fmt: skip
         self.conn = conn
@@ -241,8 +243,13 @@ class Conversa:
 
 
 @pytest.fixture
-def conversa(grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn) -> Conversa:
-    return Conversa(grafo, settings, neo4j_exclusivo)
+async def conversa(
+    grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn
+) -> AsyncIterator[Conversa]:
+    rota = Rota(settings, Indeciso([selecao("A")], [SIM]))
+    rota.gateway.embed = gateway_falso().embed  # o vetor escolhido no teste
+    yield Conversa(grafo, settings, neo4j_exclusivo, rota)
+    await rota.fechar()
 
 
 async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(conversa: Conversa) -> None:
@@ -279,13 +286,17 @@ async def test_status_que_muda_no_grafo_vale_na_mesma_resposta(
         assert r.abstained, status
         assert "Regra dois-trechos" not in r.answer, status
 
-        # Ida e volta: quem vale é o status de agora, e não o de uma resposta guardada.
-        for agora, primeiro in ((status, "de-2025"), ("aprovado", "dois-trechos"),
-                                (status, "de-2025"), ("aprovado", "dois-trechos")):  # fmt: skip
-            conversa.status(elo, agora)
-            r = await conversa.perguntar()
-            assert r.claims[0].citacoes[1] == f"Dispositivo:{primeiro}", (status, agora)
-            assert r.claims[0].sinalizacoes == [], (status, agora)
+        # Ida e volta: quem vale é o status de agora, e não o de uma resposta guardada. Na segunda
+        # volta o modelo já leu tudo: a escolha é a guardada, e o status continua o do grafo.
+        lidas = []
+        for _ in range(2):
+            for agora, primeiro in ((status, "de-2025"), ("aprovado", "dois-trechos")):
+                conversa.status(elo, agora)
+                r = await conversa.perguntar()
+                assert r.claims[0].citacoes[1] == f"Dispositivo:{primeiro}", (status, agora)
+                assert r.claims[0].sinalizacoes == [], (status, agora)
+            lidas.append(len(conversa.provedor.leituras))
+        assert lidas[0] == lidas[1] > 0, status
 
 
 async def test_o_link_publico_so_mostra_a_citacao_que_o_grafo_ainda_confirma(

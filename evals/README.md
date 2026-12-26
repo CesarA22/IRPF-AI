@@ -41,4 +41,8 @@ pipeline. Nada aqui chama a OpenAI de verdade sem crédito e sem o alvo `http`.
 | Latência p50 / p95 (cliente, ponta a ponta) | ≤ 3 s / ≤ 8 s |
 | Custo da rodada | registrado (None se algum modelo não tem preço) |
 
+**A latência depende do cache.** Da segunda rodada em diante, a pergunta da rota vetorial reaproveita as
+leituras do modelo (ADR 0002, seção 5a, item 10): cai de cerca de 2 s para 0,3 s, com custo zero. Para medir a
+pergunta feita pela primeira vez, rode contra uma instância com `LLM_CACHE_ENABLED=false`.
+
 A gravação no Postgres entra com a migração da auditoria (#6, parte 4).

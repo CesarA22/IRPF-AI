@@ -496,6 +496,14 @@ async def test_disjuntor_conta_as_falhas_da_rota_e_o_sucesso_zera(settings: Sett
     assert ag._disjuntor.aberto()
 
 
+async def test_a_escolha_guardada_tem_o_prazo_configurado(settings: Settings) -> None:
+    gateway = fake()
+
+    await perguntar(settings.model_copy(update={"rota_vetorial_cache_ttl_s": 77}), [no()], gateway)
+
+    assert [getattr(c.cache, "ttl_s", None) for c in gateway.calls] == [None, 77, 77]
+
+
 async def test_vetor_do_cache_nao_conta_como_resposta_do_provedor(settings: Settings) -> None:
     """Vetor do cache e sem saldo para a seleção: ninguém falou com o provedor, e a sequência de
     falhas não zera."""

@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Any
 
 import httpx2
@@ -9,6 +10,7 @@ from structlog.testing import capture_logs
 
 from irpf_ai.core.config import Settings
 from irpf_ai.llm import (
+    CachePolicy,
     ImageInput,
     InMemoryLLMCache,
     LLMConfigError,
@@ -24,6 +26,7 @@ from irpf_ai.llm import (
     get_gateway,
     track_usage,
 )
+from irpf_ai.llm.cache import cache_key
 from irpf_ai.llm.prompts import PromptRef
 from tests.unit.llm.conftest import (
     DIMS,
@@ -31,6 +34,7 @@ from tests.unit.llm.conftest import (
     FAST,
     STRONG,
     VISION,
+    CacheComPrazos,
     FakeOpenAI,
     embeddings_response,
     error,
@@ -131,6 +135,116 @@ async def test_acerto_de_cache_nao_chama_o_provedor(
     assert second.usage.input_tokens == 0
 
 
+async def test_de_duas_chamadas_iguais_ao_mesmo_tempo_vale_a_que_terminou_primeiro(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    """As duas acham o cache vazio e pagam. A atrasada devolve a saída da outra, e não a troca."""
+    presa, solta = asyncio.Event(), asyncio.Event()
+
+    async def atrasada(_request: httpx2.Request) -> httpx2.Response:
+        presa.set()
+        await solta.wait()
+        return response_ok({"nome": "atrasada", "valor": 1}, input_tokens=7)
+
+    server.responses += [atrasada, response_ok({"nome": "primeira", "valor": 2})]
+    async with asyncio.timeout(5):
+        tarefa = asyncio.create_task(gerar(gateway, prompt))
+        await presa.wait()
+        primeira = await gerar(gateway, prompt)
+        solta.set()
+        segunda, repetida = await tarefa, await gerar(gateway, prompt)
+
+    assert [r.value.nome for r in (primeira, segunda, repetida)] == ["primeira"] * 3
+    # Cada uma responde pelo que pagou.
+    assert [r.usage.cached for r in (primeira, segunda, repetida)] == [False, False, True]
+    assert segunda.usage.input_tokens == 7
+
+
+async def test_de_dois_vetores_do_mesmo_texto_ao_mesmo_tempo_vale_o_primeiro(
+    gateway: OpenAIGateway, server: FakeOpenAI
+) -> None:
+    """O vetor do mesmo texto varia, e com ele a ordem do que a busca acha."""
+    presa, solta = asyncio.Event(), asyncio.Event()
+
+    def vetor(valor: float) -> httpx2.Response:
+        dados = [{"object": "embedding", "index": 0, "embedding": [valor] * DIMS}]
+        uso = {"prompt_tokens": 1, "total_tokens": 1}
+        corpo = {"object": "list", "data": dados, "model": EMBEDDING, "usage": uso}
+        return httpx2.Response(200, json=corpo)
+
+    async def atrasado(_request: httpx2.Request) -> httpx2.Response:
+        presa.set()
+        await solta.wait()
+        return vetor(0.5)
+
+    server.responses += [atrasado, vetor(0.25), vetor(0.75)]
+    async with asyncio.timeout(5):
+        # Dois textos na mesma chamada: só o que outra já vetorizou muda.
+        tarefa = asyncio.create_task(gateway.embed(["a", "a"]))
+        await presa.wait()
+        primeiro = await gateway.embed(["a"])
+        solta.set()
+        segundo, misto = await tarefa, await gateway.embed(["b", "a"])
+
+    assert primeiro.vectors == [[0.25] * DIMS]
+    assert segundo.vectors == [[0.25] * DIMS] * 2
+    assert misto.vectors == [[0.75] * DIMS, [0.25] * DIMS]
+
+
+async def test_entrada_ilegivel_e_trocada(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, cache: CacheComPrazos
+) -> None:
+    """O contrato mudou desde a gravação. Se ela ficasse, toda chamada pagaria até ela vencer."""
+    server.responses += [response_ok({"nome": "a", "valor": 1}), embeddings_response] * 2
+    await gerar(gateway, prompt)
+    await gateway.embed(["a"])
+    cache.data = dict.fromkeys(cache.data, b"{}")
+
+    trocadas = [(await gerar(gateway, prompt)).usage, (await gateway.embed(["a"])).usage]
+    lidas = [(await gerar(gateway, prompt)).usage, (await gateway.embed(["a"])).usage]
+
+    assert [u.cached for u in trocadas + lidas] == [False, False, True, True]
+
+
+async def test_politica_da_o_prazo_e_as_marcas_so_da_chamada_que_a_pede(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, cache: CacheComPrazos
+) -> None:
+    politica = CachePolicy(ttl_s=60, group="escolha", tags=("pergunta:Qual?", f"texto:{SEGREDO}"))
+    ok = response_ok({"nome": "a", "valor": 1})
+    server.responses += [ok, ok, embeddings_response]
+
+    for _ in range(2):
+        marcada = await gerar(gateway, prompt, cache=politica)
+    await gerar(gateway, prompt)  # a mesma entrada, sem política: outra chave
+    await gateway.embed(["a"])
+
+    assert marcada.usage.cached
+    gravadas = [
+        (re.sub("[0-9a-f]{16,}", "#", chave), prazo) for chave, prazo in cache.prazos.items()
+    ]
+    geral = ("irpf:llm:v1:#", 30 * 24 * 3600)
+    assert gravadas == [("irpf:llm:v1:escolha:#.#:#", 60), geral, geral]
+
+
+async def test_a_gravacao_que_nao_cabe_no_prazo_nao_segura_a_resposta(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    class CacheTravado(InMemoryLLMCache):
+        async def add_many(self, items: Any, ttl_s: int) -> dict[str, bytes]:
+            await asyncio.Event().wait()
+            return {}
+
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+    async with (
+        asyncio.timeout(5),
+        httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http,
+    ):
+        gw = _gateway_com(llm_settings, server, http, cache=CacheTravado())
+        r = await gerar(gw, prompt, timeout_s=0.3)
+
+    assert (r.value.nome, r.usage.cached, r.usage.error) == ("a", False, None)
+
+
 async def test_cache_false_ignora_o_cache(
     gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
 ) -> None:
@@ -183,7 +297,7 @@ async def test_redis_fora_do_ar_nao_derruba_a_chamada(
         raise RedisConnectionError
 
     cache.get_many = quebrado  # type: ignore[method-assign,assignment]
-    cache.set_many = quebrado  # type: ignore[method-assign]
+    cache.add_many = quebrado  # type: ignore[method-assign,assignment]
     server.responses.append(response_ok({"nome": "a", "valor": 1}))
 
     with capture_logs() as logs:
@@ -728,6 +842,42 @@ async def test_reasoning_effort_vai_para_a_requisicao_e_para_a_chave_de_cache(
     assert corpos[2]["reasoning"] == {"effort": "low"}
     assert len(server.requests) == 3  # cada esforço tem a sua chave; a repetição veio do cache
     assert repetida.usage.cached is True
+
+
+async def test_temperatura_vai_para_a_requisicao_e_para_a_chave_de_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [response_ok({"nome": nome, "valor": 1}) for nome in ("livre", "fixa")]
+
+    await gerar(gateway, prompt)
+    await gerar(gateway, prompt, temperature=0)
+    livre, fixa = await gerar(gateway, prompt), await gerar(gateway, prompt, temperature=0)
+
+    corpos = server.bodies()
+    assert "temperature" not in corpos[0]
+    assert corpos[1]["temperature"] == 0
+    assert [(r.value.nome, r.usage.cached) for r in (livre, fixa)] == [
+        ("livre", True), ("fixa", True),
+    ]  # fmt: skip
+
+
+async def test_sem_temperatura_a_chave_e_a_de_sempre(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, cache: InMemoryLLMCache
+) -> None:
+    """Campo novo na chave de toda chamada jogaria fora o que os outros usos já guardaram."""
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+    escrito = prompt.render({"texto": SEGREDO})
+
+    await gerar(gateway, prompt)
+
+    assert list(cache.data) == [
+        cache_key({
+            "kind": "structured", "model": FAST, "prompt_id": prompt.id,
+            "prompt_version": prompt.version, "prompt_hash": prompt.content_hash,
+            "system": escrito.system, "user": escrito.user, "schema": Dados.model_json_schema(),
+            "max_output_tokens": None, "reasoning_effort": None,
+        })
+    ]  # fmt: skip
 
 
 async def test_embed_dimensao_errada_para_a_fila_e_diz_o_lote(
