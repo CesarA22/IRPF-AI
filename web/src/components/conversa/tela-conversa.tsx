@@ -2,13 +2,14 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { Estado } from "@/components/ui/estado";
 import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
+import { Selo } from "@/components/ui/selo";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
@@ -24,7 +25,7 @@ import {
   type MotivoDaInterrupcao,
   type PerguntaDeixada,
 } from "@/lib/chat/turno";
-import { Andamento } from "./andamento";
+import { Andamento, Etapa } from "./andamento";
 import { Compartilhar } from "./compartilhar";
 import { Composer, type ControleDoComposer } from "./composer";
 import { MensagemDoUsuario, Resposta } from "./mensagens";
@@ -139,8 +140,9 @@ export function TelaConversa({ id, inicial }: Props) {
   const pergunta = useRef<HTMLDivElement>(null);
   const composer = useRef<ControleDoComposer>(null);
 
+  const andando = turno !== null && emAndamento(turno) ? turno : null;
   // O turno desta aba que parou: é dele o motivo da interrupção e a nova tentativa.
-  const parado = turno !== null && !emAndamento(turno) ? turno : null;
+  const parado = andando === null ? turno : null;
   const mensagens = comDeixadas(mensagensVisiveis(conversa.data?.mensagens ?? [], turno), deixadas);
   const respondido = mensagens.some((m) => m.papel === "assistant" && m.turno_id === acompanhado);
   const perguntaAcompanhada = mensagens.find(
@@ -252,7 +254,15 @@ export function TelaConversa({ id, inicial }: Props) {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <BarraSuperior titulo={<h1 className="truncate text-base font-medium text-fg-strong">{titulo}</h1>}>
+        <BarraSuperior
+          titulo={
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-base font-medium text-fg-strong">{titulo}</h1>
+              {/* A pergunta feita aqui não a devolve à lista principal. */}
+              {conversa.data.arquivada ? <Selo>Arquivada</Selo> : null}
+            </div>
+          }
+        >
           {ultimaComFontes ? (
             <Botao
               variante="quieto"
@@ -281,21 +291,23 @@ export function TelaConversa({ id, inicial }: Props) {
               // Só o que chega nesta visita entra com movimento; o que já estava, não.
               const chegando = mensagem.turno_id === acompanhado ? "animate-fade-in" : undefined;
               return mensagem.papel === "user" ? (
-                <div
-                  key={chave}
-                  ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
-                  className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
-                >
-                  <PerguntaDaConversa
-                    mensagem={mensagem}
-                    motivo={motivoDe(mensagem.turno_id)}
-                    aoTentarDeNovo={
-                      parado?.turnoId === mensagem.turno_id && reenviavel(parado)
-                        ? () => tentarDeNovo(parado.turnoId)
-                        : undefined
-                    }
-                  />
-                </div>
+                <Fragment key={chave}>
+                  <div
+                    ref={mensagem.turno_id === acompanhado ? pergunta : undefined}
+                    className={chegando ? `scroll-mt-4 ${chegando}` : "scroll-mt-4"}
+                  >
+                    <PerguntaDaConversa
+                      mensagem={mensagem}
+                      motivo={motivoDe(mensagem.turno_id)}
+                      aoTentarDeNovo={
+                        parado?.turnoId === mensagem.turno_id && reenviavel(parado)
+                          ? () => tentarDeNovo(parado.turnoId)
+                          : undefined
+                      }
+                    />
+                  </div>
+                  {andando?.turnoId === mensagem.turno_id ? <Etapa turno={andando} /> : null}
+                </Fragment>
               ) : (
                 <div key={chave} className={chegando}>
                   <RespostaDaConversa
@@ -322,7 +334,7 @@ export function TelaConversa({ id, inicial }: Props) {
               valor={rascunho}
               aoMudar={setRascunho}
               aoEnviar={enviar}
-              ocupado={emAndamento(turno)}
+              ocupado={andando !== null}
               aoParar={turno ? () => conversador.parar(turno.turnoId) : undefined}
               focarAoAbrir={chegouPerguntando}
             />

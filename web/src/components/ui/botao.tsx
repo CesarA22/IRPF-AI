@@ -75,7 +75,9 @@ export function BotaoIcone({
       <Tooltip.Portal>
         <Tooltip.Content
           sideOffset={6}
-          className="z-50 flex animate-pop-in items-center gap-2 rounded-sm bg-overlay px-2 py-1 text-xs text-fg shadow-overlay"
+          // Fechada, ela sai na hora. Quem passa depressa pelo teclado a veria terminar de entrar por cima de
+          // quem já recebeu o foco.
+          className="z-50 flex animate-pop-in items-center gap-2 rounded-sm bg-overlay px-2 py-1 text-xs text-fg shadow-overlay data-[state=closed]:animate-none"
         >
           {rotulo}
           {atalho ? <Teclas teclas={atalho} /> : null}

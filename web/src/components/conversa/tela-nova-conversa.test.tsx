@@ -10,6 +10,7 @@ import { useChegada, type Chegada } from "@/lib/chat/provedor";
 import { pedidosDoChat, segurarOChat, turnosEnviados, type PedidoDoChat } from "@/test/chat";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaNovaConversa } from "./tela-nova-conversa";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -25,11 +26,7 @@ beforeEach(async () => {
 /** Sem gaveta, o foco se move na hora. O teste que tem uma aberta guarda a ação e a solta depois. */
 const depoisDoMenu = vi.fn<(acao: () => void) => void>();
 const noContextoDoShell = (elemento: ReactElement) => (
-  <ContextoDoShell
-    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu }}
-  >
-    {elemento}
-  </ContextoDoShell>
+  <ContextoDoShell value={controlesDoShell({ depoisDoMenu })}>{elemento}</ContextoDoShell>
 );
 const noShell = (elemento: ReactElement) => renderizar(noContextoDoShell(elemento));
 
@@ -58,6 +55,7 @@ const recusarUmaVez = (status: number, code: string, cabecalhos: Record<string, 
 const teclado = userEvent.setup({ delay: null });
 
 describe("TelaNovaConversa", () => {
+  // O primeiro do arquivo também desenha a primeira tela, o que demora: com a máquina cheia, chegou a 3,8 s.
   it("Enter envia a primeira pergunta e leva à conversa criada, uma vez só", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     const soltar = segurarOChat();
@@ -68,9 +66,11 @@ describe("TelaNovaConversa", () => {
     expect(campo()).toHaveValue(PERGUNTA);
     expect(screen.getByRole("button", { name: "Parar resposta" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enviar pergunta" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Andamento da resposta" })).toHaveTextContent(
-      "Enviando a pergunta",
-    );
+    const andamento = screen.getByRole("status", { name: "Andamento da resposta" });
+    expect(andamento).toHaveTextContent("Enviando a pergunta");
+    // A linha que se vê é outra, e o leitor de tela não a lê: a etapa sairia duas vezes.
+    const linha = screen.getByText("Enviando a pergunta", { ignore: "[role=status]" });
+    expect(linha).toHaveAttribute("aria-hidden", "true");
     expect(router.replace).not.toHaveBeenCalled();
 
     soltar();
@@ -81,7 +81,7 @@ describe("TelaNovaConversa", () => {
     await new Promise((resolver) => setTimeout(resolver, 100));
     expect(router.replace).toHaveBeenCalledTimes(1);
     expect(botao()).toBeDisabled();
-  });
+  }, 15_000);
 
   it("o botão envia do mesmo jeito", async () => {
     noShell(<TelaNovaConversa hora={9} />);
