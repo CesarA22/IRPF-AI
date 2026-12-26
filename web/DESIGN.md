@@ -11,7 +11,7 @@ Este documento é a regra. Os valores vivem em um lugar só, `src/styles/theme.c
 1. **O conteúdo manda.** A resposta e as fontes são o produto. A moldura (barras, painéis, botões) fica
    quieta: cinza sobre cinza, sem disputar atenção.
 2. **Azul tem função.** O azul de marca marca a ação principal da tela. O azul de destaque marca o que leva
-   à fonte de uma afirmação. Fora disso, não há azul.
+   à fonte de uma afirmação. Fora disso, só o símbolo do produto é azul (seção 7).
 3. **Hierarquia por tipografia e espaço, não por caixa.** Separar com espaço em branco e uma linha fina.
    Borda com sombra em volta de tudo é proibido.
 4. **Densidade de ferramenta.** Texto de interface em 13 e 14 px, linhas de lista com 32 px, alinhamento
@@ -213,6 +213,19 @@ não escreva duração solta.
 - Bloco recolhido (as fontes do link público) usa `IconeExpandir`: aponta para a direita e gira ao abrir.
 - Nenhum emoji na interface.
 
+### O símbolo do produto
+
+Meia rosácea: a bandeira de vitral em leque sobre a porta, que também é um sol nascendo. Cinco vidros em
+três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a base. É desenho próprio
+(`src/components/ui/marca.tsx`), e não um ícone do conjunto.
+
+- Três lugares, e nenhum outro: o fim da saudação, como o ponto da frase; o favicon; e o lado do nome
+  "IRPF AI" (barra lateral, login, link público e o alto de cada resposta).
+- Assenta na linha do texto, com a altura perto da das maiúsculas: 17 px na saudação, 12 px com o nome do
+  produto e 9 px na resposta.
+- Não gira, não pulsa e não indica carregamento. O leitor de tela não o lê: quem fala é o texto ao lado.
+- No favicon, uma cor só: `on-brand` sobre `brand`. O teste confere que o desenho é o mesmo.
+
 ## 8. Componentes
 
 | Componente      | Regra                                                                                  |
@@ -270,9 +283,15 @@ Sobre a lista de conversas:
 - A janela pode mudar de largura no meio, e a barra dá lugar à gaveta. A confirmação aberta continua, com o
   desfecho nela, e o foco vai para a lista que a pessoa vê ou, com o menu fechado, para o botão que o abre.
 
+Sobre a tela inicial:
+
+- A saudação é pela hora de quem lê, com o primeiro nome de quem entrou. Ela já vem no HTML, e o nome entra
+  com a sessão, sem mover nada. Se a sessão não responde, a frase termina sem ele.
+
 Sobre a resposta do assistente:
 
-- Não tem balão nem avatar: é texto na coluna de leitura. Só a pergunta do usuário tem fundo.
+- Não tem balão nem avatar: é texto na coluna de leitura, com o símbolo e o nome "IRPF AI" em cima, em
+  `xs`, aqui e no link público. Só a pergunta do usuário tem fundo.
 - O rodapé diz "Verificada", o nível de confiança com o número e o total de fontes, em `xs`.
 - Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
   e o motivo.

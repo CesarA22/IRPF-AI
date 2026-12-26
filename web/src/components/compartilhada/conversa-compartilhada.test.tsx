@@ -60,9 +60,9 @@ describe("ConversaCompartilhada", () => {
     render(<ConversaCompartilhada conversa={CONVERSA} />);
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Pergunta (resumida)",
-      "Resposta",
+      "IRPF AI respondeu",
       "Pergunta (resumida)",
-      "Resposta",
+      "IRPF AI respondeu",
     ]);
     expect(screen.getByText("Pergunta sobre dossiês, mais, complexos")).toBeVisible();
     const respostas = screen.getAllByRole("article", { name: "Resposta do assistente" });

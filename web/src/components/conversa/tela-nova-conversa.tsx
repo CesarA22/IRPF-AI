@@ -11,6 +11,7 @@ import { emAndamento } from "@/lib/chat/turno";
 import { Andamento } from "./andamento";
 import { Composer, LembreteDoComposer, type ControleDoComposer } from "./composer";
 import { mensagemDoEnvio } from "./rotulos";
+import { Saudacao } from "./saudacao";
 
 /** Perguntas que o agente já responde com ferramenta determinística (ADR 0002, seção 5). */
 const EXEMPLOS = [
@@ -28,7 +29,7 @@ const EXEMPLOS = [
  * Quem escolhe outro lugar no menu depois de enviar não é levado à conversa nova. Se o lugar é esta
  * mesma tela ("Nova conversa"), ela recomeça em branco: a pergunta está na conversa dela, na lista.
  */
-export function TelaNovaConversa() {
+export function TelaNovaConversa({ hora }: { /** A do servidor, para a saudação do HTML. */ hora: number }) {
   const router = useRouter();
   const conversador = useConversador();
   const chegada = useChegada();
@@ -122,10 +123,10 @@ export function TelaNovaConversa() {
       <BarraSuperior />
       <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 md:px-6">
         <div className="mx-auto my-auto w-full max-w-reading py-10">
-          <h1 className="text-2xl font-semibold tracking-tight text-fg-strong">O que você quer verificar?</h1>
-          <p className="mt-2 text-md text-fg-muted">
-            Pergunte sobre a documentação, a ontologia e as pendências dos contribuintes.
-          </p>
+          <h1>
+            <Saudacao horaDoServidor={hora} />
+            <span className="mt-1 block text-md text-fg-muted">O que você quer verificar?</span>
+          </h1>
 
           <div className="mt-6">
             <Composer

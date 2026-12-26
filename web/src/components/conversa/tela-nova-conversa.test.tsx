@@ -58,10 +58,21 @@ const recusarUmaVez = (status: number, code: string, cabecalhos: Record<string, 
 const teclado = userEvent.setup({ delay: null });
 
 describe("TelaNovaConversa", () => {
+  it("o título é a saudação, com o que a tela pede embaixo", async () => {
+    noShell(<TelaNovaConversa hora={9} />);
+    await waitFor(
+      () =>
+        expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+          /^(Bom dia|Boa tarde|Boa noite), Helena\. O que você quer verificar\?$/,
+        ),
+      COM_FOLGA,
+    );
+  });
+
   it("Enter envia a primeira pergunta e leva à conversa criada, uma vez só", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
     // Enquanto a API não devolve a conversa, a pergunta fica no campo e o andamento aparece.
@@ -84,7 +95,7 @@ describe("TelaNovaConversa", () => {
   });
 
   it("o botão envia do mesmo jeito", async () => {
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.click(screen.getByRole("button", { name: PERGUNTA }));
     await teclado.click(botao());
 
@@ -95,7 +106,7 @@ describe("TelaNovaConversa", () => {
   it("Enter durante o envio não manda a pergunta outra vez", async () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}{Enter}`);
 
     soltar();
@@ -106,7 +117,7 @@ describe("TelaNovaConversa", () => {
   it("se a API recusa, a pergunta continua no campo com o motivo, e enviar de novo usa o mesmo turno", async () => {
     recusarUmaVez(503, "servico_indisponivel");
     const enviados = turnosEnviados();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
@@ -129,7 +140,7 @@ describe("TelaNovaConversa", () => {
   it("pergunta reescrita depois da falha vai como um turno novo", async () => {
     recusarUmaVez(503, "servico_indisponivel");
     const enviados = turnosEnviados();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await screen.findByRole("alert", undefined, COM_FOLGA);
 
@@ -141,7 +152,7 @@ describe("TelaNovaConversa", () => {
 
   it("limite de pedidos: diz quanto esperar", async () => {
     recusarUmaVez(429, "limite_excedido", { "Retry-After": "30" });
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
     expect(await screen.findByRole("alert", undefined, COM_FOLGA)).toHaveTextContent(
@@ -152,7 +163,7 @@ describe("TelaNovaConversa", () => {
   it("parar o primeiro envio: a pergunta continua no campo, sem alarme, e enviar de novo usa o mesmo turno", async () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
@@ -184,7 +195,7 @@ describe("TelaNovaConversa", () => {
     const comSonda = () =>
       noShell(
         <>
-          <TelaNovaConversa />
+          <TelaNovaConversa hora={9} />
           <Sonda />
         </>,
       );
@@ -434,7 +445,7 @@ describe("TelaNovaConversa", () => {
     it("quem volta à tela inicial antes de a conversa abrir também gasta o aviso", () => {
       const { rerender } = noShell(<Sonda />);
       visto.chegada?.anotar(ID_DEMO, "0a".repeat(16));
-      rerender(noContextoDoShell(<TelaNovaConversa />));
+      rerender(noContextoDoShell(<TelaNovaConversa hora={9} />));
       expect(visto.chegada?.turnoDoEnvio(ID_DEMO)).toBeNull();
     });
   });

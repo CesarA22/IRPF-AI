@@ -184,7 +184,7 @@ test.describe("renomear a conversa", () => {
     // Ir para outra conversa é sair do campo: o nome é gravado, e o foco vai para a pergunta.
     await escreverNome(page, "Ativos por titular", "Ativos de cada titular");
     await page.keyboard.press("Control+Shift+O");
-    await expect(titulo(page)).toHaveText("O que você quer verificar?");
+    await expect(titulo(page)).toContainText("O que você quer verificar?");
     await expect(pergunta).toBeFocused();
     await expect(lista(page).getByRole("link", { name: "Ativos de cada titular" })).toBeVisible();
   });

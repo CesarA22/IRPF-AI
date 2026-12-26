@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO, respostaDaOrientacao } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
+import {
+  abrirConversa,
+  conferirCabecalhos,
+  entrar,
+  fixarRelogio,
+  porOndePassa,
+  segurarRespostas,
+  violacoes,
+} from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -182,6 +190,30 @@ test.describe("sessão", () => {
     await context.addCookies([{ name: "irpf_sessao", value: "vencida", url: page.url() }]);
     await page.goto(`/conversas/${ID_DEMO}`);
     await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
+test.describe("saudação", () => {
+  test("a da hora já vem no HTML, e o nome entra com a sessão sem mover nada", async ({ page }) => {
+    const erros: string[] = [];
+    page.on("pageerror", (erro) => erros.push(erro.message));
+    await entrar(page);
+    // O HTML leva a hora do servidor, que não é a do relógio fixo da página.
+    const html = await (await page.request.get("/")).text();
+    expect(html).toMatch(/<h1><span[^>]*>(Bom dia|Boa tarde|Boa noite)</);
+
+    const sessao = await segurarRespostas(page, ({ pathname }) => pathname === "/api/v1/sessao");
+    await page.reload();
+    await sessao.lida;
+    const titulo = page.getByRole("heading", { level: 1 });
+    await expect(titulo).toHaveText(/^Boa tarde\s*O que você quer verificar\?$/);
+    const passou = await porOndePassa(page.getByText("O que você quer verificar?"));
+    sessao.soltar();
+    await expect(titulo).toHaveText(/^Boa tarde, Helena\.\s*O que você quer verificar\?$/);
+    await expect(titulo.locator("svg")).toBeVisible();
+    expect(await passou()).toHaveLength(1);
+    expect(await violacoes(page)).toEqual([]);
+    expect(erros).toEqual([]);
   });
 });
 

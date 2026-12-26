@@ -7,6 +7,7 @@ import type { MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
 import type { MotivoDaInterrupcao } from "@/lib/chat/turno";
 import { cx } from "@/lib/cx";
+import { Autoria } from "./autoria";
 import { nomeDaFonte } from "./fonte";
 import { Marcadores, type IndiceDeFontes } from "./marcadores";
 import {
@@ -76,10 +77,11 @@ export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta
   if (mensagem.abstencao) {
     return (
       <article aria-label="Resposta do assistente" className="flex flex-col gap-3">
+        <Autoria />
         <div className="flex gap-3 rounded-md border border-line bg-raised px-4 py-3">
           <IconeAjuda className="mt-0.5 shrink-0 text-fg-subtle" tamanho={20} />
           <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="text-base font-semibold text-fg-strong">Não sei responder com segurança</h2>
+            <h3 className="text-base font-semibold text-fg-strong">Não sei responder com segurança</h3>
             <p className="text-md break-words whitespace-pre-wrap text-fg-muted">
               <TextoComCodigos texto={mensagem.conteudo} />
             </p>
@@ -92,8 +94,8 @@ export function Resposta({ mensagem, refEmFoco, aoAbrirFontes }: PropsDaResposta
 
   return (
     <article aria-label="Resposta do assistente" className="flex flex-col gap-5">
-      <h2 className="sr-only">Resposta</h2>
-      <ul className="flex flex-col gap-2 text-md text-fg">
+      <Autoria />
+      <ul className="-mt-2 flex flex-col gap-2 text-md text-fg">
         {mensagem.afirmacoes.map((afirmacao, n) => {
           const proposto = afirmacao.sinalizacoes.includes("proposto");
           // O texto citado de uma fonte pode ter dezenas de linhas: o selo depois dele passaria despercebido.

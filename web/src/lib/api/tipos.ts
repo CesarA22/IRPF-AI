@@ -171,7 +171,15 @@ export interface Compartilhado {
 }
 
 export interface Sessao {
+  /** O id da conta, o mesmo da gestão de usuários. */
+  id: string;
+  /** O login, em minúsculas. */
   usuario: string;
+  /** O nome de exibição: o da saudação. */
+  nome: string;
+  papel: "admin" | "usuario";
+  /** Com ela, a API só aceita ler e encerrar a sessão e trocar a senha. */
+  troca_de_senha_obrigatoria: boolean;
   /** Vai no header `X-CSRF-Token` de toda mutação. Fica só em memória. */
   csrf_token: string;
 }
