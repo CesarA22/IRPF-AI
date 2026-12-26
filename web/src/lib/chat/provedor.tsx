@@ -4,9 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Conversador } from "./conversador";
 import { Edicoes, type Edicao } from "./edicoes";
+import { Saidas, type AvisoDeSaida } from "./saidas";
 import type { Turno } from "./turno";
-
-const Contexto = createContext<Conversador | null>(null);
 
 /**
  * O caminho entre a tela inicial e a da conversa que a primeira pergunta cria.
@@ -52,41 +51,49 @@ function novaChegada(): Chegada {
   };
 }
 
-const ContextoDaChegada = createContext<Chegada | null>(null);
+/** O que vive acima das telas, um de cada para a aba. */
+interface DaAba {
+  conversador: Conversador;
+  chegada: Chegada;
+  edicoes: Edicoes;
+  saidas: Saidas;
+}
 
-const ContextoDasEdicoes = createContext<Edicoes | null>(null);
+const Contexto = createContext<DaAba | null>(null);
 
 /**
- * Um Conversador para a aba, acima das telas: o turno segue quando a pessoa troca de conversa.
- * Ao desmontar (a aba saiu do app), os pedidos em curso são interrompidos.
+ * O turno segue quando a pessoa troca de conversa, e o nome em edição e o desfazer continuam quando a
+ * lista sai da tela. Ao desmontar (a aba saiu do app), as perguntas em curso são interrompidas.
  */
 export function ProvedorDoChat({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [conversador] = useState(() => new Conversador({ queryClient }));
-  const [chegada] = useState(novaChegada);
-  const [edicoes] = useState(() => new Edicoes(queryClient));
-  useEffect(() => () => conversador.encerrar(), [conversador]);
-  return (
-    <Contexto value={conversador}>
-      <ContextoDaChegada value={chegada}>
-        <ContextoDasEdicoes value={edicoes}>{children}</ContextoDasEdicoes>
-      </ContextoDaChegada>
-    </Contexto>
-  );
+  const [daAba] = useState<DaAba>(() => {
+    const conversador = new Conversador({ queryClient });
+    // A resposta em andamento segue enquanto dá para desfazer: a conversa volta com ela.
+    const saidas = new Saidas(queryClient, (conversaId) => {
+      const turno = conversador.daConversa(conversaId);
+      if (turno !== null) conversador.descartar(turno.turnoId);
+    });
+    return { conversador, chegada: novaChegada(), edicoes: new Edicoes(queryClient), saidas };
+  });
+  useEffect(() => () => daAba.conversador.encerrar(), [daAba]);
+  return <Contexto value={daAba}>{children}</Contexto>;
+}
+
+function useDaAba(): DaAba {
+  const daAba = use(Contexto);
+  if (daAba === null) throw new Error("Falta o ProvedorDoChat acima deste componente.");
+  return daAba;
 }
 
 /** Os avisos entre o menu, a tela inicial e a tela da conversa criada pela primeira pergunta. */
 export function useChegada(): Chegada {
-  const chegada = use(ContextoDaChegada);
-  if (chegada === null) throw new Error("useChegada precisa do ProvedorDoChat acima dele.");
-  return chegada;
+  return useDaAba().chegada;
 }
 
 /** Abrir, escrever, gravar e desistir do nome de uma conversa. */
 export function useEdicoes(): Edicoes {
-  const edicoes = use(ContextoDasEdicoes);
-  if (edicoes === null) throw new Error("useEdicoes precisa do ProvedorDoChat acima dele.");
-  return edicoes;
+  return useDaAba().edicoes;
 }
 
 /** O nome que a pessoa está dando a esta conversa, ou null se não está. */
@@ -113,11 +120,28 @@ export function useNomeSemConfirmacao(): boolean {
   return useSyncExternalStore(edicoes.assinar, edicoes.algumaFalhou, () => false);
 }
 
+/** Excluir, desfazer e fechar o aviso. */
+export function useSaidas(): Saidas {
+  return useDaAba().saidas;
+}
+
+const NENHUMA_EXCLUIDA: ReadonlySet<string> = new Set();
+
+/** As conversas excluídas nesta aba. Nenhuma tela as mostra, mesmo que o dado delas ainda chegue. */
+export function useExcluidas(): ReadonlySet<string> {
+  const saidas = useSaidas();
+  return useSyncExternalStore(saidas.assinar, saidas.excluidas, () => NENHUMA_EXCLUIDA);
+}
+
+/** A última exclusão, enquanto há o que dizer dela. */
+export function useAvisoDeSaida(): AvisoDeSaida | null {
+  const saidas = useSaidas();
+  return useSyncExternalStore(saidas.assinar, saidas.aviso, () => null);
+}
+
 /** Enviar, parar, tentar de novo e descartar. */
 export function useConversador(): Conversador {
-  const conversador = use(Contexto);
-  if (conversador === null) throw new Error("useConversador precisa do ProvedorDoChat acima dele.");
-  return conversador;
+  return useDaAba().conversador;
 }
 
 const semTurno = () => null;

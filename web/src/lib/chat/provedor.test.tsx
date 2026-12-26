@@ -135,6 +135,6 @@ describe("ProvedorDoChat", () => {
 
   it("fora do provedor, o erro diz o que falta", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(() => renderHook(() => useConversador())).toThrow("useConversador precisa do ProvedorDoChat");
+    expect(() => renderHook(() => useConversador())).toThrow("Falta o ProvedorDoChat");
   });
 });

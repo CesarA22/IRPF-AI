@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAnunciar } from "@/components/shell/anuncios";
 import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
@@ -14,7 +14,7 @@ import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
 import { conferirComALista, reler } from "@/lib/chat/cache";
 import { textoLegivel } from "@/lib/chat/cpf";
-import { useChegada, useConversador, useTurnoDaConversa } from "@/lib/chat/provedor";
+import { useChegada, useConversador, useExcluidas, useTurnoDaConversa } from "@/lib/chat/provedor";
 import {
   comDeixadas,
   deixarPergunta,
@@ -106,7 +106,8 @@ export function TelaConversa({ id, inicial }: Props) {
   const queryClient = useQueryClient();
   // Só ao montar: daí em diante, a conversa é a do cache.
   const [daPagina] = useState(() => (inicial ? conferirComALista(queryClient, inicial) : null));
-  const conversa = useConversa(id, daPagina?.conversa);
+  const excluida = useExcluidas().has(id);
+  const conversa = useConversa(id, daPagina?.conversa, { excluida });
   useEffect(() => {
     if (daPagina?.divergem) reler(queryClient, id);
   }, [daPagina, queryClient, id]);
@@ -158,9 +159,13 @@ export function TelaConversa({ id, inicial }: Props) {
     : perguntaAcompanhada
       ? motivoSemResposta(perguntaAcompanhada, motivoDe(perguntaAcompanhada.turno_id))
       : null;
+  // Com a conversa excluída, nada é dito: se ela voltar, o que chegou nesse meio tempo está nela.
+  const dizer = useEffectEvent((texto: string) => {
+    if (!excluida) anunciar(texto);
+  });
   useEffect(() => {
-    if (desfecho !== null) anunciar(desfecho);
-  }, [anunciar, desfecho]);
+    if (desfecho !== null) dizer(desfecho);
+  }, [desfecho]);
 
   // A pergunta enviada sobe para o alto da área de leitura, e de novo quando a resposta chega,
   // para ela ser lida do começo. Se a pessoa rolou para outro ponto enquanto esperava, fica lá.
@@ -170,6 +175,20 @@ export function TelaConversa({ id, inicial }: Props) {
     if (respondido && !aparece(elemento, area.current)) return;
     elemento.scrollIntoView({ block: "start" });
   }, [acompanhado, respondido]);
+
+  // O que está atrás deste aviso continua montado: desfazer devolve a conversa como a pessoa a deixou.
+  if (excluida) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <BarraSuperior />
+        <Estado titulo="Conversa excluída" descricao="Ela não aparece mais na lista.">
+          <Link href="/" className={LINK_BOTAO}>
+            Nova conversa
+          </Link>
+        </Estado>
+      </div>
+    );
+  }
 
   if (conversa.isPending) return <ConversaCarregando />;
 

@@ -1,7 +1,6 @@
-import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { USUARIO_MOCK } from "../mocks/handlers.ts";
-import { AGORA } from "../playwright.config.ts";
-import { entrar, violacoes } from "./apoio.ts";
+import { abreSemSessao, criarLink, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 // Cada teste cria a própria conversa: o link público da conversa de exemplo é o mesmo para todos os
 // usuários do mock, e revogá-lo aqui derrubaria os testes da página pública.
@@ -65,23 +64,6 @@ async function cancelarSemResposta(page: Page): Promise<void> {
   );
   derrubar();
   expect((await revogacao).status()).toBe(204);
-}
-
-/** A API grava o pedido que tinha perdido a resposta: o navegador não participa. Devolve o token. */
-async function gravarAtrasada(page: Page, id: string): Promise<string> {
-  const { csrf_token } = (await (await page.request.get("/api/v1/sessao")).json()) as { csrf_token: string };
-  const resposta = await page.request.post(`/api/v1/conversas/${id}/compartilhar`, {
-    headers: { "X-CSRF-Token": csrf_token },
-  });
-  return ((await resposta.json()) as { token: string }).token;
-}
-
-/** O status com que o endereço abre para quem não tem sessão. Só o pedido: a página tem teste próprio. */
-async function abreSemSessao(browser: Browser, endereco: string): Promise<number> {
-  const contexto = await browser.newContext();
-  const resposta = await contexto.request.get(endereco);
-  await contexto.close();
-  return resposta.status();
 }
 
 test.describe("diálogo de compartilhar", () => {
@@ -233,7 +215,7 @@ test.describe("diálogo de compartilhar", () => {
     expect(await violacoes(page)).toEqual([]);
 
     // A API grava o pedido agora. O link abre para qualquer um, e o diálogo o mostra sozinho.
-    const token = await gravarAtrasada(page, id);
+    const token = await criarLink(page, id);
     expect(await abreSemSessao(browser, `/c/${token}`)).toBe(200);
     const link = dialogo.getByRole("textbox", { name: "Link público" });
     await expect(link).toHaveValue(ENDERECO, { timeout: 15_000 });
@@ -265,7 +247,7 @@ test.describe("diálogo de compartilhar", () => {
     expect(vizinho.x + vizinho.width).toBeLessThanOrEqual(320);
 
     // Passam dois minutos, e a leitura seguinte continua sem link: agora dá para afirmar.
-    await page.clock.setFixedTime(new Date(Date.parse(AGORA) + 121_000));
+    await fixarRelogio(page, 121_000);
     await expect(aviso).toHaveCount(0, { timeout: 15_000 });
     await page.getByRole("button", { name: "Compartilhar" }).click();
     await expect(page.getByRole("dialog").getByRole("status")).toHaveText(

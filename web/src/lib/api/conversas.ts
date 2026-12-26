@@ -42,10 +42,14 @@ export function useMaisAntigas(
   );
 }
 
-/** `inicial`: a conversa que já veio pronta do servidor com a página, quando veio. */
-export function useConversa(id: string, inicial?: Conversa | null) {
+/**
+ * `inicial`: a conversa que já veio pronta do servidor com a página, quando veio. `excluida`: não há o
+ * que ler, e o que já foi lido espera o desfazer.
+ */
+export function useConversa(id: string, inicial?: Conversa | null, { excluida = false } = {}) {
   return useQuery({
     queryKey: chaves.conversa(id),
+    enabled: !excluida,
     initialData: inicial ?? undefined,
     queryFn: ({ signal }) => api<Conversa>(`/v1/conversas/${encodeURIComponent(id)}`, { signal }),
   });

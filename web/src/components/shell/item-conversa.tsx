@@ -5,7 +5,7 @@ import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
+import { IconeExcluir, IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
 import { Menu } from "@/components/ui/menu";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
@@ -18,10 +18,11 @@ interface Props {
   conversa: ConversaResumo;
   aberta: boolean;
   aoNavegar: (caminho: string) => void;
+  aoExcluir: (conversa: ConversaResumo) => void;
 }
 
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
-export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
+export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) {
   const naLista = useIsPresent();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
@@ -111,7 +112,15 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
                 <IconeOpcoes />
               </button>
             }
-            acoes={[{ rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear }]}
+            acoes={[
+              { rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear },
+              {
+                rotulo: "Excluir",
+                icone: <IconeExcluir />,
+                perigo: true,
+                aoEscolher: () => aoExcluir(conversa),
+              },
+            ]}
           />
         </>
       )}

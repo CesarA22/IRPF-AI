@@ -20,6 +20,7 @@ import {
   Share,
   Square,
   SquarePen,
+  Trash2,
   TriangleAlert,
   X,
   type LucideIcon,
@@ -44,6 +45,7 @@ export const IconeBusca = icone(Search);
 export const IconeCompartilhar = icone(Share);
 export const IconeCopiar = icone(Copy);
 export const IconeEnviar = icone(ArrowUp);
+export const IconeExcluir = icone(Trash2);
 export const IconeFechar = icone(X);
 /** A ação acabou de dar certo (o link foi copiado). */
 export const IconeFeito = icone(Check);

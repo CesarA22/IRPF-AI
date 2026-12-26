@@ -2,10 +2,13 @@
 
 import { DropdownMenu } from "radix-ui";
 import { useRef, type ReactElement, type ReactNode } from "react";
+import { cx } from "@/lib/cx";
 
 export interface AcaoDoMenu {
   rotulo: string;
   icone: ReactNode;
+  /** A ação tira algo da pessoa. O nome dela já diz isso; a cor só reforça. */
+  perigo?: boolean;
   /** Começa com o menu já fora da tela, e é ela que decide para onde vai o foco. */
   aoEscolher: () => void;
 }
@@ -37,9 +40,12 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
               onSelect={() => {
                 escolhida.current = acao;
               }}
-              className="flex h-8 items-center gap-2 rounded-sm px-2 text-sm text-fg outline-none select-none data-highlighted:bg-active pointer-coarse:h-10"
+              className={cx(
+                "flex h-8 items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-active pointer-coarse:h-10",
+                acao.perigo ? "text-danger" : "text-fg",
+              )}
             >
-              <span className="text-fg-subtle">{acao.icone}</span>
+              <span className={acao.perigo ? undefined : "text-fg-subtle"}>{acao.icone}</span>
               {acao.rotulo}
             </DropdownMenu.Item>
           ))}
