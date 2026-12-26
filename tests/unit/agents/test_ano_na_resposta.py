@@ -13,6 +13,7 @@ from neo4j import Record
 
 from irpf_ai.agents.answer import ano
 from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.explicacao import AfirmacaoGerada, conferir_frase
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.ferramentas.completude import CYPHER_SEM_DOCUMENTO
@@ -30,9 +31,11 @@ DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
 
 class GrafoComAnos(GrafoFalso):
     """A V04 tem uma norma que valeu até 2025 e outra que vale desde 2026. A V15 só existe desde
-    2026. O CT-001 é de 2026, o CT-002, de 2025, e o CT-003 não traz o ano."""
+    2026. O CT-001 é de 2026, o CT-002, de 2025, e o CT-003 não traz o ano. Ao CT-004 nada falta."""
 
-    anos: Mapping[str, int | None] = {"SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None}
+    anos: Mapping[str, int | None] = {
+        "SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None, "CT-004": 2025,
+    }  # fmt: skip
 
     async def read(
         self,
@@ -63,7 +66,7 @@ class GrafoComAnos(GrafoFalso):
         pendencia = {"item_id": f"{id_}/casa", "item": "Casa", "tipo_codigo": "TI-IMOVEL",
                      "tipo": "Imóvel", "grupo": "G1", "aceitos": [["TD-IPTU", "IPTU"]]}  # fmt: skip
         return {"dossie": id_, "ano_calendario": self.anos[id_], "itens": [f"{id_}/casa"],
-                "pendencias": [pendencia]}  # fmt: skip
+                "pendencias": [] if id_ == "CT-004" else [pendencia]}  # fmt: skip
 
 
 async def perguntar(
@@ -151,6 +154,9 @@ async def test_a_base_vem_do_ano_certo_e_a_resposta_diz_qual(
          ["base_da_verificacao", "ano_do_dossie"]),
         ("O que falta no CT-001?", [], ["Consulta:1", "Dossie:SINT-CT-001"],
          ["itens_sem_documento"]),
+        # O dossiê da conversa não existe: a leitura fica na auditoria, e o ano não veio dela.
+        (f"{V04}?", [("user", "O que falta no CT-999?")], ["Consulta:1"],
+         ["base_da_verificacao", "ano_do_dossie"]),
     ],
 )  # fmt: skip
 async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
@@ -166,12 +172,52 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
     assert [q.ferramenta for q in r.queries] == ferramentas
 
 
-async def test_as_pendencias_dizem_o_ano_do_dossie(settings: Settings) -> None:
-    r = await perguntar(settings, "O que falta no CT-001 na declaração de 2027?")
-    assert r.claims[-1].texto == (
-        "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."
-    )
-    assert len(r.claims) == 2  # a pendência e o ano
+@pytest.mark.parametrize(
+    ("pergunta", "frase"),
+    [
+        ("O que falta no CT-001 na declaração de 2027?",
+         "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
+        ("O que falta no CT-001?", DO_CT001),
+        ("O que falta no CT-004?", "Considerei o ano-calendário 2025, o do dossiê CT-004."),
+    ],
+)  # fmt: skip
+async def test_as_pendencias_dizem_o_ano_do_dossie(
+    settings: Settings, pergunta: str, frase: str
+) -> None:
+    """Com pendência ou sem nenhuma."""
+    r = await perguntar(settings, pergunta)
+    assert not r.abstained
+    assert r.claims[-1].texto == frase
+    assert len(r.claims) == 2  # a pendência, ou a falta dela, e o ano
+
+
+async def test_o_dossie_que_nao_existe_nao_tem_ano_para_dizer(settings: Settings) -> None:
+    r = await perguntar(settings, "O que falta no CT-999?")
+    assert r.abstained
+    assert "Considerei" not in r.answer
+
+
+@pytest.mark.parametrize(
+    ("ferramenta", "pergunta", "params", "valores"),
+    [
+        ("itens_sem_documento", "O que falta no CT-001 na DIRPF 2027?", {"dossie": "CT-001"},
+         {"ano_calendario": "2026", "ano_calendario + 1": "2027"}),
+        ("base_da_verificacao", f"{V04} em 2025?", {"codigo": "V04"}, {"ano": "2025"}),
+    ],
+)  # fmt: skip
+async def test_o_fato_do_ano_aponta_o_campo_de_onde_ele_saiu(
+    ferramenta: str, pergunta: str, params: dict[str, object], valores: dict[str, str]
+) -> None:
+    consultas = Consultas(GrafoComAnos(), timeout_s=1.0)
+    pedido = AnswerRequest(question=pergunta, request_id="r", deadline=time.monotonic() + 8.0)
+
+    r, _ = await ano.rodar(FERRAMENTAS[ferramenta], consultas, params, pedido, padrao=None)
+
+    assert {v.campo: v.valor for v in r.fatos[-1].valores} == valores
+    [consulta] = consultas.itens
+    onde = consulta.linhas[0] if ferramenta == "itens_sem_documento" else consulta.params
+    campo = next(iter(valores))
+    assert str(onde[campo]) == valores[campo]
 
 
 @pytest.mark.parametrize(
@@ -194,6 +240,8 @@ async def test_as_pendencias_dizem_o_ano_do_dossie(settings: Settings) -> None:
         (f"{V04} para o CT-003?", "nao_sustentada", "o dossiê CT-003 não traz o ano-calendário"),
         (f"{V04} para o CT-999?", "nao_sustentada", "o dossiê CT-999 não está no Grafo 2"),
         (f"{V04} para o CT-002 e o CT-001?", "nao_sustentada",
+         "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
+        ("O que falta no CT-001 e no CT-002?", "nao_sustentada",
          "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
     ],
 )  # fmt: skip
@@ -259,6 +307,17 @@ def test_na_prosa_exercicio_e_ano_calendario_nao_se_trocam(frase: str, passa: bo
     conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
 
     assert (conferida.problemas == ()) == passa, conferida.problemas
+
+
+@pytest.mark.parametrize("dito", ["exercício", "exercício de", "exercício financeiro de",
+                                  "exercícios de"])  # fmt: skip
+def test_na_prosa_o_exercicio_do_fato_nao_vira_ano_solto(dito: str) -> None:
+    fato = ClaimOut(texto=f"A regra vale no {dito} 2026.", citacoes=["Consulta:1"],
+                    natureza="fato_grafo", origem="codigo")  # fmt: skip
+    for frase, passa in (("A regra vale no exercício {F1.v1}.", True),
+                         ("A regra vale em {F1.v1}.", False)):  # fmt: skip
+        conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
+        assert (conferida.problemas == ()) == passa, (frase, conferida.problemas)
 
 
 def test_na_prosa_o_ano_do_dossie_nao_vira_exercicio() -> None:

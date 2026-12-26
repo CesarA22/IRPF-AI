@@ -130,6 +130,10 @@ class _Leitura:
         )  # fmt: skip
 
 
+def _sem_prefixo(dossie: str) -> str:
+    return dossie.removeprefix("SINT-")
+
+
 def _mais_de_um(o_que: str, quais: Sequence[str]) -> str:
     return f"a pergunta cita mais de um {o_que} ({lista_pt(quais)}); pergunte sobre um de cada vez"
 
@@ -150,6 +154,8 @@ async def rodar(
     pedido = ler(request.question, soltos=ferramenta.ano == "filtro")
     if len(pedido.anos) > 1:
         raise AnoIndefinidoError(_mais_de_um("ano-calendário", [str(a) for a in pedido.anos]))
+    if len(dossies := sorted({_sem_prefixo(d) for d in dossies_citados(request.question)})) > 1:
+        raise AnoIndefinidoError(_mais_de_um("dossiê", dossies))  # cada um pode ser de um ano
     if ferramenta.ano == "filtro":
         usado, leitura = await _escolher(consultas, request, pedido, padrao)
         resultado = await ferramenta.rodar(consultas, {**params, "ano": usado.ano})
@@ -172,10 +178,7 @@ async def rodar(
 async def _escolher(
     consultas: Consultas, request: AnswerRequest, pedido: AnoPedido, padrao: int | None
 ) -> tuple[AnoUsado, _Leitura | None]:
-    citados = dossies_citados(request.question)
-    if len(distintos := sorted({c.removeprefix("SINT-") for c in citados})) > 1:
-        raise AnoIndefinidoError(_mais_de_um("dossiê", distintos))
-    citado = citados[0] if citados else None
+    citado = next(iter(dossies_citados(request.question)), None)
     if citado is None and pedido.anos:
         return AnoUsado(pedido.anos[0]), None
     leitura: _Leitura | None = None

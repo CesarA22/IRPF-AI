@@ -419,9 +419,8 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         if token is None or not _no_fato(token, do_fato(n)):
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
-    anos = [t for _, _, t in do_texto if t.no_tempo]
-    if any(not t.no_exercicio for t in anos) and _EXERCICIO_SEM_ANO.search(texto):
-        problemas.append("exercício sem o ano dele, numa frase com outro ano")
+    if any(t.no_tempo for _, _, t in do_texto) and _EXERCICIO_SEM_ANO.search(texto):
+        problemas.append("exercício sem o ano dele, numa frase com ano")
     if _escreve_norma(texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
         problemas.append(_NORMA_ESCRITA)
     return Conferida(afirmacao, texto, citados, tuple(problemas))

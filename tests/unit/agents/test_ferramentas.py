@@ -48,6 +48,8 @@ async def test_a_base_nao_assume_ano_nenhum() -> None:
     [(2023, (2024, 2025), "a V14 só vale a partir do ano-calendário 2024"),
      (2024, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
                           "ano-calendário 2024"),
+     (2025, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2025"),
      (2026, (2024, 2025), "a V14 só valeu até o ano-calendário 2025"),
      (2025, (None, 0), "a V14 não vale mais")],  # o nó retirado (ADR 0005)
 )  # fmt: skip

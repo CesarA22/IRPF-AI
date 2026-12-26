@@ -664,17 +664,18 @@ async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> Non
 
 
 def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
+    """Tempo de CPU do processo: no relógio, o resultado dependia do que mais roda na máquina."""
     fatos = [_fato(f"“Tipo {i}” (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
                    "Consulta:1", f"Dossie:SINT-CT-{i:03d}") for i in range(1, 301)]  # fmt: skip
     frases = [
         AfirmacaoGerada(texto=f"O tipo tem {{F{i}.v2}} itens.", fatos=[i]) for i in (1, 150, 300)
     ]
 
-    inicio = time.perf_counter()
+    inicio = time.process_time()
     for _ in range(10):
         for frase in frases:
             checar_camada_1(frase, fatos)
-    media_ms = (time.perf_counter() - inicio) * 1000 / 10
+    media_ms = (time.process_time() - inicio) * 1000 / 10
 
     assert media_ms < 50
 
