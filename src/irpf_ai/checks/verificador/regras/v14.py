@@ -189,7 +189,7 @@ def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
     for p in sorted(
         pagamentos, key=lambda p: (-len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
     ):
-        iguais = unicos[(p.chave, p.mes, p.valor) if p.chave and p.mes else p.ids]
+        iguais = unicos[(p.chave, p.valor) if p.chave and p.quando else p.ids]
         for vias in iguais:
             mesma_data = (vias[0].quando or "").startswith(p.quando or "")
             if mesma_data and not any(p.leituras & via.leituras for via in vias):
