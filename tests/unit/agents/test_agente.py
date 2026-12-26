@@ -52,6 +52,7 @@ class GrafoFalso:
         self.status = dict(status or {})
         self.inexistentes = inexistentes or set()
         self.versao = versao
+        self.nao_aprovados: dict[str, list[str]] | None = {}  # status -> elementos; None: falha
         self.cyphers: list[str] = []
 
     async def read(
@@ -67,6 +68,11 @@ class GrafoFalso:
             if self.versao is None:
                 return []
             return [Record({"id": "contribuinte", "versao": self.versao}.items())]
+        if "<> 'aprovado'" in cypher:
+            if self.nao_aprovados is None:
+                raise TimeoutError
+            linhas = [{"status": s, "ids": ids} for s, ids in self.nao_aprovados.items()]
+            return [Record(linha.items()) for linha in linhas]
         params = dict(params or {})
         if "MATCH (d:Dossie:Contribuinte)" in cypher:  # CYPHER_DADOS do ranking
             return [Record(d.items()) for d in self.dossies]
@@ -341,13 +347,43 @@ async def test_cache_de_resposta_por_pergunta_normalizada_e_versao_da_carga(
 
 
 async def test_sem_versao_de_carga_nao_usa_cache(settings: Settings) -> None:
-    redis = RedisFalso()
-    ag = agente(settings, GrafoFalso(versao=None), cache=CacheRespostas(redis, ttl_s=60))
+    redis, grafo = RedisFalso(), GrafoFalso(versao=None)
+    grafo.nao_aprovados = {"proposto": ["a"]}  # quem não está aprovado não faz as vezes da carga
+    ag = agente(settings, grafo, cache=CacheRespostas(redis, ttl_s=60))
 
     resultado(await rodar(ag, requisicao()))
     await ag.aguardar_segundo_plano()
 
     assert redis.dados == {}
+
+
+async def test_decisao_gravada_no_grafo_invalida_o_cache(settings: Settings) -> None:
+    """O escritório aprova e rejeita no próprio nó ou relação, sem carga nova: a versão lida também
+    diz quem não está aprovado (#200)."""
+    agora = [0.0]
+    grafo, ferramenta = GrafoFalso(), FerramentaFalsa()
+    ag = AgenteRespostas(
+        grafo, settings, cache=CacheRespostas(RedisFalso(), ttl_s=60),
+        ferramentas={ferramenta.nome: ferramenta}, relogio=lambda: agora[0],
+    )  # fmt: skip
+
+    async def veio_do_cache(nao_aprovados: dict[str, list[str]] | None) -> bool:
+        grafo.nao_aprovados = nao_aprovados
+        agora[0] += 61  # a versão é lida no máximo a cada 60 s
+        r = resultado(await rodar(ag, requisicao()))
+        await ag.aguardar_segundo_plano()
+        return r.cache.hit
+
+    assert [await veio_do_cache({}), await veio_do_cache({})] == [False, True]
+    assert not await veio_do_cache({"proposto": ["a", "b"]})
+    assert await veio_do_cache({"proposto": ["b", "a"]})  # a ordem do banco não importa
+    assert not await veio_do_cache({"proposto": ["a"], "rejeitado": ["b"]})
+    assert not await veio_do_cache({"proposto": ["b"], "rejeitado": ["a"]})  # mesma contagem
+    assert not await veio_do_cache({"proposto": ["a", "c"]})
+    assert await veio_do_cache({})  # tudo aprovado de novo: a primeira resposta volta a valer
+    # Sem saber das decisões, não há como confiar no que está guardado.
+    assert [await veio_do_cache(None), await veio_do_cache(None)] == [False, False]
+    assert ferramenta.chamadas == 7
 
 
 async def test_abstencao_nunca_entra_no_cache(settings: Settings) -> None:

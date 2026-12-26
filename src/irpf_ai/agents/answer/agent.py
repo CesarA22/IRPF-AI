@@ -8,6 +8,8 @@ fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se com motivo
 """
 
 import asyncio
+import hashlib
+import json
 import time
 from collections.abc import (
     AsyncIterator,
@@ -18,7 +20,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from typing import Any, get_args
+from typing import Any, Final, get_args
 
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, JsonValue, SecretStr
@@ -93,6 +95,14 @@ log = get_logger("irpf_ai.agents.answer")
 AGENT_VERSION = "respostas-0.9"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
+# O escritório aprova e rejeita no próprio nó ou relação do Grafo 1, sem carga nova. Quem não está
+# aprovado entra na versão: sem isso, o cache mostraria por dias um texto já rejeitado.
+_NAO_APROVADOS: Final = (
+    "MATCH (n:Normativo) WHERE coalesce(n.status, '') <> 'aprovado' "
+    "RETURN n.status AS status, collect(elementId(n)) AS ids "
+    "UNION ALL MATCH (:Normativo)-[r]->() WHERE coalesce(r.status, '') <> 'aprovado' "
+    "RETURN r.status AS status, collect(elementId(r)) AS ids"
+)
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
 
 # Só para DETECTAR CPF (comparando contagens de `<cpf:`); o pseudônimo gerado é descartado.
@@ -685,19 +695,26 @@ class AgenteRespostas:
         )
 
     async def _ler_versao_carga(self) -> str | None:
-        """`versao_carga` dos nós de controle (um por grafo), lida no máximo a cada 60 s."""
+        """`versao_carga` dos nós de controle (um por grafo) e, havendo, a impressão de quem não está
+        aprovado. Lida no máximo a cada 60 s."""
         agora = self._relogio()
         if self._versao_carga is not None and agora - self._versao_carga[0] < _VERSAO_CARGA_TTL_S:
             return self._versao_carga[1]
+        prazo = self._settings.agent_query_timeout_s
         try:
             registros = await self._grafo.read(
                 "MATCH (c:CargaControle) RETURN c.id AS id, c.versao_carga AS versao ORDER BY id",
-                timeout_s=self._settings.agent_query_timeout_s,
+                timeout_s=prazo,
             )
+            nao_aprovados = await self._grafo.read(_NAO_APROVADOS, timeout_s=prazo)
         except Exception as exc:
             log.warning("versao_carga_indisponivel", error_type=type(exc).__name__)
             return None
         partes = [f"{r['id']}={r['versao']}" for r in registros if r["versao"]]
+        pares = sorted([i, r["status"] or ""] for r in nao_aprovados for i in r["ids"])
+        if partes and pares:
+            impressao = hashlib.sha256(json.dumps(pares).encode()).hexdigest()[:12]
+            partes.append(f"nao-aprovados={impressao}")
         versao = ";".join(partes) or None
         self._versao_carga = (agora, versao)
         return versao

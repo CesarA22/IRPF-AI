@@ -9,6 +9,7 @@ import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
 from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.answer.context import Consultas, resolver_refs
 from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent
@@ -17,6 +18,7 @@ from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
 from irpf_ai.llm.fake import FakeLLMGateway
 from tests.integration.conftest import Neo4jConn
+from tests.unit.agents.test_agente import RedisFalso
 
 pytestmark = pytest.mark.integration
 
@@ -159,12 +161,19 @@ async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
     grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn
 ) -> None:
     ligada = {"openai_embedding_model": "modelo-de-vetores", "agent_query_timeout_s": 10}
-    agente = AgenteRespostas(grafo, settings.model_copy(update=ligada), gateway=gateway_falso())
+    adiantado = 0.0
+    agente = AgenteRespostas(
+        grafo, settings.model_copy(update=ligada), gateway=gateway_falso(),
+        cache=CacheRespostas(RedisFalso(), ttl_s=600), relogio=lambda: time.monotonic() + adiantado,
+    )  # fmt: skip
 
     async def perguntar() -> AnswerResult:
+        nonlocal adiantado
+        adiantado += 61  # a versão do grafo é lida no máximo a cada 60 s
         pedido = AnswerRequest(question=PERGUNTA, conversation_id="c", history=[], request_id="r",
-                               deadline=time.monotonic() + 20)  # fmt: skip
+                               deadline=time.monotonic() + adiantado + 20)  # fmt: skip
         eventos = [e async for e in agente.answer(pedido)]
+        await agente.aguardar_segundo_plano()
         assert isinstance(eventos[-1], DoneEvent)
         return eventos[-1].result
 
@@ -172,6 +181,7 @@ async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
         with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth(neo4j_exclusivo)) as d:
             d.execute_query(cypher)
 
+    mudar("CREATE (:CargaControle {id: 'sintetica', versao_carga: 'v1'})")
     r = await perguntar()
     assert (r.abstained, r.route, r.confidence) == (False, ["vetorial"], 0.9)
     assert [c.sinalizacoes for c in r.claims] == [[], ["proposto"]]
@@ -180,6 +190,17 @@ async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
         "Fonte:f-dois-trechos": "aprovado", "Dispositivo:proposto-c": "aprovado",
         "Fonte:f-proposto-c": "aprovado",
     }  # fmt: skip
+
+    # Rejeitado no grafo, sem carga nova: a resposta guardada não o mostra mais, nem quando a
+    # rejeição está na relação.
+    assert (await perguntar()).cache.hit
+    mudar("MATCH (d:Dispositivo {id: 'dois-trechos'}) SET d.status = 'rejeitado'")
+    r = await perguntar()
+    assert (r.cache.hit, r.claims[0].citacoes[1]) == (False, "Dispositivo:de-2025")
+    assert (await perguntar()).cache.hit
+    mudar("MATCH ({id: 'de-2025'})-[r:PERTENCE_A]->() SET r.status = 'rejeitado'")
+    r = await perguntar()
+    assert (r.cache.hit, r.claims[0].citacoes[1]) == (False, "Dispositivo:no-limite")
 
     # Sem nenhum aprovado, o texto só aparece dentro da abstenção.
     mudar("MATCH (d:Dispositivo) SET d.status = 'proposto'")
