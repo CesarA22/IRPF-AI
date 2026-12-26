@@ -28,7 +28,9 @@ function Fontes({ grupo }: { grupo: GrupoDeFontes }) {
             <span className="font-mono text-xs break-all text-fg-muted">{fonte.chave}</span>
             {fonte.proposto ? <Selo tom="aviso">proposto</Selo> : null}
           </span>
-          {fonte.texto === null ? null : <p className="text-sm text-fg-muted">{fonte.texto}</p>}
+          {fonte.texto === null ? null : (
+            <p className="text-sm wrap-anywhere whitespace-pre-wrap text-fg-muted">{fonte.texto}</p>
+          )}
         </li>
       ))}
     </ul>

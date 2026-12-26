@@ -259,6 +259,8 @@ Sobre a resposta do assistente:
 - Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
   e o motivo.
 - O texto que chega da API é renderizado como texto. Nada de HTML vindo do modelo.
+- O texto citado de uma fonte aparece inteiro, com as linhas e o recuo dela. Ele não é recolhido: a
+  exceção da regra pode estar no fim. Quando ele tem várias linhas, o selo `proposto` vem antes.
 - O pseudônimo que a API põe no lugar de um CPF aparece como `[CPF]`, igual ao link público, na
   pergunta, na resposta, nas fontes e no título. Ele é uma chave técnica de 70 caracteres.
 

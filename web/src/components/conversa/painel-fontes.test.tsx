@@ -75,7 +75,7 @@ describe("PainelFontes", () => {
     // O recorte é só visual: o texto todo está na página desde o começo.
     const legal = texto(/^Imposto pago no Carnê-Leão/, longo);
     expect(legal).toHaveTextContent("multa de ofício de 50% do imposto devido.");
-    expect(legal).toHaveClass("line-clamp-6");
+    expect(legal).toHaveClass("line-clamp-6", "whitespace-pre-wrap");
     await userEvent.click(longo!.getByRole("button", { name: "Ver o texto inteiro", expanded: false }));
     expect(legal).not.toHaveClass("line-clamp-6");
     await userEvent.click(longo!.getByRole("button", { name: "Recolher o texto", expanded: true }));

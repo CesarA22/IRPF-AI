@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
+import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO, respostaDaOrientacao } from "../mocks/dados.ts";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
@@ -242,6 +242,18 @@ test.describe("conversas", () => {
 
     await fontes(page).getByRole("button", { name: "Fechar fontes" }).click();
     await expect(fontes(page)).toBeHidden();
+  });
+
+  test("o texto citado na resposta aparece inteiro, com as linhas da fonte", async ({ page }) => {
+    await page.getByRole("textbox", { name: "Pergunta" }).fill("Como informo o carnê-leão?");
+    await page.keyboard.press("Enter");
+    const resposta = page.getByRole("article", { name: "Resposta do assistente" });
+    for (const { texto } of respostaDaOrientacao().afirmacoes) {
+      const citado = resposta.getByText(texto.split("\n")[1]!);
+      // O `innerText` é o texto como a tela o mostra: sem as linhas, ele viria emendado.
+      await expect.poll(() => citado.innerText()).toContain(texto);
+    }
+    expect(await violacoes(page)).toEqual([]);
   });
 
   test("o texto legal longo abre recortado, e recolher não perde a fonte de vista", async ({ page }) => {
