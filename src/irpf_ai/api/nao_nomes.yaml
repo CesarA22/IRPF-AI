@@ -5,11 +5,12 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-23.8"
+versao: "2026-12-25.1"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
-# seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta não as repete fora
-# de um termo do domínio ("fontes pagadoras" fica).
+# seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta que as repete sai
+# mascarada também dentro de um termo do domínio ("fontes pagadoras" vira "[nome] pagadoras"
+# nessa conversa: ADR 0013, regra 1).
 pistas_de_pessoa: >-
   titular contribuinte cliente dependente declarante cônjuge esposa esposo marido mulher
   companheiro companheira filho filha pai mãe sócio sócia herdeiro herdeira inventariante
