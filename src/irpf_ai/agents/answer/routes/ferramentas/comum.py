@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from irpf_ai.agents.answer.routes.tools import ValorCitado, fmt_int, lista_pt
+from irpf_ai.agents.answer.routes.tools import Fato, ValorCitado, fmt_int, lista_pt, plural
 
 MAX_REFS = 50  # refs de nós agregados por linha (a contagem continua exata)
 MAX_NOMES = 10  # nomes listados por extenso numa frase
@@ -51,6 +51,30 @@ def valor_citado(
     return ValorCitado(
         valor=valor, ref=consulta, linha=linha, campo=campo, unidade=unidade, entidade=entidade
     )
+
+
+def fato_do_total(
+    consulta: str, inicio: str, unidade: tuple[str, str], status: Sequence[JsonValue], fim: str = ""
+) -> Fato:
+    """O total de uma lista (substantivo feminino), contado em código, com um status por linha.
+
+    Abre as listas longas: sem ele, a explicação inventava o total, e a frase reprovava (#209).
+    A contagem inclui as linhas propostas, então é sinalizada como elas."""
+    propostas = sum(1 for s in status if sinal(s))
+    valores = [
+        valor_citado(consulta, None, "contagem(linhas)", fmt_int(len(status)), "quantidade",
+                     consulta)
+    ]  # fmt: skip
+    ressalva = ""
+    if propostas:
+        rotulo = plural(propostas, "proposta, ainda não aprovada", "propostas, ainda não aprovadas")
+        ressalva = f" ({rotulo})"
+        valores.append(valor_citado(consulta, None, "contagem(status = proposto)",
+                                    fmt_int(propostas), "quantidade", consulta))  # fmt: skip
+    return Fato(
+        texto=f"{inicio} {plural(len(status), *unidade)}{fim}{ressalva}.",
+        citacoes=[consulta], valores=valores, sinalizacoes=[PROPOSTO] if propostas else [],
+    )  # fmt: skip
 
 
 def nomes(itens: Sequence[str]) -> str:

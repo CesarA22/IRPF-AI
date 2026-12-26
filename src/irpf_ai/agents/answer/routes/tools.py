@@ -154,11 +154,11 @@ def fmt_decimal(valor: Decimal, casas: int = 2) -> str:
     return f"{inteiro.replace(',', '.')},{frac}" if casas else inteiro.replace(",", ".")
 
 
-def lista_pt(itens: Sequence[str]) -> str:
+def lista_pt(itens: Sequence[str], conjuncao: str = "e") -> str:
     """`a`, `a e b`, `a, b e c`."""
     if len(itens) <= 1:
         return "".join(itens)
-    return ", ".join(itens[:-1]) + " e " + itens[-1]
+    return f"{', '.join(itens[:-1])} {conjuncao} {itens[-1]}"
 
 
 def plural(n: int, singular: str, plural_: str) -> str:
