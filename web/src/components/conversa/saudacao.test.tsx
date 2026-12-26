@@ -53,7 +53,8 @@ describe("Saudacao", () => {
     responder("Helena Prado");
     await waitFor(() => expect(frase()).toBe("Boa tarde, Helena. "), COM_FOLGA);
     expect(simbolo()).toHaveAttribute("aria-hidden", "true");
-    expect(simbolo()!.closest(".animate-fade-in")).not.toBeNull();
+    for (const quemChega of [simbolo(), screen.getByText(", Helena")])
+      expect(quemChega).toHaveClass("animate-fade-in");
   });
 
   it.each([

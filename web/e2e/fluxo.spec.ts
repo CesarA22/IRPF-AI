@@ -194,15 +194,17 @@ test.describe("sessão", () => {
 });
 
 test.describe("saudação", () => {
+  const daSessao = ({ pathname }: URL) => pathname === "/api/v1/sessao";
+
   test("a da hora já vem no HTML, e o nome entra com a sessão sem mover nada", async ({ page }) => {
     const erros: string[] = [];
     page.on("pageerror", (erro) => erros.push(erro.message));
     await entrar(page);
     // O HTML leva a hora do servidor, que não é a do relógio fixo da página.
     const html = await (await page.request.get("/")).text();
-    expect(html).toMatch(/<h1><span[^>]*>(Bom dia|Boa tarde|Boa noite)</);
+    expect(html).toMatch(/<h1>(<span[^>]*>)+(Bom dia|Boa tarde|Boa noite)</);
 
-    const sessao = await segurarRespostas(page, ({ pathname }) => pathname === "/api/v1/sessao");
+    const sessao = await segurarRespostas(page, daSessao);
     await page.reload();
     await sessao.lida;
     const titulo = page.getByRole("heading", { level: 1 });
@@ -214,6 +216,40 @@ test.describe("saudação", () => {
     expect(await passou()).toHaveLength(1);
     expect(await violacoes(page)).toEqual([]);
     expect(erros).toEqual([]);
+  });
+
+  test.describe("no celular", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    for (const largura of [390, 320]) {
+      test(`com ${largura} px, o nome comprido chega sem mover o que a pessoa ia tocar`, async ({ page }) => {
+        await page.setViewportSize({ width: largura, height: 844 });
+        await entrar(page);
+        const sessao = await segurarRespostas(page, daSessao, { nome: "Dra. Maria-Fernanda Prado" });
+        await page.reload();
+        await sessao.lida;
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const campo = page.getByRole("textbox", { name: "Pergunta" });
+        const exemplo = page.getByRole("button", { name: "Quais são os cinco dossiês mais complexos?" });
+        const passou = [await porOndePassa(campo), await porOndePassa(exemplo)];
+        const { x, y, width } = (await exemplo.boundingBox())!;
+
+        sessao.soltar();
+        const titulo = page.getByRole("heading", { level: 1 });
+        await expect(titulo).toHaveText(/^Boa tarde, Dra\. Maria-Fernanda\./);
+        // O que encolhe é só o texto: o símbolo continua inteiro e na proporção dele.
+        await expect(titulo.locator("svg")).toBeInViewport({ ratio: 1 });
+        const simbolo = (await titulo.locator("svg").boundingBox())!;
+        expect(simbolo.width / simbolo.height).toBeCloseTo(21.2 / 14.5, 2);
+        for (const lugares of passou) expect(await lugares()).toHaveLength(1);
+        // Perto da borda de cima: qualquer desvio levaria o toque ao exemplo de antes.
+        await page.touchscreen.tap(x + width / 2, y + 8);
+        await expect(campo).toHaveValue("Quais são os cinco dossiês mais complexos?");
+        // O fim da frase que não coube fica recolhido, e a tela não rola para o lado.
+        const sobra = page.getByRole("main").evaluate((no) => no.scrollWidth - no.clientWidth);
+        expect(await sobra).toBe(0);
+      });
+    }
   });
 });
 

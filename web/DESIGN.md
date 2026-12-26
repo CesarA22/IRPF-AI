@@ -286,7 +286,8 @@ Sobre a lista de conversas:
 Sobre a tela inicial:
 
 - A saudação é pela hora de quem lê, com o primeiro nome de quem entrou. Ela já vem no HTML, e o nome entra
-  com a sessão, sem mover nada. Se a sessão não responde, a frase termina sem ele.
+  com a sessão, sem mover nada. Se a sessão não responde, a frase termina sem ele. Ela tem sempre uma linha:
+  o nome que não cabe termina em reticências, e o símbolo fica inteiro.
 
 Sobre a resposta do assistente:
 

@@ -294,12 +294,14 @@ export function criarHandlers({
         });
       }
       const corpo = (await request.json()) as { usuario?: unknown; senha?: unknown };
-      const usuario = typeof corpo.usuario === "string" ? corpo.usuario : "";
-      if (!USUARIO.test(usuario) || corpo.senha !== SENHA_MOCK) {
+      const digitado = typeof corpo.usuario === "string" ? corpo.usuario : "";
+      if (!USUARIO.test(digitado) || corpo.senha !== SENHA_MOCK) {
         falhasDeLogin += 1;
         return erro(401, "credenciais_invalidas", "Usuário ou senha incorretos.");
       }
       falhasDeLogin = 0;
+      // O login da conta é em minúsculas (ADR 0015): daqui em diante, só ele existe.
+      const usuario = digitado.toLowerCase();
       return HttpResponse.json(sessaoDe(usuario), {
         headers: {
           // Cookie de sessão, sem Max-Age: a validade é do servidor.

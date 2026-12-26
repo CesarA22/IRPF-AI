@@ -58,17 +58,6 @@ const recusarUmaVez = (status: number, code: string, cabecalhos: Record<string, 
 const teclado = userEvent.setup({ delay: null });
 
 describe("TelaNovaConversa", () => {
-  it("o título é a saudação, com o que a tela pede embaixo", async () => {
-    noShell(<TelaNovaConversa hora={9} />);
-    await waitFor(
-      () =>
-        expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-          /^(Bom dia|Boa tarde|Boa noite), Helena\. O que você quer verificar\?$/,
-        ),
-      COM_FOLGA,
-    );
-  });
-
   it("Enter envia a primeira pergunta e leva à conversa criada, uma vez só", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     const soltar = segurarOChat();
@@ -101,6 +90,17 @@ describe("TelaNovaConversa", () => {
 
     await waitFor(() => expect(router.replace).toHaveBeenCalled(), COM_FOLGA);
     expect(router.replace).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(DA_CONVERSA));
+  });
+
+  it("o título é a saudação, com o que a tela pede embaixo", async () => {
+    noShell(<TelaNovaConversa hora={9} />);
+    await waitFor(
+      () =>
+        expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+          /^(Bom dia|Boa tarde|Boa noite), Helena\. O que você quer verificar\?$/,
+        ),
+      COM_FOLGA,
+    );
   });
 
   it("Enter durante o envio não manda a pergunta outra vez", async () => {
