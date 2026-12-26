@@ -847,6 +847,7 @@ TEXTO_OMISSAO: dict[MotivoOmissao, str] = {
     "em_pausa": "serviço de IA em pausa depois de falhas recentes",
     "modelo_absteve": "o modelo se absteve: os fatos não bastavam",
 }
+PREFIXO_OMISSAO = "explicação omitida: "
 # A prosa inteira descartada pelo agente (CPF que escapou da camada 1).
 DETALHE_DESCARTADA = "explicação descartada: dado pessoal na prosa gerada"
 
@@ -855,5 +856,5 @@ def omitida(motivo: MotivoOmissao) -> VerificationStep:
     """A explicação ficou de fora; os fatos verificados seguem valendo."""
     return VerificationStep(
         camada=2, regra="explicacao", ok=True,
-        detalhe=f"explicação omitida: {TEXTO_OMISSAO[motivo]}",
+        detalhe=PREFIXO_OMISSAO + TEXTO_OMISSAO[motivo],
     )  # fmt: skip

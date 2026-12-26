@@ -41,7 +41,7 @@ def test_todo_motivo_de_omissao_tem_codigo_na_origem() -> None:
     for codigo in explicacao.TEXTO_OMISSAO:
         assert telemetria.omissao(explicacao.omitida(codigo).detalhe) == codigo
     assert telemetria.omissao(explicacao.DETALHE_DESCARTADA) == "descartada_pii"
-    assert telemetria.omissao("qualquer outro texto") == "outro"
+    assert telemetria.omissao("qualquer outro texto") is None  # não é passo de omissão
 
 
 def _texto(t: telemetria.TelemetriaTurno) -> str:
@@ -180,3 +180,72 @@ async def test_cache_depois_da_retentativa_nao_conta_geracao(settings: Settings)
     assert t.cache_hit
     assert (t.prosa.tentativas, t.prosa.geradas, t.prosa.julgadas) == (0, 0, 0)
     assert t.prosa.ficaram == 1  # a prosa da resposta guardada continua na tela
+
+
+# ------------------------------------------ turnos gravados por outra versão do agente
+
+
+@pytest.mark.parametrize(
+    ("detalhe", "esperado"),
+    [
+        # até o #177 o texto trazia a classe do erro (há turnos gravados assim)
+        ("explicação omitida: serviço de IA indisponível (LLMQuotaError)", "indisponivel"),
+        ("explicação omitida: motivo que esta versão desconhece", "outro"),
+        ("retentativa da explicação com o feedback do verificador", None),  # não é omissão
+        (None, None),
+    ],
+)
+def test_omissao_antiga_nao_vira_ausencia_de_omissao(
+    detalhe: str | None, esperado: str | None
+) -> None:
+    from irpf_ai.agents.contract import AnswerResult, VerificationStep
+
+    r = AnswerResult(
+        answer="x", confidence=0.0, agent_version="t", abstained=True,
+        abstention_reason="consulta_vazia",
+        verification=[VerificationStep(camada=2, regra="explicacao", ok=True, detalhe=detalhe)],
+    )  # fmt: skip
+    t = telemetria.telemetria_do_turno(r)
+    assert t.prosa.omitida == esperado
+    for trecho in ("LLMQuotaError", "desconhece", "retentativa"):
+        assert trecho not in _texto(t)  # só o código sai, nunca o texto do passo
+
+
+# ---------------------------------------- não registrado não parece medida (Forja, #202)
+
+
+def _medidas(t: telemetria.TelemetriaTurno) -> tuple[object, ...]:
+    return (t.chamadas, t.custo_usd, t.prosa.tentativas, t.erros_provedor)
+
+
+def test_turno_sem_registro_de_chamadas_sai_none_e_nao_zero() -> None:
+    from irpf_ai.agents.contract import AnswerResult
+
+    antigo = AnswerResult.model_validate(  # como foi gravado antes do #215: sem `usage_calls`
+        {"answer": "x", "confidence": 0.0, "agent_version": "t", "abstained": True,
+         "abstention_reason": "consulta_vazia"}
+    )  # fmt: skip
+    assert _medidas(telemetria.telemetria_do_turno(antigo)) == (None, None, None, None)
+    medido = antigo.model_copy(update={"usage_calls": []})  # nenhuma chamada: zero é medida
+    assert _medidas(telemetria.telemetria_do_turno(medido)) == ((), 0.0, 0, ())
+
+
+async def test_agente_sempre_registra_as_chamadas(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Abstenção antes do LLM registra que não houve chamada. Abstenção depois de uma chamada
+    paga (a última guarda contra CPF) não perde o custo dela."""
+    sem_llm = resultado(await rodar(_agente(settings, FakeLLMGateway({})),
+                                    requisicao("Qual a cor do céu?")))  # fmt: skip
+    assert sem_llm.abstained
+    assert _medidas(telemetria.telemetria_do_turno(sem_llm)) == ((), 0.0, 0, ())
+
+    fake = FakeLLMGateway(
+        {"agente.explicacao": ExplicacaoGerada(afirmacoes=[], abstencao="não dá")}
+    )
+    guardas = iter([False, False, True])  # os fatos, a prosa e a última, antes de emitir
+    monkeypatch.setattr(agent, "_tem_cpf", lambda *_: next(guardas))
+    pago = resultado(await rodar(_agente(settings, fake), requisicao()))
+    assert pago.abstention_reason == "entrada_com_pii"
+    assert [c.prompt_id for c in pago.usage_calls or []] == ["agente.explicacao"]
+    assert pago.usage.calls == 1

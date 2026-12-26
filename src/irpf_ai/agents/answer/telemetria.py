@@ -8,6 +8,8 @@ deste modelo). Nada aqui guarda texto livre:
 - motivo da abstenção, omissão da prosa e erro das chamadas são conjuntos FECHADOS (`Literal`);
   o que o código não reconhece vira `outro`/`erro_desconhecido`, nunca o texto original;
 - dos erros do provedor, só o NOME da classe, de uma lista fechada;
+- o que não foi registrado é None, nunca zero nem lista vazia: turno anterior ao #215 não tem
+  `usage_calls`, e zero pareceria medida (pedido do Forja no #202);
 - das citações, só contagens por rótulo e por status, e as refs NORMATIVAS do Grafo 1
   (Dispositivo, Verificacao, TipoDocumento...: ids da ontologia, sem PII). Refs do Grafo 2
   (dossiês, documentos, itens) só entram nas contagens.
@@ -19,7 +21,11 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from irpf_ai.agents.answer.explicacao import DETALHE_DESCARTADA, TEXTO_OMISSAO
+from irpf_ai.agents.answer.explicacao import (
+    DETALHE_DESCARTADA,
+    PREFIXO_OMISSAO,
+    TEXTO_OMISSAO,
+)
 from irpf_ai.agents.answer.schema import ROTULOS
 from irpf_ai.agents.contract import AbstentionReason, AnswerResult, CallUsage
 
@@ -58,9 +64,12 @@ OmissaoProsa = Literal[
     "outro",
 ]
 _OMISSOES: dict[str, OmissaoProsa] = {
-    **{f"explicação omitida: {texto}": codigo for codigo, texto in TEXTO_OMISSAO.items()},
+    **{PREFIXO_OMISSAO + texto: codigo for codigo, texto in TEXTO_OMISSAO.items()},
     DETALHE_DESCARTADA: "descartada_pii",
 }
+# Até o #177, o texto de `indisponivel` trazia a classe do erro: "... (LLMQuotaError)". Só
+# existe em turno gravado antes dele (o cache muda de chave a cada build).
+_INDISPONIVEL_ANTIGO = PREFIXO_OMISSAO + TEXTO_OMISSAO["indisponivel"] + " ("
 StatusCitado = Literal["aprovado", "proposto", "rejeitado"]
 
 
@@ -95,7 +104,8 @@ class ProsaTelemetria(_Modelo):
     julgadas: int
     aprovadas_juiz: int
     ficaram: int  # afirmações do LLM na resposta (no acerto de cache, as da resposta guardada)
-    tentativas: int  # chamadas de geração DESTE turno (0 no acerto de cache)
+    # Chamadas de geração DESTE turno (0 no acerto de cache; None: não registradas).
+    tentativas: int | None
     omitida: OmissaoProsa | None
 
 
@@ -115,11 +125,12 @@ class TelemetriaTurno(_Modelo):
     motivo_abstencao: AbstentionReason | None
     confianca: float
     latencia_ms: dict[str, float]
-    chamadas: tuple[ChamadaTelemetria, ...]
-    custo_usd: float | None  # derivado das chamadas; None se alguma não tem preço
+    chamadas: tuple[ChamadaTelemetria, ...] | None  # None: não registradas
+    # Derivado das chamadas; None se não foram registradas ou se alguma não tem preço.
+    custo_usd: float | None
     citacoes: CitacoesTelemetria
     prosa: ProsaTelemetria
-    erros_provedor: tuple[ErroLLM, ...]
+    erros_provedor: tuple[ErroLLM, ...] | None  # None: chamadas não registradas
 
 
 def erro_fechado(nome: str | None) -> ErroLLM | None:
@@ -129,9 +140,15 @@ def erro_fechado(nome: str | None) -> ErroLLM | None:
     return nome if nome in _ERROS else "erro_desconhecido"  # type: ignore[return-value]
 
 
-def omissao(detalhe: str | None) -> OmissaoProsa:
-    """O código da omissão a partir do texto FIXO do passo de verificação."""
-    return _OMISSOES.get(detalhe or "", "outro")
+def omissao(detalhe: str | None) -> OmissaoProsa | None:
+    """O código da omissão pelo texto do passo; None se o passo não é de omissão. Omissão com
+    texto que esta versão não conhece é `outro`: nunca some da contagem."""
+    texto = detalhe or ""
+    if codigo := _OMISSOES.get(texto):
+        return codigo
+    if texto.startswith(_INDISPONIVEL_ANTIGO):
+        return "indisponivel"
+    return "outro" if texto.startswith(PREFIXO_OMISSAO) else None
 
 
 def versao_carga_opaca(versao_carga: str | None) -> str | None:
@@ -157,14 +174,14 @@ def _prosa(result: AnswerResult) -> ProsaTelemetria:
     """A prosa do turno. As contagens de geração são DESTE turno: no acerto de cache não houve
     geração (0), e `ficaram`/`omitida` descrevem a resposta mostrada."""
     passos = result.verification
-    explicacao = [p for p in passos if p.regra == "explicacao"]
-    omitidas = [p for p in explicacao if (p.detalhe or "") in _OMISSOES]
+    omissoes = [o for p in passos if p.regra == "explicacao" and (o := omissao(p.detalhe))]
     hit = result.cache.hit
     camada_1 = [] if hit else [p for p in passos if p.regra == "prosa_valores_e_citacoes"]
     juiz = [] if hit else [p for p in passos if p.regra == "juiz"]
     # Uma tentativa = uma chamada de geração paga (não os retries HTTP, que são `attempts`).
-    tentativas = sum(1 for c in result.usage_calls
-                     if c.prompt_id == PROMPT_DA_GERACAO and not c.cached)  # fmt: skip
+    tentativas = None if result.usage_calls is None else sum(
+        1 for c in result.usage_calls if c.prompt_id == PROMPT_DA_GERACAO and not c.cached
+    )  # fmt: skip
     return ProsaTelemetria(
         geradas=len(camada_1),
         aprovadas_camada_1=sum(1 for p in camada_1 if p.ok),
@@ -172,7 +189,7 @@ def _prosa(result: AnswerResult) -> ProsaTelemetria:
         aprovadas_juiz=sum(1 for p in juiz if p.ok),
         ficaram=sum(1 for c in result.claims if c.origem == "llm"),
         tentativas=tentativas,
-        omitida=omissao(omitidas[-1].detalhe) if omitidas else None,
+        omitida=omissoes[-1] if omissoes else None,
     )
 
 
@@ -193,10 +210,16 @@ def _citacoes(result: AnswerResult) -> CitacoesTelemetria:
     )
 
 
+def _custo(chamadas: tuple[ChamadaTelemetria, ...]) -> float | None:
+    custos = [c.custo_usd for c in chamadas]
+    return None if None in custos else round(sum(c or 0.0 for c in custos), 8)
+
+
 def telemetria_do_turno(result: AnswerResult) -> TelemetriaTurno:
     """Os campos do agente para a telemetria do turno, sem nenhum texto livre."""
-    chamadas = tuple(_chamada(c) for c in result.usage_calls)
-    custos = [c.custo_usd for c in chamadas]
+    chamadas = None
+    if result.usage_calls is not None:
+        chamadas = tuple(_chamada(c) for c in result.usage_calls)
     return TelemetriaTurno(
         versao=VERSAO,
         agent_version=result.agent_version,
@@ -211,10 +234,12 @@ def telemetria_do_turno(result: AnswerResult) -> TelemetriaTurno:
         confianca=result.confidence,
         latencia_ms={k: float(v) for k, v in sorted(result.latency_ms.items())},
         chamadas=chamadas,
-        custo_usd=None if None in custos else round(sum(c or 0.0 for c in custos), 8),
+        custo_usd=None if chamadas is None else _custo(chamadas),
         citacoes=_citacoes(result),
         prosa=_prosa(result),
-        erros_provedor=tuple(c.erro for c in chamadas if c.erro is not None),
+        erros_provedor=None
+        if chamadas is None
+        else tuple(c.erro for c in chamadas if c.erro is not None),
     )
 
 

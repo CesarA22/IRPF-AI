@@ -160,6 +160,7 @@ class AgenteRespostas:
         latencia: dict[str, float] = {}
         consultas = Consultas(self._grafo, timeout_s=self._settings.agent_query_timeout_s)
         rota: list[Route] = []
+        usos: list[Usage] = []
         versao_carga: str | None = None
         chave: str | None = None
         explicacao_omitida = False
@@ -242,7 +243,6 @@ class AgenteRespostas:
 
             # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
-            usos: list[Usage] = []
             prompt_versions: dict[str, str] = {}
             bilhete: Bilhete | None = None
             pausa = self._usar_llm() and self._disjuntor.aberto()
@@ -320,7 +320,7 @@ class AgenteRespostas:
             )
         except _Abstencao as abstencao:
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
-            result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga)
+            result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga, usos)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
         # A resposta sem a explicação por causa passageira (LLM indisponível, disjuntor aberto,
@@ -512,6 +512,7 @@ class AgenteRespostas:
         rota: Sequence[Route],
         latencia: dict[str, float],
         versao_carga: str | None,
+        usos: Sequence[Usage],
     ) -> AnswerResult:
         texto = MENSAGENS[abstencao.motivo]
         if abstencao.detalhe:
@@ -530,6 +531,8 @@ class AgenteRespostas:
             queries=[_query_run(c) for c in executadas],
             confidence=0.0,
             route=list(rota),
+            usage=_uso(usos),
+            usage_calls=_chamadas(usos),
             latency_ms=latencia,
             versao_carga=versao_carga,
             agent_version=AGENT_VERSION,
