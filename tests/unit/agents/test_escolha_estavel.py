@@ -1,7 +1,9 @@
 """A mesma pergunta sobre os mesmos textos tem a mesma escolha (#284). O gateway é o de verdade, com o
 cache em memória; o provedor é falso e muda de ideia a cada leitura, como o modelo faz."""
 
+import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
@@ -12,7 +14,7 @@ from openai import AsyncOpenAI
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.vetorial import ResultadoBusca, buscar
 from irpf_ai.core.config import Settings
-from irpf_ai.llm import InMemoryLLMCache, OpenAIGateway, track_usage
+from irpf_ai.llm import InMemoryLLMCache, LLMCache, OpenAIGateway, track_usage
 from irpf_ai.llm.usage import UsageTracker
 from tests.unit.agents.test_contexto import LeitorFalso
 from tests.unit.agents.test_vetorial import PERGUNTA, citacoes, no, pareceres, selecao
@@ -28,21 +30,31 @@ class Indeciso:
     def __init__(self, escolhas: Sequence[Resposta], juizos: Sequence[Resposta]) -> None:
         self.filas = {"Selecao": list(escolhas), "Pareceres": list(juizos)}
         self.leituras: list[str] = []
+        self.prender: str | None = None  # a próxima leitura deste tipo só responde quando soltarem
+        self.presa, self.solta = asyncio.Event(), asyncio.Event()
 
-    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+    async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/embeddings"):
             return embeddings_response(request)
         tipo = json.loads(request.content)["text"]["format"]["name"]
         self.leituras.append(tipo)
         fila = self.filas[tipo]
-        return response_ok(fila.pop(0) if len(fila) > 1 else fila[0])
+        resposta = response_ok(fila.pop(0) if len(fila) > 1 else fila[0])
+        if tipo == self.prender:
+            self.prender = None
+            self.presa.set()
+            await self.solta.wait()
+        return resposta
 
 
 class Rota:
     """A rota com o gateway de verdade. `nos` é o grafo de agora."""
 
-    def __init__(self, settings: Settings, provedor: Indeciso) -> None:
-        self.provedor, self.cache = provedor, InMemoryLLMCache()
+    def __init__(
+        self, settings: Settings, provedor: Indeciso, cache: LLMCache | None = None
+    ) -> None:
+        self.provedor, self.cache = provedor, cache or InMemoryLLMCache()
+        self.cache_ttl_s = settings.rota_vetorial_cache_ttl_s
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(provedor))
         self.cliente = AsyncOpenAI(api_key="sk-teste", max_retries=0, http_client=http)
         modelos = {"openai_model_fast": "rapido", "openai_embedding_model": "vetor",
@@ -57,7 +69,7 @@ class Rota:
         with track_usage() as self.uso:
             return await buscar(
                 self.gateway, Consultas(LeitorFalso(self.nos), timeout_s=1.0), pergunta=pergunta,
-                pseudonimizar=lambda t: t, restante_s=lambda: 8.0,
+                pseudonimizar=lambda t: t, restante_s=lambda: 8.0, cache_ttl_s=self.cache_ttl_s,
             )  # fmt: skip
 
     async def fechar(self) -> None:
@@ -114,6 +126,32 @@ async def test_a_mesma_pergunta_sobre_os_mesmos_textos_tem_a_mesma_escolha(
 
 
 @pytest.mark.parametrize(
+    ("etapa", "escolhas", "juizos", "sai"),
+    [
+        ("Selecao", [selecao("A"), selecao("B")], [SIM], ["Dois."]),
+        ("Pareceres", [selecao("A")], [NAO, SIM], ["Um."]),
+        ("Pareceres", [selecao("A")], [SIM, NAO], []),
+    ],
+    ids=["seleção", "o juiz aceita primeiro", "o juiz recusa primeiro"],
+)
+async def test_duas_perguntas_iguais_ao_mesmo_tempo_tem_a_mesma_escolha(
+    montar: Montar, etapa: str, escolhas: list[Resposta], juizos: list[Resposta], sai: list[str]
+) -> None:
+    """As duas acham o cache vazio, e as duas leem. Vale a leitura que terminou primeiro: a atrasada
+    responde com ela, e não a troca."""
+    rota = montar(escolhas, juizos)
+    rota.provedor.prender = etapa
+    async with asyncio.timeout(5):
+        atrasada = asyncio.create_task(rota.perguntar())
+        await rota.provedor.presa.wait()
+        antes = [citacoes(await rota.perguntar()) for _ in range(2)]
+        rota.provedor.solta.set()
+        depois = [citacoes(await atrasada), citacoes(await rota.perguntar())]
+
+    assert antes + depois == [sai] * 4
+
+
+@pytest.mark.parametrize(
     "nos",
     [
         [no(1, "Um, só para o espólio."), no(2, "Dois.")],
@@ -162,8 +200,8 @@ async def test_o_status_e_o_do_grafo_de_agora_e_nao_o_da_escolha_guardada(montar
     assert rota.provedor.leituras == LEITURA
 
 
-async def test_o_cache_guarda_so_letras(montar: Montar) -> None:
-    """O manual interno é confidencial. O que o modelo escreve sobre ele também."""
+async def test_o_cache_guarda_so_letras_e_hashes(montar: Montar) -> None:
+    """O manual interno é confidencial. O que o modelo escreve sobre ele também, e a pergunta."""
     rota = montar([selecao("A")], [SIM])
     rota.nos = [no(1, "Regra do escritório.", tipo="manual_interno")]
 
@@ -175,4 +213,6 @@ async def test_o_cache_guarda_so_letras(montar: Montar) -> None:
         {"situacao": "responde", "textos": ["A"]},
         {"pareceres": [{"citacao": "A", "caso_da_regra": "", "responde": True}]},
     ]
-    assert len(rota.cache.data) == len(guardadas) + 1  # e o vetor da pergunta
+    # E o vetor da pergunta. Os nomes são só hash: o da pergunta, o do texto lido e o da entrada.
+    nomes = [re.sub("[0-9a-f]{16,}", "#", chave) for chave in rota.cache.data]
+    assert nomes == ["irpf:llm:v1:#", *["irpf:llm:v1:escolha:#.#:#"] * 2]

@@ -12,7 +12,7 @@ from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.answer.routes.vetorial import ResultadoBusca, buscar, citacao_literal
 from irpf_ai.agents.contract import VerificationStep
-from irpf_ai.llm import LLMTimeoutError, LLMUnavailableError
+from irpf_ai.llm import CachePolicy, LLMTimeoutError, LLMUnavailableError
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway, FakeResponse
 from irpf_ai.pipelines.embeddings import TextoComCpfError
 from irpf_ai.pipelines.extracao.html import limpar_pagina
@@ -71,6 +71,7 @@ async def rodar(
     r = await buscar(
         gateway, Consultas(LeitorFalso(list(nos)), timeout_s=1.0), pergunta=pergunta,
         pseudonimizar=pseudonimizar, restante_s=restante, pode_chamar=pode_chamar,
+        cache_ttl_s=60,
     )  # fmt: skip
     return r, gateway
 
@@ -276,13 +277,19 @@ async def test_nada_achado_nao_chama_o_modelo() -> None:
 
 
 async def test_leituras_no_modelo_rapido_repetiveis_e_dentro_do_prazo() -> None:
-    _, gateway = await rodar([no()], selecao("A"))
+    _, gateway = await rodar([no(1), no(2)], selecao("B"))
     embedding, *leituras = gateway.calls
-    assert embedding.timeout_s == 2.0
-    assert [(c.prompt_id, c.tier, c.cache, c.timeout_s, c.reasoning_effort) for c in leituras] == [
-        (SELECAO, "fast", True, 4.0, "none"), (JUIZ, "fast", True, 4.0, "none"),
+    assert (embedding.timeout_s, embedding.cache) == (2.0, True)
+    assert [(c.prompt_id, c.tier, c.timeout_s, c.reasoning_effort) for c in leituras] == [
+        (SELECAO, "fast", 4.0, "none"), (JUIZ, "fast", 4.0, "none"),
     ]  # fmt: skip
     assert [c.temperature for c in leituras] == [0, 0]
+    # Cada leitura fica marcada com a pergunta e com os textos que o modelo leu nela.
+    um, dois = (f"texto:Dispositivo:rfb:perguntao-2026:q{n}" for n in (1, 2))
+    assert [c.cache for c in leituras] == [
+        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", um, dois)),
+        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", dois)),
+    ]
     _, gateway = await rodar([no()], selecao("A"), restante=lambda: 1.5)
     assert [c.timeout_s for c in gateway.calls] == [1.5] * 3
 
@@ -392,7 +399,7 @@ async def test_cpf_da_pergunta_nao_chega_ao_provedor() -> None:
     consultas = Consultas(LeitorFalso([no()]), timeout_s=1.0)
     with pytest.raises(TextoComCpfError):
         await buscar(gateway, consultas, pergunta=pergunta, pseudonimizar=lambda t: t,
-                     restante_s=lambda: 8.0)  # fmt: skip
+                     restante_s=lambda: 8.0, cache_ttl_s=60)  # fmt: skip
     assert (gateway.calls, consultas.itens) == ([], [])
 
 
@@ -400,7 +407,7 @@ async def test_consulta_auditavel_sem_o_vetor_nem_o_texto_da_fonte() -> None:
     leitor = LeitorFalso([no()])
     gateway = FakeLLMGateway({SELECAO: selecao("A"), JUIZ: aprova_tudo}, embedding_dimensions=8)  # fmt: skip
     r = await buscar(gateway, Consultas(leitor, timeout_s=1.0), pergunta=PERGUNTA,
-                     pseudonimizar=lambda t: t, restante_s=lambda: 8.0)  # fmt: skip
+                     pseudonimizar=lambda t: t, restante_s=lambda: 8.0, cache_ttl_s=60)  # fmt: skip
     [(_, params, _)] = leitor.chamadas
     assert (len(params["vetor"]), params["vizinhos"], params["ano"]) == (8, 40, 2025)
     [consulta] = r.resultado.consultas

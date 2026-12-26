@@ -148,7 +148,7 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
 
     r = await vetorial.buscar(
         gateway, Consultas(grafo, timeout_s=10), pergunta=PERGUNTA,
-        pseudonimizar=lambda t: t, restante_s=lambda: 8.0,
+        pseudonimizar=lambda t: t, restante_s=lambda: 8.0, cache_ttl_s=60,
     )  # fmt: skip
 
     # O que chega à leitura é o do ano-calendário 2025, não o que só vale no exercício.

@@ -15,7 +15,8 @@ o código mostra o texto literal dele. Nenhuma palavra, número ou prazo da resp
   elo (trecho, dispositivo, fonte ou relação) tira o dispositivo já na consulta.
 - **A mesma pergunta sobre os mesmos textos tem a mesma escolha.** O modelo muda de ideia entre duas
   leituras iguais, até com temperatura 0 (medido na #284). As duas ficam no cache do gateway, com a
-  chave pelo que ele leu: a busca, o status e a releitura são sempre os do grafo de agora.
+  chave pelo que ele leu: a busca, o status e a releitura são sempre os do grafo de agora. A escolha
+  vale por `ROTA_VETORIAL_CACHE_TTL_S` ou até alguém limpar (`limpar_escolhas`).
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -35,13 +36,20 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
 from irpf_ai.agents.answer.routes.tools import Fato, ResultadoFerramenta, plural
 from irpf_ai.agents.contract import Natureza, VerificationStep
 from irpf_ai.core.security import resta_cpf_em_claro
-from irpf_ai.llm import LLMGateway, LLMUnavailableError, gather_or_cancel, load_prompt
+from irpf_ai.llm import (
+    CachePolicy,
+    LLMGateway,
+    LLMUnavailableError,
+    gather_or_cancel,
+    load_prompt,
+)
 from irpf_ai.pipelines.embeddings import pergunta_segura
 
 NOME: Final = "busca_vetorial"
 PROMPT_SELECAO = ("agente.selecao", "v1")
 PROMPT_PERTINENCIA = ("agente.pertinencia", "v1")
 PROMPT_VERSIONS = dict((PROMPT_SELECAO, PROMPT_PERTINENCIA))
+GRUPO_NO_CACHE: Final = "escolha"  # as duas leituras do modelo, no cache do gateway
 
 VIZINHOS = 40  # trechos pedidos ao índice: sobra para o filtro e para juntar por dispositivo
 # Uma por texto lido, e só elas valem no schema: com número, o modelo devolvia o da pergunta da
@@ -137,6 +145,7 @@ async def buscar(
     pergunta: str,
     pseudonimizar: Callable[[str], str],
     restante_s: Callable[[], float],
+    cache_ttl_s: int,
     pode_chamar: Callable[[], bool] = lambda: True,
 ) -> ResultadoBusca:
     """Os fatos citados (aprovados primeiro) ou o motivo de não haver.
@@ -153,6 +162,9 @@ async def buscar(
             msg = "sem tempo para outra chamada"
             raise TimeoutError(msg)
         return min(maximo, saldo)
+
+    def guardar(lidos: Sequence[Texto]) -> CachePolicy:
+        return CachePolicy(cache_ttl_s, GRUPO_NO_CACHE, marcas(segura, (t.ref for t in lidos)))
 
     segura = pergunta_segura(pergunta, pseudonimizar)
     vetor = await gateway.embed([segura], timeout_s=prazo(TIMEOUT_EMBEDDING_S))
@@ -176,7 +188,7 @@ async def buscar(
         "responde; o código cita",
     )  # fmt: skip
     leituras = await gather_or_cancel(
-        [_ler_grupo(gateway, segura, grupo, prazo) for grupo in (aprovados, propostos)]
+        [_ler_grupo(gateway, segura, grupo, prazo, guardar) for grupo in (aprovados, propostos)]
     )
     citados = [t for leitura in leituras for t in leitura.citados]
     fatos = [_fato(t, consulta.ref) for t in citados]
@@ -190,6 +202,13 @@ async def buscar(
         citados,
         [p for leitura in leituras for p in leitura.passos],
     )  # fmt: skip
+
+
+def marcas(pergunta: str | None, refs: Iterable[str]) -> tuple[str, ...]:
+    """Do que trata uma leitura guardada: a pergunta que o modelo leu e os textos. A limpeza acha a
+    leitura por elas, e no cache só entra o hash de cada uma."""
+    da_pergunta = [] if pergunta is None else [f"pergunta:{pergunta}"]
+    return (*da_pergunta, *(f"texto:{ref}" for ref in refs))
 
 
 async def reler(consultas: Consultas, refs: Iterable[str]) -> list[Texto]:
@@ -231,6 +250,7 @@ async def _ler_grupo(
     pergunta: str,
     textos: Sequence[Texto],
     prazo: Callable[[float], float],
+    guardar: Callable[[Sequence[Texto]], CachePolicy],
 ) -> _Leitura:
     if not textos:
         return _Leitura()
@@ -238,7 +258,7 @@ async def _ler_grupo(
         prompt=load_prompt(*PROMPT_SELECAO),
         variables={"pergunta": pergunta, "textos": _com_letras(textos)},
         schema=Selecao, tier="fast", max_output_tokens=300, reasoning_effort="none",
-        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S), cache=guardar(textos),
     )  # fmt: skip
     leitura = _Leitura(selecao.value.situacao)
     if leitura.situacao != "responde":
@@ -250,7 +270,7 @@ async def _ler_grupo(
         prompt=load_prompt(*PROMPT_PERTINENCIA),
         variables={"pergunta": pergunta, "citacoes": _com_letras(candidatos)},
         schema=Pareceres, tier="fast", max_output_tokens=400, reasoning_effort="none",
-        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S), cache=guardar(candidatos),
     )  # fmt: skip
     for letra, candidato in zip(LETRAS, candidatos, strict=False):
         # Sem parecer, ou com dois que se contradizem, a citação é descartada.

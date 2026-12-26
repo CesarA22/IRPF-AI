@@ -448,6 +448,7 @@ class AgenteRespostas:
                         pseudonimizar=lambda texto: pseudonimizar_texto(texto, chave),
                         restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
                         pode_chamar=lambda: self._disjuntor.valido(bilhete),
+                        cache_ttl_s=self._settings.rota_vetorial_cache_ttl_s,
                     ),
                     request.deadline,
                 )

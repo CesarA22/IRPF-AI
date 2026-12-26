@@ -144,6 +144,31 @@ railway link --project IRPF-AI --environment development
 Nunca grave a saída de `railway variable list --json`/`--kv` em arquivo nem cole em
 issue, PR ou mensagem: ela traz os valores.
 
+## Limpar as escolhas da rota vetorial
+
+O agente guarda por 7 dias (`ROTA_VETORIAL_CACHE_TTL_S`) o texto que o modelo escolheu para
+cada pergunta aberta (ADR 0002, seção 5a, item 10). Se uma escolha estiver errada, apague-a
+antes disso. A pergunta seguinte já é lida de novo, sem reiniciar nada.
+
+```bash
+# as leituras de uma pergunta, escrita como na conversa, com a mesma pontuação
+railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_escolhas --pergunta "Onde vejo os DARFs que já paguei?"
+
+# as leituras em que o modelo leu um texto (o id que aparece na citação)
+railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_escolhas --trecho Dispositivo:rfb:perguntao-2026:q067
+
+# todas
+railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_escolhas --todas
+```
+
+- `--pergunta` e `--trecho` juntos apagam só as leituras dessa pergunta que leram esse texto.
+- O comando diz quantas leituras apagou. Uma pergunta costuma ter de duas a quatro: a seleção
+  e a conferência, nos textos aprovados e nos propostos.
+- O resto do Redis não muda: respostas em cache, memória das conversas, vetores e as outras
+  chamadas ao modelo.
+- Apagar não garante outra escolha: o modelo lê de novo e costuma escolher igual. Se a errada
+  voltar, corrija o status do texto no grafo ou o prompt.
+
 ## Como staging e production foram criados (histórico)
 
 Em 21/12/2026, no provisionamento inicial e com autorização explícita do Cesar,
