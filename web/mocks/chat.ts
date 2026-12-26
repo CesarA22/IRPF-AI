@@ -11,10 +11,16 @@
  * - `#resposta_nao_gravada`: a primeira tentativa termina em `error` no lugar do `done`, e o
  *   reenvio com o mesmo `turno_id` responde;
  * - `#queda`: na primeira tentativa a conexão fecha no meio, sem evento final;
- * - pergunta sobre cálculo de imposto: abstenção por estar fora de escopo.
+ * - pergunta sobre cálculo de imposto: abstenção por estar fora de escopo;
+ * - pergunta sobre carnê-leão: a orientação da Receita, citada por inteiro.
  */
 import type { Afirmacao, Citacao, MotivoAbstencao, PassoVerificacao, Tabela } from "../src/lib/api/tipos.ts";
-import { ABSTENCAO_FORA_DE_ESCOPO, respostaDaDemo } from "./dados.ts";
+import {
+  ABSTENCAO_FORA_DE_ESCOPO,
+  respostaDaDemo,
+  respostaDaOrientacao,
+  type RespostaDeExemplo,
+} from "./dados.ts";
 
 export type EventoDeMock = { type: string } & Record<string, unknown>;
 
@@ -79,13 +85,12 @@ const VERIFICACAO_APROVADA: PassoVerificacao[] = [
   { camada: 2, regra: "explicacao", ok: true, detalhe: null, refs: [] },
 ];
 
-function respostaComFontes(): ResultadoPublico {
-  const demo = respostaDaDemo();
+function respostaComFontes({ conteudo, afirmacoes, citacoes, tabelas }: RespostaDeExemplo): ResultadoPublico {
   return {
-    answer: demo.conteudo,
-    claims: demo.afirmacoes,
-    citations: demo.citacoes,
-    tables: demo.tabelas,
+    answer: conteudo,
+    claims: afirmacoes,
+    citations: citacoes,
+    tables: tabelas,
     verification: VERIFICACAO_APROVADA,
     confidence: 0.9,
     abstention_reason: null,
@@ -172,11 +177,15 @@ export function roteiro(pergunta: string, { primeiroTurno, tentativa }: Contexto
     return { eventos, resultado: null, erro };
   }
 
-  const resultado = /imposto/i.test(pergunta) ? abstencao() : respostaComFontes();
+  const daReceita = /carnê-leão/i.test(pergunta);
+  const resultado = /imposto/i.test(pergunta)
+    ? abstencao()
+    : respostaComFontes(daReceita ? respostaDaOrientacao() : respostaDaDemo());
   if (resultado.abstention_reason === null) {
+    const route = daReceita ? "vetorial" : "ferramenta";
     eventos.push(
-      { type: "status", stage: "consultando_grafo", route: "ferramenta" },
-      { type: "status", stage: "verificando", route: "ferramenta" },
+      { type: "status", stage: "consultando_grafo", route },
+      { type: "status", stage: "verificando", route },
     );
   }
   if (pergunta.includes("#queda") && tentativa === 1) {

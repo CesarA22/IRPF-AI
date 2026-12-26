@@ -18,8 +18,9 @@ import { TextoComCodigos } from "./texto-com-codigos";
 const TEXTO_LONGO = 400;
 
 /**
- * O trecho citado ou a descrição do nó, com as quebras de linha do original. Um dispositivo legal
- * passa de três mil caracteres: o longo abre recortado, para as outras fontes continuarem à vista.
+ * O trecho citado ou a descrição do nó, com as linhas do original e o recuo delas, que diz de qual item
+ * um subitem é. Um dispositivo legal passa de três mil caracteres: o longo abre recortado, para as outras
+ * fontes continuarem à vista.
  */
 function TextoDaFonte({ texto }: { texto: string }) {
   const [inteiro, setInteiro] = useState(false);
@@ -35,7 +36,7 @@ function TextoDaFonte({ texto }: { texto: string }) {
     <>
       <p
         className={cx(
-          "mt-1.5 text-sm wrap-anywhere whitespace-pre-line text-fg-muted",
+          "mt-1.5 text-sm wrap-anywhere whitespace-pre-wrap text-fg-muted",
           longo && !inteiro && "line-clamp-6",
         )}
       >

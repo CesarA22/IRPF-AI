@@ -149,6 +149,29 @@ describe("Resposta", () => {
     expect(screen.queryByText("Verificada")).not.toBeInTheDocument();
   });
 
+  it("o texto citado de uma fonte mantém as linhas e o recuo dela, com o selo de proposto antes", () => {
+    const texto =
+      "Manual, “Deduções”:\n“São dedutíveis:\n- as médicas, exceto:\n  - as reembolsadas.\nA | B”";
+    const mensagem = respostaDe(ID_DEMO);
+    const proposta = { ...mensagem.afirmacoes[0]!, citacoes: [], sinalizacoes: ["proposto" as const] };
+    const afirmacoes = [texto, "Uma linha só."].map((dela) => ({ ...proposta, texto: dela }));
+    renderizar(
+      <>
+        <Resposta mensagem={{ ...mensagem, afirmacoes }} refEmFoco={null} aoAbrirFontes={vi.fn()} />
+        <Resposta
+          mensagem={{ ...respostaDe(ID_ABSTENCAO), conteudo: `Sem base aprovada.\n${texto}` }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+      </>,
+    );
+    const [afirmacao, abstencao] = screen.getAllByText(/São dedutíveis/);
+    expect(afirmacao!.textContent).toBe(`proposto${texto}`);
+    expect(abstencao!.textContent).toBe(`Sem base aprovada.\n${texto}`);
+    for (const paragrafo of [afirmacao, abstencao]) expect(paragrafo).toHaveClass("whitespace-pre-wrap");
+    expect(screen.getByText("Uma linha só.").textContent).toBe("Uma linha só.proposto");
+  });
+
   it("trata o texto da afirmação como texto, nunca como HTML", () => {
     const mensagem = respostaDe(ID_DEMO);
     const hostil = { ...mensagem.afirmacoes[0]!, texto: '<img src=x onerror="alert(1)"> <b>negrito</b>' };

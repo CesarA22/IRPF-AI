@@ -570,6 +570,7 @@ Uma marca no texto da pergunta escolhe o roteiro:
 | ----------------------- | -------------------------------------------------------------------------- |
 | nenhuma                 | Resposta com fontes e tabela                                               |
 | menciona imposto        | Abstenção por estar fora de escopo                                         |
+| menciona carnê-leão     | A orientação da Receita, citada por inteiro                                |
 | `#llm_indisponivel`     | Termina em `error` com esse código                                         |
 | `#tempo_esgotado`       | Termina em `error` com esse código                                         |
 | `#resposta_nao_gravada` | A primeira tentativa termina em `error`; o reenvio do mesmo turno responde |
