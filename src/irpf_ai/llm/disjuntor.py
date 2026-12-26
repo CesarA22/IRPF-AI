@@ -13,7 +13,8 @@ Cada abertura muda a GERAÇÃO. Quem vai chamar o LLM pede um bilhete (`permitir
 geração atual e devolve o resultado com ele (`concluir`): o desfecho de uma chamada que
 começou antes de uma abertura não mexe na pausa nova (um sucesso antigo não fecha a pausa
 aberta por cota). Recusa e saída fora do esquema são problema da resposta do modelo, não do
-provedor: não contam nem zeram a sequência (na sonda, mostram que o provedor respondeu).
+provedor: não contam nem zeram a sequência (na sonda, mostram que o provedor respondeu). Quem não
+tem o que dizer do provedor devolve o bilhete (`devolver`), e nada muda.
 
 Estado em memória, por processo (a PoC roda uma instância da api por ambiente).
 """
@@ -95,22 +96,28 @@ class Disjuntor:
         """O bilhete ainda vale (nenhuma abertura desde que foi emitido)?"""
         return bilhete.geracao == self._geracao
 
+    def devolver(self, bilhete: Bilhete) -> None:
+        """Sem desfecho: a chamada não aconteceu, foi cancelada, ou o defeito foi nosso. Nada se
+        aprende do provedor. A sequência de falhas fica como está, e a sonda passa para a próxima
+        pergunta."""
+        if bilhete.sonda and bilhete.geracao == self._geracao:
+            self._sondando = False
+
     def concluir(
         self, bilhete: Bilhete, *, chamou: bool, erro: type[LLMError] | None = None
     ) -> None:
         """Desfecho da chamada. `chamou=False`: o LLM nem foi chamado (sem tempo, cancelada)."""
+        if not chamou:
+            self.devolver(bilhete)
+            return
         if bilhete.geracao != self._geracao:
             return  # começou antes de uma abertura: não mexe na pausa nova
         if bilhete.sonda:
             self._sondando = False
-            if not chamou:
-                return  # a sonda não aconteceu: a próxima pergunta sonda de novo
             if erro is not None and issubclass(erro, _ABREM_NA_HORA + _DO_PROVEDOR):
                 self._abrir(f"sonda falhou ({erro.__name__})")
             else:
                 self._fechar()
-            return
-        if not chamou:
             return
         if erro is None:
             self._falhas = 0

@@ -3,7 +3,7 @@
 Ao navegador vai só o que a interface usa, em TODOS os eventos do stream. No `done`: texto,
 afirmações, citações (rótulo e trecho), tabelas, verificação, confiança e abstenção. Na
 `verification`, os passos e a confiança, sem os componentes dela (ADR 0002). No `title`, o
-título e se é provisório, sem a origem. `status`, `citations`, `token` e `error` já só têm o
+título e se é provisório, sem a origem. `status`, `citations`, `facts`, `token` e `error` já só têm o
 que a interface usa e vão como estão (o teste de contrato fixa a lista de cada um). As consultas com o Cypher, o custo, as versões de
 prompt e de modelo, a latência por etapa, a rota, a versão da carga e o bloco de cache ficam no
 `AnswerResult` completo, que continua na auditoria do Postgres, na conversa gravada e no

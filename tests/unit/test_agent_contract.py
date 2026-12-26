@@ -278,6 +278,7 @@ def test_ref_precisa_ter_label_e_chave() -> None:
         {"type": "status", "stage": "roteando"},
         {"type": "citations", "citations": [CITACAO.model_dump()]},
         {"type": "verification", "steps": [], "confidence": 0.5},
+        {"type": "facts", "claims": [CLAIM.model_dump()]},
         {"type": "token", "text": "olá"},
         {"type": "done", "result": _resultado().model_dump()},
         {"type": "error", "code": "tempo_esgotado", "message": "Tempo esgotado."},
@@ -287,6 +288,22 @@ def test_evento_e_escolhido_pelo_type(evento: dict[str, Any]) -> None:
     parsed = AGENT_EVENT_ADAPTER.validate_python(evento)
     assert parsed.type == evento["type"]
     assert AGENT_EVENT_ADAPTER.validate_json(AGENT_EVENT_ADAPTER.dump_json(parsed)) == parsed
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        [],
+        [CLAIM.model_copy(update={"origem": "llm"})],
+        [CLAIM, CLAIM.model_copy(update={"origem": "llm"})],
+    ],
+)
+def test_facts_so_leva_afirmacao_do_codigo(claims: list[ClaimOut]) -> None:
+    """O que sai antes da explicação é só o que o código escreveu, e nunca vazio (#198)."""
+    with pytest.raises(ValidationError):
+        AGENT_EVENT_ADAPTER.validate_python(
+            {"type": "facts", "claims": [c.model_dump() for c in claims]}
+        )
 
 
 def test_codigo_de_erro_e_identificador() -> None:

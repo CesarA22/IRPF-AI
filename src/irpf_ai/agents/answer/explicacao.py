@@ -56,8 +56,8 @@ do gateway (`cache=False`), para que saída bruta não validada não seja persis
 A explicação é opcional: sem gateway, sem tempo ou com erro do LLM (inclusive conta sem
 crédito), a resposta segue só com os fatos, e a trilha diz por quê. A saída cortada no limite
 de tokens (`LLMTruncatedError`) NÃO é passageira: a mesma entrada cortaria de novo, então a
-resposta só com os fatos vai ao cache sem marca e a espera não se repete (o provedor está no
-ar: não conta para o disjuntor).
+decisão de não explicar fica guardada e a espera não se repete (o provedor está no ar: não conta
+para o disjuntor).
 """
 
 import re
@@ -97,7 +97,7 @@ ORCAMENTO_JUIZ_S = 1.5
 S_SUSTENTADA = 0.9
 P_PROPOSTO = 0.9
 MAX_FRASE = 600
-MAX_AFIRMACOES = 4
+MAX_AFIRMACOES = 4  # a tela reserva o espaço do resumo por ele: avise o web se mudar (#198)
 # Cobre o maior grupo de hoje: as 8 verificações de completude. Com 5, a frase que resumia o grupo
 # citava só parte dele, e o juiz a reprovava com razão (medido no #209).
 MAX_FATOS_POR_AFIRMACAO = 8
@@ -216,10 +216,11 @@ class ResultadoExplicacao:
     componentes: dict[str, float] = field(default_factory=dict)
     usos: list[Usage] = field(default_factory=list)
     prompt_versions: dict[str, str] = field(default_factory=dict)
-    # Omitida por causa passageira (LLM indisponível, sem tempo): no cache, a resposta fica
-    # marcada e é recalculada quando o LLM voltar.
+    # Omitida por causa passageira (LLM indisponível, sem tempo): não é guardada, e a próxima
+    # pergunta tenta de novo.
     transitoria: bool = False
     erro: type[LLMError] | None = None  # erro do LLM, para o disjuntor do agente
+    defeito: bool = False  # nosso, no meio da explicação: não diz nada do provedor
     tentativas: int = 0
     camada_1_ms: float = 0.0  # tempo da conferência em código da prosa (meta: < 50 ms)
 
@@ -1292,6 +1293,11 @@ def modo(n_fatos: int) -> str:
     return MODO_CONJUNTO if n_fatos > LIMITE_ITEM_A_ITEM else MODO_POUCOS
 
 
+def ha_tempo(restante_s: float) -> bool:
+    """Cabem uma geração e o juiz dela."""
+    return restante_s >= ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
+
+
 async def explicar(
     gateway: LLMGateway,
     *,
@@ -1301,14 +1307,15 @@ async def explicar(
     limiar: float,
     pode_chamar: Callable[[], bool] = lambda: True,
 ) -> ResultadoExplicacao:
-    """Gera, verifica e devolve só as frases aprovadas. Nunca levanta exceção do LLM.
+    """Gera, verifica e devolve só as frases aprovadas. Nunca levanta: os fatos já estão na tela
+    (#198), e uma falha aqui, do provedor ou nossa, só tira a explicação.
 
     `pode_chamar` é conferido antes de CADA nova chamada depois da primeira (juiz e
     retentativa): se o disjuntor abriu enquanto esta resposta estava em voo, ela para e segue
     só com os fatos, marcada como transitória.
     """
     resultado = ResultadoExplicacao()
-    if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
+    if not ha_tempo(restante_s()):
         resultado.passos.append(omitida("sem_tempo"))
         resultado.transitoria = True
         return resultado
@@ -1334,14 +1341,14 @@ async def explicar(
                     resultado.passos.append(omitida("sem_tempo_juiz"))
                     resultado.transitoria = True
                     break
-                sem_tempo = restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
+                sem_tempo = not ha_tempo(restante_s())
                 if resultado.claims or not gerada.afirmacoes or tentativa == 2 or sem_tempo:
                     if not resultado.claims and gerada.afirmacoes:
                         motivo: MotivoOmissao = "nenhuma_passou"
                         if tentativa == 1:
                             motivo = "nenhuma_passou_sem_retentativa"
-                            # Só o prazo impediu a 2ª tentativa: passageiro (o cache marca e a
-                            # próxima pergunta, com prazo cheio, tenta de novo).
+                            # Só o prazo impediu a 2ª tentativa: passageiro (a próxima
+                            # pergunta, com prazo cheio, tenta de novo).
                             resultado.transitoria = True
                         resultado.passos.append(omitida(motivo))
                     break
@@ -1356,8 +1363,8 @@ async def explicar(
                     )
                 )  # fmt: skip
         except LLMTruncatedError:
-            # Não é queda do provedor e não passa com a mesma entrada: a resposta só com os
-            # fatos vai ao cache SEM marca (a espera não se repete) e o disjuntor não conta.
+            # Não é queda do provedor e não passa com a mesma entrada: a decisão de não explicar
+            # fica guardada (a espera não se repete), e o disjuntor não conta.
             log.warning("explicacao_cortada", fatos=len(fatos))
             resultado.claims.clear()
             resultado.componentes.clear()
@@ -1373,6 +1380,14 @@ async def explicar(
             # Texto fixo e estável: o nome da classe do erro vai ao navegador no passo de
             # verificação (#162); o tipo fica no log (error_type) e em resultado.erro.
             resultado.passos.append(omitida("indisponivel"))
+            resultado.transitoria = True
+        except Exception as exc:
+            # Defeito nosso, e não do provedor: o disjuntor não conta falha nem sucesso.
+            log.error("explicacao_falhou", exc_info=exc)
+            resultado.defeito = True
+            resultado.claims.clear()
+            resultado.componentes.clear()
+            resultado.passos.append(omitida("falha_interna"))
             resultado.transitoria = True
     resultado.usos = list(uso.calls)
     return resultado
@@ -1553,6 +1568,7 @@ MotivoOmissao = Literal[
     "nenhuma_passou",
     "cortada",
     "indisponivel",
+    "falha_interna",
     "em_pausa",
     "modelo_absteve",
 ]
@@ -1565,6 +1581,7 @@ TEXTO_OMISSAO: dict[MotivoOmissao, str] = {
     "nenhuma_passou": "nenhuma frase passou na verificação, nem depois da retentativa com o feedback",
     "cortada": "a explicação não coube no limite de tamanho",
     "indisponivel": "serviço de IA indisponível",
+    "falha_interna": "falha interna ao gerar a explicação",
     "em_pausa": "serviço de IA em pausa depois de falhas recentes",
     "modelo_absteve": "o modelo se absteve: os fatos não bastavam",
 }

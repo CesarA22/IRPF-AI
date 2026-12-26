@@ -354,18 +354,6 @@ async def test_llm_desligado_nao_usa_a_prosa_guardada(settings: Settings) -> Non
     assert (r.cache.hit, [x.origem for x in r.claims]) == (False, ["codigo", "codigo"])
 
 
-async def test_se_a_ultima_guarda_barra_a_resposta_a_prosa_nao_e_guardada(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A guarda de CPF que inclui a trilha roda depois da prosa: vale também para o Redis."""
-    c = Cenario(settings)
-    monkeypatch.setattr(agent, "_tem_cpf", lambda *campos: len(campos) == 5)
-
-    r = await c.perguntar()
-
-    assert (r.abstention_reason, len(c.llm.calls), c.redis.dados) == ("entrada_com_pii", 2, {})
-
-
 @pytest.mark.parametrize("guardada", [True, False])
 async def test_com_o_disjuntor_aberto_nada_e_gerado(settings: Settings, guardada: bool) -> None:
     """A prosa guardada ainda serve. Sem ela saem os fatos, e a próxima pergunta tenta de novo."""

@@ -69,6 +69,7 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 | `status` | a cada etapa | `stage` (`roteando`, `consultando_grafo`, `gerando`, `verificando`, `revisando`) e rota |
 | `citations` | depois da verificação | lista de `Citation` (ref, label, trecho ou propriedades, `status`) |
 | `verification` | depois da verificação | trilha passo a passo das camadas 1 e 2 e componentes do score |
+| `facts` | depois da verificação dos fatos, só quando ainda falta gerar a explicação | afirmações e tabelas dos fatos, no formato do `done` |
 | `token` | depois da verificação | texto da resposta já verificada, em pedaços |
 | `done` | fim | `AnswerResult` completo (abaixo) |
 | `error` | falha não recuperável | código e mensagem sem PII |
@@ -77,9 +78,24 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 
 **Perfil público do `done` (#137).** O agente e o `ChatService` produzem o `AnswerResult` completo, que vai à auditoria, à conversa gravada e ao playground (em processo). Pelo HTTP, o `/v1/chat` manda ao navegador só o recorte que a interface usa: `answer`, `claims`, `citations`, `tables`, `verification`, `confidence`, `abstained` e `abstention_reason` (lista permitida em `api/perfil_publico.py`). Consultas com o Cypher, custo e uso, versões de prompt e do agente, latência por etapa, rota, `versao_carga`, componentes da confiança e o bloco `cache` não saem. O `done` completo pelo HTTP só sai para os evals, com o token de serviço `EVALS_TOKEN` no header `X-Evals-Token`. O proxy do web não repassa esse header.
 
-**Perfil público em todos os eventos (#162).** O recorte vale para o stream inteiro, por lista permitida de cada evento (`api/perfil_publico.py`, fixada no teste de contrato): `status` (`stage`, `route`), `citations`, `verification` (`steps`, `confidence`, sem `confidence_components`), `token`, `title` (`title`, `provisional`, sem a origem), `done` (o recorte acima) e `error` (`code`, `message`). O detalhe dos passos de verificação é texto fixo: nunca o nome da classe de um erro (ex.: `explicação omitida: serviço de IA indisponível`). Com o `X-Evals-Token`, os eventos saem completos.
+**Perfil público em todos os eventos (#162).** O recorte vale para o stream inteiro, por lista permitida de cada evento (`api/perfil_publico.py`, fixada no teste de contrato): `status` (`stage`, `route`), `citations`, `verification` (`steps`, `confidence`, sem `confidence_components`), `facts` (`claims`, `tables`), `token`, `title` (`title`, `provisional`, sem a origem), `done` (o recorte acima) e `error` (`code`, `message`). O detalhe dos passos de verificação é texto fixo: nunca o nome da classe de um erro (ex.: `explicação omitida: serviço de IA indisponível`). Com o `X-Evals-Token`, os eventos saem completos.
 
 **Tokens só saem depois da verificação.** Mostrar texto que ainda pode ser reprovado contraria a prioridade de confiança. O custo é um tempo até o primeiro token próximo do tempo total; os eventos `status` dão retorno ao usuário enquanto isso.
+
+**Fatos primeiro (#198).** Os fatos ficam prontos em milissegundos, e a explicação leva segundos. Quando ela ainda vai ser gerada, os fatos já verificados saem antes:
+
+`citations` → `verification` → `facts` → `status` (`gerando`) → `token` → `done`
+
+Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
+
+- As últimas afirmações do `done` são as do `facts`, iguais em tudo. As da explicação, no máximo 4 (`MAX_AFIRMACOES`), ficam acima.
+- As tabelas e as citações são as mesmas, então a numeração das fontes não muda.
+- `facts` sai no máximo uma vez por tentativa, isto é, por stream. O turno interrompido e reenviado é outra tentativa e traz outro `facts`: a interface troca o que tinha da anterior, porque o grafo pode ter mudado.
+- O `done` nunca é abstenção. A guarda contra CPF roda antes do primeiro evento com conteúdo.
+- Falha da explicação, do provedor ou nossa, termina em `done` só com os fatos. Um `error` ainda pode vir, mas por causa de fora dela: a resposta não foi gravada ou o tempo total acabou.
+- A confiança pode cair no `done`, porque a da explicação é menor que a dos fatos. A verificação ganha os passos do juiz.
+
+Os `token` continuam no fim, com o texto final: somados, dão o `answer`. `latency_ms.fatos` mede o tempo até os fatos.
 
 O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o arquivo com um stub determinístico em #6, e o #13 entrega a implementação real.
 
@@ -87,7 +103,7 @@ O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o a
 
 A pergunta chega ao agente já sanitizada. Na entrada do `/v1/chat` (#6), antes de histórico, cache, chamadas de modelo, auditoria e eventos SSE, a camada de segurança (#7) troca todo CPF (formatado, ou 11 dígitos com dígito verificador válido) pelo pseudônimo HMAC. Assim, "documentos do CPF ..." continua respondível, porque o Grafo 2 guarda `PessoaFisica.id_pseudonimo`, e o CPF em claro nunca chega ao gateway, ao Redis ou ao Postgres.
 
-O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na pergunta, conta também o CPF no formato completo com o dígito errado, que não vira pseudônimo e iria em claro ao modelo. Na saída, a camada 1 reprova qualquer CPF em claro, mesmo com o dígito errado (seção 6).
+O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na pergunta, conta também o CPF no formato completo com o dígito errado, que não vira pseudônimo e iria em claro ao modelo. Na saída, a camada 1 reprova qualquer CPF em claro, mesmo com o dígito errado (seção 6). A abstenção passa pela mesma guarda, porque a trilha dela diz qual ref falhou, e a ref leva o id do nó: com CPF em qualquer campo, saem só o motivo (`entrada_com_pii`) e a mensagem, sem a trilha.
 
 ### 3. Referências citáveis e status
 
@@ -165,7 +181,7 @@ O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRON
 6. **Juiz de pertinência** (modelo rápido, outra chamada): vê só a pergunta e a citação pronta, diz de que caso é a regra e se é o perguntado. Sem parecer, ou com pareceres contraditórios, a citação é descartada.
 7. **Proposto nunca embasa, por construção.** Aprovados e propostos são lidos em chamadas separadas e paralelas. O proposto não disputa lugar com o aprovado, e a citação dele sai sinalizada.
 8. **Camada 1:** o modelo leva segundos para ler, e o escritório pode mudar o grafo nesse meio-tempo. Por isso a consulta da busca roda de novo para os dispositivos citados, com a vigência e todos os elos do item 2, e `citacao_literal` compara o texto, o rótulo, a fonte e o status efetivo. Diferença em qualquer um deles reprova. O status efetivo é o do pior elo: se um elo passa de aprovado a proposto, a citação cai; se ela já era proposta e outro elo também fica proposto, continua sinalizada. Só passam linha em branco e espaço a mais dentro da linha. É a última leitura antes da resposta (6 ms no p50).
-9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir.
+9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir. Para o disjuntor, só a rota que termina é sucesso do provedor, e só um erro dele é falha. Se ela para por outro motivo (defeito nosso, grafo ou prazo), a sequência de falhas fica como estava.
 10. **A mesma pergunta sobre os mesmos textos tem a mesma escolha (#284).** A seleção e o juiz rodam com `temperature: 0`, e as duas saídas ficam no cache do gateway. A chave é o que o modelo leu: se muda a pergunta, um texto, um título ou a ordem, ele lê de novo. A busca, o status e a releitura do item 8 são sempre os do grafo de agora. Se duas perguntas iguais chegam juntas, as duas leem, e vale a leitura que terminou primeiro: a outra responde com ela.
     - **O que fica no cache do gateway:** letras e vereditos. O que o juiz escreve sobre o texto (`caso_da_regra`) não é gravado, porque o manual interno é confidencial. A pergunta, os textos e os ids deles só entram em hash, no nome da chave, e o CPF já chega como pseudônimo. Isso vale para o cache do gateway: a memória da conversa, no mesmo Redis, guarda a resposta com o texto citado (seção 7).
     - **Prazo:** 7 dias (`ROTA_VETORIAL_CACHE_TTL_S`), como a explicação guardada (seção 7). As outras chamadas ao modelo seguem com o prazo geral do gateway (`LLM_CACHE_TTL_S`, 30 dias).
@@ -314,6 +330,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **Muitos fatos (mais de 5):** a prosa explica o conjunto (o total, quando um fato o traz, o agrupamento e alguns destaques), em até 4 frases, nunca item por item.
 - **Orçamento de saída** proporcional aos fatos (400 + 25 por fato, teto de 900), com a geração sem raciocínio (`reasoning_effort = none`). O raciocínio consumia o limite e cortava o JSON.
 - **JSON cortado** (`LLMTruncatedError`, um `LLMSchemaError`) é omissão NÃO passageira. A decisão de não explicar fica guardada (seção 7), e a espera não se repete. O corte não conta para o disjuntor, porque o provedor está no ar.
+- **Defeito nosso** no meio da explicação (`falha_interna`) é omissão passageira. Para o disjuntor, não é falha nem sucesso: a sequência de falhas do provedor fica como estava, e a sonda passa para a próxima pergunta.
 
 **Explicação v4: o texto que o modelo lê (#209).** Na v3, as respostas de pendência e de ranking saíam quase sempre só com os fatos: 26 de 84 tinham prosa (development, 6 repetições por pergunta). A conferência estava certa. O que atrapalhava era o texto dos fatos: o modelo escrevia a frase natural ("3 jurisdições"), e o fato dizia outra coisa ("jurisdições igual a 3"). Na v4, as 84 têm prosa, com 0 números divergentes. O que mudou:
 
@@ -343,7 +360,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **Cache da explicação (Redis, #277):** a ferramenta consulta o grafo em toda pergunta, e só a prosa do modelo, já verificada, é reaproveitada. A chave é o hash do que a produziu: a pergunta autônoma (só a caixa, os espaços a mais e a pontuação no fim não contam), os fatos inteiros (texto, citações, confiança e sinalizações), o modelo, o limiar, as versões do agente e dos prompts e o commit do build. Se um fato muda, a chave é outra, e o modelo escreve de novo. Se ele volta ao que era, a prosa também volta.
     - **Nenhuma escrita precisa avisar o cache:** nem a decisão do escritório no Grafo 1, nem a correção de uma classificação no Grafo 2, nem a carga. A escrita num dossiê não toca a prosa de outro. Um teste de integração tem uma linha por ferramenta, com uma escrita que muda a resposta dela, e a ferramenta nova fora da tabela falha no CI.
     - **O que é guardado:** as frases que passaram, a trilha delas e os componentes do score, por 7 dias (`AGENT_CACHE_TTL_S`). A decisão de não explicar (frase reprovada, JSON cortado, modelo que se absteve) também. O que faltou por causa passageira (provedor fora do ar, pouco tempo), não: a próxima pergunta tenta de novo. Abstenção não guarda nada.
-    - **Acerto:** o bloco `cache` do `done` traz `hit = true` e o `request_id` de quem gerou a prosa. Os fatos, as citações e as consultas são os desta requisição, e o custo é zero. Com o disjuntor aberto, a prosa guardada ainda serve.
+    - **Acerto:** o bloco `cache` do resultado completo traz `hit = true` e o `request_id` de quem gerou a prosa ou decidiu omiti-la. Reaproveitar a decisão de não explicar também conta como acerto. O perfil público não leva esse bloco. Os fatos, as citações e as consultas são os desta requisição, e o custo é zero. Com o disjuntor aberto, a prosa guardada ainda serve.
     - **Redis lento ou fora do ar** vale como cache vazio. Nesta hora os fatos já estão verificados, e a leitura espera no máximo 0,3 s.
     - **O preço:** um acerto passa a custar a consulta ao grafo: 34 ms no p50 e 61 ms no p95, medidos em development no roteiro da demo, contra 2 a 4 s de uma resposta com geração. E a decisão gravada enquanto o modelo escreve só aparece na pergunta seguinte.
 - **Por que não a versão da carga nem uma versão por dossiê (#277).** Antes, a resposta inteira ficava guardada com a `versao_carga` na chave. A versão não vê a decisão gravada direto no grafo nem as escritas da API, e a resposta saía velha por até 7 dias. Uma versão por dossiê exigiria que cada escrita avisasse, e a que esquecesse deixaria a resposta velha. Também não veria o status que vai e volta entre a leitura da versão e a gravação (#200).

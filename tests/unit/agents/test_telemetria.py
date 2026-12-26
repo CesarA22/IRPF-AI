@@ -233,8 +233,8 @@ def test_turno_sem_registro_de_chamadas_sai_none_e_nao_zero() -> None:
 async def test_agente_sempre_registra_as_chamadas(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Abstenção antes do LLM registra que não houve chamada. Abstenção depois de uma chamada
-    paga (a última guarda contra CPF) não perde o custo dela."""
+    """Abstenção antes do LLM registra que não houve chamada. Explicação descartada depois de
+    paga (a guarda contra CPF) não perde o custo dela."""
     sem_llm = resultado(await rodar(_agente(settings, FakeLLMGateway({})),
                                     requisicao("Qual a cor do céu?")))  # fmt: skip
     assert sem_llm.abstained
@@ -243,9 +243,9 @@ async def test_agente_sempre_registra_as_chamadas(
     fake = FakeLLMGateway(
         {"agente.explicacao": ExplicacaoGerada(afirmacoes=[], abstencao="não dá")}
     )
-    guardas = iter([False, False, True])  # os fatos, a prosa e a última, antes de emitir
+    guardas = iter([False, False, True])  # os fatos, a trilha deles e a explicação
     monkeypatch.setattr(agent, "_tem_cpf", lambda *_: next(guardas))
     pago = resultado(await rodar(_agente(settings, fake), requisicao()))
-    assert pago.abstention_reason == "entrada_com_pii"
+    assert telemetria.telemetria_do_turno(pago).prosa.omitida == "descartada_pii"
     assert [c.prompt_id for c in pago.usage_calls or []] == ["agente.explicacao"]
     assert pago.usage.calls == 1
