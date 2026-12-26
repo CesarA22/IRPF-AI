@@ -172,6 +172,7 @@ def comandos_merge(
     chaves: Mapping[str, str] | None = None,
     externos: Iterable[Ponta] = (),
     dono: str | None = None,
+    preservar_decisao: bool = False,
 ) -> list[Comando]:
     """``MERGE`` de nós (por label) e de relações (por tipo e labels das pontas).
 
@@ -187,19 +188,33 @@ def comandos_merge(
     ``substituir`` a apagaria). Com ela, a relação é casada por (pontas, tipo,
     dono) e NÃO é criada se já houver a mesma relação de outra carga entre as mesmas pontas
     (ex.: um ``TRATA_DE`` curado): o vínculo alheio prevalece e nunca é sobrescrito.
+    ``preservar_decisao``: o ``status`` é de quem decide no grafo. A carga guarda o que declarou
+    em ``status_declarado`` e só muda o ``status`` quando passa a declarar outro.
     """
     externos = list(externos)
     validar(nos, rels, chaves, externos)
     atribuir = "=" if substituir else "+="
     comandos: list[Comando] = []
+
+    def status(x: str) -> tuple[str, str]:
+        """O ``WITH`` que lê o status de antes do ``SET``, e o que o ``SET`` grava no fim."""
+        if not preservar_decisao:
+            return "", ""
+        return (
+            f"WITH {x}, l, CASE WHEN {x}.status_declarado = l.props.status THEN {x}.status "
+            "ELSE l.props.status END AS status ",
+            f", {x}.status = status, {x}.status_declarado = l.props.status",
+        )
+
     por_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for n in nos:
         por_label[n.label].append({"chave": n.chave, "props": {**n.props, **extras}})
+    antes, depois = status("n")
     for label, linhas in sorted(por_label.items()):
         grafo = CHAVES[label][0]
         cypher = (
-            f"UNWIND $linhas AS l MERGE (n:{label} {{{_chave(label, chaves)}: l.chave}}) "
-            f"SET n {atribuir} l.props, n:{grafo}, n.versao_carga = $versao_carga"
+            f"UNWIND $linhas AS l MERGE (n:{label} {{{_chave(label, chaves)}: l.chave}}) {antes}"
+            f"SET n {atribuir} l.props, n:{grafo}, n.versao_carga = $versao_carga{depois}"
         )
         comandos += [Comando(cypher, {"linhas": lote}, CAMPOS_DATA) for lote in _lotes(linhas)]
 
@@ -207,6 +222,7 @@ def comandos_merge(
     for r in rels:
         linha = {"de": r.de[1], "para": r.para[1], "props": dict(r.props)}
         por_tipo[(r.tipo, r.de[0], r.para[0])].append(linha)
+    antes, depois = status("r")
     for (tipo, ld, lp), linhas in sorted(por_tipo.items()):
         pontas = (
             f"UNWIND $linhas AS l "
@@ -215,14 +231,15 @@ def comandos_merge(
         )
         if dono is None:
             cypher = pontas + (
-                f"MERGE (a)-[r:{tipo}]->(b) SET r {atribuir} l.props, r.versao_carga = $versao_carga"
+                f"MERGE (a)-[r:{tipo}]->(b) {antes}"
+                f"SET r {atribuir} l.props, r.versao_carga = $versao_carga{depois}"
             )
             params: dict[str, Any] = {}
         else:
             cypher = pontas + (
                 f"WHERE NOT EXISTS {{ (a)-[x:{tipo}]->(b) WHERE coalesce(x.carga, '') <> $dono }} "
-                f"MERGE (a)-[r:{tipo} {{carga: $dono}}]->(b) "
-                f"SET r {atribuir} l.props, r.carga = $dono, r.versao_carga = $versao_carga"
+                f"MERGE (a)-[r:{tipo} {{carga: $dono}}]->(b) {antes}"
+                f"SET r {atribuir} l.props, r.carga = $dono, r.versao_carga = $versao_carga{depois}"
             )
             params = {"dono": dono}
         comandos += [Comando(cypher, {"linhas": lote, **params}) for lote in _lotes(linhas)]
