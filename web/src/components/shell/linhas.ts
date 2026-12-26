@@ -21,10 +21,20 @@ export function focarNaLista(conversaId: string | null, controle: "a" | "button"
   (linha?.querySelector<HTMLElement>(controle) ?? lista).focus();
 }
 
-/** O que entra na lista cresce do zero, e o navegador só rolou até onde estava quem recebeu o foco ali. */
+/**
+ * O que entra na lista cresce do zero, e o navegador só rolou até onde estava quem recebeu o foco ali. A lista
+ * rola o mínimo para ele aparecer inteiro onde vai ficar, e não onde está agora: o grupo dele pode ainda estar
+ * deslizando, e o deslize não muda o `offsetTop`.
+ */
 export function mostrarOFoco(quemCresceu: HTMLElement | null): void {
   const ativo = document.activeElement;
-  if (quemCresceu?.contains(ativo)) ativo?.scrollIntoView({ block: "nearest" });
+  if (!(ativo instanceof HTMLElement) || !quemCresceu?.contains(ativo)) return;
+  const lista = ativo.closest<HTMLElement>("[data-lista]")!;
+  let acima = -lista.scrollTop;
+  for (let no: Element | null = ativo; no instanceof HTMLElement && no !== lista; no = no.offsetParent)
+    acima += no.offsetTop;
+  const abaixo = acima + ativo.offsetHeight - lista.clientHeight;
+  lista.scrollTop += Math.min(acima, Math.max(abaixo, 0));
 }
 
 /** Cada largura tem o seu botão, e o da outra não recebe o foco. */

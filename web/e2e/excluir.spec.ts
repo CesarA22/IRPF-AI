@@ -30,6 +30,18 @@ const confirmar = (page: Page) => dialogo(page).getByRole("button", { name: "Exc
 const voltar = (page: Page) => dialogo(page).getByRole("button", { name: "Voltar" });
 const DA_CONVERSA = `**/api/v1/conversas/${ID_DEMO}`;
 
+/** O link está inteiro à vista com a lista parada. No caminho, ele pode passar por ali e ir embora. */
+async function acabaAVista(page: Page, link: Locator) {
+  const emMovimento = () =>
+    lista(page).evaluate((no) =>
+      [...no.querySelectorAll<HTMLElement>("section, li")]
+        .map(({ style }) => `${style.height} ${style.transform}`)
+        .filter((estilo) => /\d/.test(estilo)),
+    );
+  await expect.poll(emMovimento).toEqual([]);
+  await expect(link).toBeInViewport({ ratio: 1 });
+}
+
 async function pedirParaExcluir(page: Page, nome = NOME) {
   await linkDe(page, nome).hover();
   await lista(page)
@@ -802,14 +814,38 @@ test.describe("no celular", () => {
       await expect(desfazerDa(page, QUARTA)).toBeInViewport({ ratio: 1 });
       await desfazerDa(page, QUARTA).tap();
       await expect(linkDe(page, QUARTA)).toBeFocused();
-      await expect(linkDe(page, QUARTA)).toBeInViewport({ ratio: 1 });
+      await acabaAVista(page, linkDe(page, QUARTA));
       await arrastar(page, -600);
       await expect(desfazerDa(page, NOME)).toBeInViewport({ ratio: 1 });
       await desfazerDa(page, NOME).tap();
       // Esta volta com o grupo dela, que tinha ficado sem nenhuma.
       await expect(linkDe(page)).toBeFocused();
-      await expect(linkDe(page)).toBeInViewport({ ratio: 1 });
+      await acabaAVista(page, linkDe(page));
     });
+
+    for (const ponta of ["começo", "fim"] as const) {
+      test(`com os quadros lentos e a lista no ${ponta}, a linha que volta cresce antes de o grupo parar, e termina inteira à vista`, async ({
+        page,
+      }) => {
+        await semPrazoNosAvisos(page);
+        await deitar(page);
+        await entrar(page);
+        await page.getByRole("button", { name: "Abrir menu" }).tap();
+        for (const nome of [NOME, QUARTA]) await excluirPeloToque(page, nome);
+        await lista(page).evaluate((no, ponta) => {
+          no.scrollTop = ponta === "fim" ? no.scrollHeight : 0;
+          const gastar = () => {
+            const ate = performance.now() + 160;
+            while (performance.now() < ate);
+            requestAnimationFrame(gastar);
+          };
+          gastar();
+        }, ponta);
+        await desfazerDa(page, QUARTA).tap();
+        await expect(linkDe(page, QUARTA)).toBeFocused();
+        await acabaAVista(page, linkDe(page, QUARTA));
+      });
+    }
 
     test("sobra à vista só o lugar de quem voltou: aparece o aviso mais perto, e não debaixo do segundo toque", async ({
       page,

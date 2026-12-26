@@ -319,6 +319,10 @@ e2e/                   Playwright: fluxos e capturas
       dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista.
       Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
+    - **Quem volta com o foco termina inteiro à vista** (`mostrarOFoco`, em `linhas.ts`). A linha cresce do
+      zero, e no fim a lista rola até onde o link dela vai ficar, e não até onde ele está: o grupo pode ainda
+      estar deslizando, e com ele parado o link passaria da borda. A conta usa `offsetTop`, que o deslize
+      não muda.
     - **Cada conversa que sai tem o seu aviso**, com o nome dela. O que acontece com uma não mexe no aviso
       das outras, nem em quem está nele. Com a pessoa em um deles, nenhum some.
     - **Nenhum aviso muda de lugar enquanto está na tela** (`lugaresDe`, em `aviso-de-saida.tsx`). Se os de
