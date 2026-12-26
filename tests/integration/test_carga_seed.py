@@ -19,6 +19,7 @@ from irpf_ai.pipelines.carga import No, Rel, comandos_merge, plano
 from irpf_ai.pipelines.carga_remota import executar
 from irpf_ai.pipelines.seed import DIR_PADRAO, Seed, carregar_seed, plano_seed
 from tests.integration.conftest import Neo4jConn
+from tests.integration.test_classificacao_grafo import _em_paralelo
 
 pytestmark = pytest.mark.integration
 
@@ -35,8 +36,10 @@ def driver(exclusivo: Neo4jConn) -> Iterator[Driver]:
         yield d
 
 
-def _carregar(conn: Neo4jConn, seed: Seed) -> Any:
+def _carregar(conn: Neo4jConn, seed: Seed, so: str = "") -> Any:
+    """``so``: apenas os comandos com este trecho."""
     plano = plano_seed(seed, "development")
+    plano["comandos"] = [c for c in plano["comandos"] if so in c["cypher"]]
     return executar(
         copy.deepcopy(plano),
         uri=conn.uri,
@@ -191,6 +194,29 @@ def test_a_recarga_preserva_as_decisoes_do_consultor(driver: Driver, exclusivo: 
         contadores = _carregar(exclusivo, versao)["contadores"]
         assert (contadores["nodes_created"], contadores["relationships_created"]) == (0, 0)
         assert _status(driver) == esperado
+
+
+@pytest.mark.parametrize(
+    ("ref", "alvo", "so"),
+    [
+        ("TipoDocumento:TD-ESCRITURA", "(x:TipoDocumento {codigo: 'TD-ESCRITURA'})", ""),
+        (
+            "V02 CONFRONTA TD-IPTU",
+            "(:Verificacao {codigo: 'V02'})-[x:CONFRONTA]->(:TipoDocumento {codigo: 'TD-IPTU'})",
+            "[r:CONFRONTA]",
+        ),
+    ],
+)
+def test_a_decisao_tomada_durante_a_recarga_nao_se_perde(
+    driver: Driver, exclusivo: Neo4jConn, ref: str, alvo: str, so: str
+) -> None:
+    """A recarga espera a decisão em andamento e só depois lê o status (Coruja, #256)."""
+    seed = carregar_seed(DIR_PADRAO)
+    _carregar(exclusivo, seed)
+    esperado = _status(driver) | {ref: "rejeitado"}
+    decisao = (f"MATCH {alvo} SET x.status = 'rejeitado'", dict[str, Any]())
+    _em_paralelo(driver, decisao, lambda: _carregar(exclusivo, seed, so))
+    assert _status(driver) == esperado
 
 
 def test_a_primeira_carga_com_status_declarado_nao_muda_nenhum(

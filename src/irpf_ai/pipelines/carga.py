@@ -197,10 +197,12 @@ def comandos_merge(
     comandos: list[Comando] = []
 
     def status(x: str) -> tuple[str, str]:
-        """O ``WITH`` que lê o status de antes do ``SET``, e o que o ``SET`` grava no fim."""
+        """O que lê o status antes do ``SET`` da carga, e o que esse ``SET`` grava no fim. A primeira
+        escrita pega a trava: a leitura espera a decisão que alguém esteja gravando."""
         if not preservar_decisao:
             return "", ""
         return (
+            f"SET {x}.versao_carga = $versao_carga "
             f"WITH {x}, l, CASE WHEN {x}.status_declarado = l.props.status THEN {x}.status "
             "ELSE l.props.status END AS status ",
             f", {x}.status = status, {x}.status_declarado = l.props.status",
