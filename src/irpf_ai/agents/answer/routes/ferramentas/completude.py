@@ -8,6 +8,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     MAX_REFS,
     REFS_TRUNCADAS,
     Params,
+    ano_lido,
     dicts,
     inteiro,
     pares,
@@ -16,6 +17,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     valor_citado,
 )
 from irpf_ai.agents.answer.routes.tools import (
+    DossieLido,
     Fato,
     Ferramenta,
     ResultadoFerramenta,
@@ -77,11 +79,13 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
     )
     parametros = ParamsDossie
     gera_apontamento = True
+    ano = "dossie"
 
     async def executar(self, consultas: Consultas, params: ParamsDossie) -> ResultadoFerramenta:
         brutas, ms = await consultas.ler(CYPHER_SEM_DOCUMENTO, params.model_dump())
         dossie = txt(brutas[0]["dossie"]) if brutas else params.dossie
         entidade_d = f"Dossie:{dossie}"
+        lido = DossieLido(id=dossie, ano=ano_lido(brutas[0]["ano_calendario"])) if brutas else None
         linhas: list[dict[str, JsonValue]] = []
         refs: list[list[str]] = []
         derivacao = "uma linha por pendência (item e grupo), a partir de `pendencias`"
@@ -91,7 +95,8 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
             pendencias = dicts(b["pendencias"])
             pendencias.sort(key=lambda p: (txt(p.get("item_id")), txt(p.get("grupo"))))
             for p in pendencias:
-                linhas.append({"dossie": b["dossie"], "n_itens": len(itens), **p})
+                linhas.append({"dossie": b["dossie"], "ano_calendario": b["ano_calendario"],
+                               "n_itens": len(itens), **p})  # fmt: skip
                 refs.append(
                     [entidade_d, f"ItemPatrimonial:{p['item_id']}", f"TipoItem:{p['tipo_codigo']}",
                      *(f"TipoDocumento:{a[0]}" for a in pares(p["aceitos"]))]
@@ -104,6 +109,7 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
                 linhas.append(
                     {
                         "dossie": b["dossie"],
+                        "ano_calendario": b["ano_calendario"],
                         "n_itens": len(itens),
                         "itens": list(itens[:MAX_REFS]),
                         "refs_truncadas": truncado,
@@ -131,7 +137,7 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
                 ],
                 sinalizacoes=[REFS_TRUNCADAS] if truncado else [],
             )
-            return self.resultado([consulta], [fato])
+            return self.resultado([consulta], [fato], dossie=lido)
         fatos: list[Fato] = []
         tabela = Tabela(
             titulo=f"Itens sem documento no dossiê {dossie}",
@@ -160,4 +166,4 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
                 [txt(p["item"]), txt(p["tipo"]), txt(p["grupo"]), lista_pt(aceitos)]
             )
             tabela.citacoes_por_linha.append([c, *refs_linha])
-        return self.resultado([consulta], fatos, [tabela])
+        return self.resultado([consulta], fatos, [tabela], dossie=lido)

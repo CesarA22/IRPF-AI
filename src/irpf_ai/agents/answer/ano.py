@@ -3,14 +3,30 @@
 Ano-calendário é o ano dos fatos. Exercício é o da entrega da declaração, sempre o seguinte. A conta
 é regra fixa, feita aqui, e nunca pelo modelo.
 
+A ordem é: o ano escrito na pergunta; o do dossiê citado nela; o do último dossiê de que a pessoa
+falou na conversa; o da configuração (`ANO_CALENDARIO_PADRAO`). Sem nenhum, o agente pede o ano.
+
 A leitura é por lista POSITIVA: o ano só conta logo depois de uma palavra que diz de que ano se
 trata. Em "comprei em 2019", 2019 é a data do caso, e não o ano da regra.
 """
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from irpf_ai.agents.answer.routes.tools import normalizar
+from irpf_ai.agents.answer.context import Consulta, Consultas
+from irpf_ai.agents.answer.router import dossies_citados
+from irpf_ai.agents.answer.routes.ferramentas.comum import ano_lido, valor_citado
+from irpf_ai.agents.answer.routes.tools import (
+    DossieLido,
+    Fato,
+    Ferramenta,
+    ResultadoFerramenta,
+    lista_pt,
+    normalizar,
+)
+from irpf_ai.agents.contract import AnswerRequest, Turn
 
 # No texto normalizado: sem acento, em minúsculas e com espaço no lugar dos sinais. A meia-risca do
 # Word some sem deixar espaço ("anocalendario"), daí o espaço opcional.
@@ -79,3 +95,131 @@ def _do_exercicio(lista: str) -> set[int]:
     if _PAR.fullmatch(lista) and max(anos) - min(anos) == 1:
         return {min(anos)}
     return {ano - 1 for ano in anos}
+
+
+# ---------------------------------------------------------------------- o ano da resposta
+
+CYPHER_ANO_DO_DOSSIE = """
+MATCH (d:Dossie:Contribuinte)
+WHERE d.id IN [$dossie, 'SINT-' + $dossie]
+RETURN d.id AS dossie, d.ano_calendario AS ano_calendario
+ORDER BY CASE WHEN d.id = $dossie THEN 0 ELSE 1 END LIMIT 1
+"""
+
+
+class AnoIndefinidoError(ValueError):
+    """Falta o ano-calendário, ou há mais de um possível. A mensagem é segura para quem pergunta."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Leitura:
+    """O dossiê lido só para saber o ano. É registrada depois da consulta da ferramenta, que continua
+    a primeira da resposta: é ela que a telemetria e os evals leem."""
+
+    codigo: str
+    dossie: DossieLido | None
+    ms: float
+
+    def registrar(self, consultas: Consultas) -> Consulta:
+        d = self.dossie
+        return consultas.registrar(
+            rota="ferramenta", ferramenta="ano_do_dossie", cypher=CYPHER_ANO_DO_DOSSIE,
+            params={"dossie": self.codigo},
+            linhas=[{"dossie": d.id, "ano_calendario": d.ano}] if d else [],
+            refs_por_linha=[[f"Dossie:{d.id}"]] if d else [], latency_ms=self.ms,
+        )  # fmt: skip
+
+
+def _mais_de_um(o_que: str, quais: Sequence[str]) -> str:
+    return f"a pergunta cita mais de um {o_que} ({lista_pt(quais)}); pergunte sobre um de cada vez"
+
+
+async def rodar(
+    ferramenta: Ferramenta[Any],
+    consultas: Consultas,
+    params: Mapping[str, object],
+    request: AnswerRequest,
+    *,
+    padrao: int | None,
+) -> tuple[ResultadoFerramenta, str | None]:
+    """A ferramenta no ano-calendário certo, e a frase que diz qual foi (None: ela não usa o ano).
+
+    Quando há resposta, a frase é também o último fato, com a citação de onde o ano saiu."""
+    if ferramenta.ano is None:
+        return await ferramenta.rodar(consultas, params), None
+    pedido = ler(request.question, soltos=ferramenta.ano == "filtro")
+    if len(pedido.anos) > 1:
+        raise AnoIndefinidoError(_mais_de_um("ano-calendário", [str(a) for a in pedido.anos]))
+    if ferramenta.ano == "filtro":
+        usado, leitura = await _escolher(consultas, request, pedido, padrao)
+        resultado = await ferramenta.rodar(consultas, {**params, "ano": usado.ano})
+        fonte = resultado.consultas[0].ref
+        if leitura is not None:
+            lida = leitura.registrar(consultas).ref
+            fonte = lida if usado.dossie else fonte
+    else:
+        resultado = await ferramenta.rodar(consultas, params)
+        if resultado.dossie is None:  # ele não existe, e a resposta já diz isso
+            return resultado, None
+        usado, fonte = _do_dossie(resultado.dossie, pedido), resultado.consultas[0].ref
+    frase = usado.frase(exercicio=pedido.exercicio)
+    if resultado.vazio:
+        return resultado, frase
+    fatos = [*resultado.fatos, _fato(frase, usado, fonte, exercicio=pedido.exercicio)]
+    return resultado.model_copy(update={"fatos": fatos}), frase
+
+
+async def _escolher(
+    consultas: Consultas, request: AnswerRequest, pedido: AnoPedido, padrao: int | None
+) -> tuple[AnoUsado, _Leitura | None]:
+    citados = dossies_citados(request.question)
+    if len(distintos := sorted({c.removeprefix("SINT-") for c in citados})) > 1:
+        raise AnoIndefinidoError(_mais_de_um("dossiê", distintos))
+    citado = citados[0] if citados else None
+    if citado is None and pedido.anos:
+        return AnoUsado(pedido.anos[0]), None
+    leitura: _Leitura | None = None
+    if codigo := citado or _da_conversa(request.history):
+        linhas, ms = await consultas.ler(CYPHER_ANO_DO_DOSSIE, {"dossie": codigo})
+        lido = [DossieLido(id=str(x["dossie"]), ano=ano_lido(x["ano_calendario"])) for x in linhas]
+        leitura = _Leitura(codigo, lido[0] if lido else None, ms)
+        try:
+            if leitura.dossie is not None:
+                return _do_dossie(leitura.dossie, pedido), leitura
+            if citado is not None:
+                msg = f"o dossiê {citado} não está no Grafo 2"
+                raise AnoIndefinidoError(msg)
+        except AnoIndefinidoError:
+            leitura.registrar(consultas)  # o que impediu a resposta fica na auditoria
+            raise
+    if padrao is None:
+        msg = "diga na pergunta qual é o ano-calendário"
+        raise AnoIndefinidoError(msg)
+    return AnoUsado(padrao, assumido=True), leitura
+
+
+def _da_conversa(historico: Sequence[Turn]) -> str | None:
+    """O último dossiê de que a PESSOA falou. O que só a resposta citou não é o assunto dela."""
+    ditos = (dossies_citados(t.content) for t in reversed(historico) if t.role == "user")
+    return next((d[-1] for d in ditos if d), None)
+
+
+def _do_dossie(dossie: DossieLido, pedido: AnoPedido) -> AnoUsado:
+    if dossie.ano is None:
+        msg = f"o dossiê {dossie.id} não traz o ano-calendário"
+        raise AnoIndefinidoError(msg)
+    if pedido.anos and pedido.anos[0] != dossie.ano:
+        dele, da_pergunta = (
+            por_extenso(a, exercicio=pedido.exercicio) for a in (dossie.ano, pedido.anos[0])
+        )
+        msg = f"o dossiê {dossie.id} é do {dele}, e a pergunta é sobre o {da_pergunta}"
+        raise AnoIndefinidoError(msg)
+    return AnoUsado(dossie.ano, dossie=dossie.id)
+
+
+def _fato(frase: str, usado: AnoUsado, fonte: str, *, exercicio: bool) -> Fato:
+    citacoes = [fonte, *([f"Dossie:{usado.dossie}"] if usado.dossie else [])]
+    campo = "ano_calendario" if usado.dossie else "ano"
+    ditos = {campo: usado.ano} | ({f"{campo} + 1": usado.ano + 1} if exercicio else {})
+    valores = [valor_citado(fonte, None, c, str(a), "ano", citacoes[-1]) for c, a in ditos.items()]
+    return Fato(texto=frase, citacoes=citacoes, valores=valores)

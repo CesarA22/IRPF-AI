@@ -62,6 +62,11 @@ class Tabela(_Modelo):
     citacoes_por_linha: list[list[str]] = Field(default_factory=list)
 
 
+class DossieLido(_Modelo):
+    id: str
+    ano: int | None  # o ano-calendário dele; None: o nó não o traz
+
+
 class ResultadoFerramenta(_Modelo):
     ferramenta: str
     gera_apontamento: bool
@@ -70,6 +75,7 @@ class ResultadoFerramenta(_Modelo):
     tabelas: list[Tabela] = Field(default_factory=list)
     # Por que não há fatos (ex.: termo sem tipo correspondente). O agente se abstém com isso.
     vazio_motivo: str | None = None
+    dossie: DossieLido | None = None  # o dossiê de que a resposta trata
 
     @property
     def vazio(self) -> bool:
@@ -85,6 +91,9 @@ class Ferramenta[P: BaseModel](ABC):
     descricao: str
     parametros: type[P]
     gera_apontamento: bool = False
+    # Como ela usa o ano-calendário (`agents/answer/ano.py`): recebe-o no parâmetro `ano` e filtra
+    # por ele, ou usa o do dossiê que leu. None: não usa.
+    ano: Literal["filtro", "dossie"] | None = None
 
     async def rodar(self, consultas: Consultas, bruto: Mapping[str, Any]) -> ResultadoFerramenta:
         try:
@@ -110,6 +119,7 @@ class Ferramenta[P: BaseModel](ABC):
         fatos: Sequence[Fato] = (),
         tabelas: Sequence[Tabela] = (),
         vazio_motivo: str | None = None,
+        dossie: DossieLido | None = None,
     ) -> ResultadoFerramenta:
         return ResultadoFerramenta(
             ferramenta=self.nome,
@@ -118,6 +128,7 @@ class Ferramenta[P: BaseModel](ABC):
             fatos=list(fatos),
             tabelas=list(tabelas),
             vazio_motivo=None if fatos else (vazio_motivo or "a consulta não encontrou registros"),
+            dossie=dossie,
         )
 
 

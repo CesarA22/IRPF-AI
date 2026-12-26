@@ -136,6 +136,9 @@ class Settings(BaseSettings):
     rota_vetorial: Literal["on", "off"] = "on"
     # Prazo da escolha de textos guardada no cache do gateway (#284): o mesmo da explicação.
     rota_vetorial_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
+    # Ano-calendário de quem não diz o ano e não está falando de um dossiê (#291). Sem padrão no
+    # código: vazia, a app sobe, e o agente pede o ano na pergunta.
+    ano_calendario_padrao: int | None = Field(default=None, ge=1900, le=2100)
     # Título da conversa pelo LLM (#60/#100), decisão separada da explicação: `off` deixa o
     # título só na regra determinística (termos de assunto).
     titulo_llm: Literal["on", "off"] = "on"

@@ -340,7 +340,7 @@ class ListarVerificacoes(Ferramenta[ParamsVerificacoes]):
 
 class ParamsBase(Params):
     codigo: str = Field(min_length=1, max_length=10)
-    ano: int = Field(default=2026, ge=2000, le=2100)
+    ano: int  # ano-calendário; quem chama decide (`ano.py`)
 
     @field_validator("codigo")
     @classmethod
@@ -357,7 +357,7 @@ CYPHER_BASE = """
 MATCH (v:Verificacao:Normativo {codigo: $codigo})
 WHERE coalesce(v.status, 'proposto') <> 'rejeitado'
 RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
-  coalesce(v.status, 'proposto') AS status,
+  coalesce(v.status, 'proposto') AS status, v.ano_inicio AS ano_inicio, v.ano_fim AS ano_fim,
   COLLECT {
     MATCH (v)<-[r:FUNDAMENTA]-(f:Normativo)
     WHERE (f:Dispositivo OR f:Interpretacao)
@@ -379,6 +379,17 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
 """
 
 
+def _fora_da_vigencia(params: ParamsBase, inicio: JsonValue, fim: JsonValue) -> str | None:
+    """Por que a própria verificação não vale no ano, se não vale. É a leitura do Verificador."""
+    if isinstance(inicio, int) and params.ano < inicio:
+        return f"a {params.codigo} só vale a partir do ano-calendário {inicio}"
+    if isinstance(fim, int) and params.ano > fim:  # 0: retirado, fora de qualquer ano (ADR 0005)
+        return f"a {params.codigo} " + (
+            f"só valeu até o ano-calendário {fim}" if fim else "não vale mais"
+        )
+    return None
+
+
 class BaseDaVerificacao(Ferramenta[ParamsBase]):
     nome = "base_da_verificacao"
     descricao = (
@@ -386,6 +397,7 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
         "escritório que a fundamentam no ano-calendário. Parâmetros: codigo (ex.: V03), ano."
     )
     parametros = ParamsBase
+    ano = "filtro"
 
     async def executar(self, consultas: Consultas, params: ParamsBase) -> ResultadoFerramenta:
         brutas, ms = await consultas.ler(CYPHER_BASE, params.model_dump())
@@ -419,6 +431,8 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
             )
         c = consulta.ref
         r = linhas[0]
+        if fora := _fora_da_vigencia(params, r["ano_inicio"], r["ano_fim"]):
+            return self.resultado([consulta], vazio_motivo=fora)
         entidade = f"Verificacao:{params.codigo}"
         fatos = [
             Fato(
@@ -430,12 +444,11 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
         ]
         fundamentos = dicts(r["fundamentos"])
         if not fundamentos:
-            # Sem base conhecida no ano, a resposta é "não sei" (abstenção), não um fato:
-            # V14 e V15 ficam sem vínculo de propósito (fontes públicas não cobrem a lei).
+            # Sem base conhecida no ano, a resposta é "não sei" (abstenção), não um fato.
             return self.resultado(
                 [consulta],
                 vazio_motivo=f"o grafo ainda não liga dispositivos ou interpretações a "
-                f"{params.codigo} vigentes no ano {params.ano}",
+                f"{params.codigo} vigentes no ano-calendário {params.ano}",
             )
         for f in fundamentos:
             ref_f = f"{f['label']}:{f['id']}"

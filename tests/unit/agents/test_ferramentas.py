@@ -32,7 +32,35 @@ def test_so_itens_sem_documento_gera_apontamento() -> None:
 
 @pytest.mark.parametrize(("bruto", "codigo"), [("v3", "V03"), ("V03", "V03"), ("12", "V12")])
 def test_codigo_de_verificacao_normalizado(bruto: str, codigo: str) -> None:
-    assert ParamsBase(codigo=bruto).codigo == codigo
+    assert ParamsBase(codigo=bruto, ano=2025).codigo == codigo
+
+
+async def test_a_base_nao_assume_ano_nenhum() -> None:
+    """O ano fixo no código respondia por 2026 a quem perguntava da declaração de 2025 (#291)."""
+    consultas = Consultas(LeitorFalso(), timeout_s=1.0)
+    with pytest.raises(ParametroInvalidoError, match="ano"):
+        await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V04"})
+    assert consultas.itens == []
+
+
+@pytest.mark.parametrize(
+    ("ano", "vigencia", "motivo"),
+    [(2023, (2024, 2025), "a V14 só vale a partir do ano-calendário 2024"),
+     (2024, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2024"),
+     (2026, (2024, 2025), "a V14 só valeu até o ano-calendário 2025"),
+     (2025, (None, 0), "a V14 não vale mais")],  # o nó retirado (ADR 0005)
+)  # fmt: skip
+async def test_a_base_diz_quando_a_verificacao_nao_vale_no_ano(
+    ano: int, vigencia: tuple[int | None, int | None], motivo: str
+) -> None:
+    linha = {"codigo": "V14", "nome": "N", "tipo": "completude", "regra": "R", "status": "aprovado",
+             "ano_inicio": vigencia[0], "ano_fim": vigencia[1], "fundamentos": []}  # fmt: skip
+    consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V14", "ano": ano})
+
+    assert (r.vazio, r.vazio_motivo) == (True, motivo)
 
 
 async def test_parametros_invalidos_das_ferramentas_da_ontologia() -> None:

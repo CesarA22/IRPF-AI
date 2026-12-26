@@ -26,7 +26,8 @@ o número que sai na tela é sempre o do fato. Verificação:
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
      uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
-     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza. O exercício é
+     o ano seguinte ao ano-calendário: o ano dito de um jeito no fato não sai do outro na frase;
    - a norma citada é um valor só, com a espécie do ato, o número, o ano e o artigo ("Lei nº
      9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: a frase
      que a cita só tem palavras dos fatos apontados e de uma lista fechada. "No Decreto nº {F2.v1}"
@@ -250,6 +251,7 @@ class Token:
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
+    no_exercicio: bool = False  # ano dito como exercício ("exercício 2026", "exercício de 2026")
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
     no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
@@ -271,14 +273,14 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
         antes = _PALAVRA_ANTES.search(texto[: m.start()])
         depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
         valor = _normalizar(tipo, m.group(0))
+        e_ano = tipo == "numero" and _ANO.fullmatch(valor) is not None
         token = Token(
             tipo=tipo,
             valor=valor,
             antes=sem_acento(antes.group(1)) if antes else "",
             depois=sem_acento(depois.group(1)) if depois else "",
-            no_tempo=tipo == "numero"
-            and _ANO.fullmatch(valor) is not None
-            and _pista_temporal(texto[: m.start()]),
+            no_tempo=e_ano and _pista_temporal(texto[: m.start()]),
+            no_exercicio=e_ano and _NO_EXERCICIO.search(texto[: m.start()]) is not None,
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
             no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
@@ -417,6 +419,9 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         if token is None or not _no_fato(token, do_fato(n)):
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
+    anos = [t for _, _, t in do_texto if t.no_tempo]
+    if any(not t.no_exercicio for t in anos) and _EXERCICIO_SEM_ANO.search(texto):
+        problemas.append("exercício sem o ano dele, numa frase com outro ano")
     if _escreve_norma(texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
         problemas.append(_NORMA_ESCRITA)
     return Conferida(afirmacao, texto, citados, tuple(problemas))
@@ -1150,6 +1155,14 @@ _PISTA = re.compile(
     rf"|{_SUBSTANTIVO_DE_TEMPO}{_ESPACO}d[eo]){_ESPACO}\Z",  # `$` aceitaria um "\n" no fim
     re.IGNORECASE,
 )
+# O exercício é o ano seguinte ao ano-calendário (#291). O ano dito como exercício no fato só sai
+# assim na frase, e o que não é exercício nunca sai com esse nome: nem colado ("exercício 2025"), nem
+# de longe ("o exercício é o ano 2025").
+_ATE_O_ANO = rf"(?:{_ESPACO}financeiros?)?(?:{_ESPACO}d[eo])?{_ESPACO}"
+_NO_EXERCICIO = re.compile(rf"\bexerc[íi]cios?{_ATE_O_ANO}\Z", re.IGNORECASE)
+_EXERCICIO_SEM_ANO = re.compile(
+    rf"\bexerc[íi]cios?\b(?!{_ATE_O_ANO}{_ANO.pattern}\b)", re.IGNORECASE
+)
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
 ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
@@ -1251,7 +1264,7 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
             # Ano é tempo, nunca quantidade (lista POSITIVA, decisão do Maestro no #197): só
             # logo depois de uma pista temporal, e sem grandeza que o fato não traz depois.
             conflito = grandeza_na_frase and _singular(t.depois) != depois
-            return token.no_tempo and not conflito
+            return token.no_tempo and not conflito and token.no_exercicio == t.no_exercicio
         if token.tipo == "numero" and token.antes in ROTULOS_DE_ANO:
             return False  # quantidade nunca vem depois de "ano", "exercício", "ano-calendário"
         grandeza_no_fato = _de_conteudo(t.depois)

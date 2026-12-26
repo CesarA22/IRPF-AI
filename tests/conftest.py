@@ -32,6 +32,7 @@ TEST_ENV = {
     "pseudonimo_key": "chave-de-teste-com-pelo-menos-32-caracteres",
     # Explícito para vencer o ambiente (ex.: `railway run pytest`): teste não chama a OpenAI.
     "openai_api_key": None,
+    "ano_calendario_padrao": 2025,
 }
 
 

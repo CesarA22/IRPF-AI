@@ -70,6 +70,7 @@ irpf_ai.migrate --status` (só leitura, nos dois bancos).
 | `OPENAI_EMBEDDING_MODEL`      | literal                                                             |
 | `OPENAI_EMBEDDING_DIMENSIONS` | literal                                                             |
 | `PSEUDONIMO_KEY`              | literal, **diferente em cada ambiente** (ver abaixo)                |
+| `ANO_CALENDARIO_PADRAO`       | literal, **igual nos três ambientes**: o ano-calendário da temporada, um antes do exercício (`2025` na DIRPF 2026). Vale para quem não diz o ano nem está falando de um dossiê. Muda uma vez por ano, no começo da temporada. Vazia, a app sobe, e o agente pede o ano na pergunta |
 
 Opcionais lidas pela `Settings` (`src/irpf_ai/core/config.py`) quando o código que as
 usa entrar: `OPENAI_MODEL_FAST`, `OPENAI_MODEL_STRONG`, `OPENAI_MODEL_VISION`,

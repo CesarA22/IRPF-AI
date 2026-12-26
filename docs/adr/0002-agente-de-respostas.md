@@ -126,7 +126,7 @@ A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") 
 
 A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave da explicação guardada.
 
-**Hoje (respostas-0.11)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
+**Hoje (respostas-0.13)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
 
 As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
 
@@ -146,6 +146,16 @@ As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions
 **Pendências e apontamentos só saem de ferramentas.** As ferramentas marcadas como `gera_apontamento` (por exemplo, `itens_sem_documento`) filtram `status = 'aprovado'` em nós **e** relações do Grafo 1 dentro do Cypher, antes de agregar, como faz a consulta 1 da seção 7.1. Text2Cypher e rota vetorial informam, mas nunca fundamentam pendência.
 
 **Fatos e tabelas renderizados pelo código.** Cada ferramenta tem modelos de frase e de tabela preenchidos com o resultado da consulta. Esses fatos entram na resposta como afirmações já prontas, sem passar pelo LLM. O LLM escreve só a explicação em volta, que é verificada como qualquer prosa (seção 6).
+
+**O ano-calendário da resposta (#291).** Ano-calendário é o ano dos fatos. Exercício é o da entrega da declaração, sempre o seguinte. A conta é regra fixa em `ano.py`, nunca do modelo. Cada ferramenta diz como usa o ano: `base_da_verificacao` recebe-o e filtra por ele, `itens_sem_documento` usa o do dossiê que leu, e as outras não o usam.
+
+1. **De onde ele vem**, nesta ordem: o ano escrito na pergunta; o do dossiê citado nela; o do último dossiê de que a pessoa falou na conversa; a variável `ANO_CALENDARIO_PADRAO`. Sem nenhum, a resposta pede o ano. O dossiê que só a resposta citou não conta.
+2. **A leitura da pergunta é por lista positiva.** "DIRPF 2026" e "declaração de 2026" são o exercício, ou seja, o ano-calendário 2025. "Em 2026" só conta na pergunta sobre a base de uma verificação, porque nas outras pode ser a data do caso.
+3. **Na dúvida, abstenção.** Dois anos na pergunta, ou um dossiê que é de outro ano, viram abstenção que mostra os dois. A verificação que ainda não valia no ano também: "a V15 só vale a partir do ano-calendário 2026".
+4. **A resposta sempre diz o ano.** É o último fato ("Considerei o ano-calendário 2025 (exercício 2026)."), com a citação de onde ele saiu. Na abstenção, a mesma frase vem depois do motivo. Ela diz o exercício só quando a pergunta fala nele.
+5. **A ordem das consultas não muda.** A leitura do ano do dossiê é registrada depois da consulta da ferramenta, que continua a primeira da resposta: é ela que a telemetria e os evals leem.
+
+A rota vetorial ainda usa 2025 fixo. Ela passa a seguir a mesma ordem na segunda parte da #291.
 
 **(b) Text2Cypher seguro, para a cauda longa.** Nenhuma camada sozinha basta. O modo `READ` da sessão é mantido, mas o driver o trata como roteamento e não como garantia de recusa de escrita, então a segurança vem das camadas abaixo:
 
@@ -320,7 +330,8 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **O marcador é tipado pelo fato** (decisão do Maestro na revisão do Coruja, #197):
   - grandeza ou unidade colada ao marcador (mil, milhão, bilhão, R$, %, reais, sinal) reprova, porque quem formata o valor é só o código;
   - ano só logo depois de uma pista temporal, numa lista POSITIVA e fechada: em, no, ano, ano-calendário, exercício, até, desde e entre. "De" e "do" só contam logo depois de um substantivo de tempo (ano, exercício, mês, período, competência ou nome de mês), e o "de" também em "a partir de", porque em "o total de 2025" o ano se lê como quantidade (#206). Só espaço separa a pista do ano: com travessão, dois-pontos ou vírgula no meio ("um limite por mês — de 2025"), o ano pode ser lido como o limite, e a frase reprova;
-  - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário".
+  - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário";
+  - exercício não é ano-calendário (#291): a frase só diz "exercício 2026" se o fato também disser. Numa frase com ano-calendário, a palavra "exercício" só aparece colada ao ano dela, para "o exercício é o ano 2025" não passar.
 - **A grandeza continua conferida em código**, para o valor não trocar de sentido dentro do fato ("6 itens em 5 dossiês" nunca vira "5 itens"):
   - quando há palavra de grandeza dos dois lados, ela tem de ser a mesma, com singular e plural valendo igual;
   - vale também uma palavra de conteúdo logo antes do número ("Seção 1"), nunca preposição nem verbo;

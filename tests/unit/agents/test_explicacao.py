@@ -1116,6 +1116,14 @@ def test_ano_com_rotulo_antes_nao_vira_quantidade(texto: str) -> None:
     assert _conferida("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14).problemas == ()
 
 
+def _ano_dito_com(palavra: str) -> list[ClaimOut]:
+    """O exercício é o ano seguinte ao ano-calendário (#291): a frase só diz "exercício 2025" se o
+    fato também disser."""
+    exercicio = palavra.lower().startswith("exerc")
+    texto = "Lucros do exercício 2025." if exercicio else "Lucros apurados até 2025."
+    return [_fato(texto, "Consulta:1")]
+
+
 def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_ano() -> None:
     """Lista POSITIVA (Maestro no #197): para cada rótulo, o ano passa só depois das pistas
     temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
@@ -1124,10 +1132,11 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     pistas = ["em", "no", "ano", "ano-calendário", "exercício", "até", "desde", "entre"]
     assert len(pistas) == len(PISTAS_TEMPORAIS)  # pista nova no código entra aqui também
     outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     for rotulo in pistas:
+        ano = _ano_dito_com(rotulo)
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
     for rotulo in outros:
+        ano = _ano_dito_com(rotulo)
         assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
     quantidade = [_fato("“Imóvel” (TI-IMOVEL): 6 itens.", "Consulta:1")]
     for rotulo in ("ano", "exercício", "ano-calendário"):
@@ -1156,13 +1165,12 @@ def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
 ) -> None:
     """Coruja no #197, issue #206: "o total de 2025" passava, porque "de" sozinho contava como
     pista temporal, para cobrir "a partir de"."""
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     for palavra in ANTES_DO_DE["tempo"]:
         for forma in (palavra, palavra.capitalize()):
-            c = _conferida(molde.format(forma, preposicao), ano)
+            c = _conferida(molde.format(forma, preposicao), _ano_dito_com(palavra))
             assert c.problemas == (), c.texto
     for palavra in ANTES_DO_DE["outra"]:
-        c = _conferida(molde.format(palavra, preposicao), ano)
+        c = _conferida(molde.format(palavra, preposicao), _ano_dito_com(palavra))
         assert any("contexto do fato" in p for p in c.problemas), c.texto
 
 
@@ -1213,14 +1221,14 @@ def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
 def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
     """Qualquer sinal entre a pista e o ano quebra a leitura de tempo: "um limite por ano — 2025"
     põe o ano no lugar do limite. Vale para toda pista e para as duas pontas do "de"."""
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     pistas = ["em", "no", "ano", "ano-calendário", "ano-calendario", "exercício", "exercicio",
               "até", "ate", "desde", "entre"]  # fmt: skip
-    frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in pistas]
+    frases = [(p, f"Um limite por {p}{{0}}{{{{F1.v1}}}}.") for p in pistas]
     for palavra in ["a partir", *ANTES_DO_DE["tempo"]]:
-        frases += [f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}.",
-                   f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}."]  # fmt: skip
-    for frase in frases:
+        frases += [(palavra, f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}."),
+                   (palavra, f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}.")]  # fmt: skip
+    for palavra, frase in frases:
+        ano = _ano_dito_com(palavra)
         assert _conferida(frase.format(" "), ano).problemas == (), frase  # com espaço, passa
         c = _conferida(frase.format(separador), ano)
         assert c.problemas, c.texto
