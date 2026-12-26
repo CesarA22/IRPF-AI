@@ -28,13 +28,16 @@
      - A natureza (`saude` ou `instrucao`) vem só da cláusula do serviço ("referente a ...", até a vírgula ou o fim da frase), nunca do cabeçalho ou da assinatura. Ambígua ou ausente, vai para revisão.
      - Todas as ocorrências de valor, data, papéis e natureza contam (duas vias, valor no título): repetição idêntica passa, divergência vai para revisão.
      - A busca de CPF em dígitos ignora o hexadecimal dos tokens.
-   - **Ata de aprovação de lucros (#222):** texto livre, lido pela frase, sem acento e em maiúsculas. A empresa, a data e o período decidem se há retenção a cobrar. Por isso, a precisão vem antes da cobertura: na dúvida, o campo fica de fora e a ata vai para revisão.
-     - Reconhecimento: o título ("ATA", "TERMO DE DELIBERAÇÃO") está nas primeiras linhas. A distribuição de lucros está ligada, na mesma frase, ao título, à ordem do dia ou à decisão, que pode vir bem depois, com muitos sócios qualificados. A ata que só cita os lucros (a que altera a cláusula do contrato, por exemplo) não é deste tipo.
-     - Empresa: o CNPJ do cabeçalho, ou o que a frase liga a ela ("na sede da ...", "os sócios da ..."). O de uma sócia pessoa jurídica e o do contador que redigiu a ata nunca valem, mesmo que sejam o único do documento.
-     - Data: só a da reunião, na abertura da ata, em números ou por extenso. A do balanço, a da lei, a do pagamento, a de outra reunião e a da assinatura não servem.
-     - Período: o último ano dos lucros aprovados. Entre os lucros e o ano só entram palavras de apuração. Um período posterior à data da ata tira os dois campos, porque não se sabe qual está certo.
-     - Valor total e forma de pagamento são informativos: ilegíveis, ficam de fora sem revisão.
-     - Distribuição rejeitada, adiada ou cancelada vai para revisão. O ano informado na ingestão não se aplica, porque a ata é atemporal.
+   - **Ata de aprovação de lucros (#222):** texto livre, lido pela frase, sem acento e em maiúsculas. A empresa, a data e o período decidem se há retenção a cobrar. Por isso, a precisão vem antes da cobertura: cada leitura pede uma evidência própria, e o que poderia contradizê-la, sem explicação, deixa o campo de fora e leva a ata para revisão. São três módulos: `ata_abertura` (empresa e data), `ata_decisao` (assunto e aprovação) e `ata_lucros` (o resto).
+     - Reconhecimento: o título ("ATA", "TERMO DE DELIBERAÇÃO") está nas primeiras linhas. "Assembleia geral extraordinária" sozinha só vale se o texto diz que a ata foi lavrada, porque o edital tem o mesmo título. A distribuição de lucros é o objeto do título, de um item da pauta ou da decisão, que pode vir bem depois, com muitos sócios qualificados. A ata que só cita os lucros (a eleição da diretoria "que poderá propor a distribuição", o relatório sobre ela, o contrato consolidado) não é deste tipo.
+     - Aprovação: sai `ok` só com uma decisão ligada à distribuição, desta reunião, em que o resto da frase diz como se paga ou só explica ("conforme reconhecidos na contabilidade"). Distribuição rejeitada, adiada, cancelada ou negada no infinitivo ("deliberaram não aprovar") vai para revisão com um motivo próprio. Condição, autorização para distribuir depois, ratificação e palavra que a leitura não conhece vão para revisão com outro motivo.
+     - Empresa: o CNPJ do cabeçalho, ou o que a frase liga a ela ("na sede da ...", "os sócios da ..."). O de uma sócia pessoa jurídica e o do contador que redigiu a ata nunca valem, mesmo que sejam o único do documento. Se a própria empresa é um escritório de contabilidade ou de advocacia, a ata vai para revisão.
+     - Data: só a da reunião, na abertura da ata, em números ou por extenso. A do balanço, a da lei, a do pagamento, a da convocação, a de outra reunião e a da assinatura não servem.
+     - Período: o último ano dos lucros aprovados. Entre os lucros e o ano só entram palavras de apuração, e um ano maior depois dele precisa ser o do pagamento ou o da lei. Um período posterior à data da ata tira os dois campos, porque não se sabe qual está certo.
+     - Valor total e forma de pagamento são informativos: na dúvida (a parte de um sócio, outra distribuição sem valor), ficam de fora sem revisão.
+     - Confiança: a menor das linhas da frase de onde o campo saiu. O texto precisa estar legível até o encerramento, porque uma recusa que não se lê muda a decisão.
+     - O ano informado na ingestão não se aplica, porque a ata é atemporal.
+     - Limite conhecido: nas frases que vêm depois da aprovação, a contradição é procurada por palavras ("cancelada", "condicionada", "se o conselho aprovar"). Dita de um modo que a lista não prevê, ela passa.
    - O valor fica no fim da linha. Quando o rótulo quebra em várias linhas, o valor está numa das seguintes, e a leitura para antes do próximo item.
      - O marcador de item vale com ou sem espaço depois do separador (`02.Contribuição`), sem confundir com dinheiro ou data.
      - O valor é lido inteiro (`18000,50` ou `18.000,50`, nunca o sufixo), com o sinal preservado (`-R$ 18.000,50`).
@@ -73,6 +76,19 @@ Com 25 documentos limpos por tipo, nas sementes 7, 11, 23, 31 e 47:
 - as 21 armadilhas foram para revisão.
 
 A ata de lucros entrou depois (#222). Nas mesmas sementes, as 125 limpas (29 delas com mais de 25 linhas) tiveram 100% de acerto em todos os campos, sem nenhuma em revisão, e as 30 com armadilha foram para revisão.
+
+O gerador só escreve os modelos que nós conhecemos. Por isso, a leitura da ata foi calibrada também com 70 atas e editais de dezembro de 2025 a janeiro de 2026, publicados na Central de Balanços do Serpro. Eles não entram no repositório, porque trazem nomes de pessoas; os modelos viraram testes com dados sintéticos. O gabarito foi anotado à mão, e 26 documentos ficaram reservados: foram anotados e medidos uma vez, depois de o código estar pronto.
+
+| | 44 de calibração | 26 reservados, na primeira medida | 26 reservados, depois das correções |
+|---|---|---|---|
+| Tipo certo, das atas de lucros | 37 de 37 | 19 de 23 | 21 de 23 |
+| Tipo errado, nos outros documentos | 0 de 5 | 0 de 2 | 0 de 2 |
+| `ok` certo / errado | 8 / 0 | 2 / 0 | 5 / 0 |
+| CNPJ certo / ausente / errado | 34 / 3 / 0 | 19 / 1 / 0 | 21 / 1 / 0 |
+| Data certa / ausente / errada | 36 / 1 / 0 | 16 / 4 / 0 | 20 / 2 / 0 |
+| Período certo / ausente / errado | 30 / 4 / 0 | 13 / 3 / 0 | 14 / 4 / 0 |
+
+A maioria fica em revisão porque os modelos mais usados aprovam com ressalva ("até o limite do saldo disponível", "conforme decisão da administração") ou sobre um resultado ainda por apurar. Isso é para o consultor ver, e os campos saem do mesmo jeito.
 
 A medição achou dois defeitos antes do commit, e os dois viraram testes:
 
