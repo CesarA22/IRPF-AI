@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from irpf_ai.agents.contract import (
     AgentEvent,
     AnswerResult,
+    CacheInfo,
     Citation,
     ClaimOut,
     DoneEvent,
@@ -129,6 +130,12 @@ def test_abstencao_mostra_o_motivo() -> None:
                 abstention_reason="sem_contexto", confidence=0.0)  # fmt: skip
     assert "Não sei / precisa revisão humana" in render.resposta(r)
     assert "sem contexto" in render.verificacao(r)
+
+
+def test_o_painel_diz_de_onde_veio_a_explicacao_reaproveitada() -> None:
+    acerto = _result(cache=CacheInfo(hit=True, origin_request_id="r9"))
+    assert "**Cache:** explicação da requisição r9" in render.verificacao(acerto)
+    assert "**Cache:**" not in render.verificacao(_result())
 
 
 class ChatFalso:

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from irpf_ai.agents.answer.agent import AGENT_VERSION
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.explicacao import (
     PROMPT_VERSIONS,
     AfirmacaoGerada,
@@ -204,13 +204,14 @@ async def test_cpf_do_modelo_nunca_vai_para_trilha_eventos_ou_cache(
     """Revisão do Lince (#73): a trilha não copia texto do modelo."""
     redis = RedisFalso()
     fake = FakeLLMGateway({"agente.explicacao": explicacao})
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60))
 
     eventos = await rodar(ag, requisicao())
     await ag.aguardar_segundo_plano()
 
     assert all(_sem_cpf(e.model_dump_json()) for e in eventos)
-    assert all(_sem_cpf(v.decode()) for v in redis.dados.values())
+    [gravado] = redis.dados.values()  # a decisão de não explicar
+    assert _sem_cpf(gravado.decode())
     assert all(not c.cache for c in fake.calls)
     assert not resultado(eventos).abstained  # os fatos seguem
 
@@ -227,7 +228,7 @@ async def test_prosa_abaixo_do_limiar_sai_e_o_score_e_dos_fatos(settings: Settin
     redis = RedisFalso()
     exigente = settings.model_copy(update={"agent_confidence_threshold": 0.95})
     fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
-    ag = _agente(exigente, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(exigente, fake, cache=CacheExplicacao(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
     await ag.aguardar_segundo_plano()
@@ -237,30 +238,13 @@ async def test_prosa_abaixo_do_limiar_sai_e_o_score_e_dos_fatos(settings: Settin
     assert not any(k.startswith("e0.") for k in r.confidence_components)
     assert any("abaixo do limiar" in (p.detalhe or "") for p in r.verification)
     [gravado] = redis.dados.values()
-    assert all(c["origem"] == "codigo" for c in json.loads(gravado)["result"]["claims"])
+    assert json.loads(gravado)["claims"] == []
 
 
-async def test_acerto_de_cache_nao_repete_o_consumo(settings: Settings) -> None:
-    """Revisão do Lince (#73): o hit não herda o `usage` da resposta original (ADR 0002 §7)."""
-    fake = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
-    ag = _agente(settings, fake, cache=CacheRespostas(RedisFalso(), ttl_s=60))
-
-    primeira = resultado(await rodar(ag, requisicao(rid="r1")))
-    await ag.aguardar_segundo_plano()
-    segunda = resultado(await rodar(ag, requisicao(rid="r2")))
-
-    assert primeira.usage.calls == 2
-    assert segunda.cache.hit
-    assert segunda.cache.origin_request_id == "r1"
-    assert segunda.usage.calls == 0
-    assert segunda.claims == primeira.claims  # a evidência vale
-    assert len(fake.calls) == 2
-
-
-async def test_sem_credito_responde_com_os_fatos_e_grava_marcado(settings: Settings) -> None:
+async def test_sem_credito_responde_com_os_fatos_e_nao_guarda_nada(settings: Settings) -> None:
     redis = RedisFalso()
     fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
     await ag.aguardar_segundo_plano()
@@ -271,21 +255,25 @@ async def test_sem_credito_responde_com_os_fatos_e_grava_marcado(settings: Setti
     # Texto fixo, sem o nome da classe do erro (#162): ele chega ao navegador.
     assert passo.detalhe == "explicação omitida: serviço de IA indisponível"
     assert "LLMQuotaError" not in json.dumps([p.model_dump() for p in r.verification])
-    [gravado] = redis.dados.values()
-    assert json.loads(gravado)["explicacao_omitida"] is True  # recalculada quando o LLM voltar
+    assert redis.dados == {}  # a próxima pergunta tenta de novo
 
 
 async def test_frase_reprovada_pelo_juiz_vai_para_o_cache(settings: Settings) -> None:
-    """Reprovar é decisão, não acaso: a resposta só com os fatos pode ir ao cache."""
+    """Reprovar é decisão, não acaso: a pergunta seguinte não paga outra geração."""
     redis = RedisFalso()
     fake = _fake("O imóvel é o ativo mais valioso do CT-001.", [2], "parcial")
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
     await ag.aguardar_segundo_plano()
 
+    pagas = len(fake.calls)
+    de_novo = resultado(await rodar(ag, requisicao(rid="r2")))
+
     assert all(c.origem == "codigo" for c in r.claims)
     assert len(redis.dados) == 1
+    assert (de_novo.cache.hit, len(fake.calls)) == (True, pagas)
+    assert (de_novo.claims, de_novo.verification) == (r.claims, r.verification)
 
 
 async def test_sem_tempo_nem_chama_o_llm(settings: Settings) -> None:
@@ -334,14 +322,15 @@ def test_contagem_confere_a_grandeza(texto: str, ok: bool) -> None:
 async def test_grandeza_trocada_nao_chega_ao_resumo_nem_ao_cache(settings: Settings) -> None:
     redis = RedisFalso()
     fake = _fake("O imóvel aparece em {F2.v2} lugar.", [2])  # juiz diria "sustentada"
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60))
 
     r = resultado(await rodar(ag, requisicao()))
     await ag.aguardar_segundo_plano()
 
     assert "**Resumo:**" not in r.answer
     assert fake.calls_for("agente.juiz") == []  # reprovada na camada 1: o juiz nem é chamado
-    assert all("1 lugar" not in v.decode() for v in redis.dados.values())
+    [gravado] = redis.dados.values()
+    assert "1 lugar" not in gravado.decode()
 
 
 # --------------------------------------------- disjuntor e EXPLICACAO_LLM (prioridade da demo)
@@ -394,9 +383,7 @@ async def test_cota_esgotada_abre_o_disjuntor_e_a_proxima_nao_chama_o_gateway(
     assert len(fake.calls) == 2
 
 
-async def test_resposta_marcada_e_servida_com_o_disjuntor_aberto_e_refeita_depois(
-    settings: Settings,
-) -> None:
+async def test_a_explicacao_volta_com_o_llm(settings: Settings) -> None:
     relogio = Relogio()
     sem_credito = {"ativo": True}
 
@@ -406,18 +393,19 @@ async def test_resposta_marcada_e_servida_com_o_disjuntor_aberto_e_refeita_depoi
         return _gerada_ok()
 
     fake = FakeLLMGateway({"agente.explicacao": explicacao, "agente.juiz": JUIZ_SUSTENTADA})
-    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(RedisFalso(), ttl_s=600))
+    ag = _agente(settings, fake, relogio=relogio, cache=CacheExplicacao(RedisFalso(), ttl_s=600))
 
     resultado(await rodar(ag, _req(relogio, "r1")))
     await ag.aguardar_segundo_plano()
     enquanto_fora = resultado(await rodar(ag, _req(relogio, "r2")))
-    assert enquanto_fora.cache.hit  # disjuntor aberto: serve a resposta só com os fatos
+    await ag.aguardar_segundo_plano()
+    assert all(c.origem == "codigo" for c in enquanto_fora.claims)
+    assert len(fake.calls) == 1  # disjuntor aberto: só os fatos, sem espera
 
     sem_credito["ativo"] = False
     relogio.agora += settings.explicacao_disjuntor_s + 1
     depois = resultado(await rodar(ag, _req(relogio, "r3")))
-    assert not depois.cache.hit  # o LLM voltou: recalcula e ganha a explicação
-    assert depois.claims[0].origem == "llm"
+    assert (depois.cache.hit, depois.claims[0].origem) == (False, "llm")
 
 
 def _falhar(d: Any, erro: Any) -> None:
@@ -523,22 +511,20 @@ async def test_explicacao_llm_off_nunca_chama_o_gateway(settings: Settings) -> N
     assert r.prompt_versions == {}
 
 
-async def test_sonda_que_falha_reabre_e_a_seguinte_usa_o_cache_marcado(settings: Settings) -> None:
-    """Revisão do Coruja (#88): cota em t=0, sonda falha em t=61; em t=62 vem do cache."""
+async def test_sonda_que_falha_reabre_a_pausa_inteira(settings: Settings) -> None:
+    """Revisão do Coruja (#88): cota em t=0 e sonda que falha depois da pausa. A pergunta seguinte
+    não chama o LLM."""
     relogio = Relogio()
     fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")})
-    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(RedisFalso(), ttl_s=9999))
+    ag = _agente(settings, fake, relogio=relogio)
 
     resultado(await rodar(ag, _req(relogio, "r1")))
-    await ag.aguardar_segundo_plano()
     relogio.agora += settings.explicacao_disjuntor_s + 1
-    sonda = resultado(await rodar(ag, _req(relogio, "r2")))
-    await ag.aguardar_segundo_plano()
+    resultado(await rodar(ag, _req(relogio, "r2")))  # a sonda, que falha
     relogio.agora += 1
     seguinte = resultado(await rodar(ag, _req(relogio, "r3")))
 
-    assert not sonda.cache.hit  # a sonda recalculou (e falhou)
-    assert seguinte.cache.hit  # reabriu pela pausa inteira: serve o marcado
+    assert any("em pausa" in (p.detalhe or "") for p in seguinte.verification)
     assert len(fake.calls) == 2
 
 
@@ -700,7 +686,7 @@ async def test_dado_pessoal_nunca_volta_ao_modelo_no_feedback(
     )
 
 
-async def test_sem_tempo_para_retentar_marca_e_a_proxima_recupera(settings: Settings) -> None:
+async def test_sem_tempo_para_retentar_nao_guarda_e_a_proxima_recupera(settings: Settings) -> None:
     relogio = Relogio()
     respostas = [_gerada("O imóvel aparece em 3 dossiês.", [2]),
                  _gerada("O imóvel aparece em {F2.v2} dossiê.", [2])]  # fmt: skip
@@ -712,17 +698,16 @@ async def test_sem_tempo_para_retentar_marca_e_a_proxima_recupera(settings: Sett
 
     redis = RedisFalso()
     fake = FakeLLMGateway({"agente.explicacao": explicacao, "agente.juiz": JUIZ_OK})
-    ag = _agente(settings, fake, relogio=relogio, cache=CacheRespostas(redis, ttl_s=600))
+    ag = _agente(settings, fake, relogio=relogio, cache=CacheExplicacao(redis, ttl_s=600))
 
     primeira = resultado(await rodar(ag, _req(relogio, "r1")))
     await ag.aguardar_segundo_plano()
-    [gravado] = redis.dados.values()
+    guardado = dict(redis.dados)
     segunda = resultado(await rodar(ag, _req(relogio, "r2")))  # prazo cheio
 
     assert any("não havia tempo para uma retentativa" in (p.detalhe or "")
                for p in primeira.verification)  # fmt: skip
-    assert json.loads(gravado)["explicacao_omitida"] is True
-    assert not segunda.cache.hit
+    assert guardado == {}
     assert segunda.claims[0].origem == "llm"
 
 
@@ -849,11 +834,11 @@ async def test_json_cortado_nao_e_passageiro_vai_ao_cache_e_nao_abre_o_disjuntor
     settings: Settings,
 ) -> None:
     """Smoke do Farol (eval_run 9): a saída cortada no limite virava omissão passageira, e o
-    usuário esperava a cada vez. Agora a resposta só com os fatos vai ao cache sem marca."""
+    usuário esperava a cada vez. Agora a decisão de não explicar vai ao cache."""
     redis = RedisFalso()
     relogio = Relogio()
     fake = FakeLLMGateway({"agente.explicacao": LLMTruncatedError("resposta incompleta")})
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60), relogio=relogio)
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60), relogio=relogio)
 
     r = resultado(await rodar(ag, _req(relogio, "r1")))
     await ag.aguardar_segundo_plano()
@@ -861,12 +846,10 @@ async def test_json_cortado_nao_e_passageiro_vai_ao_cache_e_nao_abre_o_disjuntor
     assert all(c.origem == "codigo" for c in r.claims)
     passo = next(p for p in r.verification if p.regra == "explicacao")
     assert passo.detalhe == "explicação omitida: a explicação não coube no limite de tamanho"
-    [gravado] = redis.dados.values()
-    assert json.loads(gravado)["explicacao_omitida"] is False  # decisão: a espera não se repete
     assert not ag._disjuntor.aberto()  # o provedor está no ar
 
     de_novo = resultado(await rodar(ag, _req(relogio, "r2")))
-    assert de_novo.cache.hit
+    assert (de_novo.cache.hit, de_novo.verification) == (True, r.verification)
     assert len(fake.calls) == 1  # não gera de novo
 
 

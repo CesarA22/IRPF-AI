@@ -11,7 +11,7 @@ import pytest
 
 import irpf_ai.llm.errors as erros_llm
 from irpf_ai.agents.answer import agent, explicacao, telemetria
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.explicacao import AfirmacaoGerada, ExplicacaoGerada
 from irpf_ai.core.config import Settings
 from irpf_ai.llm import FakeLLMGateway, LLMQuotaError
@@ -96,7 +96,7 @@ async def test_acerto_de_cache_nao_tem_chamadas(settings: Settings) -> None:
                                         fatos=[2])], abstencao=None),
         "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "sustentada"}]},
     })  # fmt: skip
-    ag = _agente(settings, fake, cache=CacheRespostas(redis, ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(redis, ttl_s=60))
     primeira = resultado(await rodar(ag, requisicao(rid="r1")))
     await ag.aguardar_segundo_plano()
     segunda = resultado(await rodar(ag, requisicao(rid="r2")))
@@ -170,7 +170,7 @@ async def test_cache_depois_da_retentativa_nao_conta_geracao(settings: Settings)
         "agente.explicacao": lambda _: geracoes.pop(0) if len(geracoes) > 1 else geracoes[0],
         "agente.juiz": {"vereditos": [{"indice": 0, "veredito": "sustentada"}]},
     })  # fmt: skip
-    ag = _agente(settings, fake, cache=CacheRespostas(RedisFalso(), ttl_s=60))
+    ag = _agente(settings, fake, cache=CacheExplicacao(RedisFalso(), ttl_s=60))
     primeira = resultado(await rodar(ag, requisicao(rid="r1")))
     await ag.aguardar_segundo_plano()
     segunda = resultado(await rodar(ag, requisicao(rid="r2")))

@@ -134,7 +134,7 @@ class Settings(BaseSettings):
     # Busca nos textos de orientação para perguntas abertas (#200). `off`, ou sem
     # OPENAI_EMBEDDING_MODEL: a pergunta que nenhuma regra reconhece vira abstenção.
     rota_vetorial: Literal["on", "off"] = "on"
-    # Prazo da escolha de textos guardada no cache do gateway (#284): o mesmo do cache de respostas.
+    # Prazo da escolha de textos guardada no cache do gateway (#284): o mesmo da explicação.
     rota_vetorial_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
     # Título da conversa pelo LLM (#60/#100), decisão separada da explicação: `off` deixa o
     # título só na regra determinística (termos de assunto).
@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     explicacao_disjuntor_falhas: int = Field(default=3, ge=1)
     agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
     agent_query_timeout_s: float = Field(default=3.0, gt=0)
+    # Explicação guardada no Redis, com a chave pela pergunta e pelos fatos (#277).
     agent_cache_enabled: bool = True
     agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
 

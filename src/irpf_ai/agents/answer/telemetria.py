@@ -103,7 +103,7 @@ class ProsaTelemetria(_Modelo):
     aprovadas_camada_1: int
     julgadas: int
     aprovadas_juiz: int
-    ficaram: int  # afirmações do LLM na resposta (no acerto de cache, as da resposta guardada)
+    ficaram: int  # afirmações do LLM na resposta (no acerto de cache, as da explicação guardada)
     # Chamadas de geração DESTE turno (0 no acerto de cache; None: não registradas).
     tentativas: int | None
     omitida: OmissaoProsa | None

@@ -13,7 +13,7 @@ from neo4j import AsyncGraphDatabase, GraphDatabase
 from pydantic import SecretStr
 
 from irpf_ai.agents.answer.agent import AgenteRespostas
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.composicao import compor
@@ -203,7 +203,7 @@ class Conversa:
         self.redis, self.provedor = RedisFalso(), rota.provedor
         self.agente = AgenteRespostas(
             grafo, settings.model_copy(update=ligada), gateway=rota.gateway,
-            cache=CacheRespostas(self.redis, ttl_s=600),
+            cache=CacheExplicacao(self.redis, ttl_s=600),
         )  # fmt: skip
         self.conn = conn
         self.d, self.f = "dois-trechos", "f-dois-trechos"
