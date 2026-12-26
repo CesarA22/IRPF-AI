@@ -2,6 +2,8 @@
 pelo marcador do fato."""
 
 import re
+import unicodedata
+from itertools import product
 from typing import Any
 
 import pytest
@@ -322,6 +324,177 @@ def test_nada_se_cola_a_citacao(texto: str) -> None:
     assert c.problemas, c.texto
 
 
+# A V15 como o grafo a fundamenta: dois dispositivos, e o segundo termina no parágrafo (golden).
+V15 = [
+    _fato(
+        "V15 (completude), “Rendimentos altos: sinalização e documentos”: contribuinte com"
+        " rendimentos acima de R$ 600 mil no ano precisa dos documentos."
+    ),
+    _fato("Fundamenta V15: Lei nº 9.250/1995, art. 16-A (Lei nº 9.250, de 26/12/1995), dispositivo."),
+    _fato(
+        "Fundamenta V15: Lei nº 9.250/1995, art. 16-A, § 1º (Lei nº 9.250, de 26/12/1995),"
+        " dispositivo."
+    ),
+]  # fmt: skip
+DELIMITADORES = [
+    "'{}'", "\u2018{}\u2019", "\u00b4{}\u00b4", "`{}`", '"{}"', "“{}”", "„{}“", "«{}»",
+    "\u2039{}\u203a", "[{}]", "({})", "<{}>", "*{}*", "_{}_", "( {} )", "[ {} ]", "“ {} ”", "' {} '",
+    "«\u00a0{}\u00a0»", "{})", "{}.", "{}:", "/{}", "-{}", "\u2013{}", "\u2013 {}", "+{}", "{}\u200b", "{}",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("delimitador", DELIMITADORES)
+def test_letra_sozinha_junto_da_norma_e_alinea(delimitador: str) -> None:
+    """Coruja no #255: "art. 16-A, § 1º, 'a'" saía com as citações do § 1º. "A", "e" e "o" só são
+    artigo ou conjunção quando o que vem depois mostra isso."""
+    for letra, molde in product("aeoàbiAE", (
+        "A V15 se fundamenta na {{F3.v1}}, {}.",
+        "A V15 se fundamenta na {{F3.v1}} {}.",
+        "A V15 se fundamenta na {{F3.v1}}, {}, dispositivo.",
+        "A V15 se fundamenta na {{F3.v1}} ({}).",
+        "A V15 se fundamenta na {} da {{F3.v1}}.",
+        "A V15 se fundamenta na {{F2.v1}}, {} e na {{F3.v1}}.",
+        "A V15 se fundamenta na {{F2.v1}} e {} na {{F3.v1}}.",
+        "A {{F3.v1}}, {}, fundamenta a V15.",
+        "A {{F3.v1}}, {} fundamenta a V15.",
+        "Conforme a {{F3.v1}}, {}, a V15 se fundamenta.",
+    )):  # fmt: skip
+        c = conferir(molde.format(delimitador.format(letra)), V15, [2, 3])
+        assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "A V15 se fundamenta na {F3.v1}, a dispositivo.",
+        "A V15 se fundamenta na {F3.v1}, a contribuinte.",
+        "A V15 se fundamenta na {F3.v1}, a acima do ano.",
+        "A V15 se fundamenta na {F3.v1}, a com a {F2.v1}.",
+        "A V15 se fundamenta na {F3.v1}, a a V15.",
+        "A V15 se fundamenta na {F3.v1}, a e o dispositivo.",
+        "A V15 se fundamenta na {F3.v1}, e o dispositivo.",
+        "A V15 se fundamenta na {F2.v1} e a na {F3.v1}.",
+        "A V15 se fundamenta na a da {F3.v1}.",
+        "A V15 se fundamenta no o do dispositivo da {F3.v1}.",
+        "A V15 se fundamenta na e {F3.v1}.",
+        "A V15 se fundamenta no e {F3.v1}.",
+        "A V15 se fundamenta pela e {F3.v1}.",
+        "A V15 se fundamenta em a {F3.v1}.",
+        "A V15 se fundamenta por e {F3.v1}.",
+        "A V15 se fundamenta à e {F3.v1}.",
+        "A V15 se fundamenta ao e {F3.v1}.",
+        "A V15 trata de a {F3.v1}.",
+        "Na a {F3.v1}, a V15 se fundamenta.",
+        "Conforme a {F3.v1}-a V15 se fundamenta.",
+        "Conforme a {F3.v1}.a V15 se fundamenta.",
+        "A V15 se fundamenta na {F2.v1}/{F3.v1}.",
+        "A base da e {F3.v1} é da V15.",
+        "A e {F3.v1} fundamenta a V15.",
+        "A V15 se fundamenta na {F2.v1}: e fundamenta a {F3.v1}.",
+        "A V15 se fundamenta, e da {F3.v1}.",
+        "Na {F3.v1}, e a V15 se fundamenta.",
+        "Na {F3.v1}, e se fundamenta a V15.",
+        "A {F3.v1}, e fundamenta a V15.",
+        "A V15 se fundamenta na {F3.v1}, 'é'.",
+        "A V15 se fundamenta na {F3.v1}, ⓐ.",
+        "A V15 se fundamenta na {F3.v1} + {F2.v1}.",
+        "A V15 se fundamenta na {F3.v1}, ª.",
+        "A V15 se fundamenta na {F3.v1}, \u0430 V15.",  # "a" cirílico
+        "A V15 se fundamenta na {F3.v1}, A V15.",
+    ],
+)
+def test_letra_que_nao_liga_nada_reprova(texto: str) -> None:
+    c = conferir(texto, V15, [1, 2, 3])
+    assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "A V15 se fundamenta na {F3.v1}.",
+        "A V15 se fundamenta na {F2.v1} e na {F3.v1}.",
+        "A V15 é fundamentada por {F2.v1} e {F3.v1}.",
+        "A V15 é fundamentada em {F2.v1} e em {F3.v1}.",
+        "A V15 é fundamentada pela {F2.v1} ({F2.v2}) e pela {F3.v1} ({F3.v2}).",
+        "A V15 é fundamentada na {F2.v1}, e também na {F3.v1}.",
+        "A V15 é fundamentada na {F2.v1} (e na {F3.v1}).",
+        "A V15 é fundamentada pelo {F2.v1} e pelo {F3.v1}.",
+        "A V15 é fundamentada por {F2.v1} e por {F3.v1}.",
+        "A V15 é fundamentada no {F2.v1} e no {F3.v1}.",
+        "O {F2.v1} e o {F3.v1} fundamentam a V15.",
+        "A {F2.v1} e a {F3.v1} fundamentam a V15.",
+        "A fundamentação da V15 está na {F2.v1} e na {F3.v1}.",
+        "Conforme a {F3.v1}, a regra tem fundamento, e a fundamentação é da V15.",
+        "A V15 recebe o contribuinte, conforme a {F3.v1}.",
+        "Conforme a {F3.v1}, a V15 se fundamenta.",
+        "Conforme a {F3.v1}, a verificação V15 é fundamentada.",
+        "A V15 é fundamentada na {F2.v1}; a V15 também se fundamenta na {F3.v1}.",
+        "A V15 se fundamenta na {F2.v1}. A V15 também se fundamenta na {F3.v1}.",
+        "O fundamento da V15 é a {F3.v1}.",
+        "A V15 fundamenta-se na {F3.v1}.",
+        "A V15 trata da sinalização e dos documentos, e se fundamenta na {F3.v1}.",
+        "A V15 trata do contribuinte, e a base é a {F3.v1}.",
+        "A V15, “Rendimentos altos: sinalização e documentos”, é fundamentada na {F3.v1}.",
+        'A V15, "Rendimentos altos: sinalização e documentos", é fundamentada na {F3.v1}.',
+        "A V15 se fundamenta\u00a0na {F2.v1} e\u00a0na {F3.v1}.",
+    ],
+)
+def test_artigo_e_conjuncao_continuam_valendo_junto_da_norma(texto: str) -> None:
+    c = conferir(texto, V15, [1, 2, 3])
+    assert c.problemas == (), (c.texto, c.problemas)
+
+
+def test_artigo_antes_de_palavra_vale_quando_o_fato_diz_o_par() -> None:
+    fatos = [
+        *_base(LEI),
+        _fato("V15 compara o saldo, a renda e a compra com os documentos de suporte."),
+    ]
+    assert conferir("A V15 compara o saldo, conforme a {F2.v1}.", fatos, [3]).problemas == ()
+    assert conferir("Conforme a {F2.v1}, a renda é da V15.", fatos, [3]).problemas == ()
+    for solta in ("a saldo", "a com o saldo"):
+        c = conferir(f"A V15 se fundamenta na {{F2.v1}}, {solta}.", fatos, [3])
+        assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        # o número junto da norma é o item dela
+        ("A V15 se fundamenta na {F2.v1}, {F3.v1}.", False),
+        ("A V15 se fundamenta na {F2.v1} {F3.v1}.", False),
+        ("A V15 se fundamenta na {F2.v1} ({F3.v1}).", False),
+        ("A V15 se fundamenta na {F2.v1}, {F3.v1} e {F2.v2}.", False),
+        ("A V15 se fundamenta no {F3.v1} da {F2.v1}.", False),
+        ("A V15 se fundamenta no {F3.v1}, da {F2.v1}.", False),
+        ("A V15 se fundamenta no {F3.v1} de {F2.v1}.", False),
+        # longe dela, é só um número
+        ("A V15 pede {F3.v1} documentos, na {F2.v1}.", True),
+        ("A V15, na {F2.v1}, pede {F3.v1} documentos.", True),
+    ],
+)
+def test_numero_colado_a_norma_e_o_item_dela(texto: str, passa: bool) -> None:
+    fatos = [*_base(LEI), _fato("V15 pede 2 documentos no ano.")]
+    c = conferir(texto, fatos, [2, 3])
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def test_o_acento_composto_e_o_mesmo_acento() -> None:
+    frase = unicodedata.normalize("NFD", "A V15 é fundamentada na {F2.v1} e na {F3.v1}.")
+    assert conferir(frase, V15, [2, 3]).problemas == ()
+
+
+def test_norma_depois_de_um_nome_nao_e_do_nome() -> None:
+    fatos = [_fato("Fundamenta V15, “Rendimentos altos”: Lei nº 9.250/1995, art. 16-A.")]
+    assert conferir("A V15 se fundamenta na {F1.v1}.", fatos, [1]).problemas == ()
+
+
+def test_a_alinea_do_fato_fica_inteira_no_marcador() -> None:
+    fatos = _base("Lei nº 9.250/1995, art. 8º, II, a")
+    c = conferir("A V15 se fundamenta na {F2.v1} e na {F2.v2}.", fatos)
+    assert c.problemas == ()
+    assert "art. 8º, II, a e na Lei nº 9.250, de" in c.texto
+
+
 @pytest.mark.parametrize(
     ("texto", "passa"),
     [
@@ -360,7 +533,9 @@ def test_quem_editou_a_norma_tambem_so_sai_no_marcador() -> None:
     assert conferir("A V15 se fundamenta na RFB, na {F2.v1}.", fatos).problemas != ()
 
 
-@pytest.mark.parametrize("pedaco", [", III", " (h)", ", com a redação anterior"])
+@pytest.mark.parametrize(
+    "pedaco", [", III", " (h)", ", com a redação anterior", ", redação anterior"]
+)
 def test_pedaco_de_uma_citacao_do_fato_nao_vai_para_a_outra(pedaco: str) -> None:
     fatos = _base("Lei nº 9.250/1995, art. 4º, III, h (redação anterior)")
     c = conferir(f"A V15 se fundamenta na {{F2.v2}}{pedaco}.", fatos)
@@ -431,6 +606,8 @@ def test_citacao_fora_da_gramatica_vai_com_os_rotulos_do_fato(texto: str, passa:
         ("No grupo G1, a V15 é fundamentada na {F4.v1}.", True),
         # número continua de um fato só
         ("A V15 trata de {F1.v1} e de {F5.v1}, na {F2.v1}.", False),
+        ("A verificação trata de {F1.v1} e de {F5.v1}, na {F2.v1}.", False),
+        ("A verificação trata de {F1.v1} e se fundamenta na {F2.v1} e na {F3.v1}.", True),
     ],
 )
 def test_normas_de_fatos_diferentes_do_mesmo_codigo(texto: str, passa: bool) -> None:
@@ -492,6 +669,24 @@ def test_a_norma_de_um_dono_nao_vai_para_outro(
     texto: str, apontados: list[int], fatos: list[ClaimOut], passa: bool
 ) -> None:
     c = conferir(texto, fatos, apontados)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("A seção {F2.v1}, “Aplicações financeiras no exterior ({F2.v2})”, aparece.", True),
+        ("A seção {F2.v1}, aplicações financeiras no exterior ({F2.v2}), aparece.", True),
+        # a seção 7 é da declaração, e não da lei
+        ("A seção {F2.v1} da {F2.v2} é subsidiada por {F2.v3} tipos de documento.", False),
+        ("A seção {F2.v1} é da {F2.v2}.", False),
+        ("A {F2.v2} aparece na seção {F2.v1}.", False),
+        ("A seção {F2.v1} é subsidiada por {F2.v3} tipos de documento da {F2.v2}.", False),
+        ("A seção {F2.v1} é subsidiada por {F2.v3} tipos de documento ({F2.v2}).", False),
+    ],
+)
+def test_a_norma_do_nome_da_secao_so_sai_dentro_dele(texto: str, passa: bool) -> None:
+    c = conferir(texto, SECOES, [2])
     assert (c.problemas == ()) is passa, (c.texto, c.problemas)
 
 

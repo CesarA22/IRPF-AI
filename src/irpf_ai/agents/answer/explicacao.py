@@ -175,6 +175,7 @@ _SUBSTANTIVO_DE_TEMPO = (
     r"(?:anos?|calend[áa]rio|exerc[íi]cios?|m[êe]s(?:es)?|per[íi]odos?|compet[êe]ncias?|janeiro"
     r"|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
 )
+_NOME_ABERTO = re.compile(r"“[^”]*\Z")
 # A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
 _PALAVRA_ANTES = re.compile(r"(\w+)[^\w;]*$")
 _PALAVRA_DEPOIS = re.compile(r"^[^\w;]*(\w+)")
@@ -249,6 +250,7 @@ class Token:
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
+    no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
 
 def tokens(texto: str) -> tuple[list[Token], bool]:
@@ -277,6 +279,7 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
             and _ANO.fullmatch(valor) is not None
             and _pista_temporal(texto[: m.start()]),
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
+            no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
         achados.append((m.start(), m.end(), token))
     sobra.append(texto[ultimo:])
@@ -431,9 +434,9 @@ def _codigos_por_trecho(
 ) -> list[str]:
     """Os códigos de cada TRECHO (entre `;`, com os parênteses dentro) são do fato do número:
     o número de uma linha nunca vai para o código de outra ("CT-001 tem {F2.v1} ativos" com o
-    F2 do CT-002). Trecho com código e números de fatos diferentes é reprovado; trecho sem
-    número só cita códigos dos fatos apontados. A norma diz o que é: pode vir de outro fato, se
-    ele também tiver o código ("a V15 se fundamenta na {F2.v1} e na {F3.v1}")."""
+    F2 do CT-002). Trecho com números de fatos diferentes é reprovado; trecho sem número só cita
+    códigos dos fatos apontados. A norma diz o que é: pode vir de outro fato, se ele também tiver
+    o código ("a V15 se fundamenta na {F2.v1} e na {F3.v1}")."""
 
     def codigos_de(indices: Sequence[int]) -> set[str]:
         return {t.valor for i in indices for t in do_fato(i) if t.tipo == "codigo"}
@@ -444,7 +447,7 @@ def _codigos_por_trecho(
         dele = [(n, texto[a:b]) for n, a, b in marcados if a >= inicio and b <= fim]
         numeros = {n for n, valor in dele if not _CITACAO.fullmatch(valor)}
         fontes: list[Sequence[int]] = [[n] for n, _ in dele] or [citados]
-        if codigos and len(numeros) > 1:
+        if len(numeros) > 1:
             problemas.append("frase com número usa os marcadores de um único fato")
         elif any(codigos - codigos_de(f) for f in fontes):
             problemas.append("código fora dos fatos apontados")
@@ -741,26 +744,69 @@ _NORMA_ESCRITA = (
 _ROTULO_DO_NUMERO = re.compile(
     r"(?:\b(?:arts?\.|artigos?|par[áa]grafos?|n[\u00ba\u00b0])|§)\s*(?=\d)", re.IGNORECASE
 )
-# O que a lista de palavras não vê: "a", "e" e "o" ligam palavras, mas antes de pontuação são alíneas
-# ("art. 16-A (a)", "art. 16-A a."); "nº", sem o acento, é "no"; e o fato pode ter um "II" solto.
+# O que a lista de palavras não vê. Para estas leituras, cada norma do texto vira 1, cada código vira 2
+# e cada número vira 0.
 _PARTE_SOLTA = re.compile(
-    r"\b[^\W\d_]\b(?=[)”\"]|\s*(?:[.,;:]|\Z))|\bn[\u00ba\u00b0]|\b[IVXLC]{2,}\b", re.IGNORECASE
+    r"\bn[\u00ba\u00b0]"  # "nº", sem o acento, é "no"
+    r"|\b[IVXLC]{2,}\b"  # o fato pode ter um "II" solto
+    r"|1\W*0|0\W*\bd[aeo] 1"  # "§ 1º, 2." e "no 2 da Lei"
+    r"|(?!(?<=0)/0)[^\w\s.,;:()“”\"-]",  # sinal que não é de frase ("§ 1º ⓐ"), fora "12/2020"
+    re.IGNORECASE,
 )
+_LETRA = re.compile(r"(?<![^\W\d_])[^\W\d_](?![^\W\d_])")
+_SEGUINTE = re.compile(r" (\d|[^\W\d_]+)")
+_ARTIGO_DE = {
+    "a": frozenset({"1", "2", "verificação", "regra", "seção", "base", "fundamentação"}),
+    "o": frozenset({"1", "contribuinte", "fundamento"}),
+}
+_JUNTO_DA_NORMA = re.compile(r"1\W*\Z")
+_OUTRA_NORMA = re.compile(r" (?:também )?(?:(?:[ao]|n[ao]|pel[ao]|em|por) )?1")
+_PEDE_NOME = re.compile(r"\b(?:[nd][ao]|pel[ao]|ao|em|de|por) \Z", re.IGNORECASE)
+
+
+def _alinea_solta(texto: str, fatos: str) -> bool:
+    """Uma letra sozinha é a alínea ("§ 1º, 'a'", "§ 1º ( a )"), a não ser que o que vem depois dela
+    mostre que é artigo ou conjunção (Coruja no #255)."""
+    for m in _LETRA.finditer(texto):
+        antes, letra, depois = texto[: m.start()], m.group(0), texto[m.end() :]
+        seguinte = _SEGUINTE.match(depois)
+        abre_frase = not antes or antes.endswith(". ")
+        if not seguinte or not (abre_frase or (letra.islower() and antes[-1] in " (")):
+            return True
+        letra, palavra = letra.lower(), seguinte.group(1)
+        if letra in _ARTIGO_DE:  # "a V15", "a verificação" ou o par que o fato diz ("o saldo")
+            liga = palavra in _ARTIGO_DE[letra] or bool(re.search(rf"\b{letra} {palavra}\b", fatos))
+        elif letra == "e" and _JUNTO_DA_NORMA.search(antes):  # "§ 1º, e fundamenta" é a alínea "e"
+            liga = _OUTRA_NORMA.match(depois) is not None
+        else:
+            liga = letra == "é" or (letra == "e" and not re.match(r" d[aeo] 1", depois))
+        if not liga or _PEDE_NOME.search(antes):  # "na a da Lei"
+            return True
+    return False
 
 
 def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str) -> bool:
     """O modelo escreveu parte de uma citação de norma? Sem norma na frase, a espécie tem de estar
     nos fatos apontados: "tem base em lei" vale, "em decreto" não."""
+
     # Sem as citações, que dariam palavras delas à lista ("III", "redação"); o V00 é um código, que as
     # leituras daqui pulam. O rótulo do número solto ("art. 3º do Convênio") já é conferido.
-    em_volta = _ROTULO_DO_NUMERO.sub(" ", _CITACAO.sub("V00", texto))
+    def sem_citacoes(t: str) -> str:
+        return _CITACAO.sub("V00", re.sub(_ESPACO, " ", unicodedata.normalize("NFC", t)))
+
+    em_volta, fatos = _ROTULO_DO_NUMERO.sub(" ", sem_citacoes(texto)), sem_citacoes(apontados)
     escritas = palavras_legais(em_volta)
     if not any(t.tipo == "norma" or t.rotulo for _, _, t in do_texto):
         return not escritas <= palavras_legais(apontados)
-    do_fato = {_normal(p) for p in _escritas(_CITACAO.sub("V00", apontados), _FORMULA)}
+    marcado = _TOKEN.sub(
+        lambda m: "0" if m.group("codigo") is None else "1" if m.group(0) == "V00" else "2",
+        em_volta,
+    )
+    do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
     return (
         bool(escritas)
-        or _PARTE_SOLTA.search(_TOKEN.sub("0", em_volta)) is not None
+        or _PARTE_SOLTA.search(marcado) is not None
+        or _alinea_solta(marcado, fatos)
         or not all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(em_volta, _FORMULA))
     )
 
@@ -1167,8 +1213,9 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato. A regra existe para o valor
     não trocar de grandeza dentro do fato ("6 itens em 5 dossiês" não vira "5 itens").
 
-    - Citação de norma: é um valor só, e o próprio valor diz o que é. No número solto de uma
-      citação, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
+    - Citação de norma: é um valor só, e o próprio valor diz o que é. A que faz parte de um nome só
+      sai depois da mesma palavra: a seção 7 é da declaração, e não da lei do título dela. No número
+      solto de uma citação, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
     - Ordinal e ano: o próprio valor diz o que é.
     - Com palavra de grandeza dos dois lados (logo depois do número), elas têm de ser a mesma
       (singular e plural iguais): "{F2.v2} dossiês" sim, "{F2.v2} itens" não.
@@ -1187,6 +1234,8 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     ]
     for t in do_fato:
         if t.tipo != token.tipo or t.valor != token.valor or t.rotulo != token.rotulo:
+            continue
+        if t.no_nome and token.antes != t.antes:
             continue
         if token.rotulo or token.tipo == "norma":
             return True
