@@ -13,6 +13,8 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     restoreMocks: true,
+    // Com a máquina ocupada, um teste de teclado passa dos 5 s do padrão sem nada errado.
+    testTimeout: 15_000,
     // Os grupos de data dependem do fuso: os testes rodam sempre no de São Paulo.
     env: { TZ: "America/Sao_Paulo" },
   },

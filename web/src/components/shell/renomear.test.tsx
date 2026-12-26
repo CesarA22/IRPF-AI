@@ -318,8 +318,8 @@ describe("renomear a conversa na lista", () => {
 
   it("o nome como foi escrito fica só no campo e no pedido", async () => {
     const DIGITADO = "Dossiê 529.982.247-25";
-    // "529" sozinho aparece, por acaso, em cerca de um a cada 70 pseudônimos do mock.
-    const DIGITADO_NO_CACHE = /Dossiê \d/;
+    // Os 11 algarismos, nas duas grafias: só os três primeiros aparecem por acaso em um id ou pseudônimo.
+    const DIGITADO_NO_CACHE = /Dossiê \d|529\.?982\.?247-?25/;
     const { container, queryClient } = await abrirCampo();
     // Sem os pseudônimos do mock: em um deles, os mesmos algarismos podem aparecer por acaso.
     const guardado = () =>
@@ -388,6 +388,53 @@ describe("renomear a conversa na lista", () => {
     // Quem tenta gravar assim mesmo ouve por que o nome não foi.
     await userEvent.keyboard("{Enter}");
     expect(ouvidos).toEqual([LONGO, LONGO, LONGO]);
+  });
+
+  describe("o nome que a API já tem acima do teto", () => {
+    // Até o #288, ela trocava cada ligadura ("ﬁ") por duas letras depois de contar.
+    const COMPRIDO = "fi".repeat(61);
+
+    async function abrirComprido() {
+      const pedidos = anotarPedidos();
+      const itens = conversasDeExemplo(AGORA).map((c) => (c.id === ID_DEMO ? { ...c, titulo: COMPRIDO } : c));
+      servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
+      await abrirCampo(COMPRIDO);
+      return { pedidos, ouvidos: ouvirAnuncios() };
+    }
+
+    it.each([
+      ["Enter", () => userEvent.keyboard("{Enter}")],
+      ["Tab", () => userEvent.tab()],
+    ])("não prende quem não mexeu nele: %s encerra a edição, sem pedido nem aviso", async (_, sair) => {
+      const { pedidos, ouvidos } = await abrirComprido();
+      expect(campo()).toHaveValue(COMPRIDO);
+      expect(campo()).toBeValid();
+      expect(campo()).not.toHaveAccessibleDescription();
+      await sair();
+      expect(await linkDe(COMPRIDO)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+      expect(pedidos).toEqual([]);
+      expect(ouvidos).toEqual([]);
+    });
+
+    it("mexido e ainda acima, espera a pessoa; de volta ao que era, encerra", async () => {
+      const { pedidos, ouvidos } = await abrirComprido();
+      await userEvent.type(campo(), "!");
+      expect(campo()).toBeInvalid();
+      expect(campo()).toHaveAccessibleDescription(LONGO);
+      expect(ouvidos).toEqual([LONGO]);
+      await userEvent.keyboard("{Enter}");
+      await userEvent.tab();
+      expect(campo()).toHaveValue(`${COMPRIDO}!`);
+      expect(ouvidos).toEqual([LONGO, LONGO, LONGO]);
+
+      await userEvent.type(campo(), "{Backspace}");
+      expect(campo()).toBeValid();
+      await userEvent.keyboard("{Enter}");
+      expect(await linkDe(COMPRIDO)).toHaveFocus();
+      expect(pedidos).toEqual([]);
+      expect(ouvidos).toHaveLength(3);
+    });
   });
 
   it("a conversa que não existe mais sai da lista, e o campo sai com ela", async () => {

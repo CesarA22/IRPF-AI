@@ -11,6 +11,7 @@ import { useAnunciar } from "./anuncios";
 
 const FALHOU = "Não foi possível confirmar o novo nome.";
 const LONGO = `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`;
+const DITO = { confirmada: "Conversa renomeada.", falhou: FALHOU, longo: LONGO };
 
 interface Props {
   /** O campo, para a linha levar o foco a ele quando a pessoa o abre. */
@@ -34,19 +35,18 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   const form = useRef<HTMLFormElement>(null);
   const idDoAviso = useId();
   const { texto, fase } = edicao;
+  const atual = tituloLegivel(conversa.titulo);
   const gravando = fase === "gravando";
-  const passou = excessoDoNome(texto);
+  const passou = excessoDoNome(edicao, atual);
   const aviso = passou !== null ? LONGO : fase === "falhou" ? FALHOU : null;
 
   async function gravar() {
-    if (passou !== null) return anunciar(LONGO);
-    const desfecho = await edicoes.gravar(conversa.id, tituloLegivel(conversa.titulo));
-    if (desfecho === "confirmada") anunciar("Conversa renomeada.");
-    else if (desfecho === "falhou") anunciar(FALHOU);
+    const desfecho = await edicoes.gravar(conversa.id, atual);
+    if (desfecho !== "nada") anunciar(DITO[desfecho]);
   }
 
   function escrever(novo: string) {
-    if (passou === null && excessoDoNome(novo) !== null) anunciar(LONGO);
+    if (passou === null && excessoDoNome({ ...edicao, texto: novo }, atual) !== null) anunciar(LONGO);
     edicoes.escrever(conversa.id, novo);
   }
 

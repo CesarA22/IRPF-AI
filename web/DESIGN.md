@@ -259,6 +259,7 @@ Sobre a lista de conversas:
   reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
   o motivo.
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
+  O nome que já era assim e não foi mexido encerra a edição, sem aviso.
 - A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
   edição, com a mesma seleção. O menu de opções aberto fecha.
 - Excluir pede confirmação. A conversa sai da lista com a resposta da API, e o aviso com "Desfazer" fica
