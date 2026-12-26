@@ -45,24 +45,25 @@ async def test_a_base_nao_assume_ano_nenhum() -> None:
 
 @pytest.mark.parametrize(
     ("ano", "vigencia", "motivo"),
-    [(2023, (2024, 2025), "a V14 só vale a partir do ano-calendário 2024"),
+    [(2023, (2024, 2025), "a V14 vale a partir do ano-calendário 2024 e não se aplica a 2023"),
      (2024, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
                           "ano-calendário 2024"),
      (2025, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
                           "ano-calendário 2025"),
-     (2026, (2024, 2025), "a V14 só valeu até o ano-calendário 2025"),
+     (2026, (2024, 2025), "a V14 valeu até o ano-calendário 2025 e não se aplica a 2026"),
      (2025, (None, 0), "a V14 não vale mais")],  # o nó retirado (ADR 0005)
 )  # fmt: skip
 async def test_a_base_diz_quando_a_verificacao_nao_vale_no_ano(
     ano: int, vigencia: tuple[int | None, int | None], motivo: str
 ) -> None:
     linha = {"codigo": "V14", "nome": "N", "tipo": "completude", "regra": "R", "status": "aprovado",
-             "ano_inicio": vigencia[0], "ano_fim": vigencia[1], "fundamentos": []}  # fmt: skip
+             "ano_inicio": vigencia[0], "ano_fim": vigencia[1], "fundamentos": [],
+             "vigencias": []}  # fmt: skip
     consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
 
     r = await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V14", "ano": ano})
 
-    assert (r.vazio, r.vazio_motivo) == (True, motivo)
+    assert (r.vazio, r.vazio_motivo, r.outro_ano) == (True, motivo, None)
 
 
 async def test_parametros_invalidos_das_ferramentas_da_ontologia() -> None:

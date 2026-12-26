@@ -4,7 +4,8 @@ Ano-calendário é o ano dos fatos. Exercício é o da entrega da declaração, 
 é regra fixa, feita aqui, e nunca pelo modelo.
 
 A ordem é: o ano escrito na pergunta; o do dossiê citado nela; o do último dossiê de que a pessoa
-falou na conversa; o da configuração (`ANO_CALENDARIO_PADRAO`). Sem nenhum, o agente pede o ano.
+falou na conversa; o da configuração (`ANO_CALENDARIO_PADRAO`). Sem nenhum, o agente pede o ano. Se
+no da configuração não há resposta, vale o ano em que há, e a resposta começa dizendo isso.
 
 A leitura é por lista POSITIVA: o ano só conta logo depois de uma palavra que diz de que ano se
 trata. Em "comprei em 2019", 2019 é a data do caso, e não o ano da regra.
@@ -59,11 +60,14 @@ class AnoUsado:
     ano: int
     dossie: str | None = None  # é o ano deste dossiê
     assumido: bool = False  # é o da configuração: ninguém disse o ano
+    qual: str | None = None  # no da configuração não há resposta: "o primeiro em que ela vale"
 
     def frase(self, *, exercicio: bool) -> str:
         texto = f"Considerei o {por_extenso(self.ano, exercicio=exercicio)}"
         if self.dossie is not None:
             texto += f", o do dossiê {self.dossie}"
+        elif self.qual is not None:
+            texto += f", {self.qual}"
         elif self.assumido:
             texto += ", porque a pergunta não diz o ano"
         return f"{texto}."
@@ -148,7 +152,8 @@ async def rodar(
 ) -> tuple[ResultadoFerramenta, str | None]:
     """A ferramenta no ano-calendário certo, e a frase que diz qual foi (None: ela não usa o ano).
 
-    Quando há resposta, a frase é também o último fato, com a citação de onde o ano saiu."""
+    Quando há resposta, a frase é também um fato, com a citação de onde o ano saiu: o último ou, se o
+    ano não é o que se esperava, o primeiro."""
     if ferramenta.ano is None:
         return await ferramenta.rodar(consultas, params), None
     pedido = ler(request.question, soltos=ferramenta.ano == "filtro")
@@ -156,9 +161,13 @@ async def rodar(
         raise AnoIndefinidoError(_mais_de_um("ano-calendário", [str(a) for a in pedido.anos]))
     if len(dossies := sorted({_sem_prefixo(d) for d in dossies_citados(request.question)})) > 1:
         raise AnoIndefinidoError(_mais_de_um("dossiê", dossies))  # cada um pode ser de um ano
+    aviso: Fato | None = None
     if ferramenta.ano == "filtro":
         usado, leitura = await _escolher(consultas, request, pedido, padrao)
         resultado = await ferramenta.rodar(consultas, {**params, "ano": usado.ano})
+        if usado.assumido and (outro := resultado.outro_ano) is not None:
+            usado, aviso = AnoUsado(outro.ano, qual=outro.qual), outro.porque
+            resultado = await ferramenta.rodar(consultas, {**params, "ano": usado.ano})
         fonte = resultado.consultas[0].ref
         if leitura is not None:
             lida = leitura.registrar(consultas).ref
@@ -168,11 +177,11 @@ async def rodar(
         if resultado.dossie is None:  # ele não existe, e a resposta já diz isso
             return resultado, None
         usado, fonte = _do_dossie(resultado.dossie, pedido), resultado.consultas[0].ref
-    frase = usado.frase(exercicio=pedido.exercicio)
+    fato = _fato(usado, fonte, aviso, exercicio=pedido.exercicio)
     if resultado.vazio:
-        return resultado, frase
-    fatos = [*resultado.fatos, _fato(frase, usado, fonte, exercicio=pedido.exercicio)]
-    return resultado.model_copy(update={"fatos": fatos}), frase
+        return resultado, fato.texto
+    fatos = [*resultado.fatos, fato] if aviso is None else [fato, *resultado.fatos]
+    return resultado.model_copy(update={"fatos": fatos}), fato.texto
 
 
 async def _escolher(
@@ -220,9 +229,14 @@ def _do_dossie(dossie: DossieLido, pedido: AnoPedido) -> AnoUsado:
     return AnoUsado(dossie.ano, dossie=dossie.id)
 
 
-def _fato(frase: str, usado: AnoUsado, fonte: str, *, exercicio: bool) -> Fato:
+def _fato(usado: AnoUsado, fonte: str, aviso: Fato | None, *, exercicio: bool) -> Fato:
+    frase = usado.frase(exercicio=exercicio)
     citacoes = [fonte, *([f"Dossie:{usado.dossie}"] if usado.dossie else [])]
     campo = "ano_calendario" if usado.dossie else "ano"
     ditos = {campo: usado.ano} | ({f"{campo} + 1": usado.ano + 1} if exercicio else {})
     valores = [valor_citado(fonte, None, c, str(a), "ano", citacoes[-1]) for c, a in ditos.items()]
-    return Fato(texto=frase, citacoes=citacoes, valores=valores)
+    if aviso is not None:
+        frase = f"{aviso.texto} {frase}"
+        citacoes += aviso.citacoes
+        valores += aviso.valores
+    return Fato(texto=frase, citacoes=citacoes, valores=valores, explicavel=False)

@@ -1,5 +1,6 @@
 """Ferramentas sobre a ontologia (Grafo 1): documentos exigidos, seções e verificações."""
 
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import Field, JsonValue, field_validator
@@ -21,6 +22,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
 from irpf_ai.agents.answer.routes.tools import (
     Fato,
     Ferramenta,
+    OutroAno,
     ResultadoFerramenta,
     Tabela,
     casa_termo,
@@ -363,6 +365,13 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
     WHERE (f:Dispositivo OR f:Interpretacao)
       AND coalesce(f.status, 'proposto') <> 'rejeitado'
       AND coalesce(r.status, 'proposto') <> 'rejeitado'
+    RETURN DISTINCT {inicio: f.ano_inicio, fim: f.ano_fim} AS vigencia
+  } AS vigencias,
+  COLLECT {
+    MATCH (v)<-[r:FUNDAMENTA]-(f:Normativo)
+    WHERE (f:Dispositivo OR f:Interpretacao)
+      AND coalesce(f.status, 'proposto') <> 'rejeitado'
+      AND coalesce(r.status, 'proposto') <> 'rejeitado'
       AND coalesce(f.ano_inicio, $ano) <= $ano AND (f.ano_fim IS NULL OR f.ano_fim >= $ano)
     OPTIONAL MATCH (f)-[pa:PERTENCE_A]->(s:Fonte)
     WHERE coalesce(pa.status, 'proposto') <> 'rejeitado'
@@ -379,15 +388,48 @@ RETURN v.codigo AS codigo, v.nome AS nome, v.tipo AS tipo, v.regra AS regra,
 """
 
 
-def _fora_da_vigencia(params: ParamsBase, inicio: JsonValue, fim: JsonValue) -> str | None:
-    """Por que a própria verificação não vale no ano, se não vale. É a leitura do Verificador."""
-    if isinstance(inicio, int) and params.ano < inicio:
-        return f"a {params.codigo} só vale a partir do ano-calendário {inicio}"
-    if isinstance(fim, int) and params.ano > fim:  # 0: retirado, fora de qualquer ano (ADR 0005)
-        return f"a {params.codigo} " + (
-            f"só valeu até o ano-calendário {fim}" if fim else "não vale mais"
-        )
+def _sem_base(codigo: str, ano: int, v: Mapping[str, JsonValue]) -> tuple[str, str | None] | None:
+    """Por que não há base em `ano`, se não há, e o campo do limite que a frase diz. A vigência é
+    lida como no Verificador."""
+    inicio, fim = v["ano_inicio"], v["ano_fim"]
+    fora = f"e não se aplica a {ano}"
+    if fim == 0:  # retirada (ADR 0005)
+        return f"a {codigo} não vale mais", None
+    if isinstance(inicio, int) and ano < inicio:
+        return f"a {codigo} vale a partir do ano-calendário {inicio} {fora}", "ano_inicio"
+    if isinstance(fim, int) and ano > fim:
+        return f"a {codigo} valeu até o ano-calendário {fim} {fora}", "ano_fim"
+    if not dicts(v["fundamentos"]):
+        ligacao = f"o grafo ainda não liga dispositivos ou interpretações a {codigo}"
+        return f"{ligacao} vigentes no ano-calendário {ano}", None
     return None
+
+
+def _outro_ano(ano: int, v: Mapping[str, JsonValue], porque: Fato) -> OutroAno | None:
+    """O ano em que a verificação vale e tem base, quando em `ano` não há: o primeiro depois dele ou,
+    se só houve antes, o último."""
+    inicio, fim = inteiro(v["ano_inicio"]), _ultimo_ano(v["ano_fim"])
+    anos: list[int] = []
+    for norma in dicts(v["vigencias"]):
+        de = max(inicio, inteiro(norma["inicio"]))
+        ate = min(fim, _ultimo_ano(norma["fim"]))
+        if ate and de <= ate:  # 0: retirada
+            anos.append(max(de, min(ano, ate)))
+    if depois := [a for a in anos if a > ano]:
+        proximo = min(depois)
+        qual = (
+            "o primeiro em que ela vale" if proximo == inicio else "o próximo em que ela tem base"
+        )
+        return OutroAno(ano=proximo, qual=qual, porque=porque)
+    if antes := [a for a in anos if a < ano]:
+        ultimo = max(antes)
+        qual = "o último em que ela " + ("valeu" if ultimo == fim else "teve base")
+        return OutroAno(ano=ultimo, qual=qual, porque=porque)
+    return None
+
+
+def _ultimo_ano(fim: JsonValue) -> int:
+    return fim if isinstance(fim, int) else 9999  # sem fim
 
 
 class BaseDaVerificacao(Ferramenta[ParamsBase]):
@@ -431,9 +473,17 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
             )
         c = consulta.ref
         r = linhas[0]
-        if fora := _fora_da_vigencia(params, r["ano_inicio"], r["ano_fim"]):
-            return self.resultado([consulta], vazio_motivo=fora)
         entidade = f"Verificacao:{params.codigo}"
+        if sem_base := _sem_base(params.codigo, params.ano, r):
+            # Sem base conhecida no ano, a resposta é "não sei" (abstenção), não um fato.
+            motivo, limite = sem_base
+            valores = [valor_citado(c, None, "ano", str(params.ano), "ano", c)]
+            if limite is not None:
+                valores.append(valor_citado(c, 0, limite, txt(r[limite]), "ano", entidade))
+            porque = Fato(texto=f"{motivo[0].upper()}{motivo[1:]}.", citacoes=[c, entidade],
+                          valores=valores)  # fmt: skip
+            outro = _outro_ano(params.ano, r, porque)
+            return self.resultado([consulta], vazio_motivo=motivo, outro_ano=outro)
         fatos = [
             Fato(
                 texto=f"{params.codigo} ({txt(r['tipo'])}), “{txt(r['nome'])}”: {txt(r['regra'])}",
@@ -442,15 +492,7 @@ class BaseDaVerificacao(Ferramenta[ParamsBase]):
                 sinalizacoes=sinal(r["status"]),
             )
         ]
-        fundamentos = dicts(r["fundamentos"])
-        if not fundamentos:
-            # Sem base conhecida no ano, a resposta é "não sei" (abstenção), não um fato.
-            return self.resultado(
-                [consulta],
-                vazio_motivo=f"o grafo ainda não liga dispositivos ou interpretações a "
-                f"{params.codigo} vigentes no ano-calendário {params.ano}",
-            )
-        for f in fundamentos:
+        for f in dicts(r["fundamentos"]):
             ref_f = f"{f['label']}:{f['id']}"
             tipo = "interpretação do escritório" if f["label"] == "Interpretacao" else "dispositivo"
             fonte = f" ({txt(f.get('fonte'))})" if f.get("fonte") else ""

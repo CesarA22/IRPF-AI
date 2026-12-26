@@ -86,7 +86,7 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 
 `citations` → `verification` → `facts` → `status` (`gerando`) → `token` → `done`
 
-Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
+Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, resposta que abre com o aviso do ano, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
 
 - As últimas afirmações do `done` são as do `facts`, iguais em tudo. As da explicação, no máximo 4 (`MAX_AFIRMACOES`), ficam acima.
 - As tabelas e as citações são as mesmas, então a numeração das fontes não muda.
@@ -151,9 +151,11 @@ As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions
 
 1. **De onde ele vem**, nesta ordem: o ano escrito na pergunta; o do dossiê citado nela; o do último dossiê de que a pessoa falou na conversa; a variável `ANO_CALENDARIO_PADRAO`. Sem nenhum, a resposta pede o ano. O dossiê que só a resposta citou não conta.
 2. **A leitura da pergunta é por lista positiva.** "DIRPF 2026" e "declaração de 2026" são o exercício, ou seja, o ano-calendário 2025. "Em 2026" só conta na pergunta sobre a base de uma verificação, porque nas outras pode ser a data do caso.
-3. **Na dúvida, abstenção.** Dois anos na pergunta, ou um dossiê que é de outro ano, viram abstenção que mostra os dois. A verificação que ainda não valia no ano também: "a V15 só vale a partir do ano-calendário 2026".
-4. **A resposta sempre diz o ano.** É o último fato ("Considerei o ano-calendário 2025 (exercício 2026)."), com a citação de onde ele saiu. Na abstenção, a mesma frase vem depois do motivo. Ela diz o exercício só quando a pergunta fala nele.
-5. **A ordem das consultas não muda.** A leitura do ano do dossiê é registrada depois da consulta da ferramenta, que continua a primeira da resposta: é ela que a telemetria e os evals leem.
+3. **Na dúvida, abstenção.** Dois anos ou dois dossiês na pergunta, ou um dossiê que é de outro ano, viram abstenção que mostra os dois. A verificação sem base no ano pedido, ou no do dossiê, também: "a V15 vale a partir do ano-calendário 2026 e não se aplica a 2025".
+4. **Se ninguém disse o ano, a pergunta é sobre a regra em si.** Quando ela não tem base no ano da variável, a resposta usa o primeiro ano depois dele em que ela vale e tem base ou, se só houve antes, o último. A resposta começa dizendo isso: "A V15 vale a partir do ano-calendário 2026 e não se aplica a 2025. Considerei o ano-calendário 2026, o primeiro em que ela vale." Base proposta conta e aparece sinalizada, como em qualquer ano. Essa resposta não leva o resumo do modelo, que ficaria acima do aviso. Sem base em ano nenhum, abstenção.
+5. **A resposta sempre diz o ano.** É um fato escrito pelo código ("Considerei o ano-calendário 2025 (exercício 2026)."), com a citação de onde cada ano saiu. Ele é o último, a não ser no caso do item 4. Na abstenção, a mesma frase vem depois do motivo. Ela diz o exercício só quando a pergunta fala nele.
+6. **O modelo não lê esse fato.** O ano da resposta é dito só pelo código, uma vez. A camada 1 confere se o ano da prosa está no fato citado, mas não vê o sentido trocado ("a V15 não vale em 2026").
+7. **A consulta da ferramenta continua a primeira da resposta**, que é a que a telemetria e os evals leem. Depois dela vêm a do outro ano (item 4) e a leitura do ano do dossiê.
 
 A rota vetorial ainda usa 2025 fixo. Ela passa a seguir a mesma ordem na segunda parte da #291.
 
@@ -368,7 +370,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 
 ### 7. Cache e memória
 
-- **Cache da explicação (Redis, #277):** a ferramenta consulta o grafo em toda pergunta, e só a prosa do modelo, já verificada, é reaproveitada. A chave é o hash do que a produziu: a pergunta autônoma (só a caixa, os espaços a mais e a pontuação no fim não contam), os fatos inteiros (texto, citações, confiança e sinalizações), o modelo, o limiar, as versões do agente e dos prompts e o commit do build. Se um fato muda, a chave é outra, e o modelo escreve de novo. Se ele volta ao que era, a prosa também volta.
+- **Cache da explicação (Redis, #277):** a ferramenta consulta o grafo em toda pergunta, e só a prosa do modelo, já verificada, é reaproveitada. A chave é o hash do que a produziu: a pergunta autônoma (só a caixa, os espaços a mais e a pontuação no fim não contam), os fatos que o modelo lê, inteiros (texto, citações, confiança e sinalizações), o modelo, o limiar, as versões do agente e dos prompts e o commit do build. Se um fato muda, a chave é outra, e o modelo escreve de novo. Se ele volta ao que era, a prosa também volta.
     - **Nenhuma escrita precisa avisar o cache:** nem a decisão do escritório no Grafo 1, nem a correção de uma classificação no Grafo 2, nem a carga. A escrita num dossiê não toca a prosa de outro. Um teste de integração tem uma linha por ferramenta, com uma escrita que muda a resposta dela, e a ferramenta nova fora da tabela falha no CI.
     - **O que é guardado:** as frases que passaram, a trilha delas e os componentes do score, por 7 dias (`AGENT_CACHE_TTL_S`). A decisão de não explicar (frase reprovada, JSON cortado, modelo que se absteve) também. O que faltou por causa passageira (provedor fora do ar, pouco tempo), não: a próxima pergunta tenta de novo. Abstenção não guarda nada.
     - **Acerto:** o bloco `cache` do resultado completo traz `hit = true` e o `request_id` de quem gerou a prosa ou decidiu omiti-la. Reaproveitar a decisão de não explicar também conta como acerto. O perfil público não leva esse bloco. Os fatos, as citações e as consultas são os desta requisição, e o custo é zero. Com o disjuntor aberto, a prosa guardada ainda serve.

@@ -13,15 +13,17 @@ from neo4j import Record
 
 from irpf_ai.agents.answer import ano
 from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.context import Consultas
-from irpf_ai.agents.answer.explicacao import AfirmacaoGerada, conferir_frase
+from irpf_ai.agents.answer.explicacao import AfirmacaoGerada, ExplicacaoGerada, conferir_frase
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.ferramentas.completude import CYPHER_SEM_DOCUMENTO
 from irpf_ai.agents.answer.routes.ferramentas.ontologia import CYPHER_BASE
 from irpf_ai.agents.contract import AnswerRequest, AnswerResult, ClaimOut, Turn
 from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.core.config import Settings
-from tests.unit.agents.test_agente import GrafoFalso, resultado, rodar
+from irpf_ai.llm import FakeLLMGateway
+from tests.unit.agents.test_agente import GrafoFalso, RedisFalso, resultado, rodar
 
 V04, V15 = "O que fundamenta a V04", "O que fundamenta a V15"
 VALIA_ATE_2025, VALE_DESDE_2026 = "Lei antiga, art. 1º", "Lei nova, art. 1º"
@@ -29,9 +31,20 @@ PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."
 DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
 
 
+Vigencia = tuple[int | None, int | None]
+SEMPRE: Vigencia = (None, None)
+NORMAS: Mapping[Vigencia, str] = {(None, 2025): VALIA_ATE_2025, (2026, None): VALE_DESDE_2026}
+
+
 class GrafoComAnos(GrafoFalso):
     """A V04 tem uma norma que valeu até 2025 e outra que vale desde 2026. A V15 só existe desde
     2026. O CT-001 é de 2026, o CT-002, de 2025, e o CT-003 não traz o ano. Ao CT-004 nada falta."""
+
+    # De cada verificação, a vigência dela e as das normas que a fundamentam.
+    regras: Mapping[str, tuple[Vigencia, Sequence[Vigencia]]] = {
+        "V04": (SEMPRE, [(None, 2025), (2026, None)]),
+        "V15": ((2026, None), [(2026, None)]),
+    }
 
     anos: Mapping[str, int | None] = {
         "SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None, "CT-004": 2025,
@@ -52,15 +65,18 @@ class GrafoComAnos(GrafoFalso):
             return [Record(self._dossie(i).items()) for i in ids[:1]]
         return await super().read(cypher, params, timeout_s=timeout_s)
 
-    @staticmethod
-    def _base(codigo: str, ano_: int) -> dict[str, Any]:
-        lei = VALE_DESDE_2026 if ano_ >= 2026 else VALIA_ATE_2025
-        fundamento = {"label": "Dispositivo", "id": lei, "referencia": lei, "status": "aprovado",
-                      "status_relacao": "aprovado", "fonte_id": None}  # fmt: skip
-        desde = 2026 if codigo == "V15" else None
+    def _base(self, codigo: str, ano_: int) -> dict[str, Any]:
+        """Como o Cypher: as normas do ano pedido e, à parte, a vigência de todas."""
+        (desde, ate), vigencias = self.regras[codigo]
+        fundamentos = [
+            {"label": "Dispositivo", "id": norma(v), "referencia": norma(v), "status": "aprovado",
+             "status_relacao": "aprovado", "fonte_id": None}
+            for v in vigencias if (v[0] or 0) <= ano_ and (v[1] is None or v[1] >= ano_)
+        ]  # fmt: skip
         return {"codigo": codigo, "nome": "Nome", "tipo": "completude", "regra": "A regra.",
-                "status": "aprovado", "ano_inicio": desde, "ano_fim": None,
-                "fundamentos": [] if desde and ano_ < desde else [fundamento]}  # fmt: skip
+                "status": "aprovado", "ano_inicio": desde, "ano_fim": ate,
+                "vigencias": [{"inicio": i, "fim": f} for i, f in vigencias],
+                "fundamentos": fundamentos}  # fmt: skip
 
     def _dossie(self, id_: str) -> dict[str, Any]:
         pendencia = {"item_id": f"{id_}/casa", "item": "Casa", "tipo_codigo": "TI-IMOVEL",
@@ -69,18 +85,25 @@ class GrafoComAnos(GrafoFalso):
                 "pendencias": [] if id_ == "CT-004" else [pendencia]}  # fmt: skip
 
 
+def norma(vigencia: Vigencia) -> str:
+    return NORMAS.get(vigencia, f"Lei {vigencia}")
+
+
 async def perguntar(
     settings: Settings,
     pergunta: str,
     *,
     conversa: Sequence[tuple[str, str]] = (),
     grafo: GrafoFalso | None = None,
+    **do_agente: Any,
 ) -> AnswerResult:
-    agente = AgenteRespostas(grafo or GrafoComAnos(), settings)
+    agente = AgenteRespostas(grafo or GrafoComAnos(), settings, **do_agente)
     historico = [Turn(role=papel, content=texto) for papel, texto in conversa]  # type: ignore[arg-type]
     pedido = AnswerRequest(question=pergunta, history=historico, request_id="r",
                            deadline=time.monotonic() + 8.0)  # fmt: skip
-    return resultado(await rodar(agente, pedido))
+    r = resultado(await rodar(agente, pedido))
+    await agente.aguardar_segundo_plano()
+    return r
 
 
 def some_no_link(pergunta: str, r: AnswerResult, texto: str) -> list[str]:
@@ -157,6 +180,9 @@ async def test_a_base_vem_do_ano_certo_e_a_resposta_diz_qual(
         # O dossiê da conversa não existe: a leitura fica na auditoria, e o ano não veio dela.
         (f"{V04}?", [("user", "O que falta no CT-999?")], ["Consulta:1"],
          ["base_da_verificacao", "ano_do_dossie"]),
+        (f"{V15}?", [("user", "O que falta no CT-999?")],
+         ["Consulta:2", "Consulta:1", "Verificacao:V15"],
+         ["base_da_verificacao", "base_da_verificacao", "ano_do_dossie"]),
     ],
 )  # fmt: skip
 async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
@@ -168,7 +194,7 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
 ) -> None:
     r = await perguntar(settings, pergunta, conversa=conversa)
 
-    assert r.claims[-1].citacoes == citacoes
+    assert [c.citacoes for c in r.claims if "Considerei o ano" in c.texto] == [citacoes]
     assert [q.ferramenta for q in r.queries] == ferramentas
 
 
@@ -220,14 +246,199 @@ async def test_o_fato_do_ano_aponta_o_campo_de_onde_ele_saiu(
     assert str(onde[campo]) == valores[campo]
 
 
+DESDE_2026 = "A V15 vale a partir do ano-calendário 2026 e não se aplica a 2025."
+ATE_2024 = "A V15 valeu até o ano-calendário 2024 e não se aplica a 2025."
+SEM_BASE = ("O grafo ainda não liga dispositivos ou interpretações a V15 vigentes no ano-calendário "
+            "2025.")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("regra", "normas", "porque", "usado", "qual"),
+    [
+        ((2026, None), [(2026, None)], DESDE_2026, 2026, "o primeiro em que ela vale"),
+        ((2026, 2027), [SEMPRE], DESDE_2026, 2026, "o primeiro em que ela vale"),
+        ((None, 2024), [SEMPRE], ATE_2024, 2024, "o último em que ela valeu"),
+        ((2020, 2024), [(None, 2022), (None, 2030)], ATE_2024, 2024, "o último em que ela valeu"),
+        # Há ano em que ela vale, mas sem norma que a fundamente.
+        ((2026, None), [(2028, None), (2027, None)], DESDE_2026, 2027,
+         "o próximo em que ela tem base"),
+        (SEMPRE, [(2026, None)], SEM_BASE, 2026, "o próximo em que ela tem base"),
+        (SEMPRE, [(None, 2024), (2027, None)], SEM_BASE, 2027, "o próximo em que ela tem base"),
+        ((None, 2024), [(None, 2022), (None, 2023)], ATE_2024, 2023,
+         "o último em que ela teve base"),
+        (SEMPRE, [(None, 2024), (None, 0)], SEM_BASE, 2024, "o último em que ela teve base"),
+    ],
+)  # fmt: skip
+async def test_sem_ano_na_pergunta_vale_o_ano_em_que_ha_base(
+    settings: Settings, regra: Vigencia, normas: list[Vigencia], porque: str, usado: int, qual: str
+) -> None:
+    """O padrão é 2025, e nele a regra não tem base: a resposta usa o ano em que tem e diz isso."""
+    grafo = GrafoComAnos()
+    grafo.regras = {"V15": (regra, normas)}
+
+    r = await perguntar(settings, f"{V15}?", grafo=grafo)
+
+    frase = f"{porque} Considerei o ano-calendário {usado}, {qual}."
+    assert not r.abstained, r.answer
+    assert r.answer.startswith(f"- {frase}\n- V15 (completude)")
+    vigentes = [v for v in normas if (v[0] or 0) <= usado and (v[1] is None or v[1] >= usado)]
+    assert [c.texto for c in r.claims[2:]] == [
+        f"Fundamenta V15: {norma(v)}, dispositivo." for v in sorted(vigentes, key=norma)
+    ]
+    assert [q.params["ano"] for q in r.queries] == [2025, usado]
+    assert r.claims[0].citacoes == ["Consulta:2", "Consulta:1", "Verificacao:V15"]
+    assert some_no_link(f"{V15}?", r, frase) == []
+
+
+@pytest.mark.parametrize(
+    ("regra", "normas", "valores"),
+    [
+        ((2026, None), [SEMPRE],
+         [("2026", "Consulta:2", "ano"), ("2025", "Consulta:1", "ano"),
+          ("2026", "Consulta:1", "ano_inicio")]),
+        ((None, 2024), [SEMPRE],
+         [("2024", "Consulta:2", "ano"), ("2025", "Consulta:1", "ano"),
+          ("2024", "Consulta:1", "ano_fim")]),
+        (SEMPRE, [(2026, None)], [("2026", "Consulta:2", "ano"), ("2025", "Consulta:1", "ano")]),
+    ],
+)  # fmt: skip
+async def test_cada_ano_do_aviso_aponta_de_onde_saiu(
+    regra: Vigencia, normas: list[Vigencia], valores: list[tuple[str, str, str]]
+) -> None:
+    grafo = GrafoComAnos()
+    grafo.regras = {"V15": (regra, normas)}
+    consultas = Consultas(grafo, timeout_s=1.0)
+    pedido = AnswerRequest(question=f"{V15}?", request_id="r", deadline=time.monotonic() + 8.0)
+
+    r, frase = await ano.rodar(FERRAMENTAS["base_da_verificacao"], consultas, {"codigo": "V15"},
+                               pedido, padrao=2025)  # fmt: skip
+
+    fato = r.fatos[0]
+    assert (fato.texto, fato.explicavel) == (frase, False)
+    assert [(v.valor, v.ref, v.campo) for v in fato.valores] == valores
+    lidas = {c.ref: c for c in consultas.itens}
+    for v in fato.valores:
+        assert v.ref in fato.citacoes
+        onde = lidas[v.ref].params if v.linha is None else lidas[v.ref].linhas[v.linha]
+        assert str(onde[v.campo]) == v.valor
+    assert set(re.findall(r"\d{4}", frase or "")) == {v.valor for v in fato.valores}
+
+
+@pytest.mark.parametrize(
+    ("regra", "normas", "porque"),
+    [
+        (SEMPRE, [], SEM_BASE),
+        (SEMPRE, [(None, 0)], SEM_BASE),  # a norma foi retirada (ADR 0005)
+        ((2026, None), [], DESDE_2026),
+        ((2026, None), [(None, 2025)], DESDE_2026),  # acabou antes de a regra valer
+        ((None, 0), [SEMPRE], "A V15 não vale mais."),
+        ((2026, 0), [SEMPRE], "A V15 não vale mais."),
+    ],
+)  # fmt: skip
+async def test_sem_base_em_ano_nenhum_a_resposta_se_abstem(
+    settings: Settings, regra: Vigencia, normas: list[Vigencia], porque: str
+) -> None:
+    grafo = GrafoComAnos()
+    grafo.regras = {"V15": (regra, normas)}
+
+    r = await perguntar(settings, f"{V15}?", grafo=grafo)
+
+    assert (r.abstained, r.abstention_reason) == (True, "consulta_vazia")
+    assert r.answer.endswith(f" Motivo: {porque[0].lower()}{porque[1:]} {PADRAO}")
+    assert len(r.queries) == 1
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "conversa", "frase"),
+    [
+        (f"{V15} em 2025?", [], "Considerei o ano-calendário 2025."),
+        (f"{V15} na DIRPF 2026?", [], "Considerei o ano-calendário 2025 (exercício 2026)."),
+        (f"{V15} para o CT-002?", [], "Considerei o ano-calendário 2025, o do dossiê CT-002."),
+        (f"{V15}?", [("user", "O que falta no CT-002?")],
+         "Considerei o ano-calendário 2025, o do dossiê CT-002."),
+    ],
+)  # fmt: skip
+async def test_com_o_ano_dito_ou_o_do_dossie_a_resposta_nao_usa_outro(
+    settings: Settings, pergunta: str, conversa: list[tuple[str, str]], frase: str
+) -> None:
+    """Para um dossiê de 2025, a V15 não se aplica: mostrar a base de 2026 seria responder outra
+    coisa."""
+    r = await perguntar(settings, pergunta, conversa=conversa)
+
+    assert (r.abstained, r.abstention_reason) == (True, "consulta_vazia")
+    diz = f"Motivo: a{DESDE_2026[1:]} {frase}"
+    assert r.answer.endswith(diz)
+    assert [q.params["ano"] for q in r.queries if "ano" in q.params] == [2025]
+    assert some_no_link(pergunta, r, diz) == []
+
+
+def _explica(texto: str, *mais: str) -> FakeLLMGateway:
+    """O modelo escreve estas frases sobre o primeiro fato que lê, e o juiz as aceita."""
+    frases = [AfirmacaoGerada(texto=t, fatos=[1]) for t in (texto, *mais)]
+    vereditos = [{"indice": i, "veredito": "sustentada"} for i in range(len(frases))]
+    return FakeLLMGateway({
+        "agente.explicacao": ExplicacaoGerada(afirmacoes=frases, abstencao=None),
+        "agente.juiz": {"vereditos": vereditos},
+    })  # fmt: skip
+
+
+async def test_o_aviso_do_ano_abre_a_resposta_sem_o_resumo_do_modelo(settings: Settings) -> None:
+    """O resumo do modelo fica acima dos fatos. Aqui ele diria "a V15 se fundamenta em..." antes do
+    aviso de que ela não se aplica a 2025."""
+    gateway = _explica("A regra vale para todos.")
+
+    pergunta = f"{V15}?"
+    aberta = await perguntar(settings, pergunta, gateway=gateway)
+    assert gateway.calls == []
+    assert {c.origem for c in aberta.claims} == {"codigo"}
+    assert aberta.answer.startswith(f"- {DESDE_2026} Considerei o ano-calendário 2026, ")
+
+    # Com o ano da regra na conversa, não há o que avisar, e o resumo volta.
+    conversa = [("user", "O que falta no CT-001?")]
+    resumida = await perguntar(settings, pergunta, conversa=conversa, gateway=gateway)
+    assert resumida.answer.startswith("**Resumo:** A regra vale para todos.")
+    assert resumida.claims[-1].texto == DO_CT001
+
+
+@pytest.mark.parametrize("pergunta", [f"{V04}?", "O que falta no CT-001?"])
+async def test_o_modelo_nao_le_nem_escreve_o_ano(settings: Settings, pergunta: str) -> None:
+    """O ano da resposta é dito só pelo código."""
+    do_dossie = "CT-001" in pergunta
+    certa = "O dossiê SINT-CT-001 precisa do IPTU." if do_dossie else "A regra vale para todos."
+    fatos_do_modelo = 1 if do_dossie else 2
+    do_ano = f"A regra vale em {{F{fatos_do_modelo + 1}.v1}}."
+    gateway = _explica(certa, do_ano, "A regra vale em 2026.")
+
+    r = await perguntar(settings, pergunta, gateway=gateway)
+
+    lidos = [str(c.variables) for c in gateway.calls_for("agente.explicacao")]
+    assert lidos
+    assert all("[F1]" in x and "Considerei" not in x for x in lidos)
+    assert [c.texto for c in r.claims if c.origem == "llm"] == [certa]
+    assert sum("Considerei o ano-calendário" in c.texto for c in r.claims) == 1
+
+
+async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
+    settings: Settings,
+) -> None:
+    """A mesma pergunta, com a mesma base: a explicação é a do cache, e a frase do ano, a desta
+    resposta."""
+    redis, gateway = RedisFalso(), _explica("A regra vale para todos.")
+    respostas = [
+        await perguntar(settings, f"{V04}?", conversa=conversa, gateway=gateway,
+                        cache=CacheExplicacao(redis, ttl_s=60))
+        for conversa in ([], [("user", "O que falta no CT-002?")], [("user", "E no CT-001?")])
+    ]  # fmt: skip
+
+    assert [r.cache.hit for r in respostas] == [False, True, False]  # no CT-001, a base é outra
+    assert [r.claims[-1].texto for r in respostas] == [
+        PADRAO, "Considerei o ano-calendário 2025, o do dossiê CT-002.", DO_CT001,
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize(
     ("pergunta", "motivo", "diz"),
     [
-        (f"{V15}?", "consulta_vazia",
-         f"Motivo: a V15 só vale a partir do ano-calendário 2026. {PADRAO}"),
-        (f"{V15} na DIRPF 2026?", "consulta_vazia",
-         "Motivo: a V15 só vale a partir do ano-calendário 2026. Considerei o ano-calendário 2025 "
-         "(exercício 2026)."),
         (f"{V04} em 2025 e 2026?", "nao_sustentada",
          "a pergunta cita mais de um ano-calendário (2025 e 2026); pergunte sobre um de cada vez"),
         ("O que falta no CT-001 na DIRPF 2026?", "nao_sustentada",

@@ -291,10 +291,14 @@ class AgenteRespostas:
 
             # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
-            # Na rota vetorial não há: a citação literal já é o texto da fonte.
+            # Na rota vetorial não há: a citação literal já é o texto da fonte. Também não há quando
+            # a resposta precisa abrir com um aviso.
             prompt_versions = {} if busca is None else dict(vetorial.PROMPT_VERSIONS)
-            if busca is None and self._usar_llm():
-                chave = self._chave(request.question, claims)
+            if busca is None and not resultado.abre_com_aviso and self._usar_llm():
+                explicaveis = [
+                    c for c, f in zip(claims, resultado.fatos, strict=True) if f.explicavel
+                ]
+                chave = self._chave(request.question, explicaveis)
                 guardada = await self._ler_explicacao(chave, request.deadline)
                 t = marcar("cache", t)
                 if guardada is not None:
@@ -317,7 +321,7 @@ class AgenteRespostas:
                         # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta
                         # resposta estava suspensa, ela não chama o LLM.
                         bilhete = self._disjuntor.permitir()
-                    explicacao = await self._explicar(request, claims, bilhete)
+                    explicacao = await self._explicar(request, explicaveis, bilhete)
                     if bilhete is not None:
                         marcar("explicacao", t)
                         latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)

@@ -697,6 +697,64 @@ async def test_a_resposta_usa_as_normas_do_ano_e_diz_qual(
     assert citadas == ({norma} if norma else set())
 
 
+def _v15_desde_2026(*normas: tuple[str, str]) -> tuple[str, str]:
+    """A V15 só vale desde 2026. De cada norma, as propriedades e o status da ligação."""
+    ligadas = "".join(
+        f", (:Dispositivo:Normativo:TesteFerramentas {{id: 'urn:teste:v15:{i}', "
+        f"referencia: 'Norma {i}', {props}}})-[:FUNDAMENTA {{status: '{ligacao}'}}]->(v)"
+        for i, (props, ligacao) in enumerate(normas)
+    )
+    return (
+        "CREATE (v:Verificacao:Normativo:TesteFerramentas {codigo: 'V15', tipo: 'consistencia', "
+        f"nome: 'Regra nova', regra: 'A regra.', ano_inicio: 2026, status: 'aprovado'}}){ligadas}",
+        "MATCH (n:TesteFerramentas) WHERE n.codigo = 'V15' OR n.id STARTS WITH 'urn:teste:v15:' "
+        "DETACH DELETE n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("normas", "usado", "citadas"),
+    [
+        ([("ano_inicio: 2026, status: 'aprovado'", "proposto"),
+          ("ano_inicio: 2026, status: 'aprovado'", "rejeitado")],
+         "2026, o primeiro em que ela vale.", {"Norma 0"}),
+        ([("ano_inicio: 2026, status: 'rejeitado'", "aprovado"),
+          ("ano_inicio: 2026, status: 'aprovado'", "rejeitado"),
+          ("ano_inicio: 2027, status: 'proposto'", "aprovado"),
+          ("ano_inicio: 2028, status: 'aprovado'", "aprovado")],
+         "2027, o próximo em que ela tem base.", {"Norma 2"}),
+        ([("status: 'aprovado'", "aprovado"), ("ano_fim: 2025, status: 'aprovado'", "aprovado")],
+         "2026, o primeiro em que ela vale.", {"Norma 0"}),
+        # Nenhuma vale em ano nenhum: retirada, rejeitada, ou acabou antes de a regra valer.
+        ([("ano_inicio: 2026, ano_fim: 0, status: 'aprovado'", "aprovado"),
+          ("ano_inicio: 2026, status: 'rejeitado'", "aprovado"),
+          ("ano_fim: 2025, status: 'aprovado'", "aprovado")], None, set()),
+    ],
+)  # fmt: skip
+async def test_a_regra_que_so_vale_depois_e_respondida_pelo_ano_em_que_tem_base(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings,
+    normas: list[tuple[str, str]], usado: str | None, citadas: set[str],
+) -> None:  # fmt: skip
+    pedido = AnswerRequest(question="O que fundamenta a V15?", request_id="it",
+                           deadline=time.monotonic() + 8)  # fmt: skip
+    with mutacao(neo4j_exclusivo, *_v15_desde_2026(*normas)):
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(pedido)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    porque = "V15 vale a partir do ano-calendário 2026 e não se aplica a 2025."
+    assert r.abstained is (usado is None), r.answer
+    if usado is None:
+        padrao = "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."
+        assert r.answer.endswith(f"Motivo: a {porque} {padrao}")
+        return
+    assert all(p.ok for p in r.verification)
+    assert r.claims[0].texto == f"A {porque} Considerei o ano-calendário {usado}"
+    assert {f"Norma {i}" for i in range(len(normas)) if f"Norma {i}" in r.answer} == citadas
+    # A fonte da frase mostra a vigência.
+    assert next(c for c in r.citations if c.ref == "Verificacao:V15").props["ano_inicio"] == 2026
+
+
 async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
     leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
