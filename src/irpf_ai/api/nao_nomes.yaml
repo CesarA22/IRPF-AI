@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-25.1"
+versao: "2026-12-26.1"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta que as repete sai
@@ -292,3 +292,87 @@ codigos_do_dominio: >-
   TI-APLICACAO-EXTERIOR TI-CONTA-APLICACAO TI-DIVIDA-FINANCIAMENTO TI-EMPRESTIMO-CONCEDIDO
   TI-ENTIDADE-CONTROLADA-EXTERIOR TI-IMOVEL TI-PARTICIPACAO-SOCIETARIA V01 V02 V03 V04 V05 V06
   V07 V08 V09 V10 V11 V12 V13 V14 V15
+
+# Nomes e sobrenomes comuns no Brasil (#272, decisão do Maestro): ficam FORA do
+# vocabulario_das_respostas, mesmo que o seed ou as respostas os usem em minúsculas, e continuam
+# eco como hoje ("joão lima" em minúsculas não vaza). Os prenomes que também são palavras ("clara",
+# "rosa", "luz") entram pelo mesmo motivo. Não muda as outras listas.
+sobrenomes_comuns: >-
+  silva santos oliveira souza sousa rodrigues ferreira alves pereira lima gomes costa ribeiro
+  martins carvalho almeida lopes soares fernandes vieira barbosa rocha dias nascimento andrade
+  moreira nunes marques machado mendes freitas cardoso ramos gonçalves santana teixeira araújo
+  monteiro moura cavalcanti batista campos castro reis prado neves coelho pinto leão lobo cruz
+  melo mello fonseca pires guimarães medeiros cunha farias miranda barros bezerra brito duarte
+  fontes franco garcia leite macedo matos morais moraes mota nogueira paiva pacheco peixoto
+  pinheiro porto queiroz rangel sales sampaio siqueira tavares toledo vasconcelos xavier azevedo
+  bastos borges cabral camargo carneiro cordeiro dantas domingues figueiredo flores godoy lacerda
+  leal lins magalhães maia meireles mesquita moreno muniz nóbrega novaes paz pessoa ramalho rios
+  rosa salgado seixas serra silveira simões sobral teles torres valente vale valle veloso viana
+  vidal vilela pedrosa salas casas seguro banco jesus luz amaral aguiar bueno caldeira couto
+  frança galvão jardim lago lemos lourenço marinho mattos mendonça moraes nobre ornelas pontes
+  quintana rezende resende sá sena severo sodré tomé valença viegas passos parente
+  maria joão josé ana paulo carlos pedro lucas augusto césar mariana joaquim antônio francisco
+  clara glória vitória graça flor aurora celeste branca bento justo constante prudente amado
+  esperança socorro conceição piedade dores fé regina nora marco
+  fulana fulano beltrana beltrano fictícia fictício exemplo
+
+# Gerada por `uv run python -m irpf_ai.api.vocabulario_das_respostas` e revisada (#272): as palavras
+# que as respostas do sistema usam em minúsculas (o seed público do Grafo 1 e as respostas do
+# roteiro), menos as das outras listas, os sobrenomes_comuns e os nomes das pessoas sintéticas. Só
+# FORA da posição de nome: sozinha na pergunta, a palavra não vira eco ("art", "trata",
+# "limite"); depois de pista, com maiúscula ou ao lado de um nome, o eco vence.
+vocabulario_das_respostas: >-
+  abril aceitos acesso acordo adiantamento administracao adquirentes adquiriu alem alienacao
+  alienacoes alienado alienados alimenticia alimentos aliquota aliquotas alteracao ambito
+  amostra analise animo anteriores antes anual apenas aplicaveis aplicavel aposentadorias
+  aprova aprovada aprovadas aprovado aprovados aprove aproveitado apurado apurados aquisicao
+  arquivo arquivos art arts assalariada assunto assuntos atendimento ativo atual atualiza
+  atualizar atualize atuar auferida auferidos aufiram aumento ausencia ausente autarquias
+  autoridade autorizada avaliados balancos basta bater bem beneficiario beneficiarios bolsa
+  bolsista brasileira brasileiro cac calcula calculo caput caracteriza carater carteira
+  cartorio ccivil centrais certificado cessao chegada codigos coleta comecar compensar
+  compensaveis complementar completar complete completo completude complexidade compra
+  comprovacao comprovadas comprovantes conceito condicao condicoes confere conferem conferido
+  confirmacoes confronto conjugal conjunto consecutivos consegui considerados consistencia
+  constavam construcao contado contagem contando contatos conteudo contraparte contratado
+  contratual contribuicao contribuicoes convivente corrente corresponde correspondencia
+  correspondente corrigi cotas cpt credor cujo cujus custo custodiados custos dao decimo
+  decisao declara declaracoes declaram declarando declarar decorrente deducoes deduzindo define
+  definicao definitivo deixa demais demonstrativos dentro dependencia depositados deposito
+  depositos descricao desejado destinacao devedor dezembro diferenca digital dinheiro direito
+  dissolucao distribuicao divergente dividendos dividido documentar dolares domicilio dossie
+  dossies dsdp efeito eleitor emitida emitido empregaticio empresa emprestimos endereco entrada
+  entrega enviada escala escopo escritorio escrituras esocial especificas espolio estadual
+  estar esteja estejam estiver estrangeira estrangeiro estrangeiros evento eventos examina
+  excecao exceder exclusivo exclusivos exclusoes exigida exigido exigidos exigir existente
+  extratos falam familiar familiares federal feitas filhos final fins fiscais fisicas fixa
+  fonte fora fornece fornecer funcionar funcionaria fundos garantia gastos genro glossario gov
+  governo grafo grave guia heranca herancas hipotese hipoteses homologado honorarios hospitalar
+  htm https humana identificado identificados imobiliario imoveis incentivadas inciso incluido
+  inclusive incondicionais indicados individual inexatidao inferior informa informada
+  informados ingressado ingresse ingresso inicial iniciou inscricao instrucao integram interna
+  interno interpretar investida irmao irrf isencao isento jan janeiro judicial junho jurisdicao
+  jurisdicoes juros labore legado legais legitima leis lex liga limite limites liquido liquidos
+  listado listados locador logaritmica los lucro maio mantida mantidas mantidos manual marcados
+  medica medicas medico medio meio mensal mercado metrica minima mir moeda molestia monetaria
+  montante muda municipal mutuante mutuario nacional natureza negociadas normalizado notas
+  novembro numerico obtencao obtidos ocorrida ocupa oficial omitido ontologia opcao operacao
+  operacoes operadora orgao orientacao originais outubro pagador pagadora pagamento page
+  paginas pagos pais paises parcela participante partir passiveis passivo passivos passou
+  patrimonial patrimonio pdf pendencias pensao percentual perdeu perguntado perguntao
+  permanencia permanente permuta peso planalto poc ponderado portal possivel poupanca prazo pre
+  preco predeterminado preencho pregao prestador prestar previdenciaria primeiros pro proceder
+  procedimento produtor profissional programa progressivas proposto propriedade proprietarios
+  prova publica publicacoes quantidade quotas ranking realizada recebida recebidas recebido
+  receita receitafederal recibos recolhido recolhimento reconhecida recuperada recuperados
+  reembolso reembolsos referencia referente referentes regida regime regimes registro registros
+  remunerados rendimento reparticoes resgates resida residente residentes respectiva responder
+  resultados retidos retificadora retire retorne revisao rurais saida salario saldo salvo score
+  seguinte seguintes segunda seguranca sei separado serem servico setembro sido siga sinalizado
+  sinalizados site situacoes situada situadas situado social sociedade societarias sogra sogro
+  solicitar somado somando subitem subsidiada sucessao sujeita sujeitam sujeitas superior
+  superiores sustentar taxa taxas tela temporario tenha tenham terceiro terceiros termo termos
+  terreno territorio texto textos titulo top trabalhar transferencias transferidos transmito
+  trata treinamento tributados tributar tributario trusts ultrapassar unidade urn uso
+  utilizacao utilizando vem vencimento vencimentos venda verifico versao vigente vigentes
+  vinculo visto volume www

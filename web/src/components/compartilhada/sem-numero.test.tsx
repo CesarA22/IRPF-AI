@@ -13,6 +13,7 @@ import {
   junto,
   leituras,
   lidoComNumeros,
+  PENDENTES_NO_WEB,
   pelaRegra,
   revelado,
   ROTULOS,
@@ -92,10 +93,12 @@ function conferir(caso: Caso, visto: Visto): void {
     for (const dado of caso.esconde) expect(junto(onde)).not.toContain(dado);
   }
   for (const trecho of caso.mostra) expect(visto.texto).toContain(trecho);
+  // No grupo do nome (#272), o rótulo que entra é o "[nome]".
+  const rotulos = caso.grupo === "nome" ? ["[nome]"] : ROTULOS;
   if (caso.grupo === "fica") {
-    for (const rotulo of ROTULOS) expect(visto.texto).not.toContain(rotulo);
+    for (const rotulo of rotulos) expect(visto.texto).not.toContain(rotulo);
   } else if (caso.grupo !== "atributo") {
-    expect(ROTULOS.some((rotulo) => visto.texto.includes(rotulo))).toBe(true);
+    expect(rotulos.some((rotulo) => visto.texto.includes(rotulo))).toBe(true);
   }
   if (caso.grupo === "pseudonimo") expect(visto.html).not.toMatch(/cpf:/i);
 }
@@ -201,11 +204,14 @@ describe("CPF, CNPJ e número longo não aparecem no link público", () => {
   });
 
   describe.each(CASOS)("$grupo: $id", (caso) => {
-    it("só com a renderização", () => {
+    // O grupo pendente no web falha por enquanto, e ESTRITO: se passar, o teste falha (#272).
+    const teste = PENDENTES_NO_WEB.has(caso.grupo) ? it.fails : it;
+
+    teste("só com a renderização", () => {
       conferir(caso, renderizado(caso.markdown));
     });
 
-    it("da resposta da API ao HTML da página", () => {
+    teste("da resposta da API ao HTML da página", () => {
       conferir(caso, daApi(caso.markdown));
     });
   });

@@ -436,7 +436,9 @@ def test_leitura_nao_traz_ao_titulo_turno_fora_do_retrato(postgres_isolado: Sett
 FIXTURES_CPF = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
-ADVERSARIOS = [c for c in FIXTURES_CPF["casos"] if c["esconde"]]
+# O grupo "nome" depende das perguntas da conversa (#272): fica em test_blindagem, pelo retrato
+# montado com elas.
+ADVERSARIOS = [c for c in FIXTURES_CPF["casos"] if c["esconde"] and c["grupo"] != "nome"]
 # As reproduções do Lince na rodada 2 do #210 (URL codificada escrita como texto e o número
 # escrito da lista), no mesmo formato das fixtures.
 _URL_CODIFICADA = "https://example.com/529%2E982%2E247%2D25"

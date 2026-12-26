@@ -421,7 +421,6 @@ def test_respostas_gravadas_juntas_numa_conversa_so_mascaram_nome_de_pessoa() ->
     _confere_juntas(respostas)
 
 
-@pytest.mark.xfail(strict=True, reason="#272: palavra comum da pergunta vira [nome]")
 def test_palavra_comum_de_uma_pergunta_nao_apaga_termo_das_outras_respostas() -> None:
     """O "limite" da pergunta sobre 2019 apaga "limite" em duas respostas da mesma conversa."""
     _confere_juntas(_gravadas(citam_a_receita=False))
@@ -1209,3 +1208,129 @@ def test_releitura_nao_regenera_o_titulo_com_pergunta_fora_do_retrato(
 
     assert lido["titulo"] == "Falta DARF"
     assert "CT-004" not in json.dumps(lido, ensure_ascii=False)
+
+
+# ------------------------------- #272: o nome com palavra funcional e a palavra comum da pergunta
+
+
+def _resposta_publica(perguntas: list[str], resposta: str) -> str:
+    linhas = [*(_user(p) for p in perguntas), _assistant(resposta)]
+    return str(snapshot_publico("Conversa", linhas)["mensagens"][-1]["conteudo"])
+
+
+# Os 11 sobrenomes que o Farol achou em claro: palavras funcionais (aceite da #272).
+FUNCIONAIS_DO_FAROL = [
+    "Caso",
+    "Lista",
+    "Toda",
+    "Todo",
+    "Sim",
+    "Mas",
+    "Este",
+    "Favor",
+    "Ter",
+    "Oi",
+    "Ok",
+]
+
+
+@pytest.mark.parametrize("sobrenome", FUNCIONAIS_DO_FAROL)
+def test_sobrenome_que_e_funcional_sai_com_maiuscula_depois_da_pista(sobrenome: str) -> None:
+    pergunta = f"Quais informes do titular Kenji {sobrenome} faltam?"
+    resposta = f"O titular Kenji {sobrenome} tem 2 informes. {sobrenome} entregou o recibo."
+
+    assert _resposta_publica([pergunta], resposta) == (
+        "O titular [nome] tem 2 informes. [nome] entregou o recibo."
+    )
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # Com maiúscula depois da pista, a funcional é parte do nome e eco inteiro.
+        ("Quais informes do titular Kenji Dois faltam?",
+         "O titular Kenji Dois tem 2 informes. Não encontrei “kenji dois” nos dossiês.",
+         "O titular [nome] tem 2 informes. Não encontrei “[nome]” nos dossiês."),
+        ("Quais informes da titular Toda faltam?", "A titular Toda tem 2 informes.",
+         "A titular [nome] tem 2 informes."),
+        ("Quais informes do titular Kenji No faltam?", "O titular Kenji No tem 2 informes.",
+         "O titular [nome] tem 2 informes."),
+        # Em minúsculas, a funcional depois do nome é eco de nome próprio: sai com maiúscula, em
+        # qualquer posição, e em minúsculas fica.
+        ("quais informes do titular kenji dois faltam?",
+         "O titular Kenji Dois tem dois informes. Dois entregou o recibo.",
+         "O titular [nome] tem dois informes. [nome] entregou o recibo."),
+        # A classe fechada nunca vira eco de nome próprio e para o nome.
+        ("quais informes do titular kenji no dossiê 3?",
+         "O titular Kenji no dossiê 3 tem 2 informes. No dossiê 4, nada.",
+         "O titular [nome] no dossiê 3 tem 2 informes. No dossiê 4, nada."),
+        # A partícula o nome atravessa; a palavra depois dela é eco, e o sobrenome comum também.
+        ("quais informes da titular maria da paz faltam?",
+         "A titular Maria da Paz tem 2 informes. A paz do contribuinte está garantida.",
+         "A titular [nome] da [nome] tem 2 informes. A [nome] do contribuinte está garantida."),
+        ("quais informes do titular joão dos santos faltam?",
+         "O titular João dos Santos tem 2 informes. Santos entregou o recibo.",
+         "O titular [nome] dos [nome] tem 2 informes. [nome] entregou o recibo."),
+        # Sem pista e em minúsculas: a resposta escreve o nome com maiúscula, colado ao eco.
+        ("quais informes de yumi toda faltam?", "Yumi Toda tem 2 informes.", "[nome] tem 2 informes."),
+        ("quais informes de yumi pessoa faltam?", "Yumi Pessoa tem 2 informes.",
+         "[nome] tem 2 informes."),
+        # Controles: o verbo depois do nome fica; os casos do #245 não mudam.
+        ("o titular fulano tem informes?", "O titular Fulano tem 2 informes.",
+         "O titular [nome] tem 2 informes."),
+        ("Quais informes do titular Kenji Doi faltam?", "O titular Kenji Doi tem 2 informes.",
+         "O titular [nome] tem 2 informes."),
+        ("Qual a DOI do imóvel?", "A DOI do imóvel foi entregue.", "A DOI do imóvel foi entregue."),
+        # A partícula com maiúscula também não é eco: "Da" fica, e "da" nas outras frases.
+        ("Quais informes da titular Maria Da Silva faltam?",
+         "A titular Maria Da Silva tem 2 informes. O dossiê da empresa está completo.",
+         "A titular [nome] Da [nome] tem 2 informes. O dossiê da empresa está completo."),
+    ],
+)  # fmt: skip
+def test_nome_com_palavra_funcional_ou_particula(
+    pergunta: str, resposta: str, esperado: str
+) -> None:
+    assert _resposta_publica([pergunta], resposta) == esperado
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        ("O art. 8º da Lei nº 9.250/1995 trata de quê?",
+         "A Lei nº 9.250/1995, art. 16-A, trata da retenção na fonte. O art. 8º trata das deduções."),
+        ("Do que trata a V15?", "A V15 trata da retenção. Lei nº 9.250/1995, art. 16-A."),
+        ("Qual o limite de dedução com educação?", "O limite anual vale para cada dependente."),
+    ],
+)  # fmt: skip
+def test_palavra_comum_da_pergunta_fora_da_posicao_de_nome_nao_vira_nome(
+    pergunta: str, resposta: str
+) -> None:
+    """Item 1 da #272: "art", "trata" e "limite" estão no `vocabulario_das_respostas`."""
+    assert _resposta_publica([pergunta], resposta) == resposta
+
+
+def test_palavra_do_vocabulario_em_posicao_de_nome_continua_eco() -> None:
+    """O vocabulário vale só fora da posição de nome: depois da pista, o eco vence."""
+    resposta = "O titular Kenji Limite tem 2 informes. O limite anual vale."
+
+    assert _resposta_publica(["Quais informes do titular Kenji Limite?"], resposta) == (
+        "O titular [nome] tem 2 informes. O [nome] anual vale."
+    )
+
+
+def test_sobrenome_comum_sozinho_em_minusculas_continua_eco() -> None:
+    """O sobrenome comum fica fora do vocabulário e é sempre eco ("do lima" sem pista)."""
+    assert _resposta_publica(["quais informes do lima faltam?"], "Lima entregou 2 informes.") == (
+        "[nome] entregou 2 informes."
+    )
+
+
+def test_resposta_toda_em_maiusculas_nao_perde_a_particula_nem_o_verbo() -> None:
+    """Em caixa alta, a maiúscula não diz nada: só o nome sai."""
+    assert (
+        _resposta_publica(
+            ["Quais informes do titular Fulano de Salas faltam?"],
+            "O TITULAR FULANO DE SALAS TEM 2 INFORMES.",
+        )
+        == "O TITULAR [nome] DE [nome] TEM 2 INFORMES."
+    )
