@@ -7,6 +7,7 @@ datas e valores sintéticos. Depois delas, as frases parecidas que não podem pa
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -93,13 +94,14 @@ def test_cidade_e_data_no_cabecalho_e_resultado_ainda_por_apurar() -> None:
 LÚMEN TECNOLOGIA LTDA
 CNPJ: {N}
 NIRE/Registro: 35300000001
-Cidade Exemplo, 12 de dezembro de 2025, às 12:00 horas, na sede social da Companhia/Sociedade.
+Exemplópolis, 12 de dezembro de 2025, às 12:00 horas, na sede social da Companhia/Sociedade.
 2. Ordem do Dia
 Deliberar sobre a aprovação e distribuição integral dos lucros apurados até 31 de dezembro de 2025.
 3. Deliberações
 3.1. Fica aprovado que os resultados a serem gerados até 31 de dezembro de 2025, que só serão
 conhecidos no fechamento do balanço, serão distribuídos aos sócios a título de lucros.
-{FIM}"""
+{FIM}
+Exemplópolis, 12 de dezembro de 2025."""  # confirma que a linha do cabeçalho é "cidade, data"
     )
     assert (ext.tipo_codigo, ext.status, ext.motivos) == (TIPO, "revisao", [SEM_APROVACAO])
     assert _campos(ext) == {
@@ -112,6 +114,7 @@ conhecidos no fechamento do balanço, serão distribuídos aos sócios a título
 def test_os_anos_em_que_os_socios_recebem_nao_sao_os_dos_lucros() -> None:
     ext = _ler(
         _ata(
+            "Ordem do dia: distribuição de lucros.\n"
             "Os sócios aprovaram a base autorizada para a distribuição de lucros aos sócios nos\n"
             f"anos-calendário de 2026, 2027 e 2028.\n{FIM}"
         )
@@ -140,6 +143,7 @@ lucros do exercício apurados em 30/11/2025, conforme demonstrações financeira
         "cnpj_empresa": CNPJ,
         "data_ata": date(2025, 12, 23),
         "periodo_apuracao": 2025,
+        "valor_aprovado": Decimal("900000.00"),
     }
 
 

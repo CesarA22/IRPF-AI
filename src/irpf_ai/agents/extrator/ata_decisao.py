@@ -1,178 +1,658 @@
 """O que a ata decide sobre distribuir lucros (#222): se é o assunto dela, e se foi aprovado.
 
-- **Assunto:** distribuir lucros é o objeto do título, de um item da pauta ou da decisão, e não
-  algo que outro assunto cita ("o relatório sobre a ...") nem o que o contrato consolidado permite.
-- **Aprovação:** uma decisão ligada à distribuição, desta reunião, em que tudo o que vem depois está
-  no vocabulário do pagamento ou só explica ("conforme reconhecidos na contabilidade"). Uma palavra
-  de fora ("observada a existência de caixa") pode ser uma condição, e a ata vai para revisão. As
-  frases seguintes não podem recusar, desfazer nem condicionar o que foi aprovado; aí a busca é por
-  palavras, e a contradição dita de outro modo passa.
+- **Aprovação:** a frase da decisão, do começo ao fim, é lida em segmentos (``ata_texto``): quem
+  decide e como ("os sócios, por unanimidade,"), o que liga a decisão à distribuição ("aprovar a
+  proposta de") e o que se diz dela (os lucros, o período, o valor, o pagamento). Só aprova a que é
+  entendida por inteiro. "Quase aprovada", "o relatório referente à distribuição foi aprovado" ou
+  "observada a existência de caixa" têm palavras de fora, e a ata vai para revisão.
+- **As outras frases** não podem recusar, desfazer nem condicionar o que foi aprovado. Aí a busca é
+  por palavras, e a contradição dita de outro modo passa.
+- **Assunto:** distribuir lucros é o objeto da decisão, do título ou de um item da pauta, e não algo
+  que outro assunto cita nem o que o contrato consolidado permite.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
-from irpf_ai.agents.extrator import ata_abertura
-from irpf_ai.agents.extrator.ata_abertura import (
+from irpf_ai.agents.extrator.ata_abertura import SOCIO, SOCIOS
+from irpf_ai.agents.extrator.ata_texto import (
+    ANO,
     DATA,
+    DIA,
+    ITEM,
     MESES,
     NA_FRASE,
-    NO_TITULO,
-    OUTRO_FATO,
-    PONTO_FINAL,
-    SOCIOS,
+    POR_EXTENSO,
+    QUANTOS,
+    REAIS,
     Texto,
-    conjunto,
-    palavras,
+    data,
+    segmento,
+    segmentos,
+    um_de,
 )
-from irpf_ai.agents.extrator.leitura import DINHEIRO
 from irpf_ai.agents.extrator.modelos import Valor
 
-Distribuicao = re.Match[str]  # onde o texto fala em distribuir lucros
+# ------------------------------------------------------------------ segmentos de qualquer parte
 
-# ------------------------------------------------------------------ vocabulário
-#
-# O que pode estar entre a evidência e o que ela diz. Com outra palavra no meio, não se sabe.
-
-LIGACAO = conjunto(f"A O AS OS AO AOS E DE DO DA DOS DAS EM NO NA NOS NAS ATE ENTRE {MESES}")
-APURADOS = conjunto(
-    "APURADO APURADOS ACUMULADO ACUMULADOS AUFERIDO AUFERIDOS OBTIDO OBTIDOS GERADO GERADOS "
-    "RELATIVO RELATIVOS REFERENTE REFERENTES CORRESPONDENTE CORRESPONDENTES EXISTENTE EXISTENTES "
-    "LEVANTADO LEVANTADOS LEVANTADAS ENCERRADO ENCERRADOS FINDO FINDOS"
+PESSOA = "\u00a4"  # no lugar das letras de um nome: ``sem_pessoas``
+_PESSOA = rf"{PESSOA}+(?:,? ?\(?CPF(?:/M[FE])?(?: (?:SOB )?(?:O )?N[O°.]*)? *\)?)?"
+_NUMERO = r"\d+(?:[./,-]\d+)*[OA°]?(?:-[A-Z](?!\w))?"  # "16-A", "6º-A"
+_CADA_UM = rf"{SOCIOS}(?: [A-Z](?=[,;)]| E | R\$|$))?"  # "aos sócios", "à sócia A"
+_EMPRESA = r"(?:SOCIEDADE|EMPRESA|COMPANHIA)"
+_ADMINISTRACAO = rf"(?:ADMINISTRACAO|DIRETORIA|ADMINISTRADOR(?:ES)?|{_EMPRESA})"
+_RESSALVA = r"(?:RESSALVA|RESTRICAO|RESTRICOE|RESERVA|OPOSICAO|EMENDA|VOTOS? CONTRARIO)S?"
+_MODO = (
+    segmento(
+        r"POR (?:DECISAO |VOTACAO )?(?:UNANIMIDADE|UNANIME|MAIORIA|TODOS)|(?:PELA|A) UNANIMIDADE"
+        r"|PELA MAIORIA",
+        f"ABSOLUTA SIMPLES VOTOS PROFERIDOS VALIDOS PRESENTES {SOCIOS} CAPITAL SOCIAL",
+    )
+    + rf"|(?:SEM|NAO HAVENDO) (?:QUALQUER |QUAISQUER )?{_RESSALVA}(?: (?:E|OU) {_RESSALVA})?\b"
+    r"|COM A ABSTENCAO DOS LEGALMENTE IMPEDIDOS\b|DE COMUM ACORDO\b"
+    r"|EM CARATER (?:DEFINITIVO|IRREVOGAVEL)(?: E IRRETRATAVEL)?\b"
+    r"|(?:UNANIME|INTEGRAL|EXPRESSA)MENTE\b"
 )
-EXERCICIO = conjunto(
-    "EXERCICIO EXERCICIOS ANO ANOS CALENDARIO SOCIAL SOCIAIS PERIODO PERIODOS SEMESTRE TRIMESTRE "
-    "BALANCO BALANCETE DEMONSTRACOES FINANCEIRAS CONTABEIS"
+_LEI = segmento(
+    r"NOS TERMOS|NA FORMA|CONFORME|(?:EM|DE) (?:CONFORMIDADE|ACORDO|CONSONANCIA) COM|COM (?:BASE"
+    r"|FUNDAMENTO)|EM (?:ATENDIMENTO|CUMPRIMENTO)|OBSERVAD[OA]S?|RESPEITAD[OA]S?|PREVIST[OA]S?",
+    "LEIS? LEGISLACAO NORMAS DISPOSICOES TRANSITORIAS DISPOSTO DISPOE PREVE AUTORIZA "
+    "PREVIST[OA]S? ARTS?\\.? ARTIGOS? PARAGRAFOS? INCISOS? "
+    "ALINEAS? CAPUT CLAUSULAS? CONTRATO SOCIAL ESTATUTO DECRETO CODIGO CIVIL COMPLEMENTAR FEDERAL "
+    "INSTRUCAO NORMATIVA CONTABIL CONTABEIS TRIBUTARIAS? FISCAL FISCAIS LEGAIS SOCIETARIAS? "
+    f"APLICAVE(?:L|IS) VIGENTES? ESPECIALMENTE RESPECTIVAS? {_EMPRESA} ANEXO UNICO DESTA ATA "
+    f"{MESES}",
+    r"N[.O°]*",
+    _NUMERO,
+    r"§+ ?\d*[O°]?",
+    r"[IVXL]+",
+    r"\W?[A-Z]\W?",
+    exige=True,
 )
-ORDINAL = conjunto("PRIMEIRO SEGUNDO TERCEIRO QUARTO MES DIA")
-ATE_O_ANO = (LIGACAO | APURADOS | EXERCICIO | ORDINAL) | conjunto(
-    "LIQUIDO LIQUIDOS CONFORME COM BASE PATRIMONIAL INTERMEDIARIO ESPECIAL CONTABIL ANTERIOR "
-    "ANTERIORES REMANESCENTES CONSTANTE CONSTANTES SOCIEDADE EMPRESA COMPANHIA SOCIOS ACIONISTAS "
-    "QUOTISTAS COTISTAS VALOR MONTANTE TOTAL PELA PELO PELAS CURSO SALDO FISCAL OPERACOES "
-    "OPERACIONAIS COMPREENDIDO ANUAL ADICIONAIS EVIDENCIADO EVIDENCIADOS"
+_BASE = segmento(
+    r"CONFORME|COM BASE|A VISTA|DE ACORDO COM|SEGUNDO|N[AO] DATA-BASE|CONSTANTES?"
+    r"|(?:EVIDENCIAD|RECONHECID|REGISTRAD|CONTABILIZAD)(?:OS?|AS)",
+    "BALANCOS? BALANCETES? PATRIMONIA(?:L|IS) DEMONSTRACAO DEMONSTRACOES DEMONSTRATIVOS? "
+    "FINANCEIRAS? CONTABIL CONTABEIS CONTABILIDADE ESCRITURACAO REGISTROS? RESULTADOS? (?:LEVANTAD"
+    "|ENCERRAD|APURAD|RECONHECID|REGISTRAD|DATAD|ANEX)[OA]S? (?:ESPECIA|ANUA)(?:L|IS) "
+    "INTERMEDIARI[OA]S? EXTRAORDINARIO REGULARMENTE EXERCICIO SOCIAL MESMA LUCROS? "
+    f"REFERID[OA]S? DATA DATA-BASE CONTA SUBCONTA {_EMPRESA} {MESES}",
+    r"APROVAD[OA]S?(?: EM (?:REUNIAO|ASSEMBLEIA)(?: GERAL)?)?",
+    r"\((?>(?:BALANC[A-Z]*|DRE|DMPL|DLPA|DFC|DEMONSTRACOES|ANEX[OA]S?|E)[ ,]*)+\)",
+    _NUMERO,
+    exige=True,
 )
-DO_VALOR = ATE_O_ANO | conjunto(
-    "DISTRIBUICAO DISTRIBUIR DESTINACAO DECLARACAO DECLARAR PAGAMENTO PAGAR CREDITO ANTECIPACAO "
-    "LUCRO LUCROS DIVIDENDOS RESULTADO RESULTADOS RESERVA RESERVAS INTERMEDIARIOS INTERCALARES "
-    "PROPORCIONAL DESPROPORCIONAL ANTECIPADA INTERMEDIARIA INTERCALAR PARCIAL INTEGRAL IMEDIATA "
-    "TOTALIDADE GLOBAL BRUTO QUANTIA IMPORTANCIA TERMOS LEI TITULO CONTA PARA PROPORCAO QUOTAS "
-    "PARTICIPACAO PARTICIPACOES CAPITAL CADA UM SUAS"
+_OUTROS_ITENS = segmento(  # da mesma decisão: "as contas da administração, o balanço e"
+    r"(?:BEM COMO )?(?:[AO]S? )?(?:CONTAS|BALANCOS?|DEMONSTRACOES|RELATORIO|PARECER|(?:RE)?ELEICAO"
+    r"|REMUNERACAO|AUMENTO|REDUCAO|ALTERACAO|MUDANCA|ELEGER)",
+    "ADMINISTRACAO ADMINISTRADORES DIRETORIA DIRETORES CONSELHO FISCAL PATRIMONIA(?:L|IS) "
+    "FINANCEIRAS "
+    "CONTABEIS INTERMEDIARI[OA]S? LEVANTAD[OA]S? EXERCICIOS? SOCIA(?:L|IS) ENCERRAD[OA]S? CAPITAL "
+    f"CONTRATO ENDERECO SEDE {MESES}",
+    _NUMERO,
 )
-DO_PAGAMENTO = DO_VALOR | conjunto(
-    # em quantas vezes, quando e como
-    "PAGO PAGOS PAGA SER SEREM SERA SERAO OCORRERA CUJO MEDIANTE POR UMA UNICA UNICO DUAS TRES "
-    "QUATRO PARCELA PARCELAS PARCELADO PARCELADA PRESTACOES VEZ VISTA PRAZO MENSAIS TRIMESTRAIS "
-    "SEMESTRAIS ANUAIS IGUAIS SUCESSIVAS PRIMEIRA VENCIMENTO INICIO PARTIR CREDITADOS CORRENTE "
-    "TRANSFERENCIA EXIGIVEIS FORMA CONTRATO CLAUSULA ARTIGO ART DESTA ATA "
-    # a quem, e em que proporção
-    "SOCIO SOCIA ACIONISTA QUOTISTA COTISTA TODOS PROPORCIONALMENTE CABENDO SENDO RAZAO "
-    "EQUIVALENTES ACAO ACOES QUOTA COTA"
-)
-_DA_APROVACAO = DO_PAGAMENTO | conjunto(
-    "QUE QUAL QUAIS CUJA SUA SEU AINDA TAMBEM ORA NESTA ATUAL ACORDO PODENDO INDEPENDENTEMENTE "
-    "FEITO FEITA FEITOS MANTENDO PERMANECENDO DISPOSTO OBSERVADA OBSERVADO RESPEITADA RESPEITADO "
-    # quem aprova
-    "UNANIMIDADE MAIORIA VOTOS PRESENTES SOCIAS ABSTENCAO LEGALMENTE IMPEDIDOS EMPRESARIA "
-    # quando, em que valor e a quem se paga
-    "PRESENTE DATA CINCO SEIS SETE OITO NOVE DEZ ONZE DOZE DIAS MESES UTIL UTEIS ULTIMO FINAL "
-    "MAXIMO IMEDIATO IMEDIATAMENTE OCORRER PAGAS PAGAVEL PAGAVEIS EFETUADO EFETUADA EFETUADOS "
-    "REALIZADO REALIZADA DISTRIBUIDO DISTRIBUIDOS QUITADOS R MIL MILHAO MILHOES REAIS RESTANTE "
-    "REMANESCENTE PROPORCIONAIS DESPROPORCIONALMENTE RESPECTIVA RESPECTIVAS SOCIETARIA SOCIETARIAS "
-    "FAVOR QUADRO TABELA ANEXO ANEXA ABAIXO ACIMA SEGUIR "
-    # por que meio, e de que conta sai
-    "CREDITADO CREDITADA CREDITADAS MEIO DEPOSITO PIX TED CHEQUE BANCARIA BANCARIAS BANCARIO "
-    "CONTAS MOEDA NACIONAL DINHEIRO CAIXA DISPONIBILIDADE DISPONIVEL DISPONIVEIS REGISTRADO "
-    "REGISTRADOS CONTABILIZADOS DEBITO DEBITADOS IMPUTADO IMPUTADOS PATRIMONIO SALDO CONSEQUENTE "
-    "BAIXA CONSTITUINDO OBRIGACAO EXIGIVEL "
-    # o imposto e a lei
-    "ISENTO ISENTOS IMPOSTO RENDA IR RETENCAO FONTE SUJEITO SUJEITOS INCIDENCIA TRIBUTACAO "
-    "LEGISLACAO VIGENTE APLICAVEL AUTORIZA CODIGO CIVIL ESTATUTO"
-)
-
-REAIS = re.compile(rf"R\$ ?({DINHEIRO})(?!\d| MIL)(?: ?\([^)]*\))?")  # e não "R$ 1,50 milhão"
-ENTRE = re.compile(
-    rf"{REAIS.pattern}|\bNAO DISTRIBUIDOS?\b|\bPEL[AO] (?:SOCIEDADE|EMPRESA|COMPANHIA)\b"
-    r"|\bAPOS O (?:ENCERRAMENTO|FECHAMENTO|LEVANTAMENTO)(?: DEFINITIVO)?"
-    r"(?= D[AO]S? (?:BALANC|DEMONST))"  # "após o encerramento do exercício de 2025" já é outro ano
-)  # não separa os lucros do ano
-REPARTE = re.compile(  # daqui em diante os valores são partes do total
-    r"\b(?:(?:DIVIDID|RATEAD)[OA]S?|CRONOGRAMA|(?:CABENDO|SENDO|D[OA]S? QUA(?:L|IS)|RAZAO DE"
-    r"|CORRESPONDENDO|EQUIVALENTES?)(?=[^.;]{0,60}(?:R\$|\d ?%|\bCADA\b|\bMETADE\b)))"
-    rf"|R\$ ?{DINHEIRO}(?: ?\([^)]*\))? (?:AO?|PARA) (?!TITULO|CONTA|SER|DEBITO|CREDITO|PAGA)"
+_QUANDO = (
+    rf"(?:(?:EM|[ND]?O DIA|AOS?) )?{DATA.pattern}(?: AS \d[\w:]*(?: HORAS)?|, AS "
+    rf"[^,]{{1,40}}(?=,))?(?:,? NA SEDE(?: SOCIAL)?(?: DA {_EMPRESA})?\b)?|NEST[AE] (?:DATA|ATO)\b"
 )
 
+# ------------------------------------------------------------------ quem decide, e como
 
-def sem_extenso(trecho: str) -> str:
-    return re.sub(r"\([^)]*\)", " ", REAIS.sub(" ", trecho))
+_VERBO = re.compile(
+    r"\b(?:(?P<presente>(?:APROV|AUTORIZ|DELIBER)AM?|(?:DECID|RESOLV)EM?)"
+    r"|(?:APROV|AUTORIZ|DELIBER)(?:AD[OA]S?|OU|ARAM)|(?:DECID|RESOLV)(?:ID[OA]S?|IU|EU|IRAM|ERAM)"
+    r"|(?P<ratifica>(?:RER)?RATIFIC(?:AD[OA]S?|OU|ARAM|AM?))"
+    r"|(?P<recusa>(?:(?:REJEIT|REPROV|POSTERG|DESAPROV|CANCEL|REVOG|ANUL)(?:AD[OA]S?|OU|ARAM)"
+    r"|ADI(?:AD[OA]S?|OU|ARAM)|RETIRAD[OA]S?(?: DE PAUTA)?|SUSPENS[OA]S?))"
+    r"|(?P<rotulo>DELIBERAC(?:AO|OES)\b[^.;:]{0,40}:))(?:-SE)?(?!\w)"
+)
+_NAO = r"(?:NAO|NUNCA|JAMAIS|TAMPOUCO|SEQUER|NINGUEM|NENHUMA?(?: D[OA]S)?)\b"
+_DISCUSSAO = segmento(
+    r"APOS|DEPOIS DE|EM (?:SEGUIDA|DISCUSSAO|VOTACAO)|D(?:AD|AND)O INICIO|PASS(?:OU-SE|ANDO)"
+    r"|INCLUSIVE"
+    r"|ABRINDO|(?:FEIT|INSTALAD|ENCERRAD|INICIAD|ABERT|COLOCAD|POST|SUBMETID|LID|DISCUTID|EXAMINAD"
+    r"|ANALISAD)[OA]S?",
+    "NOVAS ANALISES? ANALISAR DISCUSSAO DISCUSSOES DISCUTIR DEBATES? EXAME LEITURA VOTACAO "
+    "APRECIACAO DELIBERACAO DELIBERAR TRABALHOS REUNIAO ASSEMBLEIA SESSAO MATERIAS? PROPOSTAS? "
+    "ASSUNTOS? TEMAS? ITEM ITENS PAUTA ORDEM DIA INICIO ADMINISTRACAO DIRETORIA PRESIDENTE "
+    "ESCLARECIMENTOS NECESSARIOS CONSTANTES? (?:APRESENTAD|INDICAD|PRESTAD|DISCUTID|EXAMINAD"
+    "|ANALISAD|LEVANTAD|DATAD|REFERID)[OA]S? BALANCO DEMONSTRACOES CONTABIL CONTABEIS FINANCEIRAS "
+    "INTERMEDIARI[OA]S? REGULARMENTE VERIFICACAO EXISTENCIA DISPONIVEIS DISTRIBUICAO LUCROS "
+    "DIVIDENDOS",
+    _NUMERO,
+)
+_SUJEITO = segmento(
+    rf"(?:TODOS )?(?:(?:OS?|AS?) )?(?:SENHORE?S? |SRA?S?\.? )?(?:UNIC[OA] |TOTALIDADE DOS )?"
+    rf"(?:{SOCIOS}|PRESENTES|ASSEMBLEIA(?: GERAL)?)|(?:TITULAR|DETENTORA?)(?:ES)?|REPRESENTANDO",
+    f"{SOCIOS} UNIC[OA]S? PRESENTES VOTANTES REPRESENTANDO TITULAR(?:ES)? DETENTOR(?:ES)? "
+    f"{_EMPRESA} "
+    "USUFRUTUARI[OA]S? TOTALIDADE INTEGRALIDADE CAPITAL SOCIAL QUOTAS COTAS ACOES",
+    "100 ?%",
+    r"QUE (?:REPRESENTAM?|DETEM)",
+)
+_PREFIXO = um_de(
+    item=ITEM,
+    rotulo=r"(?:D[AE]S? )?(?:DELIBERAC(?:AO|OES)|DECIS(?:AO|OES)|RESOLUC(?:AO|OES)|VOTACAO)\b"
+    r"(?: TOMADAS?\b)?(?: D[AEO]S? (?:ORDEM DO DIA|REUNIAO|ASSEMBLEIA|SOCIOS|SOCIO UNICO)\b)?",
+    titulo=r"(?:(?:DELIBERACAO|APROVACAO) (?:(?:SOBRE|D[AE]) )?(?:A )?)?DISTRIBUICAO D[EO]S? "
+    r"LUCROS\b(?: E DIVIDENDOS\b)?"
+    r"|APROVACAO D[AEO]S? (?:DISTRIBUICAO|LUCROS)(?: ACUMULADOS| E DIRETRIZES DE PAGAMENTO)? ?:",
+    discussao=_DISCUSSAO,
+    sujeito=_SUJEITO,
+    pessoa=rf"(?:(?:E|SRA?S?\.?) )*{_PESSOA}",
+    modo=_MODO,
+    reunidos=segmento(  # "reuniram-se os sócios e", "reunidos na sede da empresa,"
+        r"REUNI(?:RAM|U)(?:-SE)?|REUNID[OA]S|COMPARECE(?:RAM|U)",
+        "SEDE SOCIAL PRIMEIRA SEGUNDA CONVOCACAO ASSEMBLEIA REUNIAO GERAL (?:EXTRA)?ORDINARIA "
+        f"{SOCIOS} UNIC[OA] {_EMPRESA}",
+    ),
+    dados=rf"(?:DATA|DIA|HORA(?:RIO)?|LOCAL)(?:(?: ?,| E|/) ?(?:DATA|HORA(?:RIO)?|LOCAL))* ?: ?"
+    rf"(?:{DATA.pattern}|\d[\w:]*(?: HORAS)?\b|(?:N[AO] )?SEDE(?: SOCIAL)?(?: DA {_EMPRESA})?\b)",
+    instrumento=r"PEL[AO] PRESENTE (?:INSTRUMENTO|TERMO|ATA)(?: PARTICULAR)?\b(?:,? DATAD[OA] "
+    r"DE\b)?",
+    considerando=segmento(  # o motivo, e não uma condição
+        r"CONSIDERANDO",
+        "LEIS? LEGISLACAO LEGISLATIVA QUE INSTITUIU INTRODUZ INTRODUZIU ALTEROU ALTERACAO NOVAS "
+        "REGRAS TRIBUTACAO TRIBUTARIA ISENCAO FISCAL IMPOSTO RENDA LUCROS? DIVIDENDOS RESULTADOS? "
+        "RESERVAS? PARTIR VIGENCIA VIGOR ENTRADA JANELA OPORTUNIDADE GARANTIR SOBRE EXISTENCIA "
+        "ACUMULADOS DISPONIVEIS APURAD[OA]S? BALANCO BALANCETE EXTRAORDINARIO DEMONSTRACOES "
+        "CONTABEIS EXERCICIOS? "
+        f"ANOS? SALDO VALOR {_EMPRESA}",
+        r"N[.O°]*",
+        REAIS,
+        DATA.pattern,
+        r"\d{1,2}[O°]? DE [A-Z]+ DE 20\d\d",
+        _NUMERO,
+        exige=True,
+    ),
+    auxiliar=r"(?:FOI|FORAM|FICAM?|FICOU|FICARAM|RESTOU|RESTARAM|SENDO|ESTAO?|TAMBEM|IGUALMENTE"
+    r"|AINDA|ENTAO|DESDE JA|POR FIM|FINALMENTE|ADICIONALMENTE)\b",
+    lei=_LEI,
+    base=_BASE,
+    quando=_QUANDO,
+    outra=rf"(?:NAO )?{_VERBO.pattern.replace('?P<', '?P<o_')}",  # "aprovaram as contas e ..."
+    outros=_OUTROS_ITENS,
+    sobre=r"SOBRE (?:OS LUCROS|A DISTRIBUICAO D[EO]S? LUCROS)\b",
+    # o que se decide no caminho e não muda a distribuição
+    revogadas=r"(?:AS (?:DISPOSICOES|DELIBERACOES) EM"
+    r" CONTRARIO|A REUNIAO POR [A-Z\d]+ (?:MINUTOS|HORAS)|AS QUOTAS EM TESOURARIA)\b",
+    nao=_NAO,
+)
+_HIPOTESE = re.compile(  # antes do verbo: a decisão é suposta, ou é de outro ato
+    r"\b(?:SE|CASO|QUANDO|QUE|SEJAM?|FOSSEM?|SER|SEREM|SERA|SERAO|SERIA|FOREM?|PARA|VEZ|PODERAO?"
+    r"|DEVERAO?|CABERA|CABE|COMO|CONFORME|ANTERIOR|ANTERIORMENTE)(?: (?:OS?|AS?|SOCIOS|FOI|E|POR"
+    r" UNANIMIDADE))*,? $"
+)
+
+# ------------------------------------------------------------------ da decisão à distribuição
+
+_CAMINHO = um_de(
+    segue=r"O (?:QUANTO |QUE )?SEGUE\b|O SEGUINTE\b|AS SEGUINTES MATERIAS\b",
+    itens=r"(?:TOD[OA]S )?(?:OS|AS) (?:ITENS|MATERIAS)\b(?: D[AO] (?:ORDEM DO DIA|PAUTA)\b)?"
+    r"|INCLUSIVE\b",
+    item=rf"(?:{ITEM}|ART(?:IGO)?\.? \d+[O°]?(?!\w))",
+    # "aprovaram os sócios", mas não "aprovada à sócia"
+    sujeito=rf"(?:PEL)?(?:[OA]S {SOCIO}S|[OA] (?:UNIC[OA] {SOCIO}|{SOCIO} UNIC[OA]|ASSEMBLEIA(?: "
+    r"GERAL)?))\b",
+    modo=_MODO,
+    lei=_LEI,
+    base=_BASE,
+    quando=_QUANDO,
+    infinitivo=r"(?:(?:EM|POR|PEL[AO]) )?(?:APROVAR|AUTORIZAR|REALIZAR|EFETUAR|PROMOVER|PROCEDER"
+    r"|FAZER)\b",
+    proposta=segmento(
+        r"(?:(?:A|SUA|PELA) )?(?:PROPOSTA|REALIZACAO|EFETIVACAO|APROVACAO)",
+        "ADMINISTRACAO DIRETORIA PRESIDENTE APRESENTADA PARA",
+    )
+    + r"(?: (?:D[AEO]|PARA)\b)?",
+    destinacao=r"(?:(?:A|PELA) )?DESTINACAO\b(?: D[EO]S? (?:LUCROS?|RESULTADOS?)\b(?: "
+    r"LIQUIDO\b)?)?",
+    outros=_OUTROS_ITENS,
+    recusa=r"(?:(?:REJEIT|REPROV|POSTERG|CANCEL|REVOG|ANUL|ADI)AR|SUSPENDER|RETIRAR(?: DE "
+    r"PAUTA)?)\b",
+    nao=_NAO,
+    artigo=r"(?:[AO]S?|PEL[AO]S?|D[AEO]S?)\b",
+)
+_ATE_O_ITEM = um_de(  # da pauta: "deliberar sobre a proposta de"
+    item=ITEM,
+    seguinte=r"(?:[AO]S? )?SEGUINTES?\b(?: (?:ORDEM DO DIA|PAUTA|ASSUNTOS?|MATERIAS?|ITENS"
+    r"|TEMAS?)\b)?",
+    sobre=segmento(
+        r"DELIBERA(?:R|CAO)|APROVA(?:R|CAO)|DISCUTIR|DISCUSSAO|VOTA(?:R|CAO)|EXAME|EXAMINAR"
+        r"|APRECIA(?:R|CAO)|ANALIS(?:AR|E)|TRATAR|DECIDIR",
+        "DELIBERAR APROVAR APROVACAO VOTAR VOTACAO DISCUTIR EXAMINAR SOBRE ACERCA RESPEITO "
+        "CONSTITUICAO MANUTENCAO DESTINACAO",
+    ),
+    proposta=r"(?:A )?(?:PROPOSTA|AUTORIZACAO) (?:D[AEO]|PARA)\b",
+    outros=_OUTROS_ITENS,
+    artigo=r"(?:[AO]S?|D[AEO]S?)\b",
+)
+
+# ------------------------------------------------------------------ o que se diz da distribuição
+
+_LUCROS = r"(?:LUCROS?|DIVIDENDOS)\b(?: (?:E|OU|E/OU) (?:LUCROS|DIVIDENDOS)\b)?(?: LIQUIDOS?\b)?"
+_APURADOS = (
+    r"(?:(?:APURAD|ACUMULAD|AUFERID|OBTID|GERAD|REALIZAD|LEVANTAD|ENCERRAD|FIND|REGISTRAD|RELATIV)"
+    r"[OA]S?|EXISTENTES?|REFERENTES?|CORRESPONDENTES?|REMANESCENTES?|CONSTANTES?|DISPONIVEIS"
+    rf"|NAO DISTRIBUIDOS|PEL[AO] {_EMPRESA}|(?:PEL|N)AS OPERACOES(?: DA {_EMPRESA})?"
+    r"|APOS O (?:ENCERRAMENTO|FECHAMENTO)(?: DEFINITIVO)?(?= D[AO]S? (?:BALANC|DEMONSTRAC))"
+    r"|RESULTADOS?|BALANCOS?|BALANCETES?|DEMONSTRACOES|PATRIMONIAL|ESPECIAL|INTERMEDIARIO"
+    r"|FINANCEIRAS|CONTABEIS)(?!\w)"
+)
+_TEMPO = (
+    r"(?:EXERCICIOS?|ANTERIORES|CURSO|ANOS?(?:-CALENDARIO)?|CALENDARIO|SOCIA(?:L|IS)|FISCA(?:L|IS)"
+    r"|PERIODOS?|MES(?:ES)?"
+    rf"|SEMESTRE|TRIMESTRE|{MESES.replace(' ', '|')}|PRIMEIROS?|SEGUNDO|TERCEIRO|QUARTO)(?!\w)"
+)
+_LIGA_O_ANO = r"(?:[AO]S?|AOS?|D[EOA]S?|EM|N[OA]S?|ATE|ENTRE|E)"
+_ATE_O_ANO = rf"(?>[ ,]*+(?:{_LIGA_O_ANO} )*+(?:{_APURADOS}|{_TEMPO}|{DIA}))*+"
+_PAGO = r"(?:(?:PAG|DISTRIBUID|CREDITAD|QUITAD|DEPOSITAD|TRANSFERID|LIQUIDAD)[OA]S?)"
+_PERIODO = (  # "apurados nos exercícios de 2022 a 2025": acaba no último ano da sequência
+    rf"(?:{_APURADOS}|(?:D[EO]S?|ATE(?: OS?)?) (?:(?={ANO})|{_TEMPO}|{DIA}))"
+    rf"{_ATE_O_ANO}(?:[ ,]*+(?:{_LIGA_O_ANO} )*+{ANO}"
+    rf"(?:, ?{ANO}|(?> ?[,;]?(?: (?:E|A|ATE|AOS?)\b| ?[\u2013-]|(?<=;)))(?> LUCROS?\b| D[EO]S? "
+    rf"(?:LUCROS?|RESULTADOS?)\b)?{_ATE_O_ANO}[ ,]*+(?:{_LIGA_O_ANO} )*+{ANO}(?! {_PAGO}))*+)?"
+)
+_QUANTIA = r"(?:VALOR|MONTANTE|TOTAL|IMPORTANCIA|QUANTIA)"
+_PARTE = (  # um valor que não é o total
+    rf"(?:(?:D[EO]|NO|EM|PELO) )?(?:(?:{_QUANTIA} )?(?:LIQUIDO|PARCIAL|MAXIMO|MENSAL)(?: TOTAL)? DE"
+    rf"|ATE(?: O (?:{_QUANTIA}|LIMITE)(?: TOTAL)? DE)?|SALDO DE|\d+(?:,\d+)? ?%{POR_EXTENSO}? DE)"
+    rf" {REAIS}|(?:DE )?R\$ ?[\d.,]+ (?:MIL|MILHAO|MILHOES)\b(?: DE REAIS)?"
+)
+_DE_CADA = (  # logo depois de um valor: "por sócio", "(primeira parcela)"
+    rf"\(?(?:POR (?:CADA )?(?:{SOCIOS}|QUOTA|COTA|ACAO|PARCELA|MES|ANO)|(?:PARA )?CADA(?: UMA?)?"
+    rf"(?:(?: D[OA]S)? (?:{SOCIOS}|QUOTA|COTA|ACAO|PARCELA|MES|ANO))?|AO (?:MES|ANO)"
+    r"|(?:MENSA|TRIMESTRA|SEMESTRA|ANUA)(?:L|IS)"
+    r"|(?:PRIMEIRA|SEGUNDA|TERCEIRA|QUARTA|ULTIMA) PARCELA)(?:\)|(?!\w))"
+)
 
 
-# ------------------------------------------------------------------ assunto
+def _depois_de(*termos: str) -> str:
+    """Uma destas palavras logo antes (cada uma tem largura fixa, como o ``re`` pede)."""
+    return f"(?:{'|'.join(rf'(?<=\b{termo} )' for termo in termos)})"
 
-_LUCROS = r"(?:LUCROS?|DIVIDENDOS)\b(?: (?:E|OU|E/OU) (?:LUCROS|DIVIDENDOS)\b)?"
-_ATE_OS_LUCROS = DO_VALOR - {"LUCRO", "LUCROS", "DIVIDENDOS"} | conjunto(
-    "PARTE PARCELA MENSAL EXTRAORDINARIA COMPLEMENTAR ADICIONAL EVENTUAL PROPORCIONALMENTE "
-    "RESPECTIVAS DATA TODO TODOS DEMAIS OUTROS REFERIDOS TAIS"
+
+# A conta de onde o lucro sai ("da reserva de lucros"), e não aquela para onde vai: "crédito à reserva
+# de lucros" e "destinação para lucros acumulados" o deixam na empresa
+_LUCROS_E = [f"{lucros} {e}" for lucros in ("LUCROS", "ACUMULADOS") for e in ("E", "OU", "E/OU")]
+_FONTE = rf"{_depois_de('DA')}CONTA|{_depois_de('D[AE]', 'DAS', 'DEMAIS', *_LUCROS_E)}RESERVAS?"
+_NO_BALANCO = _depois_de(
+    "EXISTENTE",
+    "EXISTENTES",
+    "CONSTANTES",
+    "SALDO",
+    "REGISTRAD[OA]S",
+    "ACUMULAD[OA]S",
+    "APURAD[OA]S",
 )
-# Cada pedaço é indivisível (``(?>``): "R$ 1,00" lido de mais de um jeito dobraria o tempo a cada
-# valor de uma lista.
-_ENTRE_ELES = (
-    r"(?>[ ,-]+(?:R\$ ?[^\s;]+|\([^()]*\)|[\d.,/]*\d[%O]?"
-    rf"|(?:{'|'.join(sorted(_ATE_OS_LUCROS))})\b))"
+_DE_QUEM_E = r" D[AEO]S? (?:RESERVAS?|LUCROS|CAPITAL|RESULTADOS?)\b"
+_DEPOIS = um_de(
+    acao=r"(?:[AO] )?(?:PAGAMENTO(?= (?:E |D[EO]|AOS|,))"
+    r"|(?:DISTRIBUICAO|CREDITO|DECLARACAO)(?= (?:E |D[EO]|AOS|EM|,)))",
+    proporcao=segmento(
+        r"(?:DE FORMA |DE MODO )?(?:DES)?PROPORCIONA(?:L|IS|LMENTE)|NA (?:MESMA |EXATA )?PROPORCAO"
+        r"|(?:CONFORME|SEGUNDO|DE ACORDO COM|(?:OBSERVAD|RESPEITAD)[OA]S?|INDEPENDENTEMENTE)"
+        r"(?= (?:D?[AO]S? )?(?:SUA|RESPECTIVA|PARTICIPA|PROPORCAO|QUOTAS|COTAS)\w*)",
+        "PARTICIPACAO PARTICIPACOES PROPORCAO QUOTAS COTAS ACOES CAPITAL SOCIAL SOCIETARIAS? SUAS? "
+        f"RESPECTIV[OA]S? DETIDAS CADA UMA? {SOCIOS} {_EMPRESA}",
+    ),
+    tipo=r"(?:(?:TOTA|PARCIA|INTEGRA)(?:L|IS)|IMEDIATA"
+    r"|(?:ANTECIPAD|INTERMEDIARI|EXTRAORDINARI|COMPLEMENTAR|ADICIONA|OBRIGATORI)(?:[AO]S?|L|IS|ES)?"
+    r"|INTERCALAR(?:ES)?|EXIGIVE(?:L|IS)|A TITULO DE (?:ANTECIPACAO|ADIANTAMENTO)(?! D[EO]S? ))\b",
+    dividendos=r"(?:PARA|COMO|COM) (?:O |A )?(?:(?:PAGAMENTO|DISTRIBUICAO) D[EO]S? |(?=DIVIDENDOS))"
+    rf"{_LUCROS}",
+    lucros=r"(?:(?:A TITULO D[EO](?! RESERVA)|A CONTA D[EOA]S?|CORRESPONDENTES? A) )?"
+    rf"(?:(?:TOTALIDADE|PARTE|PARCELA|SALDO|ATUAL|{_FONTE}|DEMAIS|TODOS|RESULTADOS?"
+    r"|DISTRIBUICAO"
+    rf"|ANTECIPACAO|VALOR|MONTANTE|\d+(?:,\d+)? ?%{POR_EXTENSO}?|[AO]S?|D[EOA]S?|E) )*+{_LUCROS}",
+    resultado=r"D[EO]S? RESULTADOS?\b(?: LIQUIDOS?\b)?",
+    periodo=_PERIODO,
+    parte=_PARTE,
+    valor=rf"(?:(?:(?:N[OA]|PEL[OA]|D[OA]|EM|O|A) )?{_QUANTIA}(?: (?:TOTAL|GLOBAL|BRUTO))?(?: "
+    r"DE)?:? "
+    rf"|(?:D[EOA]S?|A|EM|NO) )?{REAIS}",
+    de_cada=_DE_CADA,
+    rateio=segmento(  # daqui em diante os valores são partes do total
+        r"(?:CABENDO|SENDO|D[OA]S? QUA(?:L|IS)|A RAZAO DE|CORRESPONDENDO|EQUIVALENTES?"
+        r"|(?:DIVIDID|RATEAD)[OA]S?)",
+        r"AGORA CADA(?:\sUMA?)? METADE PARTES IGUAIS QUOTAS? COTAS? ACAO ACOES ORDINARIAS? "
+        r"PROPORCAO "
+        "PARTICIPACAO",
+        r"(?:VALOR|MONTANTE) (?:CORRESPONDENTE|PROPORCIONAL)",
+        r"SUAS?",
+        REAIS,
+        r"\d+(?:,\d+)? ?%",
+        _CADA_UM,
+        exige=True,
+    ),
+    quadro=r"(?:CONFORME|SEGUNDO|DE ACORDO COM) (?:[AO] )?(?:QUADRO|TABELA|PLANILHA|RELACAO"
+    r"|CRONOGRAMA)"
+    r"(?:(?> (?:ABAIXO|ANEX[OA]|EM ANEXO|A SEGUIR|SEGUINTE|DEMONSTRATIV[OA]|DE PAGAMENTOS?)\b)++"
+    r"|(?=:))"
+    rf"(?: ?: ?(?>(?:EM )?20\d\d ?[:\u2013-] ?{REAIS}[;,]?(?: E)? ?)++)?",
+    pagamento=segmento(
+        r"(?:(?:A|PARA) SER(?:EM)? |(?:(?:O|OS) QUA(?:L|IS)|QUE|CUJO VALOR) SERAO? |SENDO "
+        rf"|PODENDO SER(?:EM)? )?{_PAGO}"
+        r"|A SER(?:EM)? (?:FEIT|REALIZAD|EFETUAD)[OA]S?"
+        r"|A PAGAR|PAGAVE(?:L|IS)|(?:COM |CUJO |COM O |O |PARA |PARA O )?PAGAMENTO(?: SERA| "
+        r"OCORRERA)?|PODENDO O PAGAMENTO SER (?:FEITO|EFETUADO|REALIZADO)"
+        r"|(?:[OA] )?(?:(?:DEFINICAO|FIXACAO) D[EO] )?(?:CRONOGRAMA|CALENDARIO)(?= DE PAGAMENTO)"
+        rf"|EM (?:{QUANTOS} )?(?:PARCELAS?|PRESTACOES|VEZES)|EM (?:UMA? )?UNIC[OA] (?:PAGAMENTO"
+        r"|PARCELA|VEZ)"
+        r"|A VISTA(?! D[AEO])|DE FORMA PARCELADA|(?:PARCELAD[OA]S? )(?:O PAGAMENTO)?|MEDIANTE|POR "
+        r"MEIO|VIA|(?:COM |NO )PRAZO|COM VENCIMENTO|A PARTIR|IMEDIATAMENTE|DE IMEDIATO|A PRIMEIRA",
+        "PARCELAS? PRESTACOES VEZ VEZES PAGAMENTOS? UNIC[OA] PRIMEIR[OA] ULTIM[OA] DEMAIS IGUAIS "
+        "SUCESSIVAS CONSECUTIVAS (?:MENSA|TRIMESTRA|SEMESTRA|ANUA)IS DIAS? MES MESES "
+        "ANOS?(?:-CALENDARIO)? EXERCICIO "
+        "UTIL UTEIS DATA PRAZO VENCIMENTO VENCIVEL INICIO FINAL FIM PARTIR IMEDIATO ENTRE "
+        "CREDITO EMPREGO ENTREGA OCORRERA CORRENTES? BANCARI[OA]S? "
+        "CREDITO DEPOSITO TRANSFERENCIA PIX TED CHEQUE DINHEIRO MOEDA NACIONAL A VISTA OU "
+        f"{SOCIOS} {MESES}",
+        REAIS,
+        QUANTOS,
+        DATA.pattern,
+        _NUMERO,
+        rf"(?:D[OA]S?|CADA) {SOCIOS}",
+        rf"CONTAS?(?!{_DE_QUEM_E})",
+        rf"CONFORME (?:A )?DISPONIBILIDADE (?:DE CAIXA|FINANCEIRA)(?: DA {_EMPRESA})?",
+        liga=r"A|O|AS|OS|AOS?|EM|N[OA]S?|DE|DO|COM|POR|PARA|ATE|E(?! D[EO])",
+    ),
+    destinatario=segmento(
+        rf"(?:AOS?|A|ENTRE|PARA|EM FAVOR D[EOA]S?)(?: OS| AS| O)?(?: CADA UMA? D[OA]S)?"
+        rf"(?: TODOS OS| SEUS| ATUAIS| UNIC[OA])* {_CADA_UM}|EM SEU FAVOR",
+        f"{SOCIOS} UNIC[OA] PESSOAS? FISICAS? {_EMPRESA} SIMPLES EMPRESARIA",
+    ),
+    conta=segmento(
+        r"(?:(?:A SER(?:EM)?|(?:QUE|O QUAL|OS QUAIS) (?:SERAO?|PODERAO? SER)) )?(?:DEBITAD|IMPUTAD)"
+        r"[OA]S?|A CONTA|A DEBITO|MEDIANTE (?:DEBITO|UTILIZACAO)|CONSIDERANDO"
+        rf"|{_NO_BALANCO}N[AO](?= (?:CONTA|RESERVA|PATRIMONIO)\b)"
+        r"|(?:COM A )?(?:CONSEQUENTE )?BAIXA",
+        "CONTAS? LUCROS ACUMULADOS RESERVAS? EXERCICIO SOCIAL PATRIMONIO LIQUIDO SALDO DIVIDENDO "
+        f"OBRIGATORIO {_EMPRESA}",
+        "LUCROS A (?:PAGAR|DISTRIBUIR)",
+        exige=True,
+    ),
+    passivo=r"(?:(?:A SER(?:EM)?|QUE SERAO?) )?(?:LEVAD|CONTABILIZAD|REGISTRAD|CREDITAD)[OA]S? (?:A|N[AO]"
+    r"|EM) (?:CONTA D[EO]S? )?(?:LUCROS|DIVIDENDOS) A (?:PAGAR|DISTRIBUIR)\b",
+    obrigacao=segmento(
+        r"CONSTITUINDO(?:-SE)?|CONFIGURANDO(?:-SE)?",
+        f"DATA DESTA NESTA OBRIGACAO EXIGIVEL PASSIVO CREDITO {SOCIOS} {_EMPRESA}",
+        exige=True,
+    ),
+    imposto=segmento(
+        r"(?:PARCELADO )?O IMPOSTO|ISENT[OA]S?|(?:SEM|COM|SUJEIT[OA]S? A) (?:RETENCAO|INCIDENCIA"
+        r"|TRIBUTACAO)",
+        "IMPOSTO RENDA FONTE RETENCAO INCIDENCIA TRIBUTACAO",
+    ),
+    compensadas=rf"(?:COMPENSAD|DEDUZID)AS AS (?:PARCELAS|ANTECIPACOES)(?: (?:DE|EM) {ANO})?",
+    restante=segmento(
+        r"(?:MANTENDO|PERMANECENDO|FICANDO)(?:-SE)? O (?:SALDO|RESTANTE|REMANESCENTE)",
+        f"RESTANTE REMANESCENTE RESERVAS? DISPOSICAO ASSEMBLEIA LUCROS ACUMULADOS CONTA {SOCIOS} "
+        f"{_EMPRESA}",
+        exige=True,
+    ),
+    finalidade=segmento(
+        r"COM (?:VISTAS|O (?:OBJETIVO|FIM|INTUITO))|VISANDO|A FIM|PARA (?:FINS|GARANTIR|ASSEGURAR"
+        r"|PRESERVAR|MANTER|ATENDIMENTO|ATENDER)",
+        "GARANTIR ASSEGURAR PRESERVAR MANTER ATENDER MANUTENCAO ISENCAO TRIBUTARIA FISCAL "
+        "APLICAVEL BENEFICIARIOS TRIBUTACAO IMPOSTO RENDA BENEFICIO LEI LEGISLACAO",
+        r"N[.O°]*",
+        _NUMERO,
+        exige=True,
+    ),
+    autorizada=segmento(
+        rf"(?:FICANDO (?:DESDE JA )?(?:[AO]S? )?{_ADMINISTRACAO} (?:DESDE JA )?AUTORIZAD[OA]S? A"
+        rf"|AUTORIZA(?:RAM|NDO|M)? (?:[AO]S? )?{_ADMINISTRACAO} A)",
+        "PRATICAR TOMAR REALIZAR EFETUAR TODOS TODAS ATOS PROVIDENCIAS NECESSARI[OA]S PAGAMENTO "
+        "EFETIVACAO DISTRIBUICAO",
+        exige=True,
+    ),
+    outros=_OUTROS_ITENS,
+    lei=_LEI,
+    base=_BASE,
+    modo=_MODO,
+    agora=r"NEST[AE] (?:DATA|ATO)\b",
+    empresa=rf"(?:D|N|PEL)[AO] {_EMPRESA}\b",
+    termos=rf"NOS SEGUINTES TERMOS\b(?: ?: {ITEM}(?= (?:A )?(?:DISTRIBUICAO|PAGAMENTO)\b))?",
+    passiva=rf"(?:FOI|FORAM|FICAM?|FICOU|RESTOU)(?: (?:{_MODO}))? (?:APROV|AUTORIZ)AD[OA]S?\b",
+    negada=rf"(?:{_NAO} (?:FOI|FORAM|FICAM?|FICOU|RESTOU|ESTA) (?:APROV|AUTORIZ)AD[OA]S?"
+    r"|(?:FOI|FORAM|FICAM?|FICOU|RESTOU) (?:(?:REJEIT|REPROV|CANCEL|REVOG|ADI)AD|SUSPENS)[OA]S?)\b",
+    pessoa=rf"(?:(?:AO?|PARA|E) )?{_PESSOA}",
+    # daqui em diante a leitura segue, mas a distribuição não é certa
+    limite=r"EVENTUAL\b|ATE O LIMITE D[OA]S? (?:SALDO|LUCROS|RESERVAS?)\b(?> (?:EFETIVAMENTE"
+    r"|DISPONIVE(?:L|IS)|APURAD[OA]S?|EXISTENTES?|N[AO]|D[EO]S?|CONTABILIDADE|LUCROS"
+    r"|ACUMULADOS)\b)*+"
+    r"|\(?SALVO DISPOSICAO CONTRATUAL (?:DIVERSA|EM CONTRARIO)(?: OU ATA DELIBERANDO "
+    r"DESPROPORCIONALIDADE(?: D[EA] DISTRIBUICAO)?)?(?:\)|(?!\w))",
+    solto=r"\([^()]*\)|\*+",
 )
-_AO_SOCIO = (  # "à sócia Fulana Exemplo", até o valor da próxima
-    r"(?>[ ,-]+(?:SOCI[OA]|ACIONISTA|QUOTISTA|COTISTA)\b"
-    r"(?: (?!R\$|A TITULO|E (?:AO? )?(?:R\$|SOCI|ACION|QUOT|COT))[A-Z.]+){0,7})"
+
+
+@dataclass(frozen=True)
+class Distribuicao:
+    """Uma distribuição de lucros citada na ata, lida até o fim da frase."""
+
+    inicio: int
+    fim: int
+    parou: int
+    lidos: tuple[re.Match[str], ...]
+    infinitivo: bool
+    resto: str  # o que não se entendeu dela
+
+    def segmentos(self, *tipos: str) -> list[re.Match[str]]:
+        return [m for m in self.lidos if m.lastgroup in tipos]
+
+    @property
+    def de_lucros(self) -> bool:
+        return bool(self.segmentos("lucros", "dividendos"))
+
+    @property
+    def entendida(self) -> bool:
+        return not self.resto.strip() and not self.segmentos("limite")
+
+    @property
+    def sem_palavra_solta(self) -> bool:
+        """Entendida, mesmo com um limite. "Lucros de 2022 da controlada" são de outra empresa."""
+        return not re.search(r"\w", self.resto)
+
+
+_ACAO = re.compile(
+    r"\b(?:DISTRIBUI(?:CAO|(?P<r1>R))|PAGA(?:MENTO|(?P<r2>R))|CREDITO|DECLARA(?:CAO|(?P<r3>R))"
+    r"|ANTECIPACAO|(?P<destina>DESTINA(?:CAO|(?P<r4>R))))\b"
 )
-DISTRIBUICAO = re.compile(  # e não "distribuição de tarefas" nem "pagamento da remuneração"
-    r"\b(?:DISTRIBUI(?:CAO|R)|PAGA(?:MENTO|R)|CREDITO|DECLARA(?:CAO|R)|ANTECIPACAO)\b"
-    rf"{_ENTRE_ELES}{{0,30}}?[ ,]+(?<!\bPARTICIPACAO NOS ){_LUCROS}"
-    # "distribuição de R$ X à sócia A e R$ Y à sócia B, a título de lucros"
-    rf"|\b(?:DISTRIBUI(?:CAO|R)|PAGA(?:MENTO|R))\b(?:{_ENTRE_ELES}|{_AO_SOCIO}){{0,60}}?"
-    rf"[ ,]+A TITULO DE (?:(?:DISTRIBUICAO|ANTECIPACAO) DE )?{_LUCROS}"
-    rf"|\bDESTINA(?:CAO|R)\b{NA_FRASE}{{0,150}}?\b(?:PARA|COMO|COM) (?:(?:O |A )?(?:PAGAMENTO"
-    r"|DISTRIBUICAO) D[EO]S? |OS )?DIVIDENDOS\b"
-    # "aprovada a distribuição de R$ X": de lucros, se o título ou a pauta é
-    r"|(?P<so_valor>\bDISTRIBUICAO D[EOA] (?:(?:VALOR|MONTANTE|IMPORTANCIA|QUANTIA)(?: TOTAL)? DE )?"
-    r"R\$ ?[^\s;]*[^\s;.,](?: ?\([^)]*\))?+"
-    r"(?! (?:D[EOA]S?|A TITULO|AOS? (?:EMPREGAD|FUNCIONARI|COLABORAD))))"
+
+_LIGA_O_NOME = r"(?:E|OS?|AS?|SR|SRA|SRS|SENHORE?S?|SENHORAS?|SOCI[OA]S?|ACIONISTAS?)\.?"
+_DE_NOME = r"(?!(?:NAO|POR|COM|SEM|PARA|QUE|SE|EM|N[OA]S?|AOS?|PEL[OA]S?|FO(?:I|RAM))\b)[A-Z]{2,}"
+_PELO_NOME = rf"{_DE_NOME}(?: (?:(?:D[AEO]S?|E) )?{_DE_NOME}){{1,6}}"
+_QUALIFICADA = re.compile(  # "Fulano Sintético, brasileiro, ...", "e Beltrana Exemplo (CPF ...)"
+    rf"(?:^|[:,;.(\u2013-]|\b{_LIGA_O_NOME}) (?:{_LIGA_O_NOME} )*"
+    rf"({_PELO_NOME})(?=(?:,| -| \u2013)? \(?(?:INSCRIT[OA] NO )?CPF"
+    r"|(?:,| -| \u2013) (?:BRASILEIR|PORTADOR|CASAD|SOLTEIR|DIVORCIAD|VIUV|EMPRESARI|NACIONALIDADE"
+    r"|RESIDE))"
+    rf"|\bUNIC[OA](?: {SOCIO})?,? ({_PELO_NOME})(?=, (?:TITULAR|DETENTOR)A?\b)"
 )
-_VERBO = (
-    r"(?:DELIBERA(?:R|CAO)|APROVA(?:R|CAO)|DISCUTIR|DISCUSSAO|VOTA(?:R|CAO)|EXAMINAR|EXAME"
-    r"|APRECIA(?:R|CAO)|ANALIS(?:AR|E)|TRATAR|DECIDIR)"
+
+
+def sem_pessoas(t: str) -> str:
+    """O texto com um sinal no lugar das pessoas que ele qualifica: na frase da decisão, um nome não
+    muda nada, mas uma sequência de palavras desconhecidas ("mediante aval do banco"), sim."""
+    nomes = sorted({m[1] or m[2] for m in _QUALIFICADA.finditer(t)}, key=len, reverse=True)
+    padrao = rf"\b(?:{'|'.join(map(re.escape, nomes))})\b"
+    return re.sub(padrao, lambda m: PESSOA * len(m[0]), t) if nomes else t
+
+
+_A_ALGUEM = re.compile(rf"\b(?:DIVIDENDOS|{SOCIOS}|DISTRIBUI|PAG)")
+_CREDITO = re.compile(r"\b(?:CREDIT|DEPOSIT|TRANSFER)")
+_COM_DESTINO = re.compile(rf"\bCONTAS?\b|\b{SOCIOS}\b")
+
+
+def _na_propria_conta(acao: str, lidos: Sequence[re.Match[str]]) -> bool:
+    """ "Creditados à conta de reserva de lucros": o lucro fica na empresa. Sem o crédito, ou com ele
+    na conta dos sócios, essa é a conta de onde o lucro sai."""
+    creditado = acao == "CREDITO"
+    for m in lidos:
+        if (
+            creditado
+            and m[0].startswith("A CONTA")
+            and not m[0].endswith((" PAGAR", " DISTRIBUIR"))
+        ):
+            return True
+        if m.lastgroup in ("pagamento", "destinatario"):
+            creditado = bool(_CREDITO.search(m[0])) and not _COM_DESTINO.search(m[0])
+    return False
+
+
+def distribuicoes(t: Texto) -> list[Distribuicao]:
+    """As de lucros, e as que só dizem o valor ("a distribuição de R$ X"), que são de lucros se o
+    título ou a pauta é."""
+    achadas: list[Distribuicao] = []
+    for m in _ACAO.finditer(t):
+        if achadas and m.start() < achadas[-1].parou:
+            continue  # "a distribuição e o pagamento de dividendos"
+        fim = t.fim(m.start())
+        fim = min(fim, t.corpo) if m.start() < t.corpo else fim  # o título não tem ponto final
+        lidos, parou = segmentos(t, m.end(), fim, _DEPOIS)
+        if m[0].startswith(("CREDITO", "DECLARA")) and not any(
+            _A_ALGUEM.search(x[0]) for x in lidos
+        ):
+            continue  # "o crédito dos lucros de 2025": aos sócios ou à reserva?
+        na_propria_conta = _na_propria_conta(m[0], lidos)
+        soltos = [x[0] for x in lidos if x.lastgroup == "solto" or na_propria_conta]
+        resto = " ".join([*soltos, t[parou:fim]])
+        d = Distribuicao(m.start(), fim, parou, tuple(lidos), m[0].endswith("R"), resto)
+        dela = (
+            d.segmentos("dividendos") if m["destina"] else d.segmentos("lucros", "valor", "parte")
+        )
+        if dela or (m[0].startswith("DISTRIBUI") and re.search(_LUCROS, resto)):
+            achadas.append(d)
+    return achadas
+
+
+# ------------------------------------------------------------------ a decisão
+
+# "ressalva": desta ata, mas com algo que limita a distribuição ou que não se entendeu dela
+Decisao = Literal["aprova", "ressalva", "recusa", "incerta"]
+_ATE_O_VERBO = 1500  # numa lista, o verbo pode ficar vários itens antes
+_ITEM_DA_LISTA = re.compile(rf"(?:(?<=[:;.,] )|(?<= E )){ITEM}")
+_ABRE_LISTA = re.compile(rf":(?= {ITEM})")
+_NEGA_ANTES = re.compile(rf"\b{_NAO}[^.,;:]{{0,60}}$")
+_INFINITIVO = re.compile(r"\b(?:APROVAR|AUTORIZAR|DELIBERAR)\b")
+
+
+def _desta(reuniao: Valor | None, lidos: Sequence[re.Match[str]]) -> bool:
+    """ "Em 10/12/2024 foi aprovada a distribuição ..." é de outra reunião."""
+    return all(
+        data(quando) == reuniao
+        for m in lidos
+        if m.lastgroup in ("quando", "dados")
+        for quando in DATA.finditer(m[0])
+    )
+
+
+def _caminho(t: Texto, inicio: int, fim: int) -> list[re.Match[str]] | None:
+    """Do verbo à distribuição, se tudo no meio foi entendido. Se o verbo abre uma lista ("deliberaram:
+    (a) eleger ...; (b) distribuir lucros"), até o primeiro item e desde o último."""
+    itens = [*_ITEM_DA_LISTA.finditer(t, inicio, fim)]
+    direto = t[inicio : itens[0].start() if itens else fim].rstrip(" E,")
+    if ";" in direto or (itens and direto.endswith(".")):
+        return None  # "aprovadas as contas; 2. a distribuição ...": o verbo é do item anterior
+    lidos, chegou = segmentos(t, inicio, fim, _CAMINHO)
+    if chegou < fim and itens and chegou >= itens[0].end():
+        lidos = [m for m in lidos if m.end() <= itens[0].end()]
+        if {"outros", "destinacao"} & {m.lastgroup for m in lidos} or _ABRE_LISTA.search(
+            t, itens[0].end(), fim
+        ):
+            return None  # "aprovada a alteração do contrato: a) ...; b) distribuir lucros"
+        do_item, chegou = segmentos(t, itens[-1].end(), fim, _CAMINHO)
+        lidos += do_item
+    tipos = [m.lastgroup for m in lidos]
+    ligada = not {"outros", "destinacao"} & {*tipos[-1:]}
+    return lidos if chegou == fim and ligada else None
+
+
+def decisao(t: Texto, d: Distribuicao, reuniao: Valor | None) -> Decisao | None:
+    """O que se decidiu desta distribuição. ``None`` se nenhuma decisão se liga a ela."""
+    verbos = [*_VERBO.finditer(t, max(0, d.inicio - _ATE_O_VERBO), d.inicio)]
+    ligados = (
+        (v, c) for v in reversed(verbos) if (c := _caminho(t, v.end(), d.inicio)) is not None
+    )
+    v, caminho = next(ligados, (None, []))
+    if v is None:
+        return _sem_verbo(t, d, reuniao)
+    tipos = [m.lastgroup for m in caminho]
+    antes = t[t.comeco(v.start()) : v.start()]
+    if v["rotulo"] and not (d.infinitivo or "infinitivo" in tipos):
+        return None  # "Deliberações: 1) Distribuição de lucros": o item, e não a decisão
+    if _HIPOTESE.search(antes):
+        return None
+    inicio, chegou = segmentos(t, t.comeco(v.start()), v.start(), _PREFIXO)
+    entendido = chegou == v.start()
+    do_inicio = {m.lastgroup for m in inicio}
+    if v["presente"] and not entendido:
+        # "Cláusula 11. Ao fim de cada exercício, os sócios aprovam ..."
+        return "incerta" if {"titulo", "sobre"} & do_inicio else None
+    nega = {"nao", "recusa"} & {*tipos, *do_inicio}
+    if nega or v["recusa"] or d.segmentos("negada") or _NEGA_ANTES.search(antes):
+        return "recusa"
+    if not entendido or v["ratifica"] or not _desta(reuniao, [*inicio, *caminho]):
+        return "incerta"
+    return "aprova" if d.entendida else "ressalva"
+
+
+def _sem_verbo(t: Texto, d: Distribuicao, reuniao: Valor | None) -> Decisao | None:
+    """A voz passiva ("a distribuição de lucros foi aprovada") e a recusa sem verbo de decisão ("não
+    foi possível aprovar a distribuição")."""
+    comeco = t.comeco(d.inicio)
+    infinitivos = [*_INFINITIVO.finditer(t, comeco, d.inicio)]
+    if infinitivos and _NEGA_ANTES.search(t[comeco : infinitivos[-1].start()]):
+        _, chegou = segmentos(t, infinitivos[-1].end(), d.inicio, _CAMINHO)
+        return "recusa" if chegou == d.inicio else None
+    if not d.segmentos("passiva", "negada"):
+        return None
+    inicio, chegou = segmentos(t, comeco, d.inicio, _DA_PASSIVA)
+    if chegou != d.inicio:
+        return None  # "o relatório referente à distribuição de lucros foi aprovado"
+    if d.segmentos("negada") or any(m.lastgroup == "nao" for m in inicio):
+        return "recusa"
+    if not _desta(reuniao, inicio):
+        return "incerta"
+    return "aprova" if d.entendida else "ressalva"
+
+
+_DA_PASSIVA = re.compile(
+    rf"{_PREFIXO.pattern}|(?P<proposta>(?:A )?PROPOSTA D[AE]\b)|(?P<artigo>[AO]\b)"
 )
-_SOBRE_A_PROPOSTA = (  # "deliberar e votar sobre a proposta de"
-    rf"(?:SOBRE |{_VERBO} (?:E {_VERBO} )?(?:(?:SOBRE|D[EAO]S?|ACERCA D[EAO]) )?)?"
-    r"(?:[AO] )?(?:(?:PROPOSTA|AUTORIZACAO) (?:D[EA]|PARA) (?:[AO] )?)?"
-)
-_COMECA_O_ITEM = re.compile(rf"(?:^|[:;,)\u2013-]|\bE\b|\b[\dIVX]+\.) *{_SOBRE_A_PROPOSTA}$")
-_NO_TITULO = re.compile(  # "ata de reunião de sócios da Lúmen Ltda. - distribuição de ..."
-    rf"^{NA_FRASE}{{0,150}}?(?:[\u2013-] *|\bPARA ){_SOBRE_A_PROPOSTA}$"
-)
-_REUNIDOS_PARA = re.compile(rf"\bREUNI(?:RAM|U)\b.*\b(?:PARA|FIM DE) {_SOBRE_A_PROPOSTA}$")
 _PAUTA = re.compile(
-    r"\b(?:ORDEM DO DIA|PAUTA|(?:ASSUNTOS?|OBJETO|FINALIDADE) ?:|DELIBERAC(?:AO|OES)\b[^.;:]{0,40}:)"
+    r"\b(?:ORDEM DO DIA|PAUTA|(?:ASSUNTOS?|OBJETO|FINALIDADE) ?:|DELIBERAC(?:AO|OES)\b[^.;:]{0,40}:"
+    r"|REUNI(?:RAM|U)\b[^.]*? (?:PARA|A FIM DE))(?!\w)"
 )
-_DO_CONTRATO = re.compile(r"\b(?:ALTER|CONSOLID|REDACAO|REFORMA|INCLUSAO|CLAUSULA)[^:;]*$")
+_SEPARA_ITENS = re.compile(rf";|(?<= ){ITEM}")
 
 
-def em_pauta(t: Texto, d: Distribuicao, titulo: int) -> bool:
+def em_pauta(t: Texto, d: Distribuicao) -> bool:
     """A distribuição é o assunto do título ou de um item da pauta."""
-    entre = t[titulo : min(d.start(), titulo + 400)]
-    if d.start() - titulo < 400 and (
-        NO_TITULO.issuperset(palavras(entre))
-        or (_NO_TITULO.search(entre) and not ata_abertura.CORPO.search(entre))
-    ):
+    if d.inicio < t.corpo:
         return True
-    pautas = [*_PAUTA.finditer(t, max(titulo, d.start() - 600), d.start())]
-    if pautas and not PONTO_FINAL.search(item := t[pautas[-1].end() : d.start()]):
-        decidida = any(not v["infinitivo"] for v in _DECISAO.finditer(item))  # e não só pautada
-        return bool(_COMECA_O_ITEM.search(item)) and not decidida and not _DO_CONTRATO.search(item)
-    return bool(_REUNIDOS_PARA.search(t[max(titulo, t.comeco(d.start())) : d.start()]))
+    pautas = [*_PAUTA.finditer(t, max(t.corpo, t.comeco(d.inicio) - 200), d.inicio)]
+    if not pautas or t.comeco(d.inicio) > pautas[-1].end() + 600:
+        return False
+    inicio = pautas[-1].end()
+    itens = [inicio, *(m.end() for m in _SEPARA_ITENS.finditer(t, inicio, d.inicio))]
+
+    def entendido(ate: int) -> bool:
+        do_item = max(i for i in itens if i <= ate)
+        return segmentos(t, do_item, ate, _ATE_O_ITEM)[1] == ate
+
+    # e não é a lista de outra coisa: "alteração do contrato, pela qual o administrador pode: a) ..."
+    listas = [m.start() for m in _ABRE_LISTA.finditer(t, inicio, d.inicio)]
+    return all(map(entendido, [*listas, d.inicio]))
 
 
-# ------------------------------------------------------------------ decisão
+# ------------------------------------------------------------------ as outras frases
 
 _RECUSA = (
     r"(?:(?:REJEIT|REPROV|POSTERG|DESAPROV)(?:AD[OA]S?|OU|ARAM|AR|ACAO)"
@@ -181,108 +661,6 @@ _RECUSA = (
 _DESFEITA = (
     r"(?:(?:CANCEL|REVOG|ANUL)(?:AD[OA]S?|OU|ARAM|AR|AMENTO|ACAO)|SEM EFEITO"
     r"|SUSPEN(?:S[OA]S?|SAO|DER|DEU|DERAM))"
-)
-_DECISAO = re.compile(
-    r"\b(?:(?P<infinitivo>APROVAR|AUTORIZAR|DELIBERAR(?= PEL[AO]\b))"
-    r"|(?P<presente>(?:APROV|AUTORIZ|DELIBER)AM?|(?:DECID|RESOLV)EM?)"
-    r"|(?:APROV|AUTORIZ|DELIBER)(?:AD[OA]S?|OU|ARAM)|(?:DECID|RESOLV)(?:ID[OA]S?|IU|EU|IRAM|ERAM)"
-    rf"|(?P<sem_aprovar>{_RECUSA}|{_DESFEITA}|(?:RER)?RATIFIC(?:AD[OA]S?|OU|ARAM|AR)))\b"
-)
-_ORDENA = re.compile(  # o que dá força ao infinitivo: "resolvem: 1. Aprovar ...", e não a pauta
-    r"\b(?:(?P<pauta>ORDEM DO DIA|PAUTA)|DELIBER(?:OU|ARAM|AM?)|DECID(?:IU|IRAM|EM?)"
-    r"|RESOLV(?:EU|ERAM|EM?)|DELIBERAC(?:AO|OES)\b[^.;:]{0,40}:(?= ))(?!\w)"
-)
-_VERBO_FINITO = re.compile(  # o que governa o infinitivo: "recomendaram aprovar" não aprova
-    r"\b(?!(?:ORDEM|TAMBEM|ITEM|ALEM|QUEM|ORIGEM|MARGEM|[A-Z]+AGEM|REPRESENTAM|DETEM|POSSUEM)\b)"
-    r"[A-Z]{2,}(?:[AEI]RAM|[OEI]U|[AE]M)\b"
-)
-_PODERES = re.compile(r"\b(?:PODE|DEVE|CABE|COMPET|INCUMB|ATRIBUIC|OUTORG)")  # e não uma decisão
-_SEM_RESSALVAS = re.compile(
-    r"\bO QUANTO SEGUE\b|\bSEM (?:QUALQUER |QUAISQUER )?(?:RESSALVA|RESTRICAO|RESTRICOES|RESERVA|OPOSICAO)S?\b"
-)
-_NEGA = conjunto("NAO NEM NADA NUNCA JAMAIS TAMPOUCO SEQUER NINGUEM NENHUM NENHUMA")
-_SUJEITO = conjunto(  # e o auxiliar, e o modo de votar: não mudam a decisão
-    "A O AS OS DO DA DOS DAS E I II III IV V VI B C D FOI FORAM FICA FICAM FICOU FICARAM RESTOU "
-    "SENDO POR DE COM "
-    "UNANIMIDADE UNANIMEMENTE MAIORIA VOTO VOTOS TODOS PRESENTES SOCIO SOCIA SOCIOS SOCIAS UNICO "
-    "UNICA ACIONISTAS QUOTISTAS COTISTAS ENTAO TAMBEM AINDA IGUALMENTE SEGUINTE SEGUINTES VOTACAO "
-    "UNANIME INTEGRALMENTE EXPRESSAMENTE"
-)
-_NAO_DECIDE = conjunto(  # antes da decisão: ela é hipótese, ou é de outro ato
-    "SE CASO QUANDO QUE SEJA SEJAM FOSSE FOSSEM SER SEREM SERA SERAO SERIA FOR FOREM PARA APOS JA VEZ "
-    "PODERA PODERAO DEVERA DEVERAO CABERA CABE COMO CONFORME ANTERIOR ANTERIORMENTE ANTES CUJA CUJO"
-)
-_PREPOSICAO = re.compile(
-    r"\b(?P<qual>SOBRE|D[EAO]S?|PARA|COM|PEL[AO]|N[AO]|AO|ACERCA D[EAO])(?: (?:A|O|AS|OS))? $"
-)
-_PROPOSTA = conjunto("PROPOSTA DESTINACAO ANTECIPACAO REALIZACAO EFETIVACAO APROVACAO PROCEDER")
-_DA_PROPOSTA = conjunto(
-    "A O AS E DE DA DO DOS EM ADMINISTRACAO DIRETORIA PRESIDENTE SOCIOS LUCRO LIQUIDO RESULTADO "
-    "EXERCICIO SOCIAL ENCERRADO FINDO"
-)
-_ATE_A_DISTRIBUICAO = (  # o modo de votar, a base legal e outros itens da mesma lista
-    _SUJEITO | _DA_PROPOSTA | _PROPOSTA
-) | conjunto(
-    "NOS NA NO PELA PELO PARA TOTALIDADE CAPITAL TERMOS FORMA ART ARTS ARTIGO ARTIGOS PARAGRAFO "
-    "INCISO CLAUSULA CONTRATO ESTATUTO CODIGO CIVIL LEI N CONTAS BALANCO BALANCOS PATRIMONIAL "
-    "DEMONSTRACOES FINANCEIRAS CONTABEIS RELATORIO PARECER FISCAL CONSELHO ELEICAO REELEICAO "
-    "REMUNERACAO ADMINISTRADORES LEVANTADO LEVANTADOS ANO CALENDARIO REALIZAR EFETUAR PROMOVER FAZER "
-    "ITENS MATERIAS ORDEM DIA INCLUSIVE"
-)
-_PASSIVA = re.compile(
-    rf"(?P<meio>{NA_FRASE}{{0,250}}?)\b(?P<nao>NAO )?(?:FOI|FORAM|FICA|FICAM|FICOU|RESTOU)(?: POR"
-    rf" UNANIMIDADE)? (?:(?P<sim>(?:APROV|AUTORIZ)AD[OA]S?)|{_RECUSA}|{_DESFEITA})\b"
-    r"(?! (?:EM|N[AO]|[AO]S?(?! UNANIMIDADE)) )"  # a de outra reunião, ou a de outro assunto
-)
-_SE = (
-    r"(?<![-\w])(?<!QUE )(?<!NAO )(?<!ORA )(?<!COMO )SE\b|\b(?:CASO|DESDE QUE|CONTANTO|SALVO|EXCETO"
-    r"|A MENOS QUE|QUANDO|ENQUANTO)\b(?![^.;,]{0,30}\b(?:EM CONTRARIO|DIVERS[OA])\b)"
-)
-_DEPENDE = (
-    r"\b(?:AD REFERENDUM|CONDICIONAD|SOB CONDICAO|SUBORDINAD|PENDENTE|PROVISORI|EFICACIA"
-    r"|DEPENDE(?:M|RA|NDO|NTE D[EAO])?\b|PRELIMINAR\b|(?:COM|PRODUZ\w+|SURTI\w+) EFEITOS?\b)"
-    r"|\bSUJEIT[OA]S? (?!A[OS]? (?:RETENC|TRIBUT|INCIDENC|IMPOST|IR\b|AJUSTE))"
-)
-_CONDICAO = re.compile(  # a aprovação depende de outra coisa, ou é de algo que talvez não haja
-    rf"{_SE}|{_DEPENDE}|\bEVENTUAL (?:DISTRIB|PAGAM)|\b(?:DISTRIBUICAO|PAGAMENTO) EVENTUAL\b"
-)
-_HIPOTESE = re.compile(_SE)
-_E_O_PAGAMENTO = re.compile(  # quem depende: "o pagamento será feito quando houver caixa"
-    r"[^A-Z]*(?:[A-Z]{1,3}[.)] ?)?(?:OS?|AS?) (?:PAGAMENTOS?|PARCELAS?|VALORES)\b"
-)
-_OUTRO_ATO = re.compile(  # de que depende: "se o conselho aprovar"
-    r"\b(?:APROV|CONFIRM|RATIFI|AUTORIZ|ANU[EI]|DECI[DS]|DELIBER|HOMOLOG|CONSELHO|ASSEMBLEIA|REUNIAO"
-    r"|BANCO|CREDOR|DISTRIBUI)"
-)
-_DO_ESTATUTO = re.compile(r"(?:^|[:;.]) ?(?:CLAUSULA|ART(?:IGO)?|PARAGRAFO)\b")
-_OUTRO_ITEM = re.compile(  # "... e a reeleição dos administradores": o resto é de outro assunto
-    r",? (?:E|BEM COMO|ASSIM COMO)(?: TAMBEM)? (?:(?:AUTORIZAR(?:AM)?|FIC\w+ AUTORIZAD[OA]S?) [AO]S? "
-    r"|(?:[AO]S? )?(?:(?:RE)?(?:ELEICAO|ELEGER\w*)|NOMEACAO|RECONDUCAO|REMUNERACAO|ALTERA\w+"
-    r"|MUDANCA|CONSOLIDACAO|CONTAS|(?:OUTR[OA]S|DEMAIS) (?:ASSUNTO|MATERIA)S|ASSUNTOS|AUMENTO"
-    r"|REDUCAO|ABERTURA|CONTRATACAO|CONSTITUICAO)\b)"
-    r"|,? FICANDO (?:DESDE JA )?(?:[AO]S? \w+ (?:DESDE JA )?)?AUTORIZAD[OA]S? "
-)
-_EXPLICADO = re.compile(  # "à sócia Fulana Exemplo", "foi aprovada", "dividendos recebidos da ..."
-    rf"\b(?:A|AOS?|PARA [AO]S?) {SOCIOS}(?: UNIC[OA])?:?(?: +[A-Z]+){{1,7}}?(?= *(?:[,;(]|$))"
-    r"|\b(?:AO?|E|PARA)(?: +[A-Z]+){1,7}?,? CPF\b"
-    r"|\b(?:FOI|FORAM|FICA|FICAM|FICOU|RESTOU)(?: \w+)? (?:APROV|AUTORIZ)AD[OA]S?\b"
-    r"|\bRECEBIDOS D[AEO]S?(?: SUAS?)? (?:CONTROLADA|INVESTIDA|SUBSIDIARIA|COLIGADA)S?\b[^,;]*"
-    r"|\bCNPJ\b|-SE\b|\bA DISPOSICAO D[AEO]S? \w+"
-    # "conforme reconhecidos na contabilidade", e não "conforme vier a decidir o conselho"
-    r"|\b(?:CONFORME|NOS (?:SEGUINTES )?TERMOS|COM BASE|DE ACORDO|EM CONFORMIDADE|EVIDENCIAD[OA]S?"
-    r"|VISANDO|CONSIDERANDO|COM VISTAS|PARA (?:FINS DE CUMPRIMENTO|ATENDIMENTO)"
-    r"|OBSERVAD[OA]S? AS? (?:NORMAS|LEGISLACAO|DISPOSICOES))\b"
-    r"(?:(?!\b(?:VIER|A SER|SERA|CONFIRM|APROVACAO|AUTORIZ|ANUENCIA|DECI[DS]|DELIBERACAO|PROPOST"
-    r"|BANCO|CREDOR|CONSELHO|QUE|QUANDO|SOMENTE|APENAS))[^,;])*"
-)
-_A_MATERIA = re.compile(  # numa frase seguinte, o que foi aprovado
-    r"\b(?:DISTRIBUICAO|LUCROS|DIVIDENDOS|VALIDADE|(?:PAGAMENTO|PROPOSTA|MATERIA|VOTACAO"
-    r"|DELIBERACAO|DECISAO|APROVACAO)\b(?! D[EAO]S? (?!DISTRIB|LUCR|DIVID|PAGAM)))"
-)
-_EM_DUVIDA = re.compile(  # "... fica sujeita à confirmação do conselho", "... foi cancelada"
-    rf"{_DEPENDE}|\b(?:{_RECUSA}|{_DESFEITA}|(?:DES|RE)CONSIDER|RETIRAD|VOLT(?:OU|ARAM) ATRAS"
-    r"|(?:NAO|SO|SOMENTE|APENAS) (?:TERA|TEM|PRODUZ|SURT|VALE|OCORRER)|NAO HA |SUBMETID|IMPUGN|VEDAD"
-    r"|REVER\b|(?:MANTER|RETER|RETENCAO D)[EO]?S? (?:OS )?LUCROS)"
 )
 _DOS_LUCROS = r"\b(?:DISTRIBUI(?:CAO|R)|LUCROS|DIVIDENDOS)\b"
 _DA_DECISAO = r"(?:DELIBERAC(?:AO|OES)|DECIS(?:AO|OES)|APROVAC(?:AO|OES))\b"
@@ -303,110 +681,42 @@ RECUSADA = re.compile(
     rf"|\b{_DESFEITA}(?: D?[AO]S?)? {_DA_DECISAO}(?! (?:EM CONTRARIO|ANTERIOR))"
     rf"|\b{_DA_DECISAO}[^.;:]{{0,60}}? (?:FICAM?|FICOU|FOI|FORAM) {_DESFEITA}\b(?! [AO]S? )"
 )
+_DEPENDE = (
+    r"\b(?:AD REFERENDUM|CONDICIONAD|SOB CONDICAO|SUBORDINAD|PENDENTE|PROVISORI|EFICACIA"
+    r"|DEPENDE(?:M|RA|NDO|NTE D[EAO])?\b|PRELIMINAR\b|(?:COM|PRODUZ\w+|SURTI\w+) EFEITOS?\b)"
+    r"|\bSUJEIT[OA]S? (?!A[OS]? (?:RETENC|TRIBUT|INCIDENC|IMPOST|IR\b|AJUSTE))"
+)
+_SE = re.compile(
+    r"(?<![-\w])(?<!QUE )(?<!NAO )(?<!ORA )(?<!COMO )SE\b|\b(?:CASO|DESDE QUE|CONTANTO|SALVO|EXCETO"
+    r"|A MENOS QUE|QUANDO|ENQUANTO)\b(?![^.;,]{0,30}\b(?:EM CONTRARIO|DIVERS[OA])\b)"
+)
+_E_O_PAGAMENTO = re.compile(  # quem depende: "o pagamento será feito quando houver caixa"
+    r"[^A-Z]*(?:[A-Z]{1,3}[.)] ?)?(?:OS?|AS?) (?:PAGAMENTOS?|PARCELAS?|VALORES)\b"
+)
+_OUTRO_ATO = re.compile(  # de que depende: "se o conselho aprovar"
+    r"\b(?:APROV|CONFIRM|RATIFI|AUTORIZ|ANU[EI]|DECI[DS]|DELIBER|HOMOLOG|CONSELHO|ASSEMBLEIA"
+    r"|REUNIAO|BANCO|CREDOR|DISTRIBUI)"
+)
+_A_MATERIA = re.compile(  # o que foi aprovado
+    r"\b(?:DISTRIBUICAO|LUCROS|DIVIDENDOS|VALIDADE|(?:PAGAMENTO|PROPOSTA|MATERIA|VOTACAO"
+    r"|DELIBERACAO|DECISAO|APROVACAO)\b(?! D[EAO]S? (?!DISTRIB|LUCR|DIVID|PAGAM)))"
+)
+_EM_DUVIDA = re.compile(  # "... fica sujeita à confirmação do conselho", "... foi cancelada"
+    rf"{_DEPENDE}|\b(?:{_RECUSA}|{_DESFEITA}|(?:DES|RE)CONSIDER|RETIRAD|VOLT(?:OU|ARAM) ATRAS"
+    r"|(?:NAO|SO|SOMENTE|APENAS) (?:TERA|TEM|PRODUZ|SURT|VALE|OCORRER)|NAO HA |SUBMETID|IMPUGN"
+    r"|VEDAD|REVER\b|(?:MANTER|RETER|RETENCAO D)[EO]?S? (?:OS )?LUCROS)"
+)
 
 
-def _e_o_objeto(caminho: str) -> bool:
-    """A decisão chega à distribuição: "aprovadas as contas e a ...", "aprovada a proposta de ...",
-    e não "aprovado o relatório sobre a ..."."""
-    if m := _PREPOSICAO.search(caminho):
-        antes = palavras(caminho[: m.start()])
-        nome = next((p for p in reversed(antes) if p not in _DA_PROPOSTA), "")
-        direta = m["qual"][0] in "AP" and _SUJEITO.issuperset(antes)  # "deliberaram pela ..."
-        if nome not in _PROPOSTA and not direta:
-            return False
-    return _ATE_A_DISTRIBUICAO.issuperset(palavras(caminho))
-
-
-def _ordenado(t: Texto, inicio: int) -> bool:
-    """O infinitivo que começa aqui decide: quem o governa é a decisão ("deliberaram aprovar",
-    "resolvem: 1. Distribuir ..."), e não a pauta nem outro verbo ("deixaram de aprovar")."""
-    antes = t[t.comeco(inicio) : inicio]
-    verbos = _VERBO_FINITO.findall(antes)
-    if re.search(r"\b(?:DE|A|EM) $", antes) and not re.search(r"\bDELIBER(?:OU|ARAM) EM $", antes):
-        return False
-    if verbos and not _ORDENA.match(verbos[-1]):
-        return False
-    ordens = [*_ORDENA.finditer(t, max(0, inicio - 2000), inicio)]
-    return (
-        bool(ordens)
-        and not ordens[-1]["pauta"]
-        and not _PODERES.search(t, ordens[-1].end(), inicio)
-    )
-
-
-def decisao(t: Texto, d: Distribuicao) -> Literal["aprova", "trata"] | None:
-    """O que a decisão ligada a esta distribuição faz: ``trata`` é recusar, adiar, ratificar ou só
-    pautar. ``None`` se nenhuma se liga a ela, ou se é hipótese ou de outro ato."""
-    decisoes = [*_DECISAO.finditer(t, max(0, d.start() - 400), d.start())]
-    v = decisoes[-1] if decisoes else None
-    caminho = _SEM_RESSALVAS.sub(" ", t[v.end() : d.start()]) if v else ""
-    caminho = re.sub(r"^-SE\b", " ", caminho)
-    nega = "NAO" in palavras(caminho)
-    if (
-        v is None
-        or PONTO_FINAL.search(caminho)
-        or not _e_o_objeto(re.sub(r"\bNAO\b", " ", caminho))
-    ):
-        item = _COMECA_O_ITEM.search(t[t.comeco(d.start()) : d.start()])
-        if d[0].split()[0].endswith("R") and item and _ordenado(t, d.start()):
-            return "aprova"  # "decidiram: 1) aprovar as contas; 2) distribuir os lucros"
-        return _na_voz_passiva(t, d)
-    pontos = [*PONTO_FINAL.finditer(t, max(0, v.start() - 1000), v.start())]
-    item_todo = t[pontos[-1].end() if pontos else t.comeco(v.start()) : v.start()]
-    if v["presente"] and _DO_ESTATUTO.search(item_todo):
-        return None  # "Cláusula 11. Os sócios aprovam ...", no contrato consolidado
-    # a palavra que governa a decisão, sem o sujeito, o auxiliar e o modo de votar
-    antes = palavras(re.sub(r"-SE\b", " ", t[t.comeco(v.start()) : v.start()]))
-    regente = next((p for p in reversed(antes) if p not in _SUJEITO), "")
-    if regente in _NAO_DECIDE:
-        return None
-    if nega or regente in _NEGA or v["sem_aprovar"]:
-        return "trata"
-    if v["infinitivo"] and not _ordenado(t, v.start()):  # a pauta, ou o que o contrato permite
-        return None if _PODERES.search(item_todo) else "trata"
-    return "aprova"
-
-
-def _na_voz_passiva(t: Texto, d: Distribuicao) -> Literal["aprova", "trata"] | None:
-    """ "A distribuição de lucros, no valor de R$ X, foi aprovada"."""
-    m = _PASSIVA.match(t, d.end())
-    if m is None or not DO_VALOR.issuperset(palavras(REAIS.sub(" ", m["meio"]))):
-        return None
-    antes = t[t.comeco(d.start()) : d.start()]
-    if (p := _PREPOSICAO.search(antes)) and palavras(antes[: p.start()])[-1:] != ["PROPOSTA"]:
-        return None  # "o relatório sobre a distribuição de lucros foi aprovado"
-    nega = m["nao"] or (_NEGA | {"SEM"}) & {*palavras(antes)}
-    return "aprova" if m["sim"] and not nega else "trata"
-
-
-def desta_reuniao(t: Texto, d: Distribuicao, reuniao: Valor | None) -> bool:
-    """ "Em 10/12/2024 foi aprovada a distribuição ..." é de outra."""
-    comeco = t.comeco(d.start())
-    return all(
-        ata_abertura.data(m) == reuniao or OUTRO_FATO.search(t, comeco, m.start())
-        for m in DATA.finditer(t, comeco, d.start())
-    )
-
-
-def explicado(t: Texto, inicio: int, fim: int) -> bool:
-    """Até os valores de cada sócio ou outro assunto, o trecho só diz como os lucros são pagos."""
-    acaba = [m.start() for p in (REPARTE, _OUTRO_ITEM) if (m := p.search(t, inicio, fim))]
-    trecho = sem_extenso(ENTRE.sub(" ", t[inicio : min(acaba, default=fim)]))
-    return _DA_APROVACAO.issuperset(palavras(_EXPLICADO.sub(" ", trecho)))
-
-
-def sem_condicao(t: Texto, d: Distribuicao) -> bool:
-    fim = t.fim(d.end())
-    return explicado(t, d.end(), fim) and not _CONDICAO.search(t, t.comeco(d.start()), fim)
+# "nada será pago antes da auditoria"
+_NADA = re.compile(r"\bNADA (?:SERA|SEJA|FOI|FICA|SE|DEVE)\b")
 
 
 def _condiciona(frase: str) -> bool:
     """ "O pagamento será feito se houver caixa" não põe a aprovação em dúvida; "se o conselho
     aprovar", sim."""
     do_pagamento = _E_O_PAGAMENTO.match(frase)
-    return any(
-        not do_pagamento or _OUTRO_ATO.search(frase, m.end()) for m in _HIPOTESE.finditer(frase)
-    )
+    return any(not do_pagamento or _OUTRO_ATO.search(frase, m.end()) for m in _SE.finditer(frase))
 
 
 def posta_em_duvida(t: Texto, inicio: int, fim: int) -> bool:
@@ -414,5 +724,6 @@ def posta_em_duvida(t: Texto, inicio: int, fim: int) -> bool:
     return any(
         (_A_MATERIA.search(f) and (_EM_DUVIDA.search(f) or _condiciona(f)))
         or (_E_O_PAGAMENTO.match(f) and _condiciona(f))
+        or _NADA.search(f)
         for f in t.frases(inicio, fim)
     )

@@ -28,7 +28,8 @@ ATA = [
     "LÚMEN TECNOLOGIA LTDA.",
     f"CNPJ nº {_fmt(CNPJ)}",
     "Data, hora e local: 22 de dezembro de 2025, às 10h, na sede social, Avenida Exemplo, 1500.",
-    f"Presença: a totalidade do capital social: Fulano Sintético, CPF {TOKEN}, e Beltrana Exemplo.",
+    f"Presença: a totalidade do capital social: Fulano Sintético, CPF {TOKEN}, e Beltrana Exemplo,"
+    f" CPF {TOKEN}.",
     "Ordem do dia: deliberar sobre a distribuição dos lucros acumulados até o exercício de 2025.",
     "Deliberação: aprovada por unanimidade a distribuição de R$ 600.000,00 de lucros apurados",
     "nos exercícios de 2022 a 2025, cabendo R$ 300.000,00 a cada sócio, em 4 parcelas semestrais,",
@@ -309,8 +310,8 @@ APURADOS = "de lucros apurados\nnos exercícios de 2022 a 2025"
         ("de lucros apurados até 2025 e a pagar em 2026", 2025),
         ("de lucros apurados até 2025 e distribuídos em 2026", 2025),
         ("de lucros apurados em 2024 e de janeiro a novembro de 2025", 2025),
-        ("de lucros apurados em 2025 e nos primeiros meses de 2026", None),  # e não 2025
-        ("de lucros apurados até 2025, a Fulano, CPF <cpf:" + "ab2026cd" * 8 + ">", 2025),
+        ("de lucros apurados em 2025 e nos primeiros meses de 2026", 2026),  # e não 2025
+        ("de lucros apurados até 2025, a Fulano Sintético, CPF <cpf:" + "ab2026cd" * 8 + ">", 2025),
         ("de lucros acumulados", None),
         ("de lucros do exercício de 2025/2026", None),  # atravessa dois anos: não se escolhe
         ("de lucros acumulados e não distribuídos até 31/12/2025", 2025),
@@ -460,11 +461,11 @@ def test_o_cnpj_e_o_da_empresa_e_nao_o_da_socia(cabecalho: str, presenca: str) -
         (f"Contadora responsável: {HOLDING}\n", "Presença: os sócios.", None),
         (f"Controladora - {HOLDING}\n", "Presença: os sócios.", None),
         (f"Interveniente anuente: {HOLDING}\n", "Presença: os sócios.", None),
-        (f"{HOLDING}, administradora da Lúmen\n", "Presença: os sócios.", DUAS),
+        (f"{HOLDING}, administradora da {LUMEN}\n", "Presença: os sócios.", None),
         (f"CNPJ da sócia: {_fmt(SOCIA)}\n", "Presença: os sócios.", None),
         ("", f"Reunião realizada na sede da {HOLDING}.", DUAS),
         ("Empresa A Ltda.\n", f"Na sede da Empresa B Ltda., CNPJ {_fmt(SOCIA)}.", DUAS),
-        ("", f"Presentes também os sócios da Alvo Ltda., CNPJ {_fmt(SOCIA)}, como convidados.", DUAS),
+        ("", f"Presentes também os sócios da Alvo Ltda., CNPJ {_fmt(SOCIA)}, como convidados.", None),
         # a empresa que é um escritório parece o timbre de quem redigiu a ata
         ("", f"Na sede da Exemplo Contabilidade Ltda., CNPJ {_fmt(CNPJ)}, reuniram-se os sócios.", None),
     ],
@@ -489,15 +490,14 @@ APROVADA = " Aprovada a distribuição de lucros."
     "corpo",
     [
         "Em 19/12/2025, o sócio único deliberou a distribuição de lucros. Sócia: {socia}.",
-        "Convocação: edital de 10/12/2025, à acionista {socia}. Realizada em 19/12/2025."
-        + APROVADA,
-        "Sócios: Fulano e {socia}. Realizada em 19/12/2025." + APROVADA,
-        "Mesa: Fulano, pela {socia}. Reunião realizada em 19/12/2025." + APROVADA,
-        "Presentes os sócios da Lúmen: {socia}. Reunião realizada em 19/12/2025." + APROVADA,
+        "Convocação: edital de 10/12/2025, à acionista {socia}." + APROVADA,
+        "Sócios: Fulano e {socia}." + APROVADA,
+        "Mesa: Fulano, pela {socia}." + APROVADA,
+        "Presentes os sócios da Lúmen: {socia}." + APROVADA,
     ],
 )
 def test_o_cabecalho_acaba_onde_comeca_a_reuniao(corpo: str) -> None:
-    titulo = f"ATA DE REUNIÃO DE SÓCIOS - DISTRIBUIÇÃO DE LUCROS\n{LUMEN} CNPJ {_fmt(CNPJ)}\n"
+    titulo = f"ATA DE REUNIÃO DE SÓCIOS DE 19/12/2025\n{LUMEN} CNPJ {_fmt(CNPJ)}\n"
     ext = _ler([titulo + corpo.format(socia=HOLDING)])
     assert (ext.status, ext.valor("cnpj_empresa")) == ("ok", CNPJ), ext.motivos
 
@@ -517,7 +517,7 @@ def test_cnpj_com_digito_errado_vai_para_revisao() -> None:
     [
         ("a distribuição de lucros no montante de R$ 450.000,00", "450000.00"),
         (
-            "a destinação do lucro líquido de 2024 para dividendos, no valor de R$ 70.000,00",
+            "a destinação do lucro líquido de 2025 para dividendos, no valor de R$ 70.000,00",
             "70000.00",
         ),
         (
@@ -525,16 +525,16 @@ def test_cnpj_com_digito_errado_vai_para_revisao() -> None:
             "80000.00",
         ),
         # a parte de um sócio não é o total
-        (
-            "a distribuição de lucros aos sócios: Fulano, R$ 300.000,00; Beltrana, R$ 100.000,00",
-            None,
-        ),
+        ("a distribuição de lucros aos sócios: Fulano Sintético, R$ 300.000,00; Beltrana Exemplo,"
+         " R$ 100.000,00", None),
         ("a distribuição de lucros, cabendo a cada sócio R$ 300.000,00", None),
         ("a distribuição de dividendos de R$ 0,50 por ação", None),
         ("a distribuição de lucros de R$ 300.000,00 para cada sócio", None),
         ("a distribuição de R$ 100.000,00 e a distribuição de R$ 200.000,00", None),
         ("a distribuição de R$ 70.000,00 à sócia A e R$ 30.000,00 à sócia B, a título de lucros", None),
-        ("a distribuição de lucros de R$ 70.000,00 à sócia Fulana Exemplo", None),
+        ("a distribuição de lucros de R$ 70.000,00 à sócia Beltrana Exemplo", None),
+        ("a distribuição de lucros de R$ 100.000,00, cabendo R$ 60.000,00 a Fulano Sintético e"
+         " R$ 40.000,00 a Beltrana Exemplo", "100000.00"),
         ("a distribuição de lucros de R$ 10.000,00 por quota", None),
         ("a distribuição de lucros de R$ 10.000,00 mensais", None),
         ("a distribuição de lucros de R$ 10.000,00 ao mês", None),
@@ -712,8 +712,6 @@ def test_sem_uma_aprovacao_certa_vai_para_revisao(decisao: str) -> None:
         "Os sócios aprovaram a distribuição de lucros, ficando a administração autorizada a praticar"
         " os atos necessários.",
         "Os sócios aprovaram a distribuição de lucros, a ser paga mediante transferência bancária.",
-        "Os sócios aprovaram a distribuição de lucros de 2025, cabendo R$ 60.000,00 a Fulano Exemplo"
-        " e R$ 40.000,00 a Beltrana Exemplo.",
         # a frase seguinte fala da distribuição sem a pôr em dúvida, ou é de outro assunto
         "Aprovada a distribuição de lucros. A distribuição não compromete o capital social.",
         "Aprovada a distribuição de lucros. Rejeitada a proposta de aumento do capital.",
