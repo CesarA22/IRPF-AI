@@ -5,7 +5,7 @@ import { delay, http, HttpResponse, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
 import { chaves } from "@/lib/api/conversas";
-import { reler } from "@/lib/chat/cache";
+import { reler, subirNaLista } from "@/lib/chat/cache";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -359,6 +359,36 @@ describe("ListaConversas", () => {
       await userEvent.click(botao);
       await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
       expect(pedidas).toBe(2);
+    });
+
+    it.each([
+      ["está na lista", todas[0]!.id],
+      ["é mais antiga que as da lista", todas[5]!.id],
+    ])("canceladas por uma pergunta numa conversa que %s, não vieram nem falharam", async (_onde, id) => {
+      let segunda: Parameters<typeof servir>[0] = erro;
+      servir(() => segunda());
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      async function cancelada() {
+        segunda = () => new Promise(() => {});
+        await userEvent.click(botao);
+        expect(botao).toBeDisabled();
+        await act(() => subirNaLista(queryClient, id, AGORA.toISOString()));
+        await waitFor(() => expect(botao).toBeEnabled());
+        expect(screen.getAllByRole("link")).toHaveLength(2);
+      }
+      await cancelada();
+      expect(botao).not.toHaveAccessibleDescription();
+      expect(ouvidos).toEqual([]);
+
+      // Com uma falha antes, o texto dela continua: a página ainda não veio.
+      segunda = erro;
+      await userEvent.click(botao);
+      await waitFor(() => expect(botao).toHaveAccessibleDescription(FALHOU));
+      await cancelada();
+      expect(botao).toHaveAccessibleDescription(FALHOU);
+      expect(ouvidos).toEqual([FALHOU]);
     });
 
     it("porque a sessão terminou no meio, não são uma falha", async () => {

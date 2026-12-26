@@ -1,6 +1,5 @@
 "use client";
 
-import { isCancelledError } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
@@ -69,8 +68,8 @@ interface Props {
 
 export function ListaConversas({ filtro, aoNavegar }: Props) {
   const conversas = useConversas();
-  const maisAntigas = useMaisAntigas(chaves.lista(false), conversas);
   const anunciar = useAnunciar();
+  const maisAntigas = useMaisAntigas(chaves.lista(false), conversas, () => anunciar(FALHOU));
   const idDaFalha = useId();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
@@ -104,15 +103,6 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
         </Botao>
       </div>
     );
-  }
-
-  async function mostrarMaisAntigas() {
-    try {
-      await maisAntigas.pedir();
-    } catch (erro) {
-      // Cancelada: a sessão terminou com a página a caminho.
-      if (!isCancelledError(erro)) anunciar(FALHOU);
-    }
   }
 
   const itens = conversas.data.pages
@@ -159,7 +149,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
             variante="quieto"
             tamanho="sm"
             disabled={maisAntigas.pedindo}
-            onClick={() => void mostrarMaisAntigas()}
+            onClick={maisAntigas.pedir}
           >
             {maisAntigas.pedindo ? "Carregando…" : "Mostrar mais antigas"}
           </Botao>
