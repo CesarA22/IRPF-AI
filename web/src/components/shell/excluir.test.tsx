@@ -82,6 +82,7 @@ async function excluirPeloTeclado(nome: string) {
 }
 
 describe("excluir a conversa", () => {
+  // O primeiro do arquivo também desenha a primeira tela, o que demora: com a máquina cheia, chegou a 4,2 s.
   it("pelo teclado: confirma, o foco vai para o aviso, e desfazer traz a conversa de volta ao lugar", async () => {
     const pedidos = anotarPedidos();
     renderizar(tela());
@@ -116,7 +117,7 @@ describe("excluir a conversa", () => {
     semAviso();
     expect(pedidos).toEqual([EXCLUIR, RESTAURAR]);
     expect(ouvidos).toEqual([de(NOME, RESTAURADA)]);
-  });
+  }, 15_000);
 
   it("desistir não pede nada, e o foco volta ao botão de opções", async () => {
     const pedidos = anotarPedidos();

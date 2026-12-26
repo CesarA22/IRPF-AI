@@ -19,6 +19,7 @@ beforeEach(() => {
 });
 
 describe("o atalho de nova conversa", () => {
+  // O primeiro do arquivo também desenha a primeira tela, o que demora: com a máquina cheia, chegou a 3,5 s.
   it("sai do nome que a pessoa escrevia: ele é gravado, e a tela que abre pode ficar com o foco", async () => {
     const pedidos = anotarPedidos();
     renderizar(tela());
@@ -32,5 +33,5 @@ describe("o atalho de nova conversa", () => {
     expect(router.push).toHaveBeenCalledWith("/");
     expect(await linkDe("Ativos por titular")).toBeInTheDocument();
     expect(pedidos).toEqual([`PATCH /api/v1/conversas/${ID_DEMO}`]);
-  });
+  }, 15_000);
 });

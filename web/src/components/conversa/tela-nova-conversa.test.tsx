@@ -58,6 +58,7 @@ const recusarUmaVez = (status: number, code: string, cabecalhos: Record<string, 
 const teclado = userEvent.setup({ delay: null });
 
 describe("TelaNovaConversa", () => {
+  // O primeiro do arquivo também desenha a primeira tela, o que demora: com a máquina cheia, chegou a 3,8 s.
   it("Enter envia a primeira pergunta e leva à conversa criada, uma vez só", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     const soltar = segurarOChat();
@@ -81,7 +82,7 @@ describe("TelaNovaConversa", () => {
     await new Promise((resolver) => setTimeout(resolver, 100));
     expect(router.replace).toHaveBeenCalledTimes(1);
     expect(botao()).toBeDisabled();
-  });
+  }, 15_000);
 
   it("o botão envia do mesmo jeito", async () => {
     noShell(<TelaNovaConversa />);
