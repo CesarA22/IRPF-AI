@@ -17,7 +17,8 @@ corresponde ao exercício." A V11 vale para todos os documentos que INTEGRAM o d
 - **Período:** o ``ano_calendario`` do documento difere do esperado, ou o Extrator marcou
   ``divergencia_periodo`` (ADR 0009). O esperado é o ano do dossiê; para a declaração
   anterior, o ano anterior (ADR 0003). Documento atemporal (escritura, matrícula, contrato,
-  ato) fica fora da checagem de período.
+  ato, ata de lucros) fica fora da checagem de período: a ata de 2025 vale para o lucro pago em
+  2026 (#222).
 - **Alvo:** o item a que o documento se refere, quando é um só; senão o fato extraído dele,
   quando é um só; senão o próprio documento. Um achado por alvo, ``divergente``, com o ano
   comparado em ``valores`` (em código, ``Decimal``). Nenhum nome nem pseudônimo vai na
@@ -42,6 +43,7 @@ ATEMPORAIS = frozenset(
         "TD-CONTRATO-MUTUO",
         "TD-CONTRATO-FINANCIAMENTO",
         "TD-ATO-SOCIETARIO",
+        "TD-ATA-APROVACAO-LUCROS",
         "TD-INSTRUMENTO-DOACAO",
         "TD-DOCUMENTO-DEPENDENTE",
         "TD-CONFIRMACAO-CADASTRAL",
@@ -162,7 +164,7 @@ def _avaliar(linhas: list[Any], dossie: str) -> list[Achado]:
 @registrar
 class V11:
     codigo: ClassVar[str] = "V11"
-    versao: ClassVar[str] = "v11-0.2"
+    versao: ClassVar[str] = "v11-0.3"
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(CONSULTA, {"dossie": dossie}, timeout_s=10.0)

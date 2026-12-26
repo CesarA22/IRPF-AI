@@ -28,6 +28,13 @@
      - A natureza (`saude` ou `instrucao`) vem só da cláusula do serviço ("referente a ...", até a vírgula ou o fim da frase), nunca do cabeçalho ou da assinatura. Ambígua ou ausente, vai para revisão.
      - Todas as ocorrências de valor, data, papéis e natureza contam (duas vias, valor no título): repetição idêntica passa, divergência vai para revisão.
      - A busca de CPF em dígitos ignora o hexadecimal dos tokens.
+   - **Ata de aprovação de lucros (#222):** texto livre, lido pela frase, sem acento e em maiúsculas. A empresa, a data e o período decidem se há retenção a cobrar. Por isso, a precisão vem antes da cobertura: na dúvida, o campo fica de fora e a ata vai para revisão.
+     - Reconhecimento: o título ("ATA", "TERMO DE DELIBERAÇÃO") está nas primeiras linhas. A distribuição de lucros está ligada, na mesma frase, ao título, à ordem do dia ou à decisão, que pode vir bem depois, com muitos sócios qualificados. A ata que só cita os lucros (a que altera a cláusula do contrato, por exemplo) não é deste tipo.
+     - Empresa: o CNPJ do cabeçalho, ou o que a frase liga a ela ("na sede da ...", "os sócios da ..."). O de uma sócia pessoa jurídica e o do contador que redigiu a ata nunca valem, mesmo que sejam o único do documento.
+     - Data: só a da reunião, na abertura da ata, em números ou por extenso. A do balanço, a da lei, a do pagamento, a de outra reunião e a da assinatura não servem.
+     - Período: o último ano dos lucros aprovados. Entre os lucros e o ano só entram palavras de apuração. Um período posterior à data da ata tira os dois campos, porque não se sabe qual está certo.
+     - Valor total e forma de pagamento são informativos: ilegíveis, ficam de fora sem revisão.
+     - Distribuição rejeitada, adiada ou cancelada vai para revisão. O ano informado na ingestão não se aplica, porque a ata é atemporal.
    - O valor fica no fim da linha. Quando o rótulo quebra em várias linhas, o valor está numa das seguintes, e a leitura para antes do próximo item.
      - O marcador de item vale com ou sem espaço depois do separador (`02.Contribuição`), sem confundir com dinheiro ou data.
      - O valor é lido inteiro (`18000,50` ou `18.000,50`, nunca o sufixo), com o sinal preservado (`-R$ 18.000,50`).
@@ -54,7 +61,7 @@
      - armadilhas: DV inválido, soma que não fecha, total ausente, ano ou período fora do ano-calendário, vias divergentes, OCR ruim;
      - nos limpos: colunas de saldo em qualquer ordem, dado bancário no rótulo do produto, duas vias idênticas do recibo;
      - CPF e CNPJ derivados de chaves e mantidos só em memória.
-     - gabarito do Classificador (#92, ADR 0008): `secoes`, as seções em que o documento seria usado, pelo CENÁRIO que o gerou e nunca pelas regras do Classificador. A tabela, combinada com o Sinapse e dentro do `SUBSIDIA` do seed, é esta: informe PJ {3, 6, 8} e +5 com lucros; informe financeiro {11}, +5 com isentos, +6 com exclusivos e +8 com IRRF; DARF 0190 {8} e 4600/6015 {13}, com +12 quando o período é dezembro e o pagamento é em janeiro; recibo {9}. O DARF 0211 fica fora (`None`).
+     - gabarito do Classificador (#92, ADR 0008): `secoes`, as seções em que o documento seria usado, pelo CENÁRIO que o gerou e nunca pelas regras do Classificador. A tabela, combinada com o Sinapse e dentro do `SUBSIDIA` do seed, é esta: informe PJ {3, 6, 8} e +5 com lucros; informe financeiro {11}, +5 com isentos, +6 com exclusivos e +8 com IRRF; DARF 0190 {8} e 4600/6015 {13}, com +12 quando o período é dezembro e o pagamento é em janeiro; recibo {9}. O DARF 0211 fica fora (`None`), e a ata de lucros também, porque o Classificador já tem cenários próprios dela.
    - **Avaliador** (`pipelines/avaliacao_extrator.py`, `pipelines extrator-avaliar`): simula a ingestão (pdfplumber e pseudonimização com chave de avaliação) e mede o acerto por campo, contra a meta de 95% ou mais nos grupos numérico e de identificação. Cada armadilha precisa ir para revisão.
 
 ## Dados
@@ -64,6 +71,8 @@ Com 25 documentos limpos por tipo, nas sementes 7, 11, 23, 31 e 47:
 - os 4 tipos tiveram 100% de acerto em todos os campos;
 - nenhum documento limpo foi para revisão;
 - as 21 armadilhas foram para revisão.
+
+A ata de lucros entrou depois (#222). Nas mesmas sementes, as 125 limpas (29 delas com mais de 25 linhas) tiveram 100% de acerto em todos os campos, sem nenhuma em revisão, e as 30 com armadilha foram para revisão.
 
 A medição achou dois defeitos antes do commit, e os dois viraram testes:
 

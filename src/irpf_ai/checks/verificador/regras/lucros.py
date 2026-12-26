@@ -6,9 +6,9 @@
   a empresa que pagou, também quando o fato saiu da própria ata: a de outra empresa nunca vale.
   Se falta o CNPJ de um dos lados, qualquer ata do dossiê pode ser a da empresa: não dá para
   conferir, e a regra não decide por ela (nem em dia, nem em falta). É o caso de toda ata que
-  entra pela ingestão hoje, porque o Extrator ainda não lê quem a emitiu. A ata vale pela
-  presença: o conteúdo (lucros apurados até 2025, aprovação até 31/12/2025) é o que o tipo
-  define (#222).
+  entra pela ingestão hoje: o CNPJ, a data e o período que o Extrator lê nela ainda não são
+  usados aqui (#222). A ata vale pela presença: o conteúdo (lucros apurados até 2025, aprovação
+  até 31/12/2025) é o que o tipo define.
 """
 
 from __future__ import annotations

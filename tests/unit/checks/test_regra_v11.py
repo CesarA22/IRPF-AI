@@ -85,7 +85,10 @@ async def test_declaracao_anterior_e_do_ano_anterior() -> None:
     assert a.valores[0].declarado == Decimal(2025)
 
 
-@pytest.mark.parametrize("tipo", ["TD-ESCRITURA", "TD-MATRICULA", "TD-CONTRATO-MUTUO"])
+@pytest.mark.parametrize(
+    "tipo",
+    ["TD-ESCRITURA", "TD-MATRICULA", "TD-CONTRATO-MUTUO", "TD-ATA-APROVACAO-LUCROS"],
+)
 async def test_documento_atemporal_nao_tem_periodo(tipo: str) -> None:
     assert await _avaliar(_doc(tipo=tipo, ano_documento=2019)) == []
     assert await _avaliar(_doc(tipo=tipo, divergencia_periodo=True)) == []
