@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from decimal import Decimal
 from itertools import permutations
+from random import Random
 from typing import Any
 
 import pytest
@@ -293,6 +295,60 @@ async def test_outro_pagamento_continua_somando(outro: dict[str, Any]) -> None:
         ("FatoFiscal:D/fato/a", "pendente"),
         ("FatoFiscal:D/fato/b", "pendente"),
     ]
+
+
+def _so_o_mes(fato: dict[str, Any], mes: str = "2026-04") -> dict[str, Any]:
+    return {**fato, "data": None, "periodo": mes}
+
+
+async def test_o_documento_que_so_diz_o_mes_e_o_pagamento_datado_dele() -> None:
+    a, b = _vias("30000.00", 1, 2)
+    for ordem in ([a, _so_o_mes(b)], [_so_o_mes(a), b]):
+        assert await _v14(ordem) == []
+    # acima do limite: um só achado, com os dois documentos
+    a, b = _vias("60000.00", 1, 2)
+    for ordem in ([a, _so_o_mes(b)], [_so_o_mes(a), b]):
+        (x,) = await _v14(ordem)
+        assert x.documentos == (f"Documento:{_h(1)}", f"Documento:{_h(2)}")
+        assert "R$ 60.000,00 pagos" in x.explicacao
+    # a retenção pode estar no que só diz o mês
+    assert await _v14([a, _so_o_mes({**b, "imposto": "6000.00"})]) == []
+    # controles: outro mês, e duas linhas do mesmo documento
+    assert len(await _v14([a, _so_o_mes(b, "2026-05")])) == 2
+    c, d = _vias("30000.00", 1, 1)
+    assert [x.situacao for x in await _v14([c, _so_o_mes(d)])] == ["pendente", "pendente"]
+
+
+async def test_o_mes_so_passa_do_limite_se_os_pagamentos_verdadeiros_passam() -> None:
+    """Sorteio: cada documento traz parte dos pagamentos, com o dia, só o mês ou sem data."""
+    sorteio = Random(221)  # noqa: S311
+    pendentes = 0
+    for _ in range(400):
+        verdade = [
+            (sorteio.choice(["20000.00", "30000.00"]), f"2026-0{sorteio.randint(4, 5)}-{dia}")
+            for dia in sorteio.sample(range(10, 29), sorteio.randint(1, 4))
+        ]
+        do_mes: dict[str, Decimal] = defaultdict(Decimal)
+        for valor, data in verdade:
+            do_mes[data[:7]] += Decimal(valor)
+        acima = {mes for mes, total in do_mes.items() if total > 50000}
+        completa = sorteio.random() < 0.5  # a declaração traz todos, com o dia
+        fatos = []
+        for doc in range(sorteio.randint(1, 4)):
+            for n, (valor, data) in enumerate(verdade):
+                lida = sorteio.choice([data, data, data[:7], None, "não leu"])
+                if completa and doc == 0:
+                    lida = data
+                if lida != "não leu":
+                    f = _lucro(f"{doc}-{n}", valor, documentos=[(doc, INFORME)] if doc else ())
+                    so_mes = lida if lida != data else None
+                    fatos.append({**f, "data": data if lida == data else None, "periodo": so_mes})
+        achados = await _v14(sorteio.sample(fatos, len(fatos)))
+        apontados = {mes for x in achados if x.situacao == "pendente"
+                     for mes in do_mes if f"em {mes}" in x.explicacao}  # fmt: skip
+        assert apontados == acima if completa else apontados <= acima, fatos
+        pendentes += len(apontados)
+    assert pendentes > 100  # o sorteio exercita a regra
 
 
 async def test_dois_pagamentos_iguais_num_documento_e_repetidos_no_outro_sao_dois() -> None:

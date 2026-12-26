@@ -16,9 +16,9 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
   conferido, nunca por nome) e mês (``AAAA-MM`` de ``data_pagamento``, ou ``periodo``).
   "Acima" é estrito: R$ 50.000,00 exatos não passam. Empresas diferentes não se somam.
 - **O mesmo pagamento em mais de um documento conta uma vez** (#221): mesma empresa,
-  beneficiário, data (ou a falta dela) e valor, em documentos diferentes, ou num documento e na
-  declaração. Vale a retenção de qualquer um deles, e o achado cita todos. Duas linhas iguais do
-  mesmo documento são dois pagamentos.
+  beneficiário, data e valor, em documentos diferentes, ou num documento e na declaração. O que
+  só diz o mês é o pagamento datado do mesmo valor. Vale a maior retenção lida, e o achado cita
+  todos. Outro dia ou outro valor é outro pagamento, e duas linhas do mesmo documento também.
 - **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
   (``regras.lucros``); a de outra empresa não vale, e a que não dá para conferir de quem é deixa
   o pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
@@ -181,23 +181,33 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
 
 
 def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
-    """Um só para cada pagamento, com a maior retenção lida. Duas linhas da mesma leitura nunca são
-    o mesmo pagamento."""
-    unicos: dict[Any, list[_Pagamento]] = defaultdict(list)
-    for p in sorted(pagamentos, key=lambda p: (-p.imposto, p.ids)):
-        iguais = unicos[(p.chave or p.ids, p.quando, p.valor)]
-        for n, outro in enumerate(iguais):
-            if not outro.leituras & p.leituras:
-                iguais[n] = replace(
-                    outro,
-                    ids=outro.ids + p.ids,
-                    documentos=tuple(dict.fromkeys(outro.documentos + p.documentos)),
-                    leituras=outro.leituras | p.leituras,
-                )
+    """Um só para cada pagamento. Primeiro os que trazem o dia; depois, o que só diz o mês se junta
+    a um deles. Duas linhas da mesma leitura nunca se juntam."""
+    unicos: dict[Any, list[list[_Pagamento]]] = defaultdict(list)
+    for p in sorted(
+        pagamentos, key=lambda p: (-len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
+    ):
+        iguais = unicos[(p.chave or p.ids, p.mes, p.valor)]
+        for vias in iguais:
+            mesma_data = (vias[0].quando or "").startswith(p.quando or "")
+            if mesma_data and not any(p.leituras & outra.leituras for outra in vias):
+                vias.append(p)
                 break
         else:
-            iguais.append(p)
-    return [p for iguais in unicos.values() for p in iguais]
+            iguais.append([p])
+    return [_juntar(vias) for iguais in unicos.values() for vias in iguais]
+
+
+def _juntar(vias: Sequence[_Pagamento]) -> _Pagamento:
+    """O pagamento, com a data mais precisa (a da primeira via) e a maior retenção."""
+    ordem = sorted(vias, key=lambda p: (-p.imposto, -len(p.quando or ""), p.ids))
+    return replace(
+        ordem[0],
+        ids=tuple(i for p in ordem for i in p.ids),
+        quando=vias[0].quando,
+        documentos=tuple(dict.fromkeys(d for p in ordem for d in p.documentos)),
+        leituras=frozenset(x for p in ordem for x in p.leituras),
+    )
 
 
 def _aprovado(status: Iterable[str]) -> bool:
