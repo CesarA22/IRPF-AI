@@ -1,7 +1,9 @@
 """Ferramentas determinísticas e resolvedor de refs contra um Neo4j real.
 
 Grafo sintético mínimo nos dois grafos (Grafo 1 com aprovados, um proposto e um rejeitado;
-Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados.
+Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados. O
+grafo usa chaves reais (TI-IMOVEL, V02, CT-001) e o rótulo não separa duas execuções no mesmo banco:
+o módulo roda no Neo4j exclusivo (`neo4j_exclusivo`; rodada 1 do Lince no PR #296).
 """
 
 import time
@@ -170,9 +172,9 @@ CREATE
 
 
 @pytest.fixture(scope="module")
-def grafo_carregado(neo4j_conn: Neo4jConn) -> Iterator[None]:
+def grafo_carregado(neo4j_exclusivo: Neo4jConn) -> Iterator[None]:
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query("MATCH (n:TesteFerramentas) DETACH DELETE n")
         driver.execute_query(GRAFO)
@@ -200,9 +202,9 @@ class Leitor:
 
 
 @pytest.fixture
-async def leitor(neo4j_conn: Neo4jConn, grafo_carregado: None) -> AsyncIterator[Leitor]:
+async def leitor(neo4j_exclusivo: Neo4jConn, grafo_carregado: None) -> AsyncIterator[Leitor]:
     driver = AsyncGraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     )
     yield Leitor(driver)
     await driver.close()
@@ -242,9 +244,11 @@ async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
     ]
 
 
-async def test_tipo_sem_status_entra_como_proposto(leitor: Leitor, neo4j_conn: Neo4jConn) -> None:
+async def test_tipo_sem_status_entra_como_proposto(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
+) -> None:
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query(
             "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', "
@@ -383,11 +387,11 @@ async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
 
 
 async def test_resolvedor_normativo_sem_status_vira_proposto(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     # Criado e apagado aqui, para não mudar a fixture que as ferramentas leem.
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query(
             "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', nome: 'X'})"
@@ -458,9 +462,9 @@ LEI = "urn:lex:br:federal:lei:1995;9250"
     ids=["fonte_rejeitada", "pertence_a_rejeitada"],
 )  # fmt: skip
 async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
-    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, aplicar: str, desfazer: str
 ) -> None:
-    with mutacao(neo4j_conn, aplicar, desfazer):
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
         r = await rodar(leitor, "base_da_verificacao", codigo="V04")
 
     assert "Fundamenta V04: Art. 25, dispositivo." in textos(r)
@@ -482,9 +486,9 @@ async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
     ids=["fonte_proposta", "pertence_a_proposta", "verificacao_sem_status"],
 )  # fmt: skip
 async def test_base_sinaliza_fonte_vinculo_e_verificacao_propostos(
-    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, aplicar: str, desfazer: str
 ) -> None:
-    with mutacao(neo4j_conn, aplicar, desfazer):
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
         r = await rodar(leitor, "base_da_verificacao", codigo="V04")
 
     art25 = next(f for f in r.fatos if "Art. 25" in f.texto)
@@ -492,11 +496,11 @@ async def test_base_sinaliza_fonte_vinculo_e_verificacao_propostos(
 
 
 async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     alvo = ("MATCH (:TipoItem:TesteFerramentas {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})"
             "-[e:EXIGE]->(:TipoDocumento:TesteFerramentas {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
-    with mutacao(neo4j_conn, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
+    with mutacao(neo4j_exclusivo, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
         r = await rodar(leitor, "documentos_exigidos", tipo_item="participação")
 
     balanco = next(f for f in r.fatos if "TD-BALANCO-PARTICIPACAO" in f.texto)
@@ -521,9 +525,14 @@ async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
     ids=["declarado_em", "subsidia", "confronta"],
 )  # fmt: skip
 async def test_relacao_proposta_entre_nos_aprovados_e_sinalizada(
-    leitor: Leitor, neo4j_conn: Neo4jConn, relacao: str, ferramenta: str, onde: str, codigo: str
+    leitor: Leitor,
+    neo4j_exclusivo: Neo4jConn,
+    relacao: str,
+    ferramenta: str,
+    onde: str,
+    codigo: str,
 ) -> None:
-    with mutacao(neo4j_conn, f"MATCH {relacao} SET r.status = 'proposto'",
+    with mutacao(neo4j_exclusivo, f"MATCH {relacao} SET r.status = 'proposto'",
                  f"MATCH {relacao} SET r.status = 'aprovado'"):  # fmt: skip
         r = await rodar(leitor, ferramenta)
 
@@ -534,7 +543,7 @@ async def test_relacao_proposta_entre_nos_aprovados_e_sinalizada(
 
 
 async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     criar = """
     CREATE (d:Dossie:Contribuinte:TesteFerramentas {id: 'CT-900', ano_calendario: 2026}),
@@ -547,7 +556,7 @@ async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
     """
     apagar = ("MATCH (n:TesteFerramentas) WHERE n.id IN ['CT-900', 'IT-900'] "
               "OR n.id_pseudonimo = 'p900' OR n.hash = 'h-900' DETACH DELETE n")  # fmt: skip
-    with mutacao(neo4j_conn, criar, apagar):
+    with mutacao(neo4j_exclusivo, criar, apagar):
         completo = await rodar(leitor, "itens_sem_documento", dossie="CT-900")
     vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
     inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
@@ -568,7 +577,7 @@ async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
 
 
 async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     criar = (
         "CREATE (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-950', ano_calendario: 2026}),"
@@ -577,7 +586,7 @@ async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
     # Só os dois que o teste criou: o SINT-CT-001 do seed, se houver, fica (#289).
     apagar = ("MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN ['SINT-CT-950', 'SINT-CT-001'] "
               "DETACH DELETE d")  # fmt: skip
-    with mutacao(neo4j_conn, criar, apagar):
+    with mutacao(neo4j_exclusivo, criar, apagar):
         sintetico = await rodar(leitor, "itens_sem_documento", dossie="CT-950")
         exato = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
 
@@ -638,10 +647,10 @@ def _segundo_dossie_da_ana(status: str) -> tuple[str, str]:
 
 
 async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     """O item é da pessoa, mas pertence ao dossiê do ano dele: CT-001 não herda o IT-9."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("em_analise")):
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana("em_analise")):
         ct1 = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
         ct9 = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
         tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
@@ -658,10 +667,10 @@ async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
 
 
 async def test_dossie_fora_de_analise_nao_entra_em_contagem_nem_ranking(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     """Contagens e ranking só contam dossiês em análise; a pergunta direta continua valendo."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("referencia")):
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana("referencia")):
         tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
         ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
         direto = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
@@ -698,11 +707,11 @@ def _refs_da_linha(ranking: ResultadoFerramenta, dossie: str) -> set[str]:
 
 @pytest.mark.parametrize("status", ["em_analise", "referencia"])
 async def test_movimento_conta_so_no_ano_do_dossie(
-    leitor: Leitor, neo4j_conn: Neo4jConn, status: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, status: str
 ) -> None:
     """Revisão do Coruja (#83): o mesmo item com movimentos em 2025 e 2026 não soma os anos."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana(status)), \
-            mutacao(neo4j_conn, *_movimento_familiar_de_2025()):  # fmt: skip
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana(status)), \
+            mutacao(neo4j_exclusivo, *_movimento_familiar_de_2025()):  # fmt: skip
         ranking = await rodar(leitor, "ranking_complexidade", criterio="operacoes_familiares")
 
     ops = _ops(ranking)
@@ -723,12 +732,12 @@ async def test_movimento_conta_so_no_ano_do_dossie(
      (None, True)],  # sem status: conta só na transição (TODO #87)
 )  # fmt: skip
 async def test_status_que_entram_no_ranking(
-    leitor: Leitor, neo4j_conn: Neo4jConn, status: str | None, conta: bool
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, status: str | None, conta: bool
 ) -> None:
     valor = "REMOVE d.status" if status is None else f"SET d.status = '{status}'"
     aplicar = f"MATCH (d:Dossie:TesteFerramentas {{id: 'CT-003'}}) {valor}"
     desfazer = "MATCH (d:Dossie:TesteFerramentas {id: 'CT-003'}) SET d.status = 'em_analise'"
-    with mutacao(neo4j_conn, aplicar, desfazer):
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
         ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
 
     assert ("CT-003" in {x["dossie"] for x in ranking.consultas[0].linhas}) is conta

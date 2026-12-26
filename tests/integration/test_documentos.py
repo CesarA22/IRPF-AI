@@ -218,18 +218,20 @@ def test_grafo_fora_na_escrita_espera_o_grafo_e_o_reenvio_completa(
     assert _status(postgres_isolado) == [(documento_id, "concluida")]
 
 
-@pytest.mark.parametrize("dossie_antigo", ["SINT-CT-901", "CT-OUTRO"], ids=["sintetico", "real"])
+@pytest.mark.parametrize("prefixo", ["SINT-CT-9", "CT-OUTRO-"], ids=["sintetico", "real"])
 def test_documento_da_carga_ligado_a_outro_dossie_e_409_sem_nada_novo(
     client: TestClient,
     postgres_isolado: Settings,
     grafo: Any,
     ids: dict[str, str],
-    dossie_antigo: str,
+    prefixo: str,
 ) -> None:
     """O #80 cria Documento com INTEGRA sem linha no Postgres: a titularidade vem do grafo."""
+    # O id é único por execução (o Neo4j pode ser compartilhado; rodada 1 do Lince no PR #296).
+    dossie_antigo = f"{prefixo}{uuid.uuid4().hex[:8]}"
     grafo.execute_query(
         "CREATE (:Documento:Contribuinte {hash: $hash, tipo_codigo: 'TD-INFORME'})"
-        "-[:INTEGRA]->(:Dossie:Contribuinte:TesteDocumentos {id: $antigo})",
+        "-[:INTEGRA]->(:Dossie:Contribuinte {id: $antigo})",
         {"hash": ids["hash"], "antigo": dossie_antigo},
     )
     try:
@@ -245,9 +247,10 @@ def test_documento_da_carga_ligado_a_outro_dossie_e_409_sem_nada_novo(
         )
         assert [(r["dossies"], r["id"]) for r in registros] == [([dossie_antigo], None)]
     finally:
-        # O id é fixo (sintético ou real): só o dossiê que o teste criou sai (#289).
+        # Só o dossiê que esta execução ligou ao documento de hash único dela.
         grafo.execute_query(
-            "MATCH (d:Dossie:TesteDocumentos {id: $id}) DETACH DELETE d", {"id": dossie_antigo}
+            "MATCH (:Documento {hash: $hash})-[:INTEGRA]->(d:Dossie {id: $id}) DETACH DELETE d",
+            {"hash": ids["hash"], "id": dossie_antigo},
         )
 
 
