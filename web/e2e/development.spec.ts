@@ -185,20 +185,22 @@ test("sem o navegador instalado, ainda encerra a sessão", async () => {
   expect(erros).toBe("");
 });
 
-test("um erro que escapa das etapas não sai como veio, e a limpeza acontece", async () => {
-  const rede = await comRede(() => undefined);
-  const soltar = (erro: string) => `--import=data:text/javascript,setTimeout(()=>{${erro}},1500)`;
-  for (const erro of ["throw(Error('segredo'))", "Promise.reject(Error('segredo'))"]) {
+for (const [nome, erro] of [
+  ["um erro", "throw(Error('segredo'))"],
+  ["uma promessa recusada", "Promise.reject(Error('segredo'))"],
+]) {
+  test(`${nome} que escapa das etapas não sai como veio, e a limpeza acontece`, async () => {
+    const rede = await comRede(() => undefined);
     const { codigo, linhas, erros } = await rodar(rede.host, `${USUARIO_MOCK}+${randomUUID()}`, {
-      NODE_OPTIONS: soltar(erro),
+      NODE_OPTIONS: `--import=data:text/javascript,setTimeout(()=>{${erro}},1500)`,
     });
+    rede.fechar();
     const aviso = falhou("erro fora das etapas");
     expect(linhas).toContain(aviso);
     expect(linhas.filter((linha) => linha !== aviso)).toEqual([...ETAPAS, APAGAR, ENCERRAR].map(ok));
     expect([codigo, erros]).toEqual([1, ""]);
-  }
-  rede.fechar();
-});
+  });
+}
 
 const RESPONDEU = ": a API respondeu ";
 const NAO_RESPONDEU = ": a API não respondeu";
