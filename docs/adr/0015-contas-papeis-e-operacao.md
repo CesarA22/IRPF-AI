@@ -21,21 +21,22 @@
      - de **15 a 128** caracteres, com espaço e qualquer Unicode imprimível, normalizada em **NFKC antes do hash** (também no login);
      - **sem** regra de composição (maiúscula, símbolo) e **sem** troca periódica: a troca é só no primeiro login, na redefinição pelo admin ou por suspeita;
      - recusa a senha de uma **lista local de senhas comuns ou vazadas**, versionada no repositório, a senha igual ou contida no login ou no nome, e a igual à temporária;
-     - o 422 tem UM contrato (`ErrorResponse`), com um código estável por regra, sem ecoar a senha: `senha_curta`, `senha_longa`, `senha_comum`, `senha_igual_usuario` e `senha_igual_temporaria`. O schema publica os limites (`minLength` 15, `maxLength` 128); acima de 1.024 caracteres, a requisição é malformada (`validation_error`).
-   - **Senha temporária:** é do SISTEMA, nunca digitada pelo admin. Aleatória (`secrets`), com 20 caracteres ou mais, de uso único (o primeiro login com ela exige a troca), e expira em 72 h. Aparece só na resposta que a cria, e é gravada só como hash. Vencida, o login com ela falha como senha errada (401 `credenciais_invalidas`), e o admin vê a validade na conta.
+     - o 422 tem UM contrato (`ErrorResponse`), com um código estável por regra, sem ecoar a senha: `senha_curta`, `senha_longa`, `senha_comum`, `senha_igual_usuario`, `senha_igual_temporaria` e `senha_igual_atual` (na troca voluntária, a nova igual à atual). O tamanho conta os *code points* DEPOIS do NFKC (a tela faz a mesma conta). O schema publica os limites (`minLength` 15, `maxLength` 128); acima de 1.024 caracteres, a requisição é malformada (`validation_error`).
+   - **Senha temporária:** é do SISTEMA, nunca digitada pelo admin. Aleatória (`secrets`), com 20 caracteres ou mais, e expira em 72 h. Vale para entrar ATÉ A TROCA (dentro do prazo): a sessão aberta com ela só serve para trocar a senha, e quem fecha a aba antes de escolher a nova entra de novo com ela; depois da troca, nunca mais. Aparece só na resposta que a cria, e é gravada só como hash. Vale até a troca ou até a expiração, o que vier primeiro. Vencida e CERTA, o login dá 401 `senha_temporaria_expirada`, que só aparece depois que a senha confere (não revela quais contas existem) e conta no limite de tentativas, como qualquer falha de login; o admin vê a validade na conta (sugestão do Vitral, decisão do Maestro no #251).
    - **Bootstrap idempotente:** na subida da api, se não existir nenhum admin ativo, cria o admin de `APP_USER`/`APP_PASSWORD`. Se ele já existe, não muda nada, nem a senha. As conversas de antes das contas passam a esse admin na migração.
    - Não há exclusão de conta: desativar mantém a auditoria e as conversas.
 2. **Sessão** (o cookie e o CSRF de hoje continuam).
    - `POST /v1/sessao` com `usuario` e `senha`. Conta inativa, usuário inexistente e senha errada dão a mesma resposta, 401 `credenciais_invalidas`, no mesmo tempo (o usuário inexistente também passa por uma verificação argon2). O limite por IP do #95 continua.
-   - A resposta (`SessaoResponse`) ganha `nome`, `papel` e `troca_de_senha_obrigatoria`. `GET /v1/sessao` devolve o mesmo.
+   - A resposta (`SessaoResponse`) ganha o `id` da conta (a gestão de usuários reconhece a linha da própria pessoa), `nome`, `papel` e `troca_de_senha_obrigatoria`; o `usuario` é o login canônico, em minúsculas. `GET /v1/sessao` devolve o mesmo.
    - **Troca obrigatória:** enquanto `troca_de_senha_obrigatoria` for verdadeiro, a sessão só serve para `GET` e `DELETE /v1/sessao` e para `POST /v1/sessao/senha`. Todo o resto responde 403 `troca_de_senha_obrigatoria`.
-   - **Troca pelo próprio usuário:** `POST /v1/sessao/senha` com `senha_atual` e `senha_nova`. A senha atual errada responde 403 `senha_atual_incorreta` e conta no mesmo limite do login. Com sucesso, TODAS as sessões do usuário, inclusive a atual, deixam de valer, e a resposta grava um cookie novo e devolve a `SessaoResponse` nova, com outro CSRF.
+   - **Troca pelo próprio usuário:** `POST /v1/sessao/senha` com `senha_atual` e `senha_nova`. A senha atual errada responde 403 `senha_atual_incorreta` e conta no mesmo limite do login (429 `muitas_tentativas`, com `Retry-After`). Com sucesso, TODAS as sessões do usuário, inclusive a atual, deixam de valer, e a resposta grava um cookie novo e devolve a `SessaoResponse` nova, com outro CSRF.
    - A sessão no Redis passa a levar o id e o papel da conta. Uma versão de sessão por conta (contador) invalida todas as sessões dela de uma vez: na troca de senha, na redefinição pelo admin, na desativação e na **mudança de papel** (o admin que passa a usuário não fica com a autorização antiga numa sessão aberta; a #201 prova com a sessão já aberta no momento da mudança).
 3. **Administração das contas** (só admin; o usuário recebe 403 `papel_insuficiente`).
    - `GET /v1/admin/usuarios`: as contas, em ordem de nome, sem paginação (é uma PoC de escritório).
+   - O `nome` é gravado sem espaços nas pontas e recusado se ficar vazio (422 `validation_error`), como o título da conversa.
    - `POST /v1/admin/usuarios`: cria com `usuario`, `nome` e `papel`, sem senha. A resposta (`ContaCriada`) traz a conta, a `senha_temporaria` e o `expira_em`; a conta nasce com troca obrigatória. O login repetido dá 409 `usuario_existente`.
    - `PATCH /v1/admin/usuarios/{usuario_id}`: muda `nome`, `papel` e `ativa`. Mudar o papel ou desativar invalida as sessões da conta. O admin não muda o próprio papel nem desativa a si mesmo (409 `proprio_usuario`), e o sistema nunca fica sem admin ativo (409 `ultimo_admin`).
-   - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição, sem corpo. Gera uma temporária nova (`SenhaTemporaria`), marca a troca obrigatória e invalida todas as sessões da conta.
+   - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição, sem corpo. Gera uma temporária nova (`SenhaTemporaria`), marca a troca obrigatória e invalida todas as sessões da conta. A própria senha não se redefine por aqui (409 `proprio_usuario`): a troca é por `POST /v1/sessao/senha`, que exige a atual.
    - O id desconhecido dá 404 `usuario_nao_encontrado`.
 4. **Isolamento por dono.**
    - Toda conversa tem dono. Listar, ler, renomear, arquivar, excluir, restaurar, compartilhar, fixar e exportar valem só para as conversas do próprio dono, também para o admin: o painel mostra números, nunca conteúdo.
@@ -49,20 +50,23 @@
    - **Gravação:** um registro por turno em `turno_telemetria`, com conversa, turno, conta, data e o JSON de `TelemetriaTurno` (`agents/answer/telemetria.py`, #215), que não tem texto livre.
    - **Sem duplicar:** `mensagens.resultado` e `chat_audit.result` deixam de levar `usage` e `usage_calls`. O que é medida mora só na telemetria. Um teste confere as três gravações.
    - **API:** `GET /v1/admin/estatisticas?de=&ate=&usuario_id=`, só admin.
-     - Período em dias UTC, com os dois extremos inclusos; o padrão são os últimos 30 dias, incluindo `ate` (`de` = `ate` menos 29 dias), e o máximo, 366.
-     - Devolve `geral`, `por_usuario` (todas as contas, com zero quando não há uso) e `por_dia`.
-     - Indicadores: turnos, conversas, contas com uso, abstenções e os motivos, acertos de cache, latência total do turno (p50 e p95), tokens (entrada, entrada em cache e saída), custo em dólares (soma; `null` se alguma chamada do período não tem preço), erros do provedor por classe e citações por status.
+     - Período em dias de BRASÍLIA (`America/Sao_Paulo`), com os dois extremos inclusos; o padrão são os últimos 30 dias, incluindo `ate` (`de` = `ate` menos 29 dias; `ate` = hoje em Brasília), e o máximo, 366. A pergunta das 21h30 conta no dia em que foi feita (pedido do Vitral).
+     - Devolve `geral`, `por_usuario` (todas as contas, com zero quando não há uso, em ordem de nome) e `por_dia` (todos os dias do intervalo, com zero). Com `usuario_id`, os três são só dessa conta; id desconhecido dá 404 `usuario_nao_encontrado`. O `ultimo_uso_em` é o de sempre, não só do período.
+     - Indicadores: turnos, conversas, contas com uso, abstenções e os motivos, acertos de cache, a mediana da confiança das respostas (sem as abstenções; `null` sem respostas), latência total do turno (p50 e p95), tokens (entrada, entrada em cache e saída), custo em dólares, erros do provedor por classe e citações por status. Os mapas trazem só as chaves que ocorreram.
+     - **Medição incompleta:** os turnos gravados antes da telemetria (#215, #252) contam em `turnos` e em `turnos_sem_medicao`, mas não em tokens, custo nem erros: a ausência de medição nunca vira zero (sugestão do Lince). O `custo_usd` é a soma das chamadas COM preço, e `chamadas_sem_preco` diz quantas ficaram de fora (a tela: "US$ 12,40, sem contar 3 chamadas sem preço").
      - Nada de texto: nem pergunta, nem resposta, nem título.
 7. **Fixar** (#203).
    - `PATCH /v1/conversas/{id}` ganha `fixada` (verdadeiro ou falso), e a `ConversaResumo`, o campo `fixada`.
-   - **Ordem da lista:** primeiro as fixadas, em ordem alfabética do título (sem acento e sem caixa, com desempate pelo id), todas na primeira página; depois as outras, como hoje (`atualizada_em`, pelo cursor).
+   - **Ordem da lista:** primeiro as fixadas, em ordem alfabética do título (sem acento e sem caixa, com desempate pelo id), todas na primeira página e FORA do `limite`; depois as outras, como hoje (`atualizada_em`, pelo cursor). As páginas seguintes têm só as não fixadas. Com `q`, as fixadas que casam também vêm na frente, na mesma ordem.
    - No máximo 20 fixadas por dono: a 21ª dá 409 `limite_de_fixadas`.
-   - Arquivar desfixa. A conversa arquivada não pode ser fixada: 409 `conversa_arquivada`.
+   - Arquivar desfixa. A conversa arquivada não pode ser fixada: 409 `conversa_arquivada`. O `PATCH` julga o estado FINAL: `{"arquivada": false, "fixada": true}` desarquiva e fixa (o "Desfazer" de arquivar uma fixada).
+   - Restaurar uma fixada excluída nunca falha: ela volta fixada, ou sem fixar se o dono já tem 20.
+   - `fixada` é obrigatória na `ConversaResumo` (sem valor padrão, para o tipo gerado não sair opcional).
 8. **Exportar** (#203).
    - `GET /v1/conversas/{id}/exportacao?formato=txt|json`: o arquivo para baixar (`Content-Disposition: attachment`, com `conversa-<id>.txt` ou `.json`).
    - O conteúdo é o mesmo da leitura da conversa (`GET /v1/conversas/{id}`), com o CPF já pseudonimizado como foi gravado.
-   - **JSON** (`ConversaExportada`, `versao` = `exportacao-1`): título, datas e as mensagens, com papel, conteúdo, data e as citações (ref, label, texto e status).
-   - **TXT:** um cabeçalho (título, data da conversa e da exportação) e, para cada turno, "Pergunta:", "Resposta:" e "Fontes:" (uma linha por citação).
+   - **JSON** (`ConversaExportada`, `versao` = `exportacao-1`): título, datas e as mensagens, com papel, conteúdo, data, o `estado` da pergunta (`erro`, `interrompida`...), a `abstencao` da resposta, as `afirmacoes` (cada frase com as suas refs) e as citações (ref, label, texto e status).
+   - **TXT:** para ser lido por gente. Um cabeçalho (título, data da conversa e da exportação), datas no horário de Brasília, sem a marcação do markdown (`**`, `|---|`), e, para cada turno, "Pergunta:", "Resposta:" e "Fontes:" numeradas, com cada frase levando o número das suas. O estado da pergunta e a abstenção vêm por extenso.
    - Exportar fica na auditoria.
 
 9. **Erros.** Todo 422 destas rotas é `ErrorResponse`, nunca o `HTTPValidationError` padrão do FastAPI: `validation_error` para a requisição malformada, os códigos da senha (item 1) e `periodo_invalido` nas estatísticas.

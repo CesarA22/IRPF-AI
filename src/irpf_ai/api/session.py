@@ -38,7 +38,12 @@ SENHA_MAXIMA = 128
 TEMPORARIA_MINIMA = 20
 TEMPORARIA_VALIDADE_H = 72
 ErroDeSenha = Literal[
-    "senha_curta", "senha_longa", "senha_comum", "senha_igual_usuario", "senha_igual_temporaria"
+    "senha_curta",
+    "senha_longa",
+    "senha_comum",
+    "senha_igual_usuario",
+    "senha_igual_temporaria",
+    "senha_igual_atual",
 ]
 
 COOKIE_SESSAO = "irpf_sessao"
@@ -193,6 +198,12 @@ async def exigir_sessao_com_csrf(
     """Para mutações: declara o X-CSRF-Token no OpenAPI e o confere."""
     _conferir_csrf(csrf or "", sessao)
     return sessao
+
+
+def id_da_conta(sessao: Sessao) -> str:
+    """O id opaco da conta da sessão. Com o usuário único de hoje, derivado do login; a #201 o
+    troca pelo id gravado da conta (o web não deve guardá-lo entre sessões)."""
+    return hashlib.sha256(f"conta:{sessao.usuario}".encode()).hexdigest()[:32]
 
 
 def papel_da_sessao(sessao: Sessao) -> Papel:

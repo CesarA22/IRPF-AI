@@ -25,6 +25,7 @@ from irpf_ai.api.session import (
     exigir_sessao,
     exigir_sessao_com_csrf,
     get_session_store,
+    id_da_conta,
     papel_da_sessao,
 )
 from irpf_ai.core.config import Settings
@@ -49,6 +50,7 @@ class SessaoResponse(BaseModel):
         json_schema_extra={
             "examples": [
                 {
+                    "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
                     "usuario": "escritorio",
                     "nome": "Escritório",
                     "papel": "admin",
@@ -59,7 +61,11 @@ class SessaoResponse(BaseModel):
         }
     )
 
-    usuario: str
+    id: str = Field(
+        description="O id da conta (o mesmo de /v1/admin/usuarios): a gestão de "
+        "usuários reconhece a linha da própria pessoa."
+    )
+    usuario: str = Field(description="O login canônico da conta, em minúsculas.")
     nome: str = Field(description="O nome de exibição (a saudação do web).")
     papel: Papel
     troca_de_senha_obrigatoria: bool = Field(
@@ -72,6 +78,7 @@ class SessaoResponse(BaseModel):
 def _resposta(sessao: Sessao) -> SessaoResponse:
     """Com o usuário único de hoje, o nome é o login e o papel é admin (ADR 0015)."""
     return SessaoResponse(
+        id=id_da_conta(sessao),
         usuario=sessao.usuario,
         nome=sessao.usuario,
         papel=papel_da_sessao(sessao),
@@ -93,11 +100,11 @@ class TrocaDeSenha(BaseModel):
         min_length=1,
         max_length=_LIMITE_DA_REQUISICAO,
         json_schema_extra={"minLength": SENHA_MINIMA, "maxLength": SENHA_MAXIMA},
-        description=f"De {SENHA_MINIMA} a {SENHA_MAXIMA} caracteres, com espaço e qualquer "
-        "Unicode imprimível (normalizada em NFKC antes do hash), sem regra de composição. A "
+        description=f"De {SENHA_MINIMA} a {SENHA_MAXIMA} caracteres (code points, contados "
+        "DEPOIS do NFKC), com espaço e qualquer Unicode imprimível, sem regra de composição. A "
         "que falha volta 422 com o código da regra: `senha_curta`, `senha_longa`, "
         "`senha_comum` (lista local de senhas comuns ou vazadas), `senha_igual_usuario` (igual "
-        "ou contida no login ou no nome) ou `senha_igual_temporaria`.",
+        "ou contida no login ou no nome), `senha_igual_temporaria` ou `senha_igual_atual`.",
     )
 
 
@@ -123,7 +130,12 @@ def _ip(request: Request) -> str:
     "/sessao",
     summary="Entrar (grava o cookie de sessão)",
     responses={
-        401: {"model": ErrorResponse, "description": "Usuário ou senha inválidos."},
+        401: {
+            "model": ErrorResponse,
+            "description": "credenciais_invalidas; ou senha_temporaria_expirada, só depois que "
+            "a temporária confere e está vencida (não revela quais contas existem): peça outra "
+            "ao admin. As duas contam no limite de tentativas do IP.",
+        },
         429: {
             "model": ErrorResponse,
             "description": "Muitas tentativas de login a partir deste IP.",
@@ -186,10 +198,19 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
         422: {
             "model": ErrorResponse,
             "description": "senha_curta, senha_longa, senha_comum, senha_igual_usuario, "
-            "senha_igual_temporaria ou validation_error (requisição inválida). A senha nunca "
-            "volta na resposta.",
+            "senha_igual_temporaria, senha_igual_atual ou validation_error (requisição "
+            "inválida). A senha nunca volta na resposta.",
         },
-        429: {"model": ErrorResponse, "description": "Muitas tentativas a partir deste IP."},
+        429: {
+            "model": ErrorResponse,
+            "description": "muitas_tentativas: o mesmo limite por IP do login.",
+            "headers": {
+                "Retry-After": {
+                    "description": "Segundos até liberar.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        },
         **NAO_IMPLEMENTADO,
     },
 )

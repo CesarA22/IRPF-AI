@@ -2,7 +2,8 @@
 
 CONTRATO publicado antes da implementação: os modelos são os definitivos e a rota responde 501
 `nao_implementado` até a #202 entrar. A fonte é a `turno_telemetria` (um registro por turno, com
-o `TelemetriaTurno` do #215): nada de texto, nem pergunta, nem resposta, nem título.
+o `TelemetriaTurno` do #215): nada de texto, nem pergunta, nem resposta, nem título. Os dias são
+os de Brasília (`America/Sao_Paulo`): a pergunta das 21h30 conta no dia em que foi feita.
 """
 
 from datetime import date, datetime
@@ -20,6 +21,7 @@ router = APIRouter(prefix="/v1/admin", tags=["estatísticas"])
 
 DIAS_PADRAO = 30
 DIAS_MAXIMO = 366
+FUSO = "America/Sao_Paulo"
 
 
 class Latencia(BaseModel):
@@ -30,22 +32,36 @@ class Latencia(BaseModel):
 
 
 class Tokens(BaseModel):
+    """Só dos turnos medidos (ver `turnos_sem_medicao`)."""
+
     entrada: int
     entrada_em_cache: int
     saida: int
 
 
 class Indicadores(BaseModel):
+    """Os mapas trazem só as chaves que ocorreram (a ausência é zero entre os turnos medidos)."""
+
     turnos: int
     conversas: int = Field(description="Conversas com pelo menos um turno no período.")
     contas_com_uso: int
+    turnos_sem_medicao: int = Field(
+        description="Turnos gravados antes da telemetria (#215, #252): entram em `turnos`, mas "
+        "não em tokens, custo nem erros, que nunca contam ausência de medição como zero."
+    )
     abstencoes: int
     motivos_de_abstencao: dict[AbstentionReason, int]
     acertos_de_cache: int
+    confianca_mediana: float | None = Field(
+        description="Mediana da confiança das respostas, sem as abstenções; null sem respostas."
+    )
     latencia_ms: Latencia
     tokens: Tokens
-    custo_usd: float | None = Field(
-        description="Soma do período; null se alguma chamada do período não tem preço."
+    custo_usd: float = Field(
+        description="Soma do custo das chamadas COM preço dos turnos medidos (0 sem chamadas)."
+    )
+    chamadas_sem_preco: int = Field(
+        description="Chamadas medidas sem preço, fora de `custo_usd` (a tela diz quantas)."
     )
     erros_do_provedor: dict[ErroLLM, int] = Field(description="Por classe de erro do gateway.")
     citacoes_por_status: dict[StatusCitado, int]
@@ -55,25 +71,30 @@ class IndicadoresDaConta(Indicadores):
     usuario_id: str
     usuario: str
     nome: str
-    ultimo_uso_em: datetime | None
+    ultimo_uso_em: datetime | None = Field(
+        description="O último turno da conta DE SEMPRE, não só do período; null se nunca usou."
+    )
 
 
 class IndicadoresDoDia(Indicadores):
-    dia: date = Field(description="Dia UTC.")
+    dia: date = Field(description=f"Dia de Brasília ({FUSO}).")
 
 
 class Periodo(BaseModel):
-    de: date
-    ate: date = Field(description="Inclusive.")
+    de: date = Field(description=f"Dia de Brasília ({FUSO}).")
+    ate: date = Field(description=f"Dia de Brasília ({FUSO}), inclusive.")
 
 
 class Estatisticas(BaseModel):
     periodo: Periodo
     geral: Indicadores
     por_usuario: list[IndicadoresDaConta] = Field(
-        description="Todas as contas, também as sem uso (com zero), em ordem de nome."
+        description="Todas as contas, também as sem uso (com zero), em ordem de nome; com "
+        "`usuario_id`, só essa conta."
     )
-    por_dia: list[IndicadoresDoDia] = Field(description="Cada dia do período, em ordem.")
+    por_dia: list[IndicadoresDoDia] = Field(
+        description="Todos os dias do intervalo, em ordem, também os sem uso (com zero)."
+    )
 
 
 @router.get(
@@ -81,9 +102,11 @@ class Estatisticas(BaseModel):
     summary="Uso e qualidade do agente no período (só admin)",
     responses={
         **RESPOSTAS_ADMIN,
+        404: {"model": ErrorResponse, "description": "usuario_nao_encontrado (`usuario_id`)."},
         422: {
             "model": ErrorResponse,
-            "description": f"periodo_invalido: `de` depois de `ate` ou mais de {DIAS_MAXIMO} dias.",
+            "description": f"periodo_invalido: `de` depois de `ate` ou mais de {DIAS_MAXIMO} "
+            "dias; ou validation_error.",
         },
         **NAO_IMPLEMENTADO,
     },
@@ -93,15 +116,21 @@ async def estatisticas(
     de: Annotated[
         date | None,
         Query(
-            description=f"Dia UTC inicial; padrão: os últimos {DIAS_PADRAO} dias, incluindo "
-            f"`ate` (`ate` menos {DIAS_PADRAO - 1} dias)."
+            description=f"Dia de Brasília inicial; padrão: os últimos {DIAS_PADRAO} dias, "
+            f"incluindo `ate` (`ate` menos {DIAS_PADRAO - 1} dias)."
         ),
     ] = None,
     ate: Annotated[
-        date | None, Query(description="Dia UTC final, inclusive; padrão: hoje.")
+        date | None,
+        Query(description=f"Dia de Brasília final, inclusive; padrão: hoje em {FUSO}."),
     ] = None,
     usuario_id: Annotated[
-        str | None, Query(pattern=r"^[0-9a-f]{32}$", description="Só os turnos desta conta.")
+        str | None,
+        Query(
+            pattern=r"^[0-9a-f]{32}$",
+            description="Só os turnos desta conta: `geral` e `por_dia` dela, e `por_usuario` só "
+            "com ela. Id desconhecido: 404.",
+        ),
     ] = None,
 ) -> Estatisticas:
     del de, ate, usuario_id

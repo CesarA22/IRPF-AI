@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, Path
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic.config import JsonDict
 
 from irpf_ai.api.errors import NAO_IMPLEMENTADO, ErrorResponse, nao_implementado
@@ -71,8 +71,8 @@ class Conta(BaseModel):
     ultimo_acesso_em: datetime | None
     senha_alterada_em: datetime | None
     senha_temporaria_expira_em: datetime | None = Field(
-        description="Até quando a senha temporária pendente vale; null se não há uma (já usada, "
-        "trocada ou nunca gerada). Vencida, o login com ela falha como senha errada."
+        description="Até quando a senha temporária pendente vale; null se não há uma (trocada "
+        "ou nunca gerada). Vencida, o login com ela dá 401 `senha_temporaria_expirada`."
     )
 
 
@@ -82,8 +82,11 @@ class SenhaTemporaria(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_TEMPORARIA_EXEMPLO]})
 
     senha_temporaria: str = Field(
-        description=f"Aleatória, com {TEMPORARIA_MINIMA} caracteres ou mais, de uso único (o "
-        "primeiro login com ela exige a troca). Gravada só como hash argon2id."
+        min_length=TEMPORARIA_MINIMA,
+        description=f"Aleatória, com {TEMPORARIA_MINIMA} caracteres ou mais. Vale para entrar "
+        "até a troca ou até `expira_em`, o que vier primeiro: a sessão aberta com ela só serve "
+        "para trocar a senha, e quem fecha a aba antes entra de novo com ela. Gravada só como "
+        "hash argon2id.",
     )
     expira_em: datetime = Field(description=f"{TEMPORARIA_VALIDADE_H} h depois de gerada.")
 
@@ -96,13 +99,17 @@ class ContaCriada(SenhaTemporaria):
     conta: Conta
 
 
+# Sem espaços nas pontas; vazio depois disso é 422, como o título da conversa.
+Nome = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
 class NovaConta(BaseModel):
     """Sem senha: o sistema gera a temporária e a devolve na resposta."""
 
     model_config = ConfigDict(extra="forbid")
 
     usuario: str = Field(pattern=_LOGIN, description="3 a 64 de a-z, 0-9, ponto, _ e -.")
-    nome: str = Field(min_length=1, max_length=120)
+    nome: Nome = Field(description="Gravado sem espaços nas pontas; não pode ficar vazio.")
     papel: Papel
 
 
@@ -113,7 +120,9 @@ class AlteracaoDeConta(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    nome: str | None = Field(default=None, min_length=1, max_length=120)
+    nome: Nome | None = Field(
+        default=None, description="Gravado sem espaços nas pontas; não pode ficar vazio."
+    )
     papel: Papel | None = None
     ativa: bool | None = None
 
@@ -177,7 +186,17 @@ async def alterar(
 @router.post(
     "/usuarios/{usuario_id}/senha",
     summary="Redefinir a senha de uma conta, com uma temporária nova (só admin)",
-    responses={**RESPOSTAS_ADMIN, **USUARIO_404, **REQUISICAO_INVALIDA, **NAO_IMPLEMENTADO},
+    responses={
+        **RESPOSTAS_ADMIN,
+        **USUARIO_404,
+        409: {
+            "model": ErrorResponse,
+            "description": "proprio_usuario: a própria senha se troca por POST /v1/sessao/senha, "
+            "que exige a atual.",
+        },
+        **REQUISICAO_INVALIDA,
+        **NAO_IMPLEMENTADO,
+    },
 )
 async def redefinir_senha(
     usuario_id: UsuarioId, _sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)]

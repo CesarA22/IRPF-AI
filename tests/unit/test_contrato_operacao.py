@@ -21,15 +21,25 @@ ROTAS: dict[tuple[str, str], set[str]] = {
     ("/v1/admin/usuarios", "get"): {"200", "401", "403", "501"},
     ("/v1/admin/usuarios", "post"): {"201", "401", "403", "409", "422", "501"},
     ("/v1/admin/usuarios/{usuario_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
-    ("/v1/admin/usuarios/{usuario_id}/senha", "post"): {"200", "401", "403", "404", "422", "501"},
-    ("/v1/admin/estatisticas", "get"): {"200", "401", "403", "422", "501"},
+    ("/v1/admin/usuarios/{usuario_id}/senha", "post"): {
+        "200",
+        "401",
+        "403",
+        "404",
+        "409",
+        "422",
+        "501",
+    },
+    ("/v1/admin/estatisticas", "get"): {"200", "401", "403", "404", "422", "501"},
     ("/v1/conversas/{conversa_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
     ("/v1/conversas/{conversa_id}/exportacao", "get"): {"200", "401", "404", "422", "501"},
 }
 
 # esquema -> campos obrigatórios
 OBRIGATORIOS: dict[str, set[str]] = {
-    "SessaoResponse": {"usuario", "nome", "papel", "troca_de_senha_obrigatoria", "csrf_token"},
+    "SessaoResponse": {"id", "usuario", "nome", "papel", "troca_de_senha_obrigatoria",
+                       "csrf_token"},
+    "ConversaResumo": {"id", "titulo", "arquivada", "compartilhada", "fixada"},
     "TrocaDeSenha": {"senha_atual", "senha_nova"},
     "Conta": {"id", "usuario", "nome", "papel", "ativa", "troca_de_senha_obrigatoria",
               "criada_em", "ultimo_acesso_em", "senha_alterada_em",
@@ -38,13 +48,16 @@ OBRIGATORIOS: dict[str, set[str]] = {
     "SenhaTemporaria": {"senha_temporaria", "expira_em"},
     "ContaCriada": {"conta", "senha_temporaria", "expira_em"},
     "Estatisticas": {"periodo", "geral", "por_usuario", "por_dia"},
-    "Indicadores": {"turnos", "conversas", "contas_com_uso", "abstencoes", "motivos_de_abstencao",
-                    "acertos_de_cache", "latencia_ms", "tokens", "custo_usd",
+    "Indicadores": {"turnos", "conversas", "contas_com_uso", "turnos_sem_medicao", "abstencoes",
+                    "motivos_de_abstencao", "acertos_de_cache", "confianca_mediana",
+                    "latencia_ms", "tokens", "custo_usd", "chamadas_sem_preco",
                     "erros_do_provedor", "citacoes_por_status"},
     "IndicadoresDaConta": {"usuario_id", "usuario", "nome", "ultimo_uso_em", "turnos"},
     "IndicadoresDoDia": {"dia", "turnos"},
     "ConversaExportada": {"versao", "id", "titulo", "criada_em", "exportada_em", "mensagens"},
-    "MensagemExportada": {"papel", "conteudo", "criada_em", "citacoes"},
+    "MensagemExportada": {"papel", "conteudo", "criada_em", "estado", "abstencao", "afirmacoes",
+                          "citacoes"},
+    "AfirmacaoExportada": {"texto", "citacoes"},
 }  # fmt: skip
 
 
@@ -104,13 +117,17 @@ def test_politica_de_senha_publicada(openapi: dict[str, Any]) -> None:
     troca = schemas["TrocaDeSenha"]["properties"]
 
     assert (troca["senha_nova"]["minLength"], troca["senha_nova"]["maxLength"]) == (15, 128)
+    assert schemas["SenhaTemporaria"]["properties"]["senha_temporaria"]["minLength"] == 20
     assert troca["senha_atual"]["minLength"] == 1
     assert not [c for c in schemas["NovaConta"]["properties"] if "senha" in c]
     assert "requestBody" not in openapi["paths"]["/v1/admin/usuarios/{usuario_id}/senha"]["post"]
-    descricao = openapi["paths"]["/v1/sessao/senha"]["post"]["responses"]["422"]["description"]
+    senha = openapi["paths"]["/v1/sessao/senha"]["post"]["responses"]
     for codigo in ("senha_curta", "senha_longa", "senha_comum", "senha_igual_usuario",
-                   "senha_igual_temporaria"):  # fmt: skip
-        assert codigo in descricao
+                   "senha_igual_temporaria", "senha_igual_atual"):  # fmt: skip
+        assert codigo in senha["422"]["description"]
+    assert "Retry-After" in senha["429"]["headers"]
+    login = openapi["paths"]["/v1/sessao"]["post"]["responses"]["401"]["description"]
+    assert "senha_temporaria_expirada" in login
 
 
 # ------------ as rotas respondem 501 até a implementação, com sessão, CSRF e papel conferidos
@@ -197,6 +214,12 @@ def test_rota_de_admin_recusa_o_usuario(
     ("metodo", "url", "corpo"),
     [
         ("patch", f"/v1/admin/usuarios/{ID}", {}),
+        ("patch", f"/v1/admin/usuarios/{ID}", {"nome": "   "}),  # strip e vazio: 422
+        (
+            "post",
+            "/v1/admin/usuarios",
+            {"usuario": "consultor.um", "nome": " ", "papel": "usuario"},
+        ),
         ("patch", f"/v1/conversas/{ID}", {}),
         ("get", f"/v1/conversas/{ID}/exportacao?formato=outro", None),
     ],
@@ -221,3 +244,5 @@ def test_sessao_traz_nome_papel_e_troca_obrigatoria(client: TestClient) -> None:
     assert {k: corpo[k] for k in ("usuario", "nome", "papel", "troca_de_senha_obrigatoria")} == {
         "usuario": USUARIO, "nome": USUARIO, "papel": "admin", "troca_de_senha_obrigatoria": False
     }  # fmt: skip
+    assert len(corpo["id"]) == 32
+    assert int(corpo["id"], 16) >= 0

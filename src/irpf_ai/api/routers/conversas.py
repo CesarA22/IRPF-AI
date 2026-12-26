@@ -56,8 +56,7 @@ class ConversaResumo(BaseModel):
     arquivada: bool
     compartilhada: bool
     fixada: bool = Field(
-        default=False,
-        description="Fixada no topo da lista (ADR 0015). Sempre falso até a #203 entrar.",
+        description="Fixada no topo da lista (ADR 0015). Sempre falso até a #203 entrar."
     )
     criada_em: datetime
     atualizada_em: datetime = Field(description="Só muda com turno novo.")
@@ -176,8 +175,10 @@ class AtualizarConversa(BaseModel):
     arquivada: bool | None = Field(default=None, description="Arquivar desfixa (ADR 0015).")
     fixada: bool | None = Field(
         default=None,
-        description="Fixar no topo (ADR 0015): no máximo 20 por dono (409 `limite_de_fixadas`); "
-        "a arquivada não fixa (409 `conversa_arquivada`). 501 até a #203 entrar.",
+        description="Fixar no topo (ADR 0015). Vale o estado FINAL do pedido: "
+        '`{"arquivada": false, "fixada": true}` desarquiva e fixa (o "Desfazer" de arquivar uma '
+        'fixada); `{"arquivada": true, "fixada": true}` dá 409 `conversa_arquivada`. No máximo '
+        "20 por dono (409 `limite_de_fixadas`). 501 até a #203 entrar.",
     )
 
     @model_validator(mode="after")
@@ -198,16 +199,33 @@ class CitacaoExportada(BaseModel):
     status: Literal["aprovado", "proposto"] | None
 
 
+class AfirmacaoExportada(BaseModel):
+    texto: str
+    citacoes: list[str] = Field(description="As refs que sustentam a frase.")
+
+
 class MensagemExportada(BaseModel):
     papel: Literal["user", "assistant"]
     conteudo: str
     criada_em: datetime
+    estado: Literal["pendente", "respondida", "erro", "interrompida"] | None = Field(
+        description="Só na pergunta (null na resposta): a pergunta que ficou sem resposta diz "
+        "por quê."
+    )
+    abstencao: str | None = Field(
+        description="Só na resposta (null na pergunta): o motivo da abstenção, se houve."
+    )
+    afirmacoes: list[AfirmacaoExportada] | None = Field(
+        description="Só na resposta (null na pergunta): cada frase com as suas fontes."
+    )
     citacoes: list[CitacaoExportada]
 
 
 class ConversaExportada(BaseModel):
     """O arquivo JSON da exportação (ADR 0015): o mesmo conteúdo da leitura da conversa, com o
-    CPF pseudonimizado como foi gravado. O TXT traz o mesmo, em texto."""
+    CPF pseudonimizado como foi gravado. O TXT traz o mesmo, para ser lido por gente: datas no
+    horário de Brasília, sem a marcação do markdown (`**`, `|---|`), o estado da pergunta e a
+    abstenção por extenso, e as fontes numeradas, cada frase com o número das suas."""
 
     versao: Literal["exportacao-1"]
     id: str
@@ -237,6 +255,7 @@ def _resumo(linha: repo.ConversaLinha) -> dict[str, Any]:
         "titulo_origem": linha.titulo_origem,
         "arquivada": linha.arquivada,
         "compartilhada": linha.compartilhada,
+        "fixada": False,  # a coluna entra com a #203
         "criada_em": linha.criada_em,
         "atualizada_em": linha.atualizada_em,
     }
@@ -270,7 +289,14 @@ def _limpo(texto: str, settings: Settings) -> str:
     return pseudonimizar_texto(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
 
 
-@router.get("/conversas", summary="Listar conversas")
+@router.get(
+    "/conversas",
+    summary="Listar conversas",
+    description="Com a #203 (ADR 0015): as fixadas primeiro, em ordem alfabética do título (sem "
+    "acento e sem caixa, desempate pelo id), todas na primeira página e FORA do `limite`; "
+    "as páginas seguintes têm só as não fixadas, por `atualizada_em`, pelo cursor. Com `q`, "
+    "as fixadas que casam também vêm na frente, na mesma ordem.",
+)
 async def listar(
     db: Annotated[AsyncEngine, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
@@ -388,6 +414,8 @@ async def excluir(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(ge
 async def restaurar(
     conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> ConversaResumo:
+    """Com a #203 (ADR 0015): a conversa fixada volta fixada, ou sem fixar se o dono já tem 20
+    fixadas; restaurar nunca falha por isso."""
     linha = await repo.restaurar(db, conversa_id)
     if linha is None:
         raise _nao_encontrada()
