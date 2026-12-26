@@ -106,9 +106,8 @@ async def perguntar(
     return r
 
 
-def some_no_link(pergunta: str, r: AnswerResult, texto: str) -> list[str]:
-    """Os pedaços do texto que a máscara de nomes do link público tira da resposta. O id do dossiê
-    vira apelido, então o texto é conferido em volta dele."""
+def no_link(pergunta: str, r: AnswerResult) -> str:
+    """A resposta como o link público a mostra, com a máscara de nomes."""
     linhas = [
         {
             "papel": papel,
@@ -121,8 +120,7 @@ def some_no_link(pergunta: str, r: AnswerResult, texto: str) -> list[str]:
             ("assistant", r.answer, r.model_dump(mode="json")),
         )
     ]
-    publicado = snapshot_publico("Conversa", linhas)["mensagens"][1]["conteudo"]
-    return [p for p in re.split(r"(?:SINT-)?CT-\d{3}", texto) if p not in publicado]
+    return str(snapshot_publico("Conversa", linhas)["mensagens"][1]["conteudo"])
 
 
 @pytest.mark.parametrize(
@@ -166,7 +164,7 @@ async def test_a_base_vem_do_ano_certo_e_a_resposta_diz_qual(
         f"Fundamenta V04: {lei}, dispositivo."
     ]
     assert f"- {frase}" in r.answer
-    assert some_no_link(pergunta, r, frase) == []
+    assert frase in no_link(pergunta, r)
 
 
 @pytest.mark.parametrize(
@@ -291,7 +289,7 @@ async def test_sem_ano_na_pergunta_vale_o_ano_em_que_ha_base(
     ]
     assert [q.params["ano"] for q in r.queries] == [2025, usado]
     assert r.claims[0].citacoes == ["Consulta:2", "Consulta:1", "Verificacao:V15"]
-    assert some_no_link(f"{V15}?", r, frase) == []
+    assert frase in no_link(f"{V15}?", r)
 
 
 @pytest.mark.parametrize(
@@ -373,7 +371,7 @@ async def test_com_o_ano_dito_ou_o_do_dossie_a_resposta_nao_usa_outro(
     diz = f"Motivo: a{DESDE_2026[1:]} {frase}"
     assert r.answer.endswith(diz)
     assert [q.params["ano"] for q in r.queries if "ano" in q.params] == [2025]
-    assert some_no_link(pergunta, r, diz) == []
+    assert diz in no_link(pergunta, r)
 
 
 def _explica(texto: str, *mais: str) -> FakeLLMGateway:
@@ -468,7 +466,7 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
     assert (r.abstained, r.abstention_reason) == (True, motivo)
     assert diz in r.answer
     assert r.queries or "mais de um" in diz  # o que foi lido fica na auditoria
-    assert some_no_link(pergunta, r, diz) == []
+    assert diz in no_link(pergunta, r)
 
 
 async def test_sem_ano_nenhum_a_resposta_pede_o_ano(settings: Settings) -> None:
