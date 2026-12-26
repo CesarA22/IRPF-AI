@@ -259,7 +259,10 @@ class AgenteRespostas:
             literal: VerificationStep | None = None
             if busca is not None:
                 # A última leitura: daqui até a resposta não há mais espera.
-                relidos = await self._com_prazo(vetorial.reler(consultas, busca), request.deadline)
+                citadas = [t.ref for t in busca.citados]
+                relidos = await self._com_prazo(
+                    vetorial.reler(consultas, citadas), request.deadline
+                )
                 literal = vetorial.citacao_literal(busca, relidos)
             t = marcar("resolucao", t)
             claims, componentes = self._afirmacoes(resultado, itens)

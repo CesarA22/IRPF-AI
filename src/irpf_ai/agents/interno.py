@@ -19,11 +19,15 @@ _PUBLICAS = ("rfb:", "urn:lex:")
 
 
 def interna(ref: str) -> bool:
-    """A interpretação é sempre do escritório: a chave dela pode ter o prefixo da norma lida."""
+    label = ref.partition(":")[0]
+    return label in {"Dispositivo", "Interpretacao", "Trecho"} and not publica(ref)
+
+
+def publica(ref: str) -> bool:
+    """Texto da Receita ou da lei. A interpretação é sempre do escritório: a chave dela pode ter o
+    prefixo da norma lida."""
     label, _, chave = ref.partition(":")
-    return label == "Interpretacao" or (
-        label in {"Dispositivo", "Trecho"} and not chave.startswith(_PUBLICAS)
-    )
+    return label in {"Dispositivo", "Fonte", "Trecho"} and chave.startswith(_PUBLICAS)
 
 
 def sem_texto_interno(resultado: Mapping[str, Any]) -> dict[str, Any]:

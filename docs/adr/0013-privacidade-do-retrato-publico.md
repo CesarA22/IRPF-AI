@@ -77,10 +77,25 @@
    - **Pseudônimo:** `<cpf:...>` com qualquer miolo até o `>`, ou `cpf:` seguido de 4 ou mais hexadecimais. Cada parte (cada letra do prefixo, os dois-pontos, cada hexadecimal) se liga à seguinte por nada ou por até 3 separadores (o que não é a-z, 0-9 nem vírgula), como os algarismos de um número: `C.P.F.: 5a3c...` e `cpf:"5a3c..."` são pseudônimos. No fim, nem letra nem algarismo colado, salvo com 8 hexadecimais seguidos (`CPF: de acordo` não é; o miolo inteiro com `xyz` colado é). A marca escrita como texto (`<i>`, o comentário, a entidade, o `%XX`) é tentada dos dois jeitos, saltada e lida, porque pode estar no meio do pseudônimo (`c<b>pf</b>:`) ou ter uma parte dele dentro; basta um caminho que o complete. É a mesma busca do web (`pseudonimo.ts`, PR #216), passo a passo e com custo linear; as fixtures comuns têm 174 casos (#207).
    - **Fixtures:** as mesmas nos dois lados. A verdade é a do web (`web/src/test/retrato-publico.casos.json`, 174 casos); a cópia da API em `data/seed/privacidade/retrato_publico_casos.json` é idêntica byte a byte, e um teste falha se divergir.
 
+7. **Citação literal de fonte pública: a única exceção à regra de nome** (#267; decisão do Maestro em 26/12/2026).
+   - **Por quê:** a rota vetorial (ADR 0002, seção 5a) responde com o texto da Receita, palavra por palavra. A máscara de nomes o mutilava: "O [nome] pago no exterior". De 868 textos citáveis, cada um com o próprio título como pergunta, 24 saíam no link como na conversa; com a exceção, são 853.
+   - **O que fica fora da regra de nome:** só o que a citação traz entre aspas, que são os títulos e o texto do dispositivo, com as quebras de linha da fonte. O texto do mesmo dispositivo no painel de fontes entra na mesma regra.
+   - **O que não muda:** número, pseudônimo e contato saem também da citação (regra 6). O rótulo antes das aspas ("Manual da Receita Federal (IRPF 2026), pergunta 632") segue a regra de nome, como o resto da resposta. O texto do escritório continua omitido.
+   - **Na criação**, entra a afirmação montada pelo código (`origem = codigo`) que cita um dispositivo só e nada além de texto público, sem marca de proposto, numa resposta com `citacao_literal` aprovado. Sem isso, ela é mascarada inteira, mesmo citando só fonte pública. Para cada trecho literal, a mensagem do retrato guarda a ref do dispositivo e o hash (SHA-256) do texto citado. Eles não saem na resposta pública.
+   - **Na leitura**, a exceção é conferida de novo. A rota relê no grafo os dispositivos guardados, com a mesma consulta que o agente usa na resposta. O trecho só fica sem a máscara se:
+     - o dispositivo continua vigente, e ele, a fonte, os trechos e as relações entre eles continuam aprovados;
+     - o dispositivo e a fonte continuam públicos, pela chave e pelo tipo da fonte;
+     - a citação refeita com o grafo de agora tem o hash guardado;
+     - o bloco da resposta é, inteiro, essa citação. Texto a mais no mesmo bloco derruba a exceção.
+   - **Na falta de qualquer um deles, sai mascarado como os outros:** hash ausente ou adulterado, dispositivo rejeitado, proposto, interno ou apagado, texto que mudou, grafo fora do ar ou que não responde em 2 s. O retrato gravado não vira canal para texto não conferido, e o de antes desta regra, que não tem hash, sai como saía.
+   - **A abstenção é texto corrido**, e a página lê markdown: na criação, os caracteres de sintaxe dela saem escapados.
+
 ## Consequências
 
 - Na dúvida, mascara: o retrato público pode mostrar mais `[nome]` do que o necessário, inclusive em termo fiscal e em link antigo relido.
 - Isso vale **só no retrato público**. O chat privado continua mostrando o texto como é.
 - Um código novo no seed exige atualizar `codigos_do_dominio`, e o teste de sincronia barra o esquecimento no CI. Um código do seed privado não está na lista e é conferido como palavra.
 - A leitura do link faz mais uma consulta (as perguntas da conversa) e aplica a máscara a cada requisição. Medido: de 16 a 55 ms na primeira leitura de 5 a 20 turnos, com cache das máscaras de texto.
+- O link com citação literal lê o grafo a cada abertura: uma consulta só de leitura, por id, com p50 de 5,5 ms para 1 citação e de 23 ms para 20 (medido no Neo4j local, com os 896 dispositivos). Não há busca de nome dentro da citação: a primeira leitura de um link com 20 citações caiu de cerca de 1,5 s para 0,7 s de processamento.
+- O rótulo da citação ainda pode perder uma palavra que a pergunta tornou eco ("Manual da [nome]"): foram 12 dos 868 textos, no pior caso, que é perguntar o próprio título. É a #272.
 - Falsos positivos aceitos, só no retrato público: telefone com DDD vira `[CPF]`; anos seguidos sem vírgula ("2021 2022 2023") e período com hífen viram `[número]`; o bloco mascarado perde a formatação.

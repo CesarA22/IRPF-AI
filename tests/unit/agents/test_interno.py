@@ -14,7 +14,7 @@ from irpf_ai.agents.contract import (
     Tabela,
     VerificationStep,
 )
-from irpf_ai.agents.interno import OMITIDO, interna, sem_texto_interno
+from irpf_ai.agents.interno import OMITIDO, interna, publica, sem_texto_interno
 
 RECEITA = "Dispositivo:rfb:perguntao-2026:q375"
 LEI = "Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250!art8"
@@ -71,6 +71,26 @@ def tabela(*refs_por_linha: str, marca: str = "comum") -> Tabela:
 )
 def test_so_o_texto_da_receita_e_da_lei_e_publico(ref: str, esperado: bool) -> None:
     assert interna(ref) is esperado
+
+
+@pytest.mark.parametrize(
+    ("ref", "esperado"),
+    [
+        ("Dispositivo:rfb:manual/q1", True),
+        ("Dispositivo:urn:lex:br:federal:lei:1995-12-26;9250", True),
+        ("Trecho:rfb:manual/q1#t1", True),
+        ("Fonte:rfb:manual-receita-federal", True),
+        ("Dispositivo:cp:manual:s01", False),
+        ("Fonte:cp:manual-interno", False),
+        ("Dispositivo:cp:rfb:q1", False),
+        # A chave pode ter o prefixo da norma, e o texto não é dela.
+        ("Interpretacao:rfb:manual/q1", False),
+        ("Documento:rfb:informe", False),
+        ("Consulta:1", False),
+    ],
+)
+def test_publico_e_so_o_texto_da_receita_ou_da_lei(ref: str, esperado: bool) -> None:
+    assert publica(ref) is esperado
 
 
 def test_o_texto_interno_sai_de_todos_os_campos_e_o_resto_fica() -> None:

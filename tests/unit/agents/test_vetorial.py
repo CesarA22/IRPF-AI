@@ -423,7 +423,7 @@ LIDO = "Não.\nPodem:\n- livro;\n- limite de R$ 100"
 async def relida(r: ResultadoBusca, *nos: dict[str, Any]) -> VerificationStep:
     """A conferência, com o grafo devolvendo `nos` na releitura."""
     grafo = LeitorFalso(list(nos))
-    relidos = await vetorial.reler(Consultas(grafo, timeout_s=1.0), r)
+    relidos = await vetorial.reler(Consultas(grafo, timeout_s=1.0), [t.ref for t in r.citados])
     [(cypher, params, _)] = grafo.chamadas
     assert (cypher, params["ano"]) == (vetorial.CYPHER_RELEITURA, 2025)
     assert params["ids"] == [t.ref.removeprefix("Dispositivo:") for t in r.citados]

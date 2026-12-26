@@ -42,9 +42,10 @@ import codecs
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
+from types import MappingProxyType
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -922,21 +923,33 @@ def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     return OMITIDO
 
 
-def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
+_SEM_PRONTOS: Mapping[str, str] = MappingProxyType({})
+
+
+def por_bloco(
+    texto: str,
+    faixas: Callable[[str], list[Faixa]],
+    prontos: Mapping[str, str] = _SEM_PRONTOS,
+) -> str:
     """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
     mascarado e escapado. `faixas` acha as faixas proibidas de um texto plano (número,
     pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
-    muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere."""
+    muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere.
+
+    `prontos`: o bloco cujo texto-fonte INTEIRO é a chave sai como o valor, que quem chama já
+    conferiu (a citação literal de fonte pública, #267)."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
     for _ in range(LIMITE_DE_VOLTAS):
-        saida = _uma_passada(texto, faixas)
+        saida = _uma_passada(texto, faixas, prontos)
         if saida == texto:
             return texto
         texto = saida
     return OMITIDO  # sem estabilizar, a resposta inteira sai oculta
 
 
-def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
+def _uma_passada(
+    texto: str, faixas: Callable[[str], list[Faixa]], prontos: Mapping[str, str]
+) -> str:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
@@ -956,6 +969,7 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     blocos = list(_blocos(tokens, linhas))
     marcados: list[tuple[_Bloco, str]] = []  # (bloco, texto plano gerado de novo)
     com_estrutura: list[tuple[_Bloco, str]] = []  # (bloco só com nome, o texto plano dele)
+    conferidos: list[tuple[_Bloco, str]] = []  # (bloco, o que quem chama já conferiu)
     tabelas_marcadas: set[int] = set()
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
@@ -963,6 +977,9 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     for bloco in blocos:
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
+        if (pronto := prontos.get(bloco.fonte.removesuffix("\n"))) is not None:
+            conferidos.append((bloco, pronto))
+            continue
         vistas = [bloco.renderizado + bloco.visivel, bloco.fonte, *bloco.atributos]
         achados = [rotulos(v) for v in vistas]  # as vistas (a) e (b) e os atributos
         if all(a is not None and not a for a in achados):
@@ -1036,6 +1053,10 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
         final = fim - 1 if bloco.setext else fim  # o sublinhado do título fica
         novas[inicio] = _prefixo_da_linha(base[inicio], bloco) + escapar(gerado) + "\n"
         for j in range(inicio + 1, final):
+            novas[j] = None
+    for bloco, pronto in conferidos:
+        novas[bloco.linhas[0]] = pronto + "\n"
+        for j in range(bloco.linhas[0] + 1, bloco.linhas[1]):
             novas[j] = None
     for indice_tabela in tabelas_marcadas:
         mapa = tokens[indice_tabela].map

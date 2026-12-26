@@ -12,7 +12,7 @@ import binascii
 import json
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -569,7 +569,7 @@ class PostgresConversas:
 MontarSnapshot = Callable[[str, list[dict[str, Any]]], dict[str, Any]]
 # Passa o snapshot GRAVADO pela máscara vigente na leitura, com as perguntas da conversa (#194):
 # o gravado não muda, e o link antigo não sai com o vazamento de uma máscara já corrigida.
-ProjetarSnapshot = Callable[[dict[str, Any], list[str]], dict[str, Any]]
+ProjetarSnapshot = Callable[[dict[str, Any], list[str]], Awaitable[dict[str, Any]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -670,6 +670,7 @@ async def obter_compartilhado(
             )
         ).scalars()
         perguntas_da_conversa = [str(p) for p in perguntas]
-    snapshot: dict[str, Any] = projetar(dict(registro.snapshot), perguntas_da_conversa)
+    # Fora da conexão: a projeção pode consultar o grafo (#267).
+    snapshot = await projetar(dict(registro.snapshot), perguntas_da_conversa)
     snapshot["compartilhado_em"] = registro.criado_em
     return snapshot
