@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from irpf_ai.agents.interno import OMITIDO
 from irpf_ai.api.publico import (
     PERGUNTA_OMITIDA,
     _normal,
@@ -109,6 +110,33 @@ def test_refs_pessoais_viram_apelidos_e_as_comuns_ficam() -> None:
     ]
     assert citacoes[0]["texto"] == "[nome], [CPF]"
     assert citacoes[3]["texto"] == "Conta no exterior"
+
+
+def test_texto_do_escritorio_nao_sai_no_link_publico() -> None:
+    """O manual interno e as interpretações são confidenciais: o chat privado os mostra, e o
+    link público diz só que havia uma orientação interna (#200)."""
+    publico = "Manual da Receita Federal, pergunta 375: “Sim, é dedutível.”"
+    interno = "Manual interno (Treinamento), “Título reservado”: “Procedimento reservado.”"
+    ref = "Dispositivo:cp:treinamento-dirpf-2026:s07"
+    resposta = _assistant(
+        f"- {publico}\n- {interno} _(proposto)_",
+        [
+            {"ref": "Dispositivo:rfb:perguntao-2026:q375", "label": "Dispositivo", "texto": "Sim, é dedutível.", "status": "aprovado"},
+            {"ref": ref, "label": "Dispositivo", "texto": "Procedimento reservado.", "status": "proposto"},
+        ],
+    )  # fmt: skip
+    resposta["resultado"]["claims"] = [
+        {"texto": publico, "citacoes": ["Dispositivo:rfb:perguntao-2026:q375"]},
+        {"texto": interno, "citacoes": [ref, "Fonte:cp:manual-interno"]},
+    ]
+
+    retrato = snapshot_publico("Marca-passo", [_user("Posso deduzir marca-passo?"), resposta])
+
+    assert "reservado" not in json.dumps(retrato, ensure_ascii=False)
+    mensagem = retrato["mensagens"][1]
+    assert mensagem["conteudo"] == f"- {publico}\n- {OMITIDO} _(proposto)_"
+    assert [c["texto"] for c in mensagem["citacoes"]] == ["Sim, é dedutível.", None]
+    assert mensagem["citacoes"][1]["ref"] == ref
 
 
 def test_palavra_comum_com_maiuscula_nao_vira_nome() -> None:

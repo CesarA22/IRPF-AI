@@ -356,6 +356,26 @@ def test_respostas_versionadas_gravam_so_o_nome_do_ambiente() -> None:
         assert "railway.app" not in texto, arquivo.name
 
 
+def test_resposta_gravada_no_repo_nao_leva_texto_do_escritorio(tmp_path: Path) -> None:
+    """O arquivo é versionado num repo público: o manual interno é confidencial (#200)."""
+    ref = "Dispositivo:cp:treinamento-dirpf-2026:s07"
+    interno = "Manual interno, “Título reservado”: “Procedimento reservado.”"
+    citacao = Citation(ref=ref, label="Dispositivo", status="proposto", texto="Procedimento reservado.",
+                       props={"referencia": "Título reservado"})  # fmt: skip
+    fato = ClaimOut(
+        texto=interno, citacoes=[ref], natureza="interpretacao_escritorio", origem="codigo"
+    )
+    resposta = AnswerResult(
+        answer=f"- {interno}", claims=[fato], citations=[citacao], confidence=0.9, agent_version="x"
+    )
+    arquivo = tmp_path / "r.json"
+
+    gravar_respostas({"P?": resposta.model_dump(mode="json")}, arquivo, origem="development")
+
+    assert "reservado" not in arquivo.read_text(encoding="utf-8")
+    assert AnswerResult.model_validate(carregar_respostas(arquivo)["P?"]).citations[0].ref == ref
+
+
 @pytest.mark.parametrize(
     "origem", ["https://exemplo.invalid", "http://127.0.0.1:8000", "api.exemplo.invalid", ""]
 )

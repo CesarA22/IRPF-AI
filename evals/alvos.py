@@ -26,6 +26,7 @@ from irpf_ai.agents.contract import (
     ErrorEvent,
     StatusEvent,
 )
+from irpf_ai.agents.interno import sem_texto_interno
 from irpf_ai.agents.titulo import TituladorAgente
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
@@ -133,9 +134,11 @@ def excluir_conversas(cliente: httpx.Client, conversas: Sequence[str]) -> tuple[
 
 
 def gravar_respostas(gravadas: Mapping[str, Any], arquivo: Path, *, origem: str) -> None:
-    """Grava as respostas reais; `origem` é só o nome do ambiente."""
+    """Grava as respostas reais; `origem` é só o nome do ambiente. O arquivo é versionado num repo
+    público: o texto do escritório não vai (#200)."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
-    dados = {"origem": nome_de_ambiente(origem), "respostas": dict(gravadas)}
+    respostas = {pergunta: sem_texto_interno(r) for pergunta, r in gravadas.items()}
+    dados = {"origem": nome_de_ambiente(origem), "respostas": respostas}
     texto = json.dumps(dados, ensure_ascii=False, indent=1) + "\n"
     arquivo.write_text(texto, encoding="utf-8", newline="\n")
 
