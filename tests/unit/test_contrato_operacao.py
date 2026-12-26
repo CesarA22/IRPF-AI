@@ -3,6 +3,7 @@ implementação (#201, #202, #203). Mudar um destes modelos é mudança de contr
 teste falha antes de o Vitral descobrir.
 """
 
+import hashlib
 from collections.abc import Iterator
 from typing import Any
 
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from irpf_ai.api import session
 from irpf_ai.core.config import Settings
-from tests.unit.test_sessao import USUARIO, _app, _entrar, _MemoriaSessoes
+from tests.unit.test_sessao import SENHA, USUARIO, _app, _entrar, _MemoriaSessoes
 
 ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 
@@ -246,3 +247,27 @@ def test_sessao_traz_nome_papel_e_troca_obrigatoria(client: TestClient) -> None:
     }  # fmt: skip
     assert len(corpo["id"]) == 32
     assert int(corpo["id"], 16) >= 0
+
+
+def test_login_com_caixa_mista_sai_em_minusculas_nos_dois_endpoints(settings: Settings) -> None:
+    """Revisão do Lince no #251: com APP_USER=Consultor.Um, o `usuario` e o `id` da sessão saem
+    em minúsculas no POST e no GET de /v1/sessao, como o OpenAPI publica; o `nome` de exibição
+    e a comparação das credenciais ficam como estão."""
+    app = _app(settings, _MemoriaSessoes(), app_user="Consultor.Um")
+    esperado = hashlib.sha256(b"conta:consultor.um").hexdigest()[:32]
+    with TestClient(app, base_url="https://testserver") as client:
+        assert (
+            client.post("/v1/sessao", json={"usuario": "consultor.um", "senha": SENHA}).status_code
+            == 401
+        )
+        entrou = client.post("/v1/sessao", json={"usuario": "Consultor.Um", "senha": SENHA})
+        lida = client.get("/v1/sessao")
+
+    for resposta in (entrou, lida):
+        assert resposta.status_code == 200, resposta.text
+        corpo = resposta.json()
+        assert (corpo["usuario"], corpo["id"], corpo["nome"]) == (
+            "consultor.um",
+            esperado,
+            "Consultor.Um",
+        )

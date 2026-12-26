@@ -201,9 +201,10 @@ async def exigir_sessao_com_csrf(
 
 
 def id_da_conta(sessao: Sessao) -> str:
-    """O id opaco da conta da sessão. Com o usuário único de hoje, derivado do login; a #201 o
-    troca pelo id gravado da conta (o web não deve guardá-lo entre sessões)."""
-    return hashlib.sha256(f"conta:{sessao.usuario}".encode()).hexdigest()[:32]
+    """O id opaco da conta da sessão. Com o usuário único de hoje, derivado do login em
+    minúsculas (a mesma conta, qualquer que seja a caixa do APP_USER); a #201 o troca pelo id
+    gravado da conta (o web não deve guardá-lo entre sessões)."""
+    return hashlib.sha256(f"conta:{sessao.usuario.lower()}".encode()).hexdigest()[:32]
 
 
 def papel_da_sessao(sessao: Sessao) -> Papel:

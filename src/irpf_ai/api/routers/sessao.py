@@ -76,10 +76,12 @@ class SessaoResponse(BaseModel):
 
 
 def _resposta(sessao: Sessao) -> SessaoResponse:
-    """Com o usuário único de hoje, o nome é o login e o papel é admin (ADR 0015)."""
+    """Com o usuário único de hoje (ADR 0015): o `usuario` é o login canônico, em minúsculas, como
+    o OpenAPI publica; o nome de exibição é o login como configurado; o papel é admin. A
+    comparação das credenciais não muda (revisão do Lince no #251)."""
     return SessaoResponse(
         id=id_da_conta(sessao),
-        usuario=sessao.usuario,
+        usuario=sessao.usuario.lower(),
         nome=sessao.usuario,
         papel=papel_da_sessao(sessao),
         troca_de_senha_obrigatoria=False,
