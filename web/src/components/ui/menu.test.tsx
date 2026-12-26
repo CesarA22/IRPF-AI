@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Menu } from "./menu";
@@ -52,7 +52,8 @@ describe("Menu", () => {
     const deBaixo = () => screen.getByRole("button", { name: "De baixo" });
 
     async function escolherENoMesmoInstante() {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // A hora só anda quando o teste manda.
+      vi.useFakeTimers({ toFake: ["Date"] });
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
         this: HTMLElement,
       ) {
@@ -70,8 +71,11 @@ describe("Menu", () => {
       await usuario.click(botao());
       return { aoClicar, aoApertarFora, clicar, usuario, item: await screen.findByRole("menuitem") };
     }
+    const passar = (ms: number) => vi.setSystemTime(Date.now() + ms);
     afterEach(() => {
-      vi.runOnlyPendingTimers();
+      // O lugar é guardado até o primeiro gesto fora do prazo.
+      passar(1_000);
+      fireEvent.pointerDown(document.body);
       vi.useRealTimers();
       vi.restoreAllMocks();
     });
@@ -92,22 +96,52 @@ describe("Menu", () => {
     it("meio segundo depois, o lugar já não é do item", async () => {
       const { aoClicar, clicar, item } = await escolherENoMesmoInstante();
       await clicar(item);
-      await act(() => vi.advanceTimersByTimeAsync(450));
+      passar(499);
       await clicar(deBaixo());
       expect(aoClicar).not.toHaveBeenCalled();
-      await act(() => vi.advanceTimersByTimeAsync(50));
+      passar(1);
       await clicar(deBaixo());
       expect(aoClicar).toHaveBeenCalledOnce();
       expect(deBaixo()).toHaveFocus();
     });
 
+    it("a pressão que começou a tempo é do item até o clique, por mais que demore a soltar", async () => {
+      const { aoClicar, clicar, item } = await escolherENoMesmoInstante();
+      await clicar(item);
+      passar(499);
+      fireEvent.pointerDown(deBaixo(), NO_ITEM);
+      passar(5_000);
+      // O teclado não espera por ela.
+      fireEvent.click(deBaixo());
+      expect(aoClicar).toHaveBeenCalledOnce();
+      fireEvent.click(deBaixo(), { ...NO_ITEM, detail: 1 });
+      expect(aoClicar).toHaveBeenCalledOnce();
+      await clicar(deBaixo());
+      expect(aoClicar).toHaveBeenCalledTimes(2);
+    });
+
+    it("escolhido ao arrastar desde o botão e soltar no item, é igual", async () => {
+      const { aoClicar, clicar, item, usuario } = await escolherENoMesmoInstante();
+      await usuario.keyboard("{Escape}");
+      await usuario.pointer({ keys: "[MouseLeft>]", target: botao() });
+      expect(item).not.toBeInTheDocument();
+      await usuario.pointer({ keys: "[/MouseLeft]", target: await screen.findByRole("menuitem") });
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      await clicar(deBaixo());
+      expect(aoClicar).not.toHaveBeenCalled();
+      passar(500);
+      await clicar(deBaixo());
+      expect(aoClicar).toHaveBeenCalledOnce();
+    });
+
+    // O segundo toque não cai no mesmo ponto: até meia altura do item além da borda, ainda é ele.
     it.each([
-      ["no canto de cima do item", 100, 200, 0],
-      ["no canto de baixo", 251, 231, 0],
-      ["à esquerda dele", 99, 210, 1],
-      ["à direita", 252, 210, 1],
-      ["acima", 120, 199, 1],
-      ["abaixo", 120, 232, 1],
+      ["acima do item e à esquerda dele", 84, 184, 0],
+      ["abaixo e à direita", 267, 247, 0],
+      ["longe, à esquerda", 83, 210, 1],
+      ["longe, à direita", 268, 210, 1],
+      ["longe, acima", 120, 183, 1],
+      ["longe, abaixo", 120, 248, 1],
     ])("%s", async (_, clientX, clientY, vezes) => {
       const { aoClicar, clicar, item } = await escolherENoMesmoInstante();
       await clicar(item);

@@ -60,39 +60,16 @@ export async function emCameraLenta(page: Page) {
 }
 
 /**
- * As esperas de `ms` só terminam quando a função devolvida é chamada. Entre dois passos do teste, a máquina
- * ocupada gasta mais que qualquer uma delas. Tem de vir antes de `entrar`.
- */
-export async function segurarEsperas(page: Page, ms: number): Promise<() => Promise<void>> {
-  await page.addInitScript((presa) => {
-    const { setTimeout: esperar, clearTimeout: cancelar } = globalThis;
-    const presas = new Map<unknown, () => void>();
-    const segurar = (fazer: () => void, quanto?: number, ...partes: unknown[]) => {
-      if (quanto !== presa) return esperar(fazer, quanto, ...partes);
-      const id = esperar(() => undefined);
-      presas.set(id, fazer);
-      return id;
-    };
-    globalThis.setTimeout = segurar as typeof setTimeout;
-    globalThis.clearTimeout = (id) => {
-      presas.delete(id);
-      cancelar(id);
-    };
-    globalThis.addEventListener(`terminar-${presa}`, () => {
-      const agora = [...presas.values()];
-      presas.clear();
-      for (const fazer of agora) fazer();
-    });
-  }, ms);
-  return () => page.evaluate((presa) => void globalThis.dispatchEvent(new Event(`terminar-${presa}`)), ms);
-}
-
-/**
  * Os avisos com o desfazer não somem sozinhos nesta página: a espera de 5 s deles não termina. É para os
- * testes de lugar e de alcance, que não dependem dela.
+ * testes de lugar e de alcance, que não dependem dela. Tem de vir antes de `entrar`.
  */
 export async function semPrazoNosAvisos(page: Page): Promise<void> {
-  await segurarEsperas(page, 5_000);
+  await page.addInitScript(() => {
+    const esperar = globalThis.setTimeout;
+    const semOsCinco = (fazer: TimerHandler, ms?: number, ...partes: unknown[]) =>
+      ms === 5_000 ? 0 : esperar(fazer, ms, ...partes);
+    globalThis.setTimeout = semOsCinco as typeof setTimeout;
+  });
 }
 
 /**
@@ -120,6 +97,11 @@ type Ponto = Pick<Caixa, "x" | "y">;
 export async function caixaDe(alvo: Locator): Promise<Caixa> {
   await alvo.hover({ trial: true });
   return (await alvo.boundingBox())!;
+}
+/** O meio do elemento, com ele já parado. */
+export async function meioDe(alvo: Locator): Promise<Ponto> {
+  const { x, y, width, height } = await caixaDe(alvo);
+  return { x: x + width / 2, y: y + height / 2 };
 }
 
 /**
@@ -151,18 +133,56 @@ export async function abrirMenuSobre(
   return { x: (de + ate) / 2, y: meio(alvo) };
 }
 
+export type Ponteiro = "touch" | "mouse" | "pen";
+
 /**
- * Clica neste ponto, esteja o que estiver nele, e espera a página receber o clique: o do toque chega depois
- * de o dedo sair.
+ * Um dedo, um mouse ou uma caneta, neste ponto, esteja o que estiver nele. `quando` é a hora que o evento diz
+ * ter: é por ela que a tela reconhece um duplo, e não pelo que a máquina demorou entre dois passos do teste.
  */
-export async function baterEm(page: Page, { x, y }: Ponto, { comODedo = false } = {}): Promise<void> {
-  const clique = await page.evaluateHandle(() => {
-    const espera = Promise.withResolvers<void>();
-    window.addEventListener("click", () => espera.resolve(), { capture: true, once: true });
-    return espera;
-  });
-  await (comODedo ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
-  await clique.evaluate(({ promise }) => promise);
+export async function usarPonteiro(page: Page, tipo: Ponteiro) {
+  const cdp = await page.context().newCDPSession(page);
+  const enviar = (fase: "Pressed" | "Moved" | "Released", { x, y }: Ponto, quando: number) => {
+    const timestamp = quando / 1_000;
+    if (tipo === "touch") {
+      const type = ({ Pressed: "touchStart", Moved: "touchMove", Released: "touchEnd" } as const)[fase];
+      return cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: fase === "Released" ? [] : [{ x, y }],
+        timestamp,
+      });
+    }
+    const buttons = fase === "Released" ? 0 : 1;
+    const comum = { x, y, button: "left", buttons, clickCount: 1, pointerType: tipo, timestamp } as const;
+    return cdp.send("Input.dispatchMouseEvent", { type: `mouse${fase}`, ...comum });
+  };
+
+  const pressionar = (ponto: Ponto, quando: number) => enviar("Pressed", ponto, quando);
+  /** Espera a página receber o clique, mesmo que a tela o recuse: o do toque chega depois de o dedo sair. */
+  async function soltar(ponto: Ponto, quando: number, ate: "click" | "pointerup" | "touchend" = "click") {
+    const chegada = await page.evaluateHandle((evento) => {
+      const espera = Promise.withResolvers<void>();
+      window.addEventListener(evento, () => espera.resolve(), { capture: true, once: true });
+      return espera;
+    }, ate);
+    await enviar("Released", ponto, quando);
+    await chegada.evaluate(({ promise }) => promise);
+  }
+  return {
+    pressionar,
+    soltar,
+    async clicar(ponto: Ponto, quando: number) {
+      await pressionar(ponto, quando);
+      await soltar(ponto, quando);
+    },
+    /** Pressiona em um ponto e vai até o outro, sem soltar. */
+    async arrastar(de: Ponto, ate: Ponto, quando: number) {
+      await pressionar(de, quando);
+      for (const parte of [0.25, 0.5, 0.75, 1]) {
+        const ponto = { x: de.x + (ate.x - de.x) * parte, y: de.y + (ate.y - de.y) * parte };
+        await enviar("Moved", ponto, quando);
+      }
+    },
+  };
 }
 
 /**

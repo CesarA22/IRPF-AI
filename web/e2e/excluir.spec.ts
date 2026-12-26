@@ -6,17 +6,18 @@ import {
   abreSemSessao,
   abrirConversa,
   abrirMenuSobre,
-  baterEm,
   caixaDe,
   criarLink,
   emCameraLenta,
   entrar,
+  meioDe,
   porOndePassa,
   quemDiz,
-  segurarEsperas,
   segurarRespostas,
   semPrazoNosAvisos,
+  usarPonteiro,
   violacoes,
+  type Ponteiro,
 } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
@@ -920,28 +921,102 @@ test.describe("no celular", () => {
     });
   });
 
-  test("a confirmação abre debaixo do dedo: o segundo toque de um duplo não a responde", async ({ page }) => {
-    const passarAPausa = await segurarEsperas(page, TOQUE_DUPLO_MS);
-    await entrar(page);
-    await page.getByRole("button", { name: "Abrir menu" }).tap();
-    const naLista = "Itens sem documento em CT-004";
-    // Onde fica o botão que confirma.
-    await page.getByRole("button", { name: `Opções de ${naLista}` }).tap();
-    await page.getByRole("menuitem", { name: "Excluir" }).tap();
-    const alvo = await caixaDe(confirmar(page));
-    await passarAPausa();
-    await voltar(page).tap();
-    await expect(dialogo(page)).toBeHidden();
+  test.describe("a confirmação abre debaixo do ponteiro, e só responde ao gesto que começa nela", () => {
+    const DE_BAIXO = "Itens sem documento em CT-004";
+    const opcoes = (page: Page) => page.getByRole("button", { name: `Opções de ${DE_BAIXO}` });
+    const excluirNoMenu = (page: Page) => page.getByRole("menuitem", { name: "Excluir" });
 
-    const ponto = await abrirMenuSobre(page, naLista, "Excluir", alvo);
-    await baterEm(page, ponto, { comODedo: true });
-    await expect(voltar(page)).toBeFocused();
-    await baterEm(page, ponto, { comODedo: true });
-    await expect(confirmar(page)).toHaveText("Excluir conversa");
-    await expect(voltar(page)).toBeFocused();
-    await passarAPausa();
-    await baterEm(page, ponto, { comODedo: true });
-    await expect(aviso(page, naLista)).toBeVisible();
+    /** O menu aberto, com "Excluir" em cima de onde vai ficar o botão que confirma. */
+    async function abrirNoLugar(page: Page, tipo: Ponteiro) {
+      let exclusoes = 0;
+      page.on("request", (pedido) => {
+        if (pedido.method() === "DELETE") exclusoes++;
+      });
+      await entrar(page);
+      await page.getByRole("button", { name: "Abrir menu" }).tap();
+      await opcoes(page).tap();
+      await excluirNoMenu(page).tap();
+      const alvo = await caixaDe(confirmar(page));
+      await page.keyboard.press("Escape");
+      await expect(dialogo(page)).toBeHidden();
+      const ponto = await abrirMenuSobre(page, DE_BAIXO, "Excluir", alvo);
+      const ponteiro = await usarPonteiro(page, tipo);
+      return {
+        ponto,
+        ponteiro,
+        /** Nada mudou na pergunta, e um gesto inteiro ainda a responde, uma vez. */
+        async conferir() {
+          await expect(confirmar(page)).toHaveText("Excluir conversa");
+          await expect(voltar(page)).toBeFocused();
+          expect(exclusoes).toBe(0);
+          await ponteiro.clicar(ponto, Date.now() + 2 * TOQUE_DUPLO_MS);
+          await expect(aviso(page, DE_BAIXO)).toBeVisible();
+          expect(exclusoes).toBe(1);
+        },
+      };
+    }
+
+    for (const [nome, tipo] of [
+      ["o dedo", "touch"],
+      ["o mouse", "mouse"],
+      ["a caneta", "pen"],
+    ] as const) {
+      test(`${nome} já estava no item quando o Enter a abriu`, async ({ page }) => {
+        const { ponto, ponteiro, conferir } = await abrirNoLugar(page, tipo);
+        await page.keyboard.press("End");
+        await ponteiro.pressionar(ponto, Date.now());
+        await page.keyboard.press("Enter");
+        await expect(voltar(page)).toBeFocused();
+        // Só o do toque é de quem está debaixo na saída. Nos outros não há clique: quem recebeu o começo sumiu.
+        await ponteiro.soltar(ponto, Date.now(), tipo === "touch" ? "click" : "pointerup");
+        await conferir();
+      });
+
+      test(`${nome} pressiona pela segunda vez de um duplo, e só solta depois do prazo`, async ({ page }) => {
+        const { ponto, ponteiro, conferir } = await abrirNoLugar(page, tipo);
+        const primeiro = Date.now();
+        await ponteiro.clicar(ponto, primeiro);
+        await expect(voltar(page)).toBeFocused();
+        await ponteiro.pressionar(ponto, primeiro + 330);
+        await page.waitForTimeout(TOQUE_DUPLO_MS);
+        await ponteiro.soltar(ponto, Date.now() + TOQUE_DUPLO_MS);
+        await conferir();
+      });
+    }
+
+    for (const [nome, tipo] of [
+      ["o mouse", "mouse"],
+      ["a caneta", "pen"],
+    ] as const)
+      test(`${nome} escolhe ao arrastar desde Opções e soltar, e clica de novo`, async ({ page }) => {
+        const { ponto, ponteiro, conferir } = await abrirNoLugar(page, tipo);
+        await page.keyboard.press("Escape");
+        const inicio = Date.now();
+        await ponteiro.arrastar(await meioDe(opcoes(page)), ponto, inicio);
+        await ponteiro.soltar(ponto, inicio, "pointerup");
+        await expect(voltar(page)).toBeFocused();
+        await ponteiro.clicar(ponto, inicio + 90);
+        await conferir();
+      });
+
+    test("o dedo que arrasta desde Opções rola a lista, e não escolhe nada", async ({ page }) => {
+      const { ponto, ponteiro } = await abrirNoLugar(page, "touch");
+      await page.keyboard.press("Escape");
+      const de = await meioDe(opcoes(page));
+      await ponteiro.arrastar(de, ponto, Date.now());
+      await expect.poll(async () => (await opcoes(page).boundingBox())!.y).toBeGreaterThan(de.y);
+      await ponteiro.soltar(ponto, Date.now(), "touchend");
+      await expect(dialogo(page)).toHaveCount(0);
+    });
+
+    test("escolhida pelo teclado, o toque seguinte já a responde", async ({ page }) => {
+      const { ponto, ponteiro } = await abrirNoLugar(page, "touch");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await expect(voltar(page)).toBeFocused();
+      await ponteiro.clicar(ponto, Date.now());
+      await expect(aviso(page, DE_BAIXO)).toBeVisible();
+    });
   });
 
   test("a confirmação abre sobre o menu, e o menu reaberto ainda oferece o desfazer", async ({ page }) => {
