@@ -15,7 +15,7 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import Depends, Request, Security
 from fastapi.security import APIKeyCookie, APIKeyHeader
@@ -23,6 +23,28 @@ from redis.asyncio import Redis
 
 from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.core.config import Settings
+
+# Os papéis das contas (ADR 0015): o admin faz o que o usuário faz e gerencia contas e
+# estatísticas.
+Papel = Literal["admin", "usuario"]
+
+# Política de senha (ADR 0015; decisão do Maestro no #251, NIST SP 800-63B-4 para login de fator
+# único): de 15 a 128 caracteres, espaço e todo Unicode imprimível aceitos, NFKC antes do hash,
+# sem regra de composição nem troca periódica. A senha temporária é do sistema: aleatória, de 20+
+# caracteres, de uso único, e expira em 72 h. O 422 da senha traz UM código por regra, sem ecoar
+# a senha.
+SENHA_MINIMA = 15
+SENHA_MAXIMA = 128
+TEMPORARIA_MINIMA = 20
+TEMPORARIA_VALIDADE_H = 72
+ErroDeSenha = Literal[
+    "senha_curta",
+    "senha_longa",
+    "senha_comum",
+    "senha_igual_usuario",
+    "senha_igual_temporaria",
+    "senha_igual_atual",
+]
 
 COOKIE_SESSAO = "irpf_sessao"
 CSRF_HEADER = "X-CSRF-Token"
@@ -137,6 +159,16 @@ RESPOSTAS_MUTACAO: dict[int | str, dict[str, Any]] = {
     **RESPOSTAS_SESSAO,
     403: {"model": ErrorResponse, "description": "X-CSRF-Token ausente ou inválido."},
 }
+REQUISICAO_INVALIDA: dict[int | str, dict[str, Any]] = {
+    422: {"model": ErrorResponse, "description": "validation_error: requisição inválida."}
+}
+RESPOSTAS_ADMIN: dict[int | str, dict[str, Any]] = {
+    **RESPOSTAS_SESSAO,
+    403: {
+        "model": ErrorResponse,
+        "description": "papel_insuficiente (só admin) ou, numa mutação, X-CSRF-Token inválido.",
+    },
+}
 
 
 def _conferir_csrf(enviado: str, sessao: Sessao) -> None:
@@ -166,3 +198,35 @@ async def exigir_sessao_com_csrf(
     """Para mutações: declara o X-CSRF-Token no OpenAPI e o confere."""
     _conferir_csrf(csrf or "", sessao)
     return sessao
+
+
+def id_da_conta(sessao: Sessao) -> str:
+    """O id opaco da conta da sessão. Com o usuário único de hoje, derivado do login em
+    minúsculas (a mesma conta, qualquer que seja a caixa do APP_USER); a #201 o troca pelo id
+    gravado da conta (o web não deve guardá-lo entre sessões)."""
+    return hashlib.sha256(f"conta:{sessao.usuario.lower()}".encode()).hexdigest()[:32]
+
+
+def papel_da_sessao(sessao: Sessao) -> Papel:
+    """O papel da conta da sessão. Com o usuário único de hoje, admin; a #201 guarda o papel na
+    sessão (ADR 0015)."""
+    del sessao
+    return "admin"
+
+
+def _conferir_admin(sessao: Sessao) -> Sessao:
+    if papel_da_sessao(sessao) != "admin":
+        raise ApiError(403, "papel_insuficiente", "Só o admin tem acesso a isto.")
+    return sessao
+
+
+async def exigir_admin(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Sessao:
+    """Só admin: 403 `papel_insuficiente` para o usuário (ADR 0015)."""
+    return _conferir_admin(sessao)
+
+
+async def exigir_admin_com_csrf(
+    sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
+) -> Sessao:
+    """Mutação do admin: o X-CSRF-Token (pela dependência de sempre) e o papel."""
+    return _conferir_admin(sessao)

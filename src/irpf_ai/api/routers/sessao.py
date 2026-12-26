@@ -1,4 +1,4 @@
-"""`/v1/sessao`: login, consulta e logout do usuário único da PoC (#59).
+"""`/v1/sessao`: login, consulta, logout e troca de senha (#59; contas no ADR 0015).
 
 O login devolve o token CSRF no corpo e grava o cookie `irpf_sessao` (httpOnly, Secure,
 SameSite=Lax). Toda mutação da API manda esse token no header `X-CSRF-Token`.
@@ -11,17 +11,22 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from irpf_ai.api.deps import get_app_settings
-from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.errors import NAO_IMPLEMENTADO, ApiError, ErrorResponse, nao_implementado
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
+    SENHA_MAXIMA,
+    SENHA_MINIMA,
+    Papel,
     Sessao,
     SessionStore,
     credenciais_validas,
     exigir_sessao,
     exigir_sessao_com_csrf,
     get_session_store,
+    id_da_conta,
+    papel_da_sessao,
 )
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
@@ -42,11 +47,67 @@ class LoginRequest(BaseModel):
 
 class SessaoResponse(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"usuario": "escritorio", "csrf_token": "c2VjcmV0..."}]}
+        json_schema_extra={
+            "examples": [
+                {
+                    "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                    "usuario": "escritorio",
+                    "nome": "Escritório",
+                    "papel": "admin",
+                    "troca_de_senha_obrigatoria": False,
+                    "csrf_token": "c2VjcmV0...",
+                }
+            ]
+        }
     )
 
-    usuario: str
+    id: str = Field(
+        description="O id da conta (o mesmo de /v1/admin/usuarios): a gestão de "
+        "usuários reconhece a linha da própria pessoa."
+    )
+    usuario: str = Field(description="O login canônico da conta, em minúsculas.")
+    nome: str = Field(description="O nome de exibição (a saudação do web).")
+    papel: Papel
+    troca_de_senha_obrigatoria: bool = Field(
+        description="Verdadeiro: a sessão só serve para ler e encerrar a sessão e trocar a senha; "
+        "o resto responde 403 `troca_de_senha_obrigatoria` (ADR 0015)."
+    )
     csrf_token: str = Field(description="Mandar no header X-CSRF-Token em toda mutação.")
+
+
+def _resposta(sessao: Sessao) -> SessaoResponse:
+    """Com o usuário único de hoje (ADR 0015): o `usuario` é o login canônico, em minúsculas, como
+    o OpenAPI publica; o nome de exibição é o login como configurado; o papel é admin. A
+    comparação das credenciais não muda (revisão do Lince no #251)."""
+    return SessaoResponse(
+        id=id_da_conta(sessao),
+        usuario=sessao.usuario.lower(),
+        nome=sessao.usuario,
+        papel=papel_da_sessao(sessao),
+        troca_de_senha_obrigatoria=False,
+        csrf_token=sessao.csrf_token,
+    )
+
+
+# O limite rígido da requisição (acima dele, 422 `validation_error`). A política (de
+# SENHA_MINIMA a SENHA_MAXIMA) é conferida pela api, com o código da regra, e publicada no schema.
+_LIMITE_DA_REQUISICAO = 1024
+
+
+class TrocaDeSenha(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    senha_atual: str = Field(min_length=1, max_length=_LIMITE_DA_REQUISICAO)
+    senha_nova: str = Field(
+        min_length=1,
+        max_length=_LIMITE_DA_REQUISICAO,
+        json_schema_extra={"minLength": SENHA_MINIMA, "maxLength": SENHA_MAXIMA},
+        description=f"De {SENHA_MINIMA} a {SENHA_MAXIMA} caracteres (code points, contados "
+        "DEPOIS do NFKC), com espaço e qualquer Unicode imprimível, sem regra de composição. A "
+        "que falha volta 422 com o código da regra: `senha_curta`, `senha_longa`, "
+        "`senha_comum` (lista local de senhas comuns ou vazadas), `senha_igual_usuario` (igual "
+        "ou contida no login ou no nome), `senha_igual_temporaria` ou `senha_igual_atual`.",
+    )
 
 
 def _ip(request: Request) -> str:
@@ -71,7 +132,12 @@ def _ip(request: Request) -> str:
     "/sessao",
     summary="Entrar (grava o cookie de sessão)",
     responses={
-        401: {"model": ErrorResponse, "description": "Usuário ou senha inválidos."},
+        401: {
+            "model": ErrorResponse,
+            "description": "credenciais_invalidas; ou senha_temporaria_expirada, só depois que "
+            "a temporária confere e está vencida (não revela quais contas existem): peça outra "
+            "ao admin. As duas contam no limite de tentativas do IP.",
+        },
         429: {
             "model": ErrorResponse,
             "description": "Muitas tentativas de login a partir deste IP.",
@@ -114,12 +180,49 @@ async def entrar(
         secure=True,
         samesite="lax",
     )
-    return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
+    return _resposta(sessao)
 
 
 @router.get("/sessao", summary="Sessão atual", responses=RESPOSTAS_SESSAO)
 async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> SessaoResponse:
-    return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
+    return _resposta(sessao)
+
+
+@router.post(
+    "/sessao/senha",
+    summary="Trocar a própria senha (grava uma sessão nova)",
+    responses={
+        **RESPOSTAS_SESSAO,
+        403: {
+            "model": ErrorResponse,
+            "description": "senha_atual_incorreta ou X-CSRF-Token ausente ou inválido.",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "senha_curta, senha_longa, senha_comum, senha_igual_usuario, "
+            "senha_igual_temporaria, senha_igual_atual ou validation_error (requisição "
+            "inválida). A senha nunca volta na resposta.",
+        },
+        429: {
+            "model": ErrorResponse,
+            "description": "muitas_tentativas: o mesmo limite por IP do login.",
+            "headers": {
+                "Retry-After": {
+                    "description": "Segundos até liberar.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        },
+        **NAO_IMPLEMENTADO,
+    },
+)
+async def trocar_senha(
+    body: TrocaDeSenha, _sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)]
+) -> SessaoResponse:
+    """Também na troca obrigatória. Todas as sessões da conta, inclusive esta, deixam de valer:
+    a resposta grava o cookie novo e traz o CSRF novo (ADR 0015)."""
+    del body
+    raise nao_implementado(201)
 
 
 @router.delete(

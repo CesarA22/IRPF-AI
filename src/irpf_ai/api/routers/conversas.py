@@ -1,4 +1,5 @@
-"""`/v1/conversas`: listar, obter, renomear, arquivar, excluir e restaurar (#59).
+"""`/v1/conversas`: listar, obter, renomear, arquivar, excluir e restaurar (#59); fixar e exportar
+são CONTRATO do ADR 0015 (#203) e respondem 501 até a implementação entrar.
 
 Tudo exige sessão; as mutações, também o X-CSRF-Token. Contrato combinado com o Vitral:
 `atualizada_em` só muda com turno novo; datas em ISO 8601 UTC; erros com código estável
@@ -9,16 +10,18 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.config import JsonDict
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from irpf_ai.agents.contract import Citation, ClaimOut, Tabela, VerificationStep
 from irpf_ai.api.deps import get_app_settings, get_db
-from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.errors import NAO_IMPLEMENTADO, ApiError, ErrorResponse, nao_implementado
 from irpf_ai.api.perfil_publico import passo_publico
 from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.api.session import (
+    REQUISICAO_INVALIDA,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
     exigir_sessao,
@@ -52,6 +55,9 @@ class ConversaResumo(BaseModel):
     titulo_origem: TituloOrigem
     arquivada: bool
     compartilhada: bool
+    fixada: bool = Field(
+        description="Fixada no topo da lista (ADR 0015). Sempre falso até a #203 entrar."
+    )
     criada_em: datetime
     atualizada_em: datetime = Field(description="Só muda com turno novo.")
 
@@ -72,6 +78,7 @@ _ITEM_EXEMPLO: JsonDict = {
     "titulo_origem": "automatico",
     "arquivada": False,
     "compartilhada": False,
+    "fixada": False,
     "criada_em": "2026-12-22T13:05:00Z",
     "atualizada_em": "2026-12-22T13:07:12Z",
 }
@@ -165,17 +172,67 @@ class AtualizarConversa(BaseModel):
     )
 
     titulo: str | None = Field(default=None, min_length=1, max_length=120)
-    arquivada: bool | None = None
+    arquivada: bool | None = Field(default=None, description="Arquivar desfixa (ADR 0015).")
+    fixada: bool | None = Field(
+        default=None,
+        description="Fixar no topo (ADR 0015). Vale o estado FINAL do pedido: "
+        '`{"arquivada": false, "fixada": true}` desarquiva e fixa (o "Desfazer" de arquivar uma '
+        'fixada); `{"arquivada": true, "fixada": true}` dá 409 `conversa_arquivada`. No máximo '
+        "20 por dono (409 `limite_de_fixadas`). 501 até a #203 entrar.",
+    )
 
     @model_validator(mode="after")
     def _algo_para_mudar(self) -> "AtualizarConversa":
-        if self.titulo is None and self.arquivada is None:
-            msg = "informe titulo e/ou arquivada"
+        if self.titulo is None and self.arquivada is None and self.fixada is None:
+            msg = "informe titulo, arquivada e/ou fixada"
             raise ValueError(msg)
         if self.titulo is not None and (not self.titulo.strip() or "\x00" in self.titulo):
             msg = "titulo inválido"
             raise ValueError(msg)
         return self
+
+
+class CitacaoExportada(BaseModel):
+    ref: str
+    label: str
+    texto: str | None
+    status: Literal["aprovado", "proposto"] | None
+
+
+class AfirmacaoExportada(BaseModel):
+    texto: str
+    citacoes: list[str] = Field(description="As refs que sustentam a frase.")
+
+
+class MensagemExportada(BaseModel):
+    papel: Literal["user", "assistant"]
+    conteudo: str
+    criada_em: datetime
+    estado: Literal["pendente", "respondida", "erro", "interrompida"] | None = Field(
+        description="Só na pergunta (null na resposta): a pergunta que ficou sem resposta diz "
+        "por quê."
+    )
+    abstencao: str | None = Field(
+        description="Só na resposta (null na pergunta): o motivo da abstenção, se houve."
+    )
+    afirmacoes: list[AfirmacaoExportada] | None = Field(
+        description="Só na resposta (null na pergunta): cada frase com as suas fontes."
+    )
+    citacoes: list[CitacaoExportada]
+
+
+class ConversaExportada(BaseModel):
+    """O arquivo JSON da exportação (ADR 0015): o mesmo conteúdo da leitura da conversa, com o
+    CPF pseudonimizado como foi gravado. O TXT traz o mesmo, para ser lido por gente: datas no
+    horário de Brasília, sem a marcação do markdown (`**`, `|---|`), o estado da pergunta e a
+    abstenção por extenso, e as fontes numeradas, cada frase com o número das suas."""
+
+    versao: Literal["exportacao-1"]
+    id: str
+    titulo: str
+    criada_em: datetime
+    exportada_em: datetime
+    mensagens: list[MensagemExportada]
 
 
 class Exclusao(BaseModel):
@@ -198,6 +255,7 @@ def _resumo(linha: repo.ConversaLinha) -> dict[str, Any]:
         "titulo_origem": linha.titulo_origem,
         "arquivada": linha.arquivada,
         "compartilhada": linha.compartilhada,
+        "fixada": False,  # a coluna entra com a #203
         "criada_em": linha.criada_em,
         "atualizada_em": linha.atualizada_em,
     }
@@ -231,7 +289,14 @@ def _limpo(texto: str, settings: Settings) -> str:
     return pseudonimizar_texto(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
 
 
-@router.get("/conversas", summary="Listar conversas")
+@router.get(
+    "/conversas",
+    summary="Listar conversas",
+    description="Com a #203 (ADR 0015): as fixadas primeiro, em ordem alfabética do título (sem "
+    "acento e sem caixa, desempate pelo id), todas na primeira página e FORA do `limite`; "
+    "as páginas seguintes têm só as não fixadas, por `atualizada_em`, pelo cursor. Com `q`, "
+    "as fixadas que casam também vêm na frente, na mesma ordem.",
+)
 async def listar(
     db: Annotated[AsyncEngine, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
@@ -275,9 +340,15 @@ async def obter(
 
 @router.patch(
     "/conversas/{conversa_id}",
-    summary="Renomear e/ou arquivar",
+    summary="Renomear, arquivar e/ou fixar",
     dependencies=[Depends(exigir_sessao_com_csrf)],
-    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+    responses={
+        **RESPOSTAS_MUTACAO,
+        **NAO_ENCONTRADA,
+        409: {"model": ErrorResponse, "description": "limite_de_fixadas ou conversa_arquivada."},
+        **REQUISICAO_INVALIDA,
+        **NAO_IMPLEMENTADO,
+    },
 )
 async def atualizar(
     conversa_id: ConversaId,
@@ -285,11 +356,38 @@ async def atualizar(
     db: Annotated[AsyncEngine, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> ConversaResumo:
+    if body.fixada is not None:
+        raise nao_implementado(203)
     titulo = _limpo(body.titulo, settings) if body.titulo is not None else None
     linha = await repo.atualizar(db, conversa_id, titulo=titulo, arquivada=body.arquivada)
     if linha is None:
         raise _nao_encontrada()
     return ConversaResumo(**_resumo(linha))
+
+
+@router.get(
+    "/conversas/{conversa_id}/exportacao",
+    summary="Exportar a conversa em TXT ou JSON (arquivo para baixar)",
+    response_class=Response,
+    responses={
+        200: {
+            "model": ConversaExportada,
+            "description": "O arquivo, com `Content-Disposition: attachment` e o nome "
+            "`conversa-<id>.txt` ou `conversa-<id>.json`.",
+            "content": {"text/plain": {"schema": {"type": "string"}}},
+        },
+        **NAO_ENCONTRADA,
+        **REQUISICAO_INVALIDA,
+        **NAO_IMPLEMENTADO,
+    },
+)
+async def exportar(
+    conversa_id: ConversaId,
+    formato: Annotated[Literal["txt", "json"], Query(description="txt ou json.")],
+) -> Response:
+    """Só a conversa do próprio dono; a de outro dono responde 404 (ADR 0015)."""
+    del conversa_id, formato
+    raise nao_implementado(203)
 
 
 @router.delete(
@@ -316,6 +414,8 @@ async def excluir(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(ge
 async def restaurar(
     conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> ConversaResumo:
+    """Com a #203 (ADR 0015): a conversa fixada volta fixada, ou sem fixar se o dono já tem 20
+    fixadas; restaurar nunca falha por isso."""
     linha = await repo.restaurar(db, conversa_id)
     if linha is None:
         raise _nao_encontrada()
