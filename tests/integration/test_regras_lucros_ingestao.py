@@ -13,8 +13,9 @@ from decimal import Decimal
 
 import pytest
 
+from irpf_ai.checks.verificador.contrato import Regra
 from irpf_ai.checks.verificador.motor import Relatorio, rodar
-from irpf_ai.checks.verificador.regras.v14 import MOTIVO_SEM_DISCRIMINACAO, V14
+from irpf_ai.checks.verificador.regras.v14 import INFORME, MOTIVO_SEM_DISCRIMINACAO, V14
 from irpf_ai.checks.verificador.regras.v15 import MOTIVO_DUVIDA, V15
 from irpf_ai.core.config import Settings
 from irpf_ai.graph.client import GraphClient
@@ -65,6 +66,17 @@ def _sem_no_de_empresa(settings: Settings, dossie: str) -> int:  # noqa: F811
     return int(r["cnpjs"])
 
 
+def _pelo_motor(settings: Settings, dossie: str, regra: Regra) -> Relatorio:  # noqa: F811
+    async def avaliar() -> Relatorio:
+        graph = GraphClient.from_settings(settings)
+        try:
+            return await rodar(graph, dossie, regras={regra.codigo: regra})
+        finally:
+            await graph.close()
+
+    return asyncio.run(avaliar())
+
+
 @pytest.mark.parametrize(("cnpj", "situacao"), [(OUTRA, "sinalizado"), (FONTE, "inconclusivo")])
 def test_v15_dois_informes_iguais_so_sao_segunda_via_na_mesma_empresa(
     settings: Settings, dossie_2026: str, cnpj: str, situacao: str  # noqa: F811
@@ -108,14 +120,7 @@ def test_v15_renda_declarada_sem_cnpj_pode_repetir_os_informes(
             {"d": dossie_2026, "valores": list(valores), "cnpj": FONTE if de_a else None},
         )
 
-    async def pelo_motor() -> Relatorio:
-        graph = GraphClient.from_settings(settings)
-        try:
-            return await rodar(graph, dossie_2026, regras={"V15": V15()})
-        finally:
-            await graph.close()
-
-    r = asyncio.run(pelo_motor())
+    r = _pelo_motor(settings, dossie_2026, V15())
 
     ([x], outro) = (r.apontamentos, r.inconclusivos) if de_a else (r.inconclusivos, r.apontamentos)
     assert outro == ()
@@ -144,3 +149,55 @@ def test_v14_soma_os_lucros_da_mesma_empresa_pelo_cnpj_do_extrator(
         {("inconclusivo", MOTIVO_SEM_DISCRIMINACAO)} if aponta else set()
     )
     assert len(achados) == (2 if aponta else 0)
+
+
+def test_v14_a_retencao_que_so_um_informe_proposto_mostra_sai_sinalizada(
+    settings: Settings, dossie_2026: str  # noqa: F811
+) -> None:  # fmt: skip
+    """Revisão do Coruja no #261, pelo motor: os mesmos R$ 60 mil na declaração, sem documento, e
+    num informe. Proposto é só o vínculo da V14 com o informe, ou só o tipo dele."""
+    declarado, informe = (f"FatoFiscal:{dossie_2026}/fato/{x}" for x in ("declarado", "informe"))
+    documento = f"Documento:{'d' * 64}"
+
+    def avaliar(retencoes: tuple[int, int], vinculo: str, tipo: str) -> Relatorio:
+        with _driver(settings) as d:
+            d.execute_query(
+                "MATCH (:Verificacao {codigo: 'V14'})-[c:CONFRONTA]->(td:TipoDocumento {codigo: $t}) "
+                "SET c.status = $vinculo, td.status = $tipo "
+                "WITH td MATCH (p:PessoaFisica)-[:TITULAR_DE]->(d:Dossie {id: $d}) "
+                "MERGE (doc:Documento:Contribuinte {hash: $hash}) SET doc.tipo_codigo = $t "
+                "MERGE (doc)-[:INTEGRA]->(d) WITH d, p, doc UNWIND range(0, 1) AS i "
+                "MERGE (f:FatoFiscal:Contribuinte {id: $d + '/fato/' + ['declarado', 'informe'][i]}) "
+                "SET f.natureza = 'lucros_dividendos', f.valor = 60000.0, f.imposto = $retencoes[i], "
+                "f.data_pagamento = date('2026-04-15'), f.contraparte_cnpj = $cnpj "
+                "MERGE (d)-[:CONTEM]->(f) MERGE (f)-[:BENEFICIARIO]->(p) "
+                "FOREACH (_ IN CASE i WHEN 1 THEN [1] ELSE [] END | MERGE (f)-[:EXTRAIDO_DE]->(doc))",
+                {"t": INFORME, "vinculo": vinculo, "tipo": tipo, "d": dossie_2026, "cnpj": FONTE,
+                 "hash": "d" * 64, "retencoes": [float(r) for r in retencoes]},
+            )  # fmt: skip
+        return _pelo_motor(settings, dossie_2026, V14())
+
+    try:
+        for proposto in (("proposto", "aprovado"), ("aprovado", "proposto")):
+            # só o informe mostra os R$ 2 mil: a divergência depende dele
+            r = avaliar((0, 2000), *proposto)
+            assert (r.apontamentos, r.inconclusivos) == ((), ())
+            [s] = r.sinalizados
+            assert (s.achado.alvo, s.achado.situacao) == (informe, "divergente")
+            assert [m for m in s.motivos if f"TipoDocumento:{INFORME} proposto" in m]
+            # controle: o informe repete a retenção declarada, e o achado se sustenta sem ele
+            r = avaliar((2000, 2000), *proposto)
+            assert (r.sinalizados, r.inconclusivos) == ((), ())
+            [a] = r.apontamentos
+            assert (a.achado.alvo, a.achado.valores[0].ref_documento) == (declarado, declarado)
+            assert a.achado.documentos == (documento,)
+        # com tudo aprovado, a referência é a da leitura que mostra os R$ 2 mil, nos dois sentidos
+        for retencoes, fonte in (((2000, 1000), declarado), ((1000, 2000), documento)):
+            [a] = avaliar(retencoes, "aprovado", "aprovado").apontamentos
+            (v,) = a.achado.valores
+            assert (v.no_documento, v.ref_documento) == (Decimal("2000"), fonte)
+        # sem o vínculo, resta a pendência da declaração
+        [a] = avaliar((0, 2000), "rejeitado", "aprovado").apontamentos
+        assert (a.achado.alvo, a.achado.situacao) == (declarado, "pendente")
+    finally:
+        avaliar((0, 0), "aprovado", "aprovado")  # o Grafo 1 do módulo volta ao que era

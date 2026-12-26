@@ -136,6 +136,10 @@ async def test_ata_da_mesma_empresa_atende_e_a_de_outra_nao() -> None:
     assert await _v14([da_ata], atas=[_ata(2, BETA)]) == []
     (b,) = await _v14([da_ata], atas=[_ata(2, OMEGA)])
     assert b.situacao == "pendente"
+    # a retenção é a do informe, e não a da ata, seja qual for a ordem dos documentos
+    retido = _lucro("l", "180000.00", imposto="5000.00", documentos=[(1, ATA), (2, INFORME)])
+    (c,) = await _v14([retido], atas=[_ata(1, OMEGA)])
+    assert c.valores[0].ref_documento == f"Documento:{_h(2)}"
 
 
 async def test_ata_que_nao_identifica_a_empresa_nao_decide() -> None:
@@ -281,16 +285,18 @@ async def test_o_achado_do_pagamento_repetido_cita_os_dois_documentos() -> None:
 
 
 @pytest.mark.parametrize(
-    "outro",
+    ("documentos", "outro"),
     [
-        {"data": "2026-04-16"},
-        {"valor": "30000.01"},
-        {"documentos": [(1, INFORME)]},  # duas linhas do mesmo documento são dois pagamentos
+        ([(1, INFORME)], {"data": "2026-04-16"}),
+        ([(1, INFORME)], {"valor": "30000.01"}),
+        # duas linhas do mesmo documento, ou da declaração, são dois pagamentos
+        ([(1, INFORME)], {"documentos": [(1, INFORME)]}),
+        ((), {"documentos": ()}),
     ],
 )
-async def test_outro_pagamento_continua_somando(outro: dict[str, Any]) -> None:
+async def test_outro_pagamento_continua_somando(documentos: Any, outro: dict[str, Any]) -> None:
     b = _lucro("b", **{"valor": "30000.00", "documentos": [(2, INFORME)], **outro})
-    achados = await _v14([_lucro("a", "30000.00"), b])
+    achados = await _v14([_lucro("a", "30000.00", documentos=documentos), b])
     assert [(x.alvo, x.situacao) for x in achados] == [
         ("FatoFiscal:D/fato/a", "pendente"),
         ("FatoFiscal:D/fato/b", "pendente"),
@@ -409,14 +415,75 @@ async def test_a_retencao_vale_de_qualquer_documento_do_pagamento() -> None:
     assert v.ref_documento == f"Documento:{_h(2)}"  # o que mostra a retenção
 
 
-async def test_a_repeticao_em_documento_de_tipo_proposto_nao_enfraquece_o_achado() -> None:
-    tipos = [*TIPOS, {"tipo": "TD-PROPOSTO", "status": ["proposto", "aprovado"]}]
-    repetido = _lucro("m", "60000.00", documentos=[(2, "TD-PROPOSTO")])
-    for documentos in ([(1, INFORME)], ()):  # do informe, ou da declaração
-        for chave in "az":  # antes ou depois do repetido
-            fatos = [_lucro(chave, "60000.00", documentos=documentos), repetido]
-            (a,) = await _v14(fatos, tipos=tipos)
-            assert (a.situacao, a.status_grafo1) == ("pendente", ("aprovado",))
-            assert f"Documento:{_h(2)}" in a.documentos
-    (b,) = await _v14([repetido], tipos=tipos)
-    assert b.status_grafo1 == ("aprovado", "proposto")
+@pytest.mark.parametrize(
+    ("declarada", "no_informe", "do_informe"),
+    [
+        ("2000.00", "1000.00", False),
+        ("2000.00", None, False),
+        ("1000.00", "2000.00", True),
+        (None, "2000.00", True),
+        ("2000.00", "2000.00", True),  # nos dois: o documento, que o consultor pode abrir
+    ],
+)
+async def test_a_referencia_da_retencao_e_a_leitura_de_onde_ela_saiu(
+    declarada: str | None, no_informe: str | None, do_informe: bool
+) -> None:
+    # revisão do Coruja (#261, item 2): a declaração, sem documento, e o informe
+    for chave in "az":  # antes ou depois do informe
+        fatos = [_lucro(chave, "60000.00", imposto=declarada, documentos=()),
+                 _lucro("m", "60000.00", imposto=no_informe)]  # fmt: skip
+        for ordem in (fatos, fatos[::-1]):
+            (a,) = await _v14(ordem)
+            (v,) = a.valores
+            assert (a.situacao, a.status_grafo1) == ("divergente", ("aprovado",))
+            assert a.alvo == f"FatoFiscal:D/fato/{'m' if do_informe else chave}"
+            assert v.no_documento == Decimal("2000.00")
+            assert v.ref_documento == (f"Documento:{_h(1)}" if do_informe else a.alvo)
+            assert a.documentos == (f"Documento:{_h(1)}",)  # citado nos dois casos
+
+
+@pytest.mark.parametrize("status", [["proposto", "aprovado"], ["aprovado", "proposto"]])
+@pytest.mark.parametrize("documentos", [(), [(1, INFORME)]])
+async def test_so_a_retencao_que_depende_de_um_proposto_enfraquece_o_achado(
+    documentos: Any, status: list[str]
+) -> None:
+    """Revisão do Coruja (#261, item 1). O pagamento está na declaração (ou num informe aprovado) e
+    num documento em que só o vínculo, ou só o tipo, é proposto."""
+    tipos = [*TIPOS, {"tipo": "TD-PROPOSTO", "status": status}]
+
+    async def achado(retencao: str | None, no_proposto: str | None, chave: str) -> Any:
+        fatos = [_lucro(chave, "60000.00", imposto=retencao, documentos=documentos),
+                 _lucro("m", "60000.00", imposto=no_proposto,
+                        documentos=[(2, "TD-PROPOSTO")])]  # fmt: skip
+        (a,), (b,) = await _v14(fatos, tipos=tipos), await _v14(fatos[::-1], tipos=tipos)
+        assert a == b
+        assert f"Documento:{_h(2)}" in a.documentos  # sempre citado
+        return a
+
+    for chave in "az":  # antes ou depois do proposto
+        for menor in (None, "1000.00"):  # só o proposto mostra os R$ 2 mil retidos
+            a = await achado(menor, "2000.00", chave)
+            assert (a.situacao, a.status_grafo1) == ("divergente", ("aprovado", "proposto"))
+            assert "TipoDocumento:TD-PROPOSTO" in a.refs
+            (v,) = a.valores
+            assert (v.no_documento, v.ref_documento) == (
+                Decimal("2000.00"), f"Documento:{_h(2)}"
+            )  # fmt: skip
+        # controles: o proposto repete a retenção, ou mostra menos
+        for retencao, no_proposto in ((None, None), ("2000.00", "2000.00"), ("2000.00", "1000.00")):
+            a = await achado(retencao, no_proposto, chave)
+            assert a.status_grafo1 == ("aprovado",)
+            assert "TipoDocumento:TD-PROPOSTO" not in a.refs
+            assert a.alvo == f"FatoFiscal:D/fato/{chave}"
+            fonte = f"Documento:{_h(1)}" if documentos else a.alvo
+            assert [x.ref_documento for x in a.valores] == ([fonte] if retencao else [])
+    # um fato lido também de um documento aprovado se sustenta nele
+    dos_dois = _lucro("m", "60000.00", imposto="2000.00",
+                      documentos=[(1, INFORME), (2, "TD-PROPOSTO")])  # fmt: skip
+    (b,) = await _v14([dos_dois], tipos=tipos)
+    assert (b.situacao, b.status_grafo1) == ("divergente", ("aprovado",))
+    # sozinho, o proposto sustenta o pagamento dele e a soma do mês
+    so_proposto = _lucro("m", "30000.00", documentos=[(2, "TD-PROPOSTO")])
+    achados = await _v14([_lucro("a", "30000.00", "2026-04-28", documentos=documentos), so_proposto],
+                         tipos=tipos)  # fmt: skip
+    assert [x.status_grafo1 for x in achados] == [("aprovado", "proposto")] * 2
