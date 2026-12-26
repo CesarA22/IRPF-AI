@@ -92,7 +92,7 @@ async def test_a_limpeza_apaga_so_o_que_foi_pedido_e_vale_na_pergunta_seguinte(
     # O modelo lê dois textos em cada pergunta, e o juiz, só o primeiro. O segundo de P1 é o de P2.
     perguntas = [("P1", P1, [um, dois]), ("P2", P2, [dois, tres])]
     nomes = [
-        "irpf:resposta:v1:x",
+        "irpf:explicacao:v1:x",
         "chat:conv:x",
         f"irpf:llm:v1:{'0' * 64}",
         "irpf:llm:v1:escolha2:x",

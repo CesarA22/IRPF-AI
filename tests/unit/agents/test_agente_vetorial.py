@@ -12,7 +12,7 @@ from neo4j.exceptions import ClientError
 
 from irpf_ai.agents.answer import agent
 from irpf_ai.agents.answer.agent import AgenteRespostas
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, StatusEvent
 from irpf_ai.agents.interno import OMITIDO, sem_texto_interno
@@ -222,7 +222,9 @@ async def test_proposto_sai_sinalizado_e_nao_conta_na_confianca(settings: Settin
 
 async def test_so_proposto_abstem_e_mostra_o_texto_sinalizado(settings: Settings) -> None:
     redis = RedisFalso()
-    ag = montar(settings, GrafoVetorial([interno()]), fake(), cache=CacheRespostas(redis, ttl_s=60))
+    ag = montar(
+        settings, GrafoVetorial([interno()]), fake(), cache=CacheExplicacao(redis, ttl_s=60)
+    )
     r = resultado(await rodar(ag, requisicao(ABERTA)))
     await ag.aguardar_segundo_plano()
 
@@ -620,9 +622,12 @@ class RedisContado(RedisFalso):
 async def test_a_resposta_da_rota_nao_e_guardada_nem_lida_do_cache(settings: Settings) -> None:
     """O escritório decide no próprio grafo, sem carga nova: a resposta de antes não pode voltar."""
     agora = [0.0]
-    grafo, gateway, redis = GrafoVetorial([no()]), fake(), RedisContado()
+    sem_prosa = {"afirmacoes": [], "abstencao": "os fatos não bastam"}
+    gateway = Gateway({SELECAO: selecao("A"), JUIZ: aprova_tudo, "agente.explicacao": sem_prosa},
+                      embedding_dimensions=8)  # fmt: skip
+    grafo, redis = GrafoVetorial([no()]), RedisContado()
     ag = montar(settings, grafo, gateway, relogio=lambda: agora[0],
-                cache=CacheRespostas(redis, ttl_s=600))  # fmt: skip
+                cache=CacheExplicacao(redis, ttl_s=600))  # fmt: skip
 
     async def perguntar_em(t: float, *nos: dict[str, Any]) -> AnswerResult:
         agora[0], grafo.nos = t, list(nos)
@@ -637,7 +642,7 @@ async def test_a_resposta_da_rota_nao_e_guardada_nem_lida_do_cache(settings: Set
     assert [r.abstained for r in saidas] == [True, False, True, False]
     assert len(gateway.calls_for(SELECAO)) == 2
     assert redis.pedidos == []
-    # O mesmo agente continua guardando a resposta das ferramentas.
+    # O mesmo agente guarda a explicação das ferramentas.
     for t in (200.0, 201.0):
         agora[0] = t
         ultima = resultado(
@@ -648,14 +653,14 @@ async def test_a_resposta_da_rota_nao_e_guardada_nem_lida_do_cache(settings: Set
 
 
 async def test_o_sinal_da_pergunta_chega_ao_modelo(settings: Settings) -> None:
-    """Para a chave das ferramentas, "-100" e "+100" são a mesma pergunta."""
+    """Para a chave da explicação, "-100" e "+100" são a mesma pergunta."""
 
     def so_a_perda(call: FakeCall) -> Mapping[str, Any]:
         perda = "saldo de -100 reais" in str(call.variables["pergunta"])
         return selecao("A") if perda else selecao(situacao="outro_assunto")
 
     ag = montar(settings, GrafoVetorial([no()]), fake(so_a_perda),
-                cache=CacheRespostas(RedisFalso(), ttl_s=600))  # fmt: skip
+                cache=CacheExplicacao(RedisFalso(), ttl_s=600))  # fmt: skip
     for sinal, responde in (("-", True), ("+", False), ("-", True)):
         pergunta = f"Como declaro um saldo de {sinal}100 reais?"
         r = resultado(await rodar(ag, requisicao(pergunta)))

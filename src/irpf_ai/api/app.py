@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from irpf_ai import __version__
 from irpf_ai.agents.answer.agent import AgenteRespostas
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.agents.titulo import TituladorAgente
@@ -86,7 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.answer_agent == "stub":
             agente = StubAnswerAgent()
         else:
-            cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
+            cache = CacheExplicacao(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
             agente = agente_real = AgenteRespostas(
                 graph, settings, cache=cache, gateway=gateway, disjuntor=disjuntor
             )

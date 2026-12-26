@@ -73,7 +73,9 @@ def verificacao(result: AnswerResult) -> str:
     if result.abstained:
         linhas.append(f"**Motivo:** {escapar(MOTIVOS.get(result.abstention_reason or '', ''))}")
     if result.cache.hit:
-        linhas.append(f"**Cache:** acerto (origem {escapar(result.cache.origin_request_id)})")
+        linhas.append(
+            f"**Cache:** explicação da requisição {escapar(result.cache.origin_request_id)}"
+        )
     linhas.append("")
     linhas.append("**Trilha de verificação**")
     for passo in result.verification:

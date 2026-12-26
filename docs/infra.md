@@ -164,7 +164,7 @@ railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_esco
 - `--pergunta` e `--trecho` juntos apagam só as leituras dessa pergunta que leram esse texto.
 - O comando diz quantas leituras apagou. Uma pergunta costuma ter de duas a quatro: a seleção
   e a conferência, nos textos aprovados e nos propostos.
-- O resto do Redis não muda: respostas em cache, memória das conversas, vetores e as outras
+- O resto do Redis não muda: explicações guardadas, memória das conversas, vetores e as outras
   chamadas ao modelo.
 - Apagar não garante outra escolha: o modelo lê de novo e costuma escolher igual. Se a errada
   voltar, corrija o status do texto no grafo ou o prompt.

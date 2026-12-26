@@ -270,8 +270,10 @@ class UsageSummary(_Model):
 
 
 class CacheInfo(_Model):
+    """Só a explicação gerada é reaproveitada (#277): os fatos são sempre desta requisição."""
+
     hit: bool = False
-    origin_request_id: NonEmpty | None = None  # requisição de origem da resposta em cache
+    origin_request_id: NonEmpty | None = None  # requisição que gerou a explicação
 
     @model_validator(mode="after")
     def _origem(self) -> Self:

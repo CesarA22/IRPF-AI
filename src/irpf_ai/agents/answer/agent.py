@@ -1,10 +1,11 @@
 """Agente de respostas (ADR 0002): roteador por regras, ferramentas determinísticas e, para a
 pergunta aberta que nenhuma regra reconhece, a rota vetorial.
 
-Pipeline curto e previsível: PII na entrada → regras → cache → ferramenta ou busca → resolvedor
-de refs → camada 1 determinística → eventos. Os fatos saem prontos do código (`origem = codigo`):
-da consulta, na ferramenta; do texto literal da fonte, na rota vetorial. O LLM só explica os
-fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se com motivo tipado.
+Pipeline curto e previsível: PII na entrada → regras → ferramenta ou busca → resolvedor de refs →
+camada 1 determinística → explicação, do cache ou gerada → eventos. Os fatos saem prontos do
+código (`origem = codigo`): da consulta, na ferramenta; do texto literal da fonte, na rota
+vetorial. O LLM só explica os fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se
+com motivo tipado.
 """
 
 import asyncio
@@ -18,13 +19,14 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from dataclasses import replace
 from typing import Any, get_args
 
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, JsonValue, SecretStr
 
-from irpf_ai.agents.answer import cache as cache_respostas
-from irpf_ai.agents.answer.cache import CacheRespostas, EntradaCache
+from irpf_ai.agents.answer import cache as cache_explicacao
+from irpf_ai.agents.answer.cache import LEITURA_S, CacheExplicacao, ExplicacaoGuardada
 from irpf_ai.agents.answer.context import (
     Consulta,
     Consultas,
@@ -89,8 +91,8 @@ from irpf_ai.pipelines.embeddings import TextoComCpfError
 log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
-# do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.10"
+# do cache, então um deploy nunca serve explicação escrita por código anterior.
+AGENT_VERSION = "respostas-0.11"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -156,7 +158,7 @@ class AgenteRespostas:
         grafo: GraphReader,
         settings: Settings,
         *,
-        cache: CacheRespostas | None = None,
+        cache: CacheExplicacao | None = None,
         ferramentas: Mapping[str, Ferramenta[Any]] = FERRAMENTAS,
         relogio: Callable[[], float] = time.monotonic,
         gateway: LLMGateway | None = None,
@@ -180,8 +182,8 @@ class AgenteRespostas:
         rota: list[Route] = []
         usos: list[Usage] = []
         versao_carga: str | None = None
-        chave: str | None = None
-        explicacao_omitida = False
+        cache = CacheInfo()
+        nova: tuple[str, ExplicacaoGuardada] | None = None  # a explicação a guardar, com a chave
 
         def marcar(etapa: str, desde: float) -> float:
             agora = self._relogio()
@@ -218,28 +220,6 @@ class AgenteRespostas:
                 filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
-            # A resposta da rota vetorial não é guardada: o escritório aprova e rejeita texto no
-            # próprio grafo, sem carga nova, e a chave das ferramentas ignora o sinal ("-100").
-            chave = None if decisao is None else self._chave(request.question, versao_carga)
-            if chave is not None and self._cache is not None:
-                entrada = await self._com_prazo(self._cache.ler(chave), request.deadline)
-                t = marcar("cache", t)
-                # O limiar vale na hora de servir, não só na de gravar: se subiu, recalcula.
-                if (
-                    entrada is not None
-                    # Segunda barreira: só serve o que ESTE código e ESTE build gravaram.
-                    and entrada.result.agent_version == AGENT_VERSION
-                    and entrada.build == self._settings.git_commit
-                    and not entrada.result.abstained
-                    and entrada.result.confidence >= self._settings.agent_confidence_threshold
-                    # Só com os fatos por falta do LLM, e ele já voltou: recalcula.
-                    and not (entrada.explicacao_omitida and self._explicacao_disponivel())
-                ):
-                    latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
-                    async for evento in self._reemitir(entrada, latencia):
-                        yield evento
-                    return
-
             rota = ["vetorial" if decisao is None else "ferramenta"]
             yield StatusEvent(stage="consultando_grafo", route=rota[0])
             busca: vetorial.ResultadoBusca | None = None
@@ -284,7 +264,7 @@ class AgenteRespostas:
                 if falha_limite is not None and falha is None:
                     marcar("verificacao", t)
                     raise falha_limite
-            marcar("verificacao", t)
+            t = marcar("verificacao", t)
             if falha is not None:
                 detalhe = "os dados encontrados contêm um CPF em claro" if com_cpf else None
                 if busca is not None and falha == "citacao_invalida":
@@ -303,54 +283,49 @@ class AgenteRespostas:
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
             # Na rota vetorial não há: a citação literal já é o texto da fonte.
             prompt_versions = {} if busca is None else dict(vetorial.PROMPT_VERSIONS)
-            bilhete: Bilhete | None = None
-            gerar = busca is None and self._usar_llm()
-            pausa = gerar and self._disjuntor.aberto()
-            if not pausa and self._gateway is not None and gerar:
-                yield StatusEvent(stage="gerando")
-                # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta resposta
-                # estava suspensa, ela não chama o LLM.
-                bilhete = self._disjuntor.permitir()
-                pausa = bilhete is None
-            if pausa:
-                passos.append(omitida("em_pausa"))
-                explicacao_omitida = True
-            elif self._gateway is not None and gerar and bilhete is not None:
-                explicacao: ResultadoExplicacao | None = None
-                try:
-                    explicacao = await explicar(
-                        self._gateway,
-                        pergunta=request.question,
-                        fatos=claims,
-                        restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
-                        limiar=self._settings.agent_confidence_threshold,
-                        pode_chamar=lambda: self._disjuntor.valido(bilhete),
-                    )
-                finally:
-                    # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do
-                    # meio-aberto não pode ficar presa.
-                    self._disjuntor.concluir(
-                        bilhete,
-                        chamou=explicacao is not None
-                        and (bool(explicacao.usos) or explicacao.erro is not None),
-                        erro=explicacao.erro if explicacao is not None else None,
-                    )
-                t = marcar("explicacao", t)
-                latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)
+            if busca is None and self._usar_llm():
+                chave = self._chave(request.question, claims)
+                guardada = await self._ler_explicacao(chave, request.deadline)
+                t = marcar("cache", t)
+                if guardada is not None:
+                    cache = CacheInfo(hit=True, origin_request_id=guardada.request_id)
+                    explicacao = ResultadoExplicacao(
+                        guardada.claims, guardada.passos, guardada.componentes,
+                        prompt_versions=dict(PROMPT_VERSIONS),
+                    )  # fmt: skip
+                else:
+                    bilhete: Bilhete | None = None
+                    if not self._disjuntor.aberto():
+                        yield StatusEvent(stage="gerando")
+                        # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta
+                        # resposta estava suspensa, ela não chama o LLM.
+                        bilhete = self._disjuntor.permitir()
+                    explicacao = await self._explicar(request, claims, bilhete)
+                    if bilhete is not None:
+                        marcar("explicacao", t)
+                        latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
-                explicacao_omitida = explicacao.transitoria
                 com_prosa = [*explicacao.claims, *claims]
                 texto_com_prosa = compor(com_prosa, tabelas)
                 if _tem_cpf(texto_com_prosa, com_prosa, explicacao.passos):
                     # Defesa: a camada 1 já reprova CPF na frase. Se escapar, sai a explicação
                     # inteira (sem copiar nada dela para a trilha) e ficam os fatos.
-                    passos.append(_explicacao_descartada())
+                    explicacao = replace(
+                        explicacao, claims=[], passos=[_explicacao_descartada()], componentes={}
+                    )
                 else:
                     claims, texto = com_prosa, texto_com_prosa
-                    passos += explicacao.passos
-                    componentes |= explicacao.componentes
-                    # Cada frase que ficou já passou no limiar; o mínimo é recalculado com elas.
-                    confianca = componentes["min"] = _menor_confianca(claims)
+                passos += explicacao.passos
+                componentes |= explicacao.componentes
+                # Cada frase que ficou já passou no limiar; o mínimo é recalculado com elas.
+                confianca = componentes["min"] = _menor_confianca(claims)
+                # O que faltou por causa passageira (LLM indisponível, disjuntor aberto, sem tempo)
+                # não é guardado: a próxima pergunta tenta de novo. Frase reprovada é decisão.
+                if guardada is None and not explicacao.transitoria:
+                    nova = chave, ExplicacaoGuardada(
+                        request_id=request.request_id, claims=explicacao.claims,
+                        passos=explicacao.passos, componentes=explicacao.componentes,
+                    )  # fmt: skip
 
             # Última guarda antes de qualquer evento com conteúdo e da gravação no cache: CPF em
             # QUALQUER campo que sai, inclusive a trilha de verificação.
@@ -376,23 +351,15 @@ class AgenteRespostas:
                 prompt_versions=prompt_versions,
                 versao_carga=versao_carga,
                 agent_version=AGENT_VERSION,
+                cache=cache,
             )
         except _Abstencao as abstencao:
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
             result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga, usos)
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
-        # A resposta sem a explicação por causa passageira (LLM indisponível, disjuntor aberto,
-        # sem tempo) também vai, MARCADA: é servida enquanto o LLM estiver fora e recalculada
-        # quando ele voltar. Frase reprovada pelas camadas 1/2 é decisão: vai sem marca.
-        if not result.abstained and chave is not None and self._cache is not None:
-            entrada = EntradaCache(
-                request_id=request.request_id,
-                result=result,
-                build=self._settings.git_commit,
-                explicacao_omitida=explicacao_omitida,
-            )
-            self._em_segundo_plano(self._cache.gravar(chave, entrada))
+        if nova is not None and self._cache is not None and not result.abstained:
+            self._em_segundo_plano(self._cache.gravar(*nova))
         async for evento in self._emitir(result):
             yield evento
 
@@ -467,6 +434,39 @@ class AgenteRespostas:
                 # O que veio do cache (o vetor, as leituras) não diz nada do provedor.
                 chamou = any(not u.cached for u in uso.calls)
                 self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
+
+    async def _ler_explicacao(self, chave: str, deadline: float) -> ExplicacaoGuardada | None:
+        if self._cache is None:
+            return None
+        restante = deadline - self._relogio()
+        return await self._cache.ler(chave, timeout_s=min(LEITURA_S, restante))
+
+    async def _explicar(
+        self, request: AnswerRequest, fatos: Sequence[ClaimOut], bilhete: Bilhete | None
+    ) -> ResultadoExplicacao:
+        """Gera e confere a explicação. Sem bilhete, o disjuntor está aberto: nem tenta."""
+        if self._gateway is None or bilhete is None:
+            return ResultadoExplicacao(passos=[omitida("em_pausa")], transitoria=True)
+        explicacao: ResultadoExplicacao | None = None
+        try:
+            explicacao = await explicar(
+                self._gateway,
+                pergunta=request.question,
+                fatos=fatos,
+                restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                limiar=self._settings.agent_confidence_threshold,
+                pode_chamar=lambda: self._disjuntor.valido(bilhete),
+            )
+            return explicacao
+        finally:
+            # Sempre devolve o bilhete (inclusive se a resposta foi cancelada): a sonda do
+            # meio-aberto não pode ficar presa.
+            self._disjuntor.concluir(
+                bilhete,
+                chamou=explicacao is not None
+                and (bool(explicacao.usos) or explicacao.erro is not None),
+                erro=explicacao.erro if explicacao is not None else None,
+            )
 
     async def _resolver(
         self, resultado: ResultadoFerramenta, deadline: float
@@ -663,37 +663,14 @@ class AgenteRespostas:
             and not cita_contribuinte(pergunta)
         )
 
-    def _explicacao_disponivel(self) -> bool:
-        return self._usar_llm() and not self._disjuntor.aberto()
-
-    async def _reemitir(
-        self, entrada: EntradaCache, latencia: dict[str, float]
-    ) -> AsyncIterator[AgentEvent]:
-        """Acerto de cache: a evidência vale (a chave inclui `versao_carga`); consumo é o atual.
-
-        Sem chamada nova ao LLM no acerto, o `usage` é zero (ADR 0002, seção 7): o consumo da
-        resposta original fica na auditoria da requisição de origem (`origin_request_id`).
-        """
-        result = entrada.result.model_copy(
-            update={
-                "cache": CacheInfo(hit=True, origin_request_id=entrada.request_id),
-                "latency_ms": dict(latencia),
-                "usage": UsageSummary(),
-                "usage_calls": [],
-            }
-        )
-        async for evento in self._emitir(result):
-            yield evento
-
-    def _chave(self, pergunta: str, versao_carga: str | None) -> str | None:
-        # Sem versão de carga não há como invalidar: não usa cache.
-        if versao_carga is None:
-            return None
-        return cache_respostas.chave(
+    def _chave(self, pergunta: str, fatos: Sequence[ClaimOut]) -> str:
+        return cache_explicacao.chave(
             pergunta,
-            versao_carga=versao_carga,
+            fatos,
+            modelo=self._settings.openai_model_fast,
+            limiar=self._settings.agent_confidence_threshold,
             agent_version=AGENT_VERSION,
-            prompt_versions=PROMPT_VERSIONS if self._usar_llm() else {},
+            prompt_versions=PROMPT_VERSIONS,
             build=self._settings.git_commit,
         )
 
