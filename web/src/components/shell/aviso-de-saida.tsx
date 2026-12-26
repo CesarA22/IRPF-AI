@@ -27,6 +27,12 @@ const ACAO: Record<Aviso["fase"], string> = {
 };
 
 const RESTAURADA = "Conversa restaurada.";
+/** Com o aviso de outra exclusão na tela, o que se diz da anterior não pode parecer dela. */
+const DA_ANTERIOR = {
+  voltou: "A conversa excluída antes foi restaurada.",
+  naoVoltou: "Não foi possível confirmar que a conversa excluída antes voltou.",
+  tarde: "A conversa excluída antes não volta mais.",
+};
 
 /** Leva o foco ao aviso, e não ao desfazer dele: um Enter a mais não desfaz. `false`: não está na tela. */
 export function focarNoAviso(): boolean {
@@ -43,8 +49,6 @@ export function AvisoDeSaida() {
   const idDoTexto = useId();
   const [comPonteiro, setComPonteiro] = useState(false);
   const [comFoco, setComFoco] = useState(false);
-  /** O mesmo que `comFoco`, para quem termina depois: o navegador não avisa quando o aviso some. */
-  const foco = useRef(false);
   const parado = comPonteiro || comFoco;
 
   useEffect(() => {
@@ -55,49 +59,44 @@ export function AvisoDeSaida() {
     return () => clearTimeout(espera);
   }, [aviso, parado, saidas]);
 
-  function mudarFoco(dentro: boolean) {
-    foco.current = dentro;
-    setComFoco(dentro);
-  }
-
-  /** O aviso saiu com o foco nele. `conversaId`: a conversa que voltou à lista, se voltou. */
+  /**
+   * O aviso saiu da tela, talvez com a pessoa nele: o navegador não diz que ele saiu de baixo do ponteiro.
+   * `conversaId`: a conversa que voltou à lista, se voltou.
+   */
   function sair(conversaId: string | null) {
     setComPonteiro(false);
-    if (!foco.current) return;
-    mudarFoco(false);
-    focarNaLista(conversaId);
+    if (comFoco) focarNaLista(conversaId);
   }
 
-  // Na dúvida, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é de quem o fez.
-  const aoSaberDaApi = useEffectEvent((conversaId: string) => {
-    if (aviso?.fase === "tarde") return anunciar(TEXTO.tarde);
-    if (saidas.excluidas().has(conversaId)) return;
-    anunciar(RESTAURADA);
-    sair(conversaId);
+  // O foco segue a saída do aviso, e não o fim do pedido: até lá, outra exclusão pode ter tomado o lugar dele,
+  // ou a janela pode ter mudado de largura, e a pessoa está no aviso que ficou.
+  const aoMudar = useEffectEvent((deAntes: Aviso | null) => {
+    if (deAntes === null) return;
+    const voltou = !saidas.excluidas().has(deAntes.conversaId);
+    // Na dúvida, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é dita por quem o fez.
+    if (deAntes.fase === "naoVoltou") {
+      if (voltou) anunciar(RESTAURADA);
+      else if (aviso?.fase === "tarde") anunciar(TEXTO.tarde);
+    }
+    if (aviso === null) sair(voltou ? deAntes.conversaId : null);
   });
-  const emDuvida = aviso?.fase === "naoVoltou" ? aviso.conversaId : null;
-  const eraDuvida = useRef(emDuvida);
+  const deAntes = useRef(aviso);
   useEffect(() => {
-    if (eraDuvida.current !== null && emDuvida === null) aoSaberDaApi(eraDuvida.current);
-    eraDuvida.current = emDuvida;
-  }, [emDuvida]);
+    aoMudar(deAntes.current);
+    deAntes.current = aviso;
+  }, [aviso]);
 
   // A barra pode sair da tela com o aviso e com quem está nele: a janela mudou de largura.
   const aoDesmontar = useEffectEvent(() => sair(null));
   useEffect(() => () => aoDesmontar(), []);
 
-  function fechar() {
-    saidas.fechar();
-    sair(null);
-  }
-
   async function agir({ conversaId, fase }: Aviso) {
-    if (fase === "tarde") return fechar();
+    if (fase === "tarde") return saidas.fechar();
     const desfecho = await saidas.desfazer();
     if (desfecho === "nada") return;
-    if (desfecho !== "voltou") return anunciar(TEXTO[desfecho]);
-    anunciar(RESTAURADA);
-    sair(conversaId);
+    const naTela = saidas.aviso();
+    if (naTela !== null && naTela.conversaId !== conversaId) return anunciar(DA_ANTERIOR[desfecho]);
+    anunciar(desfecho === "voltou" ? RESTAURADA : TEXTO[desfecho]);
   }
 
   return (
@@ -114,9 +113,9 @@ export function AvisoDeSaida() {
           transition={transicao.base}
           onPointerEnter={() => setComPonteiro(true)}
           onPointerLeave={() => setComPonteiro(false)}
-          onFocus={() => mudarFoco(true)}
+          onFocus={() => setComFoco(true)}
           onBlur={({ currentTarget, relatedTarget }) =>
-            mudarFoco(
+            setComFoco(
               currentTarget.contains(relatedTarget) ||
                 currentTarget.contains(document.activeElement) ||
                 // Quando a barra some, o navegador tira o foco antes de o aviso sair da página.
@@ -124,7 +123,10 @@ export function AvisoDeSaida() {
             )
           }
           onKeyDown={(evento) => {
-            if (evento.key === "Escape") fechar();
+            if (evento.key !== "Escape") return;
+            saidas.fechar();
+            // Com o desfazer no ar ele não fecha, e a pessoa sai dele.
+            if (saidas.aviso() !== null) focarNaLista(null);
           }}
           className="mx-2 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md bg-overlay py-1.5 pr-1.5 pl-3 shadow-overlay -outline-offset-2"
         >

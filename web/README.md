@@ -311,7 +311,8 @@ e2e/                   Playwright: fluxos e capturas
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
       página a caminho não as traz de volta. O aviso fica 5 s na tela; a API desfaz por 30 s, e é o menor
-      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista.
+      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista. Outra exclusão toma o
+      lugar do aviso. O fim do desfazer da anterior é dito como dela, e não tira do aviso quem está nele.
       Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi

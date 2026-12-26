@@ -13,6 +13,7 @@ import {
 } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
+const OUTRA = "Cálculo do imposto devido";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
 const linkDe = (page: Page, nome = NOME) => lista(page).getByRole("link", { name: nome });
 const dialogo = (page: Page) => page.getByRole("alertdialog", { name: "Excluir a conversa?" });
@@ -182,6 +183,29 @@ test.describe("excluir a conversa", () => {
     await expect(aviso(page).getByRole("button", { name: "Desfazer" })).toBeInViewport({ ratio: 1 });
     expect(await exclusaoDitaPor()).toEqual(["status"]);
     expect(await falhaDitaPor()).toEqual(["status"]);
+  });
+
+  test("a primeira volta com a pessoa no aviso da segunda: o foco e o desfazer continuam nela", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await excluir(page);
+    const daPrimeira = await segurarRespostas(page, (url) => url.pathname.endsWith(`${ID_DEMO}/restaurar`));
+    const desfazer = page.getByRole("button", { name: "Desfazer" });
+    await desfazer.click();
+    await daPrimeira.lida;
+    await pedirParaExcluir(page, OUTRA);
+    await expect(voltar(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(aviso(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(desfazer).toBeFocused();
+    daPrimeira.soltar();
+    await expect(linkDe(page)).toBeVisible();
+    await expect(desfazer).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(linkDe(page, OUTRA)).toBeFocused();
   });
 
   test.describe("a janela muda de largura e fica sem lista: o foco vai para o botão que a abre", () => {

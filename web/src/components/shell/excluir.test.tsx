@@ -34,6 +34,7 @@ const NOME = "Tipos de ativo por contribuinte";
 const VIZINHA = "Cálculo do imposto devido";
 const NAO_CONFIRMOU = "Não foi possível confirmar a exclusão. Tente de novo.";
 const EXCLUIDA = "Conversa excluída. Dá para desfazer no fim da lista.";
+const RESTAURADA = "Conversa restaurada.";
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -472,6 +473,28 @@ describe("o aviso com o desfazer", () => {
     expect(lista()).toHaveFocus();
   });
 
+  it("Esc com o desfazer no ar: a pessoa sai dele, e o ponteiro parado ainda o segura", async () => {
+    renderizar(tela());
+    await excluir();
+    const semResposta = () => erro(503, "api_indisponivel");
+    servidor.use(
+      http.post("*/v1/conversas/:id/restaurar", semResposta),
+      http.get("*/v1/conversas/:id", semResposta),
+    );
+    const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+    await usuario.keyboard("{Escape}");
+    expect(aviso()).toBeInTheDocument();
+    expect(lista()).toHaveFocus();
+    soltar();
+    await screen.findByRole("button", { name: "Tentar de novo" });
+    await passar(10_000);
+    expect(aviso()).toBeInTheDocument();
+    await usuario.unhover(aviso());
+    await passar(5_500);
+    semAviso();
+  });
+
   it("depois do prazo da API, diz que não dá mais, e o mesmo botão fecha", async () => {
     renderizar(tela());
     const ouvidos = ouvirAnuncios();
@@ -556,7 +579,6 @@ describe("o aviso com o desfazer", () => {
   });
 
   describe("sem saber se ela voltou", () => {
-    const RESTAURADA = "Conversa restaurada.";
     const EM_DUVIDA = "Não foi possível confirmar que ela voltou.";
     const semResposta = () => erro(503, "api_indisponivel");
     const naoAchou = () => erro(404, "conversa_nao_encontrada");
@@ -666,6 +688,103 @@ describe("o aviso com o desfazer", () => {
     await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
     expect(await linkDe(VIZINHA)).toBeInTheDocument();
   });
+
+  describe("a primeira volta com a pessoa já no aviso da segunda, e ela continua nele", () => {
+    const ANTERIOR_RESTAURADA = "A conversa excluída antes foi restaurada.";
+    const desfazer = () => screen.getByRole("button", { name: "Desfazer" });
+
+    it.each([
+      ["com o foco no aviso", () => act(() => aviso().focus())],
+      ["com o foco no Desfazer", () => act(() => desfazer().focus())],
+      ["com o ponteiro parado", () => usuario.hover(aviso())],
+    ])("%s", async (_, irAoAviso) => {
+      renderizar(tela());
+      const ouvidos = ouvirAnuncios();
+      await excluir();
+      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+      await usuario.click(desfazer());
+      await excluir(VIZINHA);
+      await irAoAviso();
+      const comFoco = document.activeElement;
+      soltar();
+      await linkDe(NOME);
+      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, ANTERIOR_RESTAURADA]));
+      expect(comFoco).toHaveFocus();
+      await passar(10_000);
+      expect(comFoco).toHaveFocus();
+      act(() => desfazer().focus());
+      await usuario.keyboard("{Enter}");
+      expect(await linkDe(VIZINHA)).toHaveFocus();
+      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, ANTERIOR_RESTAURADA, RESTAURADA]));
+    });
+
+    it("na segunda tentativa de desfazer a primeira", async () => {
+      renderizar(tela());
+      await excluir();
+      servidor.use(
+        http.post("*/v1/conversas/:id/restaurar", () => erro(503, "api_indisponivel"), { once: true }),
+        http.get("*/v1/conversas/:id", () => erro(503, "api_indisponivel"), { once: true }),
+      );
+      await usuario.click(desfazer());
+      const repetir = await screen.findByRole("button", { name: "Tentar de novo" });
+      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+      await usuario.click(repetir);
+      await excluir(VIZINHA);
+      act(() => desfazer().focus());
+      soltar();
+      await linkDe(NOME);
+      await passar(10_000);
+      expect(desfazer()).toHaveFocus();
+    });
+  });
+
+  it("a janela alarga com o desfazer no ar: quem foi ao aviso da barra chega à conversa que voltou", async () => {
+    const largura = controlarLargura();
+    largura(false);
+    renderizar(tela());
+    await abrirMenu();
+    await excluir();
+    const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+    largura(true);
+    // A gaveta, ao sair, devolve o foco a quem a abriu, e só depois a pessoa vai ao aviso.
+    await waitFor(() => expect(botaoDoMenu()).toHaveFocus());
+    act(() => screen.getByRole("button", { name: "Desfazendo…" }).focus());
+    soltar();
+    await waitFor(semAviso);
+    expect(await linkDe(NOME)).toHaveFocus();
+  });
+
+  it.each([
+    ["ela não volta mais", 404, "conversa_nao_encontrada", "A conversa excluída antes não volta mais."],
+    [
+      "a API não responde",
+      503,
+      "api_indisponivel",
+      "Não foi possível confirmar que a conversa excluída antes voltou.",
+    ],
+  ])(
+    "com o aviso da segunda na tela, a primeira que não volta é dita como a de antes: %s",
+    async (...caso) => {
+      const [, status, codigo, dito] = caso;
+      renderizar(tela());
+      const ouvidos = ouvirAnuncios();
+      await excluir();
+      const recusar = () => erro(status, codigo);
+      servidor.use(
+        http.post("*/v1/conversas/:id/restaurar", recusar),
+        http.get("*/v1/conversas/:id", recusar),
+      );
+      const soltar = segurar("post", "*/v1/conversas/:id/restaurar");
+      await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+      await excluir(VIZINHA);
+      act(() => screen.getByRole("button", { name: "Desfazer" }).focus());
+      soltar();
+      await waitFor(() => expect(ouvidos).toEqual([EXCLUIDA, EXCLUIDA, dito]));
+      await passar(10_000);
+      expect(screen.getByRole("button", { name: "Desfazer" })).toHaveFocus();
+    },
+  );
 
   it("o menu que fecha e reabre em tempo ainda oferece o desfazer; depois do prazo, não", async () => {
     controlarLargura()(false);
