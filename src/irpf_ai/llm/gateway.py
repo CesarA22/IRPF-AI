@@ -90,6 +90,7 @@ class LLMGateway(Protocol):
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         """Gera um objeto `schema` a partir do prompt renderizado com `variables`."""
         ...
@@ -196,6 +197,7 @@ class OpenAIGateway:
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         model = self._text_model(tier)
         rendered = prompt.render(variables)
@@ -207,11 +209,13 @@ class OpenAIGateway:
             rendered=rendered,
             content=content,
             schema=schema,
-            key_extra={},
+            # Só com temperatura: as entradas já gravadas continuam valendo.
+            key_extra={} if temperature is None else {"temperature": temperature},
             cache=cache,
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
 
     async def vision[T: BaseModel](
@@ -270,6 +274,7 @@ class OpenAIGateway:
         max_output_tokens: int | None,
         timeout_s: float | None,
         reasoning_effort: ReasoningEffort | None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         run = self._start(timeout_s)
         use_cache = cache and self._cache is not None
@@ -298,6 +303,7 @@ class OpenAIGateway:
                 text_format=schema,
                 max_output_tokens=omit if max_output_tokens is None else max_output_tokens,
                 reasoning=omit if reasoning_effort is None else {"effort": reasoning_effort},
+                temperature=omit if temperature is None else temperature,
                 store=False,
                 timeout=limit_s,
             )

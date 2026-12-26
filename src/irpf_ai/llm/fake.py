@@ -54,6 +54,7 @@ class FakeCall:
     max_output_tokens: int | None = None
     timeout_s: float | None = None
     reasoning_effort: ReasoningEffort | None = None
+    temperature: float | None = None
 
 
 type FakeValue = BaseModel | Mapping[str, object] | Exception
@@ -85,6 +86,7 @@ class FakeLLMGateway:
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         call = FakeCall(
             kind="structured",
@@ -98,6 +100,7 @@ class FakeLLMGateway:
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
         return self._answer(call, prompt, schema)
 

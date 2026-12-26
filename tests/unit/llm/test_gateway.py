@@ -24,6 +24,7 @@ from irpf_ai.llm import (
     get_gateway,
     track_usage,
 )
+from irpf_ai.llm.cache import cache_key
 from irpf_ai.llm.prompts import PromptRef
 from tests.unit.llm.conftest import (
     DIMS,
@@ -728,6 +729,42 @@ async def test_reasoning_effort_vai_para_a_requisicao_e_para_a_chave_de_cache(
     assert corpos[2]["reasoning"] == {"effort": "low"}
     assert len(server.requests) == 3  # cada esforço tem a sua chave; a repetição veio do cache
     assert repetida.usage.cached is True
+
+
+async def test_temperatura_vai_para_a_requisicao_e_para_a_chave_de_cache(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses += [response_ok({"nome": nome, "valor": 1}) for nome in ("livre", "fixa")]
+
+    await gerar(gateway, prompt)
+    await gerar(gateway, prompt, temperature=0)
+    livre, fixa = await gerar(gateway, prompt), await gerar(gateway, prompt, temperature=0)
+
+    corpos = server.bodies()
+    assert "temperature" not in corpos[0]
+    assert corpos[1]["temperature"] == 0
+    assert [(r.value.nome, r.usage.cached) for r in (livre, fixa)] == [
+        ("livre", True), ("fixa", True),
+    ]  # fmt: skip
+
+
+async def test_sem_temperatura_a_chave_e_a_de_sempre(
+    gateway: OpenAIGateway, server: FakeOpenAI, prompt: PromptRef, cache: InMemoryLLMCache
+) -> None:
+    """Campo novo na chave de toda chamada jogaria fora o que os outros usos já guardaram."""
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+    escrito = prompt.render({"texto": SEGREDO})
+
+    await gerar(gateway, prompt)
+
+    assert list(cache.data) == [
+        cache_key({
+            "kind": "structured", "model": FAST, "prompt_id": prompt.id,
+            "prompt_version": prompt.version, "prompt_hash": prompt.content_hash,
+            "system": escrito.system, "user": escrito.user, "schema": Dados.model_json_schema(),
+            "max_output_tokens": None, "reasoning_effort": None,
+        })
+    ]  # fmt: skip
 
 
 async def test_embed_dimensao_errada_para_a_fila_e_diz_o_lote(
