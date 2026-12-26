@@ -8,8 +8,6 @@ fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se com motivo
 """
 
 import asyncio
-import hashlib
-import json
 import time
 from collections.abc import (
     AsyncIterator,
@@ -20,7 +18,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from typing import Any, Final, get_args
+from typing import Any, get_args
 
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, JsonValue, SecretStr
@@ -83,7 +81,7 @@ from irpf_ai.checks.filtros import (
 )
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
-from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.core.security import pseudonimizar_texto, resta_cpf_em_claro
 from irpf_ai.llm import LLMError, LLMGateway, LLMTimeoutError, Usage, track_usage
 from irpf_ai.llm.disjuntor import Bilhete, Disjuntor, disjuntor_do_provedor
 from irpf_ai.pipelines.embeddings import TextoComCpfError
@@ -95,14 +93,6 @@ log = get_logger("irpf_ai.agents.answer")
 AGENT_VERSION = "respostas-0.9"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
-# O escritório aprova e rejeita no próprio nó ou relação do Grafo 1, sem carga nova. Quem não está
-# aprovado entra na versão: sem isso, o cache mostraria por dias um texto já rejeitado.
-_NAO_APROVADOS: Final = (
-    "MATCH (n:Normativo) WHERE coalesce(n.status, '') <> 'aprovado' "
-    "RETURN n.status AS status, collect(elementId(n)) AS ids "
-    "UNION ALL MATCH (:Normativo)-[r]->() WHERE coalesce(r.status, '') <> 'aprovado' "
-    "RETURN r.status AS status, collect(elementId(r)) AS ids"
-)
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
 
 # Só para DETECTAR CPF (comparando contagens de `<cpf:`); o pseudônimo gerado é descartado.
@@ -199,7 +189,11 @@ class AgenteRespostas:
             return agora
 
         try:
-            if contem_cpf(request.question) or any(contem_cpf(t.content) for t in request.history):
+            # Na pergunta, o CPF mal digitado também conta: ele não vira pseudônimo e iria em claro ao
+            # modelo. No histórico, não: a conversa ficaria presa por um erro de digitação antigo.
+            if resta_cpf_em_claro(request.question) or any(
+                contem_cpf(t.content) for t in request.history
+            ):
                 raise _Abstencao("entrada_com_pii")
 
             yield StatusEvent(stage="roteando")
@@ -224,7 +218,9 @@ class AgenteRespostas:
                 filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
-            chave = self._chave(request.question, versao_carga)
+            # A resposta da rota vetorial não é guardada: o escritório aprova e rejeita texto no
+            # próprio grafo, sem carga nova, e a chave das ferramentas ignora o sinal ("-100").
+            chave = None if decisao is None else self._chave(request.question, versao_carga)
             if chave is not None and self._cache is not None:
                 entrada = await self._com_prazo(self._cache.ler(chave), request.deadline)
                 t = marcar("cache", t)
@@ -260,6 +256,11 @@ class AgenteRespostas:
 
             yield StatusEvent(stage="verificando")
             itens = await self._resolver(resultado, request.deadline)
+            literal: VerificationStep | None = None
+            if busca is not None:
+                # A última leitura: daqui até a resposta não há mais espera.
+                relidos = await self._com_prazo(vetorial.reler(consultas, busca), request.deadline)
+                literal = vetorial.citacao_literal(busca, relidos)
             t = marcar("resolucao", t)
             claims, componentes = self._afirmacoes(resultado, itens)
             # Na rota vetorial, o proposto sai sinalizado e nunca é a base: só o aprovado conta.
@@ -271,7 +272,6 @@ class AgenteRespostas:
             # CPF em QUALQUER campo que sairia (texto, afirmações, tabelas, citações), antes do
             # primeiro evento com conteúdo e da gravação no cache.
             com_cpf = _tem_cpf(texto, claims, tabelas, citacoes)
-            literal = None if busca is None else vetorial.citacao_literal(busca, itens)
             passos, falha = self._camada_1(
                 resultado, consultas.itens, itens, literal=literal, com_cpf=com_cpf
             )
@@ -284,6 +284,8 @@ class AgenteRespostas:
             marcar("verificacao", t)
             if falha is not None:
                 detalhe = "os dados encontrados contêm um CPF em claro" if com_cpf else None
+                if busca is not None and falha == "citacao_invalida":
+                    detalhe = _FONTE_MUDOU
                 raise _Abstencao(falha, detalhe, passos=passos)
             if busca is not None:
                 passos += busca.passos
@@ -687,34 +689,24 @@ class AgenteRespostas:
             pergunta,
             versao_carga=versao_carga,
             agent_version=AGENT_VERSION,
-            prompt_versions={
-                **(PROMPT_VERSIONS if self._usar_llm() else {}),
-                **(vetorial.PROMPT_VERSIONS if self._settings.rota_vetorial == "on" else {}),
-            },
+            prompt_versions=PROMPT_VERSIONS if self._usar_llm() else {},
             build=self._settings.git_commit,
         )
 
     async def _ler_versao_carga(self) -> str | None:
-        """`versao_carga` dos nós de controle (um por grafo) e, havendo, a impressão de quem não está
-        aprovado. Lida no máximo a cada 60 s."""
+        """`versao_carga` dos nós de controle (um por grafo), lida no máximo a cada 60 s."""
         agora = self._relogio()
         if self._versao_carga is not None and agora - self._versao_carga[0] < _VERSAO_CARGA_TTL_S:
             return self._versao_carga[1]
-        prazo = self._settings.agent_query_timeout_s
         try:
             registros = await self._grafo.read(
                 "MATCH (c:CargaControle) RETURN c.id AS id, c.versao_carga AS versao ORDER BY id",
-                timeout_s=prazo,
+                timeout_s=self._settings.agent_query_timeout_s,
             )
-            nao_aprovados = await self._grafo.read(_NAO_APROVADOS, timeout_s=prazo)
         except Exception as exc:
             log.warning("versao_carga_indisponivel", error_type=type(exc).__name__)
             return None
         partes = [f"{r['id']}={r['versao']}" for r in registros if r["versao"]]
-        pares = sorted([i, r["status"] or ""] for r in nao_aprovados for i in r["ids"])
-        if partes and pares:
-            impressao = hashlib.sha256(json.dumps(pares).encode()).hexdigest()[:12]
-            partes.append(f"nao-aprovados={impressao}")
         versao = ";".join(partes) or None
         self._versao_carga = (agora, versao)
         return versao
@@ -743,9 +735,10 @@ def _strings(valor: object) -> Iterator[str]:
 
 
 def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
-    """CPF em claro no texto ou em qualquer string dos modelos que vão para eventos e cache."""
-    return contem_cpf(texto) or any(
-        contem_cpf(s)
+    """CPF em claro, mesmo com o dígito errado, no texto ou em qualquer string dos modelos que vão
+    para eventos e cache."""
+    return resta_cpf_em_claro(texto) or any(
+        resta_cpf_em_claro(s)
         for parte in partes
         for m in parte
         for s in _strings(m.model_dump(mode="json"))
@@ -754,6 +747,7 @@ def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
 
 _LIMITE = "não consegui interpretar o limite numérico da pergunta"
 _SEM_BUSCA = "não consegui consultar os textos de orientação agora"
+_FONTE_MUDOU = "a fonte mudou enquanto eu respondia; pergunte de novo"
 _NAO_APROVADO = "Texto proposto, que o escritório ainda não aprovou"
 
 

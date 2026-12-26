@@ -14,7 +14,7 @@ from irpf_ai.agents.answer import agent
 from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
 from irpf_ai.agents.answer.routes import vetorial
-from irpf_ai.agents.contract import AnswerResult, StatusEvent
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, StatusEvent
 from irpf_ai.agents.interno import OMITIDO, sem_texto_interno
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_texto
@@ -26,7 +26,7 @@ from irpf_ai.llm import (
     LLMTimeoutError,
     Usage,
 )
-from irpf_ai.llm.fake import FakeLLMGateway, FakeResponse
+from irpf_ai.llm.fake import FakeCall, FakeLLMGateway, FakeResponse
 from irpf_ai.llm.usage import record_usage
 from tests.unit.agents.test_agente import (
     CPF_SINTETICO,
@@ -61,13 +61,15 @@ def interno(**campos: Any) -> dict[str, Any]:
 
 
 class GrafoVetorial(GrafoFalso):
-    """A busca devolve `nos`; o resolvedor relê os mesmos nós, salvo o que `depois` trocar."""
+    """A busca devolve `nos`. O resolvedor e a releitura leem os mesmos nós, salvo o que `depois`
+    (campos), `status` e `inexistentes` (nós) e `elos_depois` (trechos e relações) trocarem."""
 
     def __init__(
         self,
         nos: Sequence[dict[str, Any]],
         *,
         depois: Mapping[str, Mapping[str, Any]] | None = None,
+        elos_depois: Sequence[str] = (),
         falha: Exception | None = None,
         **kw: Any,
     ) -> None:
@@ -83,6 +85,7 @@ class GrafoVetorial(GrafoFalso):
             props[ref] = {**props[ref], **campos}
         super().__init__(props_extra=props, status={**status, **kw.pop("status", {})}, **kw)
         self.nos = list(nos)
+        self.elos_depois = elos_depois
         self.falha = falha
         self.buscas = 0
         self.prazos: list[float] = []  # o limite que cada busca levou ao banco
@@ -94,6 +97,9 @@ class GrafoVetorial(GrafoFalso):
         *,
         timeout_s: float | None = None,
     ) -> list[Record]:
+        if cypher == vetorial.CYPHER_RELEITURA:
+            assert params is not None
+            return [Record(x.items()) for x in self._relidos(params["ids"])]
         if "trecho_embedding" not in cypher:
             return await super().read(cypher, params, timeout_s=timeout_s)
         self.buscas += 1
@@ -101,6 +107,18 @@ class GrafoVetorial(GrafoFalso):
         if self.falha is not None:
             raise self.falha
         return [Record(linha.items()) for linha in self.nos]
+
+    def _relidos(self, ids: Sequence[str]) -> list[dict[str, Any]]:
+        relidos = []
+        for linha in self.nos:
+            d, f = f"Dispositivo:{linha['dispositivo']['id']}", f"Fonte:{linha['fonte']['id']}"
+            nos = [self.status.get(ref, "aprovado") for ref in (d, f)]
+            elos = [*linha["elos"], *nos, *self.elos_depois]
+            citavel = "rejeitado" not in elos and self.inexistentes.isdisjoint({d, f})
+            if linha["dispositivo"]["id"] in ids and citavel:
+                relidos.append({"dispositivo": self.props_extra[d], "fonte": self.props_extra[f],
+                                "elos": elos, "score": 1.0})  # fmt: skip
+        return relidos
 
 
 class Gateway(FakeLLMGateway):
@@ -224,12 +242,6 @@ async def test_so_proposto_abstem_e_mostra_o_texto_sinalizado(settings: Settings
     assert "recibo sintético" not in str(publico)
 
 
-async def test_aprovado_que_virou_proposto_depois_da_busca_nao_embasa(settings: Settings) -> None:
-    r = await perguntar(settings, [no()], status={RECEITA: "proposto"})
-    assert r.abstention_reason == "fonte_nao_aprovada"
-    assert r.claims[0].sinalizacoes == ["proposto"]
-
-
 # -------------------------------------------------------------------- a verificação
 
 
@@ -243,6 +255,12 @@ async def test_aprovado_que_virou_proposto_depois_da_busca_nao_embasa(settings: 
         ({"inexistentes": {RECEITA}}, "citacao_invalida", "citacao_existe"),
         ({"status": {RECEITA: "rejeitado"}}, "fonte_nao_aprovada", "status_citavel"),
         ({"status": {"Fonte:rfb:manual": "rejeitado"}}, "fonte_nao_aprovada", "status_citavel"),
+        # Um trecho ou uma relação: o dispositivo e a fonte continuam aprovados.
+        ({"elos_depois": ["rejeitado"]}, "citacao_invalida", "citacao_literal"),
+        # Voltou a proposto: não embasa, e o que o modelo leu como aprovado não vale mais.
+        ({"elos_depois": ["proposto"]}, "citacao_invalida", "citacao_literal"),
+        ({"status": {RECEITA: "proposto"}}, "citacao_invalida", "citacao_literal"),
+        ({"status": {"Fonte:rfb:manual": "proposto"}}, "citacao_invalida", "citacao_literal"),
     ],
 )  # fmt: skip
 async def test_o_que_mudou_no_grafo_depois_da_busca_derruba_a_resposta(
@@ -252,15 +270,77 @@ async def test_o_que_mudou_no_grafo_depois_da_busca_derruba_a_resposta(
 
     assert (r.abstained, r.abstention_reason) == (True, motivo)
     assert (1, falhou, False) in regras(r)  # a trilha diz o que reprovou
+    assert ("a fonte mudou enquanto eu respondia" in r.answer) is (motivo == "citacao_invalida")
     assert "Sim, com recibo." not in r.answer
     assert r.claims == []
 
 
-async def test_cpf_no_texto_da_fonte_nao_sai(settings: Settings) -> None:
-    corpo = f"Exemplo: o CPF {CPF_SINTETICO} da pessoa sintética."
-    r = await perguntar(settings, [no(corpo=corpo)])
-    assert r.abstention_reason == "entrada_com_pii"
-    assert CPF_SINTETICO not in r.model_dump_json()
+async def test_proposto_que_mudou_depois_da_busca_tambem_derruba(settings: Settings) -> None:
+    """Rejeitado, ou aprovado sem ter passado pela leitura dos aprovados."""
+    for status in ("rejeitado", "aprovado"):
+        grafo = GrafoVetorial([no(), interno()])
+        ag = montar(settings, grafo, fake())
+        async for evento in ag.answer(requisicao(ABERTA)):
+            if isinstance(evento, StatusEvent) and evento.stage == "verificando":
+                grafo.status[INTERNO] = status
+                grafo.nos[1]["elos"] = ["aprovado"]
+            if isinstance(evento, DoneEvent):
+                assert evento.result.abstained, status
+                assert "recibo" not in evento.result.answer
+
+
+async def test_releitura_lenta_respeita_o_prazo(settings: Settings) -> None:
+    class Lento(GrafoVetorial):
+        async def read(self, cypher: LiteralString, *a: Any, **kw: Any) -> list[Record]:
+            if cypher == vetorial.CYPHER_RELEITURA:
+                await asyncio.sleep(30)
+            return await super().read(cypher, *a, **kw)
+
+    async with asyncio.timeout(5):
+        ag = montar(settings, Lento([no()]), fake())
+        r = resultado(await rodar(ag, requisicao(ABERTA, prazo_s=1.5)))
+    assert (r.abstention_reason, r.claims) == ("prazo_esgotado", [])
+
+
+CPF_ERRADO = "123.456.789-00"  # o mesmo, com o dígito verificador trocado
+
+
+@pytest.mark.parametrize("cpf", [CPF_SINTETICO, CPF_ERRADO, CPF_SINTETICO.replace(".", " ")])
+@pytest.mark.parametrize("grupo", ["aprovado", "proposto"])
+@pytest.mark.parametrize(
+    "campo", ["corpo", "referencia", "hierarquia", "numero", "titulo", "versao"]
+)
+async def test_fonte_com_cpf_nao_chega_ao_modelo_nem_a_resposta(
+    settings: Settings, campo: str, grupo: str, cpf: str
+) -> None:
+    """Em qualquer campo do que se lê e nos dois grupos, mesmo ao lado de um texto que serve."""
+    valor: Any = [f"Exemplo de {cpf}"] if campo == "hierarquia" else f"Exemplo de {cpf}"
+    insegura = no(8, **{campo: valor}, elos=[grupo], score=0.9)
+    insegura["fonte"]["id"] = "rfb:outro"
+    gateway = fake()
+
+    r = await perguntar(settings, [insegura, no()], gateway)
+
+    assert [c.citacoes[1] for c in r.claims] == [RECEITA]
+    for chamada in gateway.calls_for(SELECAO) + gateway.calls_for(JUIZ):
+        assert chamada.rendered is not None
+        assert "Sim, com recibo." in chamada.rendered.user
+        assert cpf not in repr(chamada)
+    assert cpf not in r.model_dump_json()
+
+    # Sem outro texto, nem há o que ler.
+    gateway = fake()
+    r = await perguntar(settings, [insegura], gateway)
+    assert (r.abstention_reason, [c.kind for c in gateway.calls]) == ("sem_contexto", ["embedding"])
+    assert cpf not in r.model_dump_json()
+
+
+async def test_cpf_mal_digitado_em_campo_que_so_o_painel_mostra_nao_sai(settings: Settings) -> None:
+    """O modelo lê a edição sem os parênteses, mas a fonte citada traz a versão inteira."""
+    r = await perguntar(settings, [no(versao=f"IRPF 2026 ({CPF_ERRADO})")])
+    assert (r.abstained, r.abstention_reason) == (True, "entrada_com_pii")
+    assert CPF_ERRADO not in r.model_dump_json()
+    assert agent._tem_cpf(f"o texto já montado, com {CPF_ERRADO}")
 
 
 # ----------------------------------------------------------------- quando não responde
@@ -306,18 +386,31 @@ async def test_pergunta_sobre_um_contribuinte_nao_chama_o_modelo(
     assert (gateway.calls, grafo.buscas) == ([], 0)
 
 
-async def test_cpf_mal_digitado_na_pergunta_nao_vai_ao_provedor(settings: Settings) -> None:
-    """Com o dígito errado ele não vira pseudônimo: a guarda do embedding pega pelo formato."""
+@pytest.mark.parametrize(
+    ("pergunta", "com_a_guarda_da_entrada"),
+    [
+        ("Posso deduzir a despesa de {}?", True),
+        ("Posso deduzir a despesa de {}?", False),  # o embedding tem a sua
+        (PERGUNTA + " E {}?", True),  # a ferramenta: iria à explicação
+    ],
+)
+async def test_cpf_mal_digitado_na_pergunta_nao_vai_ao_provedor(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, pergunta: str,
+    com_a_guarda_da_entrada: bool,
+) -> None:  # fmt: skip
+    """Com o dígito errado ele não vira pseudônimo: a guarda pega pelo formato."""
+    if not com_a_guarda_da_entrada:
+        monkeypatch.setattr(agent, "resta_cpf_em_claro", lambda _: False)
     gateway, grafo = fake(), GrafoVetorial([no()])
     ag = montar(settings, grafo, gateway)
-    r = resultado(await rodar(ag, requisicao("Posso deduzir a despesa de 111.222.333-00?")))
+    r = resultado(await rodar(ag, requisicao(pergunta.format(CPF_ERRADO))))
     assert (r.abstention_reason, gateway.calls, grafo.buscas) == ("entrada_com_pii", [], 0)
 
 
 async def test_a_pergunta_vai_pseudonimizada_mesmo_sem_a_guarda_da_entrada(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(agent, "contem_cpf", lambda _: False)
+    monkeypatch.setattr(agent, "resta_cpf_em_claro", lambda _: False)
     gateway = fake()
     await perguntar(settings, [no()], gateway, f"Posso deduzir a despesa de {CPF_SINTETICO}?")
     pseudonimo = pseudonimizar_texto(CPF_SINTETICO, settings.pseudonimo_key)
@@ -502,26 +595,61 @@ async def test_quem_desiste_no_meio_devolve_o_bilhete_da_sonda(settings: Setting
 # ------------------------------------------------------------------------------- cache
 
 
-async def test_a_segunda_vez_sai_do_cache_sem_chamar_o_modelo(settings: Settings) -> None:
-    gateway = fake()
-    ag = montar(settings, GrafoVetorial([no()]), gateway,
-                cache=CacheRespostas(RedisFalso(), ttl_s=60))  # fmt: skip
-    primeira = resultado(await rodar(ag, requisicao(ABERTA, rid="r1")))
-    await ag.aguardar_segundo_plano()
-    chamadas = len(gateway.calls)
-    segunda = resultado(await rodar(ag, requisicao(ABERTA, rid="r2")))
+class RedisContado(RedisFalso):
+    def __init__(self) -> None:
+        super().__init__()
+        self.pedidos: list[str] = []
 
-    assert (segunda.cache.hit, segunda.cache.origin_request_id) == (True, "r1")
-    assert (segunda.answer, segunda.usage_calls) == (primeira.answer, [])
-    assert len(gateway.calls) == chamadas
+    async def get(self, name: str) -> bytes | None:
+        self.pedidos.append("get")
+        return await super().get(name)
+
+    async def set(self, name: str, value: bytes, ex: int | None = None) -> bool:
+        self.pedidos.append("set")
+        return await super().set(name, value, ex)
 
 
-async def test_prompt_novo_ou_rota_desligada_muda_a_chave_do_cache(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ag = montar(settings, GrafoVetorial([no()]), fake())
-    antes = ag._chave(ABERTA, "v1")
-    monkeypatch.setitem(vetorial.PROMPT_VERSIONS, SELECAO, "v99")
-    outra = ag._chave(ABERTA, "v1")
-    ag._settings = settings.model_copy(update={"rota_vetorial": "off"})
-    assert len({antes, outra, ag._chave(ABERTA, "v1")}) == 3
+async def test_a_resposta_da_rota_nao_e_guardada_nem_lida_do_cache(settings: Settings) -> None:
+    """O escritório decide no próprio grafo, sem carga nova: a resposta de antes não pode voltar."""
+    agora = [0.0]
+    grafo, gateway, redis = GrafoVetorial([no()]), fake(), RedisContado()
+    ag = montar(settings, grafo, gateway, relogio=lambda: agora[0],
+                cache=CacheRespostas(redis, ttl_s=600))  # fmt: skip
+
+    async def perguntar_em(t: float, *nos: dict[str, Any]) -> AnswerResult:
+        agora[0], grafo.nos = t, list(nos)
+        pedido = AnswerRequest(question=ABERTA, request_id="r", deadline=t + 8)
+        r = resultado(await rodar(ag, pedido))
+        await ag.aguardar_segundo_plano()
+        assert not r.cache.hit
+        return r
+
+    # Rejeitado (a busca não o devolve), aprovado, rejeitado de novo e aprovado.
+    saidas = [await perguntar_em(t, *nos) for t, *nos in ((0,), (5, no()), (10,), (121, no()))]
+    assert [r.abstained for r in saidas] == [True, False, True, False]
+    assert len(gateway.calls_for(SELECAO)) == 2
+    assert redis.pedidos == []
+    # O mesmo agente continua guardando a resposta das ferramentas.
+    for t in (200.0, 201.0):
+        agora[0] = t
+        ultima = resultado(
+            await rodar(ag, AnswerRequest(question=PERGUNTA, request_id="r", deadline=t + 8))
+        )
+        await ag.aguardar_segundo_plano()
+    assert (ultima.cache.hit, redis.pedidos) == (True, ["get", "set", "get"])
+
+
+async def test_o_sinal_da_pergunta_chega_ao_modelo(settings: Settings) -> None:
+    """Para a chave das ferramentas, "-100" e "+100" são a mesma pergunta."""
+
+    def so_a_perda(call: FakeCall) -> Mapping[str, Any]:
+        perda = "saldo de -100 reais" in str(call.variables["pergunta"])
+        return selecao("A") if perda else selecao(situacao="outro_assunto")
+
+    ag = montar(settings, GrafoVetorial([no()]), fake(so_a_perda),
+                cache=CacheRespostas(RedisFalso(), ttl_s=600))  # fmt: skip
+    for sinal, responde in (("-", True), ("+", False), ("-", True)):
+        pergunta = f"Como declaro um saldo de {sinal}100 reais?"
+        r = resultado(await rodar(ag, requisicao(pergunta)))
+        await ag.aguardar_segundo_plano()
+        assert r.abstained is not responde, sinal

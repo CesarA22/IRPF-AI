@@ -2,7 +2,8 @@
 Dados SINTÉTICOS, gateway falso e vetores de 8 dimensões com o cosseno escolhido no teste."""
 
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from functools import partial
 from typing import Any, LiteralString
 
 import pytest
@@ -10,9 +11,9 @@ from neo4j import AsyncGraphDatabase, GraphDatabase
 
 from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import CacheRespostas
-from irpf_ai.agents.answer.context import Consultas, resolver_refs
+from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes import vetorial
-from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, StatusEvent
 from irpf_ai.core.config import Settings
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
@@ -133,12 +134,9 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
     aprovado, proposto = r.resultado.fatos
     assert aprovado.texto == "Manual sintético, “Regra dois-trechos”:\n“Um.\nDois.”"
     assert (aprovado.sinalizacoes, proposto.sinalizacoes) == ([], ["proposto"])
-    refs = [x for f in r.resultado.fatos for x in f.citacoes]
 
     async def confere() -> tuple[bool, list[str]]:
-        itens = await resolver_refs(grafo, refs, timeout_s=10)
-        passo = vetorial.citacao_literal(r, itens)
-        assert passo is not None
+        passo = vetorial.citacao_literal(r, await vetorial.reler(Consultas(grafo, timeout_s=10), r))
         return passo.ok, passo.refs
 
     assert await confere() == (True, [])
@@ -146,6 +144,7 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
     for no, campo, novo in (
         ("(n:Dispositivo {id: 'dois-trechos'})", "texto", "Um.\nDois. Mas não em 2025."),
         ("(n:Dispositivo {id: 'dois-trechos'})", "referencia", "Regra dois-trechos REVOGADA"),
+        ("(n:Dispositivo {id: 'dois-trechos'})", "ano_fim", 2024),
         ("(n:Fonte {id: 'f-dois-trechos'})", "titulo", "Manual sintético REVOGADO"),
     ):
         with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth(neo4j_exclusivo)) as d:
@@ -157,32 +156,61 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
     assert await confere() == (True, [])
 
 
-async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
-    grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn
-) -> None:
-    ligada = {"openai_embedding_model": "modelo-de-vetores", "agent_query_timeout_s": 10}
-    adiantado = 0.0
-    agente = AgenteRespostas(
-        grafo, settings.model_copy(update=ligada), gateway=gateway_falso(),
-        cache=CacheRespostas(RedisFalso(), ttl_s=600), relogio=lambda: time.monotonic() + adiantado,
-    )  # fmt: skip
+# Cada elo do primeiro texto da busca, para trocar o status dele no grafo.
+ONDE: dict[str, LiteralString] = {
+    "d": "MATCH (x:Dispositivo {id: 'dois-trechos'})",
+    "f": "MATCH (x:Fonte {id: 'f-dois-trechos'})",
+    "t": "MATCH (x:Trecho {id: 'dois-trechos-t1'})",
+    "g": "MATCH (x:Fonte {id: 'g-dois-trechos'})",
+    "p": "MATCH (:Dispositivo {id: 'dois-trechos'})-[x:PERTENCE_A]->()",
+    "c": "MATCH (:Dispositivo {id: 'dois-trechos'})-[x:FROM_CHUNK]->({id: 'dois-trechos-t1'})",
+    "o": "MATCH ({id: 'dois-trechos-t1'})-[x:FROM_DOCUMENT]->()",
+}
 
-    async def perguntar() -> AnswerResult:
-        nonlocal adiantado
-        adiantado += 61  # a versão do grafo é lida no máximo a cada 60 s
+
+class Conversa:
+    """O agente de verdade, com cache, e quem muda o grafo por fora dele."""
+
+    def __init__(self, grafo: GraphClient, settings: Settings, conn: Neo4jConn) -> None:
+        ligada = {"openai_embedding_model": "modelo-de-vetores", "agent_query_timeout_s": 10}
+        self.redis = RedisFalso()
+        self.agente = AgenteRespostas(
+            grafo, settings.model_copy(update=ligada), gateway=gateway_falso(),
+            cache=CacheRespostas(self.redis, ttl_s=600),
+        )  # fmt: skip
+        self.conn = conn
+        self.mudar("CREATE (:CargaControle {id: 'sintetica', versao_carga: 'v1'})")
+
+    def mudar(self, cypher: LiteralString, **params: Any) -> None:
+        with GraphDatabase.driver(self.conn.uri, auth=auth(self.conn)) as d:
+            d.execute_query(cypher, **params)
+
+    def status(self, elo: str, valor: str | None) -> None:
+        self.mudar(ONDE[elo] + " SET x.status = $valor", valor=valor)
+
+    async def perguntar(self, ao_verificar: Callable[[], None] | None = None) -> AnswerResult:
+        """`ao_verificar` muda o grafo depois da leitura do modelo e antes da releitura."""
         pedido = AnswerRequest(question=PERGUNTA, conversation_id="c", history=[], request_id="r",
-                               deadline=time.monotonic() + adiantado + 20)  # fmt: skip
-        eventos = [e async for e in agente.answer(pedido)]
-        await agente.aguardar_segundo_plano()
+                               deadline=time.monotonic() + 20)  # fmt: skip
+        eventos = []
+        async for evento in self.agente.answer(pedido):
+            eventos.append(evento)
+            if isinstance(evento, StatusEvent) and evento.stage == "verificando" and ao_verificar:
+                ao_verificar()
+        await self.agente.aguardar_segundo_plano()
         assert isinstance(eventos[-1], DoneEvent)
-        return eventos[-1].result
+        r = eventos[-1].result
+        assert (r.cache.hit, self.redis.dados) == (False, {})
+        return r
 
-    def mudar(cypher: LiteralString) -> None:
-        with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth(neo4j_exclusivo)) as d:
-            d.execute_query(cypher)
 
-    mudar("CREATE (:CargaControle {id: 'sintetica', versao_carga: 'v1'})")
-    r = await perguntar()
+@pytest.fixture
+def conversa(grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn) -> Conversa:
+    return Conversa(grafo, settings, neo4j_exclusivo)
+
+
+async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(conversa: Conversa) -> None:
+    r = await conversa.perguntar()
     assert (r.abstained, r.route, r.confidence) == (False, ["vetorial"], 0.9)
     assert [c.sinalizacoes for c in r.claims] == [[], ["proposto"]]
     assert {c.ref: c.status for c in r.citations} == {
@@ -191,26 +219,34 @@ async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
         "Fonte:f-proposto-c": "aprovado",
     }  # fmt: skip
 
-    # Rejeitado no grafo, sem carga nova: a resposta guardada não o mostra mais, nem quando a
-    # rejeição está na relação.
-    assert (await perguntar()).cache.hit
-    mudar("MATCH (d:Dispositivo {id: 'dois-trechos'}) SET d.status = 'rejeitado'")
-    r = await perguntar()
-    assert (r.cache.hit, r.claims[0].citacoes[1]) == (False, "Dispositivo:de-2025")
-    assert (await perguntar()).cache.hit
-    mudar("MATCH ({id: 'de-2025'})-[r:PERTENCE_A]->() SET r.status = 'rejeitado'")
-    r = await perguntar()
-    assert (r.cache.hit, r.claims[0].citacoes[1]) == (False, "Dispositivo:no-limite")
-
     # Sem nenhum aprovado, o texto só aparece dentro da abstenção.
-    mudar("MATCH (d:Dispositivo) SET d.status = 'proposto'")
-    r = await perguntar()
+    conversa.mudar("MATCH (d:Dispositivo) SET d.status = 'proposto'")
+    r = await conversa.perguntar()
     assert (r.abstained, r.abstention_reason) == (True, "fonte_nao_aprovada")
     assert [c.sinalizacoes for c in r.claims] == [["proposto"]]
     assert "que o escritório ainda não aprovou: Manual sintético" in r.answer
 
     # Ambiente sem o índice (ex.: antes da carga): abstenção com o motivo, e não erro.
-    mudar("DROP INDEX trecho_embedding")
-    r = await perguntar()
+    conversa.mudar("DROP INDEX trecho_embedding")
+    r = await conversa.perguntar()
     assert (r.abstained, r.abstention_reason, r.claims) == (True, "sem_contexto", [])
     assert "não consegui consultar os textos de orientação agora" in r.answer
+
+
+@pytest.mark.parametrize("elo", ELOS)
+async def test_status_que_muda_no_grafo_vale_na_mesma_resposta(
+    conversa: Conversa, elo: str
+) -> None:
+    """Entre a leitura do modelo e a releitura, e de uma pergunta para a outra, sem carga nova."""
+    for status in ("rejeitado", "proposto", None):
+        r = await conversa.perguntar(ao_verificar=partial(conversa.status, elo, status))
+        assert r.abstained, status
+        assert "Regra dois-trechos" not in r.answer, status
+
+        # Ida e volta: quem vale é o status de agora, e não o de uma resposta guardada.
+        for agora, primeiro in ((status, "de-2025"), ("aprovado", "dois-trechos"),
+                                (status, "de-2025"), ("aprovado", "dois-trechos")):  # fmt: skip
+            conversa.status(elo, agora)
+            r = await conversa.perguntar()
+            assert r.claims[0].citacoes[1] == f"Dispositivo:{primeiro}", (status, agora)
+            assert r.claims[0].sinalizacoes == [], (status, agora)
