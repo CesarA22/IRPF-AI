@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversasDeExemplo } from "../../../mocks/dados.ts";
@@ -110,6 +110,25 @@ describe("a lista das arquivadas", () => {
     await voltar();
     largura(true);
     expect(nomes()).toContain(NOME);
+  });
+
+  it("a trava de rolagem do menu deixa a roda e o dedo passarem quando a barra não cabe na janela", async () => {
+    const largura = controlarLargura();
+    renderizar(tela());
+    largura(false);
+    await abrirMenu();
+    const menu = screen.getByRole("dialog", { name: "Menu" });
+    const rodape = within(menu).getByRole("button", { name: "Arquivadas" });
+    // A trava não vale no que está selecionado, e o clique no jsdom deixa uma seleção.
+    getSelection()!.removeAllRanges();
+    // O que ela barra volta cancelado, e nada rola.
+    const passaram = () => [
+      fireEvent.wheel(rodape, { deltaY: -100 }),
+      fireEvent.touchMove(rodape, { changedTouches: [{ clientX: 0, clientY: 100 }] }),
+    ];
+    expect(passaram()).toEqual([false, false]);
+    Object.defineProperty(menu.querySelector("h2 + div")!, "scrollHeight", { value: 400 });
+    expect(passaram()).toEqual([true, true]);
   });
 
   it("a busca vale para a lista que está à vista", async () => {

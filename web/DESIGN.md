@@ -277,6 +277,9 @@ Sobre a lista de conversas:
 - Em janela baixa (`short`, menos de 480 px de altura: o celular deitado ou o zoom alto), "Arquivadas" e a
   conta dividem uma linha do rodapé, para a lista não perder altura.
 - A falha ao sair entra em cima do rodapé: "Arquivadas" e "Sair" não saem do lugar.
+- A lista nunca fica com menos de uma linha (40 px), nem com um aviso e a falha ao sair na tela. Quando não
+  cabe tudo, a barra inteira rola, a partir de baixo: o aviso e o rodapé ficam no lugar, e o que está em cima
+  volta com a rolagem ou com o foco.
 
 Sobre a resposta do assistente:
 
@@ -300,7 +303,7 @@ Sobre a resposta do assistente:
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
-  foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
+  foco nem é lido. A gaveta inteira fica assim já quando ela começa a fechar, e o que acontece daí em
   diante é dito uma vez, pela região de avisos.
 - Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
