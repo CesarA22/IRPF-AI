@@ -259,6 +259,7 @@ Sobre a lista de conversas:
   reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
   o motivo.
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
+  O nome que já era assim e não foi mexido encerra a edição, sem aviso.
 - A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
   edição, com a mesma seleção. O menu de opções aberto fecha.
 - Excluir pede confirmação. A conversa sai da lista com a resposta da API, e o aviso com "Desfazer" fica
@@ -290,6 +291,9 @@ Sobre a resposta do assistente:
   renomear, desiste do nome. Atrás de uma confirmação aberta, os atalhos do app não agem.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
+- O app não tira o foco de quem está usando outro lugar. A tela que abre leva o foco ao campo da
+  pergunta, a não ser que a pessoa já esteja escrevendo em outro campo, em um menu ou diálogo, ou no
+  aviso com o "Desfazer".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
   foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
   diante é dito uma vez, pela região de avisos.

@@ -5,7 +5,7 @@ import { ID_DEMO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf } from "@/lib/api/cliente";
 import { servidor } from "@/test/servidor";
-import { Edicoes, excessoDoNome } from "./edicoes";
+import { Edicoes, excessoDoNome, type Edicao } from "./edicoes";
 
 beforeEach(() => definirCsrf(CSRF_MOCK));
 
@@ -87,6 +87,23 @@ describe("Edicoes", () => {
     expect(avisos).toHaveBeenCalledTimes(4);
   });
 
+  it("o nome que a API deixou acima do teto não prende quem não mexeu nele", async () => {
+    const pedido = vi.fn(() => HttpResponse.error());
+    servidor.use(http.patch("*/v1/conversas/:id", pedido));
+    // Até o #288, ela trocava cada ligadura "ﬁ" por duas letras depois de contar.
+    const longo = "fi".repeat(120);
+    const edicoes = new Edicoes(new QueryClient());
+    edicoes.abrir(ID_DEMO, longo);
+    expect(await edicoes.gravar(ID_DEMO, longo)).toBe("nada");
+    expect(edicoes.da(ID_DEMO)).toBeNull();
+
+    edicoes.abrir(ID_DEMO, longo);
+    edicoes.escrever(ID_DEMO, `${longo}!`);
+    expect(await edicoes.gravar(ID_DEMO, longo)).toBe("longo");
+    expect(edicoes.da(ID_DEMO)?.fase).toBe("escrevendo");
+    expect(pedido).not.toHaveBeenCalled();
+  });
+
   it("sem edição aberta, escrever e gravar não fazem nada", async () => {
     servidor.use(http.patch("*/v1/conversas/:id", () => HttpResponse.error()));
     const edicoes = new Edicoes(new QueryClient());
@@ -97,11 +114,26 @@ describe("Edicoes", () => {
 });
 
 describe("excessoDoNome", () => {
+  const LONGO = "a".repeat(130);
+  const edicao = (texto: string, anterior: string | null = "Antigo"): Edicao => ({
+    texto,
+    anterior,
+    fase: "escrevendo",
+  });
+
   it.each([
     ["120 letras", "a".repeat(120), null],
     ["121 letras", "a".repeat(121), 121],
     ["120 caracteres fora do plano básico", "😀".repeat(120), null],
     ["121 caracteres fora do plano básico", "😀".repeat(121), 121],
     ["120 letras entre espaços", `  ${"a".repeat(120)}  `, null],
-  ])("%s", (_, nome, esperado) => expect(excessoDoNome(nome)).toBe(esperado));
+  ])("%s", (_, nome, esperado) => expect(excessoDoNome(edicao(nome), "Antigo")).toBe(esperado));
+
+  it.each([
+    ["o de quando o campo abriu", edicao(LONGO, LONGO), "Outro", null],
+    ["o que a conversa mostra agora", edicao(` ${LONGO} `), LONGO, null],
+    ["o mesmo, depois de um pedido sem confirmação", edicao(LONGO, null), LONGO, 130],
+  ])("o nome comprido é %s", (_, comprida, atual, esperado) =>
+    expect(excessoDoNome(comprida, atual)).toBe(esperado),
+  );
 });

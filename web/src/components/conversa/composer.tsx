@@ -6,6 +6,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
+  useState,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -15,6 +16,7 @@ import {
 import { IconeEnviar, IconeParar } from "@/components/ui/icones";
 import { Teclas } from "@/components/ui/tecla";
 import { cx } from "@/lib/cx";
+import { focoEmUso } from "@/lib/foco";
 
 const ALTURA_MAXIMA = 200;
 /** O teto da API para uma pergunta, em caracteres (`CHAT_MAX_QUESTION_CHARS`, no padrão). */
@@ -37,8 +39,11 @@ export function LembreteDoComposer() {
 export interface ControleDoComposer {
   /** Se o campo ainda tem `aSubstituir`, o texto fica selecionado: o que for digitado toma o lugar. */
   focar(aSubstituir?: string | null): void;
-  /** Tira a seleção do texto inteiro: o que for digitado continua o texto. */
-  desmarcar(): void;
+  /**
+   * Tira a seleção que `focar` pôs na pergunta `enviada`: o que for digitado continua o texto. A que a
+   * pessoa fez em outro texto fica.
+   */
+  desmarcar(enviada: string): void;
 }
 
 interface Props {
@@ -76,6 +81,9 @@ export function Composer({
   const passou = excesso(pergunta);
   const podeEnviar = pergunta !== "" && !ocupado && passou === null;
   const parando = ocupado && aoParar !== undefined;
+  // A tela pode demorar a abrir, e a pessoa já estar escrevendo um nome na lista. Tirá-la de lá gravaria
+  // o nome pela metade.
+  const [pegarOFoco] = useState(() => focarAoAbrir && !focoEmUso());
 
   useImperativeHandle(
     ref,
@@ -84,10 +92,11 @@ export function Composer({
         campo.current?.focus();
         if (campo.current?.value.trim() === aSubstituir) campo.current?.select();
       },
-      desmarcar: () => {
-        const fim = campo.current?.value.length;
-        if (!fim || campo.current?.selectionStart !== 0 || campo.current.selectionEnd !== fim) return;
-        campo.current.setSelectionRange(fim, fim);
+      desmarcar: (enviada) => {
+        if (campo.current?.value.trim() !== enviada) return;
+        const { selectionStart, selectionEnd, value } = campo.current;
+        if (selectionStart !== 0 || selectionEnd !== value.length) return;
+        campo.current.setSelectionRange(value.length, value.length);
       },
     }),
     [],
@@ -167,7 +176,7 @@ export function Composer({
           id={id}
           rows={1}
           value={valor}
-          autoFocus={focarAoAbrir}
+          autoFocus={pegarOFoco}
           onChange={(evento) => aoMudar(evento.target.value)}
           onKeyDown={aoPressionar}
           placeholder="Faça uma pergunta"

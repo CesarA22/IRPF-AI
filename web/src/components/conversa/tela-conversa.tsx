@@ -109,7 +109,7 @@ export function TelaConversa({ id, inicial }: Props) {
   const excluida = useExcluidas().has(id);
   const conversa = useConversa(id, daPagina?.conversa, { excluida });
   useEffect(() => {
-    if (daPagina?.divergem) reler(queryClient, id);
+    if (daPagina?.emDuvida) reler(queryClient, id);
   }, [daPagina, queryClient, id]);
   const conversador = useConversador();
   const chegada = useChegada();
