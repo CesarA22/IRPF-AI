@@ -17,6 +17,7 @@ from irpf_ai.agents.classificador.classificador import CONFIANCA
 from irpf_ai.agents.classificador.gravacao import gancho
 from irpf_ai.agents.extrator import ata_lucros
 from irpf_ai.agents.extrator.grafo import _valor_grafo
+from irpf_ai.checks.verificador.regras.v14 import MOTIVO_ATA_SEM_EMPRESA, V14
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from irpf_ai.db.engine import create_db_engine
@@ -25,10 +26,11 @@ from irpf_ai.pipelines.carga_remota import executar
 from irpf_ai.pipelines.documentos_sinteticos import DocSintetico, lote
 from irpf_ai.pipelines.extrator_processar import executor_local, processar
 from irpf_ai.pipelines.seed import DIR_PADRAO, carregar_seed, plano_seed
-from irpf_ai.pipelines.sinteticos import cpf_sintetico
+from irpf_ai.pipelines.sinteticos import cnpj_sintetico, cpf_sintetico
 from tests.integration.conftest import Neo4jConn
 from tests.integration.test_extrator_processar import _membro, _registrar
-from tests.unit.agents.test_extrator_ata_frases import REPRODUCOES
+from tests.integration.test_regras_lucros_ingestao import _pelo_motor
+from tests.unit.agents.test_extrator_ata_frases import A_DISTRIBUICAO, OUTRO_OBJETO, REPRODUCOES
 
 pytestmark = pytest.mark.integration
 
@@ -107,7 +109,7 @@ def test_a_ata_mal_entendida_vai_para_revisao_sem_o_campo_em_duvida(
         paginas = [p.texto.split("\n") for p in caso.do_pdf(nome).paginas]
         doc = DocSintetico(nome, ata_lucros.TIPO, paginas, {})
         nomes[_registrar(settings, driver, doc, dossie)] = nome
-    lotes = [_processar(settings), _processar(settings)]
+    lotes = [_processar(settings) for _ in range(0, len(REPRODUCOES), 10)]
     em_revisao = sum(bool(c.motivos) for c in REPRODUCOES.values())
     assert sum(r["revisao"] for r in lotes) == em_revisao
     assert sum(r["ok"] for r in lotes) == len(REPRODUCOES) - em_revisao
@@ -130,3 +132,37 @@ def test_a_ata_mal_entendida_vai_para_revisao_sem_o_campo_em_duvida(
         com_leitura_ok = n.get("classificacao_confianca") == CONFIANCA["extrator_ok"]
         assert com_leitura_ok == (not caso.motivos)
     assert nomes == {}
+
+
+def test_v14_so_a_ata_que_aprova_a_distribuicao_muda_a_pendencia(
+    settings: Settings, driver: Driver
+) -> None:
+    """R$ 60 mil de lucros em abril de 2026, sem retenção. A ata que aprova outro objeto não conta
+    como ata de lucros, e a pendência continua. A que aprova a distribuição conta; sem o emissor
+    ligado, a V14 não tem como conferir se é da empresa que pagou."""
+    decisoes = {**OUTRO_OBJETO, **A_DISTRIBUICAO}
+    dossies = {}
+    for n, nome in enumerate(decisoes):
+        dossies[nome] = dossie = f"SINT-CT-T{uuid.uuid4().hex[:8]}"
+        _membro(driver, settings, dossie, cpf_sintetico(f"titular-da-ata-{n}"), None, ano=2026)
+        driver.execute_query(
+            "MATCH (p:PessoaFisica)-[:TITULAR_DE]->(d:Dossie {id: $d}) "
+            "CREATE (d)-[:CONTEM]->(f:FatoFiscal:Contribuinte {id: $d + '/fato/lucros', "
+            "natureza: 'lucros_dividendos', valor: 60000.0, imposto: 0.0, "
+            "data_pagamento: date('2026-04-15'), contraparte_cnpj: $cnpj})-[:BENEFICIARIO]->(p)",
+            {"d": dossie, "cnpj": cnpj_sintetico("teste-v14-pagadora")},
+        )
+        # dez presenças tiram a decisão do alcance da regra de título do Classificador
+        paginas = [p.texto.split("\n") for p in REPRODUCOES[f"aprova {nome}"].do_pdf(nome).paginas]
+        doc = DocSintetico(nome, ata_lucros.TIPO, paginas, {})
+        _registrar(settings, driver, doc, dossie)
+    assert _processar(settings)["ok"] == len(A_DISTRIBUICAO)
+
+    for nome, dossie in dossies.items():
+        r = _pelo_motor(settings, dossie, V14())
+        if nome in OUTRO_OBJETO:
+            assert [x.achado.situacao for x in r.apontamentos] == ["pendente"], nome
+            assert r.inconclusivos == ()
+        else:
+            assert [x.achado.motivo for x in r.inconclusivos] == [MOTIVO_ATA_SEM_EMPRESA], nome
+            assert r.apontamentos == ()

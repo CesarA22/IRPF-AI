@@ -72,7 +72,9 @@ _EM_FEVEREIRO, _DE_2025 = {"data_ata": date(2026, 2, 15)}, {"periodo_apuracao": 
 _TUDO: dict[str, object] = {**_EMPRESA, **_EM_DEZEMBRO, **_DE_2025}
 _RELATORIO = "O relatório referente à distribuição de lucros de 2025 foi aprovado."
 _CLAUSULA = "A cláusula referente à distribuição de lucros foi aprovada."
-_PRESENCA = "".join(f"Presente: Sócio Sintético {n}.\n" for n in range(1, 11))
+_PRESENCA = "".join(
+    f"Presente: Sócio Sintético {n}, devidamente qualificado.\n" for n in range(1, 11)
+)
 _NAO_ESTA = "Deliberação: não está aprovada a distribuição de lucros de 2025."
 _NAO_FOI = "Deliberação: não foi possível aprovar a distribuição de lucros de 2025."
 _ANO_CURTO = "Deliberação: aprovada a distribuição de lucros apurados em 01/12/2025 a 31/01/26."
@@ -132,6 +134,42 @@ REPRODUCOES = {
     ),
 }
 
+# rodada 3: aprovar outro objeto, que só cita a distribuição, não a aprova
+_LUCROS_DE_2025 = "distribuição de lucros de 2025"
+OUTRO_OBJETO = {
+    "o relatório de distribuição": f"Aprovado o relatório de {_LUCROS_DE_2025}.",
+    "o relatório da distribuição": f"Os sócios aprovaram o relatório da {_LUCROS_DE_2025}.",
+    "o relatório da proposta": f"Aprovado o relatório da proposta de {_LUCROS_DE_2025}.",
+    "o balanço da distribuição": f"Aprovado o balanço da {_LUCROS_DE_2025}.",
+    "as contas da distribuição": f"Os sócios aprovaram as contas da {_LUCROS_DE_2025}.",
+    "a remuneração pela distribuição": f"Foi aprovada a remuneração da diretoria pela"
+    f" {_LUCROS_DE_2025}.",
+    "o aumento do capital pela distribuição": f"O aumento do capital foi aprovado pela"
+    f" {_LUCROS_DE_2025}.",
+}
+# já aprovar a proposta dela, ou ela e outro objeto, é aprová-la
+A_DISTRIBUICAO = {
+    "a proposta de distribuição": f"Os sócios aprovaram a proposta de {_LUCROS_DE_2025}.",
+    "o relatório e a distribuição": f"Aprovado o relatório da diretoria e a {_LUCROS_DE_2025}.",
+}
+for _nome, _decisao in OUTRO_OBJETO.items():
+    REPRODUCOES[f"aprova {_nome}"] = Caso(
+        {"decisao": _PRESENCA + _decisao}, (SEM_LAYOUT,), tipo=None
+    )
+    REPRODUCOES[f"aprova {_nome}, com pauta"] = Caso(
+        {"decisao": PAUTA + _decisao}, (SEM_ANO, SEM_APROVACAO), {**_EMPRESA, **_EM_DEZEMBRO}
+    )
+for _nome, _decisao in A_DISTRIBUICAO.items():
+    REPRODUCOES[f"aprova {_nome}"] = Caso({"decisao": _PRESENCA + _decisao}, (), _TUDO)
+REPRODUCOES["aprova a proposta que vai à assembleia"] = Caso(
+    {
+        "decisao": f"Os sócios aprovaram a proposta de {_LUCROS_DE_2025}, a ser submetida à"
+        " assembleia geral."
+    },
+    (SEM_ANO, SEM_APROVACAO),
+    {**_EMPRESA, **_EM_DEZEMBRO},
+)
+
 
 @pytest.mark.parametrize("nome", REPRODUCOES)
 def test_as_reproducoes_da_revisao_do_pdf_ao_campo(nome: str) -> None:
@@ -164,6 +202,45 @@ def test_aprovar_outra_coisa_nunca_sai_ok(decisao: str) -> None:
     assert _ler(decisao=decisao).status == "revisao"
     ext = _ler(decisao=PAUTA + decisao)
     assert (ext.tipo_codigo, ext.status) == (TIPO, "revisao")
+
+
+@pytest.mark.parametrize(
+    "liga",
+    [
+        "de",
+        "da",
+        "pela",
+        ", da",
+        ", pela",
+        "por unanimidade, da",
+        "da proposta de",
+        "da aprovação da",
+    ],
+)
+@pytest.mark.parametrize(
+    "objeto",
+    [
+        "o relatório da diretoria",
+        "o balanço patrimonial",
+        "as contas da administração",
+        "a eleição da diretoria",
+        "a alteração do contrato social",
+        "a proposta de remuneração da diretoria",
+        "a destinação do lucro líquido",
+        "o artigo 5º",
+        "todas as matérias",
+    ],
+)
+def test_o_que_se_aprova_tem_de_ser_a_distribuicao(objeto: str, liga: str) -> None:
+    aprovado = f"{objeto} {liga} {_LUCROS_DE_2025}".replace(" ,", ",")
+    for decisao in (
+        f"Os sócios aprovaram, por unanimidade, {aprovado}.",
+        f"Os sócios resolvem aprovar {aprovado}.",
+        f"Os sócios deliberaram: (a) eleger a diretoria; (b) aprovar {aprovado}.",
+        f"Os sócios resolvem: Art. 1º Aprovar {aprovado}.",
+    ):
+        assert _ler(decisao=decisao).tipo_codigo is None, decisao
+        assert SEM_APROVACAO in _ler(decisao=PAUTA + decisao).motivos, decisao
 
 
 @pytest.mark.parametrize(
@@ -399,6 +476,15 @@ def test_o_titulo_quebrado_antes_de_socios_nao_e_o_papel_de_outra_parte() -> Non
         " 15.270/2025, mantendo-se o saldo em reserva de lucros à disposição da assembleia.",
         "Nos termos do art. 1.071 do Código Civil, aprovaram os sócios todos os itens da ordem do"
         " dia, inclusive a distribuição de lucros de 2025.",
+        # depois de outro objeto, a distribuição é o seguinte
+        "Os sócios aprovaram as contas da administração, o balanço patrimonial e, por unanimidade,"
+        " a distribuição de lucros de 2025.",
+        "Os sócios aprovaram: a) o relatório da diretoria; b) a distribuição de lucros de 2025.",
+        "Os sócios aprovaram as contas e a proposta da diretoria, de distribuição de lucros de 2025.",
+        "As contas foram aprovadas, e foi autorizada a distribuição de lucros de 2025.",
+        "Os sócios decidiram, por unanimidade, pela distribuição de lucros de 2025.",
+        "Os sócios resolvem: Art. 1º Aprovar a distribuição de lucros de 2025. Art. 2º Esta"
+        " deliberação entra em vigor hoje.",
         # a conta de onde o lucro sai
         "Aprovada a distribuição de lucros de 2025, à conta de reservas de lucros.",
         "Aprovada a distribuição dos lucros de 2025 registrados na conta de lucros acumulados.",

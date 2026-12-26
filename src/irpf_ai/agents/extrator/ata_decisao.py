@@ -4,7 +4,8 @@
   decide e como ("os sócios, por unanimidade,"), o que liga a decisão à distribuição ("aprovar a
   proposta de") e o que se diz dela (os lucros, o período, o valor, o pagamento). Só aprova a que é
   entendida por inteiro. "Quase aprovada", "o relatório referente à distribuição foi aprovado" ou
-  "observada a existência de caixa" têm palavras de fora, e a ata vai para revisão.
+  "observada a existência de caixa" têm palavras de fora, e a ata vai para revisão. "Aprovado o
+  relatório de distribuição de lucros" é entendida, mas aprova o relatório.
 - **As outras frases** não podem recusar, desfazer nem condicionar o que foi aprovado. Aí a busca é
   por palavras, e a contradição dita de outro modo passa.
 - **Assunto:** distribuir lucros é o objeto da decisão, do título ou de um item da pauta, e não algo
@@ -553,33 +554,58 @@ def _desta(reuniao: Valor | None, lidos: Sequence[re.Match[str]]) -> bool:
     )
 
 
-def _caminho(t: Texto, inicio: int, fim: int) -> list[re.Match[str]] | None:
-    """Do verbo à distribuição, se tudo no meio foi entendido. Se o verbo abre uma lista ("deliberaram:
-    (a) eleger ...; (b) distribuir lucros"), até o primeiro item e desde o último."""
+_COORDENA = re.compile(r",|\b(?:E|INCLUSIVE)\b")
+
+
+def _e_o_objeto(t: Texto, verbo: re.Match[str], lidos: Sequence[re.Match[str]]) -> bool:
+    """O verbo decide a distribuição, e não outro objeto que a cita: "aprovado o relatório de
+    distribuição", "o aumento foi aprovado pela distribuição". Depois de outro objeto, ela é o
+    seguinte: "as contas e a distribuição", "a) as contas; b) a distribuição"."""
+    outro: int | None = None  # onde ele acaba
+    antes: str | None = None  # o pedaço anterior, sem o que só diz como ou quando
+    pela = verbo[0].startswith(("DECID", "DELIBER", "RESOLV"))  # "decidiram pela distribuição"
+    for m in lidos:
+        tipo, de, por = m.lastgroup, m[0].startswith("D"), m[0].startswith(("PEL", "POR ", "EM "))
+        if tipo in ("outros", "destinacao") or m[0].startswith("ART"):  # "o artigo 5º"
+            outro = m.end()
+        elif tipo == "item" or (antes == "item" and tipo in ("infinitivo", "proposta") and not por):
+            outro = None  # "Art. 1º Aprovar a distribuição": era o número do item
+        elif tipo in ("artigo", "proposta"):
+            if (de and antes != "proposta") or (por and not pela):
+                outro = m.end()
+            elif outro and not (de or por) and _COORDENA.search(t, outro, m.start()):
+                outro = None
+        pela = pela and tipo not in ("infinitivo", "itens")
+        antes = antes if tipo in ("modo", "quando") else tipo
+    return outro is None
+
+
+def _caminho(t: Texto, verbo: re.Match[str], fim: int) -> list[re.Match[str]] | None:
+    """Do verbo à distribuição, se tudo no meio foi entendido e é ela que ele decide. Se o verbo abre
+    uma lista ("deliberaram: (a) eleger ...; (b) distribuir lucros"), até o primeiro item e desde o
+    último."""
+    inicio = verbo.end()
     itens = [*_ITEM_DA_LISTA.finditer(t, inicio, fim)]
     direto = t[inicio : itens[0].start() if itens else fim].rstrip(" E,")
     if ";" in direto or (itens and direto.endswith(".")):
         return None  # "aprovadas as contas; 2. a distribuição ...": o verbo é do item anterior
     lidos, chegou = segmentos(t, inicio, fim, _CAMINHO)
+    ate_ela = lidos
     if chegou < fim and itens and chegou >= itens[0].end():
         lidos = [m for m in lidos if m.end() <= itens[0].end()]
         if {"outros", "destinacao"} & {m.lastgroup for m in lidos} or _ABRE_LISTA.search(
             t, itens[0].end(), fim
         ):
             return None  # "aprovada a alteração do contrato: a) ...; b) distribuir lucros"
-        do_item, chegou = segmentos(t, itens[-1].end(), fim, _CAMINHO)
-        lidos += do_item
-    tipos = [m.lastgroup for m in lidos]
-    ligada = not {"outros", "destinacao"} & {*tipos[-1:]}
-    return lidos if chegou == fim and ligada else None
+        ate_ela, chegou = segmentos(t, itens[-1].end(), fim, _CAMINHO)
+        lidos += ate_ela
+    return lidos if chegou == fim and _e_o_objeto(t, verbo, ate_ela) else None
 
 
 def decisao(t: Texto, d: Distribuicao, reuniao: Valor | None) -> Decisao | None:
     """O que se decidiu desta distribuição. ``None`` se nenhuma decisão se liga a ela."""
     verbos = [*_VERBO.finditer(t, max(0, d.inicio - _ATE_O_VERBO), d.inicio)]
-    ligados = (
-        (v, c) for v in reversed(verbos) if (c := _caminho(t, v.end(), d.inicio)) is not None
-    )
+    ligados = ((v, c) for v in reversed(verbos) if (c := _caminho(t, v, d.inicio)) is not None)
     v, caminho = next(ligados, (None, []))
     if v is None:
         return _sem_verbo(t, d, reuniao)
@@ -609,8 +635,7 @@ def _sem_verbo(t: Texto, d: Distribuicao, reuniao: Valor | None) -> Decisao | No
     comeco = t.comeco(d.inicio)
     infinitivos = [*_INFINITIVO.finditer(t, comeco, d.inicio)]
     if infinitivos and _NEGA_ANTES.search(t[comeco : infinitivos[-1].start()]):
-        _, chegou = segmentos(t, infinitivos[-1].end(), d.inicio, _CAMINHO)
-        return "recusa" if chegou == d.inicio else None
+        return "recusa" if _caminho(t, infinitivos[-1], d.inicio) is not None else None
     if not d.segmentos("passiva", "negada"):
         return None
     inicio, chegou = segmentos(t, comeco, d.inicio, _DA_PASSIVA)
