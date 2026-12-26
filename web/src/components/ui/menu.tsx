@@ -1,7 +1,7 @@
 "use client";
 
 import { DropdownMenu } from "radix-ui";
-import { useRef, type ReactElement, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
 
 export interface AcaoDoMenu {
@@ -11,6 +11,25 @@ export interface AcaoDoMenu {
   perigo?: boolean;
   /** Começa com o menu já fora da tela, e é ela que decide para onde vai o foco. */
   aoEscolher: () => void;
+}
+
+/** O item a que cada tecla leva. Se ele não existe, o foco fica onde está. `aqui` é -1 no menu que o ponteiro abriu. */
+const DESTINO: Record<string, (aqui: number, ultimo: number) => number> = {
+  ArrowDown: (aqui) => aqui + 1,
+  ArrowUp: (aqui, ultimo) => (aqui < 0 ? ultimo : aqui - 1),
+  Home: () => 0,
+  PageUp: () => 0,
+  End: (_, ultimo) => ultimo,
+  PageDown: (_, ultimo) => ultimo,
+};
+
+/** O Radix só moveria o foco em um `setTimeout`, e o Enter que chegasse antes escolheria o item errado. */
+function moverOFoco(evento: KeyboardEvent<HTMLElement>) {
+  const destino = DESTINO[evento.key];
+  if (!destino || evento.ctrlKey || evento.altKey || evento.metaKey || evento.shiftKey) return;
+  evento.preventDefault();
+  const itens = [...evento.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  itens[destino(itens.indexOf(document.activeElement as HTMLElement), itens.length - 1)]?.focus();
 }
 
 /** Menu de ações. Fechado com Esc, o foco volta ao botão que o abriu. */
@@ -25,6 +44,7 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
           align="start"
           sideOffset={4}
           collisionPadding={8}
+          onKeyDownCapture={moverOFoco}
           onCloseAutoFocus={(evento) => {
             const acao = escolhida.current;
             escolhida.current = null;

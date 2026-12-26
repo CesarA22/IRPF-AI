@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Menu } from "./menu";
 
 const botao = () => screen.getByRole("button", { name: "Opções" });
@@ -43,5 +43,49 @@ describe("Menu", () => {
     await waitFor(() => expect(botao()).toHaveFocus());
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(aoEscolher).toHaveBeenCalledOnce();
+  });
+
+  describe("cada tecla vale para a seguinte, sem tempo nenhum entre elas", () => {
+    const usuario = userEvent.setup({ delay: null });
+    let escolhidas: string[];
+    beforeEach(() => {
+      escolhidas = [];
+      const acoes = ["Primeira", "Do meio", "Última"].map((rotulo) => ({
+        rotulo,
+        icone: null,
+        aoEscolher: () => void escolhidas.push(rotulo),
+      }));
+      render(<Menu gatilho={<button type="button">Opções</button>} acoes={acoes} />);
+    });
+
+    it.each([
+      ["{End}", "Última"],
+      ["{End}{Home}", "Primeira"],
+      ["{PageDown}", "Última"],
+      ["{PageDown}{PageUp}", "Primeira"],
+      ["{ArrowDown}", "Do meio"],
+      ["{ArrowDown}{ArrowDown}{ArrowDown}", "Última"],
+      ["{End}{ArrowUp}", "Do meio"],
+      ["{ArrowUp}", "Primeira"],
+      ["{Shift>}{End}{/Shift}", "Primeira"],
+      ["{Control>}{End}{/Control}", "Primeira"],
+      ["{Alt>}{End}{/Alt}", "Primeira"],
+      ["{Meta>}{End}{/Meta}", "Primeira"],
+    ])("aberto por Enter, %s e Enter: %s", async (teclas, rotulo) => {
+      act(() => botao().focus());
+      await usuario.keyboard(`{Enter}${teclas}{Enter}`);
+      await waitFor(() => expect(escolhidas).toEqual([rotulo]));
+    });
+
+    it.each([
+      ["{ArrowDown}", "Primeira"],
+      ["{ArrowUp}", "Última"],
+      ["{End}", "Última"],
+      ["{Home}", "Primeira"],
+    ])("aberto pelo mouse, %s e Enter: %s", async (tecla, rotulo) => {
+      await usuario.click(botao());
+      await usuario.keyboard(`${tecla}{Enter}`);
+      await waitFor(() => expect(escolhidas).toEqual([rotulo]));
+    });
   });
 });

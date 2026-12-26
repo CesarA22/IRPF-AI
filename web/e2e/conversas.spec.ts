@@ -177,6 +177,28 @@ test.describe("renomear a conversa", () => {
   });
 });
 
+test("no menu da conversa, as teclas valem desde que ele abre", async ({ page }) => {
+  await entrar(page);
+  const opcoes = lista(page).getByRole("button", { name: `Opções de ${NOME}` });
+  /** Uma atrás da outra, sem esperar pela tela nem por cada uma. */
+  const teclar = async (...teclas: string[]) => {
+    await opcoes.focus();
+    await Promise.all(teclas.map((tecla) => page.keyboard.press(tecla)));
+  };
+  for (let vez = 0; vez < 10; vez += 1) {
+    await teclar("Enter", "End", "Enter");
+    await expect(page.getByRole("alertdialog", { name: "Excluir a conversa?" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opcoes).toBeFocused();
+  }
+  for (let vez = 0; vez < 10; vez += 1) {
+    await teclar("Enter", "End", "Home", "Enter");
+    await expect(campo(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(campo(page)).toHaveCount(0);
+  }
+});
+
 test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
   const DE_ONTEM = "Ranking de complexidade dos dossiês";
   const grupo = (page: Page, name: "Hoje" | "Ontem") => lista(page).getByRole("region", { name });
