@@ -204,6 +204,148 @@ def pseudonimizar_texto(texto: str, chave: SecretStr | None = None) -> str:
     return _fora_dos_protegidos(texto, lambda parte: _CPF_FRONTEIRA_NUMERICA.sub(trocar, parte))
 
 
+# Para cada caractere da forma normalizada, o trecho [início, fim) do original de onde ele veio.
+_Mapa = list[tuple[int, int]]
+_TOKEN_COMPLETO = re.compile(r"<cpf:[0-9a-f]{64}>")
+
+
+def _ascii_com_mapa(texto: str) -> tuple[str, _Mapa]:
+    """A forma de `_ascii` e o mapa dela para o original. A unidade é o caractere com as marcas
+    combinantes que o seguem ("o" + til vira "õ", como no NFKC da cadeia inteira); os
+    caracteres que o NFKC abre de uma unidade ("½" vira 1, barra de fração e 2) apontam todos
+    para o trecho dela."""
+    partes: list[str] = []
+    mapa: _Mapa = []
+    i, n = 0, len(texto)
+    while i < n:
+        j = i + 1
+        while j < n and unicodedata.combining(texto[j]):
+            j += 1
+        unidade = texto[i:j]
+        lido = unidade if unidade.isascii() else _ascii(unidade)
+        partes.append(lido)
+        mapa += [(i, j)] * len(lido)
+        i = j
+    return "".join(partes), mapa
+
+
+def _trocas_de_cpf(
+    normal: str, padrao: re.Pattern[str], chave: SecretStr | None
+) -> list[tuple[int, int, str]]:
+    """[início, fim) e o token de cada CPF válido que `padrao` acha na forma normalizada, fora
+    dos protegidos (cada parte entre eles é lida sozinha, como em `_fora_dos_protegidos`)."""
+    trocas: list[tuple[int, int, str]] = []
+    inicio = 0
+    for i, parte in enumerate(_PROTEGIDO.split(normal)):
+        if i % 2 == 0:
+            for m in padrao.finditer(parte):
+                if cpf_valido(m.group(0)):
+                    token = f"<cpf:{pseudonimizar_cpf(m.group(0), chave)}>"
+                    trocas.append((inicio + m.start(), inicio + m.end(), token))
+        inicio += len(parte)
+    return trocas
+
+
+def _expandir_cortes(
+    original: str, normal: str, mapa: _Mapa, trocas: list[tuple[int, int, str]]
+) -> tuple[str, _Mapa]:
+    """A unidade do original que um limite de troca atravessa ("½" com o 1 num CPF e o 2 no
+    outro) é escrita na forma normalizada, com um trecho por caractere: assim cada troca cai em
+    unidades inteiras e não corta a vizinha (revisão do Lince no PR #257). O resto fica."""
+    cortadas = {
+        mapa[k]
+        for ini, fim, _ in trocas
+        for k in (ini, fim)
+        if 0 < k < len(mapa) and mapa[k - 1] == mapa[k]
+    }
+    if not cortadas:
+        return original, mapa
+    saida: list[str] = []
+    novo: _Mapa = []
+    tamanho = pos = j = 0
+    while j < len(normal):
+        a, b = mapa[j]
+        k = j
+        while k < len(normal) and mapa[k] == (a, b):
+            k += 1
+        saida.append(original[pos:a])
+        tamanho += a - pos
+        if (a, b) in cortadas:
+            saida.append(normal[j:k])
+            novo += [(tamanho + t, tamanho + t + 1) for t in range(k - j)]
+            tamanho += k - j
+        else:
+            saida.append(original[a:b])
+            novo += [(tamanho, tamanho + b - a)] * (k - j)
+            tamanho += b - a
+        pos, j = b, k
+    saida.append(original[pos:])
+    return "".join(saida), novo
+
+
+def _trocar_nos_dois(
+    original: str, normal: str, mapa: _Mapa, trocas: list[tuple[int, int, str]]
+) -> tuple[str, str, _Mapa]:
+    """Aplica as trocas achadas na forma normalizada ao ORIGINAL (as unidades de onde vieram os
+    caracteres; depois de `_expandir_cortes`, sempre inteiras) e à forma normalizada, com o mapa
+    refeito: a passada seguinte lê o token como protegido."""
+    saida_o: list[str] = []
+    saida_n: list[str] = []
+    novo: _Mapa = []
+    tamanho = pos_o = pos_n = 0
+
+    def copiar(ate_n: int, ate_o: int) -> None:
+        nonlocal tamanho
+        saida_o.append(original[pos_o:ate_o])
+        saida_n.append(normal[pos_n:ate_n])
+        novo.extend((tamanho + a - pos_o, tamanho + b - pos_o) for a, b in mapa[pos_n:ate_n])
+        tamanho += ate_o - pos_o
+
+    for ini, fim, token in trocas:
+        o_ini, o_fim = mapa[ini][0], mapa[fim - 1][1]
+        copiar(ini, o_ini)
+        saida_o.append(token)
+        saida_n.append(token)
+        novo.extend((tamanho + t, tamanho + t + 1) for t in range(len(token)))
+        tamanho += len(token)
+        pos_o, pos_n = o_fim, fim
+    copiar(len(normal), len(original))
+    return "".join(saida_o), "".join(saida_n), novo
+
+
+def _fragmentos_de_token(texto: str) -> int:
+    """Quantos "cpf:" sobram fora dos tokens inteiros (um token cortado deixa um)."""
+    return _TOKEN_COMPLETO.sub("", texto).lower().count("cpf:")
+
+
+def pseudonimizar_preservando(texto: str, chave: SecretStr | None = None) -> str:
+    """Como `pseudonimizar_texto`, mas o texto fora dos CPFs é gravado como veio (#253).
+
+    A detecção é a mesma (as duas passadas, sobre a forma normalizada: NFKC e dígitos em ASCII),
+    numa CÓPIA com mapa de posições para o original, e a troca pelo token é feita no original:
+    "1º", "nº", "§ 1º" e "m²" ficam, e o CPF de largura total ou sobrescrito, que só a forma
+    normalizada revela, sai trocado. Só a unidade do original que um limite de troca atravessa
+    é escrita normalizada. Rede de segurança: se a forma normalizada do resultado ainda tiver
+    um CPF válido fora dos tokens, ou um token cortado, vale `pseudonimizar_texto` (perde
+    formatação, nunca privacidade). Para a conversa gravada e a auditoria do chat."""
+    if texto.isascii():
+        return pseudonimizar_texto(texto, chave)
+    normal, mapa = _ascii_com_mapa(texto)
+    if not any(c.isdigit() for c in normal):
+        return texto
+    original = texto
+    for padrao in (_CPF, _CPF_FRONTEIRA_NUMERICA):
+        trocas = _trocas_de_cpf(normal, padrao, chave)
+        if trocas:
+            original, mapa = _expandir_cortes(original, normal, mapa, trocas)
+            original, normal, mapa = _trocar_nos_dois(original, normal, mapa, trocas)
+    if _candidatos_cpf(_ascii(original)) or _fragmentos_de_token(original) != (
+        _fragmentos_de_token(texto)
+    ):
+        return pseudonimizar_texto(texto, chave)
+    return original
+
+
 def pseudonimizar_documento(texto: str, chave: SecretStr | None = None) -> str:
     """Como `pseudonimizar_texto`, mas preserva o texto fora dos CPFs (sem NFKC).
 
