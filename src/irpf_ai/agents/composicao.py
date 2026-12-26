@@ -25,17 +25,27 @@ def _escapado(texto: str) -> str:
 
 
 def compor(claims: Sequence[ClaimOut], tabelas: Sequence[Tabela] = ()) -> str:
-    prosa = " ".join(literal(c.texto) for c in claims if c.origem == "llm")
-    linhas = [
-        item(literal(c.texto), proposto="proposto" in c.sinalizacoes)
-        for c in claims
-        if c.origem == "codigo"
-    ]
-    partes = ([f"**Resumo:** {prosa}"] if prosa else []) + ["\n".join(linhas)]
-    partes += [tabela_markdown(t) for t in tabelas]
+    partes = [prosa_e_itens(claims)[0], *map(tabela_markdown, tabelas)]
     if any("proposto" in c.sinalizacoes for c in claims):
         partes.append("_Itens marcados como proposto ainda não foram aprovados pelo escritório._")
     return "\n\n".join(partes)
+
+
+def prosa_e_itens(claims: Sequence[ClaimOut]) -> tuple[str, list[tuple[int, ClaimOut]]]:
+    """O começo da resposta (a prosa do modelo e um item por afirmação do código) e a linha dele em
+    que começa o item de cada afirmação. A ordem das afirmações não basta para achar o item: a que
+    tem linha em branco no meio dá mais de um bloco de markdown (#267)."""
+    prosa = " ".join(literal(c.texto) for c in claims if c.origem == "llm")
+    cabeca = f"**Resumo:** {prosa}\n\n" if prosa else ""
+    linha = cabeca.count("\n")
+    itens: list[str] = []
+    onde: list[tuple[int, ClaimOut]] = []
+    for claim in claims:
+        if claim.origem == "codigo":
+            itens.append(item(literal(claim.texto), proposto="proposto" in claim.sinalizacoes))
+            onde.append((linha, claim))
+            linha += itens[-1].count("\n") + 1
+    return cabeca + "\n".join(itens), onde
 
 
 def literal(texto: str, escapar: Callable[[str], str] = _escapado) -> str:

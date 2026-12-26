@@ -94,6 +94,7 @@ O retrato público de uma conversa (`api/publico.py`, ADR 0013) só mostra o tí
   - A palavra composta com uma parte assim sai inteira.
   - Os códigos do domínio (lista exata do seed) nunca são mascarados.
   - A palavra com forma de nome (maiúscula depois de pista de pessoa, sequência de maiúsculas) também sai.
+  - **Única exceção** (#267): a citação literal da Receita, entre aspas, sai com as palavras da fonte. A cada leitura, a rota confere no grafo se o texto ainda é público, aprovado e igual ao citado (hash guardado no retrato). Sem essa confirmação, ou com o grafo fora do ar, ele sai mascarado como o resto. A regra de números vale também na citação.
 - **Leitura:** o retrato é congelado na criação, mas o `GET /v1/compartilhados/{token}` aplica a máscara **vigente** ao retrato gravado.
   - A leitura só substitui por marcadores, nunca regenera conteúdo.
   - As perguntas da conversa servem só de fonte de ecos, inclusive as que ficaram fora do retrato.

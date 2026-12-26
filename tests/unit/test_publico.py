@@ -1,5 +1,6 @@
 """Política de texto do link público (#59): nada de dado pessoal no snapshot."""
 
+import itertools
 import json
 import re
 import unicodedata
@@ -10,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
+from irpf_ai.agents.answer.routes.vetorial import Texto
 from irpf_ai.agents.interno import OMITIDO
 from irpf_ai.api.publico import (
     PERGUNTA_OMITIDA,
@@ -33,14 +35,33 @@ def _leitura_nao_muda_o_retrato_vigente(monkeypatch: pytest.MonkeyPatch) -> None
     def conferido(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
         retrato = montar(titulo, linhas)
         perguntas = [linha["conteudo"] for linha in linhas if linha["papel"] == "user"]
-        assert retrato_vigente(retrato, perguntas) == retrato
+        assert retrato_vigente(retrato, perguntas, _no_grafo(linhas)) == retrato
         return retrato
 
     monkeypatch.setitem(globals(), "snapshot_publico", conferido)
 
 
+def _no_grafo(linhas: list[dict[str, Any]]) -> list[Texto]:
+    """Os dispositivos que as respostas citam, como o grafo os daria: sem mudança (#267)."""
+    resultados = [linha["resultado"] or {} for linha in linhas]
+    return [
+        Texto(ref=ref, ref_fonte=fonte, referencia="", citacao=claim["texto"], status="aprovado",
+              natureza="orientacao_receita", original=painel[ref], score=1.0)
+        for r in resultados
+        for painel in [{c["ref"]: c.get("texto") or "" for c in r.get("citations", [])}]
+        for claim in r.get("claims", [])
+        for ref, fonte in itertools.pairwise(claim["citacoes"])
+        if ref.startswith("Dispositivo:rfb:")
+    ]  # fmt: skip
+
+
 def _user(texto: str) -> dict[str, Any]:
     return {"papel": "user", "conteudo": texto, "criada_em": AGORA, "resultado": None}
+
+
+def _gravada(resultado: dict[str, Any]) -> dict[str, Any]:
+    """A resposta com o resultado inteiro, como a conversa a guarda."""
+    return {**_assistant(resultado["answer"]), "resultado": resultado}
 
 
 def _assistant(texto: str, citacoes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -294,9 +315,18 @@ def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
     _confere_uma_a_uma(respostas)
 
 
-@pytest.mark.xfail(strict=True, reason="#267: a máscara de nomes altera a citação literal")
-def test_citacoes_da_receita_gravadas_so_mascaram_nome_de_pessoa() -> None:
-    _confere_uma_a_uma(_gravadas(citam_a_receita=True))
+def test_citacoes_da_receita_gravadas_saem_no_link_como_na_conversa() -> None:
+    """A citação literal e o texto dela no painel de fontes (#267). Numa das 6 respostas há também
+    dois itens do escritório, gravados já sem o texto."""
+    respostas = _gravadas(citam_a_receita=True)
+    assert len(respostas) == 6
+    for pergunta, resultado in respostas.items():
+        mensagem = snapshot_publico("Conversa", [_user(pergunta), _gravada(resultado)])[
+            "mensagens"
+        ][1]
+        assert mensagem["conteudo"] == resultado["answer"], pergunta
+        textos = [c.get("texto") for c in resultado["citations"]]
+        assert [c["texto"] for c in mensagem["citacoes"]] == textos, pergunta
 
 
 def _confere_uma_a_uma(respostas: dict[str, Any]) -> None:
@@ -1149,6 +1179,20 @@ def test_controle_das_salas_na_releitura_dos_dois_lados(
          "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}]}  # fmt: skip
 
     assert retrato_vigente(gravado, perguntas)["mensagens"][0]["conteudo"] == esperado
+
+
+def test_na_releitura_a_pergunta_gravada_so_perde_o_eco() -> None:
+    """Ela já é o resumo em termos de assunto: a regra de forma de nome é da resposta."""
+    texto = "Pergunta sobre titular Fulano Bens"
+    gravado = {"titulo": "Informes", "mensagens": [
+        {"papel": papel, "conteudo": texto, "resumida": papel == "user",
+         "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}
+        for papel in ("user", "assistant")]}  # fmt: skip
+
+    da_pergunta, da_resposta = retrato_vigente(gravado, ["E o prazo?"])["mensagens"]
+
+    assert da_pergunta["conteudo"] == texto
+    assert da_resposta["conteudo"] == "Pergunta sobre titular [nome]"
 
 
 @pytest.mark.parametrize("mensagens", [[], [{"papel": "assistant", "conteudo": "Falta o DARF.",

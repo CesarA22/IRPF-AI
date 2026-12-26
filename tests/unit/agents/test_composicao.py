@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from markdown_it import MarkdownIt
 
-from irpf_ai.agents.composicao import compor, tabela_markdown
+from irpf_ai.agents.composicao import compor, prosa_e_itens, tabela_markdown
 from irpf_ai.agents.contract import AnswerResult, ClaimOut, Tabela
 
 REF = "Consulta:1"
@@ -46,6 +46,30 @@ def test_a_citacao_de_varias_linhas_e_um_item_so_com_a_marca_antes() -> None:
     proposta, nota = compor([_fato(citacao, "proposto")]).split("\n\n")
     assert proposta == f"- _(proposto)_ {markdown}"
     assert nota.startswith("_Itens marcados como proposto")
+
+
+def test_a_linha_de_cada_item_conta_as_quebras_de_dentro_das_afirmacoes() -> None:
+    """A linha em branco no meio de uma afirmação dá mais de um bloco, e a ordem dela já não serve."""
+    prosa = _fato("Um resumo.\n\nEm dois parágrafos.").model_copy(update={"origem": "llm"})
+    fatos = [
+        _fato("Um."),
+        _fato("Dois.\n\n\n- e meio", "proposto"),
+        _fato("Três:\n“a\nb”"),
+        _fato("Fim."),
+    ]
+
+    for claims in (fatos, [fatos[0], prosa, *fatos[1:]]):
+        texto, onde = prosa_e_itens(claims)
+
+        assert [c for _, c in onde] == fatos
+        linhas = texto.split("\n")
+        assert [linhas[n] for n, _ in onde] == [
+            "- Um.",
+            "- _(proposto)_ Dois.  ",
+            "- Três:  ",
+            "- Fim.",
+        ]
+        assert compor(claims).startswith(texto)
 
 
 # Como a página do link público lê a resposta: CommonMark com tabela e riscado.

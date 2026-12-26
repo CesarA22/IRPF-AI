@@ -42,7 +42,7 @@ import codecs
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -922,21 +922,50 @@ def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     return OMITIDO
 
 
+# O que está escrito num item da lista e o que a pessoa lê nele -> o item que sai no lugar, já
+# conferido por quem chama. None: vale a máscara.
+Conferencia = Callable[[str, str], str | None]
+# A linha em que o item começava -> a linha em que ele começa agora e o que está escrito nele.
+_Itens = dict[int, tuple[int, str]]
+
+
 def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
     mascarado e escapado. `faixas` acha as faixas proibidas de um texto plano (número,
     pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
     muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere."""
+    return com_itens_conferidos(texto, faixas, {})[0]
+
+
+def com_itens_conferidos(
+    texto: str, faixas: Callable[[str], list[Faixa]], conferencias: Mapping[int, Conferencia]
+) -> tuple[str, _Itens]:
+    """`por_bloco`, em que quem chama responde por alguns itens da lista (a citação literal de fonte
+    pública, #267), cada um pela linha em que começa. Devolve também onde eles ficaram; o que não
+    está ali saiu mascarado.
+
+    A linha é seguida de uma passada para a outra, porque a máscara junta e separa linhas. A ordem
+    dos blocos não serviria: uma afirmação com linha em branco no meio dá dois."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
+    origem = {linha: linha for linha in conferencias}  # a linha de agora -> a de quem chama
     for _ in range(LIMITE_DE_VOLTAS):
-        saida = _uma_passada(texto, faixas)
+        saida, itens = _uma_passada(texto, faixas, conferencias)
+        origem = {agora: origem[antes] for antes, (agora, _) in itens.items()}
         if saida == texto:
-            return texto
+            return texto, {origem[agora]: (agora, escrito) for agora, escrito in itens.values()}
+        conferencias = {agora: _so_se_for(escrito) for agora, escrito in itens.values()}
         texto = saida
-    return OMITIDO  # sem estabilizar, a resposta inteira sai oculta
+    return OMITIDO, {}  # sem estabilizar, a resposta inteira sai oculta
 
 
-def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
+def _so_se_for(item: str) -> Conferencia:
+    """Depois da primeira passada, o item tem de estar como ela o deixou."""
+    return lambda escrito, _: item if escrito == item else None
+
+
+def _uma_passada(
+    texto: str, faixas: Callable[[str], list[Faixa]], conferencias: Mapping[int, Conferencia]
+) -> tuple[str, _Itens]:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
@@ -956,6 +985,7 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     blocos = list(_blocos(tokens, linhas))
     marcados: list[tuple[_Bloco, str]] = []  # (bloco, texto plano gerado de novo)
     com_estrutura: list[tuple[_Bloco, str]] = []  # (bloco só com nome, o texto plano dele)
+    conferidos: list[tuple[_Bloco, str]] = []  # (bloco, o que quem chama já conferiu)
     tabelas_marcadas: set[int] = set()
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
@@ -963,6 +993,11 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     for bloco in blocos:
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
+        confere = conferencias.get(bloco.linhas[0])
+        pronto = confere and confere(bloco.fonte.removesuffix("\n"), bloco.visivel)
+        if pronto is not None:
+            conferidos.append((bloco, pronto))
+            continue
         vistas = [bloco.renderizado + bloco.visivel, bloco.fonte, *bloco.atributos]
         achados = [rotulos(v) for v in vistas]  # as vistas (a) e (b) e os atributos
         if all(a is not None and not a for a in achados):
@@ -1037,6 +1072,10 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
         novas[inicio] = _prefixo_da_linha(base[inicio], bloco) + escapar(gerado) + "\n"
         for j in range(inicio + 1, final):
             novas[j] = None
+    for bloco, pronto in conferidos:
+        novas[bloco.linhas[0]] = pronto + "\n"
+        for j in range(bloco.linhas[0] + 1, bloco.linhas[1]):
+            novas[j] = None
     for indice_tabela in tabelas_marcadas:
         mapa = tokens[indice_tabela].map
         if mapa is None:
@@ -1068,9 +1107,13 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
             for g in grupo:
                 novas[g] = _container(base[g]).rstrip() + "\n"
         grupo = []
-    saida = [novas.get(j, linha) for j, linha in enumerate(base)]
-    resultado = "".join(s for s in saida if s is not None)
-    return resultado if texto.endswith("\n") else resultado.removesuffix("\n")
+    saida = [novas.get(j, linha) or "" for j, linha in enumerate(base)]
+    resultado = "".join(saida)
+    itens = {
+        bloco.linhas[0]: ("".join(saida[: bloco.linhas[0]]).count("\n"), pronto)
+        for bloco, pronto in conferidos
+    }
+    return resultado if texto.endswith("\n") else resultado.removesuffix("\n"), itens
 
 
 __all__ = [
@@ -1085,6 +1128,7 @@ __all__ = [
     "Trilha",
     "aplicar",
     "blindar_simples",
+    "com_itens_conferidos",
     "escapar",
     "faixas_em_todas_as_leituras",
     "faixas_numeros",

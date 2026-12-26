@@ -15,7 +15,7 @@ o código mostra o texto literal dele. Nenhuma palavra, número ou prazo da resp
   elo (trecho, dispositivo, fonte ou relação) tira o dispositivo já na consulta.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal, LiteralString, get_args
 
@@ -111,6 +111,7 @@ class Texto:
     citacao: str  # o que o modelo lê e o que a resposta mostra
     status: str  # `proposto` se algum elo não está aprovado
     natureza: Natureza
+    original: str = field(compare=False)  # o texto do nó, que o painel de fontes mostra
     score: float = field(compare=False)  # é da busca: a releitura não tem nota
 
 
@@ -183,9 +184,10 @@ async def buscar(
     )  # fmt: skip
 
 
-async def reler(consultas: Consultas, busca: ResultadoBusca) -> list[Texto]:
-    """Os textos citados, como o grafo os dá agora. O que deixou de ser citável não volta."""
-    ids = [t.ref.removeprefix("Dispositivo:") for t in busca.citados]
+async def reler(consultas: Consultas, refs: Iterable[str]) -> list[Texto]:
+    """Os dispositivos citados, como o grafo os dá agora. O que deixou de ser citável não volta. O
+    agente relê antes de responder, e o link público, a cada leitura (`api/publico.py`)."""
+    ids = [ref.removeprefix("Dispositivo:") for ref in refs]
     linhas, _ = await consultas.ler(CYPHER_RELEITURA, {"ids": ids, "ano": ANO_CALENDARIO})
     return [t for r in linhas if (t := _texto(r)) is not None]
 
@@ -316,6 +318,7 @@ def _texto(achado: Mapping[str, JsonValue]) -> Texto | None:
         citacao=citacao,
         status=status_efetivo(*strs(achado["elos"])),
         natureza=natureza,
+        original=txt(no.get("texto")),
         score=float(score) if isinstance(score, int | float) else 0.0,
     )
 
