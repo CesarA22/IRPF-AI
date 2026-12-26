@@ -40,6 +40,28 @@ export function controlarLargura(): (larga: boolean) => void {
     });
 }
 
+/**
+ * Como no navegador, o que fecha dentro de `raiz` continua na página, e com o foco, enquanto a animação de
+ * saída corre. Aqui ela só termina quando o teste chama a função devolvida.
+ */
+export function comAnimacaoDeSaida(raiz: string): () => void {
+  const deVerdade = window.getComputedStyle.bind(window);
+  const espiao = vi.spyOn(window, "getComputedStyle").mockImplementation((elemento, pseudo) => {
+    const saindo = () => elemento.matches('[data-state="closed"]') && elemento.closest(raiz) !== null;
+    return Object.defineProperty(deVerdade(elemento, pseudo), "animationName", {
+      get: () => (saindo() ? "saida" : "none"),
+    });
+  });
+  onTestFinished(() => espiao.mockRestore());
+  vi.stubGlobal("CSS", { escape: (texto: string) => texto });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  return () =>
+    act(() => {
+      for (const elemento of document.querySelectorAll('[data-state="closed"]'))
+        elemento.dispatchEvent(Object.assign(new Event("animationend"), { animationName: "saida" }));
+    });
+}
+
 export const lista = () => screen.getByRole("navigation", { name: "Conversas" });
 export const nomes = () =>
   within(lista())

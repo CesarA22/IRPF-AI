@@ -11,13 +11,22 @@ export function linhaDa(conversaId: string, lista: HTMLElement): HTMLElement | u
 
 /**
  * Leva o foco à linha da conversa, na lista que a pessoa vê: a da barra ou a da gaveta. Sem a linha à
- * vista, à própria lista.
+ * vista, à própria lista. Sem lista à vista, ao botão que a abre.
  */
 export function focarNaLista(conversaId: string | null, controle: "a" | "button" = "a"): void {
   const listas = document.querySelectorAll<HTMLElement>("[data-lista]");
   const lista = [...listas].find((lista) => lista.closest("[inert]") === null);
-  const linha = conversaId && lista ? linhaDa(conversaId, lista) : undefined;
-  (linha?.querySelector<HTMLElement>(controle) ?? lista)?.focus();
+  if (lista === undefined) return focarEmQuemAbreALista();
+  const linha = conversaId ? linhaDa(conversaId, lista) : undefined;
+  (linha?.querySelector<HTMLElement>(controle) ?? lista).focus();
+}
+
+/** Cada largura tem o seu botão, e o da outra não recebe o foco. */
+function focarEmQuemAbreALista(): void {
+  for (const botao of document.querySelectorAll<HTMLElement>("[data-abre-a-lista]")) {
+    botao.focus();
+    if (document.activeElement === botao) return;
+  }
 }
 
 const controlesDe = (linha: HTMLElement) => [

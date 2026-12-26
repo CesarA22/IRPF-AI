@@ -63,7 +63,8 @@ const Contexto = createContext<DaAba | null>(null);
 
 /**
  * O turno segue quando a pessoa troca de conversa, e o nome em edição e o desfazer continuam quando a
- * lista sai da tela. Ao desmontar (a aba saiu do app), as perguntas em curso são interrompidas.
+ * lista sai da tela. Ao desmontar (a aba saiu do app), as perguntas em curso são interrompidas, e os prazos
+ * das conversas excluídas param de contar.
  */
 export function ProvedorDoChat({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -76,7 +77,13 @@ export function ProvedorDoChat({ children }: { children: ReactNode }) {
     });
     return { conversador, chegada: novaChegada(), edicoes: new Edicoes(queryClient), saidas };
   });
-  useEffect(() => () => daAba.conversador.encerrar(), [daAba]);
+  useEffect(
+    () => () => {
+      daAba.conversador.encerrar();
+      daAba.saidas.encerrar();
+    },
+    [daAba],
+  );
   return <Contexto value={daAba}>{children}</Contexto>;
 }
 

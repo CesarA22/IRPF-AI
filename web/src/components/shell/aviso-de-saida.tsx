@@ -2,7 +2,7 @@
 
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Botao } from "@/components/ui/botao";
 import type { AvisoDeSaida as Aviso } from "@/lib/chat/saidas";
 import { useAvisoDeSaida, useSaidas } from "@/lib/chat/provedor";
@@ -25,6 +25,8 @@ const ACAO: Record<Aviso["fase"], string> = {
   naoVoltou: "Tentar de novo",
   tarde: "Fechar",
 };
+
+const RESTAURADA = "Conversa restaurada.";
 
 /** Leva o foco ao aviso, e não ao desfazer dele: um Enter a mais não desfaz. `false`: não está na tela. */
 export function focarNoAviso(): boolean {
@@ -66,6 +68,24 @@ export function AvisoDeSaida() {
     focarNaLista(conversaId);
   }
 
+  // Na dúvida, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é de quem o fez.
+  const aoSaberDaApi = useEffectEvent((conversaId: string) => {
+    if (aviso?.fase === "tarde") return anunciar(TEXTO.tarde);
+    if (saidas.excluidas().has(conversaId)) return;
+    anunciar(RESTAURADA);
+    sair(conversaId);
+  });
+  const emDuvida = aviso?.fase === "naoVoltou" ? aviso.conversaId : null;
+  const eraDuvida = useRef(emDuvida);
+  useEffect(() => {
+    if (eraDuvida.current !== null && emDuvida === null) aoSaberDaApi(eraDuvida.current);
+    eraDuvida.current = emDuvida;
+  }, [emDuvida]);
+
+  // A barra pode sair da tela com o aviso e com quem está nele: a janela mudou de largura.
+  const aoDesmontar = useEffectEvent(() => sair(null));
+  useEffect(() => () => aoDesmontar(), []);
+
   function fechar() {
     saidas.fechar();
     sair(null);
@@ -76,7 +96,7 @@ export function AvisoDeSaida() {
     const desfecho = await saidas.desfazer();
     if (desfecho === "nada") return;
     if (desfecho !== "voltou") return anunciar(TEXTO[desfecho]);
-    anunciar("Conversa restaurada.");
+    anunciar(RESTAURADA);
     sair(conversaId);
   }
 
@@ -96,7 +116,12 @@ export function AvisoDeSaida() {
           onPointerLeave={() => setComPonteiro(false)}
           onFocus={() => mudarFoco(true)}
           onBlur={({ currentTarget, relatedTarget }) =>
-            mudarFoco(currentTarget.contains(relatedTarget) || currentTarget.contains(document.activeElement))
+            mudarFoco(
+              currentTarget.contains(relatedTarget) ||
+                currentTarget.contains(document.activeElement) ||
+                // Quando a barra some, o navegador tira o foco antes de o aviso sair da página.
+                currentTarget.checkVisibility?.() === false,
+            )
           }
           onKeyDown={(evento) => {
             if (evento.key === "Escape") fechar();

@@ -311,15 +311,17 @@ e2e/                   Playwright: fluxos e capturas
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
       página a caminho não as traz de volta. O aviso fica 5 s na tela; a API desfaz por 30 s, e é o menor
-      dos dois que vale.
+      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista.
       Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a
-      conversa se sabe.
+      conversa se sabe. Até a API responder, ela continua como excluída. Se a pessoa não tentar de novo,
+      `Saidas` pergunta sozinho, com esperas cada vez maiores.
     - **A resposta em andamento** de uma conversa excluída continua enquanto dá para desfazer, e volta com
-      ela. Quando o aviso sai, ela é interrompida. O que chegar nesse meio não é anunciado.
+      ela. Ela é interrompida quando o aviso sai ou, com o menu fechado, quando os 30 s passam. O que
+      chegar nesse meio não é anunciado.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 

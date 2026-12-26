@@ -262,7 +262,7 @@ Sobre a lista de conversas:
 - Quem está com a conversa excluída aberta vê "Conversa excluída" no lugar dela, sem ser levado a outra
   tela. Se desfizer, ela reaparece ali.
 - A janela pode mudar de largura no meio, e a barra dá lugar à gaveta. A confirmação aberta continua, com o
-  desfecho nela, e o foco vai para a lista que a pessoa vê.
+  desfecho nela, e o foco vai para a lista que a pessoa vê ou, com o menu fechado, para o botão que o abre.
 
 Sobre a resposta do assistente:
 
@@ -294,6 +294,7 @@ Sobre a resposta do assistente:
   confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela.
   Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
   Depois de excluir pelo teclado, vai para o aviso, e não para o "Desfazer" dele, pelo mesmo motivo.
+  A confirmação aceita uma resposta: enquanto ela sai da tela, outra tecla ou outro toque não conta.
 - O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da
   falha, o resultado de uma ação ("Link copiado."). O texto entra em um `role="status"` que já estava
   na página, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da

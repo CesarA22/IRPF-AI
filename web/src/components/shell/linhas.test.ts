@@ -26,4 +26,19 @@ describe("focarNaLista", () => {
     focarNaLista("outra");
     expect(aVista).toHaveFocus();
   });
+
+  it("sem lista à vista, leva ao botão que a abre nesta largura", () => {
+    duasListas({ escondida: 0 }).aVista.parentElement!.setAttribute("inert", "");
+    // No navegador, o da outra largura não é desenhado. O jsdom só recusa o foco do que está desligado.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<button data-abre-a-lista disabled>Da outra</button><button data-abre-a-lista>Desta</button>",
+    );
+    const desta = document.querySelector<HTMLElement>("[data-abre-a-lista]:enabled")!;
+    for (const conversa of [ID, null]) {
+      desta.blur();
+      focarNaLista(conversa);
+      expect(desta).toHaveFocus();
+    }
+  });
 });

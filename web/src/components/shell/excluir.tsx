@@ -25,14 +25,28 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
   const idDaFalha = useId();
   const [aberto, setAberto] = useState(true);
   const [fase, setFase] = useState<"pergunta" | "excluindo" | "falhou">("pergunta");
+  /**
+   * A pessoa já respondeu, e só a falha volta a perguntar. O diálogo continua na página, com o foco, enquanto
+   * a animação de saída corre: uma tecla ou um toque a mais não é outra resposta.
+   */
+  const respondida = useRef(false);
   const desfecho = useRef({ excluida: false, peloTeclado: false });
   const excluindo = fase === "excluindo";
 
+  function desistir() {
+    if (respondida.current) return;
+    respondida.current = true;
+    setAberto(false);
+  }
+
   async function excluir(peloTeclado: boolean) {
+    if (respondida.current) return;
+    respondida.current = true;
     setFase("excluindo");
     const resultado = await saidas.excluir(conversa.id);
     if (resultado === "nada") return;
     if (resultado === "naoSaiu") {
+      respondida.current = false;
       setFase("falhou");
       return anunciar(FALHOU);
     }
@@ -49,18 +63,12 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
   }
 
   return (
-    <AlertDialog.Root
-      open={aberto}
-      onOpenChange={(abrir) => {
-        // O pedido que já saiu não se desfaz fechando o diálogo.
-        if (!abrir && !excluindo) setAberto(false);
-      }}
-    >
+    <AlertDialog.Root open={aberto} onOpenChange={desistir}>
       <AlertDialog.Portal>
         {/* Acima da gaveta do celular, de onde ele também abre. */}
         <AlertDialog.Overlay
           data-confirmacao
-          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
+          className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
         >
           <AlertDialog.Content
             onCloseAutoFocus={aoSair}
@@ -70,7 +78,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
               <AlertDialog.Title className="text-lg font-semibold text-fg-strong">
                 Excluir a conversa?
               </AlertDialog.Title>
-              <AlertDialog.Description className="text-sm text-fg-muted">
+              <AlertDialog.Description className="text-sm wrap-anywhere text-fg-muted">
                 “{textoLegivel(conversa.titulo)}” sai da lista
                 {conversa.compartilhada ? ", e o link público dela deixa de abrir" : ""}. Dá para desfazer
                 logo em seguida; depois, não.

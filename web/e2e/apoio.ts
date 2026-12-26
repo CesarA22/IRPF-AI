@@ -49,6 +49,17 @@ export async function segurarRespostas(page: Page, qual: (url: URL) => boolean) 
 }
 
 /**
+ * Deixa as animações quase paradas, para o teste usar a tela no meio de uma saída. Devolve a função que
+ * traz o ritmo normal.
+ */
+export async function emCameraLenta(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
+  return () => cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+}
+
+/**
  * Entra com um usuário só deste teste. Os testes rodam juntos contra o mesmo mock: com um só, as
  * conversas que uns criam empurrariam as mais antigas para fora da primeira página da lista dos outros.
  */
