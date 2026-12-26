@@ -92,7 +92,10 @@ async def estatisticas(
     _sessao: Annotated[Sessao, Depends(exigir_admin)],
     de: Annotated[
         date | None,
-        Query(description=f"Dia UTC inicial; padrão: {DIAS_PADRAO} dias antes de `ate`."),
+        Query(
+            description=f"Dia UTC inicial; padrão: os últimos {DIAS_PADRAO} dias, incluindo "
+            f"`ate` (`ate` menos {DIAS_PADRAO - 1} dias)."
+        ),
     ] = None,
     ate: Annotated[
         date | None, Query(description="Dia UTC final, inclusive; padrão: hoje.")

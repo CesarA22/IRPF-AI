@@ -16,6 +16,8 @@ from irpf_ai.api.session import (
     COOKIE_SESSAO,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
+    SENHA_MAXIMA,
+    SENHA_MINIMA,
     Papel,
     Sessao,
     SessionStore,
@@ -78,15 +80,24 @@ def _resposta(sessao: Sessao) -> SessaoResponse:
     )
 
 
+# O limite rígido da requisição (acima dele, 422 `validation_error`). A política (de
+# SENHA_MINIMA a SENHA_MAXIMA) é conferida pela api, com o código da regra, e publicada no schema.
+_LIMITE_DA_REQUISICAO = 1024
+
+
 class TrocaDeSenha(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    senha_atual: str = Field(min_length=1, max_length=128)
+    senha_atual: str = Field(min_length=1, max_length=_LIMITE_DA_REQUISICAO)
     senha_nova: str = Field(
         min_length=1,
-        max_length=128,
-        description="De 12 a 128 caracteres, diferente do login e da atual; a que falha volta "
-        "422 `senha_fraca`.",
+        max_length=_LIMITE_DA_REQUISICAO,
+        json_schema_extra={"minLength": SENHA_MINIMA, "maxLength": SENHA_MAXIMA},
+        description=f"De {SENHA_MINIMA} a {SENHA_MAXIMA} caracteres, com espaço e qualquer "
+        "Unicode imprimível (normalizada em NFKC antes do hash), sem regra de composição. A "
+        "que falha volta 422 com o código da regra: `senha_curta`, `senha_longa`, "
+        "`senha_comum` (lista local de senhas comuns ou vazadas), `senha_igual_usuario` (igual "
+        "ou contida no login ou no nome) ou `senha_igual_temporaria`.",
     )
 
 
@@ -172,7 +183,12 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
             "model": ErrorResponse,
             "description": "senha_atual_incorreta ou X-CSRF-Token ausente ou inválido.",
         },
-        422: {"model": ErrorResponse, "description": "senha_fraca ou requisição inválida."},
+        422: {
+            "model": ErrorResponse,
+            "description": "senha_curta, senha_longa, senha_comum, senha_igual_usuario, "
+            "senha_igual_temporaria ou validation_error (requisição inválida). A senha nunca "
+            "volta na resposta.",
+        },
         429: {"model": ErrorResponse, "description": "Muitas tentativas a partir deste IP."},
         **NAO_IMPLEMENTADO,
     },

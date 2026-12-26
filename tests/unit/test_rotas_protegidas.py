@@ -122,10 +122,13 @@ def test_exemplos_do_openapi_valem_contra_os_proprios_schemas(app: FastAPI) -> N
     """O Vitral gera os tipos e o MSW do OpenAPI (#59): todo exemplo precisa ser válido."""
     from pydantic import BaseModel
 
-    from irpf_ai.api.routers import chat, compartilhados, conversas, sessao
+    from irpf_ai.api.routers import chat, compartilhados, contas, conversas, sessao
 
     modelos: list[type[BaseModel]] = [
         chat.ChatRequest,
+        contas.Conta,
+        contas.ContaCriada,
+        contas.SenhaTemporaria,
         conversas.ListaConversas,
         conversas.ConversaDetalhe,
         conversas.Exclusao,

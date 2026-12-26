@@ -21,6 +21,7 @@ from irpf_ai.api.errors import NAO_IMPLEMENTADO, ApiError, ErrorResponse, nao_im
 from irpf_ai.api.perfil_publico import passo_publico
 from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.api.session import (
+    REQUISICAO_INVALIDA,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
     exigir_sessao,
@@ -319,6 +320,7 @@ async def obter(
         **RESPOSTAS_MUTACAO,
         **NAO_ENCONTRADA,
         409: {"model": ErrorResponse, "description": "limite_de_fixadas ou conversa_arquivada."},
+        **REQUISICAO_INVALIDA,
         **NAO_IMPLEMENTADO,
     },
 )
@@ -349,6 +351,7 @@ async def atualizar(
             "content": {"text/plain": {"schema": {"type": "string"}}},
         },
         **NAO_ENCONTRADA,
+        **REQUISICAO_INVALIDA,
         **NAO_IMPLEMENTADO,
     },
 )

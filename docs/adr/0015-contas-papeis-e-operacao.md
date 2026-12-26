@@ -15,7 +15,14 @@
 1. **Contas e papéis** (#201).
    - Papéis: `admin` e `usuario`. O admin faz tudo o que o usuário faz e, além disso, gerencia as contas e vê as estatísticas.
    - Conta: `id` (hexadecimal de 32), `usuario` (o login: 3 a 64 caracteres de `a-z`, `0-9`, `.`, `_` e `-`, guardado em minúsculas e único), `nome` (o de exibição, de 1 a 120 caracteres, que o web usa na saudação), `papel`, `ativa` e `troca_de_senha_obrigatoria`, mais as datas de criação, do último acesso e da última troca de senha.
-   - Senha: hash **argon2id** (`argon2-cffi`), nunca em log, resposta, auditoria nem mensagem de erro. A política segue a NIST 800-63B: de 12 a 128 caracteres, diferente do login e da senha atual, sem regra de composição. A senha que falha volta 422 `senha_fraca`, com mensagem fixa.
+   - Conta (cont.): `senha_temporaria_expira_em`, a validade da temporária pendente (null se não há).
+   - **Senha** (decisão do Maestro no #251; NIST SP 800-63B-4, para login de fator único):
+     - hash **argon2id** (`argon2-cffi`), nunca em log, resposta, auditoria nem mensagem de erro;
+     - de **15 a 128** caracteres, com espaço e qualquer Unicode imprimível, normalizada em **NFKC antes do hash** (também no login);
+     - **sem** regra de composição (maiúscula, símbolo) e **sem** troca periódica: a troca é só no primeiro login, na redefinição pelo admin ou por suspeita;
+     - recusa a senha de uma **lista local de senhas comuns ou vazadas**, versionada no repositório, a senha igual ou contida no login ou no nome, e a igual à temporária;
+     - o 422 tem UM contrato (`ErrorResponse`), com um código estável por regra, sem ecoar a senha: `senha_curta`, `senha_longa`, `senha_comum`, `senha_igual_usuario` e `senha_igual_temporaria`. O schema publica os limites (`minLength` 15, `maxLength` 128); acima de 1.024 caracteres, a requisição é malformada (`validation_error`).
+   - **Senha temporária:** é do SISTEMA, nunca digitada pelo admin. Aleatória (`secrets`), com 20 caracteres ou mais, de uso único (o primeiro login com ela exige a troca), e expira em 72 h. Aparece só na resposta que a cria, e é gravada só como hash. Vencida, o login com ela falha como senha errada (401 `credenciais_invalidas`), e o admin vê a validade na conta.
    - **Bootstrap idempotente:** na subida da api, se não existir nenhum admin ativo, cria o admin de `APP_USER`/`APP_PASSWORD`. Se ele já existe, não muda nada, nem a senha. As conversas de antes das contas passam a esse admin na migração.
    - Não há exclusão de conta: desativar mantém a auditoria e as conversas.
 2. **Sessão** (o cookie e o CSRF de hoje continuam).
@@ -23,12 +30,12 @@
    - A resposta (`SessaoResponse`) ganha `nome`, `papel` e `troca_de_senha_obrigatoria`. `GET /v1/sessao` devolve o mesmo.
    - **Troca obrigatória:** enquanto `troca_de_senha_obrigatoria` for verdadeiro, a sessão só serve para `GET` e `DELETE /v1/sessao` e para `POST /v1/sessao/senha`. Todo o resto responde 403 `troca_de_senha_obrigatoria`.
    - **Troca pelo próprio usuário:** `POST /v1/sessao/senha` com `senha_atual` e `senha_nova`. A senha atual errada responde 403 `senha_atual_incorreta` e conta no mesmo limite do login. Com sucesso, TODAS as sessões do usuário, inclusive a atual, deixam de valer, e a resposta grava um cookie novo e devolve a `SessaoResponse` nova, com outro CSRF.
-   - A sessão no Redis passa a levar o id e o papel da conta. Uma versão de sessão por conta (contador) invalida todas as sessões dela de uma vez: na troca de senha, na redefinição pelo admin e na desativação.
+   - A sessão no Redis passa a levar o id e o papel da conta. Uma versão de sessão por conta (contador) invalida todas as sessões dela de uma vez: na troca de senha, na redefinição pelo admin, na desativação e na **mudança de papel** (o admin que passa a usuário não fica com a autorização antiga numa sessão aberta; a #201 prova com a sessão já aberta no momento da mudança).
 3. **Administração das contas** (só admin; o usuário recebe 403 `papel_insuficiente`).
    - `GET /v1/admin/usuarios`: as contas, em ordem de nome, sem paginação (é uma PoC de escritório).
-   - `POST /v1/admin/usuarios`: cria com `usuario`, `nome`, `papel` e `senha_provisoria`, e a conta nasce com troca obrigatória. O login repetido dá 409 `usuario_existente`.
-   - `PATCH /v1/admin/usuarios/{usuario_id}`: muda `nome`, `papel` e `ativa`. Desativar invalida as sessões da conta. O admin não muda o próprio papel nem desativa a si mesmo (409 `proprio_usuario`), e o sistema nunca fica sem admin ativo (409 `ultimo_admin`).
-   - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição. Grava a `senha_provisoria`, marca a troca obrigatória e invalida todas as sessões da conta.
+   - `POST /v1/admin/usuarios`: cria com `usuario`, `nome` e `papel`, sem senha. A resposta (`ContaCriada`) traz a conta, a `senha_temporaria` e o `expira_em`; a conta nasce com troca obrigatória. O login repetido dá 409 `usuario_existente`.
+   - `PATCH /v1/admin/usuarios/{usuario_id}`: muda `nome`, `papel` e `ativa`. Mudar o papel ou desativar invalida as sessões da conta. O admin não muda o próprio papel nem desativa a si mesmo (409 `proprio_usuario`), e o sistema nunca fica sem admin ativo (409 `ultimo_admin`).
+   - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição, sem corpo. Gera uma temporária nova (`SenhaTemporaria`), marca a troca obrigatória e invalida todas as sessões da conta.
    - O id desconhecido dá 404 `usuario_nao_encontrado`.
 4. **Isolamento por dono.**
    - Toda conversa tem dono. Listar, ler, renomear, arquivar, excluir, restaurar, compartilhar, fixar e exportar valem só para as conversas do próprio dono, também para o admin: o painel mostra números, nunca conteúdo.
@@ -42,7 +49,7 @@
    - **Gravação:** um registro por turno em `turno_telemetria`, com conversa, turno, conta, data e o JSON de `TelemetriaTurno` (`agents/answer/telemetria.py`, #215), que não tem texto livre.
    - **Sem duplicar:** `mensagens.resultado` e `chat_audit.result` deixam de levar `usage` e `usage_calls`. O que é medida mora só na telemetria. Um teste confere as três gravações.
    - **API:** `GET /v1/admin/estatisticas?de=&ate=&usuario_id=`, só admin.
-     - Período em dias UTC, com os dois extremos inclusos; o padrão são os últimos 30 dias, e o máximo, 366.
+     - Período em dias UTC, com os dois extremos inclusos; o padrão são os últimos 30 dias, incluindo `ate` (`de` = `ate` menos 29 dias), e o máximo, 366.
      - Devolve `geral`, `por_usuario` (todas as contas, com zero quando não há uso) e `por_dia`.
      - Indicadores: turnos, conversas, contas com uso, abstenções e os motivos, acertos de cache, latência total do turno (p50 e p95), tokens (entrada, entrada em cache e saída), custo em dólares (soma; `null` se alguma chamada do período não tem preço), erros do provedor por classe e citações por status.
      - Nada de texto: nem pergunta, nem resposta, nem título.
@@ -57,6 +64,8 @@
    - **JSON** (`ConversaExportada`, `versao` = `exportacao-1`): título, datas e as mensagens, com papel, conteúdo, data e as citações (ref, label, texto e status).
    - **TXT:** um cabeçalho (título, data da conversa e da exportação) e, para cada turno, "Pergunta:", "Resposta:" e "Fontes:" (uma linha por citação).
    - Exportar fica na auditoria.
+
+9. **Erros.** Todo 422 destas rotas é `ErrorResponse`, nunca o `HTTPValidationError` padrão do FastAPI: `validation_error` para a requisição malformada, os códigos da senha (item 1) e `periodo_invalido` nas estatísticas.
 
 ## Consequências
 

@@ -28,6 +28,19 @@ from irpf_ai.core.config import Settings
 # estatísticas.
 Papel = Literal["admin", "usuario"]
 
+# Política de senha (ADR 0015; decisão do Maestro no #251, NIST SP 800-63B-4 para login de fator
+# único): de 15 a 128 caracteres, espaço e todo Unicode imprimível aceitos, NFKC antes do hash,
+# sem regra de composição nem troca periódica. A senha temporária é do sistema: aleatória, de 20+
+# caracteres, de uso único, e expira em 72 h. O 422 da senha traz UM código por regra, sem ecoar
+# a senha.
+SENHA_MINIMA = 15
+SENHA_MAXIMA = 128
+TEMPORARIA_MINIMA = 20
+TEMPORARIA_VALIDADE_H = 72
+ErroDeSenha = Literal[
+    "senha_curta", "senha_longa", "senha_comum", "senha_igual_usuario", "senha_igual_temporaria"
+]
+
 COOKIE_SESSAO = "irpf_sessao"
 CSRF_HEADER = "X-CSRF-Token"
 METODOS_SEGUROS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -140,6 +153,9 @@ RESPOSTAS_SESSAO: dict[int | str, dict[str, Any]] = {
 RESPOSTAS_MUTACAO: dict[int | str, dict[str, Any]] = {
     **RESPOSTAS_SESSAO,
     403: {"model": ErrorResponse, "description": "X-CSRF-Token ausente ou inválido."},
+}
+REQUISICAO_INVALIDA: dict[int | str, dict[str, Any]] = {
+    422: {"model": ErrorResponse, "description": "validation_error: requisição inválida."}
 }
 RESPOSTAS_ADMIN: dict[int | str, dict[str, Any]] = {
     **RESPOSTAS_SESSAO,
