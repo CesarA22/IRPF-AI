@@ -15,9 +15,11 @@ from typing import Any
 import pytest
 from neo4j import Driver, GraphDatabase
 
+from irpf_ai.pipelines.carga import No, Rel, comandos_merge, plano
 from irpf_ai.pipelines.carga_remota import executar
 from irpf_ai.pipelines.seed import DIR_PADRAO, Seed, carregar_seed, plano_seed
 from tests.integration.conftest import Neo4jConn
+from tests.integration.test_classificacao_grafo import _em_paralelo
 
 pytestmark = pytest.mark.integration
 
@@ -34,8 +36,10 @@ def driver(exclusivo: Neo4jConn) -> Iterator[Driver]:
         yield d
 
 
-def _carregar(conn: Neo4jConn, seed: Seed) -> Any:
+def _carregar(conn: Neo4jConn, seed: Seed, so: str = "") -> Any:
+    """``so``: apenas os comandos com este trecho."""
     plano = plano_seed(seed, "development")
+    plano["comandos"] = [c for c in plano["comandos"] if so in c["cypher"]]
     return executar(
         copy.deepcopy(plano),
         uri=conn.uri,
@@ -64,9 +68,10 @@ def test_varredura_nao_toca_fonte_manual_de_outra_carga(
     _carregar(exclusivo, seed)
     r = _um(
         driver,
-        "MATCH (:Dispositivo {id: 'ext:dispositivo'})-[p:PERTENCE_A]->(f:Fonte {id: 'ext:fonte-legislacao'}) RETURN count(p) AS n",
+        "MATCH (:Dispositivo {id: 'ext:dispositivo'})-[p:PERTENCE_A]->(f:Fonte {id: 'ext:fonte-legislacao'}) "
+        "RETURN count(p) AS n, collect(f.status_declarado) + collect(p.status_declarado) AS declarado",
     )
-    assert r["n"] == 1
+    assert (r["n"], r["declarado"]) == (1, [])  # o que o YAML declara é só sobre o que é do seed
 
 
 def test_no_retirado_do_seed_com_vinculo_externo_fica(driver: Driver, exclusivo: Neo4jConn) -> None:
@@ -88,14 +93,16 @@ def test_no_retirado_do_seed_com_vinculo_externo_fica(driver: Driver, exclusivo:
     assert r["carga"] is None
     assert r["retirado"] is not None
     assert r["vinculos"] == 1
-    # de volta ao seed: a marca volta e o estado "retirado" some
+    # de volta ao seed: a marca volta, o estado "retirado" some e vale o status declarado agora,
+    # e não a decisão sobre o que saiu
+    driver.execute_query("MATCH (f:Fonte {id: 'cp:manual-interno'}) SET f.status = 'rejeitado'")
     _carregar(exclusivo, seed)
     r = _um(
         driver,
         "MATCH (f:Fonte {id: 'cp:manual-interno'}) RETURN f.carga AS carga, "
-        "f.retirado_do_seed AS retirado",
+        "f.retirado_do_seed AS retirado, f.status AS status",
     )
-    assert (r["carga"], r["retirado"]) == ("seed-nucleo", None)
+    assert (r["carga"], r["retirado"], r["status"]) == ("seed-nucleo", None, "aprovado")
     _carregar(exclusivo, sem_fonte)
     # nó retirado sem vínculo externo sai de vez
     sem_secao = sem_fonte.model_copy(
@@ -132,40 +139,158 @@ def _com_verificacao(seed: Seed, codigo: str, **campos: Any) -> Seed:
     return seed.model_copy(update={"verificacoes": vs})
 
 
-@pytest.mark.parametrize("decisao", ["aprovado", "rejeitado"])
-def test_recarga_preserva_a_decisao_do_consultor_sobre_a_proposta(
-    driver: Driver, exclusivo: Neo4jConn, decisao: str
+# ------------------------------------------- a recarga não desfaz a decisão do consultor (#219)
+
+_NO = "[l IN labels(n) WHERE l <> 'Normativo'][0] + ':' + coalesce(n.codigo, n.id, '' + n.numero)"
+_REL = "a.codigo + ' ' + type(r) + ' ' + coalesce(b.codigo, '' + b.numero)"
+PROPOSTA = "V15 CONFRONTA TD-DEMONSTRACOES-CONTROLADA"
+# Uma decisão sobre cada tipo de nó e de relação do seed.
+DECISOES = {
+    "SecaoDeclaracao:14": "rejeitado",
+    "Fonte:rfb:manual-receita-federal": "rejeitado",
+    "TipoDocumento:TD-ESCRITURA": "rejeitado",
+    "TipoItem:TI-IMOVEL": "rejeitado",
+    "Verificacao:V02": "rejeitado",
+    "TD-ESCRITURA SUBSIDIA 13": "rejeitado",
+    "TI-IMOVEL DECLARADO_EM 11": "rejeitado",
+    "TI-IMOVEL EXIGE TD-ESCRITURA": "rejeitado",
+    "V02 CONFRONTA TD-IPTU": "rejeitado",
+    PROPOSTA: "aprovado",
+}
+
+
+def _status(driver: Driver) -> dict[str, str]:
+    registros, _, _ = driver.execute_query(
+        f"MATCH (n:Normativo) RETURN {_NO} AS ref, n.status AS status UNION ALL "
+        f"MATCH (a:Normativo)-[r]->(b:Normativo) RETURN {_REL} AS ref, r.status AS status"
+    )
+    status = {r["ref"]: r["status"] for r in registros}
+    assert len(status) == len(registros)  # nunca um segundo vínculo entre as mesmas pontas
+    return status
+
+
+def _decidir(driver: Driver, decisoes: dict[str, str]) -> dict[str, str]:
+    """O consultor decide no grafo; devolve como todos os status devem ficar."""
+    antes = _status(driver)
+    assert set(decisoes) <= set(antes)
+    for alvo, x, ref in (
+        ("MATCH (n:Normativo)", "n", _NO),
+        ("MATCH (a:Normativo)-[r]->(b:Normativo)", "r", _REL),
+    ):
+        driver.execute_query(
+            f"{alvo} WITH {x}, {ref} AS ref WHERE ref IN keys($d) SET {x}.status = $d[ref]",
+            {"d": decisoes},
+        )
+    return antes | decisoes
+
+
+def test_a_recarga_preserva_as_decisoes_do_consultor(driver: Driver, exclusivo: Neo4jConn) -> None:
+    seed = carregar_seed(DIR_PADRAO)
+    _carregar(exclusivo, seed)
+    assert {r for r, s in _status(driver).items() if s != "aprovado"} == {PROPOSTA}
+    esperado = _decidir(driver, DECISOES)
+    outra_mudanca = _com_verificacao(seed, "V02", nome="Outro nome")  # não é decisão sobre a V02
+    for versao in (seed, seed, outra_mudanca):
+        contadores = _carregar(exclusivo, versao)["contadores"]
+        assert (contadores["nodes_created"], contadores["relationships_created"]) == (0, 0)
+        assert _status(driver) == esperado
+
+
+@pytest.mark.parametrize(
+    ("ref", "alvo", "so"),
+    [
+        ("TipoDocumento:TD-ESCRITURA", "(x:TipoDocumento {codigo: 'TD-ESCRITURA'})", ""),
+        (
+            "V02 CONFRONTA TD-IPTU",
+            "(:Verificacao {codigo: 'V02'})-[x:CONFRONTA]->(:TipoDocumento {codigo: 'TD-IPTU'})",
+            "[r:CONFRONTA]",
+        ),
+    ],
+)
+def test_a_decisao_tomada_durante_a_recarga_nao_se_perde(
+    driver: Driver, exclusivo: Neo4jConn, ref: str, alvo: str, so: str
 ) -> None:
-    """Revisão do Coruja no #218 (item 4): o CONFRONTA proposto nasce ``proposto``; decidido pelo
-    consultor, recarregar o mesmo YAML não o reabre. O seed só muda o status quando o tipo muda de
-    lista: promover é explícito, e voltar a propor também."""
+    """A recarga espera a decisão em andamento e só depois lê o status (Coruja, #256)."""
+    seed = carregar_seed(DIR_PADRAO)
+    _carregar(exclusivo, seed)
+    esperado = _status(driver) | {ref: "rejeitado"}
+    decisao = (f"MATCH {alvo} SET x.status = 'rejeitado'", dict[str, Any]())
+    _em_paralelo(driver, decisao, lambda: _carregar(exclusivo, seed, so))
+    assert _status(driver) == esperado
+
+
+def test_a_primeira_carga_com_status_declarado_nao_muda_nenhum(
+    driver: Driver, exclusivo: Neo4jConn
+) -> None:
+    """O grafo carregado pela versão anterior não diz o que o YAML declarava."""
     seed = carregar_seed(DIR_PADRAO)
     v15 = next(v for v in seed.verificacoes if v.codigo == "V15")
-    (tipo,) = v15.confronta_propostos
-    par = {"v": "V15", "t": tipo}
-    vinculo = "MATCH (:Verificacao {codigo: $v})-[c:CONFRONTA]->(:TipoDocumento {codigo: $t}) "
-
-    def status() -> str:
-        r = _um(driver, vinculo + "RETURN collect(c.status) AS s", par)["s"]
-        assert len(r) == 1  # nunca um segundo vínculo entre as mesmas pontas
-        return str(r[0])
-
-    _carregar(exclusivo, seed)
-    assert status() == "proposto"
-    driver.execute_query(vinculo + "SET c.status = $d", {**par, "d": decisao})
-    for _ in range(2):
-        assert _carregar(exclusivo, seed)["contadores"]["relationships_created"] == 0
-        assert status() == decisao
-    # outra mudança no seed não é decisão sobre esta proposta
-    _carregar(exclusivo, _com_verificacao(seed, "V13", nome="Outro nome"))
-    assert status() == decisao
-
     promovido = _com_verificacao(
-        seed, "V15", confronta=[*v15.confronta, tipo], confronta_propostos=[]
+        seed, "V15", confronta=[*v15.confronta, *v15.confronta_propostos], confronta_propostos=[]
+    )
+
+    def grafo_da_versao_anterior() -> dict[str, str]:
+        driver.execute_query("MATCH (n) DETACH DELETE n")
+        _carregar(exclusivo, seed)
+        driver.execute_query("MATCH (n) REMOVE n.status_declarado")
+        driver.execute_query(
+            "MATCH ()-[r]->() SET r.proposta_do_seed = CASE r.status WHEN 'proposto' THEN true END "
+            "REMOVE r.status_declarado"
+        )
+        return _decidir(driver, {**DECISOES, PROPOSTA: "rejeitado"})
+
+    esperado = grafo_da_versao_anterior()
+    for _ in range(2):
+        _carregar(exclusivo, seed)
+        assert _status(driver) == esperado
+    resto = "MATCH ()-[r]->() WHERE r.proposta_do_seed IS NOT NULL RETURN count(r) AS n"
+    assert _um(driver, resto)["n"] == 0
+
+    # se o YAML já mudou nessa carga, a mudança vale
+    esperado = grafo_da_versao_anterior()
+    _carregar(exclusivo, promovido)
+    assert _status(driver) == {**esperado, PROPOSTA: "aprovado"}
+
+
+def test_mudar_de_lista_no_yaml_muda_o_status(driver: Driver, exclusivo: Neo4jConn) -> None:
+    """Promover a proposta, ou voltar a propor, é explícito e vale sobre a decisão anterior."""
+    seed = carregar_seed(DIR_PADRAO)
+    v15 = next(v for v in seed.verificacoes if v.codigo == "V15")
+    _carregar(exclusivo, seed)
+    _decidir(driver, {PROPOSTA: "rejeitado"})
+    promovido = _com_verificacao(
+        seed, "V15", confronta=[*v15.confronta, *v15.confronta_propostos], confronta_propostos=[]
     )
     _carregar(exclusivo, promovido)
-    assert status() == "aprovado"
-    _carregar(exclusivo, seed)  # volta para a lista de propostas: precisa de nova decisão
-    assert status() == "proposto"
+    assert _status(driver)[PROPOSTA] == "aprovado"
+    _carregar(exclusivo, seed)
+    assert _status(driver)[PROPOSTA] == "proposto"
     _carregar(exclusivo, _com_verificacao(seed, "V15", confronta_propostos=[]))
-    assert _um(driver, vinculo + "RETURN count(c) AS n", par)["n"] == 0
+    assert PROPOSTA not in _status(driver)
+
+
+def test_o_status_declarado_so_vale_quando_muda(driver: Driver, exclusivo: Neo4jConn) -> None:
+    """A regra da carga, para nó e relação: hoje o YAML só sabe propor um CONFRONTA."""
+
+    def carregar(status: str) -> set[str]:
+        nos = [
+            No("TipoItem", "TI-X", {"codigo": "TI-X", "status": status}),
+            No("TipoDocumento", "TD-X", {"codigo": "TD-X", "status": status}),
+        ]
+        rels = [Rel("EXIGE", ("TipoItem", "TI-X"), ("TipoDocumento", "TD-X"), {"status": status})]
+        comandos = comandos_merge(nos, rels, extras={}, preservar_decisao=True)
+        p = plano(comandos, ambiente="development", versao_carga="v", controle="c", varredura=[])
+        executar(
+            p,
+            uri=exclusivo.uri,
+            usuario=exclusivo.username,
+            senha=exclusivo.password,
+            banco="neo4j",
+        )
+        return set(_status(driver).values())
+
+    assert carregar("aprovado") == {"aprovado"}
+    _decidir(driver, dict.fromkeys(_status(driver), "rejeitado"))
+    assert carregar("aprovado") == {"rejeitado"}
+    assert carregar("proposto") == {"proposto"}
+    assert carregar("aprovado") == {"aprovado"}
