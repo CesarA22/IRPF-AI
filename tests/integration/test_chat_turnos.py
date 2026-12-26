@@ -26,6 +26,7 @@ from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
 from tests.integration.conftest import postgres_sql
+from tests.integration.test_chat_audit import _esperar_linhas
 
 pytestmark = pytest.mark.integration
 
@@ -547,3 +548,55 @@ def test_conversa_e_retrato_publico_saem_por_turno_com_duas_abas(
         (turno_a, "user"), (turno_a, "assistant"), (turno_b, "user"), (turno_b, "assistant"),
     ]  # fmt: skip
     assert [m["papel"] for m in retrato["mensagens"]] == ["user", "assistant", "user", "assistant"]
+
+
+# ------------------------------- ordinais gravados como vieram (#253)
+
+ORDINAIS = "1º: SINT-CT-006; Lei nº 9.250/1995, art. 16-A, § 1º; 2ª fonte; área de 120 m²."
+CPF_LARGURA_TOTAL = "".join(chr(ord(c) + 0xFEE0) for c in CPF)  # só a forma NFKC o revela
+
+
+class _AgenteOrdinais:
+    """Responde com ordinais, nº, § 1º e m², e um CPF de largura total no meio."""
+
+    async def answer(self, request: AnswerRequest) -> AsyncIterator[AgentEvent]:
+        del request
+        yield DoneEvent(
+            result=AnswerResult(
+                answer=f"{ORDINAIS} CPF {CPF_LARGURA_TOTAL} no 3º item.",
+                claims=[
+                    ClaimOut(texto=ORDINAIS, citacoes=[REF], natureza="fato_grafo", origem="codigo")
+                ],
+                citations=[Citation(ref=REF, label="TipoItem", status="aprovado")],
+                confidence=0.9,
+                agent_version="teste",
+            )
+        )
+
+
+def test_resposta_com_ordinais_e_relida_e_auditada_como_veio(banco: Settings) -> None:
+    """A conversa relida e a auditoria trazem "1º", "nº", "§ 1º" e "m²" como a resposta ao
+    vivo; o CPF de largura total, que só a forma normalizada revela, sai trocado."""
+    app = create_app(banco, answer_agent=_AgenteOrdinais(), chat_memory=NoMemory())
+    with TestClient(liberar_sessao(app)) as client:
+        resposta = client.post("/v1/chat", json={"question": "Quais os mais complexos?"})
+        conversa = resposta.headers["x-conversation-id"]
+        detalhe = client.get(f"/v1/conversas/{conversa}").json()
+        auditoria = _esperar_linhas(
+            banco,
+            "SELECT answer FROM chat_audit WHERE request_id = :r",
+            {"r": resposta.headers["x-request-id"]},
+            1,
+        )
+
+    assert len(detalhe["mensagens"]) == 2, [e for e in _eventos(resposta) if e[0] == "error"]
+    assert detalhe["mensagens"][1]["afirmacoes"][0]["texto"] == ORDINAIS
+    gravada = detalhe["mensagens"][1]["conteudo"]
+    assert gravada.startswith(ORDINAIS)
+    assert gravada.endswith(" no 3º item.")
+    assert "<cpf:" in gravada
+    assert auditoria, "a auditoria não foi gravada"
+    assert auditoria[0][0] == gravada
+    bruto = repr(postgres_sql(banco, "SELECT conteudo, resultado::text FROM mensagens"))
+    assert "52998224725" not in bruto
+    assert CPF_LARGURA_TOTAL[:3] not in bruto
