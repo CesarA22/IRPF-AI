@@ -2,7 +2,7 @@
 
 CONTRATO publicado antes da implementação: os modelos são os definitivos, a sessão, o CSRF e o
 papel são conferidos como serão, e cada rota responde 501 `nao_implementado` até a #201 entrar.
-A senha temporária é do SISTEMA (aleatória, de uso único, com expiração): aparece só na resposta
+A senha temporária é do SISTEMA (aleatória; vale até a troca ou até expirar): aparece só na resposta
 que a cria e nunca volta em log, auditoria nem leitura da conta.
 """
 

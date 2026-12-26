@@ -104,9 +104,13 @@ class TrocaDeSenha(BaseModel):
         json_schema_extra={"minLength": SENHA_MINIMA, "maxLength": SENHA_MAXIMA},
         description=f"De {SENHA_MINIMA} a {SENHA_MAXIMA} caracteres (code points, contados "
         "DEPOIS do NFKC), com espaço e qualquer Unicode imprimível, sem regra de composição. A "
-        "que falha volta 422 com o código da regra: `senha_curta`, `senha_longa`, "
-        "`senha_comum` (lista local de senhas comuns ou vazadas), `senha_igual_usuario` (igual "
-        "ou contida no login ou no nome), `senha_igual_temporaria` ou `senha_igual_atual`.",
+        "que falha volta 422 com o código da regra: `senha_curta` (também com menos de 8 "
+        "caracteres úteis, sem espaços, invisíveis, separadores e acentos), `senha_longa`, "
+        "`senha_comum` (lista local de senhas comuns ou vazadas e padrões esperados: palavra "
+        "comum com números, teclado, repetição, sequência), `senha_igual_usuario` (igual ou "
+        "contida no login ou no nome, ou contendo o login, o nome ou uma parte deles com 6 ou "
+        "mais), `senha_igual_temporaria` ou `senha_igual_atual` (também contendo-as). Detalhes "
+        "no ADR 0015.",
     )
 
 
@@ -201,7 +205,8 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
             "model": ErrorResponse,
             "description": "senha_curta, senha_longa, senha_comum, senha_igual_usuario, "
             "senha_igual_temporaria, senha_igual_atual ou validation_error (requisição "
-            "inválida). A senha nunca volta na resposta.",
+            "inválida, também a senha com caractere de controle, como tab ou quebra de linha, "
+            "não atribuído ou surrogate). A senha nunca volta na resposta.",
         },
         429: {
             "model": ErrorResponse,
