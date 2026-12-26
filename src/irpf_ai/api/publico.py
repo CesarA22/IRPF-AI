@@ -15,6 +15,8 @@ Dois regimes, conforme quem escreveu o texto:
   do vocabulário que, na pergunta, formavam um nome (depois de "titular", ao lado de uma
   palavra desconhecida ou em sequência com maiúscula). Os códigos do domínio (lista exata do
   seed) nunca saem.
+- **Texto do escritório** (#200): o manual interno e as interpretações são confidenciais. O
+  trecho deles sai da resposta e das citações (`agents.interno`); fica só a ref.
 - **Markdown da resposta** (#193): a unidade é o BLOCO visível (`api/blindagem.py`). O bloco
   com algo proibido no texto visível ou num atributo vira, inteiro, texto plano mascarado.
   Título, pergunta, texto das citações, ref e label são texto plano, como o web os mostra.
@@ -34,6 +36,7 @@ from typing import Any
 
 import yaml
 
+from irpf_ai.agents.interno import sem_texto_interno
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
 from irpf_ai.api.blindagem import (
     CNPJ,
@@ -786,12 +789,12 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             conteudo = texto_do_sistema(resumo, apelidos, ecos, so_ecos=True) or ""
             citacoes: list[dict[str, Any]] = []
         else:
-            conteudo = texto_do_sistema(linha["conteudo"], apelidos, ecos, markdown=True) or ""
+            resposta = sem_texto_interno(
+                {**(linha.get("resultado") or {}), "answer": linha["conteudo"]}
+            )
+            conteudo = texto_do_sistema(resposta["answer"], apelidos, ecos, markdown=True) or ""
             resumida = False
-            citacoes = [
-                _citacao_publica(c, apelidos, ecos)
-                for c in (linha.get("resultado") or {}).get("citations", [])
-            ]
+            citacoes = [_citacao_publica(c, apelidos, ecos) for c in resposta.get("citations", [])]
         mensagens_publicas.append(
             {
                 "papel": linha["papel"],

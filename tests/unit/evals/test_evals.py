@@ -11,6 +11,7 @@ from evals.avaliar import Execucao, avaliar, markdown, pendencias, percentil, re
 from evals.casos import Caso, Espera, carregar
 from evals.run import RESPOSTAS_PADRAO, main, rodar
 
+from irpf_ai.agents.composicao import compor
 from irpf_ai.agents.contract import AnswerResult, Citation, ClaimOut, QueryRun, Tabela
 from irpf_ai.core.config import Settings
 
@@ -354,6 +355,35 @@ def test_respostas_versionadas_gravam_so_o_nome_do_ambiente() -> None:
         assert re.fullmatch(r"[a-z][a-z0-9_-]*", origem), (arquivo.name, "origem")
         assert "http" not in origem
         assert "railway.app" not in texto, arquivo.name
+
+
+@pytest.mark.parametrize("resumo", ["", "**Resumo:** Aplique o procedimento reservado.\n\n"])
+@pytest.mark.parametrize(
+    "ref",
+    ["Dispositivo:cp:treinamento-dirpf-2026:s07", "Interpretacao:rfb:perguntao-2026:q375:nota"],
+)
+def test_resposta_gravada_no_repo_nao_leva_texto_do_escritorio(
+    tmp_path: Path, ref: str, resumo: str
+) -> None:
+    """O arquivo é versionado num repo público: o manual interno é confidencial (#200)."""
+    interno = "Manual interno, “Título reservado”: “Procedimento reservado.”"
+    citacao = Citation(ref=ref, label=ref.split(":")[0], status="proposto", texto="Texto reservado.",
+                       props={"referencia": "Título reservado"})  # fmt: skip
+    fato = ClaimOut(
+        texto=interno, citacoes=[ref], natureza="interpretacao_escritorio", origem="codigo"
+    )
+    tabela = Tabela(titulo="Título reservado", colunas=["Coluna reservada"], linhas=[["2"]],
+                    citacoes_por_linha=[[ref]])  # fmt: skip
+    resposta = AnswerResult(
+        answer=f"{resumo}{compor([fato], [tabela])}", claims=[fato], citations=[citacao],
+        tables=[tabela], confidence=0.9, agent_version="x",
+    )  # fmt: skip
+    arquivo = tmp_path / "r.json"
+
+    gravar_respostas({"P?": resposta.model_dump(mode="json")}, arquivo, origem="development")
+
+    assert "reservad" not in arquivo.read_text(encoding="utf-8")
+    assert AnswerResult.model_validate(carregar_respostas(arquivo)["P?"]).citations[0].ref == ref
 
 
 @pytest.mark.parametrize(

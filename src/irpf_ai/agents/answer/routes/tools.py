@@ -55,15 +55,6 @@ class Tabela(_Modelo):
     linhas: list[list[str]] = Field(default_factory=list)
     citacoes_por_linha: list[list[str]] = Field(default_factory=list)
 
-    def markdown(self) -> str:
-        def celula(texto: str) -> str:
-            return texto.replace("|", "\\|").replace("\n", " ")
-
-        cabecalho = "| " + " | ".join(map(celula, self.colunas)) + " |"
-        regua = "|" + "|".join("---" for _ in self.colunas) + "|"
-        corpo = ["| " + " | ".join(map(celula, linha)) + " |" for linha in self.linhas]
-        return "\n".join([f"**{celula(self.titulo)}**", "", cabecalho, regua, *corpo])
-
 
 class ResultadoFerramenta(_Modelo):
     ferramenta: str

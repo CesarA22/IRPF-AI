@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from irpf_ai.agents.interno import OMITIDO
 from irpf_ai.api.publico import (
     PERGUNTA_OMITIDA,
     _normal,
@@ -109,6 +110,49 @@ def test_refs_pessoais_viram_apelidos_e_as_comuns_ficam() -> None:
     ]
     assert citacoes[0]["texto"] == "[nome], [CPF]"
     assert citacoes[3]["texto"] == "Conta no exterior"
+
+
+PERGUNTA_375 = "Dispositivo:rfb:perguntao-2026:q375"
+DA_RECEITA = "Manual da Receita Federal, pergunta 375: “Sim, é dedutível.”"
+
+
+@pytest.mark.parametrize(
+    ("ref", "natureza", "resumo", "esperado"),
+    [
+        ("Dispositivo:cp:treinamento-dirpf-2026:s07", "norma", "", f"- {DA_RECEITA}\n- {OMITIDO}"),
+        # A chave da interpretação pode ter o prefixo da norma interpretada.
+        ("Interpretacao:rfb:perguntao-2026:q375:nota", "interpretacao_escritorio", "",
+         f"- {DA_RECEITA}\n- {OMITIDO}"),
+        # Um resumo que nenhuma afirmação traz: não dá para saber de quem é.
+        ("Dispositivo:cp:treinamento-dirpf-2026:s07", "norma",
+         "**Resumo:** Aplique o procedimento reservado.\n\n", OMITIDO),
+    ],
+)  # fmt: skip
+def test_texto_do_escritorio_nao_sai_no_link_publico(
+    ref: str, natureza: str, resumo: str, esperado: str
+) -> None:
+    """O manual interno e as interpretações são confidenciais: o chat privado os mostra, e o
+    link público diz só que havia uma orientação interna (#200)."""
+    interno = "Manual interno (Treinamento), “Título reservado”: “Procedimento reservado.”"
+    resposta = _assistant(
+        f"{resumo}- {DA_RECEITA}\n- {interno}",
+        [
+            {"ref": PERGUNTA_375, "label": "Dispositivo", "texto": "Sim, é dedutível.", "status": "aprovado"},
+            {"ref": ref, "label": ref.split(":")[0], "texto": "Procedimento reservado.", "status": "aprovado"},
+        ],
+    )  # fmt: skip
+    resposta["resultado"]["claims"] = [
+        {"texto": DA_RECEITA, "citacoes": [PERGUNTA_375], "natureza": "norma", "origem": "codigo"},
+        {"texto": interno, "citacoes": [ref], "natureza": natureza, "origem": "codigo"},
+    ]
+
+    retrato = snapshot_publico("Marca-passo", [_user("Posso deduzir marca-passo?"), resposta])
+
+    assert "reservado" not in json.dumps(retrato, ensure_ascii=False)
+    mensagem = retrato["mensagens"][1]
+    assert mensagem["conteudo"] == esperado
+    assert [c["texto"] for c in mensagem["citacoes"]] == ["Sim, é dedutível.", None]
+    assert mensagem["citacoes"][1]["ref"] == ref
 
 
 def test_palavra_comum_com_maiuscula_nao_vira_nome() -> None:
