@@ -1,4 +1,4 @@
-"""`/v1/sessao`: login, consulta e logout do usuário único da PoC (#59).
+"""`/v1/sessao`: login, consulta, logout e troca de senha (#59; contas no ADR 0015).
 
 O login devolve o token CSRF no corpo e grava o cookie `irpf_sessao` (httpOnly, Secure,
 SameSite=Lax). Toda mutação da API manda esse token no header `X-CSRF-Token`.
@@ -11,17 +11,19 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from irpf_ai.api.deps import get_app_settings
-from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.errors import NAO_IMPLEMENTADO, ApiError, ErrorResponse, nao_implementado
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
+    Papel,
     Sessao,
     SessionStore,
     credenciais_validas,
     exigir_sessao,
     exigir_sessao_com_csrf,
     get_session_store,
+    papel_da_sessao,
 )
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
@@ -42,11 +44,50 @@ class LoginRequest(BaseModel):
 
 class SessaoResponse(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"usuario": "escritorio", "csrf_token": "c2VjcmV0..."}]}
+        json_schema_extra={
+            "examples": [
+                {
+                    "usuario": "escritorio",
+                    "nome": "Escritório",
+                    "papel": "admin",
+                    "troca_de_senha_obrigatoria": False,
+                    "csrf_token": "c2VjcmV0...",
+                }
+            ]
+        }
     )
 
     usuario: str
+    nome: str = Field(description="O nome de exibição (a saudação do web).")
+    papel: Papel
+    troca_de_senha_obrigatoria: bool = Field(
+        description="Verdadeiro: a sessão só serve para ler e encerrar a sessão e trocar a senha; "
+        "o resto responde 403 `troca_de_senha_obrigatoria` (ADR 0015)."
+    )
     csrf_token: str = Field(description="Mandar no header X-CSRF-Token em toda mutação.")
+
+
+def _resposta(sessao: Sessao) -> SessaoResponse:
+    """Com o usuário único de hoje, o nome é o login e o papel é admin (ADR 0015)."""
+    return SessaoResponse(
+        usuario=sessao.usuario,
+        nome=sessao.usuario,
+        papel=papel_da_sessao(sessao),
+        troca_de_senha_obrigatoria=False,
+        csrf_token=sessao.csrf_token,
+    )
+
+
+class TrocaDeSenha(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    senha_atual: str = Field(min_length=1, max_length=128)
+    senha_nova: str = Field(
+        min_length=1,
+        max_length=128,
+        description="De 12 a 128 caracteres, diferente do login e da atual; a que falha volta "
+        "422 `senha_fraca`.",
+    )
 
 
 def _ip(request: Request) -> str:
@@ -114,12 +155,35 @@ async def entrar(
         secure=True,
         samesite="lax",
     )
-    return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
+    return _resposta(sessao)
 
 
 @router.get("/sessao", summary="Sessão atual", responses=RESPOSTAS_SESSAO)
 async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> SessaoResponse:
-    return SessaoResponse(usuario=sessao.usuario, csrf_token=sessao.csrf_token)
+    return _resposta(sessao)
+
+
+@router.post(
+    "/sessao/senha",
+    summary="Trocar a própria senha (grava uma sessão nova)",
+    responses={
+        **RESPOSTAS_SESSAO,
+        403: {
+            "model": ErrorResponse,
+            "description": "senha_atual_incorreta ou X-CSRF-Token ausente ou inválido.",
+        },
+        422: {"model": ErrorResponse, "description": "senha_fraca ou requisição inválida."},
+        429: {"model": ErrorResponse, "description": "Muitas tentativas a partir deste IP."},
+        **NAO_IMPLEMENTADO,
+    },
+)
+async def trocar_senha(
+    body: TrocaDeSenha, _sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)]
+) -> SessaoResponse:
+    """Também na troca obrigatória. Todas as sessões da conta, inclusive esta, deixam de valer:
+    a resposta grava o cookie novo e traz o CSRF novo (ADR 0015)."""
+    del body
+    raise nao_implementado(201)
 
 
 @router.delete(

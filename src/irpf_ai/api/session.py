@@ -15,7 +15,7 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import Depends, Request, Security
 from fastapi.security import APIKeyCookie, APIKeyHeader
@@ -23,6 +23,10 @@ from redis.asyncio import Redis
 
 from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.core.config import Settings
+
+# Os papéis das contas (ADR 0015): o admin faz o que o usuário faz e gerencia contas e
+# estatísticas.
+Papel = Literal["admin", "usuario"]
 
 COOKIE_SESSAO = "irpf_sessao"
 CSRF_HEADER = "X-CSRF-Token"
@@ -137,6 +141,13 @@ RESPOSTAS_MUTACAO: dict[int | str, dict[str, Any]] = {
     **RESPOSTAS_SESSAO,
     403: {"model": ErrorResponse, "description": "X-CSRF-Token ausente ou inválido."},
 }
+RESPOSTAS_ADMIN: dict[int | str, dict[str, Any]] = {
+    **RESPOSTAS_SESSAO,
+    403: {
+        "model": ErrorResponse,
+        "description": "papel_insuficiente (só admin) ou, numa mutação, X-CSRF-Token inválido.",
+    },
+}
 
 
 def _conferir_csrf(enviado: str, sessao: Sessao) -> None:
@@ -166,3 +177,28 @@ async def exigir_sessao_com_csrf(
     """Para mutações: declara o X-CSRF-Token no OpenAPI e o confere."""
     _conferir_csrf(csrf or "", sessao)
     return sessao
+
+
+def papel_da_sessao(sessao: Sessao) -> Papel:
+    """O papel da conta da sessão. Com o usuário único de hoje, admin; a #201 guarda o papel na
+    sessão (ADR 0015)."""
+    del sessao
+    return "admin"
+
+
+def _conferir_admin(sessao: Sessao) -> Sessao:
+    if papel_da_sessao(sessao) != "admin":
+        raise ApiError(403, "papel_insuficiente", "Só o admin tem acesso a isto.")
+    return sessao
+
+
+async def exigir_admin(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Sessao:
+    """Só admin: 403 `papel_insuficiente` para o usuário (ADR 0015)."""
+    return _conferir_admin(sessao)
+
+
+async def exigir_admin_com_csrf(
+    sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
+) -> Sessao:
+    """Mutação do admin: o X-CSRF-Token (pela dependência de sempre) e o papel."""
+    return _conferir_admin(sessao)

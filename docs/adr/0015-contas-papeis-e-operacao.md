@@ -1,0 +1,67 @@
+# ADR 0015: contas, papéis e operação (contrato da API)
+
+- Status: aceito como CONTRATO; a implementação vem em #201 (contas), #202 (telemetria e estatísticas) e #203 (fixar e exportar).
+- Participantes:
+  - Forja (API, gravação e segurança);
+  - Vitral (telas: #204 e a parte web do #203);
+  - Sinapse (telemetria do agente, #215);
+  - Lince (revisão de segurança) e Coruja (revisão do #202 e do #203).
+- Contexto:
+  - A PoC tem um usuário só (`APP_USER`/`APP_PASSWORD`, #59). O Cesar pediu, em 23/12/2026, contas com papéis, troca obrigatória de senha, redefinição pelo admin, painel de admin com uso e estatísticas, e conversas fixadas e exportáveis.
+  - Este ADR fecha o contrato antes da implementação, para o Vitral montar as telas contra ele. As rotas já estão no OpenAPI (`/openapi.json`) e respondem 501 `nao_implementado` até a issue de cada uma entrar. Os modelos são os definitivos.
+
+## Decisão
+
+1. **Contas e papéis** (#201).
+   - Papéis: `admin` e `usuario`. O admin faz tudo o que o usuário faz e, além disso, gerencia as contas e vê as estatísticas.
+   - Conta: `id` (hexadecimal de 32), `usuario` (o login: 3 a 64 caracteres de `a-z`, `0-9`, `.`, `_` e `-`, guardado em minúsculas e único), `nome` (o de exibição, de 1 a 120 caracteres, que o web usa na saudação), `papel`, `ativa` e `troca_de_senha_obrigatoria`, mais as datas de criação, do último acesso e da última troca de senha.
+   - Senha: hash **argon2id** (`argon2-cffi`), nunca em log, resposta, auditoria nem mensagem de erro. A política segue a NIST 800-63B: de 12 a 128 caracteres, diferente do login e da senha atual, sem regra de composição. A senha que falha volta 422 `senha_fraca`, com mensagem fixa.
+   - **Bootstrap idempotente:** na subida da api, se não existir nenhum admin ativo, cria o admin de `APP_USER`/`APP_PASSWORD`. Se ele já existe, não muda nada, nem a senha. As conversas de antes das contas passam a esse admin na migração.
+   - Não há exclusão de conta: desativar mantém a auditoria e as conversas.
+2. **Sessão** (o cookie e o CSRF de hoje continuam).
+   - `POST /v1/sessao` com `usuario` e `senha`. Conta inativa, usuário inexistente e senha errada dão a mesma resposta, 401 `credenciais_invalidas`, no mesmo tempo (o usuário inexistente também passa por uma verificação argon2). O limite por IP do #95 continua.
+   - A resposta (`SessaoResponse`) ganha `nome`, `papel` e `troca_de_senha_obrigatoria`. `GET /v1/sessao` devolve o mesmo.
+   - **Troca obrigatória:** enquanto `troca_de_senha_obrigatoria` for verdadeiro, a sessão só serve para `GET` e `DELETE /v1/sessao` e para `POST /v1/sessao/senha`. Todo o resto responde 403 `troca_de_senha_obrigatoria`.
+   - **Troca pelo próprio usuário:** `POST /v1/sessao/senha` com `senha_atual` e `senha_nova`. A senha atual errada responde 403 `senha_atual_incorreta` e conta no mesmo limite do login. Com sucesso, TODAS as sessões do usuário, inclusive a atual, deixam de valer, e a resposta grava um cookie novo e devolve a `SessaoResponse` nova, com outro CSRF.
+   - A sessão no Redis passa a levar o id e o papel da conta. Uma versão de sessão por conta (contador) invalida todas as sessões dela de uma vez: na troca de senha, na redefinição pelo admin e na desativação.
+3. **Administração das contas** (só admin; o usuário recebe 403 `papel_insuficiente`).
+   - `GET /v1/admin/usuarios`: as contas, em ordem de nome, sem paginação (é uma PoC de escritório).
+   - `POST /v1/admin/usuarios`: cria com `usuario`, `nome`, `papel` e `senha_provisoria`, e a conta nasce com troca obrigatória. O login repetido dá 409 `usuario_existente`.
+   - `PATCH /v1/admin/usuarios/{usuario_id}`: muda `nome`, `papel` e `ativa`. Desativar invalida as sessões da conta. O admin não muda o próprio papel nem desativa a si mesmo (409 `proprio_usuario`), e o sistema nunca fica sem admin ativo (409 `ultimo_admin`).
+   - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição. Grava a `senha_provisoria`, marca a troca obrigatória e invalida todas as sessões da conta.
+   - O id desconhecido dá 404 `usuario_nao_encontrado`.
+4. **Isolamento por dono.**
+   - Toda conversa tem dono. Listar, ler, renomear, arquivar, excluir, restaurar, compartilhar, fixar e exportar valem só para as conversas do próprio dono, também para o admin: o painel mostra números, nunca conteúdo.
+   - A conversa de outro dono responde 404 `conversa_nao_encontrada`, igual à inexistente, sem revelar que existe.
+   - O chat grava o turno na conversa do dono da sessão. O `conversation_id` de outro dono é tratado como inexistente.
+   - O link público (#59) continua sem sessão; revogar e criar continuam com o dono.
+5. **Auditoria das contas.**
+   - Tabela própria, só de inclusão. Eventos: `login`, `login_falhou`, `logout`, `senha_trocada`, `senha_redefinida`, `usuario_criado`, `usuario_alterado` (quais campos, sem valores), `sessoes_invalidadas` e `conversa_exportada`.
+   - Cada evento grava quem fez, sobre quem e quando. Nunca a senha, o hash, o token nem o login digitado numa falha.
+6. **Telemetria e estatísticas** (#202).
+   - **Gravação:** um registro por turno em `turno_telemetria`, com conversa, turno, conta, data e o JSON de `TelemetriaTurno` (`agents/answer/telemetria.py`, #215), que não tem texto livre.
+   - **Sem duplicar:** `mensagens.resultado` e `chat_audit.result` deixam de levar `usage` e `usage_calls`. O que é medida mora só na telemetria. Um teste confere as três gravações.
+   - **API:** `GET /v1/admin/estatisticas?de=&ate=&usuario_id=`, só admin.
+     - Período em dias UTC, com os dois extremos inclusos; o padrão são os últimos 30 dias, e o máximo, 366.
+     - Devolve `geral`, `por_usuario` (todas as contas, com zero quando não há uso) e `por_dia`.
+     - Indicadores: turnos, conversas, contas com uso, abstenções e os motivos, acertos de cache, latência total do turno (p50 e p95), tokens (entrada, entrada em cache e saída), custo em dólares (soma; `null` se alguma chamada do período não tem preço), erros do provedor por classe e citações por status.
+     - Nada de texto: nem pergunta, nem resposta, nem título.
+7. **Fixar** (#203).
+   - `PATCH /v1/conversas/{id}` ganha `fixada` (verdadeiro ou falso), e a `ConversaResumo`, o campo `fixada`.
+   - **Ordem da lista:** primeiro as fixadas, em ordem alfabética do título (sem acento e sem caixa, com desempate pelo id), todas na primeira página; depois as outras, como hoje (`atualizada_em`, pelo cursor).
+   - No máximo 20 fixadas por dono: a 21ª dá 409 `limite_de_fixadas`.
+   - Arquivar desfixa. A conversa arquivada não pode ser fixada: 409 `conversa_arquivada`.
+8. **Exportar** (#203).
+   - `GET /v1/conversas/{id}/exportacao?formato=txt|json`: o arquivo para baixar (`Content-Disposition: attachment`, com `conversa-<id>.txt` ou `.json`).
+   - O conteúdo é o mesmo da leitura da conversa (`GET /v1/conversas/{id}`), com o CPF já pseudonimizado como foi gravado.
+   - **JSON** (`ConversaExportada`, `versao` = `exportacao-1`): título, datas e as mensagens, com papel, conteúdo, data e as citações (ref, label, texto e status).
+   - **TXT:** um cabeçalho (título, data da conversa e da exportação) e, para cada turno, "Pergunta:", "Resposta:" e "Fontes:" (uma linha por citação).
+   - Exportar fica na auditoria.
+
+## Consequências
+
+- O web gera os tipos destas rotas pelo OpenAPI publicado pela api (`openapi-typescript`), em vez de escrevê-los à mão.
+- Até cada issue entrar, a rota responde 501 `nao_implementado`, com sessão, CSRF e papel conferidos como na implementação. O campo novo da sessão (`papel`) já vem preenchido: com o usuário único de hoje, `admin`.
+- Mudar um modelo daqui é mudança de contrato: o teste `tests/unit/test_contrato_operacao.py` confere caminhos, métodos, respostas e campos obrigatórios, e falha antes de o web descobrir.
+- A troca de senha invalida todas as sessões da conta, também a de outro navegador. É o comportamento esperado de quem troca a senha porque desconfia de algo.
+- Sem exclusão de conta, o número de contas só cresce. Para uma PoC de escritório, isso é aceitável.

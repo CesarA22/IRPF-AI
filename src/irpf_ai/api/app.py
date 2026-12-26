@@ -31,8 +31,10 @@ from irpf_ai.api.routers import (
     chat,
     classificacao,
     compartilhados,
+    contas,
     conversas,
     documents,
+    estatisticas,
     health,
     orquestrador,
     sessao,
@@ -234,6 +236,9 @@ def create_app(
     app.include_router(health.router)
     # Routers de negócio entram sob o prefixo /v1.
     app.include_router(sessao.router)
+    # Contas e estatísticas do admin: contrato do ADR 0015 (#201, #202).
+    app.include_router(contas.router)
+    app.include_router(estatisticas.router)
     app.include_router(chat.router)
     app.include_router(conversas.router)
     # A única rota /v1 sem autenticação: o link público somente leitura.
