@@ -62,7 +62,8 @@ export function comAnimacaoDeSaida(raiz: string): () => void {
     });
 }
 
-export const lista = () => screen.getByRole("navigation", { name: "Conversas" });
+/** A lista à vista: a principal ou a das arquivadas. */
+export const lista = () => screen.getByRole("navigation", { name: /^Conversas/ });
 export const nomes = () =>
   within(lista())
     .queryAllByRole("link")

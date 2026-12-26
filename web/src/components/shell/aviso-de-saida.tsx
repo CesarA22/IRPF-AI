@@ -119,7 +119,7 @@ export function AvisosDeSaida() {
   return (
     <div
       ref={elemento}
-      className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto overscroll-contain"
+      className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto"
       onClickCapture={(evento) => {
         if (foraDaMira(evento)) evento.stopPropagation();
       }}

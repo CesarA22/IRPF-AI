@@ -9,6 +9,7 @@ import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { Estado } from "@/components/ui/estado";
 import { IconeFontes, IconeNovaConversa } from "@/components/ui/icones";
+import { Selo } from "@/components/ui/selo";
 import { ErroApi } from "@/lib/api/cliente";
 import { useConversa } from "@/lib/api/conversas";
 import type { Conversa, Mensagem, MensagemAssistente, MensagemUsuario } from "@/lib/api/tipos";
@@ -252,7 +253,15 @@ export function TelaConversa({ id, inicial }: Props) {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <BarraSuperior titulo={<h1 className="truncate text-base font-medium text-fg-strong">{titulo}</h1>}>
+        <BarraSuperior
+          titulo={
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-base font-medium text-fg-strong">{titulo}</h1>
+              {/* A pergunta feita aqui não a devolve à lista principal. */}
+              {conversa.data.arquivada ? <Selo>Arquivada</Selo> : null}
+            </div>
+          }
+        >
           {ultimaComFontes ? (
             <Botao
               variante="quieto"

@@ -33,7 +33,7 @@ export function TelaNovaConversa() {
   const conversador = useConversador();
   const chegada = useChegada();
   const anunciar = useAnunciar();
-  const { depoisDoMenu } = useShell();
+  const { depoisDoMenu, sairDasArquivadas } = useShell();
   const composer = useRef<ControleDoComposer>(null);
   const [rascunho, setRascunho] = useState("");
   /** A primeira pergunta, enquanto a API não devolve a conversa dela: o turno e o texto enviado. */
@@ -105,6 +105,7 @@ export function TelaNovaConversa() {
 
   function enviar(pergunta: string) {
     escolhido.current = null;
+    sairDasArquivadas();
     const parado = turno !== null && !enviando ? turno : null;
     // A mesma pergunta é tentada de novo no mesmo turno: se a conversa chegou a ser criada sem a
     // tela saber, é nela que a resposta entra, e nenhuma outra é criada.
