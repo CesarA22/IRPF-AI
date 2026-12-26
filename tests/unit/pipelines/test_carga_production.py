@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -210,3 +212,15 @@ def test_commit_sem_resposta_nao_diz_que_nada_foi_gravado(
     assert "nada gravado" not in erro
     assert "CargaControle" in erro
     assert not [s for s in SECRETOS if s in erro]
+
+
+def test_como_comando_nada_vai_ao_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """O driver escreve no log o endereço e o nome do banco."""
+    monkeypatch.setattr(sys, "argv", ["carga_production", *_gravar(tmp_path, _plano())])
+    try:
+        with pytest.raises(SystemExit) as saida:
+            runpy.run_path(entrada.__file__, run_name="__main__")
+        assert saida.value.code == 0
+        assert not logging.getLogger("neo4j").isEnabledFor(logging.CRITICAL)
+    finally:
+        logging.disable(logging.NOTSET)
