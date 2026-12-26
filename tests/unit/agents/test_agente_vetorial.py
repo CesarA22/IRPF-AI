@@ -502,19 +502,46 @@ async def test_disjuntor_conta_as_falhas_da_rota_e_o_sucesso_zera(settings: Sett
     assert ag._disjuntor.aberto()
 
 
-async def test_defeito_nosso_na_rota_nao_zera_a_sequencia_de_falhas(settings: Settings) -> None:
-    """O vetor já tinha respondido quando o defeito veio: nada se aprende do provedor."""
+@pytest.mark.parametrize("parou", ["defeito nosso", "grafo", "prazo"])
+async def test_parar_por_outro_motivo_nao_zera_a_sequencia_de_falhas(
+    settings: Settings, parou: str
+) -> None:
+    """O provedor já tinha devolvido o vetor quando a rota parou, e não foi por causa dele: nada se
+    aprende, e as 2 falhas de antes continuam contando."""
+    agora, demora = [0.0], [0.0]
+
+    class ComRelogio(Gateway):
+        async def embed(self, texts: Sequence[str], **kw: Any) -> EmbeddingResult:
+            agora[0] += demora[0]
+            return await super().embed(texts, **kw)
+
     lenta = LLMTimeoutError("lento")
-    gateway = fake(lenta)
-    ag = montar(settings, GrafoVetorial([no()]), gateway)
+    gateway = ComRelogio({SELECAO: lenta}, embedding_dimensions=8)
+    grafo = GrafoVetorial([no()])
+    ag = montar(settings, grafo, gateway, relogio=lambda: agora[0])
+
+    async def pergunta() -> AnswerResult:
+        pedido = AnswerRequest(question=ABERTA, request_id="r", deadline=agora[0] + 8.0)
+        return resultado(await rodar(ag, pedido))
+
     for _ in range(2):
-        await rodar(ag, requisicao(ABERTA))
-    gateway.responses[SELECAO] = RuntimeError("defeito nosso")
-    with pytest.raises(RuntimeError):
-        await rodar(ag, requisicao(ABERTA))
+        await pergunta()
+
+    if parou == "defeito nosso":
+        gateway.responses[SELECAO] = RuntimeError("defeito nosso")
+        with pytest.raises(RuntimeError):
+            await pergunta()
+    elif parou == "grafo":
+        grafo.falha = ClientError("índice ausente")
+        assert (await pergunta()).abstention_reason == "sem_contexto"
+    else:
+        demora[0] = 7.9  # não sobra para a escolha
+        assert (await pergunta()).abstention_reason == "prazo_esgotado"
+    assert [c.kind for c in gateway.calls].count("embedding") == 3  # o vetor foi pago
     assert not ag._disjuntor.aberto()
-    gateway.responses[SELECAO] = lenta
-    await rodar(ag, requisicao(ABERTA))
+
+    gateway.responses[SELECAO], grafo.falha, demora[0] = lenta, None, 0.0
+    await pergunta()
     assert ag._disjuntor.aberto()
 
 
@@ -548,6 +575,31 @@ async def test_vetor_do_cache_nao_conta_como_resposta_do_provedor(settings: Sett
     r = resultado(await rodar(ag, requisicao(ABERTA)))
     assert r.abstention_reason == "prazo_esgotado"
     assert ag._disjuntor._falhas == 2
+
+
+async def test_rota_respondida_pelo_cache_nao_zera_a_sequencia_de_falhas(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Vetor, escolha e juiz guardados: a resposta sai, e ninguém falou com o provedor."""
+    lenta = LLMTimeoutError("lento")
+    gateway = fake(lenta)
+    ag = montar(settings, GrafoVetorial([no()]), gateway)
+    for _ in range(2):
+        await rodar(ag, requisicao(ABERTA))
+    gateway.responses[SELECAO] = selecao("A")
+    with monkeypatch.context() as m:
+        m.setattr(
+            "irpf_ai.llm.fake.record_usage",
+            lambda uso: record_usage(uso.model_copy(update={"cached": True})),
+        )
+        r = resultado(await rodar(ag, requisicao(ABERTA)))
+    assert not r.abstained
+    assert [u.cached for u in r.usage_calls or []] == [True] * 3
+
+    gateway.responses[SELECAO] = lenta
+    await rodar(ag, requisicao(ABERTA))
+
+    assert ag._disjuntor.aberto()
 
 
 async def test_indice_vetorial_ausente_abstem_em_vez_de_quebrar(settings: Settings) -> None:

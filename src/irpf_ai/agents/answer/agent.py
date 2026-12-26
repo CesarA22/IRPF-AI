@@ -416,10 +416,10 @@ class AgenteRespostas:
         restante = request.deadline - self._relogio()
         consultas.timeout_s = min(consultas.timeout_s, max(restante, 0.0))
         erro: type[LLMError] | None = None
-        sem_desfecho = False
+        terminou = False
         with track_usage() as uso:
             try:
-                return await self._com_prazo(
+                busca = await self._com_prazo(
                     vetorial.buscar(
                         self._gateway,
                         consultas,
@@ -441,15 +441,17 @@ class AgenteRespostas:
                 if isinstance(exc, LLMTimeoutError):
                     raise _Abstencao("prazo_esgotado") from exc
                 raise _Abstencao("sem_contexto", _SEM_BUSCA) from exc
-            except Exception:
-                sem_desfecho = True  # defeito nosso, grafo fora do ar ou prazo: sobe como está
-                raise
+            else:
+                terminou = True
+                return busca
             finally:
                 usos.extend(uso.calls)
-                # O que veio do cache (o vetor, as leituras) não diz nada do provedor, e um erro que
-                # não é dele também não.
-                chamou = not sem_desfecho and any(not u.cached for u in uso.calls)
-                self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
+                if terminou or erro is not None:
+                    # O que veio do cache (o vetor, as leituras) não diz nada do provedor.
+                    chamou = any(not u.cached for u in uso.calls)
+                    self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
+                else:  # parou por outro motivo: defeito nosso, grafo, prazo ou desistência
+                    self._disjuntor.devolver(bilhete)
 
     async def _ler_explicacao(self, chave: str, deadline: float) -> ExplicacaoGuardada | None:
         if self._cache is None:
