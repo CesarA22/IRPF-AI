@@ -669,6 +669,42 @@ def test_pergunta_com_sinais_e_relida_e_auditada_como_veio(banco: Settings) -> N
     assert "529.982.247" not in bruto
 
 
+def test_unidade_de_area_com_invisivel_e_gravada_inteira_e_achada_pelo_cpf(
+    banco: Settings,
+) -> None:
+    """Rodada 2 do Lince no PR #288: "85 m²" + o CPF com U+200B antes do último algarismo. A
+    conversa, a auditoria e o agente recebem o token do CPF, a unidade fica, e a busca pelos 11
+    algarismos acha a conversa."""
+    n = _com_dv("100000004")
+    pergunta = f"O imóvel de 85 m²{n[:-1]}\u200b{n[-1]} entra?"
+    token = f"<cpf:{pseudonimizar_cpf(n, banco.pseudonimo_key)}>"
+    agente = _AgenteQueGuarda()
+    app = create_app(banco, answer_agent=agente, chat_memory=NoMemory())
+    with TestClient(liberar_sessao(app)) as client:
+        resposta = client.post("/v1/chat", json={"question": pergunta})
+        conversa = resposta.headers["x-conversation-id"]
+        detalhe = client.get(f"/v1/conversas/{conversa}").json()
+        busca = client.get("/v1/conversas", params={"q": n}).json()
+        auditoria = _esperar_linhas(
+            banco,
+            "SELECT question FROM chat_audit WHERE request_id = :r",
+            {"r": resposta.headers["x-request-id"]},
+            1,
+        )
+
+    gravada = f"O imóvel de 85 m²{token} entra?"
+    assert detalhe["mensagens"][0]["conteudo"] == gravada
+    assert auditoria, "a auditoria não foi gravada"
+    assert auditoria[0][0] == gravada
+    assert [item["id"] for item in busca["itens"]] == [conversa]
+    assert len(agente.perguntas) == 1
+    assert token in agente.perguntas[0]
+    bruto = repr(postgres_sql(banco, "SELECT conteudo, resultado::text FROM mensagens")) + repr(
+        postgres_sql(banco, "SELECT question, answer FROM chat_audit")
+    )
+    assert n[:-1] not in bruto
+
+
 def test_reenvio_do_turno_aberto_antes_da_265_nao_diverge(
     client: TestClient, agente: _Agente, banco: Settings
 ) -> None:

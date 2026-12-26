@@ -488,6 +488,41 @@ def _trocas_flexiveis(
     return trocas
 
 
+def _preferir_a_flexivel(
+    normal: str,
+    trocas: list[tuple[int, int, str]],
+    decimal: Callable[[int], bool],
+    chave: SecretStr | None,
+) -> tuple[list[tuple[int, int, str]], bool]:
+    """As trocas de uma passada de sempre, com a escolha da flexível onde a janela de sempre tem
+    um algarismo não decimal na borda: "m²" + o CPF com um invisível antes do último algarismo dá
+    "2" + 10 algarismos e o CPF, os dois com DV válido, e a passada de sempre, que para no
+    invisível, levaria o "2" da unidade. Na mesma cópia, ainda intacta, se a passada flexível
+    escolhe outra janela que cruza essa, e só ela, vale a flexível: a unidade (ou a nota) fica,
+    como na regra de que o algarismo não decimal nunca emenda (decisão do Maestro no PR #288,
+    rodada 2 do Lince). Devolve as trocas e se alguma mudou: aí a entrada do agente sai da forma
+    gravada, e não volta à escolha de sempre."""
+    if all(decimal(ini) and decimal(fim - 1) for ini, fim, _ in trocas):
+        return trocas, False
+    flexiveis = _trocas_flexiveis(normal, decimal, chave)
+    saida: list[tuple[int, int, str]] = []
+    mudou = False
+    for ini, fim, token in trocas:
+        if not (decimal(ini) and decimal(fim - 1)):
+            cruzam = [f for f in flexiveis if f[0] < fim and ini < f[1]]
+            if len(cruzam) == 1 and cruzam[0][:2] != (ini, fim):
+                outra = cruzam[0]
+                sozinha = all(
+                    outra[1] <= a or b <= outra[0] for a, b, _ in trocas if (a, b) != (ini, fim)
+                )
+                if sozinha:
+                    saida.append(outra)
+                    mudou = True
+                    continue
+        saida.append((ini, fim, token))
+    return sorted(saida), mudou
+
+
 def _absorver_marcas(normal: str, trocas: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
     """A marca combinante logo depois do último algarismo entra na troca: solta depois do token,
     a NFKC a compõe com o ">" ("≯") e o token perde o fecho (revisão do Lince no PR #288)."""
@@ -529,15 +564,18 @@ def _passadas(texto: str, chave: SecretStr | None) -> tuple[str, str, bool, list
         rodada += 1
         trocou = False
         for passada in (_CPF, _CPF_FRONTEIRA_NUMERICA, None):
+            preferiu = False
             if passada is None:
                 trocas = _trocas_flexiveis(normal, classes.__getitem__, chave)
             else:
-                trocas = _trocas_de_cpf(normal, passada, chave)
+                trocas, preferiu = _preferir_a_flexivel(
+                    normal, _trocas_de_cpf(normal, passada, chave), classes.__getitem__, chave
+                )
             if not trocas:
                 continue
             trocas = _absorver_marcas(normal, trocas)
             trocou = True
-            alem = alem or passada is None or rodada > 1
+            alem = alem or passada is None or rodada > 1 or preferiu
             for ini, fim, _ in trocas:
                 de, ate = entrada[ini], entrada[fim - 1]
                 if de is not None and ate is not None:

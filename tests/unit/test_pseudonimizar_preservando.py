@@ -20,6 +20,7 @@ from irpf_ai.core.security import (
     pseudonimizar_normalizando,
     pseudonimizar_preservando,
     pseudonimizar_texto,
+    trechos_de_cpf_da_conversa,
 )
 
 CHAVE = SecretStr("chave-de-teste-com-32-caracteres-ou-mais")
@@ -450,3 +451,77 @@ def test_marca_depois_do_ultimo_algarismo_entra_na_troca(marca: str) -> None:
     assert gravada == f"{TOKEN} fim"
     assert agente == f"{TOKEN} fim"
     assert re.fullmatch(r"<cpf:[0-9a-f]{64}> fim", unicodedata.normalize("NFKC", gravada))
+
+
+# ------------ rodada 2 do Lince no PR #288: a passada de sempre e a unidade de área
+
+_INVISIVEIS_DA_SONDA = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u0301")
+
+
+@pytest.mark.parametrize("unidade", ["m\u00b2", "\u33a1"], ids=["m2", "m2_numa_letra"])
+@pytest.mark.parametrize("corte", range(1, 11))
+def test_unidade_de_area_com_invisivel_entre_os_algarismos(unidade: str, corte: int) -> None:
+    """Com o invisível antes do último algarismo, a passada de sempre, que para nele, acharia "2"
+    + 10 algarismos (DV válido) e levaria o quadrado da unidade. Nos dez cortes: o token exato, a
+    unidade intacta, a posição inicial no original, o token que a busca pelos 11 algarismos
+    produz e a entrada do agente, que não volta à escolha de sempre."""
+    n = _com_dv("100000004")
+    texto = f"85 {unidade}{n[:corte]}\u200b{n[corte:]} fim"
+    token = f"<cpf:{pseudonimizar_cpf(n, CHAVE)}>"
+    outro = f"<cpf:{pseudonimizar_cpf('2' + n[:-1], CHAVE)}>"
+
+    agente = pseudonimizar_normalizando(texto, CHAVE)
+
+    assert pseudonimizar_preservando(texto, CHAVE) == f"85 {unidade}{token} fim"
+    assert trechos_de_cpf_da_conversa(texto) == [(3 + len(unidade), len(texto) - len(" fim"))]
+    assert pseudonimizar_preservando(n, CHAVE) == token  # o termo da busca dá o mesmo token
+    assert token in agente
+    assert outro not in agente
+
+
+def test_sonda_da_unidade_de_area_nas_escritas_e_invisiveis() -> None:
+    """A sonda do Lince, ampliada: duas unidades, quatro escritas dos algarismos, sete invisíveis
+    (seis de formato e uma marca combinante) e os dez cortes internos."""
+    n = _com_dv("100000004")
+    token = f"<cpf:{pseudonimizar_cpf(n, CHAVE)}>"
+    escritas = {
+        "ascii": n,
+        "largura_total": "".join(chr(0xFF10 + int(c)) for c in n),
+        "ultimo_sobrescrito": n[:-1] + _SOBRESCRITOS[n[-1]],
+        "todos_sobrescritos": "".join(_SOBRESCRITOS[c] for c in n),
+    }
+    falhas = []
+    for unidade in ("m\u00b2", "\u33a1"):
+        for nome, escrito in escritas.items():
+            for invisivel in _INVISIVEIS_DA_SONDA:
+                for corte in range(1, 11):
+                    texto = f"85 {unidade}{escrito[:corte]}{invisivel}{escrito[corte:]} fim"
+                    if pseudonimizar_preservando(texto, CHAVE) != f"85 {unidade}{token} fim":
+                        falhas.append((unidade, nome, f"U+{ord(invisivel):04X}", corte))
+
+    assert falhas == []
+
+
+@pytest.mark.parametrize("invisivel", ["\u200b", "\ufeff", "\u0301"])
+def test_nota_sobrescrita_fica_quando_o_cpf_anterior_tambem_e_valido(invisivel: str) -> None:
+    """O espelho: o "²" de nota logo depois do CPF, com um invisível depois do 1º algarismo. A
+    passada de sempre acharia os 10 últimos algarismos e o "2" da nota (DV válido)."""
+    m = _com_dv("100000001")
+    assert cpf_valido(m[1:] + "2")  # a outra janela também tem DV válido, de propósito
+    texto = f"Ref. {m[:1]}{invisivel}{m[1:]}\u00b2 fim"
+    token = f"<cpf:{pseudonimizar_cpf(m, CHAVE)}>"
+
+    assert pseudonimizar_preservando(texto, CHAVE) == f"Ref. {token}\u00b2 fim"
+    assert trechos_de_cpf_da_conversa(texto) == [(5, 17)]
+    assert token in pseudonimizar_normalizando(texto, CHAVE)
+
+
+def test_marca_depois_de_cpf_comum_fica_na_entrada_do_agente_como_antes() -> None:
+    """Sugestão do Lince na rodada 2: com os 11 algarismos comuns, só a passada de sempre atua. A
+    gravação absorve a marca, e a entrada do agente fica byte a byte a de antes (decisão do
+    Maestro na #254): o token e a marca, que uma NFKC posterior faria "≯"."""
+    texto = "52998224725\u0338 fim"
+
+    assert pseudonimizar_preservando(texto, CHAVE) == f"{TOKEN} fim"
+    assert pseudonimizar_normalizando(texto, CHAVE) == pseudonimizar_texto(texto, CHAVE)
+    assert pseudonimizar_normalizando(texto, CHAVE) == f"{TOKEN}\u0338 fim"
