@@ -8,6 +8,7 @@ import { ContextoDoShell } from "@/components/shell/contexto";
 import type { Citacao, Conversa, Mensagem } from "@/lib/api/tipos";
 import { renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaConversa } from "./tela-conversa";
 
 /**
@@ -52,9 +53,7 @@ const painel = () => screen.getByRole("complementary", { name: "Fontes da respos
 
 function abrir(conversa: Conversa = conversaDeExemplo(ID_DEMO, AGORA)!) {
   renderizar(
-    <ContextoDoShell
-      value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu: vi.fn() }}
-    >
+    <ContextoDoShell value={controlesDoShell()}>
       <TelaConversa id={conversa.id} inicial={conversa} />
     </ContextoDoShell>,
   );

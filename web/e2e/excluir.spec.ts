@@ -806,6 +806,10 @@ test.describe("no celular", () => {
         await expect(desfazerDa(page, nome)).toBeFocused();
         await expect(desfazerDa(page, nome)).toBeInViewport({ ratio: 1 });
       }
+      const arquivadas = gaveta(page).getByRole("button", { name: "Arquivadas" });
+      await expect(arquivadas).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Tab");
+      await expect(arquivadas).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(sair).toBeFocused();
       expect(await violacoes(page)).toEqual([]);
@@ -832,7 +836,8 @@ test.describe("no celular", () => {
         await entrar(page);
         await page.getByRole("button", { name: "Abrir menu" }).tap();
         for (const nome of [NOME, QUARTA]) await excluirPeloToque(page, nome);
-        await lista(page).evaluate((no, ponta) => {
+        const rola = lista(page).locator("[data-rola]");
+        await rola.evaluate((no, ponta) => {
           no.scrollTop = ponta === "fim" ? no.scrollHeight : 0;
           const gastar = () => {
             const ate = performance.now() + 160;

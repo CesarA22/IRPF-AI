@@ -29,12 +29,12 @@ export function focarNaLista(conversaId: string | null, controle: "a" | "button"
 export function mostrarOFoco(quemCresceu: HTMLElement | null): void {
   const ativo = document.activeElement;
   if (!(ativo instanceof HTMLElement) || !quemCresceu?.contains(ativo)) return;
-  const lista = ativo.closest<HTMLElement>("[data-lista]")!;
-  let acima = -lista.scrollTop;
-  for (let no: Element | null = ativo; no instanceof HTMLElement && no !== lista; no = no.offsetParent)
+  const rola = ativo.closest<HTMLElement>("[data-rola]")!;
+  let acima = -rola.scrollTop;
+  for (let no: Element | null = ativo; no instanceof HTMLElement && no !== rola; no = no.offsetParent)
     acima += no.offsetTop;
-  const abaixo = acima + ativo.offsetHeight - lista.clientHeight;
-  lista.scrollTop += Math.min(acima, Math.max(abaixo, 0));
+  const abaixo = acima + ativo.offsetHeight - rola.clientHeight;
+  rola.scrollTop += Math.min(acima, Math.max(abaixo, 0));
 }
 
 /** Cada largura tem o seu botão, e o da outra não recebe o foco. */

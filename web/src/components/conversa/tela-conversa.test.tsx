@@ -19,16 +19,13 @@ import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, regiaoDeAnuncios, renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaConversa } from "./tela-conversa";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: vi.fn() }) }));
 
 const comShell = (elemento: ReactElement) => (
-  <ContextoDoShell
-    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu: vi.fn() }}
-  >
-    {elemento}
-  </ContextoDoShell>
+  <ContextoDoShell value={controlesDoShell()}>{elemento}</ContextoDoShell>
 );
 const noShell = (elemento: ReactElement) => renderizar(comShell(elemento));
 

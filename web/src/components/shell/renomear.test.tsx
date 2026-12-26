@@ -13,6 +13,7 @@ import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { BarraSuperior } from "./barra-superior";
 import { ContextoDoShell } from "./contexto";
 
@@ -266,9 +267,7 @@ describe("renomear a conversa na lista", () => {
 
   it("o botão que abre a lista diz que há um nome sem confirmação, até ele ser gravado ou largado", async () => {
     const tela = (lista: ReactElement | null) => (
-      <ContextoDoShell
-        value={{ lateralAberta: false, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu: vi.fn() }}
-      >
+      <ContextoDoShell value={controlesDoShell({ lateralAberta: false })}>
         <BarraSuperior />
         {lista}
       </ContextoDoShell>

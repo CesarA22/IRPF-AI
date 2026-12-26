@@ -1,12 +1,23 @@
 "use client";
 
+import * as m from "motion/react-m";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { BotaoIcone } from "@/components/ui/botao";
-import { IconeBarraLateral, IconeBusca, IconeFechar, IconeNovaConversa } from "@/components/ui/icones";
+import {
+  IconeArquivar,
+  IconeBarraLateral,
+  IconeBusca,
+  IconeFechar,
+  IconeNovaConversa,
+  IconeVoltar,
+} from "@/components/ui/icones";
 import { Marca } from "@/components/ui/marca";
 import { Teclas } from "@/components/ui/tecla";
 import type { ConversaResumo } from "@/lib/api/tipos";
+import { cx } from "@/lib/cx";
+import { transicao } from "@/lib/motion";
 import { AvisosDeSaida } from "./aviso-de-saida";
 import { Conta } from "./conta";
 import { useShell } from "./contexto";
@@ -18,6 +29,8 @@ const LINHA =
 interface Props {
   /** Estado do campo de busca, controlado pelo Shell por causa do atalho Ctrl+K. */
   busca: { aberta: boolean; aoMudar: (aberta: boolean) => void };
+  /** Qual das duas listas está à vista. É do Shell: a barra e a gaveta mostram a mesma. */
+  vista: { arquivadas: boolean; aoMudar: (arquivadas: boolean) => void };
   /** Esta barra está à vista. Os avisos com o desfazer aparecem em uma só, a que a pessoa está vendo. */
   visivel: boolean;
   /** Na barra fixa do desktop, mostra o botão de recolher. */
@@ -33,6 +46,7 @@ interface Props {
 
 export function BarraLateral({
   busca,
+  vista,
   visivel,
   recolhivel = false,
   saindo = false,
@@ -42,6 +56,22 @@ export function BarraLateral({
 }: Props) {
   const { alternarLateral } = useShell();
   const [filtro, setFiltro] = useState("");
+  const { arquivadas } = vista;
+  // Só a lista que entra no lugar da outra se move. A primeira vem no HTML do servidor, onde a CSP barra
+  // o `style` que a animação escreveria.
+  const [entrada, setEntrada] = useState({ arquivadas, trocou: false });
+  if (entrada.arquivadas !== arquivadas) setEntrada({ arquivadas, trocou: true });
+  const movimento = entrada.trocou
+    ? { initial: { opacity: 0, x: arquivadas ? 8 : -8 }, animate: { opacity: 1, x: 0 } }
+    : null;
+  const lista = useRef<HTMLElement>(null);
+  const abrirArquivadas = useRef<HTMLButtonElement>(null);
+
+  function trocarDeLista(paraArquivadas: boolean) {
+    // O destino do foco precisa estar na página, já com o nome novo.
+    flushSync(() => vista.aoMudar(paraArquivadas));
+    (paraArquivadas ? lista.current : abrirArquivadas.current)?.focus();
+  }
 
   function fecharBusca() {
     setFiltro("");
@@ -105,17 +135,58 @@ export function BarraLateral({
 
       <div className="@container flex min-h-0 flex-1 flex-col">
         <nav
+          ref={lista}
           data-lista
-          aria-label="Conversas"
+          aria-label={arquivadas ? "Conversas arquivadas" : "Conversas"}
           tabIndex={-1}
           inert={saindo}
-          className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3 -outline-offset-2"
+          className="flex min-h-0 flex-1 flex-col -outline-offset-2"
         >
-          <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} aoExcluir={aoExcluir} />
+          <m.div
+            key={arquivadas ? "arquivadas" : "principal"}
+            data-rola
+            {...movimento}
+            transition={transicao.base}
+            className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+          >
+            {arquivadas ? (
+              <div className="flex items-center pb-1">
+                <BotaoIcone
+                  rotulo="Voltar para as conversas"
+                  onClick={() => trocarDeLista(false)}
+                  // No toque o botão cresce, e a seta e o título continuam alinhados com as linhas acima.
+                  className="pointer-coarse:-mx-1"
+                >
+                  <IconeVoltar />
+                </BotaoIcone>
+                <h2 className="text-sm font-medium text-fg-strong">Arquivadas</h2>
+              </div>
+            ) : null}
+            <ListaConversas
+              arquivadas={arquivadas}
+              filtro={busca.aberta ? filtro : ""}
+              aoNavegar={aoNavegar}
+              aoExcluir={aoExcluir}
+            />
+          </m.div>
         </nav>
         {visivel ? <AvisosDeSaida /> : null}
       </div>
-      <Conta />
+      <Conta>
+        <div className="px-2 pt-2 short:pt-0 short:pr-0">
+          <button
+            ref={abrirArquivadas}
+            type="button"
+            aria-pressed={arquivadas}
+            // O segundo clique de um duplo não desfaz o primeiro.
+            onClick={({ detail }) => detail < 2 && trocarDeLista(!arquivadas)}
+            className={cx(LINHA, arquivadas && "bg-active text-fg-strong")}
+          >
+            <IconeArquivar className="shrink-0 text-fg-subtle" />
+            Arquivadas
+          </button>
+        </div>
+      </Conta>
     </div>
   );
 }
