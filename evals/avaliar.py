@@ -127,6 +127,12 @@ def refs_esperadas(espera: Espera) -> list[str]:
     return list(dict.fromkeys((*espera.cita, *espera.propostos)))
 
 
+def _conferir_trechos(contem: list[str], r: AnswerResult, falhas: _Falhas) -> None:
+    for trecho in contem:
+        if trecho not in r.answer:
+            falhas.add(f"faltou o trecho “{trecho}”", f"faltou_trecho:{trecho}")
+
+
 def _conferir_propostos(
     propostos: list[str], r: AnswerResult, usadas: set[str], falhas: _Falhas
 ) -> None:
@@ -173,6 +179,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
             falhas.add("respondeu quando devia se abster", "respondeu_sem_dever")
         elif r.abstention_reason in espera.motivos:
             abstencao = "correta"
+            _conferir_trechos(espera.contem, r, falhas)
             _conferir_propostos(espera.propostos, r, usadas, falhas)
         else:
             abstencao = "motivo_errado"
@@ -190,9 +197,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         if espera.ferramenta and ferramenta != espera.ferramenta:
             falhas.add(f"ferramenta {ferramenta}, esperada {espera.ferramenta}",
                        f"ferramenta_errada:esperada={espera.ferramenta}")  # fmt: skip
-        for trecho in espera.contem:
-            if trecho not in r.answer:
-                falhas.add(f"faltou o trecho “{trecho}”", f"faltou_trecho:{trecho}")
+        _conferir_trechos(espera.contem, r, falhas)
         for ref in espera.cita:
             if ref not in usadas:
                 falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")

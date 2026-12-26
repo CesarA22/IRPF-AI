@@ -232,6 +232,14 @@ def test_abstencao_so_e_correta_pelo_motivo_previsto() -> None:
     assert (respondeu.abstencao, respondeu.resposta_errada) == ("faltou", True)
 
 
+def test_abstencao_precisa_dizer_o_que_o_gabarito_pede() -> None:
+    """#291: a abstenção também diz o ano-calendário. O texto da `_abstencao` é "não sei"."""
+    for trecho, codigos in (("não sei", []), ("2025", ["faltou_trecho:2025"])):
+        caso = _caso(abster=True, motivos=["sem_contexto"], contem=[trecho])
+        a = avaliar(caso, Execucao(_abstencao("sem_contexto"), 10))
+        assert (a.abstencao, a.acerto, a.codigos) == ("correta", not codigos, codigos)
+
+
 def test_abstencao_onde_o_grafo_responde_e_indevida() -> None:
     a = avaliar(CASO_RANKING, Execucao(_abstencao("sem_contexto"), 5))
     assert (a.abstencao, a.acerto, a.resposta_errada) == ("indevida", False, False)
