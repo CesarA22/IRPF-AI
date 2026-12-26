@@ -1,4 +1,4 @@
-"""Rota vetorial (#200): o modelo aponta linhas, e o código cita. Textos sintéticos."""
+"""Rota vetorial (#200): o modelo aponta o texto, e o código cita. Textos sintéticos."""
 
 import asyncio
 import json
@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from irpf_ai.agents.answer.context import Consultas, ContextItem
 from irpf_ai.agents.answer.routes import vetorial
@@ -14,13 +15,12 @@ from irpf_ai.agents.contract import VerificationStep
 from irpf_ai.llm import LLMTimeoutError, LLMUnavailableError
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway, FakeResponse
 from irpf_ai.pipelines.embeddings import TextoComCpfError
+from irpf_ai.pipelines.extracao.html import limpar_pagina
 from tests.unit.agents.test_contexto import LeitorFalso
 
 PERGUNTA = "Posso abater a despesa sintética?"
 SELECAO, JUIZ = "agente.selecao", "agente.pertinencia"
 FALA_DO_ASSUNTO = "os textos que tenho falam do assunto, mas não dão a regra do caso perguntado"
-
-type Faixas = Sequence[tuple[int, int, int]]
 
 
 def no(n: int = 375, corpo: str = "Sim, com recibo.", **campos: Any) -> dict[str, Any]:
@@ -32,7 +32,7 @@ def no(n: int = 375, corpo: str = "Sim, com recibo.", **campos: Any) -> dict[str
         },
         "fonte": {"id": "rfb:manual", "titulo": "Manual da Receita", "tipo": "manual_oficial",
                   "versao": "IRPF 2026 (exercício)"},
-        "elos": ["aprovado"], "score": 0.85, "trechos": [f"t{n}"], "achados": [corpo],
+        "elos": ["aprovado"], "score": 0.85,
     }  # fmt: skip
     for campo, valor in campos.items():
         onde = next((p for p in (linha["dispositivo"], linha["fonte"]) if campo in p), linha)
@@ -40,23 +40,19 @@ def no(n: int = 375, corpo: str = "Sim, com recibo.", **campos: Any) -> dict[str
     return linha
 
 
-def selecao(*faixas: tuple[int, int, int], situacao: str = "responde") -> dict[str, Any]:
-    return {
-        "situacao": situacao,
-        "citacoes": [{"texto": t, "da_linha": a, "ate_linha": b} for t, a, b in faixas],
-    }
+def selecao(*textos: str, situacao: str = "responde") -> dict[str, Any]:
+    return {"situacao": situacao, "textos": textos}
 
 
-def pareceres(*vereditos: tuple[int, bool]) -> dict[str, Any]:
+def pareceres(*vereditos: tuple[str, bool]) -> dict[str, Any]:
     caso = "palavras do modelo"
     return {
-        "pareceres": [{"citacao": n, "caso_da_regra": caso, "responde": r} for n, r in vereditos]
+        "pareceres": [{"citacao": x, "caso_da_regra": caso, "responde": r} for x, r in vereditos]
     }
 
 
 def aprova_tudo(call: FakeCall) -> dict[str, Any]:
-    citacoes = str(call.variables["citacoes"]).splitlines()
-    return pareceres(*((n, True) for n in range(1, len(citacoes) + 1)))
+    return pareceres(*((x[1], True) for x in str(call.variables["citacoes"]).split("\n\n")))
 
 
 async def rodar(
@@ -81,25 +77,29 @@ async def rodar(
 
 def citacoes(r: ResultadoBusca) -> list[str]:
     """O que vai entre as aspas de cada citação."""
-    return [f.texto.split("”: “")[1].removesuffix("”") for f in r.resultado.fatos]
+    return [f.texto.split("”:\n“")[1].removesuffix("”") for f in r.resultado.fatos]
 
 
-async def citado(texto: str, *faixas: tuple[int, int, int]) -> str:
-    """A citação da faixa apontada pelo modelo."""
-    r, _ = await rodar([no(corpo=texto)], selecao(*faixas))
+async def citado(texto: str) -> str:
+    r, _ = await rodar([no(corpo=texto)], selecao("A"))
     [citacao] = citacoes(r)
     return citacao
+
+
+def lidos(gateway: FakeLLMGateway) -> list[str]:
+    """O que cada seleção recebeu para ler."""
+    return [str(c.variables["textos"]) for c in gateway.calls_for(SELECAO)]
 
 
 # ------------------------------------------------------------------------------ a resposta
 
 
 async def test_fato_e_o_texto_literal_com_titulo_fontes_e_confianca() -> None:
-    r, _ = await rodar([no()], selecao((1, 1, 1)), pareceres((1, True)))
+    r, _ = await rodar([no()], selecao("A"), pareceres(("A", True)))
 
     [fato] = r.resultado.fatos
     assert fato.texto == (
-        "Manual da Receita (IRPF 2026), pergunta 375, “Título 375?”: “Sim, com recibo.”"
+        "Manual da Receita (IRPF 2026), pergunta 375, “Deduções > Título 375?”:\n“Sim, com recibo.”"
     )
     ref = "Dispositivo:rfb:perguntao-2026:q375"
     assert fato.citacoes == ["Consulta:1", ref, "Fonte:rfb:manual"]
@@ -114,10 +114,12 @@ async def test_fato_e_o_texto_literal_com_titulo_fontes_e_confianca() -> None:
 @pytest.mark.parametrize(
     ("campos", "rotulo"),
     [
-        ({"numero": "96", "referencia": "Do espólio?", "texto": "096 — Do espólio?\nRegra."},
-         "Manual da Receita (IRPF 2026), pergunta 96, “Do espólio?”"),
+        # Todos os títulos de cima: sem eles, "Qual é o prazo?" não diz que é o do espólio.
+        ({"numero": "96", "hierarquia": ["Espólio", "Prazos"], "referencia": "Qual é o prazo?",
+          "texto": "096 — Qual é o prazo?\nRegra."},
+         "Manual da Receita (IRPF 2026), pergunta 96, “Espólio > Prazos > Qual é o prazo?”"),
         ({"numero": None, "hierarquia": ["Manual", "Bens", "Cripto"], "referencia": "Cripto",
-          "texto": "Cripto\nRegra."}, "Manual da Receita (IRPF 2026), “Bens > Cripto”"),
+          "texto": "Cripto\nRegra."}, "Manual da Receita (IRPF 2026), “Manual > Bens > Cripto”"),
         ({"numero": None, "hierarquia": None, "referencia": "Prazo", "versao": None,
           "texto": "Regra."}, "Manual da Receita, “Prazo”"),
     ],
@@ -125,155 +127,100 @@ async def test_fato_e_o_texto_literal_com_titulo_fontes_e_confianca() -> None:
 async def test_rotulo_diz_a_fonte_e_o_titulo_nao_se_repete_na_citacao(
     campos: dict[str, Any], rotulo: str
 ) -> None:
-    r, _ = await rodar([no(**campos)], selecao((1, 1, 1)))
-    assert [f.texto for f in r.resultado.fatos] == [f"{rotulo}: “Regra.”"]
+    r, _ = await rodar([no(**campos)], selecao("A"))
+    assert [f.texto for f in r.resultado.fatos] == [f"{rotulo}:\n“Regra.”"]
 
 
 @pytest.mark.parametrize(("score", "f"), [(0.80, 1.0), (0.799, 0.8)])
 async def test_nota_da_busca_vira_o_fator_f(score: float, f: float) -> None:
-    r, _ = await rodar([no(score=score)], selecao((1, 1, 1)))
+    r, _ = await rodar([no(score=score)], selecao("A"))
     assert r.resultado.fatos[0].f == f
 
 
-# ------------------------------------------------------------------ das linhas à citação
+# ------------------------------------------------------------------ do texto à citação
 
 UM = "A primeira regra vale para todos os contribuintes."
 DOIS = "A segunda regra vale para quem mora no exterior."
-TRES = "A terceira regra vale para quem recebeu herança."
-TEXTO = f"{UM}\n{DOIS}\n{TRES}"
-LISTA = f"""{UM}
-Não são dedutíveis como despesa com instrução:
-a) aula de música;
-b) material:
-- livro;
-- caderno;
-c) uniforme.
-{DOIS}"""
+TEXTO = f"{UM}\n{DOIS}\nA terceira regra vale para quem recebeu herança."
+PRAZO = "O prazo para entrega da declaração é de trinta dias."
 
 
 @pytest.mark.parametrize(
-    ("texto", "faixas", "esperado"),
+    "texto",
     [
-        (TEXTO, [(1, 2, 2)], DOIS),
-        (TEXTO, [(1, 1, 2)], f"{UM} {DOIS}"),
-        # Duas faixas do mesmo texto: uma citação só, na ordem do texto e com a lacuna à vista.
-        (TEXTO, [(1, 3, 3), (1, 1, 1)], f"{UM} [...] {TRES}"),
-        ("\n".join([UM, DOIS, *[UM] * 7, TRES]), [(1, 10, 10), (1, 2, 2)], f"{DOIS} [...] {TRES}"),
-        (TEXTO, [(1, 1, 2), (1, 2, 3)], f"{UM} {DOIS} {TRES}"),
-        # O sim ou o não que abre a resposta vai sempre, mesmo sem o modelo apontar.
-        (f"Não. {UM}\n{DOIS}", [(1, 3, 3)], f"Não. [...] {DOIS}"),
-        (f"Não. {UM}\n{DOIS}", [(1, 2, 2)], f"Não. {UM}"),
-        (f"Sim. {UM}\n{DOIS}", [(1, 3, 3)], f"Sim. [...] {DOIS}"),
-        (f"Sim, nos termos do art. 35 da lei.\n{DOIS}", [(1, 2, 2)],
-         f"Sim, nos termos do art. 35 da lei. {DOIS}"),
-        (f"Não. Só um. E outro.\n{DOIS}", [(1, 2, 2)], "Não. Só um. E outro."),
-        (f"Não. {UM}\n{DOIS}\nPodem:\n- livro;\n- caderno;", [(1, 6, 6)],
-         f"Não. [...] {DOIS} Podem: [...] - caderno;"),
-        ("Não podem:\n- livro;\n- caderno;", [(1, 3, 3)], "Não podem: [...] - caderno;"),
-        (f"Simples Nacional não entra nesta declaração.\n{DOIS}", [(1, 2, 2)], DOIS),
-        # Cada linha leva quem a governa (`aberturas`), de fora para dentro.
-        ("Podem:\n- livro;\n- caderno;", [(1, 3, 3)], "Podem: [...] - caderno;"),
-        (LISTA, [(1, 6, 6)], "Não são dedutíveis como despesa com instrução: [...] b) material: "
-         "[...] - caderno;"),
-        (LISTA, [(1, 7, 7)], "Não são dedutíveis como despesa com instrução: [...] c) uniforme."),
-        ("Podem ser deduzidos:\n1 - gastos com saúde, exceto:\n1.1 - despesas reembolsadas;",
-         [(1, 3, 3)],
-         "Podem ser deduzidos: 1 - gastos com saúde, exceto: 1.1 - despesas reembolsadas;"),
-        ("Podem ser deduzidos:\n1 - gastos com saúde, exceto:\n1.1 - reembolsos;\n2 - instrução.",
-         [(1, 4, 4)], "Podem ser deduzidos: [...] 2 - instrução."),
-        # A linha que termina em dois-pontos leva o que anuncia.
-        (f"Podem:\n- livro;\n- caderno.\n{UM}", [(1, 1, 1)], "Podem: - livro; - caderno."),
-        (f"O limite é:\nR$ 100,00.\n{UM}", [(1, 1, 1)], "O limite é: R$ 100,00."),
-        (f"{UM}\nTambém podem ser deduzidos da base de cálculo:", [(1, 2, 2)],
-         "Também podem ser deduzidos da base de cálculo:"),
+        TEXTO,
+        # A condição mora em outra linha: em cima, embaixo ou no começo do texto.
+        "Podem ser deduzidos:\n1 - gastos com saúde, exceto:\n1.1 - despesas reembolsadas;\n2 - luvas.",
+        "Podem ser deduzidas:\n- despesas médicas, exceto as desta relação.\n- as reembolsadas.",
+        f"Aplica-se exclusivamente ao espólio a seguinte regra.\n{PRAZO}",
+        f"Aplica-se exclusivamente ao espólio a regra que segue.\n{PRAZO}",
+        f"Esta orientação trata só de quem saiu do país.\n{PRAZO}",
+        f"{PRAZO}\nEsse prazo não vale para o espólio.",
+        "Não.\nNo entanto, o doador deve informar a doação.",
+        "Rendimento | Alíquota\nAté R$ 100,00 | isento\nAcima | 15%",
+        f"{UM}\nAcesse:",
     ],
 )  # fmt: skip
-async def test_montagem_da_citacao(texto: str, faixas: Faixas, esperado: str) -> None:
-    assert await citado(texto, *faixas) == esperado
+async def test_o_texto_sai_inteiro_com_as_linhas_da_fonte(texto: str) -> None:
+    assert await citado(texto) == texto
 
 
-async def test_citacao_longa_e_cortada_e_diz_que_foi() -> None:
-    longa = "Y" * 900 + "."
-    assert await citado(f"{UM}\n{longa}\n{longa}", (1, 2, 3)) == f"{longa} [...]"
-    texto = f"Não.\nPodem:\n1 - {longa}\n2 - {longa}"
-    assert await citado(texto, (1, 3, 4)) == f"Não. Podem: 1 - {longa} [...]"
-    assert await citado(texto, (1, 4, 4)) == f"Não. Podem: [...] 2 - {longa}"
-    # Uma linha sozinha maior que o teto vai inteira.
-    assert await citado("Z" * 1501, (1, 1, 1)) == "Z" * 1501
+def frase(tamanho: int) -> str:
+    return "A regra ".ljust(tamanho - 1, "x") + "."
 
 
-@pytest.mark.parametrize(("tamanho", "cabe"), [(1494, True), (1495, False)])
-async def test_linha_que_nao_cabe_com_quem_a_governa_nao_e_lida_nem_citada(
-    tamanho: int, cabe: bool
-) -> None:
-    texto = f"Podem:\n{'Y' * tamanho}\n- livro."
-    r, gateway = await rodar([no(corpo=texto)], selecao((1, 2, 2)))
-    [call] = gateway.calls_for(SELECAO)
-    assert (f"2| {'Y' * tamanho}" in str(call.variables["textos"])) is cabe
-    assert len(r.resultado.fatos) == cabe
+async def test_o_texto_que_nao_cabe_inteiro_nao_e_lido() -> None:
+    """Mostrar só o começo esconderia o "não se aplica a..." que vem depois."""
+    cabe = f"{frase(2500)}\n{frase(2499)}"
+    assert await citado(cabe) == cabe
+    # O modelo só lê o que a resposta pode mostrar: não responde com um texto que ninguém verá.
+    r, gateway = await rodar([no(1, f"{cabe}x"), no(2, cabe)], selecao("A"))
+    assert lidos(gateway) == [f"[A] {r.resultado.fatos[0].texto}"]
+    assert citacoes(r) == [cabe]
 
 
-@pytest.mark.parametrize(
-    "faixa", [(0, 1, 1), (3, 1, 1), (-1, 1, 1), (1, 0, 1), (1, 2, 1), (1, 1, 9), (1, 9, 9)]
-)
-async def test_faixa_que_nao_existe_sai_e_a_valida_fica(faixa: tuple[int, int, int]) -> None:
-    nos = [no(1, "Um.\nDois."), no(2, "Outro.")]
-    r, _ = await rodar(nos, selecao(faixa, (2, 1, 1)))
-    assert citacoes(r) == ["Outro."]
-    r, gateway = await rodar(nos, selecao(faixa))
-    assert (r.resultado.fatos, r.resultado.vazio_motivo) == ([], FALA_DO_ASSUNTO)
-    assert gateway.calls_for(JUIZ) == []  # sem candidata não há o que julgar
-
-
-async def test_do_texto_grande_o_modelo_ve_e_cita_so_os_trechos_achados() -> None:
-    enche = "x" * 1200
-    regra = "- a regra que a busca achou no fim do dispositivo."
-    abre = "Podem ser deduzidos da base de cálculo do imposto:"
-    texto = "\n".join([f"Um {enche}.", abre, f"- {enche};", f"- {enche};", regra])
-    achado = f"Título 375?\n{regra}"
-    r, gateway = await rodar([no(corpo=texto, achados=[achado])], selecao((1, 5, 5)))
-    [call] = gateway.calls_for(SELECAO)
-    assert str(call.variables["textos"]).splitlines()[1:] == [
-        "(...)", f"2| {abre}", "(...)", f"5| {regra}",
-    ]  # fmt: skip
-    assert citacoes(r) == [f"{abre} [...] {regra}"]
-    # A linha que o modelo não viu não pode ser citada.
-    r, _ = await rodar([no(corpo=texto, achados=[achado])], selecao((1, 1, 1)))
-    assert r.resultado.fatos == []
-
-
-@pytest.mark.parametrize(
-    ("achados", "vistas"),
-    [
-        # O melhor trecho primeiro; o que passaria de 3.000 caracteres não entra.
-        (["C" * 1400 + ".", "B" * 1400 + ".", "A" * 1400 + "."], ["(...)", "2", "3"]),
-        # O pipeline corta o parágrafo longo: o trecho tem só parte da linha.
-        (["Título\n" + "B" * 60], ["(...)", "2"]),
-        # Pedaço curto não identifica a linha: "Livro" está dentro de outra, que não foi achada.
-        (["Título\nLivro"], ["(...)", "4"]),
-    ],
-)
-async def test_do_texto_grande_entram_as_linhas_achadas(
-    achados: list[str], vistas: list[str]
-) -> None:
-    linhas = [*(f"{letra * 1400}." for letra in "ABC"), "Livro", "Nem todo Livro conta."]
-    _, gateway = await rodar([no(corpo="\n".join(linhas), achados=achados)], selecao())
-    [call] = gateway.calls_for(SELECAO)
-    lidas = [x.split("|")[0] for x in str(call.variables["textos"]).splitlines()[1:]]
-    assert lidas == vistas
-
-
-async def test_texto_sem_linha_que_se_possa_citar_nao_e_lido() -> None:
-    # O trecho achado é de uma linha que não cabe na citação com a que a governa.
-    corpo = f"Podem:\n- {'x' * 1500};\n- {'y' * 1500}."
-    r, gateway = await rodar([no(corpo=corpo, achados=["- " + "x" * 1500])], selecao((1, 1, 1)))
+@pytest.mark.parametrize("fim", [".", ":"])
+@pytest.mark.parametrize("lista", ["ul", "ol"])
+async def test_texto_com_sublista_nao_e_lido(lista: str, fim: str) -> None:
+    """A citação corrida não mostra o nível: a filha do "exceto" pareceria permitida, e o item que
+    vem depois dela pareceria exceção."""
+    filhas = f"<{lista}><li>as reembolsadas;</li><li>as do empregador.</li></{lista}>"
+    html = f"""<main><h1>Deduções</h1><p>Podem ser deduzidas:</p><{lista}>
+      <li>despesas médicas, exceto as desta relação{fim}{filhas}</li>
+      <li>despesas com instrução.</li></{lista}></main>"""
+    [secao] = limpar_pagina(html, "https://exemplo.gov.br/deducoes").secoes
+    assert "\n  - as reembolsadas;" in secao.texto  # a carga grava o nível no recuo
+    r, gateway = await rodar([no(texto=secao.texto)], selecao("A"))
     assert ([c.kind for c in gateway.calls], r.resultado.fatos) == (["embedding"], [])
 
 
-async def test_linha_maior_que_o_teto_e_lida_inteira() -> None:
-    longa = "x" * 3500
-    _, gateway = await rodar([no(corpo=f"{longa}\nOutra.", achados=[longa])], selecao())
-    assert f"1| {longa}" in str(gateway.calls_for(SELECAO)[0].variables["textos"])
+@pytest.mark.parametrize(
+    ("letras", "saem"),
+    [
+        ("BA", ["Dois.", "Um."]),  # na ordem do modelo: o mais direto primeiro
+        ("AA", ["Um."]), ("CB", ["Dois."]),  # repetida, ou sem texto, não conta
+        ("C", []), ("", []),
+    ],
+)  # fmt: skip
+async def test_so_sai_o_texto_que_existe_e_uma_vez(letras: str, saem: list[str]) -> None:
+    r, gateway = await rodar([no(1, "Um."), no(2, "Dois.")], selecao(*letras))
+    assert citacoes(r) == saem
+    assert r.resultado.vazio_motivo == (None if saem else FALA_DO_ASSUNTO)
+    assert len(gateway.calls_for(JUIZ)) == bool(saem)  # sem candidato não há o que julgar
+
+
+@pytest.mark.parametrize(
+    ("schema", "resposta"),
+    [(vetorial.Selecao, selecao("708")), (vetorial.Pareceres, pareceres(("708", True)))],
+)
+def test_so_a_letra_de_um_texto_vale_no_schema(
+    schema: type[BaseModel], resposta: dict[str, Any]
+) -> None:
+    """Medido na #200: com posição numerada, o modelo respondia "708", o número da pergunta da
+    Receita, e o texto certo sumia. O `enum` vai no schema da chamada, e o modelo não sai dele."""
+    with pytest.raises(ValidationError):
+        schema.model_validate(resposta)
+    assert '"enum": ["A", "B", "C", "D", "E", "F"]' in json.dumps(schema.model_json_schema())
 
 
 # --------------------------------------------------------------- as leituras do modelo
@@ -282,41 +229,42 @@ async def test_linha_maior_que_o_teto_e_lida_inteira() -> None:
 @pytest.mark.parametrize(
     ("vereditos", "fica"),
     [
-        ([(1, True)], True), ([(1, False)], False),
-        ([], False), ([(2, True)], False),  # sem parecer
-        ([(1, True), (1, False)], False),  # contraditório
+        ([("A", True)], True), ([("A", False)], False),
+        ([], False), ([("B", True)], False),  # sem parecer
+        ([("A", True), ("A", False)], False),  # contraditório
     ],
 )  # fmt: skip
 async def test_so_fica_a_citacao_que_o_juiz_diz_ser_do_caso(
-    vereditos: list[tuple[int, bool]], fica: bool
+    vereditos: list[tuple[str, bool]], fica: bool
 ) -> None:
-    r, _ = await rodar([no()], selecao((1, 1, 1)), pareceres(*vereditos))
+    r, _ = await rodar([no()], selecao("A"), pareceres(*vereditos))
     assert (len(r.resultado.fatos), [p.ok for p in r.passos]) == (int(fica), [fica])
     assert r.resultado.vazio_motivo == (None if fica else FALA_DO_ASSUNTO)
 
 
 async def test_o_juiz_ve_so_a_pergunta_e_as_citacoes_prontas() -> None:
     r, gateway = await rodar(
-        [no(1, TEXTO), no(2, "Três.")], selecao((2, 1, 1), (1, 2, 2)),
-        pareceres((1, False), (2, True)),
+        [no(1, f"{UM}\n{DOIS}"), no(2, "Três.")], selecao("B", "A"),
+        pareceres(("A", False), ("B", True)),
     )  # fmt: skip
     [call] = gateway.calls_for(JUIZ)
     rotulo = "Manual da Receita (IRPF 2026), pergunta"
     assert call.variables == {
         "pergunta": PERGUNTA,
-        "citacoes": f"[C1] {rotulo} 2, “Título 2?”: “Três.”\n[C2] {rotulo} 1, “Título 1?”: “{DOIS}”",
+        "citacoes": f"[A] {rotulo} 2, “Deduções > Título 2?”:\n“Três.”\n\n"
+        f"[B] {rotulo} 1, “Deduções > Título 1?”:\n“{UM}\n{DOIS}”",
     }
-    assert citacoes(r) == [DOIS]
+    assert citacoes(r) == [f"{UM}\n{DOIS}"]
 
 
 @pytest.mark.parametrize(
     ("situacao", "motivo"),
     [("mesmo_assunto", FALA_DO_ASSUNTO), ("dados_de_contribuinte", None), ("outro_assunto", None)],
 )
-async def test_situacao_que_nao_responde_descarta_as_linhas(
+async def test_situacao_que_nao_responde_descarta_o_texto_apontado(
     situacao: str, motivo: str | None
 ) -> None:
-    r, gateway = await rodar([no()], selecao((1, 1, 1), situacao=situacao))
+    r, gateway = await rodar([no()], selecao("A", situacao=situacao))
     assert (r.resultado.fatos, r.resultado.vazio_motivo) == ([], motivo)
     assert gateway.calls_for(JUIZ) == []
 
@@ -328,13 +276,13 @@ async def test_nada_achado_nao_chama_o_modelo() -> None:
 
 
 async def test_leituras_no_modelo_rapido_sem_cache_e_dentro_do_prazo() -> None:
-    _, gateway = await rodar([no()], selecao((1, 1, 1)))
+    _, gateway = await rodar([no()], selecao("A"))
     embedding, *leituras = gateway.calls
     assert embedding.timeout_s == 2.0
     assert [(c.prompt_id, c.tier, c.cache, c.timeout_s, c.reasoning_effort) for c in leituras] == [
-        (SELECAO, "fast", False, 4.0, "none"), (JUIZ, "fast", False, 3.0, "none"),
+        (SELECAO, "fast", False, 4.0, "none"), (JUIZ, "fast", False, 4.0, "none"),
     ]  # fmt: skip
-    _, gateway = await rodar([no()], selecao((1, 1, 1)), restante=lambda: 1.5)
+    _, gateway = await rodar([no()], selecao("A"), restante=lambda: 1.5)
     assert [c.timeout_s for c in gateway.calls] == [1.5] * 3
 
 
@@ -351,7 +299,7 @@ async def test_sem_saldo_ou_com_o_disjuntor_aberto_a_etapa_nem_comeca(
     gateway = FakeLLMGateway(embedding_dimensions=8)
     with pytest.raises(erro):
         await rodar(
-            [no()], selecao((1, 1, 1)), gateway=gateway,
+            [no()], selecao("A"), gateway=gateway,
             restante=lambda: next(restante) if falta == "saldo" else 8.0,
             pode_chamar=lambda: next(permissoes) if falta == "permissao" else True,
         )  # fmt: skip
@@ -362,7 +310,7 @@ async def test_sem_saldo_ou_com_o_disjuntor_aberto_a_etapa_nem_comeca(
 async def test_erro_do_provedor_sobe_para_o_agente(etapa: str) -> None:
     erro = LLMTimeoutError("simulado")
     with pytest.raises(LLMTimeoutError):
-        await rodar([no()], erro if etapa == SELECAO else selecao((1, 1, 1)),
+        await rodar([no()], erro if etapa == SELECAO else selecao("A"),
                     erro if etapa == JUIZ else aprova_tudo)  # fmt: skip
 
 
@@ -384,7 +332,7 @@ async def test_a_busca_que_falhou_nao_deixa_a_outra_leitura_viva(presa: str) -> 
     antes = asyncio.all_tasks()
     with pytest.raises(LLMTimeoutError):
         async with asyncio.timeout(5):
-            await rodar([no(1), no(2, elos=["proposto"])], selecao((1, 1, 1)), gateway=gateway)
+            await rodar([no(1), no(2, elos=["proposto"])], selecao("A"), gateway=gateway)
     assert asyncio.all_tasks() == antes  # cancelada e aguardada antes de o erro subir
     solta.set()
     await asyncio.sleep(0)
@@ -396,9 +344,8 @@ async def test_a_busca_que_falhou_nao_deixa_a_outra_leitura_viva(presa: str) -> 
 
 async def test_proposto_e_lido_a_parte_e_sai_sinalizado_depois_do_aprovado() -> None:
     nos = [no(1, "Regra proposta.", elos=["aprovado", "proposto"], score=0.95), no(2, "Regra.")]
-    r, gateway = await rodar(nos, selecao((1, 1, 1)))
-    lidos = [str(c.variables["textos"]) for c in gateway.calls_for(SELECAO)]
-    assert [("Regra." in x, "Regra proposta." in x) for x in lidos] == [
+    r, gateway = await rodar(nos, selecao("A"))
+    assert [("Regra." in x, "Regra proposta." in x) for x in lidos(gateway)] == [
         (True, False),
         (False, True),
     ]
@@ -409,11 +356,8 @@ async def test_proposto_e_lido_a_parte_e_sai_sinalizado_depois_do_aprovado() -> 
 async def test_le_seis_aprovados_e_so_o_proposto_que_esta_entre_os_seis_primeiros() -> None:
     proposto = {"elos": ["proposto"]}
     nos = [no(1, **proposto), *(no(n) for n in range(2, 9)), no(9, **proposto)]
-    r, gateway = await rodar(nos, selecao((1, 1, 1)))
-    titulos = [
-        [x.split("“")[1].split("?")[0] for x in str(c.variables["textos"]).splitlines()[::2]]
-        for c in gateway.calls_for(SELECAO)
-    ]
+    r, gateway = await rodar(nos, selecao("A"))
+    titulos = [[x.split("?")[0] for x in t.split(" > ")[1:]] for t in lidos(gateway)]
     assert titulos == [[f"Título {n}" for n in range(2, 8)], ["Título 1"]]
     [consulta] = r.resultado.consultas
     assert [x["status"] for x in consulta.linhas] == ["aprovado"] * 6 + ["proposto"]
@@ -421,13 +365,13 @@ async def test_le_seis_aprovados_e_so_o_proposto_que_esta_entre_os_seis_primeiro
 
 @pytest.mark.parametrize("texto", [None, "", "375 — Título 375?"])
 async def test_no_sem_texto_alem_do_titulo_nao_e_lido(texto: str | None) -> None:
-    r, gateway = await rodar([no(texto=texto)], selecao((1, 1, 1)))
+    r, gateway = await rodar([no(texto=texto)], selecao("A"))
     assert (r.resultado.fatos, gateway.calls_for(SELECAO)) == ([], [])
 
 
 async def test_fonte_do_escritorio_tem_a_propria_natureza_e_a_desconhecida_fica_fora() -> None:
     nos = [no(1, tipo="manual_interno"), no(2, tipo="blog"), no(3, tipo=None)]
-    r, _ = await rodar(nos, selecao((1, 1, 1), (2, 1, 1)))
+    r, _ = await rodar(nos, selecao("A", "B"))
     assert [f.natureza for f in r.resultado.fatos] == ["interpretacao_escritorio"]
     assert len(r.resultado.consultas[0].linhas) == 1
 
@@ -438,7 +382,7 @@ async def test_fonte_do_escritorio_tem_a_propria_natureza_e_a_desconhecida_fica_
 async def test_cpf_da_pergunta_nao_chega_ao_provedor() -> None:
     cpf = "123.456.789-09"  # DV válido, número fictício
     pergunta = f"O CPF {cpf} pode abater?"
-    _, gateway = await rodar([no()], selecao((1, 1, 1)), pergunta=pergunta,
+    _, gateway = await rodar([no()], selecao("A"), pergunta=pergunta,
                              pseudonimizar=lambda t: t.replace(cpf, "pf_abc"))  # fmt: skip
     assert gateway.calls[0].texts == ("O CPF pf_abc pode abater?",)
     assert [c.variables["pergunta"] for c in gateway.calls[1:]] == ["O CPF pf_abc pode abater?"] * 2
@@ -453,7 +397,7 @@ async def test_cpf_da_pergunta_nao_chega_ao_provedor() -> None:
 
 async def test_consulta_auditavel_sem_o_vetor_nem_o_texto_da_fonte() -> None:
     leitor = LeitorFalso([no()])
-    gateway = FakeLLMGateway({SELECAO: selecao((1, 1, 1)), JUIZ: aprova_tudo}, embedding_dimensions=8)  # fmt: skip
+    gateway = FakeLLMGateway({SELECAO: selecao("A"), JUIZ: aprova_tudo}, embedding_dimensions=8)  # fmt: skip
     r = await buscar(gateway, Consultas(leitor, timeout_s=1.0), pergunta=PERGUNTA,
                      pseudonimizar=lambda t: t, restante_s=lambda: 8.0)  # fmt: skip
     [(_, params, _)] = leitor.chamadas
@@ -486,8 +430,8 @@ def relidos(linha: dict[str, Any]) -> dict[str, ContextItem]:
 
 async def conferir(antes: dict[str, Any], depois: dict[str, Any]) -> VerificationStep:
     """Cita com o grafo `antes` e confere com o de `depois`."""
-    r, _ = await rodar([no(**antes)], selecao((1, 4, 4)))
-    assert citacoes(r) == ["Não. Podem: [...] - limite de R$ 100"]
+    r, _ = await rodar([no(**antes)], selecao("A"))
+    assert citacoes(r) == [LIDO]
     passo = citacao_literal(r, relidos(no(**antes | depois)))
     assert passo is not None
     return passo
@@ -496,7 +440,7 @@ async def conferir(antes: dict[str, Any], depois: dict[str, Any]) -> Verificatio
 @pytest.mark.parametrize(
     "espacos",
     [
-        {}, {"texto": "\nNão.\n Podem:\n\n- livro;\n-  limite de  R$ 100 "},
+        {}, {"texto": "\nNão. \nPodem:\n\n- livro;\n-  limite de  R$ 100 "},
         {"texto": f"375 —  Título  375?\n{LIDO}"},
     ],
 )  # fmt: skip
@@ -515,16 +459,17 @@ SEM_NUMERO = {"numero": None, "texto": LIDO}
         ({}, {"texto": "Não.\nPodem:\n- livro;\n- o limite de R$ 100"}),
         ({}, {"texto": "Sim.\nPodem:\n- livro;\n- limite de R$ 100"}),
         ({}, {"texto": "Não.\nNão podem:\n- livro;\n- limite de R$ 100"}),
-        # A linha que a citação pulou, a que entrou e a que saiu também podem mudar a regra.
-        ({}, {"texto": "Não.\nPodem:\n- revista;\n- limite de R$ 100"}),
         ({}, {"texto": f"{LIDO}\nRegra revogada."}),
         ({}, {"texto": "Não.\nPodem:\n- limite de R$ 100"}),
+        # O item desceu de nível, e o texto cresceu até não caber.
+        ({}, {"texto": "Não.\nPodem:\n- livro;\n  - limite de R$ 100"}),
+        ({}, {"texto": f"{LIDO}\n{frase(5000)}"}),
         ({}, {"texto": None}),
         # O rótulo que a resposta mostra, com os campos da fonte.
         ({}, {"referencia": "Título 375 REVOGADO?"}), ({}, {"numero": "376"}),
         ({}, {"titulo": "Manual da Receita REVOGADO"}),
         ({}, {"versao": "IRPF 2025"}), ({}, {"versao": None}),
-        (SEM_NUMERO, {"hierarquia": ["Deduções REVOGADAS"]}), (SEM_NUMERO, {"hierarquia": None}),
+        ({}, {"hierarquia": ["Deduções REVOGADAS"]}), (SEM_NUMERO, {"hierarquia": None}),
     ],
 )  # fmt: skip
 async def test_o_que_mudou_na_fonte_reprova(antes: dict[str, Any], depois: dict[str, Any]) -> None:
@@ -534,7 +479,7 @@ async def test_o_que_mudou_na_fonte_reprova(antes: dict[str, Any], depois: dict[
 
 async def test_no_que_sumiu_ou_frase_trocada_reprova_e_sem_citacao_nao_ha_passo() -> None:
     itens = relidos(no())
-    r, _ = await rodar([no()], selecao((1, 1, 1)))
+    r, _ = await rodar([no()], selecao("A"))
     sem_no = citacao_literal(r, {REF_FONTE: itens[REF_FONTE]})
     sem_fonte = citacao_literal(r, {REF: itens[REF]})
     [fato] = r.resultado.fatos

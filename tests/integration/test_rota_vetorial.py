@@ -90,11 +90,8 @@ async def test_o_nao_rejeitado_volta_com_o_status_do_pior_elo(
     propostos = [f"{motivo}-{elo}" for motivo in ("proposto", "sem-status") for elo in ELOS]
     propostos.append("sem-origem")
     assert list(por_id) == ["dois-trechos", "de-2025", *sorted(propostos), "no-limite"]
-    # Um dispositivo por linha, com a melhor nota, e os trechos dele do melhor para o pior.
+    # Um dispositivo por linha, com a melhor nota entre os trechos dele.
     assert linhas[0]["score"] == pytest.approx(0.98, abs=0.03)
-    assert (linhas[0]["trechos"], linhas[0]["achados"]) == (
-        ["dois-trechos-t1", "dois-trechos-t0"], ["Dois.", "Um."],
-    )  # fmt: skip
     assert por_id["de-2025"]["elos"] == ["aprovado"]
     for chave in propostos:
         elos = por_id[chave]["elos"]
@@ -106,9 +103,9 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
     grafo: GraphClient, neo4j_exclusivo: Neo4jConn
 ) -> None:
     def escolher(call: FakeCall) -> dict[str, Any]:
-        return {"situacao": "responde", "citacoes": [{"texto": 1, "da_linha": 2, "ate_linha": 2}]}
+        return {"situacao": "responde", "textos": ["A"]}
 
-    parecer = {"citacao": 1, "caso_da_regra": "o sintético", "responde": True}
+    parecer = {"citacao": "A", "caso_da_regra": "o sintético", "responde": True}
     gateway = FakeLLMGateway(
         {"agente.selecao": escolher, "agente.pertinencia": {"pareceres": [parecer]}},
         embedding_dimensions=DIM, vectors={PERGUNTA: [1.0] + [0.0] * (DIM - 1)},
@@ -121,11 +118,11 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
 
     # O que chega à leitura é o do ano-calendário 2025, não o que só vale no exercício.
     aprovados, propostos = (c.variables["textos"] for c in gateway.calls_for("agente.selecao"))
-    lidos = [x.split("“")[1].rstrip("”") for x in str(aprovados).splitlines() if x[0] == "["]
+    lidos = [x.split("“")[1].split("”")[0] for x in str(aprovados).split("\n\n")]
     assert lidos == ["Regra dois-trechos", "Regra de-2025", "Regra no-limite"]
     assert "Regra de-2026" not in str(propostos)
     aprovado, proposto = r.resultado.fatos
-    assert aprovado.texto == "Manual sintético, “Regra dois-trechos”: “Um. Dois.”"
+    assert aprovado.texto == "Manual sintético, “Regra dois-trechos”:\n“Um.\nDois.”"
     assert (aprovado.sinalizacoes, proposto.sinalizacoes) == ([], ["proposto"])
     refs = [x for f in r.resultado.fatos for x in f.citacoes]
 
