@@ -884,7 +884,7 @@ def test_propriedade_erro_de_ocr_em_cada_posicao_de_cada_valor_vai_para_revisao(
 ) -> None:
     """Para cada valor do gerador, na linha de onde o campo saiu (proveniência), trocar CADA
     dígito pela letra que o OCR confunde dá sempre revisão e nunca ``ok`` com outro valor
-    (ponto ou espaço como milhar). O valor da ata é informativo: fica de fora, sem revisão."""
+    (ponto ou espaço como milhar)."""
     casos = 0
     for doc in lote(3, semente=semente):
         if doc.esperado != "ok":
@@ -911,8 +911,7 @@ def test_propriedade_erro_de_ocr_em_cada_posicao_de_cada_valor_vai_para_revisao(
                     linha = paginas[p][i]
                     paginas[p][i] = linha[: m.start() + k] + _OCR[ch] + linha[m.start() + k + 1 :]
                     ext = extrair(_entrada(doc, paginas))
-                    status = "ok" if doc.tipo == "TD-ATA-APROVACAO-LUCROS" else "revisao"
-                    assert ext.status == status, (doc.nome, nome, paginas[p][i])
+                    assert ext.status == "revisao", (doc.nome, nome, paginas[p][i])
                     assert ext.valor(nome) in (None, valor), (doc.nome, nome, paginas[p][i])
                     casos += 1
     assert casos > 300, casos

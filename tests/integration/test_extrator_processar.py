@@ -714,7 +714,13 @@ def test_a_leitura_nova_apaga_o_campo_que_nao_le_mais(
     _membro(driver, settings, dossie, cpf_sintetico("titular-da-ata"), None)
     documento_id = _registrar(settings, driver, ata, dossie)
     assert _processar(settings)["ok"] == 1
-    paginas = [["ATA DE REUNIÃO DE SÓCIOS", "Data: 22/12/2025", "Distribuição de lucros de 2025."]]
+    paginas = [
+        [
+            "ATA DE REUNIÃO DE SÓCIOS",
+            "Data: 22/12/2025.",
+            "Assunto: distribuição de lucros de 2025.",
+        ]
+    ]
     _trocar_texto(settings, documento_id, paginas)
 
     assert _de_novo(settings, documento_id)["revisao"] == 1  # sem o CNPJ da empresa
