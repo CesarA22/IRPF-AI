@@ -259,6 +259,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **O fato vai ao modelo já com os marcadores** no lugar dos números, e a lista de valores fica embaixo dele. Com os algarismos à vista, o modelo às vezes os copiava, e a frase reprovava.
 - **A unidade vem depois do número nos fatos** ("com 3 jurisdições", "com score ponderado de 5,0000"), que é onde a conferência procura a grandeza.
 - **Tokens que eram lidos em pedaços:** "G1" é código, como V04, e "31/12" é uma data só, e não dois números.
+- **Em citação de lei, o número é um valor só.** O marcador de "art. 16-A" trazia só o "16", e a frase podia citar o art. 16, que é outro. Agora ele traz "16-A", e o da lei traz "9.250/1995". O rótulo de antes ("nº", "art.", "§") tem de ser o do fato: o § 1º não vira art. 1º.
 - **A palavra vizinha não atravessa o `;`**, que já separava os trechos na conferência dos códigos. "Nem" entra nas palavras que não dizem grandeza.
 - **Posição e comparação em palavras reprovam** ("o segundo", "aparece primeiro", "logo atrás", "menos que"), como os outros números por extenso: a posição sai do marcador do fato ("1º"). "Lidera" e "o mais complexo" valem só para quem está sozinho no "1º". Na resposta de um ranking, cada trecho fala de um dossiê só: "o 002 perde para o 006" é comparação de valores, que é do código. "Segundo o critério" e "bens de terceiros" não são posição.
 - **O total das listas é um fato** (seções e verificações), contado em código. Sem ele, o modelo o inventava, e a primeira frase caía.

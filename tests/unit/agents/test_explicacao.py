@@ -1937,6 +1937,56 @@ def test_quatro_itens_por_item_nao_e_o_que_o_fato_diz() -> None:
     assert conferir("TI-IMOVEL aparece em {F2.v2} dossiês por item.", [2], TIPOS).problemas
 
 
+BASE_LEGAL = [
+    _fato("V15 (completude), “Rendimentos altos”: contribuinte com rendimentos totais acima de "
+          "R$ 600 mil no ano é sinalizado.", "Consulta:1"),
+    _fato("Fundamenta V15: Lei nº 9.250/1995, art. 16-A (Lei nº 9.250, de 26/12/1995), "
+          "dispositivo.", "Consulta:1"),
+    _fato("Fundamenta V15: Lei nº 9.250/1995, art. 6º-A, § 1º (Lei nº 9.250, de 26/12/1995), "
+          "dispositivo.", "Consulta:1"),
+    _fato("Fundamenta V15: IN SRF nº 84/2001, art. 3º, dispositivo.", "Consulta:1"),
+]  # fmt: skip
+
+
+def test_na_citacao_de_lei_o_numero_e_um_valor_so() -> None:
+    """O marcador do art. 16-A trazia só o "16", e a frase podia dizer art. 16, que é outro."""
+    from irpf_ai.agents.answer.explicacao import valores_do_fato
+
+    assert [valores_do_fato(f.texto) for f in BASE_LEGAL[1:]] == [
+        ["9.250/1995", "16-A", "9.250", "26/12/1995"],
+        ["9.250/1995", "6º-A", "1º", "9.250", "26/12/1995"],
+        ["84/2001", "3º"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("texto", "apontado", "passa"),
+    [
+        ("A V15 é fundamentada na Lei nº {F2.v1}, art. {F2.v2}.", 2, True),
+        ("A V15 é fundamentada no art. {F2.v2} da Lei nº {F2.v1}, dispositivo.", 2, True),
+        ("A V15 é fundamentada no artigo {F2.v2} da Lei {F2.v1}.", 2, True),
+        ("A V15 se fundamenta no § {F3.v3} do art. {F3.v2} da Lei nº {F3.v1}.", 3, True),
+        ("A V15 se fundamenta na Lei nº {F3.v1}, art. {F3.v2}, parágrafo {F3.v3}.", 3, True),
+        ("A V15 se fundamenta no art. {F4.v2} da IN SRF nº {F4.v1}.", 4, True),
+        # o rótulo de um no número de outro
+        ("A V15 se fundamenta no art. {F3.v3} da Lei nº {F3.v1}.", 3, False),  # o § 1º
+        ("A V15 se fundamenta no § {F3.v2} da Lei nº {F3.v1}.", 3, False),
+        ("A V15 se fundamenta na Lei nº {F2.v2}.", 2, False),
+        ("A V15 se fundamenta no art. {F2.v1}.", 2, False),
+        ("A V15 se fundamenta no inciso {F2.v2} da Lei nº {F2.v1}.", 2, False),
+        ("A V15 fica em {F3.v3} lugar.", 3, False),
+        ("A V15 exige {F2.v2} documentos.", 2, False),
+        # letra a mais, ou outra letra
+        ("A V15 é fundamentada no art. {F2.v2}-A da Lei nº {F2.v1}.", 2, False),
+        ("A V15 é fundamentada no art. {F4.v2}-A da IN SRF nº {F4.v1}.", 4, False),
+        ("A V15 é fundamentada no art. 16-A da Lei nº {F2.v1}.", 2, False),
+    ],
+)  # fmt: skip
+def test_citacao_de_lei_com_o_rotulo_do_fato(texto: str, apontado: int, passa: bool) -> None:
+    c = conferir(texto, [apontado], BASE_LEGAL)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
 def test_o_numero_que_e_parte_do_nome_e_o_valor_inteiro() -> None:
     """O "1" de "1 item" não é o "10%" do nome: com ele antes do nome, o sujeito é outro."""
     cotas = [_fato("“Cotas de 10% ou mais” (TI-COTAS): 1 item em 1 dossiê.", "Consulta:1")]

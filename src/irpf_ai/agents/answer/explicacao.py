@@ -26,7 +26,8 @@ na tela é sempre o do fato. Verificação:
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
      uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
-     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza; em citação
+     de lei, "9.250/1995" e "16-A" são um valor só, com o rótulo do fato ("nº", "art.", "§");
    - a frase se entende SOZINHA: o juiz vê cada uma isolada, e a de cima pode não ficar. Ela
      começa com sujeito próprio (nunca "Soma...", "Esse dossiê...") e perde o conectivo
      ("Também..."); cada número está num trecho que nomeia o dono dele (código, nome do titular
@@ -118,7 +119,8 @@ _TIPOS: tuple[TipoToken, ...] = ("codigo", "data", "dinheiro", "numero")
 
 # Tokens conferíveis, na ordem em que são tentados: código, data, dinheiro, número. O grupo da
 # exigência ("G1") é código; "31/12", sem o ano, é uma data só, e não dois números.
-# O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto.
+# O multiplicador por extenso faz parte do valor ("R$ 50 mil"): o marcador o leva junto. O ano da
+# lei ("9.250/1995") e a letra do artigo também: o art. 16 não é o art. 16-A.
 _MULTIPLICADOR = (
     r"(?:\s+(?:mil|milh(?:ão|ao|ões|oes)|bilh(?:ão|ao|ões|oes)|trilh(?:ão|ao|ões|oes)))?(?!\w)"
 )
@@ -128,9 +130,10 @@ _TOKEN = re.compile(
     r"|(?P<dinheiro>(?<!\w)[-\u2212]?\s?R\$\s?[-\u2212]?\s?\d[\d.]*(?:,\d+)?"
     + _MULTIPLICADOR
     + r")"
-    r"|(?P<numero>(?<!\w)[-\u2212]?\d+(?:[.,]\d+)*(?:\s?%|[\u00ba\u00aa\u00b0])?"
-    + _MULTIPLICADOR
-    + r")"
+    r"|(?P<numero>(?<!\w)(?:"
+    r"(?:\d{1,3}(?:\.\d{3})+|(?<=n[\u00ba\u00b0][ \u00a0])\d{1,3})/\d{4}\b"
+    r"|\d+(?:\.\d{3})*[\u00ba\u00b0]?-[A-Z]{1,2}\b(?!-)"
+    r"|[-\u2212]?\d+(?:[.,]\d+)*(?:\s?%|[\u00ba\u00aa\u00b0])?" + _MULTIPLICADOR + r"))"
 )
 # Grandeza ou unidade colada ao marcador: quem formata o valor é só o código (decisão do Maestro
 # no #197). Depois: multiplicador, moeda ou porcentagem; antes: moeda ou sinal.
@@ -238,6 +241,7 @@ class Token:
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
+    rotulo: str = ""  # o que o número é numa citação de lei: "nº", "art" ou "§"
 
 
 def tokens(texto: str) -> tuple[list[Token], bool]:
@@ -265,10 +269,24 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
             no_tempo=tipo == "numero"
             and _ANO.fullmatch(valor) is not None
             and _pista_temporal(texto[: m.start()]),
+            rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
         )
         achados.append((m.start(), m.end(), token))
     sobra.append(texto[ultimo:])
     return achados, any(ch.isdigit() for ch in "".join(sobra))
+
+
+# "Lei nº 9.250/1995, art. 16-A, § 1º": o número é nome, e quem diz de quê é o rótulo de antes.
+_ROTULOS_LEGAIS = (
+    ("nº", re.compile(r"(?:\bn[\u00ba\u00b0]|\blei)\s*\Z", re.IGNORECASE)),
+    ("art", re.compile(r"\bart(?:s?\.|igos?)\s*\Z", re.IGNORECASE)),
+    ("§", re.compile(r"(?:§|\bpar[áa]grafo)\s*\Z", re.IGNORECASE)),
+)
+
+
+def _rotulo_legal(antes: str) -> str:
+    normal = unicodedata.normalize("NFC", antes)
+    return next((nome for nome, forma in _ROTULOS_LEGAIS if forma.search(normal)), "")
 
 
 def _normalizar(tipo: TipoToken, bruto: str) -> str:
@@ -1081,6 +1099,7 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     """O mesmo valor, do mesmo tipo e da mesma GRANDEZA no fato. A regra existe para o valor
     não trocar de grandeza dentro do fato ("6 itens em 5 dossiês" não vira "5 itens").
 
+    - Em citação de lei, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
     - Ordinal e ano: o próprio valor diz o que é.
     - Com palavra de grandeza dos dois lados (logo depois do número), elas têm de ser a mesma
       (singular e plural iguais): "{F2.v2} dossiês" sim, "{F2.v2} itens" não.
@@ -1098,8 +1117,10 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
         if t.tipo == token.tipo and not (t.tipo == "numero" and _autoexplicativo(t.valor))
     ]
     for t in do_fato:
-        if t.tipo != token.tipo or t.valor != token.valor:
+        if t.tipo != token.tipo or t.valor != token.valor or t.rotulo != token.rotulo:
             continue
+        if token.rotulo:
+            return True
         if token.tipo == "numero" and _ORDINAL.fullmatch(token.valor):
             return True  # "1º": o próprio valor diz o que é
         if token.tipo == "numero" and _ANO.fullmatch(token.valor):
