@@ -48,6 +48,7 @@ Na API, passe o pool Redis compartilhado: `get_gateway(settings, cache=RedisLLMC
 - **`timeout_s`** é o prazo total da chamada: um instante absoluto fixado na entrada, que limita leitura do cache, espera na fila de concorrência, tentativas, esperas entre elas e lotes (o agente passa o tempo que resta do seu prazo). Nenhuma requisição sai depois dele; esgotado, a chamada levanta `LLMTimeoutError`. A gravação no cache depois do sucesso também respeita o prazo, mas, se não couber, vira só aviso. Sem `timeout_s`, vale só `LLM_TIMEOUT_S` por tentativa.
 - **`reasoning_effort`** (`none` | `minimal` | `low` | `medium` | `high`, opcional): vai para a API como `reasoning.effort` e entra na chave de cache. Para roteador e juiz, use `none` ou `low` (latência); sem ele, vale o padrão do modelo.
 - **`temperature`** (opcional, só em `generate_structured`): sem ela, vale o padrão da API. Com `0`, a saída varia menos, mas ainda varia (medido na #284): quem garante a mesma saída para a mesma entrada é o cache. Foi conferida com `reasoning_effort="none"`. Entra na chave de cache só quando é dada.
+- **`cache`** (em `generate_structured`): `True`, `False` ou `CachePolicy(ttl_s, group, tags)`, que dá prazo próprio à chamada e deixa limpar as entradas dela com `RedisLLMCache.purge(group, tags)`. As `tags` dizem do que a entrada trata e vão só em hash, no nome da chave. O `group` vai em claro: use uma palavra fixa. Quem usa: a rota vetorial (`ROTA_VETORIAL_CACHE_TTL_S`; limpeza em `docs/infra.md`).
 - **Campo que não pode ir para o cache:** o que se grava é `model_dump_json()` da saída. Um `field_serializer` no schema tira o texto sensível sem mudar o que o modelo recebe (exemplo: `Parecer`, na rota vetorial).
 - **`embed`**: se um lote falha, os lotes em voo são cancelados e os da fila não saem; o erro tipado do lote que falhou é o que sobe.
 
@@ -71,6 +72,8 @@ Retry: até `LLM_MAX_RETRIES` vezes, com backoff exponencial (`LLM_RETRY_BASE_S`
 ## Cache
 
 Exato, em Redis, com TTL `LLM_CACHE_TTL_S`. A chave é o SHA-256 de: tipo de chamada, modelo, id, versão e hash do template do prompt, prompt renderizado, JSON schema da saída, `max_output_tokens`, `reasoning_effort`, `temperature` (se dada) e hash das imagens. Embeddings têm cache por texto (modelo + dimensão + texto), então reexecutar um pipeline só paga os textos novos. `cache=False` ignora o cache numa chamada; `LLM_CACHE_ENABLED=false` desliga tudo. Redis fora do ar vira aviso no log, e a chamada segue sem cache.
+
+**A primeira saída gravada vale até vencer.** Duas chamadas iguais ao mesmo tempo acham o cache vazio, e as duas pagam. A que termina depois não troca a entrada: devolve a saída da outra, com o próprio `Usage`. A gravação usa `SET` com `NX` e `GET`, que exige Redis 7 ou mais novo.
 
 ## Prompts
 
