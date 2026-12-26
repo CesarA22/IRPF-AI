@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_DEMO } from "../mocks/dados.ts";
+import { conversasDeExemplo, ID_DEMO } from "../mocks/dados.ts";
+import { AGORA } from "../playwright.config.ts";
 import { abrirConversa, entrar, quemDiz, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
@@ -308,19 +309,16 @@ test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
     return ditaPor();
   }
 
-  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, e a região de avisos não a diz também", async ({
+  test("na gaveta, a falha do nome que estava a caminho aparece sob o campo, no grupo a que a conversa voltou", async ({
     page,
   }) => {
-    const ditaPor = await recusarNaGaveta(page);
+    await recusarNaGaveta(page);
     await expect(campo(page)).toHaveValue("Ranking dos casos");
     await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
     await expect(page.getByRole("dialog", { name: "Menu" }).getByText(FALHOU)).toBeVisible();
-    expect(ditaPor).not.toContain("status");
   });
 
-  // Falta na #63: a linha que entra em "Ontem" traz outro alerta, e a mesma falha é dita duas vezes.
-  // https://github.com/CesarA22/IRPF-AI/issues/63#issuecomment-8078120954
-  test.fixme("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
+  test("na gaveta, a falha do nome é dita uma vez só, também com a conversa de volta ao grupo de antes", async ({
     page,
   }) => {
     expect(await recusarNaGaveta(page)).toHaveLength(1);
@@ -441,7 +439,7 @@ test.describe("no celular", () => {
     expect(await violacoes(page)).toEqual([]);
     await comSinal.tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(gaveta.getByRole("alert")).toHaveText(FALHOU);
+    await expect(campo(page)).toHaveAccessibleDescription(FALHOU);
     expect(await violacoes(page)).toEqual([]);
     expect(nomes).toHaveLength(1);
 
@@ -471,13 +469,14 @@ test.describe("no celular", () => {
     await entrar(page);
     const ditaPor = await quemDiz(page, FALHOU);
     /** O texto sob o campo entrou no menu que estava fechando. */
-    const entrouNaSaida = await page.evaluateHandle(() => {
+    const entrouNaSaida = await page.evaluateHandle((texto) => {
       const visto = { valor: false };
       new MutationObserver(() => {
-        visto.valor ||= document.querySelector('[data-state="closed"] nav [role="alert"]') !== null;
+        const fechando = document.querySelector('[data-state="closed"] nav');
+        visto.valor ||= fechando?.textContent.includes(texto) ?? false;
       }).observe(document.body, { childList: true, subtree: true });
       return visto;
-    });
+    }, FALHOU);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
     await abrirCampo(page);
     await page.keyboard.type("Ativos por titular");
@@ -491,6 +490,51 @@ test.describe("no celular", () => {
 
     await page.getByRole("button", { name: "Abrir menu: há um nome sem confirmação" }).tap();
     await expect(campo(page)).toHaveValue("Ativos por titular");
-    await expect(menu.getByRole("alert")).toHaveText(FALHOU);
+    await expect(menu.getByText(FALHOU)).toBeVisible();
   });
+});
+
+test("a página de conversas que falhou na barra e veio pela gaveta não deixa a falha na barra", async ({
+  page,
+}) => {
+  const NAO_VEIO = "Não foi possível carregar as mais antigas.";
+  const modelo = conversasDeExemplo(new Date(AGORA))[0]!;
+  const conversas = Array.from({ length: 65 }, (_, n) => ({
+    ...modelo,
+    id: n.toString(16).padStart(32, "0"),
+    titulo: `Conversa ${n + 1}`,
+  }));
+  await entrar(page);
+  // Três páginas. A segunda falha no pedido e na repetição automática dele.
+  let falhas = 2;
+  await page.route(
+    (url) => url.pathname === "/api/v1/conversas",
+    (rota) => {
+      const inicio = Number(new URL(rota.request().url()).searchParams.get("cursor") ?? 0);
+      if (inicio > 0 && falhas-- > 0) return rota.fulfill({ status: 503, json: {} });
+      const fim = inicio + 30;
+      const proximo_cursor = fim < conversas.length ? String(fim) : null;
+      return rota.fulfill({ json: { itens: conversas.slice(inicio, fim), proximo_cursor } });
+    },
+  );
+  const larga = { width: 1330, height: 800 };
+  await page.setViewportSize(larga);
+  await page.reload();
+  const ditaPor = await quemDiz(page, NAO_VEIO);
+  const maisAntigas = lista(page).getByRole("button", { name: "Mostrar mais antigas" });
+  await maisAntigas.click();
+  await expect(maisAntigas).toHaveAccessibleDescription(NAO_VEIO);
+
+  await page.setViewportSize({ ...larga, width: 800 });
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await expect(maisAntigas).toHaveAccessibleDescription(NAO_VEIO);
+  await maisAntigas.click();
+  await expect(lista(page).getByRole("link")).toHaveCount(60);
+
+  await page.setViewportSize(larga);
+  await expect(page.getByRole("dialog", { name: "Menu" })).toHaveCount(0);
+  await expect(lista(page).getByRole("link")).toHaveCount(60);
+  await expect(maisAntigas).toHaveAccessibleDescription("");
+  await expect(lista(page).getByText(NAO_VEIO)).toHaveCount(0);
+  expect(await ditaPor()).toEqual(["status"]);
 });

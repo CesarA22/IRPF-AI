@@ -8,9 +8,9 @@ import { excessoDoNome, MAXIMO_DO_NOME, type Edicao } from "@/lib/chat/edicoes";
 import { useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { useAnunciar } from "./anuncios";
-import { linhaDa } from "./linhas";
 
 const FALHOU = "Não foi possível confirmar o novo nome.";
+const LONGO = `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`;
 
 interface Props {
   /** O campo, para a linha levar o foco a ele quando a pessoa o abre. */
@@ -24,6 +24,9 @@ interface Props {
 /**
  * O nome da conversa em edição, no lugar dele na lista. Enter e sair do campo gravam; Esc desiste. O
  * que a API não confirmou espera a pessoa: nada é reenviado sozinho.
+ *
+ * O texto sob o campo só o descreve. Quem o diz é `anunciar`, uma vez por acontecimento: esta linha entra
+ * na página outra vez quando a conversa muda de grupo ou o menu reabre, e um alerta nela se repetiria.
  */
 export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   const edicoes = useEdicoes();
@@ -33,18 +36,18 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   const { texto, fase } = edicao;
   const gravando = fase === "gravando";
   const passou = excessoDoNome(texto);
-  const aviso =
-    passou !== null
-      ? `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`
-      : fase === "falhou"
-        ? FALHOU
-        : null;
+  const aviso = passou !== null ? LONGO : fase === "falhou" ? FALHOU : null;
 
   async function gravar() {
+    if (passou !== null) return anunciar(LONGO);
     const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
     if (desfecho === "confirmada") anunciar("Conversa renomeada.");
-    // Com o campo ao alcance da pessoa, quem avisa é o texto sob ele, mesmo que a linha já seja outra.
-    else if (desfecho === "falhou" && !linhaDa(conversa.id)?.querySelector("form")) anunciar(FALHOU);
+    else if (desfecho === "falhou") anunciar(FALHOU);
+  }
+
+  function escrever(novo: string) {
+    if (passou === null && excessoDoNome(novo) !== null) anunciar(LONGO);
+    edicoes.escrever(conversa.id, novo);
   }
 
   function aoTeclar(evento: KeyboardEvent) {
@@ -69,7 +72,7 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
       <input
         ref={ref}
         value={texto}
-        onChange={(evento) => edicoes.escrever(conversa.id, evento.target.value)}
+        onChange={(evento) => escrever(evento.target.value)}
         onBlur={(evento) => {
           // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
           // deixou. Inerte: foi a linha que saiu daqui, e não a pessoa.
@@ -91,10 +94,8 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
       {aviso === null ? null : (
         <div className="flex animate-fade-in flex-col items-start gap-1.5 px-2 pt-1.5 pb-2">
           <p className="text-xs text-danger">
-            {/* A contagem fica fora do alerta, que é anunciado uma vez, e não a cada tecla. */}
-            <span id={idDoAviso} role="alert">
-              {aviso}
-            </span>
+            {/* A contagem fica fora da descrição, que não muda a cada tecla. */}
+            <span id={idDoAviso}>{aviso}</span>
             {passou === null ? null : (
               <>
                 {" "}

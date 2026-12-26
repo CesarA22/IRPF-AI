@@ -1,12 +1,13 @@
-import { act, screen, within } from "@testing-library/react";
-import type { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager, type QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { delay, http, HttpResponse, type JsonBodyType } from "msw";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
 import { chaves } from "@/lib/api/conversas";
+import { reler } from "@/lib/chat/cache";
 import { Lista } from "@/test/lista";
-import { renderizar } from "@/test/render";
+import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
 
 const params = vi.hoisted(() => ({ id: undefined as string | undefined }));
@@ -197,26 +198,180 @@ describe("ListaConversas", () => {
     expect(screen.queryByRole("button", { name: "Mostrar mais antigas" })).not.toBeInTheDocument();
   });
 
-  it("as mais antigas que falham deixam na tela as que já estavam, e dá para tentar de novo", async () => {
+  describe("as mais antigas que não vêm", () => {
+    const FALHOU = "Não foi possível carregar as mais antigas.";
     const todas = conversasDeExemplo(AGORA);
-    let falhar = true;
-    servidor.use(
-      http.get("*/v1/conversas", ({ request }) => {
-        if (!new URL(request.url).searchParams.has("cursor"))
-          return HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: "2" });
-        return falhar
-          ? HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 })
-          : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
-      }),
-    );
-    renderizar(<Lista />);
-    await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais antigas" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar as mais antigas.");
-    expect(screen.getAllByRole("link")).toHaveLength(2);
+    const erro = () => HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 });
+    const maisAntigas = () => screen.findByRole("button", { name: "Mostrar mais antigas" });
 
-    falhar = false;
-    await userEvent.click(screen.getByRole("button", { name: "Mostrar mais antigas" }));
-    await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    /** A primeira página sempre vem. `segunda` responde pela página do cursor. Devolve quantas leituras houve. */
+    function servir(segunda: () => HttpResponse<JsonBodyType> | Promise<HttpResponse<JsonBodyType>>) {
+      const leituras = { primeira: 0 };
+      servidor.use(
+        http.get("*/v1/conversas", ({ request }) => {
+          if (new URL(request.url).searchParams.has("cursor")) return segunda();
+          leituras.primeira += 1;
+          // O cursor muda de uma leitura para a outra, como quando há conversa nova.
+          return HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: `2.${leituras.primeira}` });
+        }),
+      );
+      return leituras;
+    }
+
+    /** A barra fixa e, quando aberta, a gaveta. */
+    const listas = (comGaveta: boolean) => (
+      <>
+        <Lista />
+        {comGaveta ? <Lista /> : null}
+      </>
+    );
+    const naGaveta = () => screen.getAllByRole("button", { name: "Mostrar mais antigas" })[1]!;
+
+    it("deixam na tela as que já estavam; cada tentativa é dita uma vez, e dá para repetir", async () => {
+      let segunda: Parameters<typeof servir>[0] = erro;
+      servir(() => segunda());
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
+      expect(botao).toHaveAccessibleDescription(FALHOU);
+      expect(screen.getAllByRole("link")).toHaveLength(2);
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
+      // O texto continua na tela enquanto a nova tentativa corre: parado, ele não diz que ela também falhou.
+      const resposta = Promise.withResolvers<void>();
+      segunda = () => resposta.promise.then(erro);
+      await userEvent.click(botao);
+      expect(botao).toHaveTextContent("Carregando…");
+      expect(botao).toBeDisabled();
+      expect(botao).toHaveAccessibleDescription(FALHOU);
+      expect(ouvidos).toEqual([FALHOU]);
+      resposta.resolve();
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      segunda = () => HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: "4" });
+      await userEvent.click(botao);
+      await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
+      expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
+      expect(botao).toBeEnabled();
+      expect(botao).not.toHaveAccessibleDescription();
+      // Com a lista lida desde o começo, ela volta a ser a próxima, e a última tentativa dela deu certo.
+      await act(() => queryClient.resetQueries({ queryKey: chaves.lista(false) }));
+      expect(screen.getAllByRole("link")).toHaveLength(2);
+      expect(await maisAntigas()).not.toHaveAccessibleDescription();
+      expect(ouvidos).toHaveLength(2);
+    });
+
+    it("com a lista relida logo depois, a falha ainda é dita uma vez e continua na tela", async () => {
+      const resposta = Promise.withResolvers<void>();
+      const leituras = servir(() => resposta.promise.then(erro));
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      // O que um nome novo pede quando a API responde a ele. A lista espera a página em curso para ser relida.
+      reler(queryClient, null);
+      resposta.resolve();
+      await waitFor(() => expect(leituras.primeira).toBe(2));
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(ouvidos).toEqual([FALHOU]);
+      expect(await maisAntigas()).toHaveAccessibleDescription(FALHOU);
+    });
+
+    it("são uma falha só para a barra e a gaveta: aparece nas duas, e sai das duas quando a página vem", async () => {
+      let falhar = true;
+      servir(() => (falhar ? erro() : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: "4" })));
+      const { rerender } = renderizar(listas(false));
+      const daBarra = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(daBarra);
+      await waitFor(() => expect(daBarra).toHaveAccessibleDescription(FALHOU));
+
+      rerender(listas(true));
+      expect(naGaveta()).toHaveAccessibleDescription(FALHOU);
+      falhar = false;
+      await userEvent.click(naGaveta());
+      await waitFor(() => expect(screen.getAllByRole("link")).toHaveLength(8));
+      rerender(listas(false));
+      expect(daBarra).toBeEnabled();
+      expect(daBarra).not.toHaveAccessibleDescription();
+      expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
+      expect(ouvidos).toEqual([FALHOU]);
+    });
+
+    it("continuam sendo uma falha quando a gaveta fecha, por mais que demore a reabrir", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(AGORA);
+      servir(erro);
+      const { rerender } = renderizar(listas(true));
+      await screen.findAllByRole("button", { name: "Mostrar mais antigas" });
+      await userEvent.setup({ delay: null }).click(naGaveta());
+      await waitFor(() => expect(naGaveta()).toHaveAccessibleDescription(FALHOU));
+      rerender(listas(false));
+      await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+      rerender(listas(true));
+      expect(naGaveta()).toHaveAccessibleDescription(FALHOU);
+    });
+
+    it("sem rede, são pedidas uma vez só, e a falha é dita quando ela volta", async () => {
+      onTestFinished(() => onlineManager.setOnline(true));
+      servir(erro);
+      renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      onlineManager.setOnline(false);
+      await userEvent.click(botao);
+      await userEvent.click(botao);
+      expect(ouvidos).toEqual([]);
+      act(() => onlineManager.setOnline(true));
+      await waitFor(() => expect(botao).toHaveAccessibleDescription(FALHOU));
+      expect(ouvidos).toEqual([FALHOU]);
+    });
+
+    it.each([
+      ["com rede", true],
+      ["sem rede", false],
+    ])("pedidas duas vezes antes de a tela mudar, %s, são uma tentativa só", async (_caso, comRede) => {
+      onTestFinished(() => onlineManager.setOnline(true));
+      const resposta = Promise.withResolvers<void>();
+      let pedidas = 0;
+      servir(() => {
+        pedidas += 1;
+        return resposta.promise.then(erro);
+      });
+      renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      onlineManager.setOnline(comRede);
+      act(() => {
+        botao.click();
+        botao.click();
+      });
+      await waitFor(() => expect(botao).toBeDisabled());
+      act(() => onlineManager.setOnline(true));
+      resposta.resolve();
+      await waitFor(() => expect(botao).toHaveAccessibleDescription(FALHOU));
+      expect(ouvidos).toEqual([FALHOU]);
+      expect(pedidas).toBe(1);
+
+      // Terminada, dá para tentar de novo.
+      await userEvent.click(botao);
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+      expect(pedidas).toBe(2);
+    });
+
+    it("porque a sessão terminou no meio, não são uma falha", async () => {
+      servir(() => new Promise(() => {}));
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      await act(async () => {
+        queryClient.clear();
+        await delay(20);
+      });
+      expect(ouvidos).toEqual([]);
+    });
   });
 });

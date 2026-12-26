@@ -288,6 +288,13 @@ Sobre a resposta do assistente:
   - O que pode acontecer enquanto a tela troca usa a região única do app (`useAnunciar`), que fica
     acima das telas: a resposta pode terminar antes de a conversa montar.
   - Só o que acabou de acontecer é anunciado. O que já estava na conversa é lido com ela.
+  - Um acontecimento, um aviso. Na barra lateral, o que a pessoa pediu e não deu certo é dito pelo código
+    que recebeu a resposta, uma vez por tentativa. O texto na tela só descreve o controle
+    (`aria-describedby`): um `role="alert"` ali fala outra vez quando a linha volta à página (a conversa
+    mudou de grupo, o menu reabriu) e fica calado quando a segunda tentativa falha igual à primeira. Vale
+    o desfecho da tentativa, e não o estado da lista: uma releitura logo em seguida já o teria apagado.
+    E o que a barra fixa sabe de uma lista, a gaveta também sabe: são duas vistas da mesma, e o que
+    falhou numa e deu certo na outra não falhou.
   - O que impede o que a pessoa acabou de pedir (entrar, enviar) é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).

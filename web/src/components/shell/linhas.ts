@@ -3,16 +3,10 @@
  * de data e a que entrou em outro, a da barra e a da gaveta. A pessoa alcança no máximo uma.
  */
 
-/**
- * Na página, mas fora do alcance da pessoa: o que está saindo da lista, a barra que não aparece e a gaveta
- * que está fechando (`inert`), e o que ficou atrás de um diálogo.
- */
-const FORA_DE_ALCANCE = '[inert], [aria-hidden="true"]';
-
-/** A linha em que a pessoa mexe na conversa, se há uma ao alcance dela. */
-export function linhaDa(conversaId: string, onde: ParentNode = document): HTMLElement | undefined {
-  const linhas = onde.querySelectorAll<HTMLElement>(`[data-conversa="${conversaId}"]`);
-  return [...linhas].find((linha) => linha.closest(FORA_DE_ALCANCE) === null);
+/** A linha da conversa nesta lista, sem contar a que está saindo dela. */
+function linhaDa(conversaId: string, lista: HTMLElement): HTMLElement | undefined {
+  const linhas = lista.querySelectorAll<HTMLElement>(`[data-conversa="${conversaId}"]`);
+  return [...linhas].find((linha) => linha.closest("[inert]") === null);
 }
 
 const controlesDe = (linha: HTMLElement) => [

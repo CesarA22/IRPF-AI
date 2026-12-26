@@ -164,7 +164,8 @@ test.describe("sessão", () => {
     );
 
     await page.getByRole("button", { name: "Sair" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Não foi possível sair" })).toBeVisible();
+    const barra = page.getByRole("complementary", { name: "Barra lateral" });
+    await expect(barra.getByText("Não foi possível sair")).toBeVisible();
     await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
     expect((await page.request.get("/api/v1/sessao")).status()).toBe(200);
     expect(await violacoes(page)).toEqual([]);

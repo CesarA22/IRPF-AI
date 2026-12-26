@@ -381,10 +381,12 @@ describe("Compartilhar: copiar o link", () => {
     const dialogo = await abrir(userEvent.setup(SEM_PAUSA));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const usuario = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
+    // O prazo de cada cópia já está contando quando o relógio anda, mesmo com a máquina ocupada.
+    const clicar = (botao: HTMLElement) => act(() => usuario.click(botao));
+    await clicar(within(dialogo).getByRole("button", { name: "Copiar link" }));
     const copiado = await within(dialogo).findByRole("button", { name: "Copiado" });
     await act(() => vi.advanceTimersByTimeAsync(1500));
-    await usuario.click(copiado);
+    await clicar(copiado);
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(within(dialogo).getByRole("button", { name: "Copiado" })).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(1000));
