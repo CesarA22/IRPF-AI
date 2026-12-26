@@ -12,7 +12,8 @@ ter o SHA-256 escrito no roteiro da entrega (docs/infra.md, "Carga em production
   Nenhum valor delas é impresso. De um erro do driver saem só o tipo e o código, porque a mensagem
   pode trazer o endereço ou um valor do plano.
 - Uma transação só, com os mesmos comandos que o executor roda em development e staging. Se algo
-  for apagado (nó, relação, rótulo ou propriedade), a transação inteira é desfeita.
+  for apagado, ela é desfeita inteira. Quem diz é o próprio Neo4j, depois de CADA comando: nó,
+  relação, rótulo, índice ou restrição. Propriedade não tem contador: compara-se antes e depois.
 """
 
 import argparse
@@ -24,15 +25,27 @@ import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from neo4j import GraphDatabase, ManagedTransaction, NotificationMinimumSeverity
+from neo4j import (
+    GraphDatabase,
+    ManagedTransaction,
+    NotificationMinimumSeverity,
+    Record,
+    ResultSummary,
+)
 from neo4j.exceptions import IncompleteCommit
 
 from irpf_ai.pipelines import carga_remota
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_DROP = re.compile(r"\bDROP\b", re.IGNORECASE)
+_CONTADORES_DO_QUE_SAI = (
+    "nodes_deleted",
+    "relationships_deleted",
+    "labels_removed",
+    "indexes_removed",
+    "constraints_removed",
+)
 
 
 class RecusaError(RuntimeError):
@@ -48,8 +61,6 @@ def ler_plano(caminho: Path, sha256: str) -> dict[str, Any]:
         raise RecusaError("o plano foi gerado para outro ambiente")
     if plano.get("modo") or not plano.get("comandos"):
         raise RecusaError("o arquivo não é um plano de carga")
-    if any(_DROP.search(c["cypher"]) for c in plano["comandos"]):
-        raise RecusaError("o plano apaga índice ou restrição")
     return plano
 
 
@@ -72,27 +83,52 @@ def credenciais() -> dict[str, str]:
     return {campo: os.environ[nome] for campo, nome in campos.items()}
 
 
-def _inventario(tx: ManagedTransaction) -> dict[str, set[str]]:
-    """O que cada nó e cada relação têm: rótulos (com ``:``) e nomes de propriedade."""
+class _Resultado(list[Record]):
+    """Os registros de um comando já executado e o resumo dele."""
+
+    def __init__(self, registros: list[Record], resumo: ResultSummary) -> None:
+        super().__init__(registros)
+        self._resumo = resumo
+
+    def single(self) -> Record | None:
+        return self[0] if self else None
+
+    def consume(self) -> ResultSummary:
+        return self._resumo
+
+
+class _Transacao:
+    """A única porta da transação da carga: nenhum comando segue sem a conferência do que apagou,
+    qualquer que seja o papel dele no plano (guarda, carga ou varredura)."""
+
+    def __init__(self, tx: ManagedTransaction) -> None:
+        self._tx = tx
+
+    def run(self, cypher: str, params: dict[str, Any] | None = None) -> _Resultado:
+        resultado = self._tx.run(cypher, params)
+        registros = list(resultado)
+        resumo = resultado.consume()
+        saiu = {c: n for c in _CONTADORES_DO_QUE_SAI if (n := getattr(resumo.counters, c))}
+        if saiu:
+            raise RecusaError(f"um comando do plano apaga o que existe: {saiu}")
+        return _Resultado(registros, resumo)
+
+
+def _propriedades(tx: ManagedTransaction) -> dict[str, set[str]]:
+    """Os nomes das propriedades de cada nó e de cada relação."""
     consultas = (
-        "MATCH (n) RETURN elementId(n) AS id, [l IN labels(n) | ':' + l] + keys(n) AS tem",
-        "MATCH ()-[r]->() RETURN elementId(r) AS id, keys(r) AS tem",
+        "MATCH (n) RETURN elementId(n) AS id, keys(n) AS nomes",
+        "MATCH ()-[r]->() RETURN elementId(r) AS id, keys(r) AS nomes",
     )
-    return {r["id"]: set(r["tem"]) for consulta in consultas for r in tx.run(consulta)}
+    return {r["id"]: set(r["nomes"]) for consulta in consultas for r in tx.run(consulta)}
 
 
 def _aplicar_sem_apagar(tx: ManagedTransaction, plano: dict[str, Any]) -> dict[str, Any]:
-    antes = _inventario(tx)
-    resultado = carga_remota._aplicar(tx, plano)
-    depois = _inventario(tx)
-    nos = resultado["contadores"]["nodes_deleted"]
-    relacoes = resultado["contadores"]["relationships_deleted"]
-    perderam = sum(i in depois and not tem <= depois[i] for i, tem in antes.items())
-    if nos or relacoes or perderam:
-        raise RecusaError(
-            f"a carga apagaria {nos} nó(s) e {relacoes} relação(ões), e tiraria rótulo ou "
-            f"propriedade de {perderam} elemento(s) que já existiam"
-        )
+    antes = _propriedades(tx)
+    resultado = carga_remota._aplicar(cast("ManagedTransaction", _Transacao(tx)), plano)
+    depois = _propriedades(tx)
+    if perderam := sum(not (i in depois and nomes <= depois[i]) for i, nomes in antes.items()):
+        raise RecusaError(f"a carga tira propriedade de {perderam} elemento(s) que já existiam")
     return resultado
 
 

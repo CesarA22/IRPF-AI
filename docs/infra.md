@@ -165,9 +165,10 @@ Maestro. Ela aplica um plano já gerado, conferido pelo SHA-256.
 
 - O comando roda na máquina de quem carrega, porque o Aura é alcançável de fora. Os valores das
   variáveis não aparecem na saída, nem em erro.
-- Cada plano é uma transação. Se algo for apagado (nó, relação, rótulo ou propriedade), ela é
-  desfeita inteira, e o comando diz quantos elementos perderiam algo. Uma versão nova que precise
-  retirar algo da anterior é recusada: a decisão volta para o Maestro e o Cesar.
+- Cada plano é uma transação. Depois de cada comando, a entrada lê os contadores do próprio Neo4j:
+  se saiu um nó, uma relação, um rótulo, um índice ou uma restrição, ou se algo que já existia
+  perdeu uma propriedade, a transação é desfeita inteira. Uma versão nova que precise retirar algo
+  da anterior é recusada: a decisão volta para o Maestro e o Cesar.
 - Trocar um valor não conta como apagar. Repetir o plano logo depois não muda nada, mas não o repita
   depois que alguém decidir algo no sistema: o valor decidido voltaria ao do plano.
 

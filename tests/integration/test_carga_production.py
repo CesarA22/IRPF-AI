@@ -73,48 +73,94 @@ def test_a_carga_entra_e_repetir_nao_muda_nada(
     assert not [r for r in caplog.records if r.name.startswith("neo4j")]
 
 
+def _comando(cypher: str, *, guarda: bool = False) -> dict[str, Any]:
+    return {"cypher": cypher, "params": {}, "guarda": guarda}
+
+
 @pytest.mark.parametrize(
-    ("ja_existia", "comando"),
+    "ja_existia",
     [
-        pytest.param(
-            "CREATE (:Documento:Contribuinte {hash: 'do-app', sintetico: true})", None, id="nó"
-        ),
+        pytest.param("CREATE (:Documento:Contribuinte {hash: 'do-app', sintetico: true})", id="nó"),
         pytest.param(
             "MATCH (p:PessoaFisica), (d:Dossie {id: 'SINT-CT-001'}) WITH p, d LIMIT 1 "
             "CREATE (p)-[:PARENTE_DE {versao_carga: 'outra'}]->(d)",
-            None,
             id="relação",
         ),
         pytest.param(
             "MATCH (d:Documento) WITH d LIMIT 1 SET d.decisao_do_consultor = 'aprovado'",
-            None,
             id="propriedade de nó",
         ),
         pytest.param(
             "MATCH (:Documento)-[r:INTEGRA]->() WITH r LIMIT 1 SET r.nota = 'x'",
-            None,
             id="propriedade de relação",
-        ),
-        pytest.param(
-            "MATCH (d:Dossie {id: 'SINT-CT-001'}) SET d:Prioritario",
-            "MATCH (d:Prioritario) REMOVE d:Prioritario",
-            id="rótulo",
         ),
     ],
 )
-def test_se_algo_fosse_apagado_nada_da_carga_entra(
-    driver: Driver,
-    neo4j_exclusivo: Neo4jConn,
-    plano: dict[str, Any],
-    ja_existia: str,
-    comando: str | None,
+def test_a_propria_carga_apagaria_o_que_ja_existia_e_nada_dela_entra(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, plano: dict[str, Any], ja_existia: str
 ) -> None:
+    """O plano de verdade: a varredura dos sintéticos e o ``SET n = ...`` tiram o que não é dele."""
     _aplicar(neo4j_exclusivo, plano)
     driver.execute_query(ja_existia)
     antes = _foto(driver)
-    outra = copy.deepcopy(plano)
-    novos = ["CREATE (:Fonte:Normativo {id: 'nova'})", *([comando] if comando else [])]
-    outra["comandos"] = [*({"cypher": c, "params": {}} for c in novos), *outra["comandos"]]
-    with pytest.raises(RecusaError, match="a carga apagaria"):
-        _aplicar(neo4j_exclusivo, outra)
+    novo = _comando("CREATE (:Fonte:Normativo {id: 'nova'})")
+    with pytest.raises(RecusaError):
+        _aplicar(neo4j_exclusivo, {**plano, "comandos": [novo, *plano["comandos"]]})
     assert _foto(driver) == antes
+
+
+@pytest.mark.parametrize("guarda", [False, True], ids=["comando", "guarda"])
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        "MATCH ()-[r:INTEGRA]->() WITH r LIMIT 1 DELETE r",
+        "MATCH (d:Documento) WITH d LIMIT 1 DETACH DELETE d",
+        "MATCH (f:Fonte {id: 'nova'}) DELETE f",
+        "MATCH (d:Dossie {id: 'SINT-CT-001'}) REMOVE d:Contribuinte",
+        "MATCH (d:Dossie {id: 'SINT-CT-001'}) REMOVE d.status",
+        "MATCH ()-[r:INTEGRA]->() WITH r LIMIT 1 SET r.versao_carga = null",
+    ],
+    ids=["relação", "nó", "nó da carga", "rótulo", "propriedade", "propriedade de relação"],
+)
+def test_exclusao_em_qualquer_comando_desfaz_tudo(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, plano: dict[str, Any], cypher: str, guarda: bool
+) -> None:
+    """Uma guarda que apaga e devolve 0 colisões não passa: vale o contador do Neo4j, não o papel
+    do comando no plano."""
+    _aplicar(neo4j_exclusivo, plano)
+    antes = _foto(driver)
+    comandos = [
+        _comando("CREATE (:Fonte:Normativo {id: 'nova'})"),
+        _comando(f"{cypher} RETURN 0 AS colisoes", guarda=guarda),
+        _comando("CREATE (:Fonte:Normativo {id: 'depois'})"),
+    ]
+    with pytest.raises(RecusaError):
+        _aplicar(neo4j_exclusivo, {**plano, "comandos": comandos})
+    assert _foto(driver) == antes
+
+
+@pytest.mark.parametrize("guarda", [False, True], ids=["comando", "guarda"])
+@pytest.mark.parametrize(
+    ("tipo", "nome"), [("CONSTRAINT", "teste_301_r"), ("INDEX", "teste_301_i")]
+)
+def test_nem_indice_nem_restricao_saem(
+    driver: Driver,
+    neo4j_exclusivo: Neo4jConn,
+    plano: dict[str, Any],
+    tipo: str,
+    nome: str,
+    guarda: bool,
+) -> None:
+    driver.execute_query(
+        "CREATE CONSTRAINT teste_301_r IF NOT EXISTS FOR (n:Teste301) REQUIRE n.id IS UNIQUE"
+    )
+    driver.execute_query("CREATE INDEX teste_301_i IF NOT EXISTS FOR (n:Teste301) ON (n.nome)")
+    with pytest.raises(RecusaError):
+        _aplicar(
+            neo4j_exclusivo, {**plano, "comandos": [_comando(f"DROP {tipo} {nome}", guarda=guarda)]}
+        )
+    # A restrição tem um índice com o mesmo nome.
+    registros, _, _ = driver.execute_query(
+        "SHOW INDEXES YIELD name WHERE name = $nome RETURN name", {"nome": nome}
+    )
+    assert len(registros) == 1

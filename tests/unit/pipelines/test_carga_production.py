@@ -107,8 +107,6 @@ def test_exige_o_hash_inteiro(tmp_path: Path, sha256: str) -> None:
         {"ambiente": None},
         {"modo": "consulta", "consultas": []},
         {"comandos": []},
-        {"comandos": [{"cypher": "DROP INDEX trecho_texto IF EXISTS", "params": {}}]},
-        {"comandos": [{"cypher": "drop constraint fonte_id", "params": {}}]},
     ],
 )
 def test_recusa_plano_que_nao_e_carga_de_production(
