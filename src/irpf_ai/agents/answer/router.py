@@ -79,6 +79,12 @@ _CRITERIOS = (
 )
 
 
+def cita_contribuinte(pergunta: str) -> bool:
+    """Pergunta sobre UM contribuinte (dossiê ou CPF já trocado): os textos de orientação não a
+    respondem."""
+    return _DOSSIE.search(pergunta) is not None or "<cpf:" in pergunta
+
+
 def rotear(pergunta: str) -> Decisao | None:
     """Decide por regras ou devolve None (aí o roteador LLM decide)."""
     texto = normalizar(pergunta)

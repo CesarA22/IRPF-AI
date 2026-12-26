@@ -80,7 +80,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     disjuntor = disjuntor_do_provedor(settings, time.monotonic)
     app.state.disjuntor_llm = disjuntor
     agente_real: AgenteRespostas | None = None
-    gateway = _gateway_da_explicacao(settings, app.state.redis)
+    gateway = _gateway_do_agente(settings, app.state.redis)
     agente: AnswerAgent | None = app.state.answer_agent
     if agente is None:
         if settings.answer_agent == "stub":
@@ -153,12 +153,14 @@ def _gateway_do_titulo(settings: Settings, redis: Any) -> OpenAIGateway | None:
     return OpenAIGateway(settings, cache=RedisLLMCache(redis))
 
 
-def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | None:
-    """Gateway da explicação gerada (#14), só com a OpenAI configurada. Sem I/O aqui."""
-    if settings.explicacao_llm == "off" or settings.answer_agent != "real":
+def _gateway_do_agente(settings: Settings, redis: Any) -> OpenAIGateway | None:
+    """Gateway da explicação gerada (#14) e da rota vetorial (#200), só com a OpenAI configurada.
+    Sem I/O aqui."""
+    usa_llm = "on" in (settings.explicacao_llm, settings.rota_vetorial)
+    if not usa_llm or settings.answer_agent != "real":
         return None
     if settings.openai_api_key is None or not settings.openai_model_fast:
-        log.info("explicacao_desligada", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
+        log.info("agente_sem_llm", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
         return None
     # RedisLLMCache sem owns_client: o cliente Redis é o da app e fecha no lifespan.
     return OpenAIGateway(settings, cache=RedisLLMCache(redis))

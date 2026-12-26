@@ -1,17 +1,21 @@
 """Rota vetorial (#200) no índice real: status em cada elo, vigência, nota mínima e releitura.
 Dados SINTÉTICOS, gateway falso e vetores de 8 dimensões com o cosseno escolhido no teste."""
 
+import time
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, LiteralString
 
 import pytest
 from neo4j import AsyncGraphDatabase, GraphDatabase
 
+from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.context import Consultas, resolver_refs
 from irpf_ai.agents.answer.routes import vetorial
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent
+from irpf_ai.core.config import Settings
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
-from irpf_ai.llm.fake import FakeCall, FakeLLMGateway
+from irpf_ai.llm.fake import FakeLLMGateway
 from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
@@ -99,17 +103,20 @@ async def test_o_nao_rejeitado_volta_com_o_status_do_pior_elo(
         assert sorted(map(str, elos)) == ["aprovado", "proposto"], chave
 
 
+def gateway_falso() -> FakeLLMGateway:
+    """Aponta o primeiro texto de cada leitura, e o juiz concorda."""
+    parecer = {"citacao": "A", "caso_da_regra": "o sintético", "responde": True}
+    escolha = {"situacao": "responde", "textos": ["A"]}
+    return FakeLLMGateway(
+        {"agente.selecao": escolha, "agente.pertinencia": {"pareceres": [parecer]}},
+        embedding_dimensions=DIM, vectors={PERGUNTA: [1.0] + [0.0] * (DIM - 1)},
+    )  # fmt: skip
+
+
 async def test_da_pergunta_a_citacao_conferida_no_no_relido(
     grafo: GraphClient, neo4j_exclusivo: Neo4jConn
 ) -> None:
-    def escolher(call: FakeCall) -> dict[str, Any]:
-        return {"situacao": "responde", "textos": ["A"]}
-
-    parecer = {"citacao": "A", "caso_da_regra": "o sintético", "responde": True}
-    gateway = FakeLLMGateway(
-        {"agente.selecao": escolher, "agente.pertinencia": {"pareceres": [parecer]}},
-        embedding_dimensions=DIM, vectors={PERGUNTA: [1.0] + [0.0] * (DIM - 1)},
-    )  # fmt: skip
+    gateway = gateway_falso()
 
     r = await vetorial.buscar(
         gateway, Consultas(grafo, timeout_s=10), pergunta=PERGUNTA,
@@ -146,3 +153,43 @@ async def test_da_pergunta_a_citacao_conferida_no_no_relido(
             assert await confere() == (False, ["Dispositivo:dois-trechos"]), campo
             d.execute_query(troca, valor=antes)
     assert await confere() == (True, [])
+
+
+async def test_o_agente_responde_e_se_cala_com_o_grafo_de_verdade(
+    grafo: GraphClient, settings: Settings, neo4j_exclusivo: Neo4jConn
+) -> None:
+    ligada = {"openai_embedding_model": "modelo-de-vetores", "agent_query_timeout_s": 10}
+    agente = AgenteRespostas(grafo, settings.model_copy(update=ligada), gateway=gateway_falso())
+
+    async def perguntar() -> AnswerResult:
+        pedido = AnswerRequest(question=PERGUNTA, conversation_id="c", history=[], request_id="r",
+                               deadline=time.monotonic() + 20)  # fmt: skip
+        eventos = [e async for e in agente.answer(pedido)]
+        assert isinstance(eventos[-1], DoneEvent)
+        return eventos[-1].result
+
+    def mudar(cypher: LiteralString) -> None:
+        with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth(neo4j_exclusivo)) as d:
+            d.execute_query(cypher)
+
+    r = await perguntar()
+    assert (r.abstained, r.route, r.confidence) == (False, ["vetorial"], 0.9)
+    assert [c.sinalizacoes for c in r.claims] == [[], ["proposto"]]
+    assert {c.ref: c.status for c in r.citations} == {
+        "Consulta:1": None, "Dispositivo:dois-trechos": "aprovado",
+        "Fonte:f-dois-trechos": "aprovado", "Dispositivo:proposto-c": "aprovado",
+        "Fonte:f-proposto-c": "aprovado",
+    }  # fmt: skip
+
+    # Sem nenhum aprovado, o texto só aparece dentro da abstenção.
+    mudar("MATCH (d:Dispositivo) SET d.status = 'proposto'")
+    r = await perguntar()
+    assert (r.abstained, r.abstention_reason) == (True, "fonte_nao_aprovada")
+    assert [c.sinalizacoes for c in r.claims] == [["proposto"]]
+    assert "que o escritório ainda não aprovou: Manual sintético" in r.answer
+
+    # Ambiente sem o índice (ex.: antes da carga): abstenção com o motivo, e não erro.
+    mudar("DROP INDEX trecho_embedding")
+    r = await perguntar()
+    assert (r.abstained, r.abstention_reason, r.claims) == (True, "sem_contexto", [])
+    assert "não consegui consultar os textos de orientação agora" in r.answer
