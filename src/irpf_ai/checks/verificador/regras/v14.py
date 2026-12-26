@@ -18,7 +18,8 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
 - **O mesmo pagamento em mais de um documento conta uma vez** (#221): mesma empresa,
   beneficiário, data e valor, em documentos diferentes, ou num documento e na declaração. O que
   só diz o mês é o pagamento datado do mesmo valor. Vale a maior retenção lida, e o achado cita
-  todos. Outro dia ou outro valor é outro pagamento, e duas linhas do mesmo documento também.
+  todos. Outro dia ou outro valor é outro pagamento, e duas linhas do mesmo documento também. Sem
+  o mês nada se junta: é o total do ano (abaixo).
 - **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
   (``regras.lucros``); a de outra empresa não vale, e a que não dá para conferir de quem é deixa
   o pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
@@ -188,7 +189,7 @@ def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
     for p in sorted(
         pagamentos, key=lambda p: (-len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
     ):
-        iguais = unicos[(p.chave or p.ids, p.mes, p.valor)]
+        iguais = unicos[(p.chave, p.mes, p.valor) if p.chave and p.mes else p.ids]
         for vias in iguais:
             mesma_data = (vias[0].quando or "").startswith(p.quando or "")
             if mesma_data and not any(p.leituras & via.leituras for via in vias):

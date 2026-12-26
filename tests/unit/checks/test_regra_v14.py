@@ -267,14 +267,14 @@ async def test_o_mesmo_pagamento_em_dois_documentos_conta_uma_vez() -> None:
     assert await _v14([_lucro("declarado", "30000.00", documentos=()), *_vias("30000.00", 1)]) == []
     so_o_mes = [{**f, "periodo": "2026-04"} for f in _vias("30000.00", 1, 2, data=None)]
     assert await _v14(so_o_mes) == []
-    # e o total do ano, na segunda via do informe: até o limite, nenhum mês passou
-    assert await _v14(_vias("30000.00", 1, 2, data=None)) == []
+    # controle: sem data é o total do ano, que pode não ser o mesmo (#218)
+    totais = await _v14(_vias("30000.00", 1, 2, data=None))
+    assert [x.situacao for x in totais] == ["inconclusivo", "inconclusivo"]
 
 
-@pytest.mark.parametrize("data", ["2026-04-15", None])
-async def test_o_achado_do_pagamento_repetido_cita_os_dois_documentos(data: str | None) -> None:
-    (a,) = await _v14(_vias("60000.00", 1, 2, data=data))
-    assert a.situacao == ("pendente" if data else "inconclusivo")
+async def test_o_achado_do_pagamento_repetido_cita_os_dois_documentos() -> None:
+    (a,) = await _v14(_vias("60000.00", 1, 2))
+    assert a.situacao == "pendente"
     assert "R$ 60.000,00" in a.explicacao
     assert a.documentos == (f"Documento:{_h(1)}", f"Documento:{_h(2)}")
     assert (a.alvo, a.refs[-1]) == ("FatoFiscal:D/fato/via1", "FatoFiscal:D/fato/via2")
