@@ -199,6 +199,28 @@ test("no menu da conversa, as teclas valem desde que ele abre", async ({ page })
   }
 });
 
+test("no menu da conversa, a letra vale na hora, e a tecla que vem depois dela vence", async ({ page }) => {
+  await entrar(page);
+  const opcoes = lista(page).getByRole("button", { name: `Opções de ${NOME}` });
+  for (const [teclas, nome] of [
+    [["e"], "Excluir"],
+    [["e", "Home"], "Renomear"],
+    [["e", "PageUp"], "Renomear"],
+    [["End", "r", "End"], "Excluir"],
+    [["End", "r", "PageDown"], "Excluir"],
+  ] as const) {
+    await opcoes.focus();
+    await Promise.all(["Enter", ...teclas].map((tecla) => page.keyboard.press(tecla)));
+    // Com o que alguma tecla tivesse deixado para depois já feito.
+    await page.evaluate(() => new Promise((feito) => setTimeout(feito, 100)));
+    await expect(page.getByRole("menuitem", { name: nome })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opcoes).toBeFocused();
+  }
+  await Promise.all(["Enter", "e", "Enter"].map((tecla) => page.keyboard.press(tecla)));
+  await expect(page.getByRole("alertdialog", { name: "Excluir a conversa?" })).toBeVisible();
+});
+
 test.describe("a conversa muda de grupo com a pessoa na linha dela", () => {
   const DE_ONTEM = "Ranking de complexidade dos dossiês";
   const grupo = (page: Page, name: "Hoje" | "Ontem") => lista(page).getByRole("region", { name });

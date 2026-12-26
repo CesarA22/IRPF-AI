@@ -23,13 +23,47 @@ const DESTINO: Record<string, (aqui: number, ultimo: number) => number> = {
   PageDown: (_, ultimo) => ultimo,
 };
 
-/** O Radix só moveria o foco em um `setTimeout`, e o Enter que chegasse antes escolheria o item errado. */
+/** Passado este tempo sem outra letra, a próxima começa uma busca nova. */
+const BUSCA_MS = 1_000;
+/** As letras digitadas em cada menu aberto. O que reabre é outro elemento, e começa sem nenhuma. */
+const buscas = new WeakMap<HTMLElement, { letras: string; ate: number }>();
+
+/** O próximo item que começa assim, dando a volta. A mesma letra repetida passa de um para o outro. */
+function procurar(itens: HTMLElement[], aqui: number, letras: string): HTMLElement | undefined {
+  const comeco = new Set(letras).size === 1 ? letras[0]! : letras;
+  // Com mais de uma letra, o item em que a pessoa já está ainda pode ser o que ela procura.
+  const de = comeco.length > 1 ? Math.max(aqui, 0) : aqui + 1;
+  return [...itens.slice(de), ...itens.slice(0, de)].find((item) =>
+    item.textContent.toLowerCase().startsWith(comeco),
+  );
+}
+
+/**
+ * As teclas que movem o foco, como no Radix, mas na hora. Ele só o moveria em um `setTimeout`: a tecla que
+ * chegasse antes valeria para o item errado, e a letra atrasada desfaria a seta que veio depois dela.
+ */
 function moverOFoco(evento: KeyboardEvent<HTMLElement>) {
-  const destino = DESTINO[evento.key];
-  if (!destino || evento.ctrlKey || evento.altKey || evento.metaKey || evento.shiftKey) return;
+  const { key, timeStamp, currentTarget: menu } = evento;
+  const destino = DESTINO[key];
+  if (evento.ctrlKey || evento.altKey || evento.metaKey || (destino && evento.shiftKey)) {
+    // Assim a tecla não é do menu. Naquele que o mouse abriu, o Radix a usaria mesmo assim.
+    if (destino) evento.stopPropagation();
+    return;
+  }
+  const busca = buscas.get(menu);
+  const antes = busca && timeStamp < busca.ate ? busca.letras : "";
+  const itens = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const aqui = itens.indexOf(document.activeElement as HTMLElement);
+  if (destino) {
+    buscas.delete(menu);
+    itens[destino(aqui, itens.length - 1)]?.focus();
+  } else if (key.length === 1 && (key !== " " || antes)) {
+    // O espaço, no meio da busca, é uma letra. Sem busca, ele escolhe o item.
+    const letras = antes + key.toLowerCase();
+    buscas.set(menu, { letras, ate: timeStamp + BUSCA_MS });
+    procurar(itens, aqui, letras)?.focus();
+  } else return;
   evento.preventDefault();
-  const itens = [...evento.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  itens[destino(itens.indexOf(document.activeElement as HTMLElement), itens.length - 1)]?.focus();
 }
 
 /** Menu de ações. Fechado com Esc, o foco volta ao botão que o abriu. */
