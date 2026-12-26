@@ -67,7 +67,8 @@ os ids não mudam o resultado.
 - Duas leituras do mesmo comprovante (mesma fonte e data, e valor até 10% diferente: a segunda
   via, o informe retificado) contam uma vez. São de rendas diferentes se há, na data delas, uma
   linha parecida com a segunda e, para a primeira, outra ou várias que somam um valor parecido; ou
-  se há linhas que somam exatamente o valor da segunda, se é outro.
+  se há linhas que somam exatamente o valor da segunda, se é outro, e as demais também batem ao
+  centavo com os documentos delas.
 - O fato sem CNPJ lido pode ser de qualquer empresa, mas de uma só, e não é segunda leitura do que
   tem CNPJ. Vale a divisão em que menos renda fica sem documento de valor igual e, no empate, de
   valor parecido.
