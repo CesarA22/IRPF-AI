@@ -125,6 +125,14 @@ async function lerCorpo(request: Request, campos: ReadonlySet<string>) {
   return Object.keys(corpo).every((campo) => campos.has(campo)) ? corpo : null;
 }
 
+/** A ordem em que a API lê a conversa: por turno, na ordem das perguntas, e cada resposta depois da sua. */
+function porTurno(mensagens: Mensagem[]): Mensagem[] {
+  // O menor id do turno é o da pergunta: a resposta nasce depois.
+  const comeco = ({ turno_id }: Mensagem) =>
+    Math.min(...mensagens.filter((m) => m.turno_id === turno_id).map((m) => m.id));
+  return mensagens.toSorted((a, b) => comeco(a) - comeco(b) || a.id - b.id);
+}
+
 function resumoDe(conversa: Conversa): ConversaResumo {
   const resumo: Partial<Conversa> = { ...conversa };
   delete resumo.mensagens;
@@ -224,8 +232,7 @@ export function criarHandlers({
 
   /**
    * Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. Como
-   * na API, cada mensagem mantém o id com que nasceu e a conversa é lida pela ordem do id: o turno
-   * retomado depois de outra pergunta não muda de lugar, e a resposta dele entra no fim.
+   * na API, cada mensagem mantém o id com que nasceu.
    */
   function gravarTurno(conversa: Conversa, turnoId: string, turno: Turno): void {
     const instante = agora().toISOString();
@@ -255,10 +262,10 @@ export function criarHandlers({
         abstencao: turno.resultado.abstention_reason,
       });
     }
-    conversa.mensagens = [
+    conversa.mensagens = porTurno([
       ...conversa.mensagens.filter((m) => m.turno_id !== turnoId),
       ...doTurno.map(comoNaApi),
-    ].sort((a, b) => a.id - b.id);
+    ]);
   }
 
   const semSessao = (cookies: Record<string, string>) =>

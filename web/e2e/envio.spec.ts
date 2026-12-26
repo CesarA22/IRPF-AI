@@ -20,6 +20,8 @@ const RESPONDIDA = "Quais dossiês têm atividade rural?";
 const SEM_REDE = "E quais têm arrendamento?";
 const COM_REDE = "E quais têm parceria agrícola?";
 const FORA_DO_AR = "Quais dossiês têm pendência? #llm_indisponivel";
+const RECUSADA = "Quais dossiês têm criptoativos? #resposta_nao_gravada";
+const DE_OUTRA_ABA = "E quais têm joias?";
 
 /**
  * Segura no navegador os pedidos a um endereço, até o teste soltar. Devolve a função que solta e
@@ -430,6 +432,46 @@ test.describe("envio da pergunta", () => {
     await expect(caiu).toHaveCount(1);
     // Nada saiu de cima dela: a pergunta respondida fica à vista, no alto da área de leitura.
     await expect(conversa.getByText(COM_REDE)).toBeInViewport({ ratio: 1 });
+  });
+
+  test("com a conversa em duas abas, a pergunta retomada é respondida no lugar dela", async ({
+    page,
+    context,
+  }) => {
+    /** O que a conversa mostra, de cima para baixo: uma parte do texto de cada item, e nenhum a mais. */
+    async function esperarNaOrdem(aba: Page, ...partes: string[]) {
+      const itens = aba.getByRole("main").locator(":scope > div > :not(.sr-only)");
+      await expect(itens).toHaveCount(partes.length);
+      await expect(itens).toContainText(partes);
+    }
+    const tentar = page.getByRole("button", { name: "Tentar de novo" });
+    await enviarAPrimeira(page, RECUSADA);
+    await expect(tentar).toBeVisible();
+    await expect(page).toHaveURL(/\/conversas\/[0-9a-f]{32}$/);
+
+    const outra = await context.newPage();
+    await outra.goto(page.url());
+    await outra.getByRole("textbox", { name: "Pergunta" }).fill(DE_OUTRA_ABA);
+    await outra.getByRole("textbox", { name: "Pergunta" }).press("Enter");
+    await esperarNaOrdem(outra, RECUSADA, DE_OUTRA_ABA, "Verificada");
+
+    // Abrir o diálogo relê a conversa, e a pergunta que espera a nova tentativa continua acima da outra.
+    await page.getByRole("button", { name: "Compartilhar" }).click();
+    await expect(page.getByRole("button", { name: "Criar link" })).toBeVisible();
+    await page.getByRole("button", { name: "Fechar" }).click();
+    await esperarNaOrdem(page, RECUSADA, DE_OUTRA_ABA, "Verificada");
+
+    const soltar = await segurarOChat(page);
+    await tentar.click();
+    await esperarNaOrdem(page, RECUSADA, "Tentando de novo", DE_OUTRA_ABA, "Verificada");
+    await expect(page.getByRole("main").getByText(RECUSADA)).toBeInViewport({ ratio: 1 });
+    expect(await violacoes(page)).toEqual([]);
+    await soltar();
+    await esperarNaOrdem(page, RECUSADA, "Verificada", DE_OUTRA_ABA, "Verificada");
+
+    // A outra aba, ao abrir de novo, lê a mesma ordem da API.
+    await outra.reload();
+    await esperarNaOrdem(outra, RECUSADA, "Verificada", DE_OUTRA_ABA, "Verificada");
   });
 
   for (const [quando, preparar] of [
