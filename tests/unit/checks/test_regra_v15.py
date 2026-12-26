@@ -24,6 +24,7 @@ from irpf_ai.checks.verificador.regras.v15 import (
     FORA,
     INFORME_FINANCEIRO,
     INFORME_PJ,
+    MAX_DIVISOES,
     MOTIVO_DUVIDA,
     SOMA,
     V15,
@@ -45,7 +46,8 @@ PJ = "rendimento_tributavel_pj"
 LUCROS = "lucros_dividendos"
 CONTROLADA = "lucro_controlada_exterior"
 EXTERIOR = "aplicacao_exterior_14754"
-MES, MARCO, MARCO_20, ABRIL = "2026-03", "2026-03-10", "2026-03-20", "2026-04-10"
+MES, MARCO, MARCO_20 = "2026-03", "2026-03-10", "2026-03-20"
+ABRIL, MAIO = "2026-04-10", "2026-05-10"
 
 
 def _h(n: int) -> str:
@@ -691,6 +693,14 @@ async def _cobrado(natureza: str, documentos: list[_Valor], linhas: list[_Valor]
             300,
         ),
         (LUCROS, [(350, BETA, MES), (350, BETA, MARCO)], [(650, BETA, None)], 300),
+        # para saber de quem é cada linha, o total do mês e o pagamento do dia contam os dois: juntos
+        # são o informe da OMEGA, e só a da BETA fica sem documento
+        (
+            LUCROS,
+            [(500, OMEGA, None)],
+            [(150, BETA, MARCO), (400, None, MES), (100, None, MARCO)],
+            150,
+        ),
         # o total do ano sem CNPJ é da empresa do informe, e não da que só tem pagamentos datados
         (
             LUCROS,
@@ -732,6 +742,20 @@ async def _cobrado(natureza: str, documentos: list[_Valor], linhas: list[_Valor]
             [(200, BETA, None), (300, BETA, None)],
             200,
         ),
+        # ou só o que passam dele comprova outra linha
+        (
+            LUCROS,
+            [(290, BETA, None), (350, BETA, MARCO)],
+            [(310, BETA, None), (50, BETA, None)],
+            0,
+        ),
+        # o que os recibos não comprovam do mês continua em linhas: o resto do informe é de uma
+        (
+            LUCROS,
+            [(50, BETA, MARCO), (350, BETA, None)],
+            [(300, BETA, MES), (100, BETA, MES), (50, BETA, MES)],
+            100,
+        ),
         # e o da empresa sem informe se junta aos informes da outra
         (
             LUCROS,
@@ -757,6 +781,57 @@ async def test_a_sobra_do_comprovante_fica_na_sua_linha_e_na_sua_data(
             300,
         ),
         ([(350, BETA, None), (340, BETA, None)], [(350, BETA, None), (200, BETA, None)], 200),
+        # a leitura repetida não comprova linhas que por acaso somam o valor dela
+        (
+            [(350, BETA, None)] * 2,
+            [(200, BETA, None), (150, BETA, None), (200, BETA, None), (150, BETA, None)],
+            350,
+        ),
+        # nem a única linha parecida, se o informe é o total de outras duas
+        (
+            [(500, BETA, None)] * 2,
+            [(400, BETA, None), (100, BETA, None), (450, BETA, None)],
+            450,
+        ),
+        # a segunda via do informe do ano é o mesmo total: não comprova o que os recibos já
+        # tiraram dele, nem um pagamento a mais
+        (
+            [(350, BETA, MARCO), *[(350, BETA, None)] * 2],
+            [(350, BETA, MARCO), (350, BETA, ABRIL)],
+            350,
+        ),
+        (
+            [(350, BETA, MARCO), *[(350, BETA, None)] * 2],
+            [(350, BETA, MARCO), (200, BETA, ABRIL), (150, BETA, MAIO)],
+            350,
+        ),
+        (
+            [(350, BETA, MARCO), (350, BETA, None), (340, BETA, None)],
+            [(350, BETA, MARCO), (350, BETA, ABRIL)],
+            350,
+        ),
+        (
+            [(350, BETA, MARCO), *[(350, BETA, None)] * 2],
+            [(350, None, MARCO), (350, None, ABRIL)],
+            350,
+        ),
+        (
+            [(350, BETA, MARCO), *[(350, BETA, MES)] * 2],
+            [(350, BETA, MARCO), (350, BETA, MARCO_20)],
+            350,
+        ),
+        (
+            [(350, BETA, MARCO), *[(700, BETA, None)] * 2],
+            [(350, BETA, MARCO), (350, BETA, ABRIL), (350, BETA, MAIO)],
+            350,
+        ),
+        ([(350, BETA, None)] * 2, [(350, BETA, MARCO), (350, BETA, ABRIL)], 350),
+        # dois recibos iguais do mesmo dia, de dois pagamentos: o informe já inclui os dois
+        (
+            [*[(400, BETA, MARCO)] * 2, (800, BETA, None)],
+            [*[(400, BETA, MARCO)] * 2, (300, BETA, ABRIL)],
+            300,
+        ),
         # o recibo lido duas vezes, com até 10% de diferença, comprova um pagamento do total do ano
         ([(100, BETA, MARCO), (90, BETA, MARCO)], [(190, BETA, None)], 90),
         # controles: com mais diferença, dois recibos do mesmo dia são dois pagamentos; duas linhas
@@ -764,6 +839,25 @@ async def test_a_sobra_do_comprovante_fica_na_sua_linha_e_na_sua_data(
         # empresas, ou sem o CNPJ, não são o mesmo
         ([(100, BETA, MARCO), (85, BETA, MARCO)], [(185, BETA, None)], 0),
         ([(350, BETA, None), (340, BETA, None)], [(360, BETA, None), (345, BETA, None)], 0),
+        ([(350, BETA, None)] * 2, [(350, BETA, None)] * 2, 0),
+        (
+            [(350, BETA, None), (340, BETA, None)],
+            [(200, BETA, None), (150, BETA, None), (200, BETA, None), (140, BETA, None)],
+            0,
+        ),
+        (
+            [(350, BETA, MARCO), *[(700, BETA, None)] * 2],
+            [(350, BETA, MARCO), (350, BETA, ABRIL)],
+            0,
+        ),
+        # o documento sem o CNPJ pode ser o da outra renda: não é segunda via, nem o informe que já
+        # inclui o recibo
+        ([(350, BETA, None), (350, None, None)], [(350, BETA, None), (300, BETA, None)], 0),
+        (
+            [(350, BETA, MARCO), (350, None, None)],
+            [(350, BETA, MARCO), (300, BETA, ABRIL)],
+            0,
+        ),
         (
             [(350, BETA, None), (340, OMEGA, None)],
             [(350, BETA, None), (200, OMEGA, None), (140, OMEGA, None)],
@@ -785,14 +879,14 @@ async def test_leituras_do_mesmo_comprovante_contam_uma_vez(
 @pytest.mark.parametrize(
     ("extratos", "contas", "falta"),
     [
-        # o segundo de R$ 200 mil é o da conta declarada em duas linhas
-        ([(350, None), (200, None), (200, None)],
-         [(350, None), (200, None), (100, None), (100, None)], 0),
-        ([(250, None), (250, None)], [(250, MARCO), (250, ABRIL)], 0),
-        # também com contas demais para comparar todos os grupos
+        ([(250, None)] * 2, [(250, None)] * 2, 0),
         ([(100, None)] * 12, [(100, None)] * 12, 0),
-        # na dúvida sobre qual das três contas não tem extrato, cobra a menor
-        ([(95, None), (95, None)], [(100, None), (96, None), (92, None)], 92),
+        # três contas parecidas e dois extratos: falta o da mais distante deles
+        ([(95, None)] * 2, [(100, None), (96, None), (92, None)], 100),
+        # sem outra conta parecida, da mesma data, é o mesmo extrato lido duas vezes
+        ([(350, None), (200, None), (200, None)],
+         [(350, None), (200, None), (100, None), (100, None)], 200),
+        ([(250, None)] * 2, [(250, MARCO), (250, ABRIL)], 250),
     ],
 )  # fmt: skip
 async def test_extratos_de_mesmo_valor_podem_ser_de_contas_diferentes(
@@ -802,13 +896,14 @@ async def test_extratos_de_mesmo_valor_podem_ser_de_contas_diferentes(
     assert await _cobrado(EXTERIOR, documentos, linhas) == falta
 
 
-async def test_centavos_de_arredondamento_nao_separam_o_extrato_das_linhas_dele() -> None:
-    # duas contas de R$ 350 mil: uma está em três linhas, que somam um centavo a mais
-    contas = [_fato(f"c{n}", valor, EXTERIOR, cnpj=None, docs=())
-              for n, valor in enumerate(["350000.00", *["116666.67"] * 3])]  # fmt: skip
-    extratos = [_fato(f"e{n}", "350000.00", EXTERIOR, cnpj=None, docs=[(n, INFORME_PJ)])
-                for n in (3, 4)]  # fmt: skip
-    assert _total_cobrado(await _um(*contas, *extratos)) == 0
+async def test_centavos_de_arredondamento_nao_separam_o_informe_das_linhas_dele() -> None:
+    # dois informes parecidos da mesma empresa: o segundo é o de três linhas, que somam um centavo
+    # a mais
+    linhas = [_fato(f"c{n}", valor, LUCROS, docs=())
+              for n, valor in enumerate(["380000.00", *["116666.67"] * 3])]  # fmt: skip
+    informes = [_fato(f"e{n}", valor, LUCROS, docs=[(n, INFORME_PJ)])
+                for n, valor in enumerate(["380000.00", "350000.00"])]  # fmt: skip
+    assert _total_cobrado(await _um(*linhas, *informes)) == 0
 
 
 @pytest.mark.parametrize(
@@ -922,14 +1017,97 @@ async def test_centavos_de_arredondamento_nao_separam_o_extrato_das_linhas_dele(
         ),
         # a linha sem CNPJ não comprova nada, e a sobra do informe de uma empresa não cobre outra
         ([(400, GAMA, None)], [(300, BETA, None), (100, None, MARCO)], 300),
-        # com linhas demais para comparar todos os grupos, conta o valor
-        ([(60, BETA, None)], [(50, BETA, None), *[(100, BETA, None)] * 11], 1090),
+        # doze linhas e um informe ainda se comparam
+        ([(60, BETA, None)], [(50, BETA, None), *[(100, BETA, None)] * 11], 1100),
     ],
 )
 async def test_o_informe_pode_ser_o_total_de_varias_linhas_de_uma_empresa(
     documentos: list[_Valor], linhas: list[_Valor], falta: int
 ) -> None:
     assert await _cobrado(LUCROS, documentos, linhas) == falta
+
+
+def _linhas(cnpj: str | None, *valores: int) -> list[_Valor]:
+    return [(valor, cnpj, None) for valor in valores]
+
+
+@pytest.mark.parametrize("limite", [MAX_DIVISOES, 0])  # 0: sempre a conta de divisões demais
+@pytest.mark.parametrize(
+    ("documentos", "linhas", "falta"),
+    [
+        # revisão do Coruja no #246: o informe de uma empresa não comprova a renda de outra
+        (_linhas(OMEGA, 770), _linhas(BETA, *range(20, 121, 10)), 770),
+        (_linhas(OMEGA, 770), _linhas(BETA, *range(20, 111, 10)), 650),
+        (
+            _linhas(BETA, 50, 100) + _linhas(OMEGA, 900),
+            _linhas(BETA, *range(20, 131, 10)) + _linhas(OMEGA, 10),
+            750,
+        ),
+        # e o informe sem CNPJ é de uma só, por maior que seja: a outra fica sem documento
+        (_linhas(None, 1400), _linhas(BETA, *range(25, 116, 10)) + _linhas(OMEGA, 700), 700),
+        (
+            _linhas(None, 700, 700),
+            _linhas(BETA, *range(25, 116, 10)) + _linhas(OMEGA, 300) + _linhas(GAMA, 300),
+            300,
+        ),
+        # nem comprova mais do que o valor dele
+        (_linhas(None, 95), _linhas(BETA, *range(25, 116, 10)) + _linhas(OMEGA, 300), 905),
+        (
+            _linhas(None, 1400, 45),
+            _linhas(BETA, *range(25, 116, 10)) + _linhas(OMEGA, 300, 400),
+            655,
+        ),
+        # se o informe da linha tem o CNPJ, é dela; o sem CNPJ fica para a outra empresa
+        (_linhas(BETA, 160) + _linhas(None, 60), _linhas(BETA, 100) + _linhas(OMEGA, 200), 0),
+        # a segunda via continua a ser o mesmo informe
+        (_linhas(BETA, 600, 600), _linhas(BETA, *[100] * 12), 600),
+        # mas dois informes iguais, com uma linha para cada um, são duas rendas
+        (
+            _linhas(OMEGA, 200, 200) + _linhas(None, 200),
+            _linhas(BETA, 200) + _linhas(None, 200, 200),
+            0,
+        ),
+        # assim como dois recibos iguais de datas diferentes, e o de março não é o de abril
+        ([(350, BETA, MARCO), (350, BETA, ABRIL)], _linhas(BETA, 700), 0),
+        ([(340, BETA, MARCO)], [(350, BETA, ABRIL)], 350),
+        # as linhas sem CNPJ também contam: pelos documentos que podem ser delas
+        (_linhas(None, *[100] * 11), _linhas(None, *[100] * 11, 300), 300),
+        (
+            _linhas(OMEGA, *range(100, 110), 900),
+            _linhas(None, *range(100, 111)) + _linhas(BETA, 700),
+            700,
+        ),
+        # e a diferença de cada linha para o documento dela é divergência, e não falta
+        (
+            _linhas(BETA, *range(98, 220, 10)) + _linhas(None, 280),
+            _linhas(BETA, *range(100, 222, 10)) + _linhas(OMEGA, 300),
+            0,
+        ),
+    ],
+)
+async def test_com_divisoes_demais_cada_empresa_se_confere_sozinha(
+    monkeypatch: pytest.MonkeyPatch,
+    limite: int,
+    documentos: list[_Valor],
+    linhas: list[_Valor],
+    falta: int,
+) -> None:
+    monkeypatch.setattr("irpf_ai.checks.verificador.regras.v15.MAX_DIVISOES", limite)
+    assert await _cobrado(LUCROS, documentos, linhas) == falta
+
+
+@pytest.mark.parametrize(
+    ("informe", "linhas", "falta"),
+    # a sobra do informe não reduz a outra linha, e a diferença para as duas é só divergência
+    [(360, (350, 200), 200), (900, (500, 500), 0)],
+)
+async def test_a_empresa_de_poucas_linhas_nao_perde_a_conta_exata(
+    informe: int, linhas: tuple[int, ...], falta: int
+) -> None:
+    # só as linhas da BETA passam do limite: faltam R$ 750 mil
+    documentos = _linhas(BETA, 50, 100) + _linhas(OMEGA, informe)
+    declarado = _linhas(BETA, *range(20, 131, 10)) + _linhas(OMEGA, *linhas)
+    assert await _cobrado(LUCROS, documentos, declarado) == 750 + falta
 
 
 async def test_a_cobranca_nao_depende_da_ordem_dos_fatos() -> None:
