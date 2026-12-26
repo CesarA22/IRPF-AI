@@ -36,6 +36,7 @@ from irpf_ai.pipelines.declaracao.carga import (
     plano_declaracao,
 )
 from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, de_spec
+from irpf_ai.pipelines.manifesto import CONSULTA_CARGAS
 from irpf_ai.pipelines.sinteticos import (
     CONTROLE,
     SPEC_PADRAO,
@@ -342,6 +343,34 @@ def test_documento_que_veio_pela_ingestao_recebe_a_declaracao_sem_perder_nada(
         {"h": m.documento, "d": DONO},
     )
     assert (r["integra"], r["da_carga"]) == (1, 0)
+
+
+def test_o_manifesto_so_conta_a_declaracao_que_esta_na_carga(
+    driver: Driver, conn: Neo4jConn
+) -> None:
+    _sinteticos(conn)
+    a, b = _mapear(conn, de_spec(SPEC)["CT-001"]), _mapear(conn, _com_bem_extra())
+
+    def cargas() -> dict[str, str]:
+        registros, _, _ = driver.execute_query(
+            CONSULTA_CARGAS, {"hashes": [a.documento, b.documento]}
+        )
+        return {r["sha256"]: r["versao"] for r in registros}
+
+    _ingerir(driver, a.documento)
+    driver.execute_query(
+        "MATCH (d:Documento {hash: $h}) "
+        "CREATE (d)-[:CITADO_EM {carga: 'outra', versao_carga: 'x-1'}]->(:Citacao)",
+        {"h": a.documento},
+    )
+    assert cargas() == {}  # recebida, ainda não carregada; o vínculo de outra carga não conta
+    _executar(conn, plano_declaracao(a, "development"))
+    assert cargas() == {a.documento: a.versao_carga}  # o nó é da ingestão; a carga, os vínculos
+    _executar(conn, plano_declaracao(b, "development"))  # outro PDF: a antiga fica só recebida
+    assert cargas() == {b.documento: b.versao_carga}
+    _ingerir(driver, b.documento)
+    _executar(conn, plano_declaracao(a, "development"))
+    assert cargas() == {a.documento: a.versao_carga}
 
 
 def test_documento_da_carga_que_depois_veio_pela_ingestao_mantem_os_dois(

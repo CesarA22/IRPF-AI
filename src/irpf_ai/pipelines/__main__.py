@@ -841,8 +841,8 @@ def _raiz_conhecimento(valor: str | None) -> Path:
 
 def _etapa_manifesto(args: argparse.Namespace) -> dict[str, Any]:
     raiz = _raiz_conhecimento(args.knowledge_dir)
-    anterior = carregar_manifesto(args.data_dir)
-    m = gerar_manifesto(raiz, args.data_dir)
+    anterior = carregar_manifesto(args.data_dir, args.env)
+    m = gerar_manifesto(raiz, args.data_dir, args.env)
     if not m.itens and anterior is not None and anterior.itens:
         raise SystemExit(
             f"{raiz} está sem arquivos e o manifesto anterior tinha {len(anterior.itens)}: "
@@ -856,6 +856,7 @@ def _etapa_manifesto(args: argparse.Namespace) -> dict[str, Any]:
         "manifesto": str(caminho),
         "arquivos": len(m.itens),
         "pendentes": [i.caminho for i in m.itens if i.status == "pendente"],
+        "sem_estado": [i.caminho for i in m.itens if i.status == "desconhecido"],
         "novidades": [i.caminho for i in m.itens if i.novidade != "sem_mudanca"],
         "removidos": m.removidos,
     }
