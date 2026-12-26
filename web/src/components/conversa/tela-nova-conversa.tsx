@@ -8,7 +8,7 @@ import { useShell } from "@/components/shell/contexto";
 import { IconeUsar } from "@/components/ui/icones";
 import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
 import { emAndamento } from "@/lib/chat/turno";
-import { Andamento } from "./andamento";
+import { Andamento, Etapa } from "./andamento";
 import { Composer, LembreteDoComposer, type ControleDoComposer } from "./composer";
 import { mensagemDoEnvio } from "./rotulos";
 
@@ -138,8 +138,10 @@ export function TelaNovaConversa() {
               focarAoAbrir
               aviso={
                 <>
-                  <Andamento turno={turno} className="text-xs" />
-                  {enviando ? null : falha ? (
+                  <Andamento turno={turno} />
+                  {turno && enviando ? (
+                    <Etapa turno={turno} className="text-xs" />
+                  ) : falha ? (
                     <p role={parou ? undefined : "alert"} className={parou ? undefined : "text-danger"}>
                       {falha}
                     </p>

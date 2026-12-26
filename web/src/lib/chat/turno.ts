@@ -222,9 +222,12 @@ export function mensagensDoTurno(turno: Turno, guardada?: MensagemUsuario): Mens
 }
 
 /**
- * As mensagens que a tela mostra: as da conversa e, no fim, as do turno local. Nenhum turno
- * aparece duas vezes. Se a conversa já tem a pergunta do mesmo `turno_id` (a API a guardou, e a
- * tela a está reenviando), a pergunta é a da API, com o estado do turno local.
+ * As mensagens que a tela mostra: as da conversa e as do turno local. Nenhum turno aparece duas
+ * vezes. Se a conversa já tem a pergunta do mesmo `turno_id` (a API a guardou, e a tela a está
+ * reenviando), a pergunta é a da API, com o estado do turno local.
+ *
+ * A API lê a conversa por turno, na ordem das perguntas (#182). O turno que ela já tem fica no lugar
+ * dele, mesmo que outra aba tenha perguntado depois. O que ela ainda não tem é o mais novo: vai no fim.
  *
  * O turno que parou em erro ou interrupção não vale mais que a resposta que a conversa já tem
  * dele: a API o terminou sem esta aba ver (a resposta se perdeu no caminho de volta), e o que ela
@@ -243,13 +246,16 @@ export function mensagensVisiveis(
   const guardada = daConversa.find(
     (m): m is MensagemUsuario => m.papel === "user" && m.turno_id === turno.turnoId,
   );
-  return [...daConversa.filter((m) => m.turno_id !== turno.turnoId), ...mensagensDoTurno(turno, guardada)];
+  const lugar = daConversa.findIndex((m) => m.turno_id === turno.turnoId);
+  const mensagens = daConversa.filter((m) => m.turno_id !== turno.turnoId);
+  mensagens.splice(lugar === -1 ? mensagens.length : lugar, 0, ...mensagensDoTurno(turno, guardada));
+  return mensagens;
 }
 
 /** Uma pergunta que parou e deu lugar a outra, como estava na tela. */
 export interface PerguntaDeixada {
   mensagem: MensagemUsuario;
-  /** Os turnos que estavam na tela com ela, que era a última: o lugar dela é depois deles. */
+  /** Os turnos que estavam na tela. Se a API não tem a pergunta, ela era a última: o lugar é depois deles. */
   antes: readonly string[];
   /** Por que o turno foi interrompido. A API guarda só que ele foi. */
   motivo?: MotivoDaInterrupcao;

@@ -11,9 +11,12 @@ import {
   ID_DEMO,
   ID_ERRO,
 } from "../../../mocks/dados.ts";
+import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
-import type { Citacao } from "@/lib/api/tipos";
+import { api, definirCsrf } from "@/lib/api/cliente";
+import type { Citacao, Conversa } from "@/lib/api/tipos";
 import { chaves } from "@/lib/api/conversas";
+import { abrirTurno } from "@/lib/chat/abrir-turno";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
 import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
@@ -585,6 +588,98 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       await teclado.click(tentar());
       await waitFor(() => expect(respostas()).toHaveLength(2), COM_FOLGA);
       expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("com a mesma conversa aberta em outra aba (#182)", () => {
+    const DE_OUTRA_ABA = "Quais passivos cada contribuinte tem?";
+    const tentar = () => screen.getByRole("button", { name: "Tentar de novo" });
+
+    /** A conversa de cima para baixo: o texto de cada pergunta, "resposta" e a etapa em andamento. */
+    const naOrdem = () =>
+      [...screen.getByRole("main").firstElementChild!.children]
+        .filter((item) => !item.classList.contains("sr-only"))
+        .map((item) =>
+          item.querySelector("article") ? "resposta" : (item.querySelector("h2 + p") ?? item).textContent,
+        );
+
+    /** Esta aba pergunta e para. Outra pergunta em seguida e é respondida. Esta relê a conversa. */
+    async function paradaComOutraDepois() {
+      definirCsrf(CSRF_MOCK);
+      servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
+      const soltar = segurarOChat();
+      const { queryClient } = noShell(<TelaConversa id={ID_DEMO} />);
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      const daDemo = naOrdem();
+      await teclado.type(campo(), `${SEGUNDA}{Enter}`);
+      await teclado.type(campo(), "{Escape}");
+      await screen.findByText("Você interrompeu esta resposta.", NA_TELA, COM_FOLGA);
+      // O pedido que esta aba abandonou chega à API, que o guarda como interrompido.
+      soltar();
+      await waitFor(async () => {
+        const { mensagens } = await api<Conversa>(`/v1/conversas/${ID_DEMO}`);
+        expect(mensagens.at(-1)).toMatchObject({ conteudo: SEGUNDA, estado: "interrompida" });
+      }, COM_FOLGA);
+      const { eventos } = await abrirTurno({
+        pergunta: DE_OUTRA_ABA,
+        conversaId: ID_DEMO,
+        turnoId: "0b1b2c3d4e5f60718293a4b5c6d7e8f9",
+      });
+      for await (const evento of eventos) void evento;
+      const reler = () =>
+        act(async () => {
+          await queryClient.refetchQueries({ queryKey: chaves.conversa(ID_DEMO) });
+          // A consulta avisa a tela no instante seguinte.
+          await delay(0);
+        });
+      await reler();
+      return { daDemo, reler };
+    }
+
+    it("a pergunta retomada não sai do lugar: parada, em andamento, respondida e depois da releitura", async () => {
+      const { daDemo, reler } = await paradaComOutraDepois();
+      const DEPOIS = [DE_OUTRA_ABA, "resposta"];
+      expect(naOrdem()).toEqual([...daDemo, SEGUNDA, ...DEPOIS]);
+
+      const instantes: string[][] = [];
+      new MutationObserver(() => instantes.push(naOrdem())).observe(screen.getByRole("main"), {
+        childList: true,
+        subtree: true,
+      });
+      const soltar = segurarOChat();
+      await teclado.click(tentar());
+      expect(naOrdem()).toEqual([...daDemo, SEGUNDA, "Tentando de novo", ...DEPOIS]);
+      expect(andamento()).toHaveTextContent("Tentando de novo");
+
+      soltar();
+      await waitFor(() => expect(naOrdem()).toEqual([...daDemo, SEGUNDA, "resposta", ...DEPOIS]), COM_FOLGA);
+      await reler();
+      expect(naOrdem()).toEqual([...daDemo, SEGUNDA, "resposta", ...DEPOIS]);
+      // Nem de passagem, entre o fim da resposta e a releitura.
+      expect(instantes.length).toBeGreaterThan(1);
+      for (const instante of instantes) expect(instante.indexOf(SEGUNDA)).toBe(daDemo.length);
+    });
+
+    it("o leitor de tela acompanha as etapas por uma região só, que não sai do lugar", async () => {
+      const { daDemo } = await paradaComOutraDepois();
+      const regiao = andamento();
+      const mudancas: MutationRecord[] = [];
+      new MutationObserver((novas) => mudancas.push(...novas)).observe(regiao.parentElement!, {
+        childList: true,
+      });
+      const soltar = segurarOChat();
+      await teclado.click(tentar());
+      expect(regiao).toHaveTextContent("Tentando de novo");
+      const linha = screen.getByText("Tentando de novo", { ignore: "[role=status]" });
+      expect(linha).toHaveAttribute("aria-hidden", "true");
+      soltar();
+      await waitFor(() => expect(regiao).toBeEmptyDOMElement(), COM_FOLGA);
+      // A pergunta seguinte vai para o fim, e a região continua onde estava.
+      await teclado.type(campo(), "E os imóveis?{Enter}");
+      await waitFor(() => expect(naOrdem()).toHaveLength(daDemo.length + 6), COM_FOLGA);
+      expect(andamento()).toBe(regiao);
+      const mexidos = mudancas.flatMap(({ addedNodes, removedNodes }) => [...addedNodes, ...removedNodes]);
+      expect(mexidos).not.toContain(regiao);
     });
   });
 

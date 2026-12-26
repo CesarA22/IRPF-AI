@@ -68,9 +68,11 @@ describe("TelaNovaConversa", () => {
     expect(campo()).toHaveValue(PERGUNTA);
     expect(screen.getByRole("button", { name: "Parar resposta" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enviar pergunta" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Andamento da resposta" })).toHaveTextContent(
-      "Enviando a pergunta",
-    );
+    const andamento = screen.getByRole("status", { name: "Andamento da resposta" });
+    expect(andamento).toHaveTextContent("Enviando a pergunta");
+    // A linha que se vê é outra, e o leitor de tela não a lê: a etapa sairia duas vezes.
+    const linha = screen.getByText("Enviando a pergunta", { ignore: "[role=status]" });
+    expect(linha).toHaveAttribute("aria-hidden", "true");
     expect(router.replace).not.toHaveBeenCalled();
 
     soltar();

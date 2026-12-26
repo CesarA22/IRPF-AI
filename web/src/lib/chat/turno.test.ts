@@ -319,9 +319,40 @@ describe("mensagensVisiveis", () => {
     expect(mensagensVisiveis(doServidor, null)).toBe(doServidor);
   });
 
-  it("põe o turno local no fim", () => {
+  it("põe no fim o turno que a conversa ainda não tem", () => {
     const turno = pendente();
     expect(mensagensVisiveis(doServidor, turno)).toEqual([...doServidor, ...mensagensDoTurno(turno)]);
+  });
+
+  describe("outra aba perguntou depois deste turno, e a conversa já tem os dois", () => {
+    const [guardada] = mensagensDoTurno(pendente()).map((m) => ({ ...m, id: 4810 }));
+    const conversa = [
+      ...doServidor.map((m) => ({ ...m, turno_id: "b".repeat(32) })),
+      { ...guardada!, estado: "interrompida" as const },
+      ...doServidor,
+    ];
+    const naOrdem = (turno: Turno) =>
+      mensagensVisiveis(conversa, turno).map((m) => `${m.turno_id === TURNO ? "este" : "outro"}:${m.papel}`);
+    const ANTES = ["outro:user", "outro:assistant"];
+    const DEPOIS = ["outro:user", "outro:assistant"];
+    const interrompido = avancar(pendente(), { tipo: "interrompido", motivo: "usuario" });
+
+    it("parado ou em andamento, ele fica no lugar dele", () => {
+      const reenviado = avancar(interrompido, { tipo: "reenviado" });
+      for (const turno of [
+        interrompido,
+        reenviado,
+        aplicar(reenviado, STATUS),
+        aplicar(reenviado, CITACOES),
+      ]) {
+        expect(naOrdem(turno), turno.fase).toEqual([...ANTES, "este:user", ...DEPOIS]);
+      }
+    });
+
+    it("a resposta entra logo depois da pergunta dele, como na API", () => {
+      const respondido = aplicar(interrompido, { tipo: "reenviado" }, FIM);
+      expect(naOrdem(respondido)).toEqual([...ANTES, "este:user", "este:assistant", ...DEPOIS]);
+    });
   });
 
   it("não repete o turno que o servidor também já tem: a pergunta é a dele, com o estado local", () => {

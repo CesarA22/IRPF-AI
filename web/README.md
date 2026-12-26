@@ -232,6 +232,9 @@ e2e/                   Playwright: fluxos e capturas
       também é trocado. O id recusado deixa de valer na hora: ele é de outra conversa, e a
       pergunta recusada não aparece nela nem entra no cache dela; fica na tela inicial, com a
       nova tentativa.
+    - **Cada turno no seu lugar.** A API lê a conversa por turno, na ordem das perguntas (#182). O turno
+      retomado é respondido onde está, mesmo que outra aba tenha perguntado depois. Só o que a conversa
+      ainda não tem vai no fim (`mensagensVisiveis`, em `turno.ts`).
     - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
       cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
     - **A resposta que a API guardou vale mais que o turno parado.** Se a conversa relida já traz a
@@ -262,8 +265,8 @@ e2e/                   Playwright: fluxos e capturas
       recomeça a tela em branco, e a pergunta enviada segue na conversa dela, na lista. Antes de a
       API criar a conversa o envio ainda pode falhar: a pergunta só sai do campo depois.
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
-      a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
-      a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
+      a API trabalha, o lugar da resposta mostra só a etapa (`andamento.tsx`), nunca o texto. Quando a
+      resposta chega, a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
       escrever a pergunta seguinte, que só sai quando a resposta chega. A que parou e deu lugar a
       outra continua no lugar dela, com o mesmo aviso, enquanto a pessoa está na conversa, mesmo
       que não tenha chegado à API (`comDeixadas`, em `turno.ts`). O leitor de tela ouve cada
@@ -586,6 +589,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (`mocks/http.ts`). Dentro do processo (nos testes), vale também o sinal do pedido. Assim o
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
+- A conversa sai por turno, na ordem das perguntas: a resposta do turno retomado vem logo depois da
+  pergunta dele, mesmo que outro tenha sido respondido antes.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
 - Cada usuário tem as suas conversas: além de `consultor`, entra qualquer `consultor+<nome>`. O que
   um cria ou muda não aparece para o outro, e o link público abre sem sessão, seja de quem for.
