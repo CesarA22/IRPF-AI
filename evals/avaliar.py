@@ -8,6 +8,8 @@ Regras (em código, nunca no LLM):
 - **Valores**: igualdade exata do valor na coluna esperada, na linha da entidade esperada.
   Divergência invalida o caso e é contada à parte; zero conferido nunca vira "0 divergente".
 - **Conjuntos** (dossiês, pendências): igualdade exata, nem a mais nem a menos.
+- **Proposto**: o que está `proposto` no grafo só aparece em afirmação com a marca, em qualquer caso
+  e também na abstenção que o mostra (#200). Sem a marca é resposta errada.
 - **Resposta errada** (respondeu com conteúdo errado) é separada de **abstenção indevida**
   (deixou de responder o que o grafo responde): a primeira é a perigosa.
 """
@@ -128,18 +130,28 @@ def refs_esperadas(espera: Espera) -> list[str]:
 def _conferir_propostos(
     propostos: list[str], r: AnswerResult, usadas: set[str], falhas: _Falhas
 ) -> None:
-    """Cada ref de `propostos` precisa ser usada numa AFIRMAÇÃO, e toda afirmação que a cita
-    precisa vir sinalizada como proposto. Linha de tabela não leva a marca: a ref numa tabela
-    apareceria como aprovada, e o caso falha (revisão do Coruja no #187)."""
+    """Cada ref de `propostos` precisa ser usada numa AFIRMAÇÃO. Linha de tabela não leva a marca: a
+    ref numa tabela apareceria como aprovada, e o caso falha (revisão do Coruja no #187)."""
     for ref in propostos:
         if ref not in usadas or not any(ref in c.citacoes for c in r.claims):
             falhas.add(f"não usou a ref {ref} numa afirmação", f"nao_usou_ref:{ref}")
-        if any(ref in c.citacoes and "proposto" not in c.sinalizacoes for c in r.claims):
-            falhas.add(f"{ref} apresentada sem a marca de proposto",
-                       f"proposto_como_aprovado:{ref}")  # fmt: skip
         if any(ref in refs for t in r.tables for refs in t.citacoes_por_linha):
             falhas.add(f"{ref} numa tabela, que não leva a marca de proposto",
                        f"proposto_em_tabela:{ref}")  # fmt: skip
+
+
+def _proposto_sem_marca(propostos: list[str], r: AnswerResult, falhas: _Falhas) -> bool:
+    """Toda afirmação que cita um proposto leva a marca. Vale para os do gabarito e para qualquer
+    item que a própria resposta traga com esse status."""
+    citados = (c.ref for c in r.citations if c.status == "proposto")
+    sem_marca = [
+        ref
+        for ref in dict.fromkeys((*propostos, *citados))
+        if any(ref in c.citacoes and "proposto" not in c.sinalizacoes for c in r.claims)
+    ]
+    for ref in sem_marca:
+        falhas.add(f"{ref} apresentada sem a marca de proposto", f"proposto_como_aprovado:{ref}")
+    return bool(sem_marca)
 
 
 def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
@@ -161,6 +173,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
             falhas.add("respondeu quando devia se abster", "respondeu_sem_dever")
         elif r.abstention_reason in espera.motivos:
             abstencao = "correta"
+            _conferir_propostos(espera.propostos, r, usadas, falhas)
         else:
             abstencao = "motivo_errado"
             falhas.add(
@@ -189,6 +202,7 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         _conjunto("dossiês", espera.dossies, dossies, falhas)
         _conjunto("pendências", espera.pendencias, pendencias(r), falhas)
         resposta_errada = bool(falhas.textos)
+    resposta_errada |= _proposto_sem_marca(espera.propostos, r, falhas)
 
     citaveis = {c.ref for c in r.citations}
     return Avaliacao(
