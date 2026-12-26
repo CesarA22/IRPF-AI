@@ -170,9 +170,9 @@ Regras:
 
 Círculo só em avatar e em marcador de lista.
 
-**Elevação:** existe uma sombra, `shadow-overlay`, e ela só entra no que flutua sobre a tela: dica,
-menu, gaveta, folha e diálogo. Painéis vizinhos se separam por uma linha `line-subtle` e pela diferença de
-luminosidade. Nenhum cartão tem sombra.
+**Elevação:** existe uma sombra, `shadow-overlay`, e ela só entra no que flutua sobre a tela ou passa por
+ela: dica, menu, gaveta, folha, diálogo e o aviso que some sozinho. Painéis vizinhos se separam por uma
+linha `line-subtle` e pela diferença de luminosidade. Nenhum cartão tem sombra.
 
 ## 6. Movimento
 
@@ -218,13 +218,18 @@ não escreva duração solta.
 | Componente      | Regra                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------- |
 | `Botao`         | `primario` (um por tela), `secundario` (padrão) e `quieto` (barras e listas)           |
-|                 | `perigo` só confirma o que não tem volta. Nunca é a primeira ação da tela              |
+|                 | `perigo` só confirma o que tira algo da pessoa ou do ar. Nunca é a primeira ação       |
 | `BotaoIcone`    | Sempre com `rotulo`; 32 px no mouse, 40 px no toque                                    |
 | `Campo`         | Rótulo sempre visível, acima do campo. Placeholder não substitui rótulo                |
 | `Dialogo`       | Modal no centro, com título e descrição. Um passo por vez: confirmar troca o conteúdo  |
 |                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
+| Confirmação     | Diálogo que espera resposta (`AlertDialog`). O foco começa em "Voltar", clicar fora    |
+|                 | não fecha, e ele só sai com a resposta da API                                          |
+| Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
+|                 | o ponteiro ou o foco estão nele                                                        |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
+|                 | A ação que tira algo da pessoa é a última, em `danger`                                 |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
 | `Teclas`        | Atalho de teclado; some em tela de toque                                               |
 | `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
@@ -251,6 +256,13 @@ Sobre a lista de conversas:
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
 - A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
   edição, com a mesma seleção. O menu de opções aberto fecha.
+- Excluir pede confirmação. A conversa sai da lista com a resposta da API, e o aviso com "Desfazer" fica
+  no pé da lista, onde a pessoa acabou de agir. No celular, ele está na gaveta: fechada antes dos 5 s, ela
+  o mostra ao reabrir. Desfeita, a conversa volta ao lugar dela.
+- Quem está com a conversa excluída aberta vê "Conversa excluída" no lugar dela, sem ser levado a outra
+  tela. Se desfizer, ela reaparece ali.
+- A janela pode mudar de largura no meio, e a barra dá lugar à gaveta. A confirmação aberta continua, com o
+  desfecho nela, e o foco vai para a lista que a pessoa vê ou, com o menu fechado, para o botão que o abre.
 
 Sobre a resposta do assistente:
 
@@ -268,9 +280,9 @@ Sobre a resposta do assistente:
 
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
-- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha e
-  diálogo. No campo da pergunta, `Esc` interrompe a resposta em andamento. No de renomear, desiste do
-  nome.
+- Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha, diálogo e
+  o aviso que está com o foco. No campo da pergunta, `Esc` interrompe a resposta em andamento. No de
+  renomear, desiste do nome. Atrás de uma confirmação aberta, os atalhos do app não agem.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
@@ -283,6 +295,8 @@ Sobre a resposta do assistente:
 - Diálogo: foco preso e devolvido a quem abriu. Quando um passo troca os controles (criar, copiar,
   confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela.
   Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
+  Depois de excluir pelo teclado, vai para o aviso, e não para o "Desfazer" dele, pelo mesmo motivo.
+  A confirmação aceita uma resposta: enquanto ela sai da tela, outra tecla ou outro toque não conta.
 - O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da
   falha, o resultado de uma ação ("Link copiado."). O texto entra em um `role="status"` que já estava
   na página, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da

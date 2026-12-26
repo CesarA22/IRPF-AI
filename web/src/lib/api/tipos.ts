@@ -22,6 +22,12 @@ export interface ConversaResumo {
   trecho?: string | null;
 }
 
+/** O que a API responde ao excluir. Até `desfazer_ate`, ela ainda devolve a conversa. */
+export interface ConversaExcluida {
+  excluida_em: string;
+  desfazer_ate: string;
+}
+
 export interface PaginaConversas {
   itens: ConversaResumo[];
   proximo_cursor: string | null;

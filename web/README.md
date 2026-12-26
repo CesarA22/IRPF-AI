@@ -307,6 +307,22 @@ e2e/                   Playwright: fluxos e capturas
     - **A página e a lista podem discordar do título** quando a página foi lida antes de ele mudar e
       chegou depois. Vale o da pessoa sobre o automático, e este sobre o provisório; no empate, o da
       lista (`conferirComALista`, em `cache.ts`). As mensagens são as da página, e as duas são relidas.
+    - **Excluir e desfazer** (`excluir.tsx`, um diálogo só para a página, e `aviso-de-saida.tsx`, no pé da
+      lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
+      a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
+      página a caminho não as traz de volta. O aviso fica 5 s na tela; a API desfaz por 30 s, e é o menor
+      dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista. Outra exclusão toma o
+      lugar do aviso. O fim do desfazer da anterior é dito como dela, e não tira do aviso quem está nele.
+      Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
+      `cache.ts`), mesmo com a lista sendo lida sem ela.
+    - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
+      possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
+      e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a
+      conversa se sabe. Até a API responder, ela continua como excluída. Se a pessoa não tentar de novo,
+      `Saidas` pergunta sozinho, com esperas cada vez maiores.
+    - **A resposta em andamento** de uma conversa excluída continua enquanto dá para desfazer, e volta com
+      ela. Ela é interrompida quando o aviso sai ou, com o menu fechado, quando os 30 s passam. O que
+      chegar nesse meio não é anunciado.
 - **Tipos:** `src/lib/api/tipos.ts` segue o contrato combinado nas issues #59 e #60. Quando o OpenAPI das
   rotas de conversa for publicado, o arquivo passa a ser gerado com `openapi-typescript`.
 
@@ -558,7 +574,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (`AtualizarConversa`), comparadas caso a caso. O CPF do nome vira o pseudônimo, `atualizada_em` não
   muda e o link público segue com o nome de quando nasceu.
 - `DELETE /v1/conversas/{id}` tira a conversa da lista, diz até quando dá para desfazer (30 segundos),
-  derruba o link público dela e não deixa o id servir para outra. O desfazer ainda não existe no mock.
+  derruba o link público dela e não deixa o id servir para outra. `POST …/restaurar` a devolve dentro
+  do prazo, com o mesmo link público, e responde 404 depois dele ou para a que não foi excluída.
 - `GET /v1/compartilhados/{token}` é a única rota sem sessão. A conversa de exemplo "Ranking de
   complexidade dos dossiês" tem link público (`TOKEN_COMPARTILHADO`, em `mocks/dados.ts`). O
   retrato segue a política da API: pergunta resumida, nome de titular como `[nome]`, só os campos

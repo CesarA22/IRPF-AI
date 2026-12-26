@@ -7,8 +7,9 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { chaves, useConversas, useMaisAntigas } from "@/lib/api/conversas";
+import type { ConversaResumo } from "@/lib/api/tipos";
 import { textoLegivel } from "@/lib/chat/cpf";
-import { useConversasEmEdicao } from "@/lib/chat/provedor";
+import { useConversasEmEdicao, useExcluidas } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
@@ -64,13 +65,16 @@ interface Props {
   filtro: string;
   /** A pessoa escolheu uma conversa nesta aba. Vem antes de a navegação começar. */
   aoNavegar: (caminho: string) => void;
+  /** A pessoa quer excluir a conversa. */
+  aoExcluir: (conversa: ConversaResumo) => void;
 }
 
-export function ListaConversas({ filtro, aoNavegar }: Props) {
+export function ListaConversas({ filtro, aoNavegar, aoExcluir }: Props) {
   const conversas = useConversas();
   const anunciar = useAnunciar();
   const maisAntigas = useMaisAntigas(chaves.lista(false), conversas, () => anunciar(FALHOU));
   const idDaFalha = useId();
+  const excluidas = useExcluidas();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");
@@ -107,6 +111,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
 
   const itens = conversas.data.pages
     .flatMap((pagina) => pagina.itens)
+    .filter(({ id }) => !excluidas.has(id))
     .filter(
       ({ id, titulo }) =>
         textoLegivel(titulo).toLocaleLowerCase("pt-BR").includes(termo) || busca.editadas.includes(id),
@@ -131,6 +136,7 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
                 conversa={conversa}
                 aberta={conversa.id === idAberto}
                 aoNavegar={aoNavegar}
+                aoExcluir={aoExcluir}
               />
             ))}
           </Grupo>

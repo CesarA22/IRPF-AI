@@ -1,12 +1,62 @@
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { AGORA } from "../playwright.config.ts";
 
-/** Fixa o relógio do navegador no mesmo instante do mock, para os grupos de data não mudarem. */
-export async function fixarRelogio(page: Page): Promise<void> {
-  await page.clock.setFixedTime(new Date(AGORA));
+/**
+ * Fixa a data do navegador no mesmo instante do mock, para os grupos de data não mudarem. `passados`:
+ * quantos milésimos depois dele, também na página que já está aberta.
+ *
+ * Só a data. `page.clock` troca também o `performance.now()`, que passa a andar à frente da linha do
+ * tempo das animações, e cada uma delas começa até dois segundos atrasada, com o elemento invisível.
+ */
+export async function fixarRelogio(page: Page, passados = 0): Promise<void> {
+  const fixar = (agora: number) => {
+    globalThis.Date = new Proxy(Date, {
+      construct: (data, partes) => Reflect.construct(data, partes.length > 0 ? partes : [agora]),
+      get: (data, nome) => (nome === "now" ? () => agora : Reflect.get(data, nome)),
+    });
+  };
+  const agora = Date.parse(AGORA) + passados;
+  await page.addInitScript(fixar, agora);
+  await page.evaluate(fixar, agora);
+}
+
+/**
+ * Segura no navegador o que a API já respondeu aos pedidos que casam com `qual`. `lida` é o texto da
+ * primeira resposta. `soltar` entrega todas, e dali em diante os pedidos seguem direto: um que ainda
+ * passasse por aqui no fim do teste derrubaria a execução inteira.
+ */
+export async function segurarRespostas(page: Page, qual: (url: URL) => boolean) {
+  const lida = Promise.withResolvers<string>();
+  const solto = Promise.withResolvers<void>();
+  let segurando = true;
+  await page.route(qual, async (rota) => {
+    if (!segurando || rota.request().headers()["next-router-prefetch"]) return rota.continue();
+    const resposta = await rota.fetch();
+    lida.resolve(await resposta.text());
+    await solto.promise;
+    await rota.fulfill({ response: resposta });
+  });
+  return {
+    lida: lida.promise,
+    soltar: () => {
+      segurando = false;
+      solto.resolve();
+    },
+  };
+}
+
+/**
+ * Deixa as animações quase paradas, para o teste usar a tela no meio de uma saída. Devolve a função que
+ * traz o ritmo normal.
+ */
+export async function emCameraLenta(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
+  return () => cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
 }
 
 /**
@@ -26,6 +76,23 @@ export async function entrar(page: Page, usuario = `${USUARIO_MOCK}+${randomUUID
 export async function abrirConversa(page: Page, id: string): Promise<void> {
   await page.goto(`/conversas/${id}`);
   await expect(page.getByRole("article").first()).toBeVisible();
+}
+
+/** Cria o link público direto na API, sem a tela participar. Devolve o token. */
+export async function criarLink(page: Page, id: string): Promise<string> {
+  const { csrf_token } = (await (await page.request.get("/api/v1/sessao")).json()) as { csrf_token: string };
+  const resposta = await page.request.post(`/api/v1/conversas/${id}/compartilhar`, {
+    headers: { "X-CSRF-Token": csrf_token },
+  });
+  return ((await resposta.json()) as { token: string }).token;
+}
+
+/** O status com que o endereço abre para quem não tem sessão. Só o pedido: a página tem teste próprio. */
+export async function abreSemSessao(browser: Browser, endereco: string): Promise<number> {
+  const contexto = await browser.newContext();
+  const resposta = await contexto.request.get(endereco);
+  await contexto.close();
+  return resposta.status();
 }
 
 /**

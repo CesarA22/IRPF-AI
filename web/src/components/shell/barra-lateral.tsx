@@ -6,6 +6,8 @@ import { BotaoIcone } from "@/components/ui/botao";
 import { IconeBarraLateral, IconeBusca, IconeFechar, IconeNovaConversa } from "@/components/ui/icones";
 import { Marca } from "@/components/ui/marca";
 import { Teclas } from "@/components/ui/tecla";
+import type { ConversaResumo } from "@/lib/api/tipos";
+import { AvisoDeSaida } from "./aviso-de-saida";
 import { Conta } from "./conta";
 import { useShell } from "./contexto";
 import { ListaConversas } from "./lista-conversas";
@@ -16,16 +18,28 @@ const LINHA =
 interface Props {
   /** Estado do campo de busca, controlado pelo Shell por causa do atalho Ctrl+K. */
   busca: { aberta: boolean; aoMudar: (aberta: boolean) => void };
+  /** Esta barra está à vista. O aviso com o desfazer aparece em uma só, a que a pessoa está vendo. */
+  visivel: boolean;
   /** Na barra fixa do desktop, mostra o botão de recolher. */
   recolhivel?: boolean;
   /** A gaveta está fechando. A lista já não responde, e quem fala por ela é a região de avisos do app. */
   saindo?: boolean;
   /** A pessoa escolheu um destino nesta aba. Vem antes de a navegação começar. */
   aoNavegar: (caminho: string) => void;
+  /** A pessoa quer excluir a conversa. */
+  aoExcluir: (conversa: ConversaResumo) => void;
   aoFechar?: () => void;
 }
 
-export function BarraLateral({ busca, recolhivel = false, saindo = false, aoNavegar, aoFechar }: Props) {
+export function BarraLateral({
+  busca,
+  visivel,
+  recolhivel = false,
+  saindo = false,
+  aoNavegar,
+  aoExcluir,
+  aoFechar,
+}: Props) {
   const { alternarLateral } = useShell();
   const [filtro, setFiltro] = useState("");
 
@@ -90,13 +104,15 @@ export function BarraLateral({ busca, recolhivel = false, saindo = false, aoNave
       </div>
 
       <nav
+        data-lista
         aria-label="Conversas"
+        tabIndex={-1}
         inert={saindo}
-        className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+        className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3 -outline-offset-2"
       >
-        <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} />
+        <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} aoExcluir={aoExcluir} />
       </nav>
-
+      {visivel ? <AvisoDeSaida /> : null}
       <Conta />
     </div>
   );

@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { ConversaResumo } from "@/lib/api/tipos";
 import { cx } from "@/lib/cx";
 import { focarNoDialogo } from "@/lib/foco";
 import { useAtalho } from "@/lib/hooks/use-atalho";
@@ -18,6 +19,7 @@ import { useMedia } from "@/lib/hooks/use-media";
 import { useChegada } from "@/lib/chat/provedor";
 import { BarraLateral } from "./barra-lateral";
 import { ContextoDoShell } from "./contexto";
+import { ConfirmarExclusao } from "./excluir";
 
 const CHAVE = "irpf:lateral";
 const EVENTO = "irpf:lateral";
@@ -48,10 +50,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const lateralAberta = useSyncExternalStore(assinarPreferencia, lerPreferencia, () => true);
   const [menuAberto, setMenuAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
+  /** A conversa da confirmação. Continua aqui enquanto o diálogo sai da tela. */
+  const [aExcluir, setAExcluir] = useState<{ vez: number; conversa: ConversaResumo } | null>(null);
   const gaveta = useRef<HTMLDivElement>(null);
   /** O que acontece com o foco quando a gaveta sai da tela. */
   const aoSair = useRef<(() => void) | null>(null);
   const telaLarga = useMedia(TELA_LARGA, true);
+  const barraAVista = telaLarga && lateralAberta;
   const gavetaAberta = menuAberto && !telaLarga;
 
   // A gaveta não existe na tela larga. Se a janela alarga com ela aberta, fecha de vez: um diálogo
@@ -115,6 +120,8 @@ export function Shell({ children }: { children: ReactNode }) {
     [lateralAberta, alternarLateral, abrirMenu, depoisDoMenu],
   );
   const busca = { aberta: buscaAberta, aoMudar: setBuscaAberta };
+  const aoExcluir = (conversa: ConversaResumo) =>
+    setAExcluir((antes) => ({ vez: (antes?.vez ?? 0) + 1, conversa }));
 
   return (
     <ContextoDoShell value={controles}>
@@ -128,7 +135,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <aside
           aria-label="Barra lateral"
-          inert={!telaLarga || !lateralAberta}
+          inert={!barraAVista}
           className={cx(
             // O miolo fica preso à direita: ao recolher, a barra desliza para fora com a borda.
             "relative hidden shrink-0 justify-end overflow-hidden bg-sunken transition-[width,visibility] duration-250 lg:flex",
@@ -136,7 +143,13 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         >
           <div className="h-full w-70 shrink-0 border-r border-line-subtle">
-            <BarraLateral recolhivel busca={busca} aoNavegar={aoNavegar} />
+            <BarraLateral
+              recolhivel
+              visivel={barraAVista}
+              busca={busca}
+              aoNavegar={aoNavegar}
+              aoExcluir={aoExcluir}
+            />
           </div>
         </aside>
 
@@ -149,23 +162,31 @@ export function Shell({ children }: { children: ReactNode }) {
               tabIndex={-1}
               onOpenAutoFocus={focarNoDialogo}
               onCloseAutoFocus={() => aoSair.current?.()}
-              // No campo de renomear, o Esc desiste do nome, e a gaveta fica.
+              // No campo de renomear, o Esc desiste do nome; no aviso, fecha o aviso. A gaveta fica.
               onEscapeKeyDown={(evento) => {
-                if (evento.target instanceof Element && evento.target.closest("form"))
+                if (evento.target instanceof Element && evento.target.closest("form, [data-aviso]"))
+                  evento.preventDefault();
+              }}
+              // A confirmação abre por cima da gaveta. Um segundo toque nela, enquanto ela sai, não é fora do menu.
+              onInteractOutside={(evento) => {
+                if (evento.target instanceof Element && evento.target.closest("[data-confirmacao]"))
                   evento.preventDefault();
               }}
               className="fixed inset-y-0 left-0 z-50 w-[min(20rem,86vw)] border-r border-line-subtle bg-sunken shadow-overlay outline-none data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in lg:hidden"
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
               <BarraLateral
+                visivel
                 saindo={!gavetaAberta}
                 busca={busca}
                 aoNavegar={aoNavegar}
+                aoExcluir={aoExcluir}
                 aoFechar={fecharMenu}
               />
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>
+        {aExcluir ? <ConfirmarExclusao key={aExcluir.vez} conversa={aExcluir.conversa} /> : null}
 
         <div id="conteudo" className="flex min-w-0 flex-1 flex-col">
           {children}

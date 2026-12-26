@@ -10,7 +10,10 @@ interface Atalho {
   shift?: boolean;
 }
 
-/** Atalho global de teclado. Não dispara durante composição de texto (IME). */
+/**
+ * Atalho global de teclado. Não dispara durante composição de texto (IME), nem atrás de uma confirmação
+ * aberta, que espera a resposta da pessoa.
+ */
 export function useAtalho({ tecla, ctrl = false, shift = false }: Atalho, acao: () => void): void {
   const aoAcionar = useEffectEvent(acao);
 
@@ -20,7 +23,7 @@ export function useAtalho({ tecla, ctrl = false, shift = false }: Atalho, acao: 
       if (evento.key.toLowerCase() !== tecla.toLowerCase()) return;
       if ((evento.ctrlKey || evento.metaKey) !== ctrl || evento.shiftKey !== shift) return;
       evento.preventDefault();
-      aoAcionar();
+      if (document.querySelector('[role="alertdialog"][data-state="open"]') === null) aoAcionar();
     }
     window.addEventListener("keydown", aoPressionar);
     return () => window.removeEventListener("keydown", aoPressionar);

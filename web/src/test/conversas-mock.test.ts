@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ID_DEMO, ID_ERRO } from "../../mocks/dados.ts";
-import { CSRF_MOCK } from "../../mocks/handlers.ts";
+import { ID_COMPARTILHADA, ID_DEMO, ID_ERRO, TOKEN_COMPARTILHADO } from "../../mocks/dados.ts";
+import { criarHandlers, CSRF_MOCK } from "../../mocks/handlers.ts";
 import type { PaginaConversas } from "@/lib/api/tipos";
 import { novoTurnoId } from "@/lib/chat/turno-id";
-import { AGORA } from "@/test/servidor";
+import { AGORA, handlers, servidor } from "@/test/servidor";
 
 const CSRF = { "X-CSRF-Token": CSRF_MOCK };
 const conversa = (id: string, method = "GET", headers: HeadersInit = CSRF) =>
@@ -60,5 +60,52 @@ describe("o mock de excluir uma conversa segue a API (#59)", () => {
     const negada = await conversa(ID_DEMO, "DELETE", {});
     expect([negada.status, await codigo(negada)]).toEqual([403, "csrf_invalido"]);
     expect((await conversa(ID_DEMO)).status).toBe(200);
+  });
+});
+
+describe("o mock de desfazer a exclusão segue a API (#59)", () => {
+  const restaurar = (id: string, headers?: HeadersInit) => conversa(`${id}/restaurar`, "POST", headers);
+  const recusa = async (resposta: Response) => [resposta.status, await codigo(resposta)];
+  const NAO_ENCONTRADA = [404, "conversa_nao_encontrada"];
+
+  it("a conversa volta a ser o que era: na lista, na leitura e no link público", async () => {
+    const publico = () => fetch(`/api/v1/compartilhados/${TOKEN_COMPARTILHADO}`);
+    const ler = async () => ({
+      lista: ((await (await fetch("/api/v1/conversas")).json()) as PaginaConversas).itens,
+      conversa: await (await conversa(ID_COMPARTILHADA)).json(),
+      publico: await (await publico()).json(),
+    });
+    const antes = await ler();
+    await conversa(ID_COMPARTILHADA, "DELETE");
+    expect((await publico()).status).toBe(404);
+
+    const resposta = await restaurar(ID_COMPARTILHADA);
+    expect(resposta.status).toBe(200);
+    expect(await resposta.json()).toEqual(antes.lista.find((c) => c.id === ID_COMPARTILHADA));
+    expect(await ler()).toEqual(antes);
+  });
+
+  it("vale por 30 s e uma vez só, e só para a que foi excluída", async () => {
+    let agora = AGORA.getTime();
+    servidor.resetHandlers(...criarHandlers({ agora: () => new Date(agora), sessao: "sempre" }));
+    expect(await recusa(await restaurar(ID_DEMO))).toEqual(NAO_ENCONTRADA);
+
+    await conversa(ID_DEMO, "DELETE");
+    agora += 30_000;
+    expect((await restaurar(ID_DEMO)).status).toBe(200);
+    expect(await recusa(await restaurar(ID_DEMO))).toEqual(NAO_ENCONTRADA);
+
+    await conversa(ID_DEMO, "DELETE");
+    agora += 30_001;
+    expect(await recusa(await restaurar(ID_DEMO))).toEqual(NAO_ENCONTRADA);
+    expect(await recusa(await conversa(ID_DEMO))).toEqual(NAO_ENCONTRADA);
+  });
+
+  it("exige a sessão e o token de CSRF, e sem eles nada muda", async () => {
+    await conversa(ID_DEMO, "DELETE");
+    expect(await recusa(await restaurar(ID_DEMO, {}))).toEqual([403, "csrf_invalido"]);
+    expect((await conversa(ID_DEMO)).status).toBe(404);
+    servidor.resetHandlers(...handlers("cookie"));
+    expect((await restaurar(ID_DEMO)).status).toBe(401);
   });
 });

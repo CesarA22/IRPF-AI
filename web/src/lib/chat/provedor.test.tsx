@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ID_DEMO } from "../../../mocks/dados.ts";
@@ -9,7 +10,14 @@ import { chaves } from "@/lib/api/conversas";
 import type { Conversa } from "@/lib/api/tipos";
 import { verificando } from "@/test/conversador";
 import { handlers, servidor } from "@/test/servidor";
-import { ProvedorDoChat, useChegada, useConversador, useTurno, useTurnoDaConversa } from "./provedor";
+import {
+  ProvedorDoChat,
+  useChegada,
+  useConversador,
+  useSaidas,
+  useTurno,
+  useTurnoDaConversa,
+} from "./provedor";
 
 const PERGUNTA = "Quais tipos de ativo existem e quais contribuintes os usam?";
 /** Um turno inteiro passa por rede simulada e cache: o segundo do padrão é pouco em máquina carregada. */
@@ -121,6 +129,24 @@ describe("ProvedorDoChat", () => {
     expect(conversador.turno(id)).toBeNull();
   });
 
+  it("ao desmontar, para de perguntar pela conversa excluída que pode ter voltado", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const lida = vi.fn();
+    servidor.use(
+      http.post("*/v1/conversas/:id/restaurar", () => HttpResponse.error()),
+      http.get("*/v1/conversas/:id", () => (lida(), HttpResponse.error())),
+    );
+    const { result, unmount } = montar(useSaidas);
+    const saidas = result.current;
+    await saidas.excluir(ID_DEMO);
+    expect(await saidas.desfazer()).toBe("naoVoltou");
+    saidas.fechar();
+    await vi.waitFor(() => expect(lida).toHaveBeenCalledTimes(2));
+    unmount();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(lida).toHaveBeenCalledTimes(2);
+  });
+
   it("o lugar escolhido no menu chega a quem está ouvindo, e só a quem ainda ouve", () => {
     const { result } = montar(useChegada);
     const [ficou, saiu] = [vi.fn(), vi.fn()];
@@ -135,6 +161,6 @@ describe("ProvedorDoChat", () => {
 
   it("fora do provedor, o erro diz o que falta", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(() => renderHook(() => useConversador())).toThrow("useConversador precisa do ProvedorDoChat");
+    expect(() => renderHook(() => useConversador())).toThrow("Falta o ProvedorDoChat");
   });
 });

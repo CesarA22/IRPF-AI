@@ -10,6 +10,7 @@ import { http, HttpResponse, type RequestHandler } from "msw";
 import type {
   Compartilhado,
   Conversa,
+  ConversaExcluida,
   ConversaResumo,
   EstadoTurno,
   Mensagem,
@@ -74,8 +75,15 @@ interface Opcoes {
 /** O que um usuário criou ou mudou nesta instância. O resto das conversas dele sai de `dados.ts`. */
 interface Conta {
   alteradas: Map<string, Conversa>;
-  excluidas: Set<string>;
+  excluidas: Map<string, Excluida>;
   turnos: Map<string, Turno>;
+}
+
+interface Excluida {
+  /** Quando, em milissegundos. */
+  em: number;
+  /** Põe de volta no ar o link público que ela tinha. */
+  devolverOLink: () => void;
 }
 
 /** O que a API guarda de um turno, pela chave conversa + `turno_id`. */
@@ -146,7 +154,7 @@ export function criarHandlers({
 
   function contaDe(cookies: Record<string, string>): Conta {
     const usuario = usuarioDe(cookies) ?? USUARIO_MOCK;
-    const conta = contas.get(usuario) ?? { alteradas: new Map(), excluidas: new Set(), turnos: new Map() };
+    const conta = contas.get(usuario) ?? { alteradas: new Map(), excluidas: new Map(), turnos: new Map() };
     contas.set(usuario, conta);
     return conta;
   }
@@ -361,20 +369,42 @@ export function criarHandlers({
       return HttpResponse.json(resumoDe(conversa));
     }),
 
-    // Excluir tira a conversa da lista e o link dela do ar. O id não volta a servir para outra.
+    // Excluir tira a conversa da lista e o link dela do ar, e guarda os dois para o desfazer. O id não
+    // volta a servir para outra.
     http.delete("*/v1/conversas/:id", ({ params, request, cookies }) => {
       const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
       if (negado) return negado;
       const conta = contaDe(cookies);
       const conversa = conversaDe(conta, String(params.id));
       if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
-      conta.excluidas.add(conversa.id);
-      if (conversa.compartilhamento) retratos.set(conversa.compartilhamento.token, null);
+      const token = conversa.compartilhamento?.token;
+      const retrato = token === undefined ? null : retratoDoLink(token);
+      if (token !== undefined) retratos.set(token, null);
       const excluidaEm = agora();
-      return HttpResponse.json({
+      conta.excluidas.set(conversa.id, {
+        em: excluidaEm.getTime(),
+        devolverOLink: () => void (token !== undefined && retratos.set(token, retrato)),
+      });
+      const corpo: ConversaExcluida = {
         excluida_em: excluidaEm.toISOString(),
         desfazer_ate: new Date(excluidaEm.getTime() + DESFAZER_MS).toISOString(),
-      });
+      };
+      return HttpResponse.json(corpo);
+    }),
+
+    // Desfazer a exclusão: só dentro do prazo, e só a de uma conversa que está excluída.
+    http.post("*/v1/conversas/:id/restaurar", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const conta = contaDe(cookies);
+      const id = String(params.id);
+      const excluida = conta.excluidas.get(id);
+      if (excluida === undefined || agora().getTime() - excluida.em > DESFAZER_MS) {
+        return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      }
+      conta.excluidas.delete(id);
+      excluida.devolverOLink();
+      return HttpResponse.json(resumoDe(conversaDe(conta, id)!));
     }),
 
     // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.

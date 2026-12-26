@@ -21,12 +21,18 @@ export function BarraSuperior({ titulo, children }: { titulo?: ReactNode; childr
   ) : null;
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 px-2">
-      <BotaoIcone rotulo={rotulo("Abrir menu")} className="relative lg:hidden" onClick={abrirMenu}>
+      <BotaoIcone
+        data-abre-a-lista
+        rotulo={rotulo("Abrir menu")}
+        className="relative lg:hidden"
+        onClick={abrirMenu}
+      >
         <IconeMenu />
         {sinal}
       </BotaoIcone>
       {lateralAberta ? null : (
         <BotaoIcone
+          data-abre-a-lista
           rotulo={rotulo("Abrir barra lateral")}
           className="relative max-lg:hidden"
           onClick={alternarLateral}

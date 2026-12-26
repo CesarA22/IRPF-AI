@@ -12,6 +12,7 @@ import {
   aplicarEdicao,
   aplicarTitulo,
   conferirComALista,
+  devolverConversa,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -788,6 +789,104 @@ describe("aplicarEdicao, com a conversa no meio de uma leitura", () => {
     expect(observador.getCurrentResult().fetchStatus).toBe("idle");
     expect(observador.getCurrentResult().data?.mensagens).toHaveLength(2);
     largar();
+  });
+});
+
+describe("devolverConversa", () => {
+  const doDia = (id: string, dia: number, extras: Partial<ConversaResumo> = {}) =>
+    resumo(id, { atualizada_em: `2026-12-${dia}T10:00:00.000Z`, ...extras });
+
+  it.each([
+    ["entre duas", doDia("x", 19), [["a", "x"], ["b"]]],
+    ["no começo", doDia("x", 21), [["x", "a"], ["b"]]],
+    ["no fim, quando não há mais antigas", doDia("x", 10), [["a"], ["b", "x"]]],
+    ["na mesma data, pelo id", doDia("x", 18), [["a"], ["x", "b"]]],
+    ["na mesma data, depois da de id maior", doDia("0", 18), [["a"], ["b", "0"]]],
+  ])("a conversa que não estava na lista volta ao lugar dela: %s", (_, conversa, esperado) => {
+    const cliente = clienteCom(paginas([doDia("a", 20)], [doDia("b", 18)]), paginas([]));
+    devolverConversa(cliente, conversa);
+    expect(ids(cliente)?.flat()).toEqual(esperado.flat());
+    expect(ids(cliente, true)).toEqual([[]]);
+  });
+
+  it("só entra onde a lista já foi carregada, e a que ainda está nela fica como está", () => {
+    const lista = paginas([doDia("a", 20)], [doDia("b", 18)]);
+    lista.pages[1]!.proximo_cursor = "2";
+    const cliente = clienteCom(lista);
+    devolverConversa(cliente, doDia("x", 10));
+    devolverConversa(cliente, doDia("b", 25));
+    expect(cliente.getQueryData(chaves.lista(false))).toBe(lista);
+  });
+
+  it("a arquivada volta à lista das arquivadas, só com o que a lista guarda", () => {
+    const cliente = clienteCom(paginas([doDia("a", 20)]), paginas([]));
+    const x = doDia("x", 19, { arquivada: true, compartilhada: true });
+    devolverConversa(cliente, { ...x, mensagens: [], compartilhamento: null } as Conversa);
+    expect(ids(cliente)).toEqual([["a"]]);
+    expect(cliente.getQueryData<Listas>(chaves.lista(true))?.pages[0]?.itens).toEqual([x]);
+  });
+
+  it("uma leitura feita enquanto ela não existia não a tira da lista, nem o nome novo dela", async () => {
+    const respostas: ((itens: ConversaResumo[]) => void)[] = [];
+    const cliente = new QueryClient();
+    const lista = new InfiniteQueryObserver<PaginaConversas>(cliente, {
+      queryKey: chaves.lista(false),
+      queryFn: () =>
+        new Promise<PaginaConversas>((resolver) =>
+          respostas.push((itens) => resolver({ itens, proximo_cursor: null })),
+        ),
+      initialPageParam: null,
+      getNextPageParam: () => null,
+    });
+    const vistos: string[] = [];
+    const desenhar = notifyManager.batchCalls(() => {
+      const dados = lista.getCurrentResult().data as Listas | undefined;
+      const visto = dados?.pages[0]?.itens.map((c) => c.titulo).join(", ");
+      if (visto !== undefined && visto !== vistos.at(-1)) vistos.push(visto);
+    });
+    onTestFinished(lista.subscribe(desenhar));
+    const responder = async (...itens: ConversaResumo[]) => {
+      await vi.waitFor(() => expect(respostas).not.toHaveLength(0));
+      respostas.shift()!(itens);
+      await new Promise((seguir) => setTimeout(seguir, 5));
+    };
+    await responder(doDia("a", 20), doDia("x", 19), doDia("b", 18));
+
+    // Excluída, a lista é relida; antes de a leitura chegar, a conversa volta e ganha outro nome.
+    void lista.refetch();
+    devolverConversa(cliente, doDia("x", 19));
+    reler(cliente, "x");
+    aplicarEdicao(cliente, doDia("x", 19, { titulo: "Nome novo", titulo_origem: "manual" }));
+    await responder(doDia("a", 20), doDia("b", 18));
+    expect(vistos).toEqual(["Conversa a, Conversa x, Conversa b", "Conversa a, Nome novo, Conversa b"]);
+    // Depois vale o que a API tem.
+    await responder(doDia("a", 20), doDia("b", 18));
+    expect(vistos.at(-1)).toBe("Conversa a, Conversa b");
+  });
+
+  it("a conversa que uma leitura deu como inexistente volta sem o erro, com o que já tinha", async () => {
+    const cliente = new QueryClient();
+    const conversa: Conversa = {
+      ...doDia("x", 19),
+      mensagens: mensagensDoTurno(respondido("x")),
+      compartilhamento: null,
+    };
+    cliente.setQueryData(chaves.conversa("x"), conversa);
+    await expect(
+      cliente.fetchQuery({
+        queryKey: chaves.conversa("x"),
+        queryFn: () => Promise.reject(new Error("404")),
+        retry: false,
+      }),
+    ).rejects.toThrow("404");
+    expect(cliente.getQueryState(chaves.conversa("x"))?.status).toBe("error");
+
+    devolverConversa(cliente, doDia("x", 19, { titulo: "Nome de outra aba" }));
+    expect(cliente.getQueryState(chaves.conversa("x"))).toMatchObject({ status: "success", error: null });
+    expect(cliente.getQueryData(chaves.conversa("x"))).toEqual({ ...conversa, titulo: "Nome de outra aba" });
+    // Uma conversa que não estava aberta não nasce daqui.
+    devolverConversa(cliente, doDia("y", 19));
+    expect(cliente.getQueryData(chaves.conversa("y"))).toBeUndefined();
   });
 });
 
