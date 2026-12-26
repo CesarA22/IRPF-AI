@@ -42,10 +42,9 @@ import codecs
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from types import MappingProxyType
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -923,33 +922,33 @@ def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     return OMITIDO
 
 
-_SEM_PRONTOS: Mapping[str, str] = MappingProxyType({})
+# A posição do bloco no texto e o que a pessoa lê nele -> o item que o substitui, já conferido.
+Conferencia = Callable[[int, str], str | None]
 
 
 def por_bloco(
     texto: str,
     faixas: Callable[[str], list[Faixa]],
-    prontos: Mapping[str, str] = _SEM_PRONTOS,
+    conferencia: Conferencia = lambda *_: None,
 ) -> str:
     """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
     mascarado e escapado. `faixas` acha as faixas proibidas de um texto plano (número,
     pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
     muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere.
 
-    `prontos`: o bloco cujo texto-fonte INTEIRO é a chave sai como o valor, que quem chama já
-    conferiu (a citação literal de fonte pública, #267)."""
+    `conferencia`: quem chama pode responder por um item da lista (a citação literal de fonte pública,
+    #267), e ele sai como veio dela. Com None, vale a máscara. A máscara troca um item por um
+    bloco só, e por isso a posição dele é a mesma em todas as passadas."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
     for _ in range(LIMITE_DE_VOLTAS):
-        saida = _uma_passada(texto, faixas, prontos)
+        saida = _uma_passada(texto, faixas, conferencia)
         if saida == texto:
             return texto
         texto = saida
     return OMITIDO  # sem estabilizar, a resposta inteira sai oculta
 
 
-def _uma_passada(
-    texto: str, faixas: Callable[[str], list[Faixa]], prontos: Mapping[str, str]
-) -> str:
+def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]], conferencia: Conferencia) -> str:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
@@ -974,10 +973,10 @@ def _uma_passada(
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
     celulas_trocadas: dict[int, dict[int, str]] = {}  # linha da tabela -> posição -> texto
-    for bloco in blocos:
+    for ordem, bloco in enumerate(blocos):
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
-        if (pronto := prontos.get(bloco.fonte.removesuffix("\n"))) is not None:
+        if bloco.fonte.startswith("- ") and (pronto := conferencia(ordem, bloco.visivel)):
             conferidos.append((bloco, pronto))
             continue
         vistas = [bloco.renderizado + bloco.visivel, bloco.fonte, *bloco.atributos]
