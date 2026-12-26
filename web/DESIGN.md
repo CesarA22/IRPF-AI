@@ -233,6 +233,8 @@ não escreva duração solta.
 |                 | barra na margem deles. Se outro ficar debaixo do mouse parado, o clique nele só vale   |
 |                 | depois que o mouse se mover                                                            |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
+|                 | Ele some no primeiro clique. Por 500 ms, o lugar do item escolhido não aceita outro:   |
+|                 | o segundo de um duplo cairia no que está debaixo (`guardarOLugar`)                     |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 |                 | A ação que tira algo da pessoa é a última, em `danger`                                 |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |

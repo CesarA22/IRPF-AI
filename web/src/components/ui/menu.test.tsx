@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Menu } from "./menu";
 
 const botao = () => screen.getByRole("button", { name: "Opções" });
@@ -43,6 +43,86 @@ describe("Menu", () => {
     await waitFor(() => expect(botao()).toHaveFocus());
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(aoEscolher).toHaveBeenCalledOnce();
+  });
+
+  describe("o segundo clique de um duplo, com o menu já fechado", () => {
+    /** O item, na tela, vai de (100, 200) a (252, 232). Debaixo dele há um botão. */
+    const LUGAR = new DOMRect(100, 200, 152, 32);
+    const NO_ITEM = { clientX: 120, clientY: 210 };
+    const deBaixo = () => screen.getByRole("button", { name: "De baixo" });
+
+    async function escolherENoMesmoInstante() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.role === "menuitem" ? LUGAR : new DOMRect();
+      });
+      const aoClicar = vi.fn();
+      const aoApertarFora = vi.fn();
+      montar(() => {});
+      render(<button onClick={aoClicar}>De baixo</button>);
+      document.addEventListener("pointerdown", aoApertarFora);
+      onTestFinished(() => document.removeEventListener("pointerdown", aoApertarFora));
+      const usuario = userEvent.setup({ delay: null });
+      const clicar = (target: Element, coords = NO_ITEM) =>
+        usuario.pointer({ keys: "[MouseLeft]", target, coords });
+      await usuario.click(botao());
+      return { aoClicar, aoApertarFora, clicar, usuario, item: await screen.findByRole("menuitem") };
+    }
+    afterEach(() => {
+      vi.runOnlyPendingTimers();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("não chega ao que estava debaixo do item, nem tira o foco de onde a ação o pôs", async () => {
+      const { aoClicar, aoApertarFora, clicar, item } = await escolherENoMesmoInstante();
+      await clicar(item);
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      screen.getByRole("textbox").focus();
+      aoApertarFora.mockClear();
+      await clicar(deBaixo());
+      expect(aoClicar).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      // Um diálogo que a ação acabou de abrir fecharia com o clique fora dele.
+      expect(aoApertarFora).not.toHaveBeenCalled();
+    });
+
+    it("meio segundo depois, o lugar já não é do item", async () => {
+      const { aoClicar, clicar, item } = await escolherENoMesmoInstante();
+      await clicar(item);
+      await act(() => vi.advanceTimersByTimeAsync(450));
+      await clicar(deBaixo());
+      expect(aoClicar).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      await clicar(deBaixo());
+      expect(aoClicar).toHaveBeenCalledOnce();
+      expect(deBaixo()).toHaveFocus();
+    });
+
+    it.each([
+      ["no canto de cima do item", 100, 200, 0],
+      ["no canto de baixo", 251, 231, 0],
+      ["à esquerda dele", 99, 210, 1],
+      ["à direita", 252, 210, 1],
+      ["acima", 120, 199, 1],
+      ["abaixo", 120, 232, 1],
+    ])("%s", async (_, clientX, clientY, vezes) => {
+      const { aoClicar, clicar, item } = await escolherENoMesmoInstante();
+      await clicar(item);
+      await clicar(deBaixo(), { clientX, clientY });
+      expect(aoClicar).toHaveBeenCalledTimes(vezes);
+    });
+
+    it("escolhido pelo teclado, o clique ali vale na hora", async () => {
+      const { aoClicar, clicar, item, usuario } = await escolherENoMesmoInstante();
+      item.focus();
+      await usuario.keyboard("{Enter}");
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      await clicar(deBaixo());
+      expect(aoClicar).toHaveBeenCalledOnce();
+    });
   });
 
   describe("cada tecla vale para a seguinte, sem tempo nenhum entre elas", () => {

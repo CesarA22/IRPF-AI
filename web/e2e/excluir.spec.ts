@@ -1,14 +1,19 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
 import type { ConversaExcluida, PaginaConversas } from "../src/lib/api/tipos.ts";
+import { TOQUE_DUPLO_MS } from "../src/lib/toque-duplo.ts";
 import {
   abreSemSessao,
   abrirConversa,
+  abrirMenuSobre,
+  baterEm,
+  caixaDe,
   criarLink,
   emCameraLenta,
   entrar,
   porOndePassa,
   quemDiz,
+  segurarEsperas,
   segurarRespostas,
   semPrazoNosAvisos,
   violacoes,
@@ -913,6 +918,30 @@ test.describe("no celular", () => {
       await page.getByRole("button", { name: "Abrir menu" }).tap();
       await expect(desfazerDa(page, TERCEIRA)).toBeInViewport({ ratio: 1 });
     });
+  });
+
+  test("a confirmação abre debaixo do dedo: o segundo toque de um duplo não a responde", async ({ page }) => {
+    const passarAPausa = await segurarEsperas(page, TOQUE_DUPLO_MS);
+    await entrar(page);
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    const naLista = "Itens sem documento em CT-004";
+    // Onde fica o botão que confirma.
+    await page.getByRole("button", { name: `Opções de ${naLista}` }).tap();
+    await page.getByRole("menuitem", { name: "Excluir" }).tap();
+    const alvo = await caixaDe(confirmar(page));
+    await passarAPausa();
+    await voltar(page).tap();
+    await expect(dialogo(page)).toBeHidden();
+
+    const ponto = await abrirMenuSobre(page, naLista, "Excluir", alvo);
+    await baterEm(page, ponto, { comODedo: true });
+    await expect(voltar(page)).toBeFocused();
+    await baterEm(page, ponto, { comODedo: true });
+    await expect(confirmar(page)).toHaveText("Excluir conversa");
+    await expect(voltar(page)).toBeFocused();
+    await passarAPausa();
+    await baterEm(page, ponto, { comODedo: true });
+    await expect(aviso(page, naLista)).toBeVisible();
   });
 
   test("a confirmação abre sobre o menu, e o menu reaberto ainda oferece o desfazer", async ({ page }) => {

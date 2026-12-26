@@ -3,6 +3,7 @@
 import { DropdownMenu } from "radix-ui";
 import { useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { cx } from "@/lib/cx";
+import { guardarOLugar } from "@/lib/toque-duplo";
 
 export interface AcaoDoMenu {
   rotulo: string;
@@ -91,6 +92,10 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
           {acoes.map((acao) => (
             <DropdownMenu.Item
               key={acao.rotulo}
+              // O teclado também gera um clique, sem contagem (`detail` 0), e não há segundo clique dele.
+              onClick={({ currentTarget, detail }) => {
+                if (detail > 0) guardarOLugar(currentTarget);
+              }}
               onSelect={() => {
                 escolhida.current = acao;
               }}

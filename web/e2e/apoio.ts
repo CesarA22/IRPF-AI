@@ -60,16 +60,39 @@ export async function emCameraLenta(page: Page) {
 }
 
 /**
+ * As esperas de `ms` só terminam quando a função devolvida é chamada. Entre dois passos do teste, a máquina
+ * ocupada gasta mais que qualquer uma delas. Tem de vir antes de `entrar`.
+ */
+export async function segurarEsperas(page: Page, ms: number): Promise<() => Promise<void>> {
+  await page.addInitScript((presa) => {
+    const { setTimeout: esperar, clearTimeout: cancelar } = globalThis;
+    const presas = new Map<unknown, () => void>();
+    const segurar = (fazer: () => void, quanto?: number, ...partes: unknown[]) => {
+      if (quanto !== presa) return esperar(fazer, quanto, ...partes);
+      const id = esperar(() => undefined);
+      presas.set(id, fazer);
+      return id;
+    };
+    globalThis.setTimeout = segurar as typeof setTimeout;
+    globalThis.clearTimeout = (id) => {
+      presas.delete(id);
+      cancelar(id);
+    };
+    globalThis.addEventListener(`terminar-${presa}`, () => {
+      const agora = [...presas.values()];
+      presas.clear();
+      for (const fazer of agora) fazer();
+    });
+  }, ms);
+  return () => page.evaluate((presa) => void globalThis.dispatchEvent(new Event(`terminar-${presa}`)), ms);
+}
+
+/**
  * Os avisos com o desfazer não somem sozinhos nesta página: a espera de 5 s deles não termina. É para os
- * testes de lugar e de alcance, que não dependem dela. Tem de vir antes de `entrar`.
+ * testes de lugar e de alcance, que não dependem dela.
  */
 export async function semPrazoNosAvisos(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const esperar = globalThis.setTimeout;
-    const semOsCinco = (fazer: TimerHandler, ms?: number, ...partes: unknown[]) =>
-      ms === 5_000 ? 0 : esperar(fazer, ms, ...partes);
-    globalThis.setTimeout = semOsCinco as typeof setTimeout;
-  });
+  await segurarEsperas(page, 5_000);
 }
 
 /**
@@ -88,6 +111,58 @@ export async function porOndePassa(alvo: Locator): Promise<() => Promise<string[
     return lugares;
   });
   return () => vistos.evaluate((lugares) => [...lugares]);
+}
+
+type Caixa = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
+type Ponto = Pick<Caixa, "x" | "y">;
+
+/** Onde o elemento está, com ele já parado. */
+export async function caixaDe(alvo: Locator): Promise<Caixa> {
+  await alvo.hover({ trial: true });
+  return (await alvo.boundingBox())!;
+}
+
+/**
+ * Abre o menu da conversa com a ação dela em cima do alvo, rolando a lista o que faltar, e devolve um ponto
+ * que é dos dois.
+ */
+export async function abrirMenuSobre(
+  page: Page,
+  conversa: string,
+  acao: string,
+  alvo: Caixa,
+): Promise<Ponto> {
+  const opcoes = page.getByRole("button", { name: `Opções de ${conversa}` });
+  const item = page.getByRole("menuitem", { name: acao, exact: true });
+  const meio = ({ y, height }: Caixa) => y + height / 2;
+  await opcoes.click();
+  const falta = meio(await caixaDe(item)) - meio(alvo);
+  await page.keyboard.press("Escape");
+  await opcoes.evaluate((no, quanto) => {
+    let rola = no.parentElement!;
+    while (getComputedStyle(rola).overflowY !== "auto") rola = rola.parentElement!;
+    rola.scrollTop += quanto;
+  }, falta);
+  await opcoes.click();
+  const caixa = await caixaDe(item);
+  expect(Math.abs(meio(caixa) - meio(alvo))).toBeLessThan(alvo.height / 4);
+  const [de, ate] = [Math.max(caixa.x, alvo.x), Math.min(caixa.x + caixa.width, alvo.x + alvo.width)];
+  expect(ate - de).toBeGreaterThan(8);
+  return { x: (de + ate) / 2, y: meio(alvo) };
+}
+
+/**
+ * Clica neste ponto, esteja o que estiver nele, e espera a página receber o clique: o do toque chega depois
+ * de o dedo sair.
+ */
+export async function baterEm(page: Page, { x, y }: Ponto, { comODedo = false } = {}): Promise<void> {
+  const clique = await page.evaluateHandle(() => {
+    const espera = Promise.withResolvers<void>();
+    window.addEventListener("click", () => espera.resolve(), { capture: true, once: true });
+    return espera;
+  });
+  await (comODedo ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  await clique.evaluate(({ promise }) => promise);
 }
 
 /**
