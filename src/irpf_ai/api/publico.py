@@ -24,6 +24,7 @@ snapshot (`PessoaFisica:pessoa-1`), agrupados pelo id. As outras refs não mudam
 """
 
 import bisect
+import itertools
 import re
 import unicodedata
 from collections.abc import Callable, Iterable
@@ -635,9 +636,10 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
         return all(c.isspace() or c in _DELIMITADORES_DE_NOME for c in texto[a:b])
 
     def trecho_de_nome(j: int) -> tuple[int, int] | None:
-        """O trecho do vizinho `j` se ele é nome: a palavra que sai ou o [nome] gravado."""
+        """O trecho do vizinho `j` se ele é nome: a palavra que sai, o [nome] gravado ou outra
+        parte curta do nome ("Li Sá": uma inicia a máscara da outra)."""
         m = palavras[j][0]
-        if sai[j]:
+        if sai[j] or (not intocada[j] and normais[j] in ecos.curtas):
             return m.start(), m.end()
         k = bisect.bisect_right(inicios, m.start()) - 1
         if k >= 0 and m.end() <= marcadores[k][1]:
@@ -670,9 +672,16 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     while mudou:
         mudou = False
         for k in range(total):
-            if sai[k] or intocada[k] or normais[k] not in ecos.curtas:
+            if sai[k] or intocada[k]:
                 continue
-            if ligada_a_nome(k) or depois_de_pista(k):
+            # O composto pelo hífen ("li-sá") é conferido pelas partes e sai inteiro.
+            partes = normais[k].split("-")
+            if normais[k] not in ecos.curtas and not any(p in ecos.curtas for p in partes):
+                continue
+            curtas_juntas = any(
+                a in ecos.curtas and b in ecos.curtas for a, b in itertools.pairwise(partes)
+            )
+            if curtas_juntas or ligada_a_nome(k) or depois_de_pista(k):
                 sai[k] = mudou = True
 
     trechos: list[tuple[int, int]] = []

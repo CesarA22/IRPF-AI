@@ -325,3 +325,32 @@ def test_expressoes_exatas_sobrepostas_cobrem_a_uniao(pergunta: str, resposta: s
     """ "Manual da Receita" e "Receita Federal" se cruzam: cada início conta (a união), e
     nenhuma palavra do vocabulário vira eco."""
     assert _todos_os_campos(pergunta, resposta) == [resposta] * 5
+
+
+# ------------ rodada 2 do Lince no PR #245: duas partes curtas lado a lado
+
+NOMES_CURTOS = [("Li", "Sá"), ("Wu", "Li"), ("Lu", "Sá")]
+SEPARADORES_CURTOS = [" ", "-", "\u2010", "\u2011", "\u2013", "\u2014", " \u2014 ", "`", " de "]
+
+
+@pytest.mark.parametrize("separador", SEPARADORES_CURTOS)
+@pytest.mark.parametrize("ordem", ["direta", "inversa"])
+@pytest.mark.parametrize("nome", NOMES_CURTOS)
+def test_duas_partes_curtas_lado_a_lado_saem(
+    nome: tuple[str, str], ordem: str, separador: str
+) -> None:
+    """Uma curta inicia a máscara da outra (também no composto pelo hífen, que sai inteiro),
+    nos dois retratos, no título relido e na citação, em minúsculas e com maiúscula inicial."""
+    primeira, segunda = nome if ordem == "direta" else nome[::-1]
+    pergunta = f"Quais informes do titular {nome[0]} {nome[1]} faltam?"
+    partes = {_normal(p) for p in nome}
+    for grafia in (str.lower, str.title):
+        resposta = f"Não encontrei “{grafia(primeira)}{separador}{grafia(segunda)}” nos dossiês."
+        for campo in _todos_os_campos(pergunta, resposta):
+            sobra = {_normal(p) for p in _PALAVRA.findall(_canonico(campo))} & partes
+            assert not sobra, (resposta, campo)
+
+
+@pytest.mark.parametrize("resposta", ["Não sei se sá é o termo.", "Não sei se li o termo."])
+def test_curta_sozinha_continua_em_claro(resposta: str) -> None:
+    assert _todos_os_campos("Quais informes do titular Li Sá faltam?", resposta) == [resposta] * 5
