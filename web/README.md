@@ -191,7 +191,8 @@ e2e/                   Playwright: fluxos e capturas
 
     O nome da conversa tem uma barreira a mais (`tituloLegivel`): a API o guarda sem CPF, e, se um chegar em
     claro, ele também aparece como `[CPF]`, na lista, no cabeçalho, na confirmação, no aviso e no que o
-    leitor de tela ouve. Só o CPF muda: "1º" e "m²" ficam como vieram.
+    leitor de tela ouve. A busca lê o nome como a API lê: normalizado inteiro, em que a letra e o acento
+    solto viram um caractere só, e com os mesmos separadores. Só o CPF muda: "1º" e "m²" ficam como vieram.
 
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
@@ -325,7 +326,12 @@ e2e/                   Playwright: fluxos e capturas
       lugar de quem sai fica vazio, e quem entra depois o ocupa; com a pessoa ali, quem entra vai para
       cima. A altura do aviso também é a mesma em todas as fases dele.
     - **Os avisos juntos ocupam no máximo metade do espaço que dividem com a lista**, e daí em diante rolam,
-      até o que acabou de entrar. Na tela mais baixa cabe sempre um inteiro.
+      até o que acabou de entrar. Na tela mais baixa cabe sempre um inteiro. Sem a pessoa ali e sem nenhum
+      inteiro à vista, a pilha rola até o mais perto.
+    - **O clique vale no aviso em que a pessoa deixou o mouse** (`useMira`, em `mira.ts`). Ao excluir pelo
+      teclado, o foco vai para o aviso novo e a pilha rola até ele: outro aviso pode ficar debaixo do mouse
+      parado, e o clique ali não faz nada até o mouse se mover. O teclado e o toque valem sempre, e a roda
+      escolhe o que ela traz.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a

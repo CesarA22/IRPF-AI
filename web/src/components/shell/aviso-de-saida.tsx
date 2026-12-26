@@ -10,9 +10,12 @@ import { useAvisosDeSaida, useSaidas } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
 import { useAnunciar } from "./anuncios";
 import { focarNaLista } from "./linhas";
+import { useMira } from "./mira";
 
 /** Quanto o aviso fica na tela sem ninguém nele. */
 const NA_TELA_MS = 5_000;
+/** Mais que o intervalo entre os dois toques de um toque duplo. */
+const TOQUE_DUPLO_MS = 500;
 
 /** Cada um cabe em uma linha, até na gaveta da tela de 320 px: o aviso não muda de altura com a fase. */
 const TEXTO: Record<DaSaida["fase"], string> = {
@@ -69,6 +72,16 @@ function lugaresDe(
   return lugares;
 }
 
+/** Rola o mínimo para um destes avisos aparecer inteiro: o mais perto. */
+function mostrarUm(pilha: HTMLElement, avisos: Iterable<HTMLElement>): void {
+  const distancias = Array.from(avisos, (aviso) => {
+    const { offsetTop, offsetHeight } = aviso.parentElement!;
+    const acima = offsetTop - pilha.scrollTop;
+    return acima < 0 ? acima : Math.max(acima + offsetHeight - pilha.clientHeight, 0);
+  });
+  pilha.scrollTop += distancias.sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? 0;
+}
+
 /**
  * As conversas que acabaram de sair, no pé da lista, cada uma com o desfazer dela. Somem sozinhas, a não ser
  * com a pessoa em alguma. Ocupam no máximo metade do espaço que dividem com a lista, e daí em diante rolam.
@@ -82,6 +95,21 @@ export function AvisosDeSaida() {
   if (pilha.avisos !== avisos || pilha.comPessoa !== comPessoa)
     setPilha({ avisos, comPessoa, lugares: lugaresDe(avisos, pilha.lugares, comPessoa) });
 
+  const elemento = useRef<HTMLDivElement>(null);
+  const foraDaMira = useMira(elemento);
+
+  // Pode ter sobrado à vista só o lugar de quem saiu. A pausa é para o segundo toque nele não cair em outro.
+  useEffect(() => {
+    if (pilha.comPessoa) return;
+    const mostrar = () => mostrarUm(elemento.current!, elemento.current!.querySelectorAll("[data-aviso]"));
+    const espera = setTimeout(mostrar, TOQUE_DUPLO_MS);
+    window.addEventListener("resize", mostrar);
+    return () => {
+      clearTimeout(espera);
+      window.removeEventListener("resize", mostrar);
+    };
+  }, [pilha]);
+
   // A barra pode sair da tela com quem está em um aviso: a janela mudou de largura.
   const aoDesmontar = useEffectEvent(() => {
     if (comFoco) focarNaLista(null);
@@ -90,7 +118,11 @@ export function AvisosDeSaida() {
 
   return (
     <div
-      className="relative max-h-[max(50%,--spacing(20))] shrink-0 overflow-y-auto overscroll-contain"
+      ref={elemento}
+      className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto overscroll-contain"
+      onClickCapture={(evento) => {
+        if (foraDaMira(evento)) evento.stopPropagation();
+      }}
       // `onPointerEnter` perde a entrada quando o que cobria a pilha, como o diálogo, sai da página.
       onPointerOver={() => setComPonteiro(true)}
       onPointerLeave={() => setComPonteiro(false)}
@@ -106,8 +138,9 @@ export function AvisosDeSaida() {
     >
       <AnimatePresence>
         {pilha.lugares.map(({ aviso, vazio }, n, { length }) => (
-          // Contado de baixo: quem entra em cima não muda o lugar dos outros.
-          <div key={length - n} className="px-2 pt-px pb-1.75">
+          // Contado de baixo: quem entra em cima não muda o lugar dos outros. A largura é a da barra lateral:
+          // a de rolagem ocupa a margem, e nenhum botão anda para o lado quando ela aparece.
+          <div key={length - n} className="w-[100cqw] px-2.5 pt-px pb-1.75">
             <Aviso
               key={aviso.conversaId}
               aviso={aviso}
@@ -153,8 +186,8 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
 
   // A pilha que já rola vai até o que acabou de entrar.
   const aoEntrar = useEffectEvent(() => {
-    const lugar = elemento.current!.parentElement!;
-    if (naTela && maisNovo) lugar.parentElement!.scrollTop = lugar.offsetTop;
+    const pilha = elemento.current!.parentElement!.parentElement!;
+    if (naTela && maisNovo) mostrarUm(pilha, [elemento.current!]);
   });
   useLayoutEffect(() => aoEntrar(), [naTela]);
 

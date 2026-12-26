@@ -229,7 +229,9 @@ não escreva duração solta.
 |                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
 |                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |
 |                 | está na tela: o texto cabe em uma linha, e o lugar de quem sai fica vazio até outro    |
-|                 | entrar. Juntos, ocupam até metade do espaço da lista; daí em diante, rolam             |
+|                 | entrar. Juntos, ocupam até metade do espaço da lista; daí em diante, rolam, com a      |
+|                 | barra na margem deles. Se outro ficar debaixo do mouse parado, o clique nele só vale   |
+|                 | depois que o mouse se mover                                                            |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 |                 | A ação que tira algo da pessoa é a última, em `danger`                                 |

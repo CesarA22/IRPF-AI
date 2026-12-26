@@ -147,10 +147,66 @@ describe("trocarSoOsCpfs", () => {
     expect(iguais.map(trocar)).toEqual(iguais);
   });
 
+  it("o acento solto muda a fronteira do hash, e o resto sai como veio", () => {
+    const letras = "a".repeat(21);
+    expect(trocar(`Dossiê 1º ${SO_DIGITOS}${letras}\u0301, m²`)).toBe(`Dossiê 1º #${letras}\u0301, m²`);
+    expect(trocar(`Dossie\u0302 1º ${SO_DIGITOS}${letras}, m²`)).toBe(
+      `Dossie\u0302 1º ${SO_DIGITOS}${letras}, m²`,
+    );
+    expect(trocar(`${CPF}\u0301, 1º`)).toBe("#\u0301, 1º");
+    expect(trocar(`1º\n${CPF}\nm²`)).toBe("1º\n#\nm²");
+  });
+
+  it("sem o caminho de volta, perde o formato do resto, e só com um CPF no texto", () => {
+    // As duas partes da sílaba coreana se juntam em uma, e nenhuma delas é marca da outra.
+    expect(trocar(`\u1100\u1161 ${CPF}, 1º`)).toBe("\uac00 #, 1o");
+    expect(trocar("\u1100\u1161, 1º")).toBe("\u1100\u1161, 1º");
+  });
+
   it("entrega ao substituto os onze dígitos, em ASCII", () => {
     const vistos: string[] = [];
     trocarSoOsCpfs(`${naEscrita(CPF, 0xff10)} e ${OUTRO_CPF}`, (digitos) => (vistos.push(digitos), ""));
     expect(vistos).toEqual([SO_DIGITOS, "11144477735"]);
+  });
+});
+
+describe.each([
+  ["trocarCpfs", trocarCpfs],
+  ["trocarSoOsCpfs", trocarSoOsCpfs],
+])("%s acha os mesmos CPFs que a API", (_, trocarCom) => {
+  const trocar = (texto: string) => trocarCom(texto, () => "#");
+  /** Com os onze dígitos no começo, são 32 caracteres: um hash, se não houver outra letra encostada. */
+  const HASH = SO_DIGITOS + "a".repeat(21);
+
+  it("entre os grupos, aceita os caracteres que ela aceita, e só mais o U+FEFF", () => {
+    // Tirados dela: os espaços do Python, e o ponto, a barra e o hífen, em qualquer largura.
+    const daApi = [
+      ...[0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x2d, 0x2e, 0x2f, 0x85, 0xa0],
+      ...[0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009],
+      ...[0x200a, 0x2024, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfe52, 0xfe63, 0xff0d, 0xff0e, 0xff0f],
+    ];
+    const aceitos = Array.from({ length: 0x10000 }, (_, codigo) => codigo).filter((codigo) => {
+      const separador = String.fromCharCode(codigo);
+      return trocar(`529${separador}982${separador}247${separador}25`) === "#";
+    });
+    expect(aceitos).toEqual([...daApi, 0xfeff].sort((a, b) => a - b));
+  });
+
+  it.each([
+    ["o acento solto", `${HASH}\u0301`],
+    ["o acento junto", `${HASH}\u0301`.normalize("NFC")],
+    ["o acento solto na maiúscula", `${HASH.toUpperCase()}\u0301`],
+    ["i sem ponto antes", `\u0131${HASH}`],
+    ["i sem ponto depois", `${HASH}\u0131`],
+    ["I com ponto antes", `\u0130${HASH}`],
+    ["I com ponto depois", `${HASH}\u0130`],
+  ])("não toma por hash o hexadecimal com outra letra encostada: %s", (_, texto) => {
+    expect(trocar(texto).normalize("NFC")).toBe(texto.normalize("NFC").replace(SO_DIGITOS, "#"));
+  });
+
+  it("não mexe no hash, mesmo com uma marca que não forma letra", () => {
+    const iguais = [HASH, `-${HASH}-`, `\u0301${HASH}`, `${HASH}\u0327`, `${HASH}\u20e3`];
+    expect(iguais.map(trocar)).toEqual(iguais);
   });
 });
 
