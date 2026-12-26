@@ -10,7 +10,8 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
   ano-calendário dele (o da data do pagamento; sem ela, o do próprio fato). O fato entra pelos
   documentos de onde saiu de um tipo que a V14 CONFRONTA (não rejeitado: o status vai em
   ``status_grafo1``); o que só tem documento de tipo rejeitado ou fora do CONFRONTA não entra na
-  soma nem é citado. Sem documento, entra pela declaração.
+  soma nem é citado. Sem documento, entra pela declaração. A ata ligada ao fato é citada, mas não
+  o sustenta no lugar de outro documento: ela não diz o pagamento nem a retenção dele.
 - **Soma, em código (``Decimal``):** por CNPJ de quem pagou (``regras.lucros``), beneficiário (o
   ``id_pseudonimo`` do ``BENEFICIARIO``, que precisa ser titular ou dependente do dossiê:
   conferido, nunca por nome) e mês (``AAAA-MM`` de ``data_pagamento``, ou ``periodo``).
@@ -20,9 +21,10 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
   só diz o mês é o pagamento datado do mesmo valor. Vale a maior retenção lida, e o achado cita
   todos. Outro dia ou outro valor é outro pagamento, e duas linhas do mesmo documento também. Sem
   o mês nada se junta: é o total do ano (abaixo).
-- **Origem da retenção:** o valor comparado aponta para a leitura de onde ela saiu. Se só um
-  documento de tipo ainda proposto a mostra, o achado depende dele e sai sinalizado; a repetição
-  num proposto do que outra leitura já diz não muda o achado.
+- **O que sustenta o achado:** ele só é aprovado se continua igual sem os documentos de tipo
+  ainda proposto. Se só um deles mostra o pagamento ou a retenção, o achado sai sinalizado; se ele
+  só repete o que outra leitura já diz, não muda nada. O valor comparado aponta para a leitura de
+  onde a retenção saiu.
 - **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
   (``regras.lucros``); a de outra empresa não vale, e a que não dá para conferir de quem é deixa
   o pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
@@ -117,12 +119,13 @@ class _Leitura:
     fato: str
     imposto: Decimal
     documentos: tuple[tuple[str, str], ...]  # (hash, tipo), só de tipo do CONFRONTA; ou nenhum
-    proposta: bool  # só tem documento de tipo ainda proposto
+    fontes: tuple[tuple[str, str], ...]  # os que a sustentam: nunca a ata; ou nenhum
+    proposta: bool  # as fontes são todas de tipo ainda proposto
 
     @property
     def origem(self) -> frozenset[str]:
-        """Os hashes dos documentos, ou a declaração."""
-        return frozenset(h for h, _ in self.documentos) or frozenset({DECLARACAO})
+        """Os documentos que a sustentam, ou a declaração."""
+        return frozenset(h for h, _ in self.fontes) or frozenset({DECLARACAO})
 
 
 @dataclass(frozen=True)
@@ -189,15 +192,19 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
         quando = _quando(f)
         if ano_do_fato(quando, f["ano"]) not in (None, str(ano)):
             continue  # de outro ano-calendário: fora da V14 (o período é da V11)
-        documentos = tuple((x["hash"], x["tipo"]) for x in f["documentos"] if x["tipo"] in tipos)
-        if f["documentos"] and not documentos:
+        lidos = [x for x in f["documentos"] if x["tipo"] != ATA] or f["documentos"]
+        if lidos and not any(x["tipo"] in tipos for x in lidos):
             continue  # só documento de tipo rejeitado ou fora do CONFRONTA: não entra
+        documentos = tuple((x["hash"], x["tipo"]) for x in f["documentos"] if x["tipo"] in tipos)
+        fontes = tuple((h, t) for h, t in documentos if t != ATA)
+        aprovadas = tuple((h, t) for h, t in fontes if _aprovado(tipos[t]))
         cnpj, beneficiario = um_so(f["cnpjs"]), um_so(f["beneficiarios"])
         leitura = _Leitura(
             fato=f["id"],
             imposto=_decimal(f["imposto"]) or Decimal(0),
             documentos=documentos,
-            proposta=bool(documentos) and not any(_aprovado(tipos[t]) for _, t in documentos),
+            fontes=aprovadas or fontes,
+            proposta=bool(fontes) and not aprovadas,
         )
         saida.append(
             _Pagamento(
@@ -212,17 +219,19 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
 
 
 def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
-    """Um só para cada pagamento, com a maior retenção lida. Primeiro os que trazem o dia; depois,
-    o que só diz o mês se junta a um deles. Duas linhas da mesma leitura nunca se juntam."""
+    """Um só para cada pagamento, com a maior retenção lida. As leituras que dependem de tipo
+    proposto vêm no fim: só se juntam aos pagamentos das outras, que não mudam por causa delas, ou
+    acrescentam um. Entre as demais, primeiro as que trazem o dia, e depois as que só dizem o mês."""
     unicos: dict[Any, list[list[_Pagamento]]] = defaultdict(list)
-    # entre pagamentos iguais, o de maior retenção primeiro: as retenções se casam entre as leituras
-    for p in sorted(
-        pagamentos, key=lambda p: (-len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
-    ):
+
+    def ordem(p: _Pagamento) -> tuple[Any, ...]:
+        # entre iguais, a maior retenção primeiro: as retenções se casam entre as leituras
+        return (p.leituras[0].proposta, -len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
+
+    for p in sorted(pagamentos, key=ordem):
         iguais = unicos[(p.chave, p.valor) if p.chave and p.quando else p.ids]
         for vias in iguais:
-            mesma_data = (vias[0].quando or "").startswith(p.quando or "")
-            if mesma_data and not any(p.leituras[0].origem & v.leituras[0].origem for v in vias):
+            if all(_repete(p, v) for v in vias):
                 vias.append(p)
                 break
         else:
@@ -230,11 +239,20 @@ def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
     return [_juntar(vias) for iguais in unicos.values() for vias in iguais]
 
 
+def _repete(p: _Pagamento, v: _Pagamento) -> bool:
+    """A mesma data, que uma delas pode só dizer até o mês, em leituras diferentes: duas linhas do
+    mesmo documento, ou da declaração, são dois pagamentos."""
+    a, b = p.quando or "", v.quando or ""
+    outra = v.leituras[0]
+    mesma_leitura = p.leituras[0].origem & {*outra.origem, *(h for h, _ in outra.documentos)}
+    return not mesma_leitura and (a.startswith(b) or b.startswith(a))
+
+
 def _juntar(vias: Sequence[_Pagamento]) -> _Pagamento:
     """As leituras do pagamento, a da maior retenção primeiro. No empate, a que não depende de
     tipo proposto e, entre essas, a que tem documento."""
     leituras = [x for p in vias for x in p.leituras]
-    leituras.sort(key=lambda x: (-x.imposto, x.proposta, not x.documentos))
+    leituras.sort(key=lambda x: (-x.imposto, x.proposta, not x.fontes))
     return replace(vias[0], leituras=tuple(leituras))
 
 
@@ -246,6 +264,13 @@ def _status(tipos: Mapping[str, Sequence[str]], usados: set[str]) -> tuple[Statu
     """Do CONFRONTA e do TipoDocumento citados: aprovado só se os dois o são."""
     vistos: set[StatusGrafo1] = {"aprovado" if _aprovado(tipos[t]) else "proposto" for t in usados}
     return tuple(sorted(vistos))
+
+
+def _tipos_de(leituras: Sequence[_Leitura]) -> set[str]:
+    """Os tipos que sustentam o que as leituras dizem. Se uma delas dispensa os propostos, a
+    repetição num deles não enfraquece o achado."""
+    sustentam = [x for x in leituras if not x.proposta] or leituras
+    return {t for x in sustentam for _, t in x.fontes}
 
 
 @dataclass
@@ -261,18 +286,10 @@ class _Contexto:
         """Ata da empresa, ou a retenção própria de 10%: em dia, qualquer que seja o mês."""
         return self.com_ata(p) or p.retencao_propria
 
-    def tipos_de(self, leituras: Sequence[_Leitura]) -> set[str]:
-        """Os tipos que sustentam o que as leituras dizem. Se uma delas dispensa os propostos, a
-        repetição num deles não enfraquece o achado."""
-        todos = {t for x in leituras for _, t in x.documentos}
-        if all(x.proposta for x in leituras):
-            return todos
-        return {t for t in todos if _aprovado(self.tipos[t])}
-
     def citacoes(self, *afirmacoes: Sequence[_Leitura]) -> tuple[set[str], tuple[str, ...]]:
         """Os tipos que sustentam cada afirmação do achado (um pagamento, uma retenção), pelas
         leituras dela, e a ata (do CONFRONTA, não rejeitados)."""
-        usados = {t for leituras in afirmacoes for t in self.tipos_de(leituras)} | (
+        usados = {t for leituras in afirmacoes for t in _tipos_de(leituras)} | (
             {ATA} if ATA in self.tipos else set()
         )
         return usados, tuple(f"TipoDocumento:{t}" for t in sorted(usados))
@@ -351,7 +368,7 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
                 )
             )
             continue
-        fonte = next((h for h, t in retencao.documentos if t != ATA), None)
+        fonte = next((h for h, _ in retencao.fontes), None)
         achados.append(
             Achado(
                 situacao="divergente",

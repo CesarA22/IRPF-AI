@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from decimal import Decimal
 from itertools import permutations
 from random import Random
@@ -253,6 +253,11 @@ async def test_documento_de_tipo_rejeitado_nao_entra_na_soma_nem_e_citado() -> N
     # documento de tipo fora do CONFRONTA da V14 (informe financeiro): também não entra
     fora = _lucro("l", "720000.00", documentos=[(3, "TD-INFORME-FINANCEIRO")])
     assert await _v14([fora]) == []
+    # nem com uma ata ligada a ele, que não diz o pagamento (#261)
+    com_ata = _lucro("l", "720000.00", documentos=[(1, INFORME), (2, ATA)])
+    assert await _v14([com_ata], tipos=so_ata, atas=[_ata(2, OMEGA)]) == []
+    da_ata = _lucro("l", "720000.00", documentos=[(2, ATA)])  # e o que só tem a ata, rejeitada
+    assert await _v14([da_ata], tipos=TIPOS[:1]) == []
 
 
 # ------------------------------------------- o mesmo pagamento em mais de um documento (#221)
@@ -323,6 +328,9 @@ async def test_o_documento_que_so_diz_o_mes_e_o_pagamento_datado_dele() -> None:
     assert len(await _v14([a, _so_o_mes(b, "2026-05")])) == 2
     c, d = _vias("30000.00", 1, 1)
     assert [x.situacao for x in await _v14([c, _so_o_mes(d)])] == ["pendente", "pendente"]
+    # também com o outro documento entre elas
+    (meio,) = map(_so_o_mes, _vias("30000.00", 2))
+    assert len(await _v14([c, meio, {**_so_o_mes(d), "id": "D/fato/via3"}])) == 2
 
 
 async def test_o_mes_so_passa_do_limite_se_os_pagamentos_verdadeiros_passam() -> None:
@@ -477,13 +485,115 @@ async def test_so_a_retencao_que_depende_de_um_proposto_enfraquece_o_achado(
             assert a.alvo == f"FatoFiscal:D/fato/{chave}"
             fonte = f"Documento:{_h(1)}" if documentos else a.alvo
             assert [x.ref_documento for x in a.valores] == ([fonte] if retencao else [])
-    # um fato lido também de um documento aprovado se sustenta nele
-    dos_dois = _lucro("m", "60000.00", imposto="2000.00",
-                      documentos=[(1, INFORME), (2, "TD-PROPOSTO")])  # fmt: skip
-    (b,) = await _v14([dos_dois], tipos=tipos)
-    assert (b.situacao, b.status_grafo1) == ("divergente", ("aprovado",))
+    # um fato lido também de um documento aprovado se sustenta nele, em qualquer ordem
+    for proposto, aprovado in ((2, 1), (1, 2)):
+        dos_dois = _lucro("m", "60000.00", imposto="2000.00",
+                          documentos=sorted([(aprovado, INFORME), (proposto, "TD-PROPOSTO")]))  # fmt: skip
+        (b,) = await _v14([dos_dois], tipos=tipos)
+        assert (b.situacao, b.status_grafo1) == ("divergente", ("aprovado",))
+        assert b.valores[0].ref_documento == f"Documento:{_h(aprovado)}"
     # sozinho, o proposto sustenta o pagamento dele e a soma do mês
     so_proposto = _lucro("m", "30000.00", documentos=[(2, "TD-PROPOSTO")])
     achados = await _v14([_lucro("a", "30000.00", "2026-04-28", documentos=documentos), so_proposto],
                          tipos=tipos)  # fmt: skip
     assert [x.status_grafo1 for x in achados] == [("aprovado", "proposto")] * 2
+    # e duas linhas dele são dois pagamentos, mesmo que um também esteja no informe
+    achados = await _v14([{**dos_dois, "id": "D/fato/a", "valor": "30000.00", "imposto": None},
+                          {**so_proposto, "documentos": dos_dois["documentos"][:1]}],
+                         tipos=tipos)  # fmt: skip
+    assert [x.status_grafo1 for x in achados] == [("aprovado", "proposto")] * 2
+    # se ele traz o dia do que o informe só diz o mês, é o mesmo pagamento
+    assert await _v14([_so_o_mes(_lucro("i", "30000.00")), so_proposto], tipos=tipos) == []
+
+
+@pytest.mark.parametrize("status", [["proposto", "aprovado"], ["aprovado", "proposto"]])
+@pytest.mark.parametrize("retido", [None, "5000.00"])
+@pytest.mark.parametrize("n_ata", [1, 3])  # antes ou depois do informe
+async def test_a_ata_de_outra_empresa_nao_sustenta_o_que_so_o_informe_proposto_diz(
+    n_ata: int, retido: str | None, status: list[str]
+) -> None:
+    """Segunda rodada do Coruja no #261: o lucro do CT-001 está ligado ao informe e à ata. Ela diz
+    quem aprovou a distribuição, e não o pagamento nem a retenção."""
+    tipos = [{"tipo": INFORME, "status": status}, {"tipo": ATA, "status": ["aprovado"] * 2}]
+    atas = [_ata(n_ata, OMEGA)]
+    informe = _lucro("m", "180000.00", imposto=retido,
+                     documentos=sorted([(2, INFORME), (n_ata, ATA)]))  # fmt: skip
+    situacao = "divergente" if retido else "pendente"
+
+    (a,) = await _v14([informe], tipos=tipos, atas=atas)
+    assert (a.situacao, a.status_grafo1) == (situacao, ("aprovado", "proposto"))
+    assert a.refs == (f"TipoDocumento:{ATA}", f"TipoDocumento:{INFORME}")
+    assert set(a.documentos) == {f"Documento:{_h(n)}" for n in (2, n_ata)}  # a ata segue citada
+    assert [v.ref_documento for v in a.valores] == ([f"Documento:{_h(2)}"] if retido else [])
+    # controles: a ata da própria empresa atende, e com tudo aprovado o achado é aprovado
+    assert await _v14([informe], tipos=tipos, atas=[_ata(n_ata, BETA)]) == []
+    (b,) = await _v14([informe], atas=atas)
+    assert (b.situacao, b.status_grafo1) == (situacao, ("aprovado",))
+
+    # o mesmo pagamento na declaração, que também aponta para a ata
+    for chave in "az":
+        declarado = _lucro(chave, "180000.00", imposto=retido, documentos=[(n_ata, ATA)])
+        for ordem in ([informe, declarado], [declarado, informe]):
+            (c,) = await _v14(ordem, tipos=tipos, atas=atas)  # o achado se sustenta sem o informe
+            assert (c.alvo, c.status_grafo1) == (f"FatoFiscal:D/fato/{chave}", ("aprovado",))
+            assert [v.ref_documento for v in c.valores] == ([c.alvo] if retido else [])
+            (d,) = await _v14(ordem, atas=atas)  # aprovado, o informe é a fonte
+            assert [v.ref_documento for v in d.valores] == (
+                [f"Documento:{_h(2)}"] if retido else []
+            )
+        if retido:  # sem a retenção na declaração, a divergência depende do informe
+            (e,) = await _v14([{**declarado, "imposto": None}, informe], tipos=tipos, atas=atas)
+            assert (e.situacao, e.status_grafo1) == ("divergente", ("aprovado", "proposto"))
+
+
+async def test_a_ata_em_comum_nao_separa_nem_junta_pagamentos() -> None:
+    atas = [_ata(n, OMEGA) for n in (3, 4)]
+    # o mesmo pagamento, na declaração e no informe, com a mesma ata ligada aos dois
+    mesmo = [_lucro("d", "30000.00", documentos=[(3, ATA)]),
+             _lucro("i", "30000.00", documentos=[(1, INFORME), (3, ATA)])]  # fmt: skip
+    assert await _v14(mesmo, atas=atas) == []
+    # duas linhas da declaração, cada uma com a sua ata, são dois pagamentos
+    duas = [_lucro(c, "30000.00", documentos=[(n, ATA)]) for c, n in (("a", 3), ("b", 4))]
+    assert [x.situacao for x in await _v14(duas, atas=atas)] == ["pendente", "pendente"]
+
+
+async def test_o_achado_aprovado_nao_depende_de_proposto_nem_da_ata_de_outra_empresa() -> None:
+    """A regra das duas rodadas do Coruja no #261, em sorteio. Rejeitados os tipos propostos, todo
+    achado aprovado continua igual, com o mesmo alvo, total e retenção; e a ata de outra empresa,
+    ligada aos fatos, só acrescenta um documento citado."""
+
+    def conteudo(a: Any) -> tuple[str, ...]:
+        return a.alvo, a.situacao, a.explicacao, str(a.valores), str(a.status_grafo1)
+
+    # o caso mínimo: sem o de 15/04, que só o proposto traz, o do informe é o declarado em 20/04
+    minimo = [_lucro("d", "30000.00", "2026-04-20", documentos=()),
+              _so_o_mes(_lucro("i", "30000.00")),
+              _lucro("p", "30000.00", documentos=[(2, "TD-PROPOSTO")])]  # fmt: skip
+    casos = [(minimo, "aprovado", "proposto")]
+    sorteio = Random(261)  # noqa: S311
+    documentos = [(1, INFORME), (2, INFORME), (3, "TD-PROPOSTO"), (4, "TD-PROPOSTO"), (5, ATA)]
+    for _ in range(1500):
+        fatos = []
+        for i in range(sorteio.randint(1, 4)):
+            f = _lucro(str(i), sorteio.choice(["30000.00", "60000.00"]),
+                       sorteio.choice(["2026-04-15", "2026-04-20"]),
+                       imposto=sorteio.choice([None, "1000.00", "3000.00"]),
+                       documentos=sorted(sorteio.sample(documentos, sorteio.randint(0, 3))))  # fmt: skip
+            fatos.append(_so_o_mes(f) if sorteio.random() < 0.3 else f)
+        casos.append((fatos, *sorteio.choices(["aprovado", "proposto"], k=2)))
+    vistos: Counter[tuple[str, ...]] = Counter()
+    for fatos, informe, outro in casos:
+        tipos = [{"tipo": t, "status": ["aprovado", s]}
+                 for t, s in ((INFORME, informe), ("TD-PROPOSTO", outro), (ATA, "aprovado"))]  # fmt: skip
+        firmes = [x for x in tipos if "proposto" not in x["status"]]
+        sem_ata = [{**f, "documentos": [d for d in f["documentos"] if d["tipo"] != ATA]}
+                   for f in fatos]  # fmt: skip
+        achados, so_firmes, neutros = [
+            await _v14(fs, tipos=ts, atas=[_ata(5, OMEGA)])
+            for fs, ts in ((fatos, tipos), (fatos, firmes), (sem_ata, tipos))
+        ]
+        assert [*map(conteudo, achados)] == [*map(conteudo, neutros)], (fatos, informe, outro)
+        aprovados = {conteudo(a) for a in achados if a.status_grafo1 == ("aprovado",)}
+        assert aprovados <= {*map(conteudo, so_firmes)}, (fatos, informe, outro)
+        vistos.update(a.status_grafo1 for a in achados)
+    assert min(vistos.values()) > 300  # o sorteio traz os dois
