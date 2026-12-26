@@ -185,13 +185,30 @@ def _expressoes_exatas() -> frozenset[tuple[str, ...]]:
 
 @cache
 def _termos_do_dominio() -> frozenset[tuple[str, ...]]:
-    """O vocabulário do domínio (#207, `vocabulario_do_dominio.yaml`) e as siglas de
-    `nao_nomes.yaml`, como termos EXATOS de uma ou mais palavras: nunca são nome de pessoa."""
+    """Os órgãos e os termos do vocabulário do domínio (#207, `vocabulario_do_dominio.yaml`),
+    como termos EXATOS de uma ou mais palavras, sem diferenciar caixa. As siglas ficam em
+    `_siglas_do_dominio`: só valem em maiúsculas."""
     dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
-    termos = [str(t) for chave in ("siglas", "orgaos", "termos") for t in dados[chave]]
+    termos = [str(t) for chave in ("orgaos", "termos") for t in dados[chave]]
     tuplas = {tuple(_normal(p) for p in _PALAVRA.findall(_canonico(t))) for t in termos}
-    tuplas |= {(sigla,) for sigla in _listas()["siglas"]}
     return frozenset(t for t in tuplas if t)
+
+
+@cache
+def _siglas_do_dominio() -> frozenset[str]:
+    """As siglas do vocabulário do domínio e as de `nao_nomes.yaml`, na forma de comparação. Só
+    protegem na forma EXATA em maiúsculas (decisão do Maestro no PR #245): DOI é sigla; Doi e
+    doi não são (o sobrenome Doi continua nome)."""
+    dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
+    return frozenset(_normal(str(s)) for s in dados["siglas"]) | _listas()["siglas"]
+
+
+def _sigla_exata(palavra: str, normal: str) -> bool:
+    """A sigla em maiúsculas, também no plural com o "s" minúsculo ("DARFs")."""
+    plural = len(palavra) > 2 and palavra.endswith("s") and palavra[:-1].isupper()
+    nucleo = palavra[:-1] if plural else palavra
+    siglas = _siglas_do_dominio()
+    return nucleo.isupper() and (normal in siglas or _normal(nucleo) in siglas)
 
 
 @cache
@@ -204,16 +221,23 @@ def _maior_expressao() -> int:
     return max((len(e) for e in _exatas_e_dominio()), default=0)
 
 
-def _em_expressao_exata(palavras: list[tuple[re.Match[str], int]], normais: list[str]) -> set[int]:
-    """Posições cobertas por uma expressão exata ou por um termo do domínio, na mesma corrida (o
-    termo do domínio vale também com uma palavra só). É a UNIÃO das expressões que começam em
-    cada posição: "Manual da Receita" e "Receita Federal" se cruzam em "Manual da Receita
-    Federal", e as duas contam (rodada 1 do Lince no PR #245)."""
+def _em_expressao_exata(
+    palavras: list[tuple[re.Match[str], int]], normais: list[str], *, uma_palavra: bool = True
+) -> set[int]:
+    """Posições cobertas por uma expressão exata ou por um termo do domínio, na mesma corrida. É a
+    UNIÃO das expressões que começam em cada posição: "Manual da Receita" e "Receita Federal"
+    se cruzam em "Manual da Receita Federal", e as duas contam (rodada 1 do Lince no PR #245).
+    Com `uma_palavra`, valem também o termo de uma palavra e a sigla em maiúsculas exatas; sem,
+    só as expressões de 2+ palavras (o nome anunciado pela pergunta pode conter um termo de uma
+    palavra: o eco de nome vence o vocabulário)."""
     expressoes = _exatas_e_dominio()
     maior = _maior_expressao()
+    menor = 1 if uma_palavra else 2
     cobertas: set[int] = set()
     for k in range(len(palavras)):
-        for n in range(min(maior, len(palavras) - k), 0, -1):
+        if uma_palavra and _sigla_exata(palavras[k][0].group(0), normais[k]):
+            cobertas.add(k)
+        for n in range(min(maior, len(palavras) - k), menor - 1, -1):
             trecho = range(k, k + n)
             mesma = all(palavras[j][1] == palavras[k][1] for j in trecho)
             if mesma and tuple(normais[k : k + n]) in expressoes:
@@ -378,8 +402,12 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
     grafo1, bens = _listas()["grafo1"], _listas()["bens"]
     pistas = _listas()["pistas_de_pessoa"]
     normais = [_normal(m.group(0)) for m, _ in palavras]
-    # Dentro de expressão exata ("Imposto de Renda", "Bens e Direitos"), nunca é nome.
+    # Dentro de expressão exata de 2+ palavras ("Imposto de Renda", "Bens e Direitos"), nunca é
+    # nome. O termo de uma palavra e a sigla ficam fora só das regras de maiúscula sem pista e
+    # de palavra desconhecida: depois de pista ou ao lado de um nome, são parte dele ("titular
+    # Kenji Doi"; o eco de nome vence o vocabulário, decisão do Maestro no PR #245).
     exatas = _em_expressao_exata(palavras, normais)
+    de_varias = _em_expressao_exata(palavras, normais, uma_palavra=False)
 
     def pode_ser_nome(k: int) -> bool:
         palavra = palavras[k][0].group(0)
@@ -387,7 +415,7 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
             not any(c.isdigit() for c in palavra)
             and normais[k] not in funcionais
             and normais[k] not in pistas
-            and k not in exatas
+            and k not in de_varias
         )
 
     def desconhecida(k: int) -> bool:
@@ -424,7 +452,7 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> set[int]:
         elif desconhecida(k):
             no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
     elegivel = [
-        _inicial_maiuscula(palavras[k][0].group(0)) and pode_ser_nome(k)
+        _inicial_maiuscula(palavras[k][0].group(0)) and pode_ser_nome(k) and k not in exatas
         for k in range(len(palavras))
     ]
     no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)

@@ -19,6 +19,7 @@ from irpf_ai.api.publico import (
     _canonico,
     _ecos_de_nome,
     _normal,
+    _siglas_do_dominio,
     _termos_do_dominio,
     retrato_vigente,
     snapshot_publico,
@@ -205,11 +206,13 @@ def test_vocabulario_do_dominio_e_versionado_e_cada_termo_e_lido() -> None:
     dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
 
     assert dados["versao"]
-    for chave in ("siglas", "orgaos", "termos"):
+    for chave in ("orgaos", "termos"):
         assert dados[chave], chave
         for termo in dados[chave]:
             tupla = tuple(_normal(p) for p in _PALAVRA.findall(_canonico(str(termo))))
             assert tupla in _termos_do_dominio(), termo
+    assert dados["siglas"]
+    assert {_normal(str(s)) for s in dados["siglas"]} <= _siglas_do_dominio()
 
 
 def _nomes_e_codigos_do_seed() -> list[str]:
@@ -354,3 +357,52 @@ def test_duas_partes_curtas_lado_a_lado_saem(
 @pytest.mark.parametrize("resposta", ["Não sei se sá é o termo.", "Não sei se li o termo."])
 def test_curta_sozinha_continua_em_claro(resposta: str) -> None:
     assert _todos_os_campos("Quais informes do titular Li Sá faltam?", resposta) == [resposta] * 5
+
+
+# ------------ regressão do Farol no PR #245 (DOI): o eco de nome vence; sigla só em maiúsculas
+
+KENJI = "Quais informes do titular Kenji Doi faltam?"
+
+
+def test_sobrenome_igual_a_sigla_e_eco_e_sai_nos_dois_retratos() -> None:
+    campos = _todos_os_campos(KENJI, "O titular Kenji Doi tem 2 informes.")
+
+    assert campos == ["O titular [nome] tem 2 informes."] * 5
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "esperado"),
+    [
+        # conversa sem esse nome: a sigla em maiúsculas é protegida
+        ("Quais documentos do imóvel faltam?", "A DOI do imóvel foi entregue."),
+        # conversa com Doi: o eco vence, também em maiúsculas
+        (KENJI, "A [nome] do imóvel foi entregue."),
+    ],
+)
+def test_sigla_em_maiusculas_protege_menos_contra_o_eco(pergunta: str, esperado: str) -> None:
+    assert _todos_os_campos(pergunta, "A DOI do imóvel foi entregue.") == [esperado] * 5
+
+
+def _termos_de_uma_palavra() -> list[str]:
+    dados = yaml.safe_load(VOCABULARIO_DO_DOMINIO.read_text(encoding="utf-8"))
+    return sorted(
+        {str(t) for chave in ("siglas", "termos") for t in dados[chave] if " " not in str(t)}
+    )
+
+
+# Como no dev: B3 tem algarismo (nome não tem), e CPF e CNPJ são o rótulo do documento.
+_FORA_COMO_NO_DEV = {"B3", "CNPJ", "CPF"}
+
+
+@pytest.mark.parametrize(
+    "termo", [t for t in _termos_de_uma_palavra() if t not in _FORA_COMO_NO_DEV]
+)
+def test_sobrenome_igual_a_termo_de_uma_palavra_sai(termo: str) -> None:
+    """Medição do Farol: com um sobrenome igual a um termo de uma palavra do vocabulário, o nome
+    sai inteiro (o vocabulário só protege o que NÃO é eco de nome)."""
+    sobrenome = termo if not termo.isupper() else termo.title()
+    pergunta = f"Quais informes do titular Kenji {sobrenome} faltam?"
+
+    campos = _todos_os_campos(pergunta, f"O titular Kenji {sobrenome} consta.")
+
+    assert campos == ["O titular [nome] consta."] * 5, sobrenome
