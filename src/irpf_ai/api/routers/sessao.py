@@ -205,7 +205,8 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
             "model": ErrorResponse,
             "description": "senha_curta, senha_longa, senha_comum, senha_igual_usuario, "
             "senha_igual_temporaria, senha_igual_atual ou validation_error (requisição "
-            "inválida). A senha nunca volta na resposta.",
+            "inválida, também a senha com caractere de controle, como tab ou quebra de linha, "
+            "não atribuído ou surrogate). A senha nunca volta na resposta.",
         },
         429: {
             "model": ErrorResponse,

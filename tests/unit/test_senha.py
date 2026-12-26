@@ -113,7 +113,7 @@ def test_limites_minimo_e_maximo() -> None:
         "abc" + "\u200b" * 12,  # invisível de formatação (Cf)
         " " * 15,
         "\u3000" * 15,
-        "x" + " \t" * 7,  # brancos alternados: sem repetição, mas só 1 visível
+        "x" + " \u2028" * 7,  # brancos alternados: sem repetição, mas só 1 visível
     ],
 )
 def test_menos_de_8_visiveis_e_senha_curta(senha: str) -> None:
@@ -231,6 +231,13 @@ def test_temporaria_e_atual_comparadas_depois_do_nfkc() -> None:
     [
         "frase com surrogate \ud800 no meio",
         "frase com \u0378 que nao existe",  # code point não atribuído (Cn)
+        "frase com\ttab no meio dela",  # controle (Cc): decisão do Maestro na #201
+        "linha um\nlinha dois aqui",
+        "linha um\r\nlinha dois aqui",
+        "frase com\x00nulo no meio",
+        "frase com\x7fdelete no meio",
+        "frase com\x85proxima linha",
+        "frase com\x1fseparador de unidade",
     ],
 )
 def test_forma_instavel_e_malformada(senha: str) -> None:
@@ -416,6 +423,70 @@ def test_fronteira_dos_8_uteis() -> None:
 )
 def test_derivados_do_nome_e_do_login(senha: str, usuario: str, nome: str) -> None:
     assert _codigo(senha, usuario=usuario, nome=nome) == "senha_igual_usuario"
+
+
+@pytest.mark.parametrize(
+    "invisivel",
+    # ZWSP, hífen suave, CGJ, VS16, círculo envolvente (Me) e acento
+    ["\u200b", "\u00ad", "\u034f", "\ufe0f", "\u20dd", "\u0301"],
+)
+def test_marca_ou_cf_no_meio_do_nome_nao_cria_parte(invisivel: str) -> None:
+    """Revisão do Lince no #278: a marca combinante e o Cf saem antes de dividir o nome, então
+    não criam fronteira; só o espaço, o hífen e o apóstrofo separam."""
+    assert modulo._partes(f"Ana Ale{invisivel}ssandro") == modulo._partes("Ana Alessandro")
+    assert modulo._partes(f"Ana Thi{invisivel}ago") == ["ana", "thiago"]
+    assert modulo._partes(f"Ana San{invisivel}tos") == ["ana", "santos"]
+    assert _codigo("santos do campo verde", nome=f"Ana San{invisivel}tos") == "senha_igual_usuario"
+    # A parte de exatamente 6 caracteres continua derivado, com ou sem o invisível no meio.
+    for nome in ("Ana Thiago", f"Ana Thi{invisivel}ago"):
+        assert _codigo("thiago do campo verde", nome=nome) == "senha_igual_usuario"
+        assert _codigo("thiago do campo verde", usuario=f"ana.thi{invisivel}ago", nome="X Y") == (
+            "senha_igual_usuario"
+        )
+
+
+def test_hifen_e_apostrofo_continuam_separando_as_partes() -> None:
+    assert modulo._partes("Ana Santos-Lima") == ["ana", "santos", "lima"]
+    assert modulo._partes("Ana D'Santos") == ["ana", "d", "santos"]
+    assert modulo._partes("Ana D\u2019Santos") == ["ana", "d", "santos"]
+
+
+@pytest.mark.parametrize(
+    "senha",
+    [
+        "teste2026",
+        "\uff54\uff45\uff53\uff54\uff45\uff12\uff10\uff12\uff16",  # largura cheia (o NFKC converte)
+        "teste\u0662\u0660\u0662\u0666",  # arábico-índico (Nd)
+        "teste\u06f2\u06f0\u06f2\u06f6",  # arábico estendido (Nd)
+        "teste\u0968\u0966\u0968\u096c",  # devanágari (Nd)
+        "teste\u2777\u24ff\u2777\u277b",  # enfeitados (No com valor de dígito)
+    ],
+)
+def test_algarismos_pelo_valor_em_todas_as_regras(senha: str) -> None:
+    """Decisão do Maestro na #201: com o login teste2026, toda grafia dos algarismos dá o mesmo
+    código; a igualdade com a atual também; o hash continua só com o NFKC."""
+    assert _codigo(senha, usuario="teste2026") == "senha_igual_usuario"
+    assert _codigo(f"minha senha {senha} de casa", usuario="teste2026") == "senha_igual_usuario"
+    assert _codigo(senha + "!", atual="teste2026!", usuario="outro.login") == "senha_igual_atual"
+
+
+def test_fracao_e_romano_nao_viram_algarismo() -> None:
+    assert modulo._reduzida("\u00bd") == "1\u20442"  # o NFKC abre a fração; a barra fica
+    assert modulo._reduzida("\u216b") == "xii"  # o romano vira letras, não 12
+    assert _codigo("teste\u2161\u2160\u2161\u2165", usuario="teste2026") == "senha_curta"
+
+
+def test_hash_continua_so_com_nfkc() -> None:
+    gravado = gerar_hash("cavalo bateria grampo correto \u0662\u0660\u0662\u0666")
+    assert conferir_hash(gravado, "cavalo bateria grampo correto \u0662\u0660\u0662\u0666") is True
+    assert conferir_hash(gravado, "cavalo bateria grampo correto 2026") is False
+
+
+def test_limite_conhecido_partes_curtas_em_outra_ordem() -> None:
+    """Decisão do Maestro na #201 (ADR 0015): sem regra de permutação, que daria mais falso
+    positivo do que protege. Valem o nome inteiro na ordem e as partes com 6 ou mais."""
+    assert _codigo("souza ana lia 2026", nome="Ana Lia Souza") is None
+    assert _codigo("ana lia souza 2026", nome="Ana Lia Souza") == "senha_igual_usuario"
 
 
 def test_fronteira_do_derivado() -> None:

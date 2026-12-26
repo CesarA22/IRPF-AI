@@ -6,7 +6,9 @@
   invisíveis Cf, separadores e marcas combinantes de qualquer tipo, categoria M) sobram pelo
   menos `MINIMO_UTIL`, senão é `senha_curta` também.
 - A forma tem de ser estável (UAX #15, §12.1, como a NIST pede): code point não atribuído ou
-  surrogate isolado é requisição malformada (`SenhaMalformadaError`, 422 `validation_error`).
+  surrogate isolado é requisição malformada (`SenhaMalformadaError`, 422 `validation_error`). O
+  caractere de controle (Cc, inclusive tab e quebra de linha) também: não se digita numa senha,
+  e um formulário pode tirá-lo sem avisar (decisão do Maestro na #201).
 - Cada recusa tem um código estável (`ErroDeSenha`), e a mensagem nunca traz a senha. As
   comparações são na forma `_reduzida` (NFKC, sem caixa, sem acento, sem espaço, invisível nem
   separador), contra a senha INTEIRA (NIST), nunca por pedaço da lista:
@@ -14,14 +16,18 @@
   - `senha_igual_usuario`: igual ao login ou ao nome, contida neles, ou contendo o login, uma
     parte do login, o nome inteiro ou uma parte do nome com `DERIVADO_MINIMO`+ caracteres;
   - `senha_comum`: a lista local versionada (com os prefixos de 15 das entradas longas); a
-    palavra comum (da lista, das bases com as palavras do contexto, um trecho do teclado ou uma
-    sequência de letras, também em leet) com o resto simples: símbolos e até 4 algarismos, ou
+    palavra comum com o resto simples (a palavra da lista ou das bases, com as do contexto,
+    também em leet; ou um trecho do teclado ou uma sequência de letras, sem leet): símbolos e até
+    4 algarismos, ou
     contagem, sequência, repetição, data ou anos ("Senha123!@#$%^&", "!!p4ssw0rd2026!!",
     "flamengo15031985", "a1b2c3d4e5f6g7h8"); o teclado, também nas fileiras de símbolos; a
     repetição de uma unidade; a sequência, também em pares ou com sinais no meio
     ("1,2,3,4,5,6,7,8"); o palíndromo de uma metade esperada ("12345678987654321"); e o mesmo
-    caractere `REPETICAO_MAXIMA` vezes seguidas. Os algarismos de qualquer escrita contam pelo
-    valor ("❶❷❸" é "123", como "①②③", que o NFKC já converte).
+    caractere `REPETICAO_MAXIMA` vezes seguidas.
+- Na forma de comparação, os algarismos de qualquer escrita valem pelo valor, em TODAS as regras
+  (decisão do Maestro na #201): com o login "teste2026", as grafias ASCII, largura cheia e
+  arábico-índica (U+0662 U+0660 U+0662 U+0666) dão `senha_igual_usuario`. Fração e romano não
+  convertem. O hash continua só com o NFKC.
 - A senha longa é recusada antes de ser percorrida: a entrada que o NFKC expande custa só o NFKC.
 - O hash é argon2id (`argon2-cffi`, parâmetros padrão da biblioteca) da forma NFKC. A conta que
   não existe e o hash gravado inválido passam pelo mesmo custo (`conferir_sem_conta`, com o
@@ -191,36 +197,40 @@ def _marca(c: str) -> bool:
     return unicodedata.category(c).startswith("M")
 
 
+def _valor(c: str) -> str:
+    """O algarismo de qualquer escrita pelo valor, em ASCII: Nd (arábico-índico, devanágari,
+    largura cheia) e os No com valor de dígito (os enfeitados, como "❶"). Fração e romano não têm
+    valor de dígito e ficam como estão."""
+    return str(unicodedata.digit(c)) if c.isdigit() else c
+
+
 def _reduzida(texto: str) -> str:
     """A forma de comparação: NFKC, sem caixa, sem acento (sem marcas combinantes), sem espaço,
-    invisível (Cf) nem separador."""
+    invisível (Cf) nem separador, e com os algarismos pelo valor em todas as regras (os
+    arábico-índicos U+0662 U+0660 U+0662 U+0666 e "❷⓿❷❻" são "2026"; decisão do Maestro na #201).
+    O hash não usa esta forma: só o NFKC."""
     forma = normalizar(texto).casefold()
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", forma) if not _marca(c))
-    return "".join(c for c in sem_acento if not _invisivel(c) and not _separador(c))
+    uteis = [c for c in sem_acento if not _invisivel(c) and not _separador(c)]
+    if sem_acento.isascii():
+        return "".join(uteis)
+    return "".join(_valor(c) for c in uteis)
 
 
 def _algarismos(texto: str) -> str:
-    """Os algarismos do texto em ASCII, pelo valor: os de outras escritas e os enfeitados que o
-    NFKC não converte ("❶❷", "⓵⓶") contam como os ASCII, igual a "①②", que ele converte."""
-    if texto.isascii():
-        return "".join(c for c in texto if c.isdigit())
-    return "".join(str(unicodedata.digit(c)) for c in texto if c.isdigit())
+    """Os algarismos de um pedaço da forma reduzida, que já os tem em ASCII."""
+    return "".join(c for c in texto if c.isdigit())
 
 
 def _esqueleto(reduzida: str) -> str:
-    """Só as letras e os algarismos (pelo valor): a sequência e o teclado não se escondem atrás de
-    vírgulas, parênteses e outros sinais ("1,2,3,4,5,6,7,8", "(123456789012345)")."""
-    if reduzida.isascii():
-        return "".join(c for c in reduzida if c.isalnum())
-    return "".join(
-        c if c.isalpha() else str(unicodedata.digit(c))
-        for c in reduzida
-        if c.isalpha() or c.isdigit()
-    )
+    """Só as letras e os algarismos: a sequência e o teclado não se escondem atrás de vírgulas,
+    parênteses e outros sinais ("1,2,3,4,5,6,7,8", "(123456789012345)")."""
+    return "".join(c for c in reduzida if c.isalpha() or c.isdigit())
 
 
-def _instavel(forma: str) -> bool:
-    return any(unicodedata.category(c) in ("Cn", "Cs") for c in forma)
+def _malformada(forma: str) -> bool:
+    """Caractere de controle (Cc), code point não atribuído (Cn) ou surrogate isolado (Cs)."""
+    return any(unicodedata.category(c) in ("Cc", "Cn", "Cs") for c in forma)
 
 
 def _codificavel(forma: str) -> bool:
@@ -407,7 +417,9 @@ def _palavras_por_inicial() -> dict[str, tuple[str, ...]]:
 
 def _leet(reduzida: str) -> bool:
     """A palavra comum em leet numa janela, com o resto simples: "p4ssw0rd123456789",
-    "!!s3nh@2026!!!!", "7357 1234567890!". O resto não pode ter letra, então a janela cobre
+    "!!s3nh@2026!!!!", "7357 1234567890!". O leet procura só as palavras de 4 ou mais letras da
+    lista e das bases (`_palavras_por_inicial`); o trecho do teclado e a sequência de letras são
+    conferidos à parte, em `_base`, sem leet. O resto não pode ter letra, então a janela cobre
     todas: começa até a primeira letra e termina depois da última."""
     posicoes = [i for i, c in enumerate(reduzida) if c.isalpha()]
     primeira = posicoes[0] if posicoes else len(reduzida)
@@ -462,8 +474,12 @@ def _enchimento(forma: str) -> bool:
 
 
 def _partes(texto: str) -> list[str]:
-    """As partes do nome ou do login, na forma de comparação (o hífen e o apóstrofo separam)."""
-    return [p for p in (_reduzida(parte) for parte in _PARTES.split(normalizar(texto))) if p]
+    """As partes do nome ou do login, na forma de comparação. Só as fronteiras reais separam
+    (espaço, hífen, apóstrofo, ponto): as marcas combinantes e os invisíveis de formatação (Cf)
+    saem ANTES de dividir, para "Ale\\u200bssandro" ser a mesma parte que "Alessandro"."""
+    forma = unicodedata.normalize("NFKD", normalizar(texto))
+    sem_marcas = "".join(c for c in forma if not _marca(c) and unicodedata.category(c) != "Cf")
+    return [p for p in (_reduzida(parte) for parte in _PARTES.split(sem_marcas)) if p]
 
 
 class SenhaRecusadaError(ValueError):
@@ -475,11 +491,12 @@ class SenhaRecusadaError(ValueError):
 
 
 class SenhaMalformadaError(ValueError):
-    """Code point não atribuído ou surrogate isolado: a forma NFKC não é estável. É requisição
-    malformada (422 `validation_error`), não uma regra da política."""
+    """Caractere de controle (inclusive tab e quebra de linha), code point não atribuído ou
+    surrogate isolado: o controle não se digita numa senha, e a forma NFKC do resto não é estável.
+    É requisição malformada (422 `validation_error`), não uma regra da política."""
 
     def __init__(self) -> None:
-        super().__init__("senha malformada: caractere não atribuído ou surrogate")
+        super().__init__("senha malformada: caractere de controle, não atribuído ou surrogate")
 
 
 def conferir_politica(
@@ -491,7 +508,7 @@ def conferir_politica(
     atual: str | None = None,
 ) -> None:
     """Levanta `SenhaRecusadaError` com o código da primeira regra que a senha não cumpre, ou
-    `SenhaMalformadaError` para a forma instável.
+    `SenhaMalformadaError` para a senha malformada (controle, não atribuído, surrogate).
 
     `temporaria` é a temporária da conta: no fluxo da troca obrigatória, a senha atual conferida
     vai AQUI (a nova não pode repeti-la nem contê-la). `atual` é a senha atual conferida na troca
@@ -500,7 +517,7 @@ def conferir_politica(
     # Antes de percorrer a senha: a entrada longa (o NFKC expande até 18 vezes) custa só o NFKC.
     if len(forma) > SENHA_MAXIMA:
         raise SenhaRecusadaError("senha_longa")
-    if _instavel(forma):
+    if _malformada(forma):
         raise SenhaMalformadaError
     reduzida = _reduzida(senha)
     temporaria_r = _reduzida(temporaria) if temporaria is not None else None
@@ -544,7 +561,7 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=HASHES_SIMULTANEOS, thread_name_prefi
 
 def gerar_hash(senha: str) -> str:
     forma = normalizar(senha)
-    if _instavel(forma):
+    if _malformada(forma):
         raise SenhaMalformadaError
     return _HASHER.hash(forma)
 
