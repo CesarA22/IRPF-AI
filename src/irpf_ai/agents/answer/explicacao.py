@@ -29,9 +29,12 @@ na tela é sempre o do fato. Verificação:
      "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
    - a frase se entende SOZINHA: o juiz vê cada uma isolada, e a de cima pode não ficar. Ela
      começa com sujeito próprio (nunca "Soma...", "Esse dossiê...") e perde o conectivo
-     ("Também..."); cada número está num trecho que diz de quem ele é, pelo código, pelo nome
-     do titular ou pelo rótulo do tipo; e liderança dita em palavras só vale para quem está no
-     "1º" do ranking. Ordem e comparação em palavras ("logo atrás", "menos que") reprovam.
+     ("Também..."); cada número está num trecho que nomeia o dono dele (código, nome do titular
+     ou rótulo do tipo) e só fala dele, o que se lê por listas POSITIVAS de palavras; o resto da
+     frase não leva o número a outro ("; o SINT-CT-006 também"); e liderança dita em palavras só
+     vale para quem está no "1º" do ranking. Ordem e comparação em palavras ("logo atrás", "menos
+     que", "o mesmo total") reprovam. Se a prosa cair depois de mudar o prompt ou o texto dos
+     fatos, olhe primeiro as listas `_DIZ` e `_DO_TIPO`.
 2. **Camada 2 (juiz, modelo rápido, `reasoning_effort=none`):** recebe só os fatos apontados e
    avalia o SENTIDO, inclusive a que se refere cada número (`sustentada` | `parcial` |
    `nao_sustentada`).
@@ -158,12 +161,11 @@ _ARTIGO_OU_PREPOSICAO_ANTES = re.compile(
 _DETERMINANTE_DEPOIS = re.compile(r"\s+(?:[ao]s?|uma?|cada|ess[ea]s?|est[ea]s?)\s+\w")
 _DE_PESSOAS_ANTES = re.compile(r"\b(?:de|a|para|por|com|entre|contra|sobre)\s+$")
 _COLOCACAO_DEPOIS = re.compile(r"\s+(?:lugar|colocad|posic)")
-# A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
 _SUBSTANTIVO_DE_TEMPO = (
     r"(?:anos?|calend[áa]rio|exerc[íi]cios?|m[êe]s(?:es)?|per[íi]odos?|compet[êe]ncias?|janeiro"
     r"|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
 )
-
+# A palavra vizinha não atravessa o ";", que separa os trechos (e os fatos) de uma frase.
 _PALAVRA_ANTES = re.compile(r"(\w+)[^\w;]*$")
 _PALAVRA_DEPOIS = re.compile(r"^[^\w;]*(\w+)")
 # Só para DETECTAR CPF na frase (o pseudônimo gerado é descartado).
@@ -434,7 +436,7 @@ _TITULAR = re.compile(r"CT-\d{3} \(([^()]+)")
 _ROTULO = re.compile(r"“([^”]+)”")
 
 _DEPENDENTE = "a frase tem de se entender sozinha: diga de quem ela fala, com sujeito próprio"
-_SEM_DONO = "o trecho do número não diz de quem ele é"
+_SEM_DONO = "o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato"
 _NOME_DE_FORA = "nome fora dos fatos apontados"
 _EM_PALAVRAS = "posição ou comparação em palavras: a posição só sai pelo marcador do fato"
 
@@ -492,12 +494,14 @@ class _Donos:
         de_um_so = {p: next(iter(d)) for p, d in titulares.items() if len(d) == 1}
         return cls(tuple(por_fato), textos, de_um_so, rotulos, frozenset(primeiros))
 
-    def outro_na_conta(self, trecho: str, fato: str) -> bool:
-        """O trecho traz uma palavra que só o rótulo de outro tem? "Imóveis e contas somam 6
-        itens", com os 6 dos imóveis. Para aceitar, o rótulo inteiro; para reprovar, uma palavra."""
-        sobram = _palavras(trecho) - _palavras(fato)
+    def fala_de_outro(self, trecho: str, quem: set[str]) -> bool:
+        """O trecho nomeia alguém fora de `quem`, ou traz uma palavra que só o rótulo de outro tem
+        ("e contas bancárias")? Para aceitar um nome, o rótulo inteiro; para reprovar, uma palavra."""
+        sobram = _palavras(trecho) - _palavras(" ".join(self.textos[d] for d in quem))
         em_quantos = Counter(p for r in self.rotulos.values() for p in r)
-        return any(em_quantos[p] == 1 for p in sobram)
+        return bool((self.nomeados(trecho) & self.todos) - quem) or any(
+            em_quantos[p] == 1 for p in sobram
+        )
 
     @property
     def todos(self) -> set[str]:
@@ -546,11 +550,12 @@ def _sozinha(
     varios = len(donos.todos) > 1
     ja: set[str] = set()  # quem a frase nomeou nos trechos anteriores
     lidos: list[str] = []  # e esses trechos
+    ditos: list[str | None] = []  # os donos dos números já ditos (None: o total da resposta)
+    nomes = [m.span() for m in _DONO.finditer(texto)]  # o 11 de "a seção 11" não conta
     for inicio, fim in _trechos(texto):
         trecho = texto[inicio:fim]
-        for n, a, b in marcados:
-            if a < inicio or b > fim:
-                continue
+        do_trecho = [(n, a, b) for n, a, b in marcados if a >= inicio and b <= fim]
+        for n, a, b in do_trecho:
             dono = donos.por_fato[n - 1]
             if dono is not None:
                 partes = (texto[inicio:a], texto[a:b], texto[b:fim])
@@ -562,11 +567,22 @@ def _sozinha(
             if not ok:
                 problemas.append(_SEM_DONO)
         no_trecho = donos.nomeados(trecho)
+        proprios = [n for n, a, b in do_trecho if not any(x <= a and b <= y for x, y in nomes)]
+        com_numero = {d for d in ditos if d is not None}
+        if (
+            varios
+            and not proprios
+            and (
+                (com_numero and donos.fala_de_outro(trecho, com_numero))
+                or ((ditos or not lidos) and _ELIPSE.search(sem_acento(trecho)))
+                or _so_nomeia(donos, trecho)
+            )
+        ):
+            problemas.append(_DEPENDENTE)
+        ditos += [donos.por_fato[n - 1] for n in proprios]
         ja |= no_trecho
         lidos.append(trecho)
-        com_posicao = any(
-            a >= inicio and b <= fim and _ORDINAL.fullmatch(texto[a:b]) for _, a, b in marcados
-        )
+        com_posicao = any(_ORDINAL.fullmatch(texto[a:b]) for _, a, b in do_trecho)
         if _posicao_em_palavras(trecho, no_trecho or ja, com_posicao, apontados, donos):
             problemas.append(_EM_PALAVRAS)
     if varios and not ja and any(donos.por_fato[n - 1] for n in citados):
@@ -588,20 +604,27 @@ _SEM_SUJEITO_ANTES = re.compile(
 # de comparar ou de falar de outro do que uma lista pega. Então o trecho com número é lido inteiro
 # por listas POSITIVAS, como está escrito: palavra que elas e os fatos do dono não têm reprova.
 # Antes do nome, só o que o apresenta: "No dossiê", "O total do".
-_APRESENTA = frozenset({
+_ATRIBUTO = frozenset({"total", "número", "volume", "valor", "complexidade"})
+_APRESENTA = _ATRIBUTO | {
     "o", "a", "os", "as", "no", "na", "nos", "nas", "em", "de", "do", "da", "dos", "das", "para",
-    "há", "falta", "faltam", "total", "número",
-})  # fmt: skip
+    "há", "falta", "faltam",
+}  # fmt: skip
 # No resto, só o que se diz dele: "ocupa o 2º lugar, com score de". Em "ao lado de um com 4", "e a
 # média é de 4" e "4 são do conjunto", o número é de outro. O trecho sem nome ("seu total é de")
 # continua com o mesmo sujeito e lê a mesma lista.
-_DIZ = _APRESENTA | {
+_POSSESSIVO = frozenset({"seu", "sua", "seus", "suas"})
+_DIZ = _APRESENTA | _POSSESSIVO | {
     "e", "ou", "que", "já", "mas", "com", "pelo", "pela", "ao", "à", "entre", "segundo", "conforme",
-    "seu", "sua", "seus", "suas", "é", "são", "está", "estão", "fica", "ficam", "ficou", "ocupa",
-    "tem", "têm", "possui", "possuem", "soma", "somam", "reúne", "reúnem", "conta", "contam",
-    "traz", "trazem", "registra", "registram", "chega", "chegam", "aparece", "aparecem", "recebe",
-    "recebem", "volume", "valor", "complexidade",
+    "é", "são", "está", "estão", "fica", "ficam", "ficou", "ocupa", "tem", "têm", "possui",
+    "possuem", "soma", "somam", "reúne", "reúnem", "conta", "contam", "traz", "trazem", "registra",
+    "registram", "chega", "chegam", "recebe", "recebem", "aparece", "aparecem",
 }  # fmt: skip
+# Artigo ou possessivo sem nome depois é outro sujeito: "com o que tem 4", "e os seus têm 4".
+_SEM_NOME = re.compile(
+    rf"\b(?:(?:[nda]|pel)?[ao]s?|à|{'|'.join(_POSSESSIVO)})"
+    rf" (?:{'|'.join(sorted(_DIZ - _ATRIBUTO - _POSSESSIVO))})\b",
+    re.IGNORECASE,
+)
 # O que só vale para um tipo de dono: o substantivo que o nomeia e o que se diz dele. "O dossiê
 # aparece, e a seção tem 4 ativos" tem outro sujeito.
 _EXIGE = frozenset({
@@ -620,7 +643,7 @@ _DO_TIPO: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
         | {
             "verifica", "confere", "compara", "considera", "olha", "trata", "sinaliza", "gera",
             "geram", "bate", "batem", "vale", "calcular", "exigência", "aprovação",
-            "correspondência",
+            "correspondência", "regra", "verificação", "contribuintes",
         },
     ),
 )  # fmt: skip
@@ -629,18 +652,18 @@ _DO_TIPO: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
 _QUANDO = r"(?:(?:19|20)\d{2}\b|\d{1,2}/\d)"
 _LUGAR = re.compile(  # vale também antes do nome: "O 2º lugar é do"
     r"\d+[\u00ba\u00aa\u00b0](?: (?:lugar|posição|colocad[oa]|mais complex[oa]))?(?: é)?"
+    r"(?: entre os(?: (?:dossiês|contribuintes|titulares))?(?: mais complexos)?)?"
     r"|\bo (?:dossiê )?mais complexo\b(?: é)?",
     re.IGNORECASE,
 )
 _FORMULA = re.compile(
-    rf"{_LUGAR.pattern}|\d+ (?:dossiês?|contribuintes?|titular(?:es)?)\b"
-    r"|\b(?:(?:no|lidera o) ranking|entre os destaques"
-    r"|entre os(?: (?:dossiês|contribuintes|titulares))?(?: mais complexos)?|conforme o caso"
+    rf"{_LUGAR.pattern}"
+    r"|\b(?:(?:no|lidera o) ranking|conforme o caso"
     r"|(?:pelo|no|segundo o|conforme o|por esse) critério)\b"
     r"|\bpor\b(?! (?:cada|item|tipo|dossiê|contribuinte|titular)\b)"
-    r"|\b(?:sem|além d[aeo]s?)\b(?! [\dR])"
+    r"|\b(?:sem|além d[aeo]s?)\b(?! (?:\d|R\$))"
     rf"|\b(?:a partir de|desde|até)(?= (?:{_SUBSTANTIVO_DE_TEMPO} d[eo] )?{_QUANDO})"
-    rf"|\b{_SUBSTANTIVO_DE_TEMPO} d[eo](?= {_QUANDO})",
+    rf"|\b{_SUBSTANTIVO_DE_TEMPO} d[eo]\b",
     re.IGNORECASE,
 )
 _CONECTIVO = re.compile(r"\W*(?:(?:e|já|mas) )*")
@@ -650,10 +673,16 @@ _LIGA = frozenset(["como", "igual", "qual", "quanto", "mesmo", "outro", "contra"
 _DE_TODOS = frozenset(["dossies", "contribuintes", "titulares"])
 
 
+def _limpo(texto: str) -> str:
+    """O texto como está escrito, sem os códigos ("no dossiê SINT-CT-002", o nome é tudo)."""
+    composto = re.sub(_ESPACO, " ", unicodedata.normalize("NFC", texto))
+    return re.sub(rf"(?:\bdossiê )?{_DONO.pattern}", " ", composto)
+
+
 def _escritas(texto: str, formulas: re.Pattern[str]) -> list[str]:
     """As palavras do texto como estão escritas, sem os códigos, os números e as fórmulas."""
-    limpo = re.sub(_ESPACO, " ", unicodedata.normalize("NFC", _DONO.sub(" ", texto)))
-    return re.findall(r"[^\W\d_]+", _TOKEN.sub(" ", formulas.sub(" ", limpo)).lower())
+    sem = _TOKEN.sub(" ", formulas.sub(" ", _limpo(texto)))
+    return re.findall(r"[^\W\d_]+", sem.lower())
 
 
 def _normal(palavra: str) -> str:
@@ -677,7 +706,9 @@ def _fala_de(texto: str, donos: _Donos, dono: str, apresenta: frozenset[str] = f
     `apresenta`: o que também pode vir antes do nome."""
     fatos = donos.textos[dono]
     do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
-    nomes, ditos = next((n, d) for tipo, n, d in _DO_TIPO if re.match(tipo, dono))
+    nomes, ditos = next(
+        ((n, d) for tipo, n, d in _DO_TIPO if re.match(tipo, dono)), (frozenset(), frozenset())
+    )
     quem = donos.nomeados(texto, fatos, dono)
     antes = donos.antes_do_nome(texto, quem) if quem else ""
     resto = texto[len(antes) :]
@@ -685,10 +716,38 @@ def _fala_de(texto: str, donos: _Donos, dono: str, apresenta: frozenset[str] = f
     if _ADVERBIAL.match(abertura.lower()) and ", " in abertura:
         adverbial, _, abertura = abertura.partition(", ")
         resto = f"{adverbial}, {resto}"
-    return _so_apresenta(abertura, _APRESENTA | nomes | apresenta, fatos) and all(
-        p in _DIZ or p in nomes or p in ditos or _normal(p) in do_fato
-        for p in _escritas(resto, _FORMULA)
+    return (
+        _so_apresenta(abertura, _APRESENTA | nomes | apresenta, fatos)
+        and _SEM_NOME.search(_limpo(resto)) is None
+        and all(
+            p in _DIZ or p in ditos or _normal(p) in do_fato for p in _escritas(resto, _FORMULA)
+        )
     )
+
+
+# O trecho SEM número também não pode levar a outro o número do vizinho: em "O 002 tem 4; o 006
+# também", os 4 passariam para o 006, e o mesmo em duas frases seguidas. Depois do número, outro
+# dono só entra com número próprio (`fala_de_outro`), e o que só se entende pelo que veio antes sai:
+# "o SINT-CT-006 também", "o SINT-CT-006 tem", "e o SINT-CT-006", "o SINT-CT-006 está com o total".
+_ELIPSE = re.compile(
+    r"\b(?:tambem|igualmente|igua(?:l|is)|mesm[ao]s?|tem|possu(?:i|em)|somam?|reunem?|traz(?:em)?"
+    r"|registram?|recebem?)\W*\Z"
+)
+_PREDICADO_INTEIRO = frozenset({"aparece", "aparecem", "há", "falta", "faltam"})
+
+
+def _so_nomeia(donos: _Donos, trecho: str) -> bool:
+    """O trecho nomeia um dono e não diz nada dele?"""
+    quem = donos.nomeados(trecho) & donos.todos
+    if not quem or _codigos_de_dono(trecho) - quem:  # "TI-IMOVEL aparece em SINT-CT-001"
+        return False
+    # O rótulo do tipo é nome; o da verificação já diz o que ela faz.
+    nomes = {p for p, d in donos.titulares.items() if d in quem}.union(
+        *(r for d, r in donos.rotulos.items() if d in quem and not re.match(r"v\d", d))
+    )
+    fechadas = _DIZ - _PREDICADO_INTEIRO
+    palavras = re.findall(r"[^\W\d_]+", _limpo(trecho).lower())
+    return all(p in fechadas or _normal(p) in nomes for p in palavras)
 
 
 def _numero_do_dono(
@@ -716,14 +775,14 @@ def _numero_do_dono(
     podem = {dono} | (dossies if len(dossies) == 1 else set())
     nomeados_antes = donos.nomeados(antes + valor, fato, dono)  # "Seção 9": o número é do nome
     nomeados = nomeados_antes | (donos.nomeados(trecho, fato, dono) & donos.todos)
-    if not nomeados <= podem or donos.outro_na_conta(trecho, fato):
+    if not nomeados <= podem:
         return False
     # "Lucros acima de R$ 50 mil" é o nome da V14.
     no_nome = any(valor in valores_do_fato(r) for r in _ROTULO.findall(fato))
     if varios:
         if dono not in (nomeados or ja):
             return False
-        if nomeados and dono not in nomeados_antes and not no_nome:
+        if nomeados and dono not in nomeados_antes:
             # "Há 6 itens de imóvel", "6 itens são de imóvel", "O 2º lugar é do SINT-CT-002"
             lugar = valor if _ORDINAL.fullmatch(valor) else ""
             so_dele = _fala_de(antes + valor, donos, dono) and _fala_de(
@@ -753,7 +812,9 @@ _LIDERANCA = re.compile(
 )
 _ORDEM = re.compile(
     r"\b(?:a?tras|em seguida|na sequencia|seguid[oa]s? (?:d[aeo]s?|por|pel[ao]s?)|vice(?!-versa)"
-    r"|(?<!\bao )(?<!\bpelo )menos|menor(?:es)?|pior(?:es)?)\b"
+    r"|(?<!\bao )(?<!\bpelo )menos|menor(?:es)?|pior(?:es)?|tant[ao]s"
+    r"|(?:mesm[ao]s?|igua(?:l|is)) (?:numero|total|quantidade|valor|volume|score|soma)s?"
+    r"|(?:numero|total|quantidade|valor|volume|score|soma)s? (?:igua(?:l|is)|(?:cita|di)[td][ao]))\b"
 )
 _COMPARA = re.compile(r"\b(?:empat\w*|iguala\w*|super\w*|ultrapass\w*)\b")
 # Só nas linhas de um ranking: "lucros acima de R$ 50 mil" e "a mesma empresa" são de uma regra.
@@ -818,7 +879,11 @@ _RETOMADA = re.compile(
     r"|(?:item|bem|tipo|documento) (?:esta|tem|nao|tambem|precisa|exige|aparece)"
     r"|(?:dossies?|titular(?:es)?|contribuintes?)(?! (?:(?:sint-)?ct-|d[aeo]s? |com |mais ))))\b"
 )
-_RETOMADA_EM_QUALQUER_LUGAR = re.compile(r"\b(?:[nd]?el[ea]s?|demais|restantes?)\b")
+_RETOMADA_EM_QUALQUER_LUGAR = re.compile(
+    r"\b(?:[nd]?el[ea]s?|demais|restantes?|idem|acompanh\w+|repet\w+"
+    r"|[nd]?isso|[nd]?isto(?! e\b)|[nd]?aquilo|[nd]?aquel[ea]s?|n?ess[ea]s?(?! criterio)|dess[ea]"
+    r"|o mesmo (?:vale|ocorre|acontece|que))\b"
+)
 
 
 def _comeca_sozinha(texto: str, apontados: Sequence[str], donos: _Donos) -> bool:
