@@ -194,6 +194,8 @@ e2e/                   Playwright: fluxos e capturas
     claro, ele também aparece como `[CPF]`, na lista, no cabeçalho, na confirmação, no aviso e no que o
     leitor de tela ouve. A busca lê o nome como a API lê: normalizado inteiro, em que a letra e o acento
     solto viram um caractere só, e com os mesmos separadores. Só o CPF muda: "1º" e "m²" ficam como vieram.
+    A exceção é o nome com um CPF em que a normalização junta letras, como a sílaba coreana escrita em
+    partes: ele sai normalizado inteiro, com "1o" e "m2".
 
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
@@ -340,6 +342,10 @@ e2e/                   Playwright: fluxos e capturas
       teclado, o foco vai para o aviso novo e a pilha rola até ele: outro aviso pode ficar debaixo do mouse
       parado, e o clique ali não faz nada até o mouse se mover. O teclado e o toque valem sempre, e a roda
       escolhe o que ela traz.
+    - **A lista das arquivadas** ocupa o lugar da principal na barra lateral (`ListaConversas` com
+      `arquivadas`). Qual das duas está à vista é estado do Shell, e a barra e a gaveta mostram a mesma. Ela
+      só é lida quando é aberta. Uma pergunta nova não desarquiva a conversa: é a regra da API, e a tela diz
+      "Arquivada" ao lado do título.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a

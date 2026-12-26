@@ -10,6 +10,7 @@ import { useChegada, type Chegada } from "@/lib/chat/provedor";
 import { pedidosDoChat, segurarOChat, turnosEnviados, type PedidoDoChat } from "@/test/chat";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaNovaConversa } from "./tela-nova-conversa";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -25,11 +26,7 @@ beforeEach(async () => {
 /** Sem gaveta, o foco se move na hora. O teste que tem uma aberta guarda a ação e a solta depois. */
 const depoisDoMenu = vi.fn<(acao: () => void) => void>();
 const noContextoDoShell = (elemento: ReactElement) => (
-  <ContextoDoShell
-    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu }}
-  >
-    {elemento}
-  </ContextoDoShell>
+  <ContextoDoShell value={controlesDoShell({ depoisDoMenu })}>{elemento}</ContextoDoShell>
 );
 const noShell = (elemento: ReactElement) => renderizar(noContextoDoShell(elemento));
 

@@ -64,6 +64,8 @@ function Grupo({ grupo, children }: { grupo: GrupoDeData; children: ReactNode })
 }
 
 interface Props {
+  /** A lista das arquivadas, e não a principal. */
+  arquivadas: boolean;
   /** Texto da busca. Filtra pelo título o que já foi carregado. */
   filtro: string;
   /** A pessoa escolheu uma conversa nesta aba. Vem antes de a navegação começar. */
@@ -72,10 +74,10 @@ interface Props {
   aoExcluir: (conversa: ConversaResumo) => void;
 }
 
-export function ListaConversas({ filtro, aoNavegar, aoExcluir }: Props) {
-  const conversas = useConversas();
+export function ListaConversas({ arquivadas, filtro, aoNavegar, aoExcluir }: Props) {
+  const conversas = useConversas({ arquivadas });
   const anunciar = useAnunciar();
-  const maisAntigas = useMaisAntigas(chaves.lista(false), conversas, () => anunciar(FALHOU));
+  const maisAntigas = useMaisAntigas(chaves.lista(arquivadas), conversas, () => anunciar(FALHOU));
   const idDaFalha = useId();
   const excluidas = useExcluidas();
   const { id: idAberto } = useParams<{ id?: string }>();
@@ -121,9 +123,12 @@ export function ListaConversas({ filtro, aoNavegar, aoExcluir }: Props) {
     );
 
   if (itens.length === 0) {
+    const vazia = arquivadas
+      ? "As conversas que você arquivar aparecem aqui."
+      : "Suas conversas aparecem aqui.";
     return (
       <p className="px-2 py-4 text-sm text-fg-subtle">
-        {termo ? "Nenhuma conversa com esse título." : "Suas conversas aparecem aqui."}
+        {termo ? "Nenhuma conversa com esse título." : vazia}
       </p>
     );
   }
