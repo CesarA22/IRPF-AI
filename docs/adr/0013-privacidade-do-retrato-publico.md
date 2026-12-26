@@ -157,9 +157,9 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
 - **Na resposta:** a palavra com maiúscula no meio da frase, colada a um nome, é parte dele, qualquer que seja: funcional, pista ou do vocabulário ("[nome] Dois", "[nome] Pessoa"). Ficam fora a sigla, o código, a expressão exata, a partícula e a palavra toda em maiúsculas, em que a caixa não diz nada ("O TITULAR [nome] DE [nome] TEM 2 INFORMES"). Isso cobre a pergunta sem pista em minúsculas ("de yumi toda") quando a resposta escreve o nome com maiúscula.
 - **Limites conhecidos:**
   - a palavra funcional digitada em minúsculas, sem pista, e repetida sozinha e em minúsculas na resposta ("de yumi toda" e depois "toda entregou") não sai. Em minúsculas e sem pista, ela não se distingue da palavra comum;
-  - a pista seguida só de uma funcional em minúsculas, sem prenome ("titular toda"), não forma nome: "quais informes do titular faltam?" é a pergunta mais comum, e a regra mascararia todo "Faltam" das respostas;
+  - a pista seguida só de uma funcional em minúsculas, sem prenome ("titular toda"), não forma nome: "quais informes do titular faltam?" é a pergunta mais comum, e a regra mascararia todo "Faltam" das respostas (limite aceito pelo Maestro na #272);
   - a pista que não está nas listas conhecidas ("esposa", "filho") continua eco quando aparece na pergunta, como antes;
-  - a funcional com maiúscula no começo de linha, depois de um [nome] gravado e sem eco na conversa ("[nome]", quebra, "Toda"), fica: o começo de linha é começo de frase. O sobrenome que não é funcional sai ("[nome]", quebra, "Nakamura");
+  - a funcional com maiúscula no começo de linha, depois de um [nome] gravado e sem eco na conversa ("[nome]", quebra, "Toda"), fica: o começo de linha é começo de frase. O sobrenome que não é funcional sai ("[nome]", quebra, "Nakamura"). Limite aceito pelo Maestro na #272;
   - os traços raros (U+2012, U+2212, U+2015, U+2E3A) não unem as partes do nome;
   - o sobrenome comum dentro de expressão exata de 2 ou mais palavras do domínio ("Porto Alegre", "São Paulo") segue o termo (#245);
   - no markdown, a quebra de linha simples é espaço no texto que a página mostra, e a regra da resposta vale ali: a palavra com maiúscula colada ao nome sai.
@@ -172,7 +172,8 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
 - **`sobrenomes_comuns`:** os nomes e sobrenomes comuns no Brasil (431, com os prenomes que também são palavras, como "clara", "rosa" e "jan") nunca entram no vocabulário e são **sempre eco**:
   - também os que estão no léxico de assunto ou nas listas antigas: parente, banco, fontes, pessoa, salas, casas e seguro (rodada 1 do Lince no PR #297).
   - o sobrenome comum também abre o nome, e a palavra ao lado dele fica em posição de nome ("abril pessoa");
-  - ficam de fora a expressão exata de 2 ou mais palavras do domínio ("Fontes Pagadoras", rodada 5 do #125), que nunca entra num nome (#245), e a parte de um termo composto do domínio ("Leão" de "Carnê-Leão");
+  - ficam de fora a expressão exata de 2 ou mais palavras do domínio ("Fontes Pagadoras", rodada 5 do #125), que nunca entra num nome (#245), e a parte de um termo composto do domínio ("Leão" de "Carnê-Leão"). A pergunta que traz o termo não semeia o eco. O sobrenome sozinho na pergunta sai sempre (decisão do Maestro na #272);
+  - custo aceito: numa conversa com "quais fontes faltam?", "fontes pagadoras" das respostas sai "[nome] pagadoras", e "Fontes Pagadoras", com maiúscula, sai "[nome]", porque a palavra com maiúscula colada ao nome é parte dele. Com "quais informes do leão faltam?", "Carnê-Leão" sai "[nome]": a composta com uma parte que é eco sai inteira;
   - os de 2 letras ("sá", "fé") seguem a regra da parte curta, acima.
   - "quais informes do lima?" faz "Lima entregou" sair "[nome] entregou".
   - Na conversa com "titular maria da paz", "a paz do contribuinte" sai "a [nome] do contribuinte".
