@@ -1,0 +1,166 @@
+# CI do IRPF-AI. Os nomes dos jobs (lint, typecheck, test, integration, secrets) são os checks
+# obrigatórios do ruleset: não renomeie sem avisar o Maestro.
+# Repo público: nenhum job usa segredo. Evals com OpenAI rodam contra o deploy de dev.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, staging, main]
+  push:
+    branches: [dev, staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PR: um grupo por PR, e um push novo no PR cancela o CI anterior. Push e workflow_dispatch: um
+# grupo por commit, então cada squash nas branches longas tem o seu CI completo (com a varredura
+# de secrets do intervalo dele) e nunca é cancelado. Num grupo por branch não bastaria tirar o
+# cancel-in-progress: o GitHub guarda só uma execução pendente por grupo e troca a pendente pela
+# mais nova (#117).
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_LOCKED: "1"
+  UV_PYTHON: "3.12"
+  PYTHONUTF8: "1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync
+      - run: uv run mypy
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync
+      - run: uv run pytest
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      neo4j:
+        image: neo4j:5
+        env:
+          # Senha descartável, só existe dentro deste job.
+          NEO4J_AUTH: neo4j/ci-somente-teste
+          NEO4J_server_memory_heap_max__size: 512m
+          NEO4J_server_memory_pagecache_size: 128m
+        ports: ["7687:7687"]
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p ci-somente-teste 'RETURN 1'"
+          --health-interval 5s --health-timeout 10s --health-retries 30 --health-start-period 15s
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: irpf
+          POSTGRES_PASSWORD: ci-somente-teste
+          POSTGRES_DB: irpf
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U irpf -d irpf"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_NEO4J_URI: bolt://localhost:7687
+      TEST_NEO4J_USERNAME: neo4j
+      TEST_NEO4J_PASSWORD: ci-somente-teste
+      TEST_REDIS_URL: redis://localhost:6379/0
+      TEST_POSTGRES_URL: postgresql://irpf:ci-somente-teste@localhost:5432/irpf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync
+      - run: uv run pytest -m integration
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      # Binário oficial da release, sem token nem licença (a gitleaks-action pede token).
+      # Versão fixa e SHA-256 conferido antes de extrair (#37). Para subir de versão, troque os
+      # dois: o hash é o do gitleaks_<versão>_linux_x64.tar.gz no checksums.txt da release.
+      - name: instalar gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          arquivo="$RUNNER_TEMP/gitleaks.tar.gz"
+          # --retry-all-errors repete também o 403 transitório do download (#37); sem
+          # --retry-delay, o curl espera em backoff exponencial entre as tentativas.
+          curl -sSfL --retry 5 --retry-all-errors --retry-max-time 120 -o "$arquivo" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $arquivo" | sha256sum -c -
+          tar -xzf "$arquivo" -C "$RUNNER_TEMP" gitleaks
+      # Só os commits DESTE evento (#102). Com --all, um commit ruim numa branch qualquer
+      # reprovava o CI de todos os PRs. Cada commit que entra numa branch longa já passou pela
+      # varredura do próprio PR e é varrido de novo no push. Valores por env: nada de
+      # expressão do GitHub dentro do script.
+      - name: gitleaks (commits do evento)
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          HEAD_PR: ${{ github.event.pull_request.head.sha }}
+          ANTES: ${{ github.event.before }}
+          DEPOIS: ${{ github.event.after }}
+        run: |
+          case "$EVENTO" in
+            pull_request) intervalo="$BASE_PR..$HEAD_PR" ;;
+            push)
+              # before nulo: vazio ou só zeros, de qualquer tamanho (este repo usa SHA-256: 64).
+              if [ -z "$ANTES" ] || [ -z "$(printf '%s' "$ANTES" | tr -d 0)" ]; then
+                intervalo="$DEPOIS"
+              else
+                intervalo="$ANTES..$DEPOIS"
+              fi
+              ;;
+            *) intervalo="HEAD" ;;  # workflow_dispatch: o histórico do ref escolhido
+          esac
+          echo "gitleaks em: $intervalo"
+          "$RUNNER_TEMP/gitleaks" git . --redact --verbose --exit-code 1 --log-opts="$intervalo"

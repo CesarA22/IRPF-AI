@@ -1,0 +1,51 @@
+# Léxico do título automático da conversa (#60). LISTA PERMITIDA: o título só leva palavras
+# daqui (sem acento, minúsculas), conectivos e códigos permitidos. Nome de pessoa, telefone,
+# e-mail e número de documento ficam de fora por construção. Palavra que falta aqui só deixa o
+# título mais curto (ou genérico): nunca vaza dado. Ao acrescentar, evite palavras que também
+# sejam nomes ou sobrenomes comuns (ex.: "leao" sozinho; "carne-leao" pode).
+versao: "2026-12-21.2"
+# Siglas ficam em maiúsculas no título (as demais palavras, em minúsculas: caixa de frase).
+siglas: irpf dirpf pgbl vgbl cdb lci lca jcp inss fgts plr darf
+conectivos: >-
+  a o as os ao aos de da do das dos e em na no nas nos por pelo pela pelos pelas para com sem
+  entre sobre ate ou
+assunto: >-
+  ativo ativos passivo passivos bem bens direito direitos divida dividas onus
+  imovel imoveis terreno terrenos apartamento apartamentos veiculo veiculos automovel
+  embarcacao aeronave
+  acao acoes quota quotas cota cotas participacao participacoes societaria societarias
+  empresa empresas socio socios controlada controladas holding
+  aplicacao aplicacoes financeira financeiras financeiro financeiros fundo fundos
+  investimento investimentos poupanca conta contas corrente deposito depositos custodia
+  titulo titulos tesouro cdb lci lca debenture debentures
+  cripto criptoativo criptoativos moeda moedas estrangeira estrangeiras
+  renda rendas rendimento rendimentos tributavel tributaveis isento isentos isenta isentas
+  exclusiva definitiva tributacao tributo tributos
+  ganho ganhos capital alienacao alienacoes venda vendas compra compras permuta
+  doacao doacoes heranca herancas espolio partilha meacao
+  exterior jurisdicao jurisdicoes pais paises offshore estrangeiro estrangeiros
+  dividendo dividendos jcp juros lucro lucros distribuicao
+  previdencia pgbl vgbl plano planos saude despesa despesas medica medicas educacao instrucao
+  pensao alimenticia dependente dependentes alimentando alimentandos
+  pagamento pagamentos efetuado efetuados recebido recebidos imposto impostos retido fonte
+  carne-leao mensal ajuste anual
+  declaracao declaracoes dirpf irpf completa simplificada restituicao saldo
+  aluguel alugueis salario salarios trabalho assalariado autonomo pro-labore aposentadoria
+  beneficio beneficios inss fgts indenizacao rescisao ferias plr
+  operacao operacoes familiar familiares parente parentes conjuge
+  variavel bolsa day-trade derivativo derivativos opcoes
+  contribuinte contribuintes dossie dossies cliente clientes declarante declarantes
+  documento documentos comprovante comprovantes informe informes extrato extratos
+  escritura escrituras darf recibo recibos exigido exigidos exigida exigidas
+  necessario necessarios
+  pendencia pendencias pendente pendentes falta faltam faltante faltantes completude
+  consistencia inconsistencia inconsistencias divergencia divergencias
+  verificacao verificacoes regra regras secao secoes ficha fichas item itens tipo tipos
+  natureza naturezas codigo codigos grupo grupos categoria categorias
+  complexidade complexo complexos complexa complexas ranking top volume patrimonial
+  patrimonio evolucao mais menos maior maiores menor menores principais principal
+  base legal normativa normativo normativos fundamento fundamentos dispositivo dispositivos
+  interpretacao interpretacoes lei leis decreto artigo artigos receita federal
+  ontologia grafo resumo relatorio analise lista quantidade total totais valor valores
+  data datas ano anos exercicio calendario prazo prazos multa multas atraso retificadora
+  retificacao origem status proposto propostos aprovado aprovados uso usos

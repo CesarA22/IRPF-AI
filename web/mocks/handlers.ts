@@ -1,0 +1,564 @@
+/**
+ * Handlers MSW fiéis ao contrato das issues #59 e #60. Usados em dois lugares:
+ * - nos testes do Vitest, com `setupServer` (msw/node);
+ * - no servidor de mock (mocks/servidor.ts), que fica atrás do proxy do Next em dev e no e2e.
+ *
+ * Cada chamada de `criarHandlers` tem a própria memória: as conversas criadas e os turnos
+ * respondidos pelo `POST /v1/chat` aparecem depois na lista e no `GET /v1/conversas/{id}`.
+ */
+import { http, HttpResponse, type RequestHandler } from "msw";
+import type {
+  Compartilhado,
+  Conversa,
+  ConversaResumo,
+  EstadoTurno,
+  Mensagem,
+  MensagemAssistente,
+  MensagemUsuario,
+} from "../src/lib/api/tipos.ts";
+import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
+import {
+  comoNaApi,
+  compartilhadoDeExemplo,
+  compartilhadoHostil,
+  conversaDeExemplo,
+  conversasDeExemplo,
+  retratoPublico,
+  TOKEN_HOSTIL,
+} from "./dados.ts";
+import { criarPseudonimizador } from "./pseudonimo.ts";
+
+/** "consultor+<qualquer coisa>" também entra, e cada um tem as suas conversas: o e2e usa um por teste. */
+export const USUARIO_MOCK = "consultor";
+const USUARIO = /^consultor(\+[\w-]+)?$/;
+export const SENHA_MOCK = "irpf-demo";
+export const CSRF_MOCK = "csrf-de-mock";
+const COOKIE = "irpf_sessao";
+/** O valor do cookie é isto mais o nome do usuário. */
+const SESSAO_DE = "sessao-de-mock:";
+const LIMITE_DE_FALHAS = 5;
+/** O teto de `chat_max_question_chars` da API. */
+const MAXIMO_DA_PERGUNTA = 2000;
+/** O prazo da API para desfazer a exclusão (`DESFAZER_S`). */
+const DESFAZER_MS = 30_000;
+const HEX_32 = /^[0-9a-f]{32}$/;
+/** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
+const PARECE_DOCUMENTO = /[0-9]{11}/;
+const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
+const CAMPOS_DA_EDICAO = new Set(["titulo", "arquivada"]);
+const MAXIMO_DO_TITULO = 120;
+/** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
+const TEXTOS_DE_VERDADEIRO = new Set(["1", "on", "t", "true", "y", "yes"]);
+const TEXTOS_DE_FALSO = new Set(["0", "off", "f", "false", "n", "no"]);
+
+/** O booleano do corpo, como a API o lê. `undefined`: o valor não serve (422). */
+function booleano(valor: unknown, padrao: boolean): boolean | undefined {
+  if (valor === undefined) return padrao;
+  if (typeof valor === "boolean") return valor;
+  if (valor === 0 || valor === 1) return valor === 1;
+  if (typeof valor !== "string") return undefined;
+  // Sem tirar espaços: para a API, " true " não é booleano.
+  const texto = valor.toLowerCase();
+  return TEXTOS_DE_VERDADEIRO.has(texto) ? true : TEXTOS_DE_FALSO.has(texto) ? false : undefined;
+}
+
+interface Opcoes {
+  /** Instante de referência das datas. Fixo nas capturas, para os grupos não mudarem. */
+  agora?: () => Date;
+  /** `sempre`: dispensa o cookie (testes de componente). `cookie`: exige login, como a API. */
+  sessao?: "sempre" | "cookie";
+  /** Pausa entre os eventos do chat. Zero nos testes; o servidor de mock usa uma pausa visível. */
+  intervaloDoChatMs?: number;
+}
+
+/** O que um usuário criou ou mudou nesta instância. O resto das conversas dele sai de `dados.ts`. */
+interface Conta {
+  alteradas: Map<string, Conversa>;
+  excluidas: Set<string>;
+  turnos: Map<string, Turno>;
+}
+
+/** O que a API guarda de um turno, pela chave conversa + `turno_id`. */
+interface Turno {
+  pergunta: string;
+  estado: EstadoTurno;
+  erroCodigo: string | null;
+  tentativas: number;
+  resultado: ResultadoPublico | null;
+}
+
+/** Id opaco como os da API: hex de 32, nunca com cara de documento. */
+function idNovo(): string {
+  for (;;) {
+    const id = crypto.randomUUID().replaceAll("-", "");
+    if (!PARECE_DOCUMENTO.test(id)) return id;
+  }
+}
+
+/** Token como o da API (`secrets.token_urlsafe(32)`): 256 bits em base64 de URL, 43 caracteres. */
+function tokenNovo(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+function erro(status: number, code: string, message: string, headers?: HeadersInit) {
+  return HttpResponse.json({ error: { code, message, request_id: "req-mock" } }, { status, headers });
+}
+
+const invalida = () => erro(422, "validation_error", "Requisição inválida.");
+
+/** O corpo do pedido, ou null se não for um objeto JSON só com estes campos. */
+async function lerCorpo(request: Request, campos: ReadonlySet<string>) {
+  const corpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (corpo === null || typeof corpo !== "object" || Array.isArray(corpo)) return null;
+  return Object.keys(corpo).every((campo) => campos.has(campo)) ? corpo : null;
+}
+
+function resumoDe(conversa: Conversa): ConversaResumo {
+  const resumo: Partial<Conversa> = { ...conversa };
+  delete resumo.mensagens;
+  delete resumo.compartilhamento;
+  return resumo as ConversaResumo;
+}
+
+export function criarHandlers({
+  agora = () => new Date(),
+  sessao = "cookie",
+  intervaloDoChatMs = 0,
+}: Opcoes = {}): RequestHandler[] {
+  let falhasDeLogin = 0;
+  // Acima do id de qualquer mensagem de exemplo: a mensagem nova é sempre a de maior id.
+  let proximoIdDeMensagem = 9_000_000_001;
+  const contas = new Map<string, Conta>();
+  /** Os retratos dos links criados nesta instância, pelo token, ou null se já foram revogados. */
+  const retratos = new Map<string, Compartilhado | null>();
+  const pseudonimizar = criarPseudonimizador();
+
+  /** O usuário da sessão, ou null sem sessão válida. */
+  function usuarioDe(cookies: Record<string, string>): string | null {
+    if (sessao === "sempre") return USUARIO_MOCK;
+    const valor = cookies[COOKIE] ?? "";
+    return valor.startsWith(SESSAO_DE) ? valor.slice(SESSAO_DE.length) : null;
+  }
+
+  function contaDe(cookies: Record<string, string>): Conta {
+    const usuario = usuarioDe(cookies) ?? USUARIO_MOCK;
+    const conta = contas.get(usuario) ?? { alteradas: new Map(), excluidas: new Set(), turnos: new Map() };
+    contas.set(usuario, conta);
+    return conta;
+  }
+
+  const conversaDe = ({ alteradas, excluidas }: Conta, id: string) =>
+    excluidas.has(id) ? null : (alteradas.get(id) ?? conversaDeExemplo(id, agora()));
+
+  /** O retrato do link, ou null: token fora do formato, desconhecido ou revogado. */
+  function retratoDoLink(token: string): Compartilhado | null {
+    // O retrato hostil não existe na API: é o que o e2e usa para provar a barreira de CPF do web.
+    if (token === TOKEN_HOSTIL) return compartilhadoHostil(agora());
+    const criado = retratos.get(token);
+    // O link da conversa de exemplo vale enquanto não for revogado aqui.
+    return criado === undefined ? compartilhadoDeExemplo(token, agora()) : criado;
+  }
+
+  /**
+   * O turno que a conversa guarda. Os das conversas de exemplo só existem como mensagens: na
+   * primeira vez, o registro sai delas, com a resposta gravada, para o reenvio e o 409 valerem
+   * também para eles.
+   */
+  function turnoGuardado({ turnos }: Conta, conversa: Conversa, turnoId: string): Turno | undefined {
+    const chave = `${conversa.id}:${turnoId}`;
+    const registrado = turnos.get(chave);
+    if (registrado) return registrado;
+    const doTurno = conversa.mensagens.filter((m) => m.turno_id === turnoId);
+    const pergunta = doTurno.find((m): m is MensagemUsuario => m.papel === "user");
+    if (!pergunta) return undefined;
+    const resposta = doTurno.find((m): m is MensagemAssistente => m.papel === "assistant");
+    const turno: Turno = {
+      pergunta: pergunta.conteudo,
+      estado: pergunta.estado,
+      erroCodigo: pergunta.erro_codigo,
+      tentativas: 1,
+      resultado: resposta
+        ? {
+            answer: resposta.conteudo,
+            claims: resposta.afirmacoes,
+            citations: resposta.citacoes,
+            tables: resposta.tabelas,
+            verification: resposta.verificacao,
+            confidence: resposta.confianca,
+            abstention_reason: resposta.abstencao,
+          }
+        : null,
+    };
+    turnos.set(chave, turno);
+    return turno;
+  }
+
+  function resumos({ alteradas, excluidas }: Conta): ConversaResumo[] {
+    const daqui = [...alteradas.values()].map(resumoDe);
+    const dasSementes = conversasDeExemplo(agora()).filter((c) => !alteradas.has(c.id));
+    return [...daqui, ...dasSementes]
+      .filter((c) => !excluidas.has(c.id))
+      .sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
+  }
+
+  /** O turno inicial da conversa: o da pergunta de menor id, como na API. */
+  function turnoInicial(conversa: Conversa): string | undefined {
+    let primeira: Mensagem | undefined;
+    for (const m of conversa.mensagens) {
+      if (m.papel === "user" && (primeira === undefined || m.id < primeira.id)) primeira = m;
+    }
+    return primeira?.turno_id;
+  }
+
+  /**
+   * Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. Como
+   * na API, cada mensagem mantém o id com que nasceu e a conversa é lida pela ordem do id: o turno
+   * retomado depois de outra pergunta não muda de lugar, e a resposta dele entra no fim.
+   */
+  function gravarTurno(conversa: Conversa, turnoId: string, turno: Turno): void {
+    const instante = agora().toISOString();
+    const anteriores = conversa.mensagens.filter((m) => m.turno_id === turnoId);
+    const base = { turno_id: turnoId, criada_em: instante, request_id: "req-mock" };
+    const doTurno: Mensagem[] = [
+      {
+        ...base,
+        id: anteriores.find((m) => m.papel === "user")?.id ?? proximoIdDeMensagem++,
+        papel: "user",
+        conteudo: turno.pergunta,
+        estado: turno.estado,
+        erro_codigo: turno.erroCodigo,
+      },
+    ];
+    if (turno.resultado) {
+      doTurno.push({
+        ...base,
+        id: anteriores.find((m) => m.papel === "assistant")?.id ?? proximoIdDeMensagem++,
+        papel: "assistant",
+        conteudo: turno.resultado.answer,
+        afirmacoes: turno.resultado.claims,
+        citacoes: turno.resultado.citations,
+        tabelas: turno.resultado.tables,
+        verificacao: turno.resultado.verification,
+        confianca: turno.resultado.confidence,
+        abstencao: turno.resultado.abstention_reason,
+      });
+    }
+    conversa.mensagens = [
+      ...conversa.mensagens.filter((m) => m.turno_id !== turnoId),
+      ...doTurno.map(comoNaApi),
+    ].sort((a, b) => a.id - b.id);
+  }
+
+  const semSessao = (cookies: Record<string, string>) =>
+    usuarioDe(cookies) === null ? erro(401, "sessao_necessaria", "Entre para continuar.") : null;
+
+  /** O id fora do formato é recusado antes de a API procurar a conversa. */
+  const idInvalido = (id: unknown) => (HEX_32.test(String(id)) ? null : invalida());
+
+  const semCsrf = (request: Request) =>
+    request.headers.get("x-csrf-token") === CSRF_MOCK
+      ? null
+      : erro(403, "csrf_invalido", "Token de CSRF ausente ou inválido.");
+
+  return [
+    http.post("*/v1/sessao", async ({ request }) => {
+      if (falhasDeLogin >= LIMITE_DE_FALHAS) {
+        return erro(429, "muitas_tentativas", "Muitas tentativas. Aguarde antes de tentar de novo.", {
+          "Retry-After": "30",
+        });
+      }
+      const corpo = (await request.json()) as { usuario?: unknown; senha?: unknown };
+      const usuario = typeof corpo.usuario === "string" ? corpo.usuario : "";
+      if (!USUARIO.test(usuario) || corpo.senha !== SENHA_MOCK) {
+        falhasDeLogin += 1;
+        return erro(401, "credenciais_invalidas", "Usuário ou senha incorretos.");
+      }
+      falhasDeLogin = 0;
+      return HttpResponse.json(
+        { usuario, csrf_token: CSRF_MOCK },
+        {
+          headers: {
+            // Cookie de sessão, sem Max-Age: a validade é do servidor.
+            "Set-Cookie": `${COOKIE}=${SESSAO_DE}${usuario}; HttpOnly; Secure; SameSite=Lax; Path=/`,
+          },
+        },
+      );
+    }),
+
+    http.get("*/v1/sessao", ({ cookies }) => {
+      return semSessao(cookies) ?? HttpResponse.json({ usuario: usuarioDe(cookies), csrf_token: CSRF_MOCK });
+    }),
+
+    http.delete("*/v1/sessao", ({ request, cookies }) => {
+      return (
+        semSessao(cookies) ??
+        semCsrf(request) ??
+        new HttpResponse(null, {
+          status: 204,
+          headers: { "Set-Cookie": `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0` },
+        })
+      );
+    }),
+
+    http.get("*/v1/conversas", ({ request, cookies }) => {
+      const negado = semSessao(cookies);
+      if (negado) return negado;
+      const busca = new URL(request.url).searchParams;
+      const arquivadas = busca.get("arquivadas") === "true";
+      const q = (busca.get("q") ?? "").trim().toLowerCase();
+      const limite = Number(busca.get("limite") ?? 20);
+      if (!Number.isInteger(limite) || limite < 1 || limite > 100) {
+        return erro(422, "validation_error", "Requisição inválida.");
+      }
+      const cursor = busca.get("cursor");
+      if (cursor !== null && !/^\d+$/.test(cursor)) return erro(422, "cursor_invalido", "Cursor inválido.");
+      const inicio = Number(cursor ?? 0);
+      const todas = resumos(contaDe(cookies)).filter(
+        (c) => c.arquivada === arquivadas && (!q || c.titulo.toLowerCase().includes(q)),
+      );
+      const fim = inicio + limite;
+      return HttpResponse.json({
+        itens: todas.slice(inicio, fim),
+        proximo_cursor: fim < todas.length ? String(fim) : null,
+      });
+    }),
+
+    http.get("*/v1/conversas/:id", ({ params, cookies }) => {
+      const negado = semSessao(cookies) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const conversa = conversaDe(contaDe(cookies), String(params.id));
+      return conversa
+        ? HttpResponse.json(conversa)
+        : erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+    }),
+
+    // Renomear e/ou arquivar. `atualizada_em` não muda, e o link público segue com o nome de quando nasceu.
+    http.patch("*/v1/conversas/:id", async ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const corpo = await lerCorpo(request, CAMPOS_DA_EDICAO);
+      if (corpo === null) return invalida();
+      const titulo = corpo.titulo ?? null;
+      const arquivada = (corpo.arquivada ?? null) === null ? null : booleano(corpo.arquivada, false);
+      if (arquivada === undefined || (titulo === null && arquivada === null)) return invalida();
+      if (titulo !== null) {
+        if (typeof titulo !== "string" || !titulo.trim() || titulo.includes("\u0000")) return invalida();
+        if ([...titulo].length > MAXIMO_DO_TITULO) return invalida();
+      }
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (titulo !== null) {
+        conversa.titulo = pseudonimizar(titulo).trim();
+        conversa.titulo_origem = "manual";
+      }
+      if (arquivada !== null) conversa.arquivada = arquivada;
+      conta.alteradas.set(conversa.id, conversa);
+      return HttpResponse.json(resumoDe(conversa));
+    }),
+
+    // Excluir tira a conversa da lista e o link dela do ar. O id não volta a servir para outra.
+    http.delete("*/v1/conversas/:id", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      conta.excluidas.add(conversa.id);
+      if (conversa.compartilhamento) retratos.set(conversa.compartilhamento.token, null);
+      const excluidaEm = agora();
+      return HttpResponse.json({
+        excluida_em: excluidaEm.toISOString(),
+        desfazer_ate: new Date(excluidaEm.getTime() + DESFAZER_MS).toISOString(),
+      });
+    }),
+
+    // A única rota /v1 sem sessão. Token fora do formato, desconhecido ou revogado: o mesmo 404.
+    http.get("*/v1/compartilhados/:token", ({ params }) => {
+      const retrato = retratoDoLink(String(params.token));
+      if (retrato === null) return erro(404, "compartilhamento_nao_encontrado", "Link não encontrado.");
+      return HttpResponse.json(retrato, {
+        headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" },
+      });
+    }),
+
+    // Um link ativo por conversa: repetir devolve o mesmo, com o retrato de quando foi criado.
+    http.post("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (!conversa.compartilhamento) {
+        const link = { token: tokenNovo(), criado_em: agora().toISOString() };
+        retratos.set(link.token, retratoPublico(conversa, link.criado_em));
+        conversa.compartilhada = true;
+        conversa.compartilhamento = link;
+        conta.alteradas.set(conversa.id, conversa);
+      }
+      return HttpResponse.json(conversa.compartilhamento);
+    }),
+
+    // Revogar apaga o link na hora. Sem link para apagar, responde 204 do mesmo jeito.
+    http.delete("*/v1/conversas/:id/compartilhar", ({ params, request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const conta = contaDe(cookies);
+      const conversa = conversaDe(conta, String(params.id));
+      if (!conversa) return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      if (conversa.compartilhamento) {
+        retratos.set(conversa.compartilhamento.token, null);
+        conversa.compartilhada = false;
+        conversa.compartilhamento = null;
+        conta.alteradas.set(conversa.id, conversa);
+      }
+      return new HttpResponse(null, { status: 204 });
+    }),
+
+    http.post("*/v1/chat", async ({ request, cookies }) => {
+      const negado = semSessao(cookies) ?? semCsrf(request);
+      if (negado) return negado;
+
+      const corpo = await lerCorpo(request, CAMPOS_DO_CHAT);
+      if (corpo === null) return invalida();
+      const idValido = (valor: unknown): valor is string | null | undefined =>
+        valor === undefined ||
+        valor === null ||
+        (typeof valor === "string" && HEX_32.test(valor) && !PARECE_DOCUMENTO.test(valor));
+      if (
+        typeof corpo.question !== "string" ||
+        !idValido(corpo.conversation_id) ||
+        !idValido(corpo.turno_id)
+      ) {
+        return invalida();
+      }
+      // Primeira pergunta com o id da conversa gerado pelo cliente (#141): exige os dois ids.
+      const comIdDoCliente = booleano(corpo.nova_conversa, false);
+      if (comIdDoCliente === undefined) return invalida();
+      if (comIdDoCliente && (!corpo.conversation_id || !corpo.turno_id)) return invalida();
+      const crua = corpo.question.trim();
+      // O teto conta caracteres, como na API, e não unidades UTF-16.
+      if (!crua || [...crua].length > MAXIMO_DA_PERGUNTA || crua.includes("\u0000")) return invalida();
+      // Como a API: o CPF sai da pergunta antes de ela ser comparada, guardada ou virar título.
+      const pergunta = pseudonimizar(crua);
+
+      // A conversa e o turno são abertos antes do stream: 404 e 409 saem como HTTP comum.
+      const semId = corpo.conversation_id === undefined || corpo.conversation_id === null;
+      const conversaId = corpo.conversation_id ?? idNovo();
+      const turnoId = corpo.turno_id ?? idNovo();
+      const conta = contaDe(cookies);
+      let conversa = semId ? null : conversaDe(conta, conversaId);
+      // Só nasce conversa sem id (a API escolhe um) ou com `nova_conversa` (o id é o do cliente, e não
+      // pode ser o de uma conversa excluída).
+      if (conversa === null && !semId && (!comIdDoCliente || conta.excluidas.has(conversaId))) {
+        return erro(404, "conversa_nao_encontrada", "Conversa não encontrada.");
+      }
+      // O id do cliente que já existe só vale como reenvio da primeira pergunta dela.
+      if (comIdDoCliente && conversa !== null) {
+        if (turnoInicial(conversa) !== turnoId) {
+          return erro(409, "conversa_existente", "Esta conversa já existe: gere outro id para começar.");
+        }
+      }
+
+      const chave = `${conversaId}:${turnoId}`;
+      const existente = conversa ? turnoGuardado(conta, conversa, turnoId) : undefined;
+      if (existente && existente.pergunta !== pergunta) {
+        return erro(409, "turno_divergente", "Este turno_id já foi usado com outra pergunta.");
+      }
+      if (existente?.estado === "pendente") {
+        return erro(409, "turno_em_andamento", "Este turno ainda está em andamento.");
+      }
+
+      const instante = agora().toISOString();
+      if (conversa === null) {
+        conversa = {
+          id: conversaId,
+          titulo: tituloProvisorio(pergunta),
+          titulo_origem: "provisorio",
+          arquivada: false,
+          compartilhada: false,
+          criada_em: instante,
+          atualizada_em: instante,
+          mensagens: [],
+          compartilhamento: null,
+        };
+      }
+      const aberta = conversa;
+      conta.alteradas.set(conversaId, aberta);
+
+      const headers = {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "X-Conversation-ID": conversaId,
+        "X-Turno-ID": turnoId,
+      };
+      const semMudanca = { antesDeEmitir: () => true, aoInterromper: () => undefined };
+
+      if (existente?.estado === "respondida" && existente.resultado) {
+        // Reenvio de um turno já respondido: a resposta gravada sai de novo, sem rodar o agente.
+        const eventos = reemissao(existente.resultado);
+        return new HttpResponse(transmitir(eventos, { intervaloMs: intervaloDoChatMs, ...semMudanca }), {
+          headers,
+        });
+      }
+
+      const turno: Turno = existente ?? {
+        pergunta,
+        estado: "pendente",
+        erroCodigo: null,
+        tentativas: 0,
+        resultado: null,
+      };
+      if (!existente) aberta.atualizada_em = instante; // turno novo: a conversa sobe na lista
+      // Erro, interrompido ou novo: roda (de novo), no mesmo lugar.
+      turno.estado = "pendente";
+      turno.erroCodigo = null;
+      turno.tentativas += 1;
+      conta.turnos.set(chave, turno);
+      const primeiroTurno = aberta.mensagens.every((m) => m.turno_id === turnoId);
+      gravarTurno(aberta, turnoId, turno);
+
+      const plano = roteiro(pergunta, { primeiroTurno, tentativa: turno.tentativas });
+      /** O desfecho do roteiro vai para a conversa uma vez só; depois disso nada o desfaz. */
+      function gravarDesfecho(): void {
+        if (turno.estado !== "pendente") return;
+        if (plano.resultado) {
+          turno.estado = "respondida";
+          turno.resultado = plano.resultado;
+        } else if (plano.erro) {
+          turno.estado = "erro";
+          turno.erroCodigo = plano.erro;
+        } else return; // roteiro sem final: a conexão fecha no meio
+        gravarTurno(aberta, turnoId, turno);
+      }
+      const corpoDoStream = transmitir(plano.eventos, {
+        intervaloMs: intervaloDoChatMs,
+        sinal: request.signal,
+        antesDeEmitir(evento) {
+          // A API grava o desfecho ANTES de emitir o título definitivo e o evento final: o cliente
+          // que sai em qualquer um dos dois encontra o turno já concluído.
+          const tituloDefinitivo = evento.type === "title" && evento.provisional === false;
+          if (tituloDefinitivo || evento.type === "done" || evento.type === "error") gravarDesfecho();
+          if (evento.type !== "title") return true;
+          // O nome que a pessoa deu nunca é trocado, e o título gerado nem sai.
+          if (aberta.titulo_origem === "manual") return false;
+          aberta.titulo = String(evento.title);
+          aberta.titulo_origem = evento.provisional ? "provisorio" : "automatico";
+          return true;
+        },
+        aoInterromper() {
+          // O cliente saiu antes do desfecho. Depois dele, a saída não muda mais nada.
+          if (turno.estado !== "pendente") return;
+          turno.estado = "interrompida";
+          gravarTurno(aberta, turnoId, turno);
+        },
+      });
+      return new HttpResponse(corpoDoStream, { headers });
+    }),
+  ];
+}

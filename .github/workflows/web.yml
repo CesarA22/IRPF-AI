@@ -1,0 +1,166 @@
+# CI do frontend (web/). Os nomes dos jobs (web-lint, web-typecheck, web-test, web-build) são os
+# combinados com o Maestro para o ruleset: não renomeie sem avisar.
+# O workflow sempre roda, e o job `web-changes` decide se há o que conferir: sem mudança em web/,
+# os demais jobs ficam como "skipped", que o GitHub conta como aprovado em check obrigatório.
+# (Com `paths:` no gatilho, um PR só de Python ficaria esperando checks que nunca apareceriam.)
+# Repo público: nenhum job usa segredo. O e2e roda contra a API de mock, com dados sintéticos.
+name: Web
+
+on:
+  pull_request:
+    branches: [dev, staging, main]
+  push:
+    branches: [dev, staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PR: um grupo por PR, e um push novo no PR cancela o CI anterior. Push e workflow_dispatch: um
+# grupo por commit, então cada squash nas branches longas tem o seu CI do web completo e nunca é
+# cancelado (o mesmo do ci.yml). Num grupo por branch não bastaria tirar o
+# cancel-in-progress: o GitHub guarda só uma execução pendente por grupo e troca a pendente pela
+# mais nova (#117).
+concurrency:
+  group: web-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  web-changes:
+    name: web-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      web: ${{ steps.filtro.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: filtro
+        name: houve mudança em web/?
+        working-directory: .
+        env:
+          EVENTO: ${{ github.event_name }}
+          ANTES: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # No PR, o checkout é o commit de merge: o primeiro pai é a base.
+          if [ "$EVENTO" = "pull_request" ]; then base="HEAD^1"; else base="${ANTES:-}"; fi
+          # Sem base conhecida (execução manual, branch nova), confere tudo.
+          if [ "$EVENTO" = "workflow_dispatch" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$base" HEAD | grep -qE '^(web/|\.github/workflows/web\.yml$)'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  web-lint:
+    name: web-lint
+    needs: web-changes
+    if: needs.web-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+
+  web-typecheck:
+    name: web-typecheck
+    needs: web-changes
+    if: needs.web-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+
+  web-test:
+    name: web-test
+    needs: web-changes
+    if: needs.web-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  web-build:
+    name: web-build
+    needs: web-changes
+    if: needs.web-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+  # Fluxos principais no navegador, com checagem de acessibilidade (axe, WCAG 2.1 AA).
+  # Não está na lista de checks obrigatórios: quem decide é o Maestro.
+  web-e2e:
+    name: web-e2e
+    needs: web-changes
+    if: needs.web-changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: web/package.json
+          cache: true
+          cache_dependency_path: web/pnpm-lock.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm build
+      - run: pnpm e2e

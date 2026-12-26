@@ -1,0 +1,367 @@
+"""`/v1/conversas`: listar, obter, renomear, arquivar, excluir e restaurar (#59).
+
+Tudo exige sessão; as mutações, também o X-CSRF-Token. Contrato combinado com o Vitral:
+`atualizada_em` só muda com turno novo; datas em ISO 8601 UTC; erros com código estável
+(`conversa_nao_encontrada`, `cursor_invalido`).
+"""
+
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Path, Query
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.config import JsonDict
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from irpf_ai.agents.contract import Citation, ClaimOut, Tabela, VerificationStep
+from irpf_ai.api.deps import get_app_settings, get_db
+from irpf_ai.api.errors import ApiError, ErrorResponse
+from irpf_ai.api.perfil_publico import passo_publico
+from irpf_ai.api.publico import snapshot_publico
+from irpf_ai.api.session import (
+    RESPOSTAS_MUTACAO,
+    RESPOSTAS_SESSAO,
+    exigir_sessao,
+    exigir_sessao_com_csrf,
+)
+from irpf_ai.core.config import Settings
+from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.db import conversas as repo
+
+router = APIRouter(
+    prefix="/v1",
+    tags=["conversas"],
+    dependencies=[Depends(exigir_sessao)],
+    responses=RESPOSTAS_SESSAO,
+)
+
+ConversaId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$", description="Id da conversa.")]
+TituloOrigem = Literal["provisorio", "automatico", "manual"]
+NAO_ENCONTRADA: dict[int | str, dict[str, Any]] = {
+    404: {"model": ErrorResponse, "description": "Conversa não encontrada."}
+}
+
+
+def _nao_encontrada() -> ApiError:
+    return ApiError(404, "conversa_nao_encontrada", "Conversa não encontrada.")
+
+
+class ConversaResumo(BaseModel):
+    id: str
+    titulo: str
+    titulo_origem: TituloOrigem
+    arquivada: bool
+    compartilhada: bool
+    criada_em: datetime
+    atualizada_em: datetime = Field(description="Só muda com turno novo.")
+
+
+class ConversaItem(ConversaResumo):
+    trecho: str | None = Field(
+        default=None, description="Trecho em volta do termo, quando `q` casa no conteúdo."
+    )
+
+
+# Fictício e de baixa entropia (o gitleaks lê o histórico); 43 caracteres, como os reais.
+TOKEN_EXEMPLO = "exemplo-de-token-do-link-publico-nao-real--"  # noqa: S105 (fictício)
+# Sem None nos exemplos: o FastAPI tira os nulos do /openapi.json servido, e um campo
+# obrigatório sumiria do exemplo que o Vitral usa.
+_ITEM_EXEMPLO: JsonDict = {
+    "id": "6f1c2a9e4b7d4c0e9a3f5b8d2e1c7a4f",
+    "titulo": "Ativos no exterior do titular",
+    "titulo_origem": "automatico",
+    "arquivada": False,
+    "compartilhada": False,
+    "criada_em": "2026-12-22T13:05:00Z",
+    "atualizada_em": "2026-12-22T13:07:12Z",
+}
+
+
+class ListaConversas(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "itens": [{**_ITEM_EXEMPLO, "trecho": "...contas no exterior em 31/12..."}],
+                    "proximo_cursor": "exemplo-de-cursor-opaco",
+                }
+            ]
+        }
+    )
+
+    itens: list[ConversaItem]
+    proximo_cursor: str | None
+
+
+class Mensagem(BaseModel):
+    id: int
+    turno_id: str
+    papel: Literal["user", "assistant"]
+    conteudo: str
+    criada_em: datetime
+    request_id: str | None = None
+    # Só na do user:
+    estado: Literal["pendente", "respondida", "erro", "interrompida"] | None = None
+    erro_codigo: str | None = None
+    # Só na do assistant (as mesmas estruturas do evento done):
+    afirmacoes: list[ClaimOut] | None = None
+    citacoes: list[Citation] | None = None
+    verificacao: list[VerificationStep] | None = None
+    confianca: float | None = None
+    abstencao: str | None = None
+    tabelas: list[Tabela] | None = None
+
+
+class Compartilhamento(BaseModel):
+    token: str
+    criado_em: datetime
+
+
+class ConversaDetalhe(ConversaResumo):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    **_ITEM_EXEMPLO,
+                    "compartilhada": True,  # coerente com o link ativo do exemplo
+                    "mensagens": [
+                        {
+                            "id": 1,
+                            "turno_id": "a3d9c1e07b5f4e2d8c6a1b0f9e8d7c6b",
+                            "papel": "user",
+                            "conteudo": "Quais ativos no exterior o titular declarou?",
+                            "criada_em": "2026-12-22T13:05:00Z",
+                            "estado": "respondida",
+                        },
+                        {
+                            "id": 2,
+                            "turno_id": "a3d9c1e07b5f4e2d8c6a1b0f9e8d7c6b",
+                            "papel": "assistant",
+                            "conteudo": "O titular declarou 1 conta corrente no exterior.",
+                            "criada_em": "2026-12-22T13:05:03Z",
+                            "request_id": "0b7e5c2d9a4f4f1e8d3c6b5a2e1f0d9c",
+                            "citacoes": [
+                                {"ref": "TipoItem:06-01", "label": "TipoItem", "status": "aprovado"}
+                            ],
+                            "confianca": 0.92,
+                        },
+                    ],
+                    "compartilhamento": {
+                        "token": TOKEN_EXEMPLO,
+                        "criado_em": "2026-12-22T13:12:00Z",
+                    },
+                }
+            ]
+        }
+    )
+
+    mensagens: list[Mensagem]
+    compartilhamento: Compartilhamento | None
+
+
+class AtualizarConversa(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", json_schema_extra={"examples": [{"titulo": "Imóvel vendido em 2025"}]}
+    )
+
+    titulo: str | None = Field(default=None, min_length=1, max_length=120)
+    arquivada: bool | None = None
+
+    @model_validator(mode="after")
+    def _algo_para_mudar(self) -> "AtualizarConversa":
+        if self.titulo is None and self.arquivada is None:
+            msg = "informe titulo e/ou arquivada"
+            raise ValueError(msg)
+        if self.titulo is not None and (not self.titulo.strip() or "\x00" in self.titulo):
+            msg = "titulo inválido"
+            raise ValueError(msg)
+        return self
+
+
+class Exclusao(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"excluida_em": "2026-12-22T13:10:00Z", "desfazer_ate": "2026-12-22T13:10:30Z"}
+            ]
+        }
+    )
+
+    excluida_em: datetime
+    desfazer_ate: datetime = Field(description="Até quando POST .../restaurar desfaz.")
+
+
+def _resumo(linha: repo.ConversaLinha) -> dict[str, Any]:
+    return {
+        "id": linha.id,
+        "titulo": linha.titulo,
+        "titulo_origem": linha.titulo_origem,
+        "arquivada": linha.arquivada,
+        "compartilhada": linha.compartilhada,
+        "criada_em": linha.criada_em,
+        "atualizada_em": linha.atualizada_em,
+    }
+
+
+def _mensagem(linha: dict[str, Any]) -> Mensagem:
+    """A mensagem do assistant guarda o AnswerResult do done; a interface lê dele os campos."""
+    campos = {
+        chave: linha.get(chave)
+        for chave in ("id", "turno_id", "papel", "conteudo", "criada_em", "request_id")
+    }
+    if linha.get("papel") == "user":
+        campos |= {"estado": linha.get("estado"), "erro_codigo": linha.get("erro_codigo")}
+    if (resultado := linha.get("resultado")) is not None:
+        campos |= {
+            "afirmacoes": resultado.get("claims", []),
+            "citacoes": resultado.get("citations", []),
+            # O detalhe legado com a classe do erro sai neutro, como no stream (#162).
+            "verificacao": [
+                passo_publico(VerificationStep.model_validate(p))
+                for p in resultado.get("verification", [])
+            ],
+            "confianca": resultado.get("confidence"),
+            "abstencao": resultado.get("abstention_reason"),
+            "tabelas": resultado.get("tables", []),
+        }
+    return Mensagem.model_validate(campos)
+
+
+def _limpo(texto: str, settings: Settings) -> str:
+    return pseudonimizar_texto(texto.replace("\x00", ""), settings.pseudonimo_key).strip()
+
+
+@router.get("/conversas", summary="Listar conversas")
+async def listar(
+    db: Annotated[AsyncEngine, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    arquivadas: bool = False,
+    q: Annotated[str | None, Query(max_length=200, description="Título ou conteúdo.")] = None,
+    limite: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> ListaConversas:
+    try:
+        posicao = repo.Cursor.decodificar(cursor) if cursor else None
+    except ValueError:
+        raise ApiError(422, "cursor_invalido", "Cursor inválido.") from None
+    # Um CPF digitado na busca vira o pseudônimo, que é o que está gravado.
+    termo = _limpo(q, settings) if q else None
+    itens, proximo = await repo.listar(
+        db, arquivadas=arquivadas, termo=termo or None, limite=limite, cursor=posicao
+    )
+    return ListaConversas(
+        itens=[ConversaItem(**_resumo(i), trecho=i.trecho) for i in itens],
+        proximo_cursor=proximo.codificar() if proximo else None,
+    )
+
+
+@router.get(
+    "/conversas/{conversa_id}", summary="Conversa com as mensagens", responses=NAO_ENCONTRADA
+)
+async def obter(
+    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> ConversaDetalhe:
+    completa = await repo.obter(db, conversa_id)
+    if completa is None:
+        raise _nao_encontrada()
+    return ConversaDetalhe(
+        **_resumo(completa.conversa),
+        mensagens=[_mensagem(m) for m in completa.mensagens],
+        compartilhamento=(
+            Compartilhamento(**completa.compartilhamento) if completa.compartilhamento else None
+        ),
+    )
+
+
+@router.patch(
+    "/conversas/{conversa_id}",
+    summary="Renomear e/ou arquivar",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def atualizar(
+    conversa_id: ConversaId,
+    body: AtualizarConversa,
+    db: Annotated[AsyncEngine, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> ConversaResumo:
+    titulo = _limpo(body.titulo, settings) if body.titulo is not None else None
+    linha = await repo.atualizar(db, conversa_id, titulo=titulo, arquivada=body.arquivada)
+    if linha is None:
+        raise _nao_encontrada()
+    return ConversaResumo(**_resumo(linha))
+
+
+@router.delete(
+    "/conversas/{conversa_id}",
+    summary="Excluir (com desfazer)",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def excluir(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> Exclusao:
+    excluida_em = await repo.excluir(db, conversa_id)
+    if excluida_em is None:
+        raise _nao_encontrada()
+    return Exclusao(
+        excluida_em=excluida_em, desfazer_ate=excluida_em + timedelta(seconds=repo.DESFAZER_S)
+    )
+
+
+@router.post(
+    "/conversas/{conversa_id}/restaurar",
+    summary="Desfazer a exclusão",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def restaurar(
+    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> ConversaResumo:
+    linha = await repo.restaurar(db, conversa_id)
+    if linha is None:
+        raise _nao_encontrada()
+    return ConversaResumo(**_resumo(linha))
+
+
+class LinkCompartilhado(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "token": TOKEN_EXEMPLO,
+                    "criado_em": "2026-12-22T13:12:00Z",
+                }
+            ]
+        }
+    )
+
+    token: str = Field(description="Vai na URL pública que o web monta (/c/{token}).")
+    criado_em: datetime
+
+
+@router.post(
+    "/conversas/{conversa_id}/compartilhar",
+    summary="Criar (ou obter) o link público somente leitura",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def compartilhar(
+    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> LinkCompartilhado:
+    """Um link ativo por conversa; repetir devolve o mesmo. O conteúdo fica congelado no
+    momento do compartilhar: para atualizar, revogar e compartilhar de novo."""
+    link = await repo.compartilhar(db, conversa_id, snapshot_publico)
+    if link is None:
+        raise _nao_encontrada()
+    return LinkCompartilhado(token=link.token, criado_em=link.criado_em)
+
+
+@router.delete(
+    "/conversas/{conversa_id}/compartilhar",
+    status_code=204,
+    summary="Revogar o link público",
+    dependencies=[Depends(exigir_sessao_com_csrf)],
+    responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
+)
+async def revogar(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> None:
+    if not await repo.revogar(db, conversa_id):
+        raise _nao_encontrada()

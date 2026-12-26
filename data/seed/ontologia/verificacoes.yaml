@@ -1,0 +1,128 @@
+# Grafo 1 (:Normativo) — Verificacao: as 13 da proposta e as 2 recomendadas para o
+# ano-calendário 2026 (nota técnica, tabela 12). Núcleo manual: origem=manual, status=aprovado.
+# confronta -> relação (:Verificacao)-[:CONFRONTA]->(:TipoDocumento)
+# aplica_a_todos: verificação que vale para qualquer documento recebido (não lista CONFRONTA).
+# tolerancia: em aberto até o especialista tributário definir (nota técnica, seção 8).
+# Limites em R$ são da Lei nº 15.270/2025 e ficam como propriedade para o código determinístico.
+# codigos_receita: só códigos de DARF confirmados em fonte pública já coletada (#8):
+#   0190 carnê-leão e 0246 imposto complementar (rfb:preenchimento:manual-mir/pagamentos-ou-doacoes/
+#   despesas-dedutiveis), 4600 ganho de capital (rfb:perguntao-2026:q615, q653), 6015 renda
+#   variável (rfb:perguntao-2026:q730). 0211 (quotas) e 8523 (moeda estrangeira) aguardam
+#   confirmação na fonte e não entram até lá: código errado gera apontamento falso.
+verificacoes:
+  - codigo: "V01"
+    tipo: "completude"
+    nome: "Fontes pagadoras sem informe"
+    regra: "Toda fonte pagadora do relatório de fontes pagadoras do e-CAC precisa de um informe de rendimentos recebido."
+    fontes_confrontadas: "Relatório de fontes pagadoras (e-CAC) × informes recebidos"
+    nos_grafo2: [FatoFiscal, PessoaJuridica, Documento]
+    confronta: [TD-RELATORIO-FONTES-PAGADORAS, TD-INFORME-RENDIMENTOS-PJ]
+  - codigo: "V02"
+    tipo: "completude"
+    nome: "Bens e aplicações sem documento de atualização"
+    regra: "Todo bem ou aplicação da declaração anterior precisa de documento que atualize sua situação em 31/12."
+    fontes_confrontadas: "Bens e direitos da declaração anterior × extratos, informes e escrituras recebidos"
+    nos_grafo2: [ItemPatrimonial, Documento]
+    confronta: [TD-DECLARACAO-ANTERIOR, TD-INFORME-FINANCEIRO, TD-EXTRATO-BANCARIO, TD-ESCRITURA, TD-MATRICULA, TD-IPTU, TD-EXTRATO-EXTERIOR]
+  - codigo: "V03"
+    tipo: "completude"
+    nome: "DARFs sem comprovante"
+    regra: "Todo DARF da relação do e-CAC (códigos 0190, 0246, 4600 e 6015) precisa de comprovante de arrecadação."
+    fontes_confrontadas: "Relação de DARFs × comprovantes de arrecadação"
+    nos_grafo2: [FatoFiscal, Documento]
+    confronta: [TD-RELACAO-DARFS, TD-DARF]
+    codigos_receita: ["0190", "0246", "4600", "6015"]
+  - codigo: "V04"
+    tipo: "completude"
+    nome: "Participações e ações sem suporte"
+    regra: "Toda participação societária e todo ativo em custódia da declaração anterior precisa de balanço ou posição de custódia em 31/12."
+    fontes_confrontadas: "Declaração anterior × balanços das participações e posição de custódia em 31/12"
+    nos_grafo2: [ItemPatrimonial, Documento]
+    confronta: [TD-DECLARACAO-ANTERIOR, TD-BALANCO-PARTICIPACAO, TD-POSICAO-CUSTODIA]
+  - codigo: "V05"
+    tipo: "completude"
+    nome: "Ganho de capital ou renda variável sem apuração"
+    regra: "Todo DARF de ganho de capital ou renda variável (4600, 6015) precisa do demonstrativo ou arquivo do GCAP correspondente."
+    fontes_confrontadas: "DARFs de códigos 4600 e 6015 × demonstrativos e arquivos do GCAP"
+    nos_grafo2: [FatoFiscal, Documento]
+    confronta: [TD-DARF, TD-DEMONSTRATIVO-GCAP, TD-NOTA-CORRETAGEM]
+    codigos_receita: ["4600", "6015"]
+  - codigo: "V06"
+    tipo: "completude"
+    nome: "Doações sem documentação fiscal"
+    regra: "Toda doação precisa do instrumento e da declaração de ITCMD com a GARE."
+    fontes_confrontadas: "Instrumentos de doação × declaração de ITCMD e GARE"
+    nos_grafo2: [FatoFiscal, Documento]
+    confronta: [TD-INSTRUMENTO-DOACAO, TD-ITCMD-GARE]
+  - codigo: "V07"
+    tipo: "completude"
+    nome: "Dados cadastrais pendentes"
+    regra: "Endereço, contatos, título, cônjuge e dependentes da declaração anterior precisam de confirmação do cliente."
+    fontes_confrontadas: "Declaração anterior × confirmações do cliente (endereço, contatos, título, cônjuge e dependentes)"
+    nos_grafo2: [Dossie]
+    confronta: [TD-DECLARACAO-ANTERIOR, TD-CONFIRMACAO-CADASTRAL]
+  - codigo: "V08"
+    tipo: "consistencia"
+    nome: "Informes × fontes pagadoras"
+    regra: "CNPJ, rendimento e imposto retido do informe precisam bater com o relatório de fontes pagadoras."
+    fontes_confrontadas: "CNPJ, rendimento e imposto retido do informe × relatório de fontes pagadoras"
+    nos_grafo2: [FatoFiscal, PessoaJuridica]
+    confronta: [TD-INFORME-RENDIMENTOS-PJ, TD-RELATORIO-FONTES-PAGADORAS]
+  - codigo: "V09"
+    tipo: "consistencia"
+    nome: "Saldos de abertura"
+    regra: "A situação em 31/12 na declaração anterior precisa bater com o saldo inicial dos informes e extratos, na mesma base."
+    fontes_confrontadas: "Situação em 31/12 na declaração anterior × saldo inicial dos informes e extratos"
+    nos_grafo2: [ItemPatrimonial, Saldo]
+    confronta: [TD-DECLARACAO-ANTERIOR, TD-INFORME-FINANCEIRO, TD-EXTRATO-BANCARIO, TD-POSICAO-CUSTODIA]
+  - codigo: "V10"
+    tipo: "consistencia"
+    nome: "DARFs: duplicidade, atraso, código e período"
+    regra: "Cada DARF da relação confere com o comprovante sem duplicidade, pagamento em atraso, código ou período de apuração divergente."
+    fontes_confrontadas: "Relação de DARFs × comprovantes"
+    nos_grafo2: [FatoFiscal]
+    confronta: [TD-RELACAO-DARFS, TD-DARF]
+  - codigo: "V11"
+    tipo: "consistencia"
+    nome: "Titularidade e período"
+    regra: "O CPF do documento é do contribuinte ou de dependente, e o ano-calendário do documento corresponde ao exercício."
+    fontes_confrontadas: "CPF do documento × contribuinte ou dependente; ano-calendário do documento × exercício"
+    nos_grafo2: [Documento, PessoaFisica, Dossie]
+    aplica_a_todos: true
+    confronta: []
+  - codigo: "V12"
+    tipo: "consistencia"
+    nome: "Despesas dedutíveis"
+    regra: "Prestador (CPF ou CNPJ), beneficiário e reembolso do plano de saúde conferem com a despesa declarada."
+    fontes_confrontadas: "Prestador (CPF ou CNPJ), beneficiário e reembolso do plano de saúde"
+    nos_grafo2: [FatoFiscal, PessoaFisica, PessoaJuridica]
+    confronta: [TD-RECIBO-DESPESA-DEDUTIVEL, TD-INFORME-PLANO-SAUDE]
+  - codigo: "V13"
+    tipo: "consistencia"
+    nome: "Doador × donatário"
+    regra: "Instrumentos e valores de doação conferem entre doador e donatário quando ambas as declarações integram a amostra."
+    fontes_confrontadas: "Instrumentos e valores, quando ambas as declarações integram a amostra"
+    nos_grafo2: [FatoFiscal, PessoaFisica]
+    confronta: [TD-INSTRUMENTO-DOACAO]
+  - codigo: "V14"
+    tipo: "consistencia"
+    nome: "Lucros acima de R$ 50 mil no mês sem retenção nem ata"
+    regra: "Lucros pagos pela mesma empresa à mesma pessoa física acima de R$ 50 mil no mês exigem retenção de 10% ou ata que aprove lucros apurados até 2025."
+    fontes_confrontadas: "Lucros pagos por empresa e mês × retenção na fonte e ata de aprovação"
+    nos_grafo2: [FatoFiscal, PessoaJuridica, Documento]
+    confronta: [TD-INFORME-RENDIMENTOS-PJ, TD-ATA-APROVACAO-LUCROS]
+    ano_inicio: 2026
+    limite_brl: 50000
+  - codigo: "V15"
+    tipo: "completude"
+    nome: "Rendimentos totais acima de R$ 600 mil: sinalização e documentos de suporte"
+    regra: "Contribuinte com rendimentos totais acima de R$ 600 mil no ano é sinalizado (tributação mínima) e precisa dos documentos de suporte; a PoC não calcula o imposto."
+    fontes_confrontadas: "Soma dos rendimentos do ano × documentos de suporte"
+    nos_grafo2: [FatoFiscal, Dossie, Documento]
+    confronta: [TD-INFORME-RENDIMENTOS-PJ, TD-INFORME-FINANCEIRO, TD-EXTRATO-EXTERIOR]
+    # Proposto (#132, decisão do Maestro): o lucro de controlada no exterior entra na soma, e o
+    # documento de suporte dele são as demonstrações da controlada. Até o consultor aprovar,
+    # a V15 não o cobra e o mostra como proposto.
+    confronta_propostos: [TD-DEMONSTRACOES-CONTROLADA]
+    ano_inicio: 2026
+    limite_brl: 600000

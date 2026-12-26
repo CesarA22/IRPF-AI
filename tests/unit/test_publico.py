@@ -1,0 +1,1079 @@
+"""Política de texto do link público (#59): nada de dado pessoal no snapshot."""
+
+import json
+import re
+import unicodedata
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from irpf_ai.api.publico import (
+    PERGUNTA_OMITIDA,
+    _normal,
+    retrato_vigente,
+    snapshot_publico,
+    titulo_publico,
+)
+
+AGORA = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
+ID_A, ID_B = "a1" * 32, "b2" * 32  # id_pseudonimo (HMAC de 64 hex) de duas pessoas
+NOME, EMAIL, FONE = "Mariana Lopes", "mariana@exemplo.invalid", "(11) 98765-4321"
+
+
+@pytest.fixture(autouse=True)
+def _leitura_nao_muda_o_retrato_vigente(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Em TODO teste deste arquivo, o retrato montado agora passa pela máscara da leitura
+    (#194) sem mudar: o link novo sai igual ao gravado."""
+    montar = snapshot_publico
+
+    def conferido(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any]:
+        retrato = montar(titulo, linhas)
+        perguntas = [linha["conteudo"] for linha in linhas if linha["papel"] == "user"]
+        assert retrato_vigente(retrato, perguntas) == retrato
+        return retrato
+
+    monkeypatch.setitem(globals(), "snapshot_publico", conferido)
+
+
+def _user(texto: str) -> dict[str, Any]:
+    return {"papel": "user", "conteudo": texto, "criada_em": AGORA, "resultado": None}
+
+
+def _assistant(texto: str, citacoes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    resultado = {"citations": citacoes or []}
+    return {"papel": "assistant", "conteudo": texto, "criada_em": AGORA, "resultado": resultado}
+
+
+def _snapshot() -> dict[str, Any]:
+    return snapshot_publico(
+        f"IR da {NOME}",
+        [
+            _user(f"Quais ativos no exterior a {NOME} <cpf:{ID_A}> tem em 2025? {EMAIL} {FONE}"),
+            _assistant(
+                f"Mariana tem 1 conta no exterior (PessoaFisica:{ID_A}); "
+                f"contato {EMAIL}, fone 11 98765 4321, CNPJ 11.222.333/0001-81. Id {ID_A}.",
+                [
+                    {"ref": f"PessoaFisica:{ID_A}", "label": "PessoaFisica", "texto": f"Lopes, <cpf:{ID_A}>"},
+                    {"ref": f"<cpf:{ID_A}>", "label": "PessoaFisica", "texto": None},
+                    {"ref": f"PessoaFisica:{ID_B}", "label": "PessoaFisica", "texto": None},
+                    {"ref": "TipoItem:06-01", "label": "TipoItem", "texto": "Conta no exterior", "status": "aprovado"},
+                    {"ref": "Documento:" + "c3" * 32, "label": "Documento", "texto": None},
+                ],
+            ),
+            _user("Oi Joaquim, tudo certo?"),
+        ],
+    )  # fmt: skip
+
+
+def test_nada_pessoal_em_todo_o_json() -> None:
+    texto = json.dumps(_snapshot(), ensure_ascii=False)
+
+    for proibido in ("Mariana", "Lopes", "Joaquim", "mariana@", "98765", "11.222.333", ID_A, ID_B):
+        assert proibido not in texto, proibido
+    assert "<cpf:" not in texto
+
+
+def test_pergunta_sai_so_com_termos_de_assunto_ou_omitida() -> None:
+    perguntas = [m for m in _snapshot()["mensagens"] if m["papel"] == "user"]
+
+    assert perguntas[0]["conteudo"] == "Pergunta sobre ativos, exterior, 2025"
+    assert perguntas[0]["resumida"] is True
+    assert perguntas[1]["conteudo"] == PERGUNTA_OMITIDA
+    assert all(m["citacoes"] == [] for m in perguntas)
+
+
+def test_resposta_sem_contato_documento_nem_eco_de_nome() -> None:
+    resposta = _snapshot()["mensagens"][1]
+
+    assert resposta["resumida"] is False
+    # #193 (decisão do Maestro): o número é uma UNIDADE de 11+ algarismos; o telefone com DDD
+    # sem parênteses tem 11 e vira [CPF] (aceito); o CNPJ vira [CNPJ].
+    assert resposta["conteudo"] == (
+        "[nome] tem 1 conta no exterior ([pessoa-1]); contato [e-mail], fone [CPF], "
+        "CNPJ [CNPJ]. Id [pessoa-1]."
+    )
+
+
+def test_refs_pessoais_viram_apelidos_e_as_comuns_ficam() -> None:
+    citacoes = _snapshot()["mensagens"][1]["citacoes"]
+
+    assert [c["ref"] for c in citacoes] == [
+        "PessoaFisica:pessoa-1",
+        "PessoaFisica:pessoa-1",  # o mesmo id, como <cpf:...>: a mesma pessoa
+        "PessoaFisica:pessoa-2",  # outra pessoa continua distinta
+        "TipoItem:06-01",
+        "Documento:" + "c3" * 32,
+    ]
+    assert citacoes[0]["texto"] == "[nome], [CPF]"
+    assert citacoes[3]["texto"] == "Conta no exterior"
+
+
+def test_palavra_comum_com_maiuscula_nao_vira_nome() -> None:
+    snapshot = snapshot_publico(
+        "Ativos no exterior",
+        [_user("Quais ativos existem?"), _assistant("Quais são: conta e imóvel.")],
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == "Quais são: conta e imóvel."
+
+
+def test_titulo_manual_so_sai_se_for_seguro() -> None:
+    assert titulo_publico("Ativos no exterior 2025", "x") == "Ativos no exterior 2025"
+    assert titulo_publico(f"IR da {NOME}", "Quais ativos no exterior?") == "Ativos exterior"
+    assert titulo_publico(f"IR da {NOME}", None) == "Nova conversa"
+
+
+def test_eco_de_nome_em_qualquer_caixa_e_sem_acento() -> None:
+    """Rodada 2 do #99: o nome digitado em minúsculas, ou devolvido em maiúsculas."""
+    for pergunta, resposta in [
+        (
+            "Quais informes de Fulana Fictícia faltam?",
+            "O informe de FULANA FICTÍCIA foi encontrado.",
+        ),
+        (
+            "quais informes de fulana ficticia faltam?",
+            "O informe de fulana fictícia foi encontrado.",
+        ),
+    ]:
+        snapshot = snapshot_publico(
+            "Informes",
+            [
+                _user(pergunta),
+                _assistant(
+                    resposta, [{"ref": "Documento:x", "label": "Documento", "texto": resposta}]
+                ),
+            ],
+        )
+        assistente = snapshot["mensagens"][1]
+        assert assistente["conteudo"] == "O informe de [nome] foi encontrado."
+        assert assistente["citacoes"][0]["texto"] == "O informe de [nome] foi encontrado."
+        assert "fulana" not in json.dumps(snapshot, ensure_ascii=False).casefold()
+
+
+def test_telefones_com_e_sem_ddd_saem_e_anos_e_valores_ficam() -> None:
+    texto = (
+        "Central: (00) 90000 - 0000. Atendimento: 90000-0000. Celular 98765 4321. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC 0800 000 0000."
+    )
+    snapshot = snapshot_publico(
+        "Telefones",
+        [
+            _user("telefones?"),
+            _assistant(texto, [{"ref": "Documento:x", "label": "Documento", "texto": texto}]),
+        ],
+    )
+
+    # #193 (decisão do Maestro): entre algarismos, até 3 caracteres que não sejam letra nem
+    # vírgula ligam; "(00) 90000 - 0000" tem 11 do primeiro ao último e vira [CPF] (o "(" de
+    # antes do primeiro algarismo fica).
+    esperado = (
+        "Central: ([CPF]. Atendimento: [telefone]. Celular [telefone]. "
+        "Anos 2024-2025 e 2024 2025, R$ 1.234.567,89, CEP 01310-100, conta 12345-6. "
+        "SAC [CPF]."  # 11 algarismos ligados por espaço (#193): vira [CPF], aceito
+    )
+    assert snapshot["mensagens"][1]["conteudo"] == esperado
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperado
+
+
+def test_label_acompanha_a_ref_apelidada() -> None:
+    snapshot = snapshot_publico(
+        "x", [_assistant("ok", [{"ref": f"Documento:<cpf:{ID_A}>", "label": "Documento"}])]
+    )
+
+    assert snapshot["mensagens"][0]["citacoes"][0] | {"texto": None} == {
+        "ref": "PessoaFisica:pessoa-1",
+        "label": "PessoaFisica",
+        "texto": None,
+        "status": None,
+    }
+
+
+# Os 7 falsos positivos da revisão do #99 (#107): termos do domínio e palavras comuns que a
+# pergunta trouxe e a resposta repetiu.
+FALSOS_POSITIVOS = [
+    ("Quais tipos de ativo existem e quais contribuintes os usam?", "Os contribuintes que usam"),
+    ("O mais complexo por operações entre familiares", "Operações entre familiares"),
+    ("Que documentos preciso para financiamento?", "Financiamento: contrato de financiamento"),
+    ("Quais documentos são exigidos para empréstimo concedido?", "Empréstimo concedido: mútuo"),
+    ("O que fundamenta a V4?", "Fundamenta a V4 o dispositivo"),
+    ("os 2 contribuintes mais complexos com pelo menos 2 imóveis", "Ordenados pelo número"),
+    ("Quais documentos são exigidos para barco?", "Não há tipo para barco"),
+]
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), FALSOS_POSITIVOS)
+def test_termo_do_dominio_ou_palavra_comum_nao_vira_nome(pergunta: str, resposta: str) -> None:
+    citacao = {"ref": "TipoItem:x", "label": "TipoItem", "texto": resposta}
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == resposta
+    assert assistente["citacoes"][0]["texto"] == resposta
+
+
+def _nomes_sinteticos() -> list[str]:
+    """Os nomes das pessoas dos dossiês sintéticos, sem o marcador "(sintético/a)"."""
+    spec = yaml.safe_load(Path("data/seed/sinteticos/dossies.yaml").read_text(encoding="utf-8"))
+    return [re.sub(r"\s*\(sint[ée]tic[oa]\)", "", n) for n in spec["pessoas"].values()]
+
+
+def _so_nome_de_pessoa_saiu(antes: str, depois: str, nomes: list[str]) -> None:
+    """Nenhum [nome] em palavra minúscula (termo fiscal ou uso comum): o que saiu tem inicial
+    maiúscula (nome de pessoa ou, na dúvida, de empresa). E nenhum nome sintético em claro."""
+    restantes = set(re.findall(r"[^\W\d_][\w'-]*", depois.replace("[nome]", " ")))
+    sairam = set(re.findall(r"[^\W\d_][\w'-]*", antes)) - restantes
+    assert all(p[:1].isupper() for p in sairam), {p for p in sairam if not p[:1].isupper()}
+    for nome in nomes:
+        assert nome not in depois, nome
+
+
+def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
+    """Nas 41 respostas de evals/respostas/demo.json: nenhum termo fiscal minúsculo vira [nome]
+    (critério do Maestro na rodada 5) e nenhum nome dos titulares sintéticos fica em claro."""
+    gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
+    respostas = gravadas["respostas"]
+    assert len(respostas) == 41
+    nomes = _nomes_sinteticos()
+
+    for pergunta, resultado in respostas.items():
+        linhas = [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
+        mensagem = snapshot_publico("Conversa", linhas)["mensagens"][1]
+        _so_nome_de_pessoa_saiu(resultado["answer"], mensagem["conteudo"], nomes)
+        for original, publica in zip(resultado["citations"], mensagem["citacoes"], strict=True):
+            _so_nome_de_pessoa_saiu(original.get("texto") or "", publica["texto"] or "", nomes)
+
+
+def test_nome_continua_mascarado_ao_lado_de_termos_do_dominio() -> None:
+    pergunta = "Quais documentos são exigidos para o empréstimo concedido a Fulana Fictícia?"
+    resposta = "Fulana Fictícia tem empréstimo concedido; FULANA usa barco e financiamento."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == (
+        "[nome] tem empréstimo concedido; [nome] usa barco e financiamento."
+    )
+
+
+# Rodada 1 do Coruja no #125: sobrenome que também é termo do domínio ("Fontes") e nome todo
+# do vocabulário ("Custódia Fontes"). Saem como nome; o uso fiscal ("fontes pagadoras") fica.
+SOBRENOMES_DO_DOMINIO = [
+    ("Quais informes da titular fulana fontes faltam para o financiamento?", "Fulana Fontes"),
+    ("quais informes da titular custódia fontes faltam?", "CUSTÓDIA FONTES"),
+    ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
+    ("Quais informes de Custódia Fontes faltam?", "custodia fontes"),
+]
+
+
+@pytest.mark.parametrize(("pergunta", "nome"), SOBRENOMES_DO_DOMINIO)
+def test_nome_composto_do_vocabulario_sai_inclusive_no_termo_fiscal(
+    pergunta: str, nome: str
+) -> None:
+    """Rodada dirigida do #194: a parte de nome ecoada sai mesmo sendo palavra comum, também no
+    termo fiscal ("fontes pagadoras" numa conversa sobre Custódia Fontes)."""
+    resposta = f"A titular {nome} não tem informe das fontes pagadoras do financiamento."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    esperado = "A titular [nome] não tem informe das [nome] pagadoras do financiamento."
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+def test_sobrenome_sozinho_depois_da_pista_de_pessoa_sai() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Quais informes da titular Fontes faltam?"), _assistant("A titular FONTES tem 2 fontes pagadoras.")],
+    )  # fmt: skip
+
+    assert snapshot["mensagens"][1]["conteudo"] == "A titular [nome] tem 2 [nome] pagadoras."
+
+
+def test_verbo_da_pergunta_de_um_turno_nao_vira_nome_em_outro() -> None:
+    """Os ecos valem para a conversa inteira: "Preencha" de um turno, na citação de outro."""
+    snapshot = snapshot_publico(
+        "Conversa",
+        [
+            _user("Preencha a declaração do CT-002"),
+            _assistant("Preencha a seção 11.", [{"ref": "a", "label": "Secao", "texto": "Preencha a seção 11."}]),
+            _user("O que fundamenta a V4?"),
+            _assistant("Fundamenta a V4 o dispositivo.", [{"ref": "b", "label": "Verificacao", "texto": "Preencha conforme a V4."}]),
+        ],
+    )  # fmt: skip
+
+    assert "[nome]" not in json.dumps(snapshot, ensure_ascii=False)
+
+
+def test_respostas_gravadas_juntas_numa_conversa_so_mascaram_nome_de_pessoa() -> None:
+    gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
+    linhas = []
+    for pergunta, resultado in gravadas["respostas"].items():
+        linhas += [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
+    nomes = _nomes_sinteticos()
+
+    mensagens = snapshot_publico("Conversa", linhas)["mensagens"]
+    for original, publica in zip(linhas, mensagens, strict=True):
+        if original["papel"] == "assistant":
+            _so_nome_de_pessoa_saiu(original["conteudo"], publica["conteudo"], nomes)
+
+
+def test_termo_do_lexico_que_e_parte_de_nome_sai_do_resumo_e_do_titulo() -> None:
+    """ "custódia" está no léxico de assunto, mas aqui é o nome da titular."""
+    pergunta = "quais informes da titular custodia fontes faltam?"
+    snapshot = snapshot_publico(
+        "Informes custódia", [_user(pergunta), _assistant("A titular Custódia Fontes.")]
+    )
+
+    texto = json.dumps(snapshot, ensure_ascii=False).casefold()
+    assert "custodia" not in texto
+    assert "custódia" not in texto
+    assert snapshot["titulo"] == "Informes faltam"
+    assert snapshot["mensagens"][0]["conteudo"] == "Pergunta sobre informes, faltam"
+
+
+# Rodada 2 do Coruja no #125: rótulo, abreviação ou aspas entre a pista e o nome.
+PISTA_COM_PONTUACAO = [
+    "titular: custodia fontes. Quais informes faltam?",
+    "quais informes da sra. custódia fontes faltam?",
+    "quais informes da titular “custódia fontes” faltam?",
+    "titular - custódia fontes, quais informes faltam?",
+]
+
+
+@pytest.mark.parametrize("pergunta", PISTA_COM_PONTUACAO)
+def test_pista_de_pessoa_com_rotulo_abreviacao_ou_aspas(pergunta: str) -> None:
+    resposta = "A titular CUSTÓDIA FONTES não tem informe das fontes pagadoras."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico(
+        "Informes custódia", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+    esperado = "A titular [nome] não tem informe das [nome] pagadoras."
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+    texto = json.dumps(snapshot, ensure_ascii=False).casefold()
+    assert "custodia" not in texto
+    assert "custódia" not in texto
+
+
+def test_ponto_final_depois_da_pista_nao_liga_a_proxima_frase() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Sou a titular. Fontes pagadoras faltam?"), _assistant("Fontes pagadoras: 2.")],
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == "Fontes pagadoras: 2."
+
+
+def test_expressao_fiscal_exata_fica_em_qualquer_caixa() -> None:
+    """Rodada 5 do #125 (decisão do Maestro): a expressão fiscal de várias palavras, inteira,
+    fica em qualquer caixa ("Fontes Pagadoras"); a palavra solta segue as regras de nome."""
+    minusculas = snapshot_publico(
+        "Conversa",
+        [_user("Quais documentos são exigidos para empréstimo concedido?"),
+         _assistant("O empréstimo concedido precisa de contrato; das fontes pagadoras, informe.")],
+    )  # fmt: skip
+    titulo = snapshot_publico(
+        "Conversa",
+        [_user("Quais informes de Fontes Pagadoras faltam?"), _assistant("Fontes Pagadoras: 2")],
+    )
+
+    assert minusculas["mensagens"][1]["conteudo"] == (
+        "O empréstimo concedido precisa de contrato; das fontes pagadoras, informe."
+    )
+    assert titulo["mensagens"][1]["conteudo"] == "Fontes Pagadoras: 2"
+
+
+def test_maiuscula_fora_de_expressao_fiscal_continua_nome() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Quais informes de Custódia Fontes faltam?"), _assistant("Custódia Fontes: 2 fontes pagadoras.")],
+    )  # fmt: skip
+
+    assert snapshot["mensagens"][1]["conteudo"] == "[nome]: 2 [nome] pagadoras."
+
+
+# Achado do Farol no #125: sobrenome que é substantivo comum ("Salas", "Casas", "Seguro").
+SOBRENOMES_COMUNS = [
+    ("Quais informes do titular Fulano Salas faltam?", "O titular Fulano Salas tem 2 informes.",
+     "O titular [nome] tem 2 informes."),
+    ("Quais informes da titular Beltrana Casas faltam?", "A titular Beltrana Casas tem 2 informes.",
+     "A titular [nome] tem 2 informes."),
+    ("Quais informes do sr. Seguro faltam?", "O sr. Seguro tem 2 informes.",
+     "O sr. [nome] tem 2 informes."),
+    ("Quais informes de Beltrana Salas faltam?", "Beltrana Salas tem 2 informes.",
+     "[nome] tem 2 informes."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), SOBRENOMES_COMUNS)
+def test_sobrenome_que_e_substantivo_comum_sai(pergunta: str, resposta: str, esperado: str) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+def test_substantivo_comum_fora_de_nome_continua_como_esta() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("Quais documentos preciso para a sala comercial do titular e o barco?"),
+         _assistant("A sala comercial precisa de matrícula; o barco, de documento.")],
+    )  # fmt: skip
+
+    assert snapshot["mensagens"][1]["conteudo"] == (
+        "A sala comercial precisa de matrícula; o barco, de documento."
+    )
+
+
+# Rodada 4 do #125 (decisão do Maestro): sobrenome brasileiro que também é substantivo ou
+# termo do domínio, com pista, ao lado de outro nome ou em maiúsculas: 0 vazamento.
+SOBRENOMES_QUE_SAO_PALAVRAS = [
+    "Salas",
+    "Casas",
+    "Seguro",
+    "Campos",
+    "Rocha",
+    "Pereira",
+    "Leite",
+    "Pinto",
+    "Fontes",
+    "Prado",
+    "Leão",
+    "Coelho",
+    "Lobo",
+    "Ramos",
+    "Flores",
+    "Matos",
+    "Neves",
+    "Paz",
+    "Cruz",
+    "Torres",
+    "Barros",
+    "Porto",
+    "Costa",
+    "Lima",
+    "Rios",
+    "Santos",
+    "Vale",
+    "Banco",
+    "Carvalho",
+    "Oliveira",
+    "Moura",
+    "Bastos",
+    "Pedrosa",
+    "Castro",
+    "Cardoso",
+    "Cordeiro",
+    "Mota",
+    "Pacheco",
+    "Brito",
+    "Valente",
+    "Bezerra",
+    "Monteiro",
+]
+
+
+@pytest.mark.parametrize("sobrenome", SOBRENOMES_QUE_SAO_PALAVRAS)
+def test_sobrenome_que_e_palavra_nunca_vaza(sobrenome: str) -> None:
+    casos = [
+        (f"Quais informes do titular Fulano {sobrenome} faltam?", f"O titular Fulano {sobrenome} tem 2 informes."),
+        (f"Quais informes de Beltrana {sobrenome} faltam?", f"Beltrana {sobrenome} tem 2 informes."),
+        (f"Quais informes do sr. {sobrenome} faltam?", f"O sr. {sobrenome} tem 2 informes."),
+        (f"quais informes da titular beltrana {sobrenome.lower()} faltam?", f"A titular BELTRANA {sobrenome.upper()} tem 2 informes."),
+    ]  # fmt: skip
+    for pergunta, resposta in casos:
+        citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+        snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+        assistente = snapshot["mensagens"][1]
+        for texto in (assistente["conteudo"], assistente["citacoes"][0]["texto"]):
+            assert _normal(sobrenome) not in _normal(texto), (pergunta, texto)
+            assert "[nome]" in texto
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "esperado"),
+    [
+        # alguém se chama Salas: a palavra sai, mesmo sendo comum (rodada dirigida do #194)
+        ("Quais informes do titular Fulano Salas faltam?",
+         "O titular [nome] tem 2 informes. Duas [nome] e três casas têm seguro."),
+        # ninguém se chama Salas nem Casas: o uso comum fica em claro
+        ("Quais informes do titular Fulano Beltrano faltam?",
+         "O titular [nome] tem 2 informes. Duas salas e três casas têm seguro."),
+    ],
+)  # fmt: skip
+def test_palavra_comum_so_fica_em_claro_se_ninguem_na_conversa_se_chama_assim(
+    pergunta: str, esperado: str
+) -> None:
+    """Controle dos dois lados: "Duas salas e três casas têm seguro" fica em claro só numa
+    conversa em que ninguém se chama Salas (nem Casas)."""
+    resposta = "O titular Fulano Salas tem 2 informes. Duas salas e três casas têm seguro."
+    if "Beltrano" in pergunta:
+        resposta = resposta.replace("Fulano Salas", "Fulano Beltrano")
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assert snapshot["mensagens"][1]["conteudo"] == esperado
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperado
+
+
+def test_lugar_instituicao_e_sigla_ficam_e_empresa_sai() -> None:
+    """Expressão conhecida (lugar, instituição) e sigla ficam. Empresa em maiúsculas sai: na
+    dúvida, mascarar (decisão do Maestro na rodada 5 do #125)."""
+    resposta = (
+        "Carteira na Boreal Corretora; sala em Belo Horizonte/MG; Manual da Receita Federal; "
+        "Todo DARF da relação."
+    )
+    snapshot = snapshot_publico(
+        "Conversa", [_user("O que falta no dossiê CT-006?"), _assistant(resposta)]
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == (
+        "Carteira na [nome]; sala em Belo Horizonte/MG; Manual da Receita Federal; "
+        "Todo DARF da relação."
+    )
+
+
+# Rodada 5 do #125 (decisão do Maestro): palavras com maiúscula ligadas por conectivo são UM
+# candidato a nome; saem todas, e só o conectivo fica visível.
+COM_CONECTIVO = [
+    ("Quais informes do titular Fulano de Salas faltam?", "O titular Fulano de Salas tem 2 informes.",
+     "O titular [nome] de [nome] tem 2 informes."),
+    ("Quais informes da titular Beltrana das Casas faltam?", "A titular Beltrana das Casas tem 2 informes.",
+     "A titular [nome] das [nome] tem 2 informes."),
+    ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes tem 2 informes.",
+     "[nome] das [nome] tem 2 informes."),
+    ("Quais informes do titular Fulano do Prado faltam?", "O titular Fulano do Prado tem 2 informes.",
+     "O titular [nome] do [nome] tem 2 informes."),
+    ("Quais informes de Beltrana dos Santos faltam?", "Beltrana dos Santos tem 2 informes.",
+     "[nome] dos [nome] tem 2 informes."),
+    ("Quais informes de Custódia e Fontes faltam?", "Custódia e Fontes têm 2 informes.",
+     "[nome] e [nome] têm 2 informes."),
+    ("Quais informes da titular Joana d'Ávila faltam?", "A titular Joana d'Ávila tem 2 informes.",
+     "A titular [nome] d'[nome] tem 2 informes."),
+    ("Quais informes da titular Joana d\u2019Ávila faltam?", "A titular Joana d\u2019Ávila tem 2 informes.",
+     "A titular [nome] d\u2019[nome] tem 2 informes."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), COM_CONECTIVO)
+def test_nome_com_conectivo_sai_inteiro_e_o_conectivo_fica(
+    pergunta: str, resposta: str, esperado: str
+) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico(
+        "Informes custódia", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+    publico = _normal(json.dumps(snapshot, ensure_ascii=False))
+    for parte in re.findall(r"[^\W\d_][\w'\u2019-]*", pergunta):
+        nome = re.sub(r"^[dD]['\u2019]", "", parte)  # "d'Ávila" -> "Ávila"
+        if nome[:1].isupper() and nome != "Quais":
+            assert _normal(nome) not in publico, nome
+
+
+@pytest.mark.parametrize("sobrenome", ["Salas", "Casas", "Seguro", "Fontes", "Prado", "Rocha"])
+def test_sobrenome_depois_de_conectivo_nunca_vaza(sobrenome: str) -> None:
+    for conectivo in ("de", "da", "das", "do", "dos", "e"):
+        pergunta = f"Quais informes do titular Fulano {conectivo} {sobrenome} faltam?"
+        resposta = f"O titular Fulano {conectivo} {sobrenome} tem 2 informes."
+        snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+        assert snapshot["mensagens"][1]["conteudo"] == (
+            f"O titular [nome] {conectivo} [nome] tem 2 informes."
+        )
+
+
+# Achado do Farol na rodada 5: o nome atravessa a partícula na pergunta e na resposta, também
+# com marcador de empresa, com "e", em maiúsculas e com eco em minúsculas.
+PARTICULAS_DO_FAROL = [
+    ("Quais informes do sr. Fulano do Banco faltam?", "O sr. Fulano do Banco tem 2 informes.",
+     "O sr. [nome] do [nome] tem 2 informes."),
+    ("Quais informes do titular Fulano Casas e Salas faltam?", "O titular Fulano Casas e Salas tem 2 informes.",
+     "O titular [nome] e [nome] tem 2 informes."),
+    ("Quais informes do titular Fulano de Salas faltam?", "O TITULAR FULANO DE SALAS TEM 2 INFORMES.",
+     "O TITULAR [nome] DE [nome] TEM 2 INFORMES."),
+    ("quais informes do titular fulano de salas faltam?", "o titular fulano de salas tem 2 informes.",
+     "o titular [nome] de [nome] tem 2 informes."),
+    ("quais informes da titular fulana do dossiê CT-001 faltam?",
+     "A titular fulana do dossiê CT-001 tem 2 informes; o dossiê CT-001 está em análise.",
+     "A titular [nome] do dossiê CT-001 tem 2 informes; o dossiê CT-001 está em análise."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), PARTICULAS_DO_FAROL)
+def test_nome_atravessa_a_particula(pergunta: str, resposta: str, esperado: str) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+# Decisões do Maestro na rodada 5 (casos em aberto do Farol), pelo "na dúvida, mascarar".
+DECISOES_DA_RODADA_5 = [
+    ("Quais informes de Salas faltam?", "Salas tem 2 informes; duas salas e três casas têm seguro.",
+     "[nome] tem 2 informes; duas [nome] e três casas têm seguro."),
+    ("Qual a situação do dossiê de Seguro?", "O dossiê de Seguro tem 2 informes.",
+     "O dossiê de [nome] tem 2 informes."),
+    ("Quais informes de Custódia Banco faltam?", "Custódia Banco tem 2 informes.",
+     "[nome] tem 2 informes."),
+    ("Quanto vou pagar de IR este ano?", "O IR do ano depende do ajuste.",
+     "O IR do ano depende do ajuste."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), DECISOES_DA_RODADA_5)
+def test_maiuscula_no_meio_da_frase_e_empresa_saem(
+    pergunta: str, resposta: str, esperado: str
+) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+# Decisão final da rodada 5 do #125: no início de frase da pergunta, o bem do dia a dia vira
+# candidato a nome; o termo do domínio, não. A expressão exata de várias palavras fica.
+INICIO_DE_FRASE_E_EXPRESSOES = [
+    ("Salas tem informes pendentes?", "Salas tem 2 informes pendentes.",
+     "[nome] tem 2 informes pendentes."),
+    ("Preciso de ajuda. Seguro tem pendência?", "Seguro tem 1 pendência.",
+     "[nome] tem 1 pendência."),
+    ("Dossiê: Salas. O que falta?", "No dossiê de Salas faltam 2 informes.",
+     "No dossiê de [nome] faltam 2 informes."),
+    ("Financiamento precisa de quais documentos?", "Financiamento: contrato de financiamento.",
+     "Financiamento: contrato de financiamento."),
+    ("Situação do dossiê CT-001?", "Situação: em análise.", "Situação: em análise."),
+    ("Quanto pago de Imposto de Renda?",
+     "O Imposto de Renda depende do ajuste; veja Bens e Direitos e Ganho de Capital.",
+     "O Imposto de Renda depende do ajuste; veja Bens e Direitos e Ganho de Capital."),
+    ("O que diz a Receita Federal sobre Dívidas e Ônus Reais?",
+     "A Receita Federal pede o extrato em Dívidas e Ônus Reais.",
+     "A Receita Federal pede o extrato em Dívidas e Ônus Reais."),
+    ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes tem 2 informes.",
+     "[nome] das [nome] tem 2 informes."),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("pergunta", "resposta", "esperado"), INICIO_DE_FRASE_E_EXPRESSOES)
+def test_inicio_de_frase_e_expressao_exata(pergunta: str, resposta: str, esperado: str) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assistente = snapshot["mensagens"][1]
+    assert assistente["conteudo"] == esperado
+    assert assistente["citacoes"][0]["texto"] == esperado
+
+
+# ---------------------------------------- nome composto num token só (#183)
+
+
+@pytest.mark.parametrize(
+    ("nome", "esperado"),
+    [
+        ("Maria Clara Souza", "A titular [nome] tem 2 informes."),
+        ("Ana Beatriz Moura Lima", "A titular [nome] tem 2 informes."),
+        # o conectivo separa: os tokens só se juntam quando o que os separa é espaço
+        ("Joana da Silveira", "A titular [nome] da [nome] tem 2 informes."),
+    ],
+)
+def test_partes_seguidas_do_nome_viram_um_token_e_nenhuma_fica_em_claro(
+    nome: str, esperado: str
+) -> None:
+    pergunta = f"Quais informes da titular {nome} faltam?"
+    resposta = f"A titular {nome} tem 2 informes."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    conteudo = snapshot["mensagens"][1]["conteudo"]
+    assert conteudo == esperado
+    for parte in nome.split():
+        if parte != "da":
+            assert parte not in json.dumps(snapshot, ensure_ascii=False)
+
+
+# ---------------- variantes de apóstrofo, hífen, espaço e acento no nome (#192, achado do Lince)
+
+APOSTROFOS = ["\u0027", "\u2019", "\u2018", "\u02bc", "\u0060", "\u00b4"]
+HIFENS = ["\u002d", "\u2010", "\u2011", "\u2013", "\u2014"]
+ESPACOS = [" ", "\u00a0", "\u202f", "\u2009"]
+
+
+def _partes_do_nome(nome: str) -> list[str]:
+    """As partes do nome que não podem sair, já na forma de comparação."""
+    return [p for p in re.split(r"[^a-z]+", _normal(nome)) if len(p) >= 3]
+
+
+def _varrer(snapshot: dict[str, Any], nome: str) -> None:
+    """O JSON INTEIRO do retrato público, na forma de comparação: nenhuma parte do nome."""
+    tudo = _normal(json.dumps(snapshot, ensure_ascii=False))
+    for parte in _partes_do_nome(nome):
+        assert parte not in tudo, parte
+
+
+def _retrato(nome_na_pergunta: str, nome_na_resposta: str) -> dict[str, Any]:
+    pergunta = f"Quais informes da titular {nome_na_pergunta} faltam?"
+    resposta = f"A titular {nome_na_resposta.lower()} tem 2 informes."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+    return snapshot_publico(
+        f"Informes de {nome_na_resposta}", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+
+def _casos(variantes: list[str], molde: str) -> list[tuple[str, str]]:
+    """As duas direções: cada variante na pergunta com a forma simples na resposta, e o
+    contrário."""
+    simples = molde.format(variantes[0])
+    return (
+        [(molde.format(v), simples) for v in variantes[1:]]
+        + [(simples, molde.format(v)) for v in variantes[1:]]
+        + [(simples, simples)]
+    )
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(APOSTROFOS, "Ana D{}Ávila"))
+def test_sobrenome_com_elisao_e_qualquer_apostrofo(pergunta: str, resposta: str) -> None:
+    snapshot = _retrato(pergunta, resposta)
+
+    _varrer(snapshot, "Ana Ávila")
+    assistente = snapshot["mensagens"][1]
+    assert "[nome]" in assistente["conteudo"]
+    assert "[nome]" in assistente["citacoes"][0]["texto"]
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(HIFENS, "Fúlvia{}Marisol Quevedo"))
+def test_nome_com_hifen_e_qualquer_traco(pergunta: str, resposta: str) -> None:
+    _varrer(_retrato(pergunta, resposta), "Fúlvia Marisol Quevedo")
+
+
+@pytest.mark.parametrize(("pergunta", "resposta"), _casos(ESPACOS, "Leocádia{}Quevedo"))
+def test_nome_com_qualquer_espaco(pergunta: str, resposta: str) -> None:
+    _varrer(_retrato(pergunta, resposta), "Leocádia Quevedo")
+
+
+@pytest.mark.parametrize("forma", ["NFC", "NFD", "NFKC", "NFKD"])
+def test_nome_com_acento_composto_ou_decomposto(forma: Any) -> None:
+    nome = "Leocádia D'Ávila"
+    outra = unicodedata.normalize(forma, nome)
+
+    _varrer(_retrato(nome, outra), nome)
+    _varrer(_retrato(outra, nome), nome)
+
+
+def test_texto_exibido_nao_muda_so_a_comparacao() -> None:
+    """A elisão mascarada mantém o apóstrofo que estava no texto; o resto também."""
+    snapshot = _retrato("Ana D'Ávila", "Ana D\u2019Ávila")
+
+    assert snapshot["mensagens"][1]["conteudo"] == "A titular [nome] d\u2019[nome] tem 2 informes."
+
+
+def test_parte_do_nome_depois_da_elisao_tambem_e_eco() -> None:
+    pergunta = "Quais informes da titular Ana D'Ávila faltam?"
+    resposta = "O informe de ávila chegou."
+
+    snapshot = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta)])
+
+    _varrer(snapshot, "Ávila")
+
+
+# ------------ rede gerativa: o nome cercado por qualquer delimitador (Lince e Maestro, #194)
+
+DELIMITADORES = [
+    ("`", "`"), ("\u2014", ""), ("", "\u2014"), ("\u2013", ""), ("", "\u2013"),
+    ('"', '"'), ("\u201c", "\u201d"), ("'", "'"), ("\u2018", "\u2019"), ("(", ")"),
+    ("[", "]"), ("*", "*"), ("**", "**"), ("_", "_"), ("~", "~"), ("~~", "~~"),
+    ("/", "/"), (":", ""), ("", ":"), ("\u00b4", "\u00b4"),
+]  # fmt: skip
+LIGADOS = ["{}-confirmado", "confirmado-{}", "titular\u2014{}", "{}\u2014 confirmado", "{}\u2010ok"]
+# (nome da pergunta, forma que a resposta usa): a palavra que não é comum sozinha, e o nome
+# feito de palavras comuns em sequência (regra 3 do Maestro na rodada 3 do #194).
+NOMES_SINTETICOS = [
+    ("Fulana Ficticia", "fulana"),
+    ("Ana D'Ávila", "ávila"),
+    ("Fulano Salas", "fulano-salas"),
+    ("Custódia Fontes", "custódia-fontes"),
+    ("Custódia Fontes", "custódia fontes"),
+    ("Custódia Fontes", "Custódia Fontes"),
+]
+# Códigos reais do seed com palavra comum que também é parte de nome: ficam como vieram.
+CODIGOS_SEGUROS = ["TI-IMOVEL", "CT-004", "TI-ACOES-CUSTODIA", "TD-RELATORIO-FONTES-PAGADORAS"]
+
+
+def _formas(palavra: str) -> list[str]:
+    """A palavra do nome cercada por cada delimitador e ligada a uma vizinha."""
+    return [f"{a}{palavra}{b}" for a, b in DELIMITADORES] + [m.format(palavra) for m in LIGADOS]
+
+
+@pytest.mark.parametrize(("nome", "palavra"), NOMES_SINTETICOS)
+def test_nome_cercado_por_qualquer_delimitador_mascara_em_todo_o_json(
+    nome: str, palavra: str
+) -> None:
+    pergunta = f"Quais informes da titular {nome} faltam?"
+    for forma in _formas(palavra):
+        resposta = f"A titular {forma} tem 2 informes; códigos {', '.join(CODIGOS_SEGUROS)}."
+        citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+        snapshot = snapshot_publico(
+            f"Informes de {forma}", [_user(pergunta), _assistant(resposta, [citacao])]
+        )
+        tudo = json.dumps(snapshot, ensure_ascii=False)
+        for campo in (
+            snapshot["mensagens"][1]["conteudo"],
+            snapshot["mensagens"][1]["citacoes"][0]["texto"],
+        ):
+            for codigo in CODIGOS_SEGUROS:  # os códigos seguros ficam como vieram
+                assert codigo in campo, (forma, codigo)
+        for codigo in CODIGOS_SEGUROS:
+            tudo = tudo.replace(codigo, "")
+        for parte in _partes_do_nome(nome):
+            assert parte not in _normal(tudo), (forma, parte)
+
+
+# ------------ rodada 3 do #194 (Lince em 4f20ba4; regras do Maestro)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperada"),
+    [
+        # composta com uma parte que não é palavra comum: a composta INTEIRA sai
+        ("Quais informes do titular Fulano Salas?", "O titular fulano-salas tem 2 informes.",
+         "O titular [nome] tem 2 informes."),
+        ("Quais informes do titular Fulano Salas?", "Os informes de salas-fulano chegaram.",
+         "Os informes de [nome] chegaram."),
+        # sequência de 2+ partes do nome, na ordem, por espaço ou hífen, em qualquer caixa
+        ("Quais informes da titular Custódia Fontes?", "A titular custódia-fontes tem 2 informes.",
+         "A titular [nome] tem 2 informes."),
+        ("Quais informes da titular Custódia Fontes?", "Os informes de custódia fontes chegaram.",
+         "Os informes de [nome] chegaram."),
+        ("Quais informes da titular Custódia Fontes?", "Os informes de CUSTÓDIA-FONTES chegaram.",
+         "Os informes de [nome] chegaram."),
+        ("Quais informes da titular Maria Custódia Fontes?", "Os informes de maria fontes.",
+         "Os informes de [nome]."),
+        # rodada dirigida: a parte de nome ecoada sai mesmo sendo palavra comum e sozinha
+        ("Quais informes do titular Fulano Salas e da dependente Beltrana Casas?",
+         "Duas salas e três casas têm seguro.", "Duas [nome] e três [nome] têm seguro."),
+        ("Quais informes da titular Custódia Fontes?",
+         "A posição de custódia está nas fontes pagadoras.",
+         "A posição de [nome] está nas [nome] pagadoras."),
+        # e a mesma frase, numa conversa em que ninguém se chama assim, fica
+        ("Quais informes do titular Fulano Beltrano?",
+         "Duas salas e três casas têm seguro.", "Duas salas e três casas têm seguro."),
+    ],
+)  # fmt: skip
+def test_composta_e_sequencia_do_nome_em_resposta_e_citacao(
+    pergunta: str, resposta: str, esperada: str
+) -> None:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    assert snapshot["mensagens"][1]["conteudo"] == esperada
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == esperada
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais informes da titular Custódia Fontes?",
+        "Quais informes da titular Ações Custódia?",
+        "Quais documentos do titular Relatório Fontes Pagadoras?",
+        "Quais informes do titular Fulano Salas?",
+    ],
+)
+def test_codigos_do_dominio_nunca_recebem_mascara(pergunta: str) -> None:
+    resposta = (
+        "Faltam TI-ACOES-CUSTODIA e TD-RELATORIO-FONTES-PAGADORAS; o DARF 0190 e a V08 também."
+    )
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico(
+        "Pendências de TI-ACOES-CUSTODIA", [_user(pergunta), _assistant(resposta, [citacao])]
+    )
+
+    assert snapshot["mensagens"][1]["conteudo"] == resposta
+    assert snapshot["mensagens"][1]["citacoes"][0]["texto"] == resposta
+    assert "TI-ACOES-CUSTODIA" in snapshot["titulo"]
+
+
+def test_codigo_parecido_fora_da_lista_nao_e_liberado_pelo_formato() -> None:
+    """Nada de liberar por formato: maiúscula com hífen que não é código do seed é conferida."""
+    pergunta = "Quais informes do titular Fulano Salas?"
+    resposta = "O documento TD-FULANO-SALAS e o FULANO-SALAS chegaram."
+
+    snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta)])
+
+    assert snapshot["mensagens"][1]["conteudo"] == "O documento [nome] e o [nome] chegaram."
+
+
+# ------------ máscara vigente na LEITURA do retrato gravado (decisão do Maestro, #194)
+
+# Retrato gravado por uma máscara antiga (antes do #192 e da rodada 3): o nome passou em claro
+# com apóstrofo curvo, entre crases, com hífen e em sequência de palavras comuns.
+PERGUNTAS_ANTIGAS = [
+    "Quais informes da titular Ana D\u2019Ávila faltam?",
+    "E os da titular Custódia Fontes e do titular Fulano Salas?",
+]
+GRAVADO_ANTIGO: dict[str, Any] = {
+    "titulo": "Informes de D\u2019Ávila",
+    "mensagens": [
+        {"papel": "user", "conteudo": "Pergunta sobre informes, D\u2019Ávila", "resumida": True,
+         "criada_em": "2026-12-22T13:00:00+00:00", "citacoes": []},
+        {"papel": "assistant",
+         "conteudo": "A titular `d\u2019ávila` tem 2 informes; custódia-fontes e fulano-salas, 1."
+                     " Faltam TI-ACOES-CUSTODIA e TD-RELATORIO-FONTES-PAGADORAS.",
+         "resumida": False, "criada_em": "2026-12-22T13:00:01+00:00",
+         "citacoes": [{"ref": "pessoa-1", "label": "PessoaFisica",
+                       "texto": "Titular Custódia Fontes, d\u2019Ávila", "status": None}]},
+    ],
+}  # fmt: skip
+
+
+def test_retrato_gravado_com_mascara_antiga_sai_mascarado_na_leitura() -> None:
+    gravado = json.loads(json.dumps(GRAVADO_ANTIGO))
+
+    lido = retrato_vigente(gravado, PERGUNTAS_ANTIGAS)
+
+    assert gravado == GRAVADO_ANTIGO  # o gravado não muda
+    tudo = json.dumps(lido, ensure_ascii=False)
+    for codigo in ("TI-ACOES-CUSTODIA", "TD-RELATORIO-FONTES-PAGADORAS"):
+        assert codigo in lido["mensagens"][1]["conteudo"]
+        tudo = tudo.replace(codigo, "")
+    for parte in ("avila", "custodia", "fontes", "fulano", "salas"):
+        assert parte not in _normal(tudo), parte
+    assert lido["mensagens"][1]["citacoes"][0]["ref"] == "pessoa-1"
+    assert lido["mensagens"][1]["criada_em"] == "2026-12-22T13:00:01+00:00"
+
+
+@pytest.mark.parametrize(("nome", "palavra"), NOMES_SINTETICOS)
+def test_retrato_novo_passa_pela_leitura_sem_mudar(nome: str, palavra: str) -> None:
+    """A máscara na leitura é a mesma da gravação: no retrato vigente, não muda nada."""
+    pergunta = f"Quais informes da titular {nome} faltam? Ligue (11) 98765-4321."
+    for forma in _formas(palavra):
+        resposta = (
+            f"A titular {forma} tem 2 informes de [pessoa], e-mail x@exemplo.invalid; "
+            f"códigos {', '.join(CODIGOS_SEGUROS)}. Duas salas e três casas têm seguro."
+        )
+        citacao = {"ref": f"PessoaFisica:{ID_A}", "label": "PessoaFisica", "texto": resposta}
+        snapshot = snapshot_publico(
+            f"Informes de {forma}", [_user(pergunta), _assistant(resposta, [citacao])]
+        )
+
+        assert retrato_vigente(snapshot, [pergunta]) == snapshot, forma
+
+
+# ------------ rodada dirigida do #194 (Lince em d272c62; decisão do Maestro, ADR 0013)
+
+TRACOS_DEPOIS_DO_NOME = ["-", "\u2010", "\u2011", "\u2013", "\u2014"]
+# Separadores com que uma parte do nome fica colada a um [nome] já gravado (legado parcial).
+COLAS = [*TRACOS_DEPOIS_DO_NOME, "", " ", "`", "'", "\u2019", "/", ":", "_", "*", " \u2014 "]
+NOMES_DE_DUAS_PARTES = [
+    ("Fulano Salas", "fulano", "salas"),
+    ("Custódia Fontes", "custódia", "fontes"),
+]
+
+
+@pytest.mark.parametrize(("nome", "primeira", "segunda"), NOMES_DE_DUAS_PARTES)
+@pytest.mark.parametrize("traco", TRACOS_DEPOIS_DO_NOME)
+def test_nome_com_qualquer_traco_sai_no_retrato_novo(
+    nome: str, primeira: str, segunda: str, traco: str
+) -> None:
+    pergunta = f"Quais informes da titular {nome} faltam?"
+    resposta = f"A titular {primeira}{traco}{segunda} tem 2 informes; TI-ACOES-CUSTODIA fica."
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+
+    snapshot = snapshot_publico("Informes", [_user(pergunta), _assistant(resposta, [citacao])])
+
+    for texto in (
+        snapshot["mensagens"][1]["conteudo"],
+        snapshot["mensagens"][1]["citacoes"][0]["texto"],
+    ):
+        assert "TI-ACOES-CUSTODIA" in texto
+        assert segunda not in _normal(texto.replace("TI-ACOES-CUSTODIA", "")), texto
+        assert _normal(primeira) not in _normal(texto.replace("TI-ACOES-CUSTODIA", "")), texto
+
+
+@pytest.mark.parametrize(("nome", "primeira", "segunda"), NOMES_DE_DUAS_PARTES)
+@pytest.mark.parametrize("cola", COLAS)
+def test_parte_colada_a_um_nome_gravado_sai_na_releitura(
+    nome: str, primeira: str, segunda: str, cola: str
+) -> None:
+    """O retrato gravado pela máscara antiga com "[nome]-salas" (U+2011, meia-risca, travessão,
+    crase...): a releitura mascara a parte que sobrou, em todos os campos."""
+    perguntas = [f"Quais informes da titular {nome} faltam?"]
+    legado = f"A titular [nome]{cola}{segunda.capitalize()} tem 2 informes; TI-ACOES-CUSTODIA fica."
+    gravado = {
+        "titulo": f"Informes de [nome]{cola}{segunda}",
+        "mensagens": [
+            {"papel": "user", "conteudo": f"Pergunta sobre informes, {segunda}", "resumida": True,
+             "criada_em": "2026-12-22T13:00:00+00:00", "citacoes": []},
+            {"papel": "assistant", "conteudo": legado, "resumida": False,
+             "criada_em": "2026-12-22T13:00:01+00:00",
+             "citacoes": [{"ref": "Documento:x", "label": "Documento", "texto": legado,
+                           "status": None}]},
+        ],
+    }  # fmt: skip
+
+    lido = retrato_vigente(gravado, perguntas)
+
+    tudo = json.dumps(lido, ensure_ascii=False).replace("TI-ACOES-CUSTODIA", "")
+    assert segunda not in _normal(tudo), (cola, tudo)
+    assert "TI-ACOES-CUSTODIA" in lido["mensagens"][1]["conteudo"]
+
+
+@pytest.mark.parametrize(
+    ("perguntas", "esperado"),
+    [
+        (
+            ["Quais informes do titular Fulano Salas faltam?"],
+            "Duas [nome] e três casas têm seguro.",
+        ),
+        (
+            ["Quais informes do titular Fulano Beltrano faltam?"],
+            "Duas salas e três casas têm seguro.",
+        ),
+    ],
+)
+def test_controle_das_salas_na_releitura_dos_dois_lados(
+    perguntas: list[str], esperado: str
+) -> None:
+    gravado = {"titulo": "Informes", "mensagens": [
+        {"papel": "assistant", "conteudo": "Duas salas e três casas têm seguro.", "resumida": False,
+         "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}]}  # fmt: skip
+
+    assert retrato_vigente(gravado, perguntas)["mensagens"][0]["conteudo"] == esperado
+
+
+@pytest.mark.parametrize("mensagens", [[], [{"papel": "assistant", "conteudo": "Falta o DARF.",
+    "resumida": False, "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}]])  # fmt: skip
+def test_releitura_nao_regenera_o_titulo_com_pergunta_fora_do_retrato(
+    mensagens: list[dict[str, Any]],
+) -> None:
+    """Achado do Lince em d272c62: o título gravado sai como está, só mascarado; a pergunta do
+    turno em erro (fora do retrato) serve só de fonte de ecos, nunca de conteúdo."""
+    perguntas = ["Quais os documentos do CT-004?", "O que falta de DARF?"]
+    gravado = {"titulo": "Falta DARF", "mensagens": mensagens}
+
+    lido = retrato_vigente(gravado, perguntas)
+
+    assert lido["titulo"] == "Falta DARF"
+    assert "CT-004" not in json.dumps(lido, ensure_ascii=False)

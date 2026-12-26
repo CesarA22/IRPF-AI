@@ -1,0 +1,29 @@
+# Registro das medições do holdout do Classificador (#92). Só números agregados.
+#
+# Regra do Maestro (22/12/2026): o holdout é medido só nos marcos (fechamento de PR de regras
+# e antes de uma demo), no máximo uma vez por PR, e o relatório mostra quantas vezes ele já
+# foi medido. Medir depois de cada commit de regras vaza o conjunto pela seleção.
+#
+# `python -m evals.classificador` não mede o holdout. Só `--holdout-marco "<marco>"` mede, e
+# acrescenta a medição aqui: o arquivo muda e entra no commit do marco. Um marco já medido é
+# recusado antes da leitura; repetir só com `--forcar --justificativa "<por quê>"`.
+#
+# As medições 1 a 11 são anteriores à regra, reconstituídas do histórico de trabalho. A 7
+# calculou o holdout e caiu antes de mostrar o resultado (erro de codificação do terminal).
+# A 12 foi uma leitura acidental fora de marco (`marco: false`): conta na contagem, mas não
+# dá o número da meta.
+# Até esta mudança, o teste do CLI também calculava o holdout a cada execução da suíte (a
+# minha e a do revisor), sem mostrar nem registrar o número.
+medicoes:
+  - {n: 1, quando: "2026-12-22T18:57Z", contexto: "#115, conjuntos congelados (7807aab)", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}
+  - {n: 2, quando: "2026-12-22T19:06Z", contexto: "#115, rodada 2 do Coruja (ffebca8)", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}
+  - {n: 3, quando: "2026-12-22T19:29Z", contexto: "regras-2 (b4a194a)", estrito: "62,9%", cobertura: "74,2%", tipo: "82,3%", erradas: 11, abstencoes: 22}
+  - {n: 4, quando: "2026-12-22T19:30Z", contexto: "conferência das regras-1 depois das regras-2", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}
+  - {n: 5, quando: "2026-12-22T23:30Z", contexto: "Farol, container de development depois do merge do #115 (a2ed16d)", estrito: "45,2%", cobertura: "53,2%", tipo: "58,1%", erradas: 12, abstencoes: 66}
+  - {n: 6, quando: "2026-12-22T23:41Z", contexto: "regras-3 (1814079)", estrito: "62,9%", cobertura: "73,7%", tipo: "81,2%", erradas: 11, abstencoes: 24}
+  - {n: 7, quando: "2026-12-22T23:41Z", contexto: "regras-3 (1814079), execução que caiu antes de mostrar", estrito: "não exibido", cobertura: "não exibido", tipo: "não exibido", erradas: null, abstencoes: null}
+  - {n: 8, quando: "2026-12-22T23:46Z", contexto: "regras-3, repetição do relatório", estrito: "62,9%", cobertura: "73,7%", tipo: "81,2%", erradas: 11, abstencoes: 24}
+  - {n: 9, quando: "2026-12-23T00:23Z", contexto: "#129, rodada 1 do Coruja (9e8ffac)", estrito: "61,8%", cobertura: "72,6%", tipo: "80,1%", erradas: 11, abstencoes: 26}
+  - {n: 10, quando: "2026-12-23T00:40Z", contexto: "#129, rodada 2 do Coruja (372e914)", estrito: "61,8%", cobertura: "72,6%", tipo: "80,1%", erradas: 11, abstencoes: 26}
+  - {n: 11, quando: "2026-12-23T00:57Z", contexto: "#135, acompanhamento do #129 (e115b99)", estrito: "61,8%", cobertura: "72,6%", tipo: "80,1%", erradas: 11, abstencoes: 26}
+  - {n: 12, quando: "2026-12-23T02:38Z", contexto: "fora de marco: leitura acidental do Farol no container de development, imagem do #134 (antes do --holdout-marco)", estrito: "61,8%", cobertura: "72,6%", tipo: "80,1%", erradas: 11, abstencoes: 26, justificativa: "registrada a pedido do Farol (issue #92); só agregados vistos, resultado idêntico ao da medição 11 e nenhuma regra mudou", leituras_do_marco: 1, marco: false}

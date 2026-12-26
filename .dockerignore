@@ -1,0 +1,11 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!prompts/
+!evals/
+evals/resultados/
+evals/respostas/
+**/__pycache__
+**/*.py[cod]

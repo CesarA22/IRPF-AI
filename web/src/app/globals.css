@@ -1,0 +1,94 @@
+@layer theme, base, components, utilities;
+
+/* Sem "tailwindcss/theme.css": o tema padrão do Tailwind não entra. */
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "../styles/theme.css";
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scrollbar-color: var(--color-line) transparent;
+    scrollbar-width: thin;
+  }
+
+  body {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  ::selection {
+    background: oklch(0.53 0.19 259 / 0.5);
+    color: var(--color-fg-strong);
+  }
+
+  /* Foco sempre visível no teclado, com o mesmo anel em todo o app. */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  button,
+  [role="button"],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /*
+   * O preflight do Tailwind 4 deixa o botão com o cursor padrão. O que responde ao clique mostra a
+   * mão. O :where mantém a regra sem peso, para uma classe `cursor-*` valer sobre ela.
+   */
+  :where(
+    button,
+    summary,
+    select,
+    label[for],
+    a[href],
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"]
+  ) {
+    cursor: pointer;
+  }
+
+  /* O desabilitado mostra que não responde. Vale também para os itens que o Radix desabilita. */
+  :where(button, select, input, textarea):disabled,
+  [aria-disabled="true"],
+  [data-disabled] {
+    cursor: not-allowed;
+  }
+
+  /* Números e códigos: algarismos tabulares, para colunas alinharem. */
+  code,
+  kbd,
+  samp,
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Quem pede menos movimento não recebe deslocamento nem animação em laço. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

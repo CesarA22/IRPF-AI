@@ -1,0 +1,59 @@
+# Grafo 1 (:Normativo) — SecaoDeclaracao: as 14 grandes seções da classificação primária.
+# Núcleo manual (nota técnica, seção 5.1): origem=manual, status=aprovado. Lista fixa.
+secoes:
+  - numero: 1
+    nome: "Identificação do contribuinte"
+    em_escopo: true
+    descricao: "Dados cadastrais do declarante: endereço, contatos, título de eleitor, cônjuge ou companheiro."
+  - numero: 2
+    nome: "Dependentes e alimentandos"
+    em_escopo: true
+    descricao: "Dependentes e alimentandos informados na declaração, com CPF e relação de dependência."
+  - numero: 3
+    nome: "Rendimentos tributáveis recebidos de pessoa jurídica"
+    em_escopo: true
+    descricao: "Salários, pró-labore, aposentadorias e demais rendimentos tributáveis pagos por pessoa jurídica."
+  - numero: 4
+    nome: "Rendimentos tributáveis recebidos de pessoa física e do exterior"
+    em_escopo: true
+    descricao: "Aluguéis e outros rendimentos de pessoa física, rendimentos do exterior e carnê-leão."
+  - numero: 5
+    nome: "Rendimentos isentos e não tributáveis"
+    em_escopo: true
+    descricao: "Lucros e dividendos, poupança, LCI/LCA, CRI/CRA, FII, doações e heranças recebidas, entre outros."
+  - numero: 6
+    nome: "Rendimentos sujeitos à tributação exclusiva ou definitiva"
+    em_escopo: true
+    descricao: "Aplicações financeiras, juros sobre capital próprio, 13º salário e participação nos lucros."
+  - numero: 7
+    nome: "Aplicações financeiras e entidades controladas no exterior (Lei nº 14.754/2023)"
+    em_escopo: true
+    descricao: "Rendimentos de aplicações financeiras no exterior e lucros de entidades controladas no exterior."
+  - numero: 8
+    nome: "Imposto pago ou retido"
+    em_escopo: true
+    descricao: "Imposto retido na fonte, carnê-leão, imposto complementar e DARFs pagos."
+  - numero: 9
+    nome: "Pagamentos efetuados"
+    em_escopo: true
+    descricao: "Despesas médicas e com instrução, previdência, pensão alimentícia, aluguéis e honorários pagos."
+  - numero: 10
+    nome: "Doações efetuadas"
+    em_escopo: true
+    descricao: "Doações feitas pelo contribuinte, incentivadas ou não, e a respectiva documentação fiscal."
+  - numero: 11
+    nome: "Bens e direitos"
+    em_escopo: true
+    descricao: "Situação dos bens e direitos em 31/12 do ano anterior e do ano-calendário."
+  - numero: 12
+    nome: "Dívidas e ônus reais"
+    em_escopo: true
+    descricao: "Financiamentos, empréstimos e demais dívidas e ônus reais em 31/12."
+  - numero: 13
+    nome: "Ganhos de capital e renda variável"
+    em_escopo: true
+    descricao: "Alienação de bens e direitos (GCAP) e operações em bolsa e fundos (renda variável)."
+  - numero: 14
+    nome: "Atividade rural"
+    em_escopo: false
+    descricao: "Fora do escopo da análise da PoC: documentos apenas identificados e sinalizados."

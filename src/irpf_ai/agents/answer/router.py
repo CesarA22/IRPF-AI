@@ -1,0 +1,164 @@
+"""Roteador por regras (ADR 0002, seção 4, etapa 1): código, ~1 ms, sem LLM.
+
+Decide a ferramenta e extrai os parâmetros quando a pergunta tem os gatilhos certos; pedidos
+fora do escopo (calcular imposto, preencher ou transmitir a declaração) viram abstenção. Se
+nenhuma regra decide, devolve `None` e quem chama recorre ao roteador LLM. A ordem das regras
+importa: as mais específicas (dossiê, código de verificação, critério) vêm antes das amplas.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from irpf_ai.agents.answer.routes.tools import normalizar
+
+
+@dataclass(frozen=True, slots=True)
+class Decisao:
+    regra: str  # id da regra que decidiu (vai para a trilha)
+    ferramenta: str | None = None
+    params: dict[str, object] = field(default_factory=dict)
+    fora_de_escopo: bool = False
+
+
+_FORA = re.compile(
+    r"\b(calcul\w*|quanto (?:vou|vai|devo|deve) pagar|preench\w*|transmit\w*|entreg\w* a "
+    r"declaracao|valor (?:do|da) (?:imposto|restituicao)|restituicao de quanto)\b"
+)
+# "CT-001", "ct 1" ou "SINT-CT-001" (sintéticos de development); a ferramenta tenta o id
+# exato e, se não existir, o "SINT-" correspondente.
+_DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
+_PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|ausent\w*)\b")
+_VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
+_ANO = re.compile(r"\b(20\d\d)\b")
+_COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
+# O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
+# até o roteador LLM, em vez de responder com os maiores).
+_MENOS_COMPLEXO = re.compile(
+    r"\b(menos complex\w*|menor(?:es)? complexidade|mais simples|menos complicad\w*)\b"
+)
+_SUPERLATIVO = re.compile(r"\b(mais|maior(?:es)?)\b")
+# Ranking implícito só ordena DOSSIÊS: o sujeito precisa ser quem/contribuinte/dossiê, e
+# limiar ("mais de 10", "acima de", "pelo menos") é filtro, não ranking.
+_SUJEITO = re.compile(
+    r"\b(quem|dossies?|contribuintes?|clientes?|declarantes?|titulares?|familias?)\b"
+)
+_LIMIAR = re.compile(
+    r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
+    r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
+)
+_DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
+_EXIGENCIA = re.compile(
+    r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
+)
+_TIPOS = re.compile(
+    r"\b(tipos? de (?:ativo|item|itens|bem|bens|passivo)\w*|quais (?:ativos|bens|passivos)"
+    r"(?: \w+)? existem)\b"
+)
+_TERMO = re.compile(
+    r"\b(?:para|de|do|da|dos|das|sobre)\s+(?:(?:o|a|os|as|um|uma)\s+)?([^?.!]+?)\s*[?.!]*$",
+    re.IGNORECASE,
+)
+_NUMEROS = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5,
+            "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10}  # fmt: skip
+# "o mais complexo", "qual o dossiê mais complexo": um só (sem isto, o padrão é top 5).
+_SINGULAR = re.compile(r"\b(?:o|a)\s+(?:(?:dossie|contribuinte|cliente)\s+)?mais\b")
+_TOP = re.compile(r"\b(?:top|os|as)\s+(\d{1,2}|" + "|".join(_NUMEROS) + r")\b")
+
+# Palavra-chave (sem acento) -> id do critério em checks/complexidade.yaml. Mais específicas
+# primeiro: "ativos e passivos" antes de "ativos".
+_CRITERIOS = (
+    (r"ativos? e passivos?", "n_ativos_passivos"),
+    (r"famil\w*|parente\w*", "operacoes_familiares"),
+    (r"exterior", "n_itens_exterior"),
+    (r"jurisdi\w*|paises|pais\b", "jurisdicoes"),
+    (r"volume|patrimoni\w*", "volume_patrimonial"),
+    (r"naturez\w*|fatos? fisca\w*", "naturezas_fatos"),
+    (r"diversidade|tipos", "diversidade_tipos"),
+    (r"passivos?|dividas?", "n_passivos"),
+    (r"ativos?", "n_ativos"),
+)
+
+
+def rotear(pergunta: str) -> Decisao | None:
+    """Decide por regras ou devolve None (aí o roteador LLM decide)."""
+    texto = normalizar(pergunta)
+    if not texto:
+        return None
+    if _FORA.search(texto):
+        return Decisao(regra="fora_de_escopo", fora_de_escopo=True)
+
+    if (dossie := _DOSSIE.search(pergunta)) and _PENDENCIA.search(texto):
+        prefixo = "SINT-" if dossie.group(1) else ""
+        codigo = f"{prefixo}CT-{int(dossie.group(2)):03d}"
+        return Decisao("itens_sem_documento", "itens_sem_documento", {"dossie": codigo})
+
+    if verificacao := _VERIFICACAO.search(texto):
+        params: dict[str, object] = {"codigo": f"V{int(verificacao.group(1)):02d}"}
+        if ano := _ANO.search(texto):
+            params["ano"] = int(ano.group(1))
+        return Decisao("base_da_verificacao", "base_da_verificacao", params)
+
+    if _MENOS_COMPLEXO.search(texto):
+        return None
+    if _COMPLEXIDADE.search(texto):
+        criterio = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)),
+                        "score")  # fmt: skip
+        params = {"criterio": criterio}
+        if top := _TOP.search(texto):
+            bruto = top.group(1)
+            params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
+        elif _SINGULAR.search(texto):
+            params["n"] = 1
+        return Decisao("ranking_complexidade", "ranking_complexidade", params)
+
+    if (doc := _DOCUMENTO.search(texto)) and _EXIGENCIA.search(texto):
+        params = {}
+        # O termo vem do texto original (com acento, para a resposta), depois de "documento".
+        if termo := _termo_depois(pergunta, doc.group(1)):
+            params["tipo_item"] = termo
+        return Decisao("documentos_exigidos", "documentos_exigidos", params)
+
+    if _TIPOS.search(texto):
+        ativo = re.search(r"\b(ativo|ativos|bem|bens)\b", texto) is not None
+        passivo = re.search(r"\b(passivos?|dividas?)\b", texto) is not None
+        natureza = (
+            "ativo" if ativo and not passivo else "passivo" if passivo and not ativo else None
+        )
+        params = {} if natureza is None else {"natureza": natureza}
+        return Decisao("tipos_de_ativo", "tipos_de_ativo_e_contribuintes", params)
+
+    if re.search(r"\bverificac\w*\b", texto):
+        tipo = ("completude" if "completude" in texto
+                else "consistencia" if "consistencia" in texto else None)  # fmt: skip
+        return Decisao("verificacoes", "verificacoes", {} if tipo is None else {"tipo": tipo})
+
+    if re.search(r"\bsec(?:ao|oes)\b", texto):
+        return Decisao("secoes", "secoes_da_declaracao")
+
+    # Ranking implícito, por último para não roubar as regras acima: "quem tem mais operações
+    # entre familiares?", "quais dossiês têm mais itens no exterior?", "maior volume
+    # patrimonial". Exige superlativo, sujeito contribuinte/dossiê, critério conhecido e nada
+    # de limiar.
+    if _SUPERLATIVO.search(texto) and _SUJEITO.search(texto) and not _LIMIAR.search(texto):
+        implicito = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)), None)
+        if implicito is not None:
+            params = {"criterio": implicito}
+            if top := _TOP.search(texto):
+                bruto = top.group(1)
+                params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
+            return Decisao("ranking_implicito", "ranking_complexidade", params)
+    return None
+
+
+def _termo_depois(pergunta: str, gatilho: str) -> str | None:
+    """Termo depois da primeira preposição que segue o gatilho ("documentos ... para X")."""
+    palavras = pergunta.split()
+    indice = next((i for i, p in enumerate(palavras) if normalizar(p).startswith(gatilho)), None)
+    if indice is None:
+        return None
+    match = _TERMO.search(" ".join(palavras[indice + 1 :]))
+    if match is None:
+        return None
+    # "exigidos para declarar imóvel" -> "imóvel": verbos comuns antes do termo saem.
+    termo = re.sub(r"^(?:declarar|comprovar|informar)\s+", "", match.group(1).strip(), flags=re.I)
+    return termo or None

@@ -1,0 +1,863 @@
+"""V15 (#132): rendimentos totais acima de R$ 600 mil. Leitor falso, dados SINTÉTICOS."""
+
+from __future__ import annotations
+
+import random
+import re
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from irpf_ai.agents.extrator.grafo import _FATOS
+from irpf_ai.checks.verificador.contrato import ATENCAO, Achado
+from irpf_ai.checks.verificador.regras.fontes import reais
+from irpf_ai.checks.verificador.regras.lucros import ATA
+from irpf_ai.checks.verificador.regras.v15 import (
+    AMBIGUOS,
+    CONSULTA,
+    DEDUZIDOS,
+    DEMONSTRACOES,
+    DUVIDAS,
+    EXTRATO_EXTERIOR,
+    FORA,
+    INFORME_FINANCEIRO,
+    INFORME_PJ,
+    MOTIVO_DUVIDA,
+    SOMA,
+    V15,
+)
+from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec
+
+APROVADO = ["aprovado", "aprovado"]
+TIPOS = {
+    INFORME_PJ: APROVADO,
+    INFORME_FINANCEIRO: APROVADO,
+    EXTRATO_EXTERIOR: APROVADO,
+    DEMONSTRACOES: ["proposto", "aprovado"],  # como no seed: o consultor ainda não aprovou
+}
+BETA, OMEGA, GAMA = "11111111000111", "22222222000122", "33333333000133"
+TITULAR = {"id": "pseudo-titular", "titular": True, "dependente": False}
+DEPENDENTE = {"id": "pseudo-dependente", "titular": False, "dependente": True}
+DE_FORA = {"id": "outra", "titular": False, "dependente": False}
+PJ = "rendimento_tributavel_pj"
+LUCROS = "lucros_dividendos"
+CONTROLADA = "lucro_controlada_exterior"
+EXTERIOR = "aplicacao_exterior_14754"
+
+
+def _h(n: int) -> str:
+    return str(n) * 64
+
+
+class _Leitor:
+    def __init__(self, fatos: list[Any], *, tipos: Any = None, rejeitados: Any = (),
+                 atas: Any = (), ata_aprovada: bool = True, ano: int | None = 2026,
+                 limite: str | None = "600000.0", vazio: bool = False) -> None:  # fmt: skip
+        self.linha = {
+            "limite": limite, "ano": ano, "fatos": fatos, "atas": list(atas),
+            "ata_aprovada": ata_aprovada, "rejeitados": list(rejeitados),
+            "tipos": [{"tipo": t, "status": s} for t, s in (tipos or TIPOS).items()],
+        }  # fmt: skip
+        self.vazio = vazio
+        self.chamadas: list[Any] = []
+
+    async def read(self, cypher: str, params: Any = None, **_: Any) -> list[Any]:
+        assert cypher == CONSULTA
+        self.chamadas.append(params)
+        return [] if self.vazio else [self.linha]
+
+
+def _fato(chave: str, valor: str | None, natureza: str | None = PJ, *, docs: Any = ((1, INFORME_PJ),),
+          cnpj: str | None = BETA, data: str | None = None, ano: int | None = None,
+          pessoas: Any = (TITULAR,)) -> dict[str, Any]:  # fmt: skip
+    """``docs``: ``(n, tipo)`` do ano do dossiê, ou ``(n, tipo, ano)`` (``None``: sem ano)."""
+    return {"id": f"D/fato/{chave}", "natureza": natureza, "valor": valor, "ano": ano,
+            "data": data, "periodo": None, "cnpjs": [cnpj] if cnpj else [],
+            "pessoas": list(pessoas),
+            "documentos": [{"hash": _h(d[0]), "tipo": d[1], "ano": d[2] if len(d) > 2 else 2026}
+                           for d in docs]}  # fmt: skip
+
+
+async def _v15(*fatos: Any, **kw: Any) -> list[Achado]:
+    return await V15().avaliar(_Leitor(list(fatos), **kw), "D")  # type: ignore[arg-type]
+
+
+async def _um(*fatos: Any, **kw: Any) -> Achado:
+    (a,) = await _v15(*fatos, **kw)
+    return a
+
+
+# --------------------------------------------------------------------------- limite e caso
+
+
+async def test_acima_do_limite_com_suporte_e_sinalizado_sem_motivo() -> None:
+    a = await _um(
+        _fato("sal", "400000.00"), _fato("luc", "250000.00", LUCROS, docs=[(2, INFORME_PJ)])
+    )
+    assert (a.verificacao, a.alvo, a.situacao, a.motivo) == ("V15", "Dossie:D", ATENCAO, None)
+    assert "R$ 600.000,00" in a.explicacao  # valores no formato brasileiro
+    assert "R$ 650.000,00" in a.explicacao
+    assert "que a PoC não calcula; revisão humana" in a.explicacao
+    assert a.documentos == (f"Documento:{_h(1)}", f"Documento:{_h(2)}")
+    assert a.refs == (
+        "FatoFiscal:D/fato/luc",
+        "FatoFiscal:D/fato/sal",
+        f"TipoDocumento:{INFORME_PJ}",
+    )
+    assert (a.status_grafo1, a.vinculos) == ((), ())  # nada proposto na conclusão
+
+
+@pytest.mark.parametrize(("valor", "aponta"), [("600000.00", False), ("600000.01", True)])
+async def test_o_limite_e_estrito(valor: str, aponta: bool) -> None:
+    assert bool(await _v15(_fato("sal", valor))) is aponta
+
+
+async def test_o_limite_e_estrito_em_cada_parcela() -> None:
+    # a parcela certa em exatos R$ 600 mil não passa: quem decide é a outra parcela
+    exato = _fato("sal", "600000.00")
+    duvida = await _um(exato, _fato("x", "0.01", "rendimento_isento"))
+    assert duvida.situacao == "inconclusivo"
+    proposta = await _um(exato, _fato("bvi", "0.01", CONTROLADA, docs=[(3, DEMONSTRACOES)]))
+    assert (proposta.situacao, proposta.status_grafo1) == (ATENCAO, ("proposto",))
+
+
+async def test_o_limite_vem_do_grafo_e_sem_ele_vale_o_da_lei() -> None:
+    assert await _v15(_fato("sal", "700000.00"), limite="800000.0") == []
+    assert (await _um(_fato("sal", "700000.00"), limite=None)).situacao == ATENCAO
+
+
+# --------------------------------------------------------------------------- suporte
+
+
+async def test_rendimento_somado_sem_documento_de_suporte_e_pendente() -> None:
+    a = await _um(
+        _fato("sal", "400000.00"), _fato("jcp", "250000.00", "rendimento_exclusivo", docs=())
+    )
+    assert (a.situacao, a.motivo) == ("pendente", None)
+    falta = (
+        f"Falta documento de suporte de: rendimento exclusivo, R$ 250.000,00 ({INFORME_FINANCEIRO})"
+    )
+    assert falta in a.explicacao
+    assert f"TipoDocumento:{INFORME_FINANCEIRO}" in a.refs
+
+
+async def test_demonstracoes_da_controlada_propostas_nao_sao_cobradas() -> None:
+    # decisão do Maestro (f): entra na soma; o documento, só com o CONFRONTA aprovado
+    fatos = [_fato("sal", "500000.00"), _fato("bvi", "410000.00", CONTROLADA, docs=())]
+    assert (await _um(*fatos)).situacao == ATENCAO
+    aprovadas = {**TIPOS, DEMONSTRACOES: APROVADO}
+    a = await _um(*fatos, tipos=aprovadas)
+    assert a.situacao == "pendente"
+    assert f"lucro de controlada no exterior, R$ 410.000,00 ({DEMONSTRACOES})" in a.explicacao
+
+
+async def test_fonte_proposta_entra_na_soma_mas_nao_decide_sozinha() -> None:
+    bvi = _fato("bvi", "410000.00", CONTROLADA, docs=[(3, DEMONSTRACOES)], cnpj=None)
+    # o CT-006: a parcela certa já passa do limite; a proposta soma e aparece como proposta
+    a = await _um(_fato("sal", "971000.00"), bvi)
+    assert (a.situacao, a.status_grafo1, a.vinculos) == (ATENCAO, (), ())
+    assert "Soma dos rendimentos do ano: R$ 1.381.000,00" in a.explicacao
+    assert (
+        f"R$ 410.000,00 são de documento de tipo ainda proposto para a V15 ({DEMONSTRACOES})"
+        in (a.explicacao)
+    )
+    assert "sem eles, R$ 971.000,00, já acima do limite" in a.explicacao
+    assert f"TipoDocumento:{DEMONSTRACOES}" not in a.refs  # a conclusão não depende dele
+    assert "FatoFiscal:D/fato/bvi" in a.refs
+    # só passa com ela: o vínculo proposto vai junto, e o motor deixa nos sinalizados
+    b = await _um(_fato("sal", "300000.00"), bvi)
+    assert (b.situacao, b.status_grafo1) == (ATENCAO, ("proposto",))
+    (v,) = b.vinculos
+    assert (v.relacao, v.para, v.status) == (
+        "CONFRONTA",
+        f"TipoDocumento:{DEMONSTRACOES}",
+        "proposto",
+    )
+    assert "o total só passa do limite com eles" in b.explicacao
+
+
+async def test_tipo_fora_do_confronta_conta_como_proposto() -> None:
+    carne = _fato("alug", "700000.00", "rendimento_tributavel_pf_exterior",
+                  docs=[(4, "TD-COMPROVANTE-CARNE-LEAO")], cnpj=None)  # fmt: skip
+    a = await _um(carne)
+    assert (a.situacao, a.status_grafo1) == (ATENCAO, ("proposto",))  # tem documento: não falta
+
+
+@pytest.mark.parametrize(
+    "rejeicao",
+    [{"rejeitados": [INFORME_PJ]}, {"tipos": {**TIPOS, INFORME_PJ: ["rejeitado", "aprovado"]}}],
+)
+async def test_fato_sustentado_so_por_tipo_rejeitado_nao_soma_nem_e_citado(rejeicao: Any) -> None:
+    luc = _fato("luc", "720000.00", LUCROS)
+    assert await _v15(luc, **rejeicao) == []
+    ext = _fato("ext", "650000.00", "aplicacao_exterior_14754", docs=[(5, EXTRATO_EXTERIOR)])
+    a = await _um(luc, ext, **rejeicao)
+    assert a.refs == ("FatoFiscal:D/fato/ext", f"TipoDocumento:{EXTRATO_EXTERIOR}")
+    assert a.documentos == (f"Documento:{_h(5)}",)
+
+
+# --------------------------------------------------------------------------- o que soma
+
+
+def _ata(n: int, *cnpjs: str) -> dict[str, Any]:
+    return {"hash": _h(n), "cnpjs": list(cnpjs)}
+
+
+async def test_lucro_com_ata_da_empresa_que_pagou_e_deduzido() -> None:
+    sal, luc = _fato("sal", "500000.00"), _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ)])
+    assert await _v15(sal, luc, atas=[_ata(7, BETA)]) == []  # inc. XII
+    assert (await _um(sal, luc, atas=[_ata(7, OMEGA)])).situacao == ATENCAO
+    # ainda acima do limite: o texto diz quanto saiu, e a ata é citada
+    a = await _um(_fato("sal", "900000.00"), luc, atas=[_ata(7, BETA)])
+    assert "Já sem R$ 180.000,00 de lucros com ata" in a.explicacao
+    assert {f"Documento:{_h(7)}", f"TipoDocumento:{ATA}", luc_ref()} <= {*a.documentos, *a.refs}
+
+
+def luc_ref(chave: str = "luc") -> str:
+    return f"FatoFiscal:D/fato/{chave}"
+
+
+async def test_ata_de_outra_empresa_nao_deduz_nem_quando_o_fato_saiu_dela() -> None:
+    # revisão do Coruja (#218, item 2): só o EMITIDO_POR da ata mudou, da Beta para a Boreal
+    sal = _fato("sal", "500000.00")
+    luc = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ), (7, ATA)])
+    assert await _v15(sal, luc, atas=[_ata(7, BETA)]) == []  # controle: a ata da própria Beta
+    a = await _um(sal, luc, atas=[_ata(7, OMEGA)])
+    assert (a.situacao, "R$ 680.000,00" in a.explicacao) == (ATENCAO, True)
+
+
+async def test_ata_que_nao_da_para_conferir_deixa_em_duvida() -> None:
+    sal = _fato("sal", "500000.00")
+    luc = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ), (7, ATA)])
+    sem_cnpj = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ), (7, ATA)], cnpj=None)
+    solto = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ)])
+    for fato, kw in ((luc, {"atas": [_ata(7)]}),  # a ata não identifica a empresa
+                     (solto, {"atas": [_ata(7)]}),  # nem precisa estar ligada ao fato
+                     (sem_cnpj, {"atas": [_ata(7, BETA)]}),  # o fato não identifica a empresa
+                     (luc, {"atas": [_ata(7, BETA)], "ata_aprovada": False})):  # tipo só proposto  # fmt: skip
+        a = await _um(sal, fato, **kw)
+        assert a.situacao == "inconclusivo"
+        assert DUVIDAS["ata"] in a.explicacao
+        assert f"Documento:{_h(7)}" in a.documentos  # citada, para o consultor abrir
+    # com o tipo da ata rejeitado, ela não existe para a regra: o lucro soma
+    b = await _um(sal, luc, atas=[_ata(7, BETA)], ata_aprovada=False, rejeitados=[ATA])
+    assert b.situacao == ATENCAO
+    assert f"Documento:{_h(7)}" not in b.documentos
+
+
+@pytest.mark.parametrize(("ano", "deduz"), [(2026, True), (2028, True), (2029, False)])
+async def test_a_ata_so_deduz_pagamento_de_2026_a_2028(ano: int, deduz: bool) -> None:
+    # inc. XII, c, 1 (sugestão do Coruja, #218, item 6)
+    sal = _fato("sal", "500000.00", docs=[(1, INFORME_PJ, None)])
+    luc = _fato("luc", "180000.00", LUCROS, docs=[(2, INFORME_PJ, None)])
+    assert (await _v15(sal, luc, atas=[_ata(7, BETA)], ano=ano) == []) is deduz
+
+
+async def test_o_valor_deduzido_nao_conta_a_mesma_renda_duas_vezes() -> None:
+    # revisão do Coruja (#218, item 3): R$ 720 mil e R$ 50 mil datados, o informe anual dos
+    # mesmos R$ 770 mil e a segunda via dele
+    pagos = [_fato("abr", "720000.00", LUCROS, docs=[(2, INFORME_PJ)], data="2026-04-15"),
+             _fato("jun", "50000.00", LUCROS, docs=[(3, INFORME_PJ)], data="2026-06-10")]  # fmt: skip
+    anuais = [
+        _fato(c, "770000.00", LUCROS, docs=[(n, INFORME_PJ)]) for c, n in (("a", 4), ("b", 5))
+    ]
+    a = await _um(_fato("sal", "700000.00"), *pagos, *anuais, atas=[_ata(7, BETA)])
+    assert "Já sem R$ 770.000,00 de lucros com ata" in a.explicacao
+    assert "Soma dos rendimentos do ano: R$ 700.000,00" in a.explicacao
+    assert {luc_ref(c) for c in ("abr", "jun", "a", "b")} <= set(a.refs)  # todos citados
+    assert {f"Documento:{_h(n)}" for n in (2, 3, 4, 5, 7)} <= set(a.documentos)
+
+
+@pytest.mark.parametrize("natureza", sorted(DEDUZIDOS | FORA))
+async def test_deduzidos_e_o_que_nao_e_rendimento_nao_somam(natureza: str) -> None:
+    assert await _v15(_fato("sal", "500000.00"), _fato("x", "900000.00", natureza)) == []
+
+
+@pytest.mark.parametrize("natureza", [*sorted(AMBIGUOS), "natureza_nova", None])
+async def test_natureza_que_a_soma_nao_classifica_so_deixa_inconclusivo(natureza: Any) -> None:
+    sal = _fato("sal", "500000.00")
+    assert await _v15(sal, _fato("x", "100000.00", natureza)) == []  # nem com ela passa
+    a = await _um(sal, _fato("x", "100000.01", natureza))
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_DUVIDA)
+    assert "FatoFiscal:D/fato/x" in a.refs
+    # a parcela certa passa sozinha: a dúvida não segura o achado nem entra no total
+    b = await _um(_fato("sal", "700000.00"), _fato("x", "100000.00", natureza))
+    assert b.situacao == ATENCAO
+    assert "R$ 700.000,00" in b.explicacao
+
+
+async def test_outro_ano_nao_soma_com_certeza() -> None:
+    sal = _fato("sal", "500000.00")
+    # o próprio fato é de outro ano (a data ou o ano lido do informe): fora
+    assert await _v15(sal, _fato("v", "300000.00", LUCROS, data="2025-12-20")) == []
+    assert await _v15(sal, _fato("v", "300000.00", LUCROS, ano=2025)) == []
+    # com data, vale o ano do pagamento, e não o do informe de onde ele foi lido
+    janeiro = _fato("v", "300000.00", LUCROS, data="2026-01-10", ano=2025)
+    assert (await _um(sal, janeiro)).situacao == ATENCAO
+    # só o documento é de outro ano: dúvida; o documento sem ano vale
+    velho = _fato("v", "300000.00", LUCROS, docs=[(2, INFORME_PJ, 2025)])
+    assert (await _um(sal, velho)).situacao == "inconclusivo"
+    sem_ano = _fato("v", "300000.00", LUCROS, docs=[(2, INFORME_PJ, None)])
+    assert (await _um(sal, sem_ano)).situacao == ATENCAO
+    # a data do fato é do ano: a renda é certa, e o documento de outro ano não a suporta
+    datado = _fato("v", "300000.00", LUCROS, docs=[(2, INFORME_PJ, 2025)], data="2026-03-10")
+    a = await _um(sal, datado)
+    assert a.situacao == "pendente"
+    assert "lucros e dividendos, R$ 300.000,00" in a.explicacao
+    assert f"Documento:{_h(2)}" not in a.documentos
+
+
+async def test_beneficiario_de_fora_fica_em_duvida_e_o_dependente_soma_com_aviso() -> None:
+    sal = _fato("sal", "400000.00")
+    fora = _fato("x", "400000.00", LUCROS, docs=[(2, INFORME_PJ)], pessoas=[DE_FORA])
+    assert (await _um(sal, fora)).situacao == "inconclusivo"
+    sem_dono = _fato("x", "400000.00", LUCROS, docs=[(2, INFORME_PJ)], pessoas=())
+    assert DUVIDAS["beneficiario"] in (await _um(sal, sem_dono)).explicacao
+    a = await _um(sal, _fato("d", "300000.00", docs=[(3, INFORME_PJ)], pessoas=[DEPENDENTE]))
+    assert a.situacao == ATENCAO
+    assert "R$ 700.000,00. Inclui R$ 300.000,00 de dependentes." in a.explicacao
+    assert "dependentes" not in (await _um(_fato("sal", "700000.00"))).explicacao
+
+
+async def test_segunda_via_do_informe_nao_soma_de_novo() -> None:
+    sal = _fato("sal", "400000.00")
+    a = await _um(sal, _fato("sal2", "400000.00", docs=[(3, INFORME_PJ)]))
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_DUVIDA)
+    assert f"R$ 400.000,00 {DUVIDAS['repetido']}" in a.explicacao
+    # o valor é comparado em Decimal, seja como for que o grafo o escreva
+    assert (await _um(sal, _fato("sal2", "400000", docs=[(3, INFORME_PJ)]))).situacao == a.situacao
+    # também sem CNPJ (o extrato do exterior), e com a declaração de um lado: fica o documento
+    ext = _fato(
+        "z", "400000.00", "aplicacao_exterior_14754", cnpj=None, docs=[(5, EXTRATO_EXTERIOR)]
+    )
+    de_novo = _fato("a", "400000.00", "aplicacao_exterior_14754", cnpj=None, docs=())
+    b = await _um(ext, de_novo)
+    assert b.situacao == "inconclusivo"
+    c = await _um(ext, de_novo, _fato("sal", "300000.00"))
+    assert c.situacao == ATENCAO  # não cobra o documento da repetida
+    assert "Fora da soma, por não contar com certeza: R$ 400.000,00" in c.explicacao
+    # o mesmo pagamento em dois documentos: mesma data e mesmo valor
+    pago = [_fato(x, "400000.00", LUCROS, docs=[(n, INFORME_PJ)], data="2026-03-10")
+            for x, n in (("p", 1), ("q", 2))]  # fmt: skip
+    assert (await _um(*pago)).situacao == "inconclusivo"
+    # controles: outra empresa, outro beneficiário ou outro dia não são segunda via
+    for outro in (_fato("b", "400000.00", docs=[(3, INFORME_PJ)], cnpj=OMEGA),
+                  _fato("b", "400000.00", docs=[(3, INFORME_PJ)], pessoas=[DEPENDENTE])):  # fmt: skip
+        assert (await _um(sal, outro)).situacao == ATENCAO
+    outro_dia = _fato("r", "400000.00", LUCROS, docs=[(3, INFORME_PJ)], data="2026-03-11")
+    assert (await _um(pago[0], outro_dia)).situacao == ATENCAO
+
+
+async def test_a_mesma_renda_com_valores_diferentes_conta_a_maior_leitura() -> None:
+    """Declarada x informe, informe x retificado, pagamento x comprovante: é a mesma renda da
+    mesma empresa, lida duas vezes. A diferença entre os valores é da V08."""
+    com_data = {"natureza": LUCROS, "data": "2026-03-10"}
+    pares = [
+        (_fato("d", "350000.00", docs=()), _fato("i", "340000.00")),
+        (_fato("d", "340000.00", docs=()), _fato("i", "350000.00")),
+        (_fato("d", "350000.00", docs=(), cnpj=None), _fato("i", "340000.00", cnpj=None)),
+        (_fato("i", "350000.00"), _fato("r", "340000.00", docs=[(2, INFORME_PJ)])),
+        (
+            _fato("i", "350000.00", cnpj=None),
+            _fato("r", "340000.00", cnpj=None, docs=[(2, INFORME_PJ)]),
+        ),
+        (_fato("d", "350000.00", docs=(), **com_data), _fato("i", "340000.00", **com_data)),
+        (
+            _fato("i", "350000.00", **com_data),
+            _fato("r", "340000.00", docs=[(2, INFORME_PJ)], **com_data),
+        ),
+    ]
+    for par in pares:
+        a = await _um(*par)
+        assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_DUVIDA), par
+        assert "Soma dos rendimentos do ano: R$ 350.000,00" in a.explicacao, par
+    # o total do mês num documento já inclui o pagamento datado do outro
+    mes = {**_fato("m", "350000.00", LUCROS), "periodo": "2026-03"}
+    dia = _fato("i", "350000.00", docs=[(2, INFORME_PJ)], **com_data)
+    assert (await _um(mes, dia)).situacao == "inconclusivo"
+    # cada empresa na sua maior leitura (de uma é o informe, da outra é a declaração), e mais o
+    # pagamento de outra data, que não diz de quem é
+    duas = [
+        _fato("d1", "340000.00", docs=(), **com_data), _fato("i1", "350000.00", **com_data),
+        _fato("d2", "300000.00", docs=(), cnpj=OMEGA, **com_data),
+        _fato("i2", "290000.00", docs=[(2, INFORME_PJ)], cnpj=OMEGA, **com_data),
+        _fato("s", "20000.00", LUCROS, docs=(), cnpj=None, data="2026-04-10"),
+    ]  # fmt: skip
+    a = await _um(*duas)
+    assert "ano: R$ 670.000,00" in a.explicacao
+    assert (a.situacao, "dividendos, R$ 20.000,00 (" in a.explicacao) == ("pendente", True)
+    # controles: as linhas da mesma leitura somam (do mesmo informe, ou da declaração)
+    assert (await _um(_fato("a", "350000.00"), _fato("b", "340000.00"))).situacao == ATENCAO
+    em_dois = _fato("a", "350000.00", docs=[(1, INFORME_PJ), (2, INFORME_PJ)])
+    segunda_linha = _fato("b", "340000.00", docs=[(2, INFORME_PJ)])
+    assert (await _um(em_dois, segunda_linha)).situacao == ATENCAO
+    linhas = [_fato("a", "350000.00", docs=()), _fato("b", "340000.00", docs=())]
+    assert "ano: R$ 690.000,00" in (await _um(*linhas)).explicacao
+    # e as de empresas diferentes, cada uma com o seu informe
+    outra = _fato("r", "340000.00", docs=[(2, INFORME_PJ)], cnpj=OMEGA)
+    assert (await _um(_fato("i", "350000.00"), outra)).situacao == ATENCAO
+
+
+async def test_rendas_que_so_podem_ser_diferentes_somam_e_a_sem_documento_e_cobrada() -> None:
+    """Datas diferentes, ou linhas da mesma declaração, são rendas diferentes, com ou sem CNPJ."""
+    marco = {"natureza": LUCROS, "docs": (), "data": "2026-03-10"}
+    casos = [
+        # a mesma empresa: um pagamento sem documento, e o de outro mês ou de outro dia com
+        [_fato("a", "350000.00", **marco), _fato("b", "300000.00", LUCROS, data="2026-06-10")],
+        [_fato("a", "350000.00", **marco), _fato("b", "300000.00", LUCROS, data="2026-03-20")],
+        # o pagamento sem CNPJ não é o de outra data
+        [
+            _fato("a", "350000.00", cnpj=None, **marco),
+            _fato("b", "300000.00", LUCROS, data="2026-06-10"),
+        ],
+        # duas linhas da declaração, uma com CNPJ (que tem informe) e a outra sem
+        [
+            _fato("d", "300000.00", docs=()),
+            _fato("i", "300000.00"),
+            _fato("a", "350000.00", docs=(), cnpj=None),
+        ],
+    ]
+    for caso in casos:
+        a = await _um(*caso)
+        assert (a.situacao, "ano: R$ 650.000,00" in a.explicacao) == ("pendente", True), caso
+        assert ", R$ 350.000,00 (" in a.explicacao, caso
+    # nenhuma das duas linhas com documento: as duas são cobradas
+    b = await _um(_fato("a", "350000.00", docs=()), _fato("b", "300000.00", docs=(), cnpj=None))
+    assert f"rendimento tributável de PJ, R$ 650.000,00 ({INFORME_PJ})" in b.explicacao
+
+
+async def test_total_anual_igual_aos_pagamentos_conta_o_lado_com_documento() -> None:
+    # empate de valor: o suporte de um lado basta, e nada é cobrado (nem conforme o id)
+    for a, d in (("a", "z"), ("z", "a")):
+        for docs_anual, docs_pago in (((), [(2, INFORME_PJ)]), ([(2, INFORME_PJ)], ())):
+            anual = _fato(a, "700000.00", LUCROS, docs=docs_anual)
+            pago = _fato(d, "700000.00", LUCROS, docs=docs_pago, data="2026-03-10")
+            assert (await _um(anual, pago)).situacao == ATENCAO
+
+
+async def test_renda_sem_cnpj_pode_ser_a_das_empresas_conhecidas() -> None:
+    # não se soma a elas: conta o maior dos dois lados
+    informe = _fato("inf", "400000.00", LUCROS)
+    for valor in ("400000.00", "300000.00"):
+        a = await _um(informe, _fato("d", valor, LUCROS, cnpj=None, docs=()))
+        assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_DUVIDA)
+        assert "Soma dos rendimentos do ano: R$ 400.000,00" in a.explicacao
+    # maior que tudo o que as empresas conhecidas pagaram: é ela que conta. Pode ser a do informe,
+    # com outro valor: divergência, e não falta de documento
+    b = await _um(informe, _fato("d", "700000.00", LUCROS, cnpj=None, docs=()))
+    assert (b.situacao, "ano: R$ 700.000,00" in b.explicacao) == (ATENCAO, True)
+    # com duas linhas para um informe, uma delas é outra renda: soma, e falta o documento dela
+    linhas = [_fato(f"d{v}", f"{v}.00", LUCROS, cnpj=None, docs=()) for v in (400_000, 300_000)]
+    e = await _um(informe, *linhas)
+    assert (e.situacao, "dividendos, R$ 300.000,00 (" in e.explicacao) == ("pendente", True)
+    # no exterior a fonte nunca tem CNPJ: extratos de valores diferentes são de bancos diferentes
+    bancos = [_fato(c, v, EXTERIOR, cnpj=None, docs=[(n, EXTRATO_EXTERIOR)])
+              for c, v, n in (("a", "400000.00", 1), ("b", "300000.00", 2))]  # fmt: skip
+    assert (await _um(*bancos)).situacao == ATENCAO
+    declarados = [_fato(c, v, EXTERIOR, cnpj=None, docs=())
+                  for c, v in (("c", "400000.00"), ("d", "300000.00"))]  # fmt: skip
+    c = await _um(*bancos, *declarados)
+    assert (c.situacao, "ano: R$ 700.000,00" in c.explicacao) == (ATENCAO, True)
+    # o banco declarado sem extrato é cobrado, e só ele
+    d = await _um(bancos[0], *declarados)
+    assert (d.situacao, "no exterior, R$ 300.000,00 (" in d.explicacao) == ("pendente", True)
+
+
+async def test_declaradas_sem_cnpj_podem_repetir_empresas_diferentes() -> None:
+    # segunda revisão do Coruja (#218): informes A e B, e as mesmas duas rendas declaradas sem
+    # CNPJ nem documento. Uma pode repetir A e a outra, B: nada além de R$ 550 mil é certo
+    informes = [
+        _fato("a", "350000.00"),
+        _fato("b", "200000.00", cnpj=OMEGA, docs=[(2, INFORME_PJ)]),
+    ]
+    declaradas = [
+        _fato("x", "350000.00", cnpj=None, docs=()),
+        _fato("y", "200000.00", cnpj=None, docs=()),
+    ]
+    a = await _um(*informes, *declaradas)
+    assert (a.situacao, "ano: R$ 550.000,00" in a.explicacao) == ("inconclusivo", True)
+    # com outra renda, passa do limite, e os informes que já existem não são cobrados
+    b = await _um(*informes, *declaradas, _fato("j", "60000.00", "rendimento_exclusivo",
+                                                docs=[(3, INFORME_FINANCEIRO)]))  # fmt: skip
+    assert (b.situacao, "ano: R$ 610.000,00" in b.explicacao) == (ATENCAO, True)
+    assert "Fora da soma, por não contar com certeza: R$ 550.000,00" in b.explicacao
+    # controle: declaradas como de A, as duas são de A, e os R$ 200 mil dela não são os de B
+    de_a = [_fato("x", "350000.00", docs=()), _fato("y", "200000.00", docs=())]
+    c = await _um(*informes, *de_a)
+    assert (c.situacao, "ano: R$ 750.000,00" in c.explicacao) == ("pendente", True)
+    assert f"rendimento tributável de PJ, R$ 200.000,00 ({INFORME_PJ})" in c.explicacao
+
+
+async def test_so_se_cobra_o_que_os_documentos_nao_comprovam() -> None:
+    def falta(a: Achado) -> str | None:
+        partes = a.explicacao.split("Falta documento de suporte de: ")
+        return partes[1].split(".  ")[0].split(" (")[0] if len(partes) > 1 else None
+
+    # o total do ano declarado, de R$ 700 mil, com comprovante de R$ 640 mil: faltam R$ 60 mil
+    anual = _fato("anual", "700000.00", LUCROS, docs=())
+    pagos = [_fato(f"p{n}", "320000.00", LUCROS, docs=[(n, INFORME_PJ)], data=f"2026-0{n}-10")
+             for n in (3, 4)]  # fmt: skip
+    assert falta(await _um(anual, *pagos)) == "lucros e dividendos, R$ 60.000,00"
+    # uma linha só, sem CNPJ, com a renda de duas empresas que têm informe: nada falta
+    a = _fato("a", "350000.00", LUCROS)
+    b = _fato("b", "300000.00", LUCROS, cnpj=OMEGA, docs=[(2, INFORME_PJ)])
+    assert falta(await _um(a, b, _fato("d", "650000.00", LUCROS, cnpj=None, docs=()))) is None
+    # mas há mais linhas do que informes: a que sobra é cobrada
+    linhas = [_fato(f"d{v}", f"{v}.00", LUCROS, cnpj=None, docs=())
+              for v in (350_000, 300_000, 250_000)]  # fmt: skip
+    assert falta(await _um(a, b, *linhas)) == "lucros e dividendos, R$ 250.000,00"
+    # o arredondamento (até um centavo por valor somado) entre o total e os comprovantes não é falta
+    for valor, esperado in (("640000.03", None), ("640000.04", "lucros e dividendos, R$ 0,04")):
+        quase = _fato("anual", valor, LUCROS, docs=())
+        assert falta(await _um(quase, *pagos)) == esperado
+    # declarado x informe da mesma empresa: o documento existe, e a diferença é divergência (V08)
+    juros = _fato("j", "300000.00", "rendimento_exclusivo", docs=[(3, INFORME_FINANCEIRO)])
+    a_mais = _fato("d", "360000.00", LUCROS, docs=())
+    assert falta(c := await _um(a, a_mais, juros)) is None
+    assert (c.situacao, "ano: R$ 660.000,00" in c.explicacao) == (ATENCAO, True)
+    # mas a segunda linha declarada da empresa, sem outro informe, é cobrada pelo valor dela,
+    # mesmo com o informe em duas vias
+    via = _fato("via", "350000.00", LUCROS, docs=[(4, INFORME_PJ)])
+    linha, igual = (
+        _fato(n, v, LUCROS, docs=()) for n, v in (("l", "200000.00"), ("g", a["valor"]))
+    )
+    for declarada in (a_mais, igual):
+        c = await _um(a, via, declarada, linha, juros)
+        assert falta(c) == "lucros e dividendos, R$ 200.000,00"
+    # o informe do ano e os comprovantes dos mesmos pagamentos comprovam uma vez só
+    recibos = [_fato(f"c{n}", v, LUCROS, docs=[(n, INFORME_PJ)], data=f"2026-0{n}-10")
+               for n, v in ((5, "150000.00"), (6, "200000.00"))]  # fmt: skip
+    assert (
+        falta(await _um(a, *recibos, igual, linha, juros)) == "lucros e dividendos, R$ 200.000,00"
+    )
+    # duas linhas iguais e dois informes iguais da empresa: nada falta
+    iguais = [_fato(n, "350000.00", LUCROS, docs=()) for n in ("i1", "i2")]
+    assert falta(await _um(a, via, *iguais)) is None
+    assert falta(await _um(a, *iguais)) == "lucros e dividendos, R$ 350.000,00"
+    # a sobra dos informes de uma empresa (o retificado) não cobre o que falta de outra
+    retificado = _fato("r", "340000.00", LUCROS, docs=[(4, INFORME_PJ)])
+    de_outra = _fato("o", "300000.00", LUCROS, docs=(), cnpj=OMEGA)
+    assert falta(await _um(a, retificado, de_outra)) == "lucros e dividendos, R$ 300.000,00"
+    # o comprovante em duas vias comprova um pagamento só
+    vias = [_fato(f"v{n}", "200000.00", LUCROS, docs=[(n, INFORME_PJ)], data="2026-03-10")
+            for n in (5, 6)]  # fmt: skip
+    abril = _fato("abr", "450000.00", LUCROS, docs=(), data="2026-04-10")
+    assert falta(await _um(*vias, abril)) == "lucros e dividendos, R$ 450.000,00"
+    # cada beneficiário tem a sua conta: o informe do titular não comprova a renda do dependente
+    dep = _fato("dep", "350000.00", LUCROS, docs=(), pessoas=[DEPENDENTE])
+    assert falta(await _um(a, dep)) == "lucros e dividendos, R$ 350.000,00"
+
+
+async def test_a_diferenca_para_o_documento_nao_e_falta_mesmo_sem_cnpj() -> None:
+    """Cada documento vale para uma linha, a de valor mais próximo. No exterior nunca há CNPJ, e o
+    câmbio faz o declarado diferir do extrato que está no dossiê."""
+
+    async def falta(*fatos: dict[str, Any]) -> list[str]:
+        return re.findall(r", R\$ ([\d.]+,\d\d) \(TD-", (await _um(*fatos)).explicacao)
+
+    sal = _fato("sal", "500000.00", cnpj=OMEGA, docs=[(2, INFORME_PJ)])
+    declarado = _fato("d1", "133000.00", EXTERIOR, cnpj=None, docs=())
+    outra = _fato("d2", "90000.00", EXTERIOR, cnpj=None, docs=())
+    extrato, via, outro = (
+        _fato(f"e{n}", v, EXTERIOR, cnpj=None, docs=[(n, EXTRATO_EXTERIOR)])
+        for n, v in ((3, "130000.00"), (4, "130000.00"), (5, "88000.00"))
+    )
+    assert await falta(sal, declarado, extrato) == []
+    assert await falta(sal, declarado, outra, extrato, outro) == []
+    # a conta sem extrato é cobrada pelo valor dela, também com o extrato da outra em duas vias
+    assert await falta(sal, declarado, outra, extrato) == ["90.000,00"]
+    assert await falta(sal, declarado, outra, extrato, via) == ["90.000,00"]
+    # o mesmo quando só um dos lados tem o CNPJ, e a empresa conhecida dos dois lados vem antes
+    for da_linha, do_informe in ((None, BETA), (BETA, None)):
+        linha = _fato("l", "350000.00", LUCROS, cnpj=da_linha, docs=())
+        informe = _fato("i", "340000.00", LUCROS, cnpj=do_informe)
+        assert await falta(sal, linha, informe) == []
+    beta = _fato("b", "100000.00", LUCROS, docs=())
+    sem_cnpj = _fato("s", "340000.00", LUCROS, cnpj=None, docs=())
+    informes = [_fato("ib", "340000.00", LUCROS), _fato("is", "110000.00", LUCROS, cnpj=OMEGA,
+                                                       docs=[(6, INFORME_PJ)])]  # fmt: skip
+    assert await falta(sal, beta, sem_cnpj, *informes) == []
+
+
+async def test_o_documento_de_uma_via_sem_cnpj_vale_para_a_renda_igual_de_uma_empresa() -> None:
+    # um dos lados tem o documento do ano: não se cobra o informe de uma renda já documentada
+    for com_cnpj, sem_cnpj in (((), [(3, INFORME_PJ)]), ([(3, INFORME_PJ)], ())):
+        a = await _um(_fato("a", "700000.00", docs=com_cnpj),
+                      _fato("b", "700000.00", cnpj=None, docs=sem_cnpj))  # fmt: skip
+        assert (a.situacao, a.documentos) == (ATENCAO, (f"Documento:{_h(3)}",))
+    # o informe sem CNPJ lido comprova a renda declarada de uma empresa, com os demais informes
+    juros = _fato("j", "60000.00", "rendimento_exclusivo", docs=[(4, INFORME_FINANCEIRO)])
+    c = await _um(_fato("a", "350000.00"), _fato("b", "200000.00", docs=(), cnpj=OMEGA),
+                  _fato("c", "200000.00", cnpj=None, docs=[(3, INFORME_PJ)]), juros)  # fmt: skip
+    assert (c.situacao, "ano: R$ 610.000,00" in c.explicacao) == (ATENCAO, True)
+    # dois informes sem CNPJ, de mesmo valor, podem ser das duas empresas declaradas, e não vias
+    d = await _um(_fato("a", "400000.00", docs=()), _fato("b", "380000.00", docs=(), cnpj=OMEGA),
+                  _fato("c", "400000.00", cnpj=None, docs=[(3, INFORME_PJ)]),
+                  _fato("d", "400000.00", cnpj=None, docs=[(4, INFORME_PJ)]))  # fmt: skip
+    assert d.situacao == ATENCAO
+    # um documento cobre uma renda: das duas empresas sem informe, uma continua cobrada
+    b = await _um(_fato("a", "400000.00", docs=()), _fato("b", "400000.00", docs=(), cnpj=OMEGA),
+                  _fato("c", "400000.00", cnpj=None, docs=[(3, INFORME_PJ)]))  # fmt: skip
+    assert (b.situacao, b.explicacao.count("R$ 400.000,00 (")) == ("pendente", 1)
+
+
+@pytest.mark.parametrize(("velho", "novo"), [("a", "b"), ("b", "a")])
+async def test_a_cobranca_de_suporte_nao_depende_da_ordem_dos_ids(velho: str, novo: str) -> None:
+    # revisão do Coruja (#218, item 5): a mesma renda com o informe de 2025 e com o de 2026
+    antigo = _fato(velho, "700000.00", ano=2026, docs=[(2, INFORME_PJ, 2025)])
+    atual = _fato(novo, "700000.00", ano=2026, docs=[(3, INFORME_PJ)])
+    a = await _um(antigo, atual)
+    assert a.situacao == ATENCAO
+    assert f"Documento:{_h(3)}" in a.documentos
+    assert (await _um(antigo)).situacao == "pendente"  # só com o antigo, o do ano é cobrado
+
+
+async def test_total_anual_ja_inclui_os_pagamentos_datados_da_mesma_empresa() -> None:
+    def pago(mes: str, valor: str, n: int, **kw: Any) -> dict[str, Any]:
+        return _fato(f"m{mes}", valor, LUCROS, docs=[(n, INFORME_PJ)], data=f"2026-{mes}-10", **kw)
+
+    anual = _fato("anual", "500000.00", LUCROS, docs=[(9, INFORME_PJ)])
+    meses = [pago("03", "200000.00", 1), pago("04", "200000.00", 2)]
+    # 500 mil no ano, dos quais 400 mil datados: não são 900 mil
+    a = await _um(anual, *meses)
+    assert (a.situacao, a.motivo) == ("inconclusivo", MOTIVO_DUVIDA)
+    # conta o maior lado: com mais 150 mil de outra fonte, passa, e a soma é a certa
+    b = await _um(anual, *meses, _fato("sal", "150000.00"))
+    assert "Soma dos rendimentos do ano: R$ 650.000,00" in b.explicacao
+    # os pagamentos datados passam do total do ano (o informe antigo): contam eles
+    c = await _um(anual, *meses, pago("05", "250000.00", 3))
+    assert "Soma dos rendimentos do ano: R$ 650.000,00" in c.explicacao
+    # controles: só datados somam entre si; de outra empresa, não se incluem
+    assert (await _um(*meses, pago("05", "200000.01", 3))).situacao == ATENCAO
+    assert (await _um(anual, pago("03", "200000.00", 1, cnpj=OMEGA))).situacao == ATENCAO
+
+
+async def test_fato_a_mais_nunca_enfraquece_e_os_ids_nao_decidem() -> None:
+    """Propriedade: com a parcela certa acima do limite, nenhum fato a mais (repetido, proposto,
+    ambíguo, de fora, datado ou anual) tira o achado nem o manda para os sinalizados."""
+    # o caso que motivou: o pagamento de fonte proposta, da mesma empresa e maior que o anual
+    anual = _fato("anual", "700000.00", LUCROS)
+    datado = _fato("d", "900000.00", LUCROS, docs=[(4, DEMONSTRACOES)], data="2026-03-10")
+    a = await _um(anual, datado)
+    assert (a.situacao, a.status_grafo1) == (ATENCAO, ())
+    assert "R$ 700.000,00" in a.explicacao
+    # e o de mesmo valor, com documento de tipo proposto, contra o certo sem documento
+    b = await _um(_fato("z", "700000.00", LUCROS, docs=()),
+                  _fato("a", "700000.00", LUCROS, docs=[(4, DEMONSTRACOES)]))  # fmt: skip
+    assert (b.situacao, b.status_grafo1) == ("pendente", ())
+
+    sorteio = random.Random(16)  # noqa: S311  (semente fixa, só para variar os casos)
+    fontes = [(), ((1, INFORME_PJ),), ((2, INFORME_PJ, 2025),), ((3, DEMONSTRACOES),),
+              ((4, INFORME_FINANCEIRO), (5, DEMONSTRACOES))]  # fmt: skip
+
+    def qualquer(n: int) -> dict[str, Any]:
+        return _fato(
+            f"f{n}",
+            sorteio.choice(["100000.00", "300000.00", "600000.00", "600000.01", "900000.00"]),
+            sorteio.choice([PJ, LUCROS, CONTROLADA, "rendimento_isento", "ganho_capital", None]),
+            docs=sorteio.choice(fontes),
+            cnpj=sorteio.choice([BETA, OMEGA, None]),
+            data=sorteio.choice([None, None, "2026-03-10", "2026-04-10"]),
+            pessoas=sorteio.choice([(TITULAR,), (DEPENDENTE,), (DE_FORA,), ()]),
+        )
+
+    def nivel(achados: list[Achado]) -> int:
+        """0: nada; 1: inconclusivo; 2: só com fonte proposta; 3: certo."""
+        if not achados:
+            return 0
+        if achados[0].situacao == "inconclusivo":
+            return 1
+        return 2 if achados[0].status_grafo1 else 3
+
+    vistos: set[int] = set()
+    for _ in range(600):
+        fatos = [qualquer(n) for n in range(sorteio.randint(1, 5))]
+        antes = await _v15(*fatos)
+        assert nivel(await _v15(*fatos, qualquer(9))) >= nivel(antes), fatos
+        vistos.add(nivel(antes))
+        # os ids não decidem nada: embaralhá-los não muda a situação nem o texto
+        ids = [f["id"] for f in fatos]
+        trocados = [
+            {**f, "id": x} for f, x in zip(fatos, sorteio.sample(ids, len(ids)), strict=True)
+        ]
+        depois = await _v15(*trocados)
+        assert [(a.situacao, a.explicacao) for a in depois] == [
+            (a.situacao, a.explicacao) for a in antes
+        ], fatos
+    assert vistos == {0, 1, 2, 3}  # o sorteio passou por todos os casos
+
+
+def _mundo(sorteio: random.Random, *, todos_com_documento: bool = False, cnpj_lido: bool = False,
+           divergente: bool = False) -> tuple[list[dict[str, Any]], Decimal]:  # fmt: skip
+    """Uma renda verdadeira e leituras dela: a declaração (cada renda no máximo uma vez, inteira,
+    em duas linhas, por pagamento ou consolidada com as outras) e os documentos (o informe, a
+    segunda via, a versão antiga, os comprovantes dos pagamentos), com ou sem o CNPJ.
+    ``divergente``: uma linha declarada por renda, a mais ou a menos do que o informe."""
+    fatos: list[dict[str, Any]] = []
+    verdade = Decimal(0)
+    docs = iter(range(10, 1000))
+    formas = ["inteira", "fora"] if divergente else ["inteira", "duas", "pagos", "fora"]
+    # na soma conta a maior leitura: só a menos ela não passa da renda verdadeira
+    fatores = [Decimal(x) for x in (("0.5", "1", "1.02", "3") if divergente else ("1", "1", "0.9"))]
+
+    def le(valor: Decimal, natureza: str, pessoa: Any, cnpj: str | None, tipo: str | None,
+           data: str | None = None) -> None:  # fmt: skip
+        doc = [(next(docs), tipo)] if tipo else ()
+        fatos.append(_fato(f"f{len(fatos):03}", str(valor), natureza, docs=doc, cnpj=cnpj,
+                           data=data, pessoas=[pessoa]))  # fmt: skip
+
+    def talvez(cnpj: str | None) -> str | None:
+        return cnpj if cnpj_lido or sorteio.random() < 0.6 else None
+
+    for pessoa in (TITULAR, DEPENDENTE):
+        for natureza, fontes, tipo in ((PJ, (BETA, OMEGA, GAMA), INFORME_PJ),
+                                       (LUCROS, (BETA, OMEGA, GAMA), INFORME_PJ),
+                                       (EXTERIOR, (None, None, None), EXTRATO_EXTERIOR)):  # fmt: skip
+            valores = sorteio.sample([100, 150, 200, 350, 420], 3)
+            rendas = [(cnpj, Decimal(v) * 1000) for cnpj, v in zip(fontes, valores, strict=True)]
+            rendas = rendas[: sorteio.randint(0, 3)]
+            verdade += sum((v for _, v in rendas), Decimal(0))
+            consolidada = sorteio.random() < 0.15
+            if consolidada and rendas:
+                tudo = sum((v for _, v in rendas), Decimal(0))
+                le(
+                    tudo * (sorteio.choice(fatores) if divergente else 1),
+                    natureza,
+                    pessoa,
+                    None,
+                    None,
+                )
+            for cnpj, valor in rendas:
+                parte = valor / 4
+                pagos = [("2026-03-10", parte), ("2026-04-10", valor - parte)]
+                forma = "fora" if consolidada else sorteio.choice(formas)
+                declarado = talvez(cnpj)
+                if forma == "inteira":  # às vezes difere do informe
+                    le(valor * sorteio.choice(fatores), natureza, pessoa, declarado, None)
+                elif forma == "duas":
+                    for v in (parte, valor - parte):
+                        le(v, natureza, pessoa, declarado, None)
+                elif forma == "pagos":
+                    for data, v in pagos:
+                        le(v, natureza, pessoa, declarado, None, data)
+                if todos_com_documento or sorteio.random() < 0.6:
+                    le(valor, natureza, pessoa, talvez(cnpj), tipo)
+                if sorteio.random() < 0.3:  # a segunda via; do informe brasileiro, talvez a antiga
+                    antiga = natureza != EXTERIOR and sorteio.random() < 0.5
+                    le(
+                        valor * (Decimal("0.9") if antiga else 1),
+                        natureza,
+                        pessoa,
+                        talvez(cnpj),
+                        tipo,
+                    )
+                if sorteio.random() < 0.3:
+                    for data, v in pagos:
+                        le(v, natureza, pessoa, talvez(cnpj), tipo, data)
+    sorteio.shuffle(fatos)
+    return fatos, verdade
+
+
+async def test_so_a_fonte_proposta_que_aumenta_a_soma_e_citada() -> None:
+    outro = "TD-OUTRO"
+    tipos = {**TIPOS, outro: ["proposto", "aprovado"]}
+    certo = _fato("c", "300000.00", LUCROS)
+    repetido = _fato("p", "300000.00", LUCROS, docs=[(2, outro)])
+    controlada = _fato("k", "400000.00", CONTROLADA, cnpj=None, docs=[(3, DEMONSTRACOES)])
+    a = await _um(certo, repetido, controlada, tipos=tipos)
+    assert (a.situacao, a.status_grafo1) == (ATENCAO, ("proposto",))
+    assert [v.para for v in a.vinculos] == [f"TipoDocumento:{DEMONSTRACOES}"]
+    assert outro not in a.explicacao
+    assert "R$ 400.000,00 são de documento de tipo ainda proposto" in a.explicacao
+
+
+async def test_a_soma_certa_nunca_passa_da_renda_verdadeira() -> None:
+    """Oráculo: com a renda verdadeira exatamente no limite, nenhuma combinação de leituras
+    repetidas dela diz que ele foi ultrapassado."""
+    sorteio = random.Random(218)  # noqa: S311
+    vistos = set()
+    for _ in range(500):
+        fatos, verdade = _mundo(sorteio)
+        achados = await _v15(*fatos, limite=str(verdade))
+        assert {a.situacao for a in achados} <= {"inconclusivo"}, (verdade, fatos)
+        vistos.add(len(achados))
+    assert vistos == {0, 1}
+
+
+async def test_sem_repeticao_a_soma_e_a_cobranca_sao_exatas() -> None:
+    """Oráculo: rendas que só podem ser diferentes, cada uma lida uma vez. A soma certa é a
+    verdadeira, e se cobra exatamente a que não tem documento."""
+    sorteio = random.Random(16)  # noqa: S311
+    tipos = {PJ: INFORME_PJ, LUCROS: INFORME_PJ, EXTERIOR: EXTRATO_EXTERIOR}
+    vistos = set()
+
+    def renda(n: int, natureza: str, forma: str, pessoa: Any) -> dict[str, Any]:
+        """A ``n``-ésima renda: o que a separa das outras depende da forma."""
+        com = forma == "bancos" or (forma != "declaração" and sorteio.random() < 0.7)
+        cnpj = {"empresas": [BETA, OMEGA, GAMA][n], "bancos": None}.get(
+            forma, sorteio.choice([BETA, None])
+        )
+        doc = sorteio.randrange(10, 10**9)
+        return _fato(f"f{doc}", f"{100_000 + 1_000 * n}.00", natureza, cnpj=cnpj, pessoas=[pessoa],
+                     docs=[(doc, tipos[natureza])] if com else (),
+                     data=f"2026-0{n + 1}-10" if forma == "datas" else None)  # fmt: skip
+
+    for _ in range(500):
+        fatos = []
+        for pessoa in (TITULAR, DEPENDENTE):
+            for natureza in tipos:
+                formas = ["empresas", "datas", "declaração"] + ["bancos"] * (natureza == EXTERIOR)
+                forma = sorteio.choice(formas)
+                fatos += [renda(n, natureza, forma, pessoa) for n in range(sorteio.randint(0, 3))]
+        if not fatos:
+            continue
+        verdade = sum(Decimal(f["valor"]) for f in fatos)
+        falta = sum(Decimal(f["valor"]) for f in fatos if not f["documentos"])
+        a = await _um(*fatos, limite=str(verdade - Decimal("0.01")))
+        assert f"Soma dos rendimentos do ano: {reais(Decimal(verdade))}." in a.explicacao, fatos
+        cobrado = re.findall(r", R\$ ([\d.]+,\d\d) \(TD-", a.explicacao)
+        assert sum(Decimal(v.replace(".", "").replace(",", ".")) for v in cobrado) == falta, fatos
+        assert a.situacao == ("pendente" if falta else ATENCAO), fatos
+        vistos.add(a.situacao)
+    assert vistos == {"pendente", ATENCAO}
+
+
+async def test_com_todos_os_documentos_nada_e_cobrado() -> None:
+    """Oráculo: cada renda tem o informe do ano, com ou sem o CNPJ lido, e a declaração a repete
+    de qualquer forma. Nunca falta documento, nem com valores divergentes; com o CNPJ lido, a soma
+    certa é a verdadeira."""
+    sorteio = random.Random(132)  # noqa: S311
+    for _ in range(500):
+        for divergente in (False, True):
+            fatos, verdade = _mundo(sorteio, todos_com_documento=True, divergente=divergente)
+            if verdade:
+                assert (await _um(*fatos, limite="1.00")).situacao == ATENCAO, fatos
+        fatos, verdade = _mundo(sorteio, todos_com_documento=True, cnpj_lido=True)
+        if verdade:
+            a = await _um(*fatos, limite=str(verdade - Decimal("0.01")))
+            assert a.situacao == ATENCAO, (verdade, fatos)
+
+
+def test_toda_natureza_do_extrator_e_do_spec_esta_classificada() -> None:
+    """Natureza nova sem classificação deixaria a V15 em dúvida em silêncio: quebra aqui."""
+    do_extrator = {f.natureza for fatos in _FATOS.values() for f in fatos}
+    do_spec = {f.natureza for d in carregar_spec(SPEC_PADRAO).dossies for f in d.fatos}
+    grupos = [set(SOMA), DEDUZIDOS, AMBIGUOS, FORA]
+    assert do_extrator | do_spec <= set().union(*grupos)
+    assert sum(map(len, grupos)) == len(set().union(*grupos))  # cada uma num grupo só
+
+
+# --------------------------------------------------------------------------- guardas
+
+
+@pytest.mark.parametrize("bruto", ["abc", "", None, "0", "-10"])
+async def test_valor_ilegivel_ou_nao_positivo_e_ignorado(bruto: Any) -> None:
+    assert await _v15(_fato("sal", "600000.00"), _fato("x", bruto)) == []
+
+
+async def test_sem_ano_v15_rejeitada_ou_dossie_inexistente_nao_aponta() -> None:
+    assert await _v15(_fato("sal", "900000.00"), ano=None) == []
+    leitor = _Leitor([_fato("sal", "900000.00")], vazio=True)
+    assert await V15().avaliar(leitor, "D") == []  # type: ignore[arg-type]
+    assert leitor.chamadas == [{"dossie": "D", "ecac": "ecac", "ata": ATA}]

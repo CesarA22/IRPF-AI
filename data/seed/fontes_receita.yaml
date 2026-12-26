@@ -1,0 +1,108 @@
+# Fontes públicas da Receita Federal para a carga do Grafo 1 (issue #8).
+# Conteúdo público: pode ficar no git. Alterar esta lista muda o que a coleta baixa.
+versao: 1
+
+coleta:
+  # Identifica o projeto sem dados pessoais.
+  user_agent: "irpf-ai-poc-coleta/0.1"
+  # Intervalo mínimo entre requisições ao mesmo host (segundos). Nunca abaixo de 1.
+  intervalo_min_s: 1.5
+  timeout_s: 30
+  # Nada fora daqui é baixado, nem por link nem por redirecionamento.
+  hosts_permitidos: ["www.gov.br"]
+  caminho_raiz_permitido: "/receitafederal/"
+
+receita:
+  fonte_id: "rfb:manual-receita-federal"
+  # Prefixo usado para formar o id das unidades (Dispositivo) das páginas.
+  base_preenchimento: "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/"
+  id_prefixo: "rfb:preenchimento"
+  # Profundidade máxima de links seguidos a partir das sementes (0 = só as sementes).
+  profundidade_max: 2
+  # Links só são seguidos se começarem com um destes prefixos (subpáginas das telas do manual).
+  prefixos_seguir:
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/"
+  sementes:
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/tela-inicial"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pessoas"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/rendimentos/rendimentos"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/pagamentos-ou-doacoes/pagamentos-ou-doacoes"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/patrimonio/patrimonio"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/destinacao-na-declaracao"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/resumo"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/entrega"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/situacoes-especificas"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/manual-mir/glossario"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/por-onde-comecar"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/limites"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/declaracao-pre-preenchida"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/regimes"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/retificadora"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/espolio"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/dsdp"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/molestia-grave"
+    - "https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/preenchimento/isencao65"
+
+perguntao:
+  fonte_id: "rfb:manual-receita-federal"
+  id_prefixo: "rfb:perguntao-2026"
+  url: "https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf"
+  exercicio: 2026
+  ano_calendario: 2025
+  # Capítulo do Perguntão (normalizado: maiúsculas, sem acento, travessão vira hífen)
+  # -> seções da declaração (1 a 14) que ele toca. Só entram perguntas de capítulos listados aqui.
+  # O mapa é uma pré-seleção por regra; a ligação fina a seções e tipos é feita na estruturação.
+  capitulos:
+    "COMPROVANTE DE RENDIMENTOS": [3]
+    "CADASTRO DE PESSOAS FISICAS": [1, 2]
+    "CALCULO E PAGAMENTO DO IMPOSTO": [8]
+    "SITUACOES INDIVIDUAIS": [1]
+    "DECLARACAO EM CONJUNTO": [1, 2]
+    "DECLARACAO EM SEPARADO": [1, 2]
+    "ESPOLIO - CONTRIBUINTE FALECIDO": [1]
+    "EXTERIOR": [4, 7, 11]
+    "RENDIMENTOS TRIBUTAVEIS - TRABALHO": [3, 4]
+    "RENDIMENTOS TRIBUTAVEIS - ALUGUEIS": [3, 4]
+    "RENDIMENTOS TRIBUTAVEIS - PENSAO": [3, 4]
+    "RENDIMENTOS TRIBUTAVEIS - OUTROS": [3, 4]
+    "RENDIMENTOS RECEBIDOS ACUMULADAMENTE (RRA)": [3]
+    "PESSOA FISICA EQUIPARADA A PESSOA JURIDICA": [4]
+    "CARNE-LEAO": [4, 8]
+    "RENDIMENTOS ISENTOS E NAO TRIBUTAVEIS": [5]
+    "IMPOSTO SOBRE A RENDA INCIDENTE NA FONTE": [8]
+    "IMPOSTO SOBRE A RENDA INCIDENTE/RETIDO NA FONTE - TRIBUTACAO EXCLUSIVA NA FONTE": [6, 8]
+    "IMPOSTO SOBRE A RENDA INCIDENTE/RETIDO NA FONTE - RESPONSABILIDADE DA FONTE PAGADORA": [3, 8]
+    "IMPOSTO SOBRE A RENDA INCIDENTE/RETIDO NA FONTE - FALTA DE RETENCAO": [3, 8]
+    "DEDUCOES - GERAL": [9]
+    "DEDUCOES - PREVIDENCIA": [9]
+    "DEDUCOES - DEPENDENTES": [2]
+    "DEDUCOES - PENSAO ALIMENTICIA": [2, 9]
+    "DEDUCOES - DESPESAS MEDICAS": [9]
+    "DEDUCOES - DESPESA COM INSTRUCAO": [9]
+    "DEDUCOES - LIVRO-CAIXA": [9]
+    "DEDUCOES - RENDIMENTOS DE ALUGUEIS": [4, 9]
+    "DEDUCOES - OUTRAS": [9]
+    "DEDUCOES - IMPOSTO DEVIDO": [10]
+    "DECLARACAO DE BENS E DIREITOS": [11, 12]
+    "ATIVIDADE RURAL - CONCEITOS GERAIS": [14]
+    "GANHO DE CAPITAL": [13]
+    "APLICACOES FINANCEIRAS - RENDA FIXA E RENDA VARIAVEL": [6, 11, 13]
+  # Capítulos conhecidos que ficam fora (não tocam as 14 seções ou já vêm das páginas do site).
+  # Capítulo que não está em nenhuma das duas listas gera aviso: edição nova do Perguntão precisa de revisão.
+  capitulos_excluidos:
+    - "OBRIGATORIEDADE DE APRESENTACAO"
+    - "DESCONTO SIMPLIFICADO"
+    - "PRAZO PARA APRESENTACAO"
+    - "MULTA POR ATRASO NA ENTREGA DA DECLARACAO OU NAO APRESENTACAO"
+    - "PREENCHIMENTO IRPF 2026"
+    - "TRANSMISSAO DA DECLARACAO"
+    - "LOCAL DE APRESENTACAO"
+    - "DECLARACAO DE EXERCICIOS ANTERIORES"
+    - "RETIFICACAO DA DECLARACAO"
+    - "RESTITUICAO / COMPENSACAO DO IR"
+    - "ATIVIDADE RURAL - RECEITAS"
+    - "ATIVIDADE RURAL - DESPESAS"
+    - "ATIVIDADE RURAL - INVESTIMENTOS"
+    - "INCORPORACAO E LOTEAMENTO"
+    - "ACRESCIMO PATRIMONIAL"
