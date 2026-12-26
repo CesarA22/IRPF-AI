@@ -46,6 +46,7 @@ from irpf_ai.agents.answer.routes.tools import (
     ResultadoFerramenta,
 )
 from irpf_ai.agents.answer.schema import CONSULTA
+from irpf_ai.agents.composicao import compor
 from irpf_ai.agents.contract import (
     AbstentionReason,
     AgentEvent,
@@ -223,7 +224,7 @@ class AgenteRespostas:
             claims, componentes, confianca = self._afirmacoes(resultado, itens)
             tabelas = [Tabela.model_validate(t.model_dump()) for t in resultado.tabelas]
             citacoes = self._citacoes(consultas.itens, itens, claims, tabelas)
-            texto = self._texto(claims, resultado.tabelas)
+            texto = compor(claims, tabelas)
             # CPF em QUALQUER campo que sairia (texto, afirmações, tabelas, citações), antes do
             # primeiro evento com conteúdo e da gravação no cache.
             com_cpf = _tem_cpf(texto, claims, tabelas, citacoes)
@@ -280,7 +281,7 @@ class AgenteRespostas:
                 usos, prompt_versions = explicacao.usos, explicacao.prompt_versions
                 explicacao_omitida = explicacao.transitoria
                 com_prosa = [*explicacao.claims, *claims]
-                texto_com_prosa = self._texto(com_prosa, resultado.tabelas)
+                texto_com_prosa = compor(com_prosa, tabelas)
                 if _tem_cpf(texto_com_prosa, com_prosa, explicacao.passos):
                     # Defesa: a camada 1 já reprova CPF na frase. Se escapar, sai a explicação
                     # inteira (sem copiar nada dela para a trilha) e ficam os fatos.
@@ -488,22 +489,6 @@ class AgenteRespostas:
                 )
             )
         return citacoes
-
-    @staticmethod
-    def _texto(claims: Sequence[ClaimOut], tabelas: Sequence[Any]) -> str:
-        prosa = " ".join(c.texto for c in claims if c.origem == "llm")
-        linhas = [
-            f"- {c.texto}" + (" _(proposto)_" if "proposto" in c.sinalizacoes else "")
-            for c in claims
-            if c.origem == "codigo"
-        ]
-        partes = ([f"**Resumo:** {prosa}"] if prosa else []) + ["\n".join(linhas)]
-        partes += [t.markdown() for t in tabelas]
-        if any("proposto" in c.sinalizacoes for c in claims):
-            partes.append(
-                "_Itens marcados como proposto ainda não foram aprovados pelo escritório._"
-            )
-        return "\n\n".join(partes)
 
     def _abstencao(
         self,
