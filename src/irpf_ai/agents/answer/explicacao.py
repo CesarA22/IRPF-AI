@@ -352,9 +352,11 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
     def reprovada(*problemas: str) -> Conferida:
         return Conferida(afirmacao, afirmacao.texto, tuple(afirmacao.fatos), problemas)
 
-    # O juiz e quem lê veem a mesma frase, sem o "Também" do começo: ele se liga a uma frase que
-    # pode não ficar.
-    bruto = sem_conectivo_inicial(afirmacao.texto.strip())
+    # O juiz, quem lê e todas as conferências veem a mesma frase. O espaço é um só: com dois, uma
+    # leitura separava da norma o "inciso II" que a outra juntava (Coruja no #255). E sai o "Também"
+    # do começo, que se liga a uma frase que pode não ficar.
+    escrito = " ".join(unicodedata.normalize("NFC", afirmacao.texto).split())
+    bruto = sem_conectivo_inicial(escrito)
     if not 1 <= len(bruto) <= MAX_FRASE:
         return reprovada("frase vazia ou longa demais")
     if any(not 1 <= i <= len(fatos) for i in afirmacao.fatos):
@@ -399,6 +401,8 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         problemas.append("frase vazia ou longa demais")
     if pseudonimizar_texto(texto, _CHAVE_DETECCAO).count("<cpf:") > 0:
         problemas.append("dado pessoal na frase")
+    if any(unicodedata.category(c)[0] in "CM" for c in bruto):  # "De\u200bcreto"
+        problemas.append("caractere que não se vê")
     if _tem_numero_por_extenso(bruto):
         problemas.append("número por extenso, que não dá para conferir")
     do_modelo, sobrou = tokens(_MARCADOR.sub(" ", bruto))
@@ -790,9 +794,10 @@ def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apont
     nos fatos apontados: "tem base em lei" vale, "em decreto" não."""
 
     # Sem as citações, que dariam palavras delas à lista ("III", "redação"); o V00 é um código, que as
-    # leituras daqui pulam. O rótulo do número solto ("art. 3º do Convênio") já é conferido.
+    # leituras daqui pulam. Cada uma sai com os limites em que foi lida e comparada com a do fato: o
+    # que vier colado nela fica. O rótulo do número solto ("art. 3º do Convênio") já é conferido.
     def sem_citacoes(t: str) -> str:
-        return _CITACAO.sub("V00", re.sub(_ESPACO, " ", unicodedata.normalize("NFC", t)))
+        return _TOKEN.sub(lambda m: m.group(0) if m.group("norma") is None else "V00", t)
 
     em_volta, fatos = _ROTULO_DO_NUMERO.sub(" ", sem_citacoes(texto)), sem_citacoes(apontados)
     escritas = palavras_legais(em_volta)

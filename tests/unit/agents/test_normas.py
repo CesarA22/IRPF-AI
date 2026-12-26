@@ -478,6 +478,63 @@ def test_numero_colado_a_norma_e_o_item_dela(texto: str, passa: bool) -> None:
     assert (c.problemas == ()) is passa, (c.texto, c.problemas)
 
 
+# O espaço comum repetido, com o que não quebra linha e os outros que o leitor vê como um só.
+ESPACOS = [
+    "  ", "   ", " \u00a0", "\u00a0 ", "\u00a0\u00a0", "\u202f ", "\t", "\n", " \n", "\u2009 ", "\x85",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("espaco", ESPACOS)
+@pytest.mark.parametrize(
+    "parte", ["inciso II", "III", "II, b", "b", "“b”", "alínea b", "a", "e", "caput", "a e b"]
+)
+def test_espaco_a_mais_nao_esconde_o_que_se_emenda_na_norma(parte: str, espaco: str) -> None:
+    """Coruja no #255: em "§ 1º,  inciso II", com dois espaços, uma leitura terminava a norma no
+    "§ 1º" e a outra, que juntava os espaços antes, engolia o inciso."""
+    for molde in (
+        "A V15 se fundamenta na {{F3.v1}},{e}{p}.",
+        "A V15 se fundamenta na {{F3.v1}}{e}{p}.",
+        "A V15 se fundamenta na {{F2.v1}} e na {{F3.v1}},{e}{p}.",
+        "Conforme a {{F3.v1}},{e}{p}, a V15 se fundamenta.",
+        "A V15 se fundamenta na {p}{e}da{e}{{F3.v1}}.",
+    ):
+        c = conferir(molde.format(e=espaco, p=parte), V15, [2, 3])
+        assert c.problemas, c.texto
+
+
+@pytest.mark.parametrize("espaco", ESPACOS)
+def test_o_espaco_da_frase_e_um_so_para_quem_confere_e_para_quem_le(espaco: str) -> None:
+    for texto in (
+        "A V15 se fundamenta na {F3.v1}.",
+        "A V15 se fundamenta na {F2.v1} e na {F3.v1}.",
+        "A V15 trata de rendimentos acima de {F1.v1} no ano.",
+        "A V15 se fundamenta na {F3.v1}, inciso II.",
+    ):
+        certo = conferir(texto, V15, [1, 2, 3])
+        c = conferir(texto.replace(" ", espaco) + espaco, V15, [1, 2, 3])
+        assert (c.texto, c.problemas) == (certo.texto, certo.problemas)
+
+
+INVISIVEIS = [
+    "\u200b", "\u2060", "\ufeff", "\u00ad", "\u202e", "\x00", "\x08", "\ue000", "\u034f", "\u0336",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("invisivel", INVISIVEIS)
+def test_caractere_que_nao_se_ve_reprova(invisivel: str) -> None:
+    """Partida por ele, a palavra continua legível e nenhuma lista a reconhece."""
+    for texto in (
+        "A V15 se fundamenta em De|creto.",
+        "A V15 tem base em M|P.",
+        "A V15 trata de rendimentos em do|is documentos.",
+        "A V15 trata de rendimentos acima de {F1.v1} mi|l no ano.",
+        "A V15 se fundamenta na {F3.v1},| inciso II.",
+        "A V15 se fundamenta na {F3.v1}.|",
+    ):
+        c = conferir(texto.replace("|", invisivel), V15, [1, 2, 3])
+        assert c.problemas, c.texto
+
+
 def test_o_acento_composto_e_o_mesmo_acento() -> None:
     frase = unicodedata.normalize("NFD", "A V15 é fundamentada na {F2.v1} e na {F3.v1}.")
     assert conferir(frase, V15, [2, 3]).problemas == ()
