@@ -451,44 +451,106 @@ async def test_v14_o_controle_das_duas_empresas_testa_a_soma_por_empresa(
     assert separados == {f"FatoFiscal:{caso}"}
 
 
+LUCRO_BETA = "SINT-CT-001/fato/lucros-beta"
+DIVIDENDO_BOREAL = "SINT-CT-006/fato/dividendos-boreal-z"
+
+
+@contextmanager
+def _ata_emitida_por(driver: Driver, modelo: str | None) -> Iterator[None]:
+    """Só durante o teste, quem emitiu a ata do lucro do CT-001 passa a ser a empresa do fato
+    ``modelo``, ou ninguém que se conheça."""
+    from irpf_ai.checks.verificador.regras.v14 import ATA
+
+    ata = "MATCH (:FatoFiscal {id: $f})-[:EXTRAIDO_DE]->(a:Documento {tipo_codigo: $ata}) "
+    params = {"f": LUCRO_BETA, "ata": ATA}
+    (r,) = driver.execute_query(
+        ata + "MATCH (a)-[e:EMITIDO_POR]->(pj) "
+        "WITH pj, e, properties(e) AS props DELETE e RETURN pj.cnpj AS cnpj, props",
+        params,
+    )[0]
+    trocar = (
+        ata + "OPTIONAL MATCH (a)-[e:EMITIDO_POR]->() DELETE e "
+        "WITH DISTINCT a MATCH (pj:PessoaJuridica {cnpj: $cnpj}) "
+        "CREATE (a)-[n:EMITIDO_POR]->(pj) SET n = $props"
+    )
+    try:
+        if modelo:
+            (m,) = driver.execute_query(
+                "MATCH (:FatoFiscal {id: $m})-[:CONTRAPARTE]->(pj) RETURN pj.cnpj AS cnpj",
+                {"m": modelo},
+            )[0]
+            driver.execute_query(trocar, {**params, "cnpj": m["cnpj"], "props": r["props"]})
+        yield
+    finally:
+        driver.execute_query(trocar, {**params, "cnpj": r["cnpj"], "props": r["props"]})
+
+
 async def test_v14_a_ata_so_atende_o_lucro_da_empresa_que_a_emitiu(
     leitor: GraphClient, grafo_ecac: Driver
 ) -> None:
     """Revisão do Coruja no #218 (item 2): no CT-001, a ata do lucro é da Beta e o atende. Só com
     o ``EMITIDO_POR`` trocado para a Boreal, ela deixa de valer; sem ele, como na ata que entra
     pela ingestão, não dá para saber de quem é, e a V14 não decide."""
-    from irpf_ai.checks.verificador.regras.v14 import ATA, V14
-
-    ata = "MATCH (:FatoFiscal {id: 'SINT-CT-001/fato/lucros-beta'})-[:EXTRAIDO_DE]->(a:Documento {tipo_codigo: $ata})"
-    (r,) = grafo_ecac.execute_query(
-        ata + "-[e:EMITIDO_POR]->(pj) RETURN pj.cnpj AS beta, properties(e) AS props", {"ata": ATA}
-    )[0]
-    (b,) = grafo_ecac.execute_query(
-        "MATCH (:FatoFiscal {id: 'SINT-CT-006/fato/dividendos-boreal-z'})-[:CONTRAPARTE]->(pj) "
-        "RETURN pj.cnpj AS boreal"
-    )[0]
-
-    def emissor(cnpj: str | None) -> None:
-        grafo_ecac.execute_query(ata + "-[e:EMITIDO_POR]->() DELETE e", {"ata": ATA})
-        grafo_ecac.execute_query(
-            ata
-            + " MATCH (pj:PessoaJuridica {cnpj: $c}) CREATE (a)-[n:EMITIDO_POR]->(pj) SET n = $p",
-            {"ata": ATA, "c": cnpj, "p": r["props"]},
-        )
+    from irpf_ai.checks.verificador.regras.v14 import V14
 
     async def achados() -> set[tuple[str, str]]:
         return {(a.alvo, a.situacao) for a in await V14().avaliar(leitor, "SINT-CT-001")}
 
-    alvo = "FatoFiscal:SINT-CT-001/fato/lucros-beta"
     assert await achados() == set()
+    with _ata_emitida_por(grafo_ecac, DIVIDENDO_BOREAL):
+        assert await achados() == {(f"FatoFiscal:{LUCRO_BETA}", "pendente")}
+    with _ata_emitida_por(grafo_ecac, None):
+        assert await achados() == {(f"FatoFiscal:{LUCRO_BETA}", "inconclusivo")}
+    assert await achados() == set()
+
+
+async def test_v14_a_ata_de_outra_empresa_nao_aprova_o_que_so_o_informe_proposto_diz(
+    leitor: GraphClient, grafo_ecac: Driver
+) -> None:
+    """Segunda rodada do Coruja no #261: o lucro do CT-001 está ligado ao informe e à ata. Com a
+    ata da Boreal e o informe proposto (o vínculo, ou o tipo), a pendência e a divergência de
+    R$ 5 mil dependem do informe: só sinalizam, e nenhum apontamento fica vigente."""
+    from irpf_ai.checks.verificador.apontamentos import gravar
+    from irpf_ai.checks.verificador.regras.v14 import INFORME, V14
+
+    alvo = f"FatoFiscal:{LUCRO_BETA}"
+
+    def reter(imposto: float | None) -> None:
+        grafo_ecac.execute_query(
+            "MATCH (f:FatoFiscal {id: $f}) SET f.imposto = $i", {"f": LUCRO_BETA, "i": imposto}
+        )
+
+    async def rodada() -> tuple[set[str], set[str], list[tuple[str, str]]]:
+        r = await rodar(leitor, "SINT-CT-001", regras={"V14": V14()})
+        assert (r.rejeitados, r.inconclusivos) == ((), ())
+        for x in (*r.apontamentos, *r.sinalizados):  # a ata e o informe seguem citados
+            assert len(x.achado.documentos) == 2
+        await gravar(leitor, r)
+        vigentes = grafo_ecac.execute_query(
+            "MATCH (:Dossie {id: 'SINT-CT-001'})-[:TEM_APONTAMENTO]->(a:Apontamento {vigente: true}) "
+            "RETURN a.alvo AS alvo, a.situacao AS situacao"
+        )[0]
+        return (_alvos(r.apontamentos), _alvos(r.sinalizados),
+                [(x["alvo"], x["situacao"]) for x in vigentes])  # fmt: skip
+
     try:
-        emissor(b["boreal"])
-        assert await achados() == {(alvo, "pendente")}
-        emissor(None)
-        assert await achados() == {(alvo, "inconclusivo")}
+        with _ata_emitida_por(grafo_ecac, DIVIDENDO_BOREAL):
+            for imposto, situacao in ((None, "pendente"), (5000.0, "divergente")):
+                reter(imposto)
+                for proposto in (
+                    _confronta(grafo_ecac, "V14", INFORME, "proposto"),
+                    _tipo(grafo_ecac, INFORME, "proposto"),
+                ):
+                    assert await rodada() == ({alvo}, set(), [(alvo, situacao)])  # aprovado
+                    with proposto:
+                        assert await rodada() == (set(), {alvo}, [])
+        assert await rodada() == (set(), set(), [])  # controle: a ata da própria Beta atende
     finally:
-        emissor(r["beta"])
-    assert await achados() == set()
+        reter(None)
+        grafo_ecac.execute_query(
+            "MATCH (d:Dossie {id: 'SINT-CT-001'}) REMOVE d.verificado_em "
+            "WITH d MATCH (d)-[:TEM_APONTAMENTO]->(a:Apontamento) DETACH DELETE a"
+        )
 
 
 async def test_v14_no_motor_o_informe_rejeitado_nao_alimenta_apontamento(
