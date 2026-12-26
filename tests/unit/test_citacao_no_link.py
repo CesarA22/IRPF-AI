@@ -7,6 +7,7 @@ que a issue traz como exemplo.
 
 import asyncio
 import hashlib
+import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -18,7 +19,7 @@ from neo4j import Record
 from neo4j.exceptions import ClientError, ServiceUnavailable
 
 from irpf_ai.agents.answer.routes.vetorial import Texto, _texto
-from irpf_ai.agents.composicao import compor, literal
+from irpf_ai.agents.composicao import compor
 from irpf_ai.agents.contract import AnswerResult, Citation, ClaimOut, QueryRun, VerificationStep
 from irpf_ai.agents.interno import OMITIDO
 from irpf_ai.api import publico
@@ -91,6 +92,10 @@ def criar(resultado: Retrato, pergunta: str = PERGUNTA) -> Retrato:
     )  # fmt: skip
 
 
+def retrato_refs(retrato: Retrato) -> list[str]:
+    return [c["ref"] for c in retrato["mensagens"][1]["citacoes"]]
+
+
 def ler(retrato: Retrato, relidos: Relidos, *perguntas: str) -> tuple[str, list[Any]]:
     """O que o link mostra da resposta: o texto e o painel de fontes."""
     mensagem = retrato_vigente(retrato, list(perguntas or [PERGUNTA]), relidos)["mensagens"][1]
@@ -102,6 +107,7 @@ def como_hoje(t: Texto, pergunta: str = PERGUNTA) -> tuple[str, list[Any]]:
     return ler(criar(resposta(da_receita(t), painel=[t], passos=()), pergunta), [], pergunta)
 
 
+NOTA = "\n\n_Itens marcados como proposto ainda não foram aprovados pelo escritório._"
 TRACO = "\u2013"  # como a Receita escreve o capítulo
 EXEMPLOS = [
     ("Paguei imposto na Espanha, posso compensar?", "Imposto pago fora",
@@ -166,6 +172,12 @@ def test_fora_das_aspas_a_mascara_de_nomes_continua() -> None:
     )
 
 
+def fora_do_contrato(t: Texto) -> Retrato:
+    resultado = resposta(da_receita(t))
+    del resultado["claims"][0]["natureza"]
+    return resultado
+
+
 REPROVADA = CONFERIDA.model_copy(update={"ok": False})
 SEM_EXCECAO: dict[str, Callable[[Texto], Retrato]] = {
     "sem a conferência": lambda t: resposta(da_receita(t), passos=()),
@@ -182,6 +194,7 @@ SEM_EXCECAO: dict[str, Callable[[Texto], Retrato]] = {
     ),
     "dois dispositivos": lambda t: resposta(afirmacao(t.citacao, REF, REF + "0", FONTE)),
     "fonte interna": lambda t: resposta(afirmacao(t.citacao, REF, "Fonte:cp:manual-interno")),
+    "afirmação fora do contrato de hoje": fora_do_contrato,
 }
 
 
@@ -238,16 +251,123 @@ def test_a_proposta_na_criacao_nao_pega_a_excecao_da_vizinha() -> None:
     assert ler(retrato, [aprovada, proposta])[1] == gravado  # aprovada depois: não foi conferida
 
 
-def test_a_posicao_de_outra_citacao_nao_serve() -> None:
-    fontes = [dispositivo(), dispositivo("Outro título", chave="rfb:sintetico:q2")]
-    retrato = criar(resposta(*map(da_receita, fontes), painel=fontes))
-    primeira, segunda, *_ = retrato["mensagens"][1]["literais"]
-    primeira["bloco"], segunda["bloco"] = segunda["bloco"], primeira["bloco"]
+LLM = {"origem": "llm"}
+# O que a resposta traz antes de duas citações iguais: nem sempre um bloco por afirmação.
+ANTES: dict[str, list[ClaimOut]] = {
+    "nada": [],
+    "um parágrafo": [afirmacao("O Imposto do Brasil.", "Consulta:1")],
+    "dois parágrafos": [afirmacao("O Imposto.\n\n- do Brasil.", "Consulta:1")],
+    "três parágrafos e um CPF": [afirmacao("Os Bens\n\n\n529.982.247-25\n\ndo Brasil", "Consulta:1")],
+    "prosa em dois parágrafos": [afirmacao("Os Bens.\n\nDo Brasil.", "Consulta:1", **LLM)],
+    "prosa e dois parágrafos": [
+        afirmacao("Os Bens.", "Consulta:1", **LLM),
+        afirmacao("Do Brasil.\n \nO Imposto.", "Consulta:1"),
+    ],
+    "a mesma citação, com um documento": [
+        afirmacao(dispositivo().citacao, "Consulta:1", REF + "0", FONTE, "Documento:doc-1")
+    ],
+    "a mesma citação, proposta": [da_receita(dispositivo(), sinalizacoes=["proposto"])],
+}  # fmt: skip
 
+
+@pytest.mark.parametrize("antes", ANTES)
+@pytest.mark.parametrize("aprovada", [0, 1])
+@pytest.mark.parametrize("pergunta", [PERGUNTA, "Posso deduzir?"])
+def test_cada_item_responde_pelo_proprio_dispositivo_haja_o_que_houver_antes(
+    antes: str, aprovada: int, pergunta: str
+) -> None:
+    """Achado do Lince no #283: com uma afirmação de dois parágrafos antes de duas citações iguais, a
+    primeira saía pela aprovação da segunda. A pergunta sem eco não muda nada na criação, e aí o item
+    que não tem registro fica igual ao que tem."""
+    fontes = [dispositivo(), dispositivo(chave="rfb:sintetico:q2")]
+    assert fontes[0].citacao == fontes[1].citacao
+    retrato = criar(resposta(*ANTES[antes], *map(da_receita, fontes), painel=fontes), pergunta)
+
+    texto, painel = ler(retrato, [fontes[aprovada]])
+
+    itens = [compor([da_receita(t)]) for t in fontes]
+    itens[1 - aprovada] = como_hoje(fontes[1 - aprovada])[0]
+    comeco, _, _ = texto.partition("- Manual")
+    assert "Bens" not in comeco + texto[len(comeco) :].replace(itens[aprovada], "", 1)
+    assert texto.removesuffix(NOTA).endswith("\n".join(itens))
+    da_vez = [painel[retrato_refs(retrato).index(t.ref)] for t in fontes]
+    assert [p == CORPO for p in da_vez] == [aprovada == 0, aprovada == 1]
+
+
+@pytest.mark.parametrize("semente", range(20))
+def test_citacoes_iguais_saem_como_se_fossem_diferentes(semente: int) -> None:
+    """Com uma marca em cada citação, não há o que confundir. Tirada a marca, o link tem de ser o
+    mesmo que com as citações iguais."""
+    sorteio = random.Random(semente)  # noqa: S311
+    tipos = ["citação", *sorteio.choices(["citação", "proposta", "fato", "prosa"], k=6)]
+    sorteio.shuffle(tipos)
+    textos = sorteio.choices(["Os Bens.", "Do Brasil.\n \n- O Imposto.\n\n529.982.247-25"], k=7)
+    aprovadas = [sorteio.random() < 0.5 for _ in tipos]
+    perguntas = sorteio.choice([[PERGUNTA], [PERGUNTA, "Quem é a titular Manual?"]])
+
+    vistos = []
+    for marca in ("", " zq"):
+        fontes = [
+            dispositivo(corpo=CORPO + marca * n, chave=f"rfb:sintetico:q{n}")
+            for n in range(len(tipos))
+        ]
+        montar: dict[str, Callable[[Texto, str], ClaimOut]] = {
+            "citação": lambda t, _: da_receita(t),
+            "proposta": lambda t, _: da_receita(t, sinalizacoes=["proposto"]),
+            "fato": lambda _, texto: afirmacao(texto, "Consulta:1"),
+            "prosa": lambda _, texto: afirmacao(texto, "Consulta:1", **LLM),
+        }
+        claims = [montar[tipo](t, x) for tipo, t, x in zip(tipos, fontes, textos, strict=True)]
+        retrato = criar(resposta(*claims, painel=fontes))
+        relidos = [t for t, sim in zip(fontes, aprovadas, strict=True) if sim]
+        vistos.append(str(ler(retrato, relidos, *perguntas)).replace(" zq", ""))
+
+    iguais, diferentes = vistos
+    assert iguais == diferentes
+    inteiras = sum(tipo == "citação" and sim for tipo, sim in zip(tipos, aprovadas, strict=True))
+    assert iguais.count("“O Imposto do Brasil") == inteiras
+
+
+def test_os_registros_de_duas_citacoes_iguais_nao_se_trocam() -> None:
+    """O selo prende a ref, a linha e o item: trocar qualquer um entre os registros tira a exceção."""
+    fontes = [dispositivo(), dispositivo(chave="rfb:sintetico:q2")]
+    mascarados = "\n".join(como_hoje(t)[0] for t in fontes)
+    for campos in (["linha"], ["selo"], ["ref"], ["linha", "selo"]):
+        retrato = criar(resposta(*map(da_receita, fontes), painel=fontes))
+        primeira, segunda, *_ = retrato["mensagens"][1]["literais"]
+        for campo in campos:
+            primeira[campo], segunda[campo] = segunda[campo], primeira[campo]
+
+        assert ler(retrato, fontes)[0] == mascarados, campos
+
+
+@pytest.mark.parametrize(
+    "escrita",
+    [
+        lambda a, meio, b: compor([meio, a, b]),  # a segunda citação fica na mesma linha
+        lambda a, meio, b: compor([a, a, meio, b]),
+        lambda a, meio, b: compor([a, meio, b, b]),
+        lambda a, meio, b: f"{compor([a])}\n\n{compor([a, meio, b])}",
+    ],
+    ids=["outra ordem", "um item a mais no começo", "um item a mais no fim", "outra parte antes"],
+)
+def test_resposta_que_nao_e_a_montagem_das_afirmacoes_fica_sem_excecao(
+    escrita: Callable[..., str],
+) -> None:
+    """Não se sabe de quem é cada item. O painel, que é pela ref, continua valendo."""
+    fontes = [dispositivo(), dispositivo(chave="rfb:sintetico:q2")]
+    claims = da_receita(fontes[0]), afirmacao("Os Bens.", "Consulta:1"), da_receita(fontes[1])
+    resultado = resposta(*claims, painel=fontes)
+    resultado["answer"] = escrita(*claims)
+
+    retrato = criar(resultado)
+
+    assert retrato["mensagens"][1]["literais"] == [
+        {"ref": t.ref, "hash": hashlib.sha256(CORPO.encode()).hexdigest()} for t in fontes
+    ]
     texto, painel = ler(retrato, fontes)
-
-    assert texto == "\n".join(como_hoje(t)[0] for t in fontes)
-    assert (painel[1], painel[3]) == (CORPO, CORPO)
+    assert "Bens" not in texto
+    assert painel.count(CORPO) == 2
 
 
 def test_o_texto_do_painel_adulterado_sai_mascarado() -> None:
@@ -278,16 +398,6 @@ def test_a_citacao_depois_de_outras_afirmacoes_e_a_excecao_do_bloco_dela() -> No
         "Resumo: Os [nome] do [nome].\n\nO [nome] do CPF [CPF].\n\n- O [nome] do [nome].\n"
         + compor([da_receita(t)])
     )
-
-
-def test_afirmacao_com_linha_em_branco_antes_da_citacao_tira_a_excecao() -> None:
-    """Ela vira dois blocos, e a posição da citação deixa de ser a registrada: na dúvida, mascara."""
-    t = dispositivo()
-    partida = afirmacao("O Imposto.\n\n- do Brasil.", "Consulta:1")
-
-    texto, _ = ler(criar(resposta(partida, da_receita(t))), [t])
-
-    assert texto.endswith(como_hoje(t)[0])
 
 
 def test_ref_que_nao_e_texto_no_painel_nao_derruba_o_link() -> None:
@@ -355,11 +465,18 @@ def test_na_leitura_sem_conferencia_o_trecho_sai_como_hoje(mudanca: str) -> None
         ("Federal", "Federal do titular Fulano"),
         ("Manual da Receita Federal", "\\[nome] da Receita Estadual"),
         ("Manual", "Manual\\[nome]"),  # nada foi omitido ali
+        ("Manual", "Ma\\[nome]l"),  # parte da palavra
+        ("Manual", "\\[nome]"),  # a palavra inteira, que a máscara não tirou
+        ("Federal (IRPF 2026), pergunta 1,", "\\[nome]"),  # com a edição e o número
+        ("Manual da", "Manual  da"),
+        ("- Manual", "-  Manual"),
+        ("- Manual", " - Manual"),
+        ("de fora.”", "de fora.” "),
+        ("“O Imposto", "“O [Imposto](http://fulano)"),
     ],
 )
-def test_so_o_bloco_que_e_a_citacao_inteira_fica_fora(gravado: str, adulterado: str) -> None:
-    """O retrato gravado não vira canal. Do que está nele, só o [nome] no rótulo é aceito como
-    diferença: qualquer outra derruba a exceção do bloco inteiro."""
+def test_so_o_item_como_foi_gravado_fica_fora(gravado: str, adulterado: str) -> None:
+    """O retrato gravado não vira canal: qualquer diferença no item derruba a exceção dele inteiro."""
     t = dispositivo()
     retrato = criar(resposta(da_receita(t)))
     conteudo = retrato["mensagens"][1]["conteudo"]
@@ -370,6 +487,23 @@ def test_so_o_bloco_que_e_a_citacao_inteira_fica_fora(gravado: str, adulterado: 
 
     assert "bens" not in texto.casefold()
     assert "[nome]" in texto
+
+
+def test_nem_com_o_selo_refeito_sai_texto_que_o_grafo_nao_confirma() -> None:
+    """O selo não é assinatura: quem escreve no banco pode refazê-lo. Entre aspas sai o texto do grafo, e
+    o rótulo passa pela regra de nome."""
+    t = dispositivo()
+    retrato = criar(resposta(da_receita(t)))
+    mensagem, certo = retrato["mensagens"][1], compor([da_receita(t)])
+    trocado = certo.replace("Manual da", "Titular Bens da").replace(
+        "ficam de fora", "são de Bens Imposto"
+    )
+    mensagem["conteudo"] = trocado
+    mensagem["literais"][0]["selo"] = hashlib.sha256(f"{REF}\n0\n{trocado}".encode()).hexdigest()
+
+    texto, _ = ler(retrato, [t])
+
+    assert texto == certo.replace("Manual da", "Titular \\[nome] da")
 
 
 NUMEROS = [
@@ -405,15 +539,25 @@ def test_numero_e_contato_saem_tambem_da_citacao(escrito: str, publicado: str) -
 def test_se_o_item_montado_ainda_tiver_algo_proibido_nao_ha_excecao(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A última conferência é a do bloco pronto, pelas duas vistas. Aqui a montagem do item traz de
-    volta um número que a máscara tinha tirado."""
-    t = dispositivo("Os Bens deste teste")  # um texto só dele: o resultado fica em cache
-    monkeypatch.setattr(publico, "literal", lambda texto: literal(texto) + " 529.982.247-25")
+    """A última conferência é a do item pronto, pelas duas vistas. Aqui a máscara do texto da fonte
+    deixa passar um número."""
+    base = dispositivo("Os Bens deste teste")  # um texto só dele: o resultado fica em cache
+    t = replace(base, citacao=base.citacao.replace("zero", "529.982.247-25"))
+    monkeypatch.setattr(publico, "_com_os_nomes", lambda texto: texto)
 
-    texto = criar(resposta(da_receita(t)))["mensagens"][1]["conteudo"]
+    mensagem = criar(resposta(da_receita(t)))["mensagens"][1]
 
-    assert texto == como_hoje(t)[0]
-    assert "[nome]" in texto
+    assert mensagem["conteudo"] == como_hoje(t)[0]
+    assert "[CPF]" in mensagem["conteudo"]
+    assert "literais" not in mensagem
+
+
+def test_mensagem_gravada_sem_conteudo_abre_vazia() -> None:
+    retrato = criar(resposta(da_receita(dispositivo())))
+    for mensagem in retrato["mensagens"]:
+        mensagem["conteudo"] = None
+
+    assert [m["conteudo"] for m in retrato_vigente(retrato, [PERGUNTA])["mensagens"]] == ["", ""]
 
 
 def test_retrato_gravado_antes_da_mudanca_sai_como_hoje() -> None:
@@ -463,13 +607,14 @@ def test_o_registro_dos_trechos_nao_sai_na_resposta_publica() -> None:
         {"ref": REF, "hash": hashlib.sha256(texto.encode()).hexdigest()}
         for texto in (t.citacao, t.original)
     )
-    assert retrato["mensagens"][1]["literais"] == [citacao | {"bloco": 0}, painel]
+    escrito = f"{REF}\n0\n{compor([da_receita(t)])}"
+    selo = hashlib.sha256(escrito.encode()).hexdigest()
+    assert retrato["mensagens"][1]["literais"] == [citacao | {"linha": 0, "selo": selo}, painel]
 
     lido = retrato_vigente(retrato, [PERGUNTA], [t]) | {"compartilhado_em": datetime.now(UTC)}
     corpo = compartilhados.Compartilhado.model_validate(lido).model_dump_json()
 
-    assert "literais" not in corpo
-    assert "hash" not in corpo
+    assert not any(campo in corpo for campo in ("literais", "hash", "selo", selo))
 
 
 def test_abstencao_sai_no_link_como_texto_corrido() -> None:
@@ -535,8 +680,11 @@ class GrafoComUm(Grafo):
         return [Record(achado)] if "rfb:sintetico:q1" in params["ids"] else []
 
 
-def abrir(settings: Settings, monkeypatch: pytest.MonkeyPatch, retrato: Retrato) -> tuple[str, str]:
-    """`GET /v1/compartilhados/{token}`, com o retrato gravado e o grafo dados pelo teste."""
+def abrir(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, retrato: Retrato, fonte: int = 1
+) -> tuple[str, str]:
+    """`GET /v1/compartilhados/{token}`, com o retrato gravado e o grafo dados pelo teste: a resposta e
+    o texto de uma citação do painel."""
 
     async def gravado(_: object, __: str, projetar: Any) -> Retrato:
         return await projetar(retrato, [PERGUNTA]) | {"compartilhado_em": datetime.now(UTC)}
@@ -547,7 +695,23 @@ def abrir(settings: Settings, monkeypatch: pytest.MonkeyPatch, retrato: Retrato)
     resposta = TestClient(app).get(f"/v1/compartilhados/{'a' * 43}")
     assert resposta.status_code == 200, resposta.text
     mensagem = resposta.json()["mensagens"][1]
-    return mensagem["conteudo"], mensagem["citacoes"][1]["texto"]
+    return mensagem["conteudo"], mensagem["citacoes"][fonte]["texto"]
+
+
+@pytest.mark.parametrize("antes", ANTES)
+def test_no_link_aberto_so_a_citacao_que_o_grafo_confirma_fica_inteira(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, antes: str
+) -> None:
+    """A rota inteira, com duas citações iguais: o grafo só acha o dispositivo da segunda."""
+    apagada, aprovada = dispositivo(chave="rfb:sintetico:q2"), dispositivo()
+    claims = *ANTES[antes], da_receita(apagada), da_receita(aprovada)
+    retrato = criar(resposta(*claims, painel=[apagada, aprovada]))
+
+    texto, painel = abrir(settings, monkeypatch, retrato, retrato_refs(retrato).index(apagada.ref))
+
+    esperado = f"{como_hoje(apagada)[0]}\n{compor([da_receita(aprovada)])}"
+    assert texto.removesuffix(NOTA).endswith(esperado)
+    assert painel == como_hoje(apagada)[1][1]
 
 
 SEM: Any = object()
@@ -560,9 +724,18 @@ REGISTRO_RUIM: dict[str, Any] = {
     "registro que não é objeto": SEM,
 }
 SO_NA_RESPOSTA: dict[str, Any] = {
-    "sem a posição": {"bloco": SEM},
-    "posição que não é número": {"bloco": [0]},
-    "posição de outro bloco": {"bloco": 1},
+    "sem a linha": {"linha": SEM},
+    "sem o selo": {"selo": SEM},
+    "linha nula": {"linha": None},
+    "linha que não é número": {"linha": [0]},
+    "linha em texto": {"linha": "0"},
+    "linha booleana": {"linha": False},
+    "linha booleana de outro item": {"linha": True},
+    "linha quebrada": {"linha": 0.0},
+    "linha negativa": {"linha": -1},
+    "linha de outro item": {"linha": 1},
+    "selo que não é texto": {"selo": 0},
+    "selo de outro item": {"selo": "0" * 64},
 }
 
 

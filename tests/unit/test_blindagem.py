@@ -22,8 +22,12 @@ from urllib.parse import unquote, unquote_plus
 import pytest
 from markdown_it import MarkdownIt
 
+from irpf_ai.api import blindagem
 from irpf_ai.api.blindagem import (
+    OMITIDO,
+    Faixa,
     blindar_simples,
+    com_itens_conferidos,
     escapar,
     faixas_numeros,
     mascarar_numeros,
@@ -139,6 +143,40 @@ def _so_numeros(texto: str) -> str:
 def _blindado(markdown: str) -> str:
     """A regra das fixtures: só número e pseudônimo, por bloco."""
     return por_bloco(markdown, faixas_numeros)
+
+
+def _faixas_com_fulano(texto: str) -> list[Faixa]:
+    nomes = [(m.start(), m.end(), "[nome]") for m in re.finditer("Fulano", texto)]
+    return [*faixas_numeros(texto), *nomes]
+
+
+@pytest.mark.parametrize(
+    ("texto", "linha", "escrito", "esperado"),
+    [
+        ("- a\n- b\n- Fulano", 1, "- Fulano", ("- a\n- Fulano\n- [nome]", {1: (1, "- Fulano")})),
+        # O item de cima vira parágrafo, com uma linha em branco depois dele.
+        ("- 529.982.247-25\n- b", 1, "- Fulano", ("[CPF]\n\n- Fulano", {1: (2, "- Fulano")})),
+        # O que foi escrito não volta como um item só: vale a máscara.
+        ("- a", 0, "- Fulano\n\nFulano", ("- [nome]\n\n[nome]", {})),
+        ("- a\n- Fulano", 7, "- Fulano", ("- a\n- [nome]", {})),
+    ],
+)
+def test_o_item_conferido_fica_fora_da_mascara_e_diz_onde_ficou(
+    texto: str, linha: int, escrito: str, esperado: tuple[str, dict[int, tuple[int, str]]]
+) -> None:
+    saida, itens = com_itens_conferidos(texto, _faixas_com_fulano, {linha: lambda *_: escrito})
+
+    assert (saida.replace("\\[nome]", "[nome]"), itens) == esperado
+
+
+def test_sem_estabilizar_sai_tudo_omitido_e_nenhum_item_conferido(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(blindagem, "LIMITE_DE_VOLTAS", 1)  # a primeira volta troca, falta conferir
+
+    saida = com_itens_conferidos("- a\n- Fulano", _faixas_com_fulano, {0: lambda *_: "- a"})
+
+    assert saida == (OMITIDO, {})
 
 
 def _inteiros(caso: dict[str, Any]) -> list[str]:

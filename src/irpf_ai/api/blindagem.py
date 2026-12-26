@@ -42,7 +42,7 @@ import codecs
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -922,33 +922,50 @@ def _plano(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     return OMITIDO
 
 
-# A posição do bloco no texto e o que a pessoa lê nele -> o item que o substitui, já conferido.
-Conferencia = Callable[[int, str], str | None]
+# O que está escrito num item da lista e o que a pessoa lê nele -> o item que sai no lugar, já
+# conferido por quem chama. None: vale a máscara.
+Conferencia = Callable[[str, str], str | None]
+# A linha em que o item começava -> a linha em que ele começa agora e o que está escrito nele.
+_Itens = dict[int, tuple[int, str]]
 
 
-def por_bloco(
-    texto: str,
-    faixas: Callable[[str], list[Faixa]],
-    conferencia: Conferencia = lambda *_: None,
-) -> str:
+def por_bloco(texto: str, faixas: Callable[[str], list[Faixa]]) -> str:
     """O markdown com cada bloco proibido GERADO DE NOVO como parágrafo de texto plano
     mascarado e escapado. `faixas` acha as faixas proibidas de um texto plano (número,
     pseudônimo, contato, nome). Repete a passada até a saída ficar estável: partir uma lista
-    muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere.
+    muda o número que o navegador escreve nos itens seguintes, e a passada seguinte o confere."""
+    return com_itens_conferidos(texto, faixas, {})[0]
 
-    `conferencia`: quem chama pode responder por um item da lista (a citação literal de fonte pública,
-    #267), e ele sai como veio dela. Com None, vale a máscara. A máscara troca um item por um
-    bloco só, e por isso a posição dele é a mesma em todas as passadas."""
+
+def com_itens_conferidos(
+    texto: str, faixas: Callable[[str], list[Faixa]], conferencias: Mapping[int, Conferencia]
+) -> tuple[str, _Itens]:
+    """`por_bloco`, em que quem chama responde por alguns itens da lista (a citação literal de fonte
+    pública, #267), cada um pela linha em que começa. Devolve também onde eles ficaram; o que não
+    está ali saiu mascarado.
+
+    A linha é seguida de uma passada para a outra, porque a máscara junta e separa linhas. A ordem
+    dos blocos não serviria: uma afirmação com linha em branco no meio dá dois."""
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")  # como o parser normaliza
+    origem = {linha: linha for linha in conferencias}  # a linha de agora -> a de quem chama
     for _ in range(LIMITE_DE_VOLTAS):
-        saida = _uma_passada(texto, faixas, conferencia)
+        saida, itens = _uma_passada(texto, faixas, conferencias)
+        origem = {agora: origem[antes] for antes, (agora, _) in itens.items()}
         if saida == texto:
-            return texto
+            return texto, {origem[agora]: (agora, escrito) for agora, escrito in itens.values()}
+        conferencias = {agora: _so_se_for(escrito) for agora, escrito in itens.values()}
         texto = saida
-    return OMITIDO  # sem estabilizar, a resposta inteira sai oculta
+    return OMITIDO, {}  # sem estabilizar, a resposta inteira sai oculta
 
 
-def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]], conferencia: Conferencia) -> str:
+def _so_se_for(item: str) -> Conferencia:
+    """Depois da primeira passada, o item tem de estar como ela o deixou."""
+    return lambda escrito, _: item if escrito == item else None
+
+
+def _uma_passada(
+    texto: str, faixas: Callable[[str], list[Faixa]], conferencias: Mapping[int, Conferencia]
+) -> tuple[str, _Itens]:
     tokens = _MD.parse(texto)
     linhas = _linhas(texto)
 
@@ -973,10 +990,12 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]], conferencia: 
     listas_sem_numero: set[int] = set()
     celulas_da_linha: dict[int, list[_Bloco]] = {}
     celulas_trocadas: dict[int, dict[int, str]] = {}  # linha da tabela -> posição -> texto
-    for ordem, bloco in enumerate(blocos):
+    for bloco in blocos:
         if bloco.tipo == "celula":
             celulas_da_linha.setdefault(bloco.linhas[0], []).append(bloco)
-        if bloco.fonte.startswith("- ") and (pronto := conferencia(ordem, bloco.visivel)):
+        confere = conferencias.get(bloco.linhas[0])
+        pronto = confere and confere(bloco.fonte.removesuffix("\n"), bloco.visivel)
+        if pronto is not None:
             conferidos.append((bloco, pronto))
             continue
         vistas = [bloco.renderizado + bloco.visivel, bloco.fonte, *bloco.atributos]
@@ -1088,9 +1107,13 @@ def _uma_passada(texto: str, faixas: Callable[[str], list[Faixa]], conferencia: 
             for g in grupo:
                 novas[g] = _container(base[g]).rstrip() + "\n"
         grupo = []
-    saida = [novas.get(j, linha) for j, linha in enumerate(base)]
-    resultado = "".join(s for s in saida if s is not None)
-    return resultado if texto.endswith("\n") else resultado.removesuffix("\n")
+    saida = [novas.get(j, linha) or "" for j, linha in enumerate(base)]
+    resultado = "".join(saida)
+    itens = {
+        bloco.linhas[0]: ("".join(saida[: bloco.linhas[0]]).count("\n"), pronto)
+        for bloco, pronto in conferidos
+    }
+    return resultado if texto.endswith("\n") else resultado.removesuffix("\n"), itens
 
 
 __all__ = [
@@ -1105,6 +1128,7 @@ __all__ = [
     "Trilha",
     "aplicar",
     "blindar_simples",
+    "com_itens_conferidos",
     "escapar",
     "faixas_em_todas_as_leituras",
     "faixas_numeros",

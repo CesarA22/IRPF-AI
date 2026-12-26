@@ -34,23 +34,28 @@ import itertools
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, ValidationError
 
 from irpf_ai.agents.answer.routes.vetorial import Texto
-from irpf_ai.agents.composicao import item, literal
+from irpf_ai.agents.composicao import item, literal, prosa_e_itens
+from irpf_ai.agents.contract import ClaimOut
 from irpf_ai.agents.interno import publica, sem_texto_interno
 from irpf_ai.agents.titulo import TITULO_VAZIO, termos_de_assunto, titulo_provisorio, validar
 from irpf_ai.api.blindagem import (
     CNPJ,
+    Conferencia,
     Faixa,
     Trilha,
     aplicar,
     blindar_simples,
+    com_itens_conferidos,
     mascarar_ate_estabilizar,
     por_bloco,
     trechos_numeros,
@@ -752,19 +757,26 @@ def texto_do_sistema(
     ecos: _Ecos,
     *,
     so_ecos: bool = False,
-    markdown: bool = False,
-    citadas: Mapping[int, str] | None = None,
     fonte: str | None = None,
 ) -> str | None:
     """Texto do retrato sem contato, documento, número longo, pseudônimo nem eco de nome. Só
     SUBSTITUI por marcadores. Com `so_ecos` (título e resumo da pergunta), o nome sai só como
-    eco das perguntas, sem as regras de forma de nome (a caixa de título não é nome). Com
-    `markdown` (a resposta do assistente), a regra vale por BLOCO visível (#193).
+    eco das perguntas, sem as regras de forma de nome (a caixa de título não é nome). A resposta
+    do assistente, que é markdown, passa por `_resposta_mascarada`.
 
-    `citadas` e `fonte`: o texto de fonte pública já conferido (#267), em que a palavra não é nome. No
-    markdown, as citações, pela posição do bloco; no painel de fontes, o texto do dispositivo."""
+    `fonte`: no painel de fontes, o texto público já conferido do dispositivo (#267). Se é ele que
+    está ali, a palavra não é nome."""
     if texto is None:
         return None
+    saida = _sem_id_pessoal(texto, apelidos)
+    if fonte is not None and _com_os_nomes(saida) == _com_os_nomes(fonte):
+        return _com_os_nomes(fonte)
+    return _texto_plano_mascarado(saida, ecos, so_ecos=so_ecos)
+
+
+def _sem_id_pessoal(texto: str, apelidos: _Apelidos) -> str:
+    """As trocas ATÔMICAS de um token inteiro, antes de o markdown ser lido; o resto da máscara só vê
+    o texto visível (do bloco ou do campo de texto plano)."""
 
     def apelido(m: re.Match[str]) -> str:
         return (
@@ -775,32 +787,8 @@ def texto_do_sistema(
 
     saida = _ID_PESSOAL.sub(apelido, texto)
     saida = _TOKEN_CPF.sub(CPF_PUBLICO, saida)
-    saida = _HEX64.sub(lambda m: f"[{apelidos.de(m.group(1))}]" if apelidos.conhecido(
+    return _HEX64.sub(lambda m: f"[{apelidos.de(m.group(1))}]" if apelidos.conhecido(
         m.group(1)) else m.group(0), saida)  # fmt: skip
-    # Os ids pessoais acima são trocas ATÔMICAS de um token inteiro, antes do markdown ser
-    # lido; o resto da máscara só vê o texto visível (do bloco ou do campo de texto plano).
-
-    if markdown:
-        conferidas = tuple((citadas or {}).items())
-        return _markdown_mascarado(saida, ecos, so_ecos=so_ecos, citadas=conferidas)
-    if fonte is not None and _com_os_nomes(saida) == _com_os_nomes(fonte):
-        return _com_os_nomes(fonte)
-    return _texto_plano_mascarado(saida, ecos, so_ecos=so_ecos)
-
-
-@lru_cache(maxsize=1024)
-def _markdown_mascarado(
-    texto: str, ecos: _Ecos, *, so_ecos: bool, citadas: tuple[tuple[int, str], ...]
-) -> str:
-    """A resposta em markdown mascarada por bloco, em cache: a leitura seguinte do mesmo
-    retrato não refaz o trabalho (nem o do texto patológico que sai [omitido])."""
-    por_posicao = dict(citadas)
-
-    def conferencia(posicao: int, escrito: str) -> str | None:
-        citacao = por_posicao.get(posicao)
-        return None if citacao is None else _citacao_no_retrato(escrito, citacao, ecos)
-
-    return por_bloco(texto, _faixas(ecos, so_ecos), conferencia)
 
 
 _FORMATACAO = frozenset("*_~`")
@@ -873,6 +861,33 @@ def _faixas(ecos: _Ecos | None, so_ecos: bool = False) -> Callable[[str], list[F
 _ASPA = "\u201c"  # a primeira separa o rótulo da citação do que é da fonte
 
 
+class _Registro(BaseModel):
+    """Um trecho literal, na mensagem do retrato: de que dispositivo é e o hash do texto citado. O da
+    resposta traz também a linha em que o item começa e o selo dele; o do painel de fontes, não."""
+
+    model_config = ConfigDict(strict=True)
+
+    ref: str
+    hash: str
+    linha: NonNegativeInt | None = None
+    selo: str | None = None
+
+
+@dataclass(frozen=True)
+class _Citada:
+    """Uma citação literal numa resposta em markdown. O selo prende de quem ela é, a linha em que o
+    item começa e o que está escrito nele: a diferença em qualquer um tira a exceção."""
+
+    ref: str
+    citacao: str
+    linha: int
+    selo: str
+
+
+def _citada(ref: str, citacao: str, linha: int, escrito: str) -> _Citada:
+    return _Citada(ref, citacao, linha, _hash(f"{ref}\n{linha}\n{escrito}"))
+
+
 @lru_cache(maxsize=1024)
 def _com_os_nomes(texto: str) -> str:
     """O texto de fonte pública: saem número, pseudônimo e contato, e as palavras ficam."""
@@ -880,55 +895,85 @@ def _com_os_nomes(texto: str) -> str:
 
 
 @lru_cache(maxsize=1024)
-def _citacao_no_retrato(escrito: str, citacao: str, ecos: _Ecos) -> str | None:
-    """O item que se lê como `escrito`, se ele é a `citacao` inteira. Dentro das aspas sai o texto dela,
-    com as quebras de linha. No rótulo, a palavra que já tinha saído como [nome] continua fora, e a
-    regra de nome tira as que são eco agora.
+def _item_da_citacao(rotulo: str, citacao: str, ecos: _Ecos) -> str | None:
+    """O item da lista com a citação. Entre aspas está o texto dela, com as quebras de linha. O rótulo é
+    o do item escrito, sem os nomes: a palavra que já tinha saído não volta, e a que é eco agora sai.
 
-    None: o item não é a citação, ou a conferência dele pronto, pelas duas vistas, ainda acha algo.
-    Aí vale a máscara de todos."""
-    rotulo, aspa, trecho = _com_os_nomes(citacao).partition(_ASPA)
-    gravado, _, trecho_gravado = _com_os_nomes(escrito).partition(_ASPA)
-    com_omissoes = ".+?".join(map(re.escape, gravado.split(_MARCADOR_DE_NOME)))
-    em_uma_linha = trecho.replace("\n", " ")  # como o parser dá as quebras em `escrito`
-    if trecho_gravado != em_uma_linha or re.fullmatch(com_omissoes, rotulo) is None:
-        return None
-    sem_ecos = mascarar_ate_estabilizar(gravado, _faixas(ecos))
-    bloco = item(literal(sem_ecos + aspa + trecho), proposto=False)
-    return bloco if por_bloco(bloco, _faixas(None)) == bloco else None
+    None: a conferência do item pronto, pelas duas vistas, ainda acha algo, e vale a máscara."""
+    _, aspa, trecho = citacao.partition(_ASPA)
+    sem_nomes = mascarar_ate_estabilizar(rotulo, _faixas(ecos))
+    escrito = item(literal(sem_nomes + _com_os_nomes(aspa + trecho)), proposto=False)
+    return escrito if por_bloco(escrito, _faixas(None)) == escrito else None
+
+
+def _resposta_mascarada(
+    texto: str, apelidos: _Apelidos, ecos: _Ecos, citadas: tuple[_Citada, ...]
+) -> tuple[str, tuple[_Citada, ...]]:
+    """A resposta do assistente, que é markdown: a máscara vale por BLOCO visível (#193), e a palavra
+    das `citadas` não é nome. Devolve também onde elas ficaram; a que falta saiu mascarada."""
+    return _markdown_mascarado(_sem_id_pessoal(texto, apelidos), ecos, citadas)
+
+
+@lru_cache(maxsize=1024)
+def _markdown_mascarado(
+    texto: str, ecos: _Ecos, citadas: tuple[_Citada, ...]
+) -> tuple[str, tuple[_Citada, ...]]:
+    """Em cache: a leitura seguinte do mesmo retrato não refaz o trabalho (nem o do texto
+    patológico que sai [omitido])."""
+
+    def conferencia(c: _Citada) -> Conferencia:
+        def confere(escrito: str, lido: str) -> str | None:
+            if _citada(c.ref, c.citacao, c.linha, escrito) != c:
+                return None
+            return _item_da_citacao(lido.partition(_ASPA)[0], c.citacao, ecos)
+
+        return confere
+
+    por_linha = {c.linha: conferencia(c) for c in citadas}
+    saida, itens = com_itens_conferidos(texto, _faixas(ecos), por_linha)
+    ficaram = [_citada(c.ref, c.citacao, *itens[c.linha]) for c in citadas if c.linha in itens]
+    return saida, tuple(ficaram)
 
 
 def _hash(texto: str) -> str:
     return hashlib.sha256(texto.encode()).hexdigest()
 
 
-def _trechos_literais(
-    resposta: Mapping[str, Any],
-) -> tuple[dict[int, tuple[str, str]], dict[str, str]]:
-    """O que a resposta cita palavra por palavra de fonte pública: a ref e a afirmação, pela posição do
-    bloco dela, e o texto no painel de fontes, pela ref. Vale a afirmação que o código montou, com
-    `citacao_literal` aprovado, sem marca de proposto, de um dispositivo só e que não cita nada
-    além de texto público."""
+def _dispositivo_citado(afirmacao: ClaimOut) -> str | None:
+    """O dispositivo que a afirmação cita palavra por palavra: ela não tem marca de proposto, cita só
+    ele e nada além de texto público."""
+    refs = [r for r in afirmacao.citacoes if not r.startswith("Consulta:")]
+    dispositivos = [r for r in refs if r.startswith("Dispositivo:")]
+    if afirmacao.sinalizacoes or len(dispositivos) != 1 or not all(map(publica, refs)):
+        return None
+    return dispositivos[0]
+
+
+def _trechos_literais(resposta: Mapping[str, Any]) -> tuple[tuple[_Citada, ...], dict[str, str]]:
+    """O que a resposta cita palavra por palavra de fonte pública: as citações e, pela ref, o texto no
+    painel de fontes. Vale a afirmação que o código montou, com `citacao_literal` aprovado."""
     passos = [p for p in resposta.get("verification", []) if p.get("regra") == "citacao_literal"]
     if not passos or not all(p.get("ok") is True for p in passos):
-        return {}, {}
-    afirmacoes = resposta.get("claims", [])
-    do_codigo = [a for a in afirmacoes if a.get("origem") == "codigo"]
-    # Como `compor` escreve: a prosa do modelo num bloco só e, depois, um item por afirmação do código.
-    primeiro = 1 if len(do_codigo) < len(afirmacoes) else 0
-    citadas: dict[int, tuple[str, str]] = {}
-    for bloco, afirmacao in enumerate(do_codigo, start=primeiro):
-        refs = [r for r in afirmacao["citacoes"] if not r.startswith("Consulta:")]
-        dispositivos = [r for r in refs if r.startswith("Dispositivo:")]
-        if not afirmacao.get("sinalizacoes") and len(dispositivos) == 1 and all(map(publica, refs)):
-            citadas[bloco] = dispositivos[0], afirmacao["texto"]
-    com_citacao = {ref for ref, _ in citadas.values()}
+        return (), {}
+    try:
+        afirmacoes = [ClaimOut.model_validate(a) for a in resposta.get("claims", [])]
+    except ValidationError:  # resultado antigo, fora do contrato de hoje
+        return (), {}
+    comeco, itens = prosa_e_itens(afirmacoes)
+    citadas = tuple(
+        _citada(ref, a.texto, linha, item(literal(a.texto), proposto=False))
+        for linha, a in itens
+        if (ref := _dispositivo_citado(a)) is not None
+    )
+    refs = {c.ref for c in citadas}
     fontes = {
         c["ref"]: c["texto"]
         for c in resposta.get("citations", [])
-        if c.get("ref") in com_citacao and c.get("texto")
+        if c.get("ref") in refs and c.get("texto")
     }
-    return citadas, fontes
+    # Com outra ordem ou com um item a mais, não se sabe de quem é cada um. O painel é pela ref.
+    e_a_montagem = f"{resposta['answer']}\n\n".startswith(f"{comeco}\n\n")
+    return (citadas if e_a_montagem else ()), fontes
 
 
 def _ainda_publico(t: Texto) -> bool:
@@ -941,20 +986,20 @@ def _ainda_publico(t: Texto) -> bool:
     )
 
 
-def _registros(mensagem: Mapping[str, Any]) -> list[tuple[str, str, int | None]]:
-    """A ref, o hash e a posição do bloco (None no painel de fontes) de cada trecho literal que a
-    mensagem guardou. O registro incompleto não conta, e o trecho dele sai mascarado."""
+def _registros(mensagem: Mapping[str, Any]) -> list[_Registro]:
+    """Os trechos literais que a mensagem guardou. O registro incompleto não conta, e o trecho dele
+    sai mascarado."""
     gravados = mensagem.get("literais")
-    return [
-        (x["ref"], x["hash"], bloco if isinstance(bloco := x.get("bloco"), int) else None)
-        for x in (gravados if isinstance(gravados, list) else [])
-        if isinstance(x, dict) and isinstance(x.get("ref"), str) and isinstance(x.get("hash"), str)
-    ]
+    registros = []
+    for gravado in gravados if isinstance(gravados, list) else []:
+        with suppress(ValidationError):
+            registros.append(_Registro.model_validate(gravado))
+    return registros
 
 
 def refs_literais(snapshot: Mapping[str, Any]) -> list[str]:
     """Os dispositivos que a leitura do retrato relê no grafo."""
-    return sorted({ref for m in snapshot.get("mensagens", []) for ref, _, _ in _registros(m)})
+    return sorted({r.ref for m in snapshot.get("mensagens", []) for r in _registros(m)})
 
 
 def _citacao_publica(
@@ -1024,7 +1069,7 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
     nomes = ecos.desconhecidas | ecos.do_vocabulario
     mensagens_publicas = []
     for linha in linhas:
-        literais: list[dict[str, str | int]] = []
+        literais: list[_Registro] = []
         if linha["papel"] == "user":
             resumo, resumida = pergunta_publica(linha["conteudo"], nomes)
             conteudo = texto_do_sistema(resumo, apelidos, ecos, so_ecos=True) or ""
@@ -1036,18 +1081,17 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
             # A abstenção é texto corrido, e a página lê markdown.
             texto = literal(resposta["answer"]) if resposta.get("abstained") else resposta["answer"]
             citadas, fontes = _trechos_literais(resposta)
-            conteudo = texto_do_sistema(
-                texto, apelidos, ecos, markdown=True, citadas={i: t for i, (_, t) in citadas.items()}
-            ) or ""  # fmt: skip
+            conteudo, ficaram = _resposta_mascarada(texto, apelidos, ecos, citadas)
             resumida = False
             citacoes = [
                 _citacao_publica(c, apelidos, ecos, fontes.get(c.get("ref")))
                 for c in resposta.get("citations", [])
             ]
             literais = [
-                {"ref": ref, "hash": _hash(t), "bloco": i} for i, (ref, t) in citadas.items()
+                _Registro(ref=c.ref, hash=_hash(c.citacao), linha=c.linha, selo=c.selo)
+                for c in ficaram
             ]
-            literais += [{"ref": ref, "hash": _hash(t)} for ref, t in fontes.items()]
+            literais += [_Registro(ref=ref, hash=_hash(t)) for ref, t in fontes.items()]
         mensagens_publicas.append(
             {
                 "papel": linha["papel"],
@@ -1056,7 +1100,11 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
                 "criada_em": linha["criada_em"].isoformat(),
                 "citacoes": citacoes,
             }
-            | ({"literais": literais} if literais else {})
+            | (
+                {"literais": [r.model_dump(exclude_none=True) for r in literais]}
+                if literais
+                else {}
+            )
         )
     titulo_seguro = titulo_publico(titulo, perguntas[0] if perguntas else None, nomes)
     return {
@@ -1089,14 +1137,10 @@ def retrato_vigente(
     do_painel = {(t.ref, _hash(t.original)): t.original for t in publicos}
     mensagens = []
     for mensagem in snapshot.get("mensagens", []):
-        do_usuario = mensagem.get("papel") == "user"
         registros = _registros(mensagem)
-        citadas = {
-            bloco: da_resposta[ref, h]
-            for ref, h, bloco in registros
-            if bloco is not None and (ref, h) in da_resposta
+        fontes = {
+            r.ref: do_painel[r.ref, r.hash] for r in registros if (r.ref, r.hash) in do_painel
         }
-        fontes = {ref: do_painel[ref, h] for ref, h, _ in registros if (ref, h) in do_painel}
         citacoes = [
             {
                 **citacao,
@@ -1112,14 +1156,16 @@ def retrato_vigente(
             }
             for citacao in mensagem.get("citacoes", [])
         ]
-        conteudo = texto_do_sistema(
-            mensagem.get("conteudo"),
-            apelidos,
-            ecos,
-            so_ecos=do_usuario,
-            markdown=not do_usuario,
-            citadas=citadas,
-        )
-        mensagens.append({**mensagem, "conteudo": conteudo or "", "citacoes": citacoes})
+        conteudo = mensagem.get("conteudo") or ""
+        if mensagem.get("papel") == "user":
+            conteudo = texto_do_sistema(conteudo, apelidos, ecos, so_ecos=True)
+        else:
+            citadas = tuple(
+                _Citada(r.ref, da_resposta[r.ref, r.hash], r.linha, r.selo)
+                for r in registros
+                if r.linha is not None and r.selo is not None and (r.ref, r.hash) in da_resposta
+            )
+            conteudo, _ = _resposta_mascarada(conteudo, apelidos, ecos, citadas)
+        mensagens.append({**mensagem, "conteudo": conteudo, "citacoes": citacoes})
     titulo = texto_do_sistema(str(snapshot.get("titulo", "")), apelidos, ecos, so_ecos=True)
     return {**snapshot, "titulo": titulo or "", "mensagens": mensagens}

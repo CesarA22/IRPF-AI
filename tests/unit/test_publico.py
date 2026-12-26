@@ -1181,6 +1181,20 @@ def test_controle_das_salas_na_releitura_dos_dois_lados(
     assert retrato_vigente(gravado, perguntas)["mensagens"][0]["conteudo"] == esperado
 
 
+def test_na_releitura_a_pergunta_gravada_so_perde_o_eco() -> None:
+    """Ela já é o resumo em termos de assunto: a regra de forma de nome é da resposta."""
+    texto = "Pergunta sobre titular Fulano Bens"
+    gravado = {"titulo": "Informes", "mensagens": [
+        {"papel": papel, "conteudo": texto, "resumida": papel == "user",
+         "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}
+        for papel in ("user", "assistant")]}  # fmt: skip
+
+    da_pergunta, da_resposta = retrato_vigente(gravado, ["E o prazo?"])["mensagens"]
+
+    assert da_pergunta["conteudo"] == texto
+    assert da_resposta["conteudo"] == "Pergunta sobre titular [nome]"
+
+
 @pytest.mark.parametrize("mensagens", [[], [{"papel": "assistant", "conteudo": "Falta o DARF.",
     "resumida": False, "criada_em": "2026-12-22T13:00:01+00:00", "citacoes": []}]])  # fmt: skip
 def test_releitura_nao_regenera_o_titulo_com_pergunta_fora_do_retrato(
