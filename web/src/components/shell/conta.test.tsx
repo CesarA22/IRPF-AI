@@ -1,7 +1,8 @@
-import { screen } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { USUARIO_MOCK } from "../../../mocks/handlers.ts";
 import { irParaLogin } from "@/lib/api/cliente";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
@@ -87,6 +88,52 @@ describe("Conta", () => {
     responder();
     await vi.waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU, FALHOU]));
     expect(irParaLogin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["com rede", true],
+    ["sem rede", false],
+  ])("pedida duas vezes antes de a tela mudar, %s, é uma tentativa só", async (_caso, comRede) => {
+    onTestFinished(() => onlineManager.setOnline(true));
+    const resposta = Promise.withResolvers<void>();
+    let pedidas = 0;
+    servidor.use(
+      http.delete("*/v1/sessao", () => {
+        pedidas += 1;
+        return resposta.promise.then(() => erroDaApi(503, "api_indisponivel"));
+      }),
+    );
+    renderizar(<Conta />);
+    const botao = await screen.findByRole("button", { name: "Sair" });
+    const ouvidos = ouvirAnuncios();
+    onlineManager.setOnline(comRede);
+    act(() => {
+      botao.click();
+      botao.click();
+    });
+    await vi.waitFor(() => expect(botao).toBeDisabled());
+    act(() => onlineManager.setOnline(true));
+    resposta.resolve();
+    await screen.findByText(FALHOU, NA_TELA);
+    expect(ouvidos).toEqual([FALHOU]);
+    expect(pedidas).toBe(1);
+  });
+
+  it("a saída que falhou no menu aparece nele quando reabre, e também na barra", async () => {
+    saidaResponde(() => erroDaApi(503, "api_indisponivel"));
+    const contas = (comMenu: boolean) => (
+      <>
+        <Conta />
+        {comMenu ? <Conta /> : null}
+      </>
+    );
+    const { rerender } = renderizar(contas(true));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Sair" }))[1]!);
+    await vi.waitFor(() => expect(screen.getAllByText(FALHOU, NA_TELA)).toHaveLength(2));
+    rerender(contas(false));
+    expect(screen.getAllByText(FALHOU, NA_TELA)).toHaveLength(1);
+    rerender(contas(true));
+    expect(screen.getAllByText(FALHOU, NA_TELA)).toHaveLength(2);
   });
 
   it("se a sessão já tinha acabado no servidor (401), a saída está feita", async () => {

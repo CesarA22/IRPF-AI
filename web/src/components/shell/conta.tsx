@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { IconeSair } from "@/components/ui/icones";
@@ -12,36 +12,19 @@ const FALHOU = "Não foi possível sair. A sessão pode continuar ativa neste na
 /** Rodapé da barra lateral: quem está logado e a saída. */
 export function Conta() {
   const sessao = useSessao();
-  const sair = useSair();
   const anunciar = useAnunciar();
+  const sair = useSair(() => anunciar(FALHOU));
   const idDaFalha = useId();
-  // Estado próprio, e não o da mutação: o aviso fica na tela (e o foco no botão) enquanto a nova
-  // tentativa corre.
-  const [falhou, setFalhou] = useState(false);
   const usuario = sessao.data?.usuario;
-
-  async function tentarSair() {
-    try {
-      await sair.mutateAsync();
-    } catch {
-      setFalhou(true);
-      anunciar(FALHOU);
-    }
-  }
 
   return (
     <div className="shrink-0 border-t border-line-subtle">
-      {falhou ? (
+      {sair.falhou ? (
         <div className="flex flex-col items-start gap-2 px-4 pt-3 pb-1">
           <p id={idDaFalha} className="text-sm text-danger">
             {FALHOU}
           </p>
-          <Botao
-            tamanho="sm"
-            aria-describedby={idDaFalha}
-            disabled={sair.isPending}
-            onClick={() => void tentarSair()}
-          >
+          <Botao tamanho="sm" aria-describedby={idDaFalha} disabled={sair.pedindo} onClick={sair.pedir}>
             Tentar de novo
           </Botao>
         </div>
@@ -56,7 +39,7 @@ export function Conta() {
               {usuario.slice(0, 1)}
             </span>
             <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">{usuario}</span>
-            <BotaoIcone rotulo="Sair" disabled={sair.isPending} onClick={() => void tentarSair()}>
+            <BotaoIcone rotulo="Sair" disabled={sair.pedindo} onClick={sair.pedir}>
               <IconeSair />
             </BotaoIcone>
           </>
