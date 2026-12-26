@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-26.1"
+versao: "2026-12-26.2"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta que as repete sai
@@ -309,12 +309,29 @@ sobrenomes_comuns: >-
   leal lins magalhães maia meireles mesquita moreno muniz nóbrega novaes paz pessoa ramalho rios
   rosa salgado seixas serra silveira simões sobral teles torres valente vale valle veloso viana
   vidal vilela pedrosa salas casas seguro banco jesus luz amaral aguiar bueno caldeira couto
-  frança galvão jardim lago lemos lourenço marinho mattos mendonça moraes nobre ornelas pontes
+  frança galvão jardim lago lemos lourenço marinho mattos mendonça nobre ornelas pontes
   quintana rezende resende sá sena severo sodré tomé valença viegas passos parente
   maria joão josé ana paulo carlos pedro lucas augusto césar mariana joaquim antônio francisco
   clara glória vitória graça flor aurora celeste branca bento justo constante prudente amado
   esperança socorro conceição piedade dores fé regina nora marco
   fulana fulano beltrana beltrano fictícia fictício exemplo
+  jan francisca antônia adriana juliana márcia fernanda patrícia aline sandra camila amanda bruna
+  jéssica letícia júlia luciana vanessa gabriela vera larissa cláudia beatriz luana rita sônia
+  renata eliane josefa simone natália cristiane carla débora rosângela jaqueline daniela aparecida
+  marlene terezinha raimunda andreia fabiana lúcia raquel ângela rafaela joana luzia elaine daniele
+  daiane suelen alessandra isabel bianca laís cristina lorena raíssa carolina tatiane sara priscila
+  rosana helena sofia alice laura manuela valentina lívia cecília eloá lara luiz marcos luís gabriel
+  rafael daniel marcelo bruno eduardo felipe raimundo rodrigo manoel mateus andré fernando fábio
+  leonardo gustavo guilherme leandro tiago anderson ricardo márcio jorge sebastião alexandre roberto
+  edson diego vítor sérgio cláudio matheus thiago geraldo adriano luciano júlio renato alex vinícius
+  rogério samuel ronaldo mário flávio igor douglas davi manuel jefferson cícero victor miguel robson
+  maurício danilo henrique caio reginaldo benedito gilberto alan nelson cristiano elias wilson valdir
+  emerson luan david renan severino fabrício mauro jonas gilmar jean fabiano wesley diogo adilson jair
+  alessandro everton osvaldo gilson willian joel sílvio hélio maicon reinaldo pablo artur vagner
+  valter celso ivan cleiton vanderlei vicente arthur milton domingos wagner sandro moisés edilson
+  ademir adão evandro valmir murilo juliano edvaldo ailton júnior breno nicolas ruan alberto rubens
+  nilton cleber osmar nilson hugo otávio ítalo alisson edmilson enzo heitor théo bernardo lorenzo
+  benício noah ravi gael isaac kenji yumi
 
 # Gerada por `uv run python -m irpf_ai.api.vocabulario_das_respostas` e revisada (#272): as palavras
 # que as respostas do sistema usam em minúsculas (o seed público do Grafo 1 e as respostas do
@@ -351,7 +368,7 @@ vocabulario_das_respostas: >-
   htm https humana identificado identificados imobiliario imoveis incentivadas inciso incluido
   inclusive incondicionais indicados individual inexatidao inferior informa informada
   informados ingressado ingresse ingresso inicial iniciou inscricao instrucao integram interna
-  interno interpretar investida irmao irrf isencao isento jan janeiro judicial junho jurisdicao
+  interno interpretar investida irmao irrf isencao isento janeiro judicial junho jurisdicao
   jurisdicoes juros labore legado legais legitima leis lex liga limite limites liquido liquidos
   listado listados locador logaritmica los lucro maio mantida mantidas mantidos manual marcados
   medica medicas medico medio meio mensal mercado metrica minima mir moeda molestia monetaria

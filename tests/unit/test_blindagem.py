@@ -51,7 +51,7 @@ def test_fixtures_da_api_iguais_as_do_web() -> None:
     assert Path("data/seed/privacidade/retrato_publico_casos.json").read_bytes() == (
         _DO_WEB.read_bytes()
     )
-    assert len(CASOS) == 197
+    assert len(CASOS) == 215
 
 
 _HTML = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
@@ -247,6 +247,8 @@ def test_caso_das_fixtures_como_texto_plano(caso: dict[str, Any]) -> None:
 def test_caso_das_fixtures_pelo_retrato_inteiro(caso: dict[str, Any]) -> None:
     """Pela máscara completa (com contato e nome), em todos os campos do retrato e na
     releitura: o que as fixtures escondem não sai em parte nenhuma."""
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)  # aqui a pergunta é o próprio markdown, sem as do caso
     citacao = {"ref": "Documento:x", "label": "Documento", "texto": caso["markdown"]}
     linhas = [
         {"papel": "user", "conteudo": caso["markdown"], "criada_em": AGORA, "resultado": None},

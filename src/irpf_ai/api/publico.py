@@ -33,7 +33,7 @@ import hashlib
 import itertools
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache, lru_cache
@@ -282,7 +282,11 @@ def _vocabulario() -> tuple[frozenset[str], frozenset[str]]:
     """(Grafo 1 e substantivos comuns, que podem compor um nome; palavras funcionais, que não
     podem)."""
     listas = _listas()
-    return listas["grafo1"] | listas["substantivos"] | listas["bens"], listas["funcionais"]
+    # A classe fechada é funcional em todo caminho ("pro" não está em `funcionais`; #272).
+    return (
+        listas["grafo1"] | listas["substantivos"] | listas["bens"],
+        listas["funcionais"] | _CLASSE_FECHADA,
+    )
 
 
 @cache
@@ -295,6 +299,12 @@ def _vocabulario_das_respostas() -> frozenset[str]:
     return listas["vocabulario_das_respostas"] - listas["sobrenomes_comuns"]
 
 
+@cache
+def _sobrenomes_comuns() -> frozenset[str]:
+    """Os de 3 letras ou mais: os de 2 seguem a regra da parte curta (#207)."""
+    return frozenset(s for s in _listas()["sobrenomes_comuns"] if len(s) >= 3)
+
+
 def _nao_nomes() -> frozenset[str]:
     """Vocabulário que sozinho nunca conta como eco de nome (senão "quais", "financiamento" ou
     "barco" viravam [nome]). Dentro de um nome composto, os substantivos e o Grafo 1 contam
@@ -303,10 +313,16 @@ def _nao_nomes() -> frozenset[str]:
     return nominais | funcionais
 
 
-_PALAVRAS_DE_UM_NOME = 4
+_PALAVRAS_DE_UM_NOME = 6  # nome brasileiro de 5 partes cabe (rodada 2 do PR #297)
 # Entre a pista e o nome pode haver rótulo, travessão ou abertura de aspas ("titular: Fulana",
 # "titular “Fulana”"); depois de abreviação, o ponto ("sra. Fulana"). Ponto final, não.
-_ENTRE_PISTA_E_NOME = re.compile(r"\s*[:,\u2013\u2014-]?\s*[\"\u201c\u00ab'\u2018\u201e]?\s*")
+_ENTRE_PISTA_E_NOME = re.compile(r"\s*[:,\u2013\u2014-]?\s*[\"\u201c\u00ab'\u2018\u201e(\[]?\s*")
+# Aspas entre duas partes do nome não cortam o nome ('Yumi de "Toda"'); o parêntese abre um
+# aparte e corta ("Yumi (dossiê SINT-CT-002)").
+_ASPAS = frozenset("\"'\u201c\u201d\u00ab\u00bb\u2018\u2019\u201e")
+# Colados entre duas palavras, sem espaço, unem partes do nome ("Kenji" e "Toda" com a meia-risca; regra 1 do ADR
+# 0013). Com espaço em volta, o travessão é separador de frase.
+_UNEM_NOME_COLADOS = frozenset("\u2013\u2014`")
 _ABREVIACOES = frozenset({"sr", "sra", "srta", "dr", "dra"})
 # Código (TI-IMOVEL, SINT-CT-001, V04): maiúscula de código não é nome.
 _CODIGO = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
@@ -371,7 +387,10 @@ def _inicial_maiuscula(palavra: str) -> bool:
 def _inicio_de_frase(m: re.Match[str]) -> bool:
     """A palavra abre o texto ou uma frase (depois de ponto, interrogação, exclamação, dois-
     pontos ou quebra de linha, com ou sem aspas e parênteses no meio)."""
-    antes = m.string[: m.start()].rstrip().rstrip("\"\u201c\u00ab'\u2018(").rstrip()
+    antes = m.string[: m.start()].rstrip(" \t").rstrip("\"\u201c\u00ab'\u2018(").rstrip(" \t")
+    if antes.endswith(("\n", "\r")):
+        return True  # começo de linha (rodada 2 do PR #297: o rstrip tirava a quebra)
+    antes = antes.rstrip()
     return not antes or antes[-1] in ".!?:\n"
 
 
@@ -514,8 +533,25 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> tuple[set[i
     def no_nome_depois_de_pista(k: int) -> bool:
         return pode_ser_nome(k) or funcional_no_nome(k, maiuscula=True)
 
+    def proprio_em_minusculas(k: int, anterior: int, nome: list[int]) -> bool:
+        """A funcional em minúsculas depois do nome em minúsculas (#272): eco de nome próprio.
+        Depois de um nome com maiúscula, a palavra em minúsculas não é dele ("titular Custódia
+        Fontes faltam" deixa o "Faltam" das respostas)."""
+        return (
+            funcional_no_nome(k, maiuscula=False)
+            and not _inicial_maiuscula(palavras[anterior][0].group(0))
+            and any(pode_ser_nome(x) for x in nome)
+        )
+
+    sobrenomes = _sobrenomes_comuns()
+
     def desconhecida(k: int) -> bool:
+        """Abre um nome: a palavra fora das listas, do vocabulário e do léxico, e também o
+        sobrenome comum, que é sempre nome ("abril pessoa"; rodada 2 do PR #297), menos dentro
+        da expressão exata de 2+ palavras."""
         palavra = palavras[k][0].group(0)
+        if normais[k] in sobrenomes and k not in de_varias:
+            return True
         return (
             k not in exatas
             and len(normais[k]) >= 3
@@ -537,36 +573,108 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> tuple[set[i
             j += passo
         return achadas
 
+    def termo_do_dominio(k: int) -> bool:
+        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
+
+    def maiusculo(k: int) -> bool:
+        return _inicial_maiuscula(palavras[k][0].group(0))
+
+    def contigua(a: int, b: int) -> bool:
+        """Na mesma corrida, ou só com aspas no meio ('Yumi de "Toda"'), ou com a meia-risca,
+        o travessão ou a crase colados antes de palavra com maiúscula ("Kenji" e "Toda" com a
+        meia-risca; "Kenji" e "imóvel" com o travessão não é nome). A linha nova abre frase e
+        corta."""
+        if _inicio_de_frase(palavras[b][0]):
+            return False
+        if palavras[a][1] == palavras[b][1]:
+            return True
+        meio = palavras[a][0].string[palavras[a][0].end() : palavras[b][0].start()]
+        if len(meio) == 1 and meio in _UNEM_NOME_COLADOS:
+            return maiusculo(b)
+        return all(c.isspace() or c in _ASPAS for c in meio)
+
+    def depois_das_particulas(i: int) -> int | None:
+        """A palavra contígua depois de uma ou duas partículas seguidas a partir de `i` ("e
+        da", "de da"); None se `i` não é partícula ou se a partícula fica solta."""
+        alvo = i
+        while alvo < len(palavras) and normais[alvo] in _CONECTIVOS_DE_NOME and alvo - i < 2:
+            if alvo + 1 >= len(palavras) or not contigua(alvo, alvo + 1):
+                return None
+            alvo += 1
+        return alvo if alvo > i and normais[alvo] not in _CONECTIVOS_DE_NOME else None
+
+    def sem_sigla_nem_codigo(k: int) -> bool:
+        palavra = palavras[k][0].group(0)
+        return not _sigla_exata(palavra) and _CODIGO.fullmatch(palavra) is None
+
+    def cruza_para(alvo: int) -> bool:
+        """Depois da partícula, a palavra é do nome pela regra da pista. Em minúsculas, nunca o
+        termo do domínio ("titular fulana do dossiê"); com maiúscula, nunca a sigla, o código nem
+        o termo exato ("titular kenji dos DARFs"); o sobrenome comum é sempre nome."""
+        if not no_nome_depois_de_pista(alvo):
+            return False
+        if normais[alvo] in sobrenomes:
+            return True
+        if not sem_sigla_nem_codigo(alvo):
+            return False
+        return (maiusculo(alvo) and alvo not in exatas) or not termo_do_dominio(alvo)
+
+    def abre_depois_da_pista(alvo: int) -> bool:
+        """Depois de "pista + partícula" ("a esposa do Kenji", "o filho da yumi"), o nome só
+        começa com maiúscula, palavra desconhecida ou sobrenome comum ("o titular do imóvel"
+        não é nome)."""
+        if not pode_ser_nome(alvo) or not sem_sigla_nem_codigo(alvo):
+            return False  # nem a pista nem a funcional ("A mãe do Titular" não é nome)
+        return (maiusculo(alvo) and alvo not in exatas) or desconhecida(alvo)
+
     no_nome: set[int] = set()
     proprios: set[int] = set()
     for k in range(len(palavras)):
         if normais[k] in pistas:
             j = k + 1
-            ligada = j < len(palavras) and _ligada_a_pista(
+            if j >= len(palavras) or not _ligada_a_pista(
                 palavras[k][0], palavras[j][0], palavras[j][1] == palavras[k][1]
-            )
-            if ligada and no_nome_depois_de_pista(j):
-                nome = [j]
-                while (
-                    len(nome) < _PALAVRAS_DE_UM_NOME
-                    and nome[-1] + 1 < len(palavras)
-                    and palavras[nome[-1] + 1][1] == palavras[j][1]
-                    and no_nome_depois_de_pista(nome[-1] + 1)
-                ):
-                    nome.append(nome[-1] + 1)
-                no_nome |= set(nome)
-                seguinte = nome[-1] + 1
-                # Só o nome escrito em minúsculas ("titular kenji dois"): depois de um nome com
-                # maiúscula, a palavra em minúsculas não é dele ("titular Custódia Fontes
-                # faltam" deixa o "Faltam" das respostas).
-                if (
-                    seguinte < len(palavras)
-                    and palavras[seguinte][1] == palavras[j][1]
-                    and funcional_no_nome(seguinte, maiuscula=False)
-                    and not _inicial_maiuscula(palavras[nome[-1]][0].group(0))
-                    and any(pode_ser_nome(x) for x in nome)
-                ):
-                    proprios.add(seguinte)
+            ):
+                continue
+            entre = palavras[k][0].string[palavras[k][0].end() : palavras[j][0].start()]
+            if normais[j] in _CONECTIVOS_DE_NOME:
+                inicio = depois_das_particulas(j)
+                if inicio is None or not abre_depois_da_pista(inicio):
+                    continue
+                j = inicio
+            elif "(" in entre or "[" in entre:
+                # Depois de "pista (", o aparte pode ser comum ("dependente (maior de 21 anos)").
+                if not abre_depois_da_pista(j):
+                    continue
+            elif not no_nome_depois_de_pista(j):
+                continue
+            nome = [j]
+            i = j + 1
+            while len(nome) < _PALAVRAS_DE_UM_NOME and i < len(palavras):
+                if not contigua(i - 1, i):
+                    break
+                if no_nome_depois_de_pista(i):
+                    nome.append(i)
+                    i += 1
+                    continue
+                # O nome atravessa uma ou duas partículas com o estado da pista: a palavra
+                # seguinte segue a mesma regra, com maiúscula eco inteiro, em minúsculas eco de
+                # nome próprio ("titular Yumi de Toda", "titular kenji de dois", "Yumi e da
+                # Toda"; rodadas 1 e 2 do PR #297). A partícula em si não é eco.
+                alvo = i
+                if normais[i] in _CONECTIVOS_DE_NOME:
+                    depois = depois_das_particulas(i)
+                    if depois is None:
+                        break
+                    alvo = depois
+                    if cruza_para(alvo):
+                        nome.append(alvo)
+                        i = alvo + 1
+                        continue
+                if proprio_em_minusculas(alvo, nome[-1], nome):
+                    proprios.add(alvo)
+                break
+            no_nome |= set(nome)
         elif desconhecida(k):
             no_nome |= {k} | estender(k, -1, 3) | estender(k, 1, 3)
     elegivel = [
@@ -574,9 +682,6 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> tuple[set[i
         for k in range(len(palavras))
     ]
     no_nome |= _sequencias_com_maiuscula(palavras, normais, elegivel)
-
-    def termo_do_dominio(k: int) -> bool:
-        return normais[k] in grafo1 or bool(termos_de_assunto(palavras[k][0].group(0)))
 
     # Maiúscula sem pista (decisões do Maestro na rodada 5; como na base): no meio da frase,
     # qualquer palavra do vocabulário ("informes de Salas", "dossiê de Seguro"); no início de
@@ -610,7 +715,38 @@ def _nomes_na_pergunta(palavras: list[tuple[re.Match[str], int]]) -> tuple[set[i
             ):
                 no_nome.add(j)
                 mudou = True
+
+    # Sem pista, a funcional com maiúscula no meio da frase, colada a um nome (também depois de
+    # partícula), é eco de nome próprio: "de Kenji Toda" faz "Toda entregou" sair (rodada 2 do PR
+    # #297; a mesma regra da resposta). A classe fechada e a pista ficam de fora.
+    for k in sorted(no_nome):
+        seguinte = k + 1
+        if seguinte < len(palavras) and normais[seguinte] in _CONECTIVOS_DE_NOME:
+            seguinte = depois_das_particulas(seguinte) or len(palavras)
+        if (
+            seguinte < len(palavras)
+            and seguinte not in no_nome
+            and contigua(seguinte - 1, seguinte)
+            and normais[seguinte] not in _CLASSE_FECHADA
+            and normais[seguinte] not in pistas
+            and funcional_no_nome(seguinte, maiuscula=True)
+            and not _inicio_de_frase(palavras[seguinte][0])
+        ):
+            proprios.add(seguinte)
     return no_nome, proprios - no_nome
+
+
+def _leituras_da_pergunta(perguntas: Iterable[str]) -> Iterator[str]:
+    """Cada pergunta, e a com invisível de formatação (Cf) lida também de dois jeitos: sem ele
+    ("Ken" + hífen suave + "ji" é "Kenji") e com ele como espaço ("yumi" + ZWSP + "nakamura"
+    são duas palavras). Os ecos das leituras se somam: na dúvida, mascara-se (rodada 2 do PR
+    #297)."""
+    for pergunta in perguntas:
+        if not any(unicodedata.category(c) == "Cf" for c in pergunta):
+            yield pergunta
+            continue
+        yield "".join(c for c in pergunta if unicodedata.category(c) != "Cf")
+        yield "".join(" " if unicodedata.category(c) == "Cf" else c for c in pergunta)
 
 
 def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
@@ -621,10 +757,9 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     curtas: set[str] = set()
     proprios: set[str] = set()
     conhecidas = _nao_nomes()
-    funcionais = _listas()["funcionais"] | _CONECTIVOS_DE_NOME
-    pistas = _listas()["pistas_de_pessoa"]
     das_respostas = _vocabulario_das_respostas()
-    for pergunta in perguntas:
+    sobrenomes = _sobrenomes_comuns()
+    for pergunta in _leituras_da_pergunta(perguntas):
         # Tokens e ids pessoais não são palavras digitadas (o "cpf" de "<cpf:...>"). Código do
         # domínio não é nome: sai da pergunta e corta a corrida.
         limpa = _TOKEN_CPF.sub(" ", _ID_PESSOAL.sub(" ", pergunta))
@@ -634,6 +769,7 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
         # regra de palavra desconhecida (#207). O nome reconhecido em `_nomes_na_pergunta` (depois
         # de pista ou ao lado de palavra desconhecida) vence o vocabulário e vira eco.
         do_dominio = _em_expressao_exata(palavras, normais)
+        de_varias = _em_expressao_exata(palavras, normais, uma_palavra=False)
         no_nome, no_nome_proprio = _nomes_na_pergunta(palavras)
         # Em minúsculas, é só eco de nome próprio: sai com maiúscula, e em minúsculas fica, também
         # ao lado do nome ("titular kenji no dossiê": "no" fica).
@@ -641,15 +777,16 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
         for k in no_nome:
             palavra = palavras[k][0].group(0)
             normal = normais[k]
-            # As partes de 2 letras do nome, também as da composta ("Sá" de "d'Ávila-Sá"),
-            # menos conectivos e funcionais (#207). A funcional de 2 letras que é parte do nome
-            # depois da pista ("titular Kenji Oi") também entra, e é eco de nome próprio (#272).
-            if normal in funcionais or normal in pistas:
-                if len(normal) == 2:
-                    curtas.add(normal)
-                    proprios.add(normal)
-            else:
-                curtas |= {p for p in normal.split("-") if len(p) == 2 and p not in funcionais}
+            # As partes de 2 letras do nome, também as da composta ("Sá" de "d'Ávila-Sá", "Oi" de
+            # "Kenji-Oi"), menos a classe fechada (#207). Elas saem ao lado do nome e, com
+            # maiúscula, também sozinhas: são eco de nome próprio ("Sozinhos, entram na mesma
+            # regra", decisão do Maestro na #272; rodada 2 do PR #297).
+            curtas_do_nome = {
+                p for p in normal.split("-") if len(p) == 2 and p not in _CLASSE_FECHADA
+            }
+            curtas |= curtas_do_nome
+            if not palavra.isupper():  # "SP", "PF": a sigla não é eco de nome próprio
+                proprios |= curtas_do_nome
             if len(normal) < 3:
                 continue
             for parte in _partes_de_nome(normal):
@@ -660,7 +797,20 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
             desconhecidas |= _colados(normal)
         for k, (m, _) in enumerate(palavras):
             normal = normais[k]
-            if k in do_dominio or len(normal) < 3:
+            # A posição já classificada como eco de nome próprio não volta como eco inteiro (o
+            # "filho" de "titular kenji filho"); outra ocorrência da palavra segue a regra.
+            if k in no_nome_proprio or len(normal) < 3:
+                continue
+            # O sobrenome comum é sempre eco, também no léxico e nas listas antigas (rodada 1 do
+            # Lince no PR #297; decisão do Maestro na #272). Dentro da expressão exata de 2+
+            # palavras do domínio, vale o termo ("Fontes Pagadoras", rodada 5 do #125); a parte de
+            # um termo composto do domínio também ("Leão" de "Carnê-Leão", ADR 0013).
+            if k not in de_varias:
+                if normal in sobrenomes:
+                    desconhecidas.add(normal)
+                elif k not in do_dominio:
+                    desconhecidas |= {p for p in _partes_de_nome(normal) if p in sobrenomes}
+            if k in do_dominio:
                 continue
             if (
                 normal not in conhecidas
@@ -729,7 +879,7 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     conta). Nessas, ficam de fora a expressão exata ("Imposto de Renda", "Receita Federal"),
     as palavras funcionais, as siglas e os códigos."""
     listas = _listas()
-    funcionais, pistas = listas["funcionais"], listas["pistas_de_pessoa"]
+    funcionais, pistas = listas["funcionais"] | _CLASSE_FECHADA, listas["pistas_de_pessoa"]
     nomes = ecos.partes_de_nome
     palavras = _corridas(texto)
     normais = [_normal(m.group(0)) for m, _ in palavras]
@@ -744,13 +894,36 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
 
     intocada = [_protegido(texto, m) or no_marcador(m) for m, _ in palavras]
 
+    def sem_algarismo_no_fim(k: int) -> str:
+        """A forma de comparação sem os algarismos colados no fim ("Kenji¹" e "Kenji2" dão
+        "kenji"; rodada 2 do PR #297). O código protegido nem chega aqui."""
+        return re.sub(r"[0-9]+$", "", normais[k])
+
     def eco(k: int) -> bool:
         palavra = palavras[k][0].group(0)
-        return normais[k] in nomes or any(n in nomes for n in _partes(palavra))
+        base = sem_algarismo_no_fim(k)
+        return (
+            normais[k] in nomes
+            or any(n in nomes for n in _partes(palavra))
+            or (base != normais[k] and len(base) >= 3 and base in nomes)
+        )
 
     def proprio(k: int) -> bool:
-        """O eco de nome próprio (#272): sai com inicial maiúscula, em qualquer posição."""
-        return normais[k] in ecos.proprios and _inicial_maiuscula(palavras[k][0].group(0))
+        """O eco de nome próprio (#272): sai com inicial maiúscula, em qualquer posição. Na
+        composta, basta uma parte, com a inicial maiúscula na grafia original, e ela sai inteira
+        ("Dois-confirmado", "Silva-Dois"; regra 1 do ADR 0013). Em minúsculas, fica."""
+        palavra = palavras[k][0].group(0)
+        # No título e no resumo (so_ecos), a palavra veio da própria pergunta, onde era parte do
+        # nome: vale em qualquer caixa. A parte de 2 letras sozinha segue a regra da #207 e fica.
+        em_qualquer_caixa = so_ecos and len(normais[k]) >= 3
+        if (em_qualquer_caixa or _inicial_maiuscula(palavra)) and (
+            normais[k] in ecos.proprios or sem_algarismo_no_fim(k) in ecos.proprios
+        ):
+            return True
+        partes = re.split(r"['-]", palavra)
+        return len(partes) > 1 and any(
+            p[:1].isupper() and _normal(p) in ecos.proprios for p in partes if p
+        )
 
     def juntas(a: int, b: int) -> bool:
         return 0 <= a < total and 0 <= b < total and palavras[a][1] == palavras[b][1]
@@ -794,13 +967,32 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
             and _ligada_a_pista(palavras[k - 1][0], palavras[k][0], juntas(k - 1, k))
         )
 
-    def ao_lado_de_nome_gravado(k: int) -> bool:
-        """Só espaço entre a palavra e um [nome] já gravado (a mesma vizinhança de `juntas`)."""
+    def colada(a: int, b: int) -> bool:
+        """Só a meia-risca, o travessão ou a crase entre as duas palavras, colados."""
+        if not (0 <= a < total and 0 <= b < total):
+            return False
+        meio = texto[palavras[a][0].end() : palavras[b][0].start()]
+        return len(meio) == 1 and meio in _UNEM_NOME_COLADOS
+
+    def ao_lado_de_nome_gravado(k: int, *, atravessa_particula: bool = False) -> bool:
+        """Só branco (também a quebra de linha, como em `juntas`) ou um delimitador de nome
+        colado entre a palavra e um [nome] já gravado ("[nome]\\nToda", "[nome]-Toda"). Com
+        `atravessa_particula`, também uma partícula no meio ("[nome] de Toda")."""
         m = palavras[k][0]
-        antes = texto[: m.start()].rstrip(" \t")
-        depois = texto[m.end() :].lstrip(" \t")
-        return (antes.endswith(_MARCADOR_DE_NOME) and antes != texto[: m.start()]) or (
-            depois.startswith(_MARCADOR_DE_NOME) and depois != texto[m.end() :]
+        inicio, fim = m.start(), m.end()
+        if atravessa_particula:
+            if k > 0 and normais[k - 1] in _CONECTIVOS_DE_NOME and juntas(k - 1, k):
+                inicio = palavras[k - 1][0].start()
+            if k + 1 < total and normais[k + 1] in _CONECTIVOS_DE_NOME and juntas(k, k + 1):
+                fim = palavras[k + 1][0].end()
+        antes = texto[:inicio]
+        depois = texto[fim:]
+        sem_antes = antes.rstrip()
+        sem_antes = sem_antes[:-1] if sem_antes[-1:] in _DELIMITADORES_DE_NOME else sem_antes
+        sem_depois = depois.lstrip()
+        sem_depois = sem_depois[1:] if sem_depois[:1] in _DELIMITADORES_DE_NOME else sem_depois
+        return (sem_antes.endswith(_MARCADOR_DE_NOME) and sem_antes != antes) or (
+            sem_depois.startswith(_MARCADOR_DE_NOME) and sem_depois != depois
         )
 
     sai = [not intocada[k] and (eco(k) or proprio(k)) for k in range(total)]
@@ -814,13 +1006,18 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
             mudou = False
             for k in range(total):
                 vizinha = (
-                    (juntas(k - 1, k) and sai[k - 1])
-                    or (juntas(k, k + 1) and sai[k + 1])
+                    ((juntas(k - 1, k) or colada(k - 1, k)) and sai[k - 1])
+                    or ((juntas(k, k + 1) or colada(k, k + 1)) and sai[k + 1])
                     or (juntas(k - 2, k) and normais[k - 1] in _CONECTIVOS_DE_NOME and sai[k - 2])
                     or (juntas(k, k + 2) and normais[k + 1] in _CONECTIVOS_DE_NOME and sai[k + 2])
                     or ao_lado_de_nome_gravado(k)
                 )
-                if not sai[k] and vizinha and (maiuscula(k) or maiuscula_colada(k)):
+                if (not sai[k] and vizinha and (maiuscula(k) or maiuscula_colada(k))) or (
+                    not sai[k]
+                    and (normais[k] in funcionais or normais[k] in pistas)
+                    and maiuscula_colada(k)
+                    and ao_lado_de_nome_gravado(k, atravessa_particula=True)
+                ):
                     sai[k] = mudou = True
 
     def so_delimitador(a: int, b: int) -> bool:
@@ -1216,7 +1413,9 @@ def snapshot_publico(titulo: str, linhas: list[dict[str, Any]]) -> dict[str, Any
         for achado in _ID_PESSOAL.finditer(linha["conteudo"]):
             apelidos.de(achado.group(1))
     ecos = _ecos_de_nome(perguntas)
-    nomes = ecos.desconhecidas | ecos.do_vocabulario
+    # O eco de nome próprio também sai do resumo e do título ("titular kenji lista": a "lista"
+    # é do nome; rodada 2 do PR #297).
+    nomes = ecos.desconhecidas | ecos.do_vocabulario | ecos.proprios
     mensagens_publicas = []
     for linha in linhas:
         literais: list[_Registro] = []

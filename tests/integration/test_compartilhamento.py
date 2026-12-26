@@ -270,21 +270,34 @@ class _AgenteSobrenome:
         )
 
 
+# Depois do nome em minúsculas, "faltam" é eco de nome próprio (o falso positivo aceito na
+# #272) e sai também do resumo da pergunta.
+_SEM_FALTAM, _COM_FALTAM = "Pergunta sobre informes", "Pergunta sobre informes, faltam"
+
+
 @pytest.mark.parametrize(
-    ("pergunta", "nome"),
+    ("pergunta", "nome", "resumo"),
     [
-        ("Quais informes da titular fulana fontes faltam para o financiamento?", "FULANA FONTES"),
-        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
-        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES"),
-        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES"),
-        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
-        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas"),
-        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS"),
-        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas"),
-        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas"),
-        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes"),
-        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco"),
-        ("Quais informes do titular Fulano Casas e Salas faltam?", "FULANO CASAS E SALAS"),
+        (
+            "Quais informes da titular fulana fontes faltam para o financiamento?",
+            "FULANA FONTES",
+            _SEM_FALTAM,
+        ),
+        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes", _SEM_FALTAM),
+        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES", _COM_FALTAM),
+        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES", _SEM_FALTAM),
+        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES", _SEM_FALTAM),
+        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas", _COM_FALTAM),
+        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS", _COM_FALTAM),
+        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas", _COM_FALTAM),
+        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas", _COM_FALTAM),
+        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes", _COM_FALTAM),
+        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco", _COM_FALTAM),
+        (
+            "Quais informes do titular Fulano Casas e Salas faltam?",
+            "FULANO CASAS E SALAS",
+            _COM_FALTAM,
+        ),
     ],
     ids=[
         "fulana-fontes",
@@ -302,7 +315,7 @@ class _AgenteSobrenome:
     ],
 )
 def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
-    postgres_isolado: Settings, pergunta: str, nome: str
+    postgres_isolado: Settings, pergunta: str, nome: str, resumo: str
 ) -> None:
     migrate.upgrade(postgres_isolado)
     app = create_app(
@@ -334,7 +347,7 @@ def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
     mensagens = publico.json()["mensagens"]
     assert mensagens[1]["conteudo"] == esperado
     assert mensagens[1]["citacoes"][0]["texto"] == esperado
-    assert mensagens[0]["conteudo"] == "Pergunta sobre informes, faltam"  # sem o nome
+    assert mensagens[0]["conteudo"] == resumo  # sem o nome
     assert "custodia" not in publico.json()["titulo"].casefold()
 
 

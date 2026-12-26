@@ -15,6 +15,7 @@ from irpf_ai.agents.answer.routes.vetorial import Texto
 from irpf_ai.agents.interno import OMITIDO
 from irpf_ai.api.publico import (
     PERGUNTA_OMITIDA,
+    _listas,
     _normal,
     retrato_vigente,
     snapshot_publico,
@@ -449,8 +450,10 @@ def test_termo_do_lexico_que_e_parte_de_nome_sai_do_resumo_e_do_titulo() -> None
     texto = json.dumps(snapshot, ensure_ascii=False).casefold()
     assert "custodia" not in texto
     assert "custódia" not in texto
-    assert snapshot["titulo"] == "Informes faltam"
-    assert snapshot["mensagens"][0]["conteudo"] == "Pergunta sobre informes, faltam"
+    # "faltam", em minúsculas depois do nome em minúsculas, é eco de nome próprio (o falso
+    # positivo aceito na #272), e o eco de nome próprio também sai do título e do resumo.
+    assert snapshot["titulo"] == "Informes"
+    assert snapshot["mensagens"][0]["conteudo"] == "Pergunta sobre informes"
 
 
 # Rodada 2 do Coruja no #125: rótulo, abreviação ou aspas entre a pista e o nome.
@@ -1334,3 +1337,279 @@ def test_resposta_toda_em_maiusculas_nao_perde_a_particula_nem_o_verbo() -> None
         )
         == "O TITULAR [nome] DE [nome] TEM 2 INFORMES."
     )
+
+
+# ------------------------------------------------------- #272, rodada 1 do Lince no PR #297
+
+
+def _todos_os_campos(perguntas: list[str], resposta: str) -> set[str]:
+    """A resposta e a citação do retrato novo, e a resposta e a citação do retrato antigo
+    relido (`retrato_vigente`): o que sai em cada um."""
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": resposta}
+    linhas = [*(_user(p) for p in perguntas), _assistant(resposta, [citacao])]
+    novo = snapshot_publico("Conversa", linhas)["mensagens"][-1]
+    antigo = retrato_vigente(
+        {"titulo": "Conversa", "mensagens": [{"papel": "assistant", "conteudo": resposta,
+         "resumida": False, "criada_em": AGORA.isoformat(),
+         "citacoes": [{**citacao, "status": None}]}]},
+        perguntas,
+    )["mensagens"][-1]  # fmt: skip
+    return {
+        novo["conteudo"], novo["citacoes"][0]["texto"],
+        antigo["conteudo"], antigo["citacoes"][0]["texto"],
+    }  # fmt: skip
+
+
+PARTICULAS = ["de", "da", "do", "dos", "das", "e"]
+
+
+@pytest.mark.parametrize("particula", PARTICULAS)
+@pytest.mark.parametrize("sobrenome", FUNCIONAIS_DO_FAROL)
+@pytest.mark.parametrize("caixa", ["com_maiuscula", "em_minusculas"])
+def test_sobrenome_funcional_depois_da_particula_sai(
+    caixa: str, sobrenome: str, particula: str
+) -> None:
+    """A pista atravessa a partícula com o estado dela: com maiúscula, eco inteiro; em
+    minúsculas, eco de nome próprio. Os 132 casos da varredura do Lince."""
+    pergunta = f"Quais informes da titular Yumi {particula} {sobrenome} faltam?"
+    if caixa == "em_minusculas":
+        pergunta = pergunta.lower()
+    resposta = (
+        f"A titular Yumi {particula} {sobrenome} tem 2 informes. {sobrenome} entregou o recibo."
+    )
+
+    assert _todos_os_campos([pergunta], resposta) == {
+        f"A titular [nome] {particula} [nome] tem 2 informes. [nome] entregou o recibo."
+    }
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        ("Quais informes do titular Kenji da Costa Dois faltam?",
+         "O titular Kenji da Costa Dois tem 2 informes. Dois entregou.",
+         "O titular [nome] da [nome] tem 2 informes. [nome] entregou."),
+        # A composta com parte que é eco de nome próprio sai inteira; em minúsculas, fica.
+        ("quais informes do titular kenji dois faltam?",
+         "Dois-confirmado. Dois. dois-confirmado. Silva-Dois. Dois\u2011confirmado.",
+         "[nome]. [nome]. dois-confirmado. [nome]. [nome]."),
+        # O prenome que o gerador lia como abreviação ("jan") é sempre eco.
+        ("Quais informes de jan toda faltam?", "Jan Toda tem 2 informes.", "[nome] tem 2 informes."),
+        # A classe fechada para o nome antes de qualquer outro caminho ("pro" não é funcional).
+        ("quais informes do titular kenji pro dossiê 3?",
+         "O titular Kenji pro dossiê 3 tem 2 informes. Pro dossiê 4, nada.",
+         "O titular [nome] pro dossiê 3 tem 2 informes. Pro dossiê 4, nada."),
+    ],
+)  # fmt: skip
+def test_rodada_1_do_lince_no_297(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+def test_retrato_antigo_com_nome_gravado_e_particula_mascara_pelo_eco() -> None:
+    """O retrato antigo, com "[nome] de Toda", relido com as perguntas da conversa: o eco da
+    pergunta tira o "Toda" (a vizinhança do [nome] gravado não atravessa partícula, para não
+    tirar a proteção do termo exato: "Posição de [nome]")."""
+    resposta = "A titular [nome] de Toda tem 2 informes."
+
+    assert _todos_os_campos(["Quais informes da titular Yumi de Toda faltam?"], resposta) == {
+        "A titular [nome] de [nome] tem 2 informes."
+    }
+
+
+@pytest.mark.parametrize("pista", sorted(_listas()["pistas_de_pessoa"]))
+def test_pista_depois_do_nome_em_minusculas_e_so_eco_de_nome_proprio(pista: str) -> None:
+    """A mesma posição não é eco de nome próprio e eco inteiro ao mesmo tempo: "Filho" sai, e o
+    "filho" em minúsculas da outra frase fica."""
+    pergunta = f"quais informes do titular kenji {pista} faltam?"
+    resposta = f"{pista.capitalize()} entregou. O {pista} tem dois informes."
+
+    assert _todos_os_campos([pergunta], resposta) == {
+        f"[nome] entregou. O {pista} tem dois informes."
+    }
+
+
+@pytest.mark.parametrize(
+    "sobrenome", sorted(s for s in _listas()["sobrenomes_comuns"] if len(s) >= 3)
+)
+def test_sobrenome_comum_sozinho_na_pergunta_e_sempre_eco(sobrenome: str) -> None:
+    """Também o que está no léxico ou nas listas antigas ("parente", "banco", "fontes")."""
+    pergunta = f"quais informes do {sobrenome} faltam?"
+    resposta = f"{sobrenome.capitalize()} entregou o recibo."
+
+    assert _todos_os_campos([pergunta], resposta) == {"[nome] entregou o recibo."}
+
+
+# ------------------------------------------------------- #272, rodada 2 (revisão adversarial)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # duas partículas seguidas
+        ("Quais informes da titular Yumi e da Toda?",
+         "A titular Yumi e da Toda tem 2 informes. Toda entregou o recibo.",
+         "A titular [nome] e da [nome] tem 2 informes. [nome] entregou o recibo."),
+        # partícula logo depois da pista (a pista sozinha fora das listas continua eco, como no dev)
+        ("Quais informes da esposa do Kenji Toda?",
+         "A esposa do Kenji Toda tem 2 informes. Toda entregou o recibo.",
+         "A [nome] do [nome] tem 2 informes. [nome] entregou o recibo."),
+        # nome de 5 partes
+        ("Quais informes da titular Ana Maria Oliveira Santos Toda faltam?",
+         "A titular Ana Maria Oliveira Santos Toda tem 2 informes. Toda entregou o recibo.",
+         "A titular [nome] tem 2 informes. [nome] entregou o recibo."),
+        # aspas depois da partícula e parêntese depois da pista
+        ('Quais informes da titular Yumi de "Toda"?',
+         "A titular Yumi de Toda tem 2 informes. Toda entregou o recibo.",
+         "A titular [nome] de [nome] tem 2 informes. [nome] entregou o recibo."),
+        ("Quais informes da dependente (Yumi de Toda)?",
+         "A dependente Yumi de Toda tem 2 informes. Toda entregou o recibo.",
+         "A dependente [nome] de [nome] tem 2 informes. [nome] entregou o recibo."),
+        # a parte de 2 letras, sozinha com maiúscula, e a funcional de 2 letras em composta
+        ("Quais informes do titular Kenji Sá faltam?",
+         "O titular Kenji Sá tem 2 informes. Sá entregou o recibo.",
+         "O titular [nome] tem 2 informes. [nome] entregou o recibo."),
+        ("Quais informes do titular Kenji-Oi faltam?",
+         "O titular Kenji-Oi tem 2 informes. Oi entregou o recibo.",
+         "O titular [nome] tem 2 informes. [nome] entregou o recibo."),
+        # a meia-risca colada une as partes do nome, na pergunta e na resposta
+        ("Quais informes do titular Kenji\u2013Toda faltam?",
+         "O titular Kenji\u2013Toda tem 2 informes. Toda entregou o recibo.",
+         "O titular [nome]\u2013[nome] tem 2 informes. [nome] entregou o recibo."),
+        ("Quais informes de jan toda faltam?", "Jan\u2013Toda tem 2 informes.",
+         "[nome]\u2013[nome] tem 2 informes."),
+        # sem pista, a funcional com maiúscula colada ao nome é eco de nome próprio
+        ("Quais informes de Kenji Toda faltam?", "Kenji Toda tem 2 informes. Toda entregou o recibo.",
+         "[nome] tem 2 informes. [nome] entregou o recibo."),
+        # o hífen suave dentro do nome na pergunta, e o algarismo de nota colado ao nome
+        ("quais informes do titular Ken\u00adji faltam?", "Kenji entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("quais informes do titular kenji dois faltam?", "Kenji\u00b9 e Dois\u00b2 entregaram o recibo.",
+         "[nome] e [nome] entregaram o recibo."),
+        # o sobrenome comum depois da partícula, em minúsculas, é atravessado
+        ("quais informes da titular yumi das fontes toda faltam?", "Toda entregou o recibo.",
+         "[nome] entregou o recibo."),
+        # o sobrenome comum abre o nome, e a vizinha fica em posição de nome
+        ("quais informes da abril pessoa faltam?", "Abril assinou o recibo.", "[nome] assinou o recibo."),
+    ],
+)  # fmt: skip
+def test_rodada_2_vazamentos(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a sigla e o termo exato depois de "pista + nome + partícula" não viram nome
+        ("quais pendências do titular kenji dos DARFs?", "V03 trata de DARFs sem comprovante.",
+         "V03 trata de DARFs sem comprovante."),
+        ("quais informes do titular kenji do IRPF 2026?", "O DARF de IRPF foi pago.",
+         "O DARF de IRPF foi pago."),
+        # o termo do domínio ao lado do eco fica (a vizinhança do [nome] gravado não atravessa a
+        # partícula)
+        ("Quais informes da titular Custódia Fontes faltam?",
+         "É exigida a Posição de custódia em 31/12 (TD-POSICAO-CUSTODIA).",
+         "É exigida a Posição de [nome] em 31/12 (TD-POSICAO-CUSTODIA)."),
+        ("qual o saldo no banco?", "O saldo no Banco do Brasil é de 2 mil.",
+         "O saldo no [nome] do Brasil é de 2 mil."),
+        ("Quais fontes faltam?", "Falta o Relatório de Fontes Pagadoras.", "Falta o Relatório de [nome]."),
+        # "pista + partícula" com palavra comum em minúsculas não abre nome
+        ("o titular do imóvel tem informes?", "O imóvel tem 2 informes.", "O imóvel tem 2 informes."),
+        ("quais informes do titular faltam?", "Faltam 2 informes.", "Faltam 2 informes."),
+    ],
+)  # fmt: skip
+def test_rodada_2_controles_sem_mascara_nova(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+def _citacao_relida(texto: str, perguntas: list[str]) -> str:
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": texto, "status": None}
+    gravado = {"titulo": "C", "mensagens": [{"papel": "assistant", "conteudo": texto,
+               "resumida": False, "criada_em": AGORA.isoformat(), "citacoes": [citacao]}]}  # fmt: skip
+    return str(retrato_vigente(gravado, perguntas)["mensagens"][0]["citacoes"][0]["texto"])
+
+
+def test_retrato_antigo_com_quebra_de_linha_depois_do_nome_gravado() -> None:
+    """A citação relida do link antigo: a quebra de linha é branco, como em `juntas`, e o
+    sobrenome da linha seguinte sai. O começo de linha também é começo de frase: a funcional
+    ali fica ("Não há pendências")."""
+    assert _citacao_relida(
+        "Beneficiária: [nome]\nNakamura, CPF omitido.", ["Quais documentos?"]
+    ) == ("Beneficiária: [nome]\n[nome], CPF omitido.")
+    assert _citacao_relida("Beneficiário: [nome]\nNão há pendências.", ["Quais documentos?"]) == (
+        "Beneficiário: [nome]\nNão há pendências."
+    )
+
+
+def test_retrato_antigo_com_funcional_depois_de_particula_e_nome_gravado() -> None:
+    """ "[nome] de Toda" do retrato antigo, relido com a pergunta em minúsculas sem pista (que não
+    faz de "toda" um eco): a funcional com maiúscula depois da partícula é parte do nome. O
+    termo comum, não ("Posição de [nome]")."""
+    perguntas = ["quais informes de yumi de toda faltam?"]
+
+    assert _citacao_relida("Titular: [nome] de Toda", perguntas) == "Titular: [nome] de [nome]"
+    assert (
+        _citacao_relida("É exigida a Posição de [nome].", perguntas)
+        == "É exigida a Posição de [nome]."
+    )
+
+
+def test_eco_de_nome_proprio_sai_do_titulo_e_do_resumo() -> None:
+    snapshot = snapshot_publico(
+        "Conversa",
+        [_user("quais informes do titular kenji lista faltam?"), _assistant("Lista entregou.")],
+    )
+
+    assert "lista" not in (snapshot["titulo"] + snapshot["mensagens"][0]["conteudo"]).casefold()
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # o invisível de formatação como único separador: as duas leituras se somam
+        ("Quais informes de yumi\u200bnakamura faltam?",
+         "Nakamura entregou o recibo. Yumi tem 2 informes.",
+         "[nome] entregou o recibo. [nome] tem 2 informes."),
+    ],
+)  # fmt: skip
+def test_rodada_2b_vazamentos(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        # a linha nova abre frase e corta o nome da pergunta
+        ("Titular: Kenji Silva\nQuais documentos faltam?",
+         "Quais documentos faltam: no dossiê SINT-CT-001, faltam 2 documentos."),
+        # depois de "pista + partícula" ou "pista (", nem a pista nem a palavra comum abrem nome
+        ("A mãe do Titular pode ser dependente?", "O titular informa o CPF dela."),
+        ("A dependente (maior de 21 anos) pode ser incluída?", "O maior limite é o de educação."),
+        # o parêntese depois do nome abre um aparte
+        ("O que falta para a titular Yumi (dossiê SINT-CT-002)?",
+         "No dossiê SINT-CT-002, o item está sem o documento exigido."),
+        ("O dossiê do Kenji (Titular) está entre os 3 mais complexos?",
+         "| Dossiê | Titular |\n|---|---|\n| SINT-CT-006 | Zilda |"),
+        # a sigla de 2 letras não é eco de nome próprio
+        ("Quais imóveis em SP estão sem escritura?", "O item “Apartamento em São Paulo/SP” está sem documento."),
+        # o travessão colado antes de palavra em minúsculas não une, e na resposta não forma nome
+        ("Quais documentos do Kenji\u2014imóvel faltam?",
+         "Para “Imóvel” (TI-IMOVEL), basta a Escritura de imóvel (TD-ESCRITURA)."),
+        ("Quais documentos para imóveis no exterior?",
+         "O período Janeiro\u2013Dezembro de 2026 é o ano-calendário. Atenção\u2014Documento pendente."),
+    ],
+)  # fmt: skip
+def test_rodada_2b_controles_como_no_dev(pergunta: str, resposta: str) -> None:
+    """Os casos de máscara nova da revisão adversarial: a resposta sai como no dev."""
+    assert _todos_os_campos([pergunta], resposta) == {resposta}
+
+
+def test_retrato_antigo_tira_o_eco_de_nome_proprio_do_titulo_e_do_resumo() -> None:
+    """No título e no resumo, a palavra veio da própria pergunta, onde era parte do nome: o eco
+    de nome próprio vale em qualquer caixa."""
+    gravado = {"titulo": "Informes lista faltam", "mensagens": [{"papel": "user",
+               "conteudo": "Pergunta sobre informes, lista, faltam", "resumida": True,
+               "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+
+    lido = retrato_vigente(gravado, ["quais informes do titular kenji lista faltam?"])
+
+    assert "lista" not in (lido["titulo"] + lido["mensagens"][0]["conteudo"]).casefold()

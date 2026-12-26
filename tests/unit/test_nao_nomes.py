@@ -142,3 +142,13 @@ def test_regravar_troca_so_a_lista_e_sobe_a_versao() -> None:
 
     assert novo == f'versao: "2026-12-26.2"\n\n{CHAVE}: >-\n  alfa beta\n\noutra: >-\n  fica\n'
     assert 'versao: "2026-12-27.1"' in regravar(texto, ["alfa"], date(2026, 12, 27))
+
+
+@pytest.mark.parametrize("chave", ["sobrenomes_comuns", "vocabulario_das_respostas"])
+def test_lista_nova_sem_repeticao_depois_de_normalizar(chave: str) -> None:
+    """Sugestão do Lince no PR #297: "moraes" aparecia duas vezes."""
+    brutas = [
+        _normal(p) for p in yaml.safe_load(NAO_NOMES.read_text(encoding="utf-8"))[chave].split()
+    ]
+
+    assert len(brutas) == len(set(brutas))
