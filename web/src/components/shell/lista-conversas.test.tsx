@@ -329,6 +329,38 @@ describe("ListaConversas", () => {
       expect(ouvidos).toEqual([FALHOU]);
     });
 
+    it.each([
+      ["com rede", true],
+      ["sem rede", false],
+    ])("pedidas duas vezes antes de a tela mudar, %s, são uma tentativa só", async (_caso, comRede) => {
+      onTestFinished(() => onlineManager.setOnline(true));
+      const resposta = Promise.withResolvers<void>();
+      let pedidas = 0;
+      servir(() => {
+        pedidas += 1;
+        return resposta.promise.then(erro);
+      });
+      renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      onlineManager.setOnline(comRede);
+      act(() => {
+        botao.click();
+        botao.click();
+      });
+      await waitFor(() => expect(botao).toBeDisabled());
+      act(() => onlineManager.setOnline(true));
+      resposta.resolve();
+      await waitFor(() => expect(botao).toHaveAccessibleDescription(FALHOU));
+      expect(ouvidos).toEqual([FALHOU]);
+      expect(pedidas).toBe(1);
+
+      // Terminada, dá para tentar de novo.
+      await userEvent.click(botao);
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+      expect(pedidas).toBe(2);
+    });
+
     it("porque a sessão terminou no meio, não são uma falha", async () => {
       servir(() => new Promise(() => {}));
       const { queryClient } = renderizar(<Lista />);

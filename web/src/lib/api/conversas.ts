@@ -5,6 +5,7 @@ import {
   useMutation,
   useMutationState,
   useQuery,
+  useQueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
 import { api } from "./cliente";
@@ -36,6 +37,7 @@ export function useConversas({ arquivadas = false }: { arquivadas?: boolean } = 
  * que terminou, e só outra muda isso: a releitura da lista não traz a página que falta.
  */
 export function useMaisAntigas(lista: QueryKey, { fetchNextPage }: ReturnType<typeof useConversas>) {
+  const cliente = useQueryClient();
   const daLista = { mutationKey: ["mais-antigas", ...lista], exact: true };
   const { mutateAsync } = useMutation({
     mutationKey: daLista.mutationKey,
@@ -45,7 +47,10 @@ export function useMaisAntigas(lista: QueryKey, { fetchNextPage }: ReturnType<ty
   });
   const tentativas = useMutationState({ filters: daLista, select: ({ state }) => state.status });
   return {
-    pedir: () => mutateAsync(),
+    /** Uma de cada vez: o segundo clique, que chega antes de a tela mudar, não é outra tentativa. */
+    pedir: async () => {
+      if (cliente.isMutating(daLista) === 0) await mutateAsync();
+    },
     pedindo: tentativas.includes("pending"),
     falhou: tentativas.findLast((estado) => estado !== "pending") === "error",
   };
