@@ -15,26 +15,26 @@ function Pontos() {
 }
 
 /**
- * O que a API está fazendo enquanto a resposta não chega. Só a etapa, nunca o texto: o ADR 0002
- * retém a resposta até a verificação terminar.
- *
- * A região de status existe desde o começo, vazia e fora da vista, para o leitor de tela anunciar
- * cada etapa: uma região criada já com o texto nem sempre é anunciada.
+ * O que a API está fazendo enquanto a resposta não chega, no lugar dela. Só a etapa, nunca o texto: o
+ * ADR 0002 retém a resposta até a verificação terminar. O leitor de tela a ouve pelo `Andamento`.
  */
-export function Andamento({ turno, className }: { turno: Turno | null; className?: string }) {
-  const ativo = turno !== null && emAndamento(turno);
+export function Etapa({ turno, className }: { turno: Turno; className?: string }) {
   return (
-    <p
-      role="status"
-      aria-label="Andamento da resposta"
-      className={ativo ? cx("flex items-center gap-2.5 text-sm text-fg-muted", className) : "sr-only"}
-    >
-      {ativo ? (
-        <>
-          <Pontos />
-          {rotuloDoAndamento(turno)}
-        </>
-      ) : null}
+    <p aria-hidden className={cx("flex items-center gap-2.5 text-sm text-fg-muted", className)}>
+      <Pontos />
+      {rotuloDoAndamento(turno)}
+    </p>
+  );
+}
+
+/**
+ * A etapa, para o leitor de tela anunciar. A região existe desde o começo, vazia, e não muda de lugar:
+ * a que entra na página já com o texto, ou é movida com ele, nem sempre é anunciada.
+ */
+export function Andamento({ turno }: { turno: Turno | null }) {
+  return (
+    <p role="status" aria-label="Andamento da resposta" className="sr-only">
+      {turno !== null && emAndamento(turno) ? rotuloDoAndamento(turno) : null}
     </p>
   );
 }
