@@ -144,6 +144,34 @@ railway link --project IRPF-AI --environment development
 Nunca grave a saída de `railway variable list --json`/`--kv` em arquivo nem cole em
 issue, PR ou mensagem: ela traz os valores.
 
+## Carga em production (Aura)
+
+As etapas da pipeline e o executor remoto recusam production. A única entrada é
+`irpf_ai.pipelines.carga_production` (#301), usada só pelo Farol, com o OK do Cesar repassado pelo
+Maestro. Ela aplica um plano já gerado, conferido pelo SHA-256.
+
+1. **Gerar.** Rode a etapa em simulação, com `--env production`, no commit que o roteiro da entrega
+   indica. O plano nunca vai para o repositório: o do manual interno traz o texto do manual.
+2. **Conferir.** O Garimpo confere o plano e escreve no roteiro, na issue da entrega, o SHA-256, a
+   `versao_carga` e as contagens esperadas. O plano dos sintéticos depende da `PSEUDONIMO_KEY` de
+   production: o Farol o gera, e o Garimpo confere o arquivo antes da carga.
+3. **Carregar**, na ordem do roteiro. Sem `--carregar`, o comando só confere o arquivo e não
+   conecta a nada.
+
+   ```bash
+   railway run -e production -s api -- uv run python -m irpf_ai.pipelines.carga_production \
+     --plano <arquivo> --sha256 <o do roteiro> --carregar
+   ```
+
+- O comando roda na máquina de quem carrega, porque o Aura é alcançável de fora. Os valores das
+  variáveis não aparecem na saída, nem em erro.
+- Cada plano é uma transação. Depois de cada comando, a entrada lê os contadores do próprio Neo4j:
+  se saiu um nó, uma relação, um rótulo, um índice ou uma restrição, ou se algo que já existia
+  perdeu uma propriedade, a transação é desfeita inteira. Uma versão nova que precise retirar algo
+  da anterior é recusada: a decisão volta para o Maestro e o Cesar.
+- Trocar um valor não conta como apagar. Repetir o plano logo depois não muda nada, mas não o repita
+  depois que alguém decidir algo no sistema: o valor decidido voltaria ao do plano.
+
 ## Limpar as escolhas da rota vetorial
 
 O agente guarda por 7 dias (`ROTA_VETORIAL_CACHE_TTL_S`) o texto que o modelo escolheu para
