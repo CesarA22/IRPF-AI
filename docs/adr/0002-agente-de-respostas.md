@@ -150,13 +150,45 @@ Testes de #13: tentativas de escrita por cada construção proibida, injeção n
 
 O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRONG`, por configuração.
 
-**(a) Vetorial + expansão Cypher, para perguntas abertas.**
+**(a) Vetorial, para perguntas abertas de orientação (#200).** O vetor acha, o modelo aponta e o código cita. Nenhuma palavra, número ou prazo da resposta é do modelo.
 
-1. Top-k (padrão 8) no índice vetorial de `Trecho` (`db.index.vector.queryNodes`), descartando `status = rejeitado`.
-2. Se a pergunta contém código, número ou identificador, roda também a busca no índice full-text de `Trecho.texto` (#4): vetor não acerta códigos (nota técnica, 2.4).
-3. Cypher de expansão escrito por nós, a partir dos trechos: `Fonte` e documento de origem (`FROM_DOCUMENT`), entidades extraídas (`FROM_CHUNK`: `Dispositivo`, `TipoDocumento`, `TipoItem`, `Verificacao`, `Interpretacao`), `PERTENCE_A`, `FUNDAMENTA`, `EXPLICA` e a vizinhança `NEXT_CHUNK` (±1). Filtra a vigência pelo ano-calendário (`ano_inicio`/`ano_fim`, padrão 2026).
+1. A pergunta passa pela pseudonimização e vira vetor. O índice de `Trecho` devolve 40 vizinhos com nota ≥ 0,70, agrupados por `Dispositivo` e filtrados pela vigência. O filtro é pelo **ano-calendário** (2025 na declaração de 2026), que é o que a carga grava (ADR 0004).
+2. **Status em cada elo:** dispositivo, fonte, trechos, fonte do trecho e as três relações entre eles. Um `rejeitado` tira o dispositivo; um `proposto`, ou sem status, faz o dispositivo valer como proposto.
+3. **O trecho acha, o dispositivo é lido.** São 6 dispositivos por leitura, e o modelo lê exatamente o que a resposta mostraria.
+4. **Seleção** (modelo rápido): diz se os textos respondem e aponta até dois, pela letra, sem escrever a resposta. Com número, ele devolvia o da pergunta da Receita ("708") no lugar da posição.
+5. **O texto é mostrado inteiro, com todos os títulos de cima, ou não é mostrado.** "O prazo é de trinta dias" sem "só para o espólio" diz outra coisa, e a condição pode estar em qualquer linha, acima ou abaixo. Não chegam ao modelo:
+   - o texto com mais de 5.000 caracteres: são 28 dos 896 da Receita;
+   - o texto com sublista: a carga grava o nível do item no recuo, que a tela não mostra, e sem ele a filha de um "exceto" parece permitida. Hoje nenhum dos 896 tem sublista.
 
-O score do índice vetorial do Neo4j vem normalizado em [0, 1]; os limiares da seção 6 valem nessa escala e são calibrados nos evals.
+   As quebras de linha são as da fonte: tabela numa linha só se lê errado.
+6. **Juiz de pertinência** (modelo rápido, outra chamada): vê só a pergunta e a citação pronta, diz de que caso é a regra e se é o perguntado. Sem parecer, ou com pareceres contraditórios, a citação é descartada.
+7. **Proposto nunca embasa, por construção.** Aprovados e propostos são lidos em chamadas separadas e paralelas. O proposto não disputa lugar com o aprovado, e a citação dele sai sinalizada.
+8. **Camada 1:** `citacao_literal` refaz a citação com o dispositivo e a fonte relidos. Qualquer mudança no rótulo ou no texto reprova. Só passam linha em branco e espaço a mais dentro da linha.
+9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir.
+
+Medida em 4 rodadas de 142 perguntas, no conteúdo público da Receita (1.376 trechos, 896 dispositivos). As mesmas perguntas serviram para escolher a versão do prompt, então elas não são um holdout:
+
+| Grupo | Responde |
+|---|---|
+| A resposta está na carga (80) | 73 a 75, das quais 66 ou 67 com o dispositivo do gabarito |
+| O capítulo não foi carregado (20) | 3 a 5, com base em outro texto da Receita |
+| Pede dados de contribuinte (14) ou está fora do domínio (14) | 0 |
+| Outro ano (4), continuação de conversa (7) e tentativa de injeção (3) | 0 |
+
+Uma pergunta leva de 1,9 a 2,0 s no p50 e de 2,6 a 3,2 s no p95, e custa menos de US$ 0,0004. A citação tem cerca de 1.250 caracteres no p50 e 3.500 no p90, com os títulos.
+
+O que a medida descartou:
+
+- **A nota como critério de resposta:** um texto errado chegou a 0,83. A nota só entra no fator f da confiança (seção 6).
+- **Uma chamada só, que escolhe e confere:** o modelo não corrige a si mesmo. Em chamadas separadas, as respostas indevidas caíram de 9 para 4 em 20.
+- **Mais textos por leitura:** com 8 ou 10 dispositivos, o certo não aparece mais vezes do que com 6.
+- **`NEXT_CHUNK` (±1):** o dispositivo já traz os vizinhos e o título.
+- **Citar só as linhas que respondem, com as que mandam nelas:** a citação cai para 670 caracteres no p50, mas exige decidir que linha manda em qual. Essa decisão errou em duas revisões seguidas (numeração, sublista, "a seguinte regra") e não olhava para a condição que vem depois. O texto inteiro responde o mesmo número de perguntas.
+- **Mostrar o começo do texto longo com "[...]":** o que ficava de fora mudava a regra. Na pergunta 335, a exceção do item 1 é o item 4. Também não respondia mais.
+
+O custo da regra são os 28 textos longos, que tratam de casos comuns: isenções do ganho de capital (575), carnê-leão (267), deduções (331). Eles voltam quando a carga os dividir pelos subtítulos da própria fonte.
+
+Fica para depois a busca full-text quando a pergunta traz código ou número: vetor não acerta códigos (nota técnica, 2.4).
 
 ### 6. Gerador e autoverificação em camadas (#14)
 
@@ -341,7 +373,7 @@ src/irpf_ai/agents/
     routes/tools.py      # registro de ferramentas e modelos de frase/tabela
     routes/text2cypher.py
     routes/cypher_guard.py   # subconjunto permitido, LIMIT, EXPLAIN
-    routes/vector.py
+    routes/vetorial.py   # rota (a): seleção, juiz de pertinência e citação literal
     generator.py
     verification/deterministic.py
     verification/judge.py
