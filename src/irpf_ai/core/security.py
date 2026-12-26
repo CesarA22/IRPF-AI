@@ -381,7 +381,8 @@ def _vizinho(texto: str, k: int, passo: int) -> int | None:
 
 
 def _estreito(visiveis: str) -> bool:
-    """O intervalo que a regra de sempre aceita: nada ou um só de ". espaço / -"."""
+    """O intervalo que a regra de sempre aceita: nada ou um só de ". espaço / -" (a sequência de
+    brancos já vem colapsada num espaço)."""
     return not visiveis or (len(visiveis) == 1 and (visiveis in "./-" or visiveis.isspace()))
 
 
@@ -402,19 +403,22 @@ def _cpf_flexivel_em(texto: str, inicio: int) -> tuple[int, str] | None:
     intervalos: list[tuple[int, str]] = []
     for grupo, tamanho in enumerate(_GRUPOS_DO_CPF):
         if grupo:
+            # A forma visível do intervalo já colapsada, a mesma da contagem: um espaço só por
+            # sequência de brancos (o invisível no meio não a interrompe), invisível nenhum.
             separadores, em_branco, visiveis = 0, False, []
             while k < n and _papel(texto[k]) != _ALGARISMO:
                 papel = _papel(texto[k])
                 if papel == _CORTA:
                     return None
                 if papel == _BRANCO:
-                    separadores += not em_branco
+                    if not em_branco:
+                        separadores += 1
+                        visiveis.append(" ")
                     em_branco = True
                 elif papel == _SEPARADOR:
                     separadores += 1
-                    em_branco = False
-                if papel != _INVISIVEL:
                     visiveis.append(texto[k])
+                    em_branco = False
                 if separadores > _SEPARADORES_ENTRE_GRUPOS:
                     return None
                 k += 1
@@ -439,15 +443,20 @@ def _trocas_flexiveis(
     algarismos decimais: `decimal(k)` diz se o algarismo em `k` veio de um caractere decimal do
     texto de entrada, e o sobrescrito, o subscrito ou o circulado não vem. Assim o CPF colado a
     um sobrescrito é reconhecido ("m²529.982.247-25", "52998224725¹", "m²" e o CPF todo em
-    sobrescrito), e 12 algarismos decimais seguidos continuam não sendo CPF."""
+    sobrescrito), e 12 algarismos decimais seguidos continuam não sendo CPF. Se a janela que
+    começa num algarismo não decimal e a seguinte são as duas CPF válido, fica a seguinte: a
+    unidade de área à esquerda ("m²") é preservada (decisão do Maestro no PR #288)."""
     trocas: list[tuple[int, int, str]] = []
     base = 0
     for i, parte in enumerate(_PROTEGIDO.split(normal)):
-        livre = 0  # o próximo CPF começa depois do último trocado
-        for algarismo in _ALGARISMO_ASCII.finditer(parte) if i % 2 == 0 else ():
-            k = algarismo.start()
-            if k < livre or (achado := _cpf_flexivel_em(parte, k)) is None:
-                continue
+        if i % 2:
+            base += len(parte)
+            continue
+
+        def candidato(k: int, parte: str = parte, base: int = base) -> tuple[int, str] | None:
+            achado = _cpf_flexivel_em(parte, k)
+            if achado is None:
+                return None
             fim, digitos = achado
             antes, depois = _vizinho(parte, k, -1), _vizinho(parte, fim - 1, 1)
             emenda = any(
@@ -457,35 +466,64 @@ def _trocas_flexiveis(
                 and decimal(base + d)
                 for v, d in ((antes, k), (depois, fim - 1))
             )
-            if not emenda and cpf_valido(digitos):
-                trocas.append((base + k, base + fim, f"<cpf:{pseudonimizar_cpf(digitos, chave)}>"))
-                livre = fim
+            return None if emenda or not cpf_valido(digitos) else achado
+
+        posicoes = [m.start() for m in _ALGARISMO_ASCII.finditer(parte)]
+        livre = 0  # o próximo CPF começa depois do último trocado
+        for indice, k in enumerate(posicoes):
+            if k < livre or (achado := candidato(k)) is None:
+                continue
+            seguinte = posicoes[indice + 1] if indice + 1 < len(posicoes) else None
+            if (
+                not decimal(base + k)
+                and seguinte is not None
+                and seguinte < achado[0]
+                and candidato(seguinte) is not None
+            ):
+                continue  # o algarismo não decimal fica com a unidade; o CPF é o seguinte
+            fim, digitos = achado
+            trocas.append((base + k, base + fim, f"<cpf:{pseudonimizar_cpf(digitos, chave)}>"))
+            livre = fim
         base += len(parte)
     return trocas
 
 
-def _reclassificar(classes: list[bool], trocas: list[tuple[int, int, str]]) -> list[bool]:
-    """As classes (algarismo decimal na entrada ou não) depois das trocas: o token não é."""
-    novas: list[bool] = []
+def _absorver_marcas(normal: str, trocas: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """A marca combinante logo depois do último algarismo entra na troca: solta depois do token,
+    a NFKC a compõe com o ">" ("≯") e o token perde o fecho (revisão do Lince no PR #288)."""
+    saida: list[tuple[int, int, str]] = []
+    for ini, fim, token in trocas:
+        while fim < len(normal) and unicodedata.category(normal[fim]).startswith("M"):
+            fim += 1
+        saida.append((ini, fim, token))
+    return saida
+
+
+def _reclassificar[T](valores: list[T], trocas: list[tuple[int, int, str]], novo: T) -> list[T]:
+    """Os valores por posição da cópia normalizada depois das trocas: o token leva `novo`."""
+    novos: list[T] = []
     pos = 0
     for ini, fim, token in trocas:
-        novas += classes[pos:ini]
-        novas += [False] * len(token)
+        novos += valores[pos:ini]
+        novos += [novo] * len(token)
         pos = fim
-    return novas + classes[pos:]
+    return novos + valores[pos:]
 
 
-def _passadas(texto: str, chave: SecretStr | None) -> tuple[str, str, bool]:
+def _passadas(texto: str, chave: SecretStr | None) -> tuple[str, str, bool, list[tuple[int, int]]]:
     """As passadas de sempre e a flexível, repetidas até nenhuma achar mais nada (a troca de um
     CPF pode soltar o vizinho para outra passada). Devolve (original trocado, cópia normalizada
-    trocada, se trocou algo além da primeira rodada das passadas de sempre)."""
+    trocada, se trocou algo além da primeira rodada das passadas de sempre, o trecho do texto de
+    entrada de cada CPF trocado, em ordem)."""
     normal, mapa = _ascii_com_mapa(texto)
     if not any(c.isdigit() for c in normal):
-        return texto, normal, False
+        return texto, normal, False, []
     original = texto
-    # A classe vem do texto de ENTRADA, uma vez: a unidade que uma troca reescreve no original
-    # ("½" cortada vira 1, barra de fração e 2) continua a não ser decimal.
+    # A classe e o trecho de entrada vêm do texto de ENTRADA, uma vez: a unidade que uma troca
+    # reescreve no original ("½" cortada vira 1, barra de fração e 2) continua a não ser decimal.
     classes = [unicodedata.decimal(texto[a], None) is not None for a, _ in mapa]
+    entrada: list[tuple[int, int] | None] = list(mapa)
+    trechos: list[tuple[int, int]] = []
     alem, rodada = False, 0
     while True:
         rodada += 1
@@ -497,35 +535,48 @@ def _passadas(texto: str, chave: SecretStr | None) -> tuple[str, str, bool]:
                 trocas = _trocas_de_cpf(normal, passada, chave)
             if not trocas:
                 continue
+            trocas = _absorver_marcas(normal, trocas)
             trocou = True
             alem = alem or passada is None or rodada > 1
+            for ini, fim, _ in trocas:
+                de, ate = entrada[ini], entrada[fim - 1]
+                if de is not None and ate is not None:
+                    trechos.append((de[0], ate[1]))
             original, mapa = _expandir_cortes(original, normal, mapa, trocas)
             original, normal, mapa = _trocar_nos_dois(original, normal, mapa, trocas)
-            classes = _reclassificar(classes, trocas)
+            classes = _reclassificar(classes, trocas, False)
+            entrada = _reclassificar(entrada, trocas, None)
         if not trocou:
-            return original, normal, alem
+            return original, normal, alem, sorted(trechos)
 
 
 def _sobra_cpf(texto: str, chave: SecretStr | None) -> bool:
     return bool(_candidatos_cpf(texto) or _trocas_flexiveis(texto, lambda _: True, chave))
 
 
-def _conversa(texto: str, chave: SecretStr | None) -> tuple[str, bool]:
-    """(a forma gravada, se trocou algo além do que `pseudonimizar_texto` troca).
+def _conversa(
+    texto: str, chave: SecretStr | None
+) -> tuple[str, bool, list[tuple[int, int]] | None]:
+    """(a forma gravada, se trocou algo além do que `pseudonimizar_texto` troca, o trecho do texto
+    de entrada de cada CPF trocado, ou None se a forma gravada saiu da rede de segurança).
 
     A detecção roda numa CÓPIA normalizada (NFKC e dígitos em ASCII) com mapa de posições para o
     original (`_passadas`), e a troca pelo token é feita no original e na cópia. Rede de
-    segurança: se a forma normalizada da cadeia inteira divergir da cópia e ainda tiver um CPF,
-    ou se sobrar um token cortado, a forma gravada passa a ser a normalizada, passada de novo
-    pelas mesmas passadas (perde formatação, nunca privacidade)."""
-    original, normal, alem = _passadas(texto, chave)
+    segurança: se a forma normalizada da cadeia inteira divergir da cópia e ainda tiver um CPF, ou
+    se sobrar um token cortado no original ou na forma normalizada (a do agente), a forma gravada
+    passa a ser a normalizada, passada de novo pelas mesmas passadas (perde formatação, nunca
+    privacidade)."""
+    original, normal, alem, trechos = _passadas(texto, chave)
     inteira = _ascii(original)
-    if _fragmentos_de_token(original) == _fragmentos_de_token(texto) and (
-        inteira == normal or not _sobra_cpf(inteira, chave)
+    fragmentos = _fragmentos_de_token(texto)
+    if (
+        _fragmentos_de_token(original) == fragmentos
+        and _fragmentos_de_token(inteira) == _fragmentos_de_token(_ascii(texto))
+        and (inteira == normal or not _sobra_cpf(inteira, chave))
     ):
-        return original, alem
-    segura, _, _ = _passadas(inteira, chave)
-    return segura, True
+        return original, alem, trechos
+    segura, _, _, _ = _passadas(normal, chave)
+    return segura, True, None
 
 
 def pseudonimizar_preservando(texto: str, chave: SecretStr | None = None) -> str:
@@ -538,13 +589,20 @@ def pseudonimizar_preservando(texto: str, chave: SecretStr | None = None) -> str
     return _conversa(texto, chave)[0]
 
 
+def trechos_de_cpf_da_conversa(texto: str) -> list[tuple[int, int]] | None:
+    """O trecho [início, fim) do texto de cada CPF que `pseudonimizar_preservando` troca, em ordem,
+    para a varredura do que já está gravado (#254). None se a troca não alinha com o texto (a
+    forma gravada saiu da rede de segurança). A chave não importa: só o lugar."""
+    return _conversa(texto, SecretStr("so-o-lugar-importa"))[2]
+
+
 def pseudonimizar_normalizando(texto: str, chave: SecretStr | None = None) -> str:
     """A forma normalizada do chat: a entrada do agente, a memória e o termo do título (#265).
 
     Byte a byte igual a `pseudonimizar_texto` sempre que as passadas novas não acham nada
     (decisão do Maestro na #254); se acham, é a forma normalizada da gravada, com esses CPFs
     também trocados, que antes iam em claro ao LLM e ao Redis."""
-    gravada, alem = _conversa(texto, chave)
+    gravada, alem, _ = _conversa(texto, chave)
     return _ascii(gravada) if alem else pseudonimizar_texto(texto, chave)
 
 

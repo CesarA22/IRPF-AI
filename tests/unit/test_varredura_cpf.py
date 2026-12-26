@@ -28,6 +28,18 @@ def test_contar(texto: str, estreita: int, total: int, posicoes: list[int]) -> N
     assert (achado.estreita, achado.total, achado.posicoes) == (estreita, total, posicoes)
 
 
+def test_posicoes_exatas_com_dois_cpfs_e_o_mesmo_separador() -> None:
+    """Revisão do Lince no PR #288: o espaço entre os dois CPFs também está dentro deles."""
+    p = "529 982 247 25"
+    texto = f"Dupla {p} {p} fim"
+
+    achado = contar(texto)
+
+    assert (achado.total, achado.posicoes) == (2, [6, 21])
+    for inicio in achado.posicoes or []:
+        assert texto[inicio : inicio + len(p)] == p  # conferida contra o texto original
+
+
 def test_caminho_do_json_nunca_traz_a_chave_com_algarismo() -> None:
     valor = {"answer": "ok", "52998224725": {"lista": ["a", "b"]}}
 

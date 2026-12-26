@@ -5,6 +5,7 @@ original. "1º", "nº", "§ 1º" e "m²" ficam; nenhum CPF que a forma normaliza
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -390,3 +391,62 @@ def test_corpus_idempotente_e_sem_cpf(texto: str) -> None:
     assert pseudonimizar_preservando(gravada, CHAVE) == gravada
     assert not contem_cpf(gravada)
     assert not contem_cpf(pseudonimizar_normalizando(texto, CHAVE))
+
+
+# ------------ revisão do Lince no PR #288 (decisão do Maestro sobre a unidade de área)
+
+_SOBRESCRITOS = dict(
+    zip("0123456789", "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079", strict=True)
+)
+
+
+@pytest.mark.parametrize(
+    "intervalo",
+    ["  ", "\r\n", "\t\t", "\u00a0\u00a0", " \u200b "],
+    ids=["dois_espacos", "crlf", "duas_tabulacoes", "dois_nbsp", "espaco_zwsp_espaco"],
+)
+@pytest.mark.parametrize("posicao", [3, 6], ids=["primeiro", "segundo"])
+def test_brancos_repetidos_contam_como_um_nos_dois_primeiros_intervalos(
+    intervalo: str, posicao: int
+) -> None:
+    """A forma visível do intervalo é colapsada como a contagem: os brancos seguidos são um
+    espaço da regra de sempre, e o último intervalo pode ter o separador incomum."""
+    d = "52998224725"
+    texto = d[:posicao] + intervalo + d[posicao:9] + "\u2014" + d[9:]
+
+    assert pseudonimizar_preservando(texto, CHAVE) == TOKEN
+    assert TOKEN in pseudonimizar_normalizando(texto, CHAVE)
+
+
+@pytest.mark.parametrize("unidade", ["m\u00b2", "\u33a1"], ids=["m2", "m2_numa_letra"])
+@pytest.mark.parametrize("todo_sobrescrito", [False, True], ids=["ultimo", "todos"])
+def test_unidade_de_area_fica_quando_o_cpf_seguinte_tambem_e_valido(
+    unidade: str, todo_sobrescrito: bool
+) -> None:
+    """Duas janelas com DV válido: a que começa no "2" da unidade e a do CPF. Fica a do CPF, e a
+    unidade é preservada (decisão do Maestro no PR #288)."""
+    n = _com_dv("100000004")
+    assert cpf_valido("2" + n[:-1])  # a outra janela também tem DV válido, de propósito
+    escrito = (
+        "".join(_SOBRESCRITOS[c] for c in n) if todo_sobrescrito else n[:-1] + _SOBRESCRITOS[n[-1]]
+    )
+    token = f"<cpf:{pseudonimizar_cpf(n, CHAVE)}>"
+
+    gravada = pseudonimizar_preservando(f"85 {unidade}{escrito} fim", CHAVE)
+
+    assert gravada == f"85 {unidade}{token} fim"
+    assert token in pseudonimizar_normalizando(f"85 {unidade}{escrito} fim", CHAVE)
+
+
+@pytest.mark.parametrize("marca", ["\u0338", "\u0301", "\u20e3"])
+def test_marca_depois_do_ultimo_algarismo_entra_na_troca(marca: str) -> None:
+    """Solta depois do token, a marca seria composta com o ">" pela NFKC ("≯"), e o agente, o
+    Redis, o titulador e a busca receberiam o token sem fecho."""
+    texto = "529982247\u201425" + marca + " fim"
+
+    gravada = pseudonimizar_preservando(texto, CHAVE)
+    agente = pseudonimizar_normalizando(texto, CHAVE)
+
+    assert gravada == f"{TOKEN} fim"
+    assert agente == f"{TOKEN} fim"
+    assert re.fullmatch(r"<cpf:[0-9a-f]{64}> fim", unicodedata.normalize("NFKC", gravada))

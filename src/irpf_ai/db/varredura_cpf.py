@@ -28,7 +28,11 @@ from redis.asyncio import Redis
 from sqlalchemy import Column, Table, select
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from irpf_ai.core.security import pseudonimizar_preservando, pseudonimizar_texto
+from irpf_ai.core.security import (
+    pseudonimizar_preservando,
+    pseudonimizar_texto,
+    trechos_de_cpf_da_conversa,
+)
 from irpf_ai.db.models import chat_audit, chat_feedback, compartilhamentos, conversas, mensagens
 
 _CHAVE = SecretStr("varredura-so-conta-e-nunca-grava-nada")
@@ -51,23 +55,16 @@ def _tokens(texto: str) -> int:
 
 
 def contar(texto: str) -> Achado:
-    """Quantos CPFs `pseudonimizar_preservando` trocaria no texto gravado, e onde, sem guardar o
-    CPF: o token novo é alinhado com o trecho do original que ele cobre."""
+    """Quantos CPFs `pseudonimizar_preservando` trocaria no texto gravado, e onde começam, sem
+    guardar o CPF. As posições vêm das próprias trocas, levadas ao texto (revisão do Lince no PR
+    #288): exatas mesmo com dois CPFs e o mesmo separador dentro e entre eles."""
     antes = _tokens(texto)
     estreita = _tokens(pseudonimizar_texto(texto, _CHAVE)) - antes
-    gravada = pseudonimizar_preservando(texto, _CHAVE)
-    total = _tokens(gravada) - antes
+    total = _tokens(pseudonimizar_preservando(texto, _CHAVE)) - antes
     if total <= 0:
         return Achado(estreita, 0, [])
-    velhos = set(_TOKEN.findall(texto))
-    partes = _TOKEN.split(gravada)
-    molde = "".join(
-        re.escape(p) if i % 2 == 0 or p in velhos else "(.+?)" for i, p in enumerate(partes)
-    )
-    casado = re.fullmatch(molde, texto, re.DOTALL)
-    if casado is None or casado.lastindex is None:
-        return Achado(estreita, total, None)
-    return Achado(estreita, total, [casado.start(g) for g in range(1, casado.lastindex + 1)])
+    trechos = trechos_de_cpf_da_conversa(texto)
+    return Achado(estreita, total, [a for a, _ in trechos] if trechos is not None else None)
 
 
 def textos(valor: Any, caminho: str) -> Iterator[tuple[str, str]]:
