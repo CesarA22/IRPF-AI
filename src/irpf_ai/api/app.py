@@ -44,7 +44,7 @@ from irpf_ai.cache.client import create_redis
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
-from irpf_ai.core.security import pseudonimizar_texto
+from irpf_ai.core.security import pseudonimizar_preservando, pseudonimizar_texto
 from irpf_ai.db.audit import PostgresChatAudit
 from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
@@ -94,12 +94,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.redis, max_turns=settings.chat_memory_turns, ttl_s=settings.chat_memory_ttl_s
     )
     chave = settings.pseudonimo_key
+    # A conversa e a auditoria gravam o texto como veio, só com o CPF trocado: "1º", "nº" e
+    # "§ 1º" relidos iguais aos da resposta ao vivo (#253).
     audit = app.state.chat_audit or PostgresChatAudit(
-        app.state.db, sanitize=lambda texto: pseudonimizar_texto(texto, chave)
+        app.state.db, sanitize=lambda texto: pseudonimizar_preservando(texto, chave)
     )
     conversas = app.state.chat_conversas or PostgresConversas(
         app.state.db,
-        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        sanitize=lambda texto: pseudonimizar_preservando(texto, chave),
         # Um turno pendente além do teto total (servidor caiu no meio) pode ser retomado.
         pendente_vence_s=settings.chat_timeout_s + 5,
     )
