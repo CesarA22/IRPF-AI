@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse, type JsonBodyType } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
 import { chaves } from "@/lib/api/conversas";
+import { reler } from "@/lib/chat/cache";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -197,36 +198,77 @@ describe("ListaConversas", () => {
     expect(screen.queryByRole("button", { name: "Mostrar mais antigas" })).not.toBeInTheDocument();
   });
 
-  it("as mais antigas que falham deixam na tela as que já estavam; cada tentativa é dita uma vez, e dá para repetir", async () => {
+  describe("as mais antigas que não vêm", () => {
     const FALHOU = "Não foi possível carregar as mais antigas.";
     const todas = conversasDeExemplo(AGORA);
-    let falhar = true;
-    servidor.use(
-      http.get("*/v1/conversas", ({ request }) => {
-        if (!new URL(request.url).searchParams.has("cursor"))
-          return HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: "2" });
-        return falhar
-          ? HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 })
-          : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: null });
-      }),
-    );
-    renderizar(<Lista />);
-    const maisAntigas = await screen.findByRole("button", { name: "Mostrar mais antigas" });
-    const ouvidos = ouvirAnuncios();
-    await userEvent.click(maisAntigas);
-    expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
-    expect(maisAntigas).toHaveAccessibleDescription(FALHOU);
-    expect(screen.getAllByRole("link")).toHaveLength(2);
-    await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
-    // O texto continua na tela enquanto a nova tentativa corre: parado, ele não diz que ela também falhou.
-    await userEvent.click(maisAntigas);
-    await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const erro = () => HttpResponse.json({ error: { code: "erro_interno", message: "x" } }, { status: 500 });
+    const maisAntigas = () => screen.findByRole("button", { name: "Mostrar mais antigas" });
 
-    falhar = false;
-    await userEvent.click(maisAntigas);
-    await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
-    expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
-    expect(ouvidos).toHaveLength(2);
+    /** A primeira página sempre vem. `segunda` responde pela página do cursor. Devolve quantas leituras houve. */
+    function servir(segunda: () => HttpResponse<JsonBodyType> | Promise<HttpResponse<JsonBodyType>>) {
+      const leituras = { primeira: 0 };
+      servidor.use(
+        http.get("*/v1/conversas", ({ request }) => {
+          if (new URL(request.url).searchParams.has("cursor")) return segunda();
+          leituras.primeira += 1;
+          return HttpResponse.json({ itens: todas.slice(0, 2), proximo_cursor: "2" });
+        }),
+      );
+      return leituras;
+    }
+
+    it("deixam na tela as que já estavam; cada tentativa é dita uma vez, e dá para repetir", async () => {
+      let falhar = true;
+      servir(() => (falhar ? erro() : HttpResponse.json({ itens: todas.slice(2, 4), proximo_cursor: "4" })));
+      renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
+      expect(botao).toHaveAccessibleDescription(FALHOU);
+      expect(screen.getAllByRole("link")).toHaveLength(2);
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU]));
+      // O texto continua na tela enquanto a nova tentativa corre: parado, ele não diz que ela também falhou.
+      await userEvent.click(botao);
+      await waitFor(() => expect(ouvidos).toEqual([FALHOU, FALHOU]));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      falhar = false;
+      await userEvent.click(botao);
+      await screen.findByRole("link", { name: "Ranking de complexidade dos dossiês" });
+      expect(screen.queryByText(FALHOU, NA_TELA)).not.toBeInTheDocument();
+      expect(botao).toBeEnabled();
+      expect(botao).not.toHaveAccessibleDescription();
+      expect(ouvidos).toHaveLength(2);
+    });
+
+    it("com a lista relida logo depois, a falha ainda é dita uma vez e continua na tela", async () => {
+      const resposta = Promise.withResolvers<void>();
+      const leituras = servir(() => resposta.promise.then(erro));
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      // O que um nome novo pede quando a API responde a ele. A lista espera a página em curso para ser relida.
+      reler(queryClient, null);
+      resposta.resolve();
+      await waitFor(() => expect(leituras.primeira).toBe(2));
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(ouvidos).toEqual([FALHOU]);
+      expect(await maisAntigas()).toHaveAccessibleDescription(FALHOU);
+    });
+
+    it("porque a sessão terminou no meio, não são uma falha", async () => {
+      servir(() => new Promise(() => {}));
+      const { queryClient } = renderizar(<Lista />);
+      const botao = await maisAntigas();
+      const ouvidos = ouvirAnuncios();
+      await userEvent.click(botao);
+      await act(async () => {
+        queryClient.clear();
+        await delay(20);
+      });
+      expect(ouvidos).toEqual([]);
+    });
   });
 });
