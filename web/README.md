@@ -189,6 +189,10 @@ e2e/                   Playwright: fluxos e capturas
     dois tokens aparecem como `[CPF]` (`textoLegivel`), e por isso nada muda quando a versão da API
     chega. A troca é só para mostrar: o cache guarda o texto como veio.
 
+    O nome da conversa tem uma barreira a mais (`tituloLegivel`): a API o guarda sem CPF, e, se um chegar em
+    claro, ele também aparece como `[CPF]`, na lista, no cabeçalho, na confirmação, no aviso e no que o
+    leitor de tela ouve. Só o CPF muda: "1º" e "m²" ficam como vieram.
+
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
     mais, pedido inválido). O `turno_divergente` pede um `turno_id` novo; o `turno_em_andamento`
@@ -315,8 +319,13 @@ e2e/                   Playwright: fluxos e capturas
       Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
     - **Cada conversa que sai tem o seu aviso**, com o nome dela. O que acontece com uma não mexe no aviso
-      das outras, nem em quem está nele. O mais novo entra em cima, para os que já estavam não mudarem de
-      lugar debaixo do ponteiro. Pelo mesmo motivo, com a pessoa em um deles nenhum some.
+      das outras, nem em quem está nele. Com a pessoa em um deles, nenhum some.
+    - **Nenhum aviso muda de lugar enquanto está na tela** (`lugaresDe`, em `aviso-de-saida.tsx`). Se os de
+      cima descessem quando um de baixo sai, o clique de quem ia desfazer uma conversa cairia em outra. O
+      lugar de quem sai fica vazio, e quem entra depois o ocupa; com a pessoa ali, quem entra vai para
+      cima. A altura do aviso também é a mesma em todas as fases dele.
+    - **Os avisos juntos ocupam no máximo metade do espaço que dividem com a lista**, e daí em diante rolam,
+      até o que acabou de entrar. Na tela mais baixa cabe sempre um inteiro.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a

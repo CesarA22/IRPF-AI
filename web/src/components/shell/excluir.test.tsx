@@ -24,6 +24,7 @@ import {
   tela,
   usuario,
 } from "@/test/barra";
+import { COM_CPF, NOME_LEGIVEL, RASTRO_DO_CPF } from "@/test/cpf-no-nome";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, handlers, servidor } from "@/test/servidor";
 
@@ -64,6 +65,20 @@ async function excluir(nome = NOME) {
   await pedirParaExcluir(nome);
   await usuario.click(excluirNoDialogo());
   await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+}
+/** Exclui sem o mouse, que continua onde estava. */
+async function excluirPeloTeclado(nome: string) {
+  const link = await linkDe(nome);
+  act(() => link.focus());
+  await usuario.tab();
+  await usuario.keyboard("{Enter}");
+  await usuario.keyboard("{End}");
+  await waitFor(() => expect(screen.getByRole("menuitem", { name: "Excluir" })).toHaveFocus());
+  await usuario.keyboard("{Enter}");
+  await waitFor(() => expect(within(dialogo()).getByRole("button", { name: "Voltar" })).toHaveFocus());
+  await usuario.tab();
+  await usuario.keyboard("{Enter}");
+  await waitFor(() => expect(aviso(nome)).toHaveFocus());
 }
 
 describe("excluir a conversa", () => {
@@ -204,22 +219,27 @@ describe("excluir a conversa", () => {
     expect(dialogo()).toHaveAccessibleDescription(/sai da lista, e o link público dela deixa de abrir\. Dá/);
   });
 
-  it("o pseudônimo de um CPF no nome não aparece na pergunta, no aviso nem no que se ouve", async () => {
-    const itens = [{ ...conversasDeExemplo(AGORA)[0]!, titulo: `Dossiê <cpf:${"ab12".repeat(16)}>` }];
-    servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
-    renderizar(tela());
-    await pedirParaExcluir("Dossiê [CPF]");
-    expect(dialogo()).toHaveAccessibleDescription(/“Dossiê \[CPF\]” sai/);
-    expect(document.body.innerHTML).not.toMatch(/cpf:|ab12/);
-    const ouvidos = ouvirAnuncios();
-    await usuario.click(excluirNoDialogo());
-    expect(await screen.findByRole("group")).toHaveAccessibleName(de("Dossiê [CPF]", "Conversa excluída."));
-    expect(document.body.innerHTML).not.toMatch(/cpf:|ab12/);
-    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
-    await waitFor(() =>
-      expect(ouvidos).toEqual([DA_PARA_DESFAZER, RESTAURADA].map((texto) => de("Dossiê [CPF]", texto))),
-    );
-  });
+  it.each(COM_CPF)(
+    "o CPF %s no nome não aparece na pergunta, no aviso nem no que se ouve",
+    async (_, titulo) => {
+      const itens = [{ ...conversasDeExemplo(AGORA)[0]!, titulo }];
+      servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
+      renderizar(tela());
+      await pedirParaExcluir(NOME_LEGIVEL);
+      expect(dialogo()).toHaveAccessibleDescription(
+        `“${NOME_LEGIVEL}” sai da lista. Dá para desfazer logo em seguida; depois, não.`,
+      );
+      expect(document.body.innerHTML).not.toMatch(RASTRO_DO_CPF);
+      const ouvidos = ouvirAnuncios();
+      await usuario.click(excluirNoDialogo());
+      expect(await screen.findByRole("group")).toHaveAccessibleName(de(NOME_LEGIVEL, "Conversa excluída."));
+      expect(document.body.innerHTML).not.toMatch(RASTRO_DO_CPF);
+      await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+      await waitFor(() =>
+        expect(ouvidos).toEqual([DA_PARA_DESFAZER, RESTAURADA].map((texto) => de(NOME_LEGIVEL, texto))),
+      );
+    },
+  );
 
   it("a lista só muda com a resposta, e até lá não dá para repetir nem fechar", async () => {
     const pedidos = anotarPedidos();
@@ -450,7 +470,7 @@ describe("o aviso com o desfazer", () => {
       "o navegador já tirou o foco dele",
       // O jsdom não tem `checkVisibility`.
       () => {
-        Object.assign(aviso().parentElement!, { checkVisibility: () => false });
+        Object.assign(lista().nextElementSibling!, { checkVisibility: () => false });
         aviso().blur();
       },
     ],
@@ -593,7 +613,7 @@ describe("o aviso com o desfazer", () => {
   });
 
   describe("sem saber se ela voltou", () => {
-    const EM_DUVIDA = de(NOME, "Não foi possível confirmar que ela voltou.");
+    const EM_DUVIDA = de(NOME, "Não foi possível confirmar a volta.");
     const semResposta = () => erro(503, "api_indisponivel");
     const naoAchou = () => erro(404, "conversa_nao_encontrada");
     const existe = () => HttpResponse.json(conversaDeExemplo(ID_DEMO, AGORA));
@@ -728,6 +748,74 @@ describe("o aviso com o desfazer", () => {
       semAviso();
     });
 
+    describe("cada aviso fica no mesmo lugar enquanto está na tela", () => {
+      const TERCEIRA = "Pendências do dossiê CT-001";
+      const QUARTA = "Documentos exigidos para imóvel";
+      const idDa = (nome: string) => conversasDeExemplo(AGORA).find(({ titulo }) => titulo === nome)!.id;
+      const pilha = () => [...lista().nextElementSibling!.children];
+      /** De cima para baixo, o nome no aviso de cada lugar. `null`: o lugar está vazio. */
+      const lugares = () =>
+        pilha().map((lugar) => {
+          const aqui = lugar.querySelector<HTMLElement>("[data-aviso]")?.dataset.aviso;
+          return [NOME, VIZINHA, TERCEIRA, QUARTA].find((nome) => idDa(nome) === aqui) ?? null;
+        });
+
+      it("o de quem sai fica vazio, sem ação, e com a pessoa ali quem entra vai para cima", async () => {
+        await excluirAsDuas();
+        await usuario.click(desfazer(NOME));
+        await linkDe(NOME);
+        expect(lugares()).toEqual([VIZINHA, null]);
+        expect(pilha()[1]!.querySelector("[inert]")).toContainElement(pilha()[1]!.querySelector("button"));
+        expect(screen.getAllByRole("button", { name: "Desfazer" })).toHaveLength(1);
+        await excluirPeloTeclado(TERCEIRA);
+        expect(lugares()).toEqual([TERCEIRA, VIZINHA, null]);
+      });
+
+      it("sem a pessoa ali, quem entra ocupa o vazio mais baixo; sem vazio, vai para cima", async () => {
+        await excluirAsDuas();
+        await excluir(TERCEIRA);
+        for (const nome of [NOME, VIZINHA]) {
+          await usuario.click(desfazer(nome));
+          await linkDe(nome);
+        }
+        expect(lugares()).toEqual([TERCEIRA, null, null]);
+        await excluir(VIZINHA);
+        expect(lugares()).toEqual([TERCEIRA, null, VIZINHA]);
+        await excluir(NOME);
+        expect(lugares()).toEqual([TERCEIRA, NOME, VIZINHA]);
+        await excluir(QUARTA);
+        expect(lugares()).toEqual([QUARTA, TERCEIRA, NOME, VIZINHA]);
+      });
+
+      it("os vazios acabam juntos, quando não há mais aviso nem a pessoa ali", async () => {
+        await excluirAsDuas();
+        for (const nome of [VIZINHA, NOME]) {
+          await usuario.click(desfazer(nome));
+          expect(await linkDe(nome)).toHaveFocus();
+        }
+        semAviso();
+        expect(lugares()).toEqual([null, null]);
+        await usuario.hover(opcoesDe(VIZINHA));
+        await waitFor(() => expect(lugares()).toEqual([]));
+      });
+
+      it("a que voltou e saiu de novo tem outro aviso, e o lugar vazio dela não o fecha", async () => {
+        await excluirAsDuas();
+        await usuario.click(desfazer(NOME));
+        await linkDe(NOME);
+        await passar(25_000);
+        await excluirPeloTeclado(NOME);
+        expect(lugares()).toEqual([NOME, VIZINHA, null]);
+        await usuario.hover(opcoesDe(TERCEIRA));
+        act(() => opcoesDe(TERCEIRA).focus());
+        // O prazo da primeira vez vence aqui.
+        await passar(4_700);
+        expect(lugares()[0]).toBe(NOME);
+        await passar(1_000);
+        semAviso();
+      });
+    });
+
     it("Esc fecha só aquele em que a pessoa está", async () => {
       await excluirAsDuas();
       act(() => desfazer(VIZINHA).focus());
@@ -782,7 +870,7 @@ describe("o aviso com o desfazer", () => {
           "pode ter voltado",
           503,
           "api_indisponivel",
-          "Não foi possível confirmar que ela voltou.",
+          "Não foi possível confirmar a volta.",
           "Tentar de novo",
         ],
       ])("ela %s: o aviso dela diz, com o nome", async (...caso) => {

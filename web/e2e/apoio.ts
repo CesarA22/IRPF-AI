@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { AGORA } from "../playwright.config.ts";
 
@@ -57,6 +57,37 @@ export async function emCameraLenta(page: Page) {
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
   return () => cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+}
+
+/**
+ * Os avisos com o desfazer não somem sozinhos nesta página: a espera de 5 s deles não termina. É para os
+ * testes de lugar e de alcance, que não dependem dela. Tem de vir antes de `entrar`.
+ */
+export async function semPrazoNosAvisos(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const esperar = globalThis.setTimeout;
+    const semOsCinco = (fazer: TimerHandler, ms?: number, ...partes: unknown[]) =>
+      ms === 5_000 ? 0 : esperar(fazer, ms, ...partes);
+    globalThis.setTimeout = semOsCinco as typeof setTimeout;
+  });
+}
+
+/**
+ * Os lugares por onde o elemento passa, um por quadro, daqui até a função devolvida ser chamada. Um só, se
+ * ele não se mexe nem no meio de uma animação.
+ */
+export async function porOndePassa(alvo: Locator): Promise<() => Promise<string[]>> {
+  const vistos = await alvo.evaluateHandle((no) => {
+    const lugares = new Set<string>();
+    const olhar = () => {
+      const { x, y, width, height } = no.getBoundingClientRect();
+      lugares.add(`x ${x}, y ${y}, ${width} × ${height}`);
+      requestAnimationFrame(olhar);
+    };
+    olhar();
+    return lugares;
+  });
+  return () => vistos.evaluate((lugares) => [...lugares]);
 }
 
 /**

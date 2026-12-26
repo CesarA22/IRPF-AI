@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ID_DEMO, conversasDeExemplo } from "../../../mocks/dados.ts";
 import { chaves } from "@/lib/api/conversas";
 import { reler, subirNaLista } from "@/lib/chat/cache";
+import { COM_CPF, NOME_LEGIVEL, RASTRO_DO_CPF } from "@/test/cpf-no-nome";
 import { Lista } from "@/test/lista";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -118,24 +119,22 @@ describe("ListaConversas", () => {
     });
   });
 
-  describe("título com o pseudônimo de um CPF", () => {
-    const comToken = () => {
+  describe.each(COM_CPF)("nome com um CPF %s", (_, titulo) => {
+    beforeEach(() => {
       const [primeira] = conversasDeExemplo(AGORA);
-      const titulo = `Pendências do CPF <cpf:${"ab12".repeat(16)}>`;
       const itens = [{ ...primeira!, titulo, titulo_origem: "manual" }];
       servidor.use(http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: null })));
-    };
-
-    it("mostra [CPF], e é isso que o filtro encontra", async () => {
-      comToken();
-      const { container } = renderizar(<Lista filtro="[cpf]" />);
-      expect(await screen.findByRole("link", { name: "Pendências do CPF [CPF]" })).toBeInTheDocument();
-      expect(container.innerHTML).not.toMatch(/cpf:|ab12/i);
     });
 
-    it("o filtro não olha dentro do pseudônimo", async () => {
-      comToken();
-      renderizar(<Lista filtro="ab12" />);
+    it("mostra [CPF], e é isso que o filtro encontra", async () => {
+      renderizar(<Lista filtro="[cpf]" />);
+      expect(await screen.findByRole("link", { name: NOME_LEGIVEL })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Opções de ${NOME_LEGIVEL}` })).toBeInTheDocument();
+      expect(document.body.innerHTML).not.toMatch(RASTRO_DO_CPF);
+    });
+
+    it.each(["ab12", "529"])("o filtro não olha dentro dele: %s", async (filtro) => {
+      renderizar(<Lista filtro={filtro} />);
       expect(await screen.findByText("Nenhuma conversa com esse título.")).toBeInTheDocument();
     });
   });

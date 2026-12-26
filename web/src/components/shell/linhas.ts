@@ -21,6 +21,12 @@ export function focarNaLista(conversaId: string | null, controle: "a" | "button"
   (linha?.querySelector<HTMLElement>(controle) ?? lista).focus();
 }
 
+/** O que entra na lista cresce do zero, e o navegador só rolou até onde estava quem recebeu o foco ali. */
+export function mostrarOFoco(quemCresceu: HTMLElement | null): void {
+  const ativo = document.activeElement;
+  if (quemCresceu?.contains(ativo)) ativo?.scrollIntoView({ block: "nearest" });
+}
+
 /** Cada largura tem o seu botão, e o da outra não recebe o foco. */
 function focarEmQuemAbreALista(): void {
   for (const botao of document.querySelectorAll<HTMLElement>("[data-abre-a-lista]")) {

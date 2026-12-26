@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { focarNaLista } from "./linhas";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { focarNaLista, mostrarOFoco } from "./linhas";
 
 const ID = "a".repeat(32);
 
@@ -41,4 +41,19 @@ describe("focarNaLista", () => {
       expect(desta).toHaveFocus();
     }
   });
+});
+
+it("mostrarOFoco só rola a lista quando quem tem o foco está no que cresceu", () => {
+  const rolar = vi.spyOn(Element.prototype, "scrollIntoView");
+  onTestFinished(() => rolar.mockRestore());
+  const { aVista } = duasListas({ escondida: 0 });
+  const [linha, link] = [aVista.querySelector<HTMLElement>("[data-conversa]")!, aVista.querySelector("a")!];
+  aVista.focus();
+  mostrarOFoco(linha);
+  mostrarOFoco(null);
+  expect(rolar).not.toHaveBeenCalled();
+  link.focus();
+  mostrarOFoco(linha);
+  expect(rolar).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+  expect(rolar.mock.contexts).toEqual([link]);
 });

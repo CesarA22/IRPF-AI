@@ -3,7 +3,7 @@
 import { useId, useRef, type KeyboardEvent, type Ref } from "react";
 import { Botao } from "@/components/ui/botao";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { excessoDoNome, MAXIMO_DO_NOME, type Edicao } from "@/lib/chat/edicoes";
 import { useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
@@ -40,7 +40,7 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
 
   async function gravar() {
     if (passou !== null) return anunciar(LONGO);
-    const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
+    const desfecho = await edicoes.gravar(conversa.id, tituloLegivel(conversa.titulo));
     if (desfecho === "confirmada") anunciar("Conversa renomeada.");
     else if (desfecho === "falhou") anunciar(FALHOU);
   }

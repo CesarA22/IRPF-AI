@@ -73,20 +73,56 @@ function cpfValido(digitos: string): boolean {
   return digitos.slice(9) === primeiro + digitoVerificador(digitos.slice(0, 9) + primeiro);
 }
 
+/** Os CPFs válidos de um texto já em ASCII, fora dos trechos protegidos: de onde até onde, e os onze dígitos. */
+function cpfsDe(normal: string): { de: number; ate: number; digitos: string }[] {
+  let inicio = 0;
+  return normal.split(PROTEGIDO).flatMap((parte, n) => {
+    const daqui = inicio;
+    inicio += parte.length;
+    if (n % 2 === 1) return [];
+    return [...parte.matchAll(CPF)]
+      .map(({ 0: achado, index }) => {
+        const de = daqui + index;
+        return { de, ate: de + achado.length, digitos: achado.replace(/[^0-9]/g, "") };
+      })
+      .filter(({ digitos }) => cpfValido(digitos));
+  });
+}
+
 /**
  * O texto como a API o guarda, com cada CPF válido trocado pelo que `substituto` devolver para
  * os onze dígitos dele. O resto do texto sai como a API o deixa (`emAscii`).
  */
 export function trocarCpfs(texto: string, substituto: (digitos: string) => string): string {
   const normal = emAscii(texto);
-  if (!/[0-9]/.test(normal)) return normal;
-  const trocar = (achado: string) => {
-    const digitos = achado.replace(/[^0-9]/g, "");
-    return cpfValido(digitos) ? substituto(digitos) : achado;
-  };
-  return normal
-    .split(PROTEGIDO)
-    .map((parte, n) => (n % 2 === 1 ? parte : parte.replace(CPF, trocar)))
+  let saida = "";
+  let lido = 0;
+  for (const { de, ate, digitos } of cpfsDe(normal)) {
+    saida += normal.slice(lido, de) + substituto(digitos);
+    lido = ate;
+  }
+  return saida + normal.slice(lido);
+}
+
+/**
+ * Como `trocarCpfs`, mas o resto do texto sai como veio: "1º" e "m²" não viram "1o" e "m2". A busca é a
+ * mesma, na forma normalizada. Só o caractere que um CPF divide com o texto sai normalizado, no que não é
+ * dele: "½" pode dar a um CPF o último algarismo, e ficam a barra e o 2.
+ */
+export function trocarSoOsCpfs(texto: string, substituto: (digitos: string) => string): string {
+  const caracteres = [...texto];
+  const lidos = caracteres.map(emAscii);
+  /** O que entra no lugar de cada posição de um CPF: tudo na primeira, e nada nas outras. */
+  const trocas = new Map<number, string>();
+  for (const { de, ate, digitos } of cpfsDe(lidos.join("")))
+    for (let i = de; i < ate; i += 1) trocas.set(i, i === de ? substituto(digitos) : "");
+  let i = 0;
+  return caracteres
+    .map((caractere, n) => {
+      const partes = lidos[n]!.split("").map((parte) => ({ parte, troca: trocas.get(i++) }));
+      const intacto = partes.every(({ troca }) => troca === undefined);
+      return intacto ? caractere : partes.map(({ parte, troca }) => troca ?? parte).join("");
+    })
     .join("");
 }
 
@@ -109,4 +145,12 @@ const TOKEN = /<cpf:(?:oculto|[0-9a-f]+)>/gi;
  */
 export function textoLegivel(texto: string): string {
   return texto.replace(TOKEN, CPF_NA_TELA);
+}
+
+/**
+ * O nome de uma conversa para a pessoa ler. A API o guarda sem CPF; se um chegar em claro, ele também vira
+ * `[CPF]`. O nome que a API deu continua como está no cache e nos pedidos.
+ */
+export function tituloLegivel(titulo: string): string {
+  return trocarSoOsCpfs(textoLegivel(titulo), () => CPF_NA_TELA);
 }

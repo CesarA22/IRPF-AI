@@ -7,17 +7,22 @@ import {
   criarLink,
   emCameraLenta,
   entrar,
+  porOndePassa,
   quemDiz,
   segurarRespostas,
+  semPrazoNosAvisos,
   violacoes,
 } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
 const OUTRA = "Cálculo do imposto devido";
+const TERCEIRA = "Pendências do dossiê CT-001";
+const QUARTA = "Documentos exigidos para imóvel";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas" });
 const linkDe = (page: Page, nome = NOME) => lista(page).getByRole("link", { name: nome });
 const dialogo = (page: Page) => page.getByRole("alertdialog", { name: "Excluir a conversa?" });
 const aviso = (page: Page, nome = NOME) => page.getByRole("group", { name: `Conversa excluída. ${nome}` });
+const desfazerDa = (page: Page, nome: string) => aviso(page, nome).getByRole("button", { name: "Desfazer" });
 const titulo = (page: Page) => page.getByRole("heading", { level: 1 });
 
 const confirmar = (page: Page) => dialogo(page).getByRole("button", { name: "Excluir conversa" });
@@ -36,6 +41,34 @@ async function excluir(page: Page, nome = NOME) {
   await pedirParaExcluir(page, nome);
   await confirmar(page).click();
   await expect(dialogo(page)).toBeHidden();
+}
+/** Exclui sem o ponteiro, que continua onde estava. */
+async function excluirPeloTeclado(page: Page, nome: string) {
+  await linkDe(page, nome).focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Excluir" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(voltar(page)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(aviso(page, nome)).toBeFocused();
+}
+/**
+ * A API responde assim ao desfazer desta conversa, mas só quando o teste chamar a função devolvida. Depois
+ * de excluir: o endereço da exclusão é o mesmo da leitura.
+ */
+async function segurarODesfazer(page: Page, status: number, daConversa = DA_CONVERSA) {
+  const solto = Promise.withResolvers<void>();
+  await page.route(`${daConversa}/restaurar`, async (rota) => {
+    const resposta = status === 200 ? { response: await rota.fetch() } : { status, json: {} };
+    await solto.promise;
+    await rota.fulfill(resposta);
+  });
+  if (status !== 200) await page.route(daConversa, (rota) => rota.fulfill({ status, json: {} }));
+  return solto.resolve;
 }
 /** Quanto o próximo aviso fica na página, medido nela: a máquina lenta atrasa o teste, e não esta conta. */
 const tempoDoAviso = (page: Page) =>
@@ -221,17 +254,7 @@ test.describe("excluir a conversa", () => {
     expect(await daPrimeira.getByText(NOME).evaluate(inteiro)).toBe(true);
     // O segundo entra logo acima, onde o ponteiro já está quando a confirmação sai da página.
     await page.mouse.move(antes.x + 20, antes.y - 20);
-    await linkDe(page, OUTRA).focus();
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("menuitem", { name: "Renomear" })).toBeFocused();
-    await page.keyboard.press("End");
-    await expect(page.getByRole("menuitem", { name: "Excluir" })).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(voltar(page)).toBeFocused();
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter");
-    await expect(aviso(page, OUTRA)).toBeFocused();
+    await excluirPeloTeclado(page, OUTRA);
     expect(await daPrimeira.boundingBox()).toEqual(antes);
     await titulo(page).evaluate((elemento) => {
       elemento.tabIndex = -1;
@@ -243,6 +266,105 @@ test.describe("excluir a conversa", () => {
     await page.mouse.move(antes.x + 600, antes.y - 300);
     await expect(aviso(page, OUTRA)).toHaveCount(0, { timeout: 7_000 });
     await expect(daPrimeira).toHaveCount(0);
+  });
+
+  test("a pilha de avisos não rola enquanto um deles entra", async ({ page }) => {
+    await entrar(page);
+    const vistas = await lista(page).evaluateHandle((no) => {
+      const pilha = no.nextElementSibling!;
+      const sobras = new Set<number>();
+      const olhar = () => {
+        sobras.add(pilha.scrollHeight - pilha.clientHeight);
+        requestAnimationFrame(olhar);
+      };
+      olhar();
+      return sobras;
+    });
+    await excluir(page);
+    await expect(aviso(page)).toBeVisible();
+    expect(await vistas.evaluate((sobras) => [...sobras])).toEqual([0]);
+  });
+
+  test.describe("com o ponteiro parado em um aviso, nenhum sai do lugar, e o clique é do que estava ali", () => {
+    test.use({ viewport: { width: 1366, height: 800 } });
+    // O nome da primeira cabe em uma linha ao lado de "Desfazer", e em duas ao lado de "Tentar de novo".
+    const PRIMEIRA = OUTRA;
+    const SEGUNDA = NOME;
+    /** Exclui a primeira, pede para desfazer e exclui as outras, com o ponteiro parado no Desfazer da segunda. */
+    async function pararNaSegunda(page: Page, status: number, outras: string[]) {
+      await entrar(page);
+      const caminhoDa = async (nome: string) => `/api/v1${await linkDe(page, nome).getAttribute("href")}`;
+      const [daPrimeira, daSegunda] = [await caminhoDa(PRIMEIRA), await caminhoDa(SEGUNDA)];
+      await excluir(page, PRIMEIRA);
+      const soltar = await segurarODesfazer(page, status, `**${daPrimeira}`);
+      // O ponteiro nos avisos segura todos eles.
+      await desfazerDa(page, PRIMEIRA).click();
+      for (const nome of outras) await excluirPeloTeclado(page, nome);
+      const desfazer = desfazerDa(page, SEGUNDA);
+      await desfazer.hover();
+      const { x, y, width, height } = (await desfazer.boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height / 2 + 8);
+      const lugares = await porOndePassa(desfazer);
+      /** Clica sem mover o ponteiro. O clique de um localizador o levaria até o botão, onde ele estivesse. */
+      const clicarOndeEstou = async () => {
+        expect(await lugares()).toHaveLength(1);
+        const pedido = page.waitForRequest((pedido) => pedido.method() === "POST");
+        await page.mouse.down();
+        await page.mouse.up();
+        expect(new URL((await pedido).url()).pathname).toBe(`${daSegunda}/restaurar`);
+        await expect(linkDe(page, SEGUNDA)).toBeFocused();
+      };
+      return { soltar, clicarOndeEstou };
+    }
+
+    for (const [desfecho, status, acao] of [
+      ["volta", 200, null],
+      ["não volta mais", 404, "Fechar"],
+      ["pode ter voltado", 503, "Tentar de novo"],
+    ] as const) {
+      test(`a de baixo ${desfecho}, e outra ainda entra`, async ({ page }) => {
+        await semPrazoNosAvisos(page);
+        const { soltar, clicarOndeEstou } = await pararNaSegunda(page, status, [SEGUNDA, TERCEIRA]);
+        soltar();
+        await expect(acao ? page.getByRole("button", { name: acao }) : linkDe(page, PRIMEIRA)).toBeVisible();
+        await excluirPeloTeclado(page, QUARTA);
+        await page.waitForTimeout(500);
+        await clicarOndeEstou();
+        await expect(linkDe(page, TERCEIRA)).toHaveCount(0);
+        await expect(desfazerDa(page, TERCEIRA)).toBeInViewport({ ratio: 1 });
+      });
+    }
+
+    test("a de baixo volta, e a de cima, já sozinha, não vence", async ({ page }) => {
+      const { soltar, clicarOndeEstou } = await pararNaSegunda(page, 200, [SEGUNDA]);
+      soltar();
+      await expect(linkDe(page, PRIMEIRA)).toBeVisible();
+      await page.waitForTimeout(6_000);
+      await clicarOndeEstou();
+    });
+
+    test("o clique a mais em Desfazer não cai na conversa que estava atrás do aviso", async ({ page }) => {
+      await entrar(page);
+      const altura = () => lista(page).evaluate((no) => no.clientHeight);
+      const inteira = await altura();
+      await excluir(page);
+      const doAviso = await aviso(page).elementHandle();
+      await desfazerDa(page, NOME).click();
+      await expect(linkDe(page)).toBeFocused();
+      await expect.poll(() => doAviso!.evaluate((no) => getComputedStyle(no).opacity)).toBe("0");
+      const cliques = await page.evaluateHandle(() => {
+        const alvos: boolean[] = [];
+        addEventListener("click", ({ target }) => alvos.push((target as Element).closest("nav") !== null));
+        return alvos;
+      });
+      await page.mouse.down();
+      await page.mouse.up();
+      expect(await cliques.jsonValue()).toEqual([false]);
+      expect(await altura()).toBeLessThan(inteira);
+      // Quando o ponteiro sai dali, a lista ocupa o espaço.
+      await page.mouse.move(900, 400);
+      await expect.poll(altura).toBe(inteira);
+    });
   });
 
   test.describe("a janela muda de largura e fica sem lista: o foco vai para o botão que a abre", () => {
@@ -439,6 +561,121 @@ test.describe("no celular", () => {
       expect(await fundo.evaluate((no) => no.scrollWidth - no.clientWidth)).toBe(0);
     });
   }
+
+  async function excluirPeloToque(page: Page, nome: string) {
+    await page.getByRole("button", { name: `Opções de ${nome}` }).tap();
+    await page.getByRole("menuitem", { name: "Excluir" }).tap();
+    await confirmar(page).tap();
+    await expect(dialogo(page)).toBeHidden();
+  }
+
+  test("a 320 px, o aviso tem o mesmo lugar e o mesmo tamanho em todas as fases, sem cortar o que diz", async ({
+    page,
+  }) => {
+    await semPrazoNosAvisos(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await entrar(page);
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    await excluirPeloToque(page, NOME);
+    const unico = page.getByRole("group");
+    await unico.hover();
+    const lugares = await porOndePassa(unico);
+    const inteiro = (p: Element) => p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight;
+    const conferir = async () => {
+      for (const texto of await unico.locator("p").all()) expect(await texto.evaluate(inteiro)).toBe(true);
+      expect(await lugares()).toHaveLength(1);
+    };
+    await conferir();
+    for (const [status, acao, depois] of [
+      [503, "Desfazer", "Tentar de novo"],
+      [404, "Tentar de novo", "Fechar"],
+    ] as const) {
+      const soltar = await segurarODesfazer(page, status);
+      await unico.getByRole("button", { name: acao }).tap();
+      await expect(unico.getByRole("button", { name: "Desfazendo…" })).toBeVisible();
+      await conferir();
+      soltar();
+      await expect(unico.getByRole("button", { name: depois })).toBeVisible();
+      await conferir();
+    }
+  });
+
+  test.describe("a pilha de avisos rola quando não cabe em metade do espaço da lista", () => {
+    const deitar = (page: Page) => page.setViewportSize({ width: 740, height: 320 });
+    const gaveta = (page: Page) => page.getByRole("dialog", { name: "Menu" });
+    /** Arrasta o dedo na vertical, a partir do meio dos avisos. */
+    async function arrastar(page: Page, distancia: number) {
+      const daLista = (await lista(page).boundingBox())!;
+      const doSair = (await gaveta(page).getByRole("button", { name: "Sair" }).boundingBox())!;
+      const cdp = await page.context().newCDPSession(page);
+      const tocar = (type: "touchStart" | "touchMove", y: number) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x: 100, y }] });
+      const inicio = Math.round((daLista.y + daLista.height + doSair.y) / 2);
+      await tocar("touchStart", inicio);
+      for (let passo = 1; passo <= 10; passo += 1)
+        await tocar("touchMove", inicio + (distancia * passo) / 10);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+
+    test("o celular deita com quatro: as duas pontas ao alcance do teclado e do toque, e a lista também", async ({
+      page,
+    }) => {
+      await semPrazoNosAvisos(page);
+      await page.setViewportSize({ width: 390, height: 800 });
+      await entrar(page);
+      await page.getByRole("button", { name: "Abrir menu" }).tap();
+      const todas = [NOME, OUTRA, TERCEIRA, QUARTA];
+      for (const nome of todas) await excluirPeloToque(page, nome);
+      await deitar(page);
+
+      const sair = gaveta(page).getByRole("button", { name: "Sair" });
+      await expect(sair).toBeInViewport({ ratio: 1 });
+      const ultima = lista(page)
+        .getByRole("button", { name: /^Opções de / })
+        .last();
+      await ultima.focus();
+      await expect(ultima).toBeInViewport({ ratio: 1 });
+      for (const nome of todas.toReversed()) {
+        await page.keyboard.press("Tab");
+        await expect(desfazerDa(page, nome)).toBeFocused();
+        await expect(desfazerDa(page, nome)).toBeInViewport({ ratio: 1 });
+      }
+      await page.keyboard.press("Tab");
+      await expect(sair).toBeFocused();
+      expect(await violacoes(page)).toEqual([]);
+
+      await arrastar(page, 600);
+      await expect(desfazerDa(page, QUARTA)).toBeInViewport({ ratio: 1 });
+      await desfazerDa(page, QUARTA).tap();
+      await expect(linkDe(page, QUARTA)).toBeFocused();
+      await expect(linkDe(page, QUARTA)).toBeInViewport({ ratio: 1 });
+      await arrastar(page, -600);
+      await expect(desfazerDa(page, NOME)).toBeInViewport({ ratio: 1 });
+      await desfazerDa(page, NOME).tap();
+      // Esta volta com o grupo dela, que tinha ficado sem nenhuma.
+      await expect(linkDe(page)).toBeFocused();
+      await expect(linkDe(page)).toBeInViewport({ ratio: 1 });
+    });
+
+    test("com o celular deitado, o aviso da que acabou de sair é o que aparece", async ({ page }) => {
+      await semPrazoNosAvisos(page);
+      await deitar(page);
+      await entrar(page);
+      await page.getByRole("button", { name: "Abrir menu" }).tap();
+      for (const nome of [NOME, OUTRA, TERCEIRA]) {
+        await excluirPeloToque(page, nome);
+        await expect(desfazerDa(page, nome)).toBeInViewport({ ratio: 1 });
+        // O próximo entra em cima, e a pessoa está vendo o de baixo.
+        await arrastar(page, -600);
+        await expect(desfazerDa(page, NOME)).toBeInViewport({ ratio: 1 });
+      }
+      // Quem fecha o menu e o reabre vê o mais novo.
+      await gaveta(page).getByRole("button", { name: "Fechar menu" }).tap();
+      await expect(gaveta(page)).toBeHidden();
+      await page.getByRole("button", { name: "Abrir menu" }).tap();
+      await expect(desfazerDa(page, TERCEIRA)).toBeInViewport({ ratio: 1 });
+    });
+  });
 
   test("a confirmação abre sobre o menu, e o menu reaberto ainda oferece o desfazer", async ({ page }) => {
     await entrar(page);

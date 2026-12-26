@@ -103,16 +103,18 @@ export function BarraLateral({
         )}
       </div>
 
-      <nav
-        data-lista
-        aria-label="Conversas"
-        tabIndex={-1}
-        inert={saindo}
-        className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3 -outline-offset-2"
-      >
-        <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} aoExcluir={aoExcluir} />
-      </nav>
-      {visivel ? <AvisosDeSaida /> : null}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <nav
+          data-lista
+          aria-label="Conversas"
+          tabIndex={-1}
+          inert={saindo}
+          className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3 -outline-offset-2"
+        >
+          <ListaConversas filtro={busca.aberta ? filtro : ""} aoNavegar={aoNavegar} aoExcluir={aoExcluir} />
+        </nav>
+        {visivel ? <AvisosDeSaida /> : null}
+      </div>
       <Conta />
     </div>
   );
