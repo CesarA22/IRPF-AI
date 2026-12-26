@@ -86,11 +86,11 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 
 `citations` → `verification` → `facts` → `status` (`gerando`) → `token` → `done`
 
-Nos outros casos (rota vetorial, explicação guardada, desligada ou em pausa, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
+Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
 
 - As últimas afirmações do `done` são as do `facts`, iguais em tudo. As da explicação, no máximo 4 (`MAX_AFIRMACOES`), ficam acima.
 - As tabelas e as citações são as mesmas, então a numeração das fontes não muda.
-- `facts` sai no máximo uma vez por turno.
+- `facts` sai no máximo uma vez por tentativa, isto é, por stream. O turno interrompido e reenviado é outra tentativa e traz outro `facts`: a interface troca o que tinha da anterior, porque o grafo pode ter mudado.
 - O `done` nunca é abstenção. A guarda contra CPF roda antes do primeiro evento com conteúdo.
 - Falha da explicação, do provedor ou nossa, termina em `done` só com os fatos. Um `error` ainda pode vir, mas por causa de fora dela: a resposta não foi gravada ou o tempo total acabou.
 - A confiança pode cair no `done`, porque a da explicação é menor que a dos fatos. A verificação ganha os passos do juiz.
@@ -103,7 +103,7 @@ O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o a
 
 A pergunta chega ao agente já sanitizada. Na entrada do `/v1/chat` (#6), antes de histórico, cache, chamadas de modelo, auditoria e eventos SSE, a camada de segurança (#7) troca todo CPF (formatado, ou 11 dígitos com dígito verificador válido) pelo pseudônimo HMAC. Assim, "documentos do CPF ..." continua respondível, porque o Grafo 2 guarda `PessoaFisica.id_pseudonimo`, e o CPF em claro nunca chega ao gateway, ao Redis ou ao Postgres.
 
-O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na pergunta, conta também o CPF no formato completo com o dígito errado, que não vira pseudônimo e iria em claro ao modelo. Na saída, a camada 1 reprova qualquer CPF em claro, mesmo com o dígito errado (seção 6).
+O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na pergunta, conta também o CPF no formato completo com o dígito errado, que não vira pseudônimo e iria em claro ao modelo. Na saída, a camada 1 reprova qualquer CPF em claro, mesmo com o dígito errado (seção 6). A abstenção passa pela mesma guarda, porque a trilha dela diz qual ref falhou, e a ref leva o id do nó: com CPF em qualquer campo, saem só o motivo (`entrada_com_pii`) e a mensagem, sem a trilha.
 
 ### 3. Referências citáveis e status
 
@@ -330,6 +330,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **Muitos fatos (mais de 5):** a prosa explica o conjunto (o total, quando um fato o traz, o agrupamento e alguns destaques), em até 4 frases, nunca item por item.
 - **Orçamento de saída** proporcional aos fatos (400 + 25 por fato, teto de 900), com a geração sem raciocínio (`reasoning_effort = none`). O raciocínio consumia o limite e cortava o JSON.
 - **JSON cortado** (`LLMTruncatedError`, um `LLMSchemaError`) é omissão NÃO passageira. A decisão de não explicar fica guardada (seção 7), e a espera não se repete. O corte não conta para o disjuntor, porque o provedor está no ar.
+- **Defeito nosso** no meio da explicação (`falha_interna`) é omissão passageira. Para o disjuntor, não é falha nem sucesso: a sequência de falhas do provedor fica como estava, e a sonda passa para a próxima pergunta.
 
 **Explicação v4: o texto que o modelo lê (#209).** Na v3, as respostas de pendência e de ranking saíam quase sempre só com os fatos: 26 de 84 tinham prosa (development, 6 repetições por pergunta). A conferência estava certa. O que atrapalhava era o texto dos fatos: o modelo escrevia a frase natural ("3 jurisdições"), e o fato dizia outra coisa ("jurisdições igual a 3"). Na v4, as 84 têm prosa, com 0 números divergentes. O que mudou:
 

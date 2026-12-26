@@ -220,6 +220,7 @@ class ResultadoExplicacao:
     # pergunta tenta de novo.
     transitoria: bool = False
     erro: type[LLMError] | None = None  # erro do LLM, para o disjuntor do agente
+    defeito: bool = False  # nosso, no meio da explicação: não diz nada do provedor
     tentativas: int = 0
     camada_1_ms: float = 0.0  # tempo da conferência em código da prosa (meta: < 50 ms)
 
@@ -1292,6 +1293,11 @@ def modo(n_fatos: int) -> str:
     return MODO_CONJUNTO if n_fatos > LIMITE_ITEM_A_ITEM else MODO_POUCOS
 
 
+def ha_tempo(restante_s: float) -> bool:
+    """Cabem uma geração e o juiz dela."""
+    return restante_s >= ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
+
+
 async def explicar(
     gateway: LLMGateway,
     *,
@@ -1309,7 +1315,7 @@ async def explicar(
     só com os fatos, marcada como transitória.
     """
     resultado = ResultadoExplicacao()
-    if restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S:
+    if not ha_tempo(restante_s()):
         resultado.passos.append(omitida("sem_tempo"))
         resultado.transitoria = True
         return resultado
@@ -1335,7 +1341,7 @@ async def explicar(
                     resultado.passos.append(omitida("sem_tempo_juiz"))
                     resultado.transitoria = True
                     break
-                sem_tempo = restante_s() < ORCAMENTO_GERACAO_S + ORCAMENTO_JUIZ_S
+                sem_tempo = not ha_tempo(restante_s())
                 if resultado.claims or not gerada.afirmacoes or tentativa == 2 or sem_tempo:
                     if not resultado.claims and gerada.afirmacoes:
                         motivo: MotivoOmissao = "nenhuma_passou"
@@ -1376,8 +1382,9 @@ async def explicar(
             resultado.passos.append(omitida("indisponivel"))
             resultado.transitoria = True
         except Exception as exc:
-            # Defeito nosso, não do provedor: `erro` fica None, e o disjuntor não conta a falha.
+            # Defeito nosso, e não do provedor: o disjuntor não conta falha nem sucesso.
             log.error("explicacao_falhou", exc_info=exc)
+            resultado.defeito = True
             resultado.claims.clear()
             resultado.componentes.clear()
             resultado.passos.append(omitida("falha_interna"))

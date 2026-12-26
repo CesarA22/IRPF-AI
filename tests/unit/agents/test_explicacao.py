@@ -466,6 +466,31 @@ def test_sonda_que_nao_chamou_libera_a_proxima() -> None:
     assert d.permitir() is not None
 
 
+def test_bilhete_devolvido_nao_muda_nada_no_disjuntor() -> None:
+    from irpf_ai.llm import LLMTimeoutError
+    from irpf_ai.llm.disjuntor import Disjuntor
+
+    relogio = Relogio()
+    d = Disjuntor(pausa_s=60, falhas_para_abrir=2, relogio=relogio)
+    _falhar(d, LLMTimeoutError)
+    bilhete = d.permitir()
+    assert bilhete is not None
+    d.devolver(bilhete)  # defeito nosso: nem sucesso nem falha
+    _falhar(d, LLMTimeoutError)
+    assert d.aberto()
+    relogio.agora += 61
+    antiga = d.permitir()
+    assert antiga is not None
+    d.concluir(antiga, chamou=True, erro=LLMTimeoutError)  # a sonda falhou: outra pausa
+    relogio.agora += 61
+    sonda = d.permitir()
+    assert sonda is not None
+    d.devolver(antiga)  # o bilhete de outra pausa não solta a sonda desta
+    assert d.permitir() is None
+    d.devolver(sonda)
+    assert d.permitir() is not None
+
+
 def test_sucesso_antigo_nao_fecha_a_pausa_nova() -> None:
     """Revisão do Lince (#88): a chamada começou antes da abertura por cota de outra."""
     from irpf_ai.llm.disjuntor import Disjuntor

@@ -7,9 +7,10 @@ carrega o `AnswerResult` inteiro, que é tudo o que a auditoria grava.
 Regras da sequência de eventos (o `/v1/chat` confere):
 - termina com exatamente um `done` ou um `error`, e nada vem depois;
 - `token` só sai depois da verificação (texto já verificado);
-- `facts` sai no máximo uma vez, só quando ainda falta gerar a explicação (#198). Depois dele,
-  o `done` nunca é abstenção, traz as mesmas tabelas e citações, e as últimas afirmações são
-  as do `facts`; as da explicação, no máximo 4, ficam acima.
+- `facts` sai no máximo uma vez por tentativa, só quando ainda falta gerar a explicação (#198).
+  Depois dele, o `done` nunca é abstenção, traz as mesmas tabelas e citações, e as últimas
+  afirmações são as do `facts`; as da explicação, no máximo 4, ficam acima. O turno interrompido
+  e reenviado é outra tentativa: o que saiu na anterior não vale mais.
 
 As invariantes que cabem no tipo ficam no tipo:
 - citação `rejeitado` não existe; a ref começa pelo label da citação;

@@ -1,6 +1,7 @@
 """Fatos primeiro no stream, explicação depois (#198): o que sai, em que ordem, e o que a tela
 pode supor sobre o `done` depois de um `facts`."""
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -8,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from irpf_ai.agents.answer import agent, explicacao
-from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.agent import AgenteRespostas, _Abstencao
 from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.answer.explicacao import (
     MAX_AFIRMACOES,
@@ -18,11 +19,17 @@ from irpf_ai.agents.answer.explicacao import (
     ExplicacaoGerada,
 )
 from irpf_ai.agents.answer.telemetria import telemetria_do_turno
-from irpf_ai.agents.contract import AgentEvent, AnswerResult, VerificationStep
+from irpf_ai.agents.contract import (
+    AgentEvent,
+    AnswerResult,
+    Citation,
+    ClaimOut,
+    VerificationStep,
+)
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoConversas, NoMemory
 from irpf_ai.core.config import Settings
-from irpf_ai.llm import FakeLLMGateway, LLMQuotaError, LLMTimeoutError
+from irpf_ai.llm import FakeLLMGateway, LLMQuotaError, LLMTimeoutError, LLMUnavailableError
 from tests.conftest import liberar_sessao
 from tests.unit.agents.test_agente import (
     PERGUNTA,
@@ -33,7 +40,16 @@ from tests.unit.agents.test_agente import (
     resultado,
     rodar,
 )  # fmt: skip
-from tests.unit.agents.test_explicacao import CPF_SINTETICO, FATO_IMOVEL, _agente, _fake, _fato
+from tests.unit.agents.test_explicacao import (
+    CPF_SINTETICO,
+    FATO_IMOVEL,
+    Relogio,
+    _agente,
+    _fake,
+    _fato,
+    _req,
+    _sem_cpf,
+)  # fmt: skip
 from tests.unit.test_chat_done_publico import _frames
 
 PROSA = "O imóvel aparece em {F2.v2} dossiê, o CT-001."
@@ -188,6 +204,100 @@ async def test_defeito_no_meio_da_explicacao_nao_vira_erro_nem_esconde_o_custo(
     assert not ag._disjuntor.aberto()  # o provedor respondeu
 
 
+async def test_defeito_nosso_nao_zera_a_sequencia_de_falhas_do_provedor(
+    settings: Settings,
+) -> None:
+    """503, 503, geração que responde seguida de um defeito nosso, 503: são 3 falhas seguidas do
+    provedor, e a pausa abre (Coruja no #300)."""
+    fora = LLMUnavailableError("503")
+    fake = FakeLLMGateway({"agente.explicacao": fora, "agente.juiz": RuntimeError("defeito nosso")})
+    ag = _agente(settings, fake)
+    abertos = []
+    for resposta in (fora, fora, _gerada(PROSA), fora):
+        fake.responses["agente.explicacao"] = resposta
+        r = resultado(await rodar(ag, requisicao()))
+        assert not r.abstained
+        abertos.append(ag._disjuntor.aberto())
+    assert abertos == [False, False, False, True]
+    chamadas = len(fake.calls)
+
+    await rodar(ag, requisicao())
+
+    assert len(fake.calls) == chamadas
+
+
+async def test_defeito_nosso_na_sonda_nao_a_da_por_boa_nem_a_prende(settings: Settings) -> None:
+    relogio = Relogio()
+    fake = FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito"),
+                           "agente.juiz": RuntimeError("defeito nosso")})  # fmt: skip
+    ag = _agente(settings, fake, relogio=relogio)
+    await rodar(ag, _req(relogio))
+    relogio.agora += settings.explicacao_disjuntor_s + 1
+    fake.responses["agente.explicacao"] = _gerada(PROSA)
+    r = resultado(await rodar(ag, _req(relogio)))  # a sonda, com o defeito
+    assert telemetria_do_turno(r).prosa.omitida == "falha_interna"
+    assert not ag._disjuntor.aberto()  # a próxima pergunta pode sondar
+
+    fake.responses["agente.explicacao"] = LLMTimeoutError("demorou")
+    await rodar(ag, _req(relogio))
+
+    assert ag._disjuntor.aberto()  # uma falha bastou: a pausa não tinha fechado
+
+
+async def test_quem_sai_durante_a_sonda_devolve_o_bilhete(settings: Settings) -> None:
+    """A pessoa fecha a página com a explicação no ar, e ela era a sonda: a próxima pode sondar."""
+    relogio, entrou = Relogio(), asyncio.Event()
+
+    class Preso(FakeLLMGateway):
+        async def generate_structured(self, **_: Any) -> Any:
+            entrou.set()
+            await asyncio.Event().wait()
+
+    ag = _agente(settings, FakeLLMGateway({"agente.explicacao": LLMQuotaError("sem crédito")}),
+                 relogio=relogio)  # fmt: skip
+    await rodar(ag, _req(relogio))
+    relogio.agora += settings.explicacao_disjuntor_s + 1
+    ag._gateway = Preso({})
+    async with asyncio.timeout(5):
+        sonda = asyncio.create_task(rodar(ag, _req(relogio)))
+        await entrou.wait()
+        assert ag._disjuntor.permitir() is None
+        sonda.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sonda
+    ag._gateway = _fake(PROSA, [2])
+
+    r = resultado(await rodar(ag, _req(relogio)))
+
+    assert r.claims[0].origem == "llm"
+    assert not ag._disjuntor.aberto()
+
+
+@pytest.mark.parametrize("quando", ["antes dos fatos", "na espera"])
+async def test_sem_tempo_para_a_explicacao(settings: Settings, quando: str) -> None:
+    """Quando já se sabe que ela não cabe, a tela não reserva o espaço do resumo."""
+    relogio, fake = Relogio(), _fake(PROSA, [2])
+    ag = _agente(settings, fake, relogio=relogio)
+    req = _req(relogio)
+    if quando == "antes dos fatos":
+        relogio.agora += 7.0  # de 8 s: não cabem a geração e o juiz
+    eventos = []
+    async for evento in ag.answer(req):
+        eventos.append(evento)
+        if evento.type == "facts":
+            relogio.agora += 7.0
+
+    r = resultado(eventos)
+    assert ("facts" in _tipos(eventos)) == (quando == "na espera")
+    assert ("gerando" in [e.stage for e in eventos if e.type == "status"]) == (
+        quando == "na espera"
+    )
+    assert telemetria_do_turno(r).prosa.omitida == "sem_tempo"
+    assert [c.origem for c in r.claims] == ["codigo", "codigo"]
+    assert fake.calls == []
+    assert ag._disjuntor.permitir() is not None
+
+
 async def test_defeito_depois_de_uma_frase_aprovada_nao_deixa_parte_da_explicacao(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -204,7 +314,7 @@ async def test_defeito_depois_de_uma_frase_aprovada_nao_deixa_parte_da_explicaca
         restante_s=lambda: 10.0, limiar=0.7,
     )  # fmt: skip
     assert (r.claims, r.componentes, r.transitoria, len(r.usos)) == ([], {}, True, 1)
-    assert r.erro is None  # não é do provedor: o disjuntor não conta
+    assert (r.erro, r.defeito) == (None, True)  # não é do provedor: o disjuntor não conta
 
 
 def test_teto_de_frases_e_contrato_com_a_tela() -> None:
@@ -241,6 +351,62 @@ async def test_cpf_no_que_ia_sair_abstem_antes_de_qualquer_conteudo(
     assert not any(CPF_SINTETICO[0] in e.model_dump_json() for e in eventos)
 
 
+@pytest.mark.parametrize("cpf", CPF_SINTETICO)
+@pytest.mark.parametrize("falha", ["ausente", "rejeitada", "não aprovada", "consulta vazia"])
+def test_cpf_no_que_falhou_nao_chega_ao_navegador(settings: Settings, falha: str, cpf: str) -> None:
+    """A trilha da abstenção diz qual ref falhou, e a ref leva o id do nó (Coruja no #300)."""
+    ferramenta = FerramentaFalsa(apontamento=falha == "não aprovada")
+    ferramenta.citado = f"TipoItem:TI-{cpf}"
+    grafo = GrafoFalso()
+    if falha == "ausente":
+        grafo.inexistentes = {ferramenta.citado}
+    elif falha == "consulta vazia":
+
+        async def vazia(consultas: Any, _: Any) -> Any:
+            c = consultas.registrar(rota="ferramenta", ferramenta="f", cypher="MATCH", params={},
+                                    linhas=[], refs_por_linha=[], latency_ms=1.0)  # fmt: skip
+            return ferramenta.resultado([c], vazio_motivo=f"não há tipo “{cpf}”")
+
+        ferramenta.executar = vazia  # type: ignore[method-assign]
+    else:
+        grafo.status = {ferramenta.citado: "rejeitado" if falha == "rejeitada" else "proposto"}
+    fake = _fake(PROSA, [2])
+    corpo = _sse(settings, AgenteRespostas(
+        grafo, settings, ferramentas={ferramenta.nome: ferramenta}, gateway=fake
+    ))  # fmt: skip
+
+    assert _sem_cpf(corpo)
+    final = _frames(corpo)[-1]["result"]
+    assert (final["abstention_reason"], final["verification"]) == ("entrada_com_pii", [])
+    assert "Motivo: os dados encontrados contêm um CPF em claro." in final["answer"]
+    assert '"facts"' not in corpo
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("onde", ["detalhe", "detalhe do passo", "ref do passo", "proposta",
+                                  "citação"])  # fmt: skip
+def test_a_abstencao_nunca_leva_cpf_venha_de_onde_vier(settings: Settings, onde: str) -> None:
+    def se(campo: str, limpo: str = "limpo") -> str:
+        return f"lido: {CPF_SINTETICO[0]}" if campo == onde else limpo
+
+    ref = "TipoItem:TI-IMOVEL"
+    refs = [f"TipoItem:TI-{CPF_SINTETICO[1]}"] if onde == "ref do passo" else []
+    abstencao = _Abstencao(
+        "fonte_nao_aprovada",
+        se("detalhe"),
+        passos=[VerificationStep(camada=1, regra="r", ok=False, detalhe=se("detalhe do passo"),
+                                 refs=refs)],
+        propostas=[ClaimOut(texto=se("proposta"), citacoes=[ref], natureza="fato_grafo",
+                            origem="codigo", sinalizacoes=["proposto"])],
+        citacoes=[Citation(ref=ref, label="TipoItem", status="proposto", texto=se("citação"))],
+    )  # fmt: skip
+    r = _agente(settings, None)._abstencao(abstencao, [], [], {}, None, [])
+
+    assert _sem_cpf(r.model_dump_json())
+    assert (r.abstained, r.abstention_reason) == (True, "entrada_com_pii")
+    assert (r.verification, r.claims, r.citations) == ([], [], [])
+
+
 async def test_cpf_na_explicacao_tira_a_explicacao_e_nunca_vira_abstencao(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -256,18 +422,21 @@ async def test_cpf_na_explicacao_tira_a_explicacao_e_nunca_vira_abstencao(
     assert r.usage.calls == 2  # a chamada paga continua registrada
 
 
-def test_sse_leva_os_fatos_antes_da_explicacao(settings: Settings) -> None:
-    """O contrato como o web o recebe: pelo `/v1/chat`, no perfil público."""
+def _sse(settings: Settings, ag: AgenteRespostas) -> str:
+    """O corpo que o navegador recebe do `/v1/chat`, no perfil público."""
     app = create_app(
         settings,
-        answer_agent=_agente(settings, _fake(PROSA, [2])),
+        answer_agent=ag,
         chat_memory=NoMemory(),
         chat_audit=NoAudit(),
         chat_conversas=NoConversas(),
     )
     with TestClient(liberar_sessao(app)) as cliente:
-        corpo = cliente.post("/v1/chat", json={"question": PERGUNTA}).text
-    eventos = _frames(corpo)
+        return cliente.post("/v1/chat", json={"question": PERGUNTA}).text
+
+
+def test_sse_leva_os_fatos_antes_da_explicacao(settings: Settings) -> None:
+    eventos = _frames(_sse(settings, _agente(settings, _fake(PROSA, [2]))))
 
     assert [e["type"] for e in eventos if e["type"] != "token"] == [
         "title", *ANTES, "facts", "status", "done",

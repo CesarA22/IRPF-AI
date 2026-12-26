@@ -502,6 +502,22 @@ async def test_disjuntor_conta_as_falhas_da_rota_e_o_sucesso_zera(settings: Sett
     assert ag._disjuntor.aberto()
 
 
+async def test_defeito_nosso_na_rota_nao_zera_a_sequencia_de_falhas(settings: Settings) -> None:
+    """O vetor já tinha respondido quando o defeito veio: nada se aprende do provedor."""
+    lenta = LLMTimeoutError("lento")
+    gateway = fake(lenta)
+    ag = montar(settings, GrafoVetorial([no()]), gateway)
+    for _ in range(2):
+        await rodar(ag, requisicao(ABERTA))
+    gateway.responses[SELECAO] = RuntimeError("defeito nosso")
+    with pytest.raises(RuntimeError):
+        await rodar(ag, requisicao(ABERTA))
+    assert not ag._disjuntor.aberto()
+    gateway.responses[SELECAO] = lenta
+    await rodar(ag, requisicao(ABERTA))
+    assert ag._disjuntor.aberto()
+
+
 async def test_a_escolha_guardada_tem_o_prazo_configurado(settings: Settings) -> None:
     gateway = fake()
 
