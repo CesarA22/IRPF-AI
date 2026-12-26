@@ -19,6 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from irpf_ai.agents.answer.context import Consulta, Consultas
+from irpf_ai.agents.contract import Natureza
 
 Unidade = Literal[
     "BRL", "moeda_ext", "quantidade", "percentual", "data", "ano", "codigo", "texto"
@@ -47,6 +48,11 @@ class Fato(_Modelo):
     citacoes: list[str] = Field(min_length=1)
     valores: list[ValorCitado] = Field(default_factory=list)
     sinalizacoes: list[str] = Field(default_factory=list)  # ex.: proposto
+    # Componentes da confiança (ADR 0002, seção 6). O que sai de consulta nossa vale 1,0; na rota
+    # vetorial, a escolha do texto é do modelo (s) e da busca (f).
+    s: float = Field(default=1.0, ge=0, le=1)
+    f: float = Field(default=1.0, ge=0, le=1)
+    natureza: Natureza | None = None  # None: deduzida das citações
 
 
 class Tabela(_Modelo):
