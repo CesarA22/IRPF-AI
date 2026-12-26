@@ -99,6 +99,21 @@ def test_dados_do_grafo_saem_escapados_sem_link_imagem_ou_html() -> None:
     assert "_(proposto)_" in render.resposta(r)
 
 
+def test_citacao_de_varias_linhas_mantem_as_quebras_e_sai_escapada() -> None:
+    texto = f"Manual:\n“Podem:\n- livro {INJECAO}”"
+    claim = ClaimOut(texto=texto, citacoes=["Consulta:1"], natureza="orientacao_receita",
+                     origem="codigo")  # fmt: skip
+    resposta = render.resposta(_result(claims=[claim]))
+    abstencao = render.resposta(_result(answer=texto, claims=[claim], tables=[], abstained=True,
+                                        abstention_reason="fonte_nao_aprovada"))  # fmt: skip
+    assert resposta.startswith("- Manual:  \n  “Podem:  \n  \\- livro ")
+    assert "\n\nManual:  \n  “Podem:  \n  \\- livro " in abstencao
+    for texto_na_tela in (resposta, abstencao):
+        assert "![x](" not in texto_na_tela
+        assert "<img" not in texto_na_tela
+        assert "&lt;img" in texto_na_tela
+
+
 def test_relatorio_tem_pergunta_resposta_criterio_e_evidencias() -> None:
     texto = render.relatorio("Quais os 5 mais complexos?", _result())
 
