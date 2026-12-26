@@ -16,6 +16,7 @@ import pytest
 from neo4j import AsyncDriver, AsyncGraphDatabase, GraphDatabase, Query, Record, RoutingControl
 
 from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.ano import CYPHER_ANO_DO_DOSSIE
 from irpf_ai.agents.answer.context import Consultas, resolver_refs
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import ResultadoFerramenta
@@ -670,7 +671,7 @@ DUAS_VIGENCIAS = (
         ("O que falta no CT-001?", "E o que fundamenta a V4 na DIRPF 2026?", "Art. antigo",
          "2025 (exercício 2026)."),
         ("", "O que fundamenta a V4 em 2026?", "Art. novo", "2026."),
-        ("", "O que fundamenta a V4?", "Art. antigo", "2025, porque a pergunta não diz o ano."),
+        ("", "O que fundamenta a V4?", "Art. antigo", "2025, porque a pergunta não diz qual é."),
         ("", "O que falta no CT-009?", None, "2025, o do dossiê CT-009."),
         ("", "O que falta no CT-001 na DIRPF 2027?", None,
          "2026 (exercício 2027), o do dossiê CT-001."),
@@ -745,7 +746,7 @@ async def test_a_regra_que_so_vale_depois_e_respondida_pelo_ano_em_que_tem_base(
     porque = "V15 vale a partir do ano-calendário 2026 e não se aplica a 2025."
     assert r.abstained is (usado is None), r.answer
     if usado is None:
-        padrao = "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."
+        padrao = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
         assert r.answer.endswith(f"Motivo: a {porque} {padrao}")
         return
     assert all(p.ok for p in r.verification)
@@ -753,6 +754,23 @@ async def test_a_regra_que_so_vale_depois_e_respondida_pelo_ano_em_que_tem_base(
     assert {f"Norma {i}" for i in range(len(normas)) if f"Norma {i}" in r.answer} == citadas
     # A fonte da frase mostra a vigência.
     assert next(c for c in r.citations if c.ref == "Verificacao:V15").props["ano_inicio"] == 2026
+
+
+async def test_o_ano_e_o_do_dossie_de_id_exato(leitor: Leitor, neo4j_exclusivo: Neo4jConn) -> None:
+    """Sem ele, vale o sintético de mesmo número. A ordem em que os dois foram criados não importa."""
+    dossies = {"SINT-CT-951": 2024, "CT-951": 2026, "CT-952": 2026, "SINT-CT-952": 2024,
+               "SINT-CT-953": 2025}  # fmt: skip
+    criar = "CREATE " + ", ".join(
+        f"(:Dossie:Contribuinte:TesteFerramentas {{id: '{id_}', ano_calendario: {ano}}})"
+        for id_, ano in dossies.items()
+    )
+    apagar = f"MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN {list(dossies)} DETACH DELETE d"
+    with mutacao(neo4j_exclusivo, criar, apagar):
+        anos = [
+            [r["ano_calendario"] for r in await leitor.read(CYPHER_ANO_DO_DOSSIE, {"dossie": id_})]
+            for id_ in ("CT-951", "CT-952", "CT-953")
+        ]
+    assert anos == [[2026], [2026], [2025]]
 
 
 async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(

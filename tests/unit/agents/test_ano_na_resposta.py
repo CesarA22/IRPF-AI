@@ -27,7 +27,7 @@ from tests.unit.agents.test_agente import GrafoFalso, RedisFalso, resultado, rod
 
 V04, V15 = "O que fundamenta a V04", "O que fundamenta a V15"
 VALIA_ATE_2025, VALE_DESDE_2026 = "Lei antiga, art. 1º", "Lei nova, art. 1º"
-PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."
+PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
 DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
 
 
@@ -134,6 +134,8 @@ def some_no_link(pergunta: str, r: AnswerResult, texto: str) -> list[str]:
         (f"{V04} na DIRPF 2026?", [], "Considerei o ano-calendário 2025 (exercício 2026).",
          VALIA_ATE_2025),
         (f"{V04}?", [], PADRAO, VALIA_ATE_2025),
+        # Um ano a pergunta diz, mas é a data do caso.
+        (f"{V04} para quem vendeu a casa em março de 2024?", [], PADRAO, VALIA_ATE_2025),
         (f"{V04} para o CT-001?", [], DO_CT001, VALE_DESDE_2026),
         (f"{V04}?", [("user", "O que falta no CT-001?")], DO_CT001, VALE_DESDE_2026),
         # O último dossiê de que a pessoa falou, e não o que a resposta citou.

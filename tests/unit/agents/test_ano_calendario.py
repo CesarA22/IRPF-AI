@@ -139,7 +139,7 @@ def test_o_ano_do_caso_perto_do_exercicio_nao_vira_o_segundo_ano() -> None:
         (AnoUsado(2026, dossie="SINT-CT-001"), True,
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
         (AnoUsado(2025, assumido=True), False,
-         "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."),
+         "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."),
     ],
 )  # fmt: skip
 def test_a_frase_diz_o_ano_e_de_onde_ele_saiu(usado: AnoUsado, exercicio: bool, frase: str) -> None:

@@ -69,7 +69,7 @@ class AnoUsado:
         elif self.qual is not None:
             texto += f", {self.qual}"
         elif self.assumido:
-            texto += ", porque a pergunta não diz o ano"
+            texto += ", porque a pergunta não diz qual é"
         return f"{texto}."
 
 
