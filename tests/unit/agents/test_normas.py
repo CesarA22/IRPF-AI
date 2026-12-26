@@ -147,6 +147,7 @@ def test_onde_a_citacao_termina(texto: str, valores: list[str]) -> None:
         ("solução de consulta e solução de divergência", {"solucao"}),
         ("emenda constitucional", {"emenda"}),
         ("Constituição Federal", {"constituicao"}),
+        ("base na Constituição", {"constituicao"}),
         ("Regulamento, Código Tributário Nacional, súmula", {"regulamento", "codigo", "sumula"}),
         # cada sigla
         ("na IN", {"instrucao"}),
@@ -330,6 +331,7 @@ def test_nada_se_cola_a_citacao(texto: str) -> None:
         ("A V15 tem base em decreto.", False),
         ("A V15 tem base em medida provisória.", False),
         ("A V15 tem base em uma IN.", False),
+        ("A V15 tem base na Constituição.", False),
         ("A V15 tem base em inciso de lei.", False),
         # palavra comum não é espécie
         ("A V15 tem base na legislação, em um dispositivo aprovado.", True),

@@ -55,7 +55,7 @@ _PALAVRAS = re.compile(
     r"|(?P<resolucao>resoluc(?:ao|oes)(?! d[aeo]s?\b))"
     r"|(?P<ato_declaratorio>atos? declaratorios?)|(?P<parecer>parecer(?:es)?)"
     r"|(?P<solucao>soluc(?:ao|oes) de (?:consulta|divergencia))"
-    r"|(?P<emenda>emendas? constituciona(?:l|is))|(?P<constituicao>constituicao federal)"
+    r"|(?P<emenda>emendas? constituciona(?:l|is))|(?P<constituicao>constituicao(?! d[aeo]s?\b))"
     r"|(?P<codigo>codigos? (?:civil|tributario|de processo|penal|comercial))"
     r"|(?P<regulamento>regulamentos?)|(?P<sumula>sumulas?)"
     r"|(?P<artigo>arts?|artigos?)|(?P<paragrafo>paragrafos?)|(?P<inciso>incisos?)"
