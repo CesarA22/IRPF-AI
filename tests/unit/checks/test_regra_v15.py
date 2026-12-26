@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import re
 from decimal import Decimal
-from itertools import pairwise, permutations
+from itertools import pairwise, permutations, product
 from typing import Any
 
 import pytest
@@ -1061,6 +1061,10 @@ def _linhas(cnpj: str | None, *valores: int) -> list[_Valor]:
         (_linhas(BETA, 160) + _linhas(None, 60), _linhas(BETA, 100) + _linhas(OMEGA, 200), 0),
         # a segunda via continua a ser o mesmo informe
         (_linhas(BETA, 600, 600), _linhas(BETA, *[100] * 12), 600),
+        (_linhas(BETA, 500, 500), _linhas(BETA, 900, 500), 900),
+        # e o informe parecido com o de outra linha continua a ser o de várias
+        (_linhas(BETA, 500, 490), _linhas(BETA, 490, 300, 200), 0),
+        (_linhas(BETA, 500, 455, 454), _linhas(BETA, 441, 440), 0),
         # mas dois informes iguais, com uma linha para cada um, são duas rendas
         (
             _linhas(OMEGA, 200, 200) + _linhas(None, 200),
@@ -1097,17 +1101,51 @@ async def test_com_divisoes_demais_cada_empresa_se_confere_sozinha(
 
 
 @pytest.mark.parametrize(
-    ("informe", "linhas", "falta"),
-    # a sobra do informe não reduz a outra linha, e a diferença para as duas é só divergência
-    [(360, (350, 200), 200), (900, (500, 500), 0)],
+    ("informes", "linhas", "falta"),
+    [
+        # a sobra do informe não reduz a outra linha, e a diferença para as duas é só divergência
+        ((360,), (350, 200), 200),
+        ((900,), (500, 500), 0),
+        # nem o informe que o retificado substitui
+        ((500, 490), (490, 200), 200),
+    ],
 )
 async def test_a_empresa_de_poucas_linhas_nao_perde_a_conta_exata(
-    informe: int, linhas: tuple[int, ...], falta: int
+    informes: tuple[int, ...], linhas: tuple[int, ...], falta: int
 ) -> None:
     # só as linhas da BETA passam do limite: faltam R$ 750 mil
-    documentos = _linhas(BETA, 50, 100) + _linhas(OMEGA, informe)
+    documentos = _linhas(BETA, 50, 100) + _linhas(OMEGA, *informes)
     declarado = _linhas(BETA, *range(20, 131, 10)) + _linhas(OMEGA, *linhas)
     assert await _cobrado(LUCROS, documentos, declarado) == 750 + falta
+
+
+@pytest.mark.parametrize(
+    ("informes", "linhas", "falta"),
+    [
+        # revisão do Coruja no #246: o informe e o retificado são parecidos com uma linha só, e
+        # nenhum dos dois comprova a outra renda
+        (_linhas(BETA, 500, 490), _linhas(BETA, 490, 200), 200),
+        (_linhas(BETA, 500, 490), _linhas(None, 490, 200), 200),
+        (_linhas(BETA, 500, 490), _linhas(BETA, 490) + _linhas(None, 200), 200),
+        (_linhas(BETA, 500, 490), _linhas(None, 490) + _linhas(BETA, 200), 200),
+        (_linhas(BETA, 500, 490, 480), _linhas(BETA, 490, 200, 150), 350),
+        (_linhas(BETA, 500, 490, 490), _linhas(BETA, 490, 490, 200), 200),
+        # também se a linha só é parecida com o retificado, ou se é a do informe de outra empresa
+        (_linhas(BETA, 500, 455), _linhas(BETA, 440, 200), 200),
+        (_linhas(BETA, 450, 450) + _linhas(OMEGA, 450), _linhas(None, 450, 450, 300), 300),
+        # controles: há para cada informe uma linha parecida, ou várias que somam um valor parecido
+        (_linhas(BETA, 500, 455), _linhas(BETA, 545, 460), 0),
+        (_linhas(BETA, 505, 488), _linhas(BETA, 490, 300, 200), 0),
+        (_linhas(BETA, 500, 490, 490), _linhas(BETA, 490, 490, 300, 200), 0),
+        # e o informe de outra empresa, que é o de duas linhas, não toma a da segunda leitura
+        (_linhas(BETA, 450, 450) + _linhas(OMEGA, 600), _linhas(None, 450, 450, 350, 250), 0),
+    ],
+)
+async def test_o_retificado_nao_libera_o_original_para_outra_renda(
+    informes: list[_Valor], linhas: list[_Valor], falta: int
+) -> None:
+    for documentos, declarado in product((informes, informes[::-1]), (linhas, linhas[::-1])):
+        assert await _cobrado(LUCROS, documentos, declarado) == falta
 
 
 async def test_a_cobranca_nao_depende_da_ordem_dos_fatos() -> None:

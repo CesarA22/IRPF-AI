@@ -66,7 +66,8 @@ os ids não mudam o resultado.
 - No total declarado do ano ou do mês, os recibos das datas que ele inclui contam pelo valor.
 - Duas leituras do mesmo comprovante (mesma fonte e data, e valor até 10% diferente: a segunda
   via, o informe retificado) contam uma vez. São de rendas diferentes se há, na data delas, uma
-  linha parecida para cada uma, ou linhas que somam exatamente o valor da segunda, se é outro.
+  linha parecida com a segunda e, para a primeira, outra ou várias que somam um valor parecido; ou
+  se há linhas que somam exatamente o valor da segunda, se é outro.
 - O fato sem CNPJ lido pode ser de qualquer empresa, mas de uma só, e não é segunda leitura do que
   tem CNPJ. Vale a divisão em que menos renda fica sem documento de valor igual e, no empate, de
   valor parecido.
@@ -417,7 +418,7 @@ def _partes(conjunto: int) -> Iterator[int]:
         parte = (parte - 1) & conjunto
 
 
-def _somas(linhas: _Valores) -> list[Decimal]:
+def _somas(linhas: Iterable[Decimal]) -> list[Decimal]:
     """A soma de cada conjunto de linhas."""
     somas = [ZERO]
     for v in linhas:
@@ -488,36 +489,37 @@ def _menos(linhas: _Valores, valor: Decimal) -> _Valores:
 
 
 def _conciliados(
-    fatos: Iterable[_Fato], ctx: _Contexto
+    fatos: Iterable[_Fato], ctx: _Contexto, prova: _Prova
 ) -> tuple[list[tuple[_Fato, _Fato | None]], list[_Fato], list[_Fato]]:
     """As linhas, cada uma com o documento de valor mais próximo, da mesma data e empresa (ou de
     qualquer uma, se um dos dois não traz o CNPJ); os documentos; e as segundas leituras deles, da
     mesma fonte e data, com valor até 10% diferente. A que tem uma linha parecida só para ela é o
-    documento de outra renda."""
+    documento de outra renda, se a primeira também tem a sua, ou várias de soma parecida: senão, a
+    primeira ficaria livre para comprovar qualquer renda. ``_por_valor`` conta as duas."""
     ordem = sorted(fatos, key=lambda f: (-f.valor, f.cnpj or "", f.quando or ""))
     linhas = [f for f in ordem if not ctx.do_ano(f)]
     docs = [f for f in ordem if ctx.do_ano(f)]
-    repetidos: set[int] = set()
-    maior: dict[tuple[object, ...], Decimal] = {}
+    primeira: dict[int, int] = {}  # da leitura repetida: a primeira, de maior valor
+    maior: dict[tuple[object, ...], int] = {}
     for d, doc in enumerate(docs):
-        chave = (doc.fonte, doc.quando)
-        if doc.fonte is not None and _parecidos(doc.valor, maior.get(chave, ZERO)):
-            repetidos.add(d)
+        p = maior.setdefault((doc.fonte, doc.quando), d)
+        if p != d and doc.fonte is not None and _parecidos(doc.valor, docs[p].valor):
+            primeira[d] = p
         else:
-            maior[chave] = doc.valor
+            maior[doc.fonte, doc.quando] = d
     pares = sorted(
         (
             # primeiro a empresa conhecida dos dois lados; a linha sem CNPJ fica com o que sobrar
             2 if linha.cnpj is None else int(doc.cnpj is None),
             abs(linha.valor - doc.valor),
-            d in repetidos,
+            d in primeira,
             *(n, d),
         )
         for n, linha in enumerate(linhas)
         for d, doc in enumerate(docs)
         if linha.quando == doc.quando
         and (linha.cnpj == doc.cnpj or None in (linha.cnpj, doc.cnpj))
-        and (d not in repetidos or _parecidos(linha.valor, doc.valor))
+        and (d not in primeira or _parecidos(linha.valor, doc.valor))
     )
     da_linha: dict[int, int] = {}
     livres = set(range(len(docs)))
@@ -525,7 +527,14 @@ def _conciliados(
         if n not in da_linha and d in livres:
             da_linha[n] = d
             livres.remove(d)
-    segundas = livres & repetidos
+    com_linha = {d for n, d in da_linha.items() if _parecidos(linhas[n].valor, docs[d].valor)}
+    outras = [linha.valor for n, linha in enumerate(linhas) if da_linha.get(n) not in com_linha]
+    for d, p in primeira.items():
+        if d in com_linha and p not in com_linha and prova is not _por_valor:
+            com_linha.add(p)
+            if not any(_parecidos(soma, docs[p].valor) for soma in _somas(outras)):
+                com_linha.remove(d)  # a linha é da primeira, e a repetida é a segunda leitura
+    segundas = primeira.keys() - com_linha
     return (
         [(f, docs[da_linha[n]] if n in da_linha else None) for n, f in enumerate(linhas)],
         [doc for d, doc in enumerate(docs) if d not in segundas],
@@ -555,7 +564,7 @@ def _no_periodo(
     fatos: Iterable[_Fato], dentro: Sequence[_Periodo], ctx: _Contexto, prova: _Prova, ambos: bool
 ) -> _Periodo:
     """``fatos`` têm a data do período; ``dentro`` são os períodos que ele inclui."""
-    pares, lidos, segundas = _conciliados(fatos, ctx)
+    pares, lidos, segundas = _conciliados(fatos, ctx, prova)
     linhas = tuple(linha.valor for linha, _ in pares)
     docs: dict[str | None, list[Decimal]] = defaultdict(list)
     for f in lidos:
@@ -698,7 +707,7 @@ def _ao_menos(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
     das empresas, menos o valor dos documentos sem CNPJ, cada um até uma empresa inteira; como cada
     um deles é de uma empresa só, as menores faltas, das que sobram; e, se há linha sem CNPJ, tudo
     junto, pelo valor. A diferença entre a linha e o documento dela é divergência, e não falta."""
-    pares, docs, _ = _conciliados(fatos, ctx)
+    pares, docs, _ = _conciliados(fatos, ctx, _por_valor)
     linhas = [replace(f, valor=min(f.valor, doc.valor)) if doc else f for f, doc in pares]
     empresas = _grupos([*docs, *linhas], lambda f: f.cnpj)
     sem_cnpj = [f.valor for f in empresas.pop(None, []) if ctx.do_ano(f)]
