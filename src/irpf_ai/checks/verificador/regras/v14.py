@@ -15,6 +15,10 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
   ``id_pseudonimo`` do ``BENEFICIARIO``, que precisa ser titular ou dependente do dossiê:
   conferido, nunca por nome) e mês (``AAAA-MM`` de ``data_pagamento``, ou ``periodo``).
   "Acima" é estrito: R$ 50.000,00 exatos não passam. Empresas diferentes não se somam.
+- **O mesmo pagamento em mais de um documento conta uma vez** (#221): mesma empresa,
+  beneficiário, data (ou a falta dela) e valor, em documentos diferentes, ou num documento e na
+  declaração. Vale a retenção de qualquer um deles, e o achado cita todos. Duas linhas iguais do
+  mesmo documento são dois pagamentos.
 - **Atendido:** ata (TD-ATA-APROVACAO-LUCROS) emitida pela mesma PJ, no dossiê, pela presença
   (``regras.lucros``); a de outra empresa não vale, e a que não dá para conferir de quem é deixa
   o pagamento ``inconclusivo``. Ou a retenção: a do próprio pagamento (o ``imposto`` do fato, do
@@ -34,8 +38,8 @@ apurados até 2025 com distribuição aprovada até 31/12/2025). O limite vem do
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar, LiteralString
 
@@ -62,6 +66,7 @@ LIMITE_PADRAO = Decimal("50000")
 ALIQUOTA = Decimal("0.10")
 TOLERANCIA = Decimal("0.01")
 CENTAVO = Decimal("0.01")
+DECLARACAO = "declaração"  # a leitura do pagamento sem documento
 MOTIVO_SEM_DISCRIMINACAO = "sem discriminação mensal dos pagamentos"
 MOTIVO_ATA_SEM_EMPRESA = "há ata de lucros no dossiê sem como conferir se é da empresa que pagou"
 
@@ -103,17 +108,22 @@ RETURN toString(v.limite_brl) AS limite, tipos, d.ano_calendario AS ano,
 
 @dataclass(frozen=True)
 class _Pagamento:
-    id: str
+    ids: tuple[str, ...]  # do fato e das repetições dele em outros documentos
     valor: Decimal
     imposto: Decimal
-    mes: str | None
+    quando: str | None  # a data, ou só o mês
     cnpj: str | None
     chave: tuple[str, str] | None  # (CNPJ, beneficiário) conferidos; None: não se soma
     documentos: tuple[tuple[str, str], ...]  # (hash, tipo), só de tipo do CONFRONTA
+    leituras: frozenset[str]  # os hashes dos documentos, ou a declaração
 
     @property
     def ref(self) -> str:
-        return f"FatoFiscal:{self.id}"
+        return f"FatoFiscal:{self.ids[0]}"
+
+    @property
+    def mes(self) -> str | None:
+        return self.quando[:7] if self.quando else None
 
     @property
     def esperado(self) -> Decimal:
@@ -133,12 +143,12 @@ def _decimal(bruto: Any) -> Decimal | None:
         return None
 
 
-def _mes(f: Mapping[str, Any]) -> str | None:
+def _quando(f: Mapping[str, Any]) -> str | None:
     data = f.get("data")
     if data and str(data) not in ("", "null") and len(str(data)) >= 7:
-        return str(data)[:7]
+        return str(data)
     periodo = f.get("periodo")
-    return str(periodo)[:7] if periodo else None
+    return str(periodo) if periodo else None
 
 
 def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> list[_Pagamento]:
@@ -148,8 +158,8 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
         valor = _decimal(f["valor"])
         if valor is None or valor <= 0:
             continue
-        mes = _mes(f)
-        if ano_do_fato(mes, f["ano"]) not in (None, str(ano)):
+        quando = _quando(f)
+        if ano_do_fato(quando, f["ano"]) not in (None, str(ano)):
             continue  # de outro ano-calendário: fora da V14 (o período é da V11)
         documentos = tuple((x["hash"], x["tipo"]) for x in f["documentos"] if x["tipo"] in tipos)
         if f["documentos"] and not documentos:
@@ -157,23 +167,46 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
         cnpj, beneficiario = um_so(f["cnpjs"]), um_so(f["beneficiarios"])
         saida.append(
             _Pagamento(
-                id=f["id"],
+                ids=(f["id"],),
                 valor=valor,
                 imposto=_decimal(f["imposto"]) or Decimal(0),
-                mes=mes,
+                quando=quando,
                 cnpj=cnpj,
                 chave=(cnpj, beneficiario) if cnpj and beneficiario else None,
                 documentos=documentos,
+                leituras=frozenset(h for h, _ in documentos) or frozenset({DECLARACAO}),
             )
         )
-    return saida
+    return _sem_repeticao(saida)
+
+
+def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
+    """Um só para cada pagamento, com a maior retenção lida. Duas linhas da mesma leitura nunca são
+    o mesmo pagamento."""
+    unicos: dict[Any, list[_Pagamento]] = defaultdict(list)
+    for p in sorted(pagamentos, key=lambda p: (-p.imposto, p.ids)):
+        iguais = unicos[(p.chave or p.ids, p.quando, p.valor)]
+        for n, outro in enumerate(iguais):
+            if not outro.leituras & p.leituras:
+                iguais[n] = replace(
+                    outro,
+                    ids=outro.ids + p.ids,
+                    documentos=tuple(dict.fromkeys(outro.documentos + p.documentos)),
+                    leituras=outro.leituras | p.leituras,
+                )
+                break
+        else:
+            iguais.append(p)
+    return [p for iguais in unicos.values() for p in iguais]
+
+
+def _aprovado(status: Iterable[str]) -> bool:
+    return all(s == "aprovado" for s in status)
 
 
 def _status(tipos: Mapping[str, Sequence[str]], usados: set[str]) -> tuple[StatusGrafo1, ...]:
     """Do CONFRONTA e do TipoDocumento citados: aprovado só se os dois o são."""
-    vistos: set[StatusGrafo1] = {
-        "aprovado" if all(s == "aprovado" for s in tipos[t]) else "proposto" for t in usados
-    }
+    vistos: set[StatusGrafo1] = {"aprovado" if _aprovado(tipos[t]) else "proposto" for t in usados}
     return tuple(sorted(vistos))
 
 
@@ -190,9 +223,16 @@ class _Contexto:
         """Ata da empresa, ou a retenção própria de 10%: em dia, qualquer que seja o mês."""
         return self.com_ata(p) or p.retencao_propria
 
+    def tipos_do(self, p: _Pagamento) -> set[str]:
+        """Os tipos de onde o pagamento saiu. Se ele já se sustenta sem os propostos, a repetição
+        num deles não enfraquece o achado."""
+        todos = {t for _, t in p.documentos}
+        aprovados = {t for t in todos if _aprovado(self.tipos[t])}
+        return aprovados if aprovados or DECLARACAO in p.leituras else todos
+
     def citacoes(self, pagamentos: Sequence[_Pagamento]) -> tuple[set[str], tuple[str, ...]]:
         """Os tipos de onde os pagamentos saíram e a ata (do CONFRONTA, não rejeitados)."""
-        usados = {t for p in pagamentos for _, t in p.documentos} | (
+        usados = {t for p in pagamentos for t in self.tipos_do(p)} | (
             {ATA} if ATA in self.tipos else set()
         )
         return usados, tuple(f"TipoDocumento:{t}" for t in sorted(usados))
@@ -205,9 +245,9 @@ def _avaliar(r: Mapping[str, Any]) -> list[Achado]:
     pagamentos = _pagamentos(r, tipos)
 
     meses: dict[Any, list[_Pagamento]] = defaultdict(list)  # (chave, mês); sem chave: sozinho
-    sem_mes: dict[Any, list[_Pagamento]] = defaultdict(list)  # chave (ou o id, sem chave)
+    sem_mes: dict[Any, list[_Pagamento]] = defaultdict(list)  # chave (ou os ids, sem chave)
     for p in pagamentos:
-        dono = p.chave or p.id
+        dono = p.chave or p.ids
         if p.mes is None:
             sem_mes[dono].append(p)
         else:
@@ -257,7 +297,7 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
             "verificacao": "V14",
             "alvo": p.ref,
             "documentos": documentos,  # todo o mês, sem repetição
-            "refs": (*tipos_ref, *(o.ref for o in grupo if o is not p)),
+            "refs": (*tipos_ref, *_outros(p, grupo)),
             "status_grafo1": _status(ctx.tipos, usados),
         }
         if p.imposto <= 0:
@@ -295,6 +335,11 @@ def _mes_acima(grupo: Sequence[_Pagamento], ctx: _Contexto) -> list[Achado]:
     return achados
 
 
+def _outros(p: _Pagamento, soma: Iterable[_Pagamento]) -> Iterator[str]:
+    """Os outros fatos da soma, e as repetições de cada um."""
+    return (f"FatoFiscal:{i}" for o in soma for i in o.ids if i != p.ids[0])
+
+
 def _sem_discriminacao(p: _Pagamento, soma: Sequence[_Pagamento], ctx: _Contexto) -> Achado:
     texto = (
         f"Lucros de {reais(p.valor)} sem a data do pagamento (ou que só passariam de"
@@ -324,7 +369,7 @@ def _inconclusivo(
         documentos=tuple(
             f"Documento:{h}" for h in dict.fromkeys([*(h for h, _ in p.documentos), *sorted(atas)])
         ),
-        refs=(*tipos_ref, *(o.ref for o in soma if o is not p)),
+        refs=(*tipos_ref, *_outros(p, soma)),
         status_grafo1=_status(ctx.tipos, usados),
     )
 
@@ -332,7 +377,7 @@ def _inconclusivo(
 @registrar
 class V14:
     codigo: ClassVar[str] = "V14"
-    versao: ClassVar[str] = "v14-0.2"  # 0.2: CNPJ do Extrator e ata só da empresa que pagou
+    versao: ClassVar[str] = "v14-0.3"  # 0.3: o pagamento repetido conta uma vez (#221)
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(
