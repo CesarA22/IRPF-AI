@@ -11,6 +11,7 @@ const CRIACAO_LENTA = "Quais dossiês têm dependentes?";
 const REVOGACAO_LENTA = "Quais dossiês têm despesas médicas?";
 const CRIACAO_SEM_RESPOSTA = "Quais dossiês têm pensão alimentícia?";
 const CRIACAO_QUE_NAO_VALEU = "Quais dossiês têm doações?";
+const TECLA_A_MAIS = "Quais dossiês têm imóveis no exterior?";
 
 const ENDERECO = /^http:\/\/localhost:\d+\/c\/[A-Za-z0-9_-]{43}$/;
 
@@ -173,6 +174,47 @@ test.describe("diálogo de compartilhar", () => {
     await gatilho.click();
     await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeVisible();
     await expect(dialogo.getByRole("textbox")).toHaveCount(0);
+  });
+
+  test("Esc e Enter em seguida, com o diálogo ainda saindo da tela: nada é criado nem revogado", async ({
+    page,
+  }) => {
+    await entrar(page);
+    await conversaNova(page, TECLA_A_MAIS);
+    const pedidos: string[] = [];
+    page.on("request", (pedido) => {
+      if (pedido.method() !== "GET" && pedido.url().endsWith("/compartilhar")) pedidos.push(pedido.method());
+    });
+    const dialogo = page.getByRole("dialog", { name: "Compartilhar conversa" });
+    const abrir = () => page.getByRole("button", { name: "Compartilhar" }).click();
+    const animacoes = await page.context().newCDPSession(page);
+    await animacoes.send("Animation.enable");
+    async function desistirEApertarEnter() {
+      // Quase parada, a animação de saída dura o bastante para a tecla chegar no meio dela.
+      await animacoes.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
+      await page.keyboard.press("Escape");
+      await expect(dialogo).toHaveAttribute("data-state", "closed");
+      await page.keyboard.press("Enter");
+      await animacoes.send("Animation.setPlaybackRate", { playbackRate: 1 });
+      await expect(dialogo).toBeHidden();
+    }
+
+    await abrir();
+    await expect(dialogo.getByRole("button", { name: "Criar link" })).toBeFocused();
+    await desistirEApertarEnter();
+    expect(pedidos).toEqual([]);
+    await abrir();
+    await dialogo.getByRole("button", { name: "Criar link" }).click();
+    await expect(dialogo.getByRole("status")).toHaveText("Link criado.");
+
+    await dialogo.getByRole("button", { name: "Revogar link" }).click();
+    await expect(dialogo.getByRole("button", { name: "Voltar" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialogo.getByRole("button", { name: "Revogar link" })).toBeFocused();
+    await desistirEApertarEnter();
+    expect(pedidos).toEqual(["POST"]);
+    await abrir();
+    await expect(dialogo.getByRole("textbox", { name: "Link público" })).toHaveValue(ENDERECO);
   });
 
   test("fechar com a criação ainda no caminho a cancela: o link que nasce depois não fica no ar", async ({

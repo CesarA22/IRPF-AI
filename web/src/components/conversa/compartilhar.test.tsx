@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, TOKEN_COMPARTILHADO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
-import { enderecoPublico } from "@/lib/api/compartilhamento";
+import { enderecoPublico, useLinkPublico } from "@/lib/api/compartilhamento";
 import { useConversa, useConversas } from "@/lib/api/conversas";
 import type { Conversa } from "@/lib/api/tipos";
 import { renderizar } from "@/test/render";
@@ -57,6 +57,16 @@ const erroDaApi = (status: number, code: string) =>
 function NaConversa({ id }: { id: string }) {
   const conversa = useConversa(id);
   return conversa.data ? <Compartilhar conversa={conversa.data} /> : null;
+}
+
+/** As ações do diálogo sem ele. No jsdom ele some assim que fecha, e nada alcança o que está saindo. */
+function Acoes({ conversa }: { conversa: Conversa }) {
+  const { abrir, fechar, criar, revogar } = useLinkPublico(conversa);
+  return Object.entries({ abrir, fechar, criar, revogar }).map(([nome, acao]) => (
+    <button key={nome} onClick={acao}>
+      {nome}
+    </button>
+  ));
 }
 
 /** A lista de conversas, só com o que interessa aqui: quem está compartilhada. */
@@ -1430,6 +1440,17 @@ describe("Compartilhar: abrir e fechar", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Compartilhar" })).toHaveFocus();
+  });
+
+  it("com o diálogo fechado, nada começa: a tecla a mais enquanto ele sai é de quem desistiu", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const feitos = pedidos();
+    renderizar(<Acoes conversa={conversaDeExemplo(ID_COMPARTILHADA, AGORA)!} />);
+    for (const nome of ["criar", "abrir", "fechar", "criar", "revogar", "abrir", "revogar"]) {
+      await usuario.click(screen.getByRole("button", { name: nome }));
+    }
+    await waitFor(async () => expect((await publico(TOKEN_COMPARTILHADO)).status).toBe(404));
+    expect(mutacoes(feitos)).toEqual([`DELETE /v1/conversas/${ID_COMPARTILHADA}/compartilhar`]);
   });
 
   it("o botão de fechar vem depois das ações, e o foco não sai do diálogo", async () => {
