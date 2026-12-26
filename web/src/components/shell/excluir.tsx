@@ -6,6 +6,7 @@ import { Botao } from "@/components/ui/botao";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { tituloLegivel } from "@/lib/chat/cpf";
 import { useSaidas } from "@/lib/chat/provedor";
+import { useSoGestoInteiro } from "@/lib/gesto-inteiro";
 import { useAnunciar } from "./anuncios";
 import { focarNoAviso } from "./aviso-de-saida";
 import { focarNaLista } from "./linhas";
@@ -23,6 +24,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
   const saidas = useSaidas();
   const anunciar = useAnunciar();
   const idDaFalha = useId();
+  const soGestoInteiro = useSoGestoInteiro();
   const [aberto, setAberto] = useState(true);
   const [fase, setFase] = useState<"pergunta" | "excluindo" | "falhou">("pergunta");
   /**
@@ -67,6 +69,7 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
       <AlertDialog.Portal>
         {/* Acima da gaveta do celular, de onde ele também abre. */}
         <AlertDialog.Overlay
+          {...soGestoInteiro}
           data-confirmacao
           className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in"
         >

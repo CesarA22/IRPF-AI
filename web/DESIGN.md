@@ -225,6 +225,8 @@ não escreva duração solta.
 |                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
 | Confirmação     | Diálogo que espera resposta (`AlertDialog`). O foco começa em "Voltar", clicar fora    |
 |                 | não fecha, e ele só sai com a resposta da API                                          |
+|                 | Ele abre onde a pessoa está mexendo. Do ponteiro, só vale o gesto que começa e termina |
+|                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
 | Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
 |                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
 |                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |
@@ -233,6 +235,8 @@ não escreva duração solta.
 |                 | barra na margem deles. Se outro ficar debaixo do mouse parado, o clique nele só vale   |
 |                 | depois que o mouse se mover                                                            |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
+|                 | Ele some no primeiro clique. O gesto que começa ali nos 500 ms seguintes não vale,     |
+|                 | nem solto depois: o segundo de um duplo cairia no que está debaixo (`guardarOLugar`)   |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 |                 | A ação que tira algo da pessoa é a última, em `danger`                                 |
 | `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
