@@ -27,6 +27,14 @@ DIM, PERGUNTA = 8, "Posso abater a despesa sintética?"
 # Dispositivo, fonte dele, trecho, fonte do trecho e as três relações.
 ELOS = ("d", "f", "t", "g", "p", "c", "o")
 
+# O índice da migração é quantizado, e com 8 dimensões a nota erra até 0,13, conforme os vetores
+# caem nos segmentos: no CI, a 0,60 passou do mínimo de 0,70. Sem a quantização a nota é exata.
+INDICE = """
+CREATE VECTOR INDEX trecho_embedding FOR (t:Trecho) ON (t.embedding) OPTIONS {indexConfig: {
+  `vector.dimensions`: 8, `vector.similarity_function`: 'cosine',
+  `vector.quantization.enabled`: false}}
+"""
+
 CRIA = """
 UNWIND $casos AS x
 CREATE (f:Fonte:Normativo {id: 'f-' + x.id, titulo: 'Manual sintético', tipo: 'manual_oficial',
@@ -57,7 +65,6 @@ CASOS = [
     caso("de-2025", 0.90, de=2025, ate=2025),
     caso("ate-2024", 0.99, ate=2024),
     caso("de-2026", 0.99, de=2026, ate=2026),
-    # Folga nos limites: o índice é quantizado, e com 8 dimensões a nota erra na 2ª casa.
     caso("longe", 0.60),
     caso("no-limite", 0.75),
     *(caso(f"rejeitado-{elo}", 0.98, **{elo: "rejeitado"}) for elo in ELOS),
@@ -78,6 +85,8 @@ async def grafo(neo4j_exclusivo: Neo4jConn) -> AsyncIterator[GraphClient]:
     with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth(neo4j_exclusivo)) as d:
         d.execute_query("MATCH (n) DETACH DELETE n")
         await apply_migrations(client, MigrationContext(embedding_dimensions=DIM))
+        d.execute_query("DROP INDEX trecho_embedding IF EXISTS")
+        d.execute_query(INDICE)
         d.execute_query(CRIA, casos=CASOS)
         d.execute_query("CALL db.awaitIndexes(60)")
         yield client
@@ -98,7 +107,7 @@ async def test_o_nao_rejeitado_volta_com_o_status_do_pior_elo(
     propostos.append("sem-origem")
     assert list(por_id) == ["dois-trechos", "de-2025", *sorted(propostos), "no-limite"]
     # Um dispositivo por linha, com a melhor nota entre os trechos dele.
-    assert linhas[0]["score"] == pytest.approx(0.98, abs=0.03)
+    assert linhas[0]["score"] == pytest.approx(0.98, abs=1e-4)
     assert por_id["de-2025"]["elos"] == ["aprovado"]
     for chave in propostos:
         elos = por_id[chave]["elos"]
