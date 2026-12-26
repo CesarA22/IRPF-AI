@@ -318,6 +318,8 @@ describe("renomear a conversa na lista", () => {
 
   it("o nome como foi escrito fica só no campo e no pedido", async () => {
     const DIGITADO = "Dossiê 529.982.247-25";
+    // "529" sozinho aparece, por acaso, em cerca de um a cada 70 pseudônimos do mock.
+    const DIGITADO_NO_CACHE = /Dossiê \d/;
     const { container, queryClient } = await abrirCampo();
     // Sem os pseudônimos do mock: em um deles, os mesmos algarismos podem aparecer por acaso.
     const guardado = () =>
@@ -328,24 +330,24 @@ describe("renomear a conversa na lista", () => {
       ).replace(/<cpf:[0-9a-f]{64}>/g, "[CPF]");
     servidor.use(recusar(500, "erro_interno"));
     await userEvent.keyboard(DIGITADO);
-    expect(guardado()).not.toMatch(/529/);
+    expect(guardado()).not.toMatch(DIGITADO_NO_CACHE);
     await userEvent.keyboard("{Enter}");
-    expect(guardado()).not.toMatch(/529/);
+    expect(guardado()).not.toMatch(DIGITADO_NO_CACHE);
     await falha();
-    expect(guardado()).not.toMatch(/529/);
+    expect(guardado()).not.toMatch(DIGITADO_NO_CACHE);
     await userEvent.keyboard("{Escape}");
     await linkDe(NOME);
-    expect(guardado() + container.innerHTML).not.toMatch(/529/);
+    expect(guardado() + container.innerHTML).not.toMatch(DIGITADO_NO_CACHE);
 
     servidor.resetHandlers();
     const soltar = segurar();
     await pedirNome(NOME);
     await userEvent.keyboard(`${DIGITADO}{Enter}`);
     await waitFor(() => expect(campo()).toHaveAttribute("readonly"));
-    expect(guardado()).not.toMatch(/529/);
+    expect(guardado()).not.toMatch(DIGITADO_NO_CACHE);
     soltar();
     await linkDe("Dossiê [CPF]");
-    expect(guardado() + container.innerHTML).not.toMatch(/529/);
+    expect(guardado() + container.innerHTML).not.toMatch(DIGITADO_NO_CACHE);
   });
 
   it("acima do teto da API, avisa e não envia nem corta; caracteres são contados como na API", async () => {
@@ -474,6 +476,23 @@ describe("renomear a conversa na lista", () => {
     await userEvent.keyboard(" titular{Enter}");
     await linkDe("Ativos por titular");
     expect(pedidos).toEqual([{ titulo: "Ativos por titular" }]);
+  });
+
+  it("o campo que some da tela, com a janela que mudou de largura, não grava: o texto espera a pessoa", async () => {
+    const pedidos = anotarPedidos();
+    await abrirCampo();
+    await userEvent.keyboard("Ativos por");
+    // O jsdom não tem `checkVisibility`. No navegador, o foco sai antes de a barra ficar inerte.
+    campo().checkVisibility = () => false;
+    act(() => campo().blur());
+    expect(campo()).not.toHaveFocus();
+    expect(campo()).toHaveValue("Ativos por");
+    expect(campo()).not.toHaveAttribute("readonly");
+    campo().checkVisibility = () => true;
+    act(() => campo().focus());
+    await userEvent.tab();
+    await linkDe("Ativos por");
+    expect(pedidos).toEqual([{ titulo: "Ativos por" }]);
   });
 
   it("a falha aparece sob o campo, com o texto de pé; sair não repete o pedido, e Enter repete", async () => {

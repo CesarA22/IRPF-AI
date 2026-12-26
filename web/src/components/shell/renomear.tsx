@@ -73,11 +73,12 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
         ref={ref}
         value={texto}
         onChange={(evento) => escrever(evento.target.value)}
-        onBlur={(evento) => {
+        onBlur={({ target }) => {
           // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
-          // deixou. Inerte: foi a linha que saiu daqui, e não a pessoa.
-          const daPessoa = document.activeElement !== evento.target && !evento.target.closest("[inert]");
-          if (fase === "escrevendo" && daPessoa) void gravar();
+          // deixou. Inerte ou fora da tela: foi a linha que saiu daqui, e não a pessoa. Quando a janela muda
+          // de largura, o navegador tira o foco do campo que sumiu antes de a barra ficar inerte.
+          const saiuALinha = target.closest("[inert]") !== null || target.checkVisibility?.() === false;
+          if (fase === "escrevendo" && document.activeElement !== target && !saiuALinha) void gravar();
         }}
         readOnly={gravando}
         autoComplete="off"

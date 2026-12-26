@@ -59,7 +59,8 @@ um servidor que já estava no ar: duas execuções na mesma máquina (em worktre
 cruzam, e um serviço de outro projeto numa porta comum não atrapalha. Para fixar as portas, use
 `E2E_PORTA_WEB` e `E2E_PORTA_MOCK`; se a porta fixada estiver ocupada, a execução falha logo.
 Os testes rodam juntos contra a mesma API de mock, e cada um entra com um usuário só dele: as
-conversas que um cria não aparecem na lista do outro.
+conversas que um cria não aparecem na lista do outro. A data do navegador é fixa (`fixarRelogio`), mas
+o resto do relógio é o real: com `page.clock`, cada animação começaria até dois segundos atrasada.
 
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
 
@@ -281,7 +282,9 @@ e2e/                   Playwright: fluxos e capturas
       mesmo que a resposta tenha terminado antes de a página montar: a tela inicial avisa a da
       conversa por `useChegada`. O aviso diz também qual turno a tela acompanha, para anunciar o
       desfecho, e vale só para a próxima tela que abrir, seja ela qual for. Quem desiste da ida e
-      abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco.
+      abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco. A página pode
+      demorar: quem já escreve em outro campo quando ela abre, ou está em um menu, em um diálogo ou no
+      aviso com o "Desfazer", continua lá (`focoEmUso`).
     - **Fontes** (`painel-fontes.tsx`): cada uma tem o nome do nó como título e a chave estável
       embaixo. Saldo, movimento e fato fiscal não têm nome: vale o que registram ("R$ 915.400,00",
       "Doação efetuada"). As propriedades saem sempre na mesma ordem, e nada se repete.
@@ -312,6 +315,7 @@ e2e/                   Playwright: fluxos e capturas
     - **A página e a lista podem discordar do título** quando a página foi lida antes de ele mudar e
       chegou depois. Vale o da pessoa sobre o automático, e este sobre o provisório; no empate, o da
       lista (`conferirComALista`, em `cache.ts`). As mensagens são as da página, e as duas são relidas.
+      Também são relidas quando concordam, mas a lista ainda ia ser relida: as duas podem ter o de antes.
     - **Excluir e desfazer** (`excluir.tsx`, um diálogo só para a página, e `aviso-de-saida.tsx`, no pé da
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma

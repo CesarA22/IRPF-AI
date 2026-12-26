@@ -13,6 +13,7 @@ import {
 } from "../../../mocks/dados.ts";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import type { Citacao } from "@/lib/api/tipos";
+import { chaves } from "@/lib/api/conversas";
 import { useChegada } from "@/lib/chat/provedor";
 import { segurarOChat } from "@/test/chat";
 import { COM_CPF, NOME_LEGIVEL } from "@/test/cpf-no-nome";
@@ -217,10 +218,34 @@ describe("TelaConversa", () => {
       const pedidos = await abrir("Ativos por titular");
       expect(titulo()).toHaveTextContent("Ativos por titular");
       expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
-      await waitFor(() => expect(pedidos).toEqual(["lista", "lista", "conversa"]));
+      await waitFor(() => expect(pedidos.toSorted()).toEqual(["conversa", "lista", "lista"]));
       await act(() => delay(50));
       expect(titulo()).toHaveTextContent("Ativos por titular");
       expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
+    });
+
+    it("com o nome antigo nas duas e a lista por reler, a conversa também é relida", async () => {
+      const antiga = conversaDeExemplo(ID_DEMO, AGORA)!;
+      const lista = <Lista />;
+      const { rerender, queryClient } = noShell(lista);
+      await screen.findByRole("link", { name: antiga.titulo });
+      // A API gravou o nome sem a resposta chegar, e a releitura da lista falhou.
+      const nova = { ...antiga, titulo: "Ativos por titular", titulo_origem: "manual" as const };
+      servidor.use(
+        http.get("*/v1/conversas", () => HttpResponse.error()),
+        http.get("*/v1/conversas/:id", () => HttpResponse.json(nova)),
+      );
+      await act(() => queryClient.refetchQueries({ queryKey: chaves.lista(false) }));
+      rerender(
+        comShell(
+          <>
+            {lista}
+            <TelaConversa id={ID_DEMO} inicial={antiga} />
+          </>,
+        ),
+      );
+      expect(titulo()).toHaveTextContent(antiga.titulo);
+      await waitFor(() => expect(titulo()).toHaveTextContent("Ativos por titular"));
     });
 
     it("se a lista é que estava velha, as duas ficam com o que a API tem", async () => {
@@ -592,6 +617,17 @@ describe("TelaConversa: enviar uma pergunta", { timeout: 20_000 }, () => {
       noShell(<VindoDeUmEnvio id={ID_DEMO} />);
       await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
       expect(campo()).toHaveFocus();
+    });
+
+    it("quem já escreve em outro campo quando a conversa abre continua nele", async () => {
+      noShell(
+        <>
+          <input aria-label="Outro campo" autoFocus />
+          <VindoDeUmEnvio id={ID_DEMO} />
+        </>,
+      );
+      await screen.findByRole("heading", { level: 1, name: "Tipos de ativo por contribuinte" });
+      expect(screen.getByRole("textbox", { name: "Outro campo" })).toHaveFocus();
     });
 
     it("resposta que terminou antes de a conversa montar: é anunciada numa região que já existia", async () => {

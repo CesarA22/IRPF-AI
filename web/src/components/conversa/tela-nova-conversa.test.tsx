@@ -330,6 +330,32 @@ describe("TelaNovaConversa", () => {
       });
     });
 
+    it("a seleção que a pessoa fez em outro texto fica quando o envio falha", async () => {
+      recusarUmaVez(503, "servico_indisponivel");
+      const falhar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await teclado.clear(campo());
+      await teclado.type(campo(), "Outro rascunho");
+      act(() => (campo() as HTMLTextAreaElement).select());
+      act(() => falhar());
+      await screen.findByText(/^Não foi possível enviar/, NA_TELA, COM_FOLGA);
+      await teclado.keyboard("Este");
+      expect(campo()).toHaveValue("Este");
+    });
+
+    it("a seleção de um trecho da pergunta também fica", async () => {
+      recusarUmaVez(503, "servico_indisponivel");
+      const falhar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      act(() => (campo() as HTMLTextAreaElement).setSelectionRange(0, 5));
+      act(() => falhar());
+      await screen.findByText(/^Não foi possível enviar/, NA_TELA, COM_FOLGA);
+      await teclado.keyboard("Este");
+      expect(campo()).toHaveValue(`Este${PERGUNTA.slice(5)}`);
+    });
+
     it("'Nova conversa' sem nada enviado também leva o foco ao campo, e o texto fica", async () => {
       comSonda();
       await teclado.type(campo(), "Quais");

@@ -102,6 +102,8 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 
   useAtalho({ tecla: "o", ctrl: true, shift: true }, () => {
+    // Quem escrevia em outro campo saiu dele agora: a tela que abre não tira o foco de um campo em uso.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     aoNavegar("/");
     router.push("/");
   });

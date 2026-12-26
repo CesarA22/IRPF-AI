@@ -913,17 +913,43 @@ describe("conferirComALista", () => {
     ["o automático que só a página tem vale sobre o provisório", PROVISORIO, AUTOMATICO, AUTOMATICO],
   ])("%s, com as mensagens da página", (_, daLista, daPagina, esperado) => {
     const cliente = clienteCom(paginas([resumo("b")], [resumo("a", daLista)]));
-    const { conversa, divergem } = conferirComALista(cliente, lida(daPagina));
+    const { conversa, emDuvida } = conferirComALista(cliente, lida(daPagina));
     expect(conversa).toEqual({ ...lida(daPagina), ...esperado });
-    expect(divergem).toBe(true);
+    expect(emDuvida).toBe(true);
   });
 
   it("sem lista, fora dela ou com o mesmo título, a página entra como veio", () => {
     const conversa = lida(MANUAL);
-    const semMudanca = { conversa, divergem: false };
-    expect(conferirComALista(new QueryClient(), conversa)).toEqual(semMudanca);
-    expect(conferirComALista(clienteCom(paginas([resumo("b")])), conversa)).toEqual(semMudanca);
-    expect(conferirComALista(clienteCom(paginas([resumo("a", MANUAL)])), conversa)).toEqual(semMudanca);
+    const semDuvida = { conversa, emDuvida: false };
+    expect(conferirComALista(new QueryClient(), conversa)).toEqual(semDuvida);
+    expect(conferirComALista(clienteCom(paginas([resumo("b")])), conversa)).toEqual(semDuvida);
+    expect(conferirComALista(clienteCom(paginas([resumo("a", MANUAL)])), conversa)).toEqual(semDuvida);
+  });
+
+  it("com o mesmo título e a lista por reler, ou no meio de uma leitura, o nome fica em dúvida", async () => {
+    const conversa = lida(MANUAL);
+    const emDuvida = { conversa, emDuvida: true };
+    const porReler = clienteCom(paginas([resumo("a", MANUAL)]));
+    await porReler.invalidateQueries({ queryKey: chaves.lista(false) });
+    expect(conferirComALista(porReler, conversa)).toEqual(emDuvida);
+
+    const lendo = clienteCom(paginas([resumo("a", MANUAL)]));
+    void lendo.prefetchInfiniteQuery({
+      queryKey: chaves.lista(false),
+      queryFn: () => new Promise<PaginaConversas>(() => {}),
+      initialPageParam: null as string | null,
+      getNextPageParam: () => null,
+    });
+    expect(conferirComALista(lendo, conversa)).toEqual(emDuvida);
+  });
+
+  it("a outra lista por reler não põe a conversa em dúvida", async () => {
+    // A que não está à vista fica marcada até alguém abri-la.
+    const conversa = lida(MANUAL);
+    const cliente = clienteCom(paginas([resumo("a", MANUAL)]));
+    cliente.setQueryData(chaves.lista(true), paginas([resumo("c")]));
+    await cliente.invalidateQueries({ queryKey: chaves.lista(true) });
+    expect(conferirComALista(cliente, conversa)).toEqual({ conversa, emDuvida: false });
   });
 });
 

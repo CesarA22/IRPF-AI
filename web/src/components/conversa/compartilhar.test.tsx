@@ -1,4 +1,4 @@
-import { MutationCache, notifyManager, onlineManager } from "@tanstack/react-query";
+import { MutationCache, notifyManager, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -7,7 +7,7 @@ import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, TOKEN_COMPARTILHADO } fro
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { enderecoPublico, useLinkPublico } from "@/lib/api/compartilhamento";
-import { useConversa, useConversas } from "@/lib/api/conversas";
+import { chaves, useConversa, useConversas } from "@/lib/api/conversas";
 import type { Conversa } from "@/lib/api/tipos";
 import { renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -177,14 +177,14 @@ function conversaVemComo(muda: (conversa: Conversa) => Conversa) {
   );
 }
 
-/** Em outra aba, o link foi revogado e outro foi criado. De volta a esta, a conversa é lida de novo. */
-function trocarEmOutraAba(): string {
+/** Em outra aba, o link foi revogado e outro foi criado. A releitura no fim de uma resposta o traz. */
+async function trocarEmOutraAba(queryClient: QueryClient): Promise<string> {
   const outro = TOKEN_COMPARTILHADO.split("").reverse().join("");
   conversaVemComo((conversa) => ({
     ...conversa,
     compartilhamento: { token: outro, criado_em: AGORA.toISOString() },
   }));
-  fireEvent(window, new Event("visibilitychange"));
+  await act(() => queryClient.invalidateQueries({ queryKey: chaves.conversa(ID_COMPARTILHADA) }));
   return outro;
 }
 
@@ -429,12 +429,12 @@ describe("Compartilhar: copiar o link", () => {
 
   it("a confirmação também não passa para o link que veio de outra aba", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
-    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const { queryClient } = renderizar(<NaConversa id={ID_COMPARTILHADA} />);
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
     await within(dialogo).findByRole("button", { name: "Copiado" });
 
-    const outro = trocarEmOutraAba();
+    const outro = await trocarEmOutraAba(queryClient);
     await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
     expect(within(dialogo).getByRole("button", { name: "Copiar link" })).toBeVisible();
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
@@ -911,12 +911,12 @@ describe("Compartilhar: uma operação de cada vez", () => {
   it("a confirmação de revogar é do link que estava na tela: com outro no lugar, ela se desfaz", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
     const feitos = pedidos();
-    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const { queryClient } = renderizar(<NaConversa id={ID_COMPARTILHADA} />);
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
     expect(within(dialogo).getByRole("group", { name: "Revogar o link?" })).toBeVisible();
 
-    const outro = trocarEmOutraAba();
+    const outro = await trocarEmOutraAba(queryClient);
     await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
     expect(within(dialogo).queryByRole("group", { name: "Revogar o link?" })).not.toBeInTheDocument();
     expect(mutacoes(feitos)).toEqual([]);

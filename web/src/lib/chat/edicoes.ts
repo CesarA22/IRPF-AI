@@ -92,20 +92,21 @@ export class Edicoes {
 
   /**
    * Grava o que está no campo. Vazio, ou igual ao que era ou ao que a conversa já mostra (`atual`), não
-   * há o que gravar, e a edição acaba. Depois de um pedido sem confirmação, o que a conversa mostra
-   * também é dúvida, e qualquer nome é gravado de novo.
+   * há o que gravar, e a edição acaba, mesmo que a API o tenha deixado acima do teto. Depois de um pedido
+   * sem confirmação, o que a conversa mostra também é dúvida, e qualquer nome é gravado de novo.
    *
    * A lista só muda com a resposta, e o nome que vale é o dela.
    */
   async gravar(conversaId: string, atual: string): Promise<DesfechoDaEdicao> {
     const edicao = this.porConversa.get(conversaId);
-    if (!edicao || edicao.fase === "gravando" || excessoDoNome(edicao.texto) !== null) return "nada";
+    if (!edicao || edicao.fase === "gravando") return "nada";
     const titulo = edicao.texto.trim();
     const mesmoNome = edicao.anterior !== null && [edicao.anterior, atual].includes(titulo);
     if (titulo === "" || mesmoNome) {
       this.desistir(conversaId);
       return "nada";
     }
+    if (excessoDoNome(titulo) !== null) return "nada";
     this.mudar(conversaId, { ...edicao, fase: "gravando" });
     try {
       const conversa = await api<ConversaResumo>(`/v1/conversas/${encodeURIComponent(conversaId)}`, {

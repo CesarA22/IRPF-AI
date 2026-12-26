@@ -290,6 +290,9 @@ Sobre a resposta do assistente:
   renomear, desiste do nome. Atrás de uma confirmação aberta, os atalhos do app não agem.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
+- O app não tira o foco de quem está usando outro lugar. A tela que abre leva o foco ao campo da
+  pergunta, a não ser que a pessoa já esteja escrevendo em outro campo, em um menu ou diálogo, ou no
+  aviso com o "Desfazer".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
   foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
   diante é dito uma vez, pela região de avisos.

@@ -31,12 +31,14 @@ export function useMaisAntigas(
   { data, fetchNextPage }: ReturnType<typeof useConversas>,
   aoFalhar: () => void,
 ) {
+  // Só a conta: a tentativa fica no cache, e guardaria com ela a lista deste momento.
+  const paginas = data?.pages.length;
   return useTentativas(
     ["mais-antigas", ...lista],
     async () => {
       const { data: depois } = await fetchNextPage({ throwOnError: true });
       // A pergunta enviada cancela as leituras da lista, e esta termina sem erro e sem a página.
-      if (depois?.pages.length === data?.pages.length) throw new CancelledError();
+      if (depois?.pages.length === paginas) throw new CancelledError();
     },
     aoFalhar,
   );

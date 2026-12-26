@@ -4,6 +4,7 @@ import { MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
 import type { ReactElement, ReactNode } from "react";
 import { ProvedorDeAnuncios } from "@/components/shell/anuncios";
+import { PADROES_DAS_CONSULTAS } from "@/lib/api/consultas";
 import { ProvedorDoChat } from "@/lib/chat/provedor";
 
 /**
@@ -12,7 +13,10 @@ import { ProvedorDoChat } from "@/lib/chat/provedor";
  */
 export function renderizar(elemento: ReactElement): RenderResult & { queryClient: QueryClient } {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: {
+      queries: { ...PADROES_DAS_CONSULTAS, retry: false },
+      mutations: { retry: false },
+    },
   });
   function Provedores({ children }: { children: ReactNode }) {
     return (

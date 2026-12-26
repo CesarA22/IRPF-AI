@@ -54,8 +54,8 @@ export function TelaNovaConversa() {
   }, [anunciar, falha, parou]);
   // Parada, a pergunta não vai mais sair do campo: a próxima tecla não pode apagá-la.
   useEffect(() => {
-    if (falha !== null) composer.current?.desmarcar();
-  }, [falha]);
+    if (falha !== null && envio !== null) composer.current?.desmarcar(envio.pergunta);
+  }, [envio, falha]);
 
   // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do

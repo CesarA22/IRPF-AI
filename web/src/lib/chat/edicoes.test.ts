@@ -87,6 +87,23 @@ describe("Edicoes", () => {
     expect(avisos).toHaveBeenCalledTimes(4);
   });
 
+  it("o nome que a API deixou acima do teto não prende quem não mexeu nele", async () => {
+    const pedido = vi.fn(() => HttpResponse.error());
+    servidor.use(http.patch("*/v1/conversas/:id", pedido));
+    // Ela troca cada ligadura "ﬁ" por duas letras depois de contar.
+    const longo = "fi".repeat(120);
+    const edicoes = new Edicoes(new QueryClient());
+    edicoes.abrir(ID_DEMO, longo);
+    expect(await edicoes.gravar(ID_DEMO, longo)).toBe("nada");
+    expect(edicoes.da(ID_DEMO)).toBeNull();
+
+    edicoes.abrir(ID_DEMO, longo);
+    edicoes.escrever(ID_DEMO, `${longo}!`);
+    expect(await edicoes.gravar(ID_DEMO, longo)).toBe("nada");
+    expect(edicoes.da(ID_DEMO)?.fase).toBe("escrevendo");
+    expect(pedido).not.toHaveBeenCalled();
+  });
+
   it("sem edição aberta, escrever e gravar não fazem nada", async () => {
     servidor.use(http.patch("*/v1/conversas/:id", () => HttpResponse.error()));
     const edicoes = new Edicoes(new QueryClient());
