@@ -55,7 +55,8 @@ ROTULOS: dict[str, Rotulo] = {
            fontes_confrontadas="texto"),
         _n("Fonte", "id", id="codigo", titulo="texto", tipo="codigo", autoridade="inteiro",
            situacao="codigo", versao="texto"),
-        _n("Dispositivo", "id", id="codigo", referencia="texto", texto="texto", **_VIGENCIA),
+        _n("Dispositivo", "id", id="codigo", referencia="texto", numero="codigo",
+           hierarquia="lista_texto", texto="texto", **_VIGENCIA),
         _n("Interpretacao", "id", id="codigo", referencia="texto", texto="texto", **_VIGENCIA),
         _n("Trecho", "id", id="codigo", texto="texto"),
         # Grafo 2 (sintético ou anonimizado). Sem ciclo de aprovação: status de citação é None.

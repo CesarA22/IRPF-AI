@@ -34,7 +34,7 @@ from irpf_ai.llm.errors import (
     LLMUnavailableError,
 )
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway
-from irpf_ai.llm.gateway import LLMGateway, OpenAIGateway, get_gateway
+from irpf_ai.llm.gateway import LLMGateway, OpenAIGateway, gather_or_cancel, get_gateway
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt, load_prompt
 from irpf_ai.llm.types import (
     EmbeddingResult,
@@ -74,6 +74,7 @@ __all__ = [
     "Usage",
     "UsageTracker",
     "estimate_cost",
+    "gather_or_cancel",
     "get_gateway",
     "load_prompt",
     "track_usage",

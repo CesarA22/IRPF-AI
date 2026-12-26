@@ -390,7 +390,7 @@ class OpenAIGateway:
             unique = list(pending)
             size = self._settings.llm_embedding_batch_size
             batches = [unique[i : i + size] for i in range(0, len(unique), size)]
-            results = await _gather_or_cancel(
+            results = await gather_or_cancel(
                 [run_batch(n, b) for n, b in enumerate(batches, start=1)]
             )
             new_entries: dict[str, bytes] = {}
@@ -468,7 +468,7 @@ class OpenAIGateway:
             try:
                 async with self._semaphore:
                     if run.aborted:
-                        # Outro lote desta chamada já falhou; `_gather_or_cancel` levanta o
+                        # Outro lote desta chamada já falhou; `gather_or_cancel` levanta o
                         # erro dele e ignora os cancelados.
                         raise asyncio.CancelledError
                     limit_s = self._attempt_limit(run.deadline)
@@ -658,7 +658,7 @@ def _now() -> float:
     return asyncio.get_running_loop().time()
 
 
-async def _gather_or_cancel[R](coros: Sequence[Coroutine[object, object, R]]) -> list[R]:
+async def gather_or_cancel[R](coros: Sequence[Coroutine[object, object, R]]) -> list[R]:
     """Como `gather`, mas na primeira falha cancela e aguarda as demais antes de levantar.
 
     Assim nenhum lote segue consumindo cota depois que a chamada já falhou.

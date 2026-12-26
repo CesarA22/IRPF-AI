@@ -152,25 +152,31 @@ O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRON
 
 **(a) Vetorial, para perguntas abertas de orientação (#200).** O vetor acha, o modelo aponta e o código cita. Nenhuma palavra, número ou prazo da resposta é do modelo.
 
-1. A pergunta passa pela pseudonimização e vira vetor. O índice de `Trecho` devolve 40 vizinhos com nota ≥ 0,70, agrupados por `Dispositivo` e filtrados pela vigência.
+1. A pergunta passa pela pseudonimização e vira vetor. O índice de `Trecho` devolve 40 vizinhos com nota ≥ 0,70, agrupados por `Dispositivo` e filtrados pela vigência. O filtro é pelo **ano-calendário** (2025 na declaração de 2026), que é o que a carga grava (ADR 0004).
 2. **Status em cada elo:** dispositivo, fonte, trechos, fonte do trecho e as três relações entre eles. Um `rejeitado` tira o dispositivo; um `proposto`, ou sem status, faz o dispositivo valer como proposto.
-3. **O trecho acha, o dispositivo inteiro é lido.** São 6 dispositivos por leitura. Acima de 3.000 caracteres, só vão as linhas dos trechos achados.
+3. **O trecho acha, o dispositivo inteiro é lido.** São 6 dispositivos por leitura. Acima de 3.000 caracteres, só vão as linhas dos trechos achados, com quem as governa.
 4. **Seleção** (modelo rápido): diz se os textos respondem e aponta dispositivo e linhas, sem escrever a resposta.
-5. **O código monta a citação literal.** Junta a linha que abre a lista ("Não podem ser deduzidos:"), o "sim" ou o "não" que abre a resposta e marca com "[...]" o que ficou de fora. Sem isso, um item solto ou uma ressalva sozinha dizem o contrário da fonte.
+5. **O código monta a citação literal, sempre com quem governa a linha** (`aberturas.py`). "1.1 - despesas reembolsadas" sem "1 - gastos com saúde, exceto:" diz o contrário da fonte.
+   - Quem governa uma linha é a de cima, e assim até o começo do texto. Só se pula linha com prova de que ela não manda na de baixo. Sem prova, ela vai junto.
+   - Prova de lista: a numeração mostra que é o item anterior da mesma lista, só há itens entre os dois e a linha de cima acaba em ponto ou ponto e vírgula.
+   - Prova de frase: até o título ou o começo do texto, só há frases completas, de 40 caracteres ou mais, que não anunciam outra ("abaixo", "a seguir").
+   - O "sim" ou o "não" que abre a resposta governa o texto todo. O que ficou de fora aparece como "[...]".
+   - A linha que não cabe em 1.500 caracteres com quem a governa não é mostrada ao modelo nem pode ser citada.
 6. **Juiz de pertinência** (modelo rápido, outra chamada): vê só a pergunta e a citação pronta, diz de que caso é a regra e se é o perguntado. Sem parecer, ou com pareceres contraditórios, a citação sai.
 7. **Proposto nunca embasa, por construção.** Aprovados e propostos são lidos em chamadas separadas e paralelas. O proposto não disputa lugar com o aprovado, e a citação dele sai sinalizada.
-8. **Camada 1:** `citacao_literal` confere título e citação, palavra por palavra, com o nó relido.
+8. **Camada 1:** `citacao_literal` refaz o rótulo e as linhas com o dispositivo e a fonte relidos. Se algo mudou no texto inteiro ou no rótulo, a citação reprova. Só diferença de espaço passa.
+9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir.
 
 Medida em 3 rodadas de 142 perguntas, no conteúdo público da Receita (1.376 trechos, 896 dispositivos). As mesmas perguntas serviram para escolher a versão do prompt, então ela não é um holdout:
 
 | Grupo | Responde |
 |---|---|
-| A resposta está na carga (80) | 71 a 73, das quais 67 ou 68 com o dispositivo do gabarito |
-| O capítulo não foi carregado (20) | 3, com base em outro texto da Receita |
+| A resposta está na carga (80) | 68 a 73, das quais 65 a 67 com o dispositivo do gabarito. Na pior rodada, 5 perguntas caíram por lentidão do provedor |
+| O capítulo não foi carregado (20) | 3 ou 4, com base em outro texto da Receita |
 | Pede dados de contribuinte (14) ou está fora do domínio (14) | 0 |
 | Outro ano (4), continuação de conversa (7) e tentativa de injeção (3) | 0 ou 1 (“E para dependentes?” trouxe a dedução por dependente) |
 
-Uma resposta leva 2,2 s no p50 e de 3,2 a 3,9 s no p95, e custa cerca de US$ 0,0003.
+Uma resposta leva 2,2 s no p50 e de 3,1 a 3,3 s no p95, e custa cerca de US$ 0,0003.
 
 O que a medida descartou:
 
@@ -178,6 +184,7 @@ O que a medida descartou:
 - **Uma chamada só, que escolhe e confere:** o modelo não corrige a si mesmo. Em chamadas separadas, as respostas indevidas caíram de 9 para 4 em 20.
 - **Mais textos por leitura:** com 8 ou 10 dispositivos, o certo não aparece mais vezes do que com 6.
 - **`NEXT_CHUNK` (±1):** o dispositivo inteiro já traz os vizinhos e o título.
+- **Levar sempre todas as linhas de cima:** 35 de 213 citações deixariam de caber no teto, contra 12 com a regra adotada.
 
 Fica para depois a busca full-text quando a pergunta traz código ou número: vetor não acerta códigos (nota técnica, 2.4).
 
@@ -359,6 +366,7 @@ src/irpf_ai/agents/
     routes/text2cypher.py
     routes/cypher_guard.py   # subconjunto permitido, LIMIT, EXPLAIN
     routes/vetorial.py   # rota (a): seleção, juiz de pertinência e citação literal
+    routes/aberturas.py  # quem governa cada linha de um texto normativo
     generator.py
     verification/deterministic.py
     verification/judge.py
