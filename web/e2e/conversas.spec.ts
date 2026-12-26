@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_DEMO } from "../mocks/dados.ts";
+import { conversasDeExemplo, ID_DEMO } from "../mocks/dados.ts";
+import { AGORA } from "../playwright.config.ts";
 import { abrirConversa, entrar, quemDiz, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
@@ -491,4 +492,49 @@ test.describe("no celular", () => {
     await expect(campo(page)).toHaveValue("Ativos por titular");
     await expect(menu.getByText(FALHOU)).toBeVisible();
   });
+});
+
+test("a página de conversas que falhou na barra e veio pela gaveta não deixa a falha na barra", async ({
+  page,
+}) => {
+  const NAO_VEIO = "Não foi possível carregar as mais antigas.";
+  const modelo = conversasDeExemplo(new Date(AGORA))[0]!;
+  const conversas = Array.from({ length: 65 }, (_, n) => ({
+    ...modelo,
+    id: n.toString(16).padStart(32, "0"),
+    titulo: `Conversa ${n + 1}`,
+  }));
+  await entrar(page);
+  // Três páginas. A segunda falha no pedido e na repetição automática dele.
+  let falhas = 2;
+  await page.route(
+    (url) => url.pathname === "/api/v1/conversas",
+    (rota) => {
+      const inicio = Number(new URL(rota.request().url()).searchParams.get("cursor") ?? 0);
+      if (inicio > 0 && falhas-- > 0) return rota.fulfill({ status: 503, json: {} });
+      const fim = inicio + 30;
+      const proximo_cursor = fim < conversas.length ? String(fim) : null;
+      return rota.fulfill({ json: { itens: conversas.slice(inicio, fim), proximo_cursor } });
+    },
+  );
+  const larga = { width: 1330, height: 800 };
+  await page.setViewportSize(larga);
+  await page.reload();
+  const ditaPor = await quemDiz(page, NAO_VEIO);
+  const maisAntigas = lista(page).getByRole("button", { name: "Mostrar mais antigas" });
+  await maisAntigas.click();
+  await expect(maisAntigas).toHaveAccessibleDescription(NAO_VEIO);
+
+  await page.setViewportSize({ ...larga, width: 800 });
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await expect(maisAntigas).toHaveAccessibleDescription(NAO_VEIO);
+  await maisAntigas.click();
+  await expect(lista(page).getByRole("link")).toHaveCount(60);
+
+  await page.setViewportSize(larga);
+  await expect(page.getByRole("dialog", { name: "Menu" })).toHaveCount(0);
+  await expect(lista(page).getByRole("link")).toHaveCount(60);
+  await expect(maisAntigas).toHaveAccessibleDescription("");
+  await expect(lista(page).getByText(NAO_VEIO)).toHaveCount(0);
+  expect(await ditaPor()).toEqual(["status"]);
 });

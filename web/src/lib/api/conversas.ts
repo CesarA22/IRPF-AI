@@ -1,6 +1,12 @@
 "use client";
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQuery,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { api } from "./cliente";
 import type { Conversa, PaginaConversas } from "./tipos";
 
@@ -22,6 +28,27 @@ export function useConversas({ arquivadas = false }: { arquivadas?: boolean } = 
     initialPageParam: null as string | null,
     getNextPageParam: (pagina) => pagina.proximo_cursor,
   });
+}
+
+/**
+ * "Mostrar mais antigas" de uma lista. As tentativas ficam no cache, e não em quem pediu: a barra fixa e a
+ * gaveta mostram a mesma lista, e o que uma sabe a outra também sabe. `falhou` vale para a última tentativa
+ * que terminou, e só outra muda isso: a releitura da lista não traz a página que falta.
+ */
+export function useMaisAntigas(lista: QueryKey, { fetchNextPage }: ReturnType<typeof useConversas>) {
+  const daLista = { mutationKey: ["mais-antigas", ...lista], exact: true };
+  const { mutateAsync } = useMutation({
+    mutationKey: daLista.mutationKey,
+    // A que deu certo também fica: sem ela, a que falhou antes voltaria a ser a última.
+    gcTime: Infinity,
+    mutationFn: async () => void (await fetchNextPage({ throwOnError: true })),
+  });
+  const tentativas = useMutationState({ filters: daLista, select: ({ state }) => state.status });
+  return {
+    pedir: () => mutateAsync(),
+    pedindo: tentativas.includes("pending"),
+    falhou: tentativas.findLast((estado) => estado !== "pending") === "error",
+  };
 }
 
 /** `inicial`: a conversa que já veio pronta do servidor com a página, quando veio. */

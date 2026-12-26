@@ -7,7 +7,7 @@ import * as m from "motion/react-m";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
-import { useConversas } from "@/lib/api/conversas";
+import { chaves, useConversas, useMaisAntigas } from "@/lib/api/conversas";
 import { textoLegivel } from "@/lib/chat/cpf";
 import { useConversasEmEdicao } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
@@ -69,10 +69,9 @@ interface Props {
 
 export function ListaConversas({ filtro, aoNavegar }: Props) {
   const conversas = useConversas();
+  const maisAntigas = useMaisAntigas(chaves.lista(false), conversas);
   const anunciar = useAnunciar();
   const idDaFalha = useId();
-  /** A última tentativa de ver as mais antigas falhou. O erro que a lista guarda some quando ela é relida. */
-  const [falhou, setFalhou] = useState(false);
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");
@@ -109,13 +108,10 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
 
   async function mostrarMaisAntigas() {
     try {
-      await conversas.fetchNextPage({ throwOnError: true });
-      setFalhou(false);
+      await maisAntigas.pedir();
     } catch (erro) {
-      // A sessão terminou com a página a caminho.
-      if (isCancelledError(erro)) return;
-      setFalhou(true);
-      anunciar(FALHOU);
+      // Cancelada: a sessão terminou com a página a caminho.
+      if (!isCancelledError(erro)) anunciar(FALHOU);
     }
   }
 
@@ -153,19 +149,19 @@ export function ListaConversas({ filtro, aoNavegar }: Props) {
 
       {conversas.hasNextPage ? (
         <div className="flex flex-col items-start gap-1">
-          {falhou ? (
+          {maisAntigas.falhou ? (
             <p id={idDaFalha} className="px-2 text-sm text-danger">
               {FALHOU}
             </p>
           ) : null}
           <Botao
-            aria-describedby={falhou ? idDaFalha : undefined}
+            aria-describedby={maisAntigas.falhou ? idDaFalha : undefined}
             variante="quieto"
             tamanho="sm"
-            disabled={conversas.isFetchingNextPage}
+            disabled={maisAntigas.pedindo}
             onClick={() => void mostrarMaisAntigas()}
           >
-            {conversas.isFetchingNextPage ? "Carregando…" : "Mostrar mais antigas"}
+            {maisAntigas.pedindo ? "Carregando…" : "Mostrar mais antigas"}
           </Botao>
         </div>
       ) : null}

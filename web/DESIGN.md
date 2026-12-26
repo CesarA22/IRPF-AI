@@ -293,6 +293,8 @@ Sobre a resposta do assistente:
     (`aria-describedby`): um `role="alert"` ali fala outra vez quando a linha volta à página (a conversa
     mudou de grupo, o menu reabriu) e fica calado quando a segunda tentativa falha igual à primeira. Vale
     o desfecho da tentativa, e não o estado da lista: uma releitura logo em seguida já o teria apagado.
+    E o que a barra fixa sabe de uma lista, a gaveta também sabe: são duas vistas da mesma, e o que
+    falhou numa e deu certo na outra não falhou.
   - O que impede o que a pessoa acabou de pedir (entrar, enviar) é `role="alert"`.
 - Alvo de toque de 40 px ou mais. A exceção é o marcador de fonte, que fica no meio do texto: 24 px no
   toque, o mínimo da WCAG 2.2 (2.5.8).
