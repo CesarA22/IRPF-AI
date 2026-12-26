@@ -351,6 +351,20 @@ async def test_o_mes_so_passa_do_limite_se_os_pagamentos_verdadeiros_passam() ->
     assert pendentes > 100  # o sorteio exercita a regra
 
 
+async def test_o_mesmo_valor_para_outra_pessoa_ou_de_empresa_desconhecida_e_outro() -> None:
+    a, b = _vias("60000.00", 1, 2)
+    outros = [
+        [a, {**b, "beneficiarios": ["pseudo-dependente"]}],
+        _vias("60000.00", 1, 2, cnpj=None),
+    ]
+    for fatos in outros:
+        achados = await _v14(fatos)
+        assert [x.documentos for x in achados] == [(f"Documento:{_h(1)}",), (f"Documento:{_h(2)}",)]
+    # sem o CNPJ, também não se somam
+    c, d = _vias("30000.00", 1, 2, cnpj=None)
+    assert await _v14([c, {**d, "data": "2026-04-28"}]) == []
+
+
 async def test_dois_pagamentos_iguais_num_documento_e_repetidos_no_outro_sao_dois() -> None:
     vias = [{**f, "id": f"{f['id']}-{k}"} for k in (1, 2) for f in _vias("30000.00", 1, 2)]
     achados = {str(await _v14([*ordem])) for ordem in permutations(vias)}
@@ -359,6 +373,31 @@ async def test_dois_pagamentos_iguais_num_documento_e_repetidos_no_outro_sao_doi
     assert all("R$ 60.000,00" in x.explicacao for x in (a, b))
     citados = [{x.alvo, *(r for r in x.refs if r.startswith("FatoFiscal"))} for x in (a, b)]
     assert citados == [{f"FatoFiscal:{f['id']}" for f in vias}] * 2
+    for so_um in vias:  # basta um dos documentos trazer os dois
+        assert len(await _v14([f for f in vias if f != so_um])) == 2
+
+
+async def test_a_retencao_de_um_pagamento_nao_passa_para_o_outro_igual() -> None:
+    # dois pagamentos de R$ 30 mil no mês, um com retenção, nos dois documentos
+    for a, b, c, d in permutations("abcd"):
+        for so_mes in (False, True):  # o segundo documento traz o dia, ou só o mês
+            um = [_lucro(a, "30000.00", imposto="3000.00"), _lucro(b, "30000.00", "2026-04-10")]
+            outro = [_lucro(c, "30000.00", imposto="3000.00", documentos=[(2, INFORME)]),
+                     _lucro(d, "30000.00", "2026-04-10", documentos=[(2, INFORME)])]  # fmt: skip
+            (x,) = await _v14([*um, *(map(_so_o_mes, outro) if so_mes else outro)])
+            assert (x.situacao, x.alvo) == (
+                "pendente",
+                f"FatoFiscal:D/fato/{b if so_mes else min(b, d)}",
+            )
+            # o do mês só traz o que tem retenção: é a mesma, e o outro continua sem
+            (x,) = await _v14([*um, _so_o_mes(outro[0])])
+            assert x.alvo == f"FatoFiscal:D/fato/{b}"
+    # se só o documento do mês mostra a retenção, ela é do primeiro pagamento, e não a do menor id
+    for a, b in permutations("ab"):
+        dias = [_lucro(a, "30000.00", "2026-04-10"), _lucro(b, "30000.00", "2026-04-20")]
+        do_mes = _lucro("c", "30000.00", imposto="3000.00", documentos=[(2, INFORME)])
+        (x,) = await _v14([*dias, _so_o_mes(do_mes)])
+        assert x.alvo == f"FatoFiscal:D/fato/{b}"
 
 
 async def test_a_retencao_vale_de_qualquer_documento_do_pagamento() -> None:
@@ -372,10 +411,12 @@ async def test_a_retencao_vale_de_qualquer_documento_do_pagamento() -> None:
 
 async def test_a_repeticao_em_documento_de_tipo_proposto_nao_enfraquece_o_achado() -> None:
     tipos = [*TIPOS, {"tipo": "TD-PROPOSTO", "status": ["proposto", "aprovado"]}]
-    repetido = _lucro("z", "60000.00", documentos=[(2, "TD-PROPOSTO")])
+    repetido = _lucro("m", "60000.00", documentos=[(2, "TD-PROPOSTO")])
     for documentos in ([(1, INFORME)], ()):  # do informe, ou da declaração
-        (a,) = await _v14([_lucro("a", "60000.00", documentos=documentos), repetido], tipos=tipos)
-        assert (a.situacao, a.status_grafo1) == ("pendente", ("aprovado",))
-        assert f"Documento:{_h(2)}" in a.documentos
+        for chave in "az":  # antes ou depois do repetido
+            fatos = [_lucro(chave, "60000.00", documentos=documentos), repetido]
+            (a,) = await _v14(fatos, tipos=tipos)
+            assert (a.situacao, a.status_grafo1) == ("pendente", ("aprovado",))
+            assert f"Documento:{_h(2)}" in a.documentos
     (b,) = await _v14([repetido], tipos=tipos)
     assert b.status_grafo1 == ("aprovado", "proposto")

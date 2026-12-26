@@ -181,16 +181,17 @@ def _pagamentos(r: Mapping[str, Any], tipos: Mapping[str, Sequence[str]]) -> lis
 
 
 def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
-    """Um só para cada pagamento. Primeiro os que trazem o dia; depois, o que só diz o mês se junta
-    a um deles. Duas linhas da mesma leitura nunca se juntam."""
+    """Um só para cada pagamento, com a maior retenção lida. Primeiro os que trazem o dia; depois,
+    o que só diz o mês se junta a um deles. Duas linhas da mesma leitura nunca se juntam."""
     unicos: dict[Any, list[list[_Pagamento]]] = defaultdict(list)
+    # entre pagamentos iguais, o de maior retenção primeiro: as retenções se casam entre as leituras
     for p in sorted(
         pagamentos, key=lambda p: (-len(p.quando or ""), -p.imposto, p.quando or "", p.ids)
     ):
         iguais = unicos[(p.chave or p.ids, p.mes, p.valor)]
         for vias in iguais:
             mesma_data = (vias[0].quando or "").startswith(p.quando or "")
-            if mesma_data and not any(p.leituras & outra.leituras for outra in vias):
+            if mesma_data and not any(p.leituras & via.leituras for via in vias):
                 vias.append(p)
                 break
         else:
@@ -198,15 +199,13 @@ def _sem_repeticao(pagamentos: Iterable[_Pagamento]) -> list[_Pagamento]:
     return [_juntar(vias) for iguais in unicos.values() for vias in iguais]
 
 
-def _juntar(vias: Sequence[_Pagamento]) -> _Pagamento:
-    """O pagamento, com a data mais precisa (a da primeira via) e a maior retenção."""
-    ordem = sorted(vias, key=lambda p: (-p.imposto, -len(p.quando or ""), p.ids))
+def _juntar(vias: Iterable[_Pagamento]) -> _Pagamento:
+    vias = sorted(vias, key=lambda p: -p.imposto)
     return replace(
-        ordem[0],
-        ids=tuple(i for p in ordem for i in p.ids),
-        quando=vias[0].quando,
-        documentos=tuple(dict.fromkeys(d for p in ordem for d in p.documentos)),
-        leituras=frozenset(x for p in ordem for x in p.leituras),
+        vias[0],
+        ids=tuple(i for p in vias for i in p.ids),
+        documentos=tuple(dict.fromkeys(d for p in vias for d in p.documentos)),
+        leituras=frozenset(x for p in vias for x in p.leituras),
     )
 
 
