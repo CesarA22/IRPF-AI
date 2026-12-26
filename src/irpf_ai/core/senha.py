@@ -26,8 +26,10 @@
     caractere `REPETICAO_MAXIMA` vezes seguidas.
 - Na forma de comparação, os algarismos de qualquer escrita valem pelo valor, em TODAS as regras
   (decisão do Maestro na #201): com o login "teste2026", as grafias ASCII, largura cheia e
-  arábico-índica (U+0662 U+0660 U+0662 U+0666) dão `senha_igual_usuario`. Fração e romano não
-  convertem. O hash continua só com o NFKC.
+  arábico-índica (U+0662 U+0660 U+0662 U+0666) dão `senha_igual_usuario`. A ordem é: o caractere
+  original com valor de dígito vira ASCII e, DEPOIS, a NFKC ("⑴" é 1, e não "(1)"). O enchimento
+  também compara os algarismos pelo valor. Fração e romano não convertem. O hash e o comprimento
+  continuam só com a NFKC.
 - A senha longa é recusada antes de ser percorrida: a entrada que o NFKC expande custa só o NFKC.
 - O hash é argon2id (`argon2-cffi`, parâmetros padrão da biblioteca) da forma NFKC. A conta que
   não existe e o hash gravado inválido passam pelo mesmo custo (`conferir_sem_conta`, com o
@@ -197,24 +199,25 @@ def _marca(c: str) -> bool:
     return unicodedata.category(c).startswith("M")
 
 
-def _valor(c: str) -> str:
-    """O algarismo de qualquer escrita pelo valor, em ASCII: Nd (arábico-índico, devanágari,
-    largura cheia) e os No com valor de dígito (os enfeitados, como "❶"). Fração e romano não têm
-    valor de dígito e ficam como estão."""
-    return str(unicodedata.digit(c)) if c.isdigit() else c
+def _por_valor(texto: str) -> str:
+    """Cada caractere ORIGINAL com valor de dígito no Unicode vira o algarismo ASCII, ANTES da
+    NFKC (decisão do Maestro na #201): Nd (arábico-índico, devanágari, largura cheia) e os No com
+    valor de dígito ("❶" é 1; "⑴" é 1, e não "(1)"; U+1F102 é 1, e não "1,"). Fração e romano
+    não têm valor de dígito e ficam como estão. Nenhum caractere sem valor de dígito vira
+    algarismo não ASCII na NFKC, então não há o que converter depois dela."""
+    if texto.isascii():
+        return texto
+    return "".join(str(unicodedata.digit(c)) if c.isdigit() else c for c in texto)
 
 
 def _reduzida(texto: str) -> str:
-    """A forma de comparação: NFKC, sem caixa, sem acento (sem marcas combinantes), sem espaço,
-    invisível (Cf) nem separador, e com os algarismos pelo valor em todas as regras (os
-    arábico-índicos U+0662 U+0660 U+0662 U+0666 e "❷⓿❷❻" são "2026"; decisão do Maestro na #201).
-    O hash não usa esta forma: só o NFKC."""
-    forma = normalizar(texto).casefold()
+    """A forma de comparação: os algarismos pelo valor (`_por_valor`) e, DEPOIS, NFKC, sem caixa,
+    sem acento (sem marcas combinantes), sem espaço, invisível (Cf) nem separador. Vale em todas
+    as regras: os arábico-índicos U+0662 U+0660 U+0662 U+0666 e "❷⓿❷❻" são "2026". O hash e o
+    comprimento não usam esta forma: só a NFKC."""
+    forma = normalizar(_por_valor(texto)).casefold()
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", forma) if not _marca(c))
-    uteis = [c for c in sem_acento if not _invisivel(c) and not _separador(c)]
-    if sem_acento.isascii():
-        return "".join(uteis)
-    return "".join(_valor(c) for c in uteis)
+    return "".join(c for c in sem_acento if not _invisivel(c) and not _separador(c))
 
 
 def _algarismos(texto: str) -> str:
@@ -468,8 +471,11 @@ def _espelhada(reduzida: str) -> bool:
     return False
 
 
-def _enchimento(forma: str) -> bool:
-    """O mesmo caractere `REPETICAO_MAXIMA` vezes seguidas (espaço, invisível ou outro)."""
+def _enchimento(senha: str) -> bool:
+    """O mesmo caractere `REPETICAO_MAXIMA` vezes seguidas (espaço, invisível ou outro), na NFKC
+    dos algarismos pelo valor: os espaços e os sinais ficam, e dois 1 ASCII, dois U+0661
+    (arábico-índico) e mais um 1 são 5 iguais."""
+    forma = normalizar(_por_valor(senha))
     return any(len(list(grupo)) >= REPETICAO_MAXIMA for _, grupo in itertools.groupby(forma))
 
 
@@ -477,7 +483,7 @@ def _partes(texto: str) -> list[str]:
     """As partes do nome ou do login, na forma de comparação. Só as fronteiras reais separam
     (espaço, hífen, apóstrofo, ponto): as marcas combinantes e os invisíveis de formatação (Cf)
     saem ANTES de dividir, para "Ale\\u200bssandro" ser a mesma parte que "Alessandro"."""
-    forma = unicodedata.normalize("NFKD", normalizar(texto))
+    forma = unicodedata.normalize("NFKD", normalizar(_por_valor(texto)))
     sem_marcas = "".join(c for c in forma if not _marca(c) and unicodedata.category(c) != "Cf")
     return [p for p in (_reduzida(parte) for parte in _PARTES.split(sem_marcas)) if p]
 
@@ -550,7 +556,7 @@ def conferir_politica(
         or _repetida(reduzida)
         or _sequencia(reduzida)
         or _espelhada(reduzida)
-        or _enchimento(forma)
+        or _enchimento(senha)
     ):
         raise SenhaRecusadaError("senha_comum")
 

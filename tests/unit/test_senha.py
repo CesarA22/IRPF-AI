@@ -470,6 +470,59 @@ def test_algarismos_pelo_valor_em_todas_as_regras(senha: str) -> None:
     assert _codigo(senha + "!", atual="teste2026!", usuario="outro.login") == "senha_igual_atual"
 
 
+_COM_VALOR_DE_DIGITO = [chr(c) for c in range(0x110000) if chr(c).isdigit()]
+# Os 19 em que a NFKC criaria pontuação útil: "(1)" e "1,".
+_PONTUACAO_DA_NFKC = [chr(c) for c in range(0x2474, 0x247D)] + [
+    chr(c) for c in range(0x1F101, 0x1F10B)
+]
+
+
+def test_todo_caractere_com_valor_de_digito_vira_o_algarismo_antes_da_nfkc() -> None:
+    """Decisão do Maestro na #201 (opção A): o original com valor de dígito vira ASCII ANTES da
+    NFKC. Vale para os 808 do Unicode do Python 3.12."""
+    assert len(_COM_VALOR_DE_DIGITO) >= 808
+    for c in _COM_VALOR_DE_DIGITO:
+        assert modulo._reduzida(c) == str(unicodedata.digit(c)), f"U+{ord(c):04X}"
+
+
+@pytest.mark.parametrize("c", _PONTUACAO_DA_NFKC, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_pontuacao_da_nfkc_nao_conta(c: str) -> None:
+    assert len(_PONTUACAO_DA_NFKC) == 19
+    assert normalizar(c) in {f"({unicodedata.digit(c)})", f"{unicodedata.digit(c)},"}
+    assert modulo._reduzida(f"caderno {c} azul do quarto") == (
+        f"caderno{unicodedata.digit(c)}azuldoquarto"
+    )
+
+
+def test_partes_do_nome_com_o_algarismo_antes_da_nfkc() -> None:
+    """A parte não se divide na pontuação que a NFKC criaria ("Marc⑴ana" não vira "marc",
+    "1" e "ana")."""
+    assert modulo._partes("Ana Marc\u2474ana") == ["ana", "marc1ana"]
+    assert _codigo("marc1ana do campo verde", nome="Ana Marc\u2474ana") == "senha_igual_usuario"
+
+
+def test_comprimento_continua_na_nfkc() -> None:
+    """ "⑴" tem 3 code points na NFKC para o mínimo de 15, mas é 1 útil."""
+    senha = "\u2474" * 5
+    assert len(normalizar(senha)) == 15
+    assert _codigo(senha) == "senha_curta"
+
+
+def test_hash_continua_na_nfkc_com_a_pontuacao() -> None:
+    gravado = gerar_hash("caderno \u2474 azul do quarto")
+    assert conferir_hash(gravado, "caderno (1) azul do quarto") is True
+    assert conferir_hash(gravado, "caderno 1 azul do quarto") is False
+
+
+def test_enchimento_compara_os_algarismos_pelo_valor() -> None:
+    """Decisão do Maestro na #201: 5 iguais pelo valor, com os espaços e os sinais mantidos."""
+    assert _codigo("frase boa 11\u0661\u06611 aqui") == "senha_comum"  # escritas diferentes
+    assert _codigo("frase boa \u2474\u2474\u2474\u2474\u2474 aqui") == "senha_comum"
+    assert _codigo("frase boa 11\u0661 \u06611 aqui") is None  # o separador real quebra
+    assert _codigo("frase muito boa     aqui") == "senha_comum"  # 5 espaços
+    assert _codigo("frase muito boa    aqui") is None  # 4
+
+
 def test_fracao_e_romano_nao_viram_algarismo() -> None:
     assert modulo._reduzida("\u00bd") == "1\u20442"  # o NFKC abre a fração; a barra fica
     assert modulo._reduzida("\u216b") == "xii"  # o romano vira letras, não 12

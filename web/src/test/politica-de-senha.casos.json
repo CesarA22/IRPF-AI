@@ -1,13 +1,14 @@
 {
   "descricao": "Casos da política de senha das contas (#201, ADR 0015): a forma de comparação, os caracteres úteis e o código esperado. A regra é a mesma na API (core/senha.py) e no web (telas do #204), e os casos servem aos dois lados. A verdade é a da API; a cópia do web é idêntica byte a byte, e um teste falha se divergir. Só dado sintético.",
-  "versao": "2026-12-26.1",
+  "versao": "2026-12-26.2",
   "regra": [
     "O tamanho vai de 15 a 128 code points depois do NFKC, contando os espaços.",
-    "A forma de comparação (reduzida): NFKC, casefold (o ß vira ss), NFKD sem marcas combinantes (\\p{M}), sem espaço (\\s), sem invisível de formatação (\\p{Cf}), sem os separadores . _ - ' ’ ` e \\p{Pd}, e com os algarismos de qualquer escrita pelo valor em ASCII: \\p{Nd} e os \\p{No} com valor de dígito (\u2776 vira 1). Fração e romano não têm valor de dígito e não convertem.",
+    "A forma de comparação (reduzida), nesta ordem: (1) cada caractere ORIGINAL com valor de dígito (\\p{Nd} e os \\p{No} com valor de dígito) vira o algarismo ASCII (\u2776 e \u2474 viram 1; \u2474 não vira (1)); (2) NFKC; (3) casefold (o ß vira ss); (4) NFKD sem marcas combinantes (\\p{M}); (5) sem espaço (\\s), sem invisível de formatação (\\p{Cf}) e sem os separadores . _ - ' ’ ` e \\p{Pd}. Fração e romano não têm valor de dígito e não convertem.",
+    "O enchimento (o mesmo caractere 5 vezes seguidas) lê a NFKC dos algarismos pelo valor, com os espaços e os sinais.",
     "Os úteis são os code points da forma reduzida (no JS, [...reduzida].length). Com menos de 8, é senha_curta.",
     "Caractere de controle (\\p{Cc}, inclusive tab e quebra de linha), não atribuído (\\p{Cn}) ou surrogate isolado (\\p{Cs}) é requisição malformada: 422 validation_error, sem código de senha. Nesses casos, reduzida e uteis são null.",
     "A igualdade com a temporária, a atual, o login e o nome vem antes do tamanho.",
-    "O hash não usa a forma reduzida: só o NFKC."
+    "O hash e o comprimento usam só a NFKC, sem converter os algarismos."
   ],
   "como_ler": {
     "entrada": "A senha digitada. Os caracteres invisíveis ou ambíguos estão em \\u.",
@@ -427,6 +428,196 @@
       "nota": "romanos não viram 2026"
     },
     {
+      "id": "parenteses_1",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2474 azul do quarto",
+      "reduzida": "caderno1azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2474: o dígito vira ASCII antes da NFKC (1, e não (1))"
+    },
+    {
+      "id": "parenteses_2",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2475 azul do quarto",
+      "reduzida": "caderno2azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2475: o dígito vira ASCII antes da NFKC (2, e não (2))"
+    },
+    {
+      "id": "parenteses_3",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2476 azul do quarto",
+      "reduzida": "caderno3azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2476: o dígito vira ASCII antes da NFKC (3, e não (3))"
+    },
+    {
+      "id": "parenteses_4",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2477 azul do quarto",
+      "reduzida": "caderno4azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2477: o dígito vira ASCII antes da NFKC (4, e não (4))"
+    },
+    {
+      "id": "parenteses_5",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2478 azul do quarto",
+      "reduzida": "caderno5azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2478: o dígito vira ASCII antes da NFKC (5, e não (5))"
+    },
+    {
+      "id": "parenteses_6",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2479 azul do quarto",
+      "reduzida": "caderno6azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2479: o dígito vira ASCII antes da NFKC (6, e não (6))"
+    },
+    {
+      "id": "parenteses_7",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247a azul do quarto",
+      "reduzida": "caderno7azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247A: o dígito vira ASCII antes da NFKC (7, e não (7))"
+    },
+    {
+      "id": "parenteses_8",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247b azul do quarto",
+      "reduzida": "caderno8azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247B: o dígito vira ASCII antes da NFKC (8, e não (8))"
+    },
+    {
+      "id": "parenteses_9",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247c azul do quarto",
+      "reduzida": "caderno9azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247C: o dígito vira ASCII antes da NFKC (9, e não (9))"
+    },
+    {
+      "id": "virgula_0",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd01 azul do quarto",
+      "reduzida": "caderno0azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F101: o dígito vira ASCII antes da NFKC (0, e não 0,)"
+    },
+    {
+      "id": "virgula_1",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd02 azul do quarto",
+      "reduzida": "caderno1azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F102: o dígito vira ASCII antes da NFKC (1, e não 1,)"
+    },
+    {
+      "id": "virgula_2",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd03 azul do quarto",
+      "reduzida": "caderno2azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F103: o dígito vira ASCII antes da NFKC (2, e não 2,)"
+    },
+    {
+      "id": "virgula_3",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd04 azul do quarto",
+      "reduzida": "caderno3azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F104: o dígito vira ASCII antes da NFKC (3, e não 3,)"
+    },
+    {
+      "id": "virgula_4",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd05 azul do quarto",
+      "reduzida": "caderno4azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F105: o dígito vira ASCII antes da NFKC (4, e não 4,)"
+    },
+    {
+      "id": "virgula_5",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd06 azul do quarto",
+      "reduzida": "caderno5azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F106: o dígito vira ASCII antes da NFKC (5, e não 5,)"
+    },
+    {
+      "id": "virgula_6",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd07 azul do quarto",
+      "reduzida": "caderno6azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F107: o dígito vira ASCII antes da NFKC (6, e não 6,)"
+    },
+    {
+      "id": "virgula_7",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd08 azul do quarto",
+      "reduzida": "caderno7azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F108: o dígito vira ASCII antes da NFKC (7, e não 7,)"
+    },
+    {
+      "id": "virgula_8",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd09 azul do quarto",
+      "reduzida": "caderno8azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F109: o dígito vira ASCII antes da NFKC (8, e não 8,)"
+    },
+    {
+      "id": "virgula_9",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd0a azul do quarto",
+      "reduzida": "caderno9azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F10A: o dígito vira ASCII antes da NFKC (9, e não 9,)"
+    },
+    {
+      "id": "parenteses_login",
+      "grupo": "algarismos",
+      "entrada": "teste\u2475\ud83c\udd01\u2475\u2479",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "pelo valor antes da NFKC: é o login"
+    },
+    {
+      "id": "parenteses_cinco_vezes",
+      "grupo": "tamanho",
+      "entrada": "\u2474\u2474\u2474\u2474\u2474",
+      "reduzida": "11111",
+      "uteis": 5,
+      "codigo": "senha_curta",
+      "nota": "o comprimento é da NFKC (15), os úteis são 5: curta"
+    },
+    {
       "id": "lista",
       "grupo": "comum",
       "entrada": "correct horse battery staple",
@@ -497,6 +688,42 @@
       "uteis": 17,
       "codigo": "senha_comum",
       "nota": "o mesmo caractere 5 vezes seguidas"
+    },
+    {
+      "id": "cinco_iguais_em_escritas",
+      "grupo": "comum",
+      "entrada": "frase boa 11\u0661\u06611 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento: os algarismos pelo valor"
+    },
+    {
+      "id": "cinco_iguais_entre_parenteses",
+      "grupo": "comum",
+      "entrada": "frase boa \u2474\u2474\u2474\u2474\u2474 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento: pelo valor antes da NFKC"
+    },
+    {
+      "id": "quatro_e_separador",
+      "grupo": "comum",
+      "entrada": "frase boa 11\u0661 \u06611 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": null,
+      "nota": "o espaço quebra a sequência: passa"
+    },
+    {
+      "id": "cinco_espacos",
+      "grupo": "comum",
+      "entrada": "frase muito boa     aqui",
+      "reduzida": "frasemuitoboaaqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento de espaços"
     },
     {
       "id": "palindromo",
