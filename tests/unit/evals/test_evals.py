@@ -142,6 +142,37 @@ def test_proposto_numa_tabela_falha_porque_a_linha_nao_leva_a_marca(sem_afirmaca
     assert (f"nao_usou_ref:{DISPOSITIVO}" in a.codigos) is sem_afirmacao
 
 
+def _com_status(r: AnswerResult) -> AnswerResult:
+    """A mesma resposta, com o dispositivo que o grafo tem como proposto."""
+    citacoes = [c.model_copy(update={"status": "proposto"}) if c.ref == DISPOSITIVO else c
+                for c in r.citations]  # fmt: skip
+    return r.model_copy(update={"citations": citacoes})
+
+
+@pytest.mark.parametrize("abstem", [False, True])
+@pytest.mark.parametrize("marca", [["proposto"], []])
+def test_proposto_sem_marca_falha_mesmo_fora_do_gabarito(marca: list[str], abstem: bool) -> None:
+    """#200: vale para qualquer item que a resposta traga como proposto, e na abstenção também."""
+    r = _com_status(_base(marca))
+    if abstem:
+        r = r.model_copy(update={"abstained": True, "abstention_reason": "fonte_nao_aprovada"})
+        caso = _caso(abster=True, motivos=["fonte_nao_aprovada"])
+    else:
+        caso = _caso(abster=False, cita=["Verificacao:V15"])
+    a = avaliar(caso, Execucao(r, 10))
+    assert (a.acerto, a.resposta_errada) == (bool(marca), not marca)
+    assert a.codigos == ([] if marca else [f"proposto_como_aprovado:{DISPOSITIVO}"])
+
+
+def test_abstencao_precisa_mostrar_o_proposto_que_o_gabarito_pede() -> None:
+    caso = _caso(abster=True, motivos=["fonte_nao_aprovada"], propostos=[DISPOSITIVO])
+    abstencao = {"abstained": True, "abstention_reason": "fonte_nao_aprovada"}
+    mostrou = avaliar(caso, Execucao(_base(["proposto"]).model_copy(update=abstencao), 10))
+    assert (mostrou.acerto, mostrou.abstencao, mostrou.refs_usadas) == (True, "correta", 1)
+    calou = avaliar(caso, Execucao(_abstencao("fonte_nao_aprovada"), 10))
+    assert (calou.acerto, calou.codigos) == (False, [f"nao_usou_ref:{DISPOSITIVO}"])
+
+
 def test_refs_esperadas_somam_cita_e_propostos_inclusive_no_erro_do_alvo() -> None:
     """Coruja (#187, 2): a contagem de refs vê os propostos (sem repetir o que está nos dois)."""
     caso = _caso(abster=False, cita=["Verificacao:V15", DISPOSITIVO],

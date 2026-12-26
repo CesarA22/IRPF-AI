@@ -5,7 +5,8 @@ latência e custo.
 
 - `golden/*.yaml`: perguntas-ouro (com o Garimpo) sobre os dossiês sintéticos (#11) e o seed
   do Grafo 1 (#9). Cada caso diz se a resposta deve se abster (e por quê), a ferramenta
-  esperada, trechos que precisam aparecer e refs que precisam ser citadas.
+  esperada, trechos que precisam aparecer e refs que precisam ser citadas. Nos casos da rota
+  vetorial (`busca_vetorial`, #200), a verdade é o texto que a Receita publicou.
 - `run.py`: roda os casos contra um alvo e imprime o resumo em markdown; os resultados por caso
   vão em JSON para `evals/resultados/` (fora do git).
 
@@ -36,6 +37,7 @@ pipeline. Nada aqui chama a OpenAI de verdade sem crédito e sem o alvo `http`.
 | Abstenção correta / indevida / faltando | todas corretas, 0 indevida |
 | Afirmações com citação válida | 100% |
 | Números divergentes (camada 1) | 0 |
+| Item proposto sem a marca, em qualquer resposta ou abstenção | 0 (conta como resposta errada) |
 | Latência p50 / p95 (cliente, ponta a ponta) | ≤ 3 s / ≤ 8 s |
 | Custo da rodada | registrado (None se algum modelo não tem preço) |
 

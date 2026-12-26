@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     # Explicação gerada pelo LLM sobre os fatos (#14). `off` deixa o agente 100% determinístico
     # (ex.: na demo). Com `on`, só liga com OPENAI_API_KEY e OPENAI_MODEL_FAST.
     explicacao_llm: Literal["on", "off"] = "on"
+    # Busca nos textos de orientação para perguntas abertas (#200). `off`, ou sem
+    # OPENAI_EMBEDDING_MODEL: a pergunta que nenhuma regra reconhece vira abstenção.
+    rota_vetorial: Literal["on", "off"] = "on"
     # Título da conversa pelo LLM (#60/#100), decisão separada da explicação: `off` deixa o
     # título só na regra determinística (termos de assunto).
     titulo_llm: Literal["on", "off"] = "on"

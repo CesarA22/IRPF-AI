@@ -2,7 +2,7 @@
 
 O vetor acha os trechos. O modelo lê os dispositivos de que eles vieram e só APONTA o que responde;
 o código mostra o texto literal dele. Nenhuma palavra, número ou prazo da resposta é do modelo, e
-`citacao_literal` refaz a citação com o nó relido.
+`citacao_literal` confere a citação com o grafo relido: o texto, o rótulo e o status de cada elo.
 
 - **O texto é mostrado inteiro ou não é mostrado.** "O prazo é de trinta dias" sem "só para o
   espólio" diz outra coisa, e a condição pode estar em qualquer linha, acima ou abaixo. Por isso a
@@ -21,7 +21,7 @@ from typing import Final, Literal, LiteralString, get_args
 
 from pydantic import BaseModel, Field, JsonValue
 
-from irpf_ai.agents.answer.context import Consultas, ContextItem
+from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas.comum import (
     PROPOSTO,
     dicts,
@@ -29,8 +29,9 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     strs,
     txt,
 )
-from irpf_ai.agents.answer.routes.tools import Fato, ResultadoFerramenta, normalizar, plural
+from irpf_ai.agents.answer.routes.tools import Fato, ResultadoFerramenta, plural
 from irpf_ai.agents.contract import Natureza, VerificationStep
+from irpf_ai.core.security import resta_cpf_em_claro
 from irpf_ai.llm import LLMGateway, LLMUnavailableError, gather_or_cancel, load_prompt
 from irpf_ai.pipelines.embeddings import pergunta_segura
 
@@ -58,10 +59,9 @@ _NATUREZA: Mapping[str, Natureza] = {
     "manual_interno": "interpretacao_escritorio",
 }
 
-CYPHER: LiteralString = """
-CALL db.index.vector.queryNodes('trecho_embedding', $vizinhos, $vetor) YIELD node AS t, score
-WHERE score >= $score_minimo
-MATCH (d:Dispositivo)-[:FROM_CHUNK]->(t)
+# Do dispositivo à citação, com o status de cada elo. A busca e a releitura terminam aqui: o que uma
+# aceita, a outra também aceita.
+_CITAVEL: LiteralString = """
 WHERE coalesce(d.ano_inicio, $ano) <= $ano AND coalesce(d.ano_fim, $ano) >= $ano
 WITH d, max(score) AS score
 MATCH (d)-[p:PERTENCE_A]->(f:Fonte)
@@ -74,6 +74,12 @@ RETURN d {.id, .referencia, .numero, .hierarquia, .texto} AS dispositivo,
        f {.id, .titulo, .versao, .tipo} AS fonte, elos, score
 ORDER BY score DESC, d.id
 """
+CYPHER: LiteralString = f"""
+CALL db.index.vector.queryNodes('trecho_embedding', $vizinhos, $vetor) YIELD node AS t, score
+WHERE score >= $score_minimo
+MATCH (d:Dispositivo)-[:FROM_CHUNK]->(t){_CITAVEL}"""
+CYPHER_RELEITURA: LiteralString = f"""
+UNWIND $ids AS id MATCH (d:Dispositivo {{id: id}}) WITH d, 1.0 AS score{_CITAVEL}"""
 
 
 Situacao = Literal["responde", "mesmo_assunto", "dados_de_contribuinte", "outro_assunto"]
@@ -103,9 +109,9 @@ class Texto:
     ref_fonte: str
     referencia: str
     citacao: str  # o que o modelo lê e o que a resposta mostra
-    status: str
-    score: float
+    status: str  # `proposto` se algum elo não está aprovado
     natureza: Natureza
+    score: float = field(compare=False)  # é da busca: a releitura não tem nota
 
 
 @dataclass(slots=True)
@@ -166,7 +172,7 @@ async def buscar(
     citados = [t for leitura in leituras for t in leitura.citados]
     fatos = [_fato(t, consulta.ref) for t in citados]
     situacoes = {leitura.situacao for leitura in leituras}
-    motivo = "os textos que tenho falam do assunto, mas não dão a regra do caso perguntado"
+    motivo = "os textos que li falam do assunto, mas não dão a regra do caso perguntado"
     return ResultadoBusca(
         ResultadoFerramenta(
             ferramenta=NOME, gera_apontamento=False, consultas=[consulta], fatos=fatos,
@@ -177,23 +183,26 @@ async def buscar(
     )  # fmt: skip
 
 
-def citacao_literal(
-    busca: ResultadoBusca, itens: Mapping[str, ContextItem]
-) -> VerificationStep | None:
-    """Camada 1: a citação refeita com o dispositivo e a fonte relidos é a que a resposta mostra.
-    None: não há citação."""
-    if not busca.citados:
-        return None
-    erradas = []
-    for fato, texto in zip(busca.resultado.fatos, busca.citados, strict=True):
-        no, fonte = itens.get(texto.ref), itens.get(texto.ref_fonte)
-        relida = _citacao(no.props, fonte.props) if no is not None and fonte is not None else None
-        if relida != fato.texto:
-            erradas.append(texto.ref)
+async def reler(consultas: Consultas, busca: ResultadoBusca) -> list[Texto]:
+    """Os textos citados, como o grafo os dá agora. O que deixou de ser citável não volta."""
+    ids = [t.ref.removeprefix("Dispositivo:") for t in busca.citados]
+    linhas, _ = await consultas.ler(CYPHER_RELEITURA, {"ids": ids, "ano": ANO_CALENDARIO})
+    return [t for r in linhas if (t := _texto(r)) is not None]
+
+
+def citacao_literal(busca: ResultadoBusca, relidos: Sequence[Texto]) -> VerificationStep:
+    """Camada 1: o que a resposta mostra é, palavra por palavra, o que o grafo relido daria, com a
+    mesma fonte e o mesmo status. O modelo leva segundos para ler, e o escritório pode rejeitar o
+    dispositivo, a fonte, um trecho ou uma relação nesse meio-tempo."""
+    erradas = [
+        texto.ref
+        for fato, texto in zip(busca.resultado.fatos, busca.citados, strict=True)
+        if texto not in relidos or fato.texto != texto.citacao
+    ]
     return VerificationStep(
         camada=1, regra="citacao_literal", ok=not erradas, refs=erradas,
         detalhe="cada citação é, palavra por palavra, o texto da fonte" if not erradas
-        else "citação diferente do texto da fonte",
+        else "o texto, a fonte ou a aprovação mudou depois da busca",
     )  # fmt: skip
 
 
@@ -273,11 +282,9 @@ def _citacao(no: Mapping[str, JsonValue], fonte: Mapping[str, JsonValue]) -> str
     if any(x[0].isspace() for x in brutas):
         return None
     linhas = [" ".join(x.split()) for x in brutas]
-    if linhas and normalizar(linhas[0]) in (
-        normalizar(referencia),
-        normalizar(f"{numero.zfill(3)} {referencia}"),  # "096 — Como o espólio..."
-    ):
-        linhas = linhas[1:]  # o título já está no rótulo
+    # O título já está no rótulo. Só sai a linha idêntica a ele: "-10%" não é o título "10%".
+    if linhas and linhas[0] in (referencia, f"{numero.zfill(3)} — {referencia}"):
+        linhas = linhas[1:]
     # As quebras são da fonte: sem elas, o fim de uma linha de tabela emenda na seguinte.
     texto = "\n".join(linhas)
     if not 0 < len(texto) <= MAX_CITADO:
@@ -294,11 +301,12 @@ def _citacao(no: Mapping[str, JsonValue], fonte: Mapping[str, JsonValue]) -> str
 
 
 def _texto(achado: Mapping[str, JsonValue]) -> Texto | None:
-    """None: fonte que o agente não sabe apresentar, ou texto que não se pode citar."""
+    """None: fonte que o agente não sabe apresentar, ou texto que não se pode citar. O texto com CPF
+    sai aqui, antes de qualquer leitura do modelo: tirar só o CPF mudaria a citação literal."""
     no, fonte = dicts([achado["dispositivo"], achado["fonte"]])
     natureza = _NATUREZA.get(txt(fonte.get("tipo")))
     citacao = _citacao(no, fonte)
-    if natureza is None or citacao is None:
+    if natureza is None or citacao is None or resta_cpf_em_claro(citacao):
         return None
     score = achado["score"]
     return Texto(
@@ -307,8 +315,8 @@ def _texto(achado: Mapping[str, JsonValue]) -> Texto | None:
         referencia=txt(no.get("referencia")),
         citacao=citacao,
         status=status_efetivo(*strs(achado["elos"])),
-        score=float(score) if isinstance(score, int | float) else 0.0,
         natureza=natureza,
+        score=float(score) if isinstance(score, int | float) else 0.0,
     )
 
 

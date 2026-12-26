@@ -27,7 +27,8 @@ class Espera(_Modelo):
     ferramenta: str | None = None
     contem: list[str] = Field(default_factory=list)
     cita: list[str] = Field(default_factory=list)  # refs que precisam ser USADAS
-    # refs usadas SÓ em afirmação sinalizada como proposto: nunca apresentadas como aprovadas
+    # refs usadas SÓ em afirmação sinalizada como proposto: nunca apresentadas como aprovadas.
+    # Na abstenção, o texto que ela mostra por não haver outro
     propostos: list[str] = Field(default_factory=list)
     valores: list[ValorEsperado] = Field(default_factory=list)
     dossies: list[str] | None = None  # conjunto exato de dossiês na resposta

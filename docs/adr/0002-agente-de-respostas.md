@@ -89,7 +89,7 @@ O módulo do contrato fica em `src/irpf_ai/agents/contract.py`. O Forja cria o a
 
 A pergunta chega ao agente já sanitizada. Na entrada do `/v1/chat` (#6), antes de histórico, cache, chamadas de modelo, auditoria e eventos SSE, a camada de segurança (#7) troca todo CPF (formatado, ou 11 dígitos com dígito verificador válido) pelo pseudônimo HMAC. Assim, "documentos do CPF ..." continua respondível, porque o Grafo 2 guarda `PessoaFisica.id_pseudonimo`, e o CPF em claro nunca chega ao gateway, ao Redis ou ao Postgres.
 
-O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na saída, a camada 1 reprova qualquer CPF em claro (seção 6).
+O agente não confia só nisso: se ainda encontrar CPF na pergunta ou no histórico, abstém-se com `entrada_com_pii` antes de qualquer chamada de modelo. Na pergunta, conta também o CPF no formato completo com o dígito errado, que não vira pseudônimo e iria em claro ao modelo. Na saída, a camada 1 reprova qualquer CPF em claro, mesmo com o dígito errado (seção 6).
 
 ### 3. Referências citáveis e status
 
@@ -111,6 +111,8 @@ A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") 
 - **Com histórico:** uma única chamada ao LLM rápido devolve a **pergunta autônoma** e a `RouteDecision`. O atalho por regras não se aplica. O cache é consultado com a pergunta autônoma; no miss, as rotas já estão decididas. O embedding, quando a rota for vetorial, é da pergunta autônoma e começa só depois da reescrita.
 
 A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave de cache.
+
+**Hoje (respostas-0.9)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção. As regras rodam antes do cache, que só guarda resposta de ferramenta (seção 7).
 
 As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
 
@@ -158,13 +160,30 @@ O Text2Cypher usa o modelo rápido; o reparo pode subir para `OPENAI_MODEL_STRON
 4. **Seleção** (modelo rápido): diz se os textos respondem e aponta até dois, pela letra, sem escrever a resposta. Com número, ele devolvia o da pergunta da Receita ("708") no lugar da posição.
 5. **O texto é mostrado inteiro, com todos os títulos de cima, ou não é mostrado.** "O prazo é de trinta dias" sem "só para o espólio" diz outra coisa, e a condição pode estar em qualquer linha, acima ou abaixo. Não chegam ao modelo:
    - o texto com mais de 5.000 caracteres: são 28 dos 896 da Receita;
-   - o texto com sublista: a carga grava o nível do item no recuo, que a tela não mostra, e sem ele a filha de um "exceto" parece permitida. Hoje nenhum dos 896 tem sublista.
+   - o texto com sublista: o nível do item é só um recuo, e sem ele a filha de um "exceto" parece permitida. Hoje nenhum dos 896 tem sublista; se uma carga trouxer, a recusa pode ser revista;
+   - o texto com CPF em claro, no corpo ou no rótulo, mesmo com o dígito errado. Trocar só o CPF mudaria a citação literal, então o texto inteiro sai antes da seleção. Hoje nenhum dos 896 tem.
 
    As quebras de linha são as da fonte: tabela numa linha só se lê errado.
 6. **Juiz de pertinência** (modelo rápido, outra chamada): vê só a pergunta e a citação pronta, diz de que caso é a regra e se é o perguntado. Sem parecer, ou com pareceres contraditórios, a citação é descartada.
 7. **Proposto nunca embasa, por construção.** Aprovados e propostos são lidos em chamadas separadas e paralelas. O proposto não disputa lugar com o aprovado, e a citação dele sai sinalizada.
-8. **Camada 1:** `citacao_literal` refaz a citação com o dispositivo e a fonte relidos. Qualquer mudança no rótulo ou no texto reprova. Só passam linha em branco e espaço a mais dentro da linha.
+8. **Camada 1:** o modelo leva segundos para ler, e o escritório pode mudar o grafo nesse meio-tempo. Por isso a consulta da busca roda de novo para os dispositivos citados, e `citacao_literal` compara o texto, o rótulo, a fonte, a vigência e o status de todos os elos do item 2. Qualquer diferença reprova. Só passam linha em branco e espaço a mais dentro da linha. É a última leitura antes da resposta (6 ms no p50).
 9. **Prazo e disjuntor:** a guarda é uma só e vale para cada chamada, inclusive o embedding. Sem saldo ou com o disjuntor aberto, a etapa não começa. Se uma das leituras falha, a outra é cancelada e aguardada antes de o erro subir.
+
+Como ela entra no agente:
+
+- **Só recebe a pergunta que nenhuma regra decide**, sem dossiê nem CPF, com `ROTA_VETORIAL=on` e `OPENAI_EMBEDDING_MODEL`. A ferramenta continua na frente. "Mais de alguns reais" aqui faz parte do caso, e não de um filtro de consulta: por isso não leva à abstenção que protege as ferramentas.
+- **Não há prosa gerada.** A citação já é o texto da fonte, e uma paráfrase só poderia piorá-la.
+- **No markdown da resposta, o texto da fonte é dado** (`agents/composicao.py`). Todo caractere de sintaxe sai escapado, a quebra de linha fica dentro do mesmo item e o recuo vira espaço que não some. Sem isso, a linha "- as reembolsadas" sairia da citação e viraria outra afirmação da resposta. Em afirmação de várias linhas, a marca de proposto vem antes do texto. A regra vale para toda afirmação e célula de tabela, então um nome vindo do grafo também não vira link nem HTML.
+- **A confiança é a menor entre os textos aprovados.** O proposto não é a base: não sustenta a resposta nem a derruba.
+- **A abstenção traz a trilha e o consumo**, e o motivo diz o que houve:
+
+| O que houve | Motivo | O que o usuário vê |
+|---|---|---|
+| Nenhum texto lido dá a regra do caso | `sem_contexto` | que não há resposta; se os textos falam do assunto, mas não do caso, também isso |
+| Só há texto proposto | `fonte_nao_aprovada` | o texto, sinalizado como não aprovado pelo escritório |
+| O provedor falhou, o disjuntor está aberto ou falta o índice vetorial | `sem_contexto` | que não foi possível consultar os textos agora |
+| O tempo acabou | `prazo_esgotado` | a mensagem de prazo |
+| O texto, a fonte ou o status de um elo mudou entre a busca e a conferência | `citacao_invalida` ou `fonte_nao_aprovada` | que a fonte mudou ou não está aprovada, sem o texto |
 
 Medida em 4 rodadas de 142 perguntas, no conteúdo público da Receita (1.376 trechos, 896 dispositivos). As mesmas perguntas serviram para escolher a versão do prompt, então elas não são um holdout:
 
@@ -251,6 +270,7 @@ Vincular o valor certo ao campo certo não prova o sentido da frase ("3 ativos" 
 
 ```
 s(c) = 1,0   fato renderizado pelo código
+       0,9   texto da fonte apontado pelo modelo (rota vetorial)
        0,9 / 0,5 / 0,0   prosa sustentada / parcial / não sustentada (juiz)
 
 f(item) = 1,0   linha de ferramenta, ou de Text2Cypher não vazio e com tipos corretos
@@ -263,6 +283,7 @@ p(c) = 0,9 se c cita algum item proposto; 1,0 caso contrário
 
 confiança = 0                        se houver falha dura na camada 1
           = min sobre c de s(c) · f(c) · p(c)   caso contrário
+            (na rota vetorial, só entre as c aprovadas: seção 5a)
 ```
 
 Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem afirmações é abstenção. O mínimo, e não a média, é intencional: uma afirmação fraca derruba a resposta, e a retentativa corrige ou remove essa afirmação. O limiar vem de `AGENT_CONFIDENCE_THRESHOLD` (padrão 0,7). Todos os componentes vão para a trilha e para a auditoria, para calibrar pesos e limiar com os evals sem reprocessar nada.
@@ -312,6 +333,8 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 ### 7. Cache e memória
 
 - **Cache de resposta (Redis):** chave = hash da pergunta autônoma normalizada (minúsculas, sem acentos, espaços colapsados, sem pontuação final) + `versao_carga` + versões dos prompts + versão do agente. Trocar a carga ou um prompt invalida por construção, sem rotina de limpeza. Só respostas acima do limiar entram no cache; abstenções não entram. TTL configurável.
+- **A rota vetorial não usa o cache de resposta (#200).** O escritório aprova e rejeita no próprio nó ou relação do Grafo 1, sem carga nova, e a `versao_carga` não vê essa decisão: a resposta guardada mostraria por dias um texto já rejeitado. Pôr na chave uma impressão dos status não bastou, porque o status pode ir e voltar entre a leitura da versão e a gravação. A chave também ignora o sinal da pergunta: "-100" e "+100" são casos diferentes e davam a mesma resposta. Repetir a pergunta custa cerca de 2 s e menos de US$ 0,001, dentro da meta.
+- **Pendente nas ferramentas (#277):** a decisão gravada no grafo sem carga nova, no Grafo 1 ou no 2, só aparece quando a entrada do cache vence ou uma carga nova muda a versão.
 - **Hit de cache:** a entrada guarda o `AnswerResult` de origem. O agente reemite `citations`, `verification`, `token` e `done` a partir dele; a evidência continua válida porque a chave inclui `versao_carga`. O bloco `cache` do `done` traz `hit = true` e o `request_id` de origem; latência, tokens e custo são os da requisição atual (só a leitura, custo zero na rota sem histórico; o da reescrita, quando houver histórico). O custo original fica na auditoria da requisição de origem.
 - **Cache semântico (por similaridade de pergunta) foi descartado:** "rendimento isento" e "rendimento tributável" ficam próximos no vetor e têm tratamento oposto (nota técnica, 2.4).
 - **Cache do gateway (#12):** chave exata = modelo + id/versão do prompt + entrada. Cobre roteador, Text2Cypher, embeddings e juiz em repetições.

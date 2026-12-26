@@ -271,6 +271,13 @@ async def test_citacao_que_nao_existe_no_grafo_abstem(settings: Settings) -> Non
     r = resultado(await rodar(agente(settings, grafo), requisicao()))
 
     assert r.abstention_reason == "citacao_invalida"
+    assert "a fonte mudou" not in r.answer  # só a rota vetorial compara com o que leu antes
+    assert reprovadas(r) == [("citacao_existe", ["TipoItem:TI-IMOVEL"])]
+
+
+def reprovadas(r: AnswerResult) -> list[tuple[str, list[str]]]:
+    """O que a trilha da abstenção diz que falhou."""
+    return [(p.regra, p.refs) for p in r.verification if not p.ok]
 
 
 async def test_item_rejeitado_citado_abstem(settings: Settings) -> None:
@@ -279,6 +286,7 @@ async def test_item_rejeitado_citado_abstem(settings: Settings) -> None:
     r = resultado(await rodar(agente(settings, grafo), requisicao()))
 
     assert r.abstention_reason == "fonte_nao_aprovada"
+    assert reprovadas(r) == [("status_citavel", ["TipoItem:TI-IMOVEL"])]
 
 
 async def test_proposto_sinalizado_e_reduz_confianca(settings: Settings) -> None:
@@ -302,6 +310,7 @@ async def test_apontamento_com_fonte_proposta_abstem(settings: Settings) -> None
     r = resultado(await rodar(agente(settings, grafo, ferramenta), requisicao()))
 
     assert r.abstention_reason == "fonte_nao_aprovada"
+    assert reprovadas(r) == [("apontamento_so_com_aprovado", ["TipoItem:TI-IMOVEL"])]
 
 
 async def test_prazo_esgotado_abstem_sem_consultar(settings: Settings) -> None:

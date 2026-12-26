@@ -1,10 +1,10 @@
-"""Agente de respostas v0 (ADR 0002): roteador por regras + ferramentas determinísticas.
+"""Agente de respostas (ADR 0002): roteador por regras, ferramentas determinísticas e, para a
+pergunta aberta que nenhuma regra reconhece, a rota vetorial.
 
-Pipeline curto e previsível: PII na entrada → regras → cache → ferramenta → resolvedor de
-refs → camada 1 determinística → eventos. Os fatos e tabelas saem prontos das ferramentas
-(`origem = codigo`), então esta versão responde sem chamar o LLM; o roteador LLM, a
-explicação gerada e o juiz entram nos PRs seguintes (#13/#14). Na dúvida, abstém-se com
-motivo tipado.
+Pipeline curto e previsível: PII na entrada → regras → cache → ferramenta ou busca → resolvedor
+de refs → camada 1 determinística → eventos. Os fatos saem prontos do código (`origem = codigo`):
+da consulta, na ferramenta; do texto literal da fonte, na rota vetorial. O LLM só explica os
+fatos da ferramenta e aponta o texto da fonte. Na dúvida, abstém-se com motivo tipado.
 """
 
 import asyncio
@@ -20,6 +20,7 @@ from collections.abc import (
 )
 from typing import Any, get_args
 
+from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, JsonValue, SecretStr
 
 from irpf_ai.agents.answer import cache as cache_respostas
@@ -38,8 +39,10 @@ from irpf_ai.agents.answer.explicacao import (
     explicar,
     omitida,
 )
-from irpf_ai.agents.answer.router import Decisao, rotear
+from irpf_ai.agents.answer.router import Decisao, cita_contribuinte, rotear
+from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
+from irpf_ai.agents.answer.routes.ferramentas.comum import PROPOSTO
 from irpf_ai.agents.answer.routes.tools import (
     Ferramenta,
     ParametroInvalidoError,
@@ -78,15 +81,16 @@ from irpf_ai.checks.filtros import (
 )
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
-from irpf_ai.core.security import pseudonimizar_texto
-from irpf_ai.llm import LLMGateway, Usage
+from irpf_ai.core.security import pseudonimizar_texto, resta_cpf_em_claro
+from irpf_ai.llm import LLMError, LLMGateway, LLMTimeoutError, Usage, track_usage
 from irpf_ai.llm.disjuntor import Bilhete, Disjuntor, disjuntor_do_provedor
+from irpf_ai.pipelines.embeddings import TextoComCpfError
 
 log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve resposta gravada por código anterior.
-AGENT_VERSION = "respostas-0.8"
+AGENT_VERSION = "respostas-0.9"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -125,10 +129,23 @@ def _unicos(refs: Iterable[str]) -> list[str]:
 
 
 class _Abstencao(Exception):  # noqa: N818 - controle de fluxo interno, não erro
-    def __init__(self, motivo: AbstentionReason, detalhe: str | None = None) -> None:
+    """`passos`: a trilha até ali. `propostas` e `citacoes`: o que se achou e não pode embasar."""
+
+    def __init__(
+        self,
+        motivo: AbstentionReason,
+        detalhe: str | None = None,
+        *,
+        passos: Sequence[VerificationStep] = (),
+        propostas: Sequence[ClaimOut] = (),
+        citacoes: Sequence[Citation] = (),
+    ) -> None:
         super().__init__(motivo)
         self.motivo = motivo
         self.detalhe = detalhe
+        self.passos = passos
+        self.propostas = propostas
+        self.citacoes = citacoes
 
 
 class AgenteRespostas:
@@ -172,26 +189,38 @@ class AgenteRespostas:
             return agora
 
         try:
-            if contem_cpf(request.question) or any(contem_cpf(t.content) for t in request.history):
+            # Na pergunta, o CPF mal digitado também conta: ele não vira pseudônimo e iria em claro ao
+            # modelo. No histórico, não: a conversa ficaria presa por um erro de digitação antigo.
+            if resta_cpf_em_claro(request.question) or any(
+                contem_cpf(t.content) for t in request.history
+            ):
                 raise _Abstencao("entrada_com_pii")
 
             yield StatusEvent(stage="roteando")
             t = self._relogio()
             decisao = rotear(request.question)
             t = marcar("roteamento", t)
-            if decisao is not None and decisao.fora_de_escopo:
+            filtros: list[FiltroNumerico] = []
+            if decisao is None:
+                # Nenhuma regra decidiu: daqui em diante quem responde é a rota vetorial. O limite
+                # numérico da pergunta aberta é do caso, e não um filtro de consulta.
+                if not self._usar_vetor(request.question):
+                    raise _Abstencao("sem_contexto")
+            elif decisao.fora_de_escopo:
                 raise _Abstencao("fora_de_escopo")
-            if decisao is None or decisao.ferramenta not in self._ferramentas:
-                # O roteador LLM (próximo PR) entra aqui; até lá, abstenção honesta.
+            elif decisao.ferramenta not in self._ferramentas:
                 raise _Abstencao("sem_contexto")
             # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a
             # responder como se não houvesse limite.
-            if soltos := quantificadores_soltos(request.question):
+            elif soltos := quantificadores_soltos(request.question):
                 raise _Abstencao("nao_sustentada", f"{_LIMITE} (“{soltos[0]}”)")
-            filtros = extrair_filtros(request.question)
+            else:
+                filtros = extrair_filtros(request.question)
 
             versao_carga = await self._com_prazo(self._ler_versao_carga(), request.deadline)
-            chave = self._chave(request.question, versao_carga)
+            # A resposta da rota vetorial não é guardada: o escritório aprova e rejeita texto no
+            # próprio grafo, sem carga nova, e a chave das ferramentas ignora o sinal ("-100").
+            chave = None if decisao is None else self._chave(request.question, versao_carga)
             if chave is not None and self._cache is not None:
                 entrada = await self._com_prazo(self._cache.ler(chave), request.deadline)
                 t = marcar("cache", t)
@@ -211,24 +240,41 @@ class AgenteRespostas:
                         yield evento
                     return
 
-            yield StatusEvent(stage="consultando_grafo", route="ferramenta")
-            rota = ["ferramenta"]
-            resultado = await self._rodar(decisao, consultas, request.deadline)
-            t = marcar("ferramenta", t)
+            rota = ["vetorial" if decisao is None else "ferramenta"]
+            yield StatusEvent(stage="consultando_grafo", route=rota[0])
+            busca: vetorial.ResultadoBusca | None = None
+            if decisao is None:
+                busca = await self._buscar(request, consultas, usos)
+                resultado = busca.resultado
+            else:
+                resultado = await self._rodar(decisao, consultas, request.deadline)
+            t = marcar(rota[0], t)
             if resultado.vazio:
+                if busca is not None:
+                    raise _Abstencao("sem_contexto", resultado.vazio_motivo, passos=busca.passos)
                 raise _Abstencao("consulta_vazia", resultado.vazio_motivo)
 
             yield StatusEvent(stage="verificando")
             itens = await self._resolver(resultado, request.deadline)
+            literal: VerificationStep | None = None
+            if busca is not None:
+                # A última leitura: daqui até a resposta não há mais espera.
+                relidos = await self._com_prazo(vetorial.reler(consultas, busca), request.deadline)
+                literal = vetorial.citacao_literal(busca, relidos)
             t = marcar("resolucao", t)
-            claims, componentes, confianca = self._afirmacoes(resultado, itens)
+            claims, componentes = self._afirmacoes(resultado, itens)
+            # Na rota vetorial, o proposto sai sinalizado e nunca é a base: só o aprovado conta.
+            base = [c for c in claims if busca is None or PROPOSTO not in c.sinalizacoes]
+            confianca = componentes["min"] = _menor_confianca(base)
             tabelas = [Tabela.model_validate(t.model_dump()) for t in resultado.tabelas]
             citacoes = self._citacoes(consultas.itens, itens, claims, tabelas)
             texto = compor(claims, tabelas)
             # CPF em QUALQUER campo que sairia (texto, afirmações, tabelas, citações), antes do
             # primeiro evento com conteúdo e da gravação no cache.
             com_cpf = _tem_cpf(texto, claims, tabelas, citacoes)
-            passos, falha = self._camada_1(resultado, consultas.itens, itens, com_cpf=com_cpf)
+            passos, falha = self._camada_1(
+                resultado, consultas.itens, itens, literal=literal, com_cpf=com_cpf
+            )
             if filtros:
                 passo, falha_limite = _conferir_limite(filtros, resultado, consultas.itens)
                 passos.append(passo)
@@ -238,16 +284,26 @@ class AgenteRespostas:
             marcar("verificacao", t)
             if falha is not None:
                 detalhe = "os dados encontrados contêm um CPF em claro" if com_cpf else None
-                raise _Abstencao(falha, detalhe)
+                if busca is not None and falha == "citacao_invalida":
+                    detalhe = _FONTE_MUDOU
+                raise _Abstencao(falha, detalhe, passos=passos)
+            if busca is not None:
+                passos += busca.passos
+                if not base:
+                    raise _Abstencao(
+                        "fonte_nao_aprovada", passos=passos, propostas=claims, citacoes=citacoes
+                    )
             if confianca < self._settings.agent_confidence_threshold:
                 raise _Abstencao("nao_sustentada")
 
             # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
-            prompt_versions: dict[str, str] = {}
+            # Na rota vetorial não há: a citação literal já é o texto da fonte.
+            prompt_versions = {} if busca is None else dict(vetorial.PROMPT_VERSIONS)
             bilhete: Bilhete | None = None
-            pausa = self._usar_llm() and self._disjuntor.aberto()
-            if not pausa and self._gateway is not None and self._usar_llm():
+            gerar = busca is None and self._usar_llm()
+            pausa = gerar and self._disjuntor.aberto()
+            if not pausa and self._gateway is not None and gerar:
                 yield StatusEvent(stage="gerando")
                 # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta resposta
                 # estava suspensa, ela não chama o LLM.
@@ -256,7 +312,7 @@ class AgenteRespostas:
             if pausa:
                 passos.append(omitida("em_pausa"))
                 explicacao_omitida = True
-            elif self._gateway is not None and self._usar_llm() and bilhete is not None:
+            elif self._gateway is not None and gerar and bilhete is not None:
                 explicacao: ResultadoExplicacao | None = None
                 try:
                     explicacao = await explicar(
@@ -291,8 +347,7 @@ class AgenteRespostas:
                     passos += explicacao.passos
                     componentes |= explicacao.componentes
                     # Cada frase que ficou já passou no limiar; o mínimo é recalculado com elas.
-                    confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
-                    componentes["min"] = confianca
+                    confianca = componentes["min"] = _menor_confianca(claims)
 
             # Última guarda antes de qualquer evento com conteúdo e da gravação no cache: CPF em
             # QUALQUER campo que sai, inclusive a trilha de verificação.
@@ -368,6 +423,47 @@ class AgenteRespostas:
         except TimeoutError as exc:
             raise _Abstencao("prazo_esgotado") from exc
 
+    async def _buscar(
+        self, request: AnswerRequest, consultas: Consultas, usos: list[Usage]
+    ) -> vetorial.ResultadoBusca:
+        """A rota vetorial. O consumo vai para `usos` mesmo quando ela para no meio."""
+        # Pedido depois do `yield`, como na explicação: o disjuntor pode ter aberto na espera.
+        bilhete = self._disjuntor.permitir()
+        if self._gateway is None or bilhete is None:
+            raise _Abstencao("sem_contexto", _SEM_BUSCA)
+        chave = self._settings.pseudonimo_key
+        restante = request.deadline - self._relogio()
+        consultas.timeout_s = min(consultas.timeout_s, max(restante, 0.0))
+        erro: type[LLMError] | None = None
+        with track_usage() as uso:
+            try:
+                return await self._com_prazo(
+                    vetorial.buscar(
+                        self._gateway,
+                        consultas,
+                        pergunta=request.question,
+                        pseudonimizar=lambda texto: pseudonimizar_texto(texto, chave),
+                        restante_s=lambda: request.deadline - self._relogio() - _MARGEM_EMISSAO_S,
+                        pode_chamar=lambda: self._disjuntor.valido(bilhete),
+                    ),
+                    request.deadline,
+                )
+            except TextoComCpfError as exc:
+                raise _Abstencao("entrada_com_pii") from exc
+            except (LLMError, Neo4jError) as exc:
+                # Neo4jError: índice vetorial ausente ou consulta lenta demais. Grafo fora do ar
+                # segue como nas ferramentas: erro da requisição.
+                log.warning("busca_vetorial_indisponivel", error_type=type(exc).__name__)
+                erro = type(exc) if isinstance(exc, LLMError) else None
+                if isinstance(exc, LLMTimeoutError):
+                    raise _Abstencao("prazo_esgotado") from exc
+                raise _Abstencao("sem_contexto", _SEM_BUSCA) from exc
+            finally:
+                usos.extend(uso.calls)
+                # Vetor que veio do cache não diz nada do provedor.
+                chamou = any(not u.cached for u in uso.calls)
+                self._disjuntor.concluir(bilhete, chamou=chamou, erro=erro)
+
     async def _resolver(
         self, resultado: ResultadoFerramenta, deadline: float
     ) -> dict[str, ContextItem]:
@@ -390,6 +486,7 @@ class AgenteRespostas:
         executadas: Sequence[Consulta],
         itens: Mapping[str, ContextItem],
         *,
+        literal: VerificationStep | None,
         com_cpf: bool,
     ) -> tuple[list[VerificationStep], AbstentionReason | None]:
         """Checagens determinísticas sobre os fatos renderizados (ADR 0002, seção 6)."""
@@ -409,6 +506,7 @@ class AgenteRespostas:
             VerificationStep(camada=1, regra="status_citavel", ok=not rejeitadas,
                              detalhe="nenhum item rejeitado citado" if not rejeitadas
                              else "item rejeitado citado", refs=rejeitadas[:20]),
+            literal or
             VerificationStep(camada=1, regra="valores_do_codigo", ok=True,
                              detalhe="números, datas e códigos renderizados pela ferramenta "
                              f"{resultado.ferramenta} a partir da consulta"),
@@ -425,6 +523,8 @@ class AgenteRespostas:
             falha = "citacao_invalida"
         elif rejeitadas or nao_aprovadas:
             falha = "fonte_nao_aprovada"
+        elif literal is not None and not literal.ok:
+            falha = "citacao_invalida"
         elif com_cpf:
             falha = "entrada_com_pii"
         return passos, falha
@@ -432,8 +532,9 @@ class AgenteRespostas:
     @staticmethod
     def _afirmacoes(
         resultado: ResultadoFerramenta, itens: Mapping[str, ContextItem]
-    ) -> tuple[list[ClaimOut], dict[str, float], float]:
-        """Fatos do código viram afirmações: s = 1,0, f = 1,0, p = 0,9 se há proposta.
+    ) -> tuple[list[ClaimOut], dict[str, float]]:
+        """Fatos do código viram afirmações: s e f do fato (1,0 nas ferramentas), p = 0,9 se há
+        proposta.
 
         Proposta é um item citado com status `proposto` OU a sinalização da própria ferramenta,
         que enxerga o status das relações (ex.: EXIGE proposta entre nós aprovados).
@@ -442,19 +543,18 @@ class AgenteRespostas:
         componentes: dict[str, float] = {}
         for i, fato in enumerate(resultado.fatos):
             citacoes = _unicos(fato.citacoes)
-            proposto = "proposto" in fato.sinalizacoes or any(
-                itens[r].status == "proposto" for r in citacoes if r in itens
+            proposto = PROPOSTO in fato.sinalizacoes or any(
+                itens[r].status == PROPOSTO for r in citacoes if r in itens
             )
             p = 0.9 if proposto else 1.0
-            sinais = sorted({*fato.sinalizacoes, *(["proposto"] if proposto else [])})
+            sinais = sorted({*fato.sinalizacoes, *([PROPOSTO] if proposto else [])})
             claims.append(
-                ClaimOut(texto=fato.texto, citacoes=citacoes, natureza=_natureza(citacoes),
-                         origem="codigo", confianca=p, sinalizacoes=sinais)
+                ClaimOut(texto=fato.texto, citacoes=citacoes,
+                         natureza=fato.natureza or _natureza(citacoes), origem="codigo",
+                         confianca=round(fato.s * fato.f * p, 4), sinalizacoes=sinais)
             )  # fmt: skip
-            componentes |= {f"c{i}.s": 1.0, f"c{i}.f": 1.0, f"c{i}.p": p}
-        confianca = min((c.confianca or 0.0 for c in claims), default=0.0)
-        componentes["min"] = confianca
-        return claims, componentes, confianca
+            componentes |= {f"c{i}.s": fato.s, f"c{i}.f": fato.f, f"c{i}.p": p}
+        return claims, componentes
 
     @staticmethod
     def _citacoes(
@@ -502,10 +602,14 @@ class AgenteRespostas:
         texto = MENSAGENS[abstencao.motivo]
         if abstencao.detalhe:
             texto = f"{texto} Motivo: {abstencao.detalhe}."
+        # Sem markdown: a tela mostra a abstenção como texto corrido.
+        texto = "\n\n".join([texto, *(f"{_NAO_APROVADO}: {c.texto}" for c in abstencao.propostas)])
         log.info("agente_abstencao", motivo=abstencao.motivo, rota=list(rota))
         return AnswerResult(
             answer=texto,
-            citations=[
+            claims=list(abstencao.propostas),
+            citations=list(abstencao.citacoes)
+            or [
                 Citation(
                     ref=c.ref,
                     label=CONSULTA,
@@ -514,11 +618,14 @@ class AgenteRespostas:
                 for c in executadas
             ],
             queries=[_query_run(c) for c in executadas],
+            verification=list(abstencao.passos),
             confidence=0.0,
             route=list(rota),
             usage=_uso(usos),
             usage_calls=_chamadas(usos),
             latency_ms=latencia,
+            # A abstenção também pode ser decisão do modelo: a auditoria diz de qual prompt.
+            prompt_versions={u.prompt_id: u.prompt_version or "" for u in usos if u.prompt_id},
             versao_carga=versao_carga,
             agent_version=AGENT_VERSION,
             abstained=True,
@@ -542,6 +649,15 @@ class AgenteRespostas:
     def _usar_llm(self) -> bool:
         """Explicação gerada ligada: há gateway e EXPLICACAO_LLM=on."""
         return self._gateway is not None and self._settings.explicacao_llm == "on"
+
+    def _usar_vetor(self, pergunta: str) -> bool:
+        """Rota vetorial ligada, configurada, e a pergunta não é sobre um contribuinte."""
+        return (
+            self._gateway is not None
+            and self._settings.rota_vetorial == "on"
+            and bool(self._settings.openai_embedding_model)
+            and not cita_contribuinte(pergunta)
+        )
 
     def _explicacao_disponivel(self) -> bool:
         return self._usar_llm() and not self._disjuntor.aberto()
@@ -619,9 +735,10 @@ def _strings(valor: object) -> Iterator[str]:
 
 
 def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
-    """CPF em claro no texto ou em qualquer string dos modelos que vão para eventos e cache."""
-    return contem_cpf(texto) or any(
-        contem_cpf(s)
+    """CPF em claro, mesmo com o dígito errado, no texto ou em qualquer string dos modelos que vão
+    para eventos e cache."""
+    return resta_cpf_em_claro(texto) or any(
+        resta_cpf_em_claro(s)
         for parte in partes
         for m in parte
         for s in _strings(m.model_dump(mode="json"))
@@ -629,6 +746,13 @@ def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
 
 
 _LIMITE = "não consegui interpretar o limite numérico da pergunta"
+_SEM_BUSCA = "não consegui consultar os textos de orientação agora"
+_FONTE_MUDOU = "a fonte mudou enquanto eu respondia; pergunte de novo"
+_NAO_APROVADO = "Texto proposto, que o escritório ainda não aprovou"
+
+
+def _menor_confianca(claims: Sequence[ClaimOut]) -> float:
+    return min((c.confianca or 0.0 for c in claims), default=0.0)
 
 
 def _linhas_mostradas(

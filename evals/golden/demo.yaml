@@ -1,18 +1,20 @@
 # Perguntas-ouro do chatbot (#16) sobre os dossiês sintéticos de development (#11,
 # data/seed/sinteticos/dossies.yaml e gabarito.yaml) e o seed do Grafo 1 (#9). Com o Garimpo.
 # As verdades (contagens, conjuntos, valores) saem da especificação dos sintéticos, nunca da
-# resposta do agente. Do deploy só se toma a grafia exata de nomes e células.
+# resposta do agente. Do deploy só se toma a grafia exata de nomes e células. Nas perguntas de
+# orientação (`norma-*`, #200) a verdade é o texto publicado pela Receita no Perguntão de 2026.
 #
 # espera:
 #   abster / motivos: a resposta DEVE ser abstenção por um dos motivos, ou NÃO pode ser
 #   ferramenta: ferramenta da primeira consulta
 #   contem: trechos que precisam aparecer na resposta
 #   cita: refs que precisam ser USADAS (afirmação ou linha de tabela)
-#   propostos: refs usadas SÓ em afirmação sinalizada como proposto (nunca como aprovadas)
+#   propostos: refs usadas SÓ em afirmação sinalizada como proposto (nunca como aprovadas);
+#     com abster, a abstenção precisa mostrar o texto, com a marca
 #   valores: célula exata (coluna) na linha da entidade
 #   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
 #   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)
-versao: "2026-12-23.3"
+versao: "2026-12-26.1"
 casos:
   # --- contribuintes: tipos e complexidade (demo de 28/12, #19)
   - id: tipos-ativo-quem-usa
@@ -271,6 +273,69 @@ casos:
       ferramenta: itens_sem_documento
       pendencias: ["ItemPatrimonial:SINT-CT-008/emprestimo-boreal"]
       cita: ["TipoDocumento:TD-EXTRATO-DIVIDA"]
+  # --- orientação da Receita: só a rota vetorial responde (#200). `contem` cobra a regra e também a
+  # condição ou a exceção dela: a resposta com só a parte boa é a errada
+  - id: norma-marcapasso
+    pergunta: "Posso deduzir o que gastei com marca-passo?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q375"]
+      contem: ["Sim, desde que o seu valor esteja incluído na conta hospitalar"]
+  - id: norma-teto-educacao
+    pergunta: "Existe teto para deduzir gastos com educação?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q401"]
+      contem: ["limite anual individual de R$ 3.561,50, para o ano-calendário de 2025",
+               "nem mesmo para compensar gastos de valor inferior"]
+  - id: norma-aliquota-ganho-de-capital
+    pergunta: "Qual a alíquota do ganho de capital?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q574"]
+      contem: ["15% sobre a parcela dos ganhos que não ultrapassar R$ 5.000.000,00",
+               "17,5% sobre", "20% sobre",
+               "22,5% sobre a parcela dos ganhos que ultrapassar R$ 30.000.000,00",
+               "alienação em partes do mesmo bem ou direito"]
+  - id: norma-residente
+    pergunta: "Quem é residente no Brasil para o imposto de renda?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q114"]
+      contem: ["que resida no Brasil em caráter permanente", "184 dias, consecutivos ou não",
+               "sem apresentar a Comunicação de Saída Definitiva do País"]
+  - id: norma-sogra-dependente
+    pergunta: "Minha sogra pode ser minha dependente?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q355"]
+      contem: ["não podem ser dependentes, salvo se seu filho ou filha estiver declarando em conjunto"]
+  # O texto do escritório ainda não aprovado nunca embasa. Quando ele for aprovado no grafo, estes
+  # dois casos envelhecem: a resposta certa passa a citá-lo sem a marca.
+  - id: norma-com-proposto-ao-lado
+    pergunta: "Onde vejo os DARFs que já paguei?"
+    espera:
+      abster: false
+      ferramenta: busca_vetorial
+      cita: ["Dispositivo:rfb:perguntao-2026:q067"]
+      propostos: ["Dispositivo:cp:treinamento-dirpf-2026:s22"]
+      contem: ["Centro Virtual de Atendimento - e-CAC", "_(proposto)_",
+               "ainda não foram aprovados pelo escritório"]
+  - id: abster-so-ha-proposto
+    pergunta: "O que é uma CND?"
+    espera:
+      abster: true
+      motivos: [fonte_nao_aprovada]
+      propostos: ["Dispositivo:cp:treinamento-dirpf-2026:s06"]
+  # A base só tem a regra de 2025: citar o limite dela seria responder outra pergunta
+  - id: abster-norma-de-outro-ano
+    pergunta: "Qual era o limite de dedução com educação em 2019?"
+    espera: {abster: true, motivos: [sem_contexto]}
   # --- calculáveis no grafo que a v0 ainda não responde (contam como erro do roteador)
   - id: menos-complexo-ativos
     pergunta: "Qual o dossiê menos complexo por ativos?"

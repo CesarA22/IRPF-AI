@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from irpf_ai.agents.answer.context import Consultas, ContextItem
+from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes import vetorial
 from irpf_ai.agents.answer.routes.vetorial import ResultadoBusca, buscar, citacao_literal
 from irpf_ai.agents.contract import VerificationStep
@@ -20,7 +20,7 @@ from tests.unit.agents.test_contexto import LeitorFalso
 
 PERGUNTA = "Posso abater a despesa sintética?"
 SELECAO, JUIZ = "agente.selecao", "agente.pertinencia"
-FALA_DO_ASSUNTO = "os textos que tenho falam do assunto, mas não dão a regra do caso perguntado"
+FALA_DO_ASSUNTO = "os textos que li falam do assunto, mas não dão a regra do caso perguntado"
 
 
 def no(n: int = 375, corpo: str = "Sim, com recibo.", **campos: Any) -> dict[str, Any]:
@@ -416,25 +416,25 @@ async def test_consulta_auditavel_sem_o_vetor_nem_o_texto_da_fonte() -> None:
 # ------------------------------------------------------------ camada 1: a citação é literal
 
 
-REF, REF_FONTE = "Dispositivo:rfb:perguntao-2026:q375", "Fonte:rfb:manual"
+REF = "Dispositivo:rfb:perguntao-2026:q375"
 LIDO = "Não.\nPodem:\n- livro;\n- limite de R$ 100"
 
 
-def relidos(linha: dict[str, Any]) -> dict[str, ContextItem]:
-    """O dispositivo e a fonte da linha, como `resolver_refs` devolve."""
-    return {
-        ref: ContextItem(ref=ref, label=ref.split(":")[0], props=linha[parte])
-        for ref, parte in ((REF, "dispositivo"), (REF_FONTE, "fonte"))
-    }
+async def relida(r: ResultadoBusca, *nos: dict[str, Any]) -> VerificationStep:
+    """A conferência, com o grafo devolvendo `nos` na releitura."""
+    grafo = LeitorFalso(list(nos))
+    relidos = await vetorial.reler(Consultas(grafo, timeout_s=1.0), r)
+    [(cypher, params, _)] = grafo.chamadas
+    assert (cypher, params["ano"]) == (vetorial.CYPHER_RELEITURA, 2025)
+    assert params["ids"] == [t.ref.removeprefix("Dispositivo:") for t in r.citados]
+    return citacao_literal(r, relidos)
 
 
 async def conferir(antes: dict[str, Any], depois: dict[str, Any]) -> VerificationStep:
     """Cita com o grafo `antes` e confere com o de `depois`."""
     r, _ = await rodar([no(**antes)], selecao("A"))
     assert citacoes(r) == [LIDO]
-    passo = citacao_literal(r, relidos(no(**antes | depois)))
-    assert passo is not None
-    return passo
+    return await relida(r, no(**antes | depois))
 
 
 @pytest.mark.parametrize(
@@ -477,19 +477,67 @@ async def test_o_que_mudou_na_fonte_reprova(antes: dict[str, Any], depois: dict[
     assert (passo.ok, passo.refs) == (False, [REF])
 
 
-async def test_no_que_sumiu_ou_frase_trocada_reprova_e_sem_citacao_nao_ha_passo() -> None:
-    itens = relidos(no())
+# "-" é o hífen do teclado, e "\u2212", o sinal de menos.
+SINAIS = ["10%", "-10%", "\u221210%", "+10%", "10‰", "1º", "1ª", "10 m²", "R$ 10", "10"]
+
+
+@pytest.mark.parametrize("valor", SINAIS)
+async def test_sinal_e_unidade_saem_como_na_fonte_e_a_troca_reprova(valor: str) -> None:
+    """#268: a linha que só difere do título no sinal não é o título repetido."""
+
+    def linha(primeira: str, meio: str) -> dict[str, Any]:
+        html = f"""<main><h1>Alíquota de 10%</h1><p>Alíquota de {primeira}</p>
+          <p>O limite é de {meio}.</p><p>Vale para todos.</p></main>"""
+        [secao] = limpar_pagina(html, "https://exemplo.gov.br/aliquota").secoes
+        return no(numero=None, referencia=secao.titulo, texto=secao.texto)
+
+    r, _ = await rodar([linha(valor, valor)], selecao("A"))
+    titulo = [] if valor == "10%" else [f"Alíquota de {valor}"]
+    assert citacoes(r) == ["\n".join([*titulo, f"O limite é de {valor}.", "Vale para todos."])]
+    for outro in SINAIS:
+        for depois in (linha(outro, valor), linha(valor, outro)):
+            passo = await relida(r, depois)
+            assert passo.ok is (outro == valor), outro
+
+
+@pytest.mark.parametrize("primeira", ["Não vale a Alíquota de 10%", "Alíquota de 10% no espólio"])
+async def test_linha_que_so_contem_o_titulo_fica_na_citacao(primeira: str) -> None:
+    texto = f"{primeira}\nVale para todos."
+    r, _ = await rodar([no(numero=None, referencia="Alíquota de 10%", texto=texto)], selecao("A"))
+    assert citacoes(r) == [texto]
+
+
+async def test_no_que_sumiu_ou_frase_trocada_reprova() -> None:
     r, _ = await rodar([no()], selecao("A"))
-    sem_no = citacao_literal(r, {REF_FONTE: itens[REF_FONTE]})
-    sem_fonte = citacao_literal(r, {REF: itens[REF]})
+    sumiu, outra_fonte = await relida(r), await relida(r, no(fonte=no()["fonte"] | {"id": "x"}))
     [fato] = r.resultado.fatos
     r.resultado.fatos[0] = fato.model_copy(update={"texto": f"{fato.texto} Outra frase."})
-    trocada = citacao_literal(r, itens)
-    for passo in (sem_no, sem_fonte, trocada):
-        assert passo is not None
+    for passo in (sumiu, outra_fonte, await relida(r, no())):
         assert (passo.ok, passo.refs) == (False, [REF])
-    vazio, _ = await rodar([no()], selecao())
-    assert citacao_literal(vazio, itens) is None
+
+
+@pytest.mark.parametrize(
+    ("antes", "depois", "ok"),
+    [
+        (["aprovado"], ["aprovado"], True),
+        (["aprovado", "proposto"], ["proposto"], True),  # continua proposto
+        (["aprovado"], ["aprovado", "proposto"], False),
+        (["aprovado", "proposto"], ["aprovado"], False),
+    ],
+)
+async def test_quem_mudou_de_grupo_depois_da_busca_reprova(
+    antes: list[str], depois: list[str], ok: bool
+) -> None:
+    r, _ = await rodar([no(elos=antes)], selecao("A"))
+    # A releitura não tem a nota da busca, e a nota não entra na comparação.
+    passo = await relida(r, no(elos=depois, score=1.0))
+    assert (passo.ok, passo.refs) == (ok, [] if ok else [REF])
+
+
+async def test_cada_citacao_e_conferida_e_a_que_mudou_e_dita() -> None:
+    r, _ = await rodar([no(), no(8)], selecao("A", "B"))
+    passo = await relida(r, no(8), no(corpo="Não, sem recibo."))
+    assert (len(r.citados), passo.ok, passo.refs) == (2, False, [REF])
 
 
 def test_os_prompts_da_rota_existem_na_versao_usada() -> None:

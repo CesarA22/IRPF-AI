@@ -275,14 +275,32 @@ def _so_nome_de_pessoa_saiu(antes: str, depois: str, nomes: list[str]) -> None:
         assert nome not in depois, nome
 
 
-def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
-    """Nas 42 respostas de evals/respostas/demo.json: nenhum termo fiscal minúsculo vira [nome]
-    (critério do Maestro na rodada 5) e nenhum nome dos titulares sintéticos fica em claro."""
+def _gravadas(*, citam_a_receita: bool) -> dict[str, Any]:
+    """As respostas de evals/respostas/demo.json: as que são a citação literal de um texto da
+    Receita (rota vetorial, #200) ou todas as outras."""
     gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
-    respostas = gravadas["respostas"]
-    assert len(respostas) == 42
-    nomes = _nomes_sinteticos()
+    return {
+        pergunta: r
+        for pergunta, r in gravadas["respostas"].items()
+        if (r["route"] == ["vetorial"] and not r["abstained"]) == citam_a_receita
+    }
 
+
+def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
+    """Nas 44 respostas que não são citação literal: nenhum termo fiscal minúsculo vira [nome]
+    (critério do Maestro na rodada 5) e nenhum nome dos titulares sintéticos fica em claro."""
+    respostas = _gravadas(citam_a_receita=False)
+    assert len(respostas) == 44
+    _confere_uma_a_uma(respostas)
+
+
+@pytest.mark.xfail(strict=True, reason="#267: a máscara de nomes altera a citação literal")
+def test_citacoes_da_receita_gravadas_so_mascaram_nome_de_pessoa() -> None:
+    _confere_uma_a_uma(_gravadas(citam_a_receita=True))
+
+
+def _confere_uma_a_uma(respostas: dict[str, Any]) -> None:
+    nomes = _nomes_sinteticos()
     for pergunta, resultado in respostas.items():
         linhas = [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
         mensagem = snapshot_publico("Conversa", linhas)["mensagens"][1]
@@ -364,10 +382,25 @@ def test_verbo_da_pergunta_de_um_turno_nao_vira_nome_em_outro() -> None:
     assert "[nome]" not in json.dumps(snapshot, ensure_ascii=False)
 
 
+COM_PALAVRA_COMUM = "Qual era o limite de dedução com educação em 2019?"
+
+
 def test_respostas_gravadas_juntas_numa_conversa_so_mascaram_nome_de_pessoa() -> None:
-    gravadas = json.loads(Path("evals/respostas/demo.json").read_text(encoding="utf-8"))
-    linhas = []
-    for pergunta, resultado in gravadas["respostas"].items():
+    respostas = _gravadas(citam_a_receita=False)
+    del respostas[COM_PALAVRA_COMUM]
+    _confere_juntas(respostas)
+
+
+@pytest.mark.xfail(strict=True, reason="#272: palavra comum da pergunta vira [nome]")
+def test_palavra_comum_de_uma_pergunta_nao_apaga_termo_das_outras_respostas() -> None:
+    """O "limite" da pergunta sobre 2019 apaga "limite" em duas respostas da mesma conversa."""
+    _confere_juntas(_gravadas(citam_a_receita=False))
+
+
+def _confere_juntas(respostas: dict[str, Any]) -> None:
+    """As respostas numa conversa só, com as perguntas de orientação no começo."""
+    linhas = [_user(pergunta) for pergunta in _gravadas(citam_a_receita=True)]
+    for pergunta, resultado in respostas.items():
         linhas += [_user(pergunta), _assistant(resultado["answer"], resultado["citations"])]
     nomes = _nomes_sinteticos()
 

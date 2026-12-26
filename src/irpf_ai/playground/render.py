@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
+from irpf_ai.agents.composicao import item, literal
 from irpf_ai.agents.contract import AnswerResult, Tabela
 
 _ESPECIAIS = re.compile(r"([\\`*_{}\[\]()#+!|~])")
@@ -45,14 +46,15 @@ def resposta(result: AnswerResult) -> str:
     if result.abstained:
         motivo = MOTIVOS.get(result.abstention_reason or "", result.abstention_reason or "")
         return (
-            f"**Não sei / precisa revisão humana** ({escapar(motivo)}).\n\n{escapar(result.answer)}"
+            f"**Não sei / precisa revisão humana** ({escapar(motivo)}).\n\n"
+            f"{literal(result.answer, escapar)}"
         )
     linhas = []
     for claim in result.claims:
         if claim.origem == "llm":
             continue
-        marca = " _(proposto)_" if "proposto" in claim.sinalizacoes else ""
-        linhas.append(f"- {escapar(claim.texto)}{marca}")
+        texto = literal(claim.texto, escapar)
+        linhas.append(item(texto, proposto="proposto" in claim.sinalizacoes))
     prosa = " ".join(escapar(c.texto) for c in result.claims if c.origem == "llm")
     resumo = [f"**Resumo (IA, conferido):** {prosa}"] if prosa else []
     partes = [*resumo, "\n".join(linhas), *(_tabela(t) for t in result.tables)]
