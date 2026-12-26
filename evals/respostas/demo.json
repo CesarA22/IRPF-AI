@@ -11931,7 +11931,7 @@
    }
   },
   "O que fundamenta a V4?": {
-   "answer": "**Resumo:** A V04 é fundamentada nas orientações sobre a tributação dos resultados de alienações de participações societárias quando o preço não pode ser predeterminado e sobre participações societárias.\n\n- V04 (completude), “Participações e ações sem suporte”: Toda participação societária e todo ativo em custódia da declaração anterior precisa de balanço ou posição de custódia em 31/12.\n- Fundamenta V04: Como devem ser tributados os resultados obtidos em alienações de participações societárias quando o preço não pode ser predeterminado? (Manual da Receita Federal), dispositivo. _(proposto)_\n- Fundamenta V04: Participações Societárias (Manual da Receita Federal), dispositivo. _(proposto)_\n- Considerei o ano-calendário 2025, porque a pergunta não diz o ano.\n\n_Itens marcados como proposto ainda não foram aprovados pelo escritório._",
+   "answer": "**Resumo:** A V04 é fundamentada nas orientações sobre a tributação dos resultados de alienações de participações societárias quando o preço não pode ser predeterminado e sobre participações societárias.\n\n- V04 (completude), “Participações e ações sem suporte”: Toda participação societária e todo ativo em custódia da declaração anterior precisa de balanço ou posição de custódia em 31/12.\n- Fundamenta V04: Como devem ser tributados os resultados obtidos em alienações de participações societárias quando o preço não pode ser predeterminado? (Manual da Receita Federal), dispositivo. _(proposto)_\n- Fundamenta V04: Participações Societárias (Manual da Receita Federal), dispositivo. _(proposto)_\n- Considerei o ano-calendário 2025, porque a pergunta não diz qual é.\n\n_Itens marcados como proposto ainda não foram aprovados pelo escritório._",
    "claims": [
     {
      "texto": "A V04 é fundamentada nas orientações sobre a tributação dos resultados de alienações de participações societárias quando o preço não pode ser predeterminado e sobre participações societárias.",
@@ -11991,7 +11991,7 @@
      ]
     },
     {
-     "texto": "Considerei o ano-calendário 2025, porque a pergunta não diz o ano.",
+     "texto": "Considerei o ano-calendário 2025, porque a pergunta não diz qual é.",
      "citacoes": [
       "Consulta:1"
      ],

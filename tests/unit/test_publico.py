@@ -308,10 +308,10 @@ def _gravadas(*, citam_a_receita: bool) -> dict[str, Any]:
 
 
 def test_respostas_gravadas_dos_evals_so_mascaram_nome_de_pessoa() -> None:
-    """Nas 44 respostas que não são citação literal: nenhum termo fiscal minúsculo vira [nome]
+    """Nas 45 respostas que não são citação literal: nenhum termo fiscal minúsculo vira [nome]
     (critério do Maestro na rodada 5) e nenhum nome dos titulares sintéticos fica em claro."""
     respostas = _gravadas(citam_a_receita=False)
-    assert len(respostas) == 44
+    assert len(respostas) == 45
     _confere_uma_a_uma(respostas)
 
 

@@ -186,7 +186,7 @@ casos:
       # status proposto, então a resposta TEM de sinalizá-los.
       # Sem ano na pergunta nem dossiê na conversa, vale o ano da configuração (#291): 2025.
       contem: ["Fundamenta V04:", "_(proposto)_",
-               "Considerei o ano-calendário 2025, porque a pergunta não diz o ano."]
+               "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."]
       cita: ["Verificacao:V04"]
   - id: base-v15-proposto
     pergunta: "O que fundamenta a V15?"
