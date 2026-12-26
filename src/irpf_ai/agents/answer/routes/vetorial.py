@@ -13,13 +13,16 @@ o código mostra o texto literal dele. Nenhuma palavra, número ou prazo da resp
 - **Proposto nunca embasa, por construção.** Os aprovados e os propostos são lidos em chamadas
   separadas: o proposto não disputa lugar com o aprovado, e sai sinalizado. `rejeitado` em qualquer
   elo (trecho, dispositivo, fonte ou relação) tira o dispositivo já na consulta.
+- **A mesma pergunta sobre os mesmos textos tem a mesma escolha.** O modelo muda de ideia entre duas
+  leituras iguais, até com temperatura 0 (medido na #284). As duas ficam no cache do gateway, com a
+  chave pelo que ele leu: a busca, o status e a releitura são sempre os do grafo de agora.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal, LiteralString, get_args
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, field_serializer
 
 from irpf_ai.agents.answer.context import Consultas
 from irpf_ai.agents.answer.routes.ferramentas.comum import (
@@ -95,6 +98,11 @@ class Parecer(BaseModel):
     # Antes do veredito de propósito: nomear o caso é o que separa o espólio da declaração comum.
     caso_da_regra: str
     responde: bool
+
+    @field_serializer("caso_da_regra")
+    def _so_letras_no_cache(self, _: str) -> str:
+        """O manual interno é confidencial, e o que o modelo diz dele também. Ninguém relê o campo."""
+        return ""
 
 
 class Pareceres(BaseModel):
@@ -230,8 +238,7 @@ async def _ler_grupo(
         prompt=load_prompt(*PROMPT_SELECAO),
         variables={"pergunta": pergunta, "textos": _com_letras(textos)},
         schema=Selecao, tier="fast", max_output_tokens=300, reasoning_effort="none",
-        timeout_s=prazo(TIMEOUT_LEITURA_S),
-        cache=False,  # o manual interno é confidencial, e a escolha ainda não foi conferida
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
     )  # fmt: skip
     leitura = _Leitura(selecao.value.situacao)
     if leitura.situacao != "responde":
@@ -243,7 +250,7 @@ async def _ler_grupo(
         prompt=load_prompt(*PROMPT_PERTINENCIA),
         variables={"pergunta": pergunta, "citacoes": _com_letras(candidatos)},
         schema=Pareceres, tier="fast", max_output_tokens=400, reasoning_effort="none",
-        timeout_s=prazo(TIMEOUT_LEITURA_S), cache=False,
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
     )  # fmt: skip
     for letra, candidato in zip(LETRAS, candidatos, strict=False):
         # Sem parecer, ou com dois que se contradizem, a citação é descartada.

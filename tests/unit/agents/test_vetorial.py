@@ -275,13 +275,14 @@ async def test_nada_achado_nao_chama_o_modelo() -> None:
     assert [c.kind for c in gateway.calls] == ["embedding"]
 
 
-async def test_leituras_no_modelo_rapido_sem_cache_e_dentro_do_prazo() -> None:
+async def test_leituras_no_modelo_rapido_repetiveis_e_dentro_do_prazo() -> None:
     _, gateway = await rodar([no()], selecao("A"))
     embedding, *leituras = gateway.calls
     assert embedding.timeout_s == 2.0
     assert [(c.prompt_id, c.tier, c.cache, c.timeout_s, c.reasoning_effort) for c in leituras] == [
-        (SELECAO, "fast", False, 4.0, "none"), (JUIZ, "fast", False, 4.0, "none"),
+        (SELECAO, "fast", True, 4.0, "none"), (JUIZ, "fast", True, 4.0, "none"),
     ]  # fmt: skip
+    assert [c.temperature for c in leituras] == [0, 0]
     _, gateway = await rodar([no()], selecao("A"), restante=lambda: 1.5)
     assert [c.timeout_s for c in gateway.calls] == [1.5] * 3
 
