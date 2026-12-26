@@ -22,11 +22,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from irpf_ai.core.config import Settings
 from tests.conftest import TEST_ENV
+from tests.servicos_de_teste import DESTA_MAQUINA
 
 NEO4J_IMAGE = "neo4j:5"
 REDIS_IMAGE = "redis:7"
 POSTGRES_IMAGE = "postgres:16"
-DESTA_MAQUINA = {"localhost", "127.0.0.1", "::1"}
 
 
 @dataclass(frozen=True)

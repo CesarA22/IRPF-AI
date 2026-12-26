@@ -229,7 +229,7 @@ def test_documento_da_carga_ligado_a_outro_dossie_e_409_sem_nada_novo(
     """O #80 cria Documento com INTEGRA sem linha no Postgres: a titularidade vem do grafo."""
     grafo.execute_query(
         "CREATE (:Documento:Contribuinte {hash: $hash, tipo_codigo: 'TD-INFORME'})"
-        "-[:INTEGRA]->(:Dossie:Contribuinte {id: $antigo})",
+        "-[:INTEGRA]->(:Dossie:Contribuinte:TesteDocumentos {id: $antigo})",
         {"hash": ids["hash"], "antigo": dossie_antigo},
     )
     try:
@@ -245,7 +245,10 @@ def test_documento_da_carga_ligado_a_outro_dossie_e_409_sem_nada_novo(
         )
         assert [(r["dossies"], r["id"]) for r in registros] == [([dossie_antigo], None)]
     finally:
-        grafo.execute_query("MATCH (d:Dossie {id: $id}) DETACH DELETE d", {"id": dossie_antigo})
+        # O id é fixo (sintético ou real): só o dossiê que o teste criou sai (#289).
+        grafo.execute_query(
+            "MATCH (d:Dossie:TesteDocumentos {id: $id}) DETACH DELETE d", {"id": dossie_antigo}
+        )
 
 
 def test_documento_da_carga_no_mesmo_dossie_preserva_e_completa(

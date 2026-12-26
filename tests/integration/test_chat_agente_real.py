@@ -1,12 +1,13 @@
 """A app sobe com o agente real e responde uma pergunta do catálogo pelo /v1/chat."""
 
 import json
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoConversas
+from irpf_ai.api.chat_service import NoAudit, NoConversas
 from irpf_ai.core.config import Settings
 from tests.conftest import liberar_sessao
 from tests.integration.test_ferramentas_grafo import grafo_carregado  # noqa: F401 (fixture)
@@ -24,10 +25,15 @@ def test_app_responde_pelo_agente_real_e_ready_acusa_o_agente(
     integration_settings: Settings,
 ) -> None:
     assert integration_settings.answer_agent == "real"
+    # O cache de respostas fica no Redis compartilhado: com um build só do teste, a chave (que
+    # inclui o build) não é a de mais ninguém, e o TTL curto a tira logo (#289).
+    settings = integration_settings.model_copy(
+        update={"git_commit": f"teste-{uuid.uuid4().hex}", "agent_cache_ttl_s": 60}
+    )
     # Nada injetado além da sessão (o teste é do agente, não do login).
-    with TestClient(
-        liberar_sessao(create_app(integration_settings, chat_conversas=NoConversas()))
-    ) as client:
+    # Sem auditoria: o Postgres da sessão pode ser compartilhado, e o teste não é dela (#289).
+    app = create_app(settings, chat_conversas=NoConversas(), chat_audit=NoAudit())
+    with TestClient(liberar_sessao(app)) as client:
         resposta = client.post(
             "/v1/chat",
             json={"question": "Quais tipos de ativo existem e quais contribuintes os usam?"},

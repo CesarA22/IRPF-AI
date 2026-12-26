@@ -253,7 +253,9 @@ async def test_tipo_sem_status_entra_como_proposto(leitor: Leitor, neo4j_conn: N
         try:
             r = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
         finally:
-            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+            driver.execute_query(
+                "MATCH (n:TipoItem:TesteFerramentas {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n"
+            )
 
     linha = next(x for x in r.consultas[0].linhas if x["tipo_codigo"] == "TI-SEM-STATUS")
     assert linha["status"] == "proposto"
@@ -397,7 +399,9 @@ async def test_resolvedor_normativo_sem_status_vira_proposto(
                 timeout_s=5.0,
             )
         finally:
-            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+            driver.execute_query(
+                "MATCH (n:TipoItem:TesteFerramentas {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n"
+            )
 
     assert itens["TipoItem:TI-SEM-STATUS"].status == "proposto"
     assert itens["Dossie:CT-001"].status is None
@@ -446,10 +450,10 @@ LEI = "urn:lex:br:federal:lei:1995;9250"
 @pytest.mark.parametrize(
     ("aplicar", "desfazer"),
     [
-        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'rejeitado'",
-         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
-        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'rejeitado'",
-         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
+        (f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'rejeitado'",
+         f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) SET pa.status = 'rejeitado'",
+         f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) REMOVE pa.status"),
     ],
     ids=["fonte_rejeitada", "pertence_a_rejeitada"],
 )  # fmt: skip
@@ -468,12 +472,12 @@ async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
 @pytest.mark.parametrize(
     ("aplicar", "desfazer"),
     [
-        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'proposto'",
-         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
-        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'proposto'",
-         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
-        ("MATCH (v:Verificacao {codigo: 'V04'}) REMOVE v.status",
-         "MATCH (v:Verificacao {codigo: 'V04'}) SET v.status = 'aprovado'"),
+        (f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'proposto'",
+         f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) SET pa.status = 'proposto'",
+         f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) REMOVE pa.status"),
+        ("MATCH (v:Verificacao:TesteFerramentas {codigo: 'V04'}) REMOVE v.status",
+         "MATCH (v:Verificacao:TesteFerramentas {codigo: 'V04'}) SET v.status = 'aprovado'"),
     ],
     ids=["fonte_proposta", "pertence_a_proposta", "verificacao_sem_status"],
 )  # fmt: skip
@@ -490,8 +494,8 @@ async def test_base_sinaliza_fonte_vinculo_e_verificacao_propostos(
 async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
     leitor: Leitor, neo4j_conn: Neo4jConn
 ) -> None:
-    alvo = ("MATCH (:TipoItem {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})-[e:EXIGE]->"
-            "(:TipoDocumento {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
+    alvo = ("MATCH (:TipoItem:TesteFerramentas {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})"
+            "-[e:EXIGE]->(:TipoDocumento:TesteFerramentas {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
     with mutacao(neo4j_conn, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
         r = await rodar(leitor, "documentos_exigidos", tipo_item="participação")
 
@@ -504,11 +508,14 @@ async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
 @pytest.mark.parametrize(
     ("relacao", "ferramenta", "onde", "codigo"),
     [
-        ("(:TipoItem {codigo: 'TI-IMOVEL'})-[r:DECLARADO_EM]->(:SecaoDeclaracao {numero: 11})",
+        ("(:TipoItem:TesteFerramentas {codigo: 'TI-IMOVEL'})-[r:DECLARADO_EM]->"
+         "(:SecaoDeclaracao:TesteFerramentas {numero: 11})",
          "secoes_da_declaracao", "Seção 11", "TI-IMOVEL"),
-        ("(:TipoDocumento {codigo: 'TD-ESCRITURA'})-[r:SUBSIDIA]->(:SecaoDeclaracao {numero: 11})",
+        ("(:TipoDocumento:TesteFerramentas {codigo: 'TD-ESCRITURA'})-[r:SUBSIDIA]->"
+         "(:SecaoDeclaracao:TesteFerramentas {numero: 11})",
          "secoes_da_declaracao", "Seção 11", "TD-ESCRITURA"),
-        ("(:Verificacao {codigo: 'V02'})-[r:CONFRONTA]->(:TipoDocumento {codigo: 'TD-ESCRITURA'})",
+        ("(:Verificacao:TesteFerramentas {codigo: 'V02'})-[r:CONFRONTA]->"
+         "(:TipoDocumento:TesteFerramentas {codigo: 'TD-ESCRITURA'})",
          "verificacoes", "V02", "TD-ESCRITURA"),
     ],
     ids=["declarado_em", "subsidia", "confronta"],
@@ -567,8 +574,9 @@ async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
         "CREATE (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-950', ano_calendario: 2026}),"
         " (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-001', ano_calendario: 2026})"
     )
-    apagar = "MATCH (d:Dossie {id: 'SINT-CT-950'}) DETACH DELETE d WITH 1 AS x " \
-             "MATCH (d:Dossie {id: 'SINT-CT-001'}) DETACH DELETE d"  # fmt: skip
+    # Só os dois que o teste criou: o SINT-CT-001 do seed, se houver, fica (#289).
+    apagar = ("MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN ['SINT-CT-950', 'SINT-CT-001'] "
+              "DETACH DELETE d")  # fmt: skip
     with mutacao(neo4j_conn, criar, apagar):
         sintetico = await rodar(leitor, "itens_sem_documento", dossie="CT-950")
         exato = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
