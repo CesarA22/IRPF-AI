@@ -169,6 +169,28 @@ railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_esco
 - Apagar não garante outra escolha: o modelo lê de novo e costuma escolher igual. Se a errada
   voltar, corrija o status do texto no grafo ou o prompt.
 
+## Testes só contra recursos isolados (#289)
+
+Regra: um teste nunca apaga nada além do que ele mesmo criou, e não roda fora de um ambiente
+isolado.
+
+- `TEST_NEO4J_URI`, `TEST_POSTGRES_URL` e `TEST_REDIS_URL` só podem apontar para esta máquina
+  (`localhost`, `127.0.0.1` ou `::1`), como no CI. Se uma delas aponta para outro host, para um
+  domínio do Railway ou do Aura, ou usa TLS (`neo4j+s://`, `bolt+s://`, `rediss://`), a sessão
+  do pytest para antes de coletar qualquer teste. A regra fica em `tests/servicos_de_teste.py`,
+  e o hook em `tests/conftest.py`. Sem essas variáveis, os testes sobem contêineres próprios
+  (testcontainers).
+- Nenhum serviço do Railway, nos três ambientes, define `TEST_*` (conferido em 26/12/2026, só
+  pelos nomes). Não crie: com `railway run`, elas chegariam aos testes.
+- O que apaga por padrão (o grafo inteiro, os índices e constraints, uma carga que limpa o
+  escopo dela) roda no Neo4j exclusivo do módulo (`neo4j_exclusivo`). Uma sentinela no banco
+  compartilhado precisa sobreviver ao módulo inteiro. No banco compartilhado, o teste apaga só
+  pelo id ou pelo rótulo do que ele mesmo criou (`TesteFerramentas`, ids com uuid).
+- No Postgres, o teste que grava usa um schema próprio (`postgres_isolado`), apagado no fim, e
+  uma sentinela em `public` precisa sobreviver. No Redis, o teste apaga só as chaves que criou,
+  e o que varre ou apaga por padrão (a limpeza das escolhas, #284) usa o Redis exclusivo do
+  módulo (`redis_exclusivo`); nos dois casos, uma sentinela alheia precisa sobreviver.
+
 ## Como staging e production foram criados (histórico)
 
 Em 21/12/2026, no provisionamento inicial e com autorização explícita do Cesar,

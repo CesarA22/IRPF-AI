@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -9,6 +10,15 @@ from fastapi.testclient import TestClient
 from irpf_ai.api.app import create_app
 from irpf_ai.api.session import Sessao, exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
+from tests.servicos_de_teste import mensagem_de_recusa, servicos_de_fora
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Antes de coletar e de rodar qualquer teste: as `TEST_*` só podem apontar para esta máquina,
+    porque os testes de integração gravam e apagam dados nelas (#289)."""
+    if nomes := servicos_de_fora(os.environ):
+        pytest.exit(mensagem_de_recusa(nomes), returncode=pytest.ExitCode.USAGE_ERROR)
+
 
 # Valores falsos: nenhum segredo real em teste.
 TEST_ENV = {

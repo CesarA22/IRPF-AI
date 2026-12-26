@@ -70,8 +70,11 @@ def test_uso_continuo_mantem_a_sessao_alem_do_ttl_inicial(integration_settings: 
         update={"app_user": "u", "app_password": SecretStr("senha-de-teste"), "session_ttl_s": 2}
     )
     app = create_app(config, chat_memory=NoMemory(), chat_audit=NoAudit())
-    # https: o cookie é Secure; o cliente (httpx) respeita Max-Age e Expires.
-    with TestClient(app, base_url="https://testserver") as client:
+    # https: o cookie é Secure; o cliente (httpx) respeita Max-Age e Expires. O peer é único: a
+    # chave de falhas de login é por peer, e o "testclient" de todo TestClient é de qualquer
+    # execução no mesmo Redis (rodada 1 do Lince no PR #296).
+    peer = (f"teste-{uuid.uuid4().hex}", 50000)
+    with TestClient(app, base_url="https://testserver", client=peer) as client:
         login = client.post("/v1/sessao", json={"usuario": "u", "senha": "senha-de-teste"})
         assert login.status_code == 200
         for _ in range(3):  # 3 x 1,2 s = 3,6 s, bem além do TTL inicial de 2 s

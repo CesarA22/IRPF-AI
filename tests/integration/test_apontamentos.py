@@ -1,7 +1,8 @@
 """Apontamento no Grafo 2 (#132) contra um Neo4j 5 real.
 
-Todo nó do teste leva `:TesteApontamentos` (e os Apontamentos, o `dossie_id` do teste); só eles
-são apagados, e o banco pode ser compartilhado.
+Roda no Neo4j exclusivo do módulo (`neo4j_exclusivo`): o rótulo `:TesteApontamentos` e o hash fixo
+do documento não separam duas execuções no mesmo banco (rodada 1 do Lince no PR #296). Todo nó do
+teste leva o rótulo, e só eles são apagados.
 """
 
 import asyncio
@@ -103,10 +104,10 @@ async def _relatorio(
 
 
 @pytest.fixture
-def dossie(neo4j_conn: Neo4jConn) -> Any:
+def dossie(neo4j_exclusivo: Neo4jConn) -> Any:
     dossie, outro = f"TESTE-AP-{uuid.uuid4().hex[:8]}", f"TESTE-AP-{uuid.uuid4().hex[:8]}"
-    auth = (neo4j_conn.username, neo4j_conn.password)
-    with GraphDatabase.driver(neo4j_conn.uri, auth=auth) as driver:
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
+    with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth) as driver:
         driver.execute_query(
             "CREATE (d:Dossie:Contribuinte:TesteApontamentos {id: $d, ano_calendario: 2026}),"
             " (o:Dossie:Contribuinte:TesteApontamentos {id: $o, ano_calendario: 2026}),"
@@ -123,9 +124,9 @@ def dossie(neo4j_conn: Neo4jConn) -> Any:
 
 
 @pytest.fixture
-async def cliente(neo4j_conn: Neo4jConn) -> AsyncIterator[GraphClient]:
+async def cliente(neo4j_exclusivo: Neo4jConn) -> AsyncIterator[GraphClient]:
     driver = AsyncGraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     )
     yield GraphClient(driver, database="neo4j", query_timeout_s=10.0)
     await driver.close()
@@ -377,13 +378,13 @@ class _SemNormativo:
 
 
 @pytest.fixture
-def base_legal(neo4j_conn: Neo4jConn) -> Any:
+def base_legal(neo4j_exclusivo: Neo4jConn) -> Any:
     """Verificação de teste V97 com três fundamentos aprovados: vigente, vencido em 2025 e
     retirado (ADR 0005: `situacao = retirado`, `ano_fim = 0`)."""
-    auth = (neo4j_conn.username, neo4j_conn.password)
+    auth = (neo4j_exclusivo.username, neo4j_exclusivo.password)
     marca = uuid.uuid4().hex[:8]
     ids = {k: f"teste-ap-{marca}-{k}" for k in ("vigente", "vencido", "retirado")}
-    with GraphDatabase.driver(neo4j_conn.uri, auth=auth) as driver:
+    with GraphDatabase.driver(neo4j_exclusivo.uri, auth=auth) as driver:
         driver.execute_query(
             "CREATE (v:Verificacao:Normativo:TesteApontamentos {codigo: 'V97', nome: 'Teste',"
             " tipo: 'completude', status: 'aprovado'}),"
