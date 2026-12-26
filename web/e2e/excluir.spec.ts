@@ -944,10 +944,11 @@ test.describe("no celular", () => {
       return {
         ponto,
         ponteiro,
+        exclusoes: () => exclusoes,
         /** Nada mudou na pergunta, e um gesto inteiro ainda a responde, uma vez. */
-        async conferir() {
+        async conferir(comOFoco = voltar(page)) {
           await expect(confirmar(page)).toHaveText("Excluir conversa");
-          await expect(voltar(page)).toBeFocused();
+          await expect(comOFoco).toBeFocused();
           expect(exclusoes).toBe(0);
           await ponteiro.clicar(ponto, Date.now() + 2 * TOQUE_DUPLO_MS);
           await expect(aviso(page, DE_BAIXO)).toBeVisible();
@@ -983,6 +984,74 @@ test.describe("no celular", () => {
         await conferir();
       });
     }
+
+    /** O dedo aperta o item, o Enter abre a pergunta, e o dedo continua na tela. */
+    async function abrirComODedoNaTela(page: Page) {
+      const lugar = await abrirNoLugar(page, "touch");
+      await page.keyboard.press("End");
+      await lugar.ponteiro.pressionar(lugar.ponto, Date.now());
+      await page.keyboard.press("Enter");
+      await expect(voltar(page)).toBeFocused();
+      return lugar;
+    }
+
+    for (const [nome, tipo] of [
+      ["o mouse", "mouse"],
+      ["a caneta", "pen"],
+    ] as const)
+      test(`${nome} aperta o botão e sai dele: o dedo que já estava no item não aproveita`, async ({
+        page,
+      }) => {
+        const { ponto, ponteiro: dedo, exclusoes, conferir } = await abrirComODedoNaTela(page);
+        const outro = await usarPonteiro(page, tipo);
+        const fora = { x: 8, y: 8 };
+        await outro.arrastar(ponto, fora, Date.now());
+        await dedo.soltar(ponto, Date.now());
+        await expect(confirmar(page)).toHaveText("Excluir conversa");
+        expect(exclusoes()).toBe(0);
+        // Depois do clique do dedo, o navegador não entrega outro a quem ainda estava apertado.
+        await outro.soltar(fora, Date.now(), "pointerup");
+        // Quem apertou o botão levou o foco até ele.
+        await conferir(confirmar(page));
+      });
+
+    test("o clique direito no botão não vale, e o dedo que já estava no item não o aproveita", async ({
+      page,
+    }) => {
+      const { ponto, ponteiro: dedo, exclusoes, conferir } = await abrirComODedoNaTela(page);
+      const direito = await usarPonteiro(page, "mouse", "right");
+      await direito.pressionar(ponto, Date.now());
+      await direito.soltar(ponto, Date.now(), "pointerup");
+      expect(exclusoes()).toBe(0);
+      await dedo.soltar(ponto, Date.now());
+      await conferir();
+    });
+
+    for (const [nome, desfecho] of [
+      ["Voltar", "fecha a pergunta"],
+      ["Excluir conversa", "exclui"],
+    ] as const)
+      test(`a tecnologia assistiva aciona ${nome} depois do duplo barrado, e ${desfecho}`, async ({
+        page,
+      }) => {
+        const { ponto, ponteiro, exclusoes } = await abrirNoLugar(page, "touch");
+        const primeiro = Date.now();
+        await ponteiro.clicar(ponto, primeiro);
+        await expect(voltar(page)).toBeFocused();
+        await ponteiro.clicar(ponto, primeiro + 180);
+        await expect(confirmar(page)).toHaveText("Excluir conversa");
+        // Assim é a ativação pelo leitor de tela no Firefox: com contagem, e sem ponteiro nenhum.
+        await dialogo(page)
+          .getByRole("button", { name: nome })
+          .evaluate((no) => {
+            const como = { bubbles: true, cancelable: true, detail: 1, pointerId: -1, pointerType: "" };
+            no.dispatchEvent(new PointerEvent("click", como));
+          });
+        await expect(dialogo(page)).toHaveCount(0);
+        const exclui = nome === "Excluir conversa";
+        await expect(aviso(page, DE_BAIXO)).toBeVisible({ visible: exclui });
+        expect(exclusoes()).toBe(exclui ? 1 : 0);
+      });
 
     for (const [nome, tipo] of [
       ["o mouse", "mouse"],

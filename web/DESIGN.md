@@ -225,8 +225,8 @@ não escreva duração solta.
 |                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
 | Confirmação     | Diálogo que espera resposta (`AlertDialog`). O foco começa em "Voltar", clicar fora    |
 |                 | não fecha, e ele só sai com a resposta da API                                          |
-|                 | Ele abre onde a pessoa está mexendo, e só responde ao gesto de ponteiro que começa e   |
-|                 | termina no mesmo botão dele (`useSoGestoInteiro`)                                      |
+|                 | Ele abre onde a pessoa está mexendo. Do ponteiro, só vale o gesto que começa e termina |
+|                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
 | Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
 |                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
 |                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |

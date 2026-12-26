@@ -139,7 +139,7 @@ export type Ponteiro = "touch" | "mouse" | "pen";
  * Um dedo, um mouse ou uma caneta, neste ponto, esteja o que estiver nele. `quando` é a hora que o evento diz
  * ter: é por ela que a tela reconhece um duplo, e não pelo que a máquina demorou entre dois passos do teste.
  */
-export async function usarPonteiro(page: Page, tipo: Ponteiro) {
+export async function usarPonteiro(page: Page, tipo: Ponteiro, button: "left" | "right" = "left") {
   const cdp = await page.context().newCDPSession(page);
   const enviar = (fase: "Pressed" | "Moved" | "Released", { x, y }: Ponto, quando: number) => {
     const timestamp = quando / 1_000;
@@ -151,8 +151,8 @@ export async function usarPonteiro(page: Page, tipo: Ponteiro) {
         timestamp,
       });
     }
-    const buttons = fase === "Released" ? 0 : 1;
-    const comum = { x, y, button: "left", buttons, clickCount: 1, pointerType: tipo, timestamp } as const;
+    const buttons = fase === "Released" ? 0 : { left: 1, right: 2 }[button];
+    const comum = { x, y, button, buttons, clickCount: 1, pointerType: tipo, timestamp } as const;
     return cdp.send("Input.dispatchMouseEvent", { type: `mouse${fase}`, ...comum });
   };
 

@@ -1,3 +1,5 @@
+import { dePonteiro, Solturas } from "./ponteiro";
+
 /** Mais que o intervalo entre os dois toques, ou cliques, de um duplo. */
 export const TOQUE_DUPLO_MS = 500;
 
@@ -12,7 +14,10 @@ export function guardarOLugar(elemento: Element, desde: number): void {
   const folga = height / 2;
   const fim = new AbortController();
   const antesDeTodos = { capture: true, signal: fim.signal };
-  let barrado = false;
+  /** Quem apertou aqui a tempo e ainda não soltou. */
+  const doItem = new Set<number>();
+  /** Se cada um que soltou tinha apertado aqui a tempo. */
+  const soltos = new Solturas<boolean>();
   const barrar = (evento: MouseEvent) => {
     // No `pointerdown`, isso também impede que o foco mude.
     evento.preventDefault();
@@ -22,21 +27,30 @@ export function guardarOLugar(elemento: Element, desde: number): void {
   window.addEventListener(
     "pointerdown",
     (evento) => {
-      const { clientX: x, clientY: y, timeStamp } = evento;
+      const { clientX: x, clientY: y, timeStamp, pointerId } = evento;
       // A hora em que o gesto começou, e não a de agora: com a página ocupada, ele espera na fila.
       const aTempo = timeStamp - desde < TOQUE_DUPLO_MS;
       const noLugar = x >= left - folga && x < right + folga && y >= top - folga && y < bottom + folga;
-      barrado = aTempo && noLugar;
-      if (barrado) barrar(evento);
-      else if (!aTempo) fim.abort();
+      doItem.delete(pointerId);
+      if (aTempo && noLugar) {
+        doItem.add(pointerId);
+        barrar(evento);
+      } else if (!aTempo && doItem.size === 0 && !soltos.ultimo) fim.abort();
     },
     antesDeTodos,
   );
   window.addEventListener(
+    "pointerup",
+    ({ pointerId }) => {
+      soltos.guardar(pointerId, doItem.delete(pointerId));
+    },
+    antesDeTodos,
+  );
+  window.addEventListener("pointercancel", ({ pointerId }) => doItem.delete(pointerId), antesDeTodos);
+  window.addEventListener(
     "click",
     (evento) => {
-      // O clique do teclado não tem contagem, e não é de gesto nenhum.
-      if (barrado && evento.detail > 0) barrar(evento);
+      if (dePonteiro(evento) && soltos.tirar(evento)) barrar(evento);
     },
     antesDeTodos,
   );
