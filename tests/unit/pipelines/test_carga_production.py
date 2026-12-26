@@ -84,6 +84,15 @@ def test_com_carregar_aplica_o_plano_nas_variaveis_de_production(
     assert not [s for s in SECRETOS if s in saida.out + saida.err]
 
 
+@pytest.mark.parametrize("abreviada", ["--c", "--carreg"])
+def test_carregar_so_vale_por_extenso(
+    tmp_path: Path, production: list[dict[str, Any]], abreviada: str
+) -> None:
+    with pytest.raises(SystemExit):
+        entrada.main([*_gravar(tmp_path, _plano()), abreviada])
+    assert production == []
+
+
 def test_recusa_o_plano_que_nao_tem_o_hash_do_roteiro(
     tmp_path: Path, production: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
