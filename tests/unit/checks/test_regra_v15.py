@@ -1154,6 +1154,13 @@ def _em_abril(cnpj: str | None, *valores: int) -> list[_Valor]:
     return [(valor, cnpj, f"2026-04-{dia:02}") for dia, valor in enumerate(valores, start=1)]
 
 
+def _em_marco(cnpj: str | None, *valores: int) -> list[_Valor]:
+    return [(valor, cnpj, MARCO) for valor in valores]
+
+
+_MARCO_E_ABRIL = [(350, BETA, MARCO), *_em_abril(BETA, *[35] * 9)]
+
+
 # revisão do Coruja no #246, na #262: com onze linhas e dois informes, a OMEGA sozinha já dá divisões
 # demais para comparar, e nada dela fica sem documento. A conta das outras tem de ser a que elas
 # teriam sem ela, com linhas grandes ou pequenas
@@ -1199,6 +1206,32 @@ _EM_DIA: tuple[tuple[list[_Valor], list[_Valor]], ...] = (
             _linhas(GAMA, 340, 100) + _linhas(BETA, 350) + _linhas(None, 460),
             _linhas(BETA, 350) + _linhas(None, 450, 50, 100, 350),
             0,
+        ),
+        # revisão do Coruja no #311: o comprovante de abril não é a cópia do de março, que comprova
+        # as linhas de 300 e 190, seja o valor dele igual ou não
+        (
+            [*_em_marco(BETA, 500, 490), (490, BETA, ABRIL)],
+            [*_em_marco(BETA, 500, 300, 190), (490, BETA, ABRIL)],
+            0,
+        ),
+        (
+            [*_em_marco(BETA, 500, 490), (491, BETA, ABRIL)],
+            [*_em_marco(BETA, 500, 300, 190), (491, BETA, ABRIL)],
+            0,
+        ),
+        (_em_marco(BETA, 500, 490, 490), _em_marco(BETA, 500, 300, 190), 0),  # a da mesma data é
+        # e dois comprovantes de março, sem CNPJ, não comprovam abril nem abatem a mesma linha
+        (_em_marco(None, 350, 300), _MARCO_E_ABRIL, 315),
+        (_em_marco(None, 350, 400), _MARCO_E_ABRIL, 315),
+        ([(350, None, MES), (300, None, MARCO)], _MARCO_E_ABRIL, 315),
+        (_em_marco(None, 350, 340, 300), _MARCO_E_ABRIL, 315),
+        # controles: o de abril comprova o que é do período dele
+        ([(350, None, MARCO), (315, None, "2026-04")], _MARCO_E_ABRIL, 0),
+        ([(350, None, MARCO), (35, None, "2026-04-02")], _MARCO_E_ABRIL, 280),
+        (
+            [(350, None, MARCO), (35, None, "2026-04-02"), (35, None, "2026-04-03")],
+            _MARCO_E_ABRIL,
+            245,
         ),
     ],
 )

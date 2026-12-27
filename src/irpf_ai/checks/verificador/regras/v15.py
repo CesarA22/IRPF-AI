@@ -728,11 +728,12 @@ def _ao_menos(fatos: list[_Fato], ctx: _Contexto) -> Decimal:
     sobra dos documentos dela para uma linha sem CNPJ: da maior para a menor, ela fica com os
     ``_totais``, até a comparação caber. Se não cabe, vale a maior de três contas: as faltas das
     empresas, cada uma sozinha, menos o que os documentos sem CNPJ comprovam, cada um na empresa em
-    que mais ajuda e com a data dele; como cada um é de uma empresa só, as menores faltas, das que
-    sobram; e, se há linha sem CNPJ, tudo junto, pelo valor."""
+    que mais ajuda e com a data dele; as faltas menos o que todos eles, juntos, comprovam das empresas
+    que mais ajudam, tantas quantos eles são: dois da mesma data não abatem a mesma linha; e, se há
+    linha sem CNPJ, tudo junto, pelo valor."""
     _, docs, segundas = _conciliados(fatos, ctx, _por_valor)
-    leituras = {(f.fonte, f.valor) for f in docs}
-    copias = [f for f in segundas if (f.fonte, f.valor) in leituras]
+    leituras = {(f.fonte, f.quando, f.valor) for f in docs}
+    copias = [f for f in segundas if (f.fonte, f.quando, f.valor) in leituras]
     if copias:  # não comprovam nada: sem elas, a conta pode caber
         return _falta([f for f in fatos if f not in copias], ctx)
     empresas = _grupos(fatos, lambda f: f.cnpj)
@@ -741,7 +742,8 @@ def _ao_menos(fatos: list[_Fato], ctx: _Contexto) -> Decimal:
     linhas_soltas = [f for f in soltos if not ctx.do_ano(f)]
     podem_faltar = [*soltos]
     faltas: list[Decimal] = []
-    ajuda = {f.id: ZERO for f in sem_cnpj}
+    ajuda = {f.id: ZERO for f in sem_cnpj}  # a de cada um, sozinho
+    juntas: list[Decimal] = []  # em cada empresa, a de todos eles
 
     def cabe(fs: Sequence[_Fato]) -> bool:
         # a mesma conta sem os documentos sem CNPJ e com cada um: a diferença é só a ajuda dele
@@ -757,15 +759,23 @@ def _ao_menos(fatos: list[_Fato], ctx: _Contexto) -> Decimal:
         faltas.append(falta := conta(fs, ctx))
         if falta:
             podem_faltar += fs
-            for f in sem_cnpj:
-                ajuda[f.id] = max(ajuda[f.id], falta - conta([*fs, f], ctx))
+            if not sem_cnpj:
+                continue
+            nela = {f.id: falta - conta([*fs, f], ctx) for f in sem_cnpj}
+            ajuda = {i: max(antes, nela[i]) for i, antes in ajuda.items()}
+            com_todos = [*fs, *sem_cnpj]
+            if _divisoes([com_todos], (), ctx) <= MAX_DIVISOES:
+                juntos = falta - _exata(com_todos, ctx)
+            else:  # pelo valor dos dois lados: a diferença é só a ajuda deles
+                juntos = _pelo_valor(fs, ctx) - _pelo_valor(com_todos, ctx)
+            juntas.append(min(falta, max(ZERO, juntos, *nela.values())))
             continue
         totais = _totais(lidos, soltos, ctx, conta) if linhas_soltas else []
         if len(totais) < len(fs) and not conta(totais, ctx):
             fatos = [*(f for f in fatos if f.cnpj != cnpj), *totais]
             if (comparada := _comparada(fatos, ctx)) is not None:
                 return comparada
-    faltas.sort()
+    juntas.sort(reverse=True)
     # um documento não comprova mais do que o valor dele ou do que a linha que é a dele
     pares, *_ = _conciliados(podem_faltar, ctx, _por_valor)
     da_linha = {doc.id: linha.valor for linha, doc in pares if doc}
@@ -773,7 +783,7 @@ def _ao_menos(fatos: list[_Fato], ctx: _Contexto) -> Decimal:
     das_empresas = _soma(faltas) - _soma(ajudas)
     return max(
         das_empresas if _e_falta(das_empresas, (linha.valor for linha, _ in pares)) else ZERO,
-        _soma(faltas[: max(0, len(faltas) - len(sem_cnpj))]),
+        _soma(faltas) - _soma(juntas[: len(sem_cnpj)]),
         _pelo_valor(fatos, ctx) if linhas_soltas else ZERO,
     )
 
