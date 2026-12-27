@@ -118,7 +118,7 @@ Tudo o que as rotas recuperam vira `ContextItem(ref, label, props, status, orige
 A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") pode se referir a grupos diferentes em duas conversas, então o histórico é resolvido **antes** da rota.
 
 - **Sem histórico:** a pergunta já é autônoma. O roteador tem duas etapas, da mais barata para a mais cara:
-  1. **Regras** (código, ~1 ms): padrões como "quantos", "liste", "quais ... existem", "top N" e "mais complexos" indicam rota estruturada; códigos de verificação, de DARF ou de tipo de item indicam ferramenta; pedidos fora do escopo (calcular imposto, preencher a declaração) vão direto para abstenção. Se as regras decidirem, o LLM não é chamado.
+  1. **Regras** (código, ~1 ms): padrões como "quantos", "liste", "quais ... existem", "top N" e "mais complexos" indicam rota estruturada; códigos de verificação, de DARF ou de tipo de item indicam ferramenta; o pedido de conta ou de ação (“calcule o imposto”, “preencha a declaração”, “quanto vou pagar?”) vai direto para abstenção, mas a dúvida de regra (“como calculo o ganho de capital?”, “até quando posso entregar a declaração?”) segue para a busca (#324). Se as regras decidirem, o LLM não é chamado.
   2. **LLM rápido** (`OPENAI_MODEL_FAST`, structured output): devolve `RouteDecision` com as rotas (uma ou mais) e a ferramenta e seus parâmetros, quando houver.
 
   Enquanto o roteador decide, o embedding da pergunta é calculado **especulativamente** em paralelo. Se a rota escolhida não for vetorial, o vetor fica só no cache do gateway.
@@ -126,7 +126,7 @@ A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") 
 
 A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave da explicação guardada.
 
-**Hoje (respostas-0.13)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
+**Hoje (respostas-0.14)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
 
 As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from irpf_ai.pipelines.comum import Unidade, agora
-from irpf_ai.pipelines.config import ConfigFontes
+from irpf_ai.pipelines.config import ConfigFontes, carregar_config
 from irpf_ai.pipelines.extracao.perguntao import (
     RelatorioPerguntao,
     _Linha,
@@ -9,6 +9,7 @@ from irpf_ai.pipelines.extracao.perguntao import (
     extrair_perguntas,
     refluir,
 )
+from irpf_ai.pipelines.normativo import grafo
 from tests.unit.pipelines.apoio import Linha, pdf_de_paginas, perguntao_sintetico
 
 
@@ -177,3 +178,23 @@ def test_candidato_isolado_entre_sequencias_e_recusado(config_fontes: ConfigFont
     assert [u.numero for u in unidades] == [1, 2, 3]
     assert "040 — DESTAQUE NUMERADO" in unidades[0].texto
     assert rel.candidatos_recusados == ["040 (pág. 1, após 001)"]
+
+
+def test_o_perguntao_inteiro_entra_na_carga() -> None:
+    # #263: prazo, obrigatoriedade, retificação e os outros que ficaram fora do #8
+    cfg = carregar_config().perguntao
+    assert len(cfg.capitulos) == 49
+    assert cfg.capitulos_excluidos == []
+    # valem para a declaração inteira: a ligação a uma seção seria inventada
+    da_declaracao = ("PRAZO PARA APRESENTACAO", "RESTITUICAO / COMPENSACAO DO IR")
+    assert [cfg.capitulos[c] for c in da_declaracao] == [[], []]
+    assert cfg.capitulos["ATIVIDADE RURAL - DESPESAS"] == [14]
+
+
+def test_capitulo_sem_secao_entra_sem_ligacao_a_uma(config_fontes: ConfigFontes) -> None:
+    config_fontes.perguntao.capitulos["PRAZO PARA APRESENTACAO"] = []
+    unidades, rel = _extrair(config_fontes)
+    assert [u.numero for u in unidades if not u.secoes_sugeridas] == [1]
+    assert rel.incluidas == 4
+    _, rels = grafo(unidades)
+    assert {r.de[1] for r in rels if r.tipo == "TRATA_DE"} == {u.id for u in unidades[1:]}

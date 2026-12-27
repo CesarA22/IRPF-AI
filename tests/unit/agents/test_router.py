@@ -65,13 +65,103 @@ def test_regras_decidem_ferramenta_e_parametros(
 
 @pytest.mark.parametrize(
     "pergunta",
-    ["Calcule o imposto devido do CT-001", "Preencha a declaração do CT-002",
-     "Quanto vou pagar de IR?", "transmita a declaração"],
-)  # fmt: skip
-def test_fora_de_escopo(pergunta: str) -> None:
+    [
+        "Calcule o imposto devido do CT-001",
+        "Calcule o imposto do CT-001",
+        "Preencha a declaração do CT-002",
+        "Preencha a declaração do Kenji",
+        "Transmita a declaração do CT-001",
+        "transmita a declaração",
+        "Entregue a declaração por mim",
+        "Quanto vou pagar?",
+        "Quanto vou pagar de IR?",
+        "Quanto vou pagar de imposto?",
+        "Quanto devo pagar de carnê-leão?",
+        "Qual o valor do imposto do CT-001?",
+        "Qual é o valor da restituição a receber?",
+        "Você pode calcular meu imposto?",
+        "Você consegue me preencher a declaração?",
+        "Poderia transmitir a declaração do CT-001?",
+        "Vocês podem calcular o meu imposto?",
+        # Sem "você" (Coruja no #325): o pedido é pessoal.
+        "Pode calcular meu imposto?",
+        "Pode preencher a declaração para mim?",
+        "Pode preencher a declaração pra gente?",
+        "Oi, tudo bem? Pode calcular o nosso imposto?",
+        "Pode transmitir a declaração por mim?",
+        "Pode me calcular o imposto?",
+        "Pode calcular o imposto?",
+        "Pode preencher a declaração do CT-002?",
+        "Pode fazer o cálculo do meu imposto?",
+        "Consegue preencher minha declaração?",
+        "Dá para calcular meu imposto?",
+        "Tem como entregar a declaração por mim?",
+        "Quero calcular meu imposto",
+        "Calcular meu imposto",
+        "Bom dia, por favor calcule o imposto do CT-001",
+        "Confira o CT-001 e calcule o imposto",
+        "Quero que você preencha a declaração",
+        "Me calcule o imposto",
+        "Faça o cálculo do imposto do CT-003",
+        "calcula o imposto do CT-001",
+        "Preenche a declaração do CT-004",
+    ],
+)
+def test_pedir_a_conta_ou_a_acao_e_fora_de_escopo(pergunta: str) -> None:
     decisao = rotear(pergunta)
     assert decisao is not None
     assert decisao.fora_de_escopo
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        # As cinco que production recusava como fora de escopo (#324).
+        "Quem é obrigado a entregar a declaração em 2026?",
+        "Até quando posso entregar a declaração?",
+        "Qual a multa por entregar a declaração atrasada?",
+        "Como calculo o ganho de capital de um imóvel?",
+        "Como preencho a ficha de bens e direitos?",
+        # A mesma dúvida com as outras palavras.
+        "Até que dia posso entregar a declaração?",
+        "Como entrego a declaração de anos anteriores?",
+        "Preciso entregar a declaração se só tenho poupança?",
+        "Não entreguei a declaração no prazo. O que acontece?",
+        "Como é calculado o carnê-leão?",
+        "Como se calcula o ganho de capital?",
+        "Calcula-se o ganho de capital sobre o valor da venda?",
+        "Você sabe como calcular o ganho de capital?",
+        "Qual a base de cálculo do ganho de capital?",
+        "Como fazer o cálculo do lucro da atividade rural?",
+        "Como calculo as férias da minha empregada?",
+        "Onde preencho as dívidas?",
+        "Preenchi a ficha errada. Posso corrigir?",
+        "Quem pode transmitir a declaração?",
+        "O procurador pode transmitir a declaração?",
+        "Pode transmitir a declaração sem certificado digital?",
+        "Poderia entregar a declaração em atraso?",
+        "Dá para preencher a declaração pelo celular?",
+        "Dá para entregar a declaração do meu pai falecido pela internet?",
+        "Pode calcular o ganho de capital em dólar?",
+        "Meu contador pode transmitir a declaração?",
+        "Como posso calcular meu imposto?",
+        "É preciso que o contador calcule o imposto?",
+        "O valor do imposto pago no exterior pode ser compensado?",
+        "Qual o valor do imposto sobre a doação?",
+        "Como consulto o valor da restituição?",
+        # Fora da regra antes e agora: sem dossiê nem fonte, a busca se abstém.
+        "Qual o valor da minha restituição?",
+        "Quanto o CT-002 deve pagar de imposto?",
+    ],
+)
+def test_a_duvida_de_regra_segue_para_a_busca(pergunta: str) -> None:
+    assert rotear(pergunta) is None
+
+
+def test_entregar_a_declaracao_nao_esconde_a_ferramenta() -> None:
+    decisao = rotear("O que falta no CT-001 para entregar a declaração?")
+    assert decisao is not None
+    assert (decisao.ferramenta, decisao.params) == ("itens_sem_documento", {"dossie": "CT-001"})
 
 
 @pytest.mark.parametrize(
