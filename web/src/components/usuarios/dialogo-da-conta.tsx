@@ -9,6 +9,7 @@ import { IconeCopiar, IconeFeito } from "@/components/ui/icones";
 import { ErroApi, sessaoExpirou } from "@/lib/api/cliente";
 import { useMudarContas, type PedidoDeConta } from "@/lib/api/contas";
 import type { Conta, SenhaTemporaria } from "@/lib/api/tipos";
+import { PARECE_DOCUMENTO } from "@/lib/chat/cpf";
 
 export const DATA = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
@@ -58,13 +59,24 @@ const TEXTOS: Record<
   },
 };
 
+/** O que a API recusaria, conferido antes do envio. */
+const problemaDoNome = (nome: string) =>
+  PARECE_DOCUMENTO.test(nome) ? "Tire o número de documento do nome." : null;
+const problemaDoUsuario = (usuario: string) =>
+  !USUARIO.test(usuario)
+    ? FORMATO
+    : PARECE_DOCUMENTO.test(usuario)
+      ? "Não use um número de documento. Escolha outro, com letras."
+      : null;
+
 /** O que a tela diz quando o pedido falha, e se é do campo do usuário. */
 function lerFalha(erro: Error, tipo: Tipo): { doUsuario: boolean; porque: string } {
   const codigo = erro instanceof ErroApi && erro.status < 500 ? erro.codigo : null;
   if (codigo === "usuario_existente")
     return { doUsuario: true, porque: "Já existe uma conta com este usuário." };
+  // A API não diz qual dos dois ela recusou.
   if (codigo === "validation_error" && tipo === "criar")
-    return { doUsuario: true, porque: "Este usuário não pode ser usado. Escolha outro, com letras." };
+    return { doUsuario: false, porque: "O nome ou o usuário não pode ser usado. Confira os dois." };
   if (codigo === "ultimo_admin")
     return { doUsuario: false, porque: "Esta é a única conta que administra, e não pode ser desativada." };
   if (codigo !== null)
@@ -94,8 +106,8 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
   const [aberto, setAberto] = useState(true);
   const [temporaria, setTemporaria] = useState<Temporaria | null>(null);
   const [nova, setNova] = useState({ nome: "", usuario: "" });
-  /** O usuário que não passou na conferência, ou que a API recusou. */
-  const [recusado, setRecusado] = useState<string | null>(null);
+  /** O que estava escrito no último envio: o que foi recusado vale enquanto o campo tem aquele texto. */
+  const [enviada, setEnviada] = useState<typeof nova | null>(null);
   const idDaFalha = useId();
   const formulario = useRef<HTMLFormElement>(null);
   const criando = acao.tipo === "criar";
@@ -103,22 +115,19 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
   const esperando = mudar.isPending || !aberto;
 
   const falha = mudar.error && !sessaoExpirou(mudar.error) ? lerFalha(mudar.error, acao.tipo) : null;
+  const erroDoNome = enviada?.nome === nova.nome ? problemaDoNome(nova.nome) : null;
   const erroDoUsuario =
-    recusado === null || recusado !== nova.usuario
-      ? null
-      : !USUARIO.test(recusado.trim())
-        ? FORMATO
-        : falha?.doUsuario
-          ? falha.porque
-          : null;
+    enviada?.usuario === nova.usuario
+      ? (problemaDoUsuario(nova.usuario.trim()) ?? (falha?.doUsuario ? falha.porque : null))
+      : null;
 
-  const focarNoUsuario = () => {
-    const campo = formulario.current?.elements.namedItem("usuario");
+  const focarEm = (nome: keyof typeof nova) => {
+    const campo = formulario.current?.elements.namedItem(nome);
     if (campo instanceof HTMLElement) campo.focus();
   };
   // Depois de o motivo aparecer no campo: é com ele que o leitor de tela o lê quando o foco chega.
   const aoFalhar = useEffectEvent(() => {
-    if (falha?.doUsuario) focarNoUsuario();
+    if (falha?.doUsuario) focarEm("usuario");
   });
   useEffect(() => {
     if (mudar.error) aoFalhar();
@@ -129,8 +138,9 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
     if (esperando) return;
     const pessoa = criando ? { nome: nova.nome.trim(), usuario: nova.usuario.trim() } : acao.conta;
     if (criando) {
-      setRecusado(nova.usuario);
-      if (!USUARIO.test(pessoa.usuario)) return focarNoUsuario();
+      setEnviada(nova);
+      if (problemaDoNome(pessoa.nome)) return focarEm("nome");
+      if (problemaDoUsuario(pessoa.usuario)) return focarEm("usuario");
     }
     const pedido: PedidoDeConta = criando ? { tipo: "criar", nova: pessoa } : acao;
     mudar.pedir(pedido, ({ senha_temporaria, expira_em }) => {
@@ -189,6 +199,7 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
                       pattern=".*\S.*"
                       title="Escreva o nome da pessoa."
                       maxLength={120}
+                      erro={erroDoNome}
                       value={nova.nome}
                       onChange={({ target }) => setNova({ ...nova, nome: target.value })}
                     />

@@ -20,6 +20,7 @@ import type {
   MensagemUsuario,
   Sessao,
 } from "../src/lib/api/tipos.ts";
+import { PARECE_DOCUMENTO } from "../src/lib/chat/cpf.ts";
 import { recusaDaSenha, reduzir } from "../src/lib/senha.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
 import {
@@ -56,13 +57,10 @@ const MAXIMO_DA_PERGUNTA = 2000;
 /** O prazo da API para desfazer a exclusão (`DESFAZER_S`). */
 const DESFAZER_MS = 30_000;
 const HEX_32 = /^[0-9a-f]{32}$/;
-/** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
-const PARECE_DOCUMENTO = /[0-9]{11}/;
 const CAMPOS_DO_LOGIN = new Set(["usuario", "senha"]);
 const MAXIMO_DO_LOGIN = 200;
-const MAXIMO_DA_SENHA = 500;
 const CAMPOS_DA_TROCA = new Set(["senha_atual", "senha_nova"]);
-const MAXIMO_DA_TROCA = 1024;
+const MAXIMO_DA_SENHA = 1024;
 const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
 const CAMPOS_DA_CONTA_NOVA = new Set(["usuario", "nome", "papel"]);
 const CAMPOS_DA_CONTA = new Set(["nome", "papel", "ativa"]);
@@ -185,7 +183,10 @@ const cabeEm = (valor: unknown, maximo: number): valor is string =>
   typeof valor === "string" && valor !== "" && [...valor].length <= maximo;
 
 const nomeDeConta = (valor: unknown): valor is string =>
-  typeof valor === "string" && valor.trim() !== "" && [...valor.trim()].length <= MAXIMO_DO_NOME;
+  typeof valor === "string" &&
+  valor.trim() !== "" &&
+  [...valor.trim()].length <= MAXIMO_DO_NOME &&
+  !PARECE_DOCUMENTO.test(valor);
 
 /** A conta como o admin a vê. */
 const contaDaApi = (usuario: string, conta: Conta): ContaDaApi => ({
@@ -467,7 +468,7 @@ export function criarHandlers({
       const negado = semSessao(cookies) ?? semCsrf(request, cookies);
       if (negado) return negado;
       const { senha_atual: atual, senha_nova: nova } = (await lerCorpo(request, CAMPOS_DA_TROCA)) ?? {};
-      if (!cabeEm(atual, MAXIMO_DA_TROCA) || !cabeEm(nova, MAXIMO_DA_TROCA)) return invalida();
+      if (!cabeEm(atual, MAXIMO_DA_SENHA) || !cabeEm(nova, MAXIMO_DA_SENHA)) return invalida();
       const demais = muitasTentativas();
       if (demais) return demais;
       const usuario = usuarioDe(cookies)!;

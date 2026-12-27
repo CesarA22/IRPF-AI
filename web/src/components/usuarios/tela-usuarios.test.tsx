@@ -184,16 +184,40 @@ describe("criar uma conta", () => {
     expect(pedidos).toEqual([]);
   });
 
-  it.each([
-    ["o que já existe", "consultor", "Já existe uma conta com este usuário."],
-    ["o que parece um CPF", "00000000000", "Este usuário não pode ser usado. Escolha outro, com letras."],
-  ])("%s: o campo diz por quê, e outro serve", async (_, login, porque) => {
+  it.each(["00000000000", "000.000.000-00"])("“%s” parece um CPF: nenhum campo o aceita", async (numero) => {
+    const pedidos = anotarPedidos();
     await abrir();
-    await preencher("Ana Lima", login);
+    await preencher(`Ana ${numero}`, numero);
+    await usuario.click(nele("Criar usuário"));
+    const nome = screen.getByLabelText("Nome");
+    expect(nome).toHaveFocus();
+    expect(nome).toHaveAccessibleDescription("Tire o número de documento do nome.");
+    await usuario.clear(nome);
+    await usuario.type(nome, "Ana Lima{Enter}");
+    expect(nome).not.toHaveAttribute("aria-invalid");
+    const login = screen.getByLabelText("Usuário");
+    expect(login).toHaveFocus();
+    expect(login).toHaveAccessibleDescription("Não use um número de documento. Escolha outro, com letras.");
+    expect(pedidos).toEqual([]);
+  });
+
+  it("se a API recusa o que a tela aceitou, a tela não culpa um campo só", async () => {
+    await abrir();
+    servidor.use(http.post("*/v1/admin/usuarios", () => erro(422, "validation_error"), { once: true }));
+    await preencher("Ana Lima", "ana.lima");
+    await usuario.click(nele("Criar usuário"));
+    expect(
+      await screen.findByText("O nome ou o usuário não pode ser usado. Confira os dois."),
+    ).toHaveAttribute("role", "alert");
+  });
+
+  it("o usuário que já existe: o campo diz por quê, e outro serve", async () => {
+    await abrir();
+    await preencher("Ana Lima", "consultor");
     await usuario.click(nele("Criar usuário"));
     const campo = screen.getByLabelText("Usuário");
     await waitFor(() => expect(campo).toHaveFocus());
-    expect(campo).toHaveAccessibleDescription(porque);
+    expect(campo).toHaveAccessibleDescription("Já existe uma conta com este usuário.");
     await usuario.clear(campo);
     await usuario.type(campo, "ana.lima{Enter}");
     expect(await screen.findByLabelText("Senha temporária")).toBeInTheDocument();

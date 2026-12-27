@@ -272,9 +272,10 @@ describe("as contas do mock, para quem administra", () => {
     const chefe = await entrar(ADMIN);
     await criar(chefe);
     expect(await desfecho(await criar(chefe))).toEqual([409, "usuario_existente"]);
-    for (const usuario of ["ab", "ana lima", "00000000000"])
+    for (const usuario of ["ab", "ana lima", "00000000000", "000.000.000-00"])
       expect(await desfecho(await criar(chefe, { ...nova, usuario }))).toEqual([422, "validation_error"]);
-    expect((await criar(chefe, { ...nova, usuario: "outra", nome: " " })).status).toBe(422);
+    for (const nome of [" ", "Ana 000.000.000-00"])
+      expect((await criar(chefe, { ...nova, usuario: "outra", nome })).status).toBe(422);
     const minha = (await doAdmin(chefe)).find((c) => c.usuario === ADMIN)!;
     const mudar = (id: string, corpo: object) => pedir(chefe, "PATCH", `/admin/usuarios/${id}`, corpo);
     expect(await desfecho(await mudar(minha.id, { ativa: false }))).toEqual([409, "proprio_usuario"]);
