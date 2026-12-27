@@ -1202,6 +1202,10 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de impostos lucros apurados até {F1.v4}.", False),
         ("A V14 trata de:\nimpostos\nlucros apurados até {F1.v4}.", False),
         ("A V14 analisa lucros apurados até {F1.v4}.", True),
+        ("A V14 trata do sócio com seus lucros apurados até {F1.v4}.", True),
+        ("A V14 trata de todos os lucros apurados até {F1.v4}.", True),
+        ("A V14 trata de impostos e de seus lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos e todos os lucros apurados até {F1.v4}.", False),
         # Dizer que eles SÃO apurados até o ano é outra regra.
         ("Na V14, os lucros são apurados até {F1.v4}.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
@@ -1243,6 +1247,9 @@ def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
           "Há impostos acumulados apurados até {}.": False}),
         ("Há ata aprovada em {}.", {"Pede uma ata aprovada em {}.": True,
                                           "Pede uma declaração aprovada em {}.": False}),
+        ("Confere a sua retenção apurada até {}.",
+         {"Há retenção apurada até {}.": True, "Há sua retenção apurada até {}.": True,
+          "Há toda retenção apurada até {}.": True, "Há sua multa apurada até {}.": False}),
         # Entre um nome e o complemento dele, é o primeiro.
         ("Pede a posição de custódia em {}.", {"Há uma posição de custódia em {}.": True,
                                                "Há a custódia em {}.": False,

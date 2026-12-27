@@ -1215,6 +1215,7 @@ _PREPOSICAO = frozenset({"de", "do", "da", "dos", "das", "em", "no", "na", "nos"
                          "à", "às"})  # fmt: skip
 _SE_PULA = _PREPOSICAO | ROTULOS_DE_ANO | {
     "a", "as", "o", "os", "um", "uma", "uns", "umas", "foi", "foram",
+    "seu", "seus", "sua", "suas", "todo", "todos", "toda", "todas",
     "anos", "calendarios", "exercicios", "financeiro", "financeiros",
 }  # fmt: skip
 # Logo antes do nome, o ano é também do que vem antes: "impostos e lucros apurados até 2025".
@@ -1243,6 +1244,8 @@ def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
 
 
 def _pode_ser_nome(palavra: str) -> bool:
+    if palavra in _SE_PULA:
+        return False
     return _de_conteudo(palavra) and _NAO_E_NOME.fullmatch(palavra) is None
 
 
