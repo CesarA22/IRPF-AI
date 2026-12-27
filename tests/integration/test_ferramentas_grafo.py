@@ -1,7 +1,9 @@
 """Ferramentas determinísticas e resolvedor de refs contra um Neo4j real.
 
 Grafo sintético mínimo nos dois grafos (Grafo 1 com aprovados, um proposto e um rejeitado;
-Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados.
+Grafo 2 com três dossiês fictícios). Todo nó leva `:TesteFerramentas`, e só eles são apagados. O
+grafo usa chaves reais (TI-IMOVEL, V02, CT-001) e o rótulo não separa duas execuções no mesmo banco:
+o módulo roda no Neo4j exclusivo (`neo4j_exclusivo`; rodada 1 do Lince no PR #296).
 """
 
 import time
@@ -14,10 +16,11 @@ import pytest
 from neo4j import AsyncDriver, AsyncGraphDatabase, GraphDatabase, Query, Record, RoutingControl
 
 from irpf_ai.agents.answer.agent import AgenteRespostas
+from irpf_ai.agents.answer.ano import CYPHER_ANO_DO_DOSSIE
 from irpf_ai.agents.answer.context import Consultas, resolver_refs
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.tools import ResultadoFerramenta
-from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, Turn
 from irpf_ai.core.config import Settings
 from tests.integration.conftest import Neo4jConn
 
@@ -170,9 +173,9 @@ CREATE
 
 
 @pytest.fixture(scope="module")
-def grafo_carregado(neo4j_conn: Neo4jConn) -> Iterator[None]:
+def grafo_carregado(neo4j_exclusivo: Neo4jConn) -> Iterator[None]:
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query("MATCH (n:TesteFerramentas) DETACH DELETE n")
         driver.execute_query(GRAFO)
@@ -200,9 +203,9 @@ class Leitor:
 
 
 @pytest.fixture
-async def leitor(neo4j_conn: Neo4jConn, grafo_carregado: None) -> AsyncIterator[Leitor]:
+async def leitor(neo4j_exclusivo: Neo4jConn, grafo_carregado: None) -> AsyncIterator[Leitor]:
     driver = AsyncGraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     )
     yield Leitor(driver)
     await driver.close()
@@ -242,9 +245,11 @@ async def test_tipos_de_ativo_e_quem_usa(leitor: Leitor) -> None:
     ]
 
 
-async def test_tipo_sem_status_entra_como_proposto(leitor: Leitor, neo4j_conn: Neo4jConn) -> None:
+async def test_tipo_sem_status_entra_como_proposto(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
+) -> None:
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query(
             "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', "
@@ -253,7 +258,9 @@ async def test_tipo_sem_status_entra_como_proposto(leitor: Leitor, neo4j_conn: N
         try:
             r = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
         finally:
-            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+            driver.execute_query(
+                "MATCH (n:TipoItem:TesteFerramentas {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n"
+            )
 
     linha = next(x for x in r.consultas[0].linhas if x["tipo_codigo"] == "TI-SEM-STATUS")
     assert linha["status"] == "proposto"
@@ -332,10 +339,11 @@ async def test_base_da_verificacao_respeita_vigencia(leitor: Leitor) -> None:
     assert r.fatos[2].sinalizacoes == ["proposto"]
     assert "Dispositivo:urn:teste:revogado" not in r.consultas[0].refs_por_linha[0]
 
-    vazia = await rodar(leitor, "base_da_verificacao", codigo="V02")
+    vazia = await rodar(leitor, "base_da_verificacao", codigo="V02", ano=2026)
     assert vazia.vazio  # sem base no ano: abstenção, não fato
     assert vazia.vazio_motivo == (
-        "o grafo ainda não liga dispositivos ou interpretações a V02 vigentes no ano 2026"
+        "o grafo ainda não liga dispositivos ou interpretações a V02 vigentes no "
+        "ano-calendário 2026"
     )
 
 
@@ -381,11 +389,11 @@ async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
 
 
 async def test_resolvedor_normativo_sem_status_vira_proposto(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     # Criado e apagado aqui, para não mudar a fixture que as ferramentas leem.
     with GraphDatabase.driver(
-        neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
     ) as driver:
         driver.execute_query(
             "CREATE (:TipoItem:Normativo:TesteFerramentas {codigo: 'TI-SEM-STATUS', nome: 'X'})"
@@ -397,7 +405,9 @@ async def test_resolvedor_normativo_sem_status_vira_proposto(
                 timeout_s=5.0,
             )
         finally:
-            driver.execute_query("MATCH (n:TipoItem {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n")
+            driver.execute_query(
+                "MATCH (n:TipoItem:TesteFerramentas {codigo: 'TI-SEM-STATUS'}) DETACH DELETE n"
+            )
 
     assert itens["TipoItem:TI-SEM-STATUS"].status == "proposto"
     assert itens["Dossie:CT-001"].status is None
@@ -411,7 +421,7 @@ async def test_toda_citacao_das_ferramentas_resolve_no_grafo(leitor: Leitor) -> 
         await rodar(leitor, "documentos_exigidos"),
         await rodar(leitor, "secoes_da_declaracao"),
         await rodar(leitor, "verificacoes"),
-        await rodar(leitor, "base_da_verificacao", codigo="V04"),
+        await rodar(leitor, "base_da_verificacao", codigo="V04", ano=2026),
         await rodar(leitor, "itens_sem_documento", dossie="CT-001"),
     ]
     refs = {
@@ -446,18 +456,18 @@ LEI = "urn:lex:br:federal:lei:1995;9250"
 @pytest.mark.parametrize(
     ("aplicar", "desfazer"),
     [
-        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'rejeitado'",
-         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
-        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'rejeitado'",
-         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
+        (f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'rejeitado'",
+         f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) SET pa.status = 'rejeitado'",
+         f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) REMOVE pa.status"),
     ],
     ids=["fonte_rejeitada", "pertence_a_rejeitada"],
 )  # fmt: skip
 async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
-    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, aplicar: str, desfazer: str
 ) -> None:
-    with mutacao(neo4j_conn, aplicar, desfazer):
-        r = await rodar(leitor, "base_da_verificacao", codigo="V04")
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
+        r = await rodar(leitor, "base_da_verificacao", codigo="V04", ano=2026)
 
     assert "Fundamenta V04: Art. 25, dispositivo." in textos(r)
     assert all("Lei nº 9.250/1995" not in t for t in textos(r))
@@ -468,31 +478,31 @@ async def test_base_nao_cita_fonte_ou_vinculo_rejeitado(
 @pytest.mark.parametrize(
     ("aplicar", "desfazer"),
     [
-        (f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'proposto'",
-         f"MATCH (s:Fonte {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
-        (f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() SET pa.status = 'proposto'",
-         f"MATCH (:Dispositivo {{id: '{ART25}'}})-[pa:PERTENCE_A]->() REMOVE pa.status"),
-        ("MATCH (v:Verificacao {codigo: 'V04'}) REMOVE v.status",
-         "MATCH (v:Verificacao {codigo: 'V04'}) SET v.status = 'aprovado'"),
+        (f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'proposto'",
+         f"MATCH (s:Fonte:TesteFerramentas {{id: '{LEI}'}}) SET s.status = 'aprovado'"),
+        (f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) SET pa.status = 'proposto'",
+         f"MATCH (:Dispositivo:TesteFerramentas {{id: '{ART25}'}})-[pa:PERTENCE_A]->(:TesteFerramentas) REMOVE pa.status"),
+        ("MATCH (v:Verificacao:TesteFerramentas {codigo: 'V04'}) REMOVE v.status",
+         "MATCH (v:Verificacao:TesteFerramentas {codigo: 'V04'}) SET v.status = 'aprovado'"),
     ],
     ids=["fonte_proposta", "pertence_a_proposta", "verificacao_sem_status"],
 )  # fmt: skip
 async def test_base_sinaliza_fonte_vinculo_e_verificacao_propostos(
-    leitor: Leitor, neo4j_conn: Neo4jConn, aplicar: str, desfazer: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, aplicar: str, desfazer: str
 ) -> None:
-    with mutacao(neo4j_conn, aplicar, desfazer):
-        r = await rodar(leitor, "base_da_verificacao", codigo="V04")
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
+        r = await rodar(leitor, "base_da_verificacao", codigo="V04", ano=2026)
 
     art25 = next(f for f in r.fatos if "Art. 25" in f.texto)
     assert art25.sinalizacoes == ["proposto"]
 
 
 async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
-    alvo = ("MATCH (:TipoItem {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})-[e:EXIGE]->"
-            "(:TipoDocumento {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
-    with mutacao(neo4j_conn, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
+    alvo = ("MATCH (:TipoItem:TesteFerramentas {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})"
+            "-[e:EXIGE]->(:TipoDocumento:TesteFerramentas {codigo: 'TD-BALANCO-PARTICIPACAO'}) ")  # fmt: skip
+    with mutacao(neo4j_exclusivo, alvo + "REMOVE e.status", alvo + "SET e.status = 'aprovado'"):
         r = await rodar(leitor, "documentos_exigidos", tipo_item="participação")
 
     balanco = next(f for f in r.fatos if "TD-BALANCO-PARTICIPACAO" in f.texto)
@@ -504,19 +514,27 @@ async def test_exige_sem_status_entre_nos_aprovados_aparece_proposto(
 @pytest.mark.parametrize(
     ("relacao", "ferramenta", "onde", "codigo"),
     [
-        ("(:TipoItem {codigo: 'TI-IMOVEL'})-[r:DECLARADO_EM]->(:SecaoDeclaracao {numero: 11})",
+        ("(:TipoItem:TesteFerramentas {codigo: 'TI-IMOVEL'})-[r:DECLARADO_EM]->"
+         "(:SecaoDeclaracao:TesteFerramentas {numero: 11})",
          "secoes_da_declaracao", "Seção 11", "TI-IMOVEL"),
-        ("(:TipoDocumento {codigo: 'TD-ESCRITURA'})-[r:SUBSIDIA]->(:SecaoDeclaracao {numero: 11})",
+        ("(:TipoDocumento:TesteFerramentas {codigo: 'TD-ESCRITURA'})-[r:SUBSIDIA]->"
+         "(:SecaoDeclaracao:TesteFerramentas {numero: 11})",
          "secoes_da_declaracao", "Seção 11", "TD-ESCRITURA"),
-        ("(:Verificacao {codigo: 'V02'})-[r:CONFRONTA]->(:TipoDocumento {codigo: 'TD-ESCRITURA'})",
+        ("(:Verificacao:TesteFerramentas {codigo: 'V02'})-[r:CONFRONTA]->"
+         "(:TipoDocumento:TesteFerramentas {codigo: 'TD-ESCRITURA'})",
          "verificacoes", "V02", "TD-ESCRITURA"),
     ],
     ids=["declarado_em", "subsidia", "confronta"],
 )  # fmt: skip
 async def test_relacao_proposta_entre_nos_aprovados_e_sinalizada(
-    leitor: Leitor, neo4j_conn: Neo4jConn, relacao: str, ferramenta: str, onde: str, codigo: str
+    leitor: Leitor,
+    neo4j_exclusivo: Neo4jConn,
+    relacao: str,
+    ferramenta: str,
+    onde: str,
+    codigo: str,
 ) -> None:
-    with mutacao(neo4j_conn, f"MATCH {relacao} SET r.status = 'proposto'",
+    with mutacao(neo4j_exclusivo, f"MATCH {relacao} SET r.status = 'proposto'",
                  f"MATCH {relacao} SET r.status = 'aprovado'"):  # fmt: skip
         r = await rodar(leitor, ferramenta)
 
@@ -527,7 +545,7 @@ async def test_relacao_proposta_entre_nos_aprovados_e_sinalizada(
 
 
 async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     criar = """
     CREATE (d:Dossie:Contribuinte:TesteFerramentas {id: 'CT-900', ano_calendario: 2026}),
@@ -540,7 +558,7 @@ async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
     """
     apagar = ("MATCH (n:TesteFerramentas) WHERE n.id IN ['CT-900', 'IT-900'] "
               "OR n.id_pseudonimo = 'p900' OR n.hash = 'h-900' DETACH DELETE n")  # fmt: skip
-    with mutacao(neo4j_conn, criar, apagar):
+    with mutacao(neo4j_exclusivo, criar, apagar):
         completo = await rodar(leitor, "itens_sem_documento", dossie="CT-900")
     vazio = await rodar(leitor, "itens_sem_documento", dossie="CT-003")
     inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
@@ -561,15 +579,16 @@ async def test_dossie_completo_tem_linha_de_evidencia_da_contagem(
 
 
 async def test_dossie_sem_prefixo_acha_o_sintetico_mas_prefere_o_id_exato(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     criar = (
         "CREATE (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-950', ano_calendario: 2026}),"
         " (:Dossie:Contribuinte:TesteFerramentas {id: 'SINT-CT-001', ano_calendario: 2026})"
     )
-    apagar = "MATCH (d:Dossie {id: 'SINT-CT-950'}) DETACH DELETE d WITH 1 AS x " \
-             "MATCH (d:Dossie {id: 'SINT-CT-001'}) DETACH DELETE d"  # fmt: skip
-    with mutacao(neo4j_conn, criar, apagar):
+    # Só os dois que o teste criou: o SINT-CT-001 do seed, se houver, fica (#289).
+    apagar = ("MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN ['SINT-CT-950', 'SINT-CT-001'] "
+              "DETACH DELETE d")  # fmt: skip
+    with mutacao(neo4j_exclusivo, criar, apagar):
         sintetico = await rodar(leitor, "itens_sem_documento", dossie="CT-950")
         exato = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
 
@@ -629,11 +648,235 @@ def _segundo_dossie_da_ana(status: str) -> tuple[str, str]:
     return aplicar, desfazer
 
 
+DUAS_VIGENCIAS = (
+    "MATCH (v:Verificacao:TesteFerramentas {codigo: 'V04'}) CREATE "
+    "(:Dispositivo:Normativo:TesteFerramentas {id: 'urn:teste:ate2025', referencia: 'Art. antigo', "
+    "ano_inicio: 1990, ano_fim: 2025, status: 'aprovado'})-[:FUNDAMENTA {status: 'aprovado'}]->(v), "
+    "(:Dispositivo:Normativo:TesteFerramentas {id: 'urn:teste:desde2026', referencia: 'Art. novo', "
+    "ano_inicio: 2026, status: 'aprovado'})-[:FUNDAMENTA {status: 'aprovado'}]->(v)",
+    "MATCH (n:TesteFerramentas) WHERE n.id IN ['urn:teste:ate2025', 'urn:teste:desde2026'] "
+    "DETACH DELETE n",
+)
+
+
+@pytest.mark.parametrize(
+    ("anterior", "pergunta", "norma", "ano"),
+    [
+        ("", "O que fundamenta a V4 para o CT-009?", "Art. antigo", "2025, o do dossiê CT-009."),
+        ("", "O que fundamenta a V4 para o CT-001?", "Art. novo", "2026, o do dossiê CT-001."),
+        ("O que falta no CT-009?", "E o que fundamenta a V4?", "Art. antigo",
+         "2025, o do dossiê CT-009."),
+        ("O que falta no CT-001?", "E o que fundamenta a V4?", "Art. novo",
+         "2026, o do dossiê CT-001."),
+        ("O que falta no CT-001?", "E o que fundamenta a V4 na DIRPF 2026?", "Art. antigo",
+         "2025 (exercício 2026)."),
+        ("", "O que fundamenta a V4 em 2026?", "Art. novo", "2026."),
+        ("", "O que fundamenta a V4 no exercício fiscal de 2026?", "Art. antigo",
+         "2025 (exercício 2026)."),
+        ("", "O que fundamenta a V4 na DIRPF do ano de 2026?", "Art. antigo",
+         "2025 (exercício 2026)."),
+        ("", "O que fundamenta a V4?", "Art. antigo", "2025, porque a pergunta não diz qual é."),
+        ("", "O que falta no CT-009?", None, "2025, o do dossiê CT-009."),
+        ("", "O que falta no CT-001 na DIRPF 2027?", None,
+         "2026 (exercício 2027), o do dossiê CT-001."),
+    ],
+)  # fmt: skip
+async def test_a_resposta_usa_as_normas_do_ano_e_diz_qual(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings,
+    anterior: str, pergunta: str, norma: str | None, ano: str,
+) -> None:  # fmt: skip
+    """Aceite da #291: um dossiê de 2025 e outro de 2026, uma norma até 2025 e outra desde 2026."""
+    historico = [Turn(role="user", content=anterior)] if anterior else []
+    pedido = AnswerRequest(question=pergunta, history=historico, request_id="it",
+                           deadline=time.monotonic() + 8)  # fmt: skip
+    with (mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana("em_analise")),
+          mutacao(neo4j_exclusivo, *DUAS_VIGENCIAS)):  # fmt: skip
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(pedido)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    assert not r.abstained, r.answer
+    assert all(p.ok for p in r.verification)
+    assert r.claims[-1].texto == f"Considerei o ano-calendário {ano}"
+    citadas = {n for n in ("Art. antigo", "Art. novo") if n in r.answer}
+    assert citadas == ({norma} if norma else set())
+
+
+@pytest.mark.parametrize(
+    ("dossies", "resposta"),
+    [
+        # Dois dossiês com o mesmo número: um de cada vez (Coruja no #308).
+        ({"CT-951": 2026, "SINT-CT-951": 2025}, None),
+        # Um só, com o nome curto e com o inteiro.
+        ({"SINT-CT-951": 2025}, "2025, o do dossiê SINT-CT-951."),
+        # O nome inteiro não é de ninguém: não dá para saber se é o mesmo.
+        ({"CT-951": 2026}, None),
+    ],
+)
+@pytest.mark.parametrize("nomes", ["o CT-951 e o SINT-CT-951", "o SINT-CT-951 e o CT-951"])
+@pytest.mark.parametrize("pedido", ["O que fundamenta a V4 para {}?", "O que falta para {}?"])
+async def test_o_dossie_dito_com_e_sem_o_prefixo(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings,
+    pedido: str, nomes: str, dossies: dict[str, int], resposta: str | None,
+) -> None:  # fmt: skip
+    criar = "CREATE " + ", ".join(
+        f"(:Dossie:Contribuinte:TesteFerramentas {{id: '{id_}', ano_calendario: {ano}}})"
+        for id_, ano in dossies.items()
+    )
+    apagar = f"MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN {list(dossies)} DETACH DELETE d"
+    request = AnswerRequest(question=pedido.format(nomes), request_id="it",
+                            deadline=time.monotonic() + 8)  # fmt: skip
+    with (mutacao(neo4j_exclusivo, criar, apagar),
+          mutacao(neo4j_exclusivo, *DUAS_VIGENCIAS)):  # fmt: skip
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(request)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    assert r.abstained is (resposta is None), r.answer
+    if resposta is None:
+        assert r.answer.endswith("a pergunta cita mais de um dossiê: CT-951 e SINT-CT-951; "
+                                 "pergunte sobre um de cada vez.")  # fmt: skip
+        # As duas leituras que impediram a resposta ficam na auditoria.
+        assert {q.params["dossie"] for q in r.queries} == {"CT-951", "SINT-CT-951"}
+    else:
+        assert r.claims[-1].texto == f"Considerei o ano-calendário {resposta}"
+        assert "Art. novo" not in r.answer
+
+
+def _v15_desde_2026(*normas: tuple[str, str]) -> tuple[str, str]:
+    """A V15 só vale desde 2026. De cada norma, as propriedades e o status da ligação."""
+    ligadas = "".join(
+        f", (:Dispositivo:Normativo:TesteFerramentas {{id: 'urn:teste:v15:{i}', "
+        f"referencia: 'Norma {i}', {props}}})-[:FUNDAMENTA {{status: '{ligacao}'}}]->(v)"
+        for i, (props, ligacao) in enumerate(normas)
+    )
+    return (
+        "CREATE (v:Verificacao:Normativo:TesteFerramentas {codigo: 'V15', tipo: 'consistencia', "
+        f"nome: 'Regra nova', regra: 'A regra.', ano_inicio: 2026, status: 'aprovado'}}){ligadas}",
+        "MATCH (n:TesteFerramentas) WHERE n.codigo = 'V15' OR n.id STARTS WITH 'urn:teste:v15:' "
+        "DETACH DELETE n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("normas", "usado", "citadas"),
+    [
+        ([("ano_inicio: 2026, status: 'aprovado'", "proposto"),
+          ("ano_inicio: 2026, status: 'aprovado'", "rejeitado")],
+         "2026, o primeiro em que ela vale.", {"Norma 0"}),
+        ([("ano_inicio: 2026, status: 'rejeitado'", "aprovado"),
+          ("ano_inicio: 2026, status: 'aprovado'", "rejeitado"),
+          ("ano_inicio: 2027, status: 'proposto'", "aprovado"),
+          ("ano_inicio: 2028, status: 'aprovado'", "aprovado")],
+         "2027, o próximo em que ela tem base.", {"Norma 2"}),
+        ([("status: 'aprovado'", "aprovado"), ("ano_fim: 2025, status: 'aprovado'", "aprovado")],
+         "2026, o primeiro em que ela vale.", {"Norma 0"}),
+        # Nenhuma vale em ano nenhum: retirada, rejeitada, ou acabou antes de a regra valer.
+        ([("ano_inicio: 2026, ano_fim: 0, status: 'aprovado'", "aprovado"),
+          ("ano_inicio: 2026, status: 'rejeitado'", "aprovado"),
+          ("ano_fim: 2025, status: 'aprovado'", "aprovado")], None, set()),
+    ],
+)  # fmt: skip
+async def test_a_regra_que_so_vale_depois_e_respondida_pelo_ano_em_que_tem_base(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings,
+    normas: list[tuple[str, str]], usado: str | None, citadas: set[str],
+) -> None:  # fmt: skip
+    pedido = AnswerRequest(question="O que fundamenta a V15?", request_id="it",
+                           deadline=time.monotonic() + 8)  # fmt: skip
+    with mutacao(neo4j_exclusivo, *_v15_desde_2026(*normas)):
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(pedido)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    porque = "V15 vale a partir do ano-calendário 2026 e não se aplica a 2025."
+    assert r.abstained is (usado is None), r.answer
+    if usado is None:
+        padrao = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
+        assert r.answer.endswith(f"Motivo: a {porque} {padrao}")
+        return
+    assert all(p.ok for p in r.verification)
+    assert r.claims[0].texto == f"A {porque} Considerei o ano-calendário {usado}"
+    assert {f"Norma {i}" for i in range(len(normas)) if f"Norma {i}" in r.answer} == citadas
+    # A fonte da frase mostra a vigência.
+    assert next(c for c in r.citations if c.ref == "Verificacao:V15").props["ano_inicio"] == 2026
+
+
+UM_DE_CADA_VEZ = "a pergunta cita mais de um ano: "
+DIVERGE = "o dossiê CT-001 é do ano-calendário 2026, e a pergunta "
+SEM_O_OUTRO = "; para usar o ano do dossiê, pergunte sem o outro."
+NAO_DEU = "não deu para saber de qual ano-calendário é a pergunta; "
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "diz"),
+    [
+        # As do Coruja no #308, com o CT-001 de 2026 e a V15 desde 2026.
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001?",
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001, por gentileza?",
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001, é urgente?",
+         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+        ("O que fundamenta a V15 para o CT-001 em 2024 e 2025?", f"{UM_DE_CADA_VEZ}2024 e 2025;"),
+        ("O que fundamenta a V15 para o CT-001 em 2024 e em 2025?",
+         f"{UM_DE_CADA_VEZ}ano-calendário 2024 e ano-calendário 2025;"),
+        ("O que fundamenta a V15 para o CT-001 nos exercícios 2027 e 28?", NAO_DEU),
+        ("Nos exercícios 2027 e 28, o que falta no CT-001?", NAO_DEU),
+        ("O que fundamenta a V15 para o CT-001 antes do exercício 2027?", NAO_DEU),
+        ("Antes do exercício 2027, o que falta no CT-001?", NAO_DEU),
+        ("O que falta no CT-001 em 2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que falta no CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 para o CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que falta no CT-001, que recebeu lucros em 2025?",
+         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+        # E o controle: a data em que o bem mudou de dono não é o ano da pergunta.
+        ("O que fundamenta a V15 para o CT-001, que vendeu a casa em 2025?", None),
+        ("O que falta no CT-001, que vendeu a casa em 2025?", None),
+    ],
+)  # fmt: skip
+async def test_o_ano_escrito_vence_o_do_dossie(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings, pergunta: str, diz: str | None
+) -> None:
+    pedido = AnswerRequest(question=pergunta, request_id="it", deadline=time.monotonic() + 8)
+    norma = ("ano_inicio: 2026, status: 'aprovado'", "aprovado")
+    with mutacao(neo4j_exclusivo, *_v15_desde_2026(norma)):
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(pedido)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    assert r.abstained is (diz is not None), r.answer
+    if diz is not None:
+        assert f" Motivo: {diz}" in r.answer
+        assert r.claims == []
+        return
+    assert ("Norma 0" in r.answer) is ("V15" in pergunta)
+    assert r.claims[-1].texto == (
+        "Considerei o ano-calendário 2026, o do dossiê CT-001, e não o da data que a pergunta cita."
+    )
+
+
+async def test_o_ano_e_o_do_dossie_de_id_exato(leitor: Leitor, neo4j_exclusivo: Neo4jConn) -> None:
+    """Sem ele, vale o sintético de mesmo número. A ordem em que os dois foram criados não importa."""
+    dossies = {"SINT-CT-951": 2024, "CT-951": 2026, "CT-952": 2026, "SINT-CT-952": 2024,
+               "SINT-CT-953": 2025}  # fmt: skip
+    criar = "CREATE " + ", ".join(
+        f"(:Dossie:Contribuinte:TesteFerramentas {{id: '{id_}', ano_calendario: {ano}}})"
+        for id_, ano in dossies.items()
+    )
+    apagar = f"MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN {list(dossies)} DETACH DELETE d"
+    with mutacao(neo4j_exclusivo, criar, apagar):
+        anos = [
+            [r["ano_calendario"] for r in await leitor.read(CYPHER_ANO_DO_DOSSIE, {"dossie": id_})]
+            for id_ in ("CT-951", "CT-952", "CT-953")
+        ]
+    assert anos == [[2026], [2026], [2025]]
+
+
 async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     """O item é da pessoa, mas pertence ao dossiê do ano dele: CT-001 não herda o IT-9."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("em_analise")):
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana("em_analise")):
         ct1 = await rodar(leitor, "itens_sem_documento", dossie="CT-001")
         ct9 = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
         tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
@@ -650,10 +893,10 @@ async def test_dois_dossies_da_mesma_pessoa_nao_se_misturam(
 
 
 async def test_dossie_fora_de_analise_nao_entra_em_contagem_nem_ranking(
-    leitor: Leitor, neo4j_conn: Neo4jConn
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
 ) -> None:
     """Contagens e ranking só contam dossiês em análise; a pergunta direta continua valendo."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana("referencia")):
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana("referencia")):
         tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
         ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
         direto = await rodar(leitor, "itens_sem_documento", dossie="CT-009")
@@ -690,11 +933,11 @@ def _refs_da_linha(ranking: ResultadoFerramenta, dossie: str) -> set[str]:
 
 @pytest.mark.parametrize("status", ["em_analise", "referencia"])
 async def test_movimento_conta_so_no_ano_do_dossie(
-    leitor: Leitor, neo4j_conn: Neo4jConn, status: str
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, status: str
 ) -> None:
     """Revisão do Coruja (#83): o mesmo item com movimentos em 2025 e 2026 não soma os anos."""
-    with mutacao(neo4j_conn, *_segundo_dossie_da_ana(status)), \
-            mutacao(neo4j_conn, *_movimento_familiar_de_2025()):  # fmt: skip
+    with mutacao(neo4j_exclusivo, *_segundo_dossie_da_ana(status)), \
+            mutacao(neo4j_exclusivo, *_movimento_familiar_de_2025()):  # fmt: skip
         ranking = await rodar(leitor, "ranking_complexidade", criterio="operacoes_familiares")
 
     ops = _ops(ranking)
@@ -715,12 +958,12 @@ async def test_movimento_conta_so_no_ano_do_dossie(
      (None, True)],  # sem status: conta só na transição (TODO #87)
 )  # fmt: skip
 async def test_status_que_entram_no_ranking(
-    leitor: Leitor, neo4j_conn: Neo4jConn, status: str | None, conta: bool
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, status: str | None, conta: bool
 ) -> None:
     valor = "REMOVE d.status" if status is None else f"SET d.status = '{status}'"
     aplicar = f"MATCH (d:Dossie:TesteFerramentas {{id: 'CT-003'}}) {valor}"
     desfazer = "MATCH (d:Dossie:TesteFerramentas {id: 'CT-003'}) SET d.status = 'em_analise'"
-    with mutacao(neo4j_conn, aplicar, desfazer):
+    with mutacao(neo4j_exclusivo, aplicar, desfazer):
         ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
 
     assert ("CT-003" in {x["dossie"] for x in ranking.consultas[0].linhas}) is conta

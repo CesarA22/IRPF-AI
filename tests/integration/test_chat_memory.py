@@ -16,7 +16,7 @@ from redis.asyncio import Redis
 from irpf_ai.agents.contract import AgentEvent, AnswerRequest, Turn
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoConversas
+from irpf_ai.api.chat_service import NoAudit, NoConversas
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings
 from tests.conftest import liberar_sessao
@@ -123,8 +123,14 @@ class _Gravador:
 @pytest.fixture
 def cliente(integration_settings: Settings) -> Iterator[tuple[TestClient, _Gravador]]:
     agente = _Gravador()
+    # Sem auditoria: o Postgres da sessão pode ser compartilhado, e o teste é da memória (#289).
     app = liberar_sessao(
-        create_app(integration_settings, answer_agent=agente, chat_conversas=NoConversas())
+        create_app(
+            integration_settings,
+            answer_agent=agente,
+            chat_conversas=NoConversas(),
+            chat_audit=NoAudit(),
+        )
     )
     with TestClient(app) as client:
         yield client, agente

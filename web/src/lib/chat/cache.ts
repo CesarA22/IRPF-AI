@@ -340,21 +340,30 @@ export function devolverConversa(queryClient: QueryClient, conversa: ConversaRes
 /** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */
 const PESO: Record<TituloOrigem, number> = { provisorio: 0, automatico: 1, manual: 2 };
 
+/** Se a lista está por reler, ou no meio de uma leitura. */
+function porReler(queryClient: QueryClient, arquivadas: boolean): boolean {
+  const lista = queryClient.getQueryState(chaves.lista(arquivadas));
+  return lista !== undefined && (lista.isInvalidated || lista.fetchStatus !== "idle");
+}
+
 /**
  * A página da conversa pode ter sido lida antes de o título mudar e só chegar depois. Se ela e a lista
  * discordam, as mensagens são as da página, e o título é o que prevalece: na dúvida, o da lista, onde
- * está o nome que a API confirmou. Daqui não se sabe qual das duas é a mais velha: quem chama relê
- * ambas (`divergem`).
+ * está o nome que a API confirmou.
+ *
+ * `emDuvida`: quem chama relê ambas. Elas discordam, e daqui não se sabe qual é a mais velha; ou dizem o
+ * mesmo, mas a lista ainda vai ser relida, e pode ser o de antes.
  */
 export function conferirComALista(
   queryClient: QueryClient,
   lida: Conversa,
-): { conversa: Conversa; divergem: boolean } {
+): { conversa: Conversa; emDuvida: boolean } {
   const [daLista] = nasListas(queryClient, lida.id);
-  if (daLista === undefined || daLista.titulo === lida.titulo) return { conversa: lida, divergem: false };
-  const { titulo, titulo_origem } = daLista;
+  if (daLista === undefined) return { conversa: lida, emDuvida: false };
+  const { titulo, titulo_origem, arquivada } = daLista;
+  if (titulo === lida.titulo) return { conversa: lida, emDuvida: porReler(queryClient, arquivada) };
   const conversa = PESO[titulo_origem] < PESO[lida.titulo_origem] ? lida : { ...lida, titulo, titulo_origem };
-  return { conversa, divergem: true };
+  return { conversa, emDuvida: true };
 }
 
 /**

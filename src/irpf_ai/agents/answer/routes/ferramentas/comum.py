@@ -23,6 +23,11 @@ def inteiro(v: JsonValue) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
+def ano_lido(v: JsonValue) -> int | None:
+    """O ano que o nó traz. Ausente continua ausente: nunca vira zero."""
+    return inteiro(v) or None
+
+
 def strs(v: JsonValue) -> list[str]:
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 

@@ -59,7 +59,8 @@ um servidor que já estava no ar: duas execuções na mesma máquina (em worktre
 cruzam, e um serviço de outro projeto numa porta comum não atrapalha. Para fixar as portas, use
 `E2E_PORTA_WEB` e `E2E_PORTA_MOCK`; se a porta fixada estiver ocupada, a execução falha logo.
 Os testes rodam juntos contra a mesma API de mock, e cada um entra com um usuário só dele: as
-conversas que um cria não aparecem na lista do outro.
+conversas que um cria não aparecem na lista do outro. A data do navegador é fixa (`fixarRelogio`), mas
+o resto do relógio é o real: com `page.clock`, cada animação começaria até dois segundos atrasada.
 
 Antes de abrir PR: `pnpm lint`, `pnpm typecheck`, `pnpm test` e `pnpm build` verdes.
 
@@ -193,6 +194,8 @@ e2e/                   Playwright: fluxos e capturas
     claro, ele também aparece como `[CPF]`, na lista, no cabeçalho, na confirmação, no aviso e no que o
     leitor de tela ouve. A busca lê o nome como a API lê: normalizado inteiro, em que a letra e o acento
     solto viram um caractere só, e com os mesmos separadores. Só o CPF muda: "1º" e "m²" ficam como vieram.
+    A exceção é o nome com um CPF em que a normalização junta letras, como a sílaba coreana escrita em
+    partes: ele sai normalizado inteiro, com "1o" e "m2".
 
   - **Erros (`erros.ts`).** Cada erro tem uma saída: `reenviar` (todo erro que chega pelo stream,
     falha do servidor, 409 e 429), `entrar` (sessão expirada) ou `nenhuma` (conversa que não existe
@@ -231,6 +234,9 @@ e2e/                   Playwright: fluxos e capturas
       também é trocado. O id recusado deixa de valer na hora: ele é de outra conversa, e a
       pergunta recusada não aparece nela nem entra no cache dela; fica na tela inicial, com a
       nova tentativa.
+    - **Cada turno no seu lugar.** A API lê a conversa por turno, na ordem das perguntas (#182). O turno
+      retomado é respondido onde está, mesmo que outra aba tenha perguntado depois. Só o que a conversa
+      ainda não tem vai no fim (`mensagensVisiveis`, em `turno.ts`).
     - **Turno parado que dá lugar a outra pergunta.** A pergunta dele passa para a conversa do
       cache, com o estado em que parou, e continua na tela enquanto a seguinte é respondida.
     - **A resposta que a API guardou vale mais que o turno parado.** Se a conversa relida já traz a
@@ -261,8 +267,8 @@ e2e/                   Playwright: fluxos e capturas
       recomeça a tela em branco, e a pergunta enviada segue na conversa dela, na lista. Antes de a
       API criar a conversa o envio ainda pode falhar: a pergunta só sai do campo depois.
     - **Conversa** (`tela-conversa.tsx`): a pergunta entra na hora, e a tela rola até ela. Enquanto
-      a API trabalha aparece só a etapa (`andamento.tsx`), nunca o texto. Quando a resposta chega,
-      a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
+      a API trabalha, o lugar da resposta mostra só a etapa (`andamento.tsx`), nunca o texto. Quando a
+      resposta chega, a pergunta vai para o alto da área de leitura, e a resposta é lida do começo. Dá para
       escrever a pergunta seguinte, que só sai quando a resposta chega. A que parou e deu lugar a
       outra continua no lugar dela, com o mesmo aviso, enquanto a pessoa está na conversa, mesmo
       que não tenha chegado à API (`comDeixadas`, em `turno.ts`). O leitor de tela ouve cada
@@ -281,7 +287,9 @@ e2e/                   Playwright: fluxos e capturas
       mesmo que a resposta tenha terminado antes de a página montar: a tela inicial avisa a da
       conversa por `useChegada`. O aviso diz também qual turno a tela acompanha, para anunciar o
       desfecho, e vale só para a próxima tela que abrir, seja ela qual for. Quem desiste da ida e
-      abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco.
+      abre a conversa depois, pela lista, não ouve um desfecho antigo nem perde o foco. A página pode
+      demorar: quem já escreve em outro campo quando ela abre, ou está em um menu, em um diálogo ou no
+      aviso com o "Desfazer", continua lá (`focoEmUso`).
     - **Fontes** (`painel-fontes.tsx`): cada uma tem o nome do nó como título e a chave estável
       embaixo. Saldo, movimento e fato fiscal não têm nome: vale o que registram ("R$ 915.400,00",
       "Doação efetuada"). As propriedades saem sempre na mesma ordem, e nada se repete.
@@ -312,6 +320,7 @@ e2e/                   Playwright: fluxos e capturas
     - **A página e a lista podem discordar do título** quando a página foi lida antes de ele mudar e
       chegou depois. Vale o da pessoa sobre o automático, e este sobre o provisório; no empate, o da
       lista (`conferirComALista`, em `cache.ts`). As mensagens são as da página, e as duas são relidas.
+      Também são relidas quando concordam, mas a lista ainda ia ser relida: as duas podem ter o de antes.
     - **Excluir e desfazer** (`excluir.tsx`, um diálogo só para a página, e `aviso-de-saida.tsx`, no pé da
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
@@ -336,6 +345,10 @@ e2e/                   Playwright: fluxos e capturas
       teclado, o foco vai para o aviso novo e a pilha rola até ele: outro aviso pode ficar debaixo do mouse
       parado, e o clique ali não faz nada até o mouse se mover. O teclado e o toque valem sempre, e a roda
       escolhe o que ela traz.
+    - **A lista das arquivadas** ocupa o lugar da principal na barra lateral (`ListaConversas` com
+      `arquivadas`). Qual das duas está à vista é estado do Shell, e a barra e a gaveta mostram a mesma. Ela
+      só é lida quando é aberta. Uma pergunta nova não desarquiva a conversa: é a regra da API, e a tela diz
+      "Arquivada" ao lado do título.
     - **Excluir sem resposta é dúvida**, como no link público: a confirmação continua aberta, com "Não foi
       possível confirmar a exclusão", e a lista é relida. Se a repetição responde 404, ela já não existia,
       e o resultado é o mesmo. O mesmo vale para o desfazer: um 404 pode ser da que já voltou, e só lendo a
@@ -582,6 +595,8 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
   (`mocks/http.ts`). Dentro do processo (nos testes), vale também o sinal do pedido. Assim o
   pedido que o cliente abandona antes da resposta deixa o turno interrompido, e não pendente
   para sempre.
+- A conversa sai por turno, na ordem das perguntas: a resposta do turno retomado vem logo depois da
+  pergunta dele, mesmo que outro tenha sido respondido antes.
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
 - Cada usuário tem as suas conversas: além de `consultor`, entra qualquer `consultor+<nome>`. O que
   um cria ou muda não aparece para o outro, e o link público abre sem sessão, seja de quem for.

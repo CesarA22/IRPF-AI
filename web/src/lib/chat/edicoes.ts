@@ -34,16 +34,27 @@ export interface Edicao {
   readonly fase: "escrevendo" | "gravando" | "falhou";
 }
 
-/** `nada`: não houve pedido, ou ele não chegou a um desfecho que se possa contar. */
-export type DesfechoDaEdicao = "confirmada" | "falhou" | "nada";
+/**
+ * `longo`: o nome passou do teto, e nada foi pedido. `nada`: não houve pedido, ou ele não chegou a um
+ * desfecho que se possa contar.
+ */
+export type DesfechoDaEdicao = "confirmada" | "falhou" | "longo" | "nada";
 
 /**
- * Quantos caracteres o nome tem, se passou do teto. Conta como a API: em `length`, o que sai do plano
- * básico (um emoji) vale por dois.
+ * O nome é o de antes ou o que a conversa já mostra (`atual`). Depois de um pedido sem confirmação, o que ela
+ * mostra também é dúvida.
  */
-export function excessoDoNome(nome: string): number | null {
-  const total = [...nome.trim()].length;
-  return total > MAXIMO_DO_NOME ? total : null;
+const intacto = ({ texto, anterior }: Edicao, atual: string) =>
+  anterior !== null && [anterior, atual].includes(texto.trim());
+
+/**
+ * Quantos caracteres o nome tem, se passou do teto. O nome intacto não passa, qualquer que seja o tamanho: a
+ * API já trocou cada ligadura ("ﬁ") por duas letras depois de contar, e há nomes gravados assim. A conta é a
+ * dela: em `length`, o que sai do plano básico (um emoji) vale por dois.
+ */
+export function excessoDoNome(edicao: Edicao, atual: string): number | null {
+  const total = [...edicao.texto.trim()].length;
+  return total > MAXIMO_DO_NOME && !intacto(edicao, atual) ? total : null;
 }
 
 export class Edicoes {
@@ -91,21 +102,20 @@ export class Edicoes {
   }
 
   /**
-   * Grava o que está no campo. Vazio, ou igual ao que era ou ao que a conversa já mostra (`atual`), não
-   * há o que gravar, e a edição acaba. Depois de um pedido sem confirmação, o que a conversa mostra
-   * também é dúvida, e qualquer nome é gravado de novo.
+   * Grava o que está no campo. Vazio ou intacto, não há o que gravar, e a edição acaba. Acima do teto, ela
+   * espera a pessoa. `atual`: o nome que a conversa mostra.
    *
    * A lista só muda com a resposta, e o nome que vale é o dela.
    */
   async gravar(conversaId: string, atual: string): Promise<DesfechoDaEdicao> {
     const edicao = this.porConversa.get(conversaId);
-    if (!edicao || edicao.fase === "gravando" || excessoDoNome(edicao.texto) !== null) return "nada";
+    if (!edicao || edicao.fase === "gravando") return "nada";
     const titulo = edicao.texto.trim();
-    const mesmoNome = edicao.anterior !== null && [edicao.anterior, atual].includes(titulo);
-    if (titulo === "" || mesmoNome) {
+    if (titulo === "" || intacto(edicao, atual)) {
       this.desistir(conversaId);
       return "nada";
     }
+    if (excessoDoNome(edicao, atual) !== null) return "longo";
     this.mudar(conversaId, { ...edicao, fase: "gravando" });
     try {
       const conversa = await api<ConversaResumo>(`/v1/conversas/${encodeURIComponent(conversaId)}`, {

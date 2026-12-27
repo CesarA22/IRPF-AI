@@ -20,6 +20,7 @@ from typing import cast
 from pydantic import ValidationError
 
 from irpf_ai.agents.extrator import (
+    ata_lucros,
     darf,
     ecac_darfs,
     ecac_fontes,
@@ -37,19 +38,22 @@ from irpf_ai.agents.extrator.modelos import (
 from irpf_ai.core.security import resta_cpf_em_claro
 
 # Ordem de reconhecimento pelo título: do mais específico ao mais genérico ("RECIBO").
-# As consultas do e-CAC vêm antes do DARF: o cabeçalho da relação também diz "DARF".
+# As consultas do e-CAC vêm antes do DARF: o cabeçalho da relação também diz "DARF". A ata vem
+# depois do recibo: um recibo de lucros cita a ata que os aprovou.
 ORDEM: tuple[ModuleType, ...] = (
-    informe_pj, informe_financeiro, ecac_fontes, ecac_darfs, darf, recibo,
+    informe_pj, informe_financeiro, ecac_fontes, ecac_darfs, darf, recibo, ata_lucros,
 )  # fmt: skip
 TIPOS: dict[str, ModuleType] = {m.TIPO: m for m in ORDEM}
 Fallback = Callable[[DocumentoEntrada], Extracao | None]
 
 
 def identificar(ls: list[Linha]) -> ModuleType | None:
-    """Pelo título, nas primeiras linhas, na ``ORDEM`` (do mais específico ao genérico)."""
+    """Pelo título, nas primeiras linhas, na ``ORDEM`` (do mais específico ao genérico). Onde o
+    título não basta ("ATA"), o ``do_tipo`` do módulo confere o resto do texto."""
     cabecalho = " ".join(linha.chave for linha in ls[:15])
     for modulo in ORDEM:
-        if modulo.TITULO.search(cabecalho):
+        do_tipo = getattr(modulo, "do_tipo", None)
+        if modulo.TITULO.search(cabecalho) and (do_tipo is None or do_tipo(ls)):
             return modulo
     return None
 

@@ -1,4 +1,5 @@
 import "server-only";
+import { Autoria } from "@/components/conversa/autoria";
 import type { Compartilhado, MensagemPublica } from "@/lib/api/tipos";
 import { cx } from "@/lib/cx";
 import { FontesPublicas } from "./fontes-publicas";
@@ -30,7 +31,7 @@ function Pergunta({ mensagem }: { mensagem: MensagemPublica }) {
 function Resposta({ mensagem }: { mensagem: MensagemPublica }) {
   return (
     <article aria-label="Resposta do assistente" className="flex flex-col gap-4">
-      <h2 className="sr-only">Resposta</h2>
+      <Autoria />
       <MarkdownPublico texto={mensagem.conteudo} />
       <FontesPublicas citacoes={mensagem.citacoes} />
     </article>

@@ -53,6 +53,8 @@ class Fato(_Modelo):
     s: float = Field(default=1.0, ge=0, le=1)
     f: float = Field(default=1.0, ge=0, le=1)
     natureza: Natureza | None = None  # None: deduzida das citações
+    # False: só o código diz (o ano-calendário da resposta, #291), e o modelo nem lê o fato.
+    explicavel: bool = True
 
 
 class Tabela(_Modelo):
@@ -60,6 +62,19 @@ class Tabela(_Modelo):
     colunas: list[str]
     linhas: list[list[str]] = Field(default_factory=list)
     citacoes_por_linha: list[list[str]] = Field(default_factory=list)
+
+
+class DossieLido(_Modelo):
+    id: str
+    ano: int | None  # o ano-calendário dele; None: o nó não o traz
+
+
+class OutroAno(_Modelo):
+    """O ano em que há resposta, quando no pedido não há. Quem chama decide se o usa (`ano.py`)."""
+
+    ano: int
+    qual: str  # "o primeiro em que ela vale"
+    porque: Fato  # por que no pedido não há
 
 
 class ResultadoFerramenta(_Modelo):
@@ -70,6 +85,14 @@ class ResultadoFerramenta(_Modelo):
     tabelas: list[Tabela] = Field(default_factory=list)
     # Por que não há fatos (ex.: termo sem tipo correspondente). O agente se abstém com isso.
     vazio_motivo: str | None = None
+    dossie: DossieLido | None = None  # o dossiê de que a resposta trata
+    outro_ano: OutroAno | None = None
+
+    @property
+    def abre_com_aviso(self) -> bool:
+        """O primeiro fato é um aviso do código. O resumo do modelo, que fica acima dos fatos, sairia
+        antes dele."""
+        return bool(self.fatos) and not self.fatos[0].explicavel
 
     @property
     def vazio(self) -> bool:
@@ -85,6 +108,9 @@ class Ferramenta[P: BaseModel](ABC):
     descricao: str
     parametros: type[P]
     gera_apontamento: bool = False
+    # Como ela usa o ano-calendário (`agents/answer/ano.py`): recebe-o no parâmetro `ano` e filtra
+    # por ele, ou usa o do dossiê que leu. None: não usa.
+    ano: Literal["filtro", "dossie"] | None = None
 
     async def rodar(self, consultas: Consultas, bruto: Mapping[str, Any]) -> ResultadoFerramenta:
         try:
@@ -110,6 +136,8 @@ class Ferramenta[P: BaseModel](ABC):
         fatos: Sequence[Fato] = (),
         tabelas: Sequence[Tabela] = (),
         vazio_motivo: str | None = None,
+        dossie: DossieLido | None = None,
+        outro_ano: OutroAno | None = None,
     ) -> ResultadoFerramenta:
         return ResultadoFerramenta(
             ferramenta=self.nome,
@@ -118,6 +146,8 @@ class Ferramenta[P: BaseModel](ABC):
             fatos=list(fatos),
             tabelas=list(tabelas),
             vazio_motivo=None if fatos else (vazio_motivo or "a consulta não encontrou registros"),
+            dossie=dossie,
+            outro_ano=outro_ano,
         )
 
 

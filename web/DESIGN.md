@@ -11,7 +11,7 @@ Este documento é a regra. Os valores vivem em um lugar só, `src/styles/theme.c
 1. **O conteúdo manda.** A resposta e as fontes são o produto. A moldura (barras, painéis, botões) fica
    quieta: cinza sobre cinza, sem disputar atenção.
 2. **Azul tem função.** O azul de marca marca a ação principal da tela. O azul de destaque marca o que leva
-   à fonte de uma afirmação. Fora disso, não há azul.
+   à fonte de uma afirmação. Fora disso, só o símbolo do produto é azul (seção 7).
 3. **Hierarquia por tipografia e espaço, não por caixa.** Separar com espaço em branco e uma linha fina.
    Borda com sombra em volta de tudo é proibido.
 4. **Densidade de ferramenta.** Texto de interface em 13 e 14 px, linhas de lista com 32 px, alinhamento
@@ -191,7 +191,8 @@ O movimento explica uma mudança de estado. Se não explica nada, não existe.
 - **Carregamento:** esqueleto com pulso de opacidade, na forma do conteúdo que vai chegar. Sem brilho
   correndo e sem spinner de página.
 - **Lista de conversas:** inserir, remover e reordenar usam animação de layout do Motion. O grupo de data
-  entra e sai do mesmo jeito que as conversas dele, e o espaço até o grupo seguinte vai junto.
+  entra e sai do mesmo jeito que as conversas dele, e o espaço até o grupo seguinte vai junto. A lista das
+  arquivadas entra da direita, com 8 px de deslocamento, e a principal volta da esquerda.
 - **Motion sob demanda:** use os componentes `m` (`import * as m from "motion/react-m"`), nunca
   `motion.*`. O motor de animação é baixado depois da primeira pintura (`LazyMotion` em modo estrito,
   em `src/app/provedores.tsx`), e `motion.*` o traria de volta para o JavaScript inicial.
@@ -213,6 +214,19 @@ não escreva duração solta.
 - Bloco recolhido (as fontes do link público) usa `IconeExpandir`: aponta para a direita e gira ao abrir.
 - Nenhum emoji na interface.
 
+### O símbolo do produto
+
+Meia rosácea: a bandeira de vitral em leque sobre a porta, que também é um sol nascendo. Cinco vidros em
+três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a base. É desenho próprio
+(`src/components/ui/marca.tsx`), e não um ícone do conjunto.
+
+- Três lugares, e nenhum outro: o fim da saudação, como o ponto da frase; o favicon; e o lado do nome
+  "IRPF AI" (barra lateral, login, link público e o alto de cada resposta).
+- Assenta na linha do texto, com a altura perto da das maiúsculas: 17 px na saudação, 12 px com o nome do
+  produto e 9 px na resposta.
+- Não gira, não pulsa e não indica carregamento. O leitor de tela não o lê: quem fala é o texto ao lado.
+- No favicon, uma cor só: `on-brand` sobre `brand`. O teste confere que o desenho é o mesmo.
+
 ## 8. Componentes
 
 | Componente      | Regra                                                                                  |
@@ -225,6 +239,8 @@ não escreva duração solta.
 |                 | O foco inicial cai na ação do passo. O botão de fechar é o último no teclado           |
 | Confirmação     | Diálogo que espera resposta (`AlertDialog`). O foco começa em "Voltar", clicar fora    |
 |                 | não fecha, e ele só sai com a resposta da API                                          |
+|                 | Ele abre onde a pessoa está mexendo. Do ponteiro, só vale o gesto que começa e termina |
+|                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
 | Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
 |                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
 |                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |
@@ -233,9 +249,12 @@ não escreva duração solta.
 |                 | barra na margem deles. Se outro ficar debaixo do mouse parado, o clique nele só vale   |
 |                 | depois que o mouse se mover                                                            |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
+|                 | Ele some no primeiro clique. O gesto que começa ali nos 500 ms seguintes não vale,     |
+|                 | nem solto depois: o segundo de um duplo cairia no que está debaixo (`guardarOLugar`)   |
 |                 | Na lista, o botão aparece sob o ponteiro, com o foco, na conversa aberta e no toque    |
 |                 | A ação que tira algo da pessoa é a última, em `danger`                                 |
-| `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso). A cor só reforça       |
+| `Selo`          | Estado curto em texto: `aprovado` (neutro), `proposto` (aviso), "Arquivada" (neutro,   |
+|                 | ao lado do título da conversa). A cor só reforça                                       |
 | `Teclas`        | Atalho de teclado; some em tela de toque                                               |
 | `Esqueleto`     | Carregamento, na forma do conteúdo                                                     |
 | `Estado`        | Página inteira de erro ou vazio: título, explicação e uma saída                        |
@@ -259,6 +278,7 @@ Sobre a lista de conversas:
   reabre. Com a lista fora da tela, um ponto em `danger` marca o botão que a abre, e o nome do botão diz
   o motivo.
 - Acima de 120 caracteres (teto da API) não grava, e o motivo aparece sob o campo. O texto não é cortado.
+  O nome que já era assim e não foi mexido encerra a edição, sem aviso.
 - A conversa que muda de grupo leva junto quem está nela: o foco continua no mesmo controle, e o nome em
   edição, com a mesma seleção. O menu de opções aberto fecha.
 - Excluir pede confirmação. A conversa sai da lista com a resposta da API, e o aviso com "Desfazer" fica
@@ -268,10 +288,27 @@ Sobre a lista de conversas:
   tela. Se desfizer, ela reaparece ali.
 - A janela pode mudar de largura no meio, e a barra dá lugar à gaveta. A confirmação aberta continua, com o
   desfecho nela, e o foco vai para a lista que a pessoa vê ou, com o menu fechado, para o botão que o abre.
+- "Arquivadas" é a última linha da barra, longe do que se usa o dia todo. O mesmo botão, no mesmo lugar, abre
+  a outra lista no lugar da principal e volta: o rodapé não muda de altura. Ela tem o nome e a seta de voltar
+  em cima, os mesmos grupos de data e o mesmo menu. Começar uma conversa nova volta para a principal, onde ela
+  nasce. A barra e a gaveta mostram a mesma lista.
+- Em janela baixa (`short`, menos de 480 px de altura: o celular deitado ou o zoom alto), "Arquivadas" e a
+  conta dividem uma linha do rodapé, para a lista não perder altura.
+- A falha ao sair entra em cima do rodapé: "Arquivadas" e "Sair" não saem do lugar.
+- A lista nunca fica com menos de uma linha (40 px), nem com um aviso e a falha ao sair na tela. Quando não
+  cabe tudo, a barra inteira rola, a partir de baixo: o aviso e o rodapé ficam no lugar, e o que está em cima
+  volta com a rolagem ou com o foco.
+
+Sobre a tela inicial:
+
+- A saudação é pela hora de quem lê, com o primeiro nome de quem entrou. Ela já vem no HTML, e o nome entra
+  com a sessão, sem mover nada. Se a sessão não responde, a frase termina sem ele. Ela tem sempre uma linha:
+  o nome que não cabe termina em reticências, e o símbolo fica inteiro.
 
 Sobre a resposta do assistente:
 
-- Não tem balão nem avatar: é texto na coluna de leitura. Só a pergunta do usuário tem fundo.
+- Não tem balão nem avatar: é texto na coluna de leitura, com o símbolo e o nome "IRPF AI" em cima, em
+  `xs`, aqui e no link público. Só a pergunta do usuário tem fundo.
 - O rodapé diz "Verificada", o nível de confiança com o número e o total de fontes, em `xs`.
 - Abstenção é o único bloco com borda na conversa: "Não sei responder com segurança", o texto do agente
   e o motivo.
@@ -290,8 +327,11 @@ Sobre a resposta do assistente:
   renomear, desiste do nome. Atrás de uma confirmação aberta, os atalhos do app não agem.
 - Estrutura semântica: `nav` para as conversas, `main` para a conversa, `aside` para as fontes, um `h1`
   por tela, link "Pular para o conteúdo".
+- O app não tira o foco de quem está usando outro lugar. A tela que abre leva o foco ao campo da
+  pergunta, a não ser que a pessoa já esteja escrevendo em outro campo, em um menu ou diálogo, ou no
+  aviso com o "Desfazer".
 - Painel que não aparece (recolhido, ou trocado pela gaveta na tela estreita) fica `inert`: não recebe
-  foco nem é lido. A lista da gaveta fica assim já quando ela começa a fechar, e o que acontece daí em
+  foco nem é lido. A gaveta inteira fica assim já quando ela começa a fechar, e o que acontece daí em
   diante é dito uma vez, pela região de avisos.
 - Região que rola e não tem controle dentro é focável, para rolar pelo teclado.
 - Gaveta e folha são diálogos modais, com foco preso e devolvido a quem abriu. Cada uma só existe na
@@ -302,6 +342,7 @@ Sobre a resposta do assistente:
   Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
   Depois de excluir pelo teclado, vai para o aviso, e não para o "Desfazer" dele, pelo mesmo motivo.
   A confirmação aceita uma resposta: enquanto ela sai da tela, outra tecla ou outro toque não conta.
+- Trocar de lista na barra lateral leva o foco para a lista que entrou. Voltar o devolve a "Arquivadas".
 - O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da
   falha, o resultado de uma ação ("Link copiado."). O texto entra em um `role="status"` que já estava
   na página, vazio, porque a região que nasce com o texto nem sempre é anunciada. Vazia, ela sai da

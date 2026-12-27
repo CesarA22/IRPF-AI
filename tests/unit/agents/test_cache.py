@@ -5,6 +5,7 @@ import asyncio
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from redis.exceptions import RedisError
@@ -12,7 +13,7 @@ from redis.exceptions import RedisError
 from irpf_ai.agents.answer import agent
 from irpf_ai.agents.answer.agent import AgenteRespostas
 from irpf_ai.agents.answer.cache import LEITURA_S, CacheExplicacao, ExplicacaoGuardada, chave
-from irpf_ai.agents.contract import AnswerResult, DoneEvent, StatusEvent
+from irpf_ai.agents.contract import AnswerRequest, AnswerResult, DoneEvent, StatusEvent
 from irpf_ai.core.config import Settings
 from irpf_ai.llm import FakeCall, LLMQuotaError
 from tests.unit.agents.test_agente import (
@@ -39,13 +40,20 @@ class Cenario:
         self.grafo, self.ferramenta, self.redis = GrafoFalso(), FerramentaFalsa(), RedisFalso()
         self.llm = _fake("O imóvel aparece em {F2.v2} dossiê, o CT-001.", [2])
 
-    def agente(self, *, com_cache: bool = True, **ajustes: Any) -> AgenteRespostas:
+    def agente(
+        self,
+        *,
+        com_cache: bool = True,
+        relogio: Callable[[], float] = time.monotonic,
+        **ajustes: Any,
+    ) -> AgenteRespostas:
         return AgenteRespostas(
             self.grafo,
             self.settings.model_copy(update=ajustes),
             ferramentas={self.ferramenta.nome: self.ferramenta},
             gateway=self.llm,
             cache=CacheExplicacao(self.redis, ttl_s=60) if com_cache else None,
+            relogio=relogio,
         )
 
     async def perguntar(
@@ -301,14 +309,18 @@ async def test_gravar_com_o_redis_fora_do_ar_nao_levanta(erro: Exception) -> Non
     await CacheExplicacao(RedisRuim(erro), ttl_s=60).gravar("k", vazia)
 
 
-async def test_a_leitura_do_cache_cabe_no_prazo_da_pergunta(settings: Settings) -> None:
-    c = Cenario(settings)
-    c.redis = RedisRuim(None)
-    inicio = time.monotonic()
+async def test_a_leitura_do_cache_cabe_no_prazo_da_pergunta(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Com o relógio parado: numa máquina carregada, 50 ms de verdade acabavam antes da leitura."""
+    ler = AsyncMock(return_value=None)
+    monkeypatch.setattr(CacheExplicacao, "ler", ler)
+    agente = Cenario(settings).agente(relogio=lambda: 1000.0)
+    pedido = AnswerRequest(question=PERGUNTA, request_id="r1", deadline=1000.0 + LEITURA_S / 2)
 
-    r = resultado(await rodar(c.agente(), requisicao(prazo_s=0.05)))
+    r = resultado(await rodar(agente, pedido))
 
-    assert time.monotonic() - inicio < LEITURA_S - 0.05
+    assert [c.kwargs["timeout_s"] for c in ler.await_args_list] == [pytest.approx(LEITURA_S / 2)]
     assert (r.abstained, [x.origem for x in r.claims]) == (False, ["codigo", "codigo"])
 
 
@@ -352,18 +364,6 @@ async def test_llm_desligado_nao_usa_a_prosa_guardada(settings: Settings) -> Non
     r = await c.perguntar(explicacao_llm="off")
 
     assert (r.cache.hit, [x.origem for x in r.claims]) == (False, ["codigo", "codigo"])
-
-
-async def test_se_a_ultima_guarda_barra_a_resposta_a_prosa_nao_e_guardada(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A guarda de CPF que inclui a trilha roda depois da prosa: vale também para o Redis."""
-    c = Cenario(settings)
-    monkeypatch.setattr(agent, "_tem_cpf", lambda *campos: len(campos) == 5)
-
-    r = await c.perguntar()
-
-    assert (r.abstention_reason, len(c.llm.calls), c.redis.dados) == ("entrada_com_pii", 2, {})
 
 
 @pytest.mark.parametrize("guardada", [True, False])

@@ -70,6 +70,7 @@ irpf_ai.migrate --status` (só leitura, nos dois bancos).
 | `OPENAI_EMBEDDING_MODEL`      | literal                                                             |
 | `OPENAI_EMBEDDING_DIMENSIONS` | literal                                                             |
 | `PSEUDONIMO_KEY`              | literal, **diferente em cada ambiente** (ver abaixo)                |
+| `ANO_CALENDARIO_PADRAO`       | literal, **igual nos três ambientes**: o ano-calendário da temporada, um antes do exercício (`2025` na DIRPF 2026). Vale para quem não diz o ano nem está falando de um dossiê. Muda uma vez por ano, no começo da temporada. Vazia, a app sobe, e o agente pede o ano na pergunta |
 
 Opcionais lidas pela `Settings` (`src/irpf_ai/core/config.py`) quando o código que as
 usa entrar: `OPENAI_MODEL_FAST`, `OPENAI_MODEL_STRONG`, `OPENAI_MODEL_VISION`,
@@ -144,6 +145,34 @@ railway link --project IRPF-AI --environment development
 Nunca grave a saída de `railway variable list --json`/`--kv` em arquivo nem cole em
 issue, PR ou mensagem: ela traz os valores.
 
+## Carga em production (Aura)
+
+As etapas da pipeline e o executor remoto recusam production. A única entrada é
+`irpf_ai.pipelines.carga_production` (#301), usada só pelo Farol, com o OK do Cesar repassado pelo
+Maestro. Ela aplica um plano já gerado, conferido pelo SHA-256.
+
+1. **Gerar.** Rode a etapa em simulação, com `--env production`, no commit que o roteiro da entrega
+   indica. O plano nunca vai para o repositório: o do manual interno traz o texto do manual.
+2. **Conferir.** O Garimpo confere o plano e escreve no roteiro, na issue da entrega, o SHA-256, a
+   `versao_carga` e as contagens esperadas. O plano dos sintéticos depende da `PSEUDONIMO_KEY` de
+   production: o Farol o gera, e o Garimpo confere o arquivo antes da carga.
+3. **Carregar**, na ordem do roteiro. Sem `--carregar`, o comando só confere o arquivo e não
+   conecta a nada.
+
+   ```bash
+   railway run -e production -s api -- uv run python -m irpf_ai.pipelines.carga_production \
+     --plano <arquivo> --sha256 <o do roteiro> --carregar
+   ```
+
+- O comando roda na máquina de quem carrega, porque o Aura é alcançável de fora. Os valores das
+  variáveis não aparecem na saída, nem em erro.
+- Cada plano é uma transação. Depois de cada comando, a entrada lê os contadores do próprio Neo4j:
+  se saiu um nó, uma relação, um rótulo, um índice ou uma restrição, ou se algo que já existia
+  perdeu uma propriedade, a transação é desfeita inteira. Uma versão nova que precise retirar algo
+  da anterior é recusada: a decisão volta para o Maestro e o Cesar.
+- Trocar um valor não conta como apagar. Repetir o plano logo depois não muda nada, mas não o repita
+  depois que alguém decidir algo no sistema: o valor decidido voltaria ao do plano.
+
 ## Limpar as escolhas da rota vetorial
 
 O agente guarda por 7 dias (`ROTA_VETORIAL_CACHE_TTL_S`) o texto que o modelo escolheu para
@@ -168,6 +197,28 @@ railway ssh -e development -s api -- python -m irpf_ai.agents.answer.limpar_esco
   chamadas ao modelo.
 - Apagar não garante outra escolha: o modelo lê de novo e costuma escolher igual. Se a errada
   voltar, corrija o status do texto no grafo ou o prompt.
+
+## Testes só contra recursos isolados (#289)
+
+Regra: um teste nunca apaga nada além do que ele mesmo criou, e não roda fora de um ambiente
+isolado.
+
+- `TEST_NEO4J_URI`, `TEST_POSTGRES_URL` e `TEST_REDIS_URL` só podem apontar para esta máquina
+  (`localhost`, `127.0.0.1` ou `::1`), como no CI. Se uma delas aponta para outro host, para um
+  domínio do Railway ou do Aura, ou usa TLS (`neo4j+s://`, `bolt+s://`, `rediss://`), a sessão
+  do pytest para antes de coletar qualquer teste. A regra fica em `tests/servicos_de_teste.py`,
+  e o hook em `tests/conftest.py`. Sem essas variáveis, os testes sobem contêineres próprios
+  (testcontainers).
+- Nenhum serviço do Railway, nos três ambientes, define `TEST_*` (conferido em 26/12/2026, só
+  pelos nomes). Não crie: com `railway run`, elas chegariam aos testes.
+- O que apaga por padrão (o grafo inteiro, os índices e constraints, uma carga que limpa o
+  escopo dela) roda no Neo4j exclusivo do módulo (`neo4j_exclusivo`). Uma sentinela no banco
+  compartilhado precisa sobreviver ao módulo inteiro. No banco compartilhado, o teste apaga só
+  pelo id ou pelo rótulo do que ele mesmo criou (`TesteFerramentas`, ids com uuid).
+- No Postgres, o teste que grava usa um schema próprio (`postgres_isolado`), apagado no fim, e
+  uma sentinela em `public` precisa sobreviver. No Redis, o teste apaga só as chaves que criou,
+  e o que varre ou apaga por padrão (a limpeza das escolhas, #284) usa o Redis exclusivo do
+  módulo (`redis_exclusivo`); nos dois casos, uma sentinela alheia precisa sobreviver.
 
 ## Como staging e production foram criados (histórico)
 

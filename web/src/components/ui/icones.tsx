@@ -3,6 +3,8 @@
  * inteiro; ícone novo entra aqui, com nome pelo uso, e nunca é importado direto nas telas.
  */
 import {
+  Archive,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   BookOpenText,
@@ -40,6 +42,7 @@ function icone(Desenho: LucideIcon) {
 
 export const IconeAjuda = icone(CircleHelp);
 export const IconeAlerta = icone(TriangleAlert);
+export const IconeArquivar = icone(Archive);
 export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
 export const IconeCompartilhar = icone(Share);
@@ -62,3 +65,4 @@ export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
 export const IconeUsar = icone(ArrowUpRight);
 export const IconeVerificada = icone(CircleCheck);
+export const IconeVoltar = icone(ArrowLeft);

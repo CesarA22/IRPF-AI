@@ -58,6 +58,7 @@ OmissaoProsa = Literal[
     "nenhuma_passou",
     "cortada",
     "indisponivel",
+    "falha_interna",
     "em_pausa",
     "modelo_absteve",
     "descartada_pii",

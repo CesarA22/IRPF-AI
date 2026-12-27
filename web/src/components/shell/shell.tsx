@@ -50,6 +50,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const lateralAberta = useSyncExternalStore(assinarPreferencia, lerPreferencia, () => true);
   const [menuAberto, setMenuAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
+  const [arquivadas, setArquivadas] = useState(false);
   /** A conversa da confirmação. Continua aqui enquanto o diálogo sai da tela. */
   const [aExcluir, setAExcluir] = useState<{ vez: number; conversa: ConversaResumo } | null>(null);
   const gaveta = useRef<HTMLDivElement>(null);
@@ -92,16 +93,20 @@ export function Shell({ children }: { children: ReactNode }) {
     if (gaveta.current) aoSair.current = acao;
     else acao();
   }, []);
+  const sairDasArquivadas = useCallback(() => setArquivadas(false), []);
   /** A pessoa escolheu um destino: a gaveta fecha, e a tela inicial fica sabendo. */
   const aoNavegar = useCallback(
     (caminho: string) => {
       setMenuAberto(false);
+      if (caminho === "/") sairDasArquivadas();
       escolher(caminho);
     },
-    [escolher],
+    [escolher, sairDasArquivadas],
   );
 
   useAtalho({ tecla: "o", ctrl: true, shift: true }, () => {
+    // Quem escrevia em outro campo saiu dele agora: a tela que abre não tira o foco de um campo em uso.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     aoNavegar("/");
     router.push("/");
   });
@@ -116,10 +121,11 @@ export function Shell({ children }: { children: ReactNode }) {
   });
 
   const controles = useMemo(
-    () => ({ lateralAberta, alternarLateral, abrirMenu, depoisDoMenu }),
-    [lateralAberta, alternarLateral, abrirMenu, depoisDoMenu],
+    () => ({ lateralAberta, alternarLateral, abrirMenu, depoisDoMenu, sairDasArquivadas }),
+    [lateralAberta, alternarLateral, abrirMenu, depoisDoMenu, sairDasArquivadas],
   );
   const busca = { aberta: buscaAberta, aoMudar: setBuscaAberta };
+  const vista = { arquivadas, aoMudar: setArquivadas };
   const aoExcluir = (conversa: ConversaResumo) =>
     setAExcluir((antes) => ({ vez: (antes?.vez ?? 0) + 1, conversa }));
 
@@ -147,6 +153,7 @@ export function Shell({ children }: { children: ReactNode }) {
               recolhivel
               visivel={barraAVista}
               busca={busca}
+              vista={vista}
               aoNavegar={aoNavegar}
               aoExcluir={aoExcluir}
             />
@@ -179,6 +186,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 visivel
                 saindo={!gavetaAberta}
                 busca={busca}
+                vista={vista}
                 aoNavegar={aoNavegar}
                 aoExcluir={aoExcluir}
                 aoFechar={fecharMenu}

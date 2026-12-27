@@ -8,9 +8,10 @@ import { useShell } from "@/components/shell/contexto";
 import { IconeUsar } from "@/components/ui/icones";
 import { useChegada, useConversador, useTurno } from "@/lib/chat/provedor";
 import { emAndamento } from "@/lib/chat/turno";
-import { Andamento } from "./andamento";
+import { Andamento, Etapa } from "./andamento";
 import { Composer, LembreteDoComposer, type ControleDoComposer } from "./composer";
 import { mensagemDoEnvio } from "./rotulos";
+import { Saudacao } from "./saudacao";
 
 /** Perguntas que o agente já responde com ferramenta determinística (ADR 0002, seção 5). */
 const EXEMPLOS = [
@@ -28,12 +29,12 @@ const EXEMPLOS = [
  * Quem escolhe outro lugar no menu depois de enviar não é levado à conversa nova. Se o lugar é esta
  * mesma tela ("Nova conversa"), ela recomeça em branco: a pergunta está na conversa dela, na lista.
  */
-export function TelaNovaConversa() {
+export function TelaNovaConversa({ hora }: { /** A do servidor, para a saudação do HTML. */ hora: number }) {
   const router = useRouter();
   const conversador = useConversador();
   const chegada = useChegada();
   const anunciar = useAnunciar();
-  const { depoisDoMenu } = useShell();
+  const { depoisDoMenu, sairDasArquivadas } = useShell();
   const composer = useRef<ControleDoComposer>(null);
   const [rascunho, setRascunho] = useState("");
   /** A primeira pergunta, enquanto a API não devolve a conversa dela: o turno e o texto enviado. */
@@ -54,8 +55,8 @@ export function TelaNovaConversa() {
   }, [anunciar, falha, parou]);
   // Parada, a pergunta não vai mais sair do campo: a próxima tecla não pode apagá-la.
   useEffect(() => {
-    if (falha !== null) composer.current?.desmarcar();
-  }, [falha]);
+    if (falha !== null && envio !== null) composer.current?.desmarcar(envio.pergunta);
+  }, [envio, falha]);
 
   // A ida para a página da conversa acontece no próprio aviso, e não numa renderização: uma
   // resposta que chega inteira de uma vez passaria pelo id da conversa sem a tela ver. O aviso do
@@ -105,6 +106,7 @@ export function TelaNovaConversa() {
 
   function enviar(pergunta: string) {
     escolhido.current = null;
+    sairDasArquivadas();
     const parado = turno !== null && !enviando ? turno : null;
     // A mesma pergunta é tentada de novo no mesmo turno: se a conversa chegou a ser criada sem a
     // tela saber, é nela que a resposta entra, e nenhuma outra é criada.
@@ -122,10 +124,10 @@ export function TelaNovaConversa() {
       <BarraSuperior />
       <main className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 md:px-6">
         <div className="mx-auto my-auto w-full max-w-reading py-10">
-          <h1 className="text-2xl font-semibold tracking-tight text-fg-strong">O que você quer verificar?</h1>
-          <p className="mt-2 text-md text-fg-muted">
-            Pergunte sobre a documentação, a ontologia e as pendências dos contribuintes.
-          </p>
+          <h1>
+            <Saudacao horaDoServidor={hora} />
+            <span className="mt-1 block text-md text-fg-muted">O que você quer verificar?</span>
+          </h1>
 
           <div className="mt-6">
             <Composer
@@ -138,8 +140,10 @@ export function TelaNovaConversa() {
               focarAoAbrir
               aviso={
                 <>
-                  <Andamento turno={turno} className="text-xs" />
-                  {enviando ? null : falha ? (
+                  <Andamento turno={turno} />
+                  {turno && enviando ? (
+                    <Etapa turno={turno} className="text-xs" />
+                  ) : falha ? (
                     <p role={parou ? undefined : "alert"} className={parou ? undefined : "text-danger"}>
                       {falha}
                     </p>

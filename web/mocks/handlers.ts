@@ -6,6 +6,7 @@
  * Cada chamada de `criarHandlers` tem a própria memória: as conversas criadas e os turnos
  * respondidos pelo `POST /v1/chat` aparecem depois na lista e no `GET /v1/conversas/{id}`.
  */
+import { createHash } from "node:crypto";
 import { http, HttpResponse, type RequestHandler } from "msw";
 import type {
   Compartilhado,
@@ -16,6 +17,7 @@ import type {
   Mensagem,
   MensagemAssistente,
   MensagemUsuario,
+  Sessao,
 } from "../src/lib/api/tipos.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
 import {
@@ -33,6 +35,8 @@ import { criarPseudonimizador } from "./pseudonimo.ts";
 export const USUARIO_MOCK = "consultor";
 const USUARIO = /^consultor(\+[\w-]+)?$/;
 export const SENHA_MOCK = "irpf-demo";
+/** O nome de exibição de todas as contas do mock. Não é de ninguém. */
+export const NOME_MOCK = "Helena Prado";
 export const CSRF_MOCK = "csrf-de-mock";
 const COOKIE = "irpf_sessao";
 /** O valor do cookie é isto mais o nome do usuário. */
@@ -62,6 +66,16 @@ function booleano(valor: unknown, padrao: boolean): boolean | undefined {
   const texto = valor.toLowerCase();
   return TEXTOS_DE_VERDADEIRO.has(texto) ? true : TEXTOS_DE_FALSO.has(texto) ? false : undefined;
 }
+
+/** A sessão de quem entrou (`SessaoResponse`). Como na API, o id da conta sai do login. */
+const sessaoDe = (usuario: string): Sessao => ({
+  id: createHash("sha256").update(`conta:${usuario}`).digest("hex").slice(0, 32),
+  usuario,
+  nome: NOME_MOCK,
+  papel: "admin",
+  troca_de_senha_obrigatoria: false,
+  csrf_token: CSRF_MOCK,
+});
 
 interface Opcoes {
   /** Instante de referência das datas. Fixo nas capturas, para os grupos não mudarem. */
@@ -123,6 +137,14 @@ async function lerCorpo(request: Request, campos: ReadonlySet<string>) {
   const corpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (corpo === null || typeof corpo !== "object" || Array.isArray(corpo)) return null;
   return Object.keys(corpo).every((campo) => campos.has(campo)) ? corpo : null;
+}
+
+/** A ordem em que a API lê a conversa: por turno, na ordem das perguntas, e cada resposta depois da sua. */
+function porTurno(mensagens: Mensagem[]): Mensagem[] {
+  // O menor id do turno é o da pergunta: a resposta nasce depois.
+  const comeco = ({ turno_id }: Mensagem) =>
+    Math.min(...mensagens.filter((m) => m.turno_id === turno_id).map((m) => m.id));
+  return mensagens.toSorted((a, b) => comeco(a) - comeco(b) || a.id - b.id);
 }
 
 function resumoDe(conversa: Conversa): ConversaResumo {
@@ -224,8 +246,7 @@ export function criarHandlers({
 
   /**
    * Grava a pergunta (e a resposta, se houver) do turno, no lugar das que já existiam dele. Como
-   * na API, cada mensagem mantém o id com que nasceu e a conversa é lida pela ordem do id: o turno
-   * retomado depois de outra pergunta não muda de lugar, e a resposta dele entra no fim.
+   * na API, cada mensagem mantém o id com que nasceu.
    */
   function gravarTurno(conversa: Conversa, turnoId: string, turno: Turno): void {
     const instante = agora().toISOString();
@@ -255,10 +276,10 @@ export function criarHandlers({
         abstencao: turno.resultado.abstention_reason,
       });
     }
-    conversa.mensagens = [
+    conversa.mensagens = porTurno([
       ...conversa.mensagens.filter((m) => m.turno_id !== turnoId),
       ...doTurno.map(comoNaApi),
-    ].sort((a, b) => a.id - b.id);
+    ]);
   }
 
   const semSessao = (cookies: Record<string, string>) =>
@@ -280,25 +301,24 @@ export function criarHandlers({
         });
       }
       const corpo = (await request.json()) as { usuario?: unknown; senha?: unknown };
-      const usuario = typeof corpo.usuario === "string" ? corpo.usuario : "";
-      if (!USUARIO.test(usuario) || corpo.senha !== SENHA_MOCK) {
+      const digitado = typeof corpo.usuario === "string" ? corpo.usuario : "";
+      if (!USUARIO.test(digitado) || corpo.senha !== SENHA_MOCK) {
         falhasDeLogin += 1;
         return erro(401, "credenciais_invalidas", "Usuário ou senha incorretos.");
       }
       falhasDeLogin = 0;
-      return HttpResponse.json(
-        { usuario, csrf_token: CSRF_MOCK },
-        {
-          headers: {
-            // Cookie de sessão, sem Max-Age: a validade é do servidor.
-            "Set-Cookie": `${COOKIE}=${SESSAO_DE}${usuario}; HttpOnly; Secure; SameSite=Lax; Path=/`,
-          },
+      // O login da conta é em minúsculas (ADR 0015): daqui em diante, só ele existe.
+      const usuario = digitado.toLowerCase();
+      return HttpResponse.json(sessaoDe(usuario), {
+        headers: {
+          // Cookie de sessão, sem Max-Age: a validade é do servidor.
+          "Set-Cookie": `${COOKIE}=${SESSAO_DE}${usuario}; HttpOnly; Secure; SameSite=Lax; Path=/`,
         },
-      );
+      });
     }),
 
     http.get("*/v1/sessao", ({ cookies }) => {
-      return semSessao(cookies) ?? HttpResponse.json({ usuario: usuarioDe(cookies), csrf_token: CSRF_MOCK });
+      return semSessao(cookies) ?? HttpResponse.json(sessaoDe(usuarioDe(cookies)!));
     }),
 
     http.delete("*/v1/sessao", ({ request, cookies }) => {

@@ -10,6 +10,7 @@ import pytest
 
 from irpf_ai.pipelines.avaliacao_extrator import CHAVE_AVALIACAO, META, avaliar, ingerir, markdown
 from irpf_ai.pipelines.documentos_sinteticos import (
+    ARMADILHAS_ATA,
     ARMADILHAS_DARF,
     ARMADILHAS_FINANCEIRO,
     ARMADILHAS_FONTES,
@@ -45,6 +46,8 @@ def test_meta_por_grupo_e_armadilhas_em_revisao(docs: list[DocSintetico]) -> Non
     assert set(fontes) == set(ARMADILHAS_FONTES)
     darfs = res["por_tipo"]["TD-RELACAO-DARFS"]["armadilhas_detectadas"]
     assert set(darfs) == set(ARMADILHAS_RELACAO)
+    atas = res["por_tipo"]["TD-ATA-APROVACAO-LUCROS"]["armadilhas_detectadas"]
+    assert set(atas) == set(ARMADILHAS_ATA)
     assert r.atingiu_meta()
 
 
@@ -109,6 +112,8 @@ def test_secoes_seguem_o_cenario_combinado() -> None:
         g = d.gabarito
         if d.tipo in ("TD-RELATORIO-FONTES-PAGADORAS", "TD-RELACAO-DARFS"):
             assert d.secoes is None  # e-CAC (#132): fora do conjunto do Classificador por ora
+        elif d.tipo == "TD-ATA-APROVACAO-LUCROS":
+            assert d.secoes is None  # os cenários de ata do Classificador são outros (#222)
         elif d.tipo == "TD-RECIBO-DESPESA-DEDUTIVEL":
             assert d.secoes == (9,)
         elif d.tipo == "TD-INFORME-RENDIMENTOS-PJ":

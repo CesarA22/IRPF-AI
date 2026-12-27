@@ -5,7 +5,8 @@ const ID = "a".repeat(32);
 
 /** As duas listas da página, a da barra e a da gaveta, com a mesma conversa. Só uma está à vista. */
 function duasListas({ escondida }: { escondida: 0 | 1 }): { aVista: HTMLElement } {
-  const lista = `<nav data-lista tabindex="-1"><div data-conversa="${ID}"><a href="/x">Conversa</a></div></nav>`;
+  const linha = `<div data-conversa="${ID}"><a href="/x">Conversa</a></div>`;
+  const lista = `<nav data-lista tabindex="-1"><div data-rola>${linha}</div></nav>`;
   document.body.innerHTML = [0, 1]
     .map((n) => `<div${n === escondida ? " inert" : ""}>${lista}</div>`)
     .join("");
@@ -46,7 +47,8 @@ describe("focarNaLista", () => {
 describe("mostrarOFoco", () => {
   /** A lista mostra 46 px, e o link fica a 328 px do começo dela: a linha a 320, e ele a 8 da linha. */
   function listaComLink({ altura = 40, rolada = 0 } = {}) {
-    const { aVista: lista } = duasListas({ escondida: 0 });
+    const { aVista } = duasListas({ escondida: 0 });
+    const lista = aVista.querySelector<HTMLElement>("[data-rola]")!;
     const linha = lista.querySelector<HTMLElement>("[data-conversa]")!;
     const link = lista.querySelector("a")!;
     // O jsdom não desenha a página, e nele toda medida é zero.
@@ -83,7 +85,7 @@ describe("mostrarOFoco", () => {
 
   it("não rola quando quem tem o foco não está no que cresceu", () => {
     const { lista, linha, link } = listaComLink();
-    lista.focus();
+    lista.parentElement!.focus();
     mostrarOFoco(linha);
     link.focus();
     mostrarOFoco(null);

@@ -46,6 +46,11 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
    - `tipo_extraido` vai com `tipo_extraido_por`. O par de outra carga especializada fica SEMPRE, antes de o Extrator olhar o próprio tipo. Isso vale para a declaração (#113), que grava `TD-DECLARACAO-ANTERIOR` com `por = 'declaracao'`, e para uma leitura antiga sem autor. Uma declaração que menciona "recibo" no cabeçalho não vira recibo.
    - Só o par do próprio Extrator é trocado pelo tipo novo, ou apagado quando ele não reconhece o layout.
    - Documento já lido por carga especializada não gera fatos do Extrator: vai para revisão ("documento lido por outra carga especializada"), mesmo que o texto dele seja legível como outro tipo.
+   - **Campos da ata de lucros (#222).** A ata não é um fato: ela não diz quem recebeu nem quando. O que ela traz fica no próprio `:Documento`: `cnpj_empresa`, `data_ata`, `periodo_apuracao` (o último ano dos lucros), `valor_aprovado` e `forma_pagamento`. A proveniência vai em `extracao_campos`, `extracao_paginas`, `extracao_confiancas` e `extracao_trechos_sha256`, também sem texto.
+     - Os campos entram também em `revisao`, mas só os lidos com confiança de 0,90 ou mais: uma ata sem CNPJ legível ainda diz a data. O que falta fica em `extracao_motivos`.
+     - Uma leitura nova apaga o que a anterior gravou e ela não lê mais, mesmo que o tipo mude. O documento de outra carga especializada não recebe nada.
+     - O CNPJ é só uma leitura. Ele não cria `PessoaJuridica` nem `EMITIDO_POR`, como já acontece com a contraparte dos fatos.
+     - A ata é atemporal: não recebe `divergencia_periodo`, e a V11 não confere o ano dela.
 8. **Dono e escopo.** Os fatos e as relações levam `carga = 'extrator'`, e os fatos, `escopo_carga = <hash do documento>`. A guarda aborta se faltar o `:Documento` ou se um id de fato já for de outra carga (o fato retirado por esta carga pode voltar). A varredura do fato que saiu segue a ordem da carga da declaração:
    - primeiro saem só as relações do Extrator;
    - um fato que ainda tem vínculo de outra carga fica sem a marca (`retirado_de = 'extrator'`), com o vínculo preservado, e pode ser reincluído;
