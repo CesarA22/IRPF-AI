@@ -680,6 +680,17 @@ def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
     assert media_ms < 50
 
 
+def test_o_custo_de_achar_o_que_liga_o_ano_cresce_com_o_texto_e_nao_com_o_quadrado() -> None:
+    longo = "palavra comum da norma " * 2_000
+    fatos = [_fato(f"{longo}, lucros apurados até 2025.", "Consulta:1")]
+
+    inicio = time.process_time()
+    conferida = _conferida("A regra trata de lucros apurados até {F1.v1}.", fatos)
+
+    assert conferida.problemas == ()
+    assert time.process_time() - inicio < 5  # leva décimos, e já levou mais de um minuto
+
+
 # ------------------------------------------- revisão do Coruja (#94): feedback, prazo, disjuntor
 
 PII = ("529.982.247-25", "52998224725", "fulano@example.invalid", "98765-4321", "98765")
@@ -1131,6 +1142,8 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
          " apurados até {F1.v4}.", True),
         ("Para lucros apurados até {F1.v4}, a V14 exige a ata.", True),
         ("Se os lucros foram apurados até {F1.v4}, a V14 exige a ata.", True),
+        ("A V14 trata do lucro apurado até {F1.v4}.", True),
+        ("A V14 trata de lucros apurados até o ano-calendário de {F1.v4}.", True),
         # O modelo escreveu estas em development. Antes do ano, as palavras são livres.
         ("A V14 confere se os lucros pagos pela mesma empresa à mesma pessoa física acima de {F1.v2} no"
          " mês tiveram retenção de {F1.v3} ou ata que aprove lucros apurados até {F1.v4}.", True),
@@ -1157,10 +1170,14 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de lucros nem apurados até {F1.v4}.", False),
         ("A V14 trata de lucros apurados até {F1.v4}, o da retenção.", False),
         ("A V14 trata de lucros apurados até {F1.v4}, que é o da ata.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, com a entrega da DIRPF.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, com a DIRPF, e apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até {F1.v4} pessoas físicas.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
         ("A V14 trata de lucros apurados em {F1.v4}.", False),
         ("A V14 trata de lucros apurados desde {F1.v4}.", False),
         ("A V14 trata de lucros apurados a partir de {F1.v4}.", False),
+        ("A V14 trata de lucros a partir dos apurados até {F1.v4}.", False),
         ("A V14 trata de lucros apurados até janeiro de {F1.v4}.", False),
     ],
 )  # fmt: skip
@@ -1172,8 +1189,34 @@ def test_o_ano_so_sai_com_as_palavras_que_ele_tem_no_fato(texto: str, passa: boo
 def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
     fatos = [_fato("Lucros acima de R$ 600 mil no ano, apurados até 2025.", "Consulta:1")]
     for texto, passa in (("Lucros acima de {F1.v1} no ano, apurados até {F1.v2}.", True),
+                         ("No ano, lucros acima de {F1.v1}, apurados até {F1.v2}.", True),
                          ("Lucros acima de {F1.v1} por ano, apurados até {F1.v2}.", False)):  # fmt: skip
         assert (_conferida(texto, fatos).problemas == ()) is passa, texto
+
+
+@pytest.mark.parametrize(
+    ("antes", "ligacao"),
+    [
+        ("ata que aprove lucros apurados até ", ("ate", "apurado", "lucro")),
+        ("Se o lucro foi apurado até o ano-calendário de ", ("ate", "apurado", "lucro")),
+        ("A regra vale a partir de ", ("desde", "vale", "regra")),
+        ("A regra vale desde ", ("desde", "vale", "regra")),
+        ("lucros a partir dos apurados até ", ("ate desde", "apurado", "lucro")),
+        # Só palavras e espaços ligam. O resto, e um código, começa outra coisa.
+        ("Lucros apurados, até ", ("ate",)),
+        ("Lucros apurados\naté ", ("ate",)),
+        ("Lucros apurados - até ", ("ate",)),
+        ("Lucros apurados -até ", ("ate",)),
+        ("Lucros apurados- até ", ("ate",)),
+        ("A V14 vale até ", ("ate", "vale")),
+        ("", ("",)),
+    ],
+)
+def test_o_que_liga_o_ano_a_frase(antes: str, ligacao: tuple[str, ...]) -> None:
+    from irpf_ai.agents.answer.explicacao import _ligacao
+
+    assert _ligacao(antes) == ligacao
+    assert _ligacao(unicodedata.normalize("NFD", antes)) == ligacao
 
 
 def test_o_mesmo_ano_em_dois_lugares_do_fato_vale_com_as_palavras_de_cada_um() -> None:

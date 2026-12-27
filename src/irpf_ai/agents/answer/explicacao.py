@@ -258,7 +258,7 @@ class Token:
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
     no_exercicio: bool = False  # logo depois de "exercício" ("exercício 2026", "exercício de 2026")
-    ligacao: tuple[str, ...] = ()  # do ano: a direção e as palavras de antes ("ate", "apurado")
+    ligacao: tuple[str, ...] = ()  # do ano: as direções e as palavras de antes ("ate", "apurado")
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
     no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
@@ -1208,7 +1208,7 @@ def _anos_sem_numero(texto: str) -> set[str]:
 # O que liga o ano à frase: a direção e as duas últimas palavras de conteúdo antes dele. "Lucros
 # apurados até 2025" não é "a DIRPF entregue em 2025" (Coruja no #308), "a V14 vale até 2025" nem
 # "lucros apurados em 2025". Uma lista do que o ano não pode ser não dá conta.
-_SO_PALAVRAS = re.compile(rf"(?:\w+(?:-\w+)*{_ESPACO})*\Z")
+_FIM_DAS_PALAVRAS = re.compile(rf"(?!{_ESPACO})[^\w-]|(?<!\w)-|-(?!\w)")
 _DIRECAO = {"ate": "ate", "desde": "desde", "partir": "desde", "entre": "entre"}
 # O que se pula para achá-las. "Nem", "só" e "menos" mudam o que se diz, e contam.
 _ENTRE_ELAS = ROTULOS_DE_ANO | {
@@ -1219,18 +1219,18 @@ _ENTRE_ELAS = ROTULOS_DE_ANO | {
 
 
 def _ligacao(antes: str) -> tuple[str, ...]:
-    trecho = _SO_PALAVRAS.search(unicodedata.normalize("NFC", antes))
-    direcao, palavras = "", list[str]()
-    for palavra in reversed(re.findall(r"\w+", sem_acento(trecho.group(0) if trecho else ""))):
+    trecho = _FIM_DAS_PALAVRAS.split(unicodedata.normalize("NFC", antes))[-1]
+    direcoes, palavras = list[str](), list[str]()
+    for palavra in reversed(re.findall(r"\w+", sem_acento(trecho))):
         if palavra in _DIRECAO:
-            direcao = direcao or _DIRECAO[palavra]
+            direcoes.append(_DIRECAO[palavra])
         elif not palavra.isalpha():  # um código ou um número: dali para trás é outra coisa
             break
         elif palavra not in _ENTRE_ELAS:
             palavras.append(_singular(palavra))
             if len(palavras) == 2:
                 break
-    return (direcao, *palavras)
+    return (" ".join(direcoes), *palavras)
 
 
 def _mesma_ligacao(na_frase: tuple[str, ...], no_fato: tuple[str, ...]) -> bool:
