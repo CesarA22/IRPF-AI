@@ -8,10 +8,10 @@ falou na conversa; o da configuração (`ANO_CALENDARIO_PADRAO`). Sem nenhum, o 
 no da configuração não há resposta, vale o ano em que há, e a resposta começa dizendo isso.
 
 A leitura é por lista POSITIVA: o ano só conta logo depois de uma palavra que diz de que ano se
-trata. O ano que não se lê fica marcado, e o agente pede que a pessoa o diga, em vez de responder pelo
-de outro. O dossiê não dispensa essa leitura (Coruja no #308): o ano escrito vence o dele, e a resposta
-diz quando os dois não são o mesmo. Só a data do caso ("que vendeu a casa em 2019") fica de fora, também
-por lista positiva.
+trata. O que não se lê vira um pedido para que a pessoa o diga, e nunca a resposta de outro ano. O
+dossiê não dispensa essa leitura (Coruja no #308): o ano escrito vence o dele, e a resposta diz quando
+os dois não são o mesmo. Só a data do caso ("que vendeu a casa em 2019") fica de fora, também por lista
+positiva.
 """
 
 import re
