@@ -1,6 +1,8 @@
-"""Sessão do usuário único (#59): login, cookie, CSRF, limite de tentativas e CORS."""
+"""Sessão das contas (#59, #201): login, cookie, CSRF, limite de tentativas, troca de senha e
+CORS."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -11,8 +13,11 @@ from pydantic import SecretStr
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoConversas, NoMemory
-from irpf_ai.api.session import CSRF_HEADER, Sessao, get_session_store
+from irpf_ai.api.session import CSRF_HEADER, Sessao, SessaoGravada, get_session_store
 from irpf_ai.core.config import Settings
+from irpf_ai.core.security import id_opaco
+from irpf_ai.core.senha import gerar_hash
+from irpf_ai.db.contas import Conta, ResultadoDoBootstrap
 
 USUARIO, SENHA = "escritorio", "senha-de-teste-forte"
 
@@ -21,20 +26,26 @@ class _MemoriaSessoes:
     """SessionStore em memória, com o mesmo comportamento do Redis para os testes."""
 
     def __init__(self, max_falhas: int = 3) -> None:
-        self.sessoes: dict[str, Sessao] = {}
+        self.sessoes: dict[str, SessaoGravada] = {}
+        self.criadas = 0
         self.falhas: dict[str, int] = {}
         self.max_falhas = max_falhas
 
-    async def criar(self, usuario: str) -> Sessao:
-        sessao = Sessao(
-            usuario=usuario,
-            csrf_token=f"csrf-{len(self.sessoes)}",
-            token=f"tok-{len(self.sessoes)}",
+    async def criar(self, conta: Conta) -> Sessao:
+        self.criadas += 1
+        token, csrf = f"tok-{self.criadas}", f"csrf-{self.criadas}"
+        self.sessoes[token] = SessaoGravada(conta.id, csrf, conta.versao_sessao)
+        return Sessao(
+            usuario=conta.usuario,
+            csrf_token=csrf,
+            token=token,
+            conta_id=conta.id,
+            nome=conta.nome,
+            papel=conta.papel,
+            troca_de_senha_obrigatoria=conta.troca_de_senha_obrigatoria,
         )
-        self.sessoes[sessao.token] = sessao
-        return sessao
 
-    async def obter(self, token: str) -> Sessao | None:
+    async def obter(self, token: str) -> SessaoGravada | None:
         return self.sessoes.get(token)
 
     async def apagar(self, token: str) -> None:
@@ -50,13 +61,82 @@ class _MemoriaSessoes:
         self.falhas.pop(chave, None)
 
 
-def _app(settings: Settings, store: _MemoriaSessoes, **extra: object) -> FastAPI:
+class _MemoriaContas:
+    """ContaStore em memória, com o mesmo comportamento do Postgres para os testes."""
+
+    def __init__(self) -> None:
+        self.contas: dict[str, Conta] = {}
+        self.auditoria: list[tuple[str, str | None, str | None]] = []
+
+    def nova(self, usuario: str, senha: str, **extra: Any) -> Conta:
+        conta = Conta(
+            **{
+                "id": id_opaco(), "usuario": usuario, "nome": usuario.title(), "papel": "usuario",
+                "ativa": True, "troca_de_senha_obrigatoria": False, "temporaria_vencida": False,
+                "versao_sessao": 0, "senha_hash": gerar_hash(senha), **extra,
+            }
+        )  # fmt: skip
+        self.contas[conta.id] = conta
+        return conta
+
+    def mudar(self, conta: Conta, **campos: Any) -> Conta:
+        self.contas[conta.id] = replace(self.contas[conta.id], **campos)
+        return self.contas[conta.id]
+
+    async def por_login(self, login: str) -> Conta | None:
+        return next((c for c in self.contas.values() if c.usuario == login), None)
+
+    async def por_id(self, conta_id: str) -> Conta | None:
+        return self.contas.get(conta_id)
+
+    async def registrar_login(self, conta: Conta, *, novo_hash: str | None) -> None:
+        if novo_hash is not None:
+            self.mudar(conta, senha_hash=novo_hash)
+        await self.auditar("login", ator_id=conta.id, alvo_id=conta.id)
+
+    async def auditar(self, evento: str, *, ator_id: str | None, alvo_id: str | None) -> None:
+        self.auditoria.append((evento, ator_id, alvo_id))
+
+    async def trocar_senha(self, conta: Conta, *, novo_hash: str) -> Conta | None:
+        if self.contas[conta.id] != conta:
+            return None
+        await self.auditar("senha_trocada", ator_id=conta.id, alvo_id=conta.id)
+        return self.mudar(
+            conta, senha_hash=novo_hash, troca_de_senha_obrigatoria=False,
+            versao_sessao=conta.versao_sessao + 1,
+        )  # fmt: skip
+
+    async def ha_admin_ativo(self) -> bool:
+        return any(c.papel == "admin" and c.ativa for c in self.contas.values())
+
+    async def garantir_admin(
+        self, *, login: str, nome: str, senha_hash: str | None
+    ) -> ResultadoDoBootstrap:
+        if await self.ha_admin_ativo():
+            return "ja_ha_admin"
+        if (conta := await self.por_login(login)) is not None:
+            self.mudar(conta, papel="admin", ativa=True, versao_sessao=conta.versao_sessao + 1)
+            return "reativado"
+        if senha_hash is None:
+            return "sem_senha"
+        conta = Conta(id_opaco(), login, nome, "admin", True, False, False, 0, senha_hash)
+        self.contas[conta.id] = conta
+        return "criado"
+
+
+def _app(
+    settings: Settings,
+    store: _MemoriaSessoes,
+    contas: _MemoriaContas | None = None,
+    **extra: object,
+) -> FastAPI:
     config = settings.model_copy(
         update={"app_user": USUARIO, "app_password": SecretStr(SENHA), **extra}
     )
     app = create_app(
-        config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(), chat_conversas=NoConversas()
-    )
+        config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(),
+        chat_conversas=NoConversas(), conta_store=contas or _MemoriaContas(),
+    )  # fmt: skip
     app.dependency_overrides[get_session_store] = lambda: store
     return app
 
@@ -299,3 +379,189 @@ def test_x_real_ip_repetido_cai_no_peer(client: TestClient, store: _MemoriaSesso
     )
 
     assert set(store.falhas) == {"testclient"}
+
+
+# ----------------------------------------------------------------- contas (#201, ADR 0015)
+NOVA = "girafa azul no telhado 47"
+
+
+@pytest.fixture
+def contas() -> _MemoriaContas:
+    return _MemoriaContas()
+
+
+@pytest.fixture
+def cliente(
+    settings: Settings, store: _MemoriaSessoes, contas: _MemoriaContas
+) -> Iterator[TestClient]:
+    app = _app(settings, store, contas)
+    with TestClient(app, base_url="https://testserver") as test_client:
+        yield test_client
+
+
+def _codigo(resposta: Any) -> tuple[int, str]:
+    return resposta.status_code, resposta.json()["error"]["code"]
+
+
+def _login(cliente: TestClient, usuario: str, senha: str) -> Any:
+    return cliente.post("/v1/sessao", json={"usuario": usuario, "senha": senha})
+
+
+def _trocar(cliente: TestClient, csrf: str, atual: str, nova: str) -> Any:
+    return cliente.post(
+        "/v1/sessao/senha",
+        json={"senha_atual": atual, "senha_nova": nova},
+        headers={CSRF_HEADER: csrf},
+    )
+
+
+@pytest.mark.parametrize("usuario", ["529.982.247-25", "52998224725", "a b", "ab\x00c", "\u212aen"])
+def test_login_fora_do_formato_nem_consulta_o_banco(
+    cliente: TestClient, contas: _MemoriaContas, monkeypatch: pytest.MonkeyPatch, usuario: str
+) -> None:
+    async def falha(_login: str) -> None:
+        pytest.fail("consultou o banco")
+
+    monkeypatch.setattr(contas, "por_login", falha)
+
+    assert _codigo(_login(cliente, usuario, SENHA)) == (401, "credenciais_invalidas")
+    assert contas.auditoria == [("login_falhou", None, None)]
+
+
+def test_conta_inativa_responde_como_senha_errada(
+    cliente: TestClient, contas: _MemoriaContas
+) -> None:
+    conta = contas.nova("consultor.um", SENHA, ativa=False, temporaria_vencida=True)
+
+    assert _codigo(_login(cliente, "consultor.um", SENHA)) == (401, "credenciais_invalidas")
+    assert contas.auditoria == [("login_falhou", None, conta.id)]
+
+
+def test_temporaria_vencida_so_aparece_com_a_senha_certa(
+    cliente: TestClient, contas: _MemoriaContas, store: _MemoriaSessoes
+) -> None:
+    contas.nova("consultor.um", SENHA, troca_de_senha_obrigatoria=True, temporaria_vencida=True)
+
+    assert _codigo(_login(cliente, "consultor.um", "errada")) == (401, "credenciais_invalidas")
+    assert _codigo(_login(cliente, "consultor.um", SENHA)) == (401, "senha_temporaria_expirada")
+    assert store.falhas == {"testclient": 2}  # as duas contam no limite
+
+
+def test_troca_obrigatoria_so_libera_a_sessao_ate_a_senha_nova(
+    cliente: TestClient, contas: _MemoriaContas
+) -> None:
+    contas.nova("consultor.um", SENHA, troca_de_senha_obrigatoria=True)
+    entrou = _login(cliente, "consultor.um", SENHA).json()
+    csrf = entrou["csrf_token"]
+
+    assert entrou["troca_de_senha_obrigatoria"] is True
+    assert cliente.get("/v1/sessao").status_code == 200
+    for metodo, url in (("get", "/v1/conversas"), ("get", "/openapi.json"), ("post", "/v1/chat")):
+        resposta = cliente.request(metodo, url, headers={CSRF_HEADER: csrf})
+        assert _codigo(resposta) == (403, "troca_de_senha_obrigatoria"), url
+    trocada = _trocar(cliente, csrf, SENHA, NOVA)
+
+    assert trocada.status_code == 200, trocada.text
+    assert trocada.headers["cache-control"] == "no-store"
+    assert trocada.json()["troca_de_senha_obrigatoria"] is False
+    assert trocada.json()["csrf_token"] != csrf
+    chat = cliente.post(
+        "/v1/chat", json={"question": "oi"}, headers={CSRF_HEADER: trocada.json()["csrf_token"]}
+    )
+    assert chat.status_code == 200
+    assert _codigo(_login(cliente, "consultor.um", SENHA)) == (401, "credenciais_invalidas")
+    assert _login(cliente, "consultor.um", NOVA).status_code == 200
+
+
+def test_troca_derruba_as_outras_sessoes_da_conta(
+    settings: Settings, store: _MemoriaSessoes, contas: _MemoriaContas
+) -> None:
+    app = _app(settings, store, contas)
+    with (
+        TestClient(app, base_url="https://testserver") as um,
+        TestClient(app, base_url="https://testserver") as outro,
+    ):
+        csrf = _entrar(um)
+        _entrar(outro)
+        assert _trocar(um, csrf, SENHA, NOVA).status_code == 200
+
+        assert um.get("/v1/sessao").status_code == 200
+        assert _codigo(outro.get("/v1/sessao")) == (401, "sessao_necessaria")
+
+
+@pytest.mark.parametrize(
+    ("nova", "codigo"),
+    [
+        ("girafa azul", "senha_curta"),
+        ("a" * 200, "senha_longa"),
+        ("senha123senha123", "senha_comum"),
+        ("meu login escritorio aqui", "senha_igual_usuario"),
+        ("girafa\tazul no telhado", "validation_error"),
+    ],
+)
+def test_troca_recusa_a_senha_fora_da_politica(cliente: TestClient, nova: str, codigo: str) -> None:
+    resposta = _trocar(cliente, _entrar(cliente), SENHA, nova)
+
+    assert _codigo(resposta) == (422, codigo)
+    assert nova not in resposta.text
+
+
+def test_troca_com_a_atual_errada_e_403_e_conta_no_limite(
+    cliente: TestClient, store: _MemoriaSessoes
+) -> None:
+    csrf = _entrar(cliente)
+
+    for _ in range(store.max_falhas):
+        assert _codigo(_trocar(cliente, csrf, "x", NOVA)) == (403, "senha_atual_incorreta")
+    assert _codigo(_trocar(cliente, csrf, SENHA, NOVA)) == (429, "muitas_tentativas")
+
+
+def test_a_nova_nao_repete_a_temporaria_nem_a_atual(
+    cliente: TestClient, contas: _MemoriaContas
+) -> None:
+    assert _codigo(_trocar(cliente, _entrar(cliente), SENHA, SENHA)) == (422, "senha_igual_atual")
+    contas.nova("consultor.um", SENHA, troca_de_senha_obrigatoria=True)
+    csrf = _login(cliente, "consultor.um", SENHA).json()["csrf_token"]
+    assert _codigo(_trocar(cliente, csrf, SENHA, SENHA)) == (422, "senha_igual_temporaria")
+
+
+def test_conta_desativada_ou_com_outra_versao_perde_a_sessao_aberta(
+    cliente: TestClient, contas: _MemoriaContas
+) -> None:
+    conta = contas.nova("consultor.um", SENHA)
+    for campos in ({"ativa": False}, {"versao_sessao": 1}):
+        contas.mudar(conta, ativa=True, versao_sessao=0)
+        assert _login(cliente, "consultor.um", SENHA).status_code == 200
+        contas.mudar(conta, **campos)
+        assert _codigo(cliente.get("/v1/sessao")) == (401, "sessao_necessaria")
+
+
+def test_bootstrap_cria_reativa_e_nao_troca_a_senha(
+    settings: Settings, store: _MemoriaSessoes, contas: _MemoriaContas
+) -> None:
+    """Decisões do Maestro na #201: a APP_PASSWORD vale só na criação, e sem nenhum admin ativo a
+    conta APP_USER volta como admin."""
+
+    def subir(**extra: Any) -> None:
+        app = _app(settings, store, contas, **extra)
+        with TestClient(app, base_url="https://testserver") as c:
+            assert _login(c, USUARIO, SENHA).status_code == 200
+
+    subir()
+    (admin,) = contas.contas.values()
+    subir(app_password=SecretStr(NOVA))  # outra senha na variável: vale a gravada
+    contas.mudar(admin, ativa=False, papel="usuario")
+    subir()
+
+    final = contas.contas[admin.id]
+    assert list(contas.contas) == [admin.id]
+    assert (final.papel, final.ativa, final.senha_hash) == ("admin", True, admin.senha_hash)
+
+
+@pytest.mark.parametrize("valor", ["ab", "com espaço", "529.982.247-25", "52998224725", "x" * 65])
+def test_app_user_invalido_falha_na_subida_sem_repetir_o_valor(
+    settings: Settings, valor: str
+) -> None:
+    with pytest.raises(ValueError, match="APP_USER precisa ter") as erro:
+        Settings(_env_file=None, **(settings.model_dump() | {"app_user": valor}))  # type: ignore[arg-type]
+    assert valor not in str(erro.value)

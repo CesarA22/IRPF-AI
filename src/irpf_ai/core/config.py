@@ -153,8 +153,10 @@ class Settings(BaseSettings):
     agent_cache_enabled: bool = True
     agent_cache_ttl_s: int = Field(default=7 * 24 * 3600, gt=0)
 
-    # --- sessão do usuário único da PoC (#59) e CORS
-    # Sem APP_USER/APP_PASSWORD, o login fica desligado (sempre 401).
+    # --- contas (#201, ADR 0015), sessão e CORS
+    # APP_USER/APP_PASSWORD são a semente do primeiro admin, lidas na subida e só quando não há
+    # admin ativo: criam a conta, ou a reativam como admin. Trocar a APP_PASSWORD depois não muda
+    # a senha gravada.
     app_user: str | None = None
     app_password: SecretStr | None = None
     session_ttl_s: int = Field(default=12 * 3600, gt=0)  # expiração deslizante
@@ -183,6 +185,17 @@ class Settings(BaseSettings):
     def _required_secret_not_blank(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().strip():
             msg = "não pode ser vazio"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("app_user")
+    @classmethod
+    def _app_user_no_formato_do_login(cls, value: str | None) -> str | None:
+        """A mensagem não repete o valor (decisão do Maestro na #201)."""
+        from irpf_ai.core.security import login_canonico
+
+        if value is not None and login_canonico(value) is None:
+            msg = "APP_USER precisa ter de 3 a 64 caracteres de a-z, 0-9, '.', '_' e '-'"
             raise ValueError(msg)
         return value
 

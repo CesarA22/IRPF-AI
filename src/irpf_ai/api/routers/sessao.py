@@ -5,34 +5,45 @@ SameSite=Lax). Toda mutação da API manda esse token no header `X-CSRF-Token`.
 """
 
 import ipaddress
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from irpf_ai.api.deps import get_app_settings
-from irpf_ai.api.errors import NAO_IMPLEMENTADO, ApiError, ErrorResponse, nao_implementado
+from irpf_ai.api.deps import get_contas
+from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.api.session import (
     COOKIE_SESSAO,
-    RESPOSTAS_MUTACAO,
-    RESPOSTAS_SESSAO,
     SENHA_MAXIMA,
     SENHA_MINIMA,
+    ErroDeSenha,
     Papel,
     Sessao,
     SessionStore,
-    credenciais_validas,
     exigir_sessao,
     exigir_sessao_com_csrf,
     get_session_store,
-    id_da_conta,
-    papel_da_sessao,
 )
-from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
+from irpf_ai.core.security import login_canonico
+from irpf_ai.core.senha import (
+    SenhaMalformadaError,
+    SenhaRecusadaError,
+    conferir_hash_async,
+    conferir_politica,
+    conferir_sem_conta_async,
+    gerar_hash_async,
+    precisa_novo_hash,
+)
+from irpf_ai.db.contas import ContaStore
 
 router = APIRouter(prefix="/v1", tags=["sessão"])
 log = get_logger(__name__)
+
+# O limite rígido da requisição (acima dele, 422 `validation_error`), igual no login e na troca:
+# uma senha aceita na troca cabe no login. A política (de SENHA_MINIMA a SENHA_MAXIMA) é conferida
+# pela api, com o código da regra, e publicada no schema.
+_LIMITE_DA_REQUISICAO = 1024
 
 
 class LoginRequest(BaseModel):
@@ -42,7 +53,7 @@ class LoginRequest(BaseModel):
     )
 
     usuario: str = Field(min_length=1, max_length=200)
-    senha: str = Field(min_length=1, max_length=500)
+    senha: str = Field(min_length=1, max_length=_LIMITE_DA_REQUISICAO)
 
 
 class SessaoResponse(BaseModel):
@@ -76,22 +87,42 @@ class SessaoResponse(BaseModel):
 
 
 def _resposta(sessao: Sessao) -> SessaoResponse:
-    """Com o usuário único de hoje (ADR 0015): o `usuario` é o login canônico, em minúsculas, como
-    o OpenAPI publica; o nome de exibição é o login como configurado; o papel é admin. A
-    comparação das credenciais não muda (revisão do Lince no #251)."""
     return SessaoResponse(
-        id=id_da_conta(sessao),
-        usuario=sessao.usuario.lower(),
-        nome=sessao.usuario,
-        papel=papel_da_sessao(sessao),
-        troca_de_senha_obrigatoria=False,
+        id=sessao.conta_id,
+        usuario=sessao.usuario,
+        nome=sessao.nome,
+        papel=sessao.papel,
+        troca_de_senha_obrigatoria=sessao.troca_de_senha_obrigatoria,
         csrf_token=sessao.csrf_token,
     )
 
 
-# O limite rígido da requisição (acima dele, 422 `validation_error`). A política (de
-# SENHA_MINIMA a SENHA_MAXIMA) é conferida pela api, com o código da regra, e publicada no schema.
-_LIMITE_DA_REQUISICAO = 1024
+def _gravar_cookie(response: Response, sessao: Sessao) -> None:
+    """Cookie de sessão (sem Max-Age): a validade é do servidor, renovada a cada uso."""
+    response.set_cookie(
+        COOKIE_SESSAO, sessao.token, path="/", httponly=True, secure=True, samesite="lax"
+    )
+
+
+async def _conferir_limite(store: SessionStore, ip: str) -> None:
+    if (espera := await store.bloqueio_s(ip)) > 0:
+        raise ApiError(
+            429,
+            "muitas_tentativas",
+            "Muitas tentativas. Tente de novo mais tarde.",
+            headers={"Retry-After": str(espera)},
+        )
+
+
+# Sem ecoar a senha.
+_MENSAGENS_DA_SENHA: dict[ErroDeSenha, str] = {
+    "senha_curta": f"A senha precisa ter pelo menos {SENHA_MINIMA} caracteres.",
+    "senha_longa": f"A senha pode ter no máximo {SENHA_MAXIMA} caracteres.",
+    "senha_comum": "Esta senha é comum ou fácil de adivinhar. Escolha outra.",
+    "senha_igual_usuario": "A senha não pode conter o seu usuário nem o seu nome.",
+    "senha_igual_temporaria": "A senha nova não pode repetir a temporária.",
+    "senha_igual_atual": "A senha nova não pode repetir a atual.",
+}
 
 
 class TrocaDeSenha(BaseModel):
@@ -158,36 +189,44 @@ async def entrar(
     body: LoginRequest,
     request: Request,
     response: Response,
-    settings: Annotated[Settings, Depends(get_app_settings)],
     store: Annotated[SessionStore, Depends(get_session_store)],
+    contas: Annotated[ContaStore, Depends(get_contas)],
 ) -> SessaoResponse:
     ip = _ip(request)
-    if (espera := await store.bloqueio_s(ip)) > 0:
-        raise ApiError(
-            429,
-            "muitas_tentativas",
-            "Muitas tentativas de login. Tente de novo mais tarde.",
-            headers={"Retry-After": str(espera)},
-        )
-    if not credenciais_validas(settings, body.usuario, body.senha):
+    await _conferir_limite(store, ip)
+    # Fora do formato, a conta não existe: nem chega ao banco.
+    login = login_canonico(body.usuario)
+    conta = await contas.por_login(login) if login is not None else None
+    # O argon2 roda sempre (também sem conta e na inativa): o tempo não diz quais contas existem.
+    if conta is None:
+        confere = await conferir_sem_conta_async(body.senha)
+    else:
+        confere = await conferir_hash_async(conta.senha_hash, body.senha)
+    if conta is None or not confere or not conta.ativa or conta.temporaria_vencida:
         await store.registrar_falha(ip)
         log.warning("login_falhou")  # sem usuário nem senha no log
+        await contas.auditar(
+            "login_falhou", ator_id=None, alvo_id=conta.id if conta is not None else None
+        )
+        if conta is not None and confere and conta.ativa:
+            raise ApiError(
+                401, "senha_temporaria_expirada", "A senha temporária venceu. Peça outra ao admin."
+            )
         raise ApiError(401, "credenciais_invalidas", "Usuário ou senha inválidos.")
     await store.limpar_falhas(ip)
-    sessao = await store.criar(body.usuario)
-    # Cookie de sessão (sem Max-Age): a validade é do servidor, renovada a cada uso.
-    response.set_cookie(
-        COOKIE_SESSAO,
-        sessao.token,
-        path="/",
-        httponly=True,
-        secure=True,
-        samesite="lax",
-    )
+    novo_hash = await gerar_hash_async(body.senha) if precisa_novo_hash(conta.senha_hash) else None
+    await contas.registrar_login(conta, novo_hash=novo_hash)
+    sessao = await store.criar(conta)
+    _gravar_cookie(response, sessao)
     return _resposta(sessao)
 
 
-@router.get("/sessao", summary="Sessão atual", responses=RESPOSTAS_SESSAO)
+_SEM_SESSAO: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorResponse, "description": "Sem sessão válida."}
+}
+
+
+@router.get("/sessao", summary="Sessão atual", responses=_SEM_SESSAO)
 async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> SessaoResponse:
     return _resposta(sessao)
 
@@ -196,7 +235,7 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
     "/sessao/senha",
     summary="Trocar a própria senha (grava uma sessão nova)",
     responses={
-        **RESPOSTAS_SESSAO,
+        **_SEM_SESSAO,
         403: {
             "model": ErrorResponse,
             "description": "senha_atual_incorreta ou X-CSRF-Token ausente ou inválido.",
@@ -218,28 +257,69 @@ async def sessao_atual(sessao: Annotated[Sessao, Depends(exigir_sessao)]) -> Ses
                 }
             },
         },
-        **NAO_IMPLEMENTADO,
     },
 )
 async def trocar_senha(
-    body: TrocaDeSenha, _sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)]
+    body: TrocaDeSenha,
+    request: Request,
+    response: Response,
+    sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
+    store: Annotated[SessionStore, Depends(get_session_store)],
+    contas: Annotated[ContaStore, Depends(get_contas)],
 ) -> SessaoResponse:
     """Também na troca obrigatória. Todas as sessões da conta, inclusive esta, deixam de valer:
     a resposta grava o cookie novo e traz o CSRF novo (ADR 0015)."""
-    del body
-    raise nao_implementado(201)
+    ip = _ip(request)
+    await _conferir_limite(store, ip)
+    conta = await contas.por_id(sessao.conta_id)
+    if conta is None or not conta.ativa or conta.temporaria_vencida:
+        await store.apagar(sessao.token)  # vencida: o login seguinte diz para pedir outra
+        raise ApiError(401, "sessao_necessaria", "Sessão necessária.")
+    incorreta = ApiError(403, "senha_atual_incorreta", "A senha atual não confere.")
+    if not await conferir_hash_async(conta.senha_hash, body.senha_atual):
+        await store.registrar_falha(ip)
+        raise incorreta
+    pendente = conta.troca_de_senha_obrigatoria
+    try:
+        conferir_politica(
+            body.senha_nova,
+            usuario=conta.usuario,
+            nome=conta.nome,
+            temporaria=body.senha_atual if pendente else None,
+            atual=None if pendente else body.senha_atual,
+        )
+    except SenhaRecusadaError as erro:
+        raise ApiError(422, erro.codigo, _MENSAGENS_DA_SENHA[erro.codigo]) from None
+    except SenhaMalformadaError:
+        raise ApiError(422, "validation_error", "Requisição inválida.") from None
+    nova = await contas.trocar_senha(conta, novo_hash=await gerar_hash_async(body.senha_nova))
+    if nova is None:  # outra troca ou uma redefinição venceu
+        raise incorreta
+    await store.limpar_falhas(ip)
+    await store.apagar(sessao.token)
+    sessao_nova = await store.criar(nova)
+    _gravar_cookie(response, sessao_nova)
+    return _resposta(sessao_nova)
 
 
 @router.delete(
     "/sessao",
     status_code=204,
     summary="Sair (apaga a sessão e o cookie)",
-    responses=RESPOSTAS_MUTACAO,
+    responses={
+        **_SEM_SESSAO,
+        403: {"model": ErrorResponse, "description": "X-CSRF-Token ausente ou inválido."},
+    },
 )
 async def sair(
     sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
     store: Annotated[SessionStore, Depends(get_session_store)],
+    contas: Annotated[ContaStore, Depends(get_contas)],
     response: Response,
 ) -> None:
     await store.apagar(sessao.token)
+    try:
+        await contas.auditar("logout", ator_id=sessao.conta_id, alvo_id=sessao.conta_id)
+    except Exception:  # a sessão já foi encerrada: a auditoria não impede a saída
+        log.exception("auditoria_do_logout_falhou")
     response.delete_cookie(COOKIE_SESSAO, path="/", httponly=True, secure=True, samesite="lax")
