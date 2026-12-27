@@ -754,7 +754,10 @@ async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
      "que vendeu um imóvel em 10 de março de 2024", "que doou o apartamento para a filha em 2024",
      "que herdou a casa do pai no ano de 2024", "Vendi 2 casas em 2024", "da casa vendida em 2024",
      "que vendeu a casa antes de 2024", "da casa que vendeu em 2024", "após ter vendido a casa em 2024",
-     "cujas cotas foram vendidas em 2024"],
+     "cujas cotas foram vendidas em 2024", "que vendeu 2 casas e 1 carro em 31.12.2024",
+     "da empresa vendida em 2024", "que transferiu as suas cotas da empresa para o filho em 2024",
+     "que comprou um imóvel no mês de março de 2024", "que comprou um imóvel em março/2024",
+     "que vendeu a casa no dia 10 de março de 2024", "que vendeu a casa depois de 2024"],
 )  # fmt: skip
 def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
     for pergunta in (f"O que falta no CT-001, {caso}?", f"{caso}. O que falta no CT-001?",
@@ -777,10 +780,16 @@ def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
         # Sem o que se vendeu, no futuro, ou de um fato que é da declaração.
         "que vendeu em 2024", "que vende a casa em 2024", "que vai vender a casa em 2024",
         "cuja empresa recebeu em 2024", "que declarou a casa em 2024",
-        "que entregou a declaração em 2024",
+        "que entregou a declaração em 2024", "que vendeu e quer declarar a casa em 2024",
+        # O bem de quem se comprou, ou que vendeu, não é o que mudou de dono.
+        "que comprou da empresa em 2024", "que vendeu na empresa em 2024",
+        "da empresa que vendeu em 2024", "do fundo que comprou em 2024", "que vendeu a casa de 2024",
         "que recebeu a restituição em 2024", "que pagou o imposto em 2024",
         # O ano da renda é o ano-calendário dela.
         "que recebeu lucros em 2024", "com os dividendos recebidos em 2024",
+        "que recebeu da empresa em 2024", "que recebeu da sua empresa em 2024",
+        "com os lucros recebidos da empresa em 2024", "com os aluguéis recebidos dos imóveis em 2024",
+        "que recebeu dividendos de ações em 2024", "da empresa que recebeu em 2024",
         "com lucros apurados até 2024", "que recebeu lucros do exercício de 2024",
     ],
 )  # fmt: skip

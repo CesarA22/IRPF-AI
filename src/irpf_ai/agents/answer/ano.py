@@ -86,9 +86,9 @@ _NAO_E_ANO = re.compile(
     r"|documentos?|comprovantes?|pendencias?|acoes|cotas|quotas|contas|empresas|dependentes|filhos"
     r"|pessoas|secoes|verificacoes|regras|normas|maiores|menores|primeir[ao]s|principais)\b)"
     rf"|\b{_DIA}[/.-]{_MES}(?![/.-]?\d)|\b{_DIA}o? de {_NOME_DO_MES}\b|\bdia {_DIA}\b"
-    r"|\b\d\d?(?:[ao]s?|h(?:\d\d)?)\b"  # "10º", "19h30"
+    r"|\b\d+(?:[ao]s?|h(?:\d\d)?)\b"  # "10º", "19h30"
     r"|\b(?:ite(?:m|ns)|sec(?:ao|oes)|grupos?|codigos?|fichas?|linhas?|paginas?|anexos?|arts?\.?"
-    r"|artigos?|leis?|decretos?|in|mp|lc) \d+(?:[.,/-]\d+)*"
+    r"|artigos?|leis?|decretos?|in|mp|lc) \d+(?:[.,/-]\d+)*(?:(?:,| e| ou) \d\d?\b(?![/.-]))*"
     r"|\banos?[ -]?(?:de )?(?:calendarios?|bases?|exercicios?)\b"
     r"|\b(?:por|ao|(?:fim|final|inicio|comeco|meio) d[eo]) ano\b"
 )
@@ -147,27 +147,29 @@ _DAS_PENDENCIAS = re.compile(
     r"|documentos?|documentacao|comprovantes?|ite(?:m|ns)"
 )
 _SEM_DOCUMENTO = re.compile(r"\bsem (?=(?:documento|comprovante)s?\b|documentacao\b)")
-# A data do caso: quando um bem mudou de dono. Com qualquer outra palavra no meio, ou com uma vírgula,
-# o ano pode ser o da pergunta: "que vendeu a casa e quer a base de 2025". O da renda é sempre ele:
-# "que recebeu lucros em 2025" fala do ano-calendário 2025.
-_VERBO = r"(?:vend|compr|adquir|do|receb|herd|alien|permut|transfer)"
+# A data do caso: quando um bem mudou de dono, com o verbo, o bem e a data em seguida. Com qualquer
+# outra palavra no meio, ou com uma vírgula, o ano pode ser o da pergunta: "que vendeu a casa e quer a
+# base de 2025". "Receber" fica fora da lista: em "que recebeu da empresa em 2025", o assunto é a
+# renda, e o ano dela é o ano-calendário.
+_VERBO = r"(?:vend|compr|adquir|do|herd|alien|permut|transfer)"
 _VENDIDO = rf"{_VERBO}[ai]d[ao]s?"
 _VENDEU = rf"(?:{_VERBO}(?:ou|ei|eu|iu?|[aei]ram|[aei]mos)|{_VENDIDO})"  # e "tinha vendido"
-_BEM = (
+_COISA = (
     r"(?:casas?|apartamentos?|imove(?:l|is)|terrenos?|fazendas?|sitios?|salas?|lojas?|carros?"
     r"|veiculos?|motos?|barcos?|be(?:m|ns)|joias?|ac(?:ao|oes)|cotas?|quotas?|participac(?:ao|oes)"
-    r"|empresas?|fundos?|titulos?|criptomoedas?|criptoativos?|bitcoins?)"
+    r"|titulos?|criptomoedas?|criptoativos?|bitcoins?)"
 )
-_ARTIGO = r"(?:[ao]s?|um(?:as?)?|uns|(?:seu|sua|meu|minha)s?)"
-_NO_MEIO = (
-    rf"(?:{_ARTIGO}|d[aeo]s?|n[ao]s?|em|aos?|antes|depois|[dn]o (?:dia|mes)|{_NOME_DO_MES}"
-    rf"|\d\d?o?(?= (?:de {_NOME_DO_MES}|{_BEM})\b)"
-    rf"|(?:(?:e|para) (?:{_ARTIGO} )?)?(?:{_BEM}|filh[ao]s?|pais?|mae|irma(?:o|os|s)?|espos[ao]|marido"
-    r"|conjuge|soci[ao]s?|heranca|doacao|exterior|brasil))"
+_BEM = rf"(?:{_COISA}|empresas?|fundos?)"  # "a empresa que vendeu" pode ser quem vendeu
+_ARTIGO = r"(?:[ao]s?|um(?:as?)?|uns|(?:seu|sua|meu|minha)s?|\d\d?)"
+_COMPLEMENTO = (  # "e o carro", "da empresa", "para a filha", "no exterior"
+    rf"(?:e|em|para|aos?|as?|d[aeo]s?|n[ao]s?) (?:{_ARTIGO} ){{0,2}}(?:{_BEM}|filh[ao]s?|pais?|mae"
+    r"|irma(?:o|os|s)?|espos[ao]|marido|conjuge|soci[ao]s?|heranca|doacao|exterior|brasil)"
 )
 _DO_CASO = re.compile(
-    rf"\b(?:{_VENDEU}(?: {_NO_MEIO})*? {_BEM}|{_BEM} (?:que {_VENDEU}|(?:fo(?:i|ram) )?{_VENDIDO}))"
-    rf"(?: {_NO_MEIO})*? (?:em|de|ate|desde|[dn]o ano(?: de)?) (?:\d\d?/){{0,2}}(?P<ano>{_AAAA})"
+    rf"\b(?:{_VENDEU} (?:{_ARTIGO} ){{0,3}}{_BEM}|{_COISA} que {_VENDEU}"
+    rf"|{_BEM} (?:fo(?:i|ram) )?{_VENDIDO})(?: {_COMPLEMENTO}){{0,4}}"
+    r" (?:em|ate|desde|(?:antes|depois) de|[dn]o (?:ano|mes|dia)(?: de)?)"
+    rf" (?:\d\d?o? de )?(?:{_NOME_DO_MES}(?: de |[ /]))?(?:\d\d?[/.-]){{0,2}}(?P<ano>{_AAAA})"
 )
 
 

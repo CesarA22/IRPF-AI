@@ -89,6 +89,10 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Lucros apurados até 2025 e pagos em 2026 são tributados?", (2025, 2026)),
         ("O prazo vence em 30/04/2026?", (2026,)),
         ("Vence em 30.04.2026?", (2026,)),
+        ("Vence em 04.2026?", (2026,)),
+        ("Vence em 04-2026?", (2026,)),
+        ("Vence no ano: 2026?", (2026,)),
+        ("Vence no ano (2026)?", (2026,)),
         ("O prazo pode ir de 2025 a 2026?", (2025, 2026)),  # o verbo, e não o imposto
         ("Posso declarar 2025 dependentes?", (2025,)),
         ("Entreguei em 2026 a declaração", (2026,)),
@@ -127,6 +131,8 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Entrego até as 19h ou até 19h30, no dia 30?", ()),
         ("Faltam vinte documentos, ou vinte e cinco por cento deles, até o fim do ano?", ()),
         ("O item 12 da seção 14, o art. 16-A da Lei 9250 ou a 12ª parcela?", ()),
+        ("As seções 10, 11 e 12, ou os códigos 01,11 ou 21, e o 100º item?", ()),
+        ("Os 12 primeiros, ou os 10 principais?", ()),
         (f"O que vale para <cpf:{'0a2025b2' * 8}>?", ()),  # o CPF já trocado
     ],
 )
@@ -182,6 +188,12 @@ def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]
                 " em 202",
                 " em 12025",
                 " em 2k25",
+                " em 2o2o",
+                " em 2 0 2 5",
+                " em 2.0.2.5",
+                " em 2,0,2,5",
+                " em 2-0-2-5",
+                " em 2/0/2/5",
                 " em 20 25",
                 " em 20-25",
                 " em 20.25",
@@ -253,6 +265,15 @@ def test_ano_dito_de_um_jeito_que_nao_se_le_fica_marcado(
 ) -> None:
     pedido = ler(pergunta)
     assert (pedido.anos, pedido.soltos, pedido.duvida) == (anos, (), True)
+
+
+@pytest.mark.parametrize(
+    "quando", ["24/2025", "32/12/2025", "24.2025", "24-2025", "seções 10 e 24/2025", "24, 2025"]
+)
+def test_o_numero_que_sobra_ao_lado_do_ano_tambem_e_duvida(quando: str) -> None:
+    """Só o dia e o mês fazem parte da data: "24/2025" pode ser 2024 e 2025."""
+    pedido = ler(f"O que vale em {quando}?")
+    assert (pedido.anos, pedido.soltos, pedido.duvida) == ((), (2025,), True)
 
 
 ROTULOS = ("nos exercícios", "nos exercícios de", "no exercício fiscal de", "na DIRPF",
