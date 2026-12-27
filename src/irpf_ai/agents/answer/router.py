@@ -29,7 +29,6 @@ _FORA = re.compile(
 _DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
 _PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|ausent\w*)\b")
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
-_ANO = re.compile(r"\b(20\d\d)\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 # O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
 # até o roteador LLM, em vez de responder com os maiores).
@@ -85,6 +84,13 @@ def cita_contribuinte(pergunta: str) -> bool:
     return _DOSSIE.search(pergunta) is not None or "<cpf:" in pergunta
 
 
+def dossies_citados(texto: str) -> list[str]:
+    """Os dossiês do texto, na ordem, com o número no formato do id ("ct 1" é CT-001)."""
+    return [
+        f"{'SINT-' if m.group(1) else ''}CT-{int(m.group(2)):03d}" for m in _DOSSIE.finditer(texto)
+    ]
+
+
 def rotear(pergunta: str) -> Decisao | None:
     """Decide por regras ou devolve None (aí o roteador LLM decide)."""
     texto = normalizar(pergunta)
@@ -93,15 +99,12 @@ def rotear(pergunta: str) -> Decisao | None:
     if _FORA.search(texto):
         return Decisao(regra="fora_de_escopo", fora_de_escopo=True)
 
-    if (dossie := _DOSSIE.search(pergunta)) and _PENDENCIA.search(texto):
-        prefixo = "SINT-" if dossie.group(1) else ""
-        codigo = f"{prefixo}CT-{int(dossie.group(2)):03d}"
-        return Decisao("itens_sem_documento", "itens_sem_documento", {"dossie": codigo})
+    if (dossies := dossies_citados(pergunta)) and _PENDENCIA.search(texto):
+        return Decisao("itens_sem_documento", "itens_sem_documento", {"dossie": dossies[0]})
 
     if verificacao := _VERIFICACAO.search(texto):
+        # O ano-calendário vem depois, de `ano.py`: a pergunta pode dizer o exercício, ou nada.
         params: dict[str, object] = {"codigo": f"V{int(verificacao.group(1)):02d}"}
-        if ano := _ANO.search(texto):
-            params["ano"] = int(ano.group(1))
         return Decisao("base_da_verificacao", "base_da_verificacao", params)
 
     if _MENOS_COMPLEXO.search(texto):

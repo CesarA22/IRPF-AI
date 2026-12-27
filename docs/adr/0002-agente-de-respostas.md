@@ -86,7 +86,7 @@ A implementação é um gerador assíncrono (`async def answer(...)` com `yield`
 
 `citations` → `verification` → `facts` → `status` (`gerando`) → `token` → `done`
 
-Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
+Nos outros casos (rota vetorial, explicação guardada, desligada, em pausa ou sem tempo, resposta que abre com o aviso do ano, e abstenção) não há `facts`, porque o `done` sai em seguida. Depois de um `facts`, a interface pode contar com isto:
 
 - As últimas afirmações do `done` são as do `facts`, iguais em tudo. As da explicação, no máximo 4 (`MAX_AFIRMACOES`), ficam acima.
 - As tabelas e as citações são as mesmas, então a numeração das fontes não muda.
@@ -126,7 +126,7 @@ A ordem importa: a mesma pergunta de seguimento ("e quais deles têm imóvel?") 
 
 A pergunta autônoma é a única usada daí em diante: nas rotas, no gerador, no juiz e na chave da explicação guardada.
 
-**Hoje (respostas-0.11)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
+**Hoje (respostas-0.13)** só existem as regras. Não há reescrita, roteador LLM nem Text2Cypher: a pergunta que nenhuma regra decide vai para a rota vetorial (seção 5a), e a que continua a conversa ("e para dependentes?") é lida sozinha e acaba em abstenção.
 
 As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions=True)` e timeout por rota. A falha de uma rota não derruba as outras; se nenhuma trouxer evidência, o agente se abstém com `sem_contexto`.
 
@@ -146,6 +146,24 @@ As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions
 **Pendências e apontamentos só saem de ferramentas.** As ferramentas marcadas como `gera_apontamento` (por exemplo, `itens_sem_documento`) filtram `status = 'aprovado'` em nós **e** relações do Grafo 1 dentro do Cypher, antes de agregar, como faz a consulta 1 da seção 7.1. Text2Cypher e rota vetorial informam, mas nunca fundamentam pendência.
 
 **Fatos e tabelas renderizados pelo código.** Cada ferramenta tem modelos de frase e de tabela preenchidos com o resultado da consulta. Esses fatos entram na resposta como afirmações já prontas, sem passar pelo LLM. O LLM escreve só a explicação em volta, que é verificada como qualquer prosa (seção 6).
+
+**O ano-calendário da resposta (#291).** Ano-calendário é o ano dos fatos. Exercício é o da entrega da declaração, sempre o seguinte. A conta é regra fixa em `ano.py`, nunca do modelo. Cada ferramenta diz como usa o ano: `base_da_verificacao` recebe-o e filtra por ele, `itens_sem_documento` usa o do dossiê que leu, e as outras não o usam.
+
+1. **De onde ele vem**, nesta ordem: o ano escrito na pergunta; o do dossiê citado nela; o do último dossiê de que a pessoa falou na conversa; a variável `ANO_CALENDARIO_PADRAO`. Sem nenhum, a resposta pede o ano. O dossiê que só a resposta citou não conta.
+2. **A leitura da pergunta é por lista positiva, e sobre o texto com a pontuação.** O ano conta logo depois do que diz de que ano se trata. "DIRPF 2026", "exercício fiscal de 2026" e "declaração do ano de 2026" são o exercício, ou seja, o ano-calendário 2025. Vale o rótulo mais próximo do ano. "2026, 2027", "2026 e 2027" e "2026-2027" são dois anos. Só a barra, no singular e com anos seguidos ("DIRPF 2026/2025"), junta o exercício e o ano-calendário dele. O ano de uma norma ("Lei nº 9.250/1995") é parte do nome dela.
+3. **O que o código não lê vira pedido, nunca a resposta de outro ano.** Todo ano escrito tem de ser lido, com ou sem dossiê na pergunta, ou a resposta pede que a pessoa o diga: "escreva “ano-calendário 2026” ou “DIRPF 2026”". "No próximo exercício", "no ano da venda" e "antes do exercício 2026" também viram pedido.
+   - **Todo número precisa de explicação.** Ou é um ano que se lê, ou é código, dinheiro, porcentagem, dia, hora, quantidade ou parte de uma norma. O que sobra é dúvida: "DIRPF 26", "CT-001/25", "nos exercícios 2026 e 27". O contrário, uma lista do que parece ano, deixaria passar em silêncio o jeito de escrever que ela não previu.
+   - **"Em 2026"**, sem dizer de que ano se trata, é lido se o resto da pergunta só tiver palavras de uma lista fechada: a de quem pergunta o que sustenta a verificação ou, com um dossiê, o que falta nele. Em "para quem vendeu a casa em 2026", pode ser a data do caso.
+   - **O ano escrito vence o do dossiê.** Se os dois não são o mesmo, a resposta não usa nenhum deles e diz a divergência: "o dossiê CT-001 é do ano-calendário 2026, e a pergunta é sobre o ano-calendário 2025".
+   - **Só a data do caso fica de fora**, e só com um dossiê na pergunta: quando um bem mudou de dono ("que vendeu a casa em 2025"), também por lista positiva. O verbo, o bem e a data vêm em seguida, e uma vírgula ou uma palavra desconhecida no meio desfaz a ligação. A renda não entra ("que recebeu lucros em 2025", "que recebeu da empresa em 2025"), porque o ano dela é o próprio ano-calendário. Se essa data não é do ano do dossiê, a frase do ano diz: "Considerei o ano-calendário 2026, o do dossiê CT-001, e não o da data que a pergunta cita."
+   - **Dois anos ou dois dossiês** na pergunta viram abstenção que mostra os dois. "CT-951" e "SINT-CT-951" são o mesmo dossiê se os dois nomes acharem o mesmo no grafo.
+   - **A verificação sem base** no ano pedido, ou no do dossiê, também: "a V15 vale a partir do ano-calendário 2026 e não se aplica a 2025".
+4. **Se ninguém disse o ano, a pergunta é sobre a regra em si.** Quando ela não tem base no ano da variável, a resposta usa o primeiro ano depois dele em que ela vale e tem base ou, se só houve antes, o último. A resposta começa dizendo isso: "A V15 vale a partir do ano-calendário 2026 e não se aplica a 2025. Considerei o ano-calendário 2026, o primeiro em que ela vale." Base proposta conta e aparece sinalizada, como em qualquer ano. Essa resposta não leva o resumo do modelo, que ficaria acima do aviso. Sem base em ano nenhum, abstenção.
+5. **A resposta sempre diz o ano.** É um fato escrito pelo código ("Considerei o ano-calendário 2025 (exercício 2026)."), com a citação de onde cada ano saiu. Ele é o último, a não ser no caso do item 4. Na abstenção, a mesma frase vem depois do motivo. Ela diz o exercício só quando a pergunta fala nele.
+6. **O modelo não lê esse fato.** O ano da resposta é dito só pelo código, uma vez. O ano que vem de outro fato só sai na prosa com as palavras que o ligam nele (seção 6).
+7. **A consulta da ferramenta continua a primeira da resposta**, que é a que a telemetria e os evals leem. Depois dela vêm a do outro ano (item 4) e a leitura do ano do dossiê.
+
+A rota vetorial ainda usa 2025 fixo. Ela passa a seguir a mesma ordem na segunda parte da #291.
 
 **(b) Text2Cypher seguro, para a cauda longa.** Nenhuma camada sozinha basta. O modo `READ` da sessão é mantido, mas o driver o trata como roteamento e não como garantia de recusa de escrita, então a segurança vem das camadas abaixo:
 
@@ -320,7 +338,9 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 - **O marcador é tipado pelo fato** (decisão do Maestro na revisão do Coruja, #197):
   - grandeza ou unidade colada ao marcador (mil, milhão, bilhão, R$, %, reais, sinal) reprova, porque quem formata o valor é só o código;
   - ano só logo depois de uma pista temporal, numa lista POSITIVA e fechada: em, no, ano, ano-calendário, exercício, até, desde e entre. "De" e "do" só contam logo depois de um substantivo de tempo (ano, exercício, mês, período, competência ou nome de mês), e o "de" também em "a partir de", porque em "o total de 2025" o ano se lê como quantidade (#206). Só espaço separa a pista do ano: com travessão, dois-pontos ou vírgula no meio ("um limite por mês — de 2025"), o ano pode ser lido como o limite, e a frase reprova;
-  - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário".
+  - quantidade nunca vem depois de "ano", "exercício" ou "ano-calendário";
+  - exercício não é ano-calendário (#291): a frase só diz "exercício 2026" se o fato também disser. Numa frase com ano, as palavras "ano", "calendário" e "exercício" só aparecem coladas ao número delas ou como o fato as diz ("no ano"), para "o exercício é o ano 2025" e "o ano da entrega da DIRPF é o dos lucros apurados até 2025" não passarem.
+  - o ano sai com as palavras que ele tem no fato (#291): a direção (até, desde, em) e as palavras até o nome de que ele fala são as mesmas, na mesma oração. Vírgula, ponto e vírgula, travessão, parêntese e conjunção desfazem a ligação. "Lucros apurados até 2025" não vira "a DIRPF entregue em 2025", "a V14 vale até 2025" nem "os impostos, apurados até 2025". O fato que não diz, na mesma oração, do que é o ano só o empresta à frase que o repete palavra por palavra. Depois do ano, só palavras dos fatos apontados e de uma lista fechada: ", quando a DIRPF é entregue" reprova. O ano relativo ("no ano seguinte") seria uma conta do modelo e só sai se o fato o disser;
 - **A grandeza continua conferida em código**, para o valor não trocar de sentido dentro do fato ("6 itens em 5 dossiês" nunca vira "5 itens"):
   - quando há palavra de grandeza dos dois lados, ela tem de ser a mesma, com singular e plural valendo igual;
   - vale também uma palavra de conteúdo logo antes do número ("Seção 1"), nunca preposição nem verbo;
@@ -357,7 +377,7 @@ Rotas que não trouxeram evidência não entram em nenhum `f(c)`; resposta sem a
 
 ### 7. Cache e memória
 
-- **Cache da explicação (Redis, #277):** a ferramenta consulta o grafo em toda pergunta, e só a prosa do modelo, já verificada, é reaproveitada. A chave é o hash do que a produziu: a pergunta autônoma (só a caixa, os espaços a mais e a pontuação no fim não contam), os fatos inteiros (texto, citações, confiança e sinalizações), o modelo, o limiar, as versões do agente e dos prompts e o commit do build. Se um fato muda, a chave é outra, e o modelo escreve de novo. Se ele volta ao que era, a prosa também volta.
+- **Cache da explicação (Redis, #277):** a ferramenta consulta o grafo em toda pergunta, e só a prosa do modelo, já verificada, é reaproveitada. A chave é o hash do que a produziu: a pergunta autônoma (só a caixa, os espaços a mais e a pontuação no fim não contam), os fatos que o modelo lê, inteiros (texto, citações, confiança e sinalizações), o modelo, o limiar, as versões do agente e dos prompts e o commit do build. Se um fato muda, a chave é outra, e o modelo escreve de novo. Se ele volta ao que era, a prosa também volta.
     - **Nenhuma escrita precisa avisar o cache:** nem a decisão do escritório no Grafo 1, nem a correção de uma classificação no Grafo 2, nem a carga. A escrita num dossiê não toca a prosa de outro. Um teste de integração tem uma linha por ferramenta, com uma escrita que muda a resposta dela, e a ferramenta nova fora da tabela falha no CI.
     - **O que é guardado:** as frases que passaram, a trilha delas e os componentes do score, por 7 dias (`AGENT_CACHE_TTL_S`). A decisão de não explicar (frase reprovada, JSON cortado, modelo que se absteve) também. O que faltou por causa passageira (provedor fora do ar, pouco tempo), não: a próxima pergunta tenta de novo. Abstenção não guarda nada.
     - **Acerto:** o bloco `cache` do resultado completo traz `hit = true` e o `request_id` de quem gerou a prosa ou decidiu omiti-la. Reaproveitar a decisão de não explicar também conta como acerto. O perfil público não leva esse bloco. Os fatos, as citações e as consultas são os desta requisição, e o custo é zero. Com o disjuntor aberto, a prosa guardada ainda serve.

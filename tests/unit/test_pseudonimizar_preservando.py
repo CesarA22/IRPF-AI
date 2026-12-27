@@ -309,10 +309,10 @@ def _perguntas_do_golden() -> list[str]:
 
 def test_entrada_do_agente_byte_a_byte_igual_no_golden_e_nas_fixtures() -> None:
     """Decisão do Maestro na #254 (pedida pela #265): sempre que a passada flexível não acha
-    nada, a entrada do agente é exatamente a de antes. Nas 50 perguntas do golden ela não acha
+    nada, a entrada do agente é exatamente a de antes. Nas 51 perguntas do golden ela não acha
     nada; nas 174 fixtures do retrato e nas respostas do roteiro, só muda onde troca um CPF."""
     perguntas = _perguntas_do_golden()
-    assert len(perguntas) == 50
+    assert len(perguntas) == 51
     for pergunta in perguntas:
         assert pseudonimizar_normalizando(pergunta, CHAVE) == pseudonimizar_texto(pergunta, CHAVE)
     mudaram = 0

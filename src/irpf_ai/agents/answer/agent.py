@@ -25,6 +25,7 @@ from typing import Any, get_args
 from neo4j.exceptions import Neo4jError
 from pydantic import BaseModel, JsonValue, SecretStr
 
+from irpf_ai.agents.answer import ano
 from irpf_ai.agents.answer import cache as cache_explicacao
 from irpf_ai.agents.answer.cache import LEITURA_S, CacheExplicacao, ExplicacaoGuardada
 from irpf_ai.agents.answer.context import (
@@ -94,7 +95,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve explicação escrita por código anterior.
-AGENT_VERSION = "respostas-0.12"
+AGENT_VERSION = "respostas-0.13"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -187,6 +188,7 @@ class AgenteRespostas:
         cache = CacheInfo()
         nova: tuple[str, ExplicacaoGuardada] | None = None  # a explicação a guardar, com a chave
         adiantado = False  # os fatos já saíram, antes da explicação
+        nota_do_ano: str | None = None  # o ano-calendário usado, que a abstenção também diz
 
         def marcar(etapa: str, desde: float) -> float:
             agora = self._relogio()
@@ -230,7 +232,7 @@ class AgenteRespostas:
                 busca = await self._buscar(request, consultas, usos)
                 resultado = busca.resultado
             else:
-                resultado = await self._rodar(decisao, consultas, request.deadline)
+                resultado, nota_do_ano = await self._rodar(decisao, consultas, request)
             t = marcar(rota[0], t)
             if resultado.vazio:
                 if busca is not None:
@@ -289,10 +291,14 @@ class AgenteRespostas:
 
             # Explicação gerada (opcional): só depois que os fatos passaram na verificação. As
             # frases aprovadas pelas camadas 1 e 2 entram antes dos fatos; as reprovadas saem.
-            # Na rota vetorial não há: a citação literal já é o texto da fonte.
+            # Na rota vetorial não há: a citação literal já é o texto da fonte. Também não há quando
+            # a resposta precisa abrir com um aviso.
             prompt_versions = {} if busca is None else dict(vetorial.PROMPT_VERSIONS)
-            if busca is None and self._usar_llm():
-                chave = self._chave(request.question, claims)
+            if busca is None and not resultado.abre_com_aviso and self._usar_llm():
+                explicaveis = [
+                    c for c, f in zip(claims, resultado.fatos, strict=True) if f.explicavel
+                ]
+                chave = self._chave(request.question, explicaveis)
                 guardada = await self._ler_explicacao(chave, request.deadline)
                 t = marcar("cache", t)
                 if guardada is not None:
@@ -315,7 +321,7 @@ class AgenteRespostas:
                         # O bilhete é pedido DEPOIS do yield: se o disjuntor abriu enquanto esta
                         # resposta estava suspensa, ela não chama o LLM.
                         bilhete = self._disjuntor.permitir()
-                    explicacao = await self._explicar(request, claims, bilhete)
+                    explicacao = await self._explicar(request, explicaveis, bilhete)
                     if bilhete is not None:
                         marcar("explicacao", t)
                         latencia["camada_1_explicacao"] = round(explicacao.camada_1_ms, 2)
@@ -363,7 +369,9 @@ class AgenteRespostas:
             )
         except _Abstencao as abstencao:
             latencia["total"] = round((self._relogio() - inicio) * 1000, 1)
-            result = self._abstencao(abstencao, consultas.itens, rota, latencia, versao_carga, usos)
+            result = self._abstencao(
+                abstencao, consultas.itens, rota, latencia, versao_carga, usos, nota_do_ano
+            )
 
         # Agendada ANTES de emitir: quem consome fecha o gerador ao receber o `done` (#43).
         if nova is not None and self._cache is not None:
@@ -389,18 +397,24 @@ class AgenteRespostas:
         return request.deadline - self._relogio() - _MARGEM_EMISSAO_S
 
     async def _rodar(
-        self, decisao: Decisao, consultas: Consultas, deadline: float
-    ) -> ResultadoFerramenta:
+        self, decisao: Decisao, consultas: Consultas, request: AnswerRequest
+    ) -> tuple[ResultadoFerramenta, str | None]:
+        """O resultado e a frase que diz o ano-calendário, se a ferramenta usa um."""
         assert decisao.ferramenta is not None  # noqa: S101 - garantido pelo chamador
-        restante = deadline - self._relogio()
+        restante = request.deadline - self._relogio()
         if restante <= 0:
             raise _Abstencao("prazo_esgotado")
         consultas.timeout_s = min(consultas.timeout_s, restante)
         try:
             async with asyncio.timeout(restante):
-                return await self._ferramentas[decisao.ferramenta].rodar(consultas, decisao.params)
+                return await ano.rodar(
+                    self._ferramentas[decisao.ferramenta], consultas, decisao.params, request,
+                    padrao=self._settings.ano_calendario_padrao,
+                )  # fmt: skip
         except ParametroInvalidoError as exc:
             raise _Abstencao("sem_contexto", str(exc)) from exc
+        except ano.AnoIndefinidoError as exc:
+            raise _Abstencao("nao_sustentada", str(exc)) from exc
         except TimeoutError as exc:
             raise _Abstencao("prazo_esgotado") from exc
 
@@ -619,10 +633,13 @@ class AgenteRespostas:
         latencia: dict[str, float],
         versao_carga: str | None,
         usos: Sequence[Usage],
+        nota: str | None = None,
     ) -> AnswerResult:
         texto = MENSAGENS[abstencao.motivo]
         if abstencao.detalhe:
             texto = f"{texto} Motivo: {abstencao.detalhe}."
+        if nota is not None:
+            texto = f"{texto} {nota}"
         # Sem markdown: a tela mostra a abstenção como texto corrido.
         texto = "\n\n".join([texto, *(f"{_NAO_APROVADO}: {c.texto}" for c in abstencao.propostas)])
         if _tem_cpf(texto, abstencao.passos, abstencao.propostas, abstencao.citacoes):
