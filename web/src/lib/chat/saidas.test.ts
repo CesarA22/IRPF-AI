@@ -1,7 +1,7 @@
 import { QueryCache, QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { conversaDeExemplo, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
+import { conversaDeExemplo, conversasDeExemplo, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
@@ -555,6 +555,112 @@ describe("Saidas", () => {
     });
   });
 
+  describe("o nome que a API confirma com um pedido no ar", () => {
+    const NOVO = { titulo: "Nome novo", titulo_origem: "manual" } as const;
+    const COMO_ERA = conversasDeExemplo(AGORA).find(({ id }) => id === ID_DEMO)!;
+    const pagina = (...itens: object[]) => ({ pages: [{ itens, proximo_cursor: null }], pageParams: [null] });
+    const renomeada = { ...COMO_ERA, ...NOVO };
+
+    /** A API respondeu com o nome de antes, e a resposta só chega depois de `soltar`. */
+    function responderDepois(metodo: "patch" | "delete", resposta: () => Response) {
+      const solto = Promise.withResolvers<void>();
+      servidor.use(http[metodo]("*/v1/conversas/:id", () => solto.promise.then(resposta)));
+      return solto.resolve;
+    }
+    const arquivadaComOutroNome = () => HttpResponse.json({ ...COMO_ERA, arquivada: true });
+
+    it("vale no aviso e na lista para onde ela vai, mesmo que ela já não esteja em nenhuma", async () => {
+      const soltar = responderDepois("patch", arquivadaComOutroNome);
+      const { saidas, queryClient } = novas();
+      queryClient.setQueryData(chaves.lista(true), pagina());
+      const desfecho = saidas.arquivar(DEMO, "arquivar");
+      saidas.renomear(renomeada);
+      soltar();
+      expect(await desfecho).toBe("feita");
+      expect(avisoDa(saidas, ID_DEMO)?.titulo).toBe(NOVO.titulo);
+      expect(queryClient.getQueryData(chaves.lista(true))).toMatchObject(
+        pagina({ ...renomeada, arquivada: true }),
+      );
+    });
+
+    it("com a volta no ar, é com ele que ela volta", async () => {
+      const { saidas, queryClient } = novas();
+      await saidas.arquivar(DEMO, "arquivar");
+      const soltar = responderDepois("patch", () => HttpResponse.json(COMO_ERA));
+      queryClient.setQueryData(chaves.lista(false), pagina());
+      const desfecho = saidas.desfazer(ID_DEMO);
+      saidas.renomear(renomeada);
+      expect(avisoDa(saidas, ID_DEMO)).toMatchObject({ titulo: NOVO.titulo, fase: "desfazendo" });
+      soltar();
+      expect(await desfecho).toBe("voltou");
+      expect(queryClient.getQueryData(chaves.lista(false))).toMatchObject(pagina(renomeada));
+    });
+
+    it.each([
+      ["a exclusão confirmada", "delete", () => erro(404), "excluir", "feita"],
+      ["o arquivamento sem confirmação", "patch", () => erro(502), "arquivar", "naoSaiu"],
+    ] as const)("vale no aviso: %s", async (_, metodo, resposta, saida, fase) => {
+      const soltar = responderDepois(metodo, resposta);
+      const { saidas } = novas();
+      const desfecho = saida === "excluir" ? saidas.excluir(DEMO) : saidas.arquivar(DEMO, saida);
+      saidas.renomear(renomeada);
+      soltar();
+      expect(await desfecho).toBe(fase);
+      expect(avisoDa(saidas, ID_DEMO)).toMatchObject({ titulo: NOVO.titulo, saida, fase });
+    });
+
+    it("não se perde quando outro pedido entra na fila", async () => {
+      const soltar = responderDepois("patch", arquivadaComOutroNome);
+      const { saidas, queryClient } = novas();
+      queryClient.setQueryData(chaves.lista(true), pagina());
+      const arquivamento = saidas.arquivar(DEMO, "arquivar");
+      saidas.renomear(renomeada);
+      const exclusao = saidas.excluir({ ...DEMO, titulo: NOVO.titulo });
+      soltar();
+      expect(await arquivamento).toBe("feita");
+      expect(queryClient.getQueryData(chaves.lista(true))).toMatchObject(
+        pagina({ ...renomeada, arquivada: true }),
+      );
+      await exclusao;
+    });
+
+    it("o título que chegou às listas de outro jeito também vale no aviso", async () => {
+      const soltar = responderDepois("patch", arquivadaComOutroNome);
+      const { saidas, queryClient } = novas();
+      const desfecho = saidas.arquivar(DEMO, "arquivar");
+      queryClient.setQueryData(chaves.lista(false), pagina({ ...COMO_ERA, titulo: "Título do modelo" }));
+      soltar();
+      await desfecho;
+      expect(avisoDa(saidas, ID_DEMO)?.titulo).toBe("Título do modelo");
+    });
+
+    it("um nome de antes do pedido não vale sobre o que a pessoa viu ao pedir", async () => {
+      const { saidas } = novas();
+      saidas.renomear({ ...renomeada, titulo: "Nome antigo" });
+      await saidas.arquivar(DEMO, "arquivar");
+      expect(avisoDa(saidas, ID_DEMO)?.titulo).toBe(DEMO.titulo);
+    });
+
+    it("com ela já fora da lista, o aviso passa a dizê-lo, e o desfazer que espera a vez continua valendo", async () => {
+      const { saidas } = novas();
+      await saidas.arquivar(DEMO, "arquivar");
+      await saidas.arquivar(OUTRA, "arquivar");
+      const daOutra = avisoDa(saidas, ID_ERRO);
+      const soltar = responderDepois("delete", () => erro(502));
+      const exclusao = saidas.excluir(DEMO);
+      const volta = saidas.desfazer(ID_DEMO);
+      const mudou = vi.fn();
+      saidas.assinar(mudou);
+      saidas.renomear(renomeada);
+      expect(mudou).toHaveBeenCalledOnce();
+      expect(avisoDa(saidas, ID_DEMO)).toMatchObject({ titulo: NOVO.titulo, saida: "arquivar" });
+      expect(avisoDa(saidas, ID_ERRO)).toBe(daOutra);
+      soltar();
+      expect(await exclusao).toBe("naoSaiu");
+      expect(await volta).toBe("voltou");
+    });
+  });
+
   it("a conversa que sai de novo troca o aviso dela onde está, e o das outras não muda", async () => {
     const { saidas, aoAcabar } = novas();
     await saidas.arquivar(DEMO, "arquivar");
@@ -581,7 +687,7 @@ describe("Saidas", () => {
     async (saida, para) => {
       const pedidos = anotarMudancas();
       const { saidas, aoAcabar, queryClient, pediuReleitura } = novas();
-      queryClient.setQueryData(chaves.conversa(ID_DEMO), {});
+      queryClient.setQueryData(chaves.conversa(ID_DEMO), conversaDeExemplo(ID_DEMO, AGORA));
       const antes = Date.now();
       expect(await saidas.arquivar(DEMO, saida)).toBe("feita");
       expect(saidas.avisos()).toMatchObject([

@@ -75,7 +75,8 @@ export function ProvedorDoChat({ children }: { children: ReactNode }) {
       const turno = conversador.daConversa(conversaId);
       if (turno !== null) conversador.descartar(turno.turnoId);
     });
-    return { conversador, chegada: novaChegada(), edicoes: new Edicoes(queryClient), saidas };
+    const edicoes = new Edicoes(queryClient, saidas.renomear);
+    return { conversador, chegada: novaChegada(), edicoes, saidas };
   });
   useEffect(
     () => () => {

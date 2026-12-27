@@ -58,7 +58,8 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
 
   function aoSair() {
     const { excluida, peloTeclado } = desfecho.current;
-    if (excluida) depoisDeSair("excluir", conversa, peloTeclado, anunciar);
+    const comONome = { ...conversa, titulo: saidas.nomeDe(conversa) };
+    if (excluida) depoisDeSair("excluir", comONome, peloTeclado, anunciar);
     else focarNaLista(conversa.id, { controle: "button" });
   }
 

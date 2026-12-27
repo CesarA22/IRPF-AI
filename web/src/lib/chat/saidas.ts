@@ -22,7 +22,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
 import type { Conversa, ConversaExcluida, ConversaResumo } from "@/lib/api/tipos";
-import { aplicarLugar, reler } from "./cache";
+import { aplicarLugar, conversaNaTela, reler } from "./cache";
 
 /** Sem resposta neste tempo, a tela diz que não sabe se deu certo. */
 const PRAZO_MS = 15_000;
@@ -43,7 +43,7 @@ export type DaLista = Pick<ConversaResumo, "id" | "titulo">;
 /** Uma conversa que saiu, enquanto há o que dizer dela. */
 export interface AvisoDeSaida {
   readonly conversaId: string;
-  /** O nome que ela tinha ao sair. */
+  /** O nome que ela tinha ao sair, ou o que a API confirmou depois. */
   readonly titulo: string;
   readonly saida: Saida;
   /** Até quando o desfazer é oferecido, no relógio deste navegador. */
@@ -61,6 +61,14 @@ export interface AvisoDeSaida {
  */
 type DesfechoDaSaida = "feita" | "naoSaiu" | "nada";
 type DesfechoDaVolta = "voltou" | "naoVoltou" | "tarde" | "nada";
+
+/** Um pedido que ainda não terminou. */
+interface EmCurso {
+  readonly pedido: Saida | "desfazer";
+  readonly desfecho: Promise<unknown>;
+  /** O nome que a API confirmou com ele no ar: a resposta pode trazer o de antes. */
+  nome?: Pick<ConversaResumo, "titulo" | "titulo_origem">;
+}
 
 /** Uma conversa excluída nesta aba. */
 interface Excluida {
@@ -96,7 +104,7 @@ export class Saidas {
   private ids: ReadonlySet<string> = new Set();
   private naTela: readonly AvisoDeSaida[] = [];
   /** O último pedido de cada conversa que ainda não terminou. */
-  private readonly emCurso = new Map<string, { pedido: Saida | "desfazer"; desfecho: Promise<unknown> }>();
+  private readonly emCurso = new Map<string, EmCurso>();
   private readonly ouvintes = new Set<() => void>();
 
   /** `aoAcabar`: esta conversa foi excluída e não volta mais. Chamado uma vez para cada uma. */
@@ -133,13 +141,25 @@ export class Saidas {
     const aviso = this.avisoDa(conversaId);
     if (!aviso || aviso.fase === "naoSaiu" || aviso.fase === "desfazendo") return "nada";
     if (aviso.fase === "tarde" || this.porId.get(conversaId)?.estado === "acabou") {
-      this.dizer(conversaId, "tarde");
+      this.dizer(conversaId, { fase: "tarde" });
       this.avisar();
       return "tarde";
     }
-    this.dizer(conversaId, "desfazendo");
-    const desfazendo = this.avisoDa(conversaId)!;
-    return this.naVez(conversaId, "desfazer", () => this.pedirVolta(desfazendo));
+    this.dizer(conversaId, { fase: "desfazendo" });
+    return this.naVez(conversaId, "desfazer", () => this.pedirVolta(conversaId));
+  }
+
+  /** A API confirmou outro nome para esta conversa. */
+  readonly renomear = ({ id, titulo, titulo_origem }: ConversaResumo): void => {
+    const noAr = this.emCurso.get(id);
+    if (noAr) noAr.nome = { titulo, titulo_origem };
+    this.dizer(id, { titulo });
+    this.avisar();
+  };
+
+  /** O nome que a tela mostra agora: ele pode ter mudado desde o pedido. */
+  nomeDe({ id, titulo }: DaLista): string {
+    return (conversaNaTela(this.queryClient, id) ?? this.avisoDa(id))?.titulo ?? titulo;
   }
 
   /** O aviso dela sai da tela, e não dá mais para desfazer. Com um pedido no ar, ele espera a resposta. */
@@ -172,7 +192,7 @@ export class Saidas {
     const antes = this.emCurso.get(conversaId);
     if (antes?.pedido === pedido) return "nada";
     const desfecho = antes ? antes.desfecho.then(pedir) : pedir();
-    const este = { pedido, desfecho };
+    const este: EmCurso = { pedido, desfecho, nome: antes?.nome };
     this.emCurso.set(conversaId, este);
     this.avisar();
     try {
@@ -210,16 +230,18 @@ export class Saidas {
     const resposta = await this.guardar(conversa.id, saida === "arquivar");
     if (resposta === "nada") return resposta;
     const fase = typeof resposta === "string" ? "naoSaiu" : "feita";
-    if (typeof resposta !== "string") aplicarLugar(this.queryClient, resposta);
-    reler(this.queryClient, conversa.id);
+    // Antes de ela mudar de lista: depois, pode não estar em nenhuma das carregadas.
     this.porAviso(conversa, saida, fase, DESFAZER_MS);
+    if (typeof resposta === "string") reler(this.queryClient, conversa.id);
+    else this.mudarDeLista(resposta);
     return fase;
   }
 
-  private async pedirVolta(desfazendo: AvisoDeSaida): Promise<DesfechoDaVolta> {
+  private async pedirVolta(conversaId: string): Promise<DesfechoDaVolta> {
+    const aviso = this.avisoDa(conversaId);
     // Enquanto este esperava a vez, a conversa saiu de novo: o aviso já é o da nova saída.
-    if (!this.naTela.includes(desfazendo)) return "nada";
-    const { conversaId, saida } = desfazendo;
+    if (aviso?.fase !== "desfazendo") return "nada";
+    const { saida } = aviso;
     const resposta = await (saida === "excluir"
       ? this.restaurar(conversaId)
       : this.guardar(conversaId, saida === "desarquivar"));
@@ -230,7 +252,7 @@ export class Saidas {
     }
     if (saida === "excluir") this.naoVoltou(conversaId, resposta);
     else reler(this.queryClient, conversaId);
-    this.dizer(conversaId, resposta);
+    this.dizer(conversaId, { fase: resposta });
     return resposta;
   }
 
@@ -306,7 +328,7 @@ export class Saidas {
     if (conversa) this.devolver(conversa);
     else {
       this.acabar(conversaId, excluida);
-      this.dizer(conversaId, "tarde");
+      this.dizer(conversaId, { fase: "tarde" });
     }
     this.avisar();
   }
@@ -317,13 +339,17 @@ export class Saidas {
     this.aoAcabar(conversaId);
   }
 
-  /** Ela volta ao lugar dela, e o que foi lido antes é relido. */
   private devolver(conversa: ConversaResumo): void {
     clearTimeout(this.porId.get(conversa.id)?.prazo);
     if (this.porId.delete(conversa.id)) this.ids = new Set(this.porId.keys());
-    aplicarLugar(this.queryClient, conversa);
-    reler(this.queryClient, conversa.id);
+    this.mudarDeLista(conversa);
     this.tirarAviso(conversa.id);
+  }
+
+  /** Ela vai para o lugar dela, e o que foi lido antes é relido. */
+  private mudarDeLista(conversa: ConversaResumo): void {
+    aplicarLugar(this.queryClient, { ...conversa, ...this.emCurso.get(conversa.id)?.nome });
+    reler(this.queryClient, conversa.id);
   }
 
   private avisoDa(conversaId: string): AvisoDeSaida | undefined {
@@ -331,7 +357,10 @@ export class Saidas {
   }
 
   /** O aviso da conversa que saiu entra na frente. O que ela já tinha é trocado onde está. */
-  private porAviso({ id, titulo }: DaLista, saida: Saida, fase: AvisoDeSaida["fase"], porMs: number): void {
+  private porAviso(conversa: DaLista, saida: Saida, fase: AvisoDeSaida["fase"], porMs: number): void {
+    const { id } = conversa;
+    // O nome de agora: ele pode ter mudado com o pedido no ar.
+    const { titulo } = conversaNaTela(this.queryClient, id) ?? this.emCurso.get(id)?.nome ?? conversa;
     const novo: AvisoDeSaida = { conversaId: id, titulo, saida, ate: Date.now() + porMs, fase };
     this.naTela = this.avisoDa(id)
       ? this.naTela.map((aviso) => (aviso.conversaId === id ? novo : aviso))
@@ -342,9 +371,11 @@ export class Saidas {
     this.naTela = this.naTela.filter((aviso) => aviso.conversaId !== conversaId);
   }
 
-  /** O que o aviso dela diz, se ainda está na tela. */
-  private dizer(conversaId: string, fase: AvisoDeSaida["fase"]): void {
-    this.naTela = this.naTela.map((aviso) => (aviso.conversaId === conversaId ? { ...aviso, fase } : aviso));
+  /** O que muda no aviso dela, se ainda está na tela. */
+  private dizer(conversaId: string, mudanca: Partial<Pick<AvisoDeSaida, "fase" | "titulo">>): void {
+    this.naTela = this.naTela.map((aviso) =>
+      aviso.conversaId === conversaId ? { ...aviso, ...mudanca } : aviso,
+    );
   }
 
   private avisar(): void {
