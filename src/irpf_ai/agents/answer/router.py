@@ -25,7 +25,14 @@ class Decisao:
 # declaração?" e "como calculo o ganho de capital?" são dúvidas de regra: seguem para a busca, que cita
 # o texto da fonte ou se abstém (#324). O pedido que escapar daqui também acaba nela.
 _ORDEM = r"(?:calculem?|facam? o calculo|preencham?|transmitam?|entreguem? a declaracao)"
-_ABRE = r"^(?:(?:ola|oi|bom dia|boa tarde|boa noite|por favor|agora) )*"
+_ABRE = r"^(?:(?:ola|oi|bom dia|boa tarde|boa noite|tudo bem|por favor|agora) )*"
+_FAZER = r"(?:calcular|preencher|transmitir|entregar a declaracao)"
+# O que faz de "pode transmitir a declaração" um pedido, e não a dúvida "pode transmitir a declaração sem
+# certificado digital?": o que é de quem pede, "para mim", um dossiê, ou nada depois.
+_PESSOAL = (
+    r"(?: (?:o |a )?(?:meu|minha|nosso|nossa)\b| .*\b(?:(?:para|pra|por) (?:mim|a gente)|pra gente|ct \d+)\b"
+    r"|(?: o imposto| a declaracao)?$)"
+)
 _FORA = re.compile(
     r"\bquanto (?:vou|vai|devo|deve) pagar\b|\brestituicao de quanto\b"
     # "Qual o valor do imposto do CT-001?", e não "qual o valor do imposto sobre a doação?".
@@ -34,8 +41,10 @@ _FORA = re.compile(
     rf"|{_ABRE}(?:{_ORDEM}|calcula(?! se\b)|preenche|transmite|entrega a declaracao)\b"
     rf"|\b(?:e|me|favor|(?:quero|queria|preciso|gostaria) que(?: voce| vc)?) {_ORDEM}\b"
     # "Você pode calcular?", e não "o procurador pode transmitir a declaração?".
-    rf"|(?:\b(?:voce|vc) (?:pode|poderia|consegue|sabe)(?: me)?|{_ABRE}(?:poderia|consegue|pode me))"
-    r" (?:calcular|preencher|transmitir|entregar a declaracao)\b"
+    rf"|\b(?:voces?|vcs?) (?:podem?|poderiam?|conseguem?|sabem?)(?: me)? {_FAZER}\b"
+    rf"|{_ABRE}(?:podem?|poderiam?|conseguem?|da para|tem como)(?: me {_FAZER}\b| {_FAZER}{_PESSOAL}"
+    r"| fazer o calculo d[oa] (?:(?:meu|minha|nosso|nossa)\b|imposto$))"
+    rf"|{_ABRE}(?:(?:quero|queria|preciso|gostaria de) )?calcular (?:o )?(?:meu|nosso) imposto\b"
 )
 # "CT-001", "ct 1" ou "SINT-CT-001" (sintéticos de development); a ferramenta tenta o id
 # exato e, se não existir, o "SINT-" correspondente.
