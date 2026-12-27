@@ -1,10 +1,18 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { notifyManager, useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Conversador } from "./conversador";
 import { Edicoes, type Edicao } from "./edicoes";
-import { Saidas, type AvisoDeSaida } from "./saidas";
+import { Saidas, type AvisoDeSaida, type DaLista } from "./saidas";
 import type { Turno } from "./turno";
 
 /**
@@ -157,6 +165,24 @@ const NENHUM_AVISO: readonly AvisoDeSaida[] = [];
 export function useAvisosDeSaida(): readonly AvisoDeSaida[] {
   const saidas = useSaidas();
   return useSyncExternalStore(saidas.assinar, saidas.avisos, () => NENHUM_AVISO);
+}
+
+/**
+ * O nome que a tela mostra desta conversa, sempre o de agora. O título automático pode chegar depois de ela
+ * sair da lista, e a releitura pode trazer o que a pessoa deu em outra aba.
+ */
+export function useNomeDe(conversa: DaLista): string {
+  const saidas = useSaidas();
+  const cache = useQueryClient().getQueryCache();
+  const assinar = useCallback(
+    (avisar: () => void) => cache.subscribe(notifyManager.batchCalls(avisar)),
+    [cache],
+  );
+  return useSyncExternalStore(
+    assinar,
+    () => saidas.nomeDe(conversa),
+    () => conversa.titulo,
+  );
 }
 
 /** Enviar, parar, tentar de novo e descartar. */

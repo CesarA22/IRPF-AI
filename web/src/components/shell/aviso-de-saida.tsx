@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } f
 import { Botao } from "@/components/ui/botao";
 import { tituloLegivel } from "@/lib/chat/cpf";
 import type { AvisoDeSaida as DaSaida } from "@/lib/chat/saidas";
-import { useAvisosDeSaida, useOcupada, useSaidas } from "@/lib/chat/provedor";
+import { useAvisosDeSaida, useNomeDe, useOcupada, useSaidas } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
 import { dePonteiro } from "@/lib/ponteiro";
 import { guardarOLugar, TOQUE_DUPLO_MS } from "@/lib/toque-duplo";
@@ -170,6 +170,7 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
   const { conversaId, titulo, saida, ate, fase } = aviso;
   const saidas = useSaidas();
   const ocupada = useOcupada(conversaId);
+  const nome = useNomeDe({ id: conversaId, titulo });
   const arquivar = useArquivar();
   const anunciar = useAnunciar();
   const idDoTexto = useId();
@@ -250,7 +251,7 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
       {/* Sempre com a altura de duas linhas: o nome quebra em outro ponto quando o botão muda. */}
       <div className="flex min-h-8 items-center justify-between gap-2">
         <p id={idDoNome} className="line-clamp-2 min-w-0 text-xs wrap-anywhere text-fg-muted">
-          {tituloLegivel(titulo)}
+          {tituloLegivel(nome)}
         </p>
         <Botao
           tamanho="sm"

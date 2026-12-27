@@ -6,6 +6,7 @@ import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { TelaConversa } from "@/components/conversa/tela-conversa";
 import { definirCsrf } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
+import { aplicarTitulo } from "@/lib/chat/cache";
 import {
   anotarPedidos,
   aviso,
@@ -493,6 +494,37 @@ describe("a tela da conversa que se arquiva", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Tipos de ativo por contribuinte$/);
     await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(marca()).not.toBeInTheDocument());
+  });
+
+  describe("ganha outro nome com o aviso na tela", () => {
+    const NOVO = "Assunto da conversa";
+
+    /** `releitura`: a da conversa, que o arquivamento pede. */
+    async function arquivarAberta(releitura: () => Response | Promise<never>) {
+      const { queryClient } = renderizar(tela({ conversa }));
+      await screen.findByRole("article", { name: "Resposta do assistente" });
+      servidor.use(http.get("*/v1/conversas/:id", releitura));
+      await arquivar();
+      return queryClient;
+    }
+    async function oNovoNosDois() {
+      const noAviso = de(NOVO, "Conversa arquivada.");
+      await waitFor(() => expect(aviso()).toHaveAccessibleName(noAviso));
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(new RegExp(`^${NOVO}$`));
+    }
+
+    it("o do título automático, que chega depois: o aviso diz o mesmo que a tela", async () => {
+      const queryClient = await arquivarAberta(() => new Promise(() => {}));
+      expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa arquivada."));
+      act(() => aplicarTitulo(queryClient, ID_DEMO, NOVO, false));
+      await oNovoNosDois();
+    });
+
+    it("o que a pessoa deu em outra aba, e a releitura traz: também", async () => {
+      const deOutraAba = { ...conversaDeExemplo(ID_DEMO, AGORA), titulo: NOVO, arquivada: true };
+      await arquivarAberta(() => HttpResponse.json(deOutraAba));
+      await oNovoNosDois();
+    });
   });
 
   describe("renomeada com o pedido no ar, e a resposta dele traz o nome de antes", () => {
