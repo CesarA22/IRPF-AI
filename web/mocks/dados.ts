@@ -4,6 +4,7 @@
  * O formato segue o contrato das issues #59 e #60 (src/lib/api/tipos.ts).
  */
 import casosDoRetrato from "../src/test/retrato-publico.casos.json" with { type: "json" };
+import { PENDENTES_NO_WEB } from "../src/test/retrato-publico.ts";
 import type {
   Afirmacao,
   Citacao,
@@ -878,24 +879,27 @@ export function compartilhadoHostil(agora: Date): Compartilhado {
         criada_em: instante,
         citacoes: [],
       },
-      ...casosDoRetrato.casos.map((caso, n) => ({
-        papel: "assistant" as const,
-        conteudo: caso.markdown,
-        resumida: false,
-        criada_em: instante,
-        citacoes:
-          n === 0
-            ? [
-                { ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null },
-                {
-                  ref: `Documento:${a}${b}${c}${d} 2024`,
-                  label: "Documento",
-                  texto: `Informe de ${a}\u00a0\u00a0${b}\t${c}\u200b${d}`,
-                  status: null,
-                },
-              ]
-            : [],
-      })),
+      // O grupo pendente no web (#272) fica de fora: o e2e lê a mesma lista (`CASOS_NO_WEB`).
+      ...casosDoRetrato.casos
+        .filter((caso) => !PENDENTES_NO_WEB.has(caso.grupo))
+        .map((caso, n) => ({
+          papel: "assistant" as const,
+          conteudo: caso.markdown,
+          resumida: false,
+          criada_em: instante,
+          citacoes:
+            n === 0
+              ? [
+                  { ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null },
+                  {
+                    ref: `Documento:${a}${b}${c}${d} 2024`,
+                    label: "Documento",
+                    texto: `Informe de ${a}\u00a0\u00a0${b}\t${c}\u200b${d}`,
+                    status: null,
+                  },
+                ]
+              : [],
+        })),
     ],
   };
 }

@@ -115,7 +115,8 @@ EXEMPLOS = [
      "O [nome] pago no exterior, no país de origem dos rendimentos, pode ser compensado"),
     ("Quem é residente no Brasil para o imposto de renda?", "Residente",
      "Qual é o conceito de residente no Brasil para fins de tributação",
-     "Qual é o conceito de [nome] no [nome] para fins de tributação"),
+     # "residente" está no vocabulário das respostas (#272); "Brasil", com maiúscula, não.
+     "Qual é o conceito de residente no [nome] para fins de tributação"),
     ("Posso deduzir o que gastei com marca-passo?",
      f"DEDUÇÕES {TRACO} DESPESAS MÉDICAS > MARCAPASSO > Marcapasso é dedutível?", "Sim.",
      f"DEDUÇÕES {TRACO} [nome] > [nome] > [nome] é dedutível?"),

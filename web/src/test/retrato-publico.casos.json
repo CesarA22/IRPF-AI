@@ -1,5 +1,5 @@
 {
-  "descricao": "Casos da máscara de números do retrato público (o link somente leitura). A regra é a mesma na API (#193) e no web (#186), e os casos servem aos dois lados. Só dado sintético: o CPF de teste é válido e de ninguém.",
+  "descricao": "Casos da máscara de números do retrato público (o link somente leitura). A regra é a mesma na API (#193) e no web (#186), e os casos servem aos dois lados. Só dado sintético: o CPF de teste é válido e de ninguém. Os casos com perguntas (o grupo nome e alguns de fica) são da máscara de nomes pelo eco das perguntas da conversa (#272, ADR 0013), com nomes fictícios.",
   "regra": [
     "A busca é no texto VISÍVEL normalizado: markdown interpretado, entidade decodificada, NFKC, sem caractere invisível, e toda sequência de espaços (inclusive a quebra de linha dentro de um bloco) como um espaço só.",
     "A unidade é o BLOCO (parágrafo, título, item de lista, célula, bloco de código): o texto visível dele é montado atravessando negrito, itálico, código, link e texto alternativo de imagem, e a regra é aplicada UMA vez a esse texto inteiro, na árvore do markdown já interpretado. Nada é trocado no markdown cru: trocar um pedaço antes parte o número, e o resto dele fica na tela.",
@@ -15,11 +15,12 @@
     "O número que o navegador escreve antes do item de uma lista numerada conta como começo do texto do item. Se ele completa um número longo, a lista perde a numeração."
   ],
   "como_ler": {
+    "perguntas": "As perguntas da conversa, na ordem, antes da resposta: o nome que elas trazem é eco, e a resposta não pode repeti-lo (#272). Só nos casos de nome; sem perguntas, a conversa não traz nome nenhum.",
     "markdown": "O conteúdo de uma resposta do assistente, como chega no retrato.",
     "esconde": "Não pode aparecer no texto visível nem em atributo: compare depois de reduzir a saída a algarismos, letras e dois-pontos (NFKC e, em seguida, tirar tudo que não for [0-9a-z:]). Pode trazer um pedaço do número com a palavra que vem antes dele (\"pagadora12\"): é a sobra que não pode ficar ao lado do rótulo.",
     "mostra": "Trechos que têm de estar no texto visível.",
     "blocos": "O texto EXATO de cada bloco visível da resposta, na ordem em que aparece (parágrafo, título, item de lista, célula, bloco de código), com toda sequência de espaços reduzida a um espaço e sem espaço nas pontas. O item de lista numerada começa pelo número que o navegador escreve (\"7. texto\"); a lista que perdeu a numeração não tem esse número. No web, \"feito\" e \"a fazer\" são o que a página escreve no lugar da caixa de uma lista de tarefas.",
-    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. marca: o dado está partido por marca de HTML escrita como texto, ou dentro dela. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço (também o da definição de link), dica, rótulo de nota ou classe, ou em trecho que a página não mostra (a célula que sobra na linha da tabela), e sai de lá; a API, que devolve o markdown, confere esses casos pelo JSON inteiro. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece."
+    "grupo": "cpf, cnpj, numero e pseudonimo: o dado sai e o rótulo entra. marca: o dado está partido por marca de HTML escrita como texto, ou dentro dela. rotulo: o texto já chega com um rótulo ou pseudônimo; o algarismo ligado a ele sai junto, e o rótulo sozinho fica. lista: o dado se completa com o número do item da lista numerada. atributo: o dado está em endereço (também o da definição de link), dica, rótulo de nota ou classe, ou em trecho que a página não mostra (a célula que sobra na linha da tabela), e sai de lá; a API, que devolve o markdown, confere esses casos pelo JSON inteiro. fica: nada é mascarado, e nenhum [CPF], [CNPJ] ou [número] aparece; com perguntas, a palavra comum da pergunta também não vira [nome]. nome: o nome que as perguntas trazem sai da resposta como [nome], também a palavra funcional ou de vocabulário que faz parte dele, e o resto fica (#272)."
   },
   "casos": [
     {
@@ -113,7 +114,7 @@
     {
       "id": "cpf_largura_zero",
       "grupo": "cpf",
-      "markdown": "O CPF 529\u200b.982.247-25 consta.",
+      "markdown": "O CPF 529​.982.247-25 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -121,7 +122,7 @@
     {
       "id": "cpf_hifen_invisivel_e_marca_combinante",
       "grupo": "cpf",
-      "markdown": "O CPF 529.982.247-\u00ad2́5 consta.",
+      "markdown": "O CPF 529.982.247-­2́5 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -201,7 +202,7 @@
     {
       "id": "cpf_largura_zero_entre_os_grupos",
       "grupo": "cpf",
-      "markdown": "O CPF 529\u200b982\u200b247\u200b25 consta.",
+      "markdown": "O CPF 529​982​247​25 consta.",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["O CPF [CPF] consta."]
@@ -281,7 +282,7 @@
     {
       "id": "cpf_em_bloco_de_codigo",
       "grupo": "cpf",
-      "markdown": "```\n529\u200b.982.247-25\n```",
+      "markdown": "```\n529​.982.247-25\n```",
       "esconde": ["52998224725"],
       "mostra": ["[CPF]"],
       "blocos": ["[CPF]"]
@@ -417,7 +418,7 @@
     {
       "id": "separador_de_linha_antes_do_paragrafo_com_cpf",
       "grupo": "cpf",
-      "markdown": "Informe\u2028seguinte\n\nO CPF 529.982.247-25 consta.",
+      "markdown": "Informe seguinte\n\nO CPF 529.982.247-25 consta.",
       "esconde": ["52998224725", "CPF529"],
       "mostra": ["[CPF]"],
       "blocos": ["Informe seguinte", "O CPF [CPF] consta."]
@@ -809,7 +810,7 @@
     {
       "id": "pseudonimo_com_caractere_invisivel_no_prefixo",
       "grupo": "pseudonimo",
-      "markdown": "Titular <c\u200bpf:7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e> consta.",
+      "markdown": "Titular <c​pf:7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e7b3e> consta.",
       "esconde": ["cpf:7b3e7b3e7b3e", "7b3e7b3e7b3e7b3e"],
       "mostra": ["[CPF]"],
       "blocos": ["Titular [CPF] consta."]
@@ -817,7 +818,7 @@
     {
       "id": "pseudonimo_sem_algarismo_com_caractere_de_controle_no_prefixo",
       "grupo": "pseudonimo",
-      "markdown": "Titular <c\u0001pf:abcdefabcdefabcd> e c\u007fpf:abcdefabcdef constam.",
+      "markdown": "Titular <c\u0001pf:abcdefabcdefabcd> e cpf:abcdefabcdef constam.",
       "esconde": ["cpf:abcdefabcdef", "abcdefabcdefabcd"],
       "mostra": ["[CPF]"],
       "blocos": ["Titular [CPF] e [CPF] constam."]
@@ -1315,7 +1316,7 @@
     {
       "id": "pseudonimo_com_sinal_de_substituicao_no_prefixo",
       "grupo": "pseudonimo",
-      "markdown": "Titulares c\ufffdpf:ddceabfaddceabfaddceabfaddceabfa, <cp\ufffd\ufffd\ufffd\ufffdf:ddceabfaddceabfaddceabfaddceabfa>, c\ue000pf:ddceabfaddceabfaddceabfaddceabfa constam.",
+      "markdown": "Titulares c�pf:ddceabfaddceabfaddceabfaddceabfa, <cp����f:ddceabfaddceabfaddceabfaddceabfa>, cpf:ddceabfaddceabfaddceabfaddceabfa constam.",
       "esconde": ["cpf:ddceabfa", "ddceabfaddceabfa"],
       "mostra": ["[CPF]"],
       "blocos": ["Titulares [CPF], [CPF], [CPF] constam."]
@@ -1415,6 +1416,564 @@
       "esconde": ["cpf:5a3c5a3c", "5a3c5a3c5a3c5a3c"],
       "mostra": ["[CPF]"],
       "blocos": ["Titulares <!-- [CPF]</i> --> e [CPF] constam."]
+    },
+    {
+      "id": "nome_funcional_com_maiuscula_depois_da_pista",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Dois faltam?"],
+      "markdown": "O titular Kenji Dois tem 2 informes. Não encontrei “kenji dois” nos dossiês.",
+      "esconde": ["Kenji", "kenji", "Dois"],
+      "mostra": ["O titular [nome] tem 2 informes."],
+      "blocos": ["O titular [nome] tem 2 informes. Não encontrei “[nome]” nos dossiês."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_caso",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Caso faltam?"],
+      "markdown": "O titular Kenji Caso tem 2 informes. Caso entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_lista",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Lista faltam?"],
+      "markdown": "O titular Kenji Lista tem 2 informes. Lista entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_toda",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Toda faltam?"],
+      "markdown": "O titular Kenji Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_todo",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Todo faltam?"],
+      "markdown": "O titular Kenji Todo tem 2 informes. Todo entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_sim",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Sim faltam?"],
+      "markdown": "O titular Kenji Sim tem 2 informes. Sim entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_mas",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Mas faltam?"],
+      "markdown": "O titular Kenji Mas tem 2 informes. Mas entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_este",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Este faltam?"],
+      "markdown": "O titular Kenji Este tem 2 informes. Este entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_favor",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Favor faltam?"],
+      "markdown": "O titular Kenji Favor tem 2 informes. Favor entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_ter",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Ter faltam?"],
+      "markdown": "O titular Kenji Ter tem 2 informes. Ter entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_oi",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Oi faltam?"],
+      "markdown": "O titular Kenji Oi tem 2 informes. Oi entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_sobrenome_funcional_ok",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Ok faltam?"],
+      "markdown": "O titular Kenji Ok tem 2 informes. Ok entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_em_minusculas_depois_da_pista",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji dois faltam?"],
+      "markdown": "O titular Kenji Dois tem dois informes. Dois entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["tem dois informes."],
+      "blocos": ["O titular [nome] tem dois informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_sem_pista_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes de yumi toda faltam?"],
+      "markdown": "Yumi Toda tem 2 informes.",
+      "esconde": ["Yumi", "Toda"],
+      "mostra": ["tem 2 informes."],
+      "blocos": ["[nome] tem 2 informes."]
+    },
+    {
+      "id": "nome_substantivo_sem_pista_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes de yumi pessoa faltam?"],
+      "markdown": "Yumi Pessoa tem 2 informes.",
+      "esconde": ["Yumi", "Pessoa"],
+      "mostra": ["tem 2 informes."],
+      "blocos": ["[nome] tem 2 informes."]
+    },
+    {
+      "id": "nome_verbo_depois_do_nome_fica",
+      "grupo": "nome",
+      "perguntas": ["o titular fulano tem informes?"],
+      "markdown": "O titular Fulano tem 2 informes.",
+      "esconde": ["Fulano"],
+      "mostra": ["tem 2 informes."],
+      "blocos": ["O titular [nome] tem 2 informes."]
+    },
+    {
+      "id": "nome_sobrenome_que_e_sigla_em_outra_grafia",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Doi faltam?"],
+      "markdown": "O titular Kenji Doi tem 2 informes.",
+      "esconde": ["Kenji", "Doi"],
+      "mostra": ["O titular [nome] tem 2 informes."],
+      "blocos": ["O titular [nome] tem 2 informes."]
+    },
+    {
+      "id": "fica_sigla_da_pergunta",
+      "grupo": "fica",
+      "perguntas": ["Qual a DOI do imóvel?"],
+      "markdown": "A DOI do imóvel foi entregue.",
+      "esconde": [],
+      "mostra": ["A DOI do imóvel foi entregue."],
+      "blocos": ["A DOI do imóvel foi entregue."]
+    },
+    {
+      "id": "nome_preposicao_depois_do_nome_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji no dossiê 3?"],
+      "markdown": "O titular Kenji no dossiê 3 tem 2 informes. No dossiê 4, nada.",
+      "esconde": ["Kenji"],
+      "mostra": ["No dossiê 4, nada."],
+      "blocos": ["O titular [nome] no dossiê 3 tem 2 informes. No dossiê 4, nada."]
+    },
+    {
+      "id": "nome_particula_atravessada_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes da titular maria da paz faltam?"],
+      "markdown": "A titular Maria da Paz tem 2 informes. A paz do contribuinte está garantida.",
+      "esconde": ["Maria", "Paz"],
+      "mostra": ["[nome] da [nome]"],
+      "blocos": ["A titular [nome] da [nome] tem 2 informes. A [nome] do contribuinte está garantida."]
+    },
+    {
+      "id": "nome_sobrenome_comum_depois_da_particula",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular joão dos santos faltam?"],
+      "markdown": "O titular João dos Santos tem 2 informes. Santos entregou o recibo.",
+      "esconde": ["Santos"],
+      "mostra": ["[nome] dos [nome]"],
+      "blocos": ["O titular [nome] dos [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "fica_palavra_comum_da_pergunta",
+      "grupo": "fica",
+      "perguntas": ["O art. 8º da Lei nº 9.250/1995 trata de quê?"],
+      "markdown": "A Lei nº 9.250/1995, art. 16-A, trata da retenção na fonte. O art. 8º trata das deduções.",
+      "esconde": [],
+      "mostra": ["trata da retenção na fonte"],
+      "blocos": ["A Lei nº 9.250/1995, art. 16-A, trata da retenção na fonte. O art. 8º trata das deduções."]
+    },
+    {
+      "id": "fica_palavra_comum_da_pergunta_sobre_verificacao",
+      "grupo": "fica",
+      "perguntas": ["Do que trata a V15?"],
+      "markdown": "A V15 trata da retenção. Lei nº 9.250/1995, art. 16-A.",
+      "esconde": [],
+      "mostra": ["A V15 trata da retenção."],
+      "blocos": ["A V15 trata da retenção. Lei nº 9.250/1995, art. 16-A."]
+    },
+    {
+      "id": "nome_funcional_depois_da_particula_com_maiuscula",
+      "grupo": "nome",
+      "perguntas": ["Quais informes da titular Yumi de Toda faltam?"],
+      "markdown": "A titular Yumi de Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Yumi", "Toda"],
+      "mostra": ["[nome] de [nome]"],
+      "blocos": ["A titular [nome] de [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_depois_da_particula_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji de dois faltam?"],
+      "markdown": "Dois entregou dois informes.",
+      "esconde": ["Dois"],
+      "mostra": ["entregou dois informes."],
+      "blocos": ["[nome] entregou dois informes."]
+    },
+    {
+      "id": "nome_composta_com_eco_de_nome_proprio",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji dois faltam?"],
+      "markdown": "Dois-confirmado. Silva-Dois. dois-confirmado.",
+      "esconde": ["Silva"],
+      "mostra": ["dois-confirmado."],
+      "blocos": ["[nome]. [nome]. dois-confirmado."]
+    },
+    {
+      "id": "nome_prenome_que_e_tambem_abreviacao",
+      "grupo": "nome",
+      "perguntas": ["Quais informes de jan toda faltam?"],
+      "markdown": "Jan Toda tem 2 informes.",
+      "esconde": ["Toda"],
+      "mostra": ["tem 2 informes."],
+      "blocos": ["[nome] tem 2 informes."]
+    },
+    {
+      "id": "nome_sobrenome_comum_que_esta_no_lexico",
+      "grupo": "nome",
+      "perguntas": ["quais informes do parente faltam?"],
+      "markdown": "Parente entregou o recibo.",
+      "esconde": ["Parente"],
+      "mostra": ["entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_classe_fechada_que_nao_e_funcional",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji pro dossiê 3?"],
+      "markdown": "O titular Kenji pro dossiê 3 tem 2 informes. Pro dossiê 4, nada.",
+      "esconde": ["Kenji"],
+      "mostra": ["Pro dossiê 4, nada."],
+      "blocos": ["O titular [nome] pro dossiê 3 tem 2 informes. Pro dossiê 4, nada."]
+    },
+    {
+      "id": "nome_pista_depois_do_nome_em_minusculas",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji filho faltam?"],
+      "markdown": "Filho entregou. O filho tem dois informes.",
+      "esconde": ["Filho"],
+      "mostra": ["O filho tem dois informes."],
+      "blocos": ["[nome] entregou. O filho tem dois informes."]
+    },
+    {
+      "id": "nome_duas_particulas_seguidas",
+      "grupo": "nome",
+      "perguntas": ["Quais informes da titular Yumi e da Toda?"],
+      "markdown": "A titular Yumi e da Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Yumi", "Toda"],
+      "mostra": ["[nome] e da [nome]"],
+      "blocos": ["A titular [nome] e da [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_particula_logo_depois_da_pista",
+      "grupo": "nome",
+      "perguntas": ["Quais informes da esposa do Kenji Toda?"],
+      "markdown": "A esposa do Kenji Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Kenji", "Toda"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["A [nome] do [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_aspas_depois_da_particula",
+      "grupo": "nome",
+      "perguntas": ["Quais informes da titular Yumi de \"Toda\"?"],
+      "markdown": "A titular Yumi de Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Yumi", "Toda"],
+      "mostra": ["[nome] de [nome]"],
+      "blocos": ["A titular [nome] de [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_parte_de_duas_letras_sozinha",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Sá faltam?"],
+      "markdown": "O titular Kenji Sá tem 2 informes. Sá entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_de_duas_letras_em_composta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji-Oi faltam?"],
+      "markdown": "O titular Kenji-Oi tem 2 informes. Oi entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_unido_por_meia_risca",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji–Toda faltam?"],
+      "markdown": "O titular Kenji–Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Kenji", "Toda"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["O titular [nome]–[nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_com_maiuscula_sem_pista",
+      "grupo": "nome",
+      "perguntas": ["Quais informes de Kenji Toda faltam?"],
+      "markdown": "Kenji Toda tem 2 informes. Toda entregou o recibo.",
+      "esconde": ["Kenji", "Toda"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] tem 2 informes. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_hifen_suave_na_pergunta",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular Ken­ji faltam?"],
+      "markdown": "Kenji entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_algarismo_de_nota",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji dois faltam?"],
+      "markdown": "Kenji¹ e Dois² entregaram o recibo.",
+      "esconde": ["Kenji1", "Dois2"],
+      "mostra": ["[nome] e [nome] entregaram o recibo."],
+      "blocos": ["[nome] e [nome] entregaram o recibo."]
+    },
+    {
+      "id": "fica_sigla_depois_de_nome_e_particula",
+      "grupo": "fica",
+      "perguntas": ["quais pendências do titular kenji dos DARFs?"],
+      "markdown": "V03 trata de DARFs sem comprovante.",
+      "esconde": [],
+      "mostra": ["V03 trata de DARFs sem comprovante."],
+      "blocos": ["V03 trata de DARFs sem comprovante."]
+    },
+    {
+      "id": "nome_termo_do_dominio_ao_lado_do_eco",
+      "grupo": "nome",
+      "perguntas": ["Quais informes da titular Custódia Fontes faltam?"],
+      "markdown": "É exigida a Posição de custódia em 31/12 (TD-POSICAO-CUSTODIA).",
+      "esconde": ["custdia"],
+      "mostra": ["Posição de [nome]"],
+      "blocos": ["É exigida a Posição de [nome] em 31/12 (TD-POSICAO-CUSTODIA)."]
+    },
+    {
+      "id": "nome_parte_curta_da_classe_fechada_com_maiuscula",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji No faltam?"],
+      "markdown": "No entregou o recibo. KENJI NO entregou o recibo.",
+      "esconde": ["Kenji", "Noentregou", "KENJINO"],
+      "mostra": ["[nome] entregou o recibo. [nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_parte_curta_em_caixa_alta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular KENJI OI faltam?"],
+      "markdown": "Oi entregou o recibo. KENJI OI entregou o recibo.",
+      "esconde": ["Kenji", "Oientregou"],
+      "mostra": ["[nome] entregou o recibo. [nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo. [nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_composta_com_algarismo_de_nota",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji faltam?"],
+      "markdown": "Silva-Kenji² e Silva‑Kenji² entregaram o recibo.",
+      "esconde": ["Kenji", "Silva"],
+      "mostra": ["[nome] e [nome] entregaram o recibo."],
+      "blocos": ["[nome] e [nome] entregaram o recibo."]
+    },
+    {
+      "id": "nome_eco_de_nome_proprio_na_composta_com_nota",
+      "grupo": "nome",
+      "perguntas": ["quais informes do titular kenji dois faltam?"],
+      "markdown": "Silva-Dois² entregou o recibo.",
+      "esconde": ["Silva", "Dois2"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_parte_curta_na_composta_com_nota",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji Sá faltam?"],
+      "markdown": "Silva-Sá² entregou o recibo.",
+      "esconde": ["Silva"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "fica_preposicao_em_minusculas_depois_do_nome",
+      "grupo": "fica",
+      "perguntas": ["quais informes do titular kenji no dossiê 3 faltam?"],
+      "markdown": "No dossiê 4, nada.",
+      "esconde": [],
+      "mostra": ["No dossiê 4, nada."],
+      "blocos": ["No dossiê 4, nada."]
+    },
+    {
+      "id": "fica_sigla_solta_em_caixa_alta",
+      "grupo": "fica",
+      "perguntas": ["Quais imóveis em SP estão sem escritura?"],
+      "markdown": "O item “Apartamento em São Paulo/SP” está sem documento.",
+      "esconde": [],
+      "mostra": ["O item “Apartamento em São Paulo/SP” está sem documento."],
+      "blocos": ["O item “Apartamento em São Paulo/SP” está sem documento."]
+    },
+    {
+      "id": "nome_parte_curta_entre_aspas",
+      "grupo": "nome",
+      "perguntas": ["Quais informes de KENJI \"SÁ\" faltam?"],
+      "markdown": "Sá entregou o recibo.",
+      "esconde": ["Sentregou"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_digito_circulado",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji❷ faltam?"],
+      "markdown": "Kenji❷ entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_algarismo_comum_na_pergunta_e_na_composta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji2 faltam?"],
+      "markdown": "Silva-Kenji2 entregou o recibo.",
+      "esconde": ["Kenji2", "Silva"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_funcional_antes_do_nome_sem_pista",
+      "grupo": "nome",
+      "perguntas": ["Quais informes de Oi Kenji faltam?"],
+      "markdown": "Oi entregou o recibo.",
+      "esconde": ["Oientregou"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "fica_expressao_exata_com_nota",
+      "grupo": "fica",
+      "perguntas": ["Quais informes faltam?"],
+      "markdown": "Conforme a Receita Federal², o prazo terminou.",
+      "esconde": [],
+      "mostra": ["Conforme a Receita Federal², o prazo terminou."],
+      "blocos": ["Conforme a Receita Federal², o prazo terminou."]
+    },
+    {
+      "id": "fica_codigo_com_as_letras_da_parte_curta",
+      "grupo": "fica",
+      "perguntas": ["Quais informes do titular Kenji Sá faltam?"],
+      "markdown": "Vendeu B3SA3 em maio.",
+      "esconde": [],
+      "mostra": ["Vendeu B3SA3 em maio."],
+      "blocos": ["Vendeu B3SA3 em maio."]
+    },
+    {
+      "id": "fica_sigla_numa_linha_e_nome_na_outra",
+      "grupo": "fica",
+      "perguntas": ["Quais imóveis faltam em SP\nKenji Toda"],
+      "markdown": "Em SP, faltam 2.",
+      "esconde": [],
+      "mostra": ["Em SP, faltam 2."],
+      "blocos": ["Em SP, faltam 2."]
+    },
+    {
+      "id": "fica_preposicao_da_parte_curta_em_minusculas",
+      "grupo": "fica",
+      "perguntas": ["Quais informes do titular Kenji No faltam?"],
+      "markdown": "O dependente no exterior tem 1 conta.",
+      "esconde": [],
+      "mostra": ["O dependente no exterior tem 1 conta."],
+      "blocos": ["O dependente no exterior tem 1 conta."]
+    },
+    {
+      "id": "fica_linha_nova_depois_da_pista",
+      "grupo": "fica",
+      "perguntas": ["Informe do titular\nNo ano de 2025, quais faltam?"],
+      "markdown": "No dossiê, 2 informes.",
+      "esconde": [],
+      "mostra": ["No dossiê, 2 informes."],
+      "blocos": ["No dossiê, 2 informes."]
+    },
+    {
+      "id": "nome_com_seletor_de_variacao_na_pergunta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Ken️ji faltam?"],
+      "markdown": "Kenji entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_seletor_de_variacao_na_resposta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji faltam?"],
+      "markdown": "Ken️ji entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_com_eco_de_nome_proprio",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular kenji dois faltam?"],
+      "markdown": "**Kenji**Dois entregou.",
+      "esconde": ["Kenji", "KenjiDois"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_com_partes_curtas",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Li Sá faltam?"],
+      "markdown": "**Li**Sá entregou.",
+      "esconde": ["LiS"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_em_tres_partes",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Yumi Maria Sá faltam?"],
+      "markdown": "**Yumi**Maria**Sá** entregou.",
+      "esconde": ["Yumi", "Maria"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
     }
   ]
 }

@@ -117,14 +117,19 @@ def test_controle_da_sonda_sai_igual(pergunta: str, resposta: str) -> None:
     assert _retrato(pergunta, resposta) == (resposta, resposta)
 
 
-def test_verbo_comum_que_a_pergunta_trouxe_continua_eco() -> None:
-    """O da V14: "confere" não é do vocabulário nem do domínio; a regra estrita do ADR 0013 o
-    trata como eco (já era assim antes do #194). Fica registrado como comportamento aceito."""
-    esperado = "A V14 [nome] os lucros de controladas no exterior."
+def test_verbo_comum_do_vocabulario_das_respostas_nao_vira_eco() -> None:
+    """O da V14: "confere" está no `vocabulario_das_respostas` (#272). Fora da posição de nome,
+    a palavra da pergunta não vira eco (antes, a regra estrita do ADR 0013 a mascarava)."""
+    resposta = "A V14 confere os lucros de controladas no exterior."
 
-    assert _retrato(
-        "O que a V14 confere?", "A V14 confere os lucros de controladas no exterior."
-    ) == (
+    assert _retrato("O que a V14 confere?", resposta) == (resposta, resposta)
+
+
+def test_verbo_fora_do_vocabulario_que_a_pergunta_trouxe_continua_eco() -> None:
+    """A regra estrita continua para a palavra que as respostas não usam: "entregou" é eco."""
+    esperado = "O contribuinte [nome] o informe."
+
+    assert _retrato("Quem entregou o informe?", "O contribuinte entregou o informe.") == (
         esperado,
         esperado,
     )

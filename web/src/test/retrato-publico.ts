@@ -6,7 +6,13 @@ import dados from "./retrato-publico.casos.json" with { type: "json" };
 
 export interface Caso {
   id: string;
-  grupo: "cpf" | "cnpj" | "numero" | "marca" | "lista" | "pseudonimo" | "rotulo" | "atributo" | "fica";
+  grupo:
+    "cpf" | "cnpj" | "numero" | "marca" | "lista" | "pseudonimo" | "rotulo" | "atributo" | "fica" | "nome";
+  /**
+   * As perguntas da conversa, na ordem, antes da resposta: o nome que elas trazem é eco, e a
+   * resposta não pode repeti-lo (#272). Só nos casos de nome e em alguns de "fica".
+   */
+  perguntas?: string[];
   /** O conteúdo de uma resposta do assistente, como chega no retrato. */
   markdown: string;
   /** Não pode aparecer no que se lê nem em atributo, comparado depois de `junto`. */
@@ -22,6 +28,17 @@ export interface Caso {
 }
 
 export const CASOS = dados.casos as Caso[];
+
+/**
+ * Os grupos que a API já aplica e o web ainda não (#272, decisão do Maestro): o teste de
+ * componente os marca como falha esperada ESTRITA (se um passar, o teste falha, e a marca tem de
+ * sair), e o e2e e o mock do link hostil os deixam de fora. Quem aplicar a regra no web tira o
+ * grupo daqui. Nada da #272 vai para staging enquanto houver grupo pendente.
+ */
+export const PENDENTES_NO_WEB: ReadonlySet<string> = new Set(["nome"]);
+
+/** Os casos que o web já aplica: os do e2e e do mock do link hostil. */
+export const CASOS_NO_WEB = CASOS.filter((caso) => !PENDENTES_NO_WEB.has(caso.grupo));
 
 /** O que a página pública escreve no lugar de um número. */
 export const ROTULOS = ["[CPF]", "[CNPJ]", "[número]"];
