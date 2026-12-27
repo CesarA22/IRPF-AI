@@ -9,7 +9,7 @@ import {
   SENHA_TEMPORARIA_MOCK,
   USUARIO_MOCK,
 } from "../../mocks/handlers.ts";
-import type { Conversa, PaginaConversas, Sessao } from "@/lib/api/tipos";
+import type { Conta, Conversa, PaginaConversas, Sessao } from "@/lib/api/tipos";
 import { novoTurnoId } from "@/lib/chat/turno-id";
 import { handlers } from "@/test/servidor";
 import politica from "./politica-de-senha.casos.json";
@@ -232,5 +232,81 @@ describe("a senha temporária do mock", () => {
     expect(await desfecho(await trocar(cookie, NOVA))).toEqual([429, "muitas_tentativas"]);
     const login = await pedir(null, "POST", "/sessao", { usuario: USUARIO_MOCK, senha: SENHA_MOCK });
     expect(await desfecho(login)).toEqual([429, "muitas_tentativas"]);
+  });
+});
+
+describe("as contas do mock, para quem administra", () => {
+  const ADMIN = `${USUARIO_MOCK}+chefe`;
+  const nova = { usuario: "Ana.Lima", nome: " Ana Lima ", papel: "usuario" };
+  type Criada = { conta: Conta; senha_temporaria: string; expira_em: string };
+  const criar = async (cookie: string, corpo: object = nova) =>
+    pedir(cookie, "POST", "/admin/usuarios", corpo);
+  const doAdmin = async (cookie: string) =>
+    (await (await pedir(cookie, "GET", "/admin/usuarios")).json()) as Conta[];
+
+  it("a conta criada entra com a temporária, só vê as próprias conversas e não administra", async () => {
+    const chefe = await entrar(ADMIN);
+    const resposta = await criar(chefe);
+    expect(resposta.status).toBe(201);
+    const { conta, senha_temporaria, expira_em } = (await resposta.json()) as Criada;
+    expect(conta).toMatchObject({
+      usuario: "ana.lima",
+      nome: "Ana Lima",
+      papel: "usuario",
+      ativa: true,
+      troca_de_senha_obrigatoria: true,
+      ultimo_acesso_em: null,
+      senha_temporaria_expira_em: expira_em,
+    });
+    expect((await doAdmin(chefe)).map((c) => c.usuario)).toEqual(["ana.lima", ADMIN]);
+
+    const temporaria = await entrar("ana.lima", senha_temporaria);
+    const corpo = { senha_atual: senha_temporaria, senha_nova: "um gato dorme na varanda" };
+    const { csrf_token } = (await (await pedir(temporaria, "GET", "/sessao")).json()) as Sessao;
+    const ana = cookieDe(await pedir(temporaria, "POST", "/sessao/senha", corpo, csrf_token));
+    expect(await ids(ana)).toEqual([]);
+    expect(await desfecho(await pedir(ana, "GET", "/admin/usuarios"))).toEqual([403, "papel_insuficiente"]);
+  });
+
+  it("recusa como a API: login repetido ou malformado, conta que não existe e a própria", async () => {
+    const chefe = await entrar(ADMIN);
+    await criar(chefe);
+    expect(await desfecho(await criar(chefe))).toEqual([409, "usuario_existente"]);
+    for (const usuario of ["ab", "ana lima", "00000000000", "000.000.000-00"])
+      expect(await desfecho(await criar(chefe, { ...nova, usuario }))).toEqual([422, "validation_error"]);
+    for (const nome of [" ", "Ana 000.000.000-00"])
+      expect((await criar(chefe, { ...nova, usuario: "outra", nome })).status).toBe(422);
+    const minha = (await doAdmin(chefe)).find((c) => c.usuario === ADMIN)!;
+    const mudar = (id: string, corpo: object) => pedir(chefe, "PATCH", `/admin/usuarios/${id}`, corpo);
+    expect(await desfecho(await mudar(minha.id, { ativa: false }))).toEqual([409, "proprio_usuario"]);
+    expect(await desfecho(await pedir(chefe, "POST", `/admin/usuarios/${minha.id}/senha`))).toEqual([
+      409,
+      "proprio_usuario",
+    ]);
+    expect(await desfecho(await mudar("a".repeat(32), { ativa: false }))).toEqual([
+      404,
+      "usuario_nao_encontrado",
+    ]);
+    expect((await mudar(minha.id, {})).status).toBe(422);
+    // O nome, qualquer admin muda, inclusive o próprio, e a sessão aberta já o traz.
+    expect((await mudar(minha.id, { nome: "  " })).status).toBe(422);
+    expect(await (await mudar(minha.id, { nome: " Bruna Reis " })).json()).toMatchObject({
+      nome: "Bruna Reis",
+    });
+    expect(await (await pedir(chefe, "GET", "/sessao")).json()).toMatchObject({ nome: "Bruna Reis" });
+  });
+
+  it("desativar e redefinir derrubam a sessão; a desativada não entra", async () => {
+    const chefe = await entrar(ADMIN);
+    const { conta, senha_temporaria } = (await (await criar(chefe)).json()) as Criada;
+    const login = (senha: string) => pedir(null, "POST", "/sessao", { usuario: "ana.lima", senha });
+    const ana = await entrar("ana.lima", senha_temporaria);
+    const outra = (await (await pedir(chefe, "POST", `/admin/usuarios/${conta.id}/senha`)).json()) as Criada;
+    expect(await desfecho(await pedir(ana, "GET", "/sessao"))).toEqual([401, "sessao_necessaria"]);
+    expect(await desfecho(await login(senha_temporaria))).toEqual([401, "credenciais_invalidas"]);
+    await pedir(chefe, "PATCH", `/admin/usuarios/${conta.id}`, { ativa: false });
+    expect(await desfecho(await login(outra.senha_temporaria))).toEqual([401, "credenciais_invalidas"]);
+    await pedir(chefe, "PATCH", `/admin/usuarios/${conta.id}`, { ativa: true });
+    expect((await login(outra.senha_temporaria)).status).toBe(200);
   });
 });

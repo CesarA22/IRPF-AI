@@ -43,6 +43,8 @@ interface Props {
   aoExcluir: (conversa: ConversaResumo) => void;
   /** A pessoa quer trocar a senha. `aoSair`: devolve o foco a quem pediu. */
   aoTrocarSenha: (aoSair: () => void) => void;
+  /** O admin quer a página das contas. */
+  aoAbrirUsuarios: () => void;
   aoFechar?: () => void;
 }
 
@@ -55,6 +57,7 @@ export function BarraLateral({
   aoNavegar,
   aoExcluir,
   aoTrocarSenha,
+  aoAbrirUsuarios,
   aoFechar,
 }: Props) {
   const { alternarLateral } = useShell();
@@ -209,7 +212,7 @@ export function BarraLateral({
           </nav>
           {visivel ? <AvisosDeSaida /> : null}
         </div>
-        <Conta aoTrocarSenha={aoTrocarSenha}>
+        <Conta aoTrocarSenha={aoTrocarSenha} aoAbrirUsuarios={aoAbrirUsuarios}>
           <div className="px-2 pt-2 short:pt-0 short:pr-0">
             <button
               ref={abrirArquivadas}

@@ -6,7 +6,7 @@ import { api, definirCsrf, irParaLogin, lerSessao, sessaoExpirou } from "./clien
 import { useTentativas } from "./tentativas";
 import type { LoginRequest, Sessao, TrocaDeSenha } from "./tipos";
 
-const CHAVE_SESSAO = ["sessao"] as const;
+export const CHAVE_SESSAO = ["sessao"] as const;
 /** Neste navegador, a sessão espera a troca da senha. Só para a página que recarrega saber antes de perguntar. */
 const ANOTACAO = "irpf:trocar-senha";
 const TROCA = "trocar-senha";

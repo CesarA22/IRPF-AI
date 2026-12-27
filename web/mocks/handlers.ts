@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { http, HttpResponse, type RequestHandler } from "msw";
 import type {
   Compartilhado,
+  Conta as ContaDaApi,
   Conversa,
   ConversaExcluida,
   ConversaResumo,
@@ -19,6 +20,7 @@ import type {
   MensagemUsuario,
   Sessao,
 } from "../src/lib/api/tipos.ts";
+import { PARECE_DOCUMENTO } from "../src/lib/chat/cpf.ts";
 import { recusaDaSenha, reduzir } from "../src/lib/senha.ts";
 import { reemissao, roteiro, tituloProvisorio, transmitir, type ResultadoPublico } from "./chat.ts";
 import {
@@ -55,14 +57,17 @@ const MAXIMO_DA_PERGUNTA = 2000;
 /** O prazo da API para desfazer a exclusão (`DESFAZER_S`). */
 const DESFAZER_MS = 30_000;
 const HEX_32 = /^[0-9a-f]{32}$/;
-/** Onze ou mais dígitos seguidos têm cara de documento: a API recusa o id, na dúvida. */
-const PARECE_DOCUMENTO = /[0-9]{11}/;
 const CAMPOS_DO_LOGIN = new Set(["usuario", "senha"]);
 const MAXIMO_DO_LOGIN = 200;
-const MAXIMO_DA_SENHA = 500;
 const CAMPOS_DA_TROCA = new Set(["senha_atual", "senha_nova"]);
-const MAXIMO_DA_TROCA = 1024;
+const MAXIMO_DA_SENHA = 1024;
 const CAMPOS_DO_CHAT = new Set(["question", "conversation_id", "turno_id", "nova_conversa"]);
+const CAMPOS_DA_CONTA_NOVA = new Set(["usuario", "nome", "papel"]);
+const CAMPOS_DA_CONTA = new Set(["nome", "papel", "ativa"]);
+const LOGIN = /^[A-Za-z0-9._-]{3,64}$/;
+const MAXIMO_DO_NOME = 120;
+/** Quanto vale a senha temporária. */
+const TEMPORARIA_MS = 72 * 60 * 60_000;
 const CAMPOS_DA_EDICAO = new Set(["titulo", "arquivada"]);
 const MAXIMO_DO_TITULO = 120;
 /** Os textos que a API (Pydantic, no modo padrão) aceita como booleano, além de 0 e 1. */
@@ -83,12 +88,15 @@ function booleano(valor: unknown, padrao: boolean): boolean | undefined {
 /** O token de cada versão da sessão. O da primeira é sempre o mesmo, para os testes. */
 const csrfDe = ({ versao }: Conta) => (versao === 0 ? CSRF_MOCK : `${CSRF_MOCK}-${versao}`);
 
+const idDaConta = (usuario: string) =>
+  createHash("sha256").update(`conta:${usuario}`).digest("hex").slice(0, 32);
+
 /** A sessão de quem entrou (`SessaoResponse`). Como na API, o id da conta sai do login. */
 const sessaoDe = (usuario: string, conta: Conta): Sessao => ({
-  id: createHash("sha256").update(`conta:${usuario}`).digest("hex").slice(0, 32),
+  id: idDaConta(usuario),
   usuario,
-  nome: NOME_MOCK,
-  papel: "admin",
+  nome: conta.nome,
+  papel: conta.papel,
   troca_de_senha_obrigatoria: conta.senhaTemporaria,
   csrf_token: csrfDe(conta),
 });
@@ -106,6 +114,18 @@ interface Opcoes {
 
 /** O que um usuário criou ou mudou nesta instância. O resto das conversas dele sai de `dados.ts`. */
 interface Conta {
+  nome: string;
+  papel: Sessao["papel"];
+  ativa: boolean;
+  criadaEm: string;
+  ultimoAcessoEm: string | null;
+  senhaAlteradaEm: string | null;
+  /** Até quando vale a temporária. */
+  expiraEm: string | null;
+  /** A conta criada na página Usuários começa sem conversas. */
+  semExemplos: boolean;
+  /** Os logins que este admin criou. Só ele os vê: na API, todo admin vê todas as contas. */
+  criadas: Set<string>;
   alteradas: Map<string, Conversa>;
   excluidas: Map<string, Excluida>;
   turnos: Map<string, Turno>;
@@ -162,6 +182,26 @@ const mesmaSenha = (uma: string, outra: string) => uma.normalize("NFKC") === out
 const cabeEm = (valor: unknown, maximo: number): valor is string =>
   typeof valor === "string" && valor !== "" && [...valor].length <= maximo;
 
+const nomeDeConta = (valor: unknown): valor is string =>
+  typeof valor === "string" &&
+  valor.trim() !== "" &&
+  [...valor.trim()].length <= MAXIMO_DO_NOME &&
+  !PARECE_DOCUMENTO.test(valor);
+
+/** A conta como o admin a vê. */
+const contaDaApi = (usuario: string, conta: Conta): ContaDaApi => ({
+  id: idDaConta(usuario),
+  usuario,
+  nome: conta.nome,
+  papel: conta.papel,
+  ativa: conta.ativa,
+  troca_de_senha_obrigatoria: conta.senhaTemporaria,
+  criada_em: conta.criadaEm,
+  ultimo_acesso_em: conta.ultimoAcessoEm,
+  senha_alterada_em: conta.senhaAlteradaEm,
+  senha_temporaria_expira_em: conta.expiraEm,
+});
+
 /** O corpo do pedido, ou null se não for um objeto JSON só com estes campos. */
 async function lerCorpo(request: Request, campos: ReadonlySet<string>) {
   const corpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -202,6 +242,15 @@ export function criarHandlers({
   function contaDoLogin(usuario: string): Conta {
     const senhaTemporaria = COM_TEMPORARIA.test(usuario) || COM_TEMPORARIA_VENCIDA.test(usuario);
     const conta = contas.get(usuario) ?? {
+      nome: NOME_MOCK,
+      papel: "admin",
+      ativa: true,
+      criadaEm: agora().toISOString(),
+      ultimoAcessoEm: null,
+      senhaAlteradaEm: null,
+      expiraEm: null,
+      semExemplos: false,
+      criadas: new Set<string>(),
       alteradas: new Map(),
       excluidas: new Map(),
       turnos: new Map(),
@@ -213,11 +262,14 @@ export function criarHandlers({
     return conta;
   }
 
+  /** O login do mock, ou um que alguém criou na página Usuários. */
+  const existe = (usuario: string) => USUARIO.test(usuario) || contas.has(usuario);
+
   /** O usuário da sessão, ou null sem sessão válida. */
   function usuarioDe(cookies: Record<string, string>): string | null {
     if (sessao === "sempre") return semLogin;
     const [usuario = "", versao] = (cookies[COOKIE] ?? "").split(SESSAO_DE)[1]?.split(":") ?? [];
-    return USUARIO.test(usuario) && versao === String(contaDoLogin(usuario).versao) ? usuario : null;
+    return existe(usuario) && versao === String(contaDoLogin(usuario).versao) ? usuario : null;
   }
 
   const contaDe = (cookies: Record<string, string>) => contaDoLogin(usuarioDe(cookies) ?? USUARIO_MOCK);
@@ -225,6 +277,7 @@ export function criarHandlers({
   /** Abre a sessão de agora da conta. O cookie não tem Max-Age: a validade é do servidor. */
   function abrirSessao(usuario: string) {
     const conta = contaDoLogin(usuario);
+    conta.ultimoAcessoEm = agora().toISOString();
     const cookie = `${COOKIE}=${SESSAO_DE}${usuario}:${conta.versao}; HttpOnly; Secure; SameSite=Lax; Path=/`;
     return HttpResponse.json(sessaoDe(usuario, conta), { headers: { "Set-Cookie": cookie } });
   }
@@ -242,8 +295,8 @@ export function criarHandlers({
           "Retry-After": "30",
         });
 
-  const conversaDe = ({ alteradas, excluidas }: Conta, id: string) =>
-    excluidas.has(id) ? null : (alteradas.get(id) ?? conversaDeExemplo(id, agora()));
+  const conversaDe = ({ alteradas, excluidas, semExemplos }: Conta, id: string) =>
+    excluidas.has(id) ? null : (alteradas.get(id) ?? (semExemplos ? null : conversaDeExemplo(id, agora())));
 
   /** O retrato do link, ou null: token fora do formato, desconhecido ou revogado. */
   function retratoDoLink(token: string): Compartilhado | null {
@@ -288,9 +341,9 @@ export function criarHandlers({
     return turno;
   }
 
-  function resumos({ alteradas, excluidas }: Conta): ConversaResumo[] {
+  function resumos({ alteradas, excluidas, semExemplos }: Conta): ConversaResumo[] {
     const daqui = [...alteradas.values()].map(resumoDe);
-    const dasSementes = conversasDeExemplo(agora()).filter((c) => !alteradas.has(c.id));
+    const dasSementes = (semExemplos ? [] : conversasDeExemplo(agora())).filter((c) => !alteradas.has(c.id));
     return [...daqui, ...dasSementes]
       .filter((c) => !excluidas.has(c.id))
       .sort((a, b) => b.atualizada_em.localeCompare(a.atualizada_em));
@@ -353,6 +406,33 @@ export function criarHandlers({
       ? erro(403, "troca_de_senha_obrigatoria", "Troque a senha temporária para continuar.")
       : null);
 
+  /** As contas são do admin. Quem muda algo também manda o token. */
+  const semAdmin = (request: Request, cookies: Record<string, string>) =>
+    semAcesso(cookies) ??
+    (request.method === "GET" ? null : semCsrf(request, cookies)) ??
+    (contaDe(cookies).papel === "admin"
+      ? null
+      : erro(403, "papel_insuficiente", "Só quem administra pode fazer isto."));
+
+  /** Gera a temporária da conta e derruba as sessões dela. */
+  function darTemporaria(conta: Conta) {
+    const [senha, expiraEm] = [tokenNovo().slice(0, 24), new Date(agora().getTime() + TEMPORARIA_MS)];
+    Object.assign(conta, {
+      senha,
+      senhaTemporaria: true,
+      expiraEm: expiraEm.toISOString(),
+      versao: conta.versao + 1,
+    });
+    return { senha_temporaria: senha, expira_em: expiraEm.toISOString() };
+  }
+
+  /** O login da conta deste id, entre as que este admin vê, ou null. */
+  const loginDoId = (cookies: Record<string, string>, id: unknown) =>
+    [usuarioDe(cookies)!, ...contaDe(cookies).criadas].find((login) => idDaConta(login) === id) ?? null;
+
+  const semConta = () => erro(404, "usuario_nao_encontrado", "Conta não encontrada.");
+  const proprioUsuario = () => erro(409, "proprio_usuario", "Isto não vale para a própria conta.");
+
   /** O id fora do formato é recusado antes de a API procurar a conversa. */
   const idInvalido = (id: unknown) => (HEX_32.test(String(id)) ? null : invalida());
 
@@ -370,7 +450,8 @@ export function criarHandlers({
       if (demais) return demais;
       // O login da conta é em minúsculas (ADR 0015): daqui em diante, só ele existe.
       const usuario = digitado.toLowerCase();
-      if (!USUARIO.test(digitado) || !mesmaSenha(senha, contaDoLogin(usuario).senha))
+      const conta = existe(usuario) ? contaDoLogin(usuario) : null;
+      if (!conta?.ativa || !mesmaSenha(senha, conta.senha))
         return falhaDeSenha(401, "credenciais_invalidas", "Usuário ou senha incorretos.");
       if (COM_TEMPORARIA_VENCIDA.test(usuario))
         return falhaDeSenha(401, "senha_temporaria_expirada", "A senha temporária venceu. Peça outra.");
@@ -387,7 +468,7 @@ export function criarHandlers({
       const negado = semSessao(cookies) ?? semCsrf(request, cookies);
       if (negado) return negado;
       const { senha_atual: atual, senha_nova: nova } = (await lerCorpo(request, CAMPOS_DA_TROCA)) ?? {};
-      if (!cabeEm(atual, MAXIMO_DA_TROCA) || !cabeEm(nova, MAXIMO_DA_TROCA)) return invalida();
+      if (!cabeEm(atual, MAXIMO_DA_SENHA) || !cabeEm(nova, MAXIMO_DA_SENHA)) return invalida();
       const demais = muitasTentativas();
       if (demais) return demais;
       const usuario = usuarioDe(cookies)!;
@@ -396,9 +477,15 @@ export function criarHandlers({
         return falhaDeSenha(403, "senha_atual_incorreta", "A senha atual não confere.");
       const deAntes = conta.senhaTemporaria ? { temporaria: atual } : { atual };
       const comum = reduzir(nova) === reduzir(SENHA_COMUM_MOCK) ? "senha_comum" : null;
-      const recusa = recusaDaSenha(nova, { usuario, nome: NOME_MOCK, ...deAntes }) ?? comum;
+      const recusa = recusaDaSenha(nova, { usuario, nome: conta.nome, ...deAntes }) ?? comum;
       if (recusa) return erro(422, recusa, "A senha nova não pode ser esta.");
-      Object.assign(conta, { senha: nova, senhaTemporaria: false, versao: conta.versao + 1 });
+      Object.assign(conta, {
+        senha: nova,
+        senhaTemporaria: false,
+        versao: conta.versao + 1,
+        senhaAlteradaEm: agora().toISOString(),
+        expiraEm: null,
+      });
       falhasDeLogin = 0;
       return abrirSessao(usuario);
     }),
@@ -412,6 +499,59 @@ export function criarHandlers({
           headers: { "Set-Cookie": `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0` },
         })
       );
+    }),
+
+    http.get("*/v1/admin/usuarios", ({ request, cookies }) => {
+      const negado = semAdmin(request, cookies);
+      if (negado) return negado;
+      const logins = [usuarioDe(cookies)!, ...contaDe(cookies).criadas];
+      const lista = logins.map((login) => contaDaApi(login, contaDoLogin(login)));
+      return HttpResponse.json(lista.toSorted((a, b) => a.nome.localeCompare(b.nome, "pt-BR")));
+    }),
+
+    http.post("*/v1/admin/usuarios", async ({ request, cookies }) => {
+      const negado = semAdmin(request, cookies);
+      if (negado) return negado;
+      const { usuario, nome, papel } = (await lerCorpo(request, CAMPOS_DA_CONTA_NOVA)) ?? {};
+      if (typeof usuario !== "string" || !LOGIN.test(usuario) || PARECE_DOCUMENTO.test(usuario))
+        return invalida();
+      if (!nomeDeConta(nome) || !(papel === "admin" || papel === "usuario")) return invalida();
+      const login = usuario.toLowerCase();
+      if (existe(login)) return erro(409, "usuario_existente", "Já existe uma conta com este usuário.");
+      const conta = contaDoLogin(login);
+      Object.assign(conta, { nome: nome.trim(), papel, semExemplos: true });
+      const temporaria = darTemporaria(conta);
+      contaDe(cookies).criadas.add(login);
+      return HttpResponse.json({ conta: contaDaApi(login, conta), ...temporaria }, { status: 201 });
+    }),
+
+    http.patch("*/v1/admin/usuarios/:id", async ({ params, request, cookies }) => {
+      const negado = semAdmin(request, cookies) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const corpo = await lerCorpo(request, CAMPOS_DA_CONTA);
+      const { nome = null, papel = null, ativa = null } = corpo ?? {};
+      if ((nome ?? papel ?? ativa) === null || (nome !== null && !nomeDeConta(nome))) return invalida();
+      if (papel !== null && papel !== "admin" && papel !== "usuario") return invalida();
+      if (ativa !== null && typeof ativa !== "boolean") return invalida();
+      const login = loginDoId(cookies, params.id);
+      if (login === null) return semConta();
+      if (login === usuarioDe(cookies) && (papel === "usuario" || ativa === false)) return proprioUsuario();
+      const conta = contaDoLogin(login);
+      if (nomeDeConta(nome)) conta.nome = nome.trim();
+      if (papel !== null) conta.papel = papel;
+      if (ativa !== null) conta.ativa = ativa;
+      if (papel !== null || ativa === false) conta.versao += 1;
+      return HttpResponse.json(contaDaApi(login, conta));
+    }),
+
+    http.post("*/v1/admin/usuarios/:id/senha", ({ params, request, cookies }) => {
+      const negado = semAdmin(request, cookies) ?? idInvalido(params.id);
+      if (negado) return negado;
+      const login = loginDoId(cookies, params.id);
+      if (login === null) return semConta();
+      return login === usuarioDe(cookies)
+        ? proprioUsuario()
+        : HttpResponse.json(darTemporaria(contaDoLogin(login)));
     }),
 
     http.get("*/v1/conversas", ({ request, cookies }) => {

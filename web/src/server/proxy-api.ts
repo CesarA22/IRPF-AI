@@ -18,7 +18,13 @@
 import { levarIpDoCliente } from "./ip-do-cliente";
 import { cookieDeSessao, ehCookieDeSessao } from "./sessao";
 
-const ROTAS_PERMITIDAS = ["v1/sessao", "v1/conversas", "v1/chat", "v1/compartilhados"] as const;
+const ROTAS_PERMITIDAS = [
+  "v1/sessao",
+  "v1/conversas",
+  "v1/chat",
+  "v1/compartilhados",
+  "v1/admin/usuarios",
+] as const;
 const METODOS = new Set(["GET", "POST", "PATCH", "DELETE"]);
 const SEGMENTO_VALIDO = /^[A-Za-z0-9_~-]+$/;
 // O cookie não está aqui: ele é montado à parte, só com o de sessão.

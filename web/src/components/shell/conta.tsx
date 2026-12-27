@@ -3,8 +3,8 @@
 import { useId, useRef, type ReactNode } from "react";
 import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
-import { IconeSair, IconeSenha } from "@/components/ui/icones";
-import { Menu } from "@/components/ui/menu";
+import { IconeSair, IconeSenha, IconeUsuarios } from "@/components/ui/icones";
+import { Menu, type AcaoDoMenu } from "@/components/ui/menu";
 import { useSair, useSessao } from "@/lib/api/sessao";
 import { inicialDe } from "@/lib/saudacao";
 import { useAnunciar } from "./anuncios";
@@ -15,19 +15,28 @@ interface Props {
   children?: ReactNode;
   /** Pede o diálogo da senha. `aoSair`: devolve o foco ao menu da conta. */
   aoTrocarSenha?: (aoSair: () => void) => void;
+  aoAbrirUsuarios?: () => void;
 }
 
 /**
  * Rodapé da barra lateral: quem está logado, com o menu da conta, e a saída, depois do que vier em `children`. A falha ao sair entra
  * em cima, e nenhum botão do rodapé sai do lugar. Em janela baixa, os dois dividem uma linha.
  */
-export function Conta({ children, aoTrocarSenha }: Props) {
+export function Conta({ children, aoTrocarSenha, aoAbrirUsuarios }: Props) {
   const botao = useRef<HTMLButtonElement>(null);
   const sessao = useSessao();
   const anunciar = useAnunciar();
   const sair = useSair(() => anunciar(FALHOU));
   const idDaFalha = useId();
   const nome = sessao.data?.nome;
+  const usuarios: AcaoDoMenu = {
+    rotulo: "Usuários",
+    icone: <IconeUsuarios />,
+    aoEscolher: () => {
+      botao.current?.focus();
+      aoAbrirUsuarios?.();
+    },
+  };
 
   return (
     <div className="shrink-0 border-t border-line-subtle">
@@ -71,6 +80,8 @@ export function Conta({ children, aoTrocarSenha }: Props) {
                   </button>
                 }
                 acoes={[
+                  // Quem não administra as contas nem sabe que a página existe.
+                  ...(sessao.data?.papel === "admin" ? [usuarios] : []),
                   {
                     rotulo: "Trocar senha",
                     icone: <IconeSenha />,

@@ -131,6 +131,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const vista = { arquivadas, aoMudar: setArquivadas };
   const aoExcluir = (conversa: ConversaResumo) =>
     setAExcluir((antes) => ({ vez: (antes?.vez ?? 0) + 1, conversa }));
+  const aoAbrirUsuarios = () => {
+    aoNavegar("/usuarios");
+    router.push("/usuarios");
+  };
   const aoTrocarSenha = (aoSair: () => void) =>
     setATrocar((antes) => ({ vez: (antes?.vez ?? 0) + 1, aoSair }));
 
@@ -162,6 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
               aoNavegar={aoNavegar}
               aoExcluir={aoExcluir}
               aoTrocarSenha={aoTrocarSenha}
+              aoAbrirUsuarios={aoAbrirUsuarios}
             />
           </div>
         </aside>
@@ -196,6 +201,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 aoNavegar={aoNavegar}
                 aoExcluir={aoExcluir}
                 aoTrocarSenha={aoTrocarSenha}
+                aoAbrirUsuarios={aoAbrirUsuarios}
                 aoFechar={fecharMenu}
               />
             </Dialog.Content>

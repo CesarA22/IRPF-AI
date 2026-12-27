@@ -26,6 +26,9 @@ const CPF = new RegExp(
   "g",
 );
 
+/** Onze ou mais dígitos, com ou sem separador: a API recusa como nome, login ou id, na dúvida. */
+export const PARECE_DOCUMENTO = /[0-9](?:[./_\s-]?[0-9]){10,}/;
+
 const DECIMAL = /\p{Nd}/u;
 
 /**
