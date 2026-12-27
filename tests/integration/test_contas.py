@@ -90,11 +90,11 @@ async def test_troca_grava_uma_vez_e_a_concorrente_perde(
         await conn.execute(
             update(usuarios).values(
                 troca_de_senha_obrigatoria=True,
-                senha_temporaria_expira_em=text("now() - interval '1 second'"),
+                senha_temporaria_expira_em=text("now() + interval '1 hour'"),
             )
         )
     conta = await _conta(contas)
-    assert conta.temporaria_vencida is True
+    assert conta.temporaria_vencida is False
     novo = gerar_hash(NOVA)
 
     trocas = await asyncio.gather(*(contas.trocar_senha(conta, novo_hash=novo) for _ in range(3)))
@@ -106,6 +106,29 @@ async def test_troca_grava_uma_vez_e_a_concorrente_perde(
     # O rehash de um login começado antes da troca não desfaz a senha nova.
     await contas.registrar_login(conta, novo_hash="hash-antigo")
     assert (await _conta(contas)).senha_hash == novo
+
+
+async def test_temporaria_que_vence_durante_a_troca_nao_grava_nada(
+    engine: AsyncEngine, config: Settings
+) -> None:
+    """Rodada 1 do Lince no #315: o prazo vale na escrita, pelo relógio do banco."""
+    contas = PostgresContas(engine)
+    await bootstrap_admin(contas, config)
+    lida = await _conta(contas)  # lida ainda vigente
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(usuarios).values(
+                troca_de_senha_obrigatoria=True,
+                senha_temporaria_expira_em=text("now() - interval '1 second'"),
+            )
+        )
+
+    assert await contas.trocar_senha(lida, novo_hash="novo") is None
+
+    depois = await _conta(contas)
+    assert (depois.senha_hash, depois.versao_sessao) == (lida.senha_hash, lida.versao_sessao)
+    assert depois.temporaria_vencida is True
+    assert await _eventos(engine) == [("usuario_criado", True, None)]
 
 
 def test_login_troca_e_saida_pela_api(config: Settings) -> None:

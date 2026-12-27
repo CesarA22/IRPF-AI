@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-from sqlalchemy import case, exists, func, insert, select, update
+from sqlalchemy import case, exists, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from irpf_ai.core.security import id_opaco
@@ -43,7 +43,8 @@ class ContaStore(Protocol):
     ) -> None: ...
 
     async def trocar_senha(self, conta: Conta, *, novo_hash: str) -> Conta | None:
-        """A conta com a versão nova; None se a senha mudou desde que `conta` foi lida."""
+        """A conta com a versão nova. None se, na hora de gravar, `conta` foi desativada, mudou de
+        versão (outra troca, redefinição, papel) ou a temporária venceu."""
         ...
 
     async def ha_admin_ativo(self) -> bool: ...
@@ -126,12 +127,16 @@ class PostgresContas:
     async def trocar_senha(self, conta: Conta, *, novo_hash: str) -> Conta | None:
         comando = (
             update(usuarios)
-            # O hash e a versão conferidos: a troca ou a redefinição concorrente vence.
+            # Conferido na escrita, pelo relógio do banco: o argon2 demora, e a mudança
+            # concorrente vence.
             .where(
                 usuarios.c.id == conta.id,
                 usuarios.c.ativa,
-                usuarios.c.senha_hash == conta.senha_hash,
                 usuarios.c.versao_sessao == conta.versao_sessao,
+                or_(
+                    usuarios.c.senha_temporaria_expira_em.is_(None),
+                    usuarios.c.senha_temporaria_expira_em > func.clock_timestamp(),
+                ),
             )
             .values(
                 senha_hash=novo_hash,

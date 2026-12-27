@@ -61,6 +61,7 @@ class Sessao:
     nome: str
     papel: Papel
     troca_de_senha_obrigatoria: bool = False
+    versao: int = 0  # a versão da conta conferida nesta requisição
 
 
 class _Gravada(BaseModel):
@@ -80,6 +81,7 @@ def _sessao(conta: Conta, *, csrf: str, token: str) -> Sessao:
         nome=conta.nome,
         papel=conta.papel,
         troca_de_senha_obrigatoria=conta.troca_de_senha_obrigatoria,
+        versao=conta.versao_sessao,
     )
 
 

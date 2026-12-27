@@ -43,6 +43,7 @@ class _MemoriaSessoes:
             nome=conta.nome,
             papel=conta.papel,
             troca_de_senha_obrigatoria=conta.troca_de_senha_obrigatoria,
+            versao=conta.versao_sessao,
         )
 
     async def obter(self, token: str) -> SessaoGravada | None:
@@ -98,7 +99,12 @@ class _MemoriaContas:
         self.auditoria.append((evento, ator_id, alvo_id))
 
     async def trocar_senha(self, conta: Conta, *, novo_hash: str) -> Conta | None:
-        if self.contas[conta.id] != conta:
+        atual = self.contas[conta.id]
+        if (
+            not atual.ativa
+            or atual.temporaria_vencida
+            or atual.versao_sessao != conta.versao_sessao
+        ):
             return None
         await self.auditar("senha_trocada", ator_id=conta.id, alvo_id=conta.id)
         return self.mudar(
@@ -514,6 +520,42 @@ def test_troca_com_a_atual_errada_e_403_e_conta_no_limite(
     for _ in range(store.max_falhas):
         assert _codigo(_trocar(cliente, csrf, "x", NOVA)) == (403, "senha_atual_incorreta")
     assert _codigo(_trocar(cliente, csrf, SENHA, NOVA)) == (429, "muitas_tentativas")
+
+
+@pytest.mark.parametrize("leitura", [2, 3])
+@pytest.mark.parametrize("campos", [{"papel": "admin", "versao_sessao": 1}, {"ativa": False}])
+def test_conta_que_muda_no_meio_da_troca_perde_a_sessao(
+    cliente: TestClient,
+    contas: _MemoriaContas,
+    store: _MemoriaSessoes,
+    monkeypatch: pytest.MonkeyPatch,
+    leitura: int,
+    campos: dict[str, Any],
+) -> None:
+    """Rodada 1 do Lince no #315: a versão conferida pela sessão vale até a escrita. A conta muda,
+    com o MESMO hash, antes da releitura da rota (2) ou entre ela e a gravação (3)."""
+    conta = contas.nova("consultor.um", SENHA)
+    csrf = _login(cliente, "consultor.um", SENHA).json()["csrf_token"]
+    leituras = 0
+    por_id = contas.por_id
+
+    async def com_mudanca(conta_id: str) -> Conta | None:
+        nonlocal leituras
+        leituras += 1
+        if leituras == leitura:
+            contas.mudar(conta, **campos)
+        lida = await por_id(conta_id)
+        if leituras + 1 == leitura == 3:
+            contas.mudar(conta, **campos)
+        return lida
+
+    monkeypatch.setattr(contas, "por_id", com_mudanca)
+    resposta = _trocar(cliente, csrf, SENHA, NOVA)
+
+    assert _codigo(resposta) == (401, "sessao_necessaria")
+    assert "set-cookie" not in resposta.headers
+    assert (contas.contas[conta.id].senha_hash, store.sessoes) == (conta.senha_hash, {})
+    assert "senha_trocada" not in [e for e, _, _ in contas.auditoria]
 
 
 def test_a_nova_nao_repete_a_temporaria_nem_a_atual(

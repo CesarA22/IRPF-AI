@@ -271,14 +271,19 @@ async def trocar_senha(
     a resposta grava o cookie novo e traz o CSRF novo (ADR 0015)."""
     ip = _ip(request)
     await _conferir_limite(store, ip)
+    sem_sessao = ApiError(401, "sessao_necessaria", "Sessão necessária.")
     conta = await contas.por_id(sessao.conta_id)
-    if conta is None or not conta.ativa or conta.temporaria_vencida:
-        await store.apagar(sessao.token)  # vencida: o login seguinte diz para pedir outra
-        raise ApiError(401, "sessao_necessaria", "Sessão necessária.")
-    incorreta = ApiError(403, "senha_atual_incorreta", "A senha atual não confere.")
+    if (
+        conta is None
+        or not conta.ativa
+        or conta.versao_sessao != sessao.versao  # mudou depois de a sessão ser conferida
+        or conta.temporaria_vencida  # o login seguinte diz para pedir outra
+    ):
+        await store.apagar(sessao.token)
+        raise sem_sessao
     if not await conferir_hash_async(conta.senha_hash, body.senha_atual):
         await store.registrar_falha(ip)
-        raise incorreta
+        raise ApiError(403, "senha_atual_incorreta", "A senha atual não confere.")
     pendente = conta.troca_de_senha_obrigatoria
     try:
         conferir_politica(
@@ -293,10 +298,10 @@ async def trocar_senha(
     except SenhaMalformadaError:
         raise ApiError(422, "validation_error", "Requisição inválida.") from None
     nova = await contas.trocar_senha(conta, novo_hash=await gerar_hash_async(body.senha_nova))
-    if nova is None:  # outra troca ou uma redefinição venceu
-        raise incorreta
-    await store.limpar_falhas(ip)
     await store.apagar(sessao.token)
+    if nova is None:  # a conta mudou, ou a temporária venceu, durante o argon2
+        raise sem_sessao
+    await store.limpar_falhas(ip)
     sessao_nova = await store.criar(nova)
     _gravar_cookie(response, sessao_nova)
     return _resposta(sessao_nova)
