@@ -21,6 +21,7 @@ from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
         "V14 no ano-calendário de dois mil e vinte e cinco",
         "V14 no ano-calendário dois mil e vinte cinco",
         "V14 neste ano-calendário de 2025",
+        "V14 no atual ano-calendário (2025)",
         "V14 no ano-calendário 2025, 25% de retenção",
         # O rótulo mais próximo do ano é o que vale.
         "V14 na DIRPF do ano-calendário 2025",
@@ -139,6 +140,8 @@ COM_ROTULO = {"exercício 20265", "DIRPF 26", "DIRPF 18", "exercício vinte e se
         ("O que vale no corrente exercício?", ()),
         ("O que vale no atual ano-calendário?", ()),
         ("O que vale na próxima temporada?", ()),
+        ("O que vale na próxima DIRPF?", ()),
+        ("O que vale no IRPF atual?", ()),
         # Um ano se lê, e o outro não.
         ("O que vale nos exercícios 2026 e 27?", (2025,)),
         ("O que vale nos exercícios de 2026, 27 e 28?", (2025,)),

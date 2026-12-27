@@ -251,7 +251,7 @@ def _um_ano_so(pergunta: str, *, escolhe_a_norma: bool) -> AnoPedido:
     """O ano da pergunta, ou o pedido de que a pessoa o diga. Quando é ele que escolhe a norma, nenhum
     ano escrito fica sem leitura."""
     pedido = ler(pergunta)
-    if escolhe_a_norma and _so_da_verificacao(pergunta):
+    if _so_da_verificacao(pergunta):
         pedido = replace(pedido, anos=pedido.anos or pedido.soltos)
     if not escolhe_a_norma or dossies_citados(pergunta):
         # O ano é o do dossiê, e o que mais houver é data do caso.
