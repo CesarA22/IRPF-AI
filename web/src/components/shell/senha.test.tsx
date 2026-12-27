@@ -61,12 +61,19 @@ const dialogo = () => screen.queryByRole("alertdialog", { name: "Crie a sua senh
 const abriu = () => waitFor(() => expect(dialogo()).not.toBeInTheDocument());
 
 /** Entra no login e segue para o app, como o roteador faria. */
-async function entrarComATemporaria() {
-  const { rerender } = renderizar(<FormularioDeLogin />);
+async function chegarAoDialogo() {
+  const { rerender, queryClient } = renderizar(<FormularioDeLogin />);
   await entrar();
   await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
   rerender(app);
   await screen.findByRole("alertdialog", { name: "Crie a sua senha" });
+  return queryClient;
+}
+/** Chega ao diálogo e escreve nele a senha que recebeu. */
+async function entrarComATemporaria() {
+  await chegarAoDialogo();
+  await teclado.type(temporaria(), SENHA_TEMPORARIA_MOCK);
+  await teclado.click(nova());
 }
 /** Abre o app de quem recarregou a página antes de criar a senha. */
 async function recarregar() {
@@ -97,10 +104,9 @@ describe("o primeiro acesso, com a senha temporária", () => {
     servidor.events.on("request:start", async ({ request }) => {
       if (request.url.endsWith("/sessao/senha")) corpos.push(await request.clone().json());
     });
-    await entrarComATemporaria();
-    expect(nova()).toHaveFocus();
-    expect(screen.queryByLabelText("Senha temporária")).not.toBeInTheDocument();
-
+    await chegarAoDialogo();
+    expect(temporaria()).toHaveFocus();
+    await teclado.type(temporaria(), SENHA_TEMPORARIA_MOCK);
     await escrever(BOA);
     expect(dados).toEqual([]);
     const ouvidos = ouvirAnuncios();
@@ -120,6 +126,27 @@ describe("o primeiro acesso, com a senha temporária", () => {
     expect(dialogo()).toBeInTheDocument();
     expect(nova()).toHaveFocus();
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("a senha com que a pessoa entrou não fica no cache, nem depois de uma recusa", async () => {
+    const queryClient = await chegarAoDialogo();
+    const guardado = () =>
+      JSON.stringify(
+        [
+          queryClient.getQueryCache().getAll(),
+          queryClient.getMutationCache().getAll(),
+          { ...window.localStorage, ...window.sessionStorage },
+        ].map((parte) => (Array.isArray(parte) ? parte.map(({ state }) => state) : parte)),
+      );
+    expect(guardado()).toContain(USUARIO);
+    expect(guardado()).not.toContain(SENHA_TEMPORARIA_MOCK);
+    expect(temporaria()).toHaveValue("");
+
+    await teclado.type(temporaria(), SENHA_TEMPORARIA_MOCK);
+    await escrever(SENHA_COMUM_MOCK);
+    await teclado.click(salvar());
+    await waitFor(() => expect(nova()).toHaveFocus());
+    for (const senha of [SENHA_TEMPORARIA_MOCK, SENHA_COMUM_MOCK]) expect(guardado()).not.toContain(senha);
   });
 
   it("a sessão que vem depois é outra: o próximo pedido já leva o token dela", async () => {
@@ -294,17 +321,6 @@ describe("o que a API responde", () => {
     await waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
   });
 
-  it("a temporária que serviu para entrar não serve mais: o campo dela aparece e diz por quê", async () => {
-    await entrarComATemporaria();
-    servidor.use(http.post("*/v1/sessao/senha", () => erro(403, "senha_atual_incorreta"), { once: true }));
-    await escrever(BOA);
-    await teclado.click(salvar());
-    await waitFor(() => expect(screen.getByLabelText("Senha temporária")).toHaveFocus());
-    expect(temporaria()).toHaveAccessibleDescription(
-      "Não confere. Se você já criou a sua senha, saia e entre com ela.",
-    );
-  });
-
   it("dois envios no mesmo instante são um pedido", async () => {
     const pedidos = anotarPedidos();
     await entrarComATemporaria();
@@ -318,7 +334,7 @@ describe("o que a API responde", () => {
 });
 
 describe("a página recarregada antes da troca", () => {
-  it("pede também a temporária, e diz se ela não confere", async () => {
+  it("continua no diálogo, que diz se a temporária não confere", async () => {
     const dados = anotarDados();
     await recarregar();
     expect(temporaria()).toHaveFocus();

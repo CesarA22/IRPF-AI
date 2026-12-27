@@ -14,6 +14,7 @@ const NOVA = "um gato dorme na varanda";
 const contaNova = () => `${USUARIO_MOCK}+nova-${randomUUID()}`;
 
 const dialogo = (page: Page) => page.getByRole("alertdialog", { name: "Crie a sua senha" });
+const temporaria = (page: Page) => page.getByLabel("Senha temporária");
 const nova = (page: Page) => page.getByLabel("Senha nova", { exact: true });
 const repetida = (page: Page) => page.getByLabel("Repita a senha nova");
 const conversas = (page: Page) => page.getByRole("navigation", { name: "Conversas" }).getByRole("link");
@@ -48,13 +49,15 @@ test("primeiro acesso, só pelo teclado: o app carrega com a senha criada, e a t
   await page.keyboard.type(SENHA_TEMPORARIA_MOCK);
   await page.keyboard.press("Enter");
 
-  await expect(nova(page)).toBeFocused();
+  await expect(temporaria(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+K");
   await page.mouse.click(5, 5);
-  await expect(nova(page)).toBeFocused();
+  await expect(temporaria(page)).toBeFocused();
   expect(await violacoes(page)).toEqual([]);
 
+  await page.keyboard.type(SENHA_TEMPORARIA_MOCK);
+  await nova(page).focus();
   await page.keyboard.type(SENHA_COMUM_MOCK);
   await repetida(page).focus();
   await page.keyboard.type(SENHA_COMUM_MOCK);
@@ -91,10 +94,10 @@ test("quem recarrega antes de trocar encontra o diálogo em qualquer endereço, 
   const dados = anotarDados(page);
   for (const endereco of ["/", `/conversas/${ID_DEMO}`]) {
     await page.goto(endereco);
-    await expect(page.getByLabel("Senha temporária")).toBeFocused();
+    await expect(temporaria(page)).toBeFocused();
   }
   expect(dados).toEqual([]);
-  await page.getByLabel("Senha temporária").fill(SENHA_TEMPORARIA_MOCK);
+  await temporaria(page).fill(SENHA_TEMPORARIA_MOCK);
   await nova(page).fill(NOVA);
   await repetida(page).fill(NOVA);
   await page.getByRole("button", { name: "Salvar e continuar" }).click();
@@ -144,10 +147,16 @@ for (const [largura, height] of [
     await page.setViewportSize({ width: largura, height });
     await entrar(page, contaNova(), SENHA_TEMPORARIA_MOCK);
     const salvar = page.getByRole("button", { name: "Salvar e continuar" });
-    await expect(nova(page)).toBeFocused();
+    await expect(temporaria(page)).toBeFocused();
+    await temporaria(page).fill(SENHA_TEMPORARIA_MOCK);
     await dialogo(page).evaluate((no) => Promise.all(no.getAnimations().map((a) => a.finished)));
-    const alvos = [nova(page), repetida(page), salvar, dialogo(page).getByRole("button", { name: "Sair" })];
-    const lugares = async () => Promise.all(alvos.map(async (alvo) => (await alvo.boundingBox())!.y));
+    const sair = dialogo(page).getByRole("button", { name: "Sair" });
+    // Dentro do diálogo: na tela baixa, ele rola até o campo com o foco.
+    const lugares = async () => {
+      const { y: topo } = (await dialogo(page).boundingBox())!;
+      const alvos = [temporaria(page), nova(page), repetida(page), salvar, sair];
+      return Promise.all(alvos.map(async (alvo) => Math.round((await alvo.boundingBox())!.y - topo)));
+    };
     const antes = await lugares();
     for (const senha of ["curta", "Helena Prado 2026", `${SENHA_TEMPORARIA_MOCK} 1`, "ab ".repeat(50)]) {
       await nova(page).fill(senha);
@@ -157,6 +166,12 @@ for (const [largura, height] of [
       await expect(nova(page)).toHaveAttribute("aria-invalid", "true");
       expect(await lugares()).toEqual(antes);
     }
+    await temporaria(page).fill("uma-temporaria-errada");
+    await nova(page).fill(NOVA);
+    await repetida(page).fill(NOVA);
+    await salvar.click();
+    await expect(temporaria(page)).toBeFocused();
+    expect(await lugares()).toEqual(antes);
     await page.route("**/api/v1/sessao/senha", (rota) => rota.abort());
     await nova(page).fill(NOVA);
     await repetida(page).fill(NOVA);

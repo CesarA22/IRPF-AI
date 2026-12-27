@@ -15,13 +15,7 @@ import { muitasTentativas } from "@/components/login/tentativas";
 import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
 import { ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
-import {
-  useSair,
-  useSessao,
-  useTemporariaDigitada,
-  useTrocandoSenha,
-  useTrocarSenha,
-} from "@/lib/api/sessao";
+import { useSair, useSessao, useTrocandoSenha, useTrocarSenha } from "@/lib/api/sessao";
 import {
   MINIMO_UTIL,
   recusaDaSenha,
@@ -189,12 +183,9 @@ function Formulario({ aoVoltar, aoTrocar }: PropsDoFormulario) {
   const obrigatoria = aoVoltar === undefined;
   const criar = useTrocarSenha();
   const sair = useSair(() => undefined, "troca");
-  const digitada = useTemporariaDigitada();
   const idDaFalha = useId();
   const formulario = useRef<HTMLFormElement>(null);
-  const [senhas, setSenhas] = useState({ atual: digitada ?? "", nova: "", repetida: "" });
-  /** O campo da de agora: quem acabou de digitar a temporária só o vê se a API a recusar. */
-  const [comAtual, setComAtual] = useState(digitada === null);
+  const [senhas, setSenhas] = useState({ atual: "", nova: "", repetida: "" });
   const [aVista, setAVista] = useState(false);
   /** Os campos que a pessoa já terminou de preencher. Nos outros, nada aparece em vermelho. */
   const [conferidos, setConferidos] = useState<readonly NomeDoCampo[]>([]);
@@ -208,7 +199,6 @@ function Formulario({ aoVoltar, aoTrocar }: PropsDoFormulario) {
   const recusa = recusaDaSenha(senhas.nova, { usuario, nome, ...deAntes });
   // Com a sessão terminada, a página já está indo ao login.
   const falha = criar.error && !sessaoExpirou(criar.error) ? lerFalha(criar.error, obrigatoria) : null;
-  if (falha?.campo === "atual" && !comAtual) setComAtual(true);
   const daApi = (campo: NomeDoCampo) =>
     falha?.campo === campo && enviadas[campo] === senhas[campo] ? falha.porque : null;
   const erros = {
@@ -277,15 +267,14 @@ function Formulario({ aoVoltar, aoTrocar }: PropsDoFormulario) {
     <form ref={formulario} method="post" onSubmit={aoEnviar} className="flex flex-col gap-3">
       {/* Para o gerenciador de senhas saber de quem é a senha nova. */}
       <input type="text" name="usuario" autoComplete="username" value={usuario} readOnly hidden />
-      {comAtual ? (
-        <Campo
-          rotulo={obrigatoria ? "Senha temporária" : "Senha atual"}
-          autoComplete="current-password"
-          erro={erroDe("atual")}
-          linhasDaAjuda={2}
-          {...propsDe("atual")}
-        />
-      ) : null}
+      {/* A temporária é pedida de novo: a que a pessoa usou para entrar não fica guardada em lugar nenhum. */}
+      <Campo
+        rotulo={obrigatoria ? "Senha temporária" : "Senha atual"}
+        autoComplete="current-password"
+        erro={erroDe("atual")}
+        linhasDaAjuda={obrigatoria ? 2 : 1}
+        {...propsDe("atual")}
+      />
       <Campo
         rotulo="Senha nova"
         autoComplete="new-password"

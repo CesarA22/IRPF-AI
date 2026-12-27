@@ -7,8 +7,6 @@ import { useTentativas } from "./tentativas";
 import type { LoginRequest, Sessao, TrocaDeSenha } from "./tipos";
 
 const CHAVE_SESSAO = ["sessao"] as const;
-/** A senha temporária com que a pessoa acabou de entrar, só na memória da aba e até ela criar a sua. */
-const CHAVE_TEMPORARIA = ["senha-temporaria"] as const;
 /** Neste navegador, a sessão espera a troca da senha. Só para a página que recarrega saber antes de perguntar. */
 const ANOTACAO = "irpf:trocar-senha";
 const TROCA = "trocar-senha";
@@ -48,13 +46,6 @@ export function usePodePedir(): boolean {
   return data ? !data.troca_de_senha_obrigatoria : !(esperar && isPending);
 }
 
-/** A temporária que a pessoa digitou para entrar, ou null depois de recarregar a página. */
-export function useTemporariaDigitada(): string | null {
-  const queryClient = useQueryClient();
-  const [digitada] = useState(() => queryClient.getQueryData<string>(CHAVE_TEMPORARIA) ?? null);
-  return digitada;
-}
-
 /** O pedido que abre uma sessão. Ela substitui a que a aba tinha. */
 function useAbrirSessao<Corpo>(chave: string, abrir: (corpo: Corpo) => Promise<Sessao>) {
   const queryClient = useQueryClient();
@@ -65,7 +56,6 @@ function useAbrirSessao<Corpo>(chave: string, abrir: (corpo: Corpo) => Promise<S
     onSuccess: (sessao) => {
       definirCsrf(sessao.csrf_token);
       anotarTroca(sessao.troca_de_senha_obrigatoria);
-      if (!sessao.troca_de_senha_obrigatoria) queryClient.removeQueries({ queryKey: CHAVE_TEMPORARIA });
       queryClient.setQueryData(CHAVE_SESSAO, sessao);
     },
     // O pedido leva a senha: ele não fica na memória depois que a tela sai.
@@ -78,14 +68,8 @@ function useAbrirSessao<Corpo>(chave: string, abrir: (corpo: Corpo) => Promise<S
   return { ...estado, pedir };
 }
 
-export function useEntrar() {
-  const queryClient = useQueryClient();
-  return useAbrirSessao("entrar", async (corpo: LoginRequest) => {
-    const sessao = await api<Sessao>("/v1/sessao", { method: "POST", corpo });
-    if (sessao.troca_de_senha_obrigatoria) queryClient.setQueryData(CHAVE_TEMPORARIA, corpo.senha);
-    return sessao;
-  });
-}
+export const useEntrar = () =>
+  useAbrirSessao("entrar", (corpo: LoginRequest) => api<Sessao>("/v1/sessao", { method: "POST", corpo }));
 
 /** Se há uma troca de senha no ar, no momento em que se pergunta. */
 export function useTrocandoSenha(): () => boolean {
