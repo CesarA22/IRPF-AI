@@ -14,6 +14,13 @@ from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
         "V14 no ano–calendário 2025",  # noqa: RUF001 - meia-risca, como sai do Word
         "V14, ano-base 2025",
         "V14 (ano-calendário: 2025)",
+        "V14 no ano-calendário do ano de 2025",
+        "V14, AC 2025",
+        "V14 no ano-calendário de dois mil e vinte e cinco",
+        "V14 no ano-calendário dois mil e vinte cinco",
+        # O rótulo mais próximo do ano é o que vale.
+        "V14 na DIRPF do ano-calendário 2025",
+        "V14 no exercício do ano-calendário 2025",
     ],
 )
 def test_ano_calendario_escrito(pergunta: str) -> None:
@@ -35,9 +42,23 @@ def test_ano_calendario_escrito(pergunta: str) -> None:
         "O que fundamenta a V14 na declaração 2026?",
         "O que fundamenta a V14 na declaração de ajuste anual de 2026?",
         "O que fundamenta a V14 na declaração do imposto de renda 2026?",
+        "O que fundamenta a V14 no exercício fiscal de 2026?",
+        "O que fundamenta a V14 na DIRPF do ano de 2026?",
+        "O que fundamenta a V14 nas DIRPFs do ano 2026?",
+        "O que fundamenta a V14 na declaração do ano 2026?",
+        "O que fundamenta a V14 na declaração anual de ajuste de 2026?",
+        "O que fundamenta a V14 no imposto sobre a renda da pessoa física de 2026?",
+        "O que fundamenta a V14 no ano-exercício 2026?",
+        "O que fundamenta a V14 no ano de exercício (2026)?",
+        "O que fundamenta a V14 no ano-calendário do exercício 2026?",
+        "O que fundamenta a V14 na DAA: 2026?",
+        "O que fundamenta a V14 no “exercício” 2026?",
+        "O que fundamenta a V14 no exercício de dois mil e vinte e seis?",
         # O exercício com o ano-calendário dele ao lado, nas duas ordens
         "O que fundamenta a V14 na DIRPF 2026/2025?",
         "O que fundamenta a V14 na DIRPF 2025/2026?",
+        "O que fundamenta a V14 na DIRPF 2026 / 2025?",
+        "O que fundamenta a V14 no exercício de 2026\u20442025?",  # a barra de fração
         "O que fundamenta a V14 no exercício 2026, ano-calendário 2025?",
         "O que fundamenta a V14 no ano-calendário 2025 (exercício 2026)?",
     ],
@@ -47,76 +68,110 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "pergunta",
+    ("pergunta", "soltos"),
     [
-        "Comprei um imóvel em 2019. Como declaro?",
-        "Lucros apurados até 2025 e pagos em 2026 são tributados?",
-        "O prazo vence em 30/04/2026?",
-        "A Lei nº 14.754/2023 vale para mim?",
-        "O prazo pode ir de 2025 a 2026?",  # o verbo, e não o imposto
-        "Qual a diferença entre ano-calendário e exercício?",
-        "Posso declarar 2025 dependentes?",
-        "exercício 20265",
-        "DIRPF 26",
+        ("Comprei um imóvel em 2019. Como declaro?", (2019,)),
+        ("Lucros apurados até 2025 e pagos em 2026 são tributados?", (2025, 2026)),
+        ("O prazo vence em 30/04/2026?", (2026,)),
+        ("Vence em 30.04.2026?", (2026,)),
+        ("O prazo pode ir de 2025 a 2026?", (2025, 2026)),  # o verbo, e não o imposto
+        ("Posso declarar 2025 dependentes?", (2025,)),
+        ("Entreguei em 2026 a declaração", (2026,)),
+        ("Na declaração entregue em 2026", (2026,)),
+        ("IRRF 2026", (2026,)),
+        # O exercício da empresa é o ano-calendário dela, e não o da declaração.
+        ("Como declaro os lucros do exercício de 2025?", (2025,)),
+        ("Como declaro o lucro líquido apurado no exercício de 2025?", (2025,)),
+        ("O balanço do exercício social de 2025", (2025,)),
+        # O ano de uma norma é parte do nome dela, e não é ano nenhum da pergunta.
+        ("A Lei nº 14.754/2023 vale para mim?", ()),
+        ("A lei 14.754, de 12 de dezembro de 2023, vale para mim?", ()),
+        ("A LC 224/2025 e a IN RFB nº 2.312/2026 valem para mim?", ()),
+        ("Vence em 04/2026?", (2026,)),  # e isto é um mês, não o número de uma norma
+        ("Nem dinheiro: R$ 2025, R$ 2.025,00 ou 2025,50", ()),
+        ("Qual a diferença entre ano-calendário e exercício?", ()),
+        ("Falta algo para os 25% em 12 parcelas?", ()),
     ],
 )
-def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str) -> None:
-    """Lista positiva: sem uma palavra que diga de que ano se trata, o ano não conta."""
-    assert ler(pergunta) == AnoPedido()
+def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]) -> None:
+    """Lista positiva: sem uma palavra que diga de que ano se trata, o ano não conta. Mas quem lê
+    fica sabendo que havia um."""
+    assert ler(pergunta) == AnoPedido(soltos=soltos)
+
+
+COM_ROTULO = {"exercício 20265", "DIRPF 26", "exercício vinte e seis", "ano-calendário 25",
+              "DIRPF 2025/26"}  # fmt: skip
 
 
 @pytest.mark.parametrize(
     ("pergunta", "anos"),
     [
-        ("O que fundamenta a V14 em 2025?", (2025,)),
-        ("Em 2025, o que fundamenta a V14?", (2025,)),
-        ("O que fundamenta a V14 no ano de 2025?", (2025,)),
-        ("O que fundamenta a V14 no ano 2025?", (2025,)),
-        ("O que fundamenta a V14 para 2025?", (2025,)),
-        ("O que fundamenta a V14 a partir de 2025?", (2025,)),
-        ("Base da V14/2025", (2025,)),
-        ("Base da V 14 (2025)", (2025,)),
-        ("O que fundamenta a V14 em 2025 e 2026?", (2025, 2026)),
-        ("O que fundamenta a V14 em 2025 e em 2026?", (2025, 2026)),
-        # O que não é o ano da regra não conta nem aqui
-        ("O que fundamenta a V14 para lucros apurados até 2025?", ()),
-        ("O que fundamenta a V14 para o lucro de 2025?", ()),
-        ("O que fundamenta a V14 desde 2025?", ()),
-        ("O que fundamenta a V14?", ()),
+        *((q, (2024,) if "2025/" in q else ()) for q in sorted(COM_ROTULO)),
+        ("O que vale em 26?", ()),
+        ("O que vale em 2.026?", ()),
+        ("O que vale em 2 026?", ()),
+        ("O que vale em 2206?", ()),
+        ("O que vale para 20226?", ()),
+        ("O que vale para vinte e seis?", ()),
+        ("O que vale na V15/26?", ()),
+        ("O que vale neste ano?", ()),
+        ("O que vale no ano passado?", ()),
+        ("O que vale no ano-calendário anterior?", ()),
+        ("O que vale no próximo exercício?", ()),
+        ("O que vale nos últimos 5 anos?", ()),
+        ("O que vale no ano que vem?", ()),
+        ("O que valia antes do exercício 2026?", (2025,)),
+        ("O que vale até o ano-calendário de 2025?", (2025,)),
+        ("O que vale desde a DIRPF 2026?", (2025,)),
+        ("O que vale, a não ser no exercício 2026?", (2025,)),
     ],
 )
-def test_ano_solto_so_conta_na_base_da_verificacao(pergunta: str, anos: tuple[int, ...]) -> None:
-    assert ler(pergunta, soltos=True) == AnoPedido(anos)
-    assert ler(pergunta) == AnoPedido()
+def test_ano_dito_de_um_jeito_que_nao_se_le_fica_marcado(
+    pergunta: str, anos: tuple[int, ...]
+) -> None:
+    pedido = ler(pergunta)
+    assert (pedido.anos, pedido.soltos, pedido.duvida) == (anos, (), True)
+    # Só trava também a pergunta sobre um dossiê o número com quem diga de que ano se trata.
+    assert pedido.ilegivel is (pergunta in COM_ROTULO)
+
+
+ROTULOS = ("nos exercícios", "nos exercícios de", "no exercício fiscal de", "na DIRPF",
+           "nas DIRPF de", "na DIRPF do ano de", "nas declarações de", "no IRPF",
+           "nos anos-calendário", "nos anos-calendário de", "no ano-base")  # fmt: skip
+SEPARADORES = (", ", ",", "; ", " e ", ", e ", " ou ", " e/ou ", " a ", " até ", " - ", "-",
+               " \u2013 ", " & ", " + ", " e de ", " e a de ", " e na de ", " e no do ano de ",
+               " e do ano de ")  # fmt: skip
+
+
+@pytest.mark.parametrize("rotulo", ROTULOS)
+def test_gerativo_toda_lista_de_anos_tem_mais_de_um(rotulo: str) -> None:
+    """A vírgula também separa: "exercícios 2026, 2027" respondia só pelo 2026 (Coruja no #308)."""
+    menos = 0 if "calendário" in rotulo or "base" in rotulo else 1
+    for separador in SEPARADORES:
+        for primeiro, segundo in ((2026, 2027), (2027, 2026), (2024, 2027)):
+            pergunta = f"O que fundamenta a V15 {rotulo} {primeiro}{separador}{segundo}?"
+            esperado = tuple(sorted((primeiro - menos, segundo - menos)))
+            assert ler(pergunta).anos == esperado, pergunta
+        tres = f"O que fundamenta a V15 {rotulo} 2024, 2025{separador}2027?"
+        assert len(ler(tres).anos) == 3, tres
 
 
 @pytest.mark.parametrize(
     ("pergunta", "anos"),
     [
-        ("V14 no ano-calendário 2025 para o imóvel comprado em 2019", (2025,)),
-        ("Em 2019 comprei um imóvel: V14 na DIRPF 2026", (2025,)),
-    ],
-)
-def test_o_ano_escrito_por_inteiro_vence_o_solto(pergunta: str, anos: tuple[int, ...]) -> None:
-    assert ler(pergunta, soltos=True).anos == anos
-
-
-@pytest.mark.parametrize(
-    ("pergunta", "anos"),
-    [
-        ("V14 nos anos-calendário 2025 e 2026", (2025, 2026)),
-        ("V14 nos anos-calendário de 2024, 2025 e 2026", (2024, 2025, 2026)),
         ("V14 no ano-calendário 2025 e no ano-calendário 2026", (2025, 2026)),
-        ("V14 nos exercícios 2025 e 2026", (2024, 2025)),
-        ("V14 nos exercícios de 2025 e de 2026", (2024, 2025)),
-        ("V14 nas DIRPF 2024 a 2026", (2023, 2025)),
         ("V14 na DIRPF 2026 ou na DIRPF 2025", (2024, 2025)),
         # O exercício não é o do ano-calendário dito: não dá para saber qual vale.
         ("V14 no ano-calendário 2026, exercício 2026", (2025, 2026)),
         # Dois anos separados por uma barra depois de "ano-calendário" são dois anos.
         ("V14 no ano-calendário 2025/2026", (2025, 2026)),
-        # Anos que não são seguidos não são o exercício e o ano-calendário dele.
+        # Só anos seguidos são o exercício e o ano-calendário dele.
         ("V14 na DIRPF 2026/2023", (2022, 2025)),
+        ("V14 na DIRPF 2026-2025", (2024, 2025)),
+        ("V14 nos exercícios 2026/2025", (2024, 2025)),
+        ("V14 nas DIRPF 2026/2025", (2024, 2025)),
+        ("V14 das declarações 2026/2025", (2024, 2025)),
+        ("V14 nas DIRPF 2026/2025 e 2024", (2023, 2024, 2025)),
     ],
 )
 def test_mais_de_um_ano_calendario_aparece_como_mais_de_um(
@@ -126,7 +181,8 @@ def test_mais_de_um_ano_calendario_aparece_como_mais_de_um(
 
 
 def test_o_ano_do_caso_perto_do_exercicio_nao_vira_o_segundo_ano() -> None:
-    assert ler("Entreguei a declaração de 2026 e em 2024 comprei um carro").anos == (2025,)
+    pedido = ler("Entreguei a declaração de 2026 e em 2024 comprei um carro")
+    assert (pedido.anos, pedido.soltos) == ((2025,), (2024,))
 
 
 @pytest.mark.parametrize(

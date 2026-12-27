@@ -29,6 +29,10 @@ V04, V15 = "O que fundamenta a V04", "O que fundamenta a V15"
 VALIA_ATE_2025, VALE_DESDE_2026 = "Lei antiga, art. 1º", "Lei nova, art. 1º"
 PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
 DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
+UM_SO = "não deu para saber de qual ano-calendário é a pergunta"
+QUAL_E = ("a pergunta não diz se {0} é o ano-calendário ou o ano da declaração; escreva "
+          "“ano-calendário {0}” ou “DIRPF {0}”.")  # fmt: skip
+VARIOS = "a pergunta cita mais de um ano: "
 
 
 Vigencia = tuple[int | None, int | None]
@@ -133,9 +137,13 @@ def no_link(pergunta: str, r: AnswerResult) -> str:
         (f"{V04} na DIRPF 2026?", [], "Considerei o ano-calendário 2025 (exercício 2026).",
          VALIA_ATE_2025),
         (f"{V04}?", [], PADRAO, VALIA_ATE_2025),
-        # Um ano a pergunta diz, mas é a data do caso.
-        (f"{V04} para quem vendeu a casa em março de 2024?", [], PADRAO, VALIA_ATE_2025),
+        (f"A Lei nº 15.270/2025 está entre as normas? {V04}?", [], PADRAO, VALIA_ATE_2025),
         (f"{V04} para o CT-001?", [], DO_CT001, VALE_DESDE_2026),
+        # Com o dossiê na pergunta, o ano é o dele, e o outro é a data do caso.
+        (f"{V04} para o CT-001, que vendeu a casa em 2024?", [], DO_CT001, VALE_DESDE_2026),
+        (f"{V04} para o CT-001 na DIRPF 2027, da casa vendida em 2024?", [],
+         "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001.",
+         VALE_DESDE_2026),
         (f"{V04}?", [("user", "O que falta no CT-001?")], DO_CT001, VALE_DESDE_2026),
         # O último dossiê de que a pessoa falou, e não o que a resposta citou.
         (f"{V04}?", [("user", "O que falta no CT-002?"), ("assistant", "No CT-002, nada."),
@@ -205,6 +213,7 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
         ("O que falta no CT-001 na declaração de 2027?",
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
         ("O que falta no CT-001?", DO_CT001),
+        ("O que falta no CT-001 em 30 dias, neste ano?", DO_CT001),
         ("O que falta no CT-001, o SINT-CT-001?", DO_CT001),  # os dois nomes são do mesmo
         # A data do caso não é o ano da resposta.
         ("O que falta no CT-001, que vendeu a casa em 2025?", DO_CT001),
@@ -444,7 +453,11 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
     ("pergunta", "motivo", "diz"),
     [
         (f"{V04} em 2025 e 2026?", "nao_sustentada",
-         "a pergunta cita mais de um ano-calendário (2025 e 2026); pergunte sobre um de cada vez"),
+         "a pergunta cita mais de um ano: 2025 e 2026; pergunte sobre um de cada vez"),
+        ("O que falta no CT-001 na DIRPF 26?", "nao_sustentada", UM_SO),
+        ("O que falta no CT-001 nas DIRPF 2026, 2027?", "nao_sustentada",
+         "a pergunta cita mais de um ano: ano-calendário 2025 (exercício 2026) e ano-calendário 2026 "
+         "(exercício 2027); pergunte sobre um de cada vez"),
         ("O que falta no CT-001 na DIRPF 2026?", "nao_sustentada",
          "o dossiê SINT-CT-001 é do ano-calendário 2026 (exercício 2027), e a pergunta é sobre o "
          "ano-calendário 2025 (exercício 2026)"),
@@ -455,18 +468,18 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
         (f"{V04} para o CT-003?", "nao_sustentada", "o dossiê CT-003 não traz o ano-calendário"),
         (f"{V04} para o CT-999?", "nao_sustentada", "o dossiê CT-999 não está no Grafo 2"),
         (f"{V04} para o CT-002 e o CT-001?", "nao_sustentada",
-         "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
-        *((p, "nao_sustentada", "a pergunta cita mais de um dossiê (CT-951 e SINT-CT-951); pergunte "
+         "a pergunta cita mais de um dossiê: CT-001 e CT-002; pergunte sobre um de cada vez"),
+        *((p, "nao_sustentada", "a pergunta cita mais de um dossiê: CT-951 e SINT-CT-951; pergunte "
            "sobre um de cada vez")
           for p in (f"{V04} para o CT-951 e o SINT-CT-951?", f"{V04} para o SINT-CT-951 e o CT-951?",
                     "O que falta no CT-951 e no SINT-CT-951?",
                     "O que falta no SINT-CT-951 e no CT-951?")),
         ("O que falta no CT-002 e no SINT-CT-002?", "nao_sustentada",  # o segundo não existe
-         "a pergunta cita mais de um dossiê (CT-002 e SINT-CT-002); pergunte sobre um de cada vez"),
+         "a pergunta cita mais de um dossiê: CT-002 e SINT-CT-002; pergunte sobre um de cada vez"),
         ("O que falta no CT-999 e no SINT-CT-999?", "consulta_vazia",
          "o dossiê CT-999 não está no Grafo 2"),
         ("O que falta no CT-001 e no CT-002?", "nao_sustentada",
-         "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
+         "a pergunta cita mais de um dossiê: CT-001 e CT-002; pergunte sobre um de cada vez"),
     ],
 )  # fmt: skip
 async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
@@ -476,8 +489,97 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
 
     assert (r.abstained, r.abstention_reason) == (True, motivo)
     assert diz in r.answer
-    assert r.queries or "mais de um" in diz  # o que foi lido fica na auditoria
+    # O que foi lido fica na auditoria. O que a própria pergunta impede não precisa de leitura.
+    so_a_pergunta = diz.startswith((VARIOS, UM_SO)) or "CT-001 e CT-002" in diz
+    assert bool(r.queries) is not so_a_pergunta
     assert diz in no_link(pergunta, r)
+
+
+@pytest.mark.parametrize(
+    ("como", "diz"),
+    [
+        # As duas listas do Coruja no #308, e outras formas de dizer dois anos.
+        ("nos exercícios 2026, 2027", f"{VARIOS}ano-calendário 2025 (exercício 2026) e ano-calendário "
+         "2026 (exercício 2027); pergunte sobre um de cada vez."),
+        ("nos anos 2024 e 2025", f"{VARIOS}2024 e 2025; pergunte sobre um de cada vez."),
+        ("em 2025, 2026", VARIOS),
+        ("no ano-calendário 2026 e em 2027", f"{VARIOS}ano-calendário 2026 e 2027;"),
+        ("na DIRPF 2027, da casa vendida em 2024", VARIOS),
+        ("na DIRPF 2026, que entrego em 2026", VARIOS),
+        # O ano da entrega é o exercício, e o do caso pode ser outro ainda.
+        ("na declaração entregue em 2026", QUAL_E.format(2026)),
+        ("na DIRPF que vou entregar em 2026", QUAL_E.format(2026)),
+        ("em 2026, quando a declaração é entregue", QUAL_E.format(2026)),
+        ("na temporada de 2026", QUAL_E.format(2026)),
+        ("no ano fiscal de 2026", QUAL_E.format(2026)),
+        ("para lucros do exercício de 2026", QUAL_E.format(2026)),
+        ("para o lucro de 2026", QUAL_E.format(2026)),
+        ("para lucros apurados até 2025", QUAL_E.format(2025)),
+        ("para quem vendeu a casa em março de 2026", QUAL_E.format(2026)),
+        ("em 30/04/2026", QUAL_E.format(2026)),
+        ("pela lei de 2025", QUAL_E.format(2025)),
+        ("antes de 2027", QUAL_E.format(2027)),
+        ("desde 2026", QUAL_E.format(2026)),
+        ("em um ano que não seja 2026", QUAL_E.format(2026)),
+        # Dito de um jeito que o código não lê.
+        ("na DIRPF 26", UM_SO),
+        ("no exercício 2025/26", UM_SO),
+        ("no exercício vinte e seis", UM_SO),
+        ("no ano anterior", UM_SO),
+        ("em 26", UM_SO),
+        ("no ano de 2.026", UM_SO),
+        ("nos exercícios 2025/2026", VARIOS),  # no plural, a barra separa dois
+        ("no próximo exercício", UM_SO),
+        ("antes do exercício 2027", UM_SO),
+        ("até o ano-calendário 2026", UM_SO),
+        ("desde a DIRPF 2027", UM_SO),
+    ],
+)  # fmt: skip
+async def test_o_ano_que_nao_se_le_vira_pergunta_e_nunca_a_base_de_outro_ano(
+    settings: Settings, como: str, diz: str
+) -> None:
+    """Todas respondiam: pela base do ano da configuração ou, como a V15 não vale nele, pela de
+    2026."""
+    for pergunta in (f"{V15} {como}?", f"{como[0].upper()}{como[1:]}, o que fundamenta a V15?"):
+        r = await perguntar(settings, pergunta)
+
+        assert (r.abstained, r.abstention_reason) == (True, "nao_sustentada"), pergunta
+        assert f" Motivo: {diz}" in r.answer, r.answer
+        assert (r.queries, r.claims) == ([], [])
+        assert r.answer in no_link(pergunta, r)
+
+
+@pytest.mark.parametrize("como", ["no exercício fiscal de 2026", "na DIRPF do ano de 2026",
+                                  "na DIRPF 2026/2025", "na DIRPF 2025/2026",
+                                  "no exercício de dois mil e vinte e seis"])  # fmt: skip
+async def test_o_exercicio_escrito_de_outros_jeitos_consulta_so_o_ano_calendario_dele(
+    settings: Settings, como: str
+) -> None:
+    r = await perguntar(settings, f"{V15} {como}?")
+
+    assert (r.abstained, r.abstention_reason) == (True, "consulta_vazia")
+    assert r.answer.endswith(
+        f"a{DESDE_2026[1:]} Considerei o ano-calendário 2025 (exercício 2026)."
+    )
+    assert [q.params["ano"] for q in r.queries] == [2025]
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Em 2026, o que fundamenta a V15?", "Qual é a base legal da V15 para o ano de 2026?",
+     "Que norma sustenta a verificação V15 no ano 2026?", "A V15 já valia em 2026?",
+     "A V15 se aplica a 2026?", "Quais dispositivos fundamentam a V15/2026?", "V-15 (2026)",
+     "Me explique o fundamento da V15 de 2026", "O que fundamenta a V15 a partir de 2026?",
+     "A Lei nº 15.270/2025 fundamenta a V15 em 2026?"],
+)  # fmt: skip
+async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
+    settings: Settings, pergunta: str
+) -> None:
+    r = await perguntar(settings, pergunta)
+
+    assert not r.abstained, r.answer
+    assert r.claims[-1].texto == "Considerei o ano-calendário 2026."
+    assert [q.params["ano"] for q in r.queries] == [2026]
 
 
 async def test_sem_ano_nenhum_a_resposta_pede_o_ano(settings: Settings) -> None:
