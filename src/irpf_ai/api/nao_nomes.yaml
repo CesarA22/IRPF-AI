@@ -5,7 +5,7 @@
 # NÃO acrescente palavra que também seja nome ou sobrenome comum ("santos", "dias", "campos",
 # "rocha", "leão", "pinto"): um nome que o usuário digitou e a resposta repetiu deixaria de ser
 # mascarado. Um teste barra os mais comuns.
-versao: "2026-12-26.2"
+versao: "2026-12-27.1"
 
 # Palavras que anunciam um nome de pessoa logo depois ("a titular Custódia Fontes"): as palavras
 # seguintes formam um nome mesmo sendo do vocabulário abaixo, e a resposta que as repete sai
@@ -357,28 +357,28 @@ vocabulario_das_respostas: >-
   decisao declara declaracoes declaram declarando declarar decorrente deducoes deduzindo define
   definicao definitivo deixa demais demonstrativos dentro dependencia depositados deposito
   depositos descricao desejado destinacao devedor dezembro diferenca digital dinheiro direito
-  dissolucao distribuicao divergente dividendos dividido documentar dolares domicilio dossie
-  dossies dsdp efeito eleitor emitida emitido empregaticio empresa emprestimos endereco entrada
-  entrega enviada escala escopo escritorio escrituras esocial especificas espolio estadual
-  estar esteja estejam estiver estrangeira estrangeiro estrangeiros evento eventos examina
-  excecao exceder exclusivo exclusivos exclusoes exigida exigido exigidos exigir existente
-  extratos falam familiar familiares federal feitas filhos final fins fiscais fisicas fixa
-  fonte fora fornece fornecer funcionar funcionaria fundos garantia gastos genro glossario gov
-  governo grafo grave guia heranca herancas hipotese hipoteses homologado honorarios hospitalar
-  htm https humana identificado identificados imobiliario imoveis incentivadas inciso incluido
-  inclusive incondicionais indicados individual inexatidao inferior informa informada
-  informados ingressado ingresse ingresso inicial iniciou inscricao instrucao integram interna
-  interno interpretar investida irmao irrf isencao isento janeiro judicial junho jurisdicao
-  jurisdicoes juros labore legado legais legitima leis lex liga limite limites liquido liquidos
-  listado listados locador logaritmica los lucro maio mantida mantidas mantidos manual marcados
-  medica medicas medico medio meio mensal mercado metrica minima mir moeda molestia monetaria
-  montante muda municipal mutuante mutuario nacional natureza negociadas normalizado notas
-  novembro numerico obtencao obtidos ocorrida ocupa oficial omitido ontologia opcao operacao
-  operacoes operadora orgao orientacao originais outubro pagador pagadora pagamento page
-  paginas pagos pais paises parcela participante partir passiveis passivo passivos passou
-  patrimonial patrimonio pdf pendencias pensao percentual perdeu perguntado perguntao
-  permanencia permanente permuta peso planalto poc ponderado portal possivel poupanca prazo pre
-  preco predeterminado preencho pregao prestador prestar previdenciaria primeiros pro proceder
+  dissolucao distribuicao divergente dividendos dividido diz dolares domicilio dossie dossies
+  dsdp efeito eleitor emitida emitido empregaticio empresa emprestimos endereco entrada entrega
+  enviada escala escopo escritorio escrituras esocial especificas espolio estadual estar esteja
+  estejam estiver estrangeira estrangeiro estrangeiros evento eventos examina excecao exceder
+  exclusivo exclusivos exclusoes exigida exigido exigidos exigir existente extratos falam
+  familiar familiares federal feitas filhos final fins fiscais fisicas fixa fonte fora fornece
+  fornecer funcionar funcionaria fundos garantia gastos genro glossario gov governo grave guia
+  heranca herancas hipotese hipoteses homologado honorarios hospitalar htm https humana
+  identificado identificados imobiliario imoveis incentivadas inciso incluido inclusive
+  incondicionais indicados individual inexatidao inferior informa informada informados
+  ingressado ingresse ingresso inicial iniciou inscricao instrucao integram interna interno
+  interpretar investida irmao irrf isencao isento janeiro judicial junho jurisdicao jurisdicoes
+  juros labore legado legais legitima leis lex limite limites liquido liquidos listado listados
+  locador logaritmica los lucro maio mantida mantidas mantidos manual marcados medica medicas
+  medico medio meio mensal mercado metrica minima mir moeda molestia monetaria montante muda
+  municipal mutuante mutuario nacional natureza negociadas normalizado notas novembro numerico
+  obtencao obtidos ocorrida ocupa oficial omitido ontologia opcao operacao operacoes operadora
+  orgao orientacao orientacoes originais outubro pagador pagadora pagamento page paginas pagos
+  pais paises parcela participante partir passiveis passivo passivos passou patrimonial
+  patrimonio pdf pendencias pensao percentual perdeu perguntado perguntao permanencia
+  permanente permuta peso planalto poc ponderado portal possivel poupanca prazo pre preco
+  predeterminado preencho pregao prestador prestar previdenciaria primeiros pro proceder
   procedimento produtor profissional programa progressivas proposto propriedade proprietarios
   prova publica publicacoes quantidade quotas ranking realizada recebida recebidas recebido
   receita receitafederal recibos recolhido recolhimento reconhecida recuperada recuperados
@@ -390,6 +390,5 @@ vocabulario_das_respostas: >-
   solicitar somado somando subitem subsidiada sucessao sujeita sujeitam sujeitas superior
   superiores sustentar taxa taxas tela temporario tenha tenham terceiro terceiros termo termos
   terreno territorio texto textos titulo top trabalhar transferencias transferidos transmito
-  trata treinamento tributados tributar tributario trusts ultrapassar unidade urn uso
-  utilizacao utilizando vem vencimento vencimentos venda verifico versao vigente vigentes
-  vinculo visto volume www
+  trata treinamento tributados tributario trusts ultrapassar unidade urn uso utilizacao
+  utilizando vem vencimento vencimentos venda verifico versao vigente vinculo visto volume www
