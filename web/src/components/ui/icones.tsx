@@ -14,6 +14,7 @@ import {
   CircleHelp,
   Copy,
   Ellipsis,
+  KeyRound,
   LogOut,
   Menu,
   PanelLeft,
@@ -63,6 +64,8 @@ export const IconeOpcoes = icone(Ellipsis);
 export const IconeParar = icone(Square);
 export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
+/** A senha de uma conta. */
+export const IconeSenha = icone(KeyRound);
 export const IconeUsar = icone(ArrowUpRight);
 export const IconeVerificada = icone(CircleCheck);
 export const IconeVoltar = icone(ArrowLeft);
