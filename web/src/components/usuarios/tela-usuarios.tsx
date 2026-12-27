@@ -30,7 +30,25 @@ export function TelaUsuarios() {
   const [aberto, setAberto] = useState<{ vez: number; acao: AcaoDaConta } | null>(null);
   const abrir = (acao: AcaoDaConta) => setAberto((antes) => ({ vez: (antes?.vez ?? 0) + 1, acao }));
 
-  if (sessao.data?.papel === "usuario") {
+  // Até a sessão dizer quem é, nada aqui conta que a página existe: nem o título, nem o que falhou.
+  if (sessao.data === undefined) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <BarraSuperior />
+        {sessao.isError ? (
+          <Estado titulo="Não foi possível abrir a página" descricao="Confira a conexão e tente de novo.">
+            <Botao onClick={() => void sessao.refetch()}>Tentar de novo</Botao>
+          </Estado>
+        ) : (
+          <main aria-busy className="mx-auto w-full max-w-reading px-4 pt-4 md:px-6">
+            <Esqueleto className="h-8 w-full" />
+          </main>
+        )}
+      </div>
+    );
+  }
+
+  if (sessao.data.papel !== "admin") {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <BarraSuperior />
@@ -46,15 +64,13 @@ export function TelaUsuarios() {
     );
   }
 
-  const falhou = sessao.isError || (contas.isError && contas.data === undefined);
+  const falhou = contas.isError && contas.data === undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <BarraSuperior titulo={<h1 className="truncate text-base font-medium text-fg-strong">Usuários</h1>} />
       {falhou ? (
         <Estado titulo="Não foi possível carregar os usuários" descricao="Confira a conexão e tente de novo.">
-          <Botao onClick={() => void (sessao.isError ? sessao.refetch() : contas.refetch())}>
-            Tentar de novo
-          </Botao>
+          <Botao onClick={() => void contas.refetch()}>Tentar de novo</Botao>
         </Estado>
       ) : (
         <main className="min-h-0 flex-1 overflow-y-auto">
@@ -104,7 +120,7 @@ export function TelaUsuarios() {
                       <LinhaDaConta
                         key={conta.id}
                         conta={conta}
-                        propria={conta.id === sessao.data?.id}
+                        propria={conta.id === sessao.data.id}
                         aoEscolher={abrir}
                       />
                     ))}

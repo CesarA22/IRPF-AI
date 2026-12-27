@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
 import { TelaUsuarios } from "@/components/usuarios/tela-usuarios";
 
-export const metadata: Metadata = { title: "Usuários" };
-
+// Sem título próprio: ele iria no HTML de quem não administra as contas, para quem a página não existe.
 export default function PaginaDeUsuarios() {
   return <TelaUsuarios />;
 }

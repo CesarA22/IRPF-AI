@@ -52,7 +52,21 @@ test("do cadastro ao primeiro acesso: criar, entrar com a temporária, redefinir
   await expect(ana.getByRole("alertdialog")).toHaveCount(0);
   await ana.getByRole("button", { name: "Conta de Ana Lima" }).click();
   await expect(ana.getByRole("menuitem")).toHaveText(["Trocar senha"]);
+  // Até a sessão dizer quem é, nem o HTML nem a tela contam que a página existe.
+  expect(await (await ana.request.get("/usuarios")).text()).not.toMatch(/usuário/i);
+  let soltar = () => {};
+  const solta = new Promise<void>((resolver) => (soltar = resolver));
+  await ana.route("**/api/v1/sessao", async (rota) => {
+    await solta;
+    await rota.continue();
+  });
+  const pedida = ana.waitForRequest("**/api/v1/sessao");
   await ana.goto("/usuarios");
+  await pedida;
+  await expect(ana.locator("main[aria-busy]")).toBeVisible();
+  await expect(ana.getByText(/usuário/i)).toHaveCount(0);
+  await expect(ana.getByRole("table")).toHaveCount(0);
+  soltar();
   await expect(ana.getByRole("heading", { name: "Página não encontrada" })).toBeVisible();
 
   await page.reload();

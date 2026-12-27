@@ -72,7 +72,14 @@ describe("a página Usuários", () => {
     servidor.use(
       http.get("*/v1/sessao", () => HttpResponse.json({ ...sessao, troca_de_senha_obrigatoria: false })),
     );
-    renderizar(tela({ conversa: <TelaUsuarios /> }));
+    const soltar = segurar("get", "*/v1/sessao");
+    const { container } = renderizar(tela({ conversa: <TelaUsuarios /> }));
+    // Enquanto não se sabe quem é, nada conta que ela existe.
+    await waitFor(() => expect(pedidos).toContain("/api/v1/sessao"));
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/usuário/i);
+    soltar();
     expect(await screen.findByRole("heading", { name: "Página não encontrada" })).toBeInTheDocument();
     await usuario.click(screen.getByRole("button", { name: "Conta de Ana" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Trocar senha"]);
@@ -84,6 +91,15 @@ describe("a página Usuários", () => {
     await usuario.click(screen.getByRole("button", { name: `Conta de ${NOME_MOCK}` }));
     await usuario.click(screen.getByRole("menuitem", { name: "Usuários" }));
     await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith("/usuarios"));
+  });
+
+  it("se a sessão não vem, a falha também não conta o que há ali, e dá para tentar de novo", async () => {
+    servidor.use(http.get("*/v1/sessao", () => erro(500), { once: true }));
+    const { container } = renderizar(tela({ conversa: <TelaUsuarios /> }));
+    await screen.findByRole("heading", { name: "Não foi possível abrir a página" });
+    expect(container).not.toHaveTextContent(/usuário/i);
+    await usuario.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await linha(NOME_MOCK)).toBeInTheDocument();
   });
 
   it("se a lista não vem, dá para tentar de novo", async () => {
