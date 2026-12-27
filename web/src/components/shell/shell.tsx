@@ -19,8 +19,8 @@ import { useMedia } from "@/lib/hooks/use-media";
 import { useChegada } from "@/lib/chat/provedor";
 import { BarraLateral } from "./barra-lateral";
 import { ContextoDoShell } from "./contexto";
-import { CriarSenha } from "./criar-senha";
 import { ConfirmarExclusao } from "./excluir";
+import { CriarSenha, TrocarSenha } from "./senha";
 
 const CHAVE = "irpf:lateral";
 const EVENTO = "irpf:lateral";
@@ -54,6 +54,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [arquivadas, setArquivadas] = useState(false);
   /** A conversa da confirmação. Continua aqui enquanto o diálogo sai da tela. */
   const [aExcluir, setAExcluir] = useState<{ vez: number; conversa: ConversaResumo } | null>(null);
+  /** A troca de senha que a pessoa pediu, e quem recebe o foco depois. */
+  const [aTrocar, setATrocar] = useState<{ vez: number; aoSair: () => void } | null>(null);
   const gaveta = useRef<HTMLDivElement>(null);
   /** O que acontece com o foco quando a gaveta sai da tela. */
   const aoSair = useRef<(() => void) | null>(null);
@@ -129,6 +131,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const vista = { arquivadas, aoMudar: setArquivadas };
   const aoExcluir = (conversa: ConversaResumo) =>
     setAExcluir((antes) => ({ vez: (antes?.vez ?? 0) + 1, conversa }));
+  const aoTrocarSenha = (aoSair: () => void) =>
+    setATrocar((antes) => ({ vez: (antes?.vez ?? 0) + 1, aoSair }));
 
   return (
     <ContextoDoShell value={controles}>
@@ -157,6 +161,7 @@ export function Shell({ children }: { children: ReactNode }) {
               vista={vista}
               aoNavegar={aoNavegar}
               aoExcluir={aoExcluir}
+              aoTrocarSenha={aoTrocarSenha}
             />
           </div>
         </aside>
@@ -190,6 +195,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 vista={vista}
                 aoNavegar={aoNavegar}
                 aoExcluir={aoExcluir}
+                aoTrocarSenha={aoTrocarSenha}
                 aoFechar={fecharMenu}
               />
             </Dialog.Content>
@@ -197,6 +203,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </Dialog.Root>
         {aExcluir ? <ConfirmarExclusao key={aExcluir.vez} conversa={aExcluir.conversa} /> : null}
         <CriarSenha />
+        {aTrocar ? <TrocarSenha key={aTrocar.vez} aoSair={aTrocar.aoSair} /> : null}
 
         <div id="conteudo" className="flex min-w-0 flex-1 flex-col">
           {children}

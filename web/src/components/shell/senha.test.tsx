@@ -2,7 +2,14 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CSRF_MOCK, SENHA_COMUM_MOCK, SENHA_TEMPORARIA_MOCK, USUARIO_MOCK } from "../../../mocks/handlers.ts";
+import {
+  CSRF_MOCK,
+  NOME_MOCK,
+  SENHA_COMUM_MOCK,
+  SENHA_MOCK,
+  SENHA_TEMPORARIA_MOCK,
+  USUARIO_MOCK,
+} from "../../../mocks/handlers.ts";
 import { TelaNovaConversa } from "@/components/conversa/tela-nova-conversa";
 import { FormularioDeLogin } from "@/components/login/formulario-de-login";
 import { api, irParaLogin } from "@/lib/api/cliente";
@@ -302,7 +309,7 @@ describe("o que a API responde", () => {
     const pedidos = anotarPedidos();
     await entrarComATemporaria();
     await escrever(BOA);
-    const formulario = screen.getByRole("form", { name: "Crie a sua senha" });
+    const formulario = nova().closest("form")!;
     fireEvent.submit(formulario);
     fireEvent.submit(formulario);
     await abriu();
@@ -378,6 +385,82 @@ describe("sair sem criar a senha", () => {
     soltar();
     await abriu();
     expect(pedidos).not.toContain("DELETE /api/v1/sessao");
+  });
+});
+
+describe("trocar a senha no menu da conta", () => {
+  const conta = () => screen.getByRole("button", { name: `Conta de ${NOME_MOCK}` });
+  const atual = () => screen.getByLabelText("Senha atual");
+  const trocar = () => screen.getByRole("button", { name: "Trocar senha" });
+  const aberto = () => screen.queryByRole("alertdialog", { name: "Trocar a senha" });
+  async function abrir() {
+    servidor.use(...handlers());
+    renderizar(app);
+    await teclado.click(await screen.findByRole("button", { name: `Conta de ${NOME_MOCK}` }));
+    await teclado.click(screen.getByRole("menuitem", { name: "Trocar senha" }));
+    await waitFor(() => expect(atual()).toHaveFocus());
+  }
+
+  it("com a atual e a nova, troca, e a pessoa continua no app", async () => {
+    const corpos: unknown[] = [];
+    servidor.events.on("request:start", async ({ request }) => {
+      if (request.url.endsWith("/sessao/senha")) corpos.push(await request.clone().json());
+    });
+    await abrir();
+    // A de agora pode ser curta: a regra vale para a nova.
+    await teclado.type(atual(), SENHA_MOCK);
+    await escrever(BOA);
+    const ouvidos = ouvirAnuncios();
+    await teclado.click(trocar());
+    await waitFor(() => expect(aberto()).not.toBeInTheDocument());
+    expect(corpos).toEqual([{ senha_atual: SENHA_MOCK, senha_nova: BOA }]);
+    expect(conta()).toHaveFocus();
+    await waitFor(() => expect(ouvidos).toContain("Senha trocada."));
+    expect(irParaLogin).not.toHaveBeenCalled();
+  });
+
+  it("a atual errada é dita no campo dela, e a nova igual a ela também", async () => {
+    await abrir();
+    await teclado.type(atual(), "errada");
+    await escrever(BOA);
+    await teclado.click(trocar());
+    await waitFor(() => expect(atual()).toHaveFocus());
+    expect(atual()).toHaveAccessibleDescription("Não é a sua senha atual.");
+
+    await teclado.clear(atual());
+    await teclado.type(atual(), BOA);
+    await teclado.click(trocar());
+    expect(nova()).toHaveFocus();
+    expect(nova()).toHaveAccessibleDescription("A senha nova não pode ser a de agora nem conter a de agora.");
+  });
+
+  it("“Voltar” e Esc desistem, e o foco volta ao menu da conta", async () => {
+    const pedidos = anotarPedidos();
+    await abrir();
+    await teclado.type(atual(), SENHA_MOCK);
+    await teclado.click(screen.getByRole("button", { name: "Voltar" }));
+    await waitFor(() => expect(aberto()).not.toBeInTheDocument());
+    expect(conta()).toHaveFocus();
+    await teclado.click(conta());
+    await teclado.click(screen.getByRole("menuitem", { name: "Trocar senha" }));
+    expect(await screen.findByLabelText("Senha atual")).toHaveValue("");
+    await teclado.keyboard("{Escape}");
+    await waitFor(() => expect(aberto()).not.toBeInTheDocument());
+    expect(pedidos).toEqual([]);
+  });
+
+  it("com o pedido no ar, Esc e “Voltar” esperam a resposta", async () => {
+    await abrir();
+    const soltar = segurar("post", "*/v1/sessao/senha");
+    await teclado.type(atual(), SENHA_MOCK);
+    await escrever(BOA);
+    await teclado.click(trocar());
+    await screen.findByRole("button", { name: "Salvando…" });
+    await teclado.keyboard("{Escape}");
+    await teclado.click(screen.getByRole("button", { name: "Voltar" }));
+    expect(aberto()).toBeInTheDocument();
+    soltar();
+    await waitFor(() => expect(aberto()).not.toBeInTheDocument());
   });
 });
 

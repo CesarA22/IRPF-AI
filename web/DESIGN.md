@@ -243,6 +243,7 @@ três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a
 |                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
 | Senha própria   | Quem entra com a temporária cria a sua num diálogo sobre o app, que ainda não pede     |
 |                 | nada à API. Esc e o clique fora não o fecham: ou a pessoa cria a senha, ou sai         |
+|                 | "Trocar senha", no menu da conta, usa o mesmo formulário com a senha atual             |
 | Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
 |                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
 |                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |

@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
-import { SENHA_COMUM_MOCK, SENHA_TEMPORARIA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
+import {
+  NOME_MOCK,
+  SENHA_COMUM_MOCK,
+  SENHA_MOCK,
+  SENHA_TEMPORARIA_MOCK,
+  USUARIO_MOCK,
+} from "../mocks/handlers.ts";
 import { violacoes } from "./apoio.ts";
 
 const NOVA = "um gato dorme na varanda";
@@ -98,6 +104,36 @@ test("quem recarrega antes de trocar encontra o diálogo em qualquer endereço, 
   await dialogo(page).getByRole("button", { name: "Sair" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
+
+for (const [onde, viewport] of [
+  ["na barra lateral", { width: 1366, height: 700 }],
+  ["na gaveta do celular", { width: 390, height: 844 }],
+] as const) {
+  test(`trocar a senha no menu da conta, ${onde}`, async ({ page }) => {
+    const usuario = `${USUARIO_MOCK}+${randomUUID()}`;
+    await page.setViewportSize(viewport);
+    await entrar(page, usuario, SENHA_MOCK);
+    await expect(page.locator("#conteudo textarea")).toBeVisible();
+    if (viewport.width < 1024) await page.getByRole("button", { name: "Abrir menu" }).click();
+    const conta = page.getByRole("button", { name: `Conta de ${NOME_MOCK}` });
+    await conta.click();
+    await page.getByRole("menuitem", { name: "Trocar senha" }).click();
+    await expect(page.getByLabel("Senha atual")).toBeFocused();
+    expect(await violacoes(page)).toEqual([]);
+    await page.getByLabel("Senha atual").fill(SENHA_MOCK);
+    await nova(page).fill(NOVA);
+    await repetida(page).fill(NOVA);
+    await page.getByRole("button", { name: "Trocar senha" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(conta).toBeFocused();
+    await page.getByRole("button", { name: "Sair" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await entrar(page, usuario, SENHA_MOCK);
+    await expect(page.getByText("Usuário ou senha incorretos.")).toBeVisible();
+    await entrar(page, usuario, NOVA);
+    await expect(page.locator("#conteudo textarea")).toBeVisible();
+  });
+}
 
 for (const [largura, height] of [
   [1366, 700],

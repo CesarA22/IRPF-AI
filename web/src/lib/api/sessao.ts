@@ -11,6 +11,7 @@ const CHAVE_SESSAO = ["sessao"] as const;
 const CHAVE_TEMPORARIA = ["senha-temporaria"] as const;
 /** Neste navegador, a sessão espera a troca da senha. Só para a página que recarrega saber antes de perguntar. */
 const ANOTACAO = "irpf:trocar-senha";
+const TROCA = "trocar-senha";
 /** Sem resposta neste tempo, a tela diz que não sabe se a senha foi trocada. */
 const PRAZO_DA_TROCA_MS = 15_000;
 
@@ -86,9 +87,15 @@ export function useEntrar() {
   });
 }
 
-/** Troca a senha temporária pela que a pessoa escolheu. Todas as sessões da conta terminam, e esta é outra. */
-export const useCriarSenha = () =>
-  useAbrirSessao("criar-senha", (corpo: TrocaDeSenha) => {
+/** Se há uma troca de senha no ar, no momento em que se pergunta. */
+export function useTrocandoSenha(): () => boolean {
+  const queryClient = useQueryClient();
+  return () => queryClient.isMutating({ mutationKey: [TROCA] }) > 0;
+}
+
+/** Troca a senha pela que a pessoa escolheu. Todas as sessões da conta terminam, e esta é outra. */
+export const useTrocarSenha = () =>
+  useAbrirSessao(TROCA, (corpo: TrocaDeSenha) => {
     const signal = AbortSignal.timeout(PRAZO_DA_TROCA_MS);
     return api<Sessao>("/v1/sessao/senha", { method: "POST", corpo, signal });
   });

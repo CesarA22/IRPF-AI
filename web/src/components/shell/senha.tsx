@@ -1,12 +1,27 @@
 "use client";
 
 import { AlertDialog } from "radix-ui";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { muitasTentativas } from "@/components/login/tentativas";
 import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
 import { ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
-import { useCriarSenha, useSair, useSessao, useTemporariaDigitada } from "@/lib/api/sessao";
+import {
+  useSair,
+  useSessao,
+  useTemporariaDigitada,
+  useTrocandoSenha,
+  useTrocarSenha,
+} from "@/lib/api/sessao";
 import {
   MINIMO_UTIL,
   recusaDaSenha,
@@ -17,7 +32,6 @@ import {
 } from "@/lib/senha";
 import { useAnunciar } from "./anuncios";
 
-const TITULO = "Crie a sua senha";
 const NO_TOQUE = "pointer-coarse:h-10";
 const REGRA = `Pelo menos ${SENHA_MINIMA} caracteres. Uma frase com espaços serve.`;
 /** O que a pessoa lê para cada recusa (ADR 0015). A da senha comum só vem da API, que tem a lista. */
@@ -32,10 +46,10 @@ const RECUSAS: Record<RecusaDaSenha | "senha_comum", string> = {
 };
 const ehRecusa = (codigo: string): codigo is keyof typeof RECUSAS => Object.hasOwn(RECUSAS, codigo);
 
-type NomeDoCampo = "temporaria" | "nova" | "repetida";
+type NomeDoCampo = "atual" | "nova" | "repetida";
 
 /** O que a tela diz quando a troca falha, e em que campo. Sem campo, é do envio. */
-function lerFalha(erro: Error): { campo: NomeDoCampo | null; porque: string } {
+function lerFalha(erro: Error, obrigatoria: boolean): { campo: NomeDoCampo | null; porque: string } {
   if (!(erro instanceof ErroApi) || erro.status >= 500)
     return {
       campo: null,
@@ -44,8 +58,10 @@ function lerFalha(erro: Error): { campo: NomeDoCampo | null; porque: string } {
   if (ehRecusa(erro.codigo)) return { campo: "nova", porque: RECUSAS[erro.codigo] };
   if (erro.codigo === "senha_atual_incorreta")
     return {
-      campo: "temporaria",
-      porque: "Não confere. Se você já criou a sua senha, saia e entre com ela.",
+      campo: "atual",
+      porque: obrigatoria
+        ? "Não confere. Se você já criou a sua senha, saia e entre com ela."
+        : "Não é a sua senha atual.",
     };
   if (erro.codigo === "muitas_tentativas") return { campo: null, porque: muitasTentativas(erro) };
   return { campo: null, porque: "Não foi possível trocar a senha agora. Tente de novo em instantes." };
@@ -67,9 +83,69 @@ export function CriarSenha() {
   const { data: sessao } = useSessao();
   const anunciar = useAnunciar();
   return (
-    <AlertDialog.Root open={sessao?.troca_de_senha_obrigatoria === true}>
+    <DialogoDaSenha
+      aberto={sessao?.troca_de_senha_obrigatoria === true}
+      titulo="Crie a sua senha"
+      descricao="Você entrou com uma senha temporária. Escolha a sua para continuar."
+      aoSair={() => {
+        document.querySelector<HTMLElement>("#conteudo textarea")?.focus();
+        anunciar("Senha criada.");
+      }}
+    >
+      <Formulario />
+    </DialogoDaSenha>
+  );
+}
+
+/** A troca que a própria pessoa pede, no menu da conta. `aoSair`: o foco volta a quem a abriu. */
+export function TrocarSenha({ aoSair }: { aoSair: () => void }) {
+  const anunciar = useAnunciar();
+  const trocando = useTrocandoSenha();
+  const [aberto, setAberto] = useState(true);
+  const trocou = useRef(false);
+  const voltar = () => {
+    if (!trocando()) setAberto(false);
+  };
+  return (
+    <DialogoDaSenha
+      aberto={aberto}
+      aoDesistir={voltar}
+      titulo="Trocar a senha"
+      descricao="Esta conta sai dos outros lugares em que estiver conectada."
+      aoSair={() => {
+        aoSair();
+        if (trocou.current) anunciar("Senha trocada.");
+      }}
+    >
+      <Formulario
+        aoVoltar={voltar}
+        aoTrocar={() => {
+          trocou.current = true;
+          setAberto(false);
+        }}
+      />
+    </DialogoDaSenha>
+  );
+}
+
+interface PropsDoDialogo {
+  aberto: boolean;
+  /** Esc. Sem isto, ele não fecha o diálogo. */
+  aoDesistir?: () => void;
+  titulo: string;
+  descricao: string;
+  /** Já fora da tela: para onde vai o foco. */
+  aoSair: () => void;
+  children: ReactNode;
+}
+
+function DialogoDaSenha({ aberto, aoDesistir, titulo, descricao, aoSair, children }: PropsDoDialogo) {
+  return (
+    <AlertDialog.Root open={aberto} onOpenChange={aoDesistir}>
       <AlertDialog.Portal>
+        {/* Acima da gaveta do celular, de onde ele também abre. */}
         <AlertDialog.Overlay
+          data-confirmacao
           // Um clique fora não tira o foco do campo.
           onMouseDown={(evento) => {
             if (evento.target === evento.currentTarget) evento.preventDefault();
@@ -84,18 +160,15 @@ export function CriarSenha() {
             }}
             onCloseAutoFocus={(evento) => {
               evento.preventDefault();
-              document.querySelector<HTMLElement>("#conteudo textarea")?.focus();
-              anunciar("Senha criada.");
+              aoSair();
             }}
             className="flex w-full max-w-dialogo flex-col gap-5 rounded-lg bg-overlay p-5 shadow-overlay outline-none data-[state=closed]:animate-fade-out data-[state=open]:animate-pop-in"
           >
             <div className="flex flex-col gap-1.5">
-              <AlertDialog.Title className="text-lg font-semibold text-fg-strong">{TITULO}</AlertDialog.Title>
-              <AlertDialog.Description className="text-sm text-fg-muted">
-                Você entrou com uma senha temporária. Escolha a sua para continuar.
-              </AlertDialog.Description>
+              <AlertDialog.Title className="text-lg font-semibold text-fg-strong">{titulo}</AlertDialog.Title>
+              <AlertDialog.Description className="text-sm text-fg-muted">{descricao}</AlertDialog.Description>
             </div>
-            <Formulario />
+            {children}
           </AlertDialog.Content>
         </AlertDialog.Overlay>
       </AlertDialog.Portal>
@@ -103,17 +176,25 @@ export function CriarSenha() {
   );
 }
 
-function Formulario() {
+interface PropsDoFormulario {
+  /** Só na troca que a pessoa pede. Na obrigatória, a alternativa é sair do app. */
+  aoVoltar?: () => void;
+  aoTrocar?: () => void;
+}
+
+/** A senha nova, conferida com a de agora: a temporária, na troca obrigatória, ou a que a pessoa já tinha. */
+function Formulario({ aoVoltar, aoTrocar }: PropsDoFormulario) {
   const anunciar = useAnunciar();
   const sessao = useSessao();
-  const criar = useCriarSenha();
+  const obrigatoria = aoVoltar === undefined;
+  const criar = useTrocarSenha();
   const sair = useSair(() => undefined, "troca");
   const digitada = useTemporariaDigitada();
   const idDaFalha = useId();
   const formulario = useRef<HTMLFormElement>(null);
-  const [senhas, setSenhas] = useState({ temporaria: digitada ?? "", nova: "", repetida: "" });
-  /** O campo da temporária: quem acabou de digitá-la só o vê se a API a recusar. */
-  const [comTemporaria, setComTemporaria] = useState(digitada === null);
+  const [senhas, setSenhas] = useState({ atual: digitada ?? "", nova: "", repetida: "" });
+  /** O campo da de agora: quem acabou de digitar a temporária só o vê se a API a recusar. */
+  const [comAtual, setComAtual] = useState(digitada === null);
   const [aVista, setAVista] = useState(false);
   /** Os campos que a pessoa já terminou de preencher. Nos outros, nada aparece em vermelho. */
   const [conferidos, setConferidos] = useState<readonly NomeDoCampo[]>([]);
@@ -123,14 +204,15 @@ function Formulario() {
   const salvando = criar.isPending || criar.isSuccess;
 
   const { usuario = "", nome = "" } = sessao.data ?? {};
-  const recusa = recusaDaSenha(senhas.nova, { usuario, nome, temporaria: senhas.temporaria });
+  const deAntes = obrigatoria ? { temporaria: senhas.atual } : { atual: senhas.atual };
+  const recusa = recusaDaSenha(senhas.nova, { usuario, nome, ...deAntes });
   // Com a sessão terminada, a página já está indo ao login.
-  const falha = criar.error && !sessaoExpirou(criar.error) ? lerFalha(criar.error) : null;
-  if (falha?.campo === "temporaria" && !comTemporaria) setComTemporaria(true);
+  const falha = criar.error && !sessaoExpirou(criar.error) ? lerFalha(criar.error, obrigatoria) : null;
+  if (falha?.campo === "atual" && !comAtual) setComAtual(true);
   const daApi = (campo: NomeDoCampo) =>
     falha?.campo === campo && enviadas[campo] === senhas[campo] ? falha.porque : null;
   const erros = {
-    temporaria: daApi("temporaria"),
+    atual: daApi("atual"),
     nova: recusa ? RECUSAS[recusa] : daApi("nova"),
     repetida: senhas.nova === senhas.repetida ? null : "As duas senhas não são iguais.",
   };
@@ -162,7 +244,7 @@ function Formulario() {
 
   const aoFalhar = useEffectEvent((erro: Error) => {
     if (sessaoExpirou(erro)) return irParaLogin();
-    const { campo, porque } = lerFalha(erro);
+    const { campo, porque } = lerFalha(erro, obrigatoria);
     if (campo) voltarAo(campo, porque);
   });
   // Depois de o motivo aparecer no campo: é com ele que o leitor de tela o lê quando o foco chega.
@@ -173,12 +255,12 @@ function Formulario() {
   function aoEnviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (salvando || sair.pedindo) return;
-    setConferidos(["temporaria", "nova", "repetida"]);
+    setConferidos(["atual", "nova", "repetida"]);
     if (recusa) voltarAo("nova", RECUSAS[recusa]);
     else if (erros.repetida) voltarAo("repetida", erros.repetida);
     else {
       setEnviadas(senhas);
-      criar.pedir({ senha_atual: senhas.temporaria, senha_nova: senhas.nova });
+      criar.pedir({ senha_atual: senhas.atual, senha_nova: senhas.nova }, aoTrocar);
     }
   }
 
@@ -192,22 +274,16 @@ function Formulario() {
 
   return (
     // O envio é por JavaScript. Se o navegador enviasse por conta própria, o POST não poria a senha na URL.
-    <form
-      ref={formulario}
-      aria-label={TITULO}
-      method="post"
-      onSubmit={aoEnviar}
-      className="flex flex-col gap-3"
-    >
+    <form ref={formulario} method="post" onSubmit={aoEnviar} className="flex flex-col gap-3">
       {/* Para o gerenciador de senhas saber de quem é a senha nova. */}
       <input type="text" name="usuario" autoComplete="username" value={usuario} readOnly hidden />
-      {comTemporaria ? (
+      {comAtual ? (
         <Campo
-          rotulo="Senha temporária"
+          rotulo={obrigatoria ? "Senha temporária" : "Senha atual"}
           autoComplete="current-password"
-          erro={erroDe("temporaria")}
+          erro={erroDe("atual")}
           linhasDaAjuda={2}
-          {...propsDe("temporaria")}
+          {...propsDe("atual")}
         />
       ) : null}
       <Campo
@@ -242,16 +318,17 @@ function Formulario() {
       </div>
       <div className="flex justify-end gap-2">
         <Botao
-          variante="quieto"
+          variante={obrigatoria ? "quieto" : "secundario"}
           className={NO_TOQUE}
           aria-disabled={salvando || sair.pedindo}
           onClick={() => {
             if (salvando) return;
+            if (aoVoltar) return aoVoltar();
             criar.reset();
             sair.pedir();
           }}
         >
-          Sair
+          {obrigatoria ? "Sair" : "Voltar"}
         </Botao>
         <Botao
           variante="primario"
@@ -260,7 +337,7 @@ function Formulario() {
           aria-disabled={salvando || sair.pedindo}
           aria-describedby={doEnvio ? idDaFalha : undefined}
         >
-          {salvando ? "Salvando…" : "Salvar e continuar"}
+          {salvando ? "Salvando…" : obrigatoria ? "Salvar e continuar" : "Trocar senha"}
         </Botao>
       </div>
     </form>
