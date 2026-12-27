@@ -90,6 +90,7 @@ _NAO_E_ANO = re.compile(
     r"|\b(?:ite(?:m|ns)|sec(?:ao|oes)|grupos?|codigos?|fichas?|linhas?|paginas?|anexos?|arts?\.?"
     r"|artigos?|leis?|decretos?|in|mp|lc) \d+(?:[.,/-]\d+)*(?:(?:,| e| ou) \d\d?\b(?![/.-]))*"
     r"|\banos?[ -]?(?:de )?(?:calendarios?|bases?|exercicios?)\b"
+    rf"(?! d[aeo]s? (?!#|{_CODIGO}|(?:dossies?|contribuintes?|declarac(?:ao|oes)|dirpf|exercicio)\b))"
     r"|\b(?:por|ao|(?:fim|final|inicio|comeco|meio) d[eo]) ano\b"
 )
 _SEM_EXPLICACAO = re.compile(  # um algarismo só não é um ano, mas "2025/6" pode ser dois
@@ -111,7 +112,7 @@ ANO_RELATIVO = re.compile(
     rf"|(?:(?:proxim|ultim)[ao]s?|atua(?:l|is)|correntes?|presentes?)(?: \w+)? (?>{_ANO_OU_DECLARACAO}))"
     rf"\b(?!{_LIGA}{_AAAA})"
     rf"|\b{_ANO_OU_DECLARACAO} (?:passad[ao]|retrasad[ao]|atual|corrente|que vem|seguinte|anterior"
-    r"|posterior)"
+    rf"|posterior)|\b{_ANO} (?:em que|de quando|da (?:venda|compra|entrega|doacao|heranca))\b"
 )
 # "No exercício 2026 e no seguinte", "do ano-calendário 2025 em diante": depois de um ano, é outro.
 _E_OUTRO = re.compile(

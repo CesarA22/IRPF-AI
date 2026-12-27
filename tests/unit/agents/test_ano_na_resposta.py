@@ -578,6 +578,7 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
         ("mas não em 2026", QUAL_E.format(2026)),
         ("para aplicações em 2026", QUAL_E.format(2026)),
         ("para a receita em 2026", QUAL_E.format(2026)),
+        ("com os documentos de 2026", QUAL_E.format(2026)),
         ("para lucros apurados até 2025", QUAL_E.format(2025)),
         ("para quem vendeu a casa em março de 2026", QUAL_E.format(2026)),
         ("em 30/04/2026", QUAL_E.format(2026)),
@@ -611,6 +612,7 @@ async def test_o_ano_que_nao_se_le_vira_pergunta_e_nunca_a_base_de_outro_ano(
 
         assert (r.abstained, r.abstention_reason) == (True, "nao_sustentada"), pergunta
         assert f" Motivo: {diz}" in r.answer, r.answer
+        assert "dossiê" not in r.answer
         assert (r.queries, r.claims) == ([], [])
         assert r.answer in no_link(pergunta, r)
 
@@ -719,7 +721,7 @@ async def test_o_exercicio_escrito_de_outros_jeitos_consulta_so_o_ano_calendario
      "O que a V15 confere em 2026?", "Bom dia! Pode me explicar a V15 em 2026?",
      "Por favor, liste as leis que valem para a V15 em 2026", "A V15 está em vigor em 2026?",
      "Qual instrução normativa a V15 usa em 2026?", "Gostaria de saber como a V15 funciona em 2026",
-     "A Lei nº 15.270/2025 fundamenta a V15 em 2026?"],
+     "A Lei nº 15.270/2025 fundamenta a V15 em 2026?", "O que fundamenta a V15\nem\n2026?"],
 )  # fmt: skip
 async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
     settings: Settings, pergunta: str
@@ -781,6 +783,7 @@ def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
         "que vendeu a casa qual a base em 2024", "que vendeu a casa com base em 2024",
         "que vendeu a casa para 2024", "que vendeu a casa ano 2024", "que vendeu a casa em 2024/2024",
         "que vendeu a casa \u2022 em 2024", "que vendeu a casa \u2192 em 2024",
+        "que vendeu a casa\nem 2024",
         # Sem o que se vendeu, no futuro, ou de um fato que é da declaração.
         "que vendeu em 2024", "que vende a casa em 2024", "que vai vender a casa em 2024",
         "cuja empresa recebeu em 2024", "que declarou a casa em 2024",
@@ -807,6 +810,26 @@ def test_so_a_primeira_data_depois_do_verbo_e_a_do_caso() -> None:
                  "vendeu a casa em 2024 em 2025", "vendeu a casa em 2024/2025"):  # fmt: skip
         pedido = ano._um_ano_so(f"O que falta no CT-001, que {caso}?", com_dossie=True)
         assert (pedido.do_caso, pedido.anos or pedido.soltos) == ((2024,), (2025,)), caso
+    # Sem ela, o que vinha antes e o que vem depois não se juntam: "CT-001, 2025" é o ano pedido.
+    pedido = ano._um_ano_so("O que falta no CT-001, vendida a casa em 2024, 2025?", com_dossie=True)
+    assert (pedido.do_caso, pedido.anos, pedido.soltos) == ((2024,), (), (2025,))
+
+
+async def test_o_dossie_que_so_a_conversa_citou_tem_as_mesmas_regras() -> None:
+    """O roteador manda o dossiê da conversa para a ferramenta, e a pergunta não o cita."""
+
+    async def frase(pergunta: str) -> str | None:
+        pedido = AnswerRequest(question=pergunta, request_id="r", deadline=time.monotonic() + 8.0)
+        consultas = Consultas(GrafoComAnos(), timeout_s=1.0)
+        ferramenta = FERRAMENTAS["itens_sem_documento"]
+        _, dita = await ano.rodar(ferramenta, consultas, {"dossie": "CT-001"}, pedido, padrao=2025)
+        return dita
+
+    assert await frase("E o que falta para quem vendeu a casa em 2025?") == (
+        DO_CT001.removesuffix(".") + NAO_O_DO_CASO
+    )
+    with pytest.raises(ano.AnoIndefinidoError, match="é do ano-calendário 2026"):
+        await frase("E o que falta em 2025?")
 
 
 @pytest.mark.parametrize(
