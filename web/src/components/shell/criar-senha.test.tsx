@@ -1,19 +1,21 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CSRF_MOCK, SENHA_COMUM_MOCK, SENHA_TEMPORARIA_MOCK, USUARIO_MOCK } from "../../../mocks/handlers.ts";
-import { ProvedorDeAnuncios } from "@/components/shell/anuncios";
+import { TelaNovaConversa } from "@/components/conversa/tela-nova-conversa";
+import { FormularioDeLogin } from "@/components/login/formulario-de-login";
 import { api, irParaLogin } from "@/lib/api/cliente";
-import { anotarPedidos, erro, segurar } from "@/test/barra";
+import { anotarPedidos, erro, linkDe, segurar, tela } from "@/test/barra";
 import { ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
-import { FormularioDeLogin } from "./formulario-de-login";
 
-const router = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/",
+  useParams: () => ({}),
+}));
 vi.mock(import("@/lib/api/cliente"), async (original) => ({ ...(await original()), irParaLogin: vi.fn() }));
 
 /** Uma conta do mock que ainda está com a senha que veio de quem administra. */
@@ -23,13 +25,14 @@ const TROCAR = "POST /api/v1/sessao/senha";
 const REGRA = "Pelo menos 15 caracteres. Uma frase com espaços serve.";
 const CURTA = "Use pelo menos 15 caracteres, e pelo menos 8 que não sejam espaços.";
 const DIFERENTES = "As duas senhas não são iguais.";
-const EM_DUVIDA = "Não foi possível confirmar a troca, e a senha pode já ser a nova. Tente de novo.";
-const TERMINOU = "A sessão terminou. Se a senha nova não servir, entre com a temporária.";
+const EM_DUVIDA = "Não foi possível confirmar, e a senha pode já ser a nova. Tente de novo.";
 
 const teclado = userEvent.setup({ delay: null });
 
 beforeEach(() => {
+  window.localStorage.clear();
   router.replace.mockReset();
+  router.push.mockReset();
   vi.mocked(irParaLogin).mockClear();
   servidor.use(...handlers("sempre", { usuario: USUARIO }));
 });
@@ -46,15 +49,32 @@ async function entrar(senha = SENHA_TEMPORARIA_MOCK) {
   await teclado.type(screen.getByLabelText("Senha"), senha);
   await teclado.click(screen.getByRole("button", { name: "Entrar" }));
 }
+const app = tela({ conversa: <TelaNovaConversa hora={9} /> });
+const dialogo = () => screen.queryByRole("alertdialog", { name: "Crie a sua senha" });
+const abriu = () => waitFor(() => expect(dialogo()).not.toBeInTheDocument());
+
+/** Entra no login e segue para o app, como o roteador faria. */
 async function entrarComATemporaria() {
-  renderizar(<FormularioDeLogin />);
+  const { rerender } = renderizar(<FormularioDeLogin />);
   await entrar();
-  await screen.findByRole("heading", { name: "Crie a sua senha" });
+  await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
+  rerender(app);
+  await screen.findByRole("alertdialog", { name: "Crie a sua senha" });
 }
-/** Abre a tela de quem recarregou a página antes de criar a senha. */
+/** Abre o app de quem recarregou a página antes de criar a senha. */
 async function recarregar() {
-  renderizar(<FormularioDeLogin criando />);
-  await waitFor(() => expect(document.querySelector("[name=usuario]")).toHaveValue(USUARIO));
+  window.localStorage.setItem("irpf:trocar-senha", "sim");
+  renderizar(app);
+  await screen.findByRole("alertdialog", { name: "Crie a sua senha" });
+}
+/** O que a página pede à API, fora da sessão. */
+function anotarDados(): string[] {
+  const pedidos: string[] = [];
+  servidor.events.on("request:start", ({ request }) => {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith("/api/v1/sessao")) pedidos.push(pathname);
+  });
+  return pedidos;
 }
 async function escrever(senha: string, outra = senha) {
   await teclado.clear(nova());
@@ -63,8 +83,9 @@ async function escrever(senha: string, outra = senha) {
   await teclado.type(repetida(), outra);
 }
 
-describe("entrar com a senha temporária", () => {
-  it("pede a senha nova, e o app só abre depois dela", async () => {
+describe("o primeiro acesso, com a senha temporária", () => {
+  it("o app abre atrás do diálogo sem pedir nada, e só carrega depois da troca", async () => {
+    const dados = anotarDados();
     const corpos: unknown[] = [];
     servidor.events.on("request:start", async ({ request }) => {
       if (request.url.endsWith("/sessao/senha")) corpos.push(await request.clone().json());
@@ -72,21 +93,33 @@ describe("entrar com a senha temporária", () => {
     await entrarComATemporaria();
     expect(nova()).toHaveFocus();
     expect(screen.queryByLabelText("Senha temporária")).not.toBeInTheDocument();
-    expect(router.replace).not.toHaveBeenCalled();
 
     await escrever(BOA);
+    expect(dados).toEqual([]);
+    const ouvidos = ouvirAnuncios();
     await teclado.keyboard("{Enter}");
-    await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
+    await abriu();
     expect(corpos).toEqual([{ senha_atual: SENHA_TEMPORARIA_MOCK, senha_nova: BOA }]);
-    // Até a página trocar, o botão não volta a salvar.
-    expect(screen.getByRole("button", { name: "Salvando…" })).toHaveAttribute("aria-disabled", "true");
+    expect(await linkDe("Pendências do dossiê CT-001")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    expect(ouvidos).toContain("Senha criada.");
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  it("Esc, o clique fora e os atalhos do app não o fecham nem tiram o foco dele", async () => {
+    await entrarComATemporaria();
+    await teclado.keyboard("{Escape}{Control>}k{/Control}{Control>}{Shift>}o{/Shift}{/Control}");
+    await teclado.click(dialogo()!.parentElement!);
+    expect(dialogo()).toBeInTheDocument();
+    expect(nova()).toHaveFocus();
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("a sessão que vem depois é outra: o próximo pedido já leva o token dela", async () => {
     await entrarComATemporaria();
     await escrever(BOA);
     await teclado.click(salvar());
-    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    await abriu();
     let token: string | null = null;
     servidor.use(
       http.delete("*/v1/sessao", ({ request }) => {
@@ -105,7 +138,13 @@ describe("entrar com a senha temporária", () => {
     expect(
       await screen.findByText("A senha temporária venceu. Peça outra a quem administra as contas."),
     ).toHaveAttribute("role", "alert");
-    expect(screen.getByRole("heading", { name: "Entrar" })).toBeInTheDocument();
+  });
+
+  it("quem já tem a sua senha não vê o diálogo", async () => {
+    servidor.use(...handlers());
+    renderizar(app);
+    expect(await linkDe("Pendências do dossiê CT-001")).toBeInTheDocument();
+    expect(dialogo()).not.toBeInTheDocument();
   });
 });
 
@@ -132,7 +171,7 @@ describe("a conferência antes do envio", () => {
     await teclado.tab();
     await teclado.tab();
     expect(nova()).toHaveAccessibleDescription(REGRA);
-    expect(repetida()).toHaveAccessibleDescription("");
+    expect(repetida()).not.toHaveAttribute("aria-invalid");
   });
 
   it.each([
@@ -171,7 +210,7 @@ describe("a conferência antes do envio", () => {
     await teclado.type(nova(), "s");
     expect(repetida()).not.toHaveAttribute("aria-invalid");
     await teclado.click(salvar());
-    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    await abriu();
     expect(pedidos.filter((pedido) => pedido === TROCAR)).toHaveLength(1);
   });
 
@@ -237,30 +276,26 @@ describe("o que a API responde", () => {
     // O foco não se perde com o botão ocupado.
     expect(salvar()).toHaveFocus();
     await teclado.keyboard("{Enter}");
-    await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
+    await abriu();
   });
 
-  it("a sessão terminou: volta ao login, que diz por quê", async () => {
+  it("a sessão terminou: volta ao login", async () => {
     await entrarComATemporaria();
     servidor.use(http.post("*/v1/sessao/senha", () => erro(401, "sessao_necessaria"), { once: true }));
     await escrever(BOA);
     await teclado.click(salvar());
-    expect(await screen.findByRole("heading", { name: "Entrar" })).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(TERMINOU);
-    await entrar("errada");
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Usuário ou senha incorretos."));
+    await waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
   });
 
-  it("a troca já estava feita: o app não abre, porque a senha que vale pode não ser esta", async () => {
+  it("a temporária que serviu para entrar não serve mais: o campo dela aparece e diz por quê", async () => {
     await entrarComATemporaria();
     servidor.use(http.post("*/v1/sessao/senha", () => erro(403, "senha_atual_incorreta"), { once: true }));
     await escrever(BOA);
     await teclado.click(salvar());
-    expect(await screen.findByRole("heading", { name: "Entrar" })).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "A senha temporária não vale mais. Entre com a que você criou ou com a última que recebeu.",
+    await waitFor(() => expect(screen.getByLabelText("Senha temporária")).toHaveFocus());
+    expect(temporaria()).toHaveAccessibleDescription(
+      "Não confere. Se você já criou a sua senha, saia e entre com ela.",
     );
-    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it("dois envios no mesmo instante são um pedido", async () => {
@@ -270,15 +305,17 @@ describe("o que a API responde", () => {
     const formulario = screen.getByRole("form", { name: "Crie a sua senha" });
     fireEvent.submit(formulario);
     fireEvent.submit(formulario);
-    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    await abriu();
     expect(pedidos.filter((pedido) => pedido === TROCAR)).toHaveLength(1);
   });
 });
 
 describe("a página recarregada antes da troca", () => {
   it("pede também a temporária, e diz se ela não confere", async () => {
+    const dados = anotarDados();
     await recarregar();
     expect(temporaria()).toHaveFocus();
+    expect(dados).toEqual([]);
     await teclado.type(temporaria(), "uma-temporaria-errada");
     await escrever(BOA);
     await teclado.click(salvar());
@@ -286,40 +323,12 @@ describe("a página recarregada antes da troca", () => {
     expect(temporaria()).toHaveAccessibleDescription(
       "Não confere. Se você já criou a sua senha, saia e entre com ela.",
     );
-    expect(router.replace).not.toHaveBeenCalled();
 
     await teclado.clear(temporaria());
     expect(temporaria()).toHaveAccessibleDescription("");
     await teclado.type(temporaria(), `${SENHA_TEMPORARIA_MOCK}{Enter}`);
-    await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
-  });
-
-  it("quem não precisa dela vai para o app", async () => {
-    servidor.use(...handlers());
-    renderizar(<FormularioDeLogin criando />);
-    await waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith("/"));
-  });
-
-  it("com a sessão terminada, o login também diz por quê", async () => {
-    await recarregar();
-    servidor.use(http.post("*/v1/sessao/senha", () => erro(401, "sessao_necessaria"), { once: true }));
-    await teclado.type(temporaria(), SENHA_TEMPORARIA_MOCK);
-    await escrever(BOA);
-    await teclado.click(salvar());
-    expect(await screen.findByRole("heading", { name: "Entrar" })).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(TERMINOU);
-  });
-
-  it("no HTML que vem do servidor nada envia ainda, e o envio do navegador não poria a senha na URL", () => {
-    const html = renderToString(
-      <QueryClientProvider client={new QueryClient()}>
-        <ProvedorDeAnuncios>
-          <FormularioDeLogin criando />
-        </ProvedorDeAnuncios>
-      </QueryClientProvider>,
-    );
-    expect(html).toMatch(/<form[^>]*method="post"/);
-    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Salvar e continuar<\/button>/);
+    await abriu();
+    expect(dados).not.toHaveLength(0);
   });
 
   it("os campos são os que o gerenciador de senhas procura", async () => {
@@ -367,7 +376,7 @@ describe("sair sem criar a senha", () => {
     await screen.findByRole("button", { name: "Salvando…" });
     await teclado.click(screen.getByRole("button", { name: "Sair" }));
     soltar();
-    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    await abriu();
     expect(pedidos).not.toContain("DELETE /api/v1/sessao");
   });
 });

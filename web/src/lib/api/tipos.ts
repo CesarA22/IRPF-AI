@@ -170,6 +170,16 @@ export interface Compartilhado {
   mensagens: MensagemPublica[];
 }
 
+export interface LoginRequest {
+  usuario: string;
+  senha: string;
+}
+
+export interface TrocaDeSenha {
+  senha_atual: string;
+  senha_nova: string;
+}
+
 export interface Sessao {
   /** O id da conta, o mesmo da gestão de usuários. */
   id: string;

@@ -19,6 +19,7 @@ import { useMedia } from "@/lib/hooks/use-media";
 import { useChegada } from "@/lib/chat/provedor";
 import { BarraLateral } from "./barra-lateral";
 import { ContextoDoShell } from "./contexto";
+import { CriarSenha } from "./criar-senha";
 import { ConfirmarExclusao } from "./excluir";
 
 const CHAVE = "irpf:lateral";
@@ -195,6 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </Dialog.Portal>
         </Dialog.Root>
         {aExcluir ? <ConfirmarExclusao key={aExcluir.vez} conversa={aExcluir.conversa} /> : null}
+        <CriarSenha />
 
         <div id="conteudo" className="flex min-w-0 flex-1 flex-col">
           {children}
