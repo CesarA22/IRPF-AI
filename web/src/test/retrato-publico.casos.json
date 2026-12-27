@@ -1929,6 +1929,51 @@
       "esconde": [],
       "mostra": ["No dossiê, 2 informes."],
       "blocos": ["No dossiê, 2 informes."]
+    },
+    {
+      "id": "nome_com_seletor_de_variacao_na_pergunta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Ken️ji faltam?"],
+      "markdown": "Kenji entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_com_seletor_de_variacao_na_resposta",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Kenji faltam?"],
+      "markdown": "Ken️ji entregou o recibo.",
+      "esconde": ["Kenji"],
+      "mostra": ["[nome] entregou o recibo."],
+      "blocos": ["[nome] entregou o recibo."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_com_eco_de_nome_proprio",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular kenji dois faltam?"],
+      "markdown": "**Kenji**Dois entregou.",
+      "esconde": ["Kenji", "KenjiDois"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_com_partes_curtas",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Li Sá faltam?"],
+      "markdown": "**Li**Sá entregou.",
+      "esconde": ["LiS"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
+    },
+    {
+      "id": "nome_colado_pela_formatacao_em_tres_partes",
+      "grupo": "nome",
+      "perguntas": ["Quais informes do titular Yumi Maria Sá faltam?"],
+      "markdown": "**Yumi**Maria**Sá** entregou.",
+      "esconde": ["Yumi", "Maria"],
+      "mostra": ["[nome] entregou."],
+      "blocos": ["[nome] entregou."]
     }
   ]
 }

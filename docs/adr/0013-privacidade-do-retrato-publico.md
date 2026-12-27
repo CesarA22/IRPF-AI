@@ -149,7 +149,11 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
   - a classe fechada, a pista e o começo de frase ("Kenji (Titular)" deixa o "Titular" das tabelas; "Oi Kenji, quais informes faltam?" deixa a saudação);
   - a sigla: a da lista e a toda em maiúsculas ao lado de nome que não é ("o CPF do Kenji", "a ME do Kenji");
   - do lado esquerdo do nome, a palavra que abre a corrida. A saudação depois de emoji, marcador de lista ou reticências fica ("👋 Oi Kenji", "- Oi Kenji", "Bom dia… Oi Kenji").
-- **O nome colado pela formatação:** as partes vizinhas do nome da pergunta, juntas, também são eco ("**Kenji**Sá" mostra "KenjiSá").
+- **O nome colado pela formatação**, com todas as partes vindas da pergunta, sai em toda leitura, nova ou de retrato gravado ("**Kenji**Dois" mostra "KenjiDois"; decisão do Maestro na #272, rodada dirigida 3 do PR #297).
+  - A palavra colada sai quando se decompõe em 2 a 6 partes do nome da conversa. As partes são as das duas classes do eco (eco inteiro e eco de nome próprio), cada uma com 2 letras ou mais. Vale em qualquer ordem e também com partes de perguntas diferentes, com a parte da composta e com a palavra sem a elisão. Até duas partículas no meio também cabem ("kenjidetoda").
+  - Assim, "kenji dois", "kenji oi", "Li Sá" e "Yumi Maria Sá" fazem "KenjiDois", "KenjiOi", "LiSá" e "YumiMariaSá" saírem, e também "KenjiNakamura" (com "Kenji Hiroshi Nakamura"), "TodaKenji", "KenjiSilva" (com "Kenji Silva-Toda") e "YumiÁvila" (com "Yumi d'Ávila").
+  - Ficam de fora a sigla solta e a inicial, que não são eco inteiro nem eco de nome próprio: "D. A. Ferreira" não faz de "da" um nome, nem "PA e GO", de "pago". O artigo de 1 letra também fica ("COM O" não dá "como").
+  - Custo aceito: a junção de partes curtas pode ser palavra comum ("Li Sá" dá "lisa", "So Ma" dá "soma").
 - **A pista no fim da linha não abre nome na linha seguinte**: "Informe do titular", quebra, "No ano de 2025" não faz de "No" e "ano" um nome. A linha nova abre frase.
 - **Em minúsculas, depois de pista:** com o nome também em minúsculas, o nome atravessa UMA palavra funcional ou pista contígua ("titular kenji dois") e para nela. Depois de um nome com maiúscula, a palavra em minúsculas não é dele: em "titular Custódia Fontes faltam", o "Faltam" das respostas fica. Essa palavra vira **eco de nome próprio**: sai `[nome]` sempre que estiver com maiúscula, em qualquer posição, também no começo da frase (falso positivo raro, aceito). Em minúsculas, fica: "Dois entregou" sai "[nome] entregou", e "dois informes" fica. Na composta, basta uma parte com a inicial maiúscula para a composta inteira sair ("Dois-confirmado", "Silva-Dois", também com o hífen U+2011); "dois-confirmado" fica. A posição que virou eco de nome próprio não volta como eco inteiro pela regra da palavra desconhecida ("titular kenji filho": "Filho" sai e "o filho" fica). O eco de nome próprio de 3 letras ou mais também sai do título e do resumo da pergunta, em qualquer caixa (também no retrato antigo relido): ali a palavra veio da própria pergunta, onde era parte do nome.
 - **A parte de 2 letras do nome**, inteira ou dentro de composta ("Kenji Sá", "Kenji-Oi"), sai ao lado do nome (#207) e, com maiúscula, também sozinha: é eco de nome próprio ("Sozinhos, entram na mesma regra", decisão do Maestro na #272).
@@ -168,6 +172,10 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
     - "yumi" + ZWSP + "nakamura" são duas palavras;
     - "titular Kenji² Toda" é "Kenji Toda";
     - "Ken" + hífen suave + "ji²Toda" também;
+  - **o seletor de variação é transparente para o nome**, como a nota (U+FE00 a U+FE0F e U+E0100 a U+E01EF; também o U+034F, o marcador de junção de grafemas). Ele não corta a palavra, e o eco é procurado sem ele, na pergunta e na resposta (decisão do Maestro na #272):
+    - na pergunta, ele sai e também vira espaço, com o invisível de formatação ("titular Ken" + U+FE0F + "ji" faz "Kenji" sair; "Kenji" + U+FE0F + "Nakamura" faz também "Nakamura" sair);
+    - na resposta, as palavras separadas só por ele são lidas juntas (a parte que ele atravessa) e também separadas. Saem num trecho só ("Ken" + U+FE0F + "ji" sai "[nome]"). O emoji com seletor fica, também colado ao nome ("ℹ️Kenji" sai "ℹ️[nome]");
+    - ele não abre outra corrida, o hífen e o apóstrofo o atravessam ("Kenji-" + U+FE0F + "sá"), e ele é transparente ao lado do [nome] gravado, entre a pista e o nome e antes do algarismo do fim ("Kenji2" + U+FE0F);
   - **o algarismo de nota é transparente na resposta:** não emenda nem separa o nome (decisão do Maestro na #272).
     - Sozinho, não é palavra: o [nome] gravado com nota ao lado continua ao lado ("[nome]² Toda" sai "[nome]² [nome]"). Entre a palavra e o [nome] gravado cabem branco e nota, depois no máximo um delimitador colado ao [nome] ("[nome]²-Toda", "Toda-²[nome]"). Com branco dos dois lados, o traço é separador ("[nome] - Toda" fica).
     - Na pista abreviada, antes e depois do ponto e dos dois-pontos, também ("A Sra¹. [nome]", "A Sra.¹ [nome]", "O titular:¹ [nome]").
@@ -193,7 +201,7 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
   - as leituras da pergunta são por classe, e não por caractere: dois invisíveis de papéis diferentes na mesma pergunta (o hífen suave que junta e o ZWSP que separa) não se combinam um a um;
   - a funcional no começo da linha depois de pista ("Dependente:", quebra, "Toda Silva") fica fora do nome. O sobrenome que não é funcional sai pelas outras regras;
   - a funcional no começo de frase colada antes de um [nome] gravado e sem eco ("Toda-[nome]" no começo do texto) fica, como no limite da funcional no começo de linha;
-  - o seletor de variação (U+FE0F) no meio da palavra corta a palavra: não é invisível de formatação nem nota;
+  - limites aceitos pelo Maestro na #272: o (2) da nota de rodapé, o (3) do nome colado pela formatação a palavra que não veio da pergunta, o (4) do sobrenome de 2 letras em minúsculas sozinho e o (5) da funcional no começo da linha depois de rótulo de pista, todos abaixo;
   - a nota de rodapé do markdown ("Ken[^1]ji") é texto com o algarismo comum, não nota;
   - o nome colado pela formatação a uma palavra que não veio da pergunta ("**Kenji**Silva") fica, porque o bloco é refeito pelo texto visível;
   - o sobrenome de 2 letras em minúsculas, sozinho e sem pista ("quais informes da sá?"), não forma nome: segue a regra da parte curta;

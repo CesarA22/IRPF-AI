@@ -51,7 +51,7 @@ def test_fixtures_da_api_iguais_as_do_web() -> None:
     assert Path("data/seed/privacidade/retrato_publico_casos.json").read_bytes() == (
         _DO_WEB.read_bytes()
     )
-    assert len(CASOS) == 231
+    assert len(CASOS) == 236
 
 
 _HTML = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])

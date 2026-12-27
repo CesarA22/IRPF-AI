@@ -1864,10 +1864,144 @@ def test_rodada_3c_nota_e_traco_ao_lado_do_nome_gravado(gravada: str, esperada: 
     assert _citacao_relida(gravada, ["Quais informes do titular Kenji faltam?"]) == esperada
 
 
-def test_rodada_3c_nome_colado_pela_formatacao() -> None:
-    """ "**Kenji**Sá" mostra "KenjiSá": as partes vizinhas do nome, juntas, também são eco."""
-    saidas = _todos_os_campos(
-        ["Quais informes do titular Kenji Sá faltam?"], "**Kenji**Sá entregou."
-    )
+def _conteudos(pergunta: str, resposta: str) -> tuple[str, str]:
+    """O conteúdo da resposta no link novo e no retrato antigo relido."""
+    novo = snapshot_publico("Conversa", [_user(pergunta), _assistant(resposta, [])])["mensagens"][
+        -1
+    ]
+    gravado = {"titulo": "C", "mensagens": [{"papel": "assistant", "conteudo": resposta,
+               "resumida": False, "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+    antigo = retrato_vigente(gravado, [pergunta])["mensagens"][0]
+    return str(novo["conteudo"]), str(antigo["conteudo"])
 
-    assert not [s for s in saidas if "Kenji" in s or "Sá" in s]
+
+@pytest.mark.parametrize(
+    ("nome", "resposta"),
+    [
+        ("kenji dois", "**Kenji**Dois entregou."),
+        ("kenji oi", "**Kenji**Oi entregou."),
+        ("Li Sá", "**Li**Sá entregou."),
+        ("Yumi Maria Sá", "**Yumi**Maria**Sá** entregou."),
+        ("Kenji Sá", "**Kenji**Sá entregou."),
+        ("Kenji de Toda", "**Kenji**deToda entregou."),
+    ],
+)
+def test_rodada_3_nome_colado_pela_formatacao(nome: str, resposta: str) -> None:
+    """O nome colado pela formatação, com todas as partes vindas da pergunta, sai em toda
+    leitura: as partes contíguas das duas classes do eco, juntas de 2 a 6, também as de 2 letras
+    (rodada dirigida 3 do PR #297, decisão do Maestro na #272)."""
+    pergunta = f"Quais informes do titular {nome} faltam?"
+
+    assert _conteudos(pergunta, resposta) == ("[nome] entregou.", "[nome] entregou.")
+    for saida in _todos_os_campos([pergunta], resposta):
+        assert not {p for p in nome.replace("de ", "").split() if p.casefold() in saida.casefold()}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # o seletor de variação é transparente (decisão do Maestro na #272): na pergunta, não corta
+        # o nome, e a forma limpa da resposta sai
+        ("Quais informes do titular Ken\ufe0fji faltam?", "Kenji entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes do titular Ken\U000e0100ji faltam?", "Kenji entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Ken\u034fji faltam?", "Kenji entregou o recibo.", "[nome] entregou o recibo."),
+        # e o inverso: a pergunta limpa, o seletor na resposta
+        ("Quais informes do titular Kenji faltam?", "Ken\ufe0fji entregou o recibo. Kenji\ufe0e também.",
+         "[nome] entregou o recibo. [nome]\ufe0e também."),
+        ("Quais informes do titular Kenji faltam?", "Ken\U000e01efji entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji\ufe0f Toda entregou.",
+         "[nome]\ufe0f [nome] entregou."),
+        ("quais informes do titular kenji dois faltam?", "Do\ufe0fis entregou o recibo.",
+         "[nome] entregou o recibo."),
+        # o emoji com seletor, fora do nome, fica
+        ("Quais informes do titular Kenji faltam?", "O emoji \u2764\ufe0f fica. Ok\ufe0f.",
+         "O emoji \u2764\ufe0f fica. Ok\ufe0f."),
+    ],
+)  # fmt: skip
+def test_rodada_3_seletor_de_variacao_e_transparente(
+    pergunta: str, resposta: str, esperado: str
+) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+def test_rodada_3_seletor_de_variacao_no_titulo_e_no_resumo_antigos() -> None:
+    gravado = {"titulo": "Informes Ken\ufe0fji faltam", "mensagens": [{"papel": "user",
+               "conteudo": "Pergunta sobre informes, Ken\ufe0fji, faltam", "resumida": True,
+               "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+
+    lido = retrato_vigente(gravado, ["Quais informes do titular Kenji faltam?"])
+
+    assert "Ken" not in lido["titulo"] + lido["mensagens"][0]["conteudo"]
+
+
+@pytest.mark.parametrize(
+    ("perguntas", "resposta"),
+    [
+        # a palavra colada se decompõe em partes do nome da conversa: sem a do meio, em outra
+        # ordem, de perguntas diferentes, com a parte da composta e sem a elisão
+        (["Quais informes do titular Kenji Hiroshi Nakamura faltam?"], "**Kenji**Nakamura entregou."),
+        (["Quais informes da titular Maria J. Sá faltam?"], "**Maria**Sá entregou."),
+        (["Quais informes do titular Kenji Toda faltam?"], "**Toda**Kenji entregou."),
+        (["Quais informes do titular Kenji faltam?", "E os do titular Nakamura?"],
+         "**Kenji**Nakamura entregou."),
+        (["Quais informes do titular Kenji Silva-Toda faltam?"], "**Kenji**Silva entregou."),
+        (["Quais informes da titular Yumi d'Ávila faltam?"], "**Yumi**Ávila entregou."),
+    ],
+)  # fmt: skip
+def test_rodada_3_nome_colado_em_qualquer_ordem(perguntas: list[str], resposta: str) -> None:
+    novo = snapshot_publico("C", [*(_user(p) for p in perguntas), _assistant(resposta, [])])
+    gravado = {"titulo": "C", "mensagens": [{"papel": "assistant", "conteudo": resposta,
+               "resumida": False, "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+    antigo = retrato_vigente(gravado, perguntas)
+
+    for retrato in (novo, antigo):
+        assert retrato["mensagens"][-1]["conteudo"] == "[nome] entregou."
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        # a inicial, a sigla solta e o artigo de 1 letra não colam ("D. A." não dá "da")
+        ("Quais informes do titular D. A. Ferreira faltam?", "Falta o informe da fonte pagadora."),
+        ("Quais imóveis em PA e GO faltam?", "O IPTU foi pago."),
+        ("O TITULAR KENJI COM O FILHO TEM PLANO DE SAÚDE?", "Veja como declarar."),
+        # o emoji de informação com seletor, colado ao nome, fica
+        ("Quais informes do titular Kenji Toda faltam?", "Veja \u2139\ufe0f e o resto."),
+    ],
+)  # fmt: skip
+def test_rodada_3_controles_da_rodada_dirigida(pergunta: str, resposta: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {resposta}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # o seletor fora da palavra: o emoji fica e o nome sai; o algarismo do fim sai mesmo com
+        # o seletor; o seletor também separa na pergunta; no começo da palavra, depois do hífen,
+        # entre a pista e o nome e ao lado do [nome] gravado
+        ("Quais informes do titular Kenji faltam?", "\u2139\ufe0fKenji entregou o recibo.",
+         "\u2139\ufe0f[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji Toda faltam?", "\u2139\ufe0fKenji-Toda tem 2 informes.",
+         "\u2139\ufe0f[nome] tem 2 informes."),
+        ("Quais informes do titular Kenji faltam?", "Kenji2\ufe0f entregou o recibo.",
+         "[nome]\ufe0f entregou o recibo."),
+        ("Quais informes do titular Kenji\ufe0fNakamura faltam?", "Nakamura entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji \ufe0fToda entregou o recibo.",
+         "[nome] \ufe0f[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji Sá faltam?", "Kenji-\ufe0fsá entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes faltam?", "O titular:\ufe0f Kenji entregou o recibo.",
+         "O titular:\ufe0f [nome] entregou o recibo."),
+    ],
+)  # fmt: skip
+def test_rodada_3_seletor_fora_da_palavra(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+def test_rodada_3_seletor_ao_lado_do_nome_gravado() -> None:
+    assert _citacao_relida(
+        "[nome]\ufe0f Nakamura entregou.", ["Quais informes do titular Kenji faltam?"]
+    ) == ("[nome]\ufe0f [nome] entregou.")

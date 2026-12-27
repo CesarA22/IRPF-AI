@@ -102,9 +102,16 @@ _ESPACOS = (
     "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u202f\u205f\u3000"
 )
+# Os seletores de variação (U+FE00 a U+FE0F e U+E0100 a U+E01EF) e o marcador de junção de
+# grafemas (U+034F) são transparentes para o nome, como a nota: não cortam a palavra, e o eco é
+# procurado sem eles (decisão do Maestro na #272; rodada 3 do PR #297).
+_SELETORES = (
+    "\u034f" + "".join(map(chr, range(0xFE00, 0xFE10))) + "".join(map(chr, range(0xE0100, 0xE01F0)))
+)
+_SELETORES_SET = frozenset(_SELETORES)
 _COMPARACAO = str.maketrans(
     {**dict.fromkeys(_APOSTROFOS, "'"), **dict.fromkeys(_HIFENS, "-"),
-     **dict.fromkeys(_ESPACOS, " ")}
+     **dict.fromkeys(_ESPACOS, " "), **dict.fromkeys(_SELETORES)}
 )  # fmt: skip
 _BUSCA = str.maketrans(
     {**dict.fromkeys(_APOSTROFOS_QUE_LIGAM, "'"), **dict.fromkeys(_HIFENS_QUE_LIGAM, "-"),
@@ -112,8 +119,14 @@ _BUSCA = str.maketrans(
 )  # fmt: skip
 # Palavra: letra, depois letras, dígitos e acento combinante (texto em NFD). O apóstrofo só liga
 # quando há letra dos dois lados (d'Ávila); o hífen, quando há letra antes e letra ou dígito
-# depois (Maria-José; o código CT-004 fica inteiro). Sublinhado, crase e travessão não entram.
-_PALAVRA = re.compile(r"[^\W\d_](?:[^\W_]|[\u0300-\u036f]|'(?=[^\W\d_])|-(?=[^\W_]))*")
+# depois (Maria-José; o código CT-004 fica inteiro). Sublinhado, crase e travessão não entram. O
+# seletor de variação não é parte da palavra: as palavras separadas só por ele são lidas também
+# juntas (`_trechos_de_nome`), e o hífen e o apóstrofo o atravessam ("Kenji-" + U+FE0F + "sá").
+_PALAVRA = re.compile(
+    r"[^\W\d_](?:[^\W_]|[\u0300-\u036f]"
+    r"|'(?=[\ufe00-\ufe0f\U000e0100-\U000e01ef]*[^\W\d_])"
+    r"|-(?=[\ufe00-\ufe0f\U000e0100-\U000e01ef]*[^\W_]))*"
+)
 # As partes de uma palavra composta (a resposta confere a palavra inteira E as partes).
 _PARTE = re.compile(r"[^'-]+")
 NAO_NOMES = Path(__file__).with_name("nao_nomes.yaml")
@@ -297,7 +310,7 @@ def _sem_notas(texto: str) -> str:
 def _sem_algarismo_no_fim(texto: str) -> str:
     """Sem os algarismos colados no fim, comuns ou de nota ("Kenji2", "Kenji²")."""
     fim = len(texto)
-    while fim and (texto[fim - 1].isdigit() or _nota(texto[fim - 1])):
+    while fim and (texto[fim - 1].isdigit() or _transparente_no_nome(texto[fim - 1])):
         fim -= 1
     return texto[:fim]
 
@@ -310,20 +323,26 @@ def _depois_de_inicial(palavras: list[tuple[re.Match[str], int]], a: int, b: int
     return len(inicial) == 1 and inicial.isupper() and re.fullmatch(r"\.[ \t]+", meio) is not None
 
 
+def _transparente_no_nome(c: str) -> bool:
+    return _nota(c) or c in _SELETORES_SET
+
+
 def _variantes(palavra: str) -> list[str]:
-    """A palavra, na grafia original, com a nota transparente: como está, sem ela ("Ken²ji" dá
-    "Kenji") e partida nela ("Kenji²Toda" dá "Kenji" e "Toda")."""
-    if not any(_nota(c) for c in palavra):
+    """A palavra, na grafia original, com a nota e o seletor de variação transparentes: como
+    está, sem eles ("Ken²ji" e "Ken" + U+FE0F + "ji" dão "Kenji") e partida neles ("Kenji²Toda"
+    dá "Kenji" e "Toda")."""
+    if not any(_transparente_no_nome(c) for c in palavra):
         return [palavra]
     segmentos, atual = [], ""
     for c in palavra:
-        if _nota(c):
+        if _transparente_no_nome(c):
             segmentos.append(atual)
             atual = ""
         else:
             atual += c
     segmentos.append(atual)
-    return list(dict.fromkeys([palavra, _sem_notas(palavra), *(x for x in segmentos if x)]))
+    sem = "".join(c for c in palavra if not _transparente_no_nome(c))
+    return list(dict.fromkeys([palavra, sem, *(x for x in segmentos if x)]))
 
 
 def _partes_da_grafia(grafia: str) -> list[tuple[str, ...]]:
@@ -341,17 +360,24 @@ def _colada_ao_marcador(lado: str, marcador: str) -> bool:
     e nota, depois no máximo um delimitador de nome e, colada ao marcador, nota. Precisa passar
     por alguma coisa: a palavra grudada no marcador não é vizinha."""
     i = 0
-    while i < len(lado) and (lado[i].isspace() or _nota(lado[i])):
+    while i < len(lado) and (lado[i].isspace() or _transparente_no_nome(lado[i])):
         i += 1
     if i < len(lado) and lado[i] in _DELIMITADORES_DE_NOME:
         i += 1
-        while i < len(lado) and _nota(lado[i]):
+        while i < len(lado) and _transparente_no_nome(lado[i]):
             i += 1
     return i > 0 and lado[i:].startswith(marcador)
 
 
+_SEM_SELETORES = str.maketrans(dict.fromkeys(_SELETORES))
+
+
+def _invisivel(c: str) -> bool:
+    return unicodedata.category(c) == "Cf" or c in _SELETORES_SET
+
+
 def _transparente(c: str) -> bool:
-    return unicodedata.category(c) == "Cf" or _nota(c)
+    return _invisivel(c) or _nota(c)
 
 
 def _contiguas(palavras: list[tuple[re.Match[str], int]], a: int, b: int) -> bool:
@@ -539,7 +565,7 @@ def _ligada_a_pista(pista: re.Match[str], seguinte: re.Match[str], mesma_corrida
     if mesma_corrida:
         return True
     # A nota é transparente na pista e entre ela e o nome ("Sra¹.", "Sra.¹", "titular:¹").
-    entre = _sem_notas(pista.string[pista.end() : seguinte.start()])
+    entre = _sem_notas(pista.string[pista.end() : seguinte.start()]).translate(_SEM_SELETORES)
     if _normal(_sem_notas(pista.group(0))) in _ABREVIACOES and entre.startswith("."):
         entre = entre[1:]
     return _ENTRE_PISTA_E_NOME.fullmatch(entre) is not None
@@ -565,6 +591,10 @@ class _Ecos:
     # em minúsculas ("titular kenji dois") ou de 2 letras ("titular Kenji Oi"). Sai quando vem
     # com inicial maiúscula, em qualquer posição; em minúsculas, fica ("dois informes").
     proprios: frozenset[str] = frozenset()
+    # As partes do nome (das duas classes do eco, de 2 letras ou mais) que, coladas pela
+    # formatação ("**Kenji**Dois" mostra "KenjiDois"), também são nome (rodada dirigida 3 do PR
+    # #297).
+    partes_coladas: frozenset[str] = frozenset()
 
     @property
     def partes_de_nome(self) -> frozenset[str]:
@@ -580,7 +610,7 @@ def _corridas(texto: str) -> list[tuple[re.Match[str], int]]:
     corrida, fim = 0, None
     canonico = _canonico(texto)  # mesmas posições do texto exibido (#192)
     for m in _PALAVRA.finditer(canonico):
-        if fim is not None and canonico[fim : m.start()].strip():
+        if fim is not None and canonico[fim : m.start()].translate(_SEM_SELETORES).strip():
             corrida += 1
         saida.append((m, corrida))
         fim = m.end()
@@ -875,12 +905,12 @@ def _leituras_da_pergunta(perguntas: Iterable[str]) -> Iterator[str]:
             yield pergunta
             continue
         # As duas classes podem se misturar ("Ken" + hífen suave + "ji²Toda"): cada uma sai ou
-        # vira espaço, nas quatro combinações.
+        # vira espaço, nas quatro combinações. O seletor de variação é da classe do invisível:
+        # sem ele, a palavra não se corta; como espaço, "Kenji" + U+FE0F + "Nakamura" também são
+        # duas partes do nome. Na dúvida, mascara-se.
         leituras = {
-            "".join(
-                cf if unicodedata.category(c) == "Cf" else nota if _nota(c) else c for c in pergunta
-            )
-            for cf in ("", " ")
+            "".join(inv if _invisivel(c) else nota if _nota(c) else c for c in pergunta)
+            for inv in ("", " ")
             for nota in ("", " ")
         }
         yield from sorted(leituras)
@@ -935,6 +965,43 @@ def _siglas_soltas(
     }
 
 
+def _partes_para_colar(normal: str) -> set[str]:
+    """As partes do nome que podem aparecer coladas a outra ("silva-toda" dá "silvatoda",
+    "silva" e "toda"; "d'avila" dá "davila" e "avila"): só as de 2 letras ou mais."""
+    pedacos = [p for p in re.split(r"['-]", normal) if p]
+    candidatas = {"".join(pedacos), *pedacos}
+    return {c for c in candidatas if len(c) >= 2}
+
+
+_PARTICULAS_COLADAS = ("das", "dos", "de", "da", "do", "e", "d")
+
+
+def _colada(normal: str, partes: frozenset[str]) -> bool:
+    """A palavra é a junção de 2 a 6 partes do nome da conversa, em qualquer ordem, também com
+    até duas partículas no meio ("kenjidois", "lisa", "kenjinakamura", "kenjidetoda"; decisão do
+    Maestro na #272, rodada dirigida 3 do PR #297)."""
+    texto = normal.replace("-", "").replace("'", "")
+    if len(texto) < 4 or not partes:
+        return False
+
+    @cache
+    def junta(i: int, ja: int, particulas: int) -> bool:
+        if i == len(texto):
+            return ja >= 2
+        if ja == _PALAVRAS_DE_UM_NOME:
+            return False
+        for j in range(i + 2, len(texto) + 1):
+            if texto[i:j] in partes and junta(j, ja + 1, particulas):
+                return True
+        if ja > 0 and particulas < 2:
+            for particula in _PARTICULAS_COLADAS:
+                if texto.startswith(particula, i) and junta(i + len(particula), ja, particulas + 1):
+                    return True
+        return False
+
+    return junta(0, 0, 0)
+
+
 def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     """O que um nome digitado pelo usuário (em qualquer caixa, com ou sem acento) vira, se a
     resposta o repetir: as palavras desconhecidas e as do vocabulário que formavam um nome."""
@@ -942,6 +1009,7 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
     do_vocabulario: set[str] = set()
     curtas: set[str] = set()
     proprios: set[str] = set()
+    para_colar: set[str] = set()
     conhecidas = _nao_nomes()
     das_respostas = _vocabulario_das_respostas()
     sobrenomes = _sobrenomes_comuns()
@@ -978,15 +1046,10 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
             )
         }
         siglas = _siglas_soltas(palavras, normais, no_nome, da_pista, no_nome_proprio, reais)
-        # O nome colado pela formatação ("**Kenji**Sá" mostra "KenjiSá"): as duas partes vizinhas
-        # do nome, juntas, também são eco (rodada 3 do PR #297).
-        partes = sorted(no_nome)
-        for a, b in itertools.pairwise(partes):
-            meio = range(a + 1, b)
-            if all(normais[i] in _CONECTIVOS_DE_NOME for i in meio) and len(meio) <= 2:
-                juntas = (normais[a] + normais[b]).replace("-", "").replace("'", "")
-                if len(juntas) >= 5:
-                    desconhecidas.add(juntas)
+        # As partes que podem aparecer coladas pela formatação: as das duas classes do eco, sem
+        # a sigla solta e sem a inicial ("D. A." não dá "da").
+        for k in (no_nome - siglas) | no_nome_proprio:
+            para_colar |= _partes_para_colar(normais[k])
 
         # Em minúsculas, é só eco de nome próprio: sai com maiúscula, e em minúsculas fica, também
         # ao lado do nome ("titular kenji no dossiê": "no" fica).
@@ -1056,6 +1119,7 @@ def _ecos_de_nome(perguntas: Iterable[str]) -> _Ecos:
         frozenset(do_vocabulario - desconhecidas),
         frozenset(curtas),
         frozenset(proprios),
+        frozenset(para_colar),
     )
 
 
@@ -1119,7 +1183,7 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     palavras = [(m, c) for m, c in _corridas(texto) if not all(_nota(x) for x in m.group(0))]
     normais = [_normal(m.group(0)) for m, _ in palavras]
     # A base é a palavra sem a nota e sem o hífen ou o apóstrofo que sobram na ponta ("²-Toda").
-    bases = [_sem_notas(m.group(0)).strip("'-") for m, _ in palavras]
+    bases = [_sem_notas(m.group(0)).translate(_SEM_SELETORES).strip("'-") for m, _ in palavras]
     normais_base = [_normal(b) for b in bases]
     variantes = [_variantes(m.group(0)) for m, _ in palavras]
     total = len(palavras)
@@ -1134,12 +1198,15 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     intocada = [_protegido(texto, m) or no_marcador(m) for m, _ in palavras]
 
     def eco(k: int) -> bool:
-        if normais[k] in nomes:
-            return True
-        for variante in variantes[k]:
+        return normais[k] in nomes or eco_da_grafia(variantes[k])
+
+    def eco_da_grafia(grafias: list[str]) -> bool:
+        for variante in grafias:
             inteiras = {_normal(variante), _normal(_sem_algarismo_no_fim(variante))}
             partes = {_normal(f) for formas in _partes_da_grafia(variante) for f in formas}
             if any(len(n) >= 3 and n in nomes for n in inteiras | partes):
+                return True
+            if any(_colada(n, ecos.partes_coladas) for n in inteiras):
                 return True
         return False
 
@@ -1149,7 +1216,10 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
         ("Dois-confirmado", "Silva-Dois²"; regra 1 do ADR 0013). Em minúsculas, fica. No título
         e no resumo (so_ecos), a palavra veio da própria pergunta, onde era parte do nome: vale
         em qualquer caixa. A parte de 2 letras sozinha segue a regra da #207 e fica."""
-        for variante in variantes[k]:
+        return proprio_da_grafia(variantes[k])
+
+    def proprio_da_grafia(grafias: list[str]) -> bool:
+        for variante in grafias:
             partes = _partes_da_grafia(variante)
             if len(partes) == 1:  # a palavra simples, também com a nota ou o algarismo no fim
                 for f in partes[0]:
@@ -1230,9 +1300,9 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
         m = palavras[k][0]
         t = m.group(0)
         i, f = 0, len(t)
-        while i < f and (_nota(t[i]) or t[i] in "'-"):
+        while i < f and (_transparente_no_nome(t[i]) or t[i] in "'-"):
             i += 1
-        while f > i and (_nota(t[f - 1]) or t[f - 1] in "'-"):
+        while f > i and (_transparente_no_nome(t[f - 1]) or t[f - 1] in "'-"):
             f -= 1
         return m.start() + i, m.start() + f
 
@@ -1256,6 +1326,39 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
         )
 
     sai = [not intocada[k] and (eco(k) or proprio(k)) for k in range(total)]
+
+    def so_seletores(a: int, b: int) -> bool:
+        meio = texto[palavras[a][0].end() : palavras[b][0].start()]
+        return bool(meio) and all(c in _SELETORES_SET for c in meio)
+
+    # O seletor de variação é transparente (decisão do Maestro na #272): as palavras separadas só
+    # por ele também são lidas juntas ("Ken" + U+FE0F + "ji" é "Kenji"), e saem todas se a junção
+    # for nome. Lidas separadas, cada uma segue a regra (U+2139 + U+FE0F + "Kenji": sai o nome, e o emoji fica).
+    k = 0
+    while k < total:
+        fim = k
+        while fim + 1 < total and so_seletores(fim, fim + 1):
+            fim += 1
+        if fim > k and not any(intocada[i] for i in range(k, fim + 1)):
+            pecas = [palavras[i][0].group(0) for i in range(k, fim + 1)]
+            junta = "".join(pecas)
+            limites = list(itertools.accumulate(len(p) for p in pecas))[:-1]
+            # Só a parte que o seletor atravessa é lida junta: na composta, a outra parte já foi
+            # lida sozinha (U+2139 + U+FE0F + "Kenji-Toda" não leva o emoji junto).
+            atravessadas = [
+                m.group(0)
+                for m in re.finditer(r"[^'-]+", junta)
+                if any(m.start() < limite < m.end() for limite in limites)
+            ]
+            if any(
+                _normal(t) in nomes
+                or eco_da_grafia(_variantes(t))
+                or proprio_da_grafia(_variantes(t))
+                for t in atravessadas
+            ):
+                for i in range(k, fim + 1):
+                    sai[i] = True
+        k = fim + 1
     if not so_ecos:
         for k in range(total):
             sai[k] = sai[k] or (maiuscula(k) and depois_de_pista(k))
@@ -1290,7 +1393,10 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
                     sai[k] = mudou = True
 
     def so_delimitador(a: int, b: int) -> bool:
-        return all(c.isspace() or c in _DELIMITADORES_DE_NOME or _nota(c) for c in texto[a:b])
+        return all(
+            c.isspace() or c in _DELIMITADORES_DE_NOME or _transparente_no_nome(c)
+            for c in texto[a:b]
+        )
 
     def trecho_de_nome(j: int) -> tuple[int, int] | None:
         """O trecho do vizinho `j` se ele é nome: a palavra que sai, o [nome] gravado ou outra
@@ -1343,6 +1449,10 @@ def _trechos_de_nome(texto: str, ecos: _Ecos, *, so_ecos: bool = False) -> list[
     trechos: list[tuple[int, int]] = []
     for k, (m, _) in enumerate(palavras):
         if sai[k]:
+            # A palavra partida pelo seletor sai num trecho só ("Ken" + U+FE0F + "ji").
+            if trechos and k > 0 and sai[k - 1] and so_seletores(k - 1, k):
+                trechos[-1] = (trechos[-1][0], m.end())
+                continue
             # A elisão fica como estava no texto ("d'Ávila" vira "d'[nome]").
             elisao = _ELISAO.match(m.group(0))
             trechos.append((m.start() + (elisao.end() if elisao else 0), m.end()))
