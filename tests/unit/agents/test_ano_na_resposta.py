@@ -763,7 +763,8 @@ async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
      "com as cotas vendidas até 2024", "que comprou cotas em um fundo em 2024",
      "que doou a casa aos filhos em 2024", "que doou a casa à filha em 2024",
      "que doou as suas 2 casas para a sua filha em 2024", "que adquiriu o carro em 2024",
-     "que alienou o terreno em 2024", "que permutou a loja em 2024"],
+     "que alienou o terreno em 2024", "que permutou a loja em 2024", "Vendemos a casa em 2024",
+     "cujos pais venderam a casa em 2024"],
 )  # fmt: skip
 def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
     for pergunta in (f"O que falta no CT-001, {caso}?", f"{caso}. O que falta no CT-001?",
@@ -795,6 +796,7 @@ def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
         # O ano da renda é o ano-calendário dela.
         "que recebeu lucros em 2024", "com os dividendos recebidos em 2024",
         "que recebeu da empresa em 2024", "que recebeu da sua empresa em 2024",
+        "que recebeu a participação em 2024", "que recebeu fundos em 2024",
         "com os lucros recebidos da empresa em 2024", "com os aluguéis recebidos dos imóveis em 2024",
         "que recebeu dividendos de ações em 2024", "da empresa que recebeu em 2024",
         "com lucros apurados até 2024", "que recebeu lucros do exercício de 2024",
