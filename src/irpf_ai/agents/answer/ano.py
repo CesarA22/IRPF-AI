@@ -94,8 +94,8 @@ _DA_BASE = re.compile(
     r"[aoe]s?|em|ao|[dn][aeo]s?|que|qual|quais|como|para|por|com|se|ja|ainda|me|foi|era|sao|ser|ha"
     r"|fundament\w*|embas\w*|sustent\w*|justific\w*|bas(?:e|es|eia|eada)|apoi\w*|lega(?:l|is)"
     r"|juridic[ao]s?|normativ[ao]s?|leis?|normas?|artigos?|dispositivos?|legislacao|regras?|fontes?"
-    r"|verificac(?:ao|oes)|val(?:e|em|ia|iam|eu)|vig(?:ente|entes|or|ora|orava|encia)|aplic\w*"
-    r"|exist(?:e|em|ia)|segundo|conforme|receita|federal|diz|diga|expliq\w*|mostr\w*|cit[ea]|quero|saber|dossie"
+    r"|verificac(?:ao|oes)|val(?:e|em|ia|iam|eu)|vig(?:ente|entes|or|ora|orava|encia)|aplica(?:m|r|va|vam)?"
+    r"|exist(?:e|em|ia)|diz|diga|expliq\w*|mostr\w*|cit[ea]|quero|saber|dossie"
 )
 
 

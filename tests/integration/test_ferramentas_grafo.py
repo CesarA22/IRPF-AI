@@ -671,6 +671,10 @@ DUAS_VIGENCIAS = (
         ("O que falta no CT-001?", "E o que fundamenta a V4 na DIRPF 2026?", "Art. antigo",
          "2025 (exercício 2026)."),
         ("", "O que fundamenta a V4 em 2026?", "Art. novo", "2026."),
+        ("", "O que fundamenta a V4 no exercício fiscal de 2026?", "Art. antigo",
+         "2025 (exercício 2026)."),
+        ("", "O que fundamenta a V4 na DIRPF do ano de 2026?", "Art. antigo",
+         "2025 (exercício 2026)."),
         ("", "O que fundamenta a V4?", "Art. antigo", "2025, porque a pergunta não diz qual é."),
         ("", "O que falta no CT-009?", None, "2025, o do dossiê CT-009."),
         ("", "O que falta no CT-001 na DIRPF 2027?", None,
@@ -696,6 +700,47 @@ async def test_a_resposta_usa_as_normas_do_ano_e_diz_qual(
     assert r.claims[-1].texto == f"Considerei o ano-calendário {ano}"
     citadas = {n for n in ("Art. antigo", "Art. novo") if n in r.answer}
     assert citadas == ({norma} if norma else set())
+
+
+@pytest.mark.parametrize(
+    ("dossies", "resposta"),
+    [
+        # Dois dossiês com o mesmo número: um de cada vez (Coruja no #308).
+        ({"CT-951": 2026, "SINT-CT-951": 2025}, None),
+        # Um só, com o nome curto e com o inteiro.
+        ({"SINT-CT-951": 2025}, "2025, o do dossiê SINT-CT-951."),
+        # O nome inteiro não é de ninguém: não dá para saber se é o mesmo.
+        ({"CT-951": 2026}, None),
+    ],
+)
+@pytest.mark.parametrize("nomes", ["o CT-951 e o SINT-CT-951", "o SINT-CT-951 e o CT-951"])
+@pytest.mark.parametrize("pedido", ["O que fundamenta a V4 para {}?", "O que falta para {}?"])
+async def test_o_dossie_dito_com_e_sem_o_prefixo(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings,
+    pedido: str, nomes: str, dossies: dict[str, int], resposta: str | None,
+) -> None:  # fmt: skip
+    criar = "CREATE " + ", ".join(
+        f"(:Dossie:Contribuinte:TesteFerramentas {{id: '{id_}', ano_calendario: {ano}}})"
+        for id_, ano in dossies.items()
+    )
+    apagar = f"MATCH (d:Dossie:TesteFerramentas) WHERE d.id IN {list(dossies)} DETACH DELETE d"
+    request = AnswerRequest(question=pedido.format(nomes), request_id="it",
+                            deadline=time.monotonic() + 8)  # fmt: skip
+    with (mutacao(neo4j_exclusivo, criar, apagar),
+          mutacao(neo4j_exclusivo, *DUAS_VIGENCIAS)):  # fmt: skip
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(request)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    assert r.abstained is (resposta is None), r.answer
+    if resposta is None:
+        assert r.answer.endswith("a pergunta cita mais de um dossiê: CT-951 e SINT-CT-951; "
+                                 "pergunte sobre um de cada vez.")  # fmt: skip
+        # As duas leituras que impediram a resposta ficam na auditoria.
+        assert {q.params["dossie"] for q in r.queries} == {"CT-951", "SINT-CT-951"}
+    else:
+        assert r.claims[-1].texto == f"Considerei o ano-calendário {resposta}"
+        assert "Art. novo" not in r.answer
 
 
 def _v15_desde_2026(*normas: tuple[str, str]) -> tuple[str, str]:

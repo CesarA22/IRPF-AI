@@ -1,7 +1,9 @@
 """O ano-calendário na resposta (#291): de onde ele vem, em que ordem, e a frase que o diz."""
 
 import ast
+import itertools
 import re
+import string
 import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -529,6 +531,8 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
         ("no ano fiscal de 2026", QUAL_E.format(2026)),
         ("para lucros do exercício de 2026", QUAL_E.format(2026)),
         ("para o lucro de 2026", QUAL_E.format(2026)),
+        ("para aplicações em 2026", QUAL_E.format(2026)),
+        ("para a receita em 2026", QUAL_E.format(2026)),
         ("para lucros apurados até 2025", QUAL_E.format(2025)),
         ("para quem vendeu a casa em março de 2026", QUAL_E.format(2026)),
         ("em 30/04/2026", QUAL_E.format(2026)),
@@ -562,6 +566,27 @@ async def test_o_ano_que_nao_se_le_vira_pergunta_e_nunca_a_base_de_outro_ano(
         assert f" Motivo: {diz}" in r.answer, r.answer
         assert (r.queries, r.claims) == ([], [])
         assert r.answer in no_link(pergunta, r)
+
+
+def test_gerativo_o_ano_escrito_nunca_termina_no_padrao() -> None:
+    """Qualquer que seja o jeito de o escrever: ou o ano é o da pergunta, ou a pessoa tem de dizer."""
+    antes = ["", "em ", "no ", "na DIRPF ", "no exercício ", "no ano-calendário ", "até ", "para ",
+             "do lucro de ", "na declaração entregue em ", "no ano "]  # fmt: skip
+    sinais = [*string.punctuation, *"\u2013\u2014\u2044\u2215“”‘’«»…•\u00a0\u200b\n\t", "", " "]  # noqa: RUF001
+    lidos = pedidos = 0
+    for ini, a, b in itertools.product(antes, sinais, sinais):
+        if a == "$":
+            continue  # "R$ 2026" é dinheiro
+        pergunta = f"{V15} {ini}{a}2026{b}?"
+        try:
+            pedido = ano._um_ano_so(pergunta, escolhe_a_norma=True)
+        except ano.AnoIndefinidoError:
+            pedidos += 1
+            continue
+        lidos += 1
+        assert pedido.anos == ((2025,) if pedido.exercicio else (2026,)), pergunta
+        assert pedido.exercicio is ini.startswith(("na DIRPF", "no exercício")), pergunta
+    assert min(lidos, pedidos) > 1000
 
 
 @pytest.mark.parametrize("como", ["no exercício fiscal de 2026", "na DIRPF do ano de 2026",
