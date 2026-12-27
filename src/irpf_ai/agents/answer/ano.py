@@ -74,10 +74,14 @@ _MENOS_ESTE = re.compile(
     r"\b(?:antes|depois|apos|ate|desde|exceto|salvo|fora|menos|(?:anterior|posterior)(?:es)?"
     r"|nao(?: (?:seja|sendo|for|era|e))?|sem ser|nao ser)(?: (?:[aoe]s?|ao|em|[dn][aeo]s?))* ?$"
 )
-_ANO = r"(?:anos?(?:[ -]?(?:calendarios?|bases?))?|exercicios?|declarac(?:ao|oes)|dirpf|irpf)"
-_RELATIVO = re.compile(
-    rf"\b(?:[nd]?(?:este|esse|aquele)s?|(?:proxim|ultim|outr|mesm)[ao]s?)(?: \w+)? {_ANO}\b"
-    rf"|\b{_ANO} (?:passad[ao]|retrasad[ao]|atual|corrente|que vem|seguinte|anterior|posterior)"
+_ANO = r"(?:anos?(?:[ -]?(?:calendarios?|bases?))?|exercicios?)"
+_ANO_OU_DECLARACAO = rf"(?:{_ANO}|declarac(?:ao|oes)|dirpf|irpf)"
+# "No ano passado", "a próxima declaração": o ano que alguém teria de calcular.
+ANO_RELATIVO = re.compile(
+    rf"\b(?:[nd]?(?:este|esse|aquele)s?|(?:outr|mesm)os?)(?: \w+)? {_ANO}\b"
+    rf"|\b(?:proxim|ultim)[ao]s?(?: \w+)? {_ANO_OU_DECLARACAO}\b"
+    rf"|\b{_ANO_OU_DECLARACAO} (?:passad[ao]|retrasad[ao]|atual|corrente|que vem|seguinte|anterior"
+    r"|posterior)"
 )
 # "Em 2026", sem "calendário" nem "exercício", numa pergunta que só fala da verificação e do que a
 # sustenta. Qualquer outra palavra pode ser do caso: "para quem vendeu a casa em 2026".
@@ -147,7 +151,7 @@ def ler(pergunta: str) -> AnoPedido:
     soltos = {int(m[0]) for m in re.finditer(_AAAA, texto) if m.start() not in lidos}
     ilegivel = _ILEGIVEL.search(texto) is not None
     duvida = duvida or ilegivel or _PARECE_ANO.search(texto) is not None
-    duvida = duvida or (not anos and _RELATIVO.search(texto) is not None)
+    duvida = duvida or (not anos and ANO_RELATIVO.search(texto) is not None)
     return AnoPedido(tuple(sorted(anos)), exercicio, tuple(sorted(soltos)), ilegivel, duvida)
 
 

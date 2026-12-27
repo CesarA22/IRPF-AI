@@ -50,6 +50,7 @@ class GrafoComAnos(GrafoFalso):
         "V15": ((2026, None), [(2026, None)]),
     }
 
+    regra = "A regra."
     anos: Mapping[str, int | None] = {
         "SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None, "CT-004": 2025,
         "CT-951": 2026, "SINT-CT-951": 2025,  # dois dossiês com o mesmo número
@@ -78,7 +79,7 @@ class GrafoComAnos(GrafoFalso):
              "status_relacao": "aprovado", "fonte_id": None}
             for v in vigencias if (v[0] or 0) <= ano_ and (v[1] is None or v[1] >= ano_)
         ]  # fmt: skip
-        return {"codigo": codigo, "nome": "Nome", "tipo": "completude", "regra": "A regra.",
+        return {"codigo": codigo, "nome": "Nome", "tipo": "completude", "regra": self.regra,
                 "status": "aprovado", "ano_inicio": desde, "ano_fim": ate,
                 "vigencias": [{"inicio": i, "fim": f} for i, f in vigencias],
                 "fundamentos": fundamentos}  # fmt: skip
@@ -413,6 +414,20 @@ async def test_o_aviso_do_ano_abre_a_resposta_sem_o_resumo_do_modelo(settings: S
     assert resumida.claims[-1].texto == DO_CT001
 
 
+async def test_o_ano_dos_lucros_nao_vira_o_da_entrega_da_declaracao(settings: Settings) -> None:
+    """Coruja no #308: com o juiz favorável, "a DIRPF entregue em 2025" saía no resumo."""
+    grafo = GrafoComAnos()
+    grafo.regra = "Lucros acima do limite exigem ata que aprove lucros apurados até 2025."
+    certa = "A V04 trata de lucros apurados até {F1.v1}."
+    gateway = _explica(
+        "A V04 trata da DIRPF entregue em {F1.v1}.", certa, "A V04 vale até {F1.v1}."
+    )
+
+    r = await perguntar(settings, f"{V04}?", grafo=grafo, gateway=gateway)
+
+    assert [c.texto for c in r.claims if c.origem == "llm"] == [certa.replace("{F1.v1}", "2025")]
+
+
 @pytest.mark.parametrize("pergunta", [f"{V04}?", "O que falta no CT-001?"])
 async def test_o_modelo_nao_le_nem_escreve_o_ano(settings: Settings, pergunta: str) -> None:
     """O ano da resposta é dito só pelo código."""
@@ -603,33 +618,32 @@ async def test_a_abstencao_da_verificacao_tambem_diz_o_ano(settings: Settings) -
 @pytest.mark.parametrize(
     ("frase", "passa"),
     [
-        ("A base é a do ano-calendário {F1.v1}.", True),
+        ("A base vale no ano-calendário {F1.v1}.", True),
         ("A base vale em {F1.v1}.", True),
-        ("A base é a do exercício {F1.v2}.", True),
-        ("A base é a do exercício de {F1.v2}.", True),
-        ("A base é a do ano-calendário {F1.v1} (exercício {F1.v2}).", True),
+        ("A base vale no exercício {F1.v2}.", True),
+        ("A base vale no exercício de {F1.v2}.", True),
         # Um no lugar do outro.
-        ("A base é a do exercício {F1.v1}.", False),
-        ("A base é a do exercício de {F1.v1}.", False),
-        ("A base é a dos exercícios de {F1.v1}.", False),
-        ("A base é a do exercício\u00a0{F1.v1}.", False),
-        ("A base é a do ano-calendário {F1.v2}.", False),
+        ("A base vale no exercício {F1.v1}.", False),
+        ("A base vale no exercício de {F1.v1}.", False),
+        ("A base vale nos exercícios de {F1.v1}.", False),
+        ("A base vale no exercício\u00a0{F1.v1}.", False),
+        ("A base vale no ano-calendário {F1.v2}.", False),
         ("A base vale em {F1.v2}.", False),
         # Um no lugar do outro, de longe.
-        ("O exercício é o ano {F1.v1}.", False),
         ("No exercício, a base vale em {F1.v1}.", False),
         ("Nos exercícios, a base vale em {F1.v1}.", False),
-        ("O exercício {F1.v2} é o ano {F1.v1}.", True),
-        ("O exercício do ano-calendário {F1.v1} é o exercício {F1.v2}.", False),
+        ("A base vale em {F1.v1}, o ano do exercício.", False),
         # O ano escrito pelo modelo, e não pelo marcador.
-        ("A base é a do ano-calendário 2025.", False),
-        ("A base é a do ano-calendário 2024.", False),
-        ("A base é a do exercício 2026.", False),
+        ("A base vale no ano-calendário 2025.", False),
+        ("A base vale no ano-calendário 2024.", False),
+        ("A base vale no exercício 2026.", False),
+        # O par é da frase do código: a do modelo não tem de onde tirar o segundo.
+        ("A base vale no ano-calendário {F1.v1} (exercício {F1.v2}).", False),
     ],
 )
 def test_na_prosa_exercicio_e_ano_calendario_nao_se_trocam(frase: str, passa: bool) -> None:
-    fato = ClaimOut(texto=ano.AnoUsado(2025).frase(exercicio=True), citacoes=["Consulta:1"],
-                    natureza="fato_grafo", origem="codigo")  # fmt: skip
+    fato = ClaimOut(texto="A base vale no ano-calendário 2025; a base vale no exercício 2026.",
+                    citacoes=["Consulta:1"], natureza="fato_grafo", origem="codigo")  # fmt: skip
 
     conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
 
@@ -648,7 +662,8 @@ def test_na_prosa_o_exercicio_do_fato_nao_vira_ano_solto(dito: str) -> None:
 
 
 def test_na_prosa_o_ano_do_dossie_nao_vira_exercicio() -> None:
-    fato = ClaimOut(texto=DO_CT001, citacoes=["Consulta:1"], natureza="fato_grafo", origem="codigo")
+    fato = ClaimOut(texto="O dossiê é do ano-calendário 2026.", citacoes=["Consulta:1"],
+                    natureza="fato_grafo", origem="codigo")  # fmt: skip
     for frase, passa in (("O dossiê é do ano-calendário {F1.v1}.", True),
                          ("O dossiê é do exercício {F1.v1}.", False)):  # fmt: skip
         conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
