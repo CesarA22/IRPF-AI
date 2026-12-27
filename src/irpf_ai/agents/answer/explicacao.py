@@ -1221,7 +1221,8 @@ _SE_PULA = _PREPOSICAO | ROTULOS_DE_ANO | {
     "anos", "calendarios", "exercicios", "financeiro", "financeiros",
 }  # fmt: skip
 _COORDENA = frozenset({"e", "ou", "nem", "mas", "mais", "menos", "como", "quanto", "tanto", "tambem",
-                       "ainda", "alem", "inclusive", "seja", "quer", "ora", "junto"})  # fmt: skip
+                       "ainda", "alem", "inclusive", "incluindo", "seja", "quer", "ora", "junto",
+                       "versus", "x", "etc"})  # fmt: skip
 # O que, no fato, abre outra oração ou não é nome. Vem com `_SEM_GRANDEZA`, e as duas são classes
 # fechadas: conjunções, advérbios, pronomes e verbos auxiliares.
 _NAO_E_NOME = re.compile(
