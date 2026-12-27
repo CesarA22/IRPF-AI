@@ -159,8 +159,7 @@ async def rodar(
     pedido = ler(request.question, soltos=ferramenta.ano == "filtro")
     if len(pedido.anos) > 1:
         raise AnoIndefinidoError(_mais_de_um("ano-calendário", [str(a) for a in pedido.anos]))
-    if len(dossies := sorted({_sem_prefixo(d) for d in dossies_citados(request.question)})) > 1:
-        raise AnoIndefinidoError(_mais_de_um("dossiê", dossies))  # cada um pode ser de um ano
+    await _um_dossie_so(consultas, request.question)
     aviso: Fato | None = None
     if ferramenta.ano == "filtro":
         usado, leitura = await _escolher(consultas, request, pedido, padrao)
@@ -184,6 +183,29 @@ async def rodar(
     return resultado.model_copy(update={"fatos": fatos}), fato.texto
 
 
+async def _ler_dossie(consultas: Consultas, codigo: str) -> _Leitura:
+    linhas, ms = await consultas.ler(CYPHER_ANO_DO_DOSSIE, {"dossie": codigo})
+    lido = [DossieLido(id=str(x["dossie"]), ano=ano_lido(x["ano_calendario"])) for x in linhas]
+    return _Leitura(codigo, lido[0] if lido else None, ms)
+
+
+async def _um_dossie_so(consultas: Consultas, pergunta: str) -> None:
+    """Cada dossiê pode ser de um ano. "CT-001" e "SINT-CT-001" são o mesmo se o primeiro nome só
+    achar o segundo, e quem diz isso é o grafo."""
+    ditos = list(dict.fromkeys(dossies_citados(pergunta)))
+    quais = {_sem_prefixo(d) for d in ditos}
+    if len(quais) == 1 and len(ditos) > 1:
+        leituras = [await _ler_dossie(consultas, d) for d in ditos]
+        if not any(x.dossie for x in leituras):
+            return  # nenhum existe, e a ferramenta diz isso
+        quais = {x.dossie.id if x.dossie else x.codigo for x in leituras}
+        if len(quais) > 1:
+            for x in leituras:
+                x.registrar(consultas)  # o que impediu a resposta fica na auditoria
+    if len(quais) > 1:
+        raise AnoIndefinidoError(_mais_de_um("dossiê", sorted(quais)))
+
+
 async def _escolher(
     consultas: Consultas, request: AnswerRequest, pedido: AnoPedido, padrao: int | None
 ) -> tuple[AnoUsado, _Leitura | None]:
@@ -192,9 +214,7 @@ async def _escolher(
         return AnoUsado(pedido.anos[0]), None
     leitura: _Leitura | None = None
     if codigo := citado or _da_conversa(request.history):
-        linhas, ms = await consultas.ler(CYPHER_ANO_DO_DOSSIE, {"dossie": codigo})
-        lido = [DossieLido(id=str(x["dossie"]), ano=ano_lido(x["ano_calendario"])) for x in linhas]
-        leitura = _Leitura(codigo, lido[0] if lido else None, ms)
+        leitura = await _ler_dossie(consultas, codigo)
         try:
             if leitura.dossie is not None:
                 return _do_dossie(leitura.dossie, pedido), leitura

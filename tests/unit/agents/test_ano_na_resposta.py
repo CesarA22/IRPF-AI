@@ -48,6 +48,7 @@ class GrafoComAnos(GrafoFalso):
 
     anos: Mapping[str, int | None] = {
         "SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None, "CT-004": 2025,
+        "CT-951": 2026, "SINT-CT-951": 2025,  # dois dossiês com o mesmo número
     }  # fmt: skip
 
     async def read(
@@ -204,6 +205,7 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
         ("O que falta no CT-001 na declaração de 2027?",
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
         ("O que falta no CT-001?", DO_CT001),
+        ("O que falta no CT-001, o SINT-CT-001?", DO_CT001),  # os dois nomes são do mesmo
         # A data do caso não é o ano da resposta.
         ("O que falta no CT-001, que vendeu a casa em 2025?", DO_CT001),
         ("O que falta no CT-004?", "Considerei o ano-calendário 2025, o do dossiê CT-004."),
@@ -454,6 +456,15 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
         (f"{V04} para o CT-999?", "nao_sustentada", "o dossiê CT-999 não está no Grafo 2"),
         (f"{V04} para o CT-002 e o CT-001?", "nao_sustentada",
          "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
+        *((p, "nao_sustentada", "a pergunta cita mais de um dossiê (CT-951 e SINT-CT-951); pergunte "
+           "sobre um de cada vez")
+          for p in (f"{V04} para o CT-951 e o SINT-CT-951?", f"{V04} para o SINT-CT-951 e o CT-951?",
+                    "O que falta no CT-951 e no SINT-CT-951?",
+                    "O que falta no SINT-CT-951 e no CT-951?")),
+        ("O que falta no CT-002 e no SINT-CT-002?", "nao_sustentada",  # o segundo não existe
+         "a pergunta cita mais de um dossiê (CT-002 e SINT-CT-002); pergunte sobre um de cada vez"),
+        ("O que falta no CT-999 e no SINT-CT-999?", "consulta_vazia",
+         "o dossiê CT-999 não está no Grafo 2"),
         ("O que falta no CT-001 e no CT-002?", "nao_sustentada",
          "a pergunta cita mais de um dossiê (CT-001 e CT-002); pergunte sobre um de cada vez"),
     ],
