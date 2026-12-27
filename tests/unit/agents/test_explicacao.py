@@ -1130,7 +1130,12 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("Lucros pagos acima de {F1.v2} no mês exigem retenção de {F1.v3} ou ata que aprove lucros"
          " apurados até {F1.v4}.", True),
         ("Para lucros apurados até {F1.v4}, a V14 exige a ata.", True),
-        ("A V14 confere a ata dos lucros apurados até o ano-calendário de {F1.v4}.", True),
+        ("Se os lucros foram apurados até {F1.v4}, a V14 exige a ata.", True),
+        # O modelo escreveu estas em development. Antes do ano, as palavras são livres.
+        ("A V14 confere se os lucros pagos pela mesma empresa à mesma pessoa física acima de {F1.v2} no"
+         " mês tiveram retenção de {F1.v3} ou ata que aprove lucros apurados até {F1.v4}.", True),
+        ("A regra V14 indica retenção de {F1.v3} sobre lucros pagos pela mesma empresa acima de"
+         " {F1.v2} no mês, salvo se houver ata que aprove lucros apurados até {F1.v4}.", True),
         # O ano dos lucros não é o da entrega da declaração (Coruja no #308).
         ("A V14 trata da DIRPF entregue em {F1.v4}.", False),
         ("A DIRPF é entregue em {F1.v4}, e a V14 trata de lucros.", False),
@@ -1138,6 +1143,8 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de lucros apurados até {F1.v4}, quando a DIRPF é entregue.", False),
         ("A V14 trata de lucros apurados até {F1.v4}, ano da entrega da DIRPF.", False),
         ("A V14 trata de lucros apurados até {F1.v4}; a DIRPF é do mesmo ano.", False),
+        ("O ano da entrega da DIRPF é o dos lucros apurados até {F1.v4}.", False),
+        ("No calendário da DIRPF, estão os lucros apurados até {F1.v4}.", False),
         # Nem o da vigência da regra, que começa justamente no seguinte.
         ("A V14 vale até {F1.v4}.", False),
         ("A V14 vale a partir de {F1.v4}.", False),
@@ -1147,6 +1154,9 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 confere a retenção até {F1.v4}.", False),
         ("A V14 exige a ata em {F1.v4}.", False),
         ("A V14 trata de lucros não apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros nem apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, o da retenção.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, que é o da ata.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
         ("A V14 trata de lucros apurados em {F1.v4}.", False),
         ("A V14 trata de lucros apurados desde {F1.v4}.", False),
@@ -1157,6 +1167,13 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
 def test_o_ano_so_sai_com_as_palavras_que_ele_tem_no_fato(texto: str, passa: bool) -> None:
     c = _conferida(texto, [V14])
     assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
+    fatos = [_fato("Lucros acima de R$ 600 mil no ano, apurados até 2025.", "Consulta:1")]
+    for texto, passa in (("Lucros acima de {F1.v1} no ano, apurados até {F1.v2}.", True),
+                         ("Lucros acima de {F1.v1} por ano, apurados até {F1.v2}.", False)):  # fmt: skip
+        assert (_conferida(texto, fatos).problemas == ()) is passa, texto
 
 
 def test_o_mesmo_ano_em_dois_lugares_do_fato_vale_com_as_palavras_de_cada_um() -> None:

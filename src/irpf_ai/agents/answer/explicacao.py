@@ -29,9 +29,10 @@ o número que sai na tela é sempre o do fato. Verificação:
      "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza. O exercício é
      o ano seguinte ao ano-calendário: o ano dito de um jeito no fato não sai do outro na frase;
    - o ano sai com as palavras que ele tem no fato: "lucros apurados até {F1.v4}", e não "a DIRPF
-     entregue em {F1.v4}", "a regra vale até {F1.v4}" nem "lucros apurados em {F1.v4}". A frase com
-     ano só tem palavras dos fatos apontados e de uma lista fechada, e o ano relativo ("no ano
-     seguinte"), que seria uma conta do modelo, só sai se o fato o disser;
+     entregue em {F1.v4}", "a regra vale até {F1.v4}" nem "lucros apurados em {F1.v4}". Depois
+     dele, só palavras dos fatos apontados e de uma lista fechada ("..., quando a DIRPF é entregue"
+     reprova). O ano relativo ("no ano seguinte"), que seria uma conta do modelo, só sai se o fato
+     o disser;
    - a norma citada é um valor só, com a espécie do ato, o número, o ano e o artigo ("Lei nº
      9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: a frase
      que a cita só tem palavras dos fatos apontados e de uma lista fechada. "No Decreto nº {F2.v1}"
@@ -427,11 +428,12 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
     apontados = " ".join(fatos[n - 1].texto for n in citados)
-    if any(t.no_tempo for _, _, t in do_texto):
-        if _EXERCICIO_SEM_ANO.search(texto):
-            problemas.append("exercício sem o ano dele, numa frase com ano")
-        if not _so_palavras_dos_fatos(texto, apontados):
-            problemas.append("frase com ano: use só as palavras dos fatos")
+    if depois := [texto[fim:] for _, fim, t in do_texto if t.no_tempo]:
+        if _anos_sem_numero(texto) - _anos_sem_numero(apontados):
+            problemas.append("ano ou exercício sem o número dele, numa frase com ano")
+        # "Até 2025, o da retenção": o ano retomado sem nome é o de outra coisa.
+        if _SEM_NOME.search(_limpo(depois[0])) or not _so_palavras_dos_fatos(depois[0], apontados):
+            problemas.append("depois do ano, use só as palavras dos fatos")
     if any(
         m.group(0) not in sem_acento(apontados) for m in ANO_RELATIVO.finditer(sem_acento(texto))
     ):
@@ -810,11 +812,10 @@ def _alinea_solta(texto: str, fatos: str) -> bool:
 
 
 def _so_palavras_dos_fatos(texto: str, fatos: str) -> bool:
-    """A frase com norma ou com ano é lida por lista POSITIVA: as palavras dos fatos apontados e as
-    de `_DA_NORMA`."""
+    """A frase com norma e o que vem depois de um ano são lidos por lista POSITIVA: as palavras dos
+    fatos apontados e as de `_DA_NORMA`."""
     do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
-    lidas = _escritas(_ROTULO_DO_ANO.sub(" ", texto), _FORMULA)
-    return all(p in _DA_NORMA or _normal(p) in do_fato for p in lidas)
+    return all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(texto, _FORMULA))
 
 
 def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str) -> bool:
@@ -1181,13 +1182,8 @@ _PISTA = re.compile(
 # de longe ("o exercício é o ano 2025").
 _ATE_O_ANO = rf"(?:{_ESPACO}financeiros?)?(?:{_ESPACO}d[eo])?{_ESPACO}"
 _NO_EXERCICIO = re.compile(rf"\bexerc[íi]cios?{_ATE_O_ANO}\Z", re.IGNORECASE)
-_EXERCICIO_SEM_ANO = re.compile(
-    rf"\bexerc[íi]cios?\b(?!{_ATE_O_ANO}{_ANO.pattern}\b)", re.IGNORECASE
-)
-# "Até o ano-calendário de 2025": o que diz o ano, e já é conferido (`_ligacao`, `_NO_EXERCICIO`).
-_ROTULO_DO_ANO = re.compile(
-    rf"\b(?:(?:at[ée]|desde|entre|a{_ESPACO}partir{_ESPACO}d[eo]){_ESPACO}(?:[ao]s?{_ESPACO})?)?"
-    rf"(?:anos?(?:-calend[áa]rios?)?|exerc[íi]cios?)(?={_ATE_O_ANO}{_ANO.pattern}\b)",
+_ANO_SEM_NUMERO = re.compile(
+    rf"\b(?:\w+{_ESPACO})?(?:anos?(?!-)|calend[áa]rios?|exerc[íi]cios?)\b(?!{_ATE_O_ANO}{_ANO.pattern}\b)",
     re.IGNORECASE,
 )
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
@@ -1204,12 +1200,22 @@ def _pista_temporal(antes: str) -> bool:
     return _PISTA.search(unicodedata.normalize("NFC", antes)) is not None
 
 
+def _anos_sem_numero(texto: str) -> set[str]:
+    """Com a palavra de antes: "no ano" de "acima de R$ 600 mil no ano" é do fato."""
+    return {m.group(0).lower() for m in _ANO_SEM_NUMERO.finditer(texto)}
+
+
 # O que liga o ano à frase: a direção e as duas últimas palavras de conteúdo antes dele. "Lucros
 # apurados até 2025" não é "a DIRPF entregue em 2025" (Coruja no #308), "a V14 vale até 2025" nem
 # "lucros apurados em 2025". Uma lista do que o ano não pode ser não dá conta.
 _SO_PALAVRAS = re.compile(rf"(?:\w+(?:-\w+)*{_ESPACO})*\Z")
 _DIRECAO = {"ate": "ate", "desde": "desde", "partir": "desde", "entre": "entre"}
-_DO_ANO = ROTULOS_DE_ANO | {"anos", "calendarios", "exercicios", "financeiro", "financeiros"}
+# O que se pula para achá-las. "Nem", "só" e "menos" mudam o que se diz, e contam.
+_ENTRE_ELAS = ROTULOS_DE_ANO | {
+    "anos", "calendarios", "exercicios", "financeiro", "financeiros",
+    "a", "o", "as", "os", "e", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "ao",
+    "aos", "que", "sao", "foi", "foram", "sendo",
+}  # fmt: skip
 
 
 def _ligacao(antes: str) -> tuple[str, ...]:
@@ -1218,10 +1224,12 @@ def _ligacao(antes: str) -> tuple[str, ...]:
     for palavra in reversed(re.findall(r"\w+", sem_acento(trecho.group(0) if trecho else ""))):
         if palavra in _DIRECAO:
             direcao = direcao or _DIRECAO[palavra]
-        elif _de_conteudo(palavra) and palavra not in _DO_ANO:
-            palavras.append(_singular(palavra))
-        if len(palavras) == 2 or not palavra.isalpha():
+        elif not palavra.isalpha():  # um código ou um número: dali para trás é outra coisa
             break
+        elif palavra not in _ENTRE_ELAS:
+            palavras.append(_singular(palavra))
+            if len(palavras) == 2:
+                break
     return (direcao, *palavras)
 
 
