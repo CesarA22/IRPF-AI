@@ -117,6 +117,7 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Qual a diferença entre ano-calendário e exercício?", ()),
         ("Qual é o ano-calendário do CT-001, do dossiê, da declaração ou da DIRPF?", ()),
         ("Qual é o ano-calendário das declarações do contribuinte?", ()),
+        ("Qual é o ano-calendário da DIRPF, ou o ano-base do contribuinte?", ()),
         ("Tenho renda do exercício da atividade rural, ou do exercício da opção de compra", ()),
         ("Falta a declaração da doação, ou a declaração em que informei a casa?", ()),
         ("Falta algo para os 25% em 12 parcelas?", ()),
