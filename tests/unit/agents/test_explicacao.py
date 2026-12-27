@@ -964,7 +964,10 @@ def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
     base = [
         _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1"),
         _fato("“Conta” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-005.", "Consulta:1"),
-        _fato("V14: lucros acima de R$ 50 mil no mês, apurados até 2025.", "Consulta:2"),
+        _fato(
+            "V14: lucros acima de R$ 50 mil no mês exigem ata que aprove lucros apurados até 2025.",
+            "Consulta:2",
+        ),
         _fato("1º: SINT-CT-006, score ponderado 5,0000.", "Consulta:3"),
     ]
     fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
@@ -1143,6 +1146,7 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("Para lucros apurados até {F1.v4}, a V14 exige a ata.", True),
         ("Se os lucros foram apurados até {F1.v4}, a V14 exige a ata.", True),
         ("A V14 trata do lucro apurado até {F1.v4}.", True),
+        ("A V14 considera os lucros apurados até {F1.v4}.", True),
         ("A V14 trata de lucros apurados até o ano-calendário de {F1.v4}.", True),
         # O modelo escreveu estas em development. Antes do ano, as palavras são livres.
         ("A V14 confere se os lucros pagos pela mesma empresa à mesma pessoa física acima de {F1.v2} no"
@@ -1173,6 +1177,29 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de lucros apurados até {F1.v4}, com a entrega da DIRPF.", False),
         ("A V14 trata de lucros apurados até {F1.v4}, com a DIRPF, e apurados até {F1.v4}.", False),
         ("A V14 trata de lucros apurados até {F1.v4} pessoas físicas.", False),
+        # O corte esconde do que é o ano, e a frase sai mesmo quando ele é o certo (Coruja no #308).
+        ("A V14 trata dos impostos apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos, apurados até {F1.v4}.", False),
+        ("A V14 trata dos prejuízos, apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos; apurados até {F1.v4}, exigem ata.", False),
+        ("A V14 trata dos impostos \u2014 apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos (apurados até {F1.v4}).", False),
+        ("Apurados até {F1.v4}, os lucros exigem ata.", False),
+        ("A V14 trata dos lucros, apurados até {F1.v4}.", False),
+        ("A V14 trata dos lucros que foram apurados até {F1.v4}.", False),
+        ("A V14 trata dos lucros e apurados até {F1.v4}.", False),
+        # Em "impostos e lucros apurados", o ano é dos dois.
+        ("A V14 trata de impostos e lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos ou de lucros apurados até {F1.v4}.", False),
+        ("A V14 trata da retenção e os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos, bem como lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos, lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos/lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos (lucros apurados até {F1.v4}).", False),
+        ("A V14 trata de impostos mais os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos além de lucros apurados até {F1.v4}.", False),
+        # Dizer que eles SÃO apurados até o ano é outra regra.
+        ("Na V14, os lucros são apurados até {F1.v4}.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
         ("A V14 trata de lucros apurados em {F1.v4}.", False),
         ("A V14 trata de lucros apurados desde {F1.v4}.", False),
@@ -1187,40 +1214,75 @@ def test_o_ano_so_sai_com_as_palavras_que_ele_tem_no_fato(texto: str, passa: boo
 
 
 def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
-    fatos = [_fato("Lucros acima de R$ 600 mil no ano, apurados até 2025.", "Consulta:1")]
-    for texto, passa in (("Lucros acima de {F1.v1} no ano, apurados até {F1.v2}.", True),
-                         ("No ano, lucros acima de {F1.v1}, apurados até {F1.v2}.", True),
-                         ("Lucros acima de {F1.v1} por ano, apurados até {F1.v2}.", False)):  # fmt: skip
+    fatos = [_fato("No ano, acima de R$ 600 mil, há lucros apurados até 2025.", "Consulta:1")]
+    for texto, passa in (("Acima de {F1.v1} no ano, há lucros apurados até {F1.v2}.", True),
+                         ("Há lucros apurados até {F1.v2} no ano.", True),
+                         ("Acima de {F1.v1} por ano, há lucros apurados até {F1.v2}.", False)):  # fmt: skip
         assert (_conferida(texto, fatos).problemas == ()) is passa, texto
 
 
 @pytest.mark.parametrize(
-    ("antes", "ligacao"),
+    ("fato", "frases"),
     [
-        ("ata que aprove lucros apurados até ", ("ate", "apurado", "lucro")),
-        ("Se o lucro foi apurado até o ano-calendário de ", ("ate", "apurado", "lucro")),
-        ("A regra vale a partir de ", ("desde", "vale", "regra")),
-        ("A regra vale desde ", ("desde", "vale", "regra")),
-        ("lucros a partir dos apurados até ", ("ate desde", "apurado", "lucro")),
-        # Só palavras e espaços ligam. O resto, e um código, começa outra coisa.
-        ("Lucros apurados, até ", ("ate",)),
-        ("Lucros apurados\naté ", ("ate",)),
-        ("Lucros apurados - até ", ("ate",)),
-        ("Lucros apurados -até ", ("ate",)),
-        ("Lucros apurados- até ", ("ate",)),
-        ("A V14 vale até ", ("ate", "vale")),
-        ("", ("",)),
+        # O nome é o que concorda com a palavra ligada ao ano, e não o que está entre eles.
+        ("Se houve pagamento de lucros apurados até {}.",
+         {"Há pagamento de lucros apurados até {}.": True,
+          "É exigida a ata de aprovação de lucros apurados até {}.": True,
+          "Há pagamento de impostos apurados até {}.": False}),
+        ("Pede os lucros do mês apurados até {}.", {"Há lucros do mês apurados até {}.": True,
+                                                    "Há lucros apurados até {}.": False,
+                                                    "Há impostos do mês apurados até {}.": False}),
+        ("Pede os lucros à vista apurados até {}.",
+         {"Há lucros à vista apurados até {}.": True, "Há impostos à vista apurados até {}.": False}),
+        ("Pede os lucros acumulados apurados até {}.",
+         {"Há lucros acumulados apurados até {}.": True,
+          "Há impostos acumulados apurados até {}.": False}),
+        ("Pede uma ata aprovada em {}.", {"Há ata aprovada em {}.": True,
+                                          "Há declaração aprovada em {}.": False}),
+        # Entre um nome e o complemento dele, é o primeiro.
+        ("Pede a posição de custódia em {}.", {"Há uma posição de custódia em {}.": True,
+                                               "Há a custódia em {}.": False,
+                                               "Há um imposto de custódia em {}.": False}),
+        ("Há lucros pagos a partir de {}.", {"Pede os lucros pagos desde {}.": True,
+                                             "Pede os lucros pagos até {}.": False,
+                                             "Pede os lucros pagos em {}.": False}),
+        # O fato que não diz, na mesma oração, do que é o ano não o empresta a frase nenhuma.
+        ("Os lucros, apurados até {}.", {"Os lucros apurados até {}.": False,
+                                         "Os impostos, apurados até {}.": False}),
+        ("Os lucros que foram apurados até {}.", {"Os lucros apurados até {}.": False,
+                                                  "Os impostos que foram apurados até {}.": False}),
+        ("Os lucros já apurados até {}.", {"Os impostos já apurados até {}.": False}),
+        ("Os lucros não apurados até {}.", {"Os impostos não apurados até {}.": False}),
+        ("Os lucros devidamente apurados até {}.",
+         {"Os impostos devidamente apurados até {}.": False}),
+        ("Os lucros apurados pela empresa até {}.",
+         {"Os impostos apurados pela empresa até {}.": False}),
+        ("Os lucros acima de 50 mil até {}.", {"Os impostos acima de 50 mil até {}.": False}),
+        ("Os lucros depois apurados até {}.", {"Os impostos depois apurados até {}.": False}),
+        # A não ser que a frase repita o fato, palavra por palavra, do começo ao ano.
+        ("Os lucros, já apurados até {}.", {"Os lucros, já apurados até {}.": True,
+                                            "Os lucros, apurados até {}.": False,
+                                            "Há os lucros, já apurados até {}.": False}),
+        ("A V14 vale até {}.", {"A V14 vale até {}.": True, "A V15 vale até {}.": False}),
+        ("Até {}.", {"Até {}.": False}),
+        # Só palavra e espaço ligam: a quebra de linha e o hífen solto começam outra coisa.
+        ("Há lucros apurados até {}.", {"Pede os lucros apurados\u00a0até {}.": True,
+                                        "Pede os lucros apurados - até {}.": False,
+                                        "Pede os lucros apurados -até {}.": False,
+                                        "Pede os lucros apurados- até {}.": False,
+                                        "Pede os lucros apurados, até {}.": False}),
     ],
-)
-def test_o_que_liga_o_ano_a_frase(antes: str, ligacao: tuple[str, ...]) -> None:
-    from irpf_ai.agents.answer.explicacao import _ligacao
-
-    assert _ligacao(antes) == ligacao
-    assert _ligacao(unicodedata.normalize("NFD", antes)) == ligacao
+)  # fmt: skip
+def test_o_que_liga_o_ano_ao_que_ele_qualifica(fato: str, frases: dict[str, bool]) -> None:
+    for forma in ("NFC", "NFD"):
+        dito = [_fato(unicodedata.normalize(forma, fato.format(2025)), "Consulta:1")]
+        for frase, passa in frases.items():
+            c = _conferida(unicodedata.normalize(forma, frase.format("{F1.v1}")), dito)
+            assert (c.problemas == ()) is passa, (forma, c.texto, c.problemas)
 
 
 def test_o_mesmo_ano_em_dois_lugares_do_fato_vale_com_as_palavras_de_cada_um() -> None:
-    fatos = [_fato("Lucros apurados até 2025 e pagos em 2025.", "Consulta:1")]
+    fatos = [_fato("Há lucros apurados até 2025; há lucros pagos em 2025.", "Consulta:1")]
     for texto, passa in (("Lucros apurados até {F1.v1}.", True), ("Lucros pagos em {F1.v2}.", True),
                          ("Lucros pagos em {F1.v1}.", True), ("Lucros pagos até {F1.v1}.", False),
                          ("Lucros apurados em {F1.v2}.", False)):  # fmt: skip

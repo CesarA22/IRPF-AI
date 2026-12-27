@@ -258,7 +258,7 @@ class Token:
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
     no_exercicio: bool = False  # logo depois de "exercício" ("exercício 2026", "exercício de 2026")
-    ligacao: tuple[str, ...] = ()  # do ano: as direções e as palavras de antes ("ate", "apurado")
+    antes_do_ano: str = ""  # do ano: o texto até ele, que diz do que ele é
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
     no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
@@ -288,7 +288,7 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
             depois=sem_acento(depois.group(1)) if depois else "",
             no_tempo=ano and _pista_temporal(texto[: m.start()]),
             no_exercicio=_NO_EXERCICIO.search(texto[: m.start()]) is not None,
-            ligacao=_ligacao(texto[: m.start()]) if ano else (),
+            antes_do_ano=texto[: m.start()] if ano else "",
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
             no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
@@ -1205,39 +1205,88 @@ def _anos_sem_numero(texto: str) -> set[str]:
     return {m.group(0).lower() for m in _ANO_SEM_NUMERO.finditer(texto)}
 
 
-# O que liga o ano à frase: a direção e as duas últimas palavras de conteúdo antes dele. "Lucros
-# apurados até 2025" não é "a DIRPF entregue em 2025" (Coruja no #308), "a V14 vale até 2025" nem
-# "lucros apurados em 2025". Uma lista do que o ano não pode ser não dá conta.
-_FIM_DAS_PALAVRAS = re.compile(rf"(?!{_ESPACO})[^\w-]|(?<!\w)-|-(?!\w)")
+# O ano é do que vem logo antes dele, na mesma oração. "Lucros apurados até 2025" não é "a DIRPF
+# entregue em 2025", "lucros apurados em 2025" nem "impostos, apurados até 2025" (Coruja no #308): a
+# frase repete a direção e as palavras do fato, até o nome de que o ano fala.
+_FORA_DA_ORACAO = re.compile(rf"(?!{_ESPACO})[^\w-]|(?<!\w)-|-(?!\w)")
 _DIRECAO = {"ate": "ate", "desde": "desde", "partir": "desde", "entre": "entre"}
-# O que se pula para achá-las. "Nem", "só" e "menos" mudam o que se diz, e contam.
-_ENTRE_ELAS = ROTULOS_DE_ANO | {
+_DIRECOES = frozenset(_DIRECAO.values())
+_PREPOSICAO = frozenset({"de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos",
+                         "à", "às"})  # fmt: skip
+_SE_PULA = _PREPOSICAO | ROTULOS_DE_ANO | {
+    "a", "as", "o", "os", "um", "uma", "uns", "umas", "foi", "foram",
     "anos", "calendarios", "exercicios", "financeiro", "financeiros",
-    "a", "o", "as", "os", "e", "em", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "ao",
-    "aos", "que", "sao", "foi", "foram", "sendo",
 }  # fmt: skip
+# Logo antes do nome, o ano é também do que vem antes: "impostos e lucros apurados até 2025".
+_COORDENA = frozenset({"e", "ou", "nem", "mas", "mais", "menos", "como", "quanto", "tanto", "tambem",
+                       "ainda", "alem", "inclusive", "seja", "quer", "ora", "junto"})  # fmt: skip
+# O que, no fato, abre outra oração ou não é nome. Vem com `_SEM_GRANDEZA`, e as duas são classes
+# fechadas: conjunções, advérbios, pronomes e verbos auxiliares.
+_NAO_E_NOME = re.compile(
+    r"mas|porem|quando|porque|pois|como|onde|enquanto|embora|caso|conforme|segundo|cuj[ao]s?"
+    r"|nao|nunca|jamais|ja|ainda|somente|tambem|sempre|depois|antes|apos|hoje|entao|assim|\w+mente"
+    r"|sem|sob|contra|durante|mediante|perante|exceto|salvo|inclusive|quanto|tanto|tao"
+    r"|el[ae]s?|isto|isso|aquilo|(?:est|ess|aquel)[ae]s?|(?:mesm|outr)[ao]s?|qua(?:l|is|isquer|lquer)"
+    r"|ser|sera|serao|seja|sejam|sido|estao|estavam?|ter|houve|houver|haver|havia"
+    r"|(?:fica|pode|deve)m?|ficou|ficaram|(?:pod|dev)eriam?"
+)
+_FLEXAO = re.compile(r"[ao]s?$")
 
 
-def _ligacao(antes: str) -> tuple[str, ...]:
-    trecho = _FIM_DAS_PALAVRAS.split(unicodedata.normalize("NFC", antes))[-1]
-    direcoes, palavras = list[str](), list[str]()
-    for palavra in reversed(re.findall(r"\w+", sem_acento(trecho))):
-        if palavra in _DIRECAO:
-            direcoes.append(_DIRECAO[palavra])
-        elif not palavra.isalpha():  # um código ou um número: dali para trás é outra coisa
-            break
-        elif palavra not in _ENTRE_ELAS:
-            palavras.append(_singular(palavra))
-            if len(palavras) == 2:
-                break
-    return (" ".join(direcoes), *palavras)
+def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
+    """Da mais próxima do ano para a mais distante, cada uma com a palavra que vem antes dela."""
+    ditas = re.findall(r"\w+", _FORA_DA_ORACAO.split(antes)[-1])
+    pares = zip(map(sem_acento, ditas), ["", *ditas], strict=False)
+    return [
+        (_DIRECAO.get(p, p), anterior) for p, anterior in reversed([*pares]) if p not in _SE_PULA
+    ]
 
 
-def _mesma_ligacao(na_frase: tuple[str, ...], no_fato: tuple[str, ...]) -> bool:
-    """A mesma direção e as mesmas palavras, da mais próxima do ano para a outra. Um dos dois lados
-    pode só ter uma ("lucros no mês, apurados até 2025"), nunca nenhuma."""
-    n = min(len(na_frase), len(no_fato))
-    return n > 1 and na_frase[:n] == no_fato[:n]
+def _concordam(uma: str, outra: str) -> bool:
+    a, b = (_FLEXAO.search(sem_acento(p)) for p in (uma, outra))
+    return a is not None and b is not None and a[0] == b[0]
+
+
+def _de_que_e_o_ano(antes: str) -> list[str]:
+    """No fato, a direção e as palavras até o nome de que o ano fala. Vazia se a oração não o diz.
+
+    Em "a posição de custódia em 2025", é o primeiro nome sem preposição antes. Em "os lucros
+    acumulados do mês apurados até 2025", é o que concorda com "apurados", e não um adjetivo dele."""
+    achadas: list[str] = []
+    ultima = antes_dela = ""  # a palavra mais próxima do ano
+    for palavra, anterior in _palavras_da_oracao(antes):
+        achadas.append(palavra)
+        if palavra in _DIRECOES:
+            continue
+        if not _de_conteudo(palavra) or _NAO_E_NOME.fullmatch(palavra):
+            return []
+        if not ultima:
+            ultima, antes_dela = palavra, anterior
+        elif antes_dela in _PREPOSICAO:
+            if anterior not in _PREPOSICAO:
+                return achadas
+        elif _concordam(palavra, ultima) and (
+            anterior in _SE_PULA or not _concordam(anterior, palavra)
+        ):
+            return achadas
+    return []
+
+
+def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
+    """O ano da frase é do mesmo que o do fato, e só disso? Os dois textos vão até o ano."""
+    na_frase, no_fato = (
+        " ".join(unicodedata.normalize("NFC", t).lower().split()) for t in (na_frase, no_fato)
+    )
+    ditas = [palavra for palavra, _ in _palavras_da_oracao(na_frase)]
+    if na_frase == no_fato:  # a frase repete o fato, do começo ao ano
+        return bool(set(ditas) - _DIRECOES)
+    de_que = _de_que_e_o_ano(no_fato)
+    n = len(de_que)
+    if not de_que or [_singular(p) for p in ditas[:n]] != [_singular(p) for p in de_que]:
+        return False
+    if len(ditas) == n:  # nada antes do nome: só no começo da frase, e não em "impostos, lucros"
+        return _FORA_DA_ORACAO.search(na_frase) is None
+    return ditas[n] not in _COORDENA
 
 
 def _tem_numero_por_extenso(texto: str) -> bool:
@@ -1332,7 +1381,7 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
                 token.no_tempo
                 and not conflito
                 and token.no_exercicio == t.no_exercicio
-                and _mesma_ligacao(token.ligacao, t.ligacao)
+                and _qualifica_o_mesmo(token.antes_do_ano, t.antes_do_ano)
             ):
                 return True
             continue
