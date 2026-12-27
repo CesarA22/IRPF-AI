@@ -1,4 +1,7 @@
-"""O primeiro admin, criado na subida a partir de APP_USER/APP_PASSWORD (#201, ADR 0015)."""
+"""O primeiro admin, criado na subida a partir de APP_USER/APP_PASSWORD, e a entrega a ele das
+conversas de antes das contas (#201, ADR 0015)."""
+
+from pydantic import SecretStr
 
 from irpf_ai.core.config import Settings
 from irpf_ai.core.logging import get_logger
@@ -35,16 +38,25 @@ async def _bootstrap(contas: ContaStore, settings: Settings) -> str:
     login = login_canonico(settings.app_user) if settings.app_user is not None else None
     if login is None or settings.app_user is None or settings.app_password is None:
         return "sem_credenciais"
+    resultado = await _garantir_admin(contas, login, settings.app_user, settings.app_password)
+    if adotadas := await contas.adotar_conversas(login):
+        log.info("conversas_sem_dono_adotadas", total=adotadas)
+    return resultado
+
+
+async def _garantir_admin(
+    contas: ContaStore, login: str, nome: str, app_password: SecretStr
+) -> str:
     if await contas.ha_admin_ativo():
         return "ja_ha_admin"
     senha_hash = None
     if await contas.por_login(login) is None:
-        senha = settings.app_password.get_secret_value()
+        senha = app_password.get_secret_value()
         try:
-            conferir_politica(senha, usuario=login, nome=settings.app_user)
+            conferir_politica(senha, usuario=login, nome=nome)
         except SenhaRecusadaError as erro:
             log.warning("bootstrap_senha_fora_da_politica", codigo=erro.codigo)
         except SenhaMalformadaError:
             return "senha_malformada"
         senha_hash = await gerar_hash_async(senha)
-    return await contas.garantir_admin(login=login, nome=settings.app_user, senha_hash=senha_hash)
+    return await contas.garantir_admin(login=login, nome=nome, senha_hash=senha_hash)

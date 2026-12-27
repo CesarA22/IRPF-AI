@@ -129,6 +129,9 @@ class _MemoriaContas:
         self.contas[conta.id] = conta
         return "criado"
 
+    async def adotar_conversas(self, login: str) -> int:
+        return 0
+
 
 def _app(
     settings: Settings,

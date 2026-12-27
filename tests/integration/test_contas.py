@@ -6,17 +6,23 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import select, text, update
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from irpf_ai.agents.stub import StubAnswerAgent
+from irpf_ai.api.app import create_app
 from irpf_ai.api.bootstrap import bootstrap_admin
+from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
+from irpf_ai.core.security import id_opaco
 from irpf_ai.core.senha import gerar_hash
 from irpf_ai.db import migrate
 from irpf_ai.db.contas import Conta, PostgresContas
 from irpf_ai.db.engine import create_db_engine
-from irpf_ai.db.models import auditoria_contas, usuarios
+from irpf_ai.db.models import auditoria_contas, conversas, usuarios
+from tests.integration.conftest import Pessoa, postgres_sql
 
 pytestmark = pytest.mark.integration
 
@@ -132,13 +138,6 @@ async def test_temporaria_que_vence_durante_a_troca_nao_grava_nada(
 
 
 def test_login_troca_e_saida_pela_api(config: Settings) -> None:
-    from fastapi.testclient import TestClient
-
-    from irpf_ai.agents.stub import StubAnswerAgent
-    from irpf_ai.api.app import create_app
-    from irpf_ai.api.chat_service import NoAudit, NoMemory
-    from tests.integration.conftest import postgres_sql
-
     app = create_app(
         config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -163,3 +162,98 @@ def test_login_troca_e_saida_pela_api(config: Settings) -> None:
     ]
     assert eventos == ["usuario_criado", "login", "senha_trocada", "sessoes_invalidadas", "logout",
                        "login_falhou", "login"]  # fmt: skip
+
+
+# ----------------------------------------------------------------- isolamento por dono
+def _perguntar(pessoa: Pessoa, **corpo: Any) -> Any:
+    return pessoa.post("/v1/chat", json={"question": "quais ativos?", **corpo})
+
+
+def _ids(pessoa: Pessoa) -> set[str]:
+    itens = pessoa.get("/v1/conversas", params={"q": "ativos"}).json()["itens"]
+    todas = pessoa.get("/v1/conversas").json()["itens"]
+    assert {i["id"] for i in itens} == {i["id"] for i in todas}
+    return {i["id"] for i in todas}
+
+
+def test_cada_conta_so_alcanca_as_proprias_conversas(config: Settings) -> None:
+    """Todas as rotas da conversa, nos dois sentidos: a de outra conta é 404, como a inexistente,
+    também para o admin; e nada muda nela. O link público continua sem sessão."""
+    postgres_sql(
+        config,
+        "INSERT INTO usuarios (id, usuario, nome, papel, senha_hash) "
+        "VALUES (:id, 'consultor.um', 'Consultor Um', 'usuario', :hash)",
+        {"id": id_opaco(), "hash": gerar_hash(SENHA)},
+    )
+    app = create_app(
+        config, answer_agent=StubAnswerAgent(), chat_memory=NoMemory(), chat_audit=NoAudit()
+    )
+    peer = (f"teste-{uuid.uuid4().hex}", 50000)
+    with TestClient(app, base_url="https://testserver", client=peer) as client:
+        admin, consultor, publico = Pessoa(client), Pessoa(client), Pessoa(client)
+        pessoas = (admin, consultor)
+        donas = []
+        for pessoa, usuario in zip(pessoas, (LOGIN, "consultor.um"), strict=True):
+            assert pessoa.entrar(usuario, SENHA).status_code == 200
+            resposta = _perguntar(pessoa)
+            assert resposta.status_code == 200
+            donas.append(resposta.headers["X-Conversation-ID"])
+        for pessoa, propria in zip(pessoas, donas, strict=True):
+            assert _ids(pessoa) == {propria}
+
+        for pessoa, alheia in zip(pessoas, reversed(donas), strict=True):
+            url = f"/v1/conversas/{alheia}"
+            tentativas = {
+                "ler": pessoa.get(url),
+                "renomear": pessoa.patch(url, json={"titulo": "x"}),
+                "arquivar": pessoa.patch(url, json={"arquivada": True}),
+                "compartilhar": pessoa.post(f"{url}/compartilhar"),
+                "revogar": pessoa.delete(f"{url}/compartilhar"),
+                "excluir": pessoa.delete(url),
+                "restaurar": pessoa.post(f"{url}/restaurar"),
+                "perguntar": _perguntar(pessoa, conversation_id=alheia),
+                "começar com o id": _perguntar(
+                    pessoa, conversation_id=alheia, nova_conversa=True, turno_id=id_opaco()
+                ),
+            }
+            for nome, resposta in tentativas.items():
+                assert resposta.status_code == 404, (nome, resposta.text)
+                assert resposta.json()["error"]["code"] == "conversa_nao_encontrada", nome
+        for pessoa, propria in zip(pessoas, donas, strict=True):
+            lida = pessoa.get(f"/v1/conversas/{propria}").json()
+            assert (len(lida["mensagens"]), lida["arquivada"]) == (2, False)
+
+        # O link abre sem sessão; a excluída por uma conta não é restaurada pela outra.
+        url = f"/v1/conversas/{donas[1]}"
+        link = consultor.post(f"{url}/compartilhar").json()
+        assert publico.get("/v1/sessao").status_code == 401
+        assert publico.get(f"/v1/compartilhados/{link['token']}").status_code == 200
+        assert consultor.delete(url).status_code == 200
+        assert admin.post(f"{url}/restaurar").status_code == 404
+        assert consultor.post(f"{url}/restaurar").status_code == 200
+
+
+async def test_conversas_de_antes_das_contas_passam_ao_admin(
+    engine: AsyncEngine, config: Settings
+) -> None:
+    contas = PostgresContas(engine)
+    async with engine.begin() as conn:
+        for n in range(2):
+            await conn.execute(insert(conversas).values(id=f"{n:032x}", titulo="t",
+                                                        titulo_origem="provisorio"))  # fmt: skip
+
+    await bootstrap_admin(contas, config)
+    admin = await _conta(contas)
+    # Uma conversa de outra conta não muda de dono nas subidas seguintes.
+    async with engine.begin() as conn:
+        outra = id_opaco()
+        await conn.execute(insert(usuarios).values(id=outra, usuario="outra", nome="Outra",
+                                                   papel="usuario", senha_hash="x"))  # fmt: skip
+        await conn.execute(
+            update(conversas).where(conversas.c.id == "0" * 32).values(dono_id=outra)
+        )
+    await bootstrap_admin(contas, config)
+
+    async with engine.connect() as conn:
+        donos = await conn.execute(select(conversas.c.dono_id).order_by(conversas.c.id))
+        assert list(donos.scalars()) == [outra, admin.id]

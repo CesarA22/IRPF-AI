@@ -13,7 +13,7 @@ from sqlalchemy import case, exists, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from irpf_ai.core.security import id_opaco
-from irpf_ai.db.models import EventoDaConta, Papel, auditoria_contas, usuarios
+from irpf_ai.db.models import EventoDaConta, Papel, auditoria_contas, conversas, usuarios
 
 ResultadoDoBootstrap = Literal["criado", "reativado", "ja_ha_admin", "sem_senha"]
 
@@ -52,6 +52,8 @@ class ContaStore(Protocol):
     async def garantir_admin(
         self, *, login: str, nome: str, senha_hash: str | None
     ) -> ResultadoDoBootstrap: ...
+
+    async def adotar_conversas(self, login: str) -> int: ...
 
 
 _COLUNAS = (
@@ -211,3 +213,21 @@ class PostgresContas:
             )
             await registrar(conn, "usuario_criado", ator_id=None, alvo_id=conta_id)
             return "criado"
+
+    async def adotar_conversas(self, login: str) -> int:
+        """As conversas sem dono (de antes das contas) passam ao admin `login` ou, se ele não é
+        mais admin ativo, ao admin ativo mais antigo. Devolve quantas."""
+        admin = (
+            select(usuarios.c.id)
+            .where(usuarios.c.papel == "admin", usuarios.c.ativa)
+            .order_by((usuarios.c.usuario == login).desc(), usuarios.c.criada_em, usuarios.c.id)
+            .limit(1)
+        )
+        async with self._engine.begin() as conn:
+            dono_id = await conn.scalar(admin)
+            if dono_id is None:
+                return 0
+            resultado = await conn.execute(
+                update(conversas).where(conversas.c.dono_id.is_(None)).values(dono_id=dono_id)
+            )
+        return int(resultado.rowcount)

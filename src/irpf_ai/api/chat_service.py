@@ -101,6 +101,7 @@ class ConversaStore(Protocol):
         request_id: str,
         titulo_provisorio: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> Abertura: ...
 
     async def concluir(
@@ -135,6 +136,7 @@ class NoConversas:
         request_id: str,
         titulo_provisorio: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> Abertura:
         return Abertura(
             numero=1,
@@ -316,10 +318,13 @@ class ChatService:
         turno_id: str | None,
         request_id: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> TurnoAberto:
-        """Sanitiza a pergunta e abre o turno na conversa, antes do stream.
+        """Sanitiza a pergunta e abre o turno na conversa de `dono_id`, antes do stream (None: o
+        playground, que não tem conta).
 
-        Levanta ConversaNaoEncontradaError (conversation_id inexistente ou excluída),
+        Levanta ConversaNaoEncontradaError (conversation_id inexistente, excluída ou de outro
+        dono),
         TurnoEmAndamentoError (o mesmo turno_id ainda em andamento noutro stream) e, com
         `exigir_turno_inicial` (id gerado pelo cliente, #141), ConversaExistenteError.
         """
@@ -348,6 +353,7 @@ class ChatService:
                 request_id=request_id,
                 titulo_provisorio=self._titulo_provisorio(pergunta),
                 exigir_turno_inicial=exigir_turno_inicial,
+                dono_id=dono_id,
             )
         return TurnoAberto(
             conversation_id=conversation_id,

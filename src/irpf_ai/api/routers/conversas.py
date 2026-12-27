@@ -25,6 +25,7 @@ from irpf_ai.api.session import (
     REQUISICAO_INVALIDA,
     RESPOSTAS_MUTACAO,
     RESPOSTAS_SESSAO,
+    Sessao,
     exigir_sessao,
     exigir_sessao_com_csrf,
 )
@@ -39,10 +40,15 @@ router = APIRouter(
     responses=RESPOSTAS_SESSAO,
 )
 
+# A sessão de quem pede: toda rota só alcança as conversas da própria conta (#201).
+Dono = Annotated[Sessao, Depends(exigir_sessao)]
 ConversaId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$", description="Id da conversa.")]
 TituloOrigem = Literal["provisorio", "automatico", "manual"]
 NAO_ENCONTRADA: dict[int | str, dict[str, Any]] = {
-    404: {"model": ErrorResponse, "description": "Conversa não encontrada."}
+    404: {
+        "model": ErrorResponse,
+        "description": "Conversa não encontrada (também a de outra conta).",
+    }
 }
 
 
@@ -306,6 +312,7 @@ def _termo(texto: str, settings: Settings) -> str:
     "as fixadas que casam também vêm na frente, na mesma ordem.",
 )
 async def listar(
+    sessao: Dono,
     db: Annotated[AsyncEngine, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     arquivadas: bool = False,
@@ -320,7 +327,12 @@ async def listar(
     # Um CPF digitado na busca vira o pseudônimo, que é o que está gravado.
     termo = _termo(q, settings) if q else None
     itens, proximo = await repo.listar(
-        db, arquivadas=arquivadas, termo=termo or None, limite=limite, cursor=posicao
+        db,
+        dono_id=sessao.conta_id,
+        arquivadas=arquivadas,
+        termo=termo or None,
+        limite=limite,
+        cursor=posicao,
     )
     return ListaConversas(
         itens=[ConversaItem(**_resumo(i), trecho=i.trecho) for i in itens],
@@ -332,9 +344,9 @@ async def listar(
     "/conversas/{conversa_id}", summary="Conversa com as mensagens", responses=NAO_ENCONTRADA
 )
 async def obter(
-    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+    conversa_id: ConversaId, sessao: Dono, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> ConversaDetalhe:
-    completa = await repo.obter(db, conversa_id)
+    completa = await repo.obter(db, conversa_id, dono_id=sessao.conta_id)
     if completa is None:
         raise _nao_encontrada()
     return ConversaDetalhe(
@@ -361,13 +373,16 @@ async def obter(
 async def atualizar(
     conversa_id: ConversaId,
     body: AtualizarConversa,
+    sessao: Dono,
     db: Annotated[AsyncEngine, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> ConversaResumo:
     if body.fixada is not None:
         raise nao_implementado(203)
     titulo = _limpo(body.titulo, settings) if body.titulo is not None else None
-    linha = await repo.atualizar(db, conversa_id, titulo=titulo, arquivada=body.arquivada)
+    linha = await repo.atualizar(
+        db, conversa_id, dono_id=sessao.conta_id, titulo=titulo, arquivada=body.arquivada
+    )
     if linha is None:
         raise _nao_encontrada()
     return ConversaResumo(**_resumo(linha))
@@ -404,8 +419,10 @@ async def exportar(
     dependencies=[Depends(exigir_sessao_com_csrf)],
     responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
 )
-async def excluir(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> Exclusao:
-    excluida_em = await repo.excluir(db, conversa_id)
+async def excluir(
+    conversa_id: ConversaId, sessao: Dono, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> Exclusao:
+    excluida_em = await repo.excluir(db, conversa_id, dono_id=sessao.conta_id)
     if excluida_em is None:
         raise _nao_encontrada()
     return Exclusao(
@@ -420,11 +437,11 @@ async def excluir(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(ge
     responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
 )
 async def restaurar(
-    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+    conversa_id: ConversaId, sessao: Dono, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> ConversaResumo:
     """Com a #203 (ADR 0015): a conversa fixada volta fixada, ou sem fixar se o dono já tem 20
     fixadas; restaurar nunca falha por isso."""
-    linha = await repo.restaurar(db, conversa_id)
+    linha = await repo.restaurar(db, conversa_id, dono_id=sessao.conta_id)
     if linha is None:
         raise _nao_encontrada()
     return ConversaResumo(**_resumo(linha))
@@ -453,11 +470,11 @@ class LinkCompartilhado(BaseModel):
     responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
 )
 async def compartilhar(
-    conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]
+    conversa_id: ConversaId, sessao: Dono, db: Annotated[AsyncEngine, Depends(get_db)]
 ) -> LinkCompartilhado:
     """Um link ativo por conversa; repetir devolve o mesmo. O conteúdo fica congelado no
     momento do compartilhar: para atualizar, revogar e compartilhar de novo."""
-    link = await repo.compartilhar(db, conversa_id, snapshot_publico)
+    link = await repo.compartilhar(db, conversa_id, snapshot_publico, dono_id=sessao.conta_id)
     if link is None:
         raise _nao_encontrada()
     return LinkCompartilhado(token=link.token, criado_em=link.criado_em)
@@ -470,6 +487,8 @@ async def compartilhar(
     dependencies=[Depends(exigir_sessao_com_csrf)],
     responses={**RESPOSTAS_MUTACAO, **NAO_ENCONTRADA},
 )
-async def revogar(conversa_id: ConversaId, db: Annotated[AsyncEngine, Depends(get_db)]) -> None:
-    if not await repo.revogar(db, conversa_id):
+async def revogar(
+    conversa_id: ConversaId, sessao: Dono, db: Annotated[AsyncEngine, Depends(get_db)]
+) -> None:
+    if not await repo.revogar(db, conversa_id, dono_id=sessao.conta_id):
         raise _nao_encontrada()

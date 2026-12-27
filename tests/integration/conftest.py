@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from irpf_ai.core.config import Settings
-from tests.conftest import TEST_ENV
+from tests.conftest import SESSAO_DE_TESTE, TEST_ENV
 from tests.servicos_de_teste import DESTA_MAQUINA
 
 NEO4J_IMAGE = "neo4j:5"
@@ -197,3 +197,52 @@ def postgres_isolado(integration_settings: Settings) -> Iterator[Settings]:
     finally:
         postgres_sql(integration_settings, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         postgres_sql(integration_settings, f"DROP TABLE IF EXISTS public.{sentinela}")
+
+
+def migrar_com_conta(settings: Settings) -> None:
+    """Migra o schema do teste e cria a conta de `liberar_sessao`, dona das conversas dela."""
+    from irpf_ai.db import migrate
+
+    migrate.upgrade(settings)
+    postgres_sql(
+        settings,
+        "INSERT INTO usuarios (id, usuario, nome, papel, senha_hash) "
+        "VALUES (:id, 'teste', 'Teste', 'admin', 'sem-login')",
+        {"id": SESSAO_DE_TESTE.conta_id},
+    )
+
+
+class Pessoa:
+    """Uma pessoa logada, com os próprios cookies e CSRF, sobre UM TestClient: cada TestClient
+    aberto tem o seu event loop, e os pools da app são de um só."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self._cookies: dict[str, str] = {}
+        self.csrf: dict[str, str] = {}
+
+    def entrar(self, usuario: str, senha: str) -> Any:
+        self.csrf = {}
+        return self.post("/v1/sessao", json={"usuario": usuario, "senha": senha})
+
+    def request(self, metodo: str, url: str, **kwargs: Any) -> Any:
+        self._client.cookies.clear()
+        for nome, valor in self._cookies.items():
+            self._client.cookies.set(nome, valor)
+        resposta = self._client.request(metodo, url, headers=self.csrf, **kwargs)
+        self._cookies = dict(self._client.cookies)
+        if url.startswith("/v1/sessao") and metodo != "GET" and resposta.status_code == 200:
+            self.csrf = {"X-CSRF-Token": resposta.json()["csrf_token"]}
+        return resposta
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> Any:
+        return self.request("POST", url, **kwargs)
+
+    def patch(self, url: str, **kwargs: Any) -> Any:
+        return self.request("PATCH", url, **kwargs)
+
+    def delete(self, url: str, **kwargs: Any) -> Any:
+        return self.request("DELETE", url, **kwargs)
