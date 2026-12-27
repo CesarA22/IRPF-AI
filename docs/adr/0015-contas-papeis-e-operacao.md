@@ -66,6 +66,7 @@
    - `PATCH /v1/admin/usuarios/{usuario_id}`: muda `nome`, `papel` e `ativa`. Mudar o papel ou desativar invalida as sessões da conta. O admin não muda o próprio papel nem desativa a si mesmo (409 `proprio_usuario`), e o sistema nunca fica sem admin ativo (409 `ultimo_admin`).
    - `POST /v1/admin/usuarios/{usuario_id}/senha`: a redefinição, sem corpo. Gera uma temporária nova (`SenhaTemporaria`), marca a troca obrigatória e invalida todas as sessões da conta. A própria senha não se redefine por aqui (409 `proprio_usuario`): a troca é por `POST /v1/sessao/senha`, que exige a atual.
    - O id desconhecido dá 404 `usuario_nao_encontrado`.
+   - **Implementação** (#201): o login e o nome com cara de documento (CPF, CNPJ ou 11 algarismos), e o nome com caractere de controle, dão 422 `validation_error`. As mudanças de papel e de situação passam por uma trava: dois admins que se desativam ao mesmo tempo nunca deixam o sistema sem admin. Toda resposta de `/v1/admin/` sai com `Cache-Control: no-store`.
 4. **Isolamento por dono.**
    - Toda conversa tem dono. Listar, ler, renomear, arquivar, excluir, restaurar, compartilhar, fixar e exportar valem só para as conversas do próprio dono, também para o admin: o painel mostra números, nunca conteúdo.
    - A conversa de outro dono responde 404 `conversa_nao_encontrada`, igual à inexistente, sem revelar que existe.

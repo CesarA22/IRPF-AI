@@ -63,7 +63,9 @@ class RequestContextMiddleware:
             return
 
         request_id = _incoming_request_id(scope) or uuid.uuid4().hex
-        sem_cache = scope.get("path") in SEM_CACHE
+        caminho = scope.get("path", "")
+        # A gestão das contas também: a resposta da criação e da redefinição traz a temporária.
+        sem_cache = caminho in SEM_CACHE or caminho.startswith("/v1/admin/")
         scope.setdefault("state", {})["request_id"] = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)

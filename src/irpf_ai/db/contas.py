@@ -7,12 +7,15 @@ confere a versão a cada requisição).
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from sqlalchemy import case, exists, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from irpf_ai.core.security import id_opaco
+from irpf_ai.core.senha import TEMPORARIA_VALIDADE_H
 from irpf_ai.db.models import EventoDaConta, Papel, auditoria_contas, conversas, usuarios
 
 ResultadoDoBootstrap = Literal["criado", "reativado", "ja_ha_admin", "sem_senha"]
@@ -35,6 +38,38 @@ class Conta:
 class Adocao:
     adotadas: int
     pendentes: int  # ficaram sem dono: a conta APP_USER não é admin ativo
+
+
+@dataclass(frozen=True, slots=True)
+class ContaDetalhe:
+    """A conta como o admin a vê: sem o hash."""
+
+    id: str
+    usuario: str
+    nome: str
+    papel: Papel
+    ativa: bool
+    troca_de_senha_obrigatoria: bool
+    criada_em: datetime
+    ultimo_acesso_em: datetime | None
+    senha_alterada_em: datetime | None
+    senha_temporaria_expira_em: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Ator:
+    """O admin que pede, com a versão da conta conferida pela sessão desta requisição."""
+
+    conta_id: str
+    versao: int
+
+
+class AtorSemAcessoError(Exception):
+    """Na hora de gravar, quem pede já não é admin ativo naquela versão: a sessão caiu."""
+
+
+class UltimoAdminError(Exception):
+    """A mudança deixaria o sistema sem admin ativo."""
 
 
 class ContaStore(Protocol):
@@ -61,6 +96,31 @@ class ContaStore(Protocol):
 
     async def adotar_conversas(self, login: str) -> Adocao: ...
 
+    async def listar(self) -> list[ContaDetalhe]: ...
+
+    async def criar(
+        self, *, ator: Ator, usuario: str, nome: str, papel: Papel, senha_hash: str
+    ) -> ContaDetalhe | None:
+        """Com `senha_hash` como temporária. None se o login já existe. As três escritas da gestão
+        levantam AtorSemAcessoError."""
+        ...
+
+    async def alterar(
+        self,
+        conta_id: str,
+        *,
+        ator: Ator,
+        nome: str | None,
+        papel: Papel | None,
+        ativa: bool | None,
+    ) -> ContaDetalhe | None:
+        """None se a conta não existe. Levanta UltimoAdminError."""
+        ...
+
+    async def redefinir_senha(
+        self, conta_id: str, *, ator: Ator, senha_hash: str
+    ) -> ContaDetalhe | None: ...
+
 
 _COLUNAS = (
     usuarios.c.id,
@@ -75,6 +135,26 @@ _COLUNAS = (
     usuarios.c.versao_sessao,
     usuarios.c.senha_hash,
 )
+_DETALHE = (
+    usuarios.c.id,
+    usuarios.c.usuario,
+    usuarios.c.nome,
+    usuarios.c.papel,
+    usuarios.c.ativa,
+    usuarios.c.troca_de_senha_obrigatoria,
+    usuarios.c.criada_em,
+    usuarios.c.ultimo_acesso_em,
+    usuarios.c.senha_alterada_em,
+    usuarios.c.senha_temporaria_expira_em,
+)
+# Serializa o que decide quem é admin: o bootstrap de réplicas e dois admins ao mesmo tempo.
+_TRAVA_DOS_ADMINS = select(
+    func.pg_advisory_xact_lock(func.hashtextextended("irpf:bootstrap_admin", 0))
+)
+_TEMPORARIA = {
+    "troca_de_senha_obrigatoria": True,
+    "senha_temporaria_expira_em": func.now() + timedelta(hours=TEMPORARIA_VALIDADE_H),
+}
 _HA_ADMIN = select(exists().where(usuarios.c.papel == "admin", usuarios.c.ativa))
 
 
@@ -99,6 +179,25 @@ async def registrar(
             campos=list(campos) if campos is not None else None,
         )
     )
+
+
+async def _travar_e_conferir(conn: AsyncConnection, ator: Ator) -> None:
+    """Sob a trava, quem pede ainda é admin ativo na versão que a sessão conferiu (rodada 1 do Lince
+    no #319): a mudança concorrente que o derrubou vence, e nada dele é gravado. A linha dele fica
+    travada até o commit: a troca da própria senha, que não usa a trava dos admins, espera."""
+    await conn.execute(_TRAVA_DOS_ADMINS)
+    vale = (
+        select(usuarios.c.id)
+        .where(
+            usuarios.c.id == ator.conta_id,
+            usuarios.c.papel == "admin",
+            usuarios.c.ativa,
+            usuarios.c.versao_sessao == ator.versao,
+        )
+        .with_for_update()
+    )
+    if await conn.scalar(vale) is None:
+        raise AtorSemAcessoError
 
 
 class PostgresContas:
@@ -173,9 +272,8 @@ class PostgresContas:
         """Sem admin ativo, cria a conta `login` como admin ou, se ela já existe, a reativa como
         admin SEM tocar na senha gravada (decisão do Maestro na #201). A trava serializa réplicas
         que sobem juntas."""
-        trava = func.pg_advisory_xact_lock(func.hashtextextended("irpf:bootstrap_admin", 0))
         async with self._engine.begin() as conn:
-            await conn.execute(select(trava))
+            await conn.execute(_TRAVA_DOS_ADMINS)
             if await conn.scalar(_HA_ADMIN):
                 return "ja_ha_admin"
             linha = (
@@ -229,6 +327,7 @@ class PostgresContas:
         )
         sem_dono = conversas.c.dono_id.is_(None)
         async with self._engine.begin() as conn:
+            await conn.execute(_TRAVA_DOS_ADMINS)  # quem é admin não muda no meio da adoção
             dono_id = await conn.scalar(dono)
             if dono_id is not None:
                 resultado = await conn.execute(
@@ -237,3 +336,116 @@ class PostgresContas:
                 return Adocao(adotadas=int(resultado.rowcount), pendentes=0)
             total = select(func.count()).select_from(conversas).where(sem_dono)
             return Adocao(adotadas=0, pendentes=int(await conn.scalar(total) or 0))
+
+    # ------------------------------------------------------------- gestão pelo admin
+    async def listar(self) -> list[ContaDetalhe]:
+        consulta = select(*_DETALHE).order_by(func.lower(usuarios.c.nome), usuarios.c.usuario)
+        async with self._engine.connect() as conn:
+            return [ContaDetalhe(**linha._mapping) for linha in await conn.execute(consulta)]
+
+    async def criar(
+        self, *, ator: Ator, usuario: str, nome: str, papel: Papel, senha_hash: str
+    ) -> ContaDetalhe | None:
+        comando = (
+            upsert(usuarios)
+            .values(
+                id=id_opaco(),
+                usuario=usuario,
+                nome=nome,
+                papel=papel,
+                senha_hash=senha_hash,
+                **_TEMPORARIA,
+            )
+            .on_conflict_do_nothing(index_elements=["usuario"])
+            .returning(*_DETALHE)
+        )
+        async with self._engine.begin() as conn:
+            await _travar_e_conferir(conn, ator)
+            linha = (await conn.execute(comando)).one_or_none()
+            if linha is None:
+                return None
+            await registrar(conn, "usuario_criado", ator_id=ator.conta_id, alvo_id=linha.id)
+        return ContaDetalhe(**linha._mapping)
+
+    async def alterar(
+        self,
+        conta_id: str,
+        *,
+        ator: Ator,
+        nome: str | None,
+        papel: Papel | None,
+        ativa: bool | None,
+    ) -> ContaDetalhe | None:
+        async with self._engine.begin() as conn:
+            await _travar_e_conferir(conn, ator)
+            atual = (
+                await conn.execute(
+                    select(*_DETALHE).where(usuarios.c.id == conta_id).with_for_update()
+                )
+            ).one_or_none()
+            if atual is None:
+                return None
+            pedidos = {"nome": nome, "papel": papel, "ativa": ativa}
+            mudam: dict[str, Any] = {
+                campo: valor
+                for campo, valor in pedidos.items()
+                if valor is not None and valor != atual._mapping[campo]
+            }
+            if not mudam:
+                return ContaDetalhe(**atual._mapping)
+            era_admin = atual.papel == "admin" and atual.ativa
+            continua = mudam.get("papel", atual.papel) == "admin" and mudam.get(
+                "ativa", atual.ativa
+            )
+            if era_admin and not continua:
+                outro = select(
+                    exists().where(
+                        usuarios.c.papel == "admin", usuarios.c.ativa, usuarios.c.id != conta_id
+                    )
+                )
+                if not await conn.scalar(outro):
+                    raise UltimoAdminError
+            valores = dict(mudam)
+            derruba = "papel" in mudam or mudam.get("ativa") is False
+            if derruba:
+                valores["versao_sessao"] = usuarios.c.versao_sessao + 1
+            linha = (
+                await conn.execute(
+                    update(usuarios)
+                    .where(usuarios.c.id == conta_id)
+                    .values(**valores)
+                    .returning(*_DETALHE)
+                )
+            ).one()
+            await registrar(
+                conn,
+                "usuario_alterado",
+                ator_id=ator.conta_id,
+                alvo_id=conta_id,
+                campos=list(mudam),
+            )
+            if derruba:
+                await registrar(
+                    conn, "sessoes_invalidadas", ator_id=ator.conta_id, alvo_id=conta_id
+                )
+        return ContaDetalhe(**linha._mapping)
+
+    async def redefinir_senha(
+        self, conta_id: str, *, ator: Ator, senha_hash: str
+    ) -> ContaDetalhe | None:
+        comando = (
+            update(usuarios)
+            .where(usuarios.c.id == conta_id)
+            .values(
+                senha_hash=senha_hash, versao_sessao=usuarios.c.versao_sessao + 1, **_TEMPORARIA
+            )
+            .returning(*_DETALHE)
+        )
+        async with self._engine.begin() as conn:
+            await _travar_e_conferir(conn, ator)
+            linha = (await conn.execute(comando)).one_or_none()
+            if linha is None:
+                return None
+            await registrar(conn, "senha_redefinida", ator_id=ator.conta_id, alvo_id=conta_id)
+            await registrar(conn, "sessoes_invalidadas", ator_id=ator.conta_id, alvo_id=conta_id)
+        return ContaDetalhe(**linha._mapping)
