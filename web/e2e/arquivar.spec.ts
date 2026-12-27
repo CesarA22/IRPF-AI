@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { conversasDeExemplo, ID_DEMO } from "../mocks/dados.ts";
+import { conversasDeExemplo, ID_DEMO, ID_ERRO } from "../mocks/dados.ts";
 import { AGORA } from "../playwright.config.ts";
 import { TOQUE_DUPLO_MS } from "../src/lib/toque-duplo.ts";
 import {
@@ -7,7 +7,9 @@ import {
   abrirMenuSobre,
   caixaDe,
   comAnel,
+  emCameraLenta,
   entrar,
+  meioDe,
   porOndePassa,
   quemDiz,
   segurarRespostas,
@@ -18,6 +20,7 @@ import {
 
 const NOME = "Tipos de ativo por contribuinte";
 const VIZINHA = "Cálculo do imposto devido";
+const TERCEIRA = "Pendências do dossiê CT-001";
 const ANTIGA = "Carnê-leão de aluguéis";
 /** Mais abaixo na lista: o menu dela alcança os avisos. */
 const DE_BAIXO = "Ganho de capital na alienação de imóvel";
@@ -34,6 +37,33 @@ async function escolher(page: Page, nome: string, acao: string) {
   await page.getByRole("link", { name: nome }).hover();
   await page.getByRole("button", { name: `Opções de ${nome}` }).click();
   await page.getByRole("menuitem", { name: acao, exact: true }).click();
+}
+
+/** O que se pede para mudar uma conversa, na ordem. */
+function anotarMudancas(page: Page): string[] {
+  const pedidos: string[] = [];
+  page.on("request", (pedido) => {
+    if (pedido.method() === "PATCH") pedidos.push(pedido.postData()!);
+  });
+  return pedidos;
+}
+const ARQUIVAR = '{"arquivada":true}';
+const DESARQUIVAR = '{"arquivada":false}';
+
+/** As próximas `quantas` respostas sobre uma conversa chegam à tela juntas, antes de ela se redesenhar. */
+async function juntarRespostas(page: Page, quantas: number): Promise<void> {
+  await page.evaluate((total) => {
+    const ler = Response.prototype.json;
+    const juntas = Promise.withResolvers<void>();
+    let faltam = total;
+    Response.prototype.json = async function (this: Response) {
+      const dados: unknown = await ler.call(this);
+      if (new URL(this.url).pathname === "/api/v1/conversas") return dados;
+      if (--faltam === 0) juntas.resolve();
+      await juntas.promise;
+      return dados;
+    };
+  }, quantas);
 }
 
 /** Pelo teclado, a partir da conversa na lista. */
@@ -126,6 +156,78 @@ test.describe("arquivar a conversa", () => {
     await expect(lista(page).getByRole("link", { name: NOME })).toHaveCount(0);
   });
 
+  test("a última da página carregada volta ao lugar na hora, e a página dela ganha a marca", async ({
+    page,
+  }) => {
+    // A primeira página termina nela, e a lista tem outras.
+    await page.addInitScript(() => {
+      const pedir = globalThis.fetch;
+      globalThis.fetch = (url, opcoes) => pedir(String(url).replace("limite=30", "limite=3"), opcoes);
+    });
+    await entrar(page);
+    const links = lista(page).getByRole("link");
+    await expect(links).toHaveText([NOME, VIZINHA, TERCEIRA]);
+    const pagina = await segurarRespostas(page, (url) => url.pathname === `/conversas/${ID_ERRO}`);
+    await links.last().click();
+    await pagina.lida;
+    const daLista = (url: URL) => url.pathname === "/api/v1/conversas";
+    let releitura = await segurarRespostas(page, daLista);
+    await escolher(page, TERCEIRA, "Arquivar");
+    await releitura.lida;
+    await expect(links).toHaveText([NOME, VIZINHA]);
+
+    // A lista ainda não foi relida. A que vem depois só chega com a releitura, e a que saiu não espera por ela.
+    await aviso(page, TERCEIRA).getByRole("button", { name: "Desfazer" }).click();
+    await expect(links.last()).toBeFocused();
+    await expect(links).toHaveText([NOME, VIZINHA, TERCEIRA]);
+    releitura.soltar();
+    await expect(aviso(page, TERCEIRA)).toHaveCount(0);
+
+    releitura = await segurarRespostas(page, daLista);
+    await escolher(page, TERCEIRA, "Arquivar");
+    await releitura.lida;
+    pagina.soltar();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(TERCEIRA);
+    await expect(marca(page)).toBeVisible();
+    releitura.soltar();
+    await expect(links).toHaveText([NOME, VIZINHA, "Ranking de complexidade dos dossiês"]);
+    await expect(marca(page)).toBeVisible();
+  });
+
+  test("renomeada com o arquivamento no ar: a resposta dele não traz o nome de antes", async ({ page }) => {
+    const NOVO = "Título confirmado";
+    await entrar(page);
+    await abrirConversa(page, ID_DEMO);
+    const processada = Promise.withResolvers<void>();
+    const solta = Promise.withResolvers<void>();
+    await page.route(`**/api/v1/conversas/${ID_DEMO}`, async (rota) => {
+      const pedido = rota.request();
+      // Nenhuma releitura acerta o que ficar errado na tela.
+      if (pedido.method() === "GET") return rota.fulfill({ status: 503 });
+      if (pedido.postData() !== ARQUIVAR) return rota.continue();
+      const resposta = await rota.fetch();
+      processada.resolve();
+      await solta.promise;
+      await rota.fulfill({ response: resposta });
+    });
+    await escolher(page, NOME, "Arquivar");
+    await processada.promise;
+    await escolher(page, NOME, "Renomear");
+    await expect(page.getByRole("textbox", { name: "Nome da conversa" })).toBeFocused();
+    await page.keyboard.type(NOVO);
+    await page.keyboard.press("Enter");
+    const titulo = page.getByRole("heading", { level: 1 });
+    await expect(titulo).toHaveText(NOVO);
+    const ditaPor = await quemDiz(page, `Conversa arquivada. Dá para desfazer no fim da lista. ${NOVO}`);
+    solta.resolve();
+    await expect(aviso(page, NOVO)).toBeVisible();
+    await expect(marca(page)).toBeVisible();
+    await expect(titulo).toHaveText(NOVO);
+    expect(await ditaPor()).toEqual(["status"]);
+    await abrirArquivadas(page).click();
+    await expect(arquivadas(page).getByRole("link").first()).toHaveText(NOVO);
+  });
+
   test("duas ao mesmo tempo: a que demora não move o aviso da outra debaixo do ponteiro", async ({
     page,
   }) => {
@@ -147,36 +249,45 @@ test.describe("arquivar a conversa", () => {
     await expect(lista(page).getByRole("link", { name: NOME })).toBeFocused();
   });
 
-  test("com a pilha no limite dela, os que chegam não movem o que está sob o ponteiro", async ({ page }) => {
-    await semPrazoNosAvisos(page);
-    await page.setViewportSize({ width: 1366, height: 560 });
-    await entrar(page);
-    const [demorada, outra] = ["Pendências do dossiê CT-001", "Documentos exigidos para imóvel"] as const;
-    const idDa = (nome: string) => conversasDeExemplo(new Date(AGORA)).find((c) => c.titulo === nome)!.id;
-    const presas = [];
-    for (const nome of [demorada, outra]) {
-      presas.push(await segurarRespostas(page, (url) => url.pathname === `/api/v1/conversas/${idDa(nome)}`));
-      await escolher(page, nome, "Arquivar");
-      await presas.at(-1)!.lida;
-    }
-    for (const nome of [NOME, VIZINHA]) {
-      await escolher(page, nome, "Arquivar");
-      await expect(aviso(page, nome)).toBeVisible();
-    }
-    const alvo = aviso(page, NOME).getByRole("button", { name: "Desfazer" });
-    await alvo.hover();
-    const lugares = await porOndePassa(alvo);
-    for (const [n, nome] of [demorada, outra].entries()) {
-      presas[n]!.soltar();
-      await expect(aviso(page, nome)).toBeAttached();
-    }
-    const pilha = aviso(page, NOME).locator("../..");
-    expect(await pilha.evaluate((no) => no.scrollHeight - no.clientHeight)).toBeGreaterThan(72);
-    expect(await lugares()).toHaveLength(1);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect(lista(page).getByRole("link", { name: NOME })).toBeFocused();
-  });
+  for (const juntos of [false, true]) {
+    const como = juntos ? "dois no mesmo desenho" : "um depois do outro";
+    test(`com a pilha no limite dela, os que chegam não movem o que está sob o ponteiro: ${como}`, async ({
+      page,
+    }) => {
+      await semPrazoNosAvisos(page);
+      await page.setViewportSize({ width: 1366, height: 560 });
+      await entrar(page);
+      const outras = [TERCEIRA, "Documentos exigidos para imóvel"];
+      const idDa = (nome: string) => conversasDeExemplo(new Date(AGORA)).find((c) => c.titulo === nome)!.id;
+      const presas = [];
+      for (const nome of outras) {
+        presas.push(
+          await segurarRespostas(page, (url) => url.pathname === `/api/v1/conversas/${idDa(nome)}`),
+        );
+        await escolher(page, nome, "Arquivar");
+        await presas.at(-1)!.lida;
+      }
+      for (const nome of [NOME, VIZINHA]) {
+        await escolher(page, nome, "Arquivar");
+        await expect(aviso(page, nome)).toBeVisible();
+      }
+      const alvo = aviso(page, NOME).getByRole("button", { name: "Desfazer" });
+      await alvo.hover();
+      const lugares = await porOndePassa(alvo);
+      if (juntos) await juntarRespostas(page, outras.length);
+      for (const [n, nome] of outras.entries()) {
+        presas[n]!.soltar();
+        if (!juntos) await expect(aviso(page, nome)).toBeAttached();
+      }
+      for (const nome of outras) await expect(aviso(page, nome)).toBeAttached();
+      const pilha = aviso(page, NOME).locator("../..");
+      expect(await pilha.evaluate((no) => no.scrollHeight - no.clientHeight)).toBeGreaterThan(72);
+      expect(await lugares()).toHaveLength(1);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(lista(page).getByRole("link", { name: NOME })).toBeFocused();
+    });
+  }
 
   test("o menu da própria linha está aberto quando a resposta chega: o foco vai para o aviso", async ({
     page,
@@ -229,23 +340,46 @@ test.describe("a janela muda de largura", () => {
     await alargarComOPedidoNoAr(page, () => arquivarPeloTeclado(page));
     await expect(aviso(page)).toBeFocused();
   });
+
+  test("o menu fecha com o pedido no ar: a resposta que chega enquanto ele sai é dita uma vez", async ({
+    page,
+  }) => {
+    await entrar(page);
+    const ditaPor = await quemDiz(page, `Conversa arquivada. Dá para desfazer no fim da lista. ${NOME}`);
+    const api = await segurarRespostas(page, (url) => url.pathname === `/api/v1/conversas/${ID_DEMO}`);
+    await abrirMenu(page);
+    await arquivarPeloTeclado(page);
+    await api.lida;
+    const noRitmoNormal = await emCameraLenta(page);
+    await page.keyboard.press("Escape");
+    const menu = page.locator('[role="dialog"][data-state="closed"]');
+    await expect(menu).toBeAttached();
+    api.soltar();
+    await expect(menu.locator("[data-aviso]")).toBeAttached();
+    await expect.poll(ditaPor).toEqual(["status"]);
+    await expect(page.locator("body")).toBeFocused();
+    await noRitmoNormal();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Abrir menu" })).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(aviso(page).getByRole("button", { name: "Desfazer" })).toBeInViewport({ ratio: 1 });
+    expect(await ditaPor()).toEqual(["status"]);
+  });
 });
 
 for (const { onde, uso } of [
   { onde: "no computador", uso: { viewport: { width: 1366, height: 700 } } },
   { onde: "no celular", uso: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
 ]) {
-  test.describe(`o Desfazer entra debaixo do Arquivar, ${onde}`, () => {
+  test.describe(`o clique duplo onde a ação muda, ${onde}`, () => {
     test.use(uso);
 
-    test("o segundo de um clique duplo não desfaz, e meio segundo depois o mesmo ponto desfaz", async ({
+    test("o Desfazer entra debaixo do Arquivar: o segundo não desfaz, e meio segundo depois o mesmo ponto desfaz", async ({
       page,
       hasTouch,
     }) => {
-      const pedidos: string[] = [];
-      page.on("request", (pedido) => {
-        if (pedido.method() === "PATCH") pedidos.push(pedido.postData()!);
-      });
+      const pedidos = anotarMudancas(page);
       await semPrazoNosAvisos(page);
       await entrar(page);
       if (hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
@@ -268,7 +402,40 @@ for (const { onde, uso } of [
       await expect(desfazer(DE_BAIXO)).toBeVisible();
       await ponteiro.clicar(ponto, primeiro + 2 * TOQUE_DUPLO_MS);
       await expect(lista(page).getByRole("link", { name: DE_BAIXO })).toBeVisible();
-      expect(pedidos).toEqual(['{"arquivada":true}', '{"arquivada":false}']);
+      expect(pedidos).toEqual([ARQUIVAR, DESARQUIVAR]);
+    });
+
+    test("o Tentar de novo vira Desfazer, e o Desfazer some: o segundo não faz nada", async ({
+      page,
+      hasTouch,
+    }) => {
+      const pedidos = anotarMudancas(page);
+      await semPrazoNosAvisos(page);
+      await entrar(page);
+      if (hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
+      await page.route("**/api/v1/conversas/*", (rota) => rota.fulfill({ status: 503 }), { times: 1 });
+      await page.getByRole("button", { name: `Opções de ${NOME}` }).click();
+      await page.getByRole("menuitem", { name: "Arquivar", exact: true }).click();
+      const acao = (nome: string) => page.getByRole("group").getByRole("button", { name: nome });
+      const ponto = await meioDe(acao("Tentar de novo"));
+      const ponteiro = await usarPonteiro(page, hasTouch ? "touch" : "mouse");
+      const agora = Date.now();
+      await ponteiro.clicar(ponto, agora);
+      await expect(acao("Desfazer")).toBeVisible();
+      await ponteiro.clicar(ponto, agora + 175);
+      // Se este desfizesse, o botão já diria "Desfazendo…".
+      await expect(acao("Desfazer")).toBeVisible();
+      expect(pedidos).toEqual([ARQUIVAR, ARQUIVAR]);
+
+      const depois = agora + 2 * TOQUE_DUPLO_MS;
+      await ponteiro.clicar(ponto, depois);
+      await expect(lista(page).getByRole("link", { name: NOME })).toBeVisible();
+      await expect(page.getByRole("group")).toHaveCount(0);
+      // Sem o aviso, pode haver uma conversa neste ponto.
+      await ponteiro.clicar(ponto, depois + 175);
+      await expect(lista(page)).toBeVisible();
+      expect(new URL(page.url()).pathname).toBe("/");
+      expect(pedidos).toEqual([ARQUIVAR, ARQUIVAR, DESARQUIVAR]);
     });
   });
 }

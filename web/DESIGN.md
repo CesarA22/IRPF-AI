@@ -248,6 +248,8 @@ três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a
 |                 | linha, e o lugar de quem sai fica vazio até outro entrar. Juntos, ocupam até metade do |
 |                 | espaço da lista; daí em diante, rolam, com a barra na margem deles. Se outro ficar     |
 |                 | debaixo do mouse parado, o clique nele só vale depois que o mouse se mover             |
+|                 | O botão muda de ação sem sair do lugar ("Tentar de novo" vira "Desfazer"). O segundo   |
+|                 | clique de um duplo não vale, nem o de quem apertou antes de ele mudar                  |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
 |                 | Ele some no primeiro clique. O gesto que começa ali nos 500 ms seguintes não vale,     |
 |                 | nem solto depois: o segundo de um duplo cairia no que está debaixo (`guardarOLugar`)   |

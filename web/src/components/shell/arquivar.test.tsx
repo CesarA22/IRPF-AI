@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, conversasDeExemplo, ID_DEMO } from "../../../mocks/dados.ts";
@@ -9,6 +9,7 @@ import { chaves } from "@/lib/api/conversas";
 import {
   anotarPedidos,
   aviso,
+  comAnimacaoDeSaida,
   controlarLargura,
   erro,
   linkDe,
@@ -190,6 +191,30 @@ describe("arquivar a conversa", () => {
     await waitFor(() => expect(nomes()).not.toContain(NOME));
   });
 
+  it("quem aperta o botão do aviso e só solta depois de ele mudar não faz o que ele passou a dizer", async () => {
+    const pedidos = anotarPedidos();
+    renderizar(tela());
+    servidor.use(http.patch("*/v1/conversas/:id", () => erro(502, "api_indisponivel"), { once: true }));
+    await escolher(NOME, "Arquivar");
+    const botao = await screen.findByRole("button", { name: "Tentar de novo" });
+    const soltar = segurar("patch", "*/v1/conversas/:id");
+    await usuario.click(botao);
+    expect(botao).toHaveTextContent("Tentando…");
+    fireEvent.pointerDown(botao);
+    soltar();
+    await waitFor(() => expect(botao).toHaveTextContent("Desfazer"));
+    fireEvent.click(botao, { detail: 1 });
+    await passar(1_000);
+    expect(pedidos).toEqual([GUARDAR, GUARDAR]);
+    expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa arquivada."));
+
+    // O toque que começa depois é outro, e o leitor de tela não tem toque.
+    fireEvent.pointerDown(botao);
+    fireEvent.click(botao, { detail: 1 });
+    expect(await linkDe(NOME)).toBeInTheDocument();
+    expect(pedidos).toHaveLength(3);
+  });
+
   it("com a nova tentativa no ar, o aviso espera a resposta sem ninguém nele, e Esc só sai dele", async () => {
     renderizar(tela());
     servidor.use(http.patch("*/v1/conversas/:id", () => erro(502, "api_indisponivel"), { once: true }));
@@ -305,6 +330,77 @@ describe("um pedido enquanto o outro não terminou", () => {
   });
 });
 
+describe("a última conversa da página carregada, com outras depois dela", () => {
+  const ID_VIZINHA = conversasDeExemplo(AGORA).find(({ titulo }) => titulo === VIZINHA)!.id;
+  /** A lista tem outra página, e estas são as da primeira. */
+  const comMais = (...nomes: string[]) => {
+    const itens = conversasDeExemplo(AGORA).filter(({ titulo }) => nomes.includes(titulo));
+    return http.get("*/v1/conversas", () => HttpResponse.json({ itens, proximo_cursor: "2" }));
+  };
+
+  it("desfazer a devolve ao lugar na hora, com a releitura ainda no ar, e a releitura não a tira", async () => {
+    servidor.use(comMais(NOME, VIZINHA));
+    renderizar(tela());
+    await linkDe(VIZINHA);
+    const leitura = Promise.withResolvers<void>();
+    // Feita com a conversa arquivada: no lugar dela está a que vem depois.
+    servidor.use(comMais(NOME, "Pendências do dossiê CT-001"));
+    servidor.use(http.get("*/v1/conversas", () => leitura.promise.then(() => undefined), { once: true }));
+    await arquivar(VIZINHA);
+    expect(nomes()).toEqual([NOME]);
+    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+    expect(await linkDe(VIZINHA)).toHaveFocus();
+    expect(nomes()).toEqual([NOME, VIZINHA]);
+    servidor.use(comMais(NOME, VIZINHA));
+    leitura.resolve();
+    await passar(50);
+    expect(nomes()).toEqual([NOME, VIZINHA]);
+    expect(await linkDe(VIZINHA)).toHaveFocus();
+  });
+
+  it("a página dela, lida antes de ela ser arquivada, ganha a marca mesmo com a lista por reler", async () => {
+    servidor.use(comMais(NOME, VIZINHA));
+    const { rerender } = renderizar(tela());
+    await arquivar(VIZINHA);
+    servidor.use(http.get("*/v1/conversas", () => new Promise<never>(() => {})));
+    const inicial = conversaDeExemplo(ID_VIZINHA, AGORA);
+    rerender(tela({ conversa: <TelaConversa id={ID_VIZINHA} inicial={inicial} /> }));
+    await waitFor(() =>
+      expect(within(screen.getByRole("banner")).getByText("Arquivada")).toBeInTheDocument(),
+    );
+  });
+});
+
+describe("a gaveta fecha com o pedido no ar, e a resposta chega enquanto ela sai da tela", () => {
+  it.each([
+    ["pelo teclado", arquivarPeloTeclado],
+    ["pelo ponteiro", () => escolher(NOME, "Arquivar")],
+  ])("%s: a saída é dita uma vez, e o foco volta a quem a abriu", async (_, pedir) => {
+    controlarLargura()(false);
+    const terminar = comAnimacaoDeSaida('[role="dialog"]');
+    renderizar(tela());
+    const ouvidos = ouvirAnuncios();
+    await abrirMenu();
+    const soltar = segurar("patch", "*/v1/conversas/:id");
+    await pedir();
+    await waitFor(() => expect(linha()).toHaveAttribute("aria-busy", "true"));
+    await usuario.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { hidden: true })).toHaveAttribute("data-state", "closed");
+    soltar();
+    await waitFor(() => expect(ouvidos).toEqual([ARQUIVADA]));
+    // O aviso está nela, inerte. Quem devolve o foco é a gaveta, quando sai da página.
+    expect(document.querySelector("[inert] [data-aviso]")).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+    terminar();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Abrir menu" })).toHaveFocus());
+
+    await abrirMenu();
+    expect(aviso()).toHaveAccessibleName(de(NOME, "Conversa arquivada."));
+    await passar(1_000);
+    expect(ouvidos).toEqual([ARQUIVADA]);
+  });
+});
+
 describe("a janela muda de largura com o pedido em curso", () => {
   it("da barra para o menu fechado: a saída é dita uma vez, e o menu oferece o desfazer", async () => {
     const largura = controlarLargura();
@@ -397,6 +493,100 @@ describe("a tela da conversa que se arquiva", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Tipos de ativo por contribuinte$/);
     await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(marca()).not.toBeInTheDocument());
+  });
+
+  describe("renomeada com o pedido no ar, e a resposta dele traz o nome de antes", () => {
+    const NOVO = "Título confirmado";
+    const COMO_ERA = conversasDeExemplo(AGORA).find(({ id }) => id === ID_DEMO)!;
+
+    async function renomear() {
+      await escolher(NOME, "Renomear");
+      const campo = await screen.findByRole("textbox", { name: "Nome da conversa" });
+      await usuario.clear(campo);
+      await usuario.type(campo, `${NOVO}{Enter}`);
+    }
+
+    async function renomearComArquivamentoNoAr() {
+      const solto = Promise.withResolvers<void>();
+      servidor.use(
+        http.patch("*/v1/conversas/:id", async ({ request }) => {
+          const { arquivada } = (await request.clone().json()) as { arquivada?: boolean };
+          if (arquivada === undefined) return undefined; // o nome segue para o handler padrão
+          await solto.promise;
+          return HttpResponse.json({ ...COMO_ERA, arquivada });
+        }),
+      );
+      await escolher(NOME, "Arquivar");
+      await renomear();
+      await linkDe(NOVO);
+      return solto.resolve;
+    }
+
+    it("a tela, o aviso e o que se ouve ficam com o confirmado, mesmo que nenhuma releitura chegue", async () => {
+      renderizar(tela({ conversa }));
+      await screen.findByRole("article", { name: "Resposta do assistente" });
+      const ouvidos = ouvirAnuncios();
+      servidor.use(http.get("*/v1/conversas/:id", () => erro(503, "api_indisponivel")));
+      const soltar = await renomearComArquivamentoNoAr();
+      const h1 = () => screen.getByRole("heading", { level: 1 });
+      await waitFor(() => expect(h1()).toHaveTextContent(new RegExp(`^${NOVO}$`)));
+      soltar();
+      await waitFor(() => expect(marca()).toBeInTheDocument());
+      expect(h1()).toHaveTextContent(new RegExp(`^${NOVO}$`));
+      expect(aviso()).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+      await waitFor(() => expect(ouvidos.at(-1)).toBe(de(NOVO, DA_PARA_DESFAZER)));
+      await passar(100);
+      expect(h1()).toHaveTextContent(new RegExp(`^${NOVO}$`));
+    });
+
+    it("sem ela aberta, o aviso e o que se ouve também", async () => {
+      renderizar(tela());
+      const ouvidos = ouvirAnuncios();
+      const soltar = await renomearComArquivamentoNoAr();
+      soltar();
+      await waitFor(() => expect(ouvidos.at(-1)).toBe(de(NOVO, DA_PARA_DESFAZER)));
+      expect(aviso()).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+    });
+
+    it("ela vai para as arquivadas com o confirmado", async () => {
+      renderizar(tela());
+      await linkDe(NOME);
+      await abrirArquivadas();
+      await linkDe(DE_ANTES[0]!);
+      await voltar();
+      const soltar = await renomearComArquivamentoNoAr();
+      servidor.use(http.get("*/v1/conversas", () => new Promise<never>(() => {})));
+      soltar();
+      await waitFor(() => expect(nomes()).not.toContain(NOVO));
+      await abrirArquivadas();
+      expect(nomes()).toEqual([NOVO, ...DE_ANTES]);
+    });
+
+    it("confirmada com o desfazer no ar: o aviso e o que se ouve na volta têm o nome novo", async () => {
+      const [nome, ida, volta] = [0, 1, 2].map(() => Promise.withResolvers<void>()) as [
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+      ];
+      servidor.use(
+        http.patch("*/v1/conversas/:id", async ({ request }) => {
+          const { arquivada } = (await request.clone().json()) as { arquivada?: boolean };
+          await (arquivada === undefined ? nome : arquivada ? ida : volta).promise;
+          return undefined; // segue para o handler padrão
+        }),
+      );
+      renderizar(tela());
+      const ouvidos = ouvirAnuncios();
+      await escolher(NOME, "Arquivar");
+      await renomear();
+      ida.resolve();
+      await usuario.click(await screen.findByRole("button", { name: "Desfazer" }));
+      nome.resolve();
+      await waitFor(() => expect(aviso()).toHaveAccessibleName(de(NOVO, "Conversa arquivada.")));
+      volta.resolve();
+      await waitFor(async () => expect(await linkDe(NOVO)).toHaveFocus());
+      await waitFor(() => expect(ouvidos.at(-1)).toBe(de(NOVO, "Conversa desarquivada.")));
+    });
   });
 
   describe("a página lida antes de ela ser arquivada, que chega depois", () => {

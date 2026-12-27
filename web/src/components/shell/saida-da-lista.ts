@@ -4,7 +4,7 @@ import { useSaidas } from "@/lib/chat/provedor";
 import type { Arquivo, AvisoDeSaida, DaLista, Saida } from "@/lib/chat/saidas";
 import { focar } from "@/lib/foco";
 import { useAnunciar } from "./anuncios";
-import { focarNaLista, lugarDaPessoa } from "./linhas";
+import { alcancavel, focarNaLista, lugarDaPessoa } from "./linhas";
 
 const FEITA: Record<Saida, string> = {
   excluir: "Conversa excluída.",
@@ -37,7 +37,7 @@ const daParaDesfazer = (saida: Saida, { titulo }: DaLista) =>
 
 /**
  * A conversa saiu da lista. Pelo teclado, o foco vai para o aviso, e não para o desfazer dele: um Enter a
- * mais não desfaz. Pelo ponteiro, ou sem o aviso à vista, a pessoa ouve que dá para desfazer.
+ * mais não desfaz. Pelo ponteiro, ou se o aviso não pode receber o foco, a pessoa ouve que dá para desfazer.
  */
 export function depoisDeSair(
   saida: Saida,
@@ -45,9 +45,14 @@ export function depoisDeSair(
   peloTeclado: boolean,
   anunciar: (texto: string) => void,
 ): void {
-  const aviso = document.querySelector<HTMLElement>(`[data-aviso="${conversa.id}"]`);
-  if (peloTeclado && aviso) return focar(aviso, true);
-  focarNaLista(null, { anel: peloTeclado });
+  const seletor = `[data-aviso="${conversa.id}"]`;
+  const aviso = alcancavel(seletor);
+  if (peloTeclado && aviso) {
+    focar(aviso, true);
+    if (document.activeElement === aviso) return;
+  }
+  // O aviso que está na página e ninguém alcança é o da gaveta que fecha. Ela mesma devolve o foco, ao sair.
+  if (aviso || !document.querySelector(seletor)) focarNaLista(null, { anel: peloTeclado });
   anunciar(daParaDesfazer(saida, conversa));
 }
 
@@ -58,9 +63,10 @@ export function depoisDeSair(
 export function useArquivar() {
   const saidas = useSaidas();
   const anunciar = useAnunciar();
-  return async (conversa: DaLista, saida: Arquivo, peloTeclado: boolean) => {
-    const desfecho = await saidas.arquivar(conversa, saida);
+  return async (pedida: DaLista, saida: Arquivo, peloTeclado: boolean) => {
+    const desfecho = await saidas.arquivar(pedida, saida);
     if (desfecho === "nada") return;
+    const conversa = { id: pedida.id, titulo: saidas.nomeDe(pedida) };
     if (desfecho === "naoSaiu") return anunciar(comNome(textoDaSaida(saida, desfecho), conversa.titulo));
     const lugar = lugarDaPessoa();
     const nela = lugar?.closest(`[data-conversa="${conversa.id}"], [data-aviso="${conversa.id}"]`);

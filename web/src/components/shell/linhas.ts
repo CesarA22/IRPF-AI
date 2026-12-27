@@ -4,11 +4,14 @@
  */
 import { focar } from "@/lib/foco";
 
-/** A linha da conversa nesta lista, sem contar a que está saindo dela. */
-export function linhaDa(conversaId: string, lista: HTMLElement): HTMLElement | undefined {
-  const linhas = lista.querySelectorAll<HTMLElement>(`[data-conversa="${conversaId}"]`);
-  return [...linhas].find((linha) => linha.closest("[inert]") === null);
+/** O primeiro destes que a pessoa alcança. O que está saindo da tela e a barra que não aparece ficam inertes. */
+export function alcancavel(seletor: string, em: ParentNode = document): HTMLElement | undefined {
+  return [...em.querySelectorAll<HTMLElement>(seletor)].find((no) => no.closest("[inert]") === null);
 }
+
+/** A linha da conversa nesta lista, sem contar a que está saindo dela. */
+export const linhaDa = (conversaId: string, lista: HTMLElement) =>
+  alcancavel(`[data-conversa="${conversaId}"]`, lista);
 
 /**
  * Leva o foco à linha da conversa, na lista que a pessoa vê: a da barra ou a da gaveta. Sem a linha à
@@ -18,8 +21,7 @@ export function focarNaLista(
   conversaId: string | null,
   { controle = "a", anel }: { controle?: "a" | "button"; anel?: boolean } = {},
 ): void {
-  const listas = document.querySelectorAll<HTMLElement>("[data-lista]");
-  const lista = [...listas].find((lista) => lista.closest("[inert]") === null);
+  const lista = alcancavel("[data-lista]");
   if (lista === undefined) return focarEmQuemAbreALista(anel);
   const linha = conversaId ? linhaDa(conversaId, lista) : undefined;
   focar(linha?.querySelector<HTMLElement>(controle) ?? lista, anel);

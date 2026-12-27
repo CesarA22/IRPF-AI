@@ -8,7 +8,8 @@ import { tituloLegivel } from "@/lib/chat/cpf";
 import type { AvisoDeSaida as DaSaida } from "@/lib/chat/saidas";
 import { useAvisosDeSaida, useOcupada, useSaidas } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
-import { TOQUE_DUPLO_MS } from "@/lib/toque-duplo";
+import { dePonteiro } from "@/lib/ponteiro";
+import { guardarOLugar, TOQUE_DUPLO_MS } from "@/lib/toque-duplo";
 import { useAnunciar } from "./anuncios";
 import { focarNaLista } from "./linhas";
 import { useMira } from "./mira";
@@ -84,6 +85,20 @@ export function AvisosDeSaida() {
   const elemento = useRef<HTMLDivElement>(null);
   const foraDaMira = useMira(elemento);
 
+  const quantos = pilha.lugares.length;
+  const antes = useRef(quantos);
+  // Com a pessoa na pilha, os que entram, em cima, não tiram os outros do lugar: ela rola quanto eles escondem,
+  // por mais que entrem juntos.
+  useLayoutEffect(() => {
+    const no = elemento.current!;
+    const novos = [...no.children].slice(0, Math.max(quantos - antes.current, 0));
+    antes.current = quantos;
+    if (!comPessoa) return;
+    const altura = novos.reduce((soma, lugar) => soma + (lugar as HTMLElement).offsetHeight, 0);
+    const escondido = (total: number) => Math.max(total - no.clientHeight, 0);
+    no.scrollTop += escondido(no.scrollHeight) - escondido(no.scrollHeight - altura);
+  }, [comPessoa, quantos]);
+
   // Pode ter sobrado à vista só o lugar de quem saiu. A pausa é para o segundo toque nele não cair em outro.
   useEffect(() => {
     if (pilha.comPessoa) return;
@@ -105,7 +120,7 @@ export function AvisosDeSaida() {
   return (
     <div
       ref={elemento}
-      // A rolagem que acompanha quem entra é a de `aoEntrar`, e não a do navegador.
+      // Quem acompanha os que entram são os efeitos daqui, e não o navegador.
       className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
       onClickCapture={(evento) => {
         if (foraDaMira(evento)) evento.stopPropagation();
@@ -161,7 +176,7 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
   const idDoNome = useId();
   const elemento = useRef<HTMLDivElement>(null);
   const naTela = useIsPresent() && !vazio;
-  const dizer = (texto: string) => anunciar(comNome(texto, titulo));
+  const dizer = (texto: string) => anunciar(comNome(texto, saidas.nomeDe({ id: conversaId, titulo })));
 
   useEffect(() => {
     // Com um pedido no ar, ele espera a resposta.
@@ -172,16 +187,16 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
     return () => clearTimeout(espera);
   }, [ate, conversaId, fase, naTela, ocupada, parado, saidas]);
 
-  // A pilha que já rola vai até o que acabou de entrar. Com a pessoa nela, os outros não saem do lugar.
+  // A pilha que já rola vai até o que acabou de entrar, se a pessoa não está nela.
   const aoEntrar = useEffectEvent(() => {
-    if (!naTela || !maisNovo) return;
-    const lugar = elemento.current!.parentElement!;
-    const pilha = lugar.parentElement!;
-    if (!parado) return mostrarUm(pilha, [elemento.current!]);
-    const escondido = (altura: number) => Math.max(altura - pilha.clientHeight, 0);
-    pilha.scrollTop += escondido(pilha.scrollHeight) - escondido(pilha.scrollHeight - lugar.offsetHeight);
+    const aqui = elemento.current!;
+    if (naTela && maisNovo && !parado) mostrarUm(aqui.parentElement!.parentElement!, [aqui]);
   });
   useLayoutEffect(() => aoEntrar(), [naTela]);
+
+  const acao = ocupada && fase === "naoSaiu" ? "Tentando…" : ACAO[fase];
+  /** O que o botão dizia quando a pessoa o apertou. */
+  const apertada = useRef(acao);
 
   /**
    * Na dúvida sobre a excluída, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é de
@@ -241,9 +256,20 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
           tamanho="sm"
           className="pointer-coarse:h-10"
           aria-busy={ocupada}
-          onClick={({ detail }) => void agir(detail === 0)}
+          onPointerDown={() => {
+            apertada.current = acao;
+          }}
+          onClick={({ currentTarget, detail, nativeEvent, timeStamp }) => {
+            if (dePonteiro(nativeEvent)) {
+              // A resposta muda o que o botão faz, ou o tira daqui: não é com o segundo clique de um duplo, nem
+              // com quem apertou antes de ele mudar.
+              guardarOLugar(currentTarget, timeStamp);
+              if (apertada.current !== acao) return;
+            }
+            void agir(detail === 0);
+          }}
         >
-          {ocupada && fase === "naoSaiu" ? "Tentando…" : ACAO[fase]}
+          {acao}
         </Botao>
       </div>
     </m.div>
