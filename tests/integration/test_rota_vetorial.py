@@ -27,12 +27,11 @@ from irpf_ai.agents.contract import (
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
-from irpf_ai.db import migrate
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.migrations import MigrationContext, apply_migrations
 from irpf_ai.llm.fake import FakeLLMGateway
 from tests.conftest import liberar_sessao
-from tests.integration.conftest import Neo4jConn
+from tests.integration.conftest import Neo4jConn, migrar_com_conta
 from tests.unit.agents.test_agente import RedisFalso
 from tests.unit.agents.test_escolha_estavel import SIM, Indeciso, Rota
 from tests.unit.agents.test_vetorial import selecao
@@ -314,13 +313,14 @@ async def test_o_link_publico_so_mostra_a_citacao_que_o_grafo_ainda_confirma(
         async def answer(self, _: AnswerRequest) -> AsyncIterator[AgentEvent]:
             yield DoneEvent(result=resultado)
 
-    await asyncio.to_thread(migrate.upgrade, postgres_isolado)  # abre o próprio laço
+    await asyncio.to_thread(migrar_com_conta, postgres_isolado)  # abre o próprio laço
     neo4j = {"uri": conversa.conn.uri, "username": conversa.conn.username,
              "password": SecretStr(conversa.conn.password)}  # fmt: skip
     ajustes = postgres_isolado.model_copy(update={f"neo4j_{k}": v for k, v in neo4j.items()})
     app = create_app(ajustes, answer_agent=Pronto(), chat_memory=NoMemory(), chat_audit=NoAudit())
     with TestClient(liberar_sessao(app)) as cliente:
         turno = cliente.post("/v1/chat", json={"question": PERGUNTA})
+        assert turno.status_code == 200, turno.text
         criar = f"/v1/conversas/{turno.headers['x-conversation-id']}/compartilhar"
         link = f"/v1/compartilhados/{cliente.post(criar).json()['token']}"
 
