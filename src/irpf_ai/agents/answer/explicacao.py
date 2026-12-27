@@ -1213,12 +1213,13 @@ _DIRECAO = {"ate": "ate", "desde": "desde", "partir": "desde", "entre": "entre"}
 _DIRECOES = frozenset(_DIRECAO.values())
 _PREPOSICAO = frozenset({"de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos",
                          "à", "às"})  # fmt: skip
+_LIGA_NOMES = _PREPOSICAO | {"sobre", "com", "sem", "por", "pelo", "pela", "pelos", "pelas", "para",
+                             "contra"}  # fmt: skip
 _SE_PULA = _PREPOSICAO | ROTULOS_DE_ANO | {
     "a", "as", "o", "os", "um", "uma", "uns", "umas", "foi", "foram",
     "seu", "seus", "sua", "suas", "todo", "todos", "toda", "todas",
     "anos", "calendarios", "exercicios", "financeiro", "financeiros",
 }  # fmt: skip
-# Logo antes do nome, o ano é também do que vem antes: "impostos e lucros apurados até 2025".
 _COORDENA = frozenset({"e", "ou", "nem", "mas", "mais", "menos", "como", "quanto", "tanto", "tambem",
                        "ainda", "alem", "inclusive", "seja", "quer", "ora", "junto"})  # fmt: skip
 # O que, no fato, abre outra oração ou não é nome. Vem com `_SEM_GRANDEZA`, e as duas são classes
@@ -1234,9 +1235,14 @@ _NAO_E_NOME = re.compile(
 _FLEXAO = re.compile(r"(?P<cao>[cs]ao)$|(?P<coes>[cs]oes)$|[ao]s?$")
 
 
+def _na_oracao(antes: str) -> list[str]:
+    """As palavras depois do último corte, como estão escritas: "à" é preposição, e "a", artigo."""
+    return re.findall(r"\w+", _FORA_DA_ORACAO.split(antes)[-1])
+
+
 def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
     """Da mais próxima do ano para a mais distante, cada uma com a palavra que vem antes dela."""
-    ditas = re.findall(r"\w+", _FORA_DA_ORACAO.split(antes)[-1])
+    ditas = _na_oracao(antes)
     pares = zip(map(sem_acento, ditas), ["", *ditas], strict=False)
     return [
         (_DIRECAO.get(p, p), anterior) for p, anterior in reversed([*pares]) if p not in _SE_PULA
@@ -1284,6 +1290,28 @@ def _de_que_e_o_ano(antes: str) -> list[str]:
     return []
 
 
+def _ha_outro_dono(antes: list[str], ligada: str, *, complemento: bool) -> bool:
+    """Outro nome antes do certo também pode ser o dono do ano? Em "impostos e lucros apurados até
+    2025", o ano é dos dois. Em "impostos sobre os lucros apurados até 2025", "apurados" concorda com
+    os dois. E "impostos lucros" é uma lista que perdeu o sinal."""
+    primeiro = True
+    while antes:
+        puladas = set[str]()
+        while antes and (sem_acento(antes[-1]) in _SE_PULA or antes[-1] in _LIGA_NOMES):
+            puladas.add(antes.pop())
+        if primeiro and antes and antes[-1] != "é" and sem_acento(antes[-1]) in _COORDENA:
+            return True
+        # "Confere os lucros", "exigida a posição", "aprovam lucros": outra coisa começa aqui.
+        if not (puladas & _LIGA_NOMES or (primeiro and not puladas)):
+            return False
+        if not antes or not _pode_ser_nome(sem_acento(antes[-1])):
+            return False
+        if _concordam(sem_acento(antes.pop()), ligada) or (complemento and puladas):
+            return True
+        primeiro = False
+    return False
+
+
 def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
     """O ano da frase é do mesmo que o do fato, e só disso? Os dois textos vão até o ano."""
     na_frase, no_fato = (
@@ -1299,10 +1327,10 @@ def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
         return False
     if len(ditas) == n:  # nada antes do nome: só no começo da frase, e não em "impostos, lucros"
         return _FORA_DA_ORACAO.search(na_frase) is None
-    colada = sem_acento(palavras[n - 1][1])  # "impostos lucros": uma lista que perdeu o sinal
-    if _pode_ser_nome(colada) and _concordam(colada, ditas[n - 1]):
-        return False
-    return ditas[n] not in _COORDENA
+    ligada, anterior = next(par for par in palavras if par[0] not in _DIRECOES)
+    brutas = _na_oracao(na_frase)
+    nome = [i for i, p in enumerate(brutas) if sem_acento(p) not in _SE_PULA][-n]
+    return not _ha_outro_dono(brutas[:nome], ligada, complemento=anterior in _PREPOSICAO)
 
 
 def _tem_numero_por_extenso(texto: str) -> bool:

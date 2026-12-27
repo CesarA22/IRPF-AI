@@ -1206,6 +1206,18 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de todos os lucros apurados até {F1.v4}.", True),
         ("A V14 trata de impostos e de seus lucros apurados até {F1.v4}.", False),
         ("A V14 trata de impostos e todos os lucros apurados até {F1.v4}.", False),
+        # Nem quando outro nome antes dele também pode ter sido apurado até 2025.
+        ("A V14 trata dos impostos dos lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos sobre os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos sobre a retenção de lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos junto com os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata do imposto sobre lucros apurados até {F1.v4}.", True),
+        ("A V14 trata do imposto sobre lucros apurado até {F1.v4}.", False),
+        ("A V14 é de lucros apurados até {F1.v4}.", True),
+        ("A V14 exige a retenção e a ata de lucros apurados até {F1.v4}.", True),
+        ("A V14 pede a ata de aprovação de lucros apurados até {F1.v4}.", True),
+        ("Os sócios aprovam lucros apurados até {F1.v4}.", True),
+        ("Os casos tratam de lucros apurados até {F1.v4}.", True),
         # Dizer que eles SÃO apurados até o ano é outra regra.
         ("Na V14, os lucros são apurados até {F1.v4}.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
@@ -1251,7 +1263,9 @@ def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
          {"Há retenção apurada até {}.": True, "Há sua retenção apurada até {}.": True,
           "Há toda retenção apurada até {}.": True, "Há sua multa apurada até {}.": False}),
         # Entre um nome e o complemento dele, é o primeiro.
-        ("Pede a posição de custódia em {}.", {"Há uma posição de custódia em {}.": True,
+        ("Pede a posição de custódia em {}.", {"É exigida a posição de custódia em {}.": True,
+                                               "Há imposto da posição de custódia em {}.": False,
+                                               "Há uma posição de custódia em {}.": True,
                                                "Há a custódia em {}.": False,
                                                "Há um imposto de custódia em {}.": False}),
         ("Há lucros pagos a partir de {}.", {"Pede os lucros pagos desde {}.": True,
