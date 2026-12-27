@@ -757,7 +757,11 @@ async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
      "cujas cotas foram vendidas em 2024", "que vendeu 2 casas e 1 carro em 31.12.2024",
      "da empresa vendida em 2024", "que transferiu as suas cotas da empresa para o filho em 2024",
      "que comprou um imóvel no mês de março de 2024", "que comprou um imóvel em março/2024",
-     "que vendeu a casa no dia 10 de março de 2024", "que vendeu a casa depois de 2024"],
+     "que vendeu a casa no dia 10 de março de 2024", "que vendeu a casa depois de 2024",
+     "com as cotas vendidas até 2024", "que comprou cotas em um fundo em 2024",
+     "que doou a casa aos filhos em 2024", "que doou a casa à filha em 2024",
+     "que doou as suas 2 casas para a sua filha em 2024", "que adquiriu o carro em 2024",
+     "que alienou o terreno em 2024", "que permutou a loja em 2024"],
 )  # fmt: skip
 def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
     for pergunta in (f"O que falta no CT-001, {caso}?", f"{caso}. O que falta no CT-001?",

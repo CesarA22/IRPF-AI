@@ -168,7 +168,7 @@ _COMPLEMENTO = (  # "e o carro", "da empresa", "para a filha", "no exterior"
 _DO_CASO = re.compile(
     rf"\b(?:{_VENDEU} (?:{_ARTIGO} ){{0,3}}{_BEM}|{_COISA} que {_VENDEU}"
     rf"|{_BEM} (?:fo(?:i|ram) )?{_VENDIDO})(?: {_COMPLEMENTO}){{0,4}}"
-    r" (?:em|ate|desde|(?:antes|depois) de|[dn]o (?:ano|mes|dia)(?: de)?)"
+    r" (?:em|ate|(?:antes|depois) de|no (?:ano|mes|dia)(?: de)?)"
     rf" (?:\d\d?o? de )?(?:{_NOME_DO_MES}(?: de |[ /]))?(?:\d\d?[/.-]){{0,2}}(?P<ano>{_AAAA})"
 )
 

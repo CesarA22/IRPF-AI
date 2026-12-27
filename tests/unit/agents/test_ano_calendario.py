@@ -187,6 +187,7 @@ def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]
                 " em 98",
                 " em 202",
                 " em 12025",
+                " em 25 mesmo",
                 " em 2k25",
                 " em 2o2o",
                 " em 2 0 2 5",
