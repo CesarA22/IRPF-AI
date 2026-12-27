@@ -21,6 +21,7 @@ from irpf_ai.agents.answer.explicacao import AfirmacaoGerada, ExplicacaoGerada, 
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.ferramentas.completude import CYPHER_SEM_DOCUMENTO
 from irpf_ai.agents.answer.routes.ferramentas.ontologia import CYPHER_BASE
+from irpf_ai.agents.answer.routes.tools import DossieLido
 from irpf_ai.agents.contract import AnswerRequest, AnswerResult, ClaimOut, Turn
 from irpf_ai.api.publico import snapshot_publico
 from irpf_ai.core.config import Settings
@@ -31,10 +32,15 @@ V04, V15 = "O que fundamenta a V04", "O que fundamenta a V15"
 VALIA_ATE_2025, VALE_DESDE_2026 = "Lei antiga, art. 1º", "Lei nova, art. 1º"
 PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
 DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
+NAO_O_DO_CASO = ", e não o da data do caso que a pergunta cita."
 UM_SO = "não deu para saber de qual ano-calendário é a pergunta"
+OU_NENHUM = (f"{UM_SO}; escreva um ano só, com quatro algarismos, depois de “ano-calendário” ou de "
+             "“DIRPF”, ou não escreva nenhum, e vale o do dossiê.")  # fmt: skip
 QUAL_E = ("a pergunta não diz se {0} é o ano-calendário ou o ano da declaração; escreva "
           "“ano-calendário {0}” ou “DIRPF {0}”.")  # fmt: skip
 VARIOS = "a pergunta cita mais de um ano: "
+FALA_EM_2025 = ("o dossiê SINT-CT-001 é do ano-calendário 2026, e a pergunta fala em 2025; para usar "
+                "o ano do dossiê, pergunte sem o outro.")  # fmt: skip
 
 
 Vigencia = tuple[int | None, int | None]
@@ -148,13 +154,16 @@ def no_link(pergunta: str, r: AnswerResult) -> str:
         (f"{V04}?", [], PADRAO, VALIA_ATE_2025),
         (f"A Lei nº 15.270/2025 está entre as normas? {V04}?", [], PADRAO, VALIA_ATE_2025),
         (f"{V04} para o CT-001?", [], DO_CT001, VALE_DESDE_2026),
-        # Com o dossiê na pergunta, o ano é o dele, e o outro é a data do caso.
-        (f"{V04} para o CT-001, que vendeu a casa em 2024?", [], DO_CT001, VALE_DESDE_2026),
-        (f"{V04} para o CT-001, que vendeu a casa em 30 dias, no ano anterior?", [], DO_CT001,
-         VALE_DESDE_2026),
+        # Com o dossiê na pergunta, o ano é o dele. O do caso não o muda, e a resposta diz isso.
+        (f"{V04} para o CT-001, que vendeu a casa em 2024?", [],
+         f"{DO_CT001[:-1]}{NAO_O_DO_CASO}", VALE_DESDE_2026),
+        (f"{V04} em 2026 para o CT-001, que vendeu a casa em 2024?", [],
+         f"{DO_CT001[:-1]}{NAO_O_DO_CASO}", VALE_DESDE_2026),
         (f"{V04} para o CT-001 na DIRPF 2027, da casa vendida em 2024?", [],
-         "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001.",
-         VALE_DESDE_2026),
+         "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001"
+         f"{NAO_O_DO_CASO}", VALE_DESDE_2026),
+        (f"{V04} para o CT-001, que vendeu a casa em 2026?", [], DO_CT001, VALE_DESDE_2026),
+        (f"{V04} para o CT-001, que vendeu a casa em 30 dias?", [], DO_CT001, VALE_DESDE_2026),
         (f"{V04}?", [("user", "O que falta no CT-001?")], DO_CT001, VALE_DESDE_2026),
         # O último dossiê de que a pessoa falou, e não o que a resposta citou.
         (f"{V04}?", [("user", "O que falta no CT-002?"), ("assistant", "No CT-002, nada."),
@@ -227,10 +236,10 @@ async def test_a_frase_do_ano_cita_de_onde_ele_saiu(
         ("O que falta no CT-001 na declaração de 2027?",
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001."),
         ("O que falta no CT-001?", DO_CT001),
-        ("O que falta no CT-001 em 30 dias, neste ano?", DO_CT001),
+        ("O que falta no CT-001 em 30 dias?", DO_CT001),
         ("O que falta no CT-001, o SINT-CT-001?", DO_CT001),  # os dois nomes são do mesmo
-        # A data do caso não é o ano da resposta.
-        ("O que falta no CT-001, que vendeu a casa em 2025?", DO_CT001),
+        # A data do caso não é o ano da resposta, que diz isso.
+        ("O que falta no CT-001, que vendeu a casa em 2025?", f"{DO_CT001[:-1]}{NAO_O_DO_CASO}"),
         ("O que falta no CT-004?", "Considerei o ano-calendário 2025, o do dossiê CT-004."),
     ],
 )  # fmt: skip
@@ -492,6 +501,22 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
         (f"{V04} para o CT-001 em 2025?", "nao_sustentada",
          "o dossiê SINT-CT-001 é do ano-calendário 2026, e a pergunta é sobre o ano-calendário "
          "2025"),
+        # O ano escrito vence o do dossiê, com qualquer palavra que venha junto.
+        *((p, "nao_sustentada",
+           "o dossiê SINT-CT-001 é do ano-calendário 2026, e a pergunta é sobre o ano-calendário 2025.")
+          for p in (f"{V04} no ano de 2025 para o dossiê CT-001?",
+                    f"{V04} no ano de 2025 para o dossiê CT-001, por gentileza?",
+                    "O que falta no CT-001 em 2025?")),
+        (f"{V04} no ano de 2025 para o dossiê CT-001, urgente?", "nao_sustentada", FALA_EM_2025),
+        ("O que falta no CT-001, com urgência, em 2025?", "nao_sustentada", FALA_EM_2025),
+        ("O que falta no CT-001, que recebeu dividendos em 2025?", "nao_sustentada", FALA_EM_2025),
+        *((f"O que falta no CT-001, {sem} 2026?", "nao_sustentada", QUAL_E.format(2026))
+          for sem in ("sem o ano de", "sem ser em", "antes de")),
+        (f"{V04} para o CT-001, que vendeu a casa, em 2025?", "nao_sustentada", FALA_EM_2025),
+        # 2026 pode ser o da declaração, que é a de 2025, e 2027 pode ser o deste dossiê.
+        *((p.format(a), "nao_sustentada", QUAL_E.format(a)) for a in (2026, 2027)
+          for p in (f"{V04} para o CT-001, que declaro em {{}}?",
+                    "O que falta no CT-001, que declaro em {}?")),
         ("O que falta no CT-003?", "nao_sustentada", "o dossiê CT-003 não traz o ano-calendário"),
         (f"{V04} para o CT-003?", "nao_sustentada", "o dossiê CT-003 não traz o ano-calendário"),
         (f"{V04} para o CT-999?", "nao_sustentada", "o dossiê CT-999 não está no Grafo 2"),
@@ -584,6 +609,65 @@ async def test_o_ano_que_nao_se_le_vira_pergunta_e_nunca_a_base_de_outro_ano(
         assert r.answer in no_link(pergunta, r)
 
 
+@pytest.mark.parametrize("pergunta", [f"{V04} para o CT-001 {{}}?", f"{{}}, {V04} para o CT-001?",
+                                      "O que falta no CT-001 {}?",
+                                      "{}, o que falta no CT-001?"])  # fmt: skip
+@pytest.mark.parametrize(
+    ("como", "diz"),
+    [
+        # As do Coruja no #308, e outras formas de não dizer um ano só.
+        ("em 2024 e 2025", f"{VARIOS}2024 e 2025; pergunte sobre um de cada vez."),
+        ("em 2024 e em 2025", VARIOS),
+        ("nos exercícios 2027 e 28", OU_NENHUM),
+        ("antes do exercício 2027", OU_NENHUM),
+        ("nos exercícios 2027, 2028", VARIOS),
+        ("na DIRPF 2027, do imóvel de 2024", VARIOS),
+        ("na DIRPF 2027 e na seguinte", OU_NENHUM),
+        ("no próximo exercício", OU_NENHUM),
+        ("no ano passado", OU_NENHUM),
+        ("neste ano", OU_NENHUM),
+        ("em 25", OU_NENHUM),
+        ("de 25", OU_NENHUM),
+        ("em 2.025", OU_NENHUM),
+        ("no ano de 2O25", OU_NENHUM),
+        ("em 3025", OU_NENHUM),
+        ("(25)", OU_NENHUM),
+        ("no ano da venda", OU_NENHUM),
+    ],
+)
+async def test_com_o_dossie_todo_ano_escrito_tambem_precisa_de_leitura(
+    settings: Settings, pergunta: str, como: str, diz: str
+) -> None:
+    """O dossiê apagava a dúvida, e a resposta saía pelo ano dele sem dizer que havia outro."""
+    r = await perguntar(settings, pergunta.format(como))
+
+    assert (r.abstained, r.abstention_reason) == (True, "nao_sustentada"), r.answer
+    assert f" Motivo: {diz}" in r.answer, r.answer
+    assert (r.queries, r.claims) == ([], [])
+
+
+def test_gerativo_com_o_dossie_de_outro_ano_nenhum_ano_escrito_responde() -> None:
+    """A palavra que o código não conhece não faz do ano a data do caso: só a lista positiva faz."""
+    antes = ["", "em ", "no ", "na DIRPF ", "no exercício ", "no ano-calendário ", "até ", "para ",
+             "do lucro de ", "na declaração entregue em ", "no ano ", "vendi, em "]  # fmt: skip
+    sinais = [*string.punctuation, "\u2014", "”", "\u00a0", "\n", "", " "]
+    voltas = ["{}", "{}, por gentileza", "urgente, {}", "{} pro cliente", "que vendeu a casa e {}",
+              "que vendeu a casa, {}", "que vendeu a casa\n{}"]  # fmt: skip
+    respondidas = []
+    for inicio, volta, ini, a, b in itertools.product((V04, "O que falta"), voltas, antes, sinais,
+                                                      ("", " ", ".", ")", "/")):  # fmt: skip
+        if a == "$":
+            continue  # "R$ 2026" é dinheiro
+        pergunta = f"{inicio} para o CT-001 {volta.format(f'{ini}{a}2026{b}')}?"
+        try:
+            lido = ano._um_ano_so(pergunta, com_dossie=True)
+            ano._do_dossie(DossieLido(id="CT-001", ano=2019), lido)
+        except ano.AnoIndefinidoError:
+            continue
+        respondidas.append(pergunta)
+    assert respondidas == []
+
+
 def test_gerativo_o_ano_escrito_nunca_termina_no_padrao() -> None:
     """Qualquer que seja o jeito de o escrever: ou o ano é o da pergunta, ou a pessoa tem de dizer."""
     antes = ["", "em ", "no ", "na DIRPF ", "no exercício ", "no ano-calendário ", "até ", "para ",
@@ -595,7 +679,7 @@ def test_gerativo_o_ano_escrito_nunca_termina_no_padrao() -> None:
             continue  # "R$ 2026" é dinheiro
         pergunta = f"{V15} {ini}{a}2026{b}?"
         try:
-            pedido = ano._um_ano_so(pergunta, escolhe_a_norma=True)
+            pedido = ano._um_ano_so(pergunta, com_dossie=False)
         except ano.AnoIndefinidoError:
             pedidos += 1
             continue
@@ -641,12 +725,69 @@ async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
     assert [q.params["ano"] for q in r.queries] == [2026]
 
 
-def test_a_ferramenta_que_usa_o_ano_do_dossie_nao_pede_o_da_pergunta() -> None:
-    """O dossiê pode ser o da conversa, e o que a pergunta diz são datas do caso."""
-    pergunta = "O que falta? Vendi a casa em 2024, e entrego no próximo ano."
-    assert ano._um_ano_so(pergunta, escolhe_a_norma=False) == ano.AnoPedido()
-    with pytest.raises(ano.AnoIndefinidoError):
-        ano._um_ano_so(pergunta, escolhe_a_norma=True)
+@pytest.mark.parametrize(
+    "pergunta",
+    ["O que falta no CT-001 em 2026?", "O que falta no CT-001 no ano-calendário 2026?",
+     "Quais documentos faltam no dossiê CT-001 em 2026?", "Quais são as pendências do CT-001 em 2026?",
+     "Em 2026, há algum item sem documento no CT-001?", "Bom dia! O que falta no CT-001 em 2026?",
+     "Há alguma pendência no CT-001 em 2026, por gentileza?"],
+)  # fmt: skip
+async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
+    settings: Settings, pergunta: str
+) -> None:
+    r = await perguntar(settings, pergunta)
+
+    assert not r.abstained, r.answer
+    assert r.claims[-1].texto == DO_CT001
+
+
+@pytest.mark.parametrize(
+    "caso",
+    ["que vendeu a casa em 2024", "que vendeu a casa e o carro em 2024", "vendeu a casa em 2024",
+     "que comprou ações no exterior em março de 2024", "que vendeu um imóvel em 10/03/2024",
+     "que vendeu um imóvel em 10 de março de 2024", "que doou o apartamento para a filha em 2024",
+     "que herdou a casa do pai no ano de 2024", "Vendi 2 casas em 2024", "da casa vendida em 2024",
+     "que vendeu a casa antes de 2024", "da casa que vendeu em 2024", "após ter vendido a casa em 2024",
+     "cujas cotas foram vendidas em 2024"],
+)  # fmt: skip
+def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
+    for pergunta in (f"O que falta no CT-001, {caso}?", f"{caso}. O que falta no CT-001?",
+                     f"{V04} para o CT-001, {caso}?"):  # fmt: skip
+        assert ano._um_ano_so(pergunta, com_dossie=True) == ano.AnoPedido(do_caso=(2024,)), pergunta
+        with pytest.raises(ano.AnoIndefinidoError):  # sem o dossiê, pode ser o ano que se quer
+            ano._um_ano_so(pergunta, com_dossie=False)
+
+
+@pytest.mark.parametrize(
+    "caso",
+    [
+        # O corte, a conjunção ou outra pergunta no meio: o ano pode não ser o da venda.
+        "que vendeu a casa, em 2024", "que vendeu a casa; em 2024", "que vendeu a casa (em 2024)",
+        "que vendeu a casa \u2014 em 2024", "que vendeu a casa e em 2024", "que vendeu a casa 2024",
+        "que vendeu a casa e quer a base de 2024", "que vendeu a casa quero a base de 2024",
+        "que vendeu a casa qual a base em 2024", "que vendeu a casa com base em 2024",
+        "que vendeu a casa para 2024", "que vendeu a casa ano 2024", "que vendeu a casa em 2024/2024",
+        "que vendeu a casa \u2022 em 2024", "que vendeu a casa \u2192 em 2024",
+        # Sem o que se vendeu, no futuro, ou de um fato que é da declaração.
+        "que vendeu em 2024", "que vende a casa em 2024", "que vai vender a casa em 2024",
+        "cuja empresa recebeu em 2024", "que declarou a casa em 2024",
+        "que entregou a declaração em 2024",
+        "que recebeu a restituição em 2024", "que pagou o imposto em 2024",
+        # O ano da renda é o ano-calendário dela.
+        "que recebeu lucros em 2024", "com os dividendos recebidos em 2024",
+        "com lucros apurados até 2024", "que recebeu lucros do exercício de 2024",
+    ],
+)  # fmt: skip
+def test_o_ano_que_pode_nao_ser_a_data_do_caso_nao_fica_de_fora(caso: str) -> None:
+    pedido = ano._um_ano_so(f"O que falta no CT-001, {caso}?", com_dossie=True)
+    assert pedido.soltos == (2024,), pedido
+
+
+def test_so_a_primeira_data_depois_do_verbo_e_a_do_caso() -> None:
+    for caso in ("vendeu a casa em 2024 e 2025", "vendeu a casa em 2024 e em 2025",
+                 "vendeu a casa em 2024 em 2025", "vendeu a casa em 2024/2025"):  # fmt: skip
+        pedido = ano._um_ano_so(f"O que falta no CT-001, que {caso}?", com_dossie=True)
+        assert (pedido.do_caso, pedido.anos or pedido.soltos) == ((2024,), (2025,)), caso
 
 
 @pytest.mark.parametrize(
@@ -688,32 +829,32 @@ async def test_a_abstencao_da_verificacao_tambem_diz_o_ano(settings: Settings) -
 @pytest.mark.parametrize(
     ("frase", "passa"),
     [
-        ("A base vale no ano-calendário {F1.v1}.", True),
-        ("A base vale em {F1.v1}.", True),
-        ("A base vale no exercício {F1.v2}.", True),
-        ("A base vale no exercício de {F1.v2}.", True),
+        ("Há norma aprovada no ano-calendário {F1.v1}.", True),
+        ("Há norma aprovada em {F1.v1}.", True),
+        ("Há norma aprovada no exercício {F1.v2}.", True),
+        ("Há norma aprovada no exercício de {F1.v2}.", True),
         # Um no lugar do outro.
-        ("A base vale no exercício {F1.v1}.", False),
-        ("A base vale no exercício de {F1.v1}.", False),
-        ("A base vale nos exercícios de {F1.v1}.", False),
-        ("A base vale no exercício\u00a0{F1.v1}.", False),
-        ("A base vale no ano-calendário {F1.v2}.", False),
-        ("A base vale em {F1.v2}.", False),
+        ("Há norma aprovada no exercício {F1.v1}.", False),
+        ("Há norma aprovada no exercício de {F1.v1}.", False),
+        ("Há norma aprovada nos exercícios de {F1.v1}.", False),
+        ("Há norma aprovada no exercício\u00a0{F1.v1}.", False),
+        ("Há norma aprovada no ano-calendário {F1.v2}.", False),
+        ("Há norma aprovada em {F1.v2}.", False),
         # Um no lugar do outro, de longe.
-        ("No exercício, a base vale em {F1.v1}.", False),
-        ("Nos exercícios, a base vale em {F1.v1}.", False),
-        ("A base vale em {F1.v1}, o ano do exercício.", False),
+        ("No exercício, há norma aprovada em {F1.v1}.", False),
+        ("Nos exercícios, há norma aprovada em {F1.v1}.", False),
+        ("Há norma aprovada em {F1.v1}, o ano do exercício.", False),
         # O ano escrito pelo modelo, e não pelo marcador.
-        ("A base vale no ano-calendário 2025.", False),
-        ("A base vale no ano-calendário 2024.", False),
-        ("A base vale no exercício 2026.", False),
+        ("Há norma aprovada no ano-calendário 2025.", False),
+        ("Há norma aprovada no ano-calendário 2024.", False),
+        ("Há norma aprovada no exercício 2026.", False),
         # O par é da frase do código: a do modelo não tem de onde tirar o segundo.
-        ("A base vale no ano-calendário {F1.v1} (exercício {F1.v2}).", False),
+        ("Há norma aprovada no ano-calendário {F1.v1} (exercício {F1.v2}).", False),
     ],
 )
 def test_na_prosa_exercicio_e_ano_calendario_nao_se_trocam(frase: str, passa: bool) -> None:
-    fato = ClaimOut(texto="A base vale no ano-calendário 2025; a base vale no exercício 2026.",
-                    citacoes=["Consulta:1"], natureza="fato_grafo", origem="codigo")  # fmt: skip
+    fato = ClaimOut(texto="Há norma aprovada no ano-calendário 2025; há norma aprovada no exercício "
+                    "2026.", citacoes=["Consulta:1"], natureza="fato_grafo", origem="codigo")  # fmt: skip
 
     conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
 
@@ -723,10 +864,10 @@ def test_na_prosa_exercicio_e_ano_calendario_nao_se_trocam(frase: str, passa: bo
 @pytest.mark.parametrize("dito", ["exercício", "exercício de", "exercício financeiro de",
                                   "exercícios de"])  # fmt: skip
 def test_na_prosa_o_exercicio_do_fato_nao_vira_ano_solto(dito: str) -> None:
-    fato = ClaimOut(texto=f"A regra vale no {dito} 2026.", citacoes=["Consulta:1"],
+    fato = ClaimOut(texto=f"Há regra aprovada no {dito} 2026.", citacoes=["Consulta:1"],
                     natureza="fato_grafo", origem="codigo")  # fmt: skip
-    for frase, passa in (("A regra vale no exercício {F1.v1}.", True),
-                         ("A regra vale em {F1.v1}.", False)):  # fmt: skip
+    for frase, passa in (("Há regra aprovada no exercício {F1.v1}.", True),
+                         ("Há regra aprovada em {F1.v1}.", False)):  # fmt: skip
         conferida = conferir_frase(AfirmacaoGerada(texto=frase, fatos=[1]), [fato])
         assert (conferida.problemas == ()) == passa, (frase, conferida.problemas)
 

@@ -8,9 +8,10 @@ falou na conversa; o da configuração (`ANO_CALENDARIO_PADRAO`). Sem nenhum, o 
 no da configuração não há resposta, vale o ano em que há, e a resposta começa dizendo isso.
 
 A leitura é por lista POSITIVA: o ano só conta logo depois de uma palavra que diz de que ano se
-trata. Em "comprei em 2019", 2019 é a data do caso. Mas o ano que não se lê fica marcado: na pergunta
-sobre a base de uma verificação, em que é ele que escolhe a norma, o agente pede que a pessoa o diga,
-em vez de responder com a de outro ano.
+trata. O ano que não se lê fica marcado, e o agente pede que a pessoa o diga, em vez de responder pelo
+de outro. O dossiê não dispensa essa leitura (Coruja no #308): o ano escrito vence o dele, e a resposta
+diz quando os dois não são o mesmo. Só a data do caso ("que vendeu a casa em 2019") fica de fora, também
+por lista positiva.
 """
 
 import re
@@ -57,23 +58,49 @@ _DA_EMPRESA = re.compile(
     r"\b(?:lucros?|prejuizos?|dividendos?|resultados?|balanc\w+|demonstrac\w+|dre|atas?|empresas?"
     r"|apura\w+|distribu\w+)\b[^.,;:?!()]*$"
 )
-# O ano escrito de um jeito que não se lê. Depois de quem o diz, qualquer número: "DIRPF 26",
-# "exercício 2025/26". Depois de "em", de "para" ou de outro ano, só o que parece um: "em 26",
-# "em 2.026", "nos exercícios 2026 e 27".
-_NAO_E_ANO = r"(?!\d| ?%|[.,]\d|[/-]\d\d?[/-]\d)"  # "27,5%", "30.000" e "30/04/2026" não são
-_NUMERO = rf"(?!{_AAAA})(?:19|3\d|2\d{{1,4}}|2[. ]0\d\d){_NAO_E_ANO}|(?:dezenove|vinte|trinta)\b"
-_PELA_METADE = rf"{_AAAA} ?[/-] ?\d\d?(?!\d)"
-_ILEGIVEL = re.compile(
-    rf"(?:{_CALENDARIO}|{_EXERCICIO}){_LIGA}"
-    rf"(?:(?!{_AAAA})\d{{2,}}{_NAO_E_ANO}|{_NUMERO}|{_PELA_METADE})"
+_CODIGO = r"\b(?:v[ -]?\d\d?|(?:(?:dossie|contribuinte|cliente) )?(?:sint[ -]?)?ct[ -]?\d{1,4})\b"
+_DIA = r"(?:0?[1-9]|[12]\d|3[01])"
+_MES = r"(?:0?[1-9]|1[0-2])"
+_NOME_DO_MES = (
+    "(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
 )
-_PARECE_ANO = re.compile(
-    rf"(?:\b(?:em|para|anos?(?: de)?|v[ -]?\d\d?(?: de)?)[ (/-]|{_AAAA}{_SEPARA})(?:{_NUMERO})"
+_UM_A_NOVE = "um|dois|tres|quatro|cinco|seis|sete|oito|nove"
+_DEZ_A_TRINTA = (
+    "dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta"
+)
+_DEZ_OU_MAIS = rf"{_DEZ_A_TRINTA}|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|mil"
+# Todo número da pergunta precisa de explicação: ou é um ano que se lê, ou é um destes. O que sobra
+# ("DIRPF 26", "CT-001/25", "nos exercícios 2026 e 27", "em 2.026") é dúvida. O contrário, uma lista
+# do que parece ano, deixa sumir em silêncio o jeito de escrever que ela não previu.
+_COM_O_ANO = re.compile(  # o ano, com o dia e o mês dele: "no ano de 2025", "31/12/2025"
+    rf"(?:\banos?(?: de)?[ :(/-]*)?(?:(?<!\d)(?:{_DIA}[/.-])?{_MES}[/.-])?{_AAAA}"
+)
+_NUMERO = r"(?<![\d.,])\d+(?:[.,]\d+)*"
+_EXTENSO = rf"(?:{_UM_A_NOVE}|{_DEZ_OU_MAIS})"
+_MILHOES = r"(?:mil|milh(?:ao|oes)|bilh(?:ao|oes))"
+_NAO_E_ANO = re.compile(
+    rf"{_CODIGO}"
+    rf"|(?:\$ ?)?{_NUMERO} {_MILHOES}\b|\$ ?{_NUMERO}"  # "600 mil", "R$ 2025"
+    rf"|(?:{_NUMERO}|\b{_EXTENSO}(?:(?: e)? {_EXTENSO}){{0,5}}) ?(?:%|(?:por cento|reais|dolares|dias?"
+    r"|mes(?:es)?|semanas?|horas?|minutos?|vezes|parcelas?|linhas?|frases?|ite(?:m|ns)|bens|imoveis"
+    r"|documentos?|comprovantes?|pendencias?|acoes|cotas|quotas|contas|empresas|dependentes|filhos"
+    r"|pessoas|secoes|verificacoes|regras|normas|maiores|menores|primeir[ao]s|principais)\b)"
+    rf"|\b{_DIA}[/.-]{_MES}(?![/.-]?\d)|\b{_DIA}o? de {_NOME_DO_MES}\b|\bdia {_DIA}\b"
+    r"|\b\d\d?(?:[ao]s?|h(?:\d\d)?)\b"  # "10º", "19h30"
+    r"|\b(?:ite(?:m|ns)|sec(?:ao|oes)|grupos?|codigos?|fichas?|linhas?|paginas?|anexos?|arts?\.?"
+    r"|artigos?|leis?|decretos?|in|mp|lc) \d+(?:[.,/-]\d+)*"
+    r"|\banos?[ -]?(?:de )?(?:calendarios?|bases?|exercicios?)\b"
+    r"|\b(?:por|ao|(?:fim|final|inicio|comeco|meio) d[eo]) ano\b"
+)
+_SEM_EXPLICACAO = re.compile(  # um algarismo só não é um ano, mas "2025/6" pode ser dois
+    rf"\d[\w .,/-]?\d|#{_SEPARA}\d|\b(?:{_DEZ_OU_MAIS}|anos?)\b"
 )
 # "Antes do exercício 2026" e "a não ser na DIRPF 2026" dizem o ano, e a pergunta é sobre outros.
 _MENOS_ESTE = re.compile(
-    r"\b(?:antes|depois|apos|ate|desde|exceto|salvo|fora|menos|(?:anterior|posterior)(?:es)?"
-    r"|nao(?: (?:seja|sendo|for|era|e))?|sem ser|nao ser)(?: (?:[aoe]s?|ao|em|[dn][aeo]s?))* ?$"
+    r"\b(?:antes|depois|apos|ate|desde|exce(?:to|cao|tuando)|exclu(?:indo|ido|sive)|salvo|fora|menos"
+    r"|tirando|alem|contrario|diferentes?|em vez|(?:anterior|posterior)(?:es)?|nem"
+    r"|(?:nao|sem)(?: (?:ser|seja|sendo|for|era|e|consider\w+|inclu\w+|cont(?:e|ar)))?)"
+    r"(?: (?:[aoe]s?|ao|em|[dn][aeo]s?))* ?$"
 )
 _ANO = r"(?:anos?(?:[ -]?(?:calendarios?|bases?))?|exercicios?)"
 _ANO_OU_DECLARACAO = rf"(?:{_ANO}|declarac(?:ao|oes)|dirpf|irpf|temporadas?)"
@@ -88,12 +115,11 @@ ANO_RELATIVO = re.compile(
 )
 # "No exercício 2026 e no seguinte", "do ano-calendário 2025 em diante": depois de um ano, é outro.
 _E_OUTRO = re.compile(
-    r"\b(?:(?:seguinte|(?:anteri|posteri)or)(?:es|s)?|proxim[ao]s?|antes|depois|a?diante"
-    r"|hoje)\b"
+    r"\b(?:(?:seguinte|(?:anteri|posteri)or)(?:es|s)?|proxim[ao]s?|a?diante|hoje"
+    r"|(?:antes|depois)(?! d[aeo]s? \w))\b"  # "antes da entrega" não é outro ano
 )
 # "Em 2026", sem "calendário" nem "exercício", numa pergunta que só fala da verificação e do que a
 # sustenta. Qualquer outra palavra pode ser do caso: "para quem vendeu a casa em 2026".
-_CODIGO = r"\b(?:v[ -]?\d\d?|(?:(?:dossie|contribuinte|cliente) )?(?:sint[ -]?)?ct[ -]?\d{1,4})\b"
 _SOLTO = re.compile(
     rf"(?:\b(?:em|(?:n?o )?ano(?: de)?|para(?: o ano(?: de)?)?|a partir de|aplicam? a)"
     rf"|{_CODIGO}(?: de)?)[ :(/,-]*{_AAAA}"
@@ -101,7 +127,8 @@ _SOLTO = re.compile(
 _DA_BASE = re.compile(
     r"[aoe]s?|em|ao|[dn][aeo]s?|que|qual|quais|como|para|por|com|se|ja|ainda|me|foi|era|sao|ser|ha|tem"
     # quem pede
-    r"|oi|ola|bom|boa|dia|tarde|noite|favor|pode(?:ria)?|gostaria|quero|saber|diz(?:er)?|diga|fale"
+    r"|oi|ola|bom|boa|dia|tarde|noite|favor|gentileza|obrigad[ao]"
+    r"|pode(?:ria)?|gostaria|quero|saber|diz(?:er)?|diga|fale"
     r"|expli[cq]\w*|mostr\w*|liste|detalh\w*|descrev\w*|resum\w*|cit[ea]"
     # a verificação e o que ela faz
     r"|verificac(?:ao|oes)|regras?|confere|verifica|compara|exige|trata|faz|usa|funciona|significa"
@@ -113,6 +140,35 @@ _DA_BASE = re.compile(
     r"|val(?:e|em|er|endo|ia|iam|eu)|vig(?:ente|entes|or|ora|orava|encia)|aplica(?:m|r|va|vam)?"
     r"|exist(?:e|em|ia)|esta(?:o|va)?"
 )
+# Com um dossiê, também o que se pergunta das pendências dele. "Sem", só o documento: "sem o ano de
+# 2026" é sobre os outros.
+_DAS_PENDENCIAS = re.compile(
+    r"falt\w*|pendenc\w*|pendentes?|incomplet\w*|ausentes?|algo|algu(?:m|ns|mas?)"
+    r"|documentos?|documentacao|comprovantes?|ite(?:m|ns)"
+)
+_SEM_DOCUMENTO = re.compile(r"\bsem (?=(?:documento|comprovante)s?\b|documentacao\b)")
+# A data do caso: quando um bem mudou de dono. Com qualquer outra palavra no meio, ou com uma vírgula,
+# o ano pode ser o da pergunta: "que vendeu a casa e quer a base de 2025". O da renda é sempre ele:
+# "que recebeu lucros em 2025" fala do ano-calendário 2025.
+_VERBO = r"(?:vend|compr|adquir|do|receb|herd|alien|permut|transfer)"
+_VENDIDO = rf"{_VERBO}[ai]d[ao]s?"
+_VENDEU = rf"(?:{_VERBO}(?:ou|ei|eu|iu?|[aei]ram|[aei]mos)|{_VENDIDO})"  # e "tinha vendido"
+_BEM = (
+    r"(?:casas?|apartamentos?|imove(?:l|is)|terrenos?|fazendas?|sitios?|salas?|lojas?|carros?"
+    r"|veiculos?|motos?|barcos?|be(?:m|ns)|joias?|ac(?:ao|oes)|cotas?|quotas?|participac(?:ao|oes)"
+    r"|empresas?|fundos?|titulos?|criptomoedas?|criptoativos?|bitcoins?)"
+)
+_ARTIGO = r"(?:[ao]s?|um(?:as?)?|uns|(?:seu|sua|meu|minha)s?)"
+_NO_MEIO = (
+    rf"(?:{_ARTIGO}|d[aeo]s?|n[ao]s?|em|aos?|antes|depois|[dn]o (?:dia|mes)|{_NOME_DO_MES}"
+    rf"|\d\d?o?(?= (?:de {_NOME_DO_MES}|{_BEM})\b)"
+    rf"|(?:(?:e|para) (?:{_ARTIGO} )?)?(?:{_BEM}|filh[ao]s?|pais?|mae|irma(?:o|os|s)?|espos[ao]|marido"
+    r"|conjuge|soci[ao]s?|heranca|doacao|exterior|brasil))"
+)
+_DO_CASO = re.compile(
+    rf"\b(?:{_VENDEU}(?: {_NO_MEIO})*? {_BEM}|{_BEM} (?:que {_VENDEU}|(?:fo(?:i|ram) )?{_VENDIDO}))"
+    rf"(?: {_NO_MEIO})*? (?:em|de|ate|desde|[dn]o ano(?: de)?) (?:\d\d?/){{0,2}}(?P<ano>{_AAAA})"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,8 +178,8 @@ class AnoPedido:
     anos: tuple[int, ...] = ()  # anos-calendário, em ordem; mais de um: não dá para saber qual vale
     exercicio: bool = False  # a pergunta fala em exercício: a resposta diz os dois
     soltos: tuple[int, ...] = ()  # os que ela cita sem dizer de que ano se trata
-    ilegivel: bool = False  # ela diz de que ano se trata, e não dá para ler o número: "DIRPF 26"
-    duvida: bool = False  # isso, ou outro ano que o código não calcula: "no próximo exercício"
+    duvida: bool = False  # há um ano que o código não lê: "DIRPF 26", "no próximo exercício"
+    do_caso: tuple[int, ...] = ()  # com um dossiê, os que são a data do caso
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +188,7 @@ class AnoUsado:
 
     ano: int
     dossie: str | None = None  # é o ano deste dossiê
+    outro_no_caso: bool = False  # e a pergunta dá outro ao caso
     assumido: bool = False  # é o da configuração: ninguém disse o ano
     qual: str | None = None  # no da configuração não há resposta: "o primeiro em que ela vale"
 
@@ -139,6 +196,8 @@ class AnoUsado:
         texto = f"Considerei o {por_extenso(self.ano, exercicio=exercicio)}"
         if self.dossie is not None:
             texto += f", o do dossiê {self.dossie}"
+            if self.outro_no_caso:
+                texto += ", e não o da data do caso que a pergunta cita"
         elif self.qual is not None:
             texto += f", {self.qual}"
         elif self.assumido:
@@ -152,7 +211,11 @@ def por_extenso(ano: int, *, exercicio: bool) -> str:
 
 def ler(pergunta: str) -> AnoPedido:
     """Os anos que a pergunta diz, e o que ela diz deles sem que o código saiba ler."""
-    texto = _escrito(pergunta)
+    return _ler(_escrito(pergunta))
+
+
+def _ler(texto: str) -> AnoPedido:
+    texto = texto.replace("\n", " ")
     anos: set[int] = set()
     lidos: set[int] = set()  # onde está cada ano que tem quem o diga
     exercicio = duvida = False
@@ -165,29 +228,28 @@ def ler(pergunta: str) -> AnoPedido:
         duvida = duvida or _MENOS_ESTE.search(antes) is not None
         lidos.update(range(*m.span("anos")))
     soltos = {int(m[0]) for m in re.finditer(_AAAA, texto) if m.start() not in lidos}
-    ilegivel = _ILEGIVEL.search(texto) is not None
-    duvida = duvida or ilegivel or any(p.search(texto) for p in (_PARECE_ANO, ANO_RELATIVO))
+    resto = _NAO_E_ANO.sub(" ; ", _COM_O_ANO.sub("#", texto))
+    duvida = duvida or bool(_SEM_EXPLICACAO.search(resto) or ANO_RELATIVO.search(texto))
     duvida = duvida or (bool(lidos) and _E_OUTRO.search(texto, min(lidos)) is not None)
-    return AnoPedido(tuple(sorted(anos)), exercicio, tuple(sorted(soltos)), ilegivel, duvida)
+    return AnoPedido(tuple(sorted(anos)), exercicio, tuple(sorted(soltos)), duvida)
 
 
-_TRACO = re.compile("[\u2010-\u2015\u2212]")
+_TRACO = re.compile("[\u2010-\u2015\u2212\u00b7\u2022\u2190-\u21ff]")  # e o marcador, e a seta
 _BARRA = re.compile("[\u2044\u2215]")
-_UM_A_NOVE = "um|dois|tres|quatro|cinco|seis|sete|oito|nove"
 _DOIS_MIL = re.compile(
-    r"\b(dois mil) e ((?:dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito"
-    rf"|dezenove|vinte|trinta)(?: (?:e )?(?:{_UM_A_NOVE}))?|{_UM_A_NOVE})\b"
+    rf"\b(dois mil)(?: e)? ((?:{_DEZ_A_TRINTA})(?: (?:e )?(?:{_UM_A_NOVE}))?|{_UM_A_NOVE})\b"
 )
+_CPF_TROCADO = "<cpf:[^>]*>"
 # "LC 224/2025": o número e o ano de uma norma que a gramática de `NORMA` não conhece.
 _OUTRA_NORMA = re.compile(rf"(?<![\d./])(?:\d{{3}}|\d{{1,3}}(?:\.\d{{3}})+)/{_AAAA}")
 
 
 def _escrito(pergunta: str) -> str:
-    """Sem acento e em minúsculas, mas com a pontuação: "2026, 2027" são dois anos, e "2026/2025"
-    pode ser um só. O ano de uma norma sai com ela: é parte do nome, e não da pergunta."""
-    texto = re.sub(NORMA, " ", unicodedata.normalize("NFC", pergunta))
-    texto = sem_acento(_BARRA.sub("/", _TRACO.sub("-", texto)))
-    texto = " ".join(re.sub("[\"'*_`]", "", texto).split())
+    """Sem acento e em minúsculas, mas com a pontuação e as linhas: "2026, 2027" são dois anos, e
+    "2026/2025" pode ser um só. O ano de uma norma sai com ela: é parte do nome, e não da pergunta."""
+    texto = re.sub(f"{NORMA}|{_CPF_TROCADO}", " ", unicodedata.normalize("NFC", pergunta))
+    texto = re.sub("[\"'*_`]", "", sem_acento(_BARRA.sub("/", _TRACO.sub("-", texto))))
+    texto = "\n".join(" ".join(linha.split()) for linha in texto.splitlines())
     return _OUTRA_NORMA.sub(" ", _DOIS_MIL.sub(_em_algarismos, texto))
 
 
@@ -207,10 +269,14 @@ def _do_exercicio(lista: str, rotulo: str) -> set[int]:
     return {ano - 1 for ano in anos}
 
 
-def _so_da_verificacao(pergunta: str) -> bool:
-    """ "O que fundamenta a V15 em 2026?": o ano só pode ser o da regra."""
-    resto = re.sub(_CODIGO, " ", _SOLTO.sub(" ", _escrito(pergunta)))
-    return all(_DA_BASE.fullmatch(p) for p in re.findall(r"\w+", resto))
+def _so_ha_um_ano_possivel(texto: str, *, com_dossie: bool) -> bool:
+    """ "O que fundamenta a V15 em 2026?", "O que falta no CT-001 em 2026?": o ano só pode ser o da
+    regra ou o do dossiê."""
+    resto = re.sub(_CODIGO, " ", _SOLTO.sub(" ", texto.replace("\n", " ")))
+    listas = [_DA_BASE]
+    if com_dossie:
+        resto, listas = _SEM_DOCUMENTO.sub(" ", resto), [_DA_BASE, _DAS_PENDENCIAS]
+    return all(any(x.fullmatch(p) for x in listas) for p in re.findall(r"\w+", resto))
 
 
 # ---------------------------------------------------------------------- o ano da resposta
@@ -254,28 +320,35 @@ def _mais_de_um(o_que: str, quais: Sequence[str]) -> str:
     return f"a pergunta cita mais de um {o_que}: {lista_pt(quais)}; pergunte sobre um de cada vez"
 
 
-def _um_ano_so(pergunta: str, *, escolhe_a_norma: bool) -> AnoPedido:
-    """O ano da pergunta, ou o pedido de que a pessoa o diga. Quando é ele que escolhe a norma, nenhum
-    ano escrito fica sem leitura."""
-    pedido = ler(pergunta)
-    if _so_da_verificacao(pergunta):
+def _qual_e(ano: int) -> str:
+    return (f"a pergunta não diz se {ano} é o ano-calendário ou o ano da declaração; escreva "
+            f"“ano-calendário {ano}” ou “DIRPF {ano}”")  # fmt: skip
+
+
+def _um_ano_so(pergunta: str, *, com_dossie: bool) -> AnoPedido:
+    """O que a pergunta diz do ano, ou o pedido de que a pessoa o diga: nenhum ano escrito fica sem
+    leitura. Com um dossiê, a data do caso fica de fora, e pode sobrar um ano solto, que
+    `_do_dossie` compara com o dele."""
+    texto, do_caso = _escrito(pergunta), tuple[int, ...]()
+    if com_dossie:
+        do_caso = tuple(int(m["ano"]) for m in _DO_CASO.finditer(texto))
+        texto = _DO_CASO.sub(" ; ", texto)
+    pedido = _ler(texto)
+    if _so_ha_um_ano_possivel(texto, com_dossie=com_dossie):
         pedido = replace(pedido, anos=pedido.anos or pedido.soltos)
-    if not escolhe_a_norma or dossies_citados(pergunta):
-        # O ano é o do dossiê, e o que mais houver é data do caso.
-        pedido = replace(pedido, soltos=(), duvida=pedido.ilegivel)
-    soltos = [a for a in pedido.soltos if a not in pedido.anos]
+    soltos = tuple(a for a in pedido.soltos if a not in pedido.anos)
     if len(pedido.anos) + len(soltos) > 1:
         ditos = [por_extenso(a, exercicio=pedido.exercicio) for a in pedido.anos]
         raise AnoIndefinidoError(_mais_de_um("ano", [*ditos, *map(str, soltos)]))
-    if soltos:
-        msg = (f"a pergunta não diz se {soltos[0]} é o ano-calendário ou o ano da declaração; "
-               f"escreva “ano-calendário {soltos[0]}” ou “DIRPF {soltos[0]}”")  # fmt: skip
-        raise AnoIndefinidoError(msg)
+    if soltos and not com_dossie:
+        raise AnoIndefinidoError(_qual_e(soltos[0]))
     if pedido.duvida:
         msg = ("não deu para saber de qual ano-calendário é a pergunta; escreva um ano só, com quatro "
                "algarismos, depois de “ano-calendário” ou de “DIRPF”")  # fmt: skip
+        if com_dossie:
+            msg += ", ou não escreva nenhum, e vale o do dossiê"
         raise AnoIndefinidoError(msg)
-    return pedido
+    return replace(pedido, soltos=soltos, do_caso=do_caso)
 
 
 async def rodar(
@@ -292,7 +365,8 @@ async def rodar(
     ano não é o que se esperava, o primeiro."""
     if ferramenta.ano is None:
         return await ferramenta.rodar(consultas, params), None
-    pedido = _um_ano_so(request.question, escolhe_a_norma=ferramenta.ano == "filtro")
+    com_dossie = ferramenta.ano != "filtro" or bool(dossies_citados(request.question))
+    pedido = _um_ano_so(request.question, com_dossie=com_dossie)
     await _um_dossie_so(consultas, request.question)
     aviso: Fato | None = None
     if ferramenta.ano == "filtro":
@@ -371,6 +445,8 @@ def _da_conversa(historico: Sequence[Turn]) -> str | None:
 
 
 def _do_dossie(dossie: DossieLido, pedido: AnoPedido) -> AnoUsado:
+    """O ano do dossiê, se a pergunta não diz outro. O ano solto pode ser o ano-calendário ou o da
+    declaração, que é o seguinte."""
     if dossie.ano is None:
         msg = f"o dossiê {dossie.id} não traz o ano-calendário"
         raise AnoIndefinidoError(msg)
@@ -380,7 +456,14 @@ def _do_dossie(dossie: DossieLido, pedido: AnoPedido) -> AnoUsado:
         )
         msg = f"o dossiê {dossie.id} é do {dele}, e a pergunta é sobre o {da_pergunta}"
         raise AnoIndefinidoError(msg)
-    return AnoUsado(dossie.ano, dossie=dossie.id)
+    for solto in pedido.soltos:
+        if solto in (dossie.ano, dossie.ano + 1):
+            raise AnoIndefinidoError(_qual_e(solto))
+        msg = (f"o dossiê {dossie.id} é do {por_extenso(dossie.ano, exercicio=False)}, e a pergunta "
+               f"fala em {solto}; para usar o ano do dossiê, pergunte sem o outro")  # fmt: skip
+        raise AnoIndefinidoError(msg)
+    outro_no_caso = any(a != dossie.ano for a in pedido.do_caso)
+    return AnoUsado(dossie.ano, dossie=dossie.id, outro_no_caso=outro_no_caso)
 
 
 def _fato(usado: AnoUsado, fonte: str, aviso: Fato | None, *, exercicio: bool) -> Fato:

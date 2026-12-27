@@ -801,6 +801,59 @@ async def test_a_regra_que_so_vale_depois_e_respondida_pelo_ano_em_que_tem_base(
     assert next(c for c in r.citations if c.ref == "Verificacao:V15").props["ano_inicio"] == 2026
 
 
+UM_DE_CADA_VEZ = "a pergunta cita mais de um ano: "
+DIVERGE = "o dossiê CT-001 é do ano-calendário 2026, e a pergunta "
+SEM_O_OUTRO = "; para usar o ano do dossiê, pergunte sem o outro."
+NAO_DEU = "não deu para saber de qual ano-calendário é a pergunta; "
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "diz"),
+    [
+        # As do Coruja no #308, com o CT-001 de 2026 e a V15 desde 2026.
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001?",
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001, por gentileza?",
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 no ano de 2025 para o dossiê CT-001, é urgente?",
+         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+        ("O que fundamenta a V15 para o CT-001 em 2024 e 2025?", f"{UM_DE_CADA_VEZ}2024 e 2025;"),
+        ("O que fundamenta a V15 para o CT-001 em 2024 e em 2025?",
+         f"{UM_DE_CADA_VEZ}ano-calendário 2024 e ano-calendário 2025;"),
+        ("O que fundamenta a V15 para o CT-001 nos exercícios 2027 e 28?", NAO_DEU),
+        ("Nos exercícios 2027 e 28, o que falta no CT-001?", NAO_DEU),
+        ("O que fundamenta a V15 para o CT-001 antes do exercício 2027?", NAO_DEU),
+        ("Antes do exercício 2027, o que falta no CT-001?", NAO_DEU),
+        ("O que falta no CT-001 em 2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que falta no CT-001, que recebeu lucros em 2025?",
+         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+        # E o controle: a data em que o bem mudou de dono não é o ano da pergunta.
+        ("O que fundamenta a V15 para o CT-001, que vendeu a casa em 2025?", None),
+        ("O que falta no CT-001, que vendeu a casa em 2025?", None),
+    ],
+)  # fmt: skip
+async def test_o_ano_escrito_vence_o_do_dossie(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, settings: Settings, pergunta: str, diz: str | None
+) -> None:
+    pedido = AnswerRequest(question=pergunta, request_id="it", deadline=time.monotonic() + 8)
+    norma = ("ano_inicio: 2026, status: 'aprovado'", "aprovado")
+    with mutacao(neo4j_exclusivo, *_v15_desde_2026(norma)):
+        *_, done = [e async for e in AgenteRespostas(leitor, settings).answer(pedido)]
+
+    assert isinstance(done, DoneEvent)
+    r = done.result
+    assert r.abstained is (diz is not None), r.answer
+    if diz is not None:
+        assert f" Motivo: {diz}" in r.answer
+        assert r.claims == []
+        return
+    assert ("Norma 0" in r.answer) is ("V15" in pergunta)
+    assert r.claims[-1].texto == (
+        "Considerei o ano-calendário 2026, o do dossiê CT-001, e não o da data do caso que a "
+        "pergunta cita."
+    )
+
+
 async def test_o_ano_e_o_do_dossie_de_id_exato(leitor: Leitor, neo4j_exclusivo: Neo4jConn) -> None:
     """Sem ele, vale o sintético de mesmo número. A ordem em que os dois foram criados não importa."""
     dossies = {"SINT-CT-951": 2024, "CT-951": 2026, "CT-952": 2026, "SINT-CT-952": 2024,

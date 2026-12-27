@@ -20,6 +20,7 @@ from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
         "V14, AC 2025",
         "V14 no ano-calendário de dois mil e vinte e cinco",
         "V14 no ano-calendário dois mil e vinte cinco",
+        "V14 no ano-calendário dois mil vinte e cinco",
         "V14 neste ano-calendário de 2025",
         "V14 no atual ano-calendário (2025)",
         "V14 no ano-calendário 2025, 25% de retenção",
@@ -52,6 +53,8 @@ def test_ano_calendario_escrito(pergunta: str) -> None:
         "O que fundamenta a V14 na DIRPF do ano de 2026?",
         "O que fundamenta a V14 nas DIRPFs do ano 2026?",
         "O que fundamenta a V14 na declaração do ano 2026?",
+        "O que fundamenta a V14 para quem está sem documento na DIRPF 2026?",
+        "O que fundamenta a V14, para eu entregar sem erro a DIRPF 2026?",
         "O que fundamenta a V14 na declaração anual de ajuste de 2026?",
         "O que fundamenta a V14 no imposto sobre a renda da pessoa física de 2026?",
         "O que fundamenta a V14 no ano-exercício 2026?",
@@ -102,7 +105,8 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("A LC 224/2025 e a IN RFB nº 2.312/2026 valem para mim?", ()),
         (unicodedata.normalize("NFD", "A Instrução Normativa nº 2.312, de 2026, vale?"), ()),
         ("Vence em 04/2026?", (2026,)),  # e isto é um mês, não o número de uma norma
-        ("Nem dinheiro: R$ 2025, R$2025, R$ 2.025,00 ou 2025,50", ()),
+        ("Nem dinheiro: R$ 2025, R$2025 ou R$ 2.025,00", ()),
+        ("Acima de R$ 600 mil, de 50 mil por mês ou de 1,2 milhão por ano?", ()),
         ("Nem o fim de outro número: o item 12025", ()),
         ("Qual a diferença entre ano-calendário e exercício?", ()),
         ("Falta algo para os 25% em 12 parcelas?", ()),
@@ -114,6 +118,15 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Na DIRPF 2 regras mudaram?", ()),
         ("Entrego a DIRPF de 30/04/2026?", (2026,)),
         ("Entrego a DIRPF de 30-04-2026?", (2026,)),
+        # Nem o dia de um mês, nem uma quantidade.
+        ("Entrego em 30/04 ou até 30 de abril?", ()),
+        ("A posição em 31/12 ou de 31 de dezembro?", ()),
+        ("Entrego em 30 dias, ou em 20 parcelas de 25 mil?", ()),
+        ("Falta algo dos 25 imóveis, ou de 20 itens?", ()),
+        ("Entrego até as 19h ou até 19h30, no dia 30?", ()),
+        ("Faltam vinte documentos, ou vinte e cinco por cento deles, até o fim do ano?", ()),
+        ("O item 12 da seção 14, o art. 16-A da Lei 9250 ou a 12ª parcela?", ()),
+        (f"O que vale para <cpf:{'0a2025b2' * 8}>?", ()),  # o CPF já trocado
     ],
 )
 def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]) -> None:
@@ -122,14 +135,22 @@ def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]
     assert ler(pergunta) == AnoPedido(soltos=soltos)
 
 
-COM_ROTULO = {"exercício 20265", "exercício 3025", "exercício vinte e seis", "ano-calendário 25",
-              "DIRPF 26", "DIRPF 18", "DIRPF 25/26", "DIRPF 2025/26"}  # fmt: skip
-
-
 @pytest.mark.parametrize(
     ("pergunta", "anos"),
     [
-        *((q, (2024,) if "2025/" in q else ()) for q in sorted(COM_ROTULO)),
+        *(
+            (q, ())
+            for q in (
+                "exercício 20265",
+                "exercício 3025",
+                "exercício vinte e seis",
+                "ano-calendário 25",
+                "DIRPF 26",
+                "DIRPF 18",
+                "DIRPF 25/26",
+            )
+        ),
+        ("DIRPF 2025/26", (2024,)),
         ("O que vale em 26?", ()),
         ("O que vale em 19?", ()),
         ("O que vale em 31?", ()),
@@ -139,6 +160,49 @@ COM_ROTULO = {"exercício 20265", "exercício 3025", "exercício vinte e seis", 
         ("O que vale para 20226?", ()),
         ("O que vale para vinte e seis?", ()),
         ("O que vale na V15/26?", ()),
+        ("O que vale no CT-001/26?", ()),
+        ("O que vale para o CT-001 de 26?", ()),
+        ("O que vale para os lucros de 26?", ()),
+        ("O que vale na base de 26?", ()),
+        ("O que vale até 26?", ()),
+        ("O que vale em 2O26?", ()),
+        ("O que vale em 3026?", ()),
+        ("O que vale em 1026?", ()),
+        # Todo número precisa de explicação, e não só o que vem depois de "em".
+        *(
+            (f"O que vale no CT-001{fim}?", ())
+            for fim in (
+                " (25)",
+                ", 25",
+                ": 25",
+                " 25",
+                " em 18",
+                " em 98",
+                " em 202",
+                " em 12025",
+                " em 2k25",
+                " em 20 25",
+                " em 20-25",
+                " em 20.25",
+                " em 20:25",
+                " em 2,025",
+                " em 2025,50",
+                " em 2025,26",
+                " em 2025.1",
+                " em 12/25",
+                " em dez/25",
+                " em 31/12/25",
+                " em 31.12.25",
+                " no biênio 24-25",
+                ", vinte e cinco",
+                " em mil novecentos e noventa e nove",
+            )
+        ),
+        ("O que vale na DIRPF 2026/7?", (2025,)),
+        ("O que vale nos exercícios 2026 e 7?", (2025,)),
+        ("O que vale no ano da venda?", ()),
+        ("O que valia há 2 anos?", ()),
+        ("O que valia dois anos atrás?", ()),
         ("O que vale neste ano?", ()),
         ("O que vale no ano passado?", ()),
         ("O que vale no ano-calendário anterior?", ()),
@@ -165,6 +229,22 @@ COM_ROTULO = {"exercício 20265", "exercício 3025", "exercício vinte e seis", 
         ("O que vale até o ano-calendário de 2025?", (2025,)),
         ("O que vale desde a DIRPF 2026?", (2025,)),
         ("O que vale, a não ser no exercício 2026?", (2025,)),
+        *(
+            (f"O que vale, {menos} exercício 2026?", (2025,))
+            for menos in (
+                "tirando o",
+                "sem o",
+                "sem contar o",
+                "com exceção do",
+                "excluindo o",
+                "exceto no",
+                "nem no",
+                "não considerando o",
+                "em vez do",
+                "além do",
+                "ao contrário do",
+            )
+        ),
     ],
 )
 def test_ano_dito_de_um_jeito_que_nao_se_le_fica_marcado(
@@ -172,8 +252,6 @@ def test_ano_dito_de_um_jeito_que_nao_se_le_fica_marcado(
 ) -> None:
     pedido = ler(pergunta)
     assert (pedido.anos, pedido.soltos, pedido.duvida) == (anos, (), True)
-    # Só trava também a pergunta sobre um dossiê o número com quem diga de que ano se trata.
-    assert pedido.ilegivel is (pergunta in COM_ROTULO)
 
 
 ROTULOS = ("nos exercícios", "nos exercícios de", "no exercício fiscal de", "na DIRPF",
