@@ -3,6 +3,9 @@
  * O tema padrão do Tailwind NÃO é importado: só existe o que está declarado aqui.
  * Cores em OKLCH. Os pares de texto e fundo são conferidos em src/styles/theme.test.ts.
  */
+/* Janela baixa: o celular deitado, ou o zoom alto no desktop. */
+@custom-variant short (@media (height < 30rem));
+
 @theme {
   /* ------------------------------------------------------------ superfícies */
   --color-sunken: oklch(0.155 0.012 258); /* barra lateral */

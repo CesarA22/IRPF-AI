@@ -25,6 +25,7 @@ _CODES_BY_STATUS = {
     422: "validation_error",
     429: "too_many_requests",
     500: "internal_error",
+    501: "not_implemented",
     503: "service_unavailable",
 }
 
@@ -120,3 +121,18 @@ async def _validation_exception_handler(request: Request, exc: Exception) -> JSO
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)
+
+
+def nao_implementado(issue: int) -> ApiError:
+    """Rota do contrato publicado (ADR 0015) cuja implementação ainda não entrou."""
+    return ApiError(
+        501, "nao_implementado", f"Contrato publicado; a implementação vem na issue #{issue}."
+    )
+
+
+NAO_IMPLEMENTADO: dict[int | str, dict[str, Any]] = {
+    501: {
+        "model": ErrorResponse,
+        "description": "nao_implementado: contrato publicado (ADR 0015), implementação pendente.",
+    }
+}

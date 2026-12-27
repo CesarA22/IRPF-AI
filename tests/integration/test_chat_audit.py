@@ -24,7 +24,7 @@ from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
 from irpf_ai.db.audit import PostgresChatAudit
 from tests.conftest import liberar_sessao
-from tests.integration.conftest import postgres_sql
+from tests.integration.conftest import migrar_com_conta, postgres_sql
 
 pytestmark = pytest.mark.integration
 
@@ -78,7 +78,7 @@ def _outcome(request_id: str, evento_id: str) -> ChatOutcome:
 
 
 def test_gravar_e_idempotente_pelo_evento(postgres_isolado: Settings) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
 
     async def gravar() -> None:
         engine = create_async_engine(
@@ -128,7 +128,7 @@ class _AgenteSujo:
 
 
 def test_chat_grava_a_auditoria_sem_cpf_e_sem_caractere_nulo(postgres_isolado: Settings) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
 
     with TestClient(
         liberar_sessao(
@@ -157,7 +157,7 @@ def test_chat_grava_a_auditoria_sem_cpf_e_sem_caractere_nulo(postgres_isolado: S
 
 
 def test_mesmo_x_request_id_em_duas_perguntas_gera_duas_linhas(postgres_isolado: Settings) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
 
     with TestClient(
         liberar_sessao(

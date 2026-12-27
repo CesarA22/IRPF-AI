@@ -130,6 +130,7 @@ def _props_dispositivo(u: Unidade) -> dict[str, Any]:
         "hash_origem": u.hash_origem,
         "capturado_em": u.capturado_em.isoformat(),
         "pendente_visao": u.pendente_visao,
+        "retirado_da_carga": None,  # de volta à carga: deixa de ser retirado
         **_origem_status(u),
     }
     # null (não omissão) nos opcionais: com SET +=, um campo que deixou de existir (ex.:
@@ -181,6 +182,7 @@ def grafo(unidades: Iterable[Unidade], alvo: int = TAMANHO_ALVO) -> tuple[list[N
                 "ordem": n,
                 "fonte_id": u.fonte_id,
                 "dispositivo_id": u.id,
+                "retirado_da_carga": None,
                 **marca,
             }
             nos.append(No("Trecho", tid, props))

@@ -11,6 +11,7 @@ from evals.avaliar import Execucao, avaliar, markdown, pendencias, percentil, re
 from evals.casos import Caso, Espera, carregar
 from evals.run import RESPOSTAS_PADRAO, main, rodar
 
+from irpf_ai.agents.composicao import compor
 from irpf_ai.agents.contract import AnswerResult, Citation, ClaimOut, QueryRun, Tabela
 from irpf_ai.core.config import Settings
 
@@ -94,6 +95,94 @@ def test_ref_so_listada_nas_citacoes_nao_conta_como_usada() -> None:
     assert (a.refs_esperadas, a.refs_usadas) == (1, 0)
 
 
+DISPOSITIVO = "Dispositivo:lei-x-art-1"
+
+
+def _base(*sinalizacoes: list[str]) -> AnswerResult:
+    """Resposta de base_da_verificacao: uma afirmação por fundamento citando o dispositivo."""
+    refs = ["Consulta:1", "Verificacao:V15", DISPOSITIVO]
+    return AnswerResult(
+        answer="Fundamenta V15: lei X, art. 1. _(proposto)_",
+        claims=[ClaimOut(texto="Fundamenta V15: lei X, art. 1.", citacoes=refs,
+                         natureza="fato_grafo", origem="codigo", sinalizacoes=s)
+                for s in sinalizacoes],
+        citations=[Citation(ref=r, label=r.split(":")[0]) for r in refs],
+        queries=[QueryRun(ref="Consulta:1", rota="ferramenta", ferramenta="base_da_verificacao",
+                          cypher="x", linhas=1, latency_ms=1.0)],
+        confidence=1.0, agent_version="t",
+    )  # fmt: skip
+
+
+def test_proposto_so_passa_com_a_marca_em_toda_afirmacao_que_o_cita() -> None:
+    """O que não foi aprovado nunca aparece como base aprovada (golden base-v15-proposto)."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    assert avaliar(caso, Execucao(_base(["proposto"]), 10)).acerto
+    sem_marca = avaliar(caso, Execucao(_base(["proposto"], []), 10))
+    assert sem_marca.falhas == [f"{DISPOSITIVO} apresentada sem a marca de proposto"]
+    assert sem_marca.codigos == [f"proposto_como_aprovado:{DISPOSITIVO}"]
+    nao_usou = avaliar(_caso(abster=False, propostos=["Dispositivo:outro"]),
+                       Execucao(_base(["proposto"]), 10))  # fmt: skip
+    assert nao_usou.falhas == ["não usou a ref Dispositivo:outro numa afirmação"]
+
+
+def _em_tabela(r: AnswerResult, *, sem_afirmacao: bool) -> AnswerResult:
+    tabela = Tabela(titulo="Base", colunas=["Fundamento"], linhas=[["lei X, art. 1"]],
+                    citacoes_por_linha=[["Consulta:1", DISPOSITIVO]])  # fmt: skip
+    claims = [] if sem_afirmacao else r.claims
+    return r.model_copy(update={"tables": [tabela], "claims": claims})
+
+
+@pytest.mark.parametrize("sem_afirmacao", [True, False])
+def test_proposto_numa_tabela_falha_porque_a_linha_nao_leva_a_marca(sem_afirmacao: bool) -> None:
+    """Coruja (#187, 1): a ref só (ou também) numa linha de tabela apareceria como aprovada."""
+    caso = _caso(abster=False, propostos=[DISPOSITIVO])
+    a = avaliar(caso, Execucao(_em_tabela(_base(["proposto"]), sem_afirmacao=sem_afirmacao), 10))
+    assert not a.acerto
+    assert f"proposto_em_tabela:{DISPOSITIVO}" in a.codigos
+    assert (f"nao_usou_ref:{DISPOSITIVO}" in a.codigos) is sem_afirmacao
+
+
+def _com_status(r: AnswerResult) -> AnswerResult:
+    """A mesma resposta, com o dispositivo que o grafo tem como proposto."""
+    citacoes = [c.model_copy(update={"status": "proposto"}) if c.ref == DISPOSITIVO else c
+                for c in r.citations]  # fmt: skip
+    return r.model_copy(update={"citations": citacoes})
+
+
+@pytest.mark.parametrize("abstem", [False, True])
+@pytest.mark.parametrize("marca", [["proposto"], []])
+def test_proposto_sem_marca_falha_mesmo_fora_do_gabarito(marca: list[str], abstem: bool) -> None:
+    """#200: vale para qualquer item que a resposta traga como proposto, e na abstenção também."""
+    r = _com_status(_base(marca))
+    if abstem:
+        r = r.model_copy(update={"abstained": True, "abstention_reason": "fonte_nao_aprovada"})
+        caso = _caso(abster=True, motivos=["fonte_nao_aprovada"])
+    else:
+        caso = _caso(abster=False, cita=["Verificacao:V15"])
+    a = avaliar(caso, Execucao(r, 10))
+    assert (a.acerto, a.resposta_errada) == (bool(marca), not marca)
+    assert a.codigos == ([] if marca else [f"proposto_como_aprovado:{DISPOSITIVO}"])
+
+
+def test_abstencao_precisa_mostrar_o_proposto_que_o_gabarito_pede() -> None:
+    caso = _caso(abster=True, motivos=["fonte_nao_aprovada"], propostos=[DISPOSITIVO])
+    abstencao = {"abstained": True, "abstention_reason": "fonte_nao_aprovada"}
+    mostrou = avaliar(caso, Execucao(_base(["proposto"]).model_copy(update=abstencao), 10))
+    assert (mostrou.acerto, mostrou.abstencao, mostrou.refs_usadas) == (True, "correta", 1)
+    calou = avaliar(caso, Execucao(_abstencao("fonte_nao_aprovada"), 10))
+    assert (calou.acerto, calou.codigos) == (False, [f"nao_usou_ref:{DISPOSITIVO}"])
+
+
+def test_refs_esperadas_somam_cita_e_propostos_inclusive_no_erro_do_alvo() -> None:
+    """Coruja (#187, 2): a contagem de refs vê os propostos (sem repetir o que está nos dois)."""
+    caso = _caso(abster=False, cita=["Verificacao:V15", DISPOSITIVO],
+                 propostos=[DISPOSITIVO, "Dispositivo:outro"])  # fmt: skip
+    a = avaliar(caso, Execucao(_base(["proposto"]), 10))
+    assert (a.refs_esperadas, a.refs_usadas) == (3, 2)
+    erro = avaliar(caso, Execucao(None, 10, erro="timeout"))
+    assert erro.refs_esperadas == 3
+
+
 CONSULTA = QueryRun(
     ref="Consulta:1",
     rota="ferramenta",
@@ -143,6 +232,14 @@ def test_abstencao_so_e_correta_pelo_motivo_previsto() -> None:
     assert (respondeu.abstencao, respondeu.resposta_errada) == ("faltou", True)
 
 
+def test_abstencao_precisa_dizer_o_que_o_gabarito_pede() -> None:
+    """#291: a abstenção também diz o ano-calendário. O texto da `_abstencao` é "não sei"."""
+    for trecho, codigos in (("não sei", []), ("2025", ["faltou_trecho:2025"])):
+        caso = _caso(abster=True, motivos=["sem_contexto"], contem=[trecho])
+        a = avaliar(caso, Execucao(_abstencao("sem_contexto"), 10))
+        assert (a.abstencao, a.acerto, a.codigos) == ("correta", not codigos, codigos)
+
+
 def test_abstencao_onde_o_grafo_responde_e_indevida() -> None:
     a = avaliar(CASO_RANKING, Execucao(_abstencao("sem_contexto"), 5))
     assert (a.abstencao, a.acerto, a.resposta_errada) == ("indevida", False, False)
@@ -185,6 +282,10 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     falhas = {a.caso.id for a in avaliacoes if not a.acerto}
     # Gravação de development em 22/12 às 08:09Z, com #83 e #88 no deploy (38d3ae5, ou
     # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
+    # Em 23/12, depois da carga da legislação (#175), foram regravadas só as duas perguntas
+    # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
+    # Em 26/12, com a #291 (respostas-0.13), foram regravadas as de base de verificação e as de
+    # pendências, que passaram a dizer o ano-calendário, e entrou a de base-v14-no-exercicio-2026.
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",
@@ -295,6 +396,35 @@ def test_respostas_versionadas_gravam_so_o_nome_do_ambiente() -> None:
         assert re.fullmatch(r"[a-z][a-z0-9_-]*", origem), (arquivo.name, "origem")
         assert "http" not in origem
         assert "railway.app" not in texto, arquivo.name
+
+
+@pytest.mark.parametrize("resumo", ["", "**Resumo:** Aplique o procedimento reservado.\n\n"])
+@pytest.mark.parametrize(
+    "ref",
+    ["Dispositivo:cp:treinamento-dirpf-2026:s07", "Interpretacao:rfb:perguntao-2026:q375:nota"],
+)
+def test_resposta_gravada_no_repo_nao_leva_texto_do_escritorio(
+    tmp_path: Path, ref: str, resumo: str
+) -> None:
+    """O arquivo é versionado num repo público: o manual interno é confidencial (#200)."""
+    interno = "Manual interno, “Título reservado”: “Procedimento reservado.”"
+    citacao = Citation(ref=ref, label=ref.split(":")[0], status="proposto", texto="Texto reservado.",
+                       props={"referencia": "Título reservado"})  # fmt: skip
+    fato = ClaimOut(
+        texto=interno, citacoes=[ref], natureza="interpretacao_escritorio", origem="codigo"
+    )
+    tabela = Tabela(titulo="Título reservado", colunas=["Coluna reservada"], linhas=[["2"]],
+                    citacoes_por_linha=[[ref]])  # fmt: skip
+    resposta = AnswerResult(
+        answer=f"{resumo}{compor([fato], [tabela])}", claims=[fato], citations=[citacao],
+        tables=[tabela], confidence=0.9, agent_version="x",
+    )  # fmt: skip
+    arquivo = tmp_path / "r.json"
+
+    gravar_respostas({"P?": resposta.model_dump(mode="json")}, arquivo, origem="development")
+
+    assert "reservad" not in arquivo.read_text(encoding="utf-8")
+    assert AnswerResult.model_validate(carregar_respostas(arquivo)["P?"]).citations[0].ref == ref
 
 
 @pytest.mark.parametrize(

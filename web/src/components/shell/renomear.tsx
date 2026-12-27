@@ -3,13 +3,15 @@
 import { useId, useRef, type KeyboardEvent, type Ref } from "react";
 import { Botao } from "@/components/ui/botao";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { excessoDoNome, MAXIMO_DO_NOME, type Edicao } from "@/lib/chat/edicoes";
 import { useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { useAnunciar } from "./anuncios";
 
 const FALHOU = "Não foi possível confirmar o novo nome.";
+const LONGO = `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`;
+const DITO = { confirmada: "Conversa renomeada.", falhou: FALHOU, longo: LONGO };
 
 interface Props {
   /** O campo, para a linha levar o foco a ele quando a pessoa o abre. */
@@ -23,6 +25,9 @@ interface Props {
 /**
  * O nome da conversa em edição, no lugar dele na lista. Enter e sair do campo gravam; Esc desiste. O
  * que a API não confirmou espera a pessoa: nada é reenviado sozinho.
+ *
+ * O texto sob o campo só o descreve. Quem o diz é `anunciar`, uma vez por acontecimento: esta linha entra
+ * na página outra vez quando a conversa muda de grupo ou o menu reabre, e um alerta nela se repetiria.
  */
 export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   const edicoes = useEdicoes();
@@ -30,22 +35,19 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
   const form = useRef<HTMLFormElement>(null);
   const idDoAviso = useId();
   const { texto, fase } = edicao;
+  const atual = tituloLegivel(conversa.titulo);
   const gravando = fase === "gravando";
-  const passou = excessoDoNome(texto);
-  const aviso =
-    passou !== null
-      ? `O nome passou do limite de ${MAXIMO_DO_NOME} caracteres.`
-      : fase === "falhou"
-        ? FALHOU
-        : null;
+  const passou = excessoDoNome(edicao, atual);
+  const aviso = passou !== null ? LONGO : fase === "falhou" ? FALHOU : null;
 
   async function gravar() {
-    const desfecho = await edicoes.gravar(conversa.id, textoLegivel(conversa.titulo));
-    if (desfecho === "confirmada") anunciar("Conversa renomeada.");
-    // Com o campo à vista, quem avisa é o texto sob ele. Ele sai da tela com a gaveta, e fica inerte com a
-    // barra recolhida.
-    else if (desfecho === "falhou" && (form.current === null || form.current.closest("[inert]")))
-      anunciar(FALHOU);
+    const desfecho = await edicoes.gravar(conversa.id, atual);
+    if (desfecho !== "nada") anunciar(DITO[desfecho]);
+  }
+
+  function escrever(novo: string) {
+    if (passou === null && excessoDoNome({ ...edicao, texto: novo }, atual) !== null) anunciar(LONGO);
+    edicoes.escrever(conversa.id, novo);
   }
 
   function aoTeclar(evento: KeyboardEvent) {
@@ -70,11 +72,13 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
       <input
         ref={ref}
         value={texto}
-        onChange={(evento) => edicoes.escrever(conversa.id, evento.target.value)}
-        onBlur={(evento) => {
+        onChange={(evento) => escrever(evento.target.value)}
+        onBlur={({ target }) => {
           // Ainda é o elemento ativo: quem perdeu o foco foi a janela, e a pessoa volta ao campo como o
-          // deixou.
-          if (fase === "escrevendo" && document.activeElement !== evento.target) void gravar();
+          // deixou. Inerte ou fora da tela: foi a linha que saiu daqui, e não a pessoa. Quando a janela muda
+          // de largura, o navegador tira o foco do campo que sumiu antes de a barra ficar inerte.
+          const saiuALinha = target.closest("[inert]") !== null || target.checkVisibility?.() === false;
+          if (fase === "escrevendo" && document.activeElement !== target && !saiuALinha) void gravar();
         }}
         readOnly={gravando}
         autoComplete="off"
@@ -91,10 +95,8 @@ export function Renomear({ ref, conversa, edicao, aoMudarOFoco }: Props) {
       {aviso === null ? null : (
         <div className="flex animate-fade-in flex-col items-start gap-1.5 px-2 pt-1.5 pb-2">
           <p className="text-xs text-danger">
-            {/* A contagem fica fora do alerta, que é anunciado uma vez, e não a cada tecla. */}
-            <span id={idDoAviso} role="alert">
-              {aviso}
-            </span>
+            {/* A contagem fica fora da descrição, que não muda a cada tecla. */}
+            <span id={idDoAviso}>{aviso}</span>
             {passou === null ? null : (
               <>
                 {" "}

@@ -20,7 +20,7 @@ Em testes, use `FakeLLMGateway`: nenhum teste unitário chama a API real. Detalh
 `docs/llm-gateway.md`.
 """
 
-from irpf_ai.llm.cache import InMemoryLLMCache, LLMCache, RedisLLMCache
+from irpf_ai.llm.cache import CachePolicy, InMemoryLLMCache, LLMCache, RedisLLMCache
 from irpf_ai.llm.errors import (
     LLMConfigError,
     LLMError,
@@ -34,7 +34,7 @@ from irpf_ai.llm.errors import (
     LLMUnavailableError,
 )
 from irpf_ai.llm.fake import FakeCall, FakeLLMGateway
-from irpf_ai.llm.gateway import LLMGateway, OpenAIGateway, get_gateway
+from irpf_ai.llm.gateway import LLMGateway, OpenAIGateway, gather_or_cancel, get_gateway
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt, load_prompt
 from irpf_ai.llm.types import (
     EmbeddingResult,
@@ -47,6 +47,7 @@ from irpf_ai.llm.types import (
 from irpf_ai.llm.usage import UsageTracker, estimate_cost, track_usage
 
 __all__ = [
+    "CachePolicy",
     "EmbeddingResult",
     "FakeCall",
     "FakeLLMGateway",
@@ -74,6 +75,7 @@ __all__ = [
     "Usage",
     "UsageTracker",
     "estimate_cost",
+    "gather_or_cancel",
     "get_gateway",
     "load_prompt",
     "track_usage",

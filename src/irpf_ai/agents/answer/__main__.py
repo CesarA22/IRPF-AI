@@ -1,7 +1,7 @@
 """Faz uma pergunta ao agente de respostas pela linha de comando.
 
 Para preparar a demo e conferir respostas contra o grafo de um ambiente, sem passar pelo
-`/v1/chat` (não grava memória nem auditoria e não usa cache de resposta):
+`/v1/chat` (não grava memória nem auditoria e não guarda a explicação):
 
 ```bash
 uv run python -m irpf_ai.agents.answer "Quais tipos de ativo existem e quem os usa?"

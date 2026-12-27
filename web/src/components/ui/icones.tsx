@@ -3,6 +3,8 @@
  * inteiro; ícone novo entra aqui, com nome pelo uso, e nunca é importado direto nas telas.
  */
 import {
+  Archive,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   BookOpenText,
@@ -12,6 +14,7 @@ import {
   CircleHelp,
   Copy,
   Ellipsis,
+  KeyRound,
   LogOut,
   Menu,
   PanelLeft,
@@ -20,7 +23,9 @@ import {
   Share,
   Square,
   SquarePen,
+  Trash2,
   TriangleAlert,
+  Users,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -39,11 +44,13 @@ function icone(Desenho: LucideIcon) {
 
 export const IconeAjuda = icone(CircleHelp);
 export const IconeAlerta = icone(TriangleAlert);
+export const IconeArquivar = icone(Archive);
 export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
 export const IconeCompartilhar = icone(Share);
 export const IconeCopiar = icone(Copy);
 export const IconeEnviar = icone(ArrowUp);
+export const IconeExcluir = icone(Trash2);
 export const IconeFechar = icone(X);
 /** A ação acabou de dar certo (o link foi copiado). */
 export const IconeFeito = icone(Check);
@@ -58,5 +65,9 @@ export const IconeOpcoes = icone(Ellipsis);
 export const IconeParar = icone(Square);
 export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
+/** A senha de uma conta. */
+export const IconeSenha = icone(KeyRound);
 export const IconeUsar = icone(ArrowUpRight);
+export const IconeUsuarios = icone(Users);
 export const IconeVerificada = icone(CircleCheck);
+export const IconeVoltar = icone(ArrowLeft);

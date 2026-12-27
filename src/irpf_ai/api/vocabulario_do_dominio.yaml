@@ -1,0 +1,102 @@
+# Vocabulário do domínio (#207): termos que NUNCA são nome de pessoa no retrato público.
+#
+# Os órgãos e os termos são comparados EXATOS, na forma de comparação (`publico._normal`: sem
+# acento, minúsculas, as variantes de apóstrofo e hífen unificadas), e INTEIROS: a expressão de
+# várias palavras só vale com todas, na ordem, sem pontuação no meio ("Informe de
+# Rendimentos"); o termo de uma palavra vale como a palavra inteira ("Carnê-Leão"). As SIGLAS só
+# valem na grafia LITERAL em maiúsculas, com o acento que tiverem, e no plural com "s" (DOI,
+# DARF, DARFs; Doi, doi e DÓI não são sigla). Decisão do Maestro no PR #245.
+#
+# O ECO DE NOME SEMPRE VENCE: o vocabulário só protege o que não coincide com um nome das
+# perguntas da conversa. Na pergunta, o termo não vira eco pela regra de palavra desconhecida
+# nem pelas de maiúscula sem pista, mas o nome reconhecido (depois de pista, como "titular
+# Kenji Doi", ou ao lado de palavra desconhecida) vira eco mesmo com um termo daqui. Na
+# resposta, o termo fica fora das regras de FORMA de nome (maiúscula, sequência de maiúsculas),
+# nunca do eco ("[nome] Pagadoras" numa conversa sobre Custódia Fontes; ADR 0013).
+#
+# Somam-se às listas de `nao_nomes.yaml` (siglas, expressões fiscais, conhecidas e compostas,
+# nomes do Grafo 1) e aos códigos do domínio. NÃO acrescente termo de uma palavra que também
+# seja nome ou sobrenome ("Leão" só vale dentro de "Carnê-Leão"): um teste barra os comuns.
+versao: "2026-12-26.1"
+
+# Siglas do glossário do IRPF que não estão em `nao_nomes.yaml`.
+siglas:
+  - IRRF
+  - IOF
+  - CSLL
+  - PIS
+  - COFINS
+  - DCTF
+  - DIMOB
+  - DMED
+  - DOI
+  - CVM
+  - B3
+  - SELIC
+  - IPCA
+  - CDI
+  - LIG
+  - CRA
+  - CRI
+  - ETF
+  - BDR
+  - CPF
+  - CNPJ
+
+# Órgãos e instituições públicas.
+orgaos:
+  - Receita Federal
+  - Receita Federal do Brasil
+  - Secretaria da Receita Federal
+  - Secretaria da Receita Federal do Brasil
+  - Banco Central
+  - Banco Central do Brasil
+  - Comissão de Valores Mobiliários
+  - Banco do Brasil
+  - Caixa Econômica Federal
+  - Tesouro Nacional
+  - Tesouro Direto
+  - Secretaria da Fazenda
+
+# Termos do IRPF: os documentos, as fichas e as partes da declaração como aparecem nas respostas.
+termos:
+  - Informe
+  - Informes
+  - Informe de Rendimentos
+  - Informes de Rendimentos
+  - Declaração
+  - Declaração de Ajuste
+  - Declaração de Ajuste Anual
+  - Dossiê
+  - Dossiês
+  - Manual
+  - Manual da Receita
+  - Carnê-Leão
+  - Ganho de Capital
+  - Ganhos de Capital
+  - Renda Variável
+  - Rendimentos Isentos
+  - Rendimentos Isentos e Não Tributáveis
+  - Rendimentos Tributáveis
+  - Dívidas e Ônus
+  - Dívidas e Ônus Reais
+  - Bens e Direitos
+  - Pagamentos Efetuados
+  - Fontes Pagadoras
+  - Imposto de Renda
+  - Imposto de Renda Retido na Fonte
+  - Plano de Saúde
+  - Relação de DARFs
+  - Ajuste Anual
+  - Previdência Privada
+  - Atividade Rural
+  # Nomes de TipoItem, TipoDocumento e Verificacao do seed como a pergunta os corta: em trechos
+  # de uma palavra ("Doador × donatário") ou antes de número ("Rendimentos totais acima de R$
+  # 600 mil"). Os de 2+ palavras estão em `nao_nomes.yaml` (nomes_do_grafo1); um teste confere
+  # que nenhum nome nem código do seed vira eco de nome.
+  - Imóvel
+  - Doador
+  - Donatário
+  - Duplicidade
+  - Atraso
+  - Rendimentos totais acima de

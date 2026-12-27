@@ -10,6 +10,7 @@ import { useChegada, type Chegada } from "@/lib/chat/provedor";
 import { pedidosDoChat, segurarOChat, turnosEnviados, type PedidoDoChat } from "@/test/chat";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { handlers, servidor } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaNovaConversa } from "./tela-nova-conversa";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
@@ -25,11 +26,7 @@ beforeEach(async () => {
 /** Sem gaveta, o foco se move na hora. O teste que tem uma aberta guarda a ação e a solta depois. */
 const depoisDoMenu = vi.fn<(acao: () => void) => void>();
 const noContextoDoShell = (elemento: ReactElement) => (
-  <ContextoDoShell
-    value={{ lateralAberta: true, alternarLateral: vi.fn(), abrirMenu: vi.fn(), depoisDoMenu }}
-  >
-    {elemento}
-  </ContextoDoShell>
+  <ContextoDoShell value={controlesDoShell({ depoisDoMenu })}>{elemento}</ContextoDoShell>
 );
 const noShell = (elemento: ReactElement) => renderizar(noContextoDoShell(elemento));
 
@@ -58,19 +55,22 @@ const recusarUmaVez = (status: number, code: string, cabecalhos: Record<string, 
 const teclado = userEvent.setup({ delay: null });
 
 describe("TelaNovaConversa", () => {
+  // O primeiro do arquivo também desenha a primeira tela, o que demora: com a máquina cheia, chegou a 3,8 s.
   it("Enter envia a primeira pergunta e leva à conversa criada, uma vez só", async () => {
     servidor.use(...handlers("sempre", { intervaloDoChatMs: 15 }));
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
     // Enquanto a API não devolve a conversa, a pergunta fica no campo e o andamento aparece.
     expect(campo()).toHaveValue(PERGUNTA);
     expect(screen.getByRole("button", { name: "Parar resposta" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enviar pergunta" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status", { name: "Andamento da resposta" })).toHaveTextContent(
-      "Enviando a pergunta",
-    );
+    const andamento = screen.getByRole("status", { name: "Andamento da resposta" });
+    expect(andamento).toHaveTextContent("Enviando a pergunta");
+    // A linha que se vê é outra, e o leitor de tela não a lê: a etapa sairia duas vezes.
+    const linha = screen.getByText("Enviando a pergunta", { ignore: "[role=status]" });
+    expect(linha).toHaveAttribute("aria-hidden", "true");
     expect(router.replace).not.toHaveBeenCalled();
 
     soltar();
@@ -81,10 +81,10 @@ describe("TelaNovaConversa", () => {
     await new Promise((resolver) => setTimeout(resolver, 100));
     expect(router.replace).toHaveBeenCalledTimes(1);
     expect(botao()).toBeDisabled();
-  });
+  }, 15_000);
 
   it("o botão envia do mesmo jeito", async () => {
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.click(screen.getByRole("button", { name: PERGUNTA }));
     await teclado.click(botao());
 
@@ -92,10 +92,21 @@ describe("TelaNovaConversa", () => {
     expect(router.replace).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(DA_CONVERSA));
   });
 
+  it("o título é a saudação, com o que a tela pede embaixo", async () => {
+    noShell(<TelaNovaConversa hora={9} />);
+    await waitFor(
+      () =>
+        expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+          /^(Bom dia|Boa tarde|Boa noite), Helena\. O que você quer verificar\?$/,
+        ),
+      COM_FOLGA,
+    );
+  });
+
   it("Enter durante o envio não manda a pergunta outra vez", async () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}{Enter}`);
 
     soltar();
@@ -106,7 +117,7 @@ describe("TelaNovaConversa", () => {
   it("se a API recusa, a pergunta continua no campo com o motivo, e enviar de novo usa o mesmo turno", async () => {
     recusarUmaVez(503, "servico_indisponivel");
     const enviados = turnosEnviados();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
@@ -129,7 +140,7 @@ describe("TelaNovaConversa", () => {
   it("pergunta reescrita depois da falha vai como um turno novo", async () => {
     recusarUmaVez(503, "servico_indisponivel");
     const enviados = turnosEnviados();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await screen.findByRole("alert", undefined, COM_FOLGA);
 
@@ -141,7 +152,7 @@ describe("TelaNovaConversa", () => {
 
   it("limite de pedidos: diz quanto esperar", async () => {
     recusarUmaVez(429, "limite_excedido", { "Retry-After": "30" });
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
 
     expect(await screen.findByRole("alert", undefined, COM_FOLGA)).toHaveTextContent(
@@ -152,7 +163,7 @@ describe("TelaNovaConversa", () => {
   it("parar o primeiro envio: a pergunta continua no campo, sem alarme, e enviar de novo usa o mesmo turno", async () => {
     const enviados = turnosEnviados();
     const soltar = segurarOChat();
-    noShell(<TelaNovaConversa />);
+    noShell(<TelaNovaConversa hora={9} />);
     const ouvidos = ouvirAnuncios();
     await teclado.type(campo(), `${PERGUNTA}{Enter}`);
     await teclado.click(screen.getByRole("button", { name: "Parar resposta" }));
@@ -184,7 +195,7 @@ describe("TelaNovaConversa", () => {
     const comSonda = () =>
       noShell(
         <>
-          <TelaNovaConversa />
+          <TelaNovaConversa hora={9} />
           <Sonda />
         </>,
       );
@@ -330,6 +341,32 @@ describe("TelaNovaConversa", () => {
       });
     });
 
+    it("a seleção que a pessoa fez em outro texto fica quando o envio falha", async () => {
+      recusarUmaVez(503, "servico_indisponivel");
+      const falhar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      await teclado.clear(campo());
+      await teclado.type(campo(), "Outro rascunho");
+      act(() => (campo() as HTMLTextAreaElement).select());
+      act(() => falhar());
+      await screen.findByText(/^Não foi possível enviar/, NA_TELA, COM_FOLGA);
+      await teclado.keyboard("Este");
+      expect(campo()).toHaveValue("Este");
+    });
+
+    it("a seleção de um trecho da pergunta também fica", async () => {
+      recusarUmaVez(503, "servico_indisponivel");
+      const falhar = segurarOChat();
+      comSonda();
+      await teclado.type(campo(), `${PERGUNTA}{Enter}`);
+      act(() => (campo() as HTMLTextAreaElement).setSelectionRange(0, 5));
+      act(() => falhar());
+      await screen.findByText(/^Não foi possível enviar/, NA_TELA, COM_FOLGA);
+      await teclado.keyboard("Este");
+      expect(campo()).toHaveValue(`Este${PERGUNTA.slice(5)}`);
+    });
+
     it("'Nova conversa' sem nada enviado também leva o foco ao campo, e o texto fica", async () => {
       comSonda();
       await teclado.type(campo(), "Quais");
@@ -408,7 +445,7 @@ describe("TelaNovaConversa", () => {
     it("quem volta à tela inicial antes de a conversa abrir também gasta o aviso", () => {
       const { rerender } = noShell(<Sonda />);
       visto.chegada?.anotar(ID_DEMO, "0a".repeat(16));
-      rerender(noContextoDoShell(<TelaNovaConversa />));
+      rerender(noContextoDoShell(<TelaNovaConversa hora={9} />));
       expect(visto.chegada?.turnoDoEnvio(ID_DEMO)).toBeNull();
     });
   });

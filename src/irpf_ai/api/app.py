@@ -13,10 +13,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from irpf_ai import __version__
 from irpf_ai.agents.answer.agent import AgenteRespostas
-from irpf_ai.agents.answer.cache import CacheRespostas
+from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.agents.titulo import TituladorAgente
+from irpf_ai.api.bootstrap import bootstrap_admin
 from irpf_ai.api.chat_service import (
     ChatAudit,
     ChatService,
@@ -31,8 +32,10 @@ from irpf_ai.api.routers import (
     chat,
     classificacao,
     compartilhados,
+    contas,
     conversas,
     documents,
+    estatisticas,
     health,
     orquestrador,
     sessao,
@@ -44,8 +47,10 @@ from irpf_ai.cache.client import create_redis
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
-from irpf_ai.core.security import pseudonimizar_preservando, pseudonimizar_texto
+from irpf_ai.core.security import pseudonimizar_normalizando, pseudonimizar_preservando
+from irpf_ai.core.senha import aquecer_async
 from irpf_ai.db.audit import PostgresChatAudit
+from irpf_ai.db.contas import ContaStore, PostgresContas
 from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
@@ -72,19 +77,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         janela_s=settings.login_janela_s,
     )
     app.state.db = create_db_engine(settings)
+    app.state.contas = app.state.contas or PostgresContas(app.state.db)
     # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
     # Um disjuntor do provedor para a explicação e o título (#100): cota esgotada vista por um
     # vale para o outro.
     disjuntor = disjuntor_do_provedor(settings, time.monotonic)
     app.state.disjuntor_llm = disjuntor
     agente_real: AgenteRespostas | None = None
-    gateway = _gateway_da_explicacao(settings, app.state.redis)
+    gateway = _gateway_do_agente(settings, app.state.redis)
     agente: AnswerAgent | None = app.state.answer_agent
     if agente is None:
         if settings.answer_agent == "stub":
             agente = StubAnswerAgent()
         else:
-            cache = CacheRespostas(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
+            cache = CacheExplicacao(app.state.redis, ttl_s=settings.agent_cache_ttl_s)
             agente = agente_real = AgenteRespostas(
                 graph, settings, cache=cache, gateway=gateway, disjuntor=disjuntor
             )
@@ -115,6 +121,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.chat = _chat_service(settings, agente, memory, audit, conversas, titulador)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
+    await aquecer_async()  # o hash fictício da conta inexistente, para o primeiro login
+    await bootstrap_admin(app.state.contas, settings)
     try:
         yield
     finally:
@@ -151,12 +159,14 @@ def _gateway_do_titulo(settings: Settings, redis: Any) -> OpenAIGateway | None:
     return OpenAIGateway(settings, cache=RedisLLMCache(redis))
 
 
-def _gateway_da_explicacao(settings: Settings, redis: Any) -> OpenAIGateway | None:
-    """Gateway da explicação gerada (#14), só com a OpenAI configurada. Sem I/O aqui."""
-    if settings.explicacao_llm == "off" or settings.answer_agent != "real":
+def _gateway_do_agente(settings: Settings, redis: Any) -> OpenAIGateway | None:
+    """Gateway da explicação gerada (#14) e da rota vetorial (#200), só com a OpenAI configurada.
+    Sem I/O aqui."""
+    usa_llm = "on" in (settings.explicacao_llm, settings.rota_vetorial)
+    if not usa_llm or settings.answer_agent != "real":
         return None
     if settings.openai_api_key is None or not settings.openai_model_fast:
-        log.info("explicacao_desligada", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
+        log.info("agente_sem_llm", motivo="OPENAI_API_KEY/OPENAI_MODEL_FAST ausentes")
         return None
     # RedisLLMCache sem owns_client: o cliente Redis é o da app e fecha no lifespan.
     return OpenAIGateway(settings, cache=RedisLLMCache(redis))
@@ -171,9 +181,13 @@ def _chat_service(
     titulador: Titulador,
 ) -> ChatService:
     chave = settings.pseudonimo_key
+    # O agente, a memória e o titulador recebem a forma normalizada, byte a byte a de antes
+    # quando a passada flexível do CPF não acha nada (#254); a conversa, a auditoria e o título
+    # emitido, a forma como veio, só com o CPF trocado (#265).
     return ChatService(
         agent,
-        sanitize=lambda texto: pseudonimizar_texto(texto, chave),
+        sanitize=lambda texto: pseudonimizar_normalizando(texto, chave),
+        sanitize_gravacao=lambda texto: pseudonimizar_preservando(texto, chave),
         memory=memory,
         audit=audit,
         timeout_s=settings.chat_timeout_s,
@@ -191,6 +205,7 @@ def create_app(
     chat_audit: ChatAudit | None = None,
     chat_conversas: ConversaStore | None = None,
     chat_titulador: Titulador | None = None,
+    conta_store: ContaStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
@@ -217,6 +232,7 @@ def create_app(
     app.state.chat_audit = chat_audit
     app.state.chat_conversas = chat_conversas
     app.state.chat_titulador = chat_titulador
+    app.state.contas = conta_store
 
     install_error_handlers(app)
     if settings.cors_origins:
@@ -236,6 +252,9 @@ def create_app(
     app.include_router(health.router)
     # Routers de negócio entram sob o prefixo /v1.
     app.include_router(sessao.router)
+    # Contas e estatísticas do admin: contrato do ADR 0015 (#201, #202).
+    app.include_router(contas.router)
+    app.include_router(estatisticas.router)
     app.include_router(chat.router)
     app.include_router(conversas.router)
     # A única rota /v1 sem autenticação: o link público somente leitura.

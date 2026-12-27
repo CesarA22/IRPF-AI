@@ -142,11 +142,46 @@ describe("Resposta", () => {
     expect(within(imovel).getByRole("button", { name: /^Fonte 1/ })).not.toHaveClass("bg-accent");
   });
 
+  it("diz quem responde, com o símbolo ao lado do nome, também quando se abstém", () => {
+    for (const id of [ID_DEMO, ID_ABSTENCAO]) {
+      const { unmount } = renderizar(
+        <Resposta mensagem={respostaDe(id)} refEmFoco={null} aoAbrirFontes={vi.fn()} />,
+      );
+      const [quem] = screen.getAllByRole("heading", { level: 2 });
+      expect(quem).toHaveTextContent(/^IRPF AI respondeu$/);
+      expect(quem!.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      unmount();
+    }
+  });
+
   it("apresenta a abstenção com o motivo, sem selo de verificada", () => {
     renderizar(<Resposta mensagem={respostaDe(ID_ABSTENCAO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
     expect(screen.getByText("Não sei responder com segurança")).toBeInTheDocument();
     expect(screen.getByText(/Motivo: a pergunta está fora do que o assistente faz\./)).toBeInTheDocument();
     expect(screen.queryByText("Verificada")).not.toBeInTheDocument();
+  });
+
+  it("o texto citado de uma fonte mantém as linhas e o recuo dela, com o selo de proposto antes", () => {
+    const texto =
+      "Manual, “Deduções”:\n“São dedutíveis:\n- as médicas, exceto:\n  - as reembolsadas.\nA | B”";
+    const mensagem = respostaDe(ID_DEMO);
+    const proposta = { ...mensagem.afirmacoes[0]!, citacoes: [], sinalizacoes: ["proposto" as const] };
+    const afirmacoes = [texto, "Uma linha só."].map((dela) => ({ ...proposta, texto: dela }));
+    renderizar(
+      <>
+        <Resposta mensagem={{ ...mensagem, afirmacoes }} refEmFoco={null} aoAbrirFontes={vi.fn()} />
+        <Resposta
+          mensagem={{ ...respostaDe(ID_ABSTENCAO), conteudo: `Sem base aprovada.\n${texto}` }}
+          refEmFoco={null}
+          aoAbrirFontes={vi.fn()}
+        />
+      </>,
+    );
+    const [afirmacao, abstencao] = screen.getAllByText(/São dedutíveis/);
+    expect(afirmacao!.textContent).toBe(`proposto${texto}`);
+    expect(abstencao!.textContent).toBe(`Sem base aprovada.\n${texto}`);
+    for (const paragrafo of [afirmacao, abstencao]) expect(paragrafo).toHaveClass("whitespace-pre-wrap");
+    expect(screen.getByText("Uma linha só.").textContent).toBe("Uma linha só.proposto");
   });
 
   it("trata o texto da afirmação como texto, nunca como HTML", () => {

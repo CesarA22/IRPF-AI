@@ -288,12 +288,17 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             dossie = txt(linha["dossie"])
             entidade = f"Dossie:{dossie}"
             texto_valor = _fmt_metrica(chave, linha[chave])
+            # "Com 3 jurisdições": a unidade logo depois do número, como a explicação escreve e
+            # como a conferência da grandeza exige (#209).
+            if chave in UNIDADES:
+                medida = plural(inteiro(linha[chave]), *UNIDADES[chave])
+            else:
+                medida = f"{nome_criterio.lower()} de {texto_valor}"
             unidade = "BRL" if chave == "volume_patrimonial" else "quantidade"
             rotulo = f" ({linha['rotulo']})" if linha["rotulo"] else ""
             fatos.append(
                 Fato(
-                    texto=f"{linha['posicao']}º: {dossie}{rotulo}, com {nome_criterio.lower()} "
-                    f"igual a {texto_valor}.",
+                    texto=f"{linha['posicao']}º: {dossie}{rotulo}, com {medida}.",
                     citacoes=[c, *refs_linha[: 1 + MAX_NOMES]],
                     valores=[
                         valor_citado(
@@ -312,6 +317,18 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             tabela.citacoes_por_linha.append([c, *refs_linha[: 1 + MAX_NOMES]])
         return self.resultado([consulta], fatos, [tabela])
 
+
+# Unidade de cada métrica de contagem (`METRICAS`), no singular e no plural.
+UNIDADES = {
+    "n_ativos_passivos": ("ativo ou passivo", "ativos e passivos"),
+    "n_ativos": ("ativo", "ativos"),
+    "n_passivos": ("passivo", "passivos"),
+    "diversidade_tipos": ("tipo de item", "tipos de item"),
+    "naturezas_fatos": ("natureza de fato fiscal", "naturezas de fatos fiscais"),
+    "jurisdicoes": ("jurisdição", "jurisdições"),
+    "n_itens_exterior": ("item no exterior", "itens no exterior"),
+    "operacoes_familiares": ("operação entre familiares", "operações entre familiares"),
+}
 
 _FORMULA = {
     "linear": "valor dividido pelo maior valor",

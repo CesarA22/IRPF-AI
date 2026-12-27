@@ -1,4 +1,4 @@
-import { MutationCache, notifyManager, onlineManager } from "@tanstack/react-query";
+import { MutationCache, notifyManager, onlineManager, type QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, ID_COMPARTILHADA, ID_DEMO, TOKEN_COMPARTILHADO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
-import { enderecoPublico } from "@/lib/api/compartilhamento";
-import { useConversa, useConversas } from "@/lib/api/conversas";
+import { enderecoPublico, useLinkPublico } from "@/lib/api/compartilhamento";
+import { chaves, useConversa, useConversas } from "@/lib/api/conversas";
 import type { Conversa } from "@/lib/api/tipos";
 import { renderizar } from "@/test/render";
 import { AGORA, servidor } from "@/test/servidor";
@@ -57,6 +57,16 @@ const erroDaApi = (status: number, code: string) =>
 function NaConversa({ id }: { id: string }) {
   const conversa = useConversa(id);
   return conversa.data ? <Compartilhar conversa={conversa.data} /> : null;
+}
+
+/** As ações do diálogo sem ele. No jsdom ele some assim que fecha, e nada alcança o que está saindo. */
+function Acoes({ conversa }: { conversa: Conversa }) {
+  const { abrir, fechar, criar, revogar } = useLinkPublico(conversa);
+  return Object.entries({ abrir, fechar, criar, revogar }).map(([nome, acao]) => (
+    <button key={nome} onClick={acao}>
+      {nome}
+    </button>
+  ));
 }
 
 /** A lista de conversas, só com o que interessa aqui: quem está compartilhada. */
@@ -167,14 +177,14 @@ function conversaVemComo(muda: (conversa: Conversa) => Conversa) {
   );
 }
 
-/** Em outra aba, o link foi revogado e outro foi criado. De volta a esta, a conversa é lida de novo. */
-function trocarEmOutraAba(): string {
+/** Em outra aba, o link foi revogado e outro foi criado. A releitura no fim de uma resposta o traz. */
+async function trocarEmOutraAba(queryClient: QueryClient): Promise<string> {
   const outro = TOKEN_COMPARTILHADO.split("").reverse().join("");
   conversaVemComo((conversa) => ({
     ...conversa,
     compartilhamento: { token: outro, criado_em: AGORA.toISOString() },
   }));
-  fireEvent(window, new Event("visibilitychange"));
+  await act(() => queryClient.invalidateQueries({ queryKey: chaves.conversa(ID_COMPARTILHADA) }));
   return outro;
 }
 
@@ -381,10 +391,12 @@ describe("Compartilhar: copiar o link", () => {
     const dialogo = await abrir(userEvent.setup(SEM_PAUSA));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const usuario = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
+    // O prazo de cada cópia já está contando quando o relógio anda, mesmo com a máquina ocupada.
+    const clicar = (botao: HTMLElement) => act(() => usuario.click(botao));
+    await clicar(within(dialogo).getByRole("button", { name: "Copiar link" }));
     const copiado = await within(dialogo).findByRole("button", { name: "Copiado" });
     await act(() => vi.advanceTimersByTimeAsync(1500));
-    await usuario.click(copiado);
+    await clicar(copiado);
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(within(dialogo).getByRole("button", { name: "Copiado" })).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(1000));
@@ -417,12 +429,12 @@ describe("Compartilhar: copiar o link", () => {
 
   it("a confirmação também não passa para o link que veio de outra aba", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
-    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const { queryClient } = renderizar(<NaConversa id={ID_COMPARTILHADA} />);
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Copiar link" }));
     await within(dialogo).findByRole("button", { name: "Copiado" });
 
-    const outro = trocarEmOutraAba();
+    const outro = await trocarEmOutraAba(queryClient);
     await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
     expect(within(dialogo).getByRole("button", { name: "Copiar link" })).toBeVisible();
     expect(within(dialogo).getByRole("status")).toBeEmptyDOMElement();
@@ -899,12 +911,12 @@ describe("Compartilhar: uma operação de cada vez", () => {
   it("a confirmação de revogar é do link que estava na tela: com outro no lugar, ela se desfaz", async () => {
     const usuario = userEvent.setup(SEM_PAUSA);
     const feitos = pedidos();
-    renderizar(<NaConversa id={ID_COMPARTILHADA} />);
+    const { queryClient } = renderizar(<NaConversa id={ID_COMPARTILHADA} />);
     const dialogo = await abrir(usuario);
     await usuario.click(within(dialogo).getByRole("button", { name: "Revogar link" }));
     expect(within(dialogo).getByRole("group", { name: "Revogar o link?" })).toBeVisible();
 
-    const outro = trocarEmOutraAba();
+    const outro = await trocarEmOutraAba(queryClient);
     await waitFor(() => expect(campo()).toHaveValue(`${ORIGEM}/c/${outro}`));
     expect(within(dialogo).queryByRole("group", { name: "Revogar o link?" })).not.toBeInTheDocument();
     expect(mutacoes(feitos)).toEqual([]);
@@ -1428,6 +1440,17 @@ describe("Compartilhar: abrir e fechar", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Compartilhar" })).toHaveFocus();
+  });
+
+  it("com o diálogo fechado, nada começa: a tecla a mais enquanto ele sai é de quem desistiu", async () => {
+    const usuario = userEvent.setup(SEM_PAUSA);
+    const feitos = pedidos();
+    renderizar(<Acoes conversa={conversaDeExemplo(ID_COMPARTILHADA, AGORA)!} />);
+    for (const nome of ["criar", "abrir", "fechar", "criar", "revogar", "abrir", "revogar"]) {
+      await usuario.click(screen.getByRole("button", { name: nome }));
+    }
+    await waitFor(async () => expect((await publico(TOKEN_COMPARTILHADO)).status).toBe(404));
+    expect(mutacoes(feitos)).toEqual([`DELETE /v1/conversas/${ID_COMPARTILHADA}/compartilhar`]);
   });
 
   it("o botão de fechar vem depois das ações, e o foco não sai do diálogo", async () => {

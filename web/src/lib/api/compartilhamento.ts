@@ -11,7 +11,7 @@ import {
   type QueryClient,
   type RefetchOptions,
 } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { api, ErroApi, irParaLogin, pedir, sessaoExpirou } from "./cliente";
 import { chaves } from "./conversas";
 import type { Conversa, LinkPublico, PaginaConversas } from "./tipos";
@@ -130,6 +130,8 @@ const pedidoDe = ({ state }: Mutation): UltimoPedido => ({
  * - **Nenhum pedido começa com outro em curso**, mesmo que o diálogo feche e abra de novo ou que a
  *   pessoa troque de conversa e volte: dois pedidos que se cruzam no caminho podem terminar na
  *   ordem trocada e deixar no ar um link que a tela diz não existir.
+ * - **Nenhum pedido começa com o diálogo fechado.** Ele continua na página, com o foco, enquanto sai da
+ *   tela: a tecla ou o toque a mais é de quem já desistiu.
  * - **Nada muda na tela antes de a API responder.** O link só aparece quando existe, e só some
  *   quando foi revogado. Se o pedido falha, a conversa é lida de novo: a rede pode ter caído
  *   depois de a API fazer o que foi pedido.
@@ -144,6 +146,7 @@ const pedidoDe = ({ state }: Mutation): UltimoPedido => ({
  */
 export function useLinkPublico({ id, compartilhamento: link }: Conversa) {
   const cliente = useQueryClient();
+  const aberto = useRef(false);
 
   const { mutate } = useMutation({
     mutationKey: daConversa(id).mutationKey,
@@ -207,7 +210,7 @@ export function useLinkPublico({ id, compartilhamento: link }: Conversa) {
   const emDuvida = link === null && lidaEm < criaAte;
 
   function comecar(acao: Pedido["acao"]) {
-    if (cliente.isMutating(daConversa(id)) > 0) return;
+    if (!aberto.current || cliente.isMutating(daConversa(id)) > 0) return;
     // O link que nenhuma resposta trouxe nasceu de uma criação que ficou sem ela. Essa terminou, e não
     // põe outro no ar; as demais ainda podem. Não dá para saber qual foi: vale a de prazo menor.
     if (link !== null && pedidos.every(({ pedido }) => pedido.token !== link.token)) {
@@ -236,8 +239,12 @@ export function useLinkPublico({ id, compartilhamento: link }: Conversa) {
     criar: () => comecar("criar"),
     revogar: () => comecar("revogar"),
     /** O diálogo abriu: confere com a API se o link ainda é o que está na tela. */
-    abrir: () => void reler(cliente, id),
+    abrir() {
+      aberto.current = true;
+      void reler(cliente, id);
+    },
     fechar() {
+      aberto.current = false;
       desistir();
       // O desfecho que já estava na tela foi visto. O que ainda vier, não, nem o que está em dúvida.
       if (ultimo !== null && ultimo.estado !== "pending" && !emDuvida) {

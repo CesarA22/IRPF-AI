@@ -1,8 +1,10 @@
 """Carga dos dossiês sintéticos num Neo4j 5 real.
 
-A limpeza toca SÓ o escopo desta carga (nós ``sintetico = true`` e o próprio
-``CargaControle``): o Neo4j de teste pode ser compartilhado (``TEST_NEO4J_URI``), e um
-nó sentinela alheio precisa sobreviver a tudo.
+A carga apaga por desenho todos os nós ``sintetico = true`` antes de gravar: o módulo roda no
+Neo4j exclusivo (``neo4j_exclusivo``), nunca no de ``TEST_NEO4J_URI``, que pode ser compartilhado
+e ter os sintéticos da demo (#289). A limpeza toca SÓ o escopo desta carga (nós
+``sintetico = true`` e o próprio ``CargaControle``), e um nó sentinela alheio precisa
+sobreviver a tudo.
 """
 
 from __future__ import annotations
@@ -43,8 +45,10 @@ def _limpar_escopo(driver: Driver) -> None:
 
 
 @pytest.fixture
-def driver(neo4j_conn: Neo4jConn) -> Iterator[Driver]:
-    with GraphDatabase.driver(neo4j_conn.uri, auth=(neo4j_conn.username, neo4j_conn.password)) as d:
+def driver(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
+    with GraphDatabase.driver(
+        neo4j_exclusivo.uri, auth=(neo4j_exclusivo.username, neo4j_exclusivo.password)
+    ) as d:
         _limpar_escopo(d)
         yield d
         _limpar_escopo(d)
@@ -59,12 +63,12 @@ def sentinela(driver: Driver) -> Iterator[str]:
     driver.execute_query("MATCH (n:Dossie {id: $id}) DETACH DELETE n", {"id": marca})
 
 
-def _carregar(neo4j_conn: Neo4jConn, plano: dict[str, Any]) -> Any:
+def _carregar(neo4j_exclusivo: Neo4jConn, plano: dict[str, Any]) -> Any:
     return executar(
         copy.deepcopy(plano),
-        uri=neo4j_conn.uri,
-        usuario=neo4j_conn.username,
-        senha=neo4j_conn.password,
+        uri=neo4j_exclusivo.uri,
+        usuario=neo4j_exclusivo.username,
+        senha=neo4j_exclusivo.password,
         banco="neo4j",
     )
 
@@ -80,19 +84,19 @@ def _sentinela_intacta(driver: Driver, marca: str) -> bool:
 
 
 def test_troca_de_chave_nao_duplica_e_terceira_execucao_nao_muda_nada(
-    driver: Driver, neo4j_conn: Neo4jConn, sentinela: str
+    driver: Driver, neo4j_exclusivo: Neo4jConn, sentinela: str
 ) -> None:
     spec = carregar_spec(SPEC_PADRAO)
     com_a = gerar(spec, _pseudo(CHAVE_A))
     com_b = gerar(spec, _pseudo(CHAVE_B))
     pessoas = len(spec.pessoas)
 
-    primeira = _carregar(neo4j_conn, plano_sintetico(com_a, "development"))
+    primeira = _carregar(neo4j_exclusivo, plano_sintetico(com_a, "development"))
     assert primeira["contadores"]["nodes_created"] == len(com_a.nos) + 1  # + CargaControle
     assert primeira["contadores"]["relationships_created"] == len(com_a.rels)
 
-    _carregar(neo4j_conn, plano_sintetico(com_b, "development"))  # chave rotacionada
-    terceira = _carregar(neo4j_conn, plano_sintetico(com_b, "development"))
+    _carregar(neo4j_exclusivo, plano_sintetico(com_b, "development"))  # chave rotacionada
+    terceira = _carregar(neo4j_exclusivo, plano_sintetico(com_b, "development"))
     for contador in (
         "nodes_created",
         "relationships_created",
@@ -127,7 +131,7 @@ def test_troca_de_chave_nao_duplica_e_terceira_execucao_nao_muda_nada(
 
     # Mudou a especificação (saiu o último dossiê): a nova versão varre o que saiu
     menor = spec.model_copy(update={"dossies": spec.dossies[:-1]})
-    _carregar(neo4j_conn, plano_sintetico(gerar(menor, _pseudo(CHAVE_B)), "development"))
+    _carregar(neo4j_exclusivo, plano_sintetico(gerar(menor, _pseudo(CHAVE_B)), "development"))
     ultimo = f"SINT-{spec.dossies[-1].id}/"
     r = _um(
         driver,
@@ -140,7 +144,7 @@ def test_troca_de_chave_nao_duplica_e_terceira_execucao_nao_muda_nada(
 
 
 def test_colisao_com_no_real_aborta_sem_gravar_nada(
-    driver: Driver, neo4j_conn: Neo4jConn, sentinela: str
+    driver: Driver, neo4j_exclusivo: Neo4jConn, sentinela: str
 ) -> None:
     driver.execute_query(
         "CREATE (:Dossie:Contribuinte {id: 'SINT-CT-001', sintetico: false, origem: 'real'})"
@@ -148,7 +152,7 @@ def test_colisao_com_no_real_aborta_sem_gravar_nada(
     try:
         gerado = gerar(carregar_spec(SPEC_PADRAO), _pseudo(CHAVE_A))
         with pytest.raises(ColisaoError, match=r"Dossie\.id"):
-            _carregar(neo4j_conn, plano_sintetico(gerado, "development"))
+            _carregar(neo4j_exclusivo, plano_sintetico(gerado, "development"))
         real = _um(driver, "MATCH (d:Dossie {id: 'SINT-CT-001'}) RETURN d")["d"]
         assert dict(real) == {"id": "SINT-CT-001", "sintetico": False, "origem": "real"}
         assert (

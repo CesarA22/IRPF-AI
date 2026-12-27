@@ -1,8 +1,9 @@
 """Texto compilado de lei (formato do planalto.gov.br) → Dispositivos com URN LexML (#74).
 
 DETERMINÍSTICO, sem LLM. Cada parágrafo HTML é classificado pelo rótulo inicial:
-``Art. 6º-A`` (artigo), ``§ 1º``/``Parágrafo único`` (parágrafo), ``II -`` (inciso) e
-``a)`` (alínea). O contexto (artigo → parágrafo → inciso) forma a URN LexML do dispositivo:
+``Art. 6º-A`` (artigo; às vezes sem o ponto, ``Art 31.``), ``§ 1º``/``Parágrafo único``
+(parágrafo), ``II -`` (inciso) e ``a)`` (alínea). O contexto (artigo → parágrafo → inciso)
+forma a URN LexML do dispositivo:
 ``urn:lex:br:federal:lei:1995-12-26;9250!art25_par1_inc2_ali1`` (caput ``_cpt``, parágrafo
 único ``_par1u``, artigo com letra ``art6-A``).
 
@@ -37,7 +38,7 @@ Situacao = Literal["vigente", "revogado", "redacao_anterior"]
 
 _ESPACO = re.compile(r"\s+")
 _ORD = r"(?:º|°|o)?"
-_ART = re.compile(rf"^Art\.\s*(\d+){_ORD}(?:-([A-Z])\b)?\s*[.\-\u2013\u2014]?\s*(.*)$")
+_ART = re.compile(rf"^Art\.?\s*(\d+){_ORD}(?:-([A-Z])\b)?\s*[.\-\u2013\u2014]?\s*(.*)$")
 _PAR = re.compile(rf"^§\s*(\d+){_ORD}(?:-([A-Z])\b)?\s*[.\-\u2013\u2014]?\s*(.*)$")
 _PAR_UNICO = re.compile(r"^Par[aá]grafo [uú]nico\s*[.\-\u2013\u2014]?\s*(.*)$", re.IGNORECASE)
 _INC = re.compile(r"^([IVXLC]+)(?:-([A-Z])\b)?\s*[-\u2013\u2014]\s*(.*)$")
@@ -52,9 +53,9 @@ _ANO = re.compile(r"\b(1[89]\d{2}|20\d{2})\b")
 # Ordinal em tag separada (<sup>o</sup>) vira "6 o" no texto. Junta de novo SÓ onde é
 # ordinal com certeza: no rótulo ("Art. 6 o", "§ 2 o") e no número de lei ("Lei n o 15.270");
 # "Em 2025 o limite" fica como está.
-_ORDINAL_ROTULO = re.compile(r"^((?:Art\.|§)\s*\d+)\s+[oº°](?=[\s.\-]|$)")
+_ORDINAL_ROTULO = re.compile(r"^((?:Art\.?|§)\s*\d+)\s+[oº°](?=[\s.\-]|$)")
 _ORDINAL_NUMERO = re.compile(r"\b([Nn])\s+[oº°](?=\s*\d)")
-_ANTES_DO_SUFIXO = re.compile(r"^((?:Art\.|§)\s*\d+[º°o]?)\s+-(?=[A-Z]\b)")
+_ANTES_DO_SUFIXO = re.compile(r"^((?:Art\.?|§)\s*\d+[º°o]?)\s+-(?=[A-Z]\b)")
 
 
 def normalizar(texto: str) -> str:
@@ -152,7 +153,7 @@ _FECHA_CITACAO = re.compile(
 )
 # Aspa reta SOZINHA como fecho, com marca e pontuação opcionais ('"', '" (NR)', '" (NR).').
 _FECHO_ISOLADO = re.compile(rf'"\s*(?:{_MARCA})?\s*[.;,]?\s*')
-_SO_PONTOS = re.compile(r"^(?:(?:Art\.|§)\s*[\w\-ºo°.]+\s*\.?\s*)?[.…\s]{5,}$")
+_SO_PONTOS = re.compile(r"^(?:(?:Art\.?|§)\s*[\w\-ºo°.]+\s*\.?\s*)?[.…\s]{5,}$")
 
 
 class CitacaoAbertaError(ValueError):

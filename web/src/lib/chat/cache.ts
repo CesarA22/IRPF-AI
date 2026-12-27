@@ -103,6 +103,8 @@ type Nomes = Map<string, Pick<ConversaResumo, "titulo" | "titulo_origem">>;
 interface FimDaLeitura {
   /** As subidas a tirar: a leitura pode gravá-las de novo. */
   subidas: { subida: Subida; vida?: AbortSignal }[];
+  /** As conversas que voltaram da exclusão: a leitura pode ter sido feita sem elas. */
+  devolvidas: Map<string, ConversaResumo>;
   /** Os nomes confirmados desde que ela começou, o último de cada conversa: ela pode trazer um anterior. */
   nomes: Nomes;
   /** Quem pediu para reler depois dela. A releitura é uma só. */
@@ -124,7 +126,7 @@ const relerConsulta = (queryClient: QueryClient, { queryKey }: Query) =>
 function noFimDaLeitura(queryClient: QueryClient, consulta: Query): FimDaLeitura {
   const marcado = finsDeLeitura.get(consulta);
   if (marcado !== undefined) return marcado;
-  const fim: FimDaLeitura = { subidas: [], nomes: new Map(), releituras: [] };
+  const fim: FimDaLeitura = { subidas: [], devolvidas: new Map(), nomes: new Map(), releituras: [] };
   finsDeLeitura.set(consulta, fim);
   const parar = queryClient.getQueryCache().subscribe((evento) => {
     if (evento.query !== consulta) return;
@@ -134,6 +136,7 @@ function noFimDaLeitura(queryClient: QueryClient, consulta: Query): FimDaLeitura
     if (evento.type === "removed") return;
     const emVida = ({ vida }: { vida?: AbortSignal }) => !vida?.aborted;
     for (const { subida } of fim.subidas.filter(emVida)) tirarASubida(queryClient, subida);
+    for (const conversa of fim.devolvidas.values()) porNoLugar(queryClient, consulta, conversa);
     if (fim.nomes.size > 0) porNomes(queryClient, consulta, fim.nomes);
     if (fim.releituras.some(emVida)) relerConsulta(queryClient, consulta);
   });
@@ -295,24 +298,72 @@ export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_ori
   reler(queryClient, id);
 }
 
+/** Põe a conversa na lista, no lugar que a data dela pede. Se ele ainda não foi carregado, não põe. */
+function porNoLugar(queryClient: QueryClient, { queryKey }: Query, conversa: ConversaResumo): void {
+  // A ordem da API: da mais recente para a mais antiga e, na mesma data, pelo id.
+  const vemDepois = (c: ConversaResumo) => {
+    const diferenca = Date.parse(c.atualizada_em) - Date.parse(conversa.atualizada_em);
+    return diferenca < 0 || (diferenca === 0 && c.id < conversa.id);
+  };
+  queryClient.setQueryData<Listas>(queryKey, (lista) => {
+    if (!lista || lista.pages.some(({ itens }) => itens.some((c) => c.id === conversa.id))) return lista;
+    const ultima = lista.pages.length - 1;
+    const comMaisAntigas = lista.pages.findIndex(({ itens }) => itens.some(vemDepois));
+    const acabou = lista.pages[ultima]?.proximo_cursor === null;
+    const aDela = comMaisAntigas === -1 && acabou ? ultima : comMaisAntigas;
+    return comItens(lista, (itens, pagina) => {
+      if (pagina !== aDela) return itens;
+      const lugar = itens.findIndex(vemDepois);
+      return lugar === -1
+        ? [...itens, conversa]
+        : [...itens.slice(0, lugar), conversa, ...itens.slice(lugar)];
+    });
+  });
+}
+
+/**
+ * A conversa excluída que voltou: ela reaparece no lugar dela na hora, mesmo que a lista tenha sido lida
+ * enquanto ela não existia, ou esteja sendo agora. Quem chama pede a releitura.
+ */
+export function devolverConversa(queryClient: QueryClient, conversa: ConversaResumo): void {
+  const { id, titulo, titulo_origem, arquivada, compartilhada, criada_em, atualizada_em } = conversa;
+  const resumo = { id, titulo, titulo_origem, arquivada, compartilhada, criada_em, atualizada_em };
+  const lista = queryClient.getQueryCache().find({ queryKey: chaves.lista(arquivada) });
+  if (lista) {
+    porNoLugar(queryClient, lista, resumo);
+    if (lista.state.fetchStatus !== "idle") noFimDaLeitura(queryClient, lista).devolvidas.set(id, resumo);
+  }
+  // Uma leitura da conversa pode ter respondido, nesse meio tempo, que ela não existe.
+  queryClient.setQueryData<Conversa>(chaves.conversa(id), (aberta) => aberta && { ...aberta, ...resumo });
+}
+
 /** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */
 const PESO: Record<TituloOrigem, number> = { provisorio: 0, automatico: 1, manual: 2 };
+
+/** Se a lista está por reler, ou no meio de uma leitura. */
+function porReler(queryClient: QueryClient, arquivadas: boolean): boolean {
+  const lista = queryClient.getQueryState(chaves.lista(arquivadas));
+  return lista !== undefined && (lista.isInvalidated || lista.fetchStatus !== "idle");
+}
 
 /**
  * A página da conversa pode ter sido lida antes de o título mudar e só chegar depois. Se ela e a lista
  * discordam, as mensagens são as da página, e o título é o que prevalece: na dúvida, o da lista, onde
- * está o nome que a API confirmou. Daqui não se sabe qual das duas é a mais velha: quem chama relê
- * ambas (`divergem`).
+ * está o nome que a API confirmou.
+ *
+ * `emDuvida`: quem chama relê ambas. Elas discordam, e daqui não se sabe qual é a mais velha; ou dizem o
+ * mesmo, mas a lista ainda vai ser relida, e pode ser o de antes.
  */
 export function conferirComALista(
   queryClient: QueryClient,
   lida: Conversa,
-): { conversa: Conversa; divergem: boolean } {
+): { conversa: Conversa; emDuvida: boolean } {
   const [daLista] = nasListas(queryClient, lida.id);
-  if (daLista === undefined || daLista.titulo === lida.titulo) return { conversa: lida, divergem: false };
-  const { titulo, titulo_origem } = daLista;
+  if (daLista === undefined) return { conversa: lida, emDuvida: false };
+  const { titulo, titulo_origem, arquivada } = daLista;
+  if (titulo === lida.titulo) return { conversa: lida, emDuvida: porReler(queryClient, arquivada) };
   const conversa = PESO[titulo_origem] < PESO[lida.titulo_origem] ? lida : { ...lida, titulo, titulo_origem };
-  return { conversa, divergem: true };
+  return { conversa, emDuvida: true };
 }
 
 /**

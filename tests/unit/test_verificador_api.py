@@ -17,7 +17,11 @@ from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.api.deps import get_graph
 from irpf_ai.api.routers import verificador as rotas
 from irpf_ai.checks.verificador import decisoes
-from irpf_ai.checks.verificador.apontamentos import EvidenciaForaDoDossieError, Gravacao
+from irpf_ai.checks.verificador.apontamentos import (
+    EvidenciaForaDoDossieError,
+    Gravacao,
+    RodadaUltrapassadaError,
+)
 from irpf_ai.checks.verificador.contrato import Achado, ValorComparado
 from irpf_ai.checks.verificador.motor import (
     DossieInexistenteError,
@@ -182,6 +186,35 @@ def test_rodar_grava_e_separa_o_que_vira_pendencia(client: TestClient) -> None:
     assert ap["base_legal"] == ["Dispositivo:lei-9250-art-25"]
     assert (ap["valores"][0]["diferenca"], ap["valores"][0]["confere"]) == ("2.50", False)
     assert [s["sinalizacoes"] for s in corpo["sinalizados"]] == [["proposto"]]
+
+
+def test_rodar_le_de_novo_se_outra_rodada_gravou_no_meio(
+    client: TestClient, falso: _Falso, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Um clique duplo, ou a orquestração ao mesmo tempo: o relatório velho não é gravado."""
+    respostas: list[Gravacao | Exception] = [
+        RodadaUltrapassadaError(DOSSIE), Gravacao(gravados=1, encerrados=0)
+    ]  # fmt: skip
+
+    async def gravar(_graph: Any, _relatorio: Relatorio) -> Gravacao:
+        resposta = respostas.pop(0)
+        if isinstance(resposta, Exception):
+            raise resposta
+        return resposta
+
+    monkeypatch.setattr(rotas.apontamentos, "gravar", gravar)
+    r = client.post(f"/v1/dossies/{DOSSIE}/verificacoes")
+    assert (r.status_code, r.json()["gravados"]) == (200, 1)
+    assert falso.chamadas == [("rodar", DOSSIE)] * 2
+
+
+def test_rodar_desiste_com_409_se_sempre_houver_outra_rodada(
+    client: TestClient, falso: _Falso
+) -> None:
+    falso.gravacao = RodadaUltrapassadaError(DOSSIE)
+    r = client.post(f"/v1/dossies/{DOSSIE}/verificacoes")
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "verificacao_concorrente")
+    assert falso.chamadas == [("rodar", DOSSIE)] * rotas.RODADAS_SEGUIDAS
 
 
 def test_rodar_mostra_a_base_legal_pendente_e_o_motivo_da_sinalizacao(

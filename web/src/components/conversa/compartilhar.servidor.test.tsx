@@ -8,6 +8,7 @@ import { ProvedorDeAnuncios } from "@/components/shell/anuncios";
 import { ContextoDoShell } from "@/components/shell/contexto";
 import { ProvedorDoChat } from "@/lib/chat/provedor";
 import { AGORA } from "@/test/servidor";
+import { controlesDoShell } from "@/test/shell";
 import { TelaConversa } from "./tela-conversa";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -19,14 +20,7 @@ function noServidor(id: string): string {
     <QueryClientProvider client={new QueryClient()}>
       <Tooltip.Provider>
         <ProvedorDoChat>
-          <ContextoDoShell
-            value={{
-              lateralAberta: true,
-              alternarLateral: vi.fn(),
-              abrirMenu: vi.fn(),
-              depoisDoMenu: vi.fn(),
-            }}
-          >
+          <ContextoDoShell value={controlesDoShell()}>
             <ProvedorDeAnuncios>
               <TelaConversa id={id} inicial={conversa} />
             </ProvedorDeAnuncios>

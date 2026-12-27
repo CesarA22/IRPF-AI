@@ -1,34 +1,38 @@
 "use client";
 
 import Link from "next/link";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
+import { IconeExcluir, IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
 import { Menu } from "@/components/ui/menu";
 import type { ConversaResumo } from "@/lib/api/tipos";
-import { textoLegivel } from "@/lib/chat/cpf";
+import { tituloLegivel } from "@/lib/chat/cpf";
 import { useEdicaoDa, useEdicoes } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { transicao } from "@/lib/motion";
+import { mostrarOFoco } from "./linhas";
 import { Renomear } from "./renomear";
 
 interface Props {
   conversa: ConversaResumo;
   aberta: boolean;
   aoNavegar: (caminho: string) => void;
+  aoExcluir: (conversa: ConversaResumo) => void;
 }
 
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
-export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
+export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) {
+  const naLista = useIsPresent();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
+  const linha = useRef<HTMLLIElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
   const campo = useRef<HTMLInputElement>(null);
   const focoNaEdicao = useRef(false);
   const provisorio = conversa.titulo_origem === "provisorio";
-  const titulo = textoLegivel(conversa.titulo);
+  const titulo = tituloLegivel(conversa.titulo);
   const caminho = `/conversas/${conversa.id}` as const;
 
   // A edição saiu da tela com o foco nela: ele volta para a conversa. O navegador não avisa quando o
@@ -49,11 +53,16 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
 
   return (
     <m.li
+      ref={linha}
+      data-conversa={conversa.id}
       layout="position"
+      // Quem está saindo da lista ainda aparece por um instante, e já não responde.
+      inert={!naLista}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
       transition={transicao.layout}
+      onAnimationComplete={() => mostrarOFoco(linha.current)}
       className="group/linha relative overflow-hidden"
     >
       {edicao ? (
@@ -107,7 +116,15 @@ export function ItemConversa({ conversa, aberta, aoNavegar }: Props) {
                 <IconeOpcoes />
               </button>
             }
-            acoes={[{ rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear }]}
+            acoes={[
+              { rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear },
+              {
+                rotulo: "Excluir",
+                icone: <IconeExcluir />,
+                perigo: true,
+                aoEscolher: () => aoExcluir(conversa),
+              },
+            ]}
           />
         </>
       )}

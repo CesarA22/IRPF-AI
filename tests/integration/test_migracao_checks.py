@@ -47,14 +47,14 @@ def test_banco_novo_nasce_sem_prefixo_dobrado(postgres_isolado: Settings) -> Non
 
 def test_banco_antigo_e_renomeado_e_a_revisao_e_idempotente(postgres_isolado: Settings) -> None:
     config = migrate.alembic_config(postgres_isolado)
-    migrate.upgrade(postgres_isolado)
+    migrate.upgrade(postgres_isolado)  # até a última: a volta exercita também as mais novas
     command.downgrade(config, "0004")  # volta aos nomes dobrados, como nos bancos já criados
     dobrados = {(t, n) for t, n in _nomes(postgres_isolado) if DOBRADO.match(n)}
     assert {t for t, _ in dobrados} == {"chat_audit", "eval_run", "chat_feedback"}
 
-    migrate.upgrade(postgres_isolado)
+    command.upgrade(config, "0005")
     command.stamp(config, "0004")  # roda o SQL da 0005 de novo, sobre os nomes já certos
-    migrate.upgrade(postgres_isolado)  # nada muda
+    migrate.upgrade(postgres_isolado)  # nada muda nos nomes
 
     nomes = _nomes(postgres_isolado)
     assert [n for _, n in nomes if DOBRADO.match(n)] == []
@@ -90,5 +90,5 @@ def test_checks_dos_modelos_batem_com_os_do_banco_migrado(postgres_isolado: Sett
         ddl = str(CreateTable(tabela).compile(dialect=postgresql.dialect()))
         modelos |= {(tabela.name, nome) for nome in re.findall(r"CONSTRAINT (\w+) CHECK", ddl)}
 
-    assert len(modelos) == 8
+    assert len(modelos) == 14
     assert modelos == banco

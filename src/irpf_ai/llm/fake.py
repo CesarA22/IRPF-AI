@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
+from irpf_ai.llm.cache import CachePolicy
 from irpf_ai.llm.errors import LLMConfigError
 from irpf_ai.llm.prompts import PromptRef, RenderedPrompt
 from irpf_ai.llm.types import (
@@ -50,10 +51,11 @@ class FakeCall:
     tier: Tier | None = None
     images: tuple[ImageInput, ...] = ()
     texts: tuple[str, ...] = ()
-    cache: bool = True
+    cache: bool | CachePolicy = True
     max_output_tokens: int | None = None
     timeout_s: float | None = None
     reasoning_effort: ReasoningEffort | None = None
+    temperature: float | None = None
 
 
 type FakeValue = BaseModel | Mapping[str, object] | Exception
@@ -81,10 +83,11 @@ class FakeLLMGateway:
         variables: Mapping[str, object],
         schema: type[T],
         tier: Tier,
-        cache: bool = True,
+        cache: bool | CachePolicy = True,
         max_output_tokens: int | None = None,
         timeout_s: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
+        temperature: float | None = None,
     ) -> StructuredResult[T]:
         call = FakeCall(
             kind="structured",
@@ -98,6 +101,7 @@ class FakeLLMGateway:
             max_output_tokens=max_output_tokens,
             timeout_s=timeout_s,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
         return self._answer(call, prompt, schema)
 

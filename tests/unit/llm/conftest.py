@@ -3,7 +3,7 @@
 import base64
 import json
 from array import array
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -99,9 +99,22 @@ def server() -> FakeOpenAI:
     return FakeOpenAI()
 
 
+class CacheComPrazos(InMemoryLLMCache):
+    """Anota o prazo com que cada entrada foi gravada."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.prazos: dict[str, int] = {}
+
+    async def add_many(self, items: Mapping[str, bytes], ttl_s: int) -> dict[str, bytes]:
+        found = await super().add_many(items, ttl_s)
+        self.prazos.update(dict.fromkeys(items.keys() - found.keys(), ttl_s))
+        return found
+
+
 @pytest.fixture
-def cache() -> InMemoryLLMCache:
-    return InMemoryLLMCache()
+def cache() -> CacheComPrazos:
+    return CacheComPrazos()
 
 
 @pytest.fixture

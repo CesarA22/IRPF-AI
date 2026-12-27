@@ -61,7 +61,9 @@ async def test_check_do_agente_no_ready(settings: Settings) -> None:
         await agent_check(StubAnswerAgent(), producao)()
 
 
-def test_explicacao_so_liga_com_a_openai_configurada(settings: Settings) -> None:
+def test_o_agente_so_tem_gateway_com_a_openai_configurada_e_algo_que_o_use(
+    settings: Settings,
+) -> None:
     from pydantic import SecretStr
 
     from irpf_ai.llm import OpenAIGateway
@@ -74,9 +76,12 @@ def test_explicacao_so_liga_com_a_openai_configurada(settings: Settings) -> None
     with TestClient(create_app(com_openai)) as client:
         assert isinstance(client.app.state.answer_agent._gateway, OpenAIGateway)  # type: ignore[attr-defined]
 
-    desligada = com_openai.model_copy(update={"explicacao_llm": "off"})
-    with TestClient(create_app(desligada)) as client:
-        assert client.app.state.answer_agent._gateway is None  # type: ignore[attr-defined]
+    # A explicação e a rota vetorial dividem o gateway: ele só some com as duas desligadas.
+    for explicacao, rota in (("off", "on"), ("on", "off"), ("off", "off")):
+        campos = {"explicacao_llm": explicacao, "rota_vetorial": rota}
+        with TestClient(create_app(com_openai.model_copy(update=campos))) as client:
+            gateway = client.app.state.answer_agent._gateway  # type: ignore[attr-defined]
+            assert (gateway is None) is (explicacao == rota)
 
 
 def test_disjuntor_compartilhado_e_titulo_llm_independente(settings: Settings) -> None:
@@ -91,8 +96,8 @@ def test_disjuntor_compartilhado_e_titulo_llm_independente(settings: Settings) -
         assert estado.chat._titulador._disjuntor is estado.disjuntor_llm
         assert estado.chat._titulador._gateway is not None
 
-    sem_explicacao = com_openai.model_copy(update={"explicacao_llm": "off"})
-    with TestClient(create_app(sem_explicacao)) as client:
+    sem_llm = com_openai.model_copy(update={"explicacao_llm": "off", "rota_vetorial": "off"})
+    with TestClient(create_app(sem_llm)) as client:
         estado = client.app.state  # type: ignore[attr-defined]
         assert estado.answer_agent._gateway is None
         assert estado.chat._titulador._gateway is not None  # o título segue ligado

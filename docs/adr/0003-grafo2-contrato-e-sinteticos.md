@@ -18,7 +18,7 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 
 | Elemento | Propriedades / regra |
 |---|---|
-| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status` |
+| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status`; `verificado_em` (DATETIME) é a última rodada do Verificador, gravada só por ele (ADR 0011) |
 | `(PessoaFisica)-[:TITULAR_DE\|DEPENDENTE_EM]->(Dossie)` | `PessoaFisica {id_pseudonimo, rotulo}`. Os itens dos dependentes contam no dossiê do titular. |
 | `(PessoaFisica)-[:POSSUI {percentual}]->(ItemPatrimonial)` | `id`, `tipo_codigo` = `TipoItem.codigo`, `natureza` `ativo`\|`passivo`, `identificador`, `pais` ISO 3166-1 alfa-2 maiúsculo (`BR` = Brasil) |
 | `(ItemPatrimonial)-[:TEM_SALDO]->(Saldo)` | `id`, `data` DATE (31/12), `valor` FLOAT, `moeda` ISO 4217, `base` `custo`\|`mercado`\|`contabil`, **`fonte_dado`** `declaracao`\|`documento` |
@@ -73,8 +73,10 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 - Em development e staging o Neo4j só existe na rede interna do Railway. O plano (Cypher
   fixo e parâmetros em JSON) vai pelo stdin para `pipelines/carga_remota.py`, autocontido,
   que roda no container da `api` via `railway ssh`, numa transação só. Production é recusado
-  no pipeline e no executor. O pipeline também exige que as variáveis carregadas sejam as do
-  destino (`APP_ENV == --env`), para que um plano de staging nunca saia com a chave de development.
+  no pipeline e no executor. A única entrada é `pipelines/carga_production.py`, que aplica um
+  plano já gerado e conferido (docs/infra.md, "Carga em production"). O pipeline também exige que
+  as variáveis carregadas sejam as do destino (`APP_ENV == --env`), para que um plano de staging
+  nunca saia com a chave de development.
 
 ### 4. Pertencimento ao dossiê e declaração anterior (#18, #83)
 

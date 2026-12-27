@@ -26,9 +26,8 @@ from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.api.publico import _normal
 from irpf_ai.core.config import Settings
-from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
-from tests.integration.conftest import postgres_sql
+from tests.integration.conftest import migrar_com_conta, postgres_sql
 
 pytestmark = pytest.mark.integration
 
@@ -65,7 +64,7 @@ class _Agente:
 
 @pytest.fixture
 def app(postgres_isolado: Settings) -> FastAPI:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     return create_app(
         postgres_isolado, answer_agent=_Agente(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -221,7 +220,7 @@ class _AgenteEco:
 def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
     postgres_isolado: Settings, pergunta: str
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado, answer_agent=_AgenteEco(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -270,21 +269,34 @@ class _AgenteSobrenome:
         )
 
 
+# Depois do nome em minúsculas, "faltam" é eco de nome próprio (o falso positivo aceito na
+# #272) e sai também do resumo da pergunta.
+_SEM_FALTAM, _COM_FALTAM = "Pergunta sobre informes", "Pergunta sobre informes, faltam"
+
+
 @pytest.mark.parametrize(
-    ("pergunta", "nome"),
+    ("pergunta", "nome", "resumo"),
     [
-        ("Quais informes da titular fulana fontes faltam para o financiamento?", "FULANA FONTES"),
-        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes"),
-        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES"),
-        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES"),
-        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES"),
-        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas"),
-        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS"),
-        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas"),
-        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas"),
-        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes"),
-        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco"),
-        ("Quais informes do titular Fulano Casas e Salas faltam?", "FULANO CASAS E SALAS"),
+        (
+            "Quais informes da titular fulana fontes faltam para o financiamento?",
+            "FULANA FONTES",
+            _SEM_FALTAM,
+        ),
+        ("quais informes da titular custodia fontes faltam?", "Custódia Fontes", _SEM_FALTAM),
+        ("titular: custodia fontes. Quais informes faltam?", "CUSTÓDIA FONTES", _COM_FALTAM),
+        ("quais informes da sra. custódia fontes faltam?", "CUSTÓDIA FONTES", _SEM_FALTAM),
+        ("quais informes da titular “custódia fontes” faltam?", "CUSTÓDIA FONTES", _SEM_FALTAM),
+        ("Quais informes do titular Fulano Salas faltam?", "Fulano Salas", _COM_FALTAM),
+        ("Quais informes de Beltrana Casas faltam?", "BELTRANA CASAS", _COM_FALTAM),
+        ("Quais informes do titular Fulano de Salas faltam?", "Fulano de Salas", _COM_FALTAM),
+        ("Quais informes da titular Beltrana das Casas faltam?", "Beltrana das Casas", _COM_FALTAM),
+        ("Quais informes de Custódia das Fontes faltam?", "Custódia das Fontes", _COM_FALTAM),
+        ("Quais informes do sr. Fulano do Banco faltam?", "Fulano do Banco", _COM_FALTAM),
+        (
+            "Quais informes do titular Fulano Casas e Salas faltam?",
+            "FULANO CASAS E SALAS",
+            _COM_FALTAM,
+        ),
     ],
     ids=[
         "fulana-fontes",
@@ -302,9 +314,9 @@ class _AgenteSobrenome:
     ],
 )
 def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
-    postgres_isolado: Settings, pergunta: str, nome: str
+    postgres_isolado: Settings, pergunta: str, nome: str, resumo: str
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteSobrenome(nome),
@@ -334,7 +346,7 @@ def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
     mensagens = publico.json()["mensagens"]
     assert mensagens[1]["conteudo"] == esperado
     assert mensagens[1]["citacoes"][0]["texto"] == esperado
-    assert mensagens[0]["conteudo"] == "Pergunta sobre informes, faltam"  # sem o nome
+    assert mensagens[0]["conteudo"] == resumo  # sem o nome
     assert "custodia" not in publico.json()["titulo"].casefold()
 
 
@@ -405,7 +417,7 @@ def test_leitura_nao_traz_ao_titulo_turno_fora_do_retrato(postgres_isolado: Sett
     """Achado do Lince em d272c62: a leitura regenerava o título com a primeira pergunta
     privada, de um turno em erro. O título gravado sai como está; a pergunta fora do retrato
     serve só de fonte de ecos, também depois de novos turnos."""
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado, answer_agent=_AgenteDarf(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -436,7 +448,9 @@ def test_leitura_nao_traz_ao_titulo_turno_fora_do_retrato(postgres_isolado: Sett
 FIXTURES_CPF = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
-ADVERSARIOS = [c for c in FIXTURES_CPF["casos"] if c["esconde"]]
+# O grupo "nome" depende das perguntas da conversa (#272): fica em test_blindagem, pelo retrato
+# montado com elas.
+ADVERSARIOS = [c for c in FIXTURES_CPF["casos"] if c["esconde"] and c["grupo"] != "nome"]
 # As reproduções do Lince na rodada 2 do #210 (URL codificada escrita como texto e o número
 # escrito da lista), no mesmo formato das fixtures.
 _URL_CODIFICADA = "https://example.com/529%2E982%2E247%2D25"
@@ -507,7 +521,7 @@ def _sem_o_que_as_fixtures_escondem(retrato: Any) -> None:
 def test_numero_e_pseudonimo_nao_saem_no_link_novo_nem_no_gravado_antigo(
     postgres_isolado: Settings,
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteMarkdown(),
@@ -592,7 +606,7 @@ def test_exemplos_da_rodada_dirigida_saem_exatos_no_get_novo_e_no_legado(
 ) -> None:
     from tests.unit.test_oraculo_do_retrato import _revela, _textos
 
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteDosExemplos(),

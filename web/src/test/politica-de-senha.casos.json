@@ -1,0 +1,892 @@
+{
+  "descricao": "Casos da política de senha das contas (#201, ADR 0015): a forma de comparação, os caracteres úteis e o código esperado. A regra é a mesma na API (core/senha.py) e no web (telas do #204), e os casos servem aos dois lados. A verdade é a da API; a cópia do web é idêntica byte a byte, e um teste falha se divergir. Só dado sintético.",
+  "versao": "2026-12-26.2",
+  "regra": [
+    "O tamanho vai de 15 a 128 code points depois do NFKC, contando os espaços.",
+    "A forma de comparação (reduzida), nesta ordem: (1) cada caractere ORIGINAL com valor de dígito (\\p{Nd} e os \\p{No} com valor de dígito) vira o algarismo ASCII (\u2776 e \u2474 viram 1; \u2474 não vira (1)); (2) NFKC; (3) casefold (o ß vira ss); (4) NFKD sem marcas combinantes (\\p{M}); (5) sem espaço (\\s), sem invisível de formatação (\\p{Cf}) e sem os separadores . _ - ' ’ ` e \\p{Pd}. Fração e romano não têm valor de dígito e não convertem.",
+    "O enchimento (o mesmo caractere 5 vezes seguidas) lê a NFKC dos algarismos pelo valor, com os espaços e os sinais.",
+    "Os úteis são os code points da forma reduzida (no JS, [...reduzida].length). Com menos de 8, é senha_curta.",
+    "Caractere de controle (\\p{Cc}, inclusive tab e quebra de linha), não atribuído (\\p{Cn}) ou surrogate isolado (\\p{Cs}) é requisição malformada: 422 validation_error, sem código de senha. Nesses casos, reduzida e uteis são null.",
+    "A igualdade com a temporária, a atual, o login e o nome vem antes do tamanho.",
+    "O hash e o comprimento usam só a NFKC, sem converter os algarismos."
+  ],
+  "como_ler": {
+    "entrada": "A senha digitada. Os caracteres invisíveis ou ambíguos estão em \\u.",
+    "usuario, nome, temporaria, atual": "O contexto da conta, quando o caso depende dele. Sem eles, vale o padrao.",
+    "reduzida": "A forma de comparação.",
+    "uteis": "A quantidade de code points da forma reduzida.",
+    "codigo": "null (a senha passa), um ErroDeSenha do contrato ou validation_error."
+  },
+  "padrao": {
+    "usuario": "consultor.teste",
+    "nome": "Consultor Teste"
+  },
+  "casos": [
+    {
+      "id": "frase_comum",
+      "grupo": "tamanho",
+      "entrada": "cavalo bateria grampo correto",
+      "reduzida": "cavalobateriagrampocorreto",
+      "uteis": 26,
+      "codigo": null,
+      "nota": "frase-senha que passa"
+    },
+    {
+      "id": "catorze",
+      "grupo": "tamanho",
+      "entrada": "abc def ghi jk",
+      "reduzida": "abcdefghijk",
+      "uteis": 11,
+      "codigo": "senha_curta",
+      "nota": "14 code points: curta"
+    },
+    {
+      "id": "quinze_com_8_uteis",
+      "grupo": "tamanho",
+      "entrada": "k q z v b x m w",
+      "reduzida": "kqzvbxmw",
+      "uteis": 8,
+      "codigo": null,
+      "nota": "15 com os espaços e 8 úteis: passa"
+    },
+    {
+      "id": "quinze_com_7_uteis",
+      "grupo": "tamanho",
+      "entrada": "k q z v b x m..",
+      "reduzida": "kqzvbxm",
+      "uteis": 7,
+      "codigo": "senha_curta",
+      "nota": "7 úteis: curta"
+    },
+    {
+      "id": "enchimento_de_separadores",
+      "grupo": "tamanho",
+      "entrada": "x._._._._._._._",
+      "reduzida": "x",
+      "uteis": 1,
+      "codigo": "senha_curta",
+      "nota": "1 útil"
+    },
+    {
+      "id": "so_separadores",
+      "grupo": "tamanho",
+      "entrada": "...............",
+      "reduzida": "",
+      "uteis": 0,
+      "codigo": "senha_curta",
+      "nota": "0 útil: curta, nunca igual ao usuário"
+    },
+    {
+      "id": "espacos_no_fim",
+      "grupo": "tamanho",
+      "entrada": "senha          ",
+      "reduzida": "senha",
+      "uteis": 5,
+      "codigo": "senha_curta",
+      "nota": "5 úteis"
+    },
+    {
+      "id": "zwsp",
+      "grupo": "tamanho",
+      "entrada": "abc\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b",
+      "reduzida": "abc",
+      "uteis": 3,
+      "codigo": "senha_curta",
+      "nota": "Cf não conta"
+    },
+    {
+      "id": "espaco_ideografico",
+      "grupo": "tamanho",
+      "entrada": "\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000",
+      "reduzida": "",
+      "uteis": 0,
+      "codigo": "senha_curta",
+      "nota": "NFKC vira espaço"
+    },
+    {
+      "id": "acento_solto",
+      "grupo": "tamanho",
+      "entrada": "x\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "reduzida": "x",
+      "uteis": 1,
+      "codigo": "senha_curta",
+      "nota": "marcas combinantes não contam"
+    },
+    {
+      "id": "seletores_de_variacao",
+      "grupo": "tamanho",
+      "entrada": "x\ufe00\ufe01\ufe02\ufe03\ufe04\ufe05\ufe06\ufe07\ufe08\ufe09\ufe0a\ufe0b\ufe0c\ufe0d",
+      "reduzida": "x",
+      "uteis": 1,
+      "codigo": "senha_curta",
+      "nota": "categoria M com classe 0"
+    },
+    {
+      "id": "cgj_e_zwsp",
+      "grupo": "tamanho",
+      "entrada": "x\u034f\u200b\u034f\u200b\u034f\u200b\u034f\u200b\u034f\u200b\u034f\u200b\u034f\u200b",
+      "reduzida": "x",
+      "uteis": 1,
+      "codigo": "senha_curta",
+      "nota": "CGJ (M) e ZWSP (Cf)"
+    },
+    {
+      "id": "emoji_com_vs16",
+      "grupo": "tamanho",
+      "entrada": "☀\ufe0f ☁\ufe0f ☂\ufe0f ☃\ufe0f ⭐\ufe0f ",
+      "reduzida": "☀☁☂☃⭐",
+      "uteis": 5,
+      "codigo": "senha_curta",
+      "nota": "5 úteis: o VS16 não conta"
+    },
+    {
+      "id": "apostrofo_tipografico",
+      "grupo": "tamanho",
+      "entrada": "k’q’z’v’b’x’m’’",
+      "reduzida": "kqzvbxm",
+      "uteis": 7,
+      "codigo": "senha_curta",
+      "nota": "U+2019 é separador"
+    },
+    {
+      "id": "crase",
+      "grupo": "tamanho",
+      "entrada": "k`q`z`v`b`x`m``",
+      "reduzida": "kqzvbxm",
+      "uteis": 7,
+      "codigo": "senha_curta",
+      "nota": "a crase é separador"
+    },
+    {
+      "id": "nfkc_expande",
+      "grupo": "tamanho",
+      "entrada": "㎞ ﬁnal da ﬁla",
+      "reduzida": "kmfinaldafila",
+      "uteis": 13,
+      "codigo": null,
+      "nota": "NFKC: km e fi viram 2 letras cada; 16 code points"
+    },
+    {
+      "id": "nfkc_compoe",
+      "grupo": "tamanho",
+      "entrada": "a\u0301a\u0301a\u0301a\u0301a\u0301a\u0301a\u0301a\u0301",
+      "reduzida": "aaaaaaaa",
+      "uteis": 8,
+      "codigo": "senha_curta",
+      "nota": "16 digitados, 8 depois do NFKC: curta"
+    },
+    {
+      "id": "cento_e_vinte_e_oito",
+      "grupo": "tamanho",
+      "entrada": "no meio do caminho tinha uma pedra, tinha uma pedra no meio do caminho; nunca me esquecerei desse acontecimento na vida de minha",
+      "reduzida": "nomeiodocaminhotinhaumapedra,tinhaumapedranomeiodocaminho;nuncameesquecereidesseacontecimentonavidademinha",
+      "uteis": 106,
+      "codigo": null,
+      "nota": "128 depois do NFKC: passa"
+    },
+    {
+      "id": "cento_e_vinte_e_nove",
+      "grupo": "tamanho",
+      "entrada": "no meio do caminho tinha uma pedra, tinha uma pedra no meio do caminho; nunca me esquecerei desse acontecimento na vida de minhas",
+      "reduzida": "nomeiodocaminhotinhaumapedra,tinhaumapedranomeiodocaminho;nuncameesquecereidesseacontecimentonavidademinhas",
+      "uteis": 107,
+      "codigo": "senha_longa",
+      "nota": "129: longa"
+    },
+    {
+      "id": "eszett",
+      "grupo": "tamanho",
+      "entrada": "Straße nach Weißenburg",
+      "reduzida": "strassenachweissenburg",
+      "uteis": 22,
+      "codigo": null,
+      "nota": "casefold: ß vira ss (no JS, toLowerCase não basta)"
+    },
+    {
+      "id": "acentos",
+      "grupo": "tamanho",
+      "entrada": "Ação e reação no pátio",
+      "reduzida": "acaoereacaonopatio",
+      "uteis": 18,
+      "codigo": null,
+      "nota": "sem acento na forma reduzida"
+    },
+    {
+      "id": "espacos_unicode",
+      "grupo": "tamanho",
+      "entrada": "dois\u00a0gatos\u3000no telhado",
+      "reduzida": "doisgatosnotelhado",
+      "uteis": 18,
+      "codigo": null,
+      "nota": "NBSP e espaço ideográfico viram espaço"
+    },
+    {
+      "id": "tab",
+      "grupo": "malformada",
+      "entrada": "frase com\ttab no meio dela",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "quebra_de_linha",
+      "grupo": "malformada",
+      "entrada": "linha um\nlinha dois aqui",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "crlf",
+      "grupo": "malformada",
+      "entrada": "linha um\r\nlinha dois aqui",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "nulo",
+      "grupo": "malformada",
+      "entrada": "frase com\u0000nulo no meio",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "delete",
+      "grupo": "malformada",
+      "entrada": "frase com\u007fdelete no meio",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "nel",
+      "grupo": "malformada",
+      "entrada": "frase com\u0085proxima linha",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cc"
+    },
+    {
+      "id": "nao_atribuido",
+      "grupo": "malformada",
+      "entrada": "frase com \u0378 que nao existe",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cn"
+    },
+    {
+      "id": "surrogate",
+      "grupo": "malformada",
+      "entrada": "frase com surrogate \ud800 no meio",
+      "reduzida": null,
+      "uteis": null,
+      "codigo": "validation_error",
+      "nota": "Cs"
+    },
+    {
+      "id": "login_ascii",
+      "grupo": "algarismos",
+      "entrada": "teste2026",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "igual ao login antes do tamanho"
+    },
+    {
+      "id": "login_largura_cheia",
+      "grupo": "algarismos",
+      "entrada": "ｔｅｓｔｅ\uff12\uff10\uff12\uff16",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "o NFKC já converte"
+    },
+    {
+      "id": "login_arabico_indico",
+      "grupo": "algarismos",
+      "entrada": "teste\u0662\u0660\u0662\u0666",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "Nd pelo valor"
+    },
+    {
+      "id": "login_arabico_estendido",
+      "grupo": "algarismos",
+      "entrada": "teste\u06f2\u06f0\u06f2\u06f6",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "Nd pelo valor (persa)"
+    },
+    {
+      "id": "login_devanagari",
+      "grupo": "algarismos",
+      "entrada": "teste\u0968\u0966\u0968\u096c",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "Nd pelo valor"
+    },
+    {
+      "id": "login_enfeitado",
+      "grupo": "algarismos",
+      "entrada": "teste\u2777\u24ff\u2777\u277b",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "No com valor de dígito"
+    },
+    {
+      "id": "login_dentro_arabico",
+      "grupo": "algarismos",
+      "entrada": "minha senha teste\u0662\u0660\u0662\u0666 de casa",
+      "usuario": "teste2026",
+      "reduzida": "minhasenhateste2026decasa",
+      "uteis": 25,
+      "codigo": "senha_igual_usuario",
+      "nota": "contém o login"
+    },
+    {
+      "id": "atual_arabico",
+      "grupo": "algarismos",
+      "entrada": "abc def ghi j\u0661",
+      "atual": "abc def ghi j1",
+      "reduzida": "abcdefghij1",
+      "uteis": 11,
+      "codigo": "senha_igual_atual",
+      "nota": "igual à atual antes do tamanho"
+    },
+    {
+      "id": "sequencia_arabica",
+      "grupo": "algarismos",
+      "entrada": "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660\u0661\u0662\u0663\u0664\u0665",
+      "reduzida": "123456789012345",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "a sequência vale em qualquer escrita"
+    },
+    {
+      "id": "lista_arabica",
+      "grupo": "algarismos",
+      "entrada": "senha\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660",
+      "reduzida": "senha1234567890",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "senha1234567890 da lista"
+    },
+    {
+      "id": "sequencia_enfeitada",
+      "grupo": "algarismos",
+      "entrada": "\u2776\u2777\u2778\u2779\u277a\u277b\u277c\u277d\u277e\u24ff\u2776\u2777\u2778\u2779\u277a",
+      "reduzida": "123456789012345",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "No pelo valor"
+    },
+    {
+      "id": "fracao",
+      "grupo": "algarismos",
+      "entrada": "receita de bolo com \u00bd xícara",
+      "reduzida": "receitadebolocom1⁄2xicara",
+      "uteis": 25,
+      "codigo": null,
+      "nota": "fração não tem valor de dígito: o NFKC a abre em 1⁄2"
+    },
+    {
+      "id": "romano",
+      "grupo": "algarismos",
+      "entrada": "capítulo Ⅻ do livro antigo",
+      "reduzida": "capituloxiidolivroantigo",
+      "uteis": 24,
+      "codigo": null,
+      "nota": "romano não tem valor de dígito: o NFKC o abre em letras"
+    },
+    {
+      "id": "romano_e_login",
+      "grupo": "algarismos",
+      "entrada": "testeⅡⅠⅡⅥ",
+      "usuario": "teste2026",
+      "reduzida": "testeiiiiivi",
+      "uteis": 12,
+      "codigo": "senha_curta",
+      "nota": "romanos não viram 2026"
+    },
+    {
+      "id": "parenteses_1",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2474 azul do quarto",
+      "reduzida": "caderno1azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2474: o dígito vira ASCII antes da NFKC (1, e não (1))"
+    },
+    {
+      "id": "parenteses_2",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2475 azul do quarto",
+      "reduzida": "caderno2azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2475: o dígito vira ASCII antes da NFKC (2, e não (2))"
+    },
+    {
+      "id": "parenteses_3",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2476 azul do quarto",
+      "reduzida": "caderno3azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2476: o dígito vira ASCII antes da NFKC (3, e não (3))"
+    },
+    {
+      "id": "parenteses_4",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2477 azul do quarto",
+      "reduzida": "caderno4azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2477: o dígito vira ASCII antes da NFKC (4, e não (4))"
+    },
+    {
+      "id": "parenteses_5",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2478 azul do quarto",
+      "reduzida": "caderno5azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2478: o dígito vira ASCII antes da NFKC (5, e não (5))"
+    },
+    {
+      "id": "parenteses_6",
+      "grupo": "algarismos",
+      "entrada": "caderno \u2479 azul do quarto",
+      "reduzida": "caderno6azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+2479: o dígito vira ASCII antes da NFKC (6, e não (6))"
+    },
+    {
+      "id": "parenteses_7",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247a azul do quarto",
+      "reduzida": "caderno7azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247A: o dígito vira ASCII antes da NFKC (7, e não (7))"
+    },
+    {
+      "id": "parenteses_8",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247b azul do quarto",
+      "reduzida": "caderno8azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247B: o dígito vira ASCII antes da NFKC (8, e não (8))"
+    },
+    {
+      "id": "parenteses_9",
+      "grupo": "algarismos",
+      "entrada": "caderno \u247c azul do quarto",
+      "reduzida": "caderno9azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+247C: o dígito vira ASCII antes da NFKC (9, e não (9))"
+    },
+    {
+      "id": "virgula_0",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd01 azul do quarto",
+      "reduzida": "caderno0azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F101: o dígito vira ASCII antes da NFKC (0, e não 0,)"
+    },
+    {
+      "id": "virgula_1",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd02 azul do quarto",
+      "reduzida": "caderno1azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F102: o dígito vira ASCII antes da NFKC (1, e não 1,)"
+    },
+    {
+      "id": "virgula_2",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd03 azul do quarto",
+      "reduzida": "caderno2azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F103: o dígito vira ASCII antes da NFKC (2, e não 2,)"
+    },
+    {
+      "id": "virgula_3",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd04 azul do quarto",
+      "reduzida": "caderno3azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F104: o dígito vira ASCII antes da NFKC (3, e não 3,)"
+    },
+    {
+      "id": "virgula_4",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd05 azul do quarto",
+      "reduzida": "caderno4azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F105: o dígito vira ASCII antes da NFKC (4, e não 4,)"
+    },
+    {
+      "id": "virgula_5",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd06 azul do quarto",
+      "reduzida": "caderno5azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F106: o dígito vira ASCII antes da NFKC (5, e não 5,)"
+    },
+    {
+      "id": "virgula_6",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd07 azul do quarto",
+      "reduzida": "caderno6azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F107: o dígito vira ASCII antes da NFKC (6, e não 6,)"
+    },
+    {
+      "id": "virgula_7",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd08 azul do quarto",
+      "reduzida": "caderno7azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F108: o dígito vira ASCII antes da NFKC (7, e não 7,)"
+    },
+    {
+      "id": "virgula_8",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd09 azul do quarto",
+      "reduzida": "caderno8azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F109: o dígito vira ASCII antes da NFKC (8, e não 8,)"
+    },
+    {
+      "id": "virgula_9",
+      "grupo": "algarismos",
+      "entrada": "caderno \ud83c\udd0a azul do quarto",
+      "reduzida": "caderno9azuldoquarto",
+      "uteis": 20,
+      "codigo": null,
+      "nota": "U+1F10A: o dígito vira ASCII antes da NFKC (9, e não 9,)"
+    },
+    {
+      "id": "parenteses_login",
+      "grupo": "algarismos",
+      "entrada": "teste\u2475\ud83c\udd01\u2475\u2479",
+      "usuario": "teste2026",
+      "reduzida": "teste2026",
+      "uteis": 9,
+      "codigo": "senha_igual_usuario",
+      "nota": "pelo valor antes da NFKC: é o login"
+    },
+    {
+      "id": "parenteses_cinco_vezes",
+      "grupo": "tamanho",
+      "entrada": "\u2474\u2474\u2474\u2474\u2474",
+      "reduzida": "11111",
+      "uteis": 5,
+      "codigo": "senha_curta",
+      "nota": "o comprimento é da NFKC (15), os úteis são 5: curta"
+    },
+    {
+      "id": "lista",
+      "grupo": "comum",
+      "entrada": "correct horse battery staple",
+      "reduzida": "correcthorsebatterystaple",
+      "uteis": 25,
+      "codigo": "senha_comum",
+      "nota": "entrada da lista"
+    },
+    {
+      "id": "lista_reduzida",
+      "grupo": "comum",
+      "entrada": "Declaração IRPF 2026",
+      "reduzida": "declaracaoirpf2026",
+      "uteis": 18,
+      "codigo": "senha_comum",
+      "nota": "da lista só na forma reduzida"
+    },
+    {
+      "id": "palavra_e_numeros",
+      "grupo": "comum",
+      "entrada": "senha1234567890",
+      "reduzida": "senha1234567890",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "palavra comum + sequência"
+    },
+    {
+      "id": "palavra_e_simbolos",
+      "grupo": "comum",
+      "entrada": "Senha123!@#$%^&",
+      "reduzida": "senha123!@#$%^&",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "palavra comum + resto simples"
+    },
+    {
+      "id": "virgulas",
+      "grupo": "comum",
+      "entrada": "1,2,3,4,5,6,7,8",
+      "reduzida": "1,2,3,4,5,6,7,8",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "sequência no esqueleto"
+    },
+    {
+      "id": "teclado",
+      "grupo": "comum",
+      "entrada": "qwertyuiopasdfg",
+      "reduzida": "qwertyuiopasdfg",
+      "uteis": 15,
+      "codigo": "senha_comum",
+      "nota": "fileira do teclado"
+    },
+    {
+      "id": "repeticao",
+      "grupo": "comum",
+      "entrada": "senha123senha123",
+      "reduzida": "senha123senha123",
+      "uteis": 16,
+      "codigo": "senha_comum",
+      "nota": "unidade repetida"
+    },
+    {
+      "id": "cinco_iguais",
+      "grupo": "comum",
+      "entrada": "boa frase!!!!! aqui",
+      "reduzida": "boafrase!!!!!aqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "o mesmo caractere 5 vezes seguidas"
+    },
+    {
+      "id": "cinco_iguais_em_escritas",
+      "grupo": "comum",
+      "entrada": "frase boa 11\u0661\u06611 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento: os algarismos pelo valor"
+    },
+    {
+      "id": "cinco_iguais_entre_parenteses",
+      "grupo": "comum",
+      "entrada": "frase boa \u2474\u2474\u2474\u2474\u2474 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento: pelo valor antes da NFKC"
+    },
+    {
+      "id": "quatro_e_separador",
+      "grupo": "comum",
+      "entrada": "frase boa 11\u0661 \u06611 aqui",
+      "reduzida": "fraseboa11111aqui",
+      "uteis": 17,
+      "codigo": null,
+      "nota": "o espaço quebra a sequência: passa"
+    },
+    {
+      "id": "cinco_espacos",
+      "grupo": "comum",
+      "entrada": "frase muito boa     aqui",
+      "reduzida": "frasemuitoboaaqui",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "enchimento de espaços"
+    },
+    {
+      "id": "palindromo",
+      "grupo": "comum",
+      "entrada": "12345678987654321",
+      "reduzida": "12345678987654321",
+      "uteis": 17,
+      "codigo": "senha_comum",
+      "nota": "palíndromo de uma sequência"
+    },
+    {
+      "id": "leet",
+      "grupo": "comum",
+      "entrada": "!!p4ssw0rd2026!!",
+      "reduzida": "!!p4ssw0rd2026!!",
+      "uteis": 16,
+      "codigo": "senha_comum",
+      "nota": "leet entre símbolos"
+    },
+    {
+      "id": "data",
+      "grupo": "comum",
+      "entrada": "flamengo15031985",
+      "reduzida": "flamengo15031985",
+      "uteis": 16,
+      "codigo": "senha_comum",
+      "nota": "palavra comum + data"
+    },
+    {
+      "id": "cliche",
+      "grupo": "comum",
+      "entrada": "eu te amo muito!",
+      "reduzida": "euteamomuito!",
+      "uteis": 13,
+      "codigo": "senha_comum",
+      "nota": "clichê da lista"
+    },
+    {
+      "id": "contexto",
+      "grupo": "comum",
+      "entrada": "Choaib & Paiva 2026",
+      "reduzida": "choaib&paiva2026",
+      "uteis": 16,
+      "codigo": "senha_comum",
+      "nota": "palavra do contexto + ano"
+    },
+    {
+      "id": "igual_ao_login",
+      "grupo": "usuario",
+      "entrada": "consultor.teste",
+      "reduzida": "consultorteste",
+      "uteis": 14,
+      "codigo": "senha_igual_usuario",
+      "nota": "igual ao login"
+    },
+    {
+      "id": "igual_ao_nome",
+      "grupo": "usuario",
+      "entrada": "Consultor Teste",
+      "reduzida": "consultorteste",
+      "uteis": 14,
+      "codigo": "senha_igual_usuario",
+      "nota": "igual ao nome, curta: a igualdade vem antes"
+    },
+    {
+      "id": "nome_inteiro_dentro",
+      "grupo": "usuario",
+      "entrada": "analiasouza2026",
+      "nome": "Ana Lia Souza",
+      "reduzida": "analiasouza2026",
+      "uteis": 15,
+      "codigo": "senha_igual_usuario",
+      "nota": "contém o nome inteiro"
+    },
+    {
+      "id": "parte_com_hifen",
+      "grupo": "usuario",
+      "entrada": "conceicao e flores do campo",
+      "nome": "Joana Conceição-Lima",
+      "reduzida": "conceicaoefloresdocampo",
+      "uteis": 23,
+      "codigo": "senha_igual_usuario",
+      "nota": "o hífen separa as partes"
+    },
+    {
+      "id": "parte_com_apostrofo",
+      "grupo": "usuario",
+      "entrada": "alessandro do sul e norte",
+      "nome": "Pedro D'Alessandro",
+      "reduzida": "alessandrodosulenorte",
+      "uteis": 21,
+      "codigo": "senha_igual_usuario",
+      "nota": "o apóstrofo separa as partes"
+    },
+    {
+      "id": "parte_de_seis_com_zwsp",
+      "grupo": "usuario",
+      "entrada": "santos do campo verde",
+      "nome": "Ana San\u200btos",
+      "reduzida": "santosdocampoverde",
+      "uteis": 18,
+      "codigo": "senha_igual_usuario",
+      "nota": "Cf no meio do nome não divide a parte"
+    },
+    {
+      "id": "parte_de_seis_com_marca",
+      "grupo": "usuario",
+      "entrada": "santos do campo verde",
+      "nome": "Ana San\u20ddtos",
+      "reduzida": "santosdocampoverde",
+      "uteis": 18,
+      "codigo": "senha_igual_usuario",
+      "nota": "marca no meio do nome não divide a parte"
+    },
+    {
+      "id": "parte_do_login",
+      "grupo": "usuario",
+      "entrada": "aparecida forte e feliz",
+      "usuario": "maria.aparecida",
+      "reduzida": "aparecidaforteefeliz",
+      "uteis": 20,
+      "codigo": "senha_igual_usuario",
+      "nota": "contém uma parte do login"
+    },
+    {
+      "id": "outra_ordem",
+      "grupo": "usuario",
+      "entrada": "souza ana lia 2026",
+      "nome": "Ana Lia Souza",
+      "reduzida": "souzaanalia2026",
+      "uteis": 15,
+      "codigo": null,
+      "nota": "limite conhecido: partes curtas em outra ordem passam"
+    },
+    {
+      "id": "contem_a_atual",
+      "grupo": "troca",
+      "entrada": "cavalo bateria grampo correto!",
+      "atual": "cavalo bateria grampo correto",
+      "reduzida": "cavalobateriagrampocorreto!",
+      "uteis": 27,
+      "codigo": "senha_igual_atual",
+      "nota": "contém a atual"
+    },
+    {
+      "id": "atual_curta",
+      "grupo": "troca",
+      "entrada": "ABC DEF GHI JK",
+      "atual": "abc def ghi jk",
+      "reduzida": "abcdefghijk",
+      "uteis": 11,
+      "codigo": "senha_igual_atual",
+      "nota": "igual à atual antes do tamanho"
+    },
+    {
+      "id": "contem_a_temporaria",
+      "grupo": "troca",
+      "entrada": "kp7mxq3nht9wrb4zys2vjc8f nova",
+      "temporaria": "Kp7m-Xq3n-Ht9w-Rb4z-Ys2v-Jc8f",
+      "reduzida": "kp7mxq3nht9wrb4zys2vjc8fnova",
+      "uteis": 28,
+      "codigo": "senha_igual_temporaria",
+      "nota": "contém a temporária"
+    }
+  ]
+}

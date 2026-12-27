@@ -28,6 +28,21 @@
      - A natureza (`saude` ou `instrucao`) vem só da cláusula do serviço ("referente a ...", até a vírgula ou o fim da frase), nunca do cabeçalho ou da assinatura. Ambígua ou ausente, vai para revisão.
      - Todas as ocorrências de valor, data, papéis e natureza contam (duas vias, valor no título): repetição idêntica passa, divergência vai para revisão.
      - A busca de CPF em dígitos ignora o hexadecimal dos tokens.
+   - **Ata de aprovação de lucros (#222):** texto livre, lido pela frase, sem acento e em maiúsculas. A empresa, a data e o período decidem se há retenção a cobrar. Por isso, a precisão vem antes da cobertura. São quatro módulos: `ata_texto` (frases e segmentos), `ata_abertura` (empresa e data), `ata_decisao` (assunto e aprovação) e `ata_lucros` (o resto).
+     - **Gramática fechada.** A frase de onde sai um campo é lida em segmentos conhecidos ("por unanimidade", "no valor de R$ X", "a serem pagos em ..."), do começo ao fim. Se sobra uma palavra, a frase não foi entendida: o campo fica de fora, ou a ata vai para revisão. As duas primeiras versões faziam o contrário: aceitavam a frase e procuravam as palavras que a desmentissem. Essa lista não tem fim, e cada rodada de revisão achou uma redação nova que passava ("não está aprovada", "o relatório referente à distribuição foi aprovado").
+     - Reconhecimento: o título ("ATA", "TERMO DE DELIBERAÇÃO") está nas primeiras linhas. "Assembleia geral extraordinária" sozinha só vale se o texto diz que a ata foi lavrada, porque o edital tem o mesmo título. A distribuição de lucros é o objeto do título, de um item da pauta ou da decisão, que pode vir bem depois, com muitos sócios qualificados. A ata que só cita os lucros (a eleição da diretoria "que poderá propor a distribuição", o relatório sobre ela, o contrato consolidado) não é deste tipo.
+     - Aprovação: sai `ok` só quando toda distribuição decidida na ata foi aprovada, nesta reunião, em frases entendidas por inteiro. Aprovar outro objeto que cita a distribuição ("o relatório de distribuição de lucros") não é aprová-la; aprovar a proposta dela é. O lucro que fica na empresa ("para lucros acumulados", "à reserva de lucros") não é distribuição; a conta de onde ele sai ("à conta de reservas de lucros") não muda nada. A recusa tem um motivo próprio. Condição, limite ("até o limite do saldo disponível"), autorização para distribuir depois, ratificação e palavra desconhecida têm outro.
+     - Empresa: o CNPJ do cabeçalho, se nada no caminho o põe no papel de outra parte, ou o que uma frase liga à empresa ("na sede da ...", "os sócios da ..."). O de uma sócia pessoa jurídica e o do contador que redigiu a ata nunca valem, mesmo que sejam o único do documento.
+     - Data: só a da reunião, no título, num rótulo logo depois do cabeçalho ou na frase que abre a reunião. Outra data na abertura precisa de explicação (a do balanço, a da convocação); sem ela, a ata vai para revisão.
+     - Período: o último ano dos lucros aprovados. Só dá o ano a frase entendida; a outra o confirma ou o põe em dúvida, porque "os lucros de 2022 da controlada" são de outra empresa. Um período posterior à data da ata tira os dois campos, porque não se sabe qual está certo.
+     - Valor total e forma de pagamento são informativos: na dúvida (a parte de um sócio, uma parcela, "50% do lucro de R$ X"), ficam de fora sem revisão.
+     - Confiança: a menor das linhas da frase de onde o campo saiu. O texto precisa estar legível até o encerramento, porque uma recusa que não se lê muda a decisão.
+     - O ano informado na ingestão não se aplica, porque a ata é atemporal.
+     - Limites conhecidos. Todos levam para revisão, menos o primeiro:
+       - nas **outras** frases, depois da aprovação, a contradição ainda é procurada por palavras ("cancelada", "se o conselho aprovar"). Dita de um modo que a lista não prevê, ela passa;
+       - um sócio citado na decisão só pelo nome, sem CPF nem qualificação em nenhum lugar da ata;
+       - a data só com o nome da cidade ("Exemplópolis, 12 de dezembro de 2025"), se nada mais no texto diz que é uma cidade;
+       - matriz e filial no cabeçalho, e a empresa que é um escritório de contabilidade ou de advocacia, que não se distingue do timbre de quem redigiu a ata.
    - O valor fica no fim da linha. Quando o rótulo quebra em várias linhas, o valor está numa das seguintes, e a leitura para antes do próximo item.
      - O marcador de item vale com ou sem espaço depois do separador (`02.Contribuição`), sem confundir com dinheiro ou data.
      - O valor é lido inteiro (`18000,50` ou `18.000,50`, nunca o sufixo), com o sinal preservado (`-R$ 18.000,50`).
@@ -54,7 +69,7 @@
      - armadilhas: DV inválido, soma que não fecha, total ausente, ano ou período fora do ano-calendário, vias divergentes, OCR ruim;
      - nos limpos: colunas de saldo em qualquer ordem, dado bancário no rótulo do produto, duas vias idênticas do recibo;
      - CPF e CNPJ derivados de chaves e mantidos só em memória.
-     - gabarito do Classificador (#92, ADR 0008): `secoes`, as seções em que o documento seria usado, pelo CENÁRIO que o gerou e nunca pelas regras do Classificador. A tabela, combinada com o Sinapse e dentro do `SUBSIDIA` do seed, é esta: informe PJ {3, 6, 8} e +5 com lucros; informe financeiro {11}, +5 com isentos, +6 com exclusivos e +8 com IRRF; DARF 0190 {8} e 4600/6015 {13}, com +12 quando o período é dezembro e o pagamento é em janeiro; recibo {9}. O DARF 0211 fica fora (`None`).
+     - gabarito do Classificador (#92, ADR 0008): `secoes`, as seções em que o documento seria usado, pelo CENÁRIO que o gerou e nunca pelas regras do Classificador. A tabela, combinada com o Sinapse e dentro do `SUBSIDIA` do seed, é esta: informe PJ {3, 6, 8} e +5 com lucros; informe financeiro {11}, +5 com isentos, +6 com exclusivos e +8 com IRRF; DARF 0190 {8} e 4600/6015 {13}, com +12 quando o período é dezembro e o pagamento é em janeiro; recibo {9}. O DARF 0211 fica fora (`None`), e a ata de lucros também, porque o Classificador já tem cenários próprios dela.
    - **Avaliador** (`pipelines/avaliacao_extrator.py`, `pipelines extrator-avaliar`): simula a ingestão (pdfplumber e pseudonimização com chave de avaliação) e mede o acerto por campo, contra a meta de 95% ou mais nos grupos numérico e de identificação. Cada armadilha precisa ir para revisão.
 
 ## Dados
@@ -64,6 +79,27 @@ Com 25 documentos limpos por tipo, nas sementes 7, 11, 23, 31 e 47:
 - os 4 tipos tiveram 100% de acerto em todos os campos;
 - nenhum documento limpo foi para revisão;
 - as 21 armadilhas foram para revisão.
+
+A ata de lucros entrou depois (#222). Nas mesmas sementes, as 125 limpas (29 delas com mais de 25 linhas) tiveram 100% de acerto em todos os campos, sem nenhuma em revisão, e as 30 com armadilha foram para revisão.
+
+O gerador só escreve os modelos que nós conhecemos. Por isso, a leitura da ata foi calibrada também com 70 atas e editais de dezembro de 2025 a janeiro de 2026, publicados na Central de Balanços do Serpro. Eles não entram no repositório, porque trazem nomes de pessoas; os modelos viraram testes com dados sintéticos. O gabarito foi anotado à mão, e 26 documentos ficaram reservados: foram anotados e medidos uma vez, depois de o código estar pronto.
+
+| | 44 de calibração | 26 reservados, na primeira medida | 26 reservados, com a gramática fechada |
+|---|---|---|---|
+| Tipo certo, das atas de lucros | 35 de 37 | 19 de 23 | 19 de 23 |
+| Tipo errado, nos outros documentos | 0 de 5 | 0 de 2 | 0 de 2 |
+| `ok` certo / errado | 7 / 0 | 2 / 0 | 5 / 0 |
+| CNPJ certo / ausente / errado | 31 / 4 / 0 | 19 / 1 / 0 | 18 / 1 / 0 |
+| Data certa / ausente / errada | 32 / 3 / 0 | 16 / 4 / 0 | 18 / 1 / 0 |
+| Período certo / ausente / errado | 27 / 5 / 0 | 13 / 3 / 0 | 12 / 4 / 0 |
+
+A gramática fechada lê um pouco menos do que a versão anterior, que reconhecia 37 das 37 atas de calibração e 34 CNPJs. Nenhuma das duas errou um campo nessas atas: os modelos reais são poucos. A diferença aparece nas frases escritas para enganar a leitura. Por isso, a prova dela não é o acerto nos modelos conhecidos, e sim três testes que mudam o texto:
+
+- uma palavra desconhecida em cada posição da frase da decisão, da data e do CNPJ, que nunca pode deixar o campo errado;
+- 18 mil atas montadas ao acaso com pedaços certos e errados, sem nenhum campo errado;
+- as reproduções de cada revisão, do PDF ao nó do grafo.
+
+A maioria fica em revisão porque os modelos mais usados aprovam com ressalva ("até o limite do saldo disponível", "conforme decisão da administração") ou sobre um resultado ainda por apurar. Isso é para o consultor ver, e os campos das frases entendidas saem do mesmo jeito.
 
 A medição achou dois defeitos antes do commit, e os dois viraram testes:
 

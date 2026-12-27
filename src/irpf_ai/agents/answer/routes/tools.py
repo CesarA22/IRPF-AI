@@ -19,6 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from irpf_ai.agents.answer.context import Consulta, Consultas
+from irpf_ai.agents.contract import Natureza
 
 Unidade = Literal[
     "BRL", "moeda_ext", "quantidade", "percentual", "data", "ano", "codigo", "texto"
@@ -47,6 +48,13 @@ class Fato(_Modelo):
     citacoes: list[str] = Field(min_length=1)
     valores: list[ValorCitado] = Field(default_factory=list)
     sinalizacoes: list[str] = Field(default_factory=list)  # ex.: proposto
+    # Componentes da confiança (ADR 0002, seção 6). O que sai de consulta nossa vale 1,0; na rota
+    # vetorial, a escolha do texto é do modelo (s) e da busca (f).
+    s: float = Field(default=1.0, ge=0, le=1)
+    f: float = Field(default=1.0, ge=0, le=1)
+    natureza: Natureza | None = None  # None: deduzida das citações
+    # False: só o código diz (o ano-calendário da resposta, #291), e o modelo nem lê o fato.
+    explicavel: bool = True
 
 
 class Tabela(_Modelo):
@@ -55,14 +63,18 @@ class Tabela(_Modelo):
     linhas: list[list[str]] = Field(default_factory=list)
     citacoes_por_linha: list[list[str]] = Field(default_factory=list)
 
-    def markdown(self) -> str:
-        def celula(texto: str) -> str:
-            return texto.replace("|", "\\|").replace("\n", " ")
 
-        cabecalho = "| " + " | ".join(map(celula, self.colunas)) + " |"
-        regua = "|" + "|".join("---" for _ in self.colunas) + "|"
-        corpo = ["| " + " | ".join(map(celula, linha)) + " |" for linha in self.linhas]
-        return "\n".join([f"**{celula(self.titulo)}**", "", cabecalho, regua, *corpo])
+class DossieLido(_Modelo):
+    id: str
+    ano: int | None  # o ano-calendário dele; None: o nó não o traz
+
+
+class OutroAno(_Modelo):
+    """O ano em que há resposta, quando no pedido não há. Quem chama decide se o usa (`ano.py`)."""
+
+    ano: int
+    qual: str  # "o primeiro em que ela vale"
+    porque: Fato  # por que no pedido não há
 
 
 class ResultadoFerramenta(_Modelo):
@@ -73,6 +85,14 @@ class ResultadoFerramenta(_Modelo):
     tabelas: list[Tabela] = Field(default_factory=list)
     # Por que não há fatos (ex.: termo sem tipo correspondente). O agente se abstém com isso.
     vazio_motivo: str | None = None
+    dossie: DossieLido | None = None  # o dossiê de que a resposta trata
+    outro_ano: OutroAno | None = None
+
+    @property
+    def abre_com_aviso(self) -> bool:
+        """O primeiro fato é um aviso do código. O resumo do modelo, que fica acima dos fatos, sairia
+        antes dele."""
+        return bool(self.fatos) and not self.fatos[0].explicavel
 
     @property
     def vazio(self) -> bool:
@@ -88,6 +108,9 @@ class Ferramenta[P: BaseModel](ABC):
     descricao: str
     parametros: type[P]
     gera_apontamento: bool = False
+    # Como ela usa o ano-calendário (`agents/answer/ano.py`): recebe-o no parâmetro `ano` e filtra
+    # por ele, ou usa o do dossiê que leu. None: não usa.
+    ano: Literal["filtro", "dossie"] | None = None
 
     async def rodar(self, consultas: Consultas, bruto: Mapping[str, Any]) -> ResultadoFerramenta:
         try:
@@ -113,6 +136,8 @@ class Ferramenta[P: BaseModel](ABC):
         fatos: Sequence[Fato] = (),
         tabelas: Sequence[Tabela] = (),
         vazio_motivo: str | None = None,
+        dossie: DossieLido | None = None,
+        outro_ano: OutroAno | None = None,
     ) -> ResultadoFerramenta:
         return ResultadoFerramenta(
             ferramenta=self.nome,
@@ -121,6 +146,8 @@ class Ferramenta[P: BaseModel](ABC):
             fatos=list(fatos),
             tabelas=list(tabelas),
             vazio_motivo=None if fatos else (vazio_motivo or "a consulta não encontrou registros"),
+            dossie=dossie,
+            outro_ano=outro_ano,
         )
 
 
@@ -154,11 +181,11 @@ def fmt_decimal(valor: Decimal, casas: int = 2) -> str:
     return f"{inteiro.replace(',', '.')},{frac}" if casas else inteiro.replace(",", ".")
 
 
-def lista_pt(itens: Sequence[str]) -> str:
+def lista_pt(itens: Sequence[str], conjuncao: str = "e") -> str:
     """`a`, `a e b`, `a, b e c`."""
     if len(itens) <= 1:
         return "".join(itens)
-    return ", ".join(itens[:-1]) + " e " + itens[-1]
+    return f"{', '.join(itens[:-1])} {conjuncao} {itens[-1]}"
 
 
 def plural(n: int, singular: str, plural_: str) -> str:

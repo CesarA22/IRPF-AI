@@ -122,6 +122,9 @@ class Relatorio(_Modelo):
     sinalizados: tuple[Resultado, ...]
     rejeitados: tuple[Resultado, ...]
     inconclusivos: tuple[Resultado, ...]
+    # A última rodada gravada quando esta começou a ler: `gravar` recusa o relatório se outra
+    # gravou depois. None só em relatório montado sem ler o dossiê.
+    rodada_anterior: str | None = None
 
     @property
     def avaliadas(self) -> tuple[str, ...]:
@@ -357,4 +360,5 @@ async def rodar(
         sinalizados=tuple(destino["sinalizado"]),
         rejeitados=tuple(destino["rejeitado"]),
         inconclusivos=tuple(destino["inconclusivo"]),
+        rodada_anterior=linhas[0].get("rodada"),
     )

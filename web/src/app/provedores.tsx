@@ -5,6 +5,7 @@ import { LazyMotion, MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
+import { PADROES_DAS_CONSULTAS } from "@/lib/api/consultas";
 import { ProvedorDoChat } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
 
@@ -18,8 +19,7 @@ function novoQueryClient() {
     queryCache: new QueryCache({ onError: aoFalharConsulta }),
     defaultOptions: {
       queries: {
-        staleTime: 30_000,
-        refetchOnWindowFocus: false,
+        ...PADROES_DAS_CONSULTAS,
         // Erro do cliente (4xx) não melhora repetindo; falha de rede ou 5xx ganha 1 tentativa.
         retry: (falhas, erro) => !(erro instanceof ErroApi && erro.status < 500) && falhas < 1,
       },

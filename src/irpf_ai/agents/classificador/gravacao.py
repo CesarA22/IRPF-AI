@@ -2,8 +2,10 @@
 
 ``gancho(engine, graph)`` é o que o pipeline do Extrator (#91, ADR 0009) chama no mesmo laço,
 logo depois da extração: relê as páginas pseudonimizadas da ingestão, classifica com os
-membros do dossiê e grava a proposta. Um erro aqui nunca derruba a extração: o documento fica
-sem proposta (``classificacao_status`` ausente) e o log não leva texto, CPF nem valor.
+membros do dossiê e grava a proposta. Um erro aqui não derruba a extração: o documento fica sem
+proposta (``classificacao_status`` ausente) e o log não leva texto, CPF nem valor. A exceção é
+a falta de conexão com o Postgres (``SemConexaoError``), que sobe: não é defeito do documento, e
+quem chamou o devolve à fila.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from irpf_ai.agents.classificador.modelos import Classificacao, DocumentoParaCla
 from irpf_ai.agents.extrator.modelos import Extracao
 from irpf_ai.core.logging import get_logger
 from irpf_ai.db import documentos
+from irpf_ai.db.engine import SemConexaoError
 from irpf_ai.graph import classificacao as grafo
 from irpf_ai.graph.client import GraphClient
 
@@ -99,6 +102,8 @@ def gancho(engine: AsyncEngine, graph: GraphClient) -> Gancho:
                 )
             else:  # decisão do consultor preservada, ou documento fora da ingestão
                 log.info("classificacao_ignorada", documento_id=doc.id)
+        except SemConexaoError:
+            raise
         except Exception:  # a extração segue; o documento fica sem proposta
             log.exception("classificacao_falhou", documento_id=extracao.documento_id)
 

@@ -1,4 +1,8 @@
-"""Migrações do Neo4j contra um servidor real (testcontainers localmente, service no CI)."""
+"""Migrações do Neo4j contra um servidor real.
+
+O reset apaga o grafo inteiro e todos os índices e constraints: roda só no Neo4j exclusivo do módulo
+(`neo4j_exclusivo`), nunca no de `TEST_NEO4J_URI`, que pode ser compartilhado (#289).
+"""
 
 from collections.abc import AsyncIterator
 
@@ -17,6 +21,8 @@ from irpf_ai.graph.migrations import (
     apply_migrations,
     migration_status,
 )
+from tests.conftest import TEST_ENV
+from tests.integration.conftest import Neo4jConn
 
 pytestmark = pytest.mark.integration
 
@@ -56,8 +62,14 @@ async def _reset(client: GraphClient) -> None:
 
 
 @pytest.fixture
-async def graph(integration_settings: Settings) -> AsyncIterator[GraphClient]:
-    client = GraphClient.from_settings(integration_settings)
+async def graph(neo4j_exclusivo: Neo4jConn) -> AsyncIterator[GraphClient]:
+    valores = {
+        **TEST_ENV,
+        "neo4j_uri": neo4j_exclusivo.uri,
+        "neo4j_username": neo4j_exclusivo.username,
+        "neo4j_password": neo4j_exclusivo.password,
+    }
+    client = GraphClient.from_settings(Settings(_env_file=None, **valores))  # type: ignore[arg-type]
     await _reset(client)
     try:
         yield client

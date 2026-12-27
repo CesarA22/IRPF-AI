@@ -6,7 +6,11 @@ carrega o `AnswerResult` inteiro, que é tudo o que a auditoria grava.
 
 Regras da sequência de eventos (o `/v1/chat` confere):
 - termina com exatamente um `done` ou um `error`, e nada vem depois;
-- `token` só sai depois da verificação (texto já verificado).
+- `token` só sai depois da verificação (texto já verificado);
+- `facts` sai no máximo uma vez por tentativa, só quando ainda falta gerar a explicação (#198).
+  Depois dele, o `done` nunca é abstenção, traz as mesmas tabelas e citações, e as últimas
+  afirmações são as do `facts`; as da explicação, no máximo 4, ficam acima. O turno interrompido
+  e reenviado é outra tentativa: o que saiu na anterior não vale mais.
 
 As invariantes que cabem no tipo ficam no tipo:
 - citação `rejeitado` não existe; a ref começa pelo label da citação;
@@ -185,6 +189,25 @@ class ModelUsage(_Model):
     cost_usd: NonNegative | None = None
 
 
+class CallUsage(_Model):
+    """Uma chamada ao LLM desta resposta, SEM conteúdo (telemetria do #202). `error` é só o nome
+    da classe do erro do gateway (nunca a mensagem). O Forja tira este campo do resultado que
+    vai à conversa e ao `done`: ele serve à telemetria por turno."""
+
+    kind: Literal["structured", "vision", "embedding"]
+    model: str
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+    input_tokens: Count = 0
+    cached_input_tokens: Count = 0
+    output_tokens: Count = 0
+    cost_usd: NonNegative | None = None
+    latency_ms: NonNegative = 0.0
+    cached: bool = False
+    attempts: Count = 1
+    error: str | None = None
+
+
 _TOTAIS = ("calls", "input_tokens", "cached_input_tokens", "output_tokens", "cost_usd")
 
 
@@ -251,8 +274,10 @@ class UsageSummary(_Model):
 
 
 class CacheInfo(_Model):
+    """Só a explicação gerada é reaproveitada (#277): os fatos são sempre desta requisição."""
+
     hit: bool = False
-    origin_request_id: NonEmpty | None = None  # requisição de origem da resposta em cache
+    origin_request_id: NonEmpty | None = None  # requisição que gerou a explicação
 
     @model_validator(mode="after")
     def _origem(self) -> Self:
@@ -275,6 +300,9 @@ class AnswerResult(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
     route: list[Route] = Field(default_factory=list)  # mais de uma quando rodam em paralelo
     usage: UsageSummary = Field(default_factory=UsageSummary)  # inclui o custo total derivado
+    # Por chamada (#202). None: não registrado (turno anterior ao #215). Lista vazia é medida:
+    # nenhuma chamada (acerto de cache ou resposta sem LLM).
+    usage_calls: list[CallUsage] | None = None
     latency_ms: dict[str, NonNegative] = Field(default_factory=dict)  # por etapa
     prompt_versions: dict[str, str] = Field(default_factory=dict)  # id do prompt -> versão
     versao_carga: str | None = None
@@ -343,6 +371,22 @@ class VerificationEvent(_Model):
     confidence_components: dict[str, float] = Field(default_factory=dict)
 
 
+class FactsEvent(_Model):
+    """Os fatos já verificados, sem esperar pela explicação (#198). As citações deles saem
+    antes, no `citations`."""
+
+    type: Literal["facts"] = "facts"
+    claims: list[ClaimOut] = Field(min_length=1)
+    tables: list[Tabela] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _so_do_codigo(self) -> Self:
+        if any(c.origem != "codigo" for c in self.claims):
+            msg = "facts só leva afirmação escrita pelo código"
+            raise ValueError(msg)
+        return self
+
+
 class TokenEvent(_Model):
     type: Literal["token"] = "token"
     text: NonEmpty
@@ -376,6 +420,7 @@ AgentEvent = Annotated[
     StatusEvent
     | CitationsEvent
     | VerificationEvent
+    | FactsEvent
     | TokenEvent
     | DoneEvent
     | ErrorEvent

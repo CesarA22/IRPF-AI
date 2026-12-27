@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.readiness import Check, agent_check, dependency_checks
 from irpf_ai.core.config import Settings
+from irpf_ai.db.contas import ContaStore
 from irpf_ai.graph.client import GraphClient
 
 
@@ -32,6 +33,11 @@ def get_ready_checks(request: Request) -> dict[str, Check]:
 def get_chat_service(request: Request) -> ChatService:
     service: ChatService = request.app.state.chat
     return service
+
+
+def get_contas(request: Request) -> ContaStore:
+    contas: ContaStore = request.app.state.contas
+    return contas
 
 
 def get_db(request: Request) -> AsyncEngine:

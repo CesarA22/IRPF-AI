@@ -114,6 +114,59 @@ def test_ordinal_em_tag_e_sufixo_versus_separador() -> None:
     assert not any("art1-O" in u for u in d)
 
 
+def test_artigo_sem_o_ponto_depois_de_art_abre_o_proprio_contexto() -> None:
+    """Na Lei nº 7.713, "Art 31." e "Art 40." não têm o ponto: o caput se perdia, e os incisos e
+    parágrafos saíam como dos arts. 30 e 39 (#220)."""
+    html = _html(
+        "Arts. 28 e 29 (Revogados pela Lei nº 8.134, de 1990)",
+        "Art. 30. Permanecem em vigor as isenções.",
+        "Art 31. Ficam sujeitos à incidência do imposto de renda na fonte:",
+        "I - as importâncias pagas ou creditadas a pessoas físicas;",
+        "II - os valores resgatados dos Planos de Poupança e Investimento.",
+        "§ 1º O imposto será retido por ocasião do pagamento ou crédito.",
+        "§ 2º (Vetado).",
+        "Art. 39. O disposto no art. 36 desta Lei não se aplicará às sociedades civis.",
+        "Art 40. Fica sujeita ao pagamento do imposto de renda a pessoa física.",
+        "§ 1º Considera-se ganho líquido o resultado positivo.",
+        "§ 2º O ganho líquido será constituído:",
+        "§ 3º Se o contribuinte apurar resultado negativo.",
+        "§ 4º O imposto deverá ser pago.",
+        "§ 5º (Revogado pela Lei nº 8.014, de 1990)",
+        "§ 6º O Poder Executivo poderá baixar normas.",
+        "Art. 41. As deduções de despesas.",
+    )
+    lidos = [(d.urn.split("!")[1], d.referencia) for d in dispositivos(html, URN, "Lei 7.713")]
+    assert lidos == [
+        ("art30_cpt", "Lei 7.713, art. 30"),
+        ("art31_cpt", "Lei 7.713, art. 31"),
+        ("art31_cpt_inc1", "Lei 7.713, art. 31, I"),
+        ("art31_cpt_inc2", "Lei 7.713, art. 31, II"),
+        ("art31_par1", "Lei 7.713, art. 31, § 1º"),
+        ("art31_par2", "Lei 7.713, art. 31, § 2º"),
+        ("art39_cpt", "Lei 7.713, art. 39"),
+        ("art40_cpt", "Lei 7.713, art. 40"),
+        *((f"art40_par{n}", f"Lei 7.713, art. 40, § {n}º") for n in range(1, 7)),
+        ("art41_cpt", "Lei 7.713, art. 41"),
+    ]
+
+
+def test_artigo_sem_o_ponto_com_ordinal_em_tag_sufixo_e_redacao_riscada() -> None:
+    d = _urns(
+        _html(
+            "Art. 9º Texto do artigo nono.",
+            "<strike>Art 10. Redação de 2007.</strike> (Redação dada pela Lei nº 11.482, de 2007)",
+            "Art 10. Redação de 2015. (Redação dada pela Lei nº 13.149, de 2015)",
+            "Art 11<sup>o</sup> -A. Artigo com letra.",
+            "Art 12. ..........................",
+        )
+    )
+    assert set(d) == {
+        f"{URN}!{x}" for x in ("art9_cpt", "art10_cpt", "art10_cpt@redacao1", "art11-A_cpt")
+    }
+    assert "Redação de 2015" in d[f"{URN}!art10_cpt"].texto  # type: ignore[attr-defined]
+    assert d[f"{URN}!art10_cpt@redacao1"].ano_fim == 2015  # type: ignore[attr-defined]
+
+
 def test_duas_redacoes_vigentes_do_mesmo_rotulo_abortam() -> None:
     import pytest
 

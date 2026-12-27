@@ -146,3 +146,10 @@ def test_prazo_do_agente_precisa_caber_no_timeout_do_chat(settings: Settings) ->
     dados = settings.model_dump() | {"agent_deadline_s": 10.0, "chat_timeout_s": 10.0}
     with pytest.raises(ValidationError, match="AGENT_DEADLINE_S"):
         Settings(_env_file=None, **dados)  # type: ignore[arg-type]
+
+
+def test_a_escolha_guardada_dura_o_mesmo_que_uma_resposta_e_o_gateway_nao_muda(
+    settings: Settings,
+) -> None:
+    assert settings.rota_vetorial_cache_ttl_s == settings.agent_cache_ttl_s == 7 * 24 * 3600
+    assert settings.llm_cache_ttl_s == 30 * 24 * 3600

@@ -18,6 +18,7 @@ import pdfplumber
 from pydantic import SecretStr
 
 from irpf_ai.agents.extrator import (
+    ata_lucros,
     darf,
     ecac_darfs,
     ecac_fontes,
@@ -43,6 +44,8 @@ GRUPOS: dict[str, dict[str, tuple[str, ...]]] = {
                                     "identificacao": recibo.IDENTIFICACAO},
     "TD-RELATORIO-FONTES-PAGADORAS": {"identificacao": ecac_fontes.IDENTIFICACAO},
     "TD-RELACAO-DARFS": {"identificacao": ecac_darfs.IDENTIFICACAO},
+    "TD-ATA-APROVACAO-LUCROS": {"numerico": ata_lucros.NUMERICOS,
+                                "identificacao": ata_lucros.IDENTIFICACAO},
 }  # fmt: skip
 # Campos por linha ("<campo>:NN", "total:<coluna>"): o grupo vem do prefixo.
 GRUPOS_POR_LINHA = {

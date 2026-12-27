@@ -8,6 +8,8 @@ Regras (em código, nunca no LLM):
 - **Valores**: igualdade exata do valor na coluna esperada, na linha da entidade esperada.
   Divergência invalida o caso e é contada à parte; zero conferido nunca vira "0 divergente".
 - **Conjuntos** (dossiês, pendências): igualdade exata, nem a mais nem a menos.
+- **Proposto**: o que está `proposto` no grafo só aparece em afirmação com a marca, em qualquer caso
+  e também na abstenção que o mostra (#200). Sem a marca é resposta errada.
 - **Resposta errada** (respondeu com conteúdo errado) é separada de **abstenção indevida**
   (deixou de responder o que o grafo responde): a primeira é a perigosa.
 """
@@ -17,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from evals.casos import Caso
+from evals.casos import Caso, Espera
 from irpf_ai.agents.contract import AnswerResult
 
 Abstencao = Literal["correta", "motivo_errado", "faltou", "indevida", "n/a"]
@@ -120,12 +122,51 @@ def _conjunto(nome: str, esperado: list[str] | None, obtido: set[str], falhas: _
                    f"faltando={len(faltando)},sobrando={len(sobrando)}")  # fmt: skip
 
 
+def refs_esperadas(espera: Espera) -> list[str]:
+    """As refs que o caso exige: as de `cita` e as de `propostos`, sem repetição."""
+    return list(dict.fromkeys((*espera.cita, *espera.propostos)))
+
+
+def _conferir_trechos(contem: list[str], r: AnswerResult, falhas: _Falhas) -> None:
+    for trecho in contem:
+        if trecho not in r.answer:
+            falhas.add(f"faltou o trecho “{trecho}”", f"faltou_trecho:{trecho}")
+
+
+def _conferir_propostos(
+    propostos: list[str], r: AnswerResult, usadas: set[str], falhas: _Falhas
+) -> None:
+    """Cada ref de `propostos` precisa ser usada numa AFIRMAÇÃO. Linha de tabela não leva a marca: a
+    ref numa tabela apareceria como aprovada, e o caso falha (revisão do Coruja no #187)."""
+    for ref in propostos:
+        if ref not in usadas or not any(ref in c.citacoes for c in r.claims):
+            falhas.add(f"não usou a ref {ref} numa afirmação", f"nao_usou_ref:{ref}")
+        if any(ref in refs for t in r.tables for refs in t.citacoes_por_linha):
+            falhas.add(f"{ref} numa tabela, que não leva a marca de proposto",
+                       f"proposto_em_tabela:{ref}")  # fmt: skip
+
+
+def _proposto_sem_marca(propostos: list[str], r: AnswerResult, falhas: _Falhas) -> bool:
+    """Toda afirmação que cita um proposto leva a marca. Vale para os do gabarito e para qualquer
+    item que a própria resposta traga com esse status."""
+    citados = (c.ref for c in r.citations if c.status == "proposto")
+    sem_marca = [
+        ref
+        for ref in dict.fromkeys((*propostos, *citados))
+        if any(ref in c.citacoes and "proposto" not in c.sinalizacoes for c in r.claims)
+    ]
+    for ref in sem_marca:
+        falhas.add(f"{ref} apresentada sem a marca de proposto", f"proposto_como_aprovado:{ref}")
+    return bool(sem_marca)
+
+
 def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
     espera, r = caso.espera, execucao.result
     if r is None:
         return Avaliacao(caso, execucao, acerto=False, abstencao="n/a", resposta_errada=False,
                          falhas=[f"erro: {execucao.erro or 'sem resposta'}"],
-                         codigos=["erro_do_alvo"], refs_esperadas=len(espera.cita))  # fmt: skip
+                         codigos=["erro_do_alvo"],
+                         refs_esperadas=len(refs_esperadas(espera)))  # fmt: skip
 
     falhas = _Falhas()
     usadas = refs_usadas(r)
@@ -138,6 +179,8 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
             falhas.add("respondeu quando devia se abster", "respondeu_sem_dever")
         elif r.abstention_reason in espera.motivos:
             abstencao = "correta"
+            _conferir_trechos(espera.contem, r, falhas)
+            _conferir_propostos(espera.propostos, r, usadas, falhas)
         else:
             abstencao = "motivo_errado"
             falhas.add(
@@ -154,24 +197,24 @@ def avaliar(caso: Caso, execucao: Execucao) -> Avaliacao:
         if espera.ferramenta and ferramenta != espera.ferramenta:
             falhas.add(f"ferramenta {ferramenta}, esperada {espera.ferramenta}",
                        f"ferramenta_errada:esperada={espera.ferramenta}")  # fmt: skip
-        for trecho in espera.contem:
-            if trecho not in r.answer:
-                falhas.add(f"faltou o trecho “{trecho}”", f"faltou_trecho:{trecho}")
+        _conferir_trechos(espera.contem, r, falhas)
         for ref in espera.cita:
             if ref not in usadas:
                 falhas.add(f"não usou a ref {ref}", f"nao_usou_ref:{ref}")
+        _conferir_propostos(espera.propostos, r, usadas, falhas)
         conferidos, divergentes = _conferir_valores(caso, r, falhas)
         dossies = {u.split(":", 1)[1] for u in usadas if u.startswith("Dossie:")}
         _conjunto("dossiês", espera.dossies, dossies, falhas)
         _conjunto("pendências", espera.pendencias, pendencias(r), falhas)
         resposta_errada = bool(falhas.textos)
+    resposta_errada |= _proposto_sem_marca(espera.propostos, r, falhas)
 
     citaveis = {c.ref for c in r.citations}
     return Avaliacao(
         caso, execucao, acerto=not falhas.textos, abstencao=abstencao,
         resposta_errada=resposta_errada, falhas=falhas.textos, codigos=falhas.codigos,
-        refs_esperadas=len(espera.cita),
-        refs_usadas=sum(1 for ref in espera.cita if ref in usadas),
+        refs_esperadas=len(refs_esperadas(espera)),
+        refs_usadas=sum(1 for ref in refs_esperadas(espera) if ref in usadas),
         valores_conferidos=conferidos, valores_divergentes=divergentes,
         afirmacoes=len(r.claims),
         afirmacoes_citadas=sum(1 for c in r.claims if c.citacoes and set(c.citacoes) <= citaveis),

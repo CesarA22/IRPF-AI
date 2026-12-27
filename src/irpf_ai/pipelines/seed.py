@@ -2,7 +2,8 @@
 
 Tudo entra com ``origem=manual`` e ``status=aprovado``, nos nós E nas relações: as
 ferramentas do agente só usam elementos aprovados, e relação sem status conta como
-proposta (ADR 0001, combinado com o Sinapse no #13).
+proposta (ADR 0001, combinado com o Sinapse no #13). Daí em diante o status é do consultor: a
+recarga só o muda se o YAML passou a declarar outro (``status_declarado``).
 
 A ``pasta`` 5.x de cada TipoDocumento vem do material interno do escritório: fica num seed
 PRIVADO opcional (``data/seed-privado/tipos_documento.yaml``, gitignored) e só entra no grafo.
@@ -30,22 +31,11 @@ CONTROLE = "normativo-seed"
 # basta: outra carga manual (ex.: legislação) pode criar Fonte com a mesma origem.
 CARGA = "seed-nucleo"
 # Sobe quando muda o que o plano grava (não só o YAML): a versão nova regrava tudo.
-VERSAO_GERADOR = "4"
+VERSAO_GERADOR = "5"
 APROVADO = {"origem": "manual", "status": "aprovado", "carga": CARGA}
 # Nos nós: estado atual. Um nó que voltou ao seed deixa de estar "retirado" (null remove).
 NO_DO_SEED = {**APROVADO, "retirado_do_seed": None}
-PROPOSTO = {**APROVADO, "status": "proposto", "proposta_do_seed": True}
-# O CONFRONTA proposto nasce "proposto", e a decisão é do consultor: recarregar a mesma proposta
-# preserva aprovado e rejeitado, como na curadoria do FUNDAMENTA. ``proposta_do_seed`` distingue
-# a proposta já carregada do vínculo que o seed aprovava: quem muda de lista no YAML muda de
-# status (promover é pôr em ``confronta``; voltar a propor, em ``confronta_propostos``).
-_MERGE_PROPOSTAS = (
-    "UNWIND $linhas AS l "
-    "MATCH (a:Verificacao {codigo: l.de}) MATCH (b:TipoDocumento {codigo: l.para}) "
-    "MERGE (a)-[r:CONFRONTA]->(b) "
-    "SET r.status = CASE WHEN r.proposta_do_seed THEN r.status ELSE l.status END "
-    "SET r += l.props, r.versao_carga = $versao_carga"
-)
+PROPOSTO = {**APROVADO, "status": "proposto"}
 
 
 class _Modelo(BaseModel):
@@ -84,8 +74,8 @@ class Verificacao(_Modelo):
     nos_grafo2: list[str]
     confronta: list[str]
     # CONFRONTA que entra como proposto, para o consultor decidir: até lá a regra não cobra o
-    # documento e o mostra como proposto (V15 e as demonstrações da controlada). A recarga
-    # preserva a decisão; para o seed aprovar, o tipo passa para ``confronta``.
+    # documento e o mostra como proposto (V15 e as demonstrações da controlada). Para o seed
+    # aprovar, o tipo passa para ``confronta``.
     confronta_propostos: list[str] = []
     codigos_receita: list[str] = []
     aplica_a_todos: bool = False
@@ -221,17 +211,9 @@ def grafo(seed: Seed, pastas: dict[str, str] | None = None) -> tuple[list[No], l
         sem = {"confronta", "confronta_propostos"}
         nos.append(No("Verificacao", v.codigo, {**_props(v, sem), **NO_DO_SEED}))
         rels += [
-            Rel(
-                "CONFRONTA",
-                ("Verificacao", v.codigo),
-                ("TipoDocumento", c),
-                {**APROVADO, "proposta_do_seed": None},
-            )
-            for c in v.confronta
-        ]
-        rels += [
-            Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), PROPOSTO)
-            for c in v.confronta_propostos
+            Rel("CONFRONTA", ("Verificacao", v.codigo), ("TipoDocumento", c), props)
+            for tipos, props in ((v.confronta, APROVADO), (v.confronta_propostos, PROPOSTO))
+            for c in tipos
         ]
     for e in seed.exige:
         for d in e.documentos:
@@ -274,7 +256,27 @@ def varredura_seed() -> list[Comando]:
         ),
         Comando(
             "MATCH (n:Normativo {carga: $carga}) WHERE n.versao_carga <> $versao_carga "
-            "SET n.carga = null, n.retirado_do_seed = $versao_carga",
+            "SET n.carga = null, n.retirado_do_seed = $versao_carga, n.status_declarado = null",
+            {"carga": CARGA},
+        ),
+    ]
+
+
+def _declarado_ate_a_versao_4() -> list[Comando]:
+    """O que o YAML declarava antes de haver ``status_declarado``: tudo aprovado, menos as
+    propostas (``proposta_do_seed``). Sem isto, a primeira carga desta versão desfaria as
+    decisões já tomadas."""
+    return [
+        Comando(
+            "MATCH (n:Normativo {carga: $carga}) WHERE n.status_declarado IS NULL "
+            "SET n.status_declarado = 'aprovado'",
+            {"carga": CARGA},
+        ),
+        Comando(
+            "MATCH ()-[r]->() WHERE r.carga = $carga AND r.status_declarado IS NULL "
+            "SET r.status_declarado = "
+            "CASE WHEN r.proposta_do_seed THEN 'proposto' ELSE 'aprovado' END "
+            "REMOVE r.proposta_do_seed",
             {"carga": CARGA},
         ),
     ]
@@ -283,25 +285,11 @@ def varredura_seed() -> list[Comando]:
 def plano_seed(seed: Seed, ambiente: str, pastas: dict[str, str] | None = None) -> dict[str, Any]:
     pastas = pastas or {}
     nos, rels = grafo(seed, pastas)
-    propostas = [r for r in rels if r.props.get("proposta_do_seed")]
-    comandos = comandos_merge(
-        nos, [r for r in rels if r not in propostas], extras={}, substituir=False
-    )
-    if propostas:
-        linhas = [
-            {
-                "de": r.de[1],
-                "para": r.para[1],
-                "status": r.props["status"],
-                "props": {k: v for k, v in r.props.items() if k != "status"},
-            }
-            for r in propostas
-        ]
-        comandos.append(Comando(_MERGE_PROPOSTAS, {"linhas": linhas}))
     return plano(
-        comandos,
+        comandos_merge(nos, rels, extras={}, substituir=False, preservar_decisao=True),
         ambiente=ambiente,
         versao_carga=versao_carga(seed, pastas),
         controle=CONTROLE,
+        antes=_declarado_ate_a_versao_4(),
         varredura=varredura_seed(),
     )

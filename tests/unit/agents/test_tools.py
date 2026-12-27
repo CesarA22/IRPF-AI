@@ -9,7 +9,6 @@ from irpf_ai.agents.answer.routes.tools import (
     Ferramenta,
     ParametroInvalidoError,
     ResultadoFerramenta,
-    Tabela,
     casa_termo,
     fmt_brl,
     fmt_int,
@@ -45,12 +44,6 @@ def test_formatacao_pt_br() -> None:
     assert fmt_brl(para_decimal(0.1 + 0.2)) == "R$ 0,30"
     assert lista_pt(["a"]) == "a"
     assert lista_pt(["a", "b", "c"]) == "a, b e c"
-
-
-def test_tabela_em_markdown_escapa_barras() -> None:
-    tabela = Tabela(titulo="T", colunas=["A", "B"], linhas=[["x|y", "z"]],
-                    citacoes_por_linha=[["Consulta:1"]])  # fmt: skip
-    assert tabela.markdown() == "**T**\n\n| A | B |\n|---|---|\n| x\\|y | z |"
 
 
 class ParamsEco(BaseModel):

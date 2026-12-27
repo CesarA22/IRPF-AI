@@ -15,6 +15,9 @@
   extração do mesmo documento substitui os fatos dele, e nada de outra carga é tocado.
 - ``:Documento``: só ``SET +=`` de ``tipo_extraido``, ``extracao_*`` e ``extraido_em``; o
   ``tipo_codigo`` é do Classificador (ADR 0008).
+- Campos do documento (#222): a ata de lucros não é um fato, e a empresa, a data e o período dela
+  ficam no próprio ``:Documento``, com página, confiança e hash do trecho. Vão também em
+  ``revisao``, só os lidos com confiança. O CNPJ é uma leitura: não vira ``EMITIDO_POR``.
 - Saldos do informe financeiro (parte 3c): ``Saldo`` com ``fonte_dado = 'documento'``, ligado
   ao ``ItemPatrimonial`` só por casamento estrito (``saldos.py``, ADR 0009 item 9).
 - Autoria conferida também NA transação: se outra carga especializada assumiu o documento
@@ -31,7 +34,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, LiteralString
 
-from irpf_ai.agents.extrator.modelos import Campo, Extracao
+from irpf_ai.agents.extrator import ata_lucros
+from irpf_ai.agents.extrator.modelos import LIMIAR_CONFIANCA, Campo, Extracao
 from irpf_ai.agents.extrator.saldos import ItemDoDossie, SaldoLido, saldos
 from irpf_ai.core.security import resta_cpf_em_claro
 from irpf_ai.graph.membros import Membros
@@ -50,6 +54,10 @@ PESSOAS: dict[str, tuple[str, ...]] = {
     "TD-DARF": ("contribuinte",),
     "TD-RELATORIO-FONTES-PAGADORAS": ("beneficiario",),
     "TD-RELACAO-DARFS": ("contribuinte",),
+}
+# Campos que ficam no próprio :Documento, por tipo (#222).
+CAMPOS_DO_DOCUMENTO: dict[str, tuple[str, ...]] = {
+    ata_lucros.TIPO: tuple(ata_lucros.Esquema.model_fields),
 }
 FONTE_DADO_ECAC = "ecac"  # o "esperado" das consultas do e-CAC (#132), para o Verificador
 # Tipos cujo fato é do beneficiário conferido nos membros (#132): o fato fica ligado a ele por
@@ -171,6 +179,8 @@ class FatosMapeados:
     itens: tuple[str, ...] = ()  # ItemPatrimonial casados com saldos (pontas externas)
     # {fato, pseudonimo}: o beneficiário conferido nos membros (só liga a membro do dossiê)
     beneficiarios: list[dict[str, str]] = field(default_factory=list)
+    # os CAMPOS_DO_DOCUMENTO: vão ao :Documento só se ele não é de outra carga especializada
+    campos_documento: dict[str, Any] = field(default_factory=dict)
 
 
 def _pseudonimo(valor: object) -> str | None:
@@ -223,6 +233,22 @@ def _valor_grafo(v: object) -> Any:
     if isinstance(v, date):
         return v.isoformat()
     return v
+
+
+def _campos_do_documento(ext: Extracao) -> dict[str, Any]:
+    """Os campos do tipo que ficam no ``:Documento``, os lidos com confiança, e a proveniência
+    deles. O resto vai nulo, para apagar o de uma leitura anterior, mesmo que de outro tipo."""
+    props: dict[str, Any] = {n: None for nomes in CAMPOS_DO_DOCUMENTO.values() for n in nomes}
+    lidos = [
+        (n, ext.campos[n])
+        for n in CAMPOS_DO_DOCUMENTO.get(str(ext.tipo_codigo), ())
+        if n in ext.campos and ext.campos[n].confianca >= LIMIAR_CONFIANCA
+    ]
+    origem = _proveniencia(lidos) if lidos else {}
+    props |= {n: _valor_grafo(c.valor) for n, c in lidos}
+    for lista in ("campos", "paginas", "confiancas", "trechos_sha256"):
+        props[f"extracao_{lista}"] = origem.get(lista)
+    return props
 
 
 def _fato(
@@ -377,6 +403,9 @@ def mapear(
     conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
     conteudo += [["BENEFICIARIO", b["fato"], b["pseudonimo"]] for b in beneficiarios]
     conteudo += [ext.tipo_codigo, ext.status, ext.motivos, ext.metodo]
+    campos_documento = _campos_do_documento(ext)
+    if any(v is not None for v in campos_documento.values()):
+        conteudo.append(campos_documento)
     versao = _versao(conteudo)
     documento_props: dict[str, Any] = {
         "extracao_status": ext.status,
@@ -387,7 +416,8 @@ def mapear(
     if divergente is not None:  # ``SET +=`` com null apagaria o que outra carga gravou
         documento_props["divergencia_periodo"] = divergente
         documento_props["ano_calendario"] = ano_do_documento(ext)
-    _sem_pii([*documento_props.values(), *(v for n in nos for v in n.props.values())])
+    _sem_pii([*documento_props.values(), *campos_documento.values(),
+              *(v for n in nos for v in n.props.values())])  # fmt: skip
     return FatosMapeados(
         documento=documento,
         dossie=membros.dossie if membros else None,
@@ -397,6 +427,7 @@ def mapear(
         contrapartes=contrapartes,
         beneficiarios=beneficiarios,
         documento_props=documento_props,
+        campos_documento=campos_documento,
         tipo_extraido=ext.tipo_codigo,
         versao_carga=versao,
         itens=tuple(dict.fromkeys(casados)),
@@ -450,13 +481,15 @@ def plano_extracao(m: FatosMapeados, ambiente: str) -> dict[str, Any]:
             "MATCH (n:Documento {hash: $documento}) "
             "WITH n, (n.tipo_extraido IS NOT NULL "
             "AND coalesce(n.tipo_extraido_por, '') <> $dono) AS alheio "
-            "SET n += $props, n.extraido_em = datetime(), "
+            "SET n += $props, n += CASE WHEN alheio THEN {} ELSE $campos END, "
+            "n.extraido_em = datetime(), "
             "n.tipo_extraido = CASE WHEN alheio THEN n.tipo_extraido ELSE $tipo END, "
             "n.tipo_extraido_por = CASE WHEN alheio THEN n.tipo_extraido_por "
             "WHEN $tipo IS NOT NULL THEN $dono ELSE null END",
             {
                 "documento": m.documento,
                 "props": m.documento_props,
+                "campos": m.campos_documento,
                 "tipo": m.tipo_extraido,
                 "dono": DONO,
             },
