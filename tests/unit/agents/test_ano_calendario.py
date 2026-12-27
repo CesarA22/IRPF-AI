@@ -1,5 +1,7 @@
 """O ano-calendário de uma resposta (#291): como a pergunta o diz e como a resposta o mostra."""
 
+import unicodedata
+
 import pytest
 
 from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
@@ -18,6 +20,8 @@ from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
         "V14, AC 2025",
         "V14 no ano-calendário de dois mil e vinte e cinco",
         "V14 no ano-calendário dois mil e vinte cinco",
+        "V14 neste ano-calendário de 2025",
+        "V14 no ano-calendário 2025, 25% de retenção",
         # O rótulo mais próximo do ano é o que vale.
         "V14 na DIRPF do ano-calendário 2025",
         "V14 no exercício do ano-calendário 2025",
@@ -53,7 +57,13 @@ def test_ano_calendario_escrito(pergunta: str) -> None:
         "O que fundamenta a V14 no ano-calendário do exercício 2026?",
         "O que fundamenta a V14 na DAA: 2026?",
         "O que fundamenta a V14 no “exercício” 2026?",
+        'O que fundamenta a V14 no "exercício" de *2026*?',
+        "O que fundamenta a V14 neste exercício de 2026?",
+        "O que fundamenta a V14 na próxima DIRPF 2026?",
         "O que fundamenta a V14 no exercício de dois mil e vinte e seis?",
+        # O exercício só é o da empresa quando ela está na mesma oração.
+        "Sobre os lucros, o que fundamenta a V14 no exercício de 2026?",
+        "Como declaro os lucros na DIRPF 2026?",
         # O exercício com o ano-calendário dele ao lado, nas duas ordens
         "O que fundamenta a V14 na DIRPF 2026/2025?",
         "O que fundamenta a V14 na DIRPF 2025/2026?",
@@ -83,14 +93,18 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Como declaro os lucros do exercício de 2025?", (2025,)),
         ("Como declaro o lucro líquido apurado no exercício de 2025?", (2025,)),
         ("O balanço do exercício social de 2025", (2025,)),
+        ("O que vale no exercício social de 2025?", (2025,)),
         # O ano de uma norma é parte do nome dela, e não é ano nenhum da pergunta.
         ("A Lei nº 14.754/2023 vale para mim?", ()),
         ("A lei 14.754, de 12 de dezembro de 2023, vale para mim?", ()),
         ("A LC 224/2025 e a IN RFB nº 2.312/2026 valem para mim?", ()),
+        (unicodedata.normalize("NFD", "A Instrução Normativa nº 2.312, de 2026, vale?"), ()),
         ("Vence em 04/2026?", (2026,)),  # e isto é um mês, não o número de uma norma
-        ("Nem dinheiro: R$ 2025, R$ 2.025,00 ou 2025,50", ()),
+        ("Nem dinheiro: R$ 2025, R$2025, R$ 2.025,00 ou 2025,50", ()),
+        ("Nem o fim de outro número: o item 12025", ()),
         ("Qual a diferença entre ano-calendário e exercício?", ()),
         ("Falta algo para os 25% em 12 parcelas?", ()),
+        ("A retenção sobe em 25%?", ()),
     ],
 )
 def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]) -> None:
@@ -99,8 +113,8 @@ def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]
     assert ler(pergunta) == AnoPedido(soltos=soltos)
 
 
-COM_ROTULO = {"exercício 20265", "DIRPF 26", "exercício vinte e seis", "ano-calendário 25",
-              "DIRPF 2025/26"}  # fmt: skip
+COM_ROTULO = {"exercício 20265", "DIRPF 26", "DIRPF 18", "exercício vinte e seis",
+              "ano-calendário 25", "DIRPF 2025/26"}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -108,6 +122,8 @@ COM_ROTULO = {"exercício 20265", "DIRPF 26", "exercício vinte e seis", "ano-ca
     [
         *((q, (2024,) if "2025/" in q else ()) for q in sorted(COM_ROTULO)),
         ("O que vale em 26?", ()),
+        ("O que vale em 19?", ()),
+        ("O que vale em 31?", ()),
         ("O que vale em 2.026?", ()),
         ("O que vale em 2 026?", ()),
         ("O que vale em 2206?", ()),
@@ -120,6 +136,20 @@ COM_ROTULO = {"exercício 20265", "DIRPF 26", "exercício vinte e seis", "ano-ca
         ("O que vale no próximo exercício?", ()),
         ("O que vale nos últimos 5 anos?", ()),
         ("O que vale no ano que vem?", ()),
+        ("O que vale no corrente exercício?", ()),
+        ("O que vale no atual ano-calendário?", ()),
+        ("O que vale na próxima temporada?", ()),
+        # Um ano se lê, e o outro não.
+        ("O que vale nos exercícios 2026 e 27?", (2025,)),
+        ("O que vale nos exercícios de 2026, 27 e 28?", (2025,)),
+        ("O que vale no ano-calendário 2025 ou vinte e seis?", (2025,)),
+        ("O que vale no exercício 2026 e no seguinte?", (2025,)),
+        ("O que vale nas DIRPF 2026 e anteriores?", (2025,)),
+        ("O que vale na DIRPF 2026 e na próxima?", (2025,)),
+        ("O que vale no ano-calendário 2025 e no ano seguinte?", (2025,)),
+        ("O que vale do ano-calendário 2025 em diante?", (2025,)),
+        ("O que vale do ano-calendário 2025 até hoje?", (2025,)),
+        ("O que vale no ano-calendário 2025 e depois?", (2025,)),
         ("O que valia antes do exercício 2026?", (2025,)),
         ("O que vale até o ano-calendário de 2025?", (2025,)),
         ("O que vale desde a DIRPF 2026?", (2025,)),
@@ -139,7 +169,7 @@ ROTULOS = ("nos exercícios", "nos exercícios de", "no exercício fiscal de", "
            "nas DIRPF de", "na DIRPF do ano de", "nas declarações de", "no IRPF",
            "nos anos-calendário", "nos anos-calendário de", "no ano-base")  # fmt: skip
 SEPARADORES = (", ", ",", "; ", " e ", ", e ", " ou ", " e/ou ", " a ", " até ", " - ", "-",
-               " \u2013 ", " & ", " + ", " e de ", " e a de ", " e na de ", " e no do ano de ",
+               " \u2013 ", "\u2013", " & ", " + ", " e de ", " e a de ", " e na de ", " e no do ano de ",
                " e do ano de ")  # fmt: skip
 
 
@@ -171,6 +201,9 @@ def test_gerativo_toda_lista_de_anos_tem_mais_de_um(rotulo: str) -> None:
         ("V14 nos exercícios 2026/2025", (2024, 2025)),
         ("V14 nas DIRPF 2026/2025", (2024, 2025)),
         ("V14 das declarações 2026/2025", (2024, 2025)),
+        ("V14 em declarações 2026/2025", (2024, 2025)),
+        ("V14, exercícios 2026/2025", (2024, 2025)),
+        ("V14 em DAAs 2026/2025", (2024, 2025)),
         ("V14 nas DIRPF 2026/2025 e 2024", (2023, 2024, 2025)),
     ],
 )

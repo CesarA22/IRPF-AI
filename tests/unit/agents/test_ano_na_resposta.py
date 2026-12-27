@@ -58,6 +58,10 @@ class GrafoComAnos(GrafoFalso):
         "CT-951": 2026, "SINT-CT-951": 2025,  # dois dossiês com o mesmo número
     }  # fmt: skip
 
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.lidos: list[str] = []  # os dossiês lidos só para saber o ano
+
     async def read(
         self,
         cypher: LiteralString,
@@ -66,6 +70,8 @@ class GrafoComAnos(GrafoFalso):
         timeout_s: float | None = None,
     ) -> list[Record]:
         params = dict(params or {})
+        if cypher == ano.CYPHER_ANO_DO_DOSSIE:
+            self.lidos.append(params["dossie"])
         if cypher == CYPHER_BASE:
             return [Record(self._base(params["codigo"], params["ano"]).items())]
         if cypher in (ano.CYPHER_ANO_DO_DOSSIE, CYPHER_SEM_DOCUMENTO):
@@ -144,6 +150,8 @@ def no_link(pergunta: str, r: AnswerResult) -> str:
         (f"{V04} para o CT-001?", [], DO_CT001, VALE_DESDE_2026),
         # Com o dossiê na pergunta, o ano é o dele, e o outro é a data do caso.
         (f"{V04} para o CT-001, que vendeu a casa em 2024?", [], DO_CT001, VALE_DESDE_2026),
+        (f"{V04} para o CT-001, que vendeu a casa em 30 dias, no ano anterior?", [], DO_CT001,
+         VALE_DESDE_2026),
         (f"{V04} para o CT-001 na DIRPF 2027, da casa vendida em 2024?", [],
          "Considerei o ano-calendário 2026 (exercício 2027), o do dossiê SINT-CT-001.",
          VALE_DESDE_2026),
@@ -161,6 +169,9 @@ def no_link(pergunta: str, r: AnswerResult) -> str:
         (f"{V04} para o CT-001 (dossiê SINT-CT-001)?", [], DO_CT001, VALE_DESDE_2026),
         (f"{V04} em 2025?", [("user", "O que falta no CT-001?")],
          "Considerei o ano-calendário 2025.", VALIA_ATE_2025),
+        # O mesmo ano, dito duas vezes.
+        (f"{V04} no ano-calendário 2026, para lucros de 2026?", [],
+         "Considerei o ano-calendário 2026.", VALE_DESDE_2026),
         # A conversa é sobre um dossiê que não existe: não há ano dele para usar.
         (f"{V04}?", [("user", "O que falta no CT-999?")], PADRAO, VALIA_ATE_2025),
     ],
@@ -548,6 +559,8 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
         ("em 26", UM_SO),
         ("no ano de 2.026", UM_SO),
         ("nos exercícios 2025/2026", VARIOS),  # no plural, a barra separa dois
+        ("nos exercícios 2026 e 27", UM_SO),
+        ("no exercício 2027 e no seguinte", UM_SO),
         ("no próximo exercício", UM_SO),
         ("antes do exercício 2027", UM_SO),
         ("até o ano-calendário 2026", UM_SO),
@@ -620,6 +633,32 @@ async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
     assert not r.abstained, r.answer
     assert r.claims[-1].texto == "Considerei o ano-calendário 2026."
     assert [q.params["ano"] for q in r.queries] == [2026]
+
+
+def test_a_ferramenta_que_usa_o_ano_do_dossie_nao_pede_o_da_pergunta() -> None:
+    """O dossiê pode ser o da conversa, e o que a pergunta diz são datas do caso."""
+    pergunta = "O que falta? Vendi a casa em 2024, e entrego no próximo ano."
+    assert ano._um_ano_so(pergunta, escolhe_a_norma=False) == ano.AnoPedido()
+    with pytest.raises(ano.AnoIndefinidoError):
+        ano._um_ano_so(pergunta, escolhe_a_norma=True)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "lidos"),
+    [
+        ("O que falta no CT-001? Diga o que falta no CT-001.", []),
+        ("O que falta no CT-001, o SINT-CT-001?", ["CT-001", "SINT-CT-001"]),
+        ("O que falta no CT-951 e no SINT-CT-951?", ["CT-951", "SINT-CT-951"]),
+    ],
+)
+async def test_so_dois_nomes_do_mesmo_numero_pedem_a_leitura_dos_dossies(
+    settings: Settings, pergunta: str, lidos: list[str]
+) -> None:
+    grafo = GrafoComAnos()
+    r = await perguntar(settings, pergunta, grafo=grafo)
+    assert grafo.lidos == lidos
+    if r.abstained:  # as duas leituras que impediram a resposta ficam na auditoria
+        assert [q.params["dossie"] for q in r.queries] == lidos
 
 
 async def test_sem_ano_nenhum_a_resposta_pede_o_ano(settings: Settings) -> None:
