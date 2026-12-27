@@ -139,7 +139,7 @@ export class Saidas {
   /** Devolve a conversa ao lugar de onde ela saiu. */
   async desfazer(conversaId: string): Promise<DesfechoDaVolta> {
     const aviso = this.avisoDa(conversaId);
-    if (!aviso || aviso.fase === "naoSaiu" || aviso.fase === "desfazendo") return "nada";
+    if (!aviso || aviso.fase === "naoSaiu") return "nada";
     if (aviso.fase === "tarde" || this.porId.get(conversaId)?.estado === "acabou") {
       this.dizer(conversaId, { fase: "tarde" });
       this.avisar();

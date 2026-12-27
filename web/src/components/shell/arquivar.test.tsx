@@ -38,6 +38,7 @@ const de = (nome: string, texto: string) => `${texto} ${nome}`;
 const DA_PARA_DESFAZER = "Conversa arquivada. Dá para desfazer no fim da lista.";
 const ARQUIVADA = de(NOME, DA_PARA_DESFAZER);
 const NAO_CONFIRMOU = de(NOME, "Arquivamento não confirmado.");
+const NAO_VOLTOU = de(NOME, "Não foi possível confirmar a volta.");
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -214,6 +215,22 @@ describe("arquivar a conversa", () => {
     fireEvent.click(botao, { detail: 1 });
     expect(await linkDe(NOME)).toBeInTheDocument();
     expect(pedidos).toHaveLength(3);
+  });
+
+  it("o desfazer que falha é dito uma vez, e a nova tentativa a devolve", async () => {
+    renderizar(tela());
+    const ouvidos = ouvirAnuncios();
+    await arquivar();
+    servidor.use(http.patch("*/v1/conversas/:id", () => erro(502, "api_indisponivel"), { once: true }));
+    await usuario.click(screen.getByRole("button", { name: "Desfazer" }));
+    const repetir = await screen.findByRole("button", { name: "Tentar de novo" });
+    expect(aviso()).toHaveAccessibleName(NAO_VOLTOU);
+    expect(nomes()).not.toContain(NOME);
+
+    await usuario.click(repetir);
+    expect(await linkDe(NOME)).toBeInTheDocument();
+    semAviso();
+    expect(ouvidos).toEqual([ARQUIVADA, NAO_VOLTOU, de(NOME, "Conversa desarquivada.")]);
   });
 
   it("com a nova tentativa no ar, o aviso espera a resposta sem ninguém nele, e Esc só sai dele", async () => {
