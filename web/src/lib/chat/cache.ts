@@ -15,7 +15,16 @@ import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas, TituloOrigem } from "@/lib/api/tipos";
 import { emAndamento, mensagensVisiveis, type Turno } from "./turno";
 
-type Listas = InfiniteData<PaginaConversas, string | null>;
+/** Uma página da lista, como fica no cache. */
+interface Pagina extends PaginaConversas {
+  /**
+   * A última conversa que a API mandou nela, guardada na primeira mudança feita aqui. A página foi carregada até
+   * ali, mesmo que essa conversa já tenha saído.
+   */
+  ultima?: Pick<ConversaResumo, "id" | "atualizada_em">;
+}
+
+type Listas = InfiniteData<Pagina, string | null>;
 
 /** Todas as listas de conversas: ativas e arquivadas. */
 const LISTAS = { queryKey: ["conversas"] } as const;
@@ -33,11 +42,21 @@ interface Subida {
 /** Uma entrada para cada lista que `subirNaLista` mudou. */
 export type FotoDasListas = Subida[];
 
+const ultimaDa = ({ ultima, itens }: Pagina) => ultima ?? itens.at(-1);
+
 function comItens(
   lista: Listas,
   trocar: (itens: ConversaResumo[], pagina: number) => ConversaResumo[],
 ): Listas {
-  return { ...lista, pages: lista.pages.map((pagina, n) => ({ ...pagina, itens: trocar(pagina.itens, n) })) };
+  const pages = lista.pages.map((pagina, n) => {
+    const ultima = ultimaDa(pagina);
+    return {
+      ...pagina,
+      ultima: ultima && { id: ultima.id, atualizada_em: ultima.atualizada_em },
+      itens: trocar(pagina.itens, n),
+    };
+  });
+  return { ...lista, pages };
 }
 
 /**
@@ -298,17 +317,22 @@ export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_ori
   reler(queryClient, id);
 }
 
+type NaOrdem = Pick<ConversaResumo, "id" | "atualizada_em">;
+
 /** A ordem da API: da mais recente para a mais antiga e, na mesma data, pelo id. */
-const vemDepoisDe = (conversa: ConversaResumo) => (c: ConversaResumo) => {
+const vemDepoisDe = (conversa: NaOrdem) => (c: NaOrdem) => {
   const diferenca = Date.parse(c.atualizada_em) - Date.parse(conversa.atualizada_em);
   return diferenca < 0 || (diferenca === 0 && c.id < conversa.id);
 };
 
 /** A página da lista que tem o lugar da conversa, ou -1, se ela ainda não foi carregada. */
-function paginaDoLugar({ pages }: Listas, conversa: ConversaResumo): number {
+function paginaDoLugar({ pages }: Listas, conversa: NaOrdem): number {
   const comMaisAntigas = pages.findIndex(({ itens }) => itens.some(vemDepoisDe(conversa)));
-  const acabou = pages.at(-1)?.proximo_cursor === null;
-  return comMaisAntigas === -1 && acabou ? pages.length - 1 : comMaisAntigas;
+  const fim = pages.at(-1);
+  if (comMaisAntigas !== -1 || fim === undefined) return comMaisAntigas;
+  const ultima = ultimaDa(fim);
+  const carregado = fim.proximo_cursor === null || (ultima && !vemDepoisDe(ultima)(conversa));
+  return carregado ? pages.length - 1 : -1;
 }
 
 /**
@@ -318,11 +342,11 @@ function paginaDoLugar({ pages }: Listas, conversa: ConversaResumo): number {
 function porNoLugar(queryClient: QueryClient, { queryKey }: Query, conversa: ConversaResumo): void {
   const [, { arquivadas }] = queryKey as ReturnType<typeof chaves.lista>;
   queryClient.setQueryData<Listas>(queryKey, (lista) => {
-    if (!lista) return lista;
-    if (arquivadas !== conversa.arquivada)
-      return comItens(lista, (itens) => itens.filter((c) => c.id !== conversa.id));
-    if (lista.pages.some(({ itens }) => itens.some((c) => c.id === conversa.id))) return lista;
+    const nela = lista?.pages.some(({ itens }) => itens.some((c) => c.id === conversa.id));
+    if (!lista || nela === (arquivadas === conversa.arquivada)) return lista;
+    if (nela) return comItens(lista, (itens) => itens.filter((c) => c.id !== conversa.id));
     const aDela = paginaDoLugar(lista, conversa);
+    if (aDela === -1) return lista;
     return comItens(lista, (itens, pagina) => {
       if (pagina !== aDela) return itens;
       const lugar = itens.findIndex(vemDepoisDe(conversa));
@@ -333,20 +357,32 @@ function porNoLugar(queryClient: QueryClient, { queryKey }: Query, conversa: Con
   });
 }
 
+/** A conversa como a tela a tem: em uma das listas ou aberta. */
+export function conversaNaTela(queryClient: QueryClient, conversaId: string): ConversaResumo | undefined {
+  return (
+    nasListas(queryClient, conversaId)[0] ?? queryClient.getQueryData<Conversa>(chaves.conversa(conversaId))
+  );
+}
+
 /**
  * A API acabou de dizer em que lista a conversa está, ao arquivar, desarquivar ou desfazer: ela aparece
  * nessa lista na hora e some da outra, mesmo que as listas tenham sido lidas antes disso, ou estejam
  * sendo agora. Quem chama pede a releitura.
+ *
+ * Da resposta, só isso vale sobre o que a tela tem. Ela pode ter demorado, e o nome, o link ou a data podem
+ * ter mudado nesse meio tempo.
  */
 export function aplicarLugar(queryClient: QueryClient, conversa: ConversaResumo): void {
-  const { id, titulo, titulo_origem, arquivada, compartilhada, criada_em, atualizada_em } = conversa;
+  const { arquivada } = conversa;
+  const { id, titulo, titulo_origem, compartilhada, criada_em, atualizada_em } =
+    conversaNaTela(queryClient, conversa.id) ?? conversa;
   const resumo = { id, titulo, titulo_origem, arquivada, compartilhada, criada_em, atualizada_em };
   for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
     porNoLugar(queryClient, lista, resumo);
     if (lista.state.fetchStatus !== "idle") noFimDaLeitura(queryClient, lista).lugares.set(id, resumo);
   }
   // Uma leitura da conversa pode ter respondido, nesse meio tempo, que ela não existe.
-  queryClient.setQueryData<Conversa>(chaves.conversa(id), (aberta) => aberta && { ...aberta, ...resumo });
+  queryClient.setQueryData<Conversa>(chaves.conversa(id), (aberta) => aberta && { ...aberta, arquivada });
 }
 
 /** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */

@@ -850,6 +850,77 @@ describe("aplicarLugar", () => {
     expect(cliente.getQueryData(chaves.lista(false))).toBe(lista);
   });
 
+  describe("a página foi carregada até a última que a API mandou nela, mesmo que essa já tenha saído", () => {
+    const [a, x, alem] = [doDia("a", 20), doDia("x", 19), doDia("y", 18)];
+    const sai = (cliente: QueryClient, c: ConversaResumo) => aplicarLugar(cliente, { ...c, arquivada: true });
+    /** Uma página só, com outras por carregar depois dela. */
+    function comMais(...itens: ConversaResumo[]) {
+      const lista = paginas(itens);
+      lista.pages[0]!.proximo_cursor = "2";
+      return lista;
+    }
+
+    it.each([
+      ["a última", [x], [x]],
+      ["as duas, e volta primeiro a de cima", [a, x], [a, x]],
+      ["as duas, e volta primeiro a de baixo", [x, a], [x, a]],
+    ])("sai %s, e cada uma volta ao lugar dela na hora", (_, saem, voltam) => {
+      const cliente = clienteCom(comMais(a, x));
+      for (const conversa of saem) sai(cliente, conversa);
+      expect(ids(cliente)?.flat()).toHaveLength(2 - saem.length);
+      for (const conversa of voltam) aplicarLugar(cliente, conversa);
+      expect(ids(cliente)).toEqual([["a", "x"]]);
+    });
+
+    it("a que está depois dela não entra", () => {
+      const cliente = clienteCom(comMais(a, x));
+      sai(cliente, x);
+      aplicarLugar(cliente, alem);
+      expect(ids(cliente)).toEqual([["a"]]);
+    });
+
+    it("também quando a última subiu com uma pergunta", async () => {
+      const cliente = clienteCom(comMais(a, x));
+      await subirNaLista(cliente, "x", AGORA);
+      sai(cliente, a);
+      aplicarLugar(cliente, a);
+      aplicarLugar(cliente, alem);
+      expect(ids(cliente)).toEqual([["x", "a"]]);
+    });
+
+    it("a releitura diz de novo até onde", () => {
+      const cliente = clienteCom(comMais(a, x));
+      sai(cliente, x);
+      cliente.setQueryData(chaves.lista(false), comMais(a));
+      aplicarLugar(cliente, x);
+      expect(ids(cliente)).toEqual([["a"]]);
+      cliente.setQueryData(chaves.lista(false), comMais(a, alem));
+      aplicarLugar(cliente, x);
+      expect(ids(cliente)).toEqual([["a", "x", "y"]]);
+    });
+  });
+
+  it("a resposta só diz em que lista ela está: o resto da tela pode ser mais novo que a resposta", () => {
+    const deAgora = { titulo: "Nome novo", titulo_origem: "manual", compartilhada: true } as const;
+    const naLista = doDia("x", 21, deAgora);
+    const compartilhamento = { token: "t".repeat(43), criado_em: AGORA };
+    const aberta = { ...naLista, titulo: "Nome mais novo", mensagens: [], compartilhamento };
+    const deAntes = doDia("x", 19, { arquivada: true });
+    const arquivadas = paginas([doDia("c", 20, { arquivada: true })]);
+
+    const cliente = clienteCom(paginas([naLista, doDia("a", 20)]), arquivadas);
+    cliente.setQueryData(chaves.conversa("x"), aberta);
+    aplicarLugar(cliente, deAntes);
+    const itens = () => cliente.getQueryData<Listas>(chaves.lista(true))!.pages[0]!.itens;
+    expect(itens()).toEqual([{ ...naLista, arquivada: true }, doDia("c", 20, { arquivada: true })]);
+    expect(cliente.getQueryData(chaves.conversa("x"))).toEqual({ ...aberta, arquivada: true });
+
+    // Uma releitura já a tirou da lista: quem sabe dela é a conversa aberta.
+    cliente.setQueryData(chaves.lista(true), arquivadas);
+    aplicarLugar(cliente, deAntes);
+    expect(itens()[0]).toEqual({ ...naLista, titulo: "Nome mais novo", arquivada: true });
+  });
+
   it("a arquivada volta à lista das arquivadas, só com o que a lista guarda", () => {
     const cliente = clienteCom(paginas([doDia("a", 20)]), paginas([]));
     const x = doDia("x", 19, { arquivada: true, compartilhada: true });
@@ -921,9 +992,9 @@ describe("aplicarLugar", () => {
     ).rejects.toThrow("404");
     expect(cliente.getQueryState(chaves.conversa("x"))?.status).toBe("error");
 
-    aplicarLugar(cliente, doDia("x", 19, { titulo: "Nome de outra aba" }));
+    aplicarLugar(cliente, doDia("x", 19, { arquivada: true }));
     expect(cliente.getQueryState(chaves.conversa("x"))).toMatchObject({ status: "success", error: null });
-    expect(cliente.getQueryData(chaves.conversa("x"))).toEqual({ ...conversa, titulo: "Nome de outra aba" });
+    expect(cliente.getQueryData(chaves.conversa("x"))).toEqual({ ...conversa, arquivada: true });
     // Uma conversa que não estava aberta não nasce daqui.
     aplicarLugar(cliente, doDia("y", 19));
     expect(cliente.getQueryData(chaves.conversa("y"))).toBeUndefined();
@@ -987,6 +1058,16 @@ describe("conferirComALista", () => {
     // A outra lista não foi carregada: não há com o que comparar.
     const arquivada = { ...conversa, arquivada: true };
     expect(conferirComALista(fora, arquivada)).toEqual({ conversa: arquivada, emDuvida: false });
+  });
+
+  it("a última da página carregada, que já saiu dela, também é relida", () => {
+    const conversa = lida(MANUAL);
+    const comMaisPaginas = paginas([resumo("b"), resumo("a", MANUAL)]);
+    comMaisPaginas.pages[0]!.proximo_cursor = "2";
+    const cliente = clienteCom(comMaisPaginas);
+    aplicarLugar(cliente, resumo("a", { arquivada: true }));
+    expect(ids(cliente)).toEqual([["b"]]);
+    expect(conferirComALista(cliente, conversa)).toEqual({ conversa, emDuvida: true });
   });
 
   it("com o mesmo título e a lista por reler, ou no meio de uma leitura, o nome fica em dúvida", async () => {
