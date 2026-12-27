@@ -542,6 +542,9 @@ async def test_quando_o_ano_impede_a_resposta_ela_diz_por_que(
         ("no ano fiscal de 2026", QUAL_E.format(2026)),
         ("para lucros do exercício de 2026", QUAL_E.format(2026)),
         ("para o lucro de 2026", QUAL_E.format(2026)),
+        ("para declarar em 2026", QUAL_E.format(2026)),
+        ("para o informe em 2026", QUAL_E.format(2026)),
+        ("mas não em 2026", QUAL_E.format(2026)),
         ("para aplicações em 2026", QUAL_E.format(2026)),
         ("para a receita em 2026", QUAL_E.format(2026)),
         ("para lucros apurados até 2025", QUAL_E.format(2025)),
@@ -623,6 +626,9 @@ async def test_o_exercicio_escrito_de_outros_jeitos_consulta_so_o_ano_calendario
      "Que norma sustenta a verificação V15 no ano 2026?", "A V15 já valia em 2026?",
      "A V15 se aplica a 2026?", "Quais dispositivos fundamentam a V15/2026?", "V-15 (2026)",
      "Me explique o fundamento da V15 de 2026", "O que fundamenta a V15 a partir de 2026?",
+     "O que a V15 confere em 2026?", "Bom dia! Pode me explicar a V15 em 2026?",
+     "Por favor, liste as leis que valem para a V15 em 2026", "A V15 está em vigor em 2026?",
+     "Qual instrução normativa a V15 usa em 2026?", "Gostaria de saber como a V15 funciona em 2026",
      "A Lei nº 15.270/2025 fundamenta a V15 em 2026?"],
 )  # fmt: skip
 async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(

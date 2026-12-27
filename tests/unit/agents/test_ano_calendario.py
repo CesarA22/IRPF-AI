@@ -23,6 +23,7 @@ from irpf_ai.agents.answer.ano import AnoPedido, AnoUsado, ler
         "V14 neste ano-calendário de 2025",
         "V14 no atual ano-calendário (2025)",
         "V14 no ano-calendário 2025, 25% de retenção",
+        "V14 no ano-calendário 2025, a 27,5%",
         # O rótulo mais próximo do ano é o que vale.
         "V14 na DIRPF do ano-calendário 2025",
         "V14 no exercício do ano-calendário 2025",
@@ -105,7 +106,13 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("Nem o fim de outro número: o item 12025", ()),
         ("Qual a diferença entre ano-calendário e exercício?", ()),
         ("Falta algo para os 25% em 12 parcelas?", ()),
-        ("A retenção sobe em 25%?", ()),
+        ("A retenção sobe em 25%, ou em 27,5%?", ()),
+        ("Qual é a alíquota do IRPF de 27,5%?", ()),
+        ("O IRPF de 25 % vale para mim?", ()),
+        ("O imposto de renda 150% maior vale para mim?", ()),
+        ("Paguei imposto de renda de 30.000 reais", ()),
+        ("Entrego a DIRPF de 30/04/2026?", (2026,)),
+        ("Entrego a DIRPF de 30-04-2026?", (2026,)),
     ],
 )
 def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]) -> None:

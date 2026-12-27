@@ -60,13 +60,12 @@ _DA_EMPRESA = re.compile(
 # O ano escrito de um jeito que não se lê. Depois de quem o diz, qualquer número: "DIRPF 26",
 # "exercício 2025/26". Depois de "em", de "para" ou de outro ano, só o que parece um: "em 26",
 # "em 2.026", "nos exercícios 2026 e 27".
-_NUMERO = (
-    rf"(?!{_AAAA})(?:19|3\d|2\d{{1,4}}|2[. ]0\d\d)(?![\d%]|[/.-]\d\d?[/.-]\d)"
-    r"|(?:dezenove|vinte|trinta)\b"
-)
+_NAO_E_ANO = r"(?!\d| ?%|[.,]\d|[/-]\d\d?[/-]\d)"  # "27,5%", "30.000" e "30/04/2026" não são
+_NUMERO = rf"(?!{_AAAA})(?:19|3\d|2\d{{1,4}}|2[. ]0\d\d){_NAO_E_ANO}|(?:dezenove|vinte|trinta)\b"
 _PELA_METADE = rf"{_AAAA} ?[/-] ?\d\d?(?!\d)"
 _ILEGIVEL = re.compile(
-    rf"(?:{_CALENDARIO}|{_EXERCICIO}){_LIGA}(?:(?!{_AAAA})\d\d|{_NUMERO}|{_PELA_METADE})"
+    rf"(?:{_CALENDARIO}|{_EXERCICIO}){_LIGA}"
+    rf"(?:(?!{_AAAA})\d{{2,}}{_NAO_E_ANO}|{_NUMERO}|{_PELA_METADE})"
 )
 _PARECE_ANO = re.compile(
     rf"(?:\b(?:em|para|anos?(?: de)?|v[ -]?\d\d?(?: de)?)[ (/-]|{_AAAA}{_SEPARA})(?:{_NUMERO})"
@@ -100,11 +99,19 @@ _SOLTO = re.compile(
     rf"|{_CODIGO}(?: de)?)[ :(/,-]*{_AAAA}"
 )
 _DA_BASE = re.compile(
-    r"[aoe]s?|em|ao|[dn][aeo]s?|que|qual|quais|como|para|por|com|se|ja|ainda|me|foi|era|sao|ser|ha"
-    r"|fundament\w*|embas\w*|sustent\w*|justific\w*|bas(?:e|es|eia|eada)|apoi\w*|lega(?:l|is)"
-    r"|juridic[ao]s?|normativ[ao]s?|leis?|normas?|artigos?|dispositivos?|legislacao|regras?|fontes?"
-    r"|verificac(?:ao|oes)|val(?:e|em|ia|iam|eu)|vig(?:ente|entes|or|ora|orava|encia)|aplica(?:m|r|va|vam)?"
-    r"|exist(?:e|em|ia)|diz|diga|expliq\w*|mostr\w*|cit[ea]|quero|saber|dossie"
+    r"[aoe]s?|em|ao|[dn][aeo]s?|que|qual|quais|como|para|por|com|se|ja|ainda|me|foi|era|sao|ser|ha|tem"
+    # quem pede
+    r"|oi|ola|bom|boa|dia|tarde|noite|favor|pode(?:ria)?|gostaria|quero|saber|diz(?:er)?|diga|fale"
+    r"|expli[cq]\w*|mostr\w*|liste|detalh\w*|descrev\w*|resum\w*|cit[ea]"
+    # a verificação e o que ela faz
+    r"|verificac(?:ao|oes)|regras?|confere|verifica|compara|exige|trata|faz|usa|funciona|significa"
+    # o que a sustenta
+    r"|fundament\w*|embas\w*|sustent\w*|justific\w*|bas(?:e|es|eia|eada)|apoi\w*|lega(?:l|is)|fontes?"
+    r"|juridic[ao]s?|normativ[ao]s?|leis?|decretos?|instruc(?:ao|oes)|normas?|artigos?|dispositivos?"
+    r"|legislacao|dossie"
+    # a vigência
+    r"|val(?:e|em|er|endo|ia|iam|eu)|vig(?:ente|entes|or|ora|orava|encia)|aplica(?:m|r|va|vam)?"
+    r"|exist(?:e|em|ia)|esta(?:o|va)?"
 )
 
 
