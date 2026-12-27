@@ -97,12 +97,24 @@ describe("repassar", () => {
     [["v1", "conversas", ".."]],
     [["v1", "conversas", "a/b"]],
     [["v1", "conversasx"]],
+    [["v1", "admin"]],
+    [["v1", "admin", "estatisticas"]],
     [[]],
   ])("responde 404 sem chamar a API para %j", async (segmentos) => {
     const { buscar } = apiFalsa();
     const resposta = await repassar(pedido("/api/x"), segmentos, { apiUrl: API, fetch: buscar });
     expect(resposta.status).toBe(404);
     expect(buscar).not.toHaveBeenCalled();
+  });
+
+  it("de tudo o que é do admin, só as contas passam", async () => {
+    const { buscar, recebido } = apiFalsa();
+    const segmentos = ["v1", "admin", "usuarios", "a".repeat(32), "senha"];
+    await repassar(pedido(`/api/${segmentos.join("/")}`, { method: "POST" }), segmentos, {
+      apiUrl: API,
+      fetch: buscar,
+    });
+    expect(new URL(recebido().url).pathname).toBe(`/${segmentos.join("/")}`);
   });
 
   it("recusa método fora da lista", async () => {

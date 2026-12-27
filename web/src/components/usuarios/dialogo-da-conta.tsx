@@ -1,0 +1,288 @@
+"use client";
+
+import { AlertDialog } from "radix-ui";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import { useAnunciar } from "@/components/shell/anuncios";
+import { Botao } from "@/components/ui/botao";
+import { Campo } from "@/components/ui/campo";
+import { IconeCopiar, IconeFeito } from "@/components/ui/icones";
+import { ErroApi, sessaoExpirou } from "@/lib/api/cliente";
+import { useMudarContas, type PedidoDeConta } from "@/lib/api/contas";
+import type { Conta, SenhaTemporaria } from "@/lib/api/tipos";
+
+export const DATA = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
+
+export type AcaoDaConta = { tipo: "criar" } | Exclude<PedidoDeConta, { tipo: "criar" }>;
+type Tipo = AcaoDaConta["tipo"];
+
+/** Para onde o foco volta quando o diálogo fecha. */
+export const ID_DO_NOVO = "novo-usuario";
+export const idDasOpcoes = ({ id }: Conta) => `opcoes-${id}`;
+
+const NO_TOQUE = "pointer-coarse:h-10";
+/** Por quanto tempo o botão mostra que copiou. */
+const COPIADA_MS = 2_000;
+/** O formato que a API aceita. */
+const USUARIO = /^[A-Za-z0-9._-]{3,64}$/;
+const FORMATO = "De 3 a 64 caracteres: letras sem acento, números, ponto, hífen e _.";
+
+const TEXTOS: Record<
+  Tipo,
+  { titulo: string; descricao: (nome: string) => string; acao: string; indo: string }
+> = {
+  criar: {
+    titulo: "Novo usuário",
+    descricao: () => "O sistema gera uma senha temporária, que aparece uma vez para você repassar.",
+    acao: "Criar usuário",
+    indo: "Criando…",
+  },
+  redefinir: {
+    titulo: "Redefinir a senha?",
+    descricao: (nome) =>
+      `“${nome}” sai de onde estiver conectado e entra de novo com a senha temporária que vai aparecer aqui.`,
+    acao: "Redefinir senha",
+    indo: "Redefinindo…",
+  },
+  desativar: {
+    titulo: "Desativar a conta?",
+    descricao: (nome) =>
+      `“${nome}” sai de onde estiver conectado e não entra mais. As conversas ficam guardadas, e dá para reativar a conta depois.`,
+    acao: "Desativar conta",
+    indo: "Desativando…",
+  },
+  reativar: {
+    titulo: "Reativar a conta?",
+    descricao: (nome) => `“${nome}” volta a entrar com a mesma senha e encontra as conversas que tinha.`,
+    acao: "Reativar conta",
+    indo: "Reativando…",
+  },
+};
+
+/** O que a tela diz quando o pedido falha, e se é do campo do usuário. */
+function lerFalha(erro: Error, tipo: Tipo): { doUsuario: boolean; porque: string } {
+  const codigo = erro instanceof ErroApi && erro.status < 500 ? erro.codigo : null;
+  if (codigo === "usuario_existente")
+    return { doUsuario: true, porque: "Já existe uma conta com este usuário." };
+  if (codigo === "validation_error" && tipo === "criar")
+    return { doUsuario: true, porque: "Este usuário não pode ser usado. Escolha outro, com letras." };
+  if (codigo === "ultimo_admin")
+    return { doUsuario: false, porque: "Esta é a única conta que administra, e não pode ser desativada." };
+  if (codigo !== null)
+    return { doUsuario: false, porque: "Não foi possível concluir agora. Tente de novo em instantes." };
+  return {
+    doUsuario: false,
+    porque:
+      tipo === "criar"
+        ? "Não foi possível confirmar. Se a pessoa aparecer na lista, redefina a senha dela."
+        : "Não foi possível confirmar. Tente de novo.",
+  };
+}
+
+/** De quem é a senha que apareceu. */
+interface Temporaria extends SenhaTemporaria {
+  nome: string;
+  usuario: string;
+}
+
+/**
+ * Criar uma conta, ou mudar a que já existe. Só fecha com a resposta da API ou por "Voltar". A senha temporária
+ * aparece aqui e em nenhum outro lugar: com ela na tela, só "Concluir" fecha.
+ */
+export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
+  const anunciar = useAnunciar();
+  const mudar = useMudarContas();
+  const [aberto, setAberto] = useState(true);
+  const [temporaria, setTemporaria] = useState<Temporaria | null>(null);
+  const [nova, setNova] = useState({ nome: "", usuario: "" });
+  /** O usuário que não passou na conferência, ou que a API recusou. */
+  const [recusado, setRecusado] = useState<string | null>(null);
+  const idDaFalha = useId();
+  const formulario = useRef<HTMLFormElement>(null);
+  const criando = acao.tipo === "criar";
+  const { titulo, descricao, acao: rotulo, indo } = TEXTOS[acao.tipo];
+  const esperando = mudar.isPending || !aberto;
+
+  const falha = mudar.error && !sessaoExpirou(mudar.error) ? lerFalha(mudar.error, acao.tipo) : null;
+  const erroDoUsuario =
+    recusado === null || recusado !== nova.usuario
+      ? null
+      : !USUARIO.test(recusado.trim())
+        ? FORMATO
+        : falha?.doUsuario
+          ? falha.porque
+          : null;
+
+  const focarNoUsuario = () => {
+    const campo = formulario.current?.elements.namedItem("usuario");
+    if (campo instanceof HTMLElement) campo.focus();
+  };
+  // Depois de o motivo aparecer no campo: é com ele que o leitor de tela o lê quando o foco chega.
+  const aoFalhar = useEffectEvent(() => {
+    if (falha?.doUsuario) focarNoUsuario();
+  });
+  useEffect(() => {
+    if (mudar.error) aoFalhar();
+  }, [mudar.error]);
+
+  function aoEnviar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (esperando) return;
+    const pessoa = criando ? { nome: nova.nome.trim(), usuario: nova.usuario.trim() } : acao.conta;
+    if (criando) {
+      setRecusado(nova.usuario);
+      if (!USUARIO.test(pessoa.usuario)) return focarNoUsuario();
+    }
+    const pedido: PedidoDeConta = criando ? { tipo: "criar", nova: pessoa } : acao;
+    mudar.pedir(pedido, ({ senha_temporaria, expira_em }) => {
+      if (senha_temporaria !== undefined && expira_em !== undefined)
+        return setTemporaria({ senha_temporaria, expira_em, nome: pessoa.nome, usuario: pessoa.usuario });
+      setAberto(false);
+      anunciar(acao.tipo === "desativar" ? "Conta desativada." : "Conta reativada.");
+    });
+  }
+
+  return (
+    <AlertDialog.Root open={aberto} onOpenChange={() => !mudar.isPending && !temporaria && setAberto(false)}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in">
+          <AlertDialog.Content
+            onOpenAutoFocus={(evento) => {
+              if (!criando) return;
+              evento.preventDefault();
+              if (evento.currentTarget instanceof HTMLElement)
+                evento.currentTarget.querySelector("input")?.focus();
+            }}
+            onCloseAutoFocus={(evento) => {
+              evento.preventDefault();
+              document.getElementById(criando ? ID_DO_NOVO : idDasOpcoes(acao.conta))?.focus();
+            }}
+            className="flex w-full max-w-dialogo flex-col gap-4 rounded-lg bg-overlay p-5 shadow-overlay outline-none data-[state=closed]:animate-fade-out data-[state=open]:animate-pop-in"
+          >
+            <div className="flex flex-col gap-1.5">
+              <AlertDialog.Title className="text-lg font-semibold text-fg-strong">
+                {temporaria ? (criando ? "Conta criada" : "Senha redefinida") : titulo}
+              </AlertDialog.Title>
+              <AlertDialog.Description className="text-sm wrap-anywhere text-fg-muted">
+                {temporaria
+                  ? `Passe esta senha a ${temporaria.nome}, que entra com o usuário ${temporaria.usuario} e cria a própria. A senha só aparece agora e vale até ${DATA.format(new Date(temporaria.expira_em))}.`
+                  : descricao(criando ? "" : acao.conta.nome)}
+              </AlertDialog.Description>
+            </div>
+            {temporaria ? (
+              <Repassar senha={temporaria.senha_temporaria} aoConcluir={() => setAberto(false)} />
+            ) : (
+              <form
+                ref={formulario}
+                aria-label={titulo}
+                method="post"
+                onSubmit={aoEnviar}
+                className="flex flex-col gap-3"
+              >
+                {criando ? (
+                  <>
+                    <Campo
+                      rotulo="Nome"
+                      name="nome"
+                      autoComplete="off"
+                      required
+                      // Só espaços não é um nome: a API também recusa.
+                      pattern=".*\S.*"
+                      title="Escreva o nome da pessoa."
+                      maxLength={120}
+                      value={nova.nome}
+                      onChange={({ target }) => setNova({ ...nova, nome: target.value })}
+                    />
+                    <Campo
+                      rotulo="Usuário"
+                      name="usuario"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      ajuda={FORMATO}
+                      erro={erroDoUsuario}
+                      linhasDaAjuda={2}
+                      value={nova.usuario}
+                      onChange={({ target }) => setNova({ ...nova, usuario: target.value })}
+                    />
+                  </>
+                ) : null}
+                <p id={idDaFalha} role="alert" className="text-sm text-danger empty:sr-only">
+                  {falha && !falha.doUsuario ? falha.porque : null}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <AlertDialog.Cancel asChild>
+                    <Botao className={NO_TOQUE} aria-disabled={esperando}>
+                      Voltar
+                    </Botao>
+                  </AlertDialog.Cancel>
+                  <Botao
+                    type="submit"
+                    variante={acao.tipo === "desativar" ? "perigo" : "primario"}
+                    className={NO_TOQUE}
+                    aria-disabled={esperando}
+                    aria-busy={mudar.isPending}
+                  >
+                    {mudar.isPending ? indo : rotulo}
+                  </Botao>
+                </div>
+              </form>
+            )}
+          </AlertDialog.Content>
+        </AlertDialog.Overlay>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
+function Repassar({ senha, aoConcluir }: { senha: string; aoConcluir: () => void }) {
+  const anunciar = useAnunciar();
+  const campo = useRef<HTMLInputElement>(null);
+  const [copia, setCopia] = useState<"recente" | "negada" | null>(null);
+
+  useEffect(() => {
+    if (copia !== "recente") return;
+    const espera = setTimeout(() => setCopia(null), COPIADA_MS);
+    return () => clearTimeout(espera);
+  }, [copia]);
+
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(senha);
+      setCopia("recente");
+      anunciar("Senha copiada.");
+    } catch {
+      campo.current?.focus();
+      campo.current?.select();
+      setCopia("negada");
+    }
+  }
+
+  return (
+    <>
+      <Campo
+        ref={campo}
+        rotulo="Senha temporária"
+        readOnly
+        autoFocus
+        value={senha}
+        className="font-mono"
+        onFocus={({ currentTarget }) => currentTarget.select()}
+      />
+      <p role="alert" className="text-sm text-danger empty:sr-only">
+        {copia === "negada"
+          ? "Não foi possível copiar. A senha está selecionada: use o atalho de copiar do teclado."
+          : null}
+      </p>
+      <div className="flex justify-end gap-2">
+        <Botao className={NO_TOQUE} onClick={aoConcluir}>
+          Concluir
+        </Botao>
+        <Botao variante="primario" className={NO_TOQUE} onClick={() => void copiar()}>
+          {copia === "recente" ? <IconeFeito /> : <IconeCopiar />}
+          {copia === "recente" ? "Copiada" : "Copiar senha"}
+        </Botao>
+      </div>
+    </>
+  );
+}
