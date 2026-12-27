@@ -183,17 +183,20 @@ async def registrar(
 
 async def _travar_e_conferir(conn: AsyncConnection, ator: Ator) -> None:
     """Sob a trava, quem pede ainda é admin ativo na versão que a sessão conferiu (rodada 1 do Lince
-    no #319): a mudança concorrente que o derrubou vence, e nada dele é gravado."""
+    no #319): a mudança concorrente que o derrubou vence, e nada dele é gravado. A linha dele fica
+    travada até o commit: a troca da própria senha, que não usa a trava dos admins, espera."""
     await conn.execute(_TRAVA_DOS_ADMINS)
-    vale = select(
-        exists().where(
+    vale = (
+        select(usuarios.c.id)
+        .where(
             usuarios.c.id == ator.conta_id,
             usuarios.c.papel == "admin",
             usuarios.c.ativa,
             usuarios.c.versao_sessao == ator.versao,
         )
+        .with_for_update()
     )
-    if not await conn.scalar(vale):
+    if await conn.scalar(vale) is None:
         raise AtorSemAcessoError
 
 

@@ -16,7 +16,13 @@ from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
-from irpf_ai.db.contas import Ator, AtorSemAcessoError, PostgresContas, UltimoAdminError
+from irpf_ai.db.contas import (
+    Ator,
+    AtorSemAcessoError,
+    PostgresContas,
+    UltimoAdminError,
+    _travar_e_conferir,
+)
 from irpf_ai.db.engine import create_db_engine
 from tests.integration.conftest import Pessoa, postgres_sql
 
@@ -220,3 +226,44 @@ def test_admin_que_perde_o_acesso_no_meio_nao_grava_nada(
     assert "senha_temporaria" not in resposta.text
     assert retrato() == antes
     assert _codigo(admin.get("/v1/sessao")) == (401, "sessao_necessaria")
+
+
+def test_a_gestao_e_a_troca_da_propria_senha_ficam_em_ordem(config: Settings) -> None:
+    """Rodada 2 do Lince no #319: a linha de quem pede fica travada até o commit. Com a gestão
+    aberta, a troca espera; com a troca aberta, a gestão espera e, depois dela, é recusada."""
+
+    async def cenario() -> None:
+        engine = create_db_engine(config)
+        contas = PostgresContas(engine)
+        try:
+            await contas.garantir_admin(login=ADMIN, nome="Escritório", senha_hash="x")
+            conta = await contas.por_login(ADMIN)
+            assert conta is not None
+            ator = Ator(conta.id, conta.versao_sessao)
+
+            async with engine.begin() as gestao:
+                await _travar_e_conferir(gestao, ator)
+                troca = asyncio.create_task(contas.trocar_senha(conta, novo_hash="y"))
+                assert not (await asyncio.wait({troca}, timeout=0.5))[0]
+            nova = await troca
+            assert nova is not None
+
+            async with engine.begin() as outra:  # uma troca ainda sem commit
+                await outra.execute(
+                    text("UPDATE usuarios SET versao_sessao = versao_sessao + 1 WHERE id = :id"),
+                    {"id": conta.id},
+                )
+                criar = asyncio.create_task(
+                    contas.criar(
+                        ator=Ator(conta.id, nova.versao_sessao), usuario="consultor.um",
+                        nome="Um", papel="usuario", senha_hash="z",
+                    )
+                )  # fmt: skip
+                assert not (await asyncio.wait({criar}, timeout=0.5))[0]
+            with pytest.raises(AtorSemAcessoError):
+                await criar
+            assert [c.usuario for c in await contas.listar()] == [ADMIN]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(cenario())
