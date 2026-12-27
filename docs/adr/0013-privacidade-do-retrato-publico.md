@@ -140,16 +140,44 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
 - **A pista atravessa a partícula com o estado dela** (rodadas 1 e 2 do PR #297): depois de uma ou duas partículas seguidas ("de", "e da"), a palavra segue a mesma regra. Com maiúscula, é eco inteiro ("titular Yumi de Toda", "titular Kenji da Costa Dois", "titular Yumi e da Toda"); em minúsculas, eco de nome próprio ("titular kenji de dois").
   - **A guarda depois da partícula:** em minúsculas, o nome não atravessa para termo do domínio ("titular fulana do dossiê"). Com maiúscula, não atravessa para sigla, código ou termo exato de uma palavra ("titular kenji dos DARFs"). O sobrenome comum é sempre atravessado ("titular yumi das fontes toda").
   - **A partícula logo depois da pista** ("a esposa do Kenji", "o filho da yumi"): o nome começa depois dela só com palavra que pode ser nome (nem pista nem funcional: "A mãe do Titular" não é nome), com maiúscula, desconhecida ou sobrenome comum. "o titular do imóvel" não é nome.
-  - **Aspas e parênteses:** as aspas entre as partes do nome não cortam o nome ('titular Yumi de "Toda"'). O parêntese logo depois da pista abre o nome com a mesma regra da partícula ("dependente (Yumi de Toda)"; "dependente (maior de 21 anos)" não é nome). O parêntese depois do nome abre um aparte e corta ("titular Yumi (dossiê SINT-CT-002)").
+  - **Aspas e parênteses:** as aspas entre as partes do nome não cortam o nome ('titular Yumi de "Toda"'). Vale para toda aspa de citação: as retas, as curvas, as angulares (também as simples, ‹ ›), a baixa (‚) e as de largura cheia. O parêntese logo depois da pista abre o nome com a mesma regra da partícula ("dependente (Yumi de Toda)"; "dependente (maior de 21 anos)" não é nome). O parêntese depois do nome abre um aparte e corta ("titular Yumi (dossiê SINT-CT-002)").
   - **Traços colados:** a meia-risca, o travessão e a crase colados, sem espaço, unem as partes antes de palavra com maiúscula ("Kenji–Toda"; "Kenji—imóvel" não). Na resposta, valem como vizinhança do nome, sem juntar a frase ("Janeiro–Dezembro" fica). Com espaço, são separador de frase.
+  - **A inicial com ponto não corta o nome** ("titular Maria J. Sá"). Na resposta, a palavra depois da inicial é parte do nome quando não é funcional ("Kenji Y. Nakamura"; "item C. Faltam 2" fica).
   - **A linha nova abre frase:** o nome da pergunta para nela ("Titular: Kenji Silva", quebra, "Quais documentos faltam?"). A funcional no começo de linha da resposta não está colada ao nome ("Não há pendências").
   - **O nome tem até 6 partes**, sem contar as partículas.
-- **Sem pista**, a funcional com maiúscula no meio da frase, colada a um nome da pergunta, também depois de partícula, é eco de nome próprio: "de Kenji Toda" faz "Toda entregou" sair. A classe fechada e a pista ficam de fora ("Kenji (Titular)" deixa o "Titular" das tabelas).
+- **Sem pista**, a funcional com maiúscula no meio da frase, colada a um nome da pergunta dos dois lados, também do outro lado de partícula, é eco de nome próprio: "de Kenji Toda" faz "Toda entregou" sair, e "de Oi Kenji" e "de Oi da Silva", "Oi entregou". A regra segue pela que entrou, também a partir do eco de nome próprio da pista ("de Kenji Toda Oi", "titular kenji dois Toda"). Ficam de fora:
+  - a classe fechada, a pista e o começo de frase ("Kenji (Titular)" deixa o "Titular" das tabelas; "Oi Kenji, quais informes faltam?" deixa a saudação);
+  - a sigla: a da lista e a toda em maiúsculas ao lado de nome que não é ("o CPF do Kenji", "a ME do Kenji");
+  - do lado esquerdo do nome, a palavra que abre a corrida. A saudação depois de emoji, marcador de lista ou reticências fica ("👋 Oi Kenji", "- Oi Kenji", "Bom dia… Oi Kenji").
+- **O nome colado pela formatação:** as partes vizinhas do nome da pergunta, juntas, também são eco ("**Kenji**Sá" mostra "KenjiSá").
+- **A pista no fim da linha não abre nome na linha seguinte**: "Informe do titular", quebra, "No ano de 2025" não faz de "No" e "ano" um nome. A linha nova abre frase.
 - **Em minúsculas, depois de pista:** com o nome também em minúsculas, o nome atravessa UMA palavra funcional ou pista contígua ("titular kenji dois") e para nela. Depois de um nome com maiúscula, a palavra em minúsculas não é dele: em "titular Custódia Fontes faltam", o "Faltam" das respostas fica. Essa palavra vira **eco de nome próprio**: sai `[nome]` sempre que estiver com maiúscula, em qualquer posição, também no começo da frase (falso positivo raro, aceito). Em minúsculas, fica: "Dois entregou" sai "[nome] entregou", e "dois informes" fica. Na composta, basta uma parte com a inicial maiúscula para a composta inteira sair ("Dois-confirmado", "Silva-Dois", também com o hífen U+2011); "dois-confirmado" fica. A posição que virou eco de nome próprio não volta como eco inteiro pela regra da palavra desconhecida ("titular kenji filho": "Filho" sai e "o filho" fica). O eco de nome próprio de 3 letras ou mais também sai do título e do resumo da pergunta, em qualquer caixa (também no retrato antigo relido): ali a palavra veio da própria pergunta, onde era parte do nome.
-- **A parte de 2 letras do nome**, inteira ou dentro de composta ("Kenji Sá", "Kenji-Oi"), sai ao lado do nome (#207) e, com maiúscula, também sozinha: é eco de nome próprio ("Sozinhos, entram na mesma regra", decisão do Maestro na #272). A sigla toda em maiúsculas ("SP", "PF") fica só na regra da parte curta.
+- **A parte de 2 letras do nome**, inteira ou dentro de composta ("Kenji Sá", "Kenji-Oi"), sai ao lado do nome (#207) e, com maiúscula, também sozinha: é eco de nome próprio ("Sozinhos, entram na mesma regra", decisão do Maestro na #272).
+  - Vale em qualquer caixa da pergunta ("titular KENJI OI", "KENJI SÁ") e também para a funcional de 2 letras da classe fechada que entrou no nome com maiúscula na grafia original ("titular Kenji No" faz "No entregou" e "KENJI NO entregou" saírem). Em minúsculas, ela nem entra no nome ("titular kenji no dossiê 3" deixa "No dossiê 4, nada."). A partícula nunca é eco (rodada 2 do Lince no PR #297).
+  - Custo aceito: na conversa com "titular Kenji No", também "No dossiê 4" sai "[nome] dossiê 4". A funcional com maiúscula colada ao nome é parte dele.
+  - **Sigla solta:** a palavra de 2 letras toda em maiúsculas, sem pista e sem outra parte de nome ao lado que não seja também sigla ("imóveis em SP", "em SP e RJ", "da PF do titular"), sai só ao lado de nome, pela regra da parte curta. Sozinha, fica ("São Paulo/SP", "RJ tem 1"). Como no dev, as duas siglas lado a lado saem uma pela outra ("Em [nome] e [nome]").
+    - "Ao lado" é a contiguidade do nome: as aspas e o traço colado ligam ('KENJI "SÁ"', "KENJI–SÁ"), também do outro lado de até duas partículas ("Yumi e da SÁ"). A linha nova corta ("em SP", quebra, "Kenji Toda").
+    - O eco de nome próprio também liga ("KENJI TODA SÁ").
+    - Só a parte de nome de verdade tira a sigla de solta: a da pista, o sobrenome comum, a palavra desconhecida e a de 2 letras que não é toda em maiúsculas. A palavra do vocabulário que entrou no nome só pela caixa não tira: "QUAIS IMÓVEIS EM SP FALTAM?" deixa "SP" solta.
+  - A parte curta também sai do apóstrofo ("Yumi D'Sa", "Kenji O'Sá"). A de 2 letras que é eco de nome próprio também é parte curta: com "titular kenji oi", "Kenji oi" sai.
+  - Na resposta, a parte curta da classe fechada só sai com maiúscula. Em minúsculas, é a preposição: com "titular Kenji No", "O dependente no exterior" fica.
 - **Grafias:**
-  - a pergunta com invisível de formatação é lida de dois jeitos, sem ele e com ele como espaço, e os ecos se somam. Assim "Ken" + hífen suave + "ji" é "Kenji", e "yumi" + ZWSP + "nakamura" são duas palavras;
-  - o algarismo colado no fim do nome, na resposta, não esconde o eco ("Kenji¹", "Dois²").
+  - **algarismo de nota** é o número que não é o algarismo comum (categoria No): sobrescrito, subscrito, circulado, entre parênteses, também de 10 em diante ("²", "₂", "❷", "⑵", "⑩", "❿");
+  - a pergunta com invisível de formatação ou algarismo de nota é lida com cada classe saindo ou virando espaço, nas quatro combinações. Os ecos das leituras se somam. Assim:
+    - "Ken" + hífen suave + "ji" é "Kenji";
+    - "yumi" + ZWSP + "nakamura" são duas palavras;
+    - "titular Kenji² Toda" é "Kenji Toda";
+    - "Ken" + hífen suave + "ji²Toda" também;
+  - **o algarismo de nota é transparente na resposta:** não emenda nem separa o nome (decisão do Maestro na #272).
+    - Sozinho, não é palavra: o [nome] gravado com nota ao lado continua ao lado ("[nome]² Toda" sai "[nome]² [nome]"). Entre a palavra e o [nome] gravado cabem branco e nota, depois no máximo um delimitador colado ao [nome] ("[nome]²-Toda", "Toda-²[nome]"). Com branco dos dois lados, o traço é separador ("[nome] - Toda" fica).
+    - Na pista abreviada, antes e depois do ponto e dos dois-pontos, também ("A Sra¹. [nome]", "A Sra.¹ [nome]", "O titular:¹ [nome]").
+    - O eco, o eco de nome próprio e a parte curta comparam a palavra e cada parte da composta de dois jeitos: sem a nota e com ela separando. Cada parte também é comparada sem o algarismo colado no fim, comum ou de nota. Assim saem inteiros, também com U+2011:
+      - "Kenji¹", "Kenji❷", "Ken²ji" e "Kenji2";
+      - "Silva-Kenji²", "Silva-Kenji2", "Silva-Dois²" e "Silva-Do²is";
+      - "Silva-Sá²", "Silva-S²á" e "Sá-2".
+    - Na composta, a caixa é a da inicial de cada parte na grafia original ("dois-confirmado" fica).
+    - Na regra de forma, na pista, na partícula e na expressão exata, a palavra vale sem a nota. Assim saem "[nome] To²da", "[nome] ²Toda", "O titular¹ [nome]" e "[nome] de² [nome]", e "Receita Federal²" continua termo.
+    - O algarismo comum no meio da palavra fica, porque "B3SA3", "W-8BEN", "SINT-CT-001", "CT006" e "V03" são código, não nome com nota.
 - **No retrato antigo relido**, a funcional ou a pista com maiúscula depois de partícula, ao lado de um [nome] gravado, é parte dele ("[nome] de Toda"). O termo comum ali fica ("Posição de [nome]"), porque a máscara corre até estabilizar e o termo exato já perdeu a outra palavra.
 - **A classe fechada em minúsculas** (que é funcional em todo caminho, também "pro", que não estava em `funcionais`: a, o, as, os, um, uma, uns, umas, de, do, da, dos, das, em, no, na, nos, nas, num, numa, ao, aos, à, às, pelo, pela, pelos, pelas, por, com, sem, sob, para, pra, pro, e, ou, que, se) nunca vira eco de nome próprio:
   - as partículas o nome atravessa até a palavra seguinte, que fica em posição de nome, e o eco vence o vocabulário ("titular maria da paz" faz "Maria da Paz" sair "[nome] da [nome]");
@@ -161,6 +189,14 @@ Decisões do Maestro na #272. O item 2 (parte de um nome em claro) vence o item 
   - a pista que não está nas listas conhecidas ("esposa", "filho") continua eco quando aparece na pergunta, como antes;
   - a funcional com maiúscula no começo de linha, depois de um [nome] gravado e sem eco na conversa ("[nome]", quebra, "Toda"), fica: o começo de linha é começo de frase. O sobrenome que não é funcional sai ("[nome]", quebra, "Nakamura"). Limite aceito pelo Maestro na #272;
   - os traços raros (U+2012, U+2212, U+2015, U+2E3A) não unem as partes do nome;
+  - o algarismo comum colado à palavra da pergunta ("titular Kenji2") deixa a palavra fora da regra da pista, como antes. Ela continua eco pela regra da palavra desconhecida ("Silva-Kenji2" sai). Na pergunta, só a nota é transparente;
+  - as leituras da pergunta são por classe, e não por caractere: dois invisíveis de papéis diferentes na mesma pergunta (o hífen suave que junta e o ZWSP que separa) não se combinam um a um;
+  - a funcional no começo da linha depois de pista ("Dependente:", quebra, "Toda Silva") fica fora do nome. O sobrenome que não é funcional sai pelas outras regras;
+  - a funcional no começo de frase colada antes de um [nome] gravado e sem eco ("Toda-[nome]" no começo do texto) fica, como no limite da funcional no começo de linha;
+  - o seletor de variação (U+FE0F) no meio da palavra corta a palavra: não é invisível de formatação nem nota;
+  - a nota de rodapé do markdown ("Ken[^1]ji") é texto com o algarismo comum, não nota;
+  - o nome colado pela formatação a uma palavra que não veio da pergunta ("**Kenji**Silva") fica, porque o bloco é refeito pelo texto visível;
+  - o sobrenome de 2 letras em minúsculas, sozinho e sem pista ("quais informes da sá?"), não forma nome: segue a regra da parte curta;
   - o sobrenome comum dentro de expressão exata de 2 ou mais palavras do domínio ("Porto Alegre", "São Paulo") segue o termo (#245);
   - no markdown, a quebra de linha simples é espaço no texto que a página mostra, e a regra da resposta vale ali: a palavra com maiúscula colada ao nome sai.
 

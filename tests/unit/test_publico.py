@@ -1613,3 +1613,261 @@ def test_retrato_antigo_tira_o_eco_de_nome_proprio_do_titulo_e_do_resumo() -> No
     lido = retrato_vigente(gravado, ["quais informes do titular kenji lista faltam?"])
 
     assert "lista" not in (lido["titulo"] + lido["mensagens"][0]["conteudo"]).casefold()
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a parte curta reconhecida no nome, também da classe fechada com maiúscula, sozinha e
+        # junto, em qualquer caixa da pergunta (rodada 2 do Lince no PR #297)
+        ("Quais informes do titular Kenji No faltam?",
+         "No entregou o recibo. KENJI NO entregou o recibo.",
+         "[nome] entregou o recibo. [nome] entregou o recibo."),
+        ("Quais informes do titular KENJI NO faltam?",
+         "No entregou o recibo. KENJI NO entregou o recibo.",
+         "[nome] entregou o recibo. [nome] entregou o recibo."),
+        ("Quais informes do titular KENJI OI faltam?",
+         "Oi entregou o recibo. KENJI OI entregou o recibo.",
+         "[nome] entregou o recibo. [nome] entregou o recibo."),
+        ("Quais informes do titular KENJI OK faltam?",
+         "Ok entregou o recibo. KENJI OK entregou o recibo.",
+         "[nome] entregou o recibo. [nome] entregou o recibo."),
+        ("Quais informes do titular KENJI SÁ faltam?",
+         "Sá entregou o recibo. KENJI SÁ entregou o recibo.",
+         "[nome] entregou o recibo. [nome] entregou o recibo."),
+        ("Quais informes do titular OI faltam?", "Oi entregou o recibo.", "[nome] entregou o recibo."),
+        # o algarismo de nota é transparente: em cada parte da composta, com o U+2011, na parte
+        # curta, no meio da palavra e na pergunta
+        ("quais informes do titular kenji dois faltam?",
+         "Silva-Dois². Dois². Silva-Dois. Silva\u2011Dois² entregou.",
+         "[nome]. [nome]. [nome]. [nome] entregou."),
+        ("Quais informes do titular Kenji faltam?",
+         "Silva-Kenji² entregou o recibo. Silva\u2011Kenji² também. Ken²ji e Kenji2 também.",
+         "[nome] entregou o recibo. [nome] também. [nome] e [nome] também."),
+        ("Quais informes do titular Kenji Sá faltam?", "Silva-Sá² entregou. Sá² também.",
+         "[nome] entregou. [nome] também."),
+        ("Quais informes do titular Kenji faltam?", "Kenji Toda² entregou.", "[nome] entregou."),
+        ("Quais informes do titular Kenji² Toda faltam?", "Toda entregou o recibo. Kenji tem 2.",
+         "[nome] entregou o recibo. [nome] tem 2."),
+    ],
+)  # fmt: skip
+def test_rodada_3_vazamentos(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a preposição em minúsculas não entra no nome
+        ("quais informes do titular kenji no dossiê 3 faltam?", "No dossiê 4, nada.",
+         "No dossiê 4, nada."),
+        # a composta em minúsculas fica; o eco de nome próprio sai com maiúscula
+        ("quais informes do titular kenji dois faltam?", "O dois-confirmado ficou. Dois informes.",
+         "O dois-confirmado ficou. [nome] informes."),
+        # a sigla solta sai só ao lado de nome, como no dev: sozinha, fica
+        ("Quais imóveis em SP estão sem escritura?",
+         "O item “Apartamento em São Paulo/SP” está sem documento.",
+         "O item “Apartamento em São Paulo/SP” está sem documento."),
+        ("Quais imóveis em SP e RJ estão sem escritura?", "Em SP, nada. RJ tem 1.",
+         "Em SP, nada. RJ tem 1."),
+        ("Quais informes da PF do titular Kenji?", "A PF do titular tem 2 informes. Kenji entregou.",
+         "A PF do titular tem 2 informes. [nome] entregou."),
+        # o código não é nome com nota: só o sobrescrito e o subscrito são nota na regra de forma
+        ("Quais informes do titular Kenji faltam?",
+         "No dossiê SINT-CT-001, Kenji² tem 2. O CT006 e o V03 ficam.",
+         "No dossiê SINT-CT-001, [nome] tem 2. O CT006 e o V03 ficam."),
+        # a partícula nunca é eco
+        ("Quais informes da titular Yumi da Costa faltam?",
+         "A titular Yumi da Costa tem 2. Da Costa veio.",
+         "A titular [nome] da [nome] tem 2. Da [nome] veio."),
+    ],
+)  # fmt: skip
+def test_rodada_3_controles(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "titulo", "resumo", "fica"),
+    [
+        ("Quais informes do titular Kenji No faltam?", "Informes No faltam",
+         "Pergunta sobre informes, No, faltam", "No"),
+        ("Quais informes do titular Kenji faltam?", "Informes Silva-Kenji² faltam",
+         "Pergunta sobre informes, Silva-Kenji², faltam", "Silva-Kenji²"),
+    ],
+)  # fmt: skip
+def test_rodada_3_no_titulo_e_no_resumo_antigos(
+    pergunta: str, titulo: str, resumo: str, fica: str
+) -> None:
+    gravado = {"titulo": titulo, "mensagens": [{"papel": "user", "conteudo": resumo,
+               "resumida": True, "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+
+    lido = retrato_vigente(gravado, [pergunta])
+
+    assert fica not in lido["titulo"]
+    assert fica not in lido["mensagens"][0]["conteudo"]
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a sigla solta só sem parte de nome contígua: aspas e traço colado ligam, e o eco de
+        # nome próprio também é parte do nome (revisão adversarial da rodada 3 do PR #297)
+        ('Quais informes de KENJI "SÁ" faltam?', "Sá entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes de KENJI\u2013SÁ faltam?", "Sá entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes de KENJI TODA SÁ faltam?", "Sá entregou o recibo.", "[nome] entregou o recibo."),
+        # sem pista, a funcional com maiúscula colada ao nome dos dois lados, e em cadeia
+        ("Quais informes de Oi Kenji faltam?", "Oi entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes de Oi da Silva faltam?", "Oi entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes de Kenji Toda Oi faltam?", "Oi entregou o recibo.", "[nome] entregou o recibo."),
+        # a parte curta do eco de nome próprio sai ao lado do nome; o apóstrofo também separa
+        ("quais informes do titular kenji oi faltam?", "Kenji oi entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes da titular Yumi D'Sa faltam?", "Sa entregou o recibo.", "[nome] entregou o recibo."),
+        # a nota: circulada, comum no fim da parte, no meio da parte, com Cf na pergunta, na
+        # vizinha, na pista e na partícula
+        ("Quais informes do titular Kenji\u2777 faltam?", "Kenji\u2777 entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji2 faltam?", "Silva-Kenji2 entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("quais informes do titular kenji dois faltam?", "Silva-Do²is entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji Sá faltam?", "Silva-S²á e Sá-2 entregaram.",
+         "[nome] e [nome] entregaram."),
+        ("Quais informes do titular Ken\u00adji²Toda faltam?", "Kenji entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji To²da e Kenji ²Toda entregaram.",
+         "[nome] e [nome] entregaram."),
+        ("Quais informes faltam?", "O titular¹ Kenji entregou o recibo.", "O titular¹ [nome] entregou o recibo."),
+        # a pista seguida de dois-pontos ou de abreviação abre o nome; só a linha nova corta
+        ("Titular: Kenji Toda. Quais informes faltam?", "Toda entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes da sra. Yumi Toda faltam?", "Toda entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji de² Toda entregou.", "[nome] de² [nome] entregou."),
+    ],
+)  # fmt: skip
+def test_rodada_3b_vazamentos(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        # a expressão exata com nota, o código com as letras do nome e o algarismo comum no meio
+        ("Quais informes faltam?", "Conforme a Receita Federal², o prazo terminou."),
+        ("Quais informes do titular Kenji Sá faltam?", "Vendeu B3SA3 em maio."),
+        ("Quais informes do titular Ben Toda faltam?", "O W-8BEN e o W8BEN ficam."),
+        # a linha nova corta a sigla e o nome, e a pista no fim da linha não abre nome
+        ("Quais imóveis faltam em SP\nKenji Toda", "Em SP, faltam 2."),
+        ("Informe do titular\nNo ano de 2025, quais faltam?", "No dossiê, 2 informes."),
+        # a curta da classe fechada em minúsculas é a preposição
+        ("Quais informes do titular Kenji No faltam?", "O dependente no exterior tem 1 conta."),
+    ],
+)  # fmt: skip
+def test_rodada_3b_controles_como_no_dev(pergunta: str, resposta: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {resposta}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "gravada", "esperada"),
+    [
+        ("quais informes do titular kenji sá faltam?", "[nome]² sá entregou.", "[nome]² [nome] entregou."),
+        ("Quais informes do titular Kenji faltam?", "[nome]² Toda entregou.", "[nome]² [nome] entregou."),
+    ],
+)  # fmt: skip
+def test_rodada_3b_nota_ao_lado_do_nome_gravado(pergunta: str, gravada: str, esperada: str) -> None:
+    """A nota entre o [nome] do retrato antigo e a palavra não separa o nome."""
+    assert _citacao_relida(gravada, [pergunta]) == esperada
+
+
+def test_rodada_3b_nota_circulada_no_titulo_e_no_resumo() -> None:
+    pergunta = "quais informes do titular kenji lista\u2777 faltam?"
+    novo = snapshot_publico("C", [_user(pergunta), _assistant("Nada.", [])])
+    gravado = {"titulo": "Informes lista\u2777 faltam", "mensagens": [{"papel": "user",
+               "conteudo": "Pergunta sobre informes, lista\u2777, faltam", "resumida": True,
+               "criada_em": AGORA.isoformat(), "citacoes": []}]}  # fmt: skip
+    antigo = retrato_vigente(gravado, [pergunta])
+
+    for retrato in (novo, antigo):
+        assert "lista" not in (retrato["titulo"] + retrato["mensagens"][0]["conteudo"]).casefold()
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta", "esperado"),
+    [
+        # a inicial com ponto não corta o nome (na pergunta e na resposta)
+        ("Quais informes da titular Maria J. Sá faltam?", "Maria J. Sá entregou o recibo. Sá também.",
+         "[nome]. [nome] entregou o recibo. [nome] também."),
+        ("Quais informes da titular Maria J. Salvo faltam?", "Salvo entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji Y. Nakamura entregou o recibo.",
+         "[nome]. [nome] entregou o recibo."),
+        # a nota na pista abreviada, antes e depois do ponto e dos dois-pontos
+        ("Quais informes faltam?", "A Sra¹. Yumi e a Sra.¹ Yumi entregaram.",
+         "A Sra¹. [nome] e a Sra.¹ [nome] entregaram."),
+        ("Quais informes faltam?", "O titular:¹ Kenji entregou o recibo.",
+         "O titular:¹ [nome] entregou o recibo."),
+        # a nota e o traço colados entre a palavra e a outra parte do nome
+        ("Quais informes do titular Kenji faltam?", "Kenji ²-Toda entregou.", "[nome] entregou."),
+        # a sigla atravessada por duas partículas, as aspas angulares e baixas, os circulados
+        # de 10 em diante e a cadeia que parte do eco de nome próprio
+        ("Quais informes de Yumi e da SÁ faltam?", "Sá entregou o recibo.", "[nome] entregou o recibo."),
+        ("quais informes do titular kenji \u2039salvo\u203a faltam?", "Salvo entregou o recibo.",
+         "[nome] entregou o recibo."),
+        ("Quais informes de KENJI \u201aSÁ\u2018 faltam?", "Sá entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes do titular Kenji faltam?", "Kenji\u277f entregou o recibo. Ken\u24ebji também.",
+         "[nome] entregou o recibo. [nome] também."),
+        ("Quais informes do titular Kenji\u2469 faltam?", "Kenji entregou o recibo.", "[nome] entregou o recibo."),
+        ("Quais informes do titular kenji dois Toda faltam?", "Toda entregou o recibo.",
+         "[nome] entregou o recibo."),
+    ],
+)  # fmt: skip
+def test_rodada_3c_vazamentos(pergunta: str, resposta: str, esperado: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {esperado}
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "resposta"),
+    [
+        # a pergunta em maiúsculas ou com Iniciais Maiúsculas não tira a sigla de solta
+        ("QUAIS IMÓVEIS EM SP FALTAM?", "Em SP, faltam 2."),
+        ("Quais Imóveis Em SP Estão Sem Escritura?", "O item “Apartamento em São Paulo/SP” está sem documento."),
+        ("QUAIS INFORMES DA XP FALTAM?", "A XP já mandou."),
+        # a sigla antes do nome não é eco de nome próprio
+        ("Qual o CPF do Kenji?", "O CPF do titular confere com o informe."),
+        ("Qual o CNPJ da Unimed?", "O CNPJ da fonte pagadora consta no informe."),
+        ("A ME do Kenji enviou?", "A ME tem CNPJ ativo."),
+        # a saudação depois de emoji, marcador de lista, reticências ou negrito fica
+        ("👋 Oi Kenji, quais informes faltam?", "Oi! Faltam 2 informes."),
+        ("- Oi Kenji, quais informes faltam?", "Oi! Faltam 2 informes."),
+        ("Bom dia\u2026 Oi Kenji, quais informes faltam?", "Oi! Faltam 2 informes."),
+        ("• Também Kenji tem informes?", "Também falta o recibo."),
+        # o traço com espaço dos dois lados é separador; a letra do item não é inicial de nome
+        ("Quais informes do titular Kenji faltam?", "[nome] - Toda entregou."),
+        ("Quais informes faltam?", "Veja o item C. Faltam 2."),
+    ],
+)  # fmt: skip
+def test_rodada_3c_controles_como_no_dev(pergunta: str, resposta: str) -> None:
+    assert _todos_os_campos([pergunta], resposta) == {resposta}
+
+
+@pytest.mark.parametrize(
+    ("gravada", "esperada"),
+    [
+        ("[nome]²-Toda entregou.", "[nome] entregou."),
+        ("[nome]²\u2013Toda entregou.", "[nome]²\u2013[nome] entregou."),
+        ("[nome] ² ³ Toda entregou.", "[nome] ² ³ [nome] entregou."),
+        ("O recibo de Toda-²[nome] chegou.", "O recibo de [nome] chegou."),
+    ],
+)  # fmt: skip
+def test_rodada_3c_nota_e_traco_ao_lado_do_nome_gravado(gravada: str, esperada: str) -> None:
+    assert _citacao_relida(gravada, ["Quais informes do titular Kenji faltam?"]) == esperada
+
+
+def test_rodada_3c_nome_colado_pela_formatacao() -> None:
+    """ "**Kenji**Sá" mostra "KenjiSá": as partes vizinhas do nome, juntas, também são eco."""
+    saidas = _todos_os_campos(
+        ["Quais informes do titular Kenji Sá faltam?"], "**Kenji**Sá entregou."
+    )
+
+    assert not [s for s in saidas if "Kenji" in s or "Sá" in s]
