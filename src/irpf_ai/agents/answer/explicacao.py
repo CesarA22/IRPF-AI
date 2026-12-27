@@ -1298,7 +1298,7 @@ def _ha_outro_dono(antes: list[str], ligada: str, *, complemento: bool) -> bool:
     primeiro = True
     while antes:
         puladas = set[str]()
-        while antes and (sem_acento(antes[-1]) in _SE_PULA or antes[-1] in _LIGA_NOMES):
+        while antes and sem_acento(antes[-1]) in _SE_PULA | _LIGA_NOMES:
             puladas.add(antes.pop())
         if primeiro and antes and antes[-1] != "é" and sem_acento(antes[-1]) in _COORDENA:
             return True
