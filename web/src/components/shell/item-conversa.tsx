@@ -5,15 +5,23 @@ import { AnimatePresence, useIsPresent } from "motion/react";
 import * as m from "motion/react-m";
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { IconeExcluir, IconeOpcoes, IconeRenomear } from "@/components/ui/icones";
+import {
+  IconeArquivar,
+  IconeDesarquivar,
+  IconeExcluir,
+  IconeOpcoes,
+  IconeRenomear,
+} from "@/components/ui/icones";
 import { Menu } from "@/components/ui/menu";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { tituloLegivel } from "@/lib/chat/cpf";
-import { useEdicaoDa, useEdicoes } from "@/lib/chat/provedor";
+import { useEdicaoDa, useEdicoes, useOcupada } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
+import { focar } from "@/lib/foco";
 import { transicao } from "@/lib/motion";
 import { mostrarOFoco } from "./linhas";
 import { Renomear } from "./renomear";
+import { useArquivar } from "./saida-da-lista";
 
 interface Props {
   conversa: ConversaResumo;
@@ -25,10 +33,13 @@ interface Props {
 /** Uma conversa na lista: o link, o menu de opções dela e, ao renomear, o campo no lugar dos dois. */
 export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) {
   const naLista = useIsPresent();
+  const arquivar = useArquivar();
   const edicoes = useEdicoes();
   const edicao = useEdicaoDa(conversa.id);
+  const ocupada = useOcupada(conversa.id);
   const linha = useRef<HTMLLIElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
+  const opcoes = useRef<HTMLButtonElement>(null);
   const campo = useRef<HTMLInputElement>(null);
   const focoNaEdicao = useRef(false);
   const provisorio = conversa.titulo_origem === "provisorio";
@@ -58,6 +69,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
       layout="position"
       // Quem está saindo da lista ainda aparece por um instante, e já não responde.
       inert={!naLista}
+      aria-busy={ocupada}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0 }}
@@ -80,7 +92,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
             aria-current={aberta ? "page" : undefined}
             onNavigate={() => aoNavegar(caminho)}
             className={cx(
-              "flex h-8 items-center rounded-sm pl-2 text-sm -outline-offset-2 transition-colors pointer-coarse:h-10 pointer-coarse:pr-10",
+              "flex h-8 items-center rounded-sm pl-2 text-sm -outline-offset-2 transition-[color,background-color,opacity] group-aria-busy/linha:opacity-50 pointer-coarse:h-10 pointer-coarse:pr-10",
               // O título só dá lugar ao botão de opções quando ele aparece.
               aberta
                 ? "bg-active pr-8 text-fg-strong"
@@ -105,6 +117,7 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
           <Menu
             gatilho={
               <button
+                ref={opcoes}
                 type="button"
                 aria-label={`Opções de ${titulo}`}
                 className={cx(
@@ -118,6 +131,15 @@ export function ItemConversa({ conversa, aberta, aoNavegar, aoExcluir }: Props) 
             }
             acoes={[
               { rotulo: "Renomear", icone: <IconeRenomear />, aoEscolher: renomear },
+              {
+                rotulo: conversa.arquivada ? "Desarquivar" : "Arquivar",
+                icone: conversa.arquivada ? <IconeDesarquivar /> : <IconeArquivar />,
+                aoEscolher: ({ peloTeclado }) => {
+                  // A linha espera a resposta no lugar, e a pessoa também.
+                  focar(opcoes.current, peloTeclado);
+                  void arquivar(conversa, conversa.arquivada ? "desarquivar" : "arquivar", peloTeclado);
+                },
+              },
               {
                 rotulo: "Excluir",
                 icone: <IconeExcluir />,

@@ -6,38 +6,25 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } f
 import { Botao } from "@/components/ui/botao";
 import { tituloLegivel } from "@/lib/chat/cpf";
 import type { AvisoDeSaida as DaSaida } from "@/lib/chat/saidas";
-import { useAvisosDeSaida, useSaidas } from "@/lib/chat/provedor";
+import { useAvisosDeSaida, useOcupada, useSaidas } from "@/lib/chat/provedor";
 import { transicao } from "@/lib/motion";
 import { TOQUE_DUPLO_MS } from "@/lib/toque-duplo";
 import { useAnunciar } from "./anuncios";
 import { focarNaLista } from "./linhas";
 import { useMira } from "./mira";
+import { comNome, DESFEITA, textoDaSaida, useArquivar } from "./saida-da-lista";
 
 /** Quanto o aviso fica na tela sem ninguém nele. */
 const NA_TELA_MS = 5_000;
 
-/** Cada um cabe em uma linha, até na gaveta da tela de 320 px: o aviso não muda de altura com a fase. */
-const TEXTO: Record<DaSaida["fase"], string> = {
-  feita: "Conversa excluída.",
-  desfazendo: "Conversa excluída.",
-  naoVoltou: "Não foi possível confirmar a volta.",
-  tarde: "Não dá mais para desfazer.",
-};
 const ACAO: Record<DaSaida["fase"], string> = {
+  naoSaiu: "Tentar de novo",
   feita: "Desfazer",
   desfazendo: "Desfazendo…",
   naoVoltou: "Tentar de novo",
   tarde: "Fechar",
 };
-const RESTAURADA = "Conversa restaurada.";
 const FORA = { opacity: 0, transition: transicao.saida };
-
-/** Leva o foco ao aviso, e não ao desfazer dele: um Enter a mais não desfaz. `false`: não está na tela. */
-export function focarNoAviso(conversaId: string): boolean {
-  const aviso = document.querySelector<HTMLElement>(`[data-aviso="${conversaId}"]`);
-  aviso?.focus();
-  return aviso !== null;
-}
 
 /** Um lugar da pilha. O `vazio` ainda ocupa o espaço do aviso que saiu dele. */
 interface Lugar {
@@ -118,7 +105,8 @@ export function AvisosDeSaida() {
   return (
     <div
       ref={elemento}
-      className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto"
+      // A rolagem que acompanha quem entra é a de `aoEntrar`, e não a do navegador.
+      className="relative max-h-[max(50%,--spacing(20))] shrink-0 [scrollbar-width:thin] overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
       onClickCapture={(evento) => {
         if (foraDaMira(evento)) evento.stopPropagation();
       }}
@@ -164,50 +152,58 @@ interface PropsDoAviso {
 }
 
 function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
-  const { conversaId, ate, fase } = aviso;
+  const { conversaId, titulo, saida, ate, fase } = aviso;
   const saidas = useSaidas();
+  const ocupada = useOcupada(conversaId);
+  const arquivar = useArquivar();
   const anunciar = useAnunciar();
   const idDoTexto = useId();
   const idDoNome = useId();
   const elemento = useRef<HTMLDivElement>(null);
   const naTela = useIsPresent() && !vazio;
-  const nome = tituloLegivel(aviso.titulo);
-  // Com o nome: quem ouve pode já estar em outro aviso.
-  const dizer = (texto: string) => anunciar(`${texto} ${nome}`);
+  const dizer = (texto: string) => anunciar(comNome(texto, titulo));
 
   useEffect(() => {
-    if (parado || !naTela) return;
+    // Com um pedido no ar, ele espera a resposta.
+    if (parado || ocupada || !naTela) return;
     // A que ficou para trás com a gaveta fechada não oferece o que a API já não faz.
     const resta = fase === "tarde" ? NA_TELA_MS : Math.min(NA_TELA_MS, ate - Date.now());
     const espera = setTimeout(() => saidas.fechar(conversaId), resta);
     return () => clearTimeout(espera);
-  }, [ate, conversaId, fase, naTela, parado, saidas]);
+  }, [ate, conversaId, fase, naTela, ocupada, parado, saidas]);
 
-  // A pilha que já rola vai até o que acabou de entrar.
+  // A pilha que já rola vai até o que acabou de entrar. Com a pessoa nela, os outros não saem do lugar.
   const aoEntrar = useEffectEvent(() => {
-    const pilha = elemento.current!.parentElement!.parentElement!;
-    if (naTela && maisNovo) mostrarUm(pilha, [elemento.current!]);
+    if (!naTela || !maisNovo) return;
+    const lugar = elemento.current!.parentElement!;
+    const pilha = lugar.parentElement!;
+    if (!parado) return mostrarUm(pilha, [elemento.current!]);
+    const escondido = (altura: number) => Math.max(altura - pilha.clientHeight, 0);
+    pilha.scrollTop += escondido(pilha.scrollHeight) - escondido(pilha.scrollHeight - lugar.offsetHeight);
   });
   useLayoutEffect(() => aoEntrar(), [naTela]);
 
-  /** Na dúvida, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é de quem o fez. */
+  /**
+   * Na dúvida sobre a excluída, a API pode responder sem a pessoa tentar de novo. A resposta a um pedido é de
+   * quem o fez.
+   */
   const emDuvida = useRef(false);
   const aoMudar = useEffectEvent(() => {
-    const voltou = !saidas.excluidas().has(conversaId);
-    if (emDuvida.current && voltou) dizer(RESTAURADA);
-    if (emDuvida.current && fase === "tarde") dizer(TEXTO.tarde);
-    emDuvida.current = fase === "naoVoltou";
-    // Quem está nele quando ele sai vai para a conversa que voltou ou, sem ela, para a lista.
-    if (!naTela && elemento.current?.contains(document.activeElement))
-      focarNaLista(voltou ? conversaId : null);
+    if (emDuvida.current && !saidas.excluidas().has(conversaId)) dizer(DESFEITA.excluir);
+    if (emDuvida.current && fase === "tarde") dizer(textoDaSaida(saida, fase));
+    emDuvida.current = saida === "excluir" && fase === "naoVoltou";
+    // Quem está nele quando ele sai vai para a conversa, se ela está na lista à vista, ou para a lista.
+    if (!naTela && elemento.current?.contains(document.activeElement)) focarNaLista(conversaId);
   });
   // Antes de o navegador tirar o foco de quem ficou inerte.
   useLayoutEffect(() => aoMudar(), [fase, naTela]);
 
-  async function agir() {
+  async function agir(peloTeclado: boolean) {
     if (fase === "tarde") return saidas.fechar(conversaId);
+    if (fase === "naoSaiu" && saida !== "excluir")
+      return arquivar({ id: conversaId, titulo }, saida, peloTeclado);
     const desfecho = await saidas.desfazer(conversaId);
-    if (desfecho !== "nada") dizer(desfecho === "voltou" ? RESTAURADA : TEXTO[desfecho]);
+    if (desfecho !== "nada") dizer(desfecho === "voltou" ? DESFEITA[saida] : textoDaSaida(saida, desfecho));
   }
 
   return (
@@ -228,26 +224,26 @@ function Aviso({ aviso, vazio, parado, maisNovo }: PropsDoAviso) {
       onKeyDown={(evento) => {
         if (evento.key !== "Escape") return;
         saidas.fechar(conversaId);
-        // Com o desfazer no ar ele não fecha, e a pessoa sai dele.
-        if (fase === "desfazendo") focarNaLista(null);
+        // Com um pedido no ar ele não fecha, e a pessoa sai dele.
+        if (ocupada) focarNaLista(null);
       }}
       className="rounded-md bg-overlay py-1.5 pr-1.5 pl-3 shadow-overlay -outline-offset-2"
     >
       <p id={idDoTexto} className="text-sm text-fg">
-        {TEXTO[fase]}
+        {textoDaSaida(saida, fase)}
       </p>
       {/* Sempre com a altura de duas linhas: o nome quebra em outro ponto quando o botão muda. */}
       <div className="flex min-h-8 items-center justify-between gap-2">
         <p id={idDoNome} className="line-clamp-2 min-w-0 text-xs wrap-anywhere text-fg-muted">
-          {nome}
+          {tituloLegivel(titulo)}
         </p>
         <Botao
           tamanho="sm"
           className="pointer-coarse:h-10"
-          aria-busy={fase === "desfazendo"}
-          onClick={() => void agir()}
+          aria-busy={ocupada}
+          onClick={({ detail }) => void agir(detail === 0)}
         >
-          {ACAO[fase]}
+          {ocupada && fase === "naoSaiu" ? "Tentando…" : ACAO[fase]}
         </Botao>
       </div>
     </m.div>

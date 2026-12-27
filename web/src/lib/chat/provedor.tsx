@@ -127,7 +127,7 @@ export function useNomeSemConfirmacao(): boolean {
   return useSyncExternalStore(edicoes.assinar, edicoes.algumaFalhou, () => false);
 }
 
-/** Excluir, desfazer e fechar o aviso. */
+/** Excluir, arquivar, desfazer e fechar o aviso. */
 export function useSaidas(): Saidas {
   return useDaAba().saidas;
 }
@@ -138,6 +138,16 @@ const NENHUMA_EXCLUIDA: ReadonlySet<string> = new Set();
 export function useExcluidas(): ReadonlySet<string> {
   const saidas = useSaidas();
   return useSyncExternalStore(saidas.assinar, saidas.excluidas, () => NENHUMA_EXCLUIDA);
+}
+
+/** Há um pedido no ar que tira esta conversa da lista ou a devolve. */
+export function useOcupada(conversaId: string): boolean {
+  const saidas = useSaidas();
+  return useSyncExternalStore(
+    saidas.assinar,
+    () => saidas.ocupada(conversaId),
+    () => false,
+  );
 }
 
 const NENHUM_AVISO: readonly AvisoDeSaida[] = [];

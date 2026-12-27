@@ -92,6 +92,9 @@ export async function porOndePassa(alvo: Locator): Promise<() => Promise<string[
   return () => vistos.evaluate((lugares) => [...lugares]);
 }
 
+/** Para `evaluate`: o elemento está com o foco e mostra o anel dele. */
+export const comAnel = (elemento: Element): boolean => elemento.matches(":focus-visible");
+
 type Caixa = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
 type Ponto = Pick<Caixa, "x" | "y">;
 

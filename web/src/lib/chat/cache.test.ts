@@ -10,9 +10,9 @@ import { chaves } from "@/lib/api/conversas";
 import type { Conversa, ConversaResumo, PaginaConversas } from "@/lib/api/tipos";
 import {
   aplicarEdicao,
+  aplicarLugar,
   aplicarTitulo,
   conferirComALista,
-  devolverConversa,
   gravarTurno,
   inserirNaLista,
   reler,
@@ -72,6 +72,11 @@ const respondido = (conversaId: string, pergunta = "Pergunta?") =>
     tipo: "evento",
     evento: { type: "done", result: RESULTADO },
   });
+
+/** O que a leitura avisou chega à tela. Em passos, e não em tempo: com a máquina ocupada, 5 ms não bastam. */
+async function assentar(): Promise<void> {
+  for (let passo = 0; passo < 5; passo++) await new Promise((seguir) => setTimeout(seguir));
+}
 
 describe("subirNaLista", () => {
   it("leva a conversa ao topo da primeira página, com a data nova, e mantém as demais na ordem", async () => {
@@ -661,7 +666,7 @@ describe("aplicarEdicao", () => {
         // A última pedida: as de antes dela foram canceladas.
         leituras.splice(0).at(-1)!(dados);
         // O fim da leitura, e o que ele provoca, até a tela.
-        await new Promise((seguir) => setTimeout(seguir, 5));
+        await assentar();
       };
       const tela = {
         cliente,
@@ -792,45 +797,15 @@ describe("aplicarEdicao, com a conversa no meio de uma leitura", () => {
   });
 });
 
-describe("devolverConversa", () => {
+describe("aplicarLugar", () => {
   const doDia = (id: string, dia: number, extras: Partial<ConversaResumo> = {}) =>
     resumo(id, { atualizada_em: `2026-12-${dia}T10:00:00.000Z`, ...extras });
 
-  it.each([
-    ["entre duas", doDia("x", 19), [["a", "x"], ["b"]]],
-    ["no começo", doDia("x", 21), [["x", "a"], ["b"]]],
-    ["no fim, quando não há mais antigas", doDia("x", 10), [["a"], ["b", "x"]]],
-    ["na mesma data, pelo id", doDia("x", 18), [["a"], ["x", "b"]]],
-    ["na mesma data, depois da de id maior", doDia("0", 18), [["a"], ["b", "0"]]],
-  ])("a conversa que não estava na lista volta ao lugar dela: %s", (_, conversa, esperado) => {
-    const cliente = clienteCom(paginas([doDia("a", 20)], [doDia("b", 18)]), paginas([]));
-    devolverConversa(cliente, conversa);
-    expect(ids(cliente)?.flat()).toEqual(esperado.flat());
-    expect(ids(cliente, true)).toEqual([[]]);
-  });
-
-  it("só entra onde a lista já foi carregada, e a que ainda está nela fica como está", () => {
-    const lista = paginas([doDia("a", 20)], [doDia("b", 18)]);
-    lista.pages[1]!.proximo_cursor = "2";
-    const cliente = clienteCom(lista);
-    devolverConversa(cliente, doDia("x", 10));
-    devolverConversa(cliente, doDia("b", 25));
-    expect(cliente.getQueryData(chaves.lista(false))).toBe(lista);
-  });
-
-  it("a arquivada volta à lista das arquivadas, só com o que a lista guarda", () => {
-    const cliente = clienteCom(paginas([doDia("a", 20)]), paginas([]));
-    const x = doDia("x", 19, { arquivada: true, compartilhada: true });
-    devolverConversa(cliente, { ...x, mensagens: [], compartilhamento: null } as Conversa);
-    expect(ids(cliente)).toEqual([["a"]]);
-    expect(cliente.getQueryData<Listas>(chaves.lista(true))?.pages[0]?.itens).toEqual([x]);
-  });
-
-  it("uma leitura feita enquanto ela não existia não a tira da lista, nem o nome novo dela", async () => {
+  /** Uma lista na tela: o que ela mostrou, sem repetir, e quem responde às leituras dela. */
+  function naTela(cliente: QueryClient, arquivadas = false) {
     const respostas: ((itens: ConversaResumo[]) => void)[] = [];
-    const cliente = new QueryClient();
     const lista = new InfiniteQueryObserver<PaginaConversas>(cliente, {
-      queryKey: chaves.lista(false),
+      queryKey: chaves.lista(arquivadas),
       queryFn: () =>
         new Promise<PaginaConversas>((resolver) =>
           respostas.push((itens) => resolver({ itens, proximo_cursor: null })),
@@ -848,13 +823,49 @@ describe("devolverConversa", () => {
     const responder = async (...itens: ConversaResumo[]) => {
       await vi.waitFor(() => expect(respostas).not.toHaveLength(0));
       respostas.shift()!(itens);
-      await new Promise((seguir) => setTimeout(seguir, 5));
+      await assentar();
     };
+    return { lista, vistos, responder };
+  }
+
+  it.each([
+    ["entre duas", doDia("x", 19), [["a", "x"], ["b"]]],
+    ["no começo", doDia("x", 21), [["x", "a"], ["b"]]],
+    ["no fim, quando não há mais antigas", doDia("x", 10), [["a"], ["b", "x"]]],
+    ["na mesma data, pelo id", doDia("x", 18), [["a"], ["x", "b"]]],
+    ["na mesma data, depois da de id maior", doDia("0", 18), [["a"], ["b", "0"]]],
+  ])("a conversa que não estava na lista volta ao lugar dela: %s", (_, conversa, esperado) => {
+    const cliente = clienteCom(paginas([doDia("a", 20)], [doDia("b", 18)]), paginas([]));
+    aplicarLugar(cliente, conversa);
+    expect(ids(cliente)?.flat()).toEqual(esperado.flat());
+    expect(ids(cliente, true)).toEqual([[]]);
+  });
+
+  it("só entra onde a lista já foi carregada, e a que ainda está nela fica como está", () => {
+    const lista = paginas([doDia("a", 20)], [doDia("b", 18)]);
+    lista.pages[1]!.proximo_cursor = "2";
+    const cliente = clienteCom(lista);
+    aplicarLugar(cliente, doDia("x", 10));
+    aplicarLugar(cliente, doDia("b", 25));
+    expect(cliente.getQueryData(chaves.lista(false))).toBe(lista);
+  });
+
+  it("a arquivada volta à lista das arquivadas, só com o que a lista guarda", () => {
+    const cliente = clienteCom(paginas([doDia("a", 20)]), paginas([]));
+    const x = doDia("x", 19, { arquivada: true, compartilhada: true });
+    aplicarLugar(cliente, { ...x, mensagens: [], compartilhamento: null } as Conversa);
+    expect(ids(cliente)).toEqual([["a"]]);
+    expect(cliente.getQueryData<Listas>(chaves.lista(true))?.pages[0]?.itens).toEqual([x]);
+  });
+
+  it("uma leitura feita enquanto ela não existia não a tira da lista, nem o nome novo dela", async () => {
+    const cliente = new QueryClient();
+    const { lista, vistos, responder } = naTela(cliente);
     await responder(doDia("a", 20), doDia("x", 19), doDia("b", 18));
 
     // Excluída, a lista é relida; antes de a leitura chegar, a conversa volta e ganha outro nome.
     void lista.refetch();
-    devolverConversa(cliente, doDia("x", 19));
+    aplicarLugar(cliente, doDia("x", 19));
     reler(cliente, "x");
     aplicarEdicao(cliente, doDia("x", 19, { titulo: "Nome novo", titulo_origem: "manual" }));
     await responder(doDia("a", 20), doDia("b", 18));
@@ -862,6 +873,35 @@ describe("devolverConversa", () => {
     // Depois vale o que a API tem.
     await responder(doDia("a", 20), doDia("b", 18));
     expect(vistos.at(-1)).toBe("Conversa a, Conversa b");
+  });
+
+  it("muda de lista ao arquivar e ao desarquivar, no lugar que a data pede em cada uma", () => {
+    const x = doDia("x", 19);
+    const cliente = clienteCom(
+      paginas([doDia("a", 20), x], [doDia("b", 18)]),
+      paginas([doDia("c", 17, { arquivada: true })]),
+    );
+    aplicarLugar(cliente, { ...x, arquivada: true });
+    expect(ids(cliente)).toEqual([["a"], ["b"]]);
+    expect(ids(cliente, true)).toEqual([["x", "c"]]);
+    aplicarLugar(cliente, x);
+    expect(ids(cliente)?.flat()).toEqual(["a", "x", "b"]);
+    expect(ids(cliente, true)).toEqual([["c"]]);
+  });
+
+  it("com as duas listas sendo lidas desde antes, ela não aparece no lugar errado em nenhuma", async () => {
+    const cliente = new QueryClient();
+    const principal = naTela(cliente);
+    await principal.responder(doDia("a", 20), doDia("x", 19));
+    void principal.lista.refetch();
+    const arquivadas = naTela(cliente, true);
+
+    aplicarLugar(cliente, doDia("x", 19, { arquivada: true }));
+    reler(cliente, "x");
+    await principal.responder(doDia("a", 20), doDia("x", 19));
+    await arquivadas.responder(doDia("c", 17));
+    expect(principal.vistos).toEqual(["Conversa a, Conversa x", "Conversa a"]);
+    expect(arquivadas.vistos).toEqual(["Conversa x, Conversa c"]);
   });
 
   it("a conversa que uma leitura deu como inexistente volta sem o erro, com o que já tinha", async () => {
@@ -881,11 +921,11 @@ describe("devolverConversa", () => {
     ).rejects.toThrow("404");
     expect(cliente.getQueryState(chaves.conversa("x"))?.status).toBe("error");
 
-    devolverConversa(cliente, doDia("x", 19, { titulo: "Nome de outra aba" }));
+    aplicarLugar(cliente, doDia("x", 19, { titulo: "Nome de outra aba" }));
     expect(cliente.getQueryState(chaves.conversa("x"))).toMatchObject({ status: "success", error: null });
     expect(cliente.getQueryData(chaves.conversa("x"))).toEqual({ ...conversa, titulo: "Nome de outra aba" });
     // Uma conversa que não estava aberta não nasce daqui.
-    devolverConversa(cliente, doDia("y", 19));
+    aplicarLugar(cliente, doDia("y", 19));
     expect(cliente.getQueryData(chaves.conversa("y"))).toBeUndefined();
   });
 });
@@ -918,12 +958,35 @@ describe("conferirComALista", () => {
     expect(emDuvida).toBe(true);
   });
 
-  it("sem lista, fora dela ou com o mesmo título, a página entra como veio", () => {
+  it.each([
+    ["o título é o mesmo", AUTOMATICO, AUTOMATICO, AUTOMATICO],
+    ["o título que vale é o da página", AUTOMATICO, MANUAL, MANUAL],
+    ["o título que vale é o da lista", MANUAL, AUTOMATICO, MANUAL],
+  ])("quem diz se ela está arquivada é a lista: %s", (_, daLista, daPagina, esperado) => {
+    const cliente = clienteCom(paginas([]), paginas([resumo("a", { ...daLista, arquivada: true })]));
+    expect(conferirComALista(cliente, lida(daPagina))).toEqual({
+      conversa: { ...lida(esperado), arquivada: true },
+      emDuvida: true,
+    });
+  });
+
+  it("sem lista, com o mesmo título ou com o lugar dela por carregar, a página entra como veio", () => {
     const conversa = lida(MANUAL);
     const semDuvida = { conversa, emDuvida: false };
+    const comMaisPaginas = paginas([resumo("b")]);
+    comMaisPaginas.pages[0]!.proximo_cursor = "1";
     expect(conferirComALista(new QueryClient(), conversa)).toEqual(semDuvida);
-    expect(conferirComALista(clienteCom(paginas([resumo("b")])), conversa)).toEqual(semDuvida);
     expect(conferirComALista(clienteCom(paginas([resumo("a", MANUAL)])), conversa)).toEqual(semDuvida);
+    expect(conferirComALista(clienteCom(comMaisPaginas), conversa)).toEqual(semDuvida);
+  });
+
+  it("fora da lista em que a página diz que ela está, a página entra como veio, e as duas são relidas", () => {
+    const conversa = lida(MANUAL);
+    const fora = clienteCom(paginas([resumo("b")]));
+    expect(conferirComALista(fora, conversa)).toEqual({ conversa, emDuvida: true });
+    // A outra lista não foi carregada: não há com o que comparar.
+    const arquivada = { ...conversa, arquivada: true };
+    expect(conferirComALista(fora, arquivada)).toEqual({ conversa: arquivada, emDuvida: false });
   });
 
   it("com o mesmo título e a lista por reler, ou no meio de uma leitura, o nome fica em dúvida", async () => {

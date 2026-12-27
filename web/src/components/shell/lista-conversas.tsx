@@ -9,7 +9,7 @@ import { Esqueleto } from "@/components/ui/esqueleto";
 import { chaves, useConversas, useMaisAntigas } from "@/lib/api/conversas";
 import type { ConversaResumo } from "@/lib/api/tipos";
 import { tituloLegivel } from "@/lib/chat/cpf";
-import { useConversasEmEdicao, useExcluidas } from "@/lib/chat/provedor";
+import { useAvisosDeSaida, useConversasEmEdicao, useExcluidas } from "@/lib/chat/provedor";
 import { cx } from "@/lib/cx";
 import { ROTULO_DO_GRUPO, agruparPorData, type GrupoDeData } from "@/lib/datas";
 import { useHoje } from "@/lib/hooks/use-hoje";
@@ -80,6 +80,8 @@ export function ListaConversas({ arquivadas, filtro, aoNavegar, aoExcluir }: Pro
   const maisAntigas = useMaisAntigas(chaves.lista(arquivadas), conversas, () => anunciar(FALHOU));
   const idDaFalha = useId();
   const excluidas = useExcluidas();
+  // A conversa que sai ou volta muda a lista e o aviso no mesmo desenho: o foco passa de um para o outro.
+  useAvisosDeSaida();
   const { id: idAberto } = useParams<{ id?: string }>();
   const hoje = useHoje();
   const termo = filtro.trim().toLocaleLowerCase("pt-BR");

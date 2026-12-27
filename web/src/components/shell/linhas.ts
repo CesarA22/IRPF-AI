@@ -2,6 +2,7 @@
  * As linhas das conversas na página. A mesma conversa pode ter mais de uma: a que está saindo de um grupo
  * de data e a que entrou em outro, a da barra e a da gaveta. A pessoa alcança no máximo uma.
  */
+import { focar } from "@/lib/foco";
 
 /** A linha da conversa nesta lista, sem contar a que está saindo dela. */
 export function linhaDa(conversaId: string, lista: HTMLElement): HTMLElement | undefined {
@@ -11,14 +12,17 @@ export function linhaDa(conversaId: string, lista: HTMLElement): HTMLElement | u
 
 /**
  * Leva o foco à linha da conversa, na lista que a pessoa vê: a da barra ou a da gaveta. Sem a linha à
- * vista, à própria lista. Sem lista à vista, ao botão que a abre.
+ * vista, à própria lista. Sem lista à vista, ao botão que a abre. `anel`: como em `focar`.
  */
-export function focarNaLista(conversaId: string | null, controle: "a" | "button" = "a"): void {
+export function focarNaLista(
+  conversaId: string | null,
+  { controle = "a", anel }: { controle?: "a" | "button"; anel?: boolean } = {},
+): void {
   const listas = document.querySelectorAll<HTMLElement>("[data-lista]");
   const lista = [...listas].find((lista) => lista.closest("[inert]") === null);
-  if (lista === undefined) return focarEmQuemAbreALista();
+  if (lista === undefined) return focarEmQuemAbreALista(anel);
   const linha = conversaId ? linhaDa(conversaId, lista) : undefined;
-  (linha?.querySelector<HTMLElement>(controle) ?? lista).focus();
+  focar(linha?.querySelector<HTMLElement>(controle) ?? lista, anel);
 }
 
 /**
@@ -38,11 +42,18 @@ export function mostrarOFoco(quemCresceu: HTMLElement | null): void {
 }
 
 /** Cada largura tem o seu botão, e o da outra não recebe o foco. */
-function focarEmQuemAbreALista(): void {
+function focarEmQuemAbreALista(anel?: boolean): void {
   for (const botao of document.querySelectorAll<HTMLElement>("[data-abre-a-lista]")) {
-    botao.focus();
+    focar(botao, anel);
     if (document.activeElement === botao) return;
   }
+}
+
+/** Onde a pessoa está. Com o menu de opções aberto, é o botão dele: o menu fecha ao perder o foco. */
+export function lugarDaPessoa(): Element | null {
+  const ativo = document.activeElement;
+  const botaoDoMenu = ativo?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+  return botaoDoMenu ? document.getElementById(botaoDoMenu) : ativo;
 }
 
 const controlesDe = (linha: HTMLElement) => [
@@ -54,10 +65,7 @@ const controlesDe = (linha: HTMLElement) => [
  * controle e com a mesma seleção no nome que escrevia.
  */
 export function acompanharOFoco(lista: HTMLElement): void {
-  const ativo = document.activeElement;
-  // Com o menu de opções aberto, o lugar da pessoa é o botão dele. O menu fecha ao perder o foco.
-  const botaoDoMenu = ativo?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
-  const deAntes = botaoDoMenu ? document.getElementById(botaoDoMenu) : ativo;
+  const deAntes = lugarDaPessoa();
   const saindo = deAntes?.closest<HTMLElement>("[data-conversa]");
   if (!(deAntes instanceof HTMLElement) || !saindo?.closest("[inert]") || !lista.contains(saindo)) return;
   const nova = linhaDa(saindo.dataset.conversa!, lista);

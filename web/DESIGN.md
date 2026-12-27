@@ -241,13 +241,13 @@ três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a
 |                 | não fecha, e ele só sai com a resposta da API                                          |
 |                 | Ele abre onde a pessoa está mexendo. Do ponteiro, só vale o gesto que começa e termina |
 |                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
-| Aviso           | O que acabou de acontecer, com uma ação ("Desfazer"). Some em 5 s, e espera enquanto   |
-|                 | o ponteiro ou o foco estão nele. Um por conversa, com o nome dela embaixo, em até duas |
-|                 | linhas; com a pessoa em um, nenhum some. Nenhum muda de lugar nem de altura enquanto   |
-|                 | está na tela: o texto cabe em uma linha, e o lugar de quem sai fica vazio até outro    |
-|                 | entrar. Juntos, ocupam até metade do espaço da lista; daí em diante, rolam, com a      |
-|                 | barra na margem deles. Se outro ficar debaixo do mouse parado, o clique nele só vale   |
-|                 | depois que o mouse se mover                                                            |
+| Aviso           | O que acabou de acontecer, ou não foi confirmado, com uma ação ("Desfazer", "Tentar de |
+|                 | novo"). Some em 5 s, e espera enquanto o ponteiro ou o foco estão nele. Um por         |
+|                 | conversa, com o nome dela embaixo, em até duas linhas; com a pessoa em um, nenhum      |
+|                 | some. Nenhum muda de lugar nem de altura enquanto está na tela: o texto cabe em uma    |
+|                 | linha, e o lugar de quem sai fica vazio até outro entrar. Juntos, ocupam até metade do |
+|                 | espaço da lista; daí em diante, rolam, com a barra na margem deles. Se outro ficar     |
+|                 | debaixo do mouse parado, o clique nele só vale depois que o mouse se mover             |
 | `Menu`          | Ações de um item, com ícone e rótulo. Abre junto do botão, sem escurecer a tela        |
 |                 | Ele some no primeiro clique. O gesto que começa ali nos 500 ms seguintes não vale,     |
 |                 | nem solto depois: o segundo de um duplo cairia no que está debaixo (`guardarOLugar`)   |
@@ -288,6 +288,8 @@ Sobre a lista de conversas:
   tela. Se desfizer, ela reaparece ali.
 - A janela pode mudar de largura no meio, e a barra dá lugar à gaveta. A confirmação aberta continua, com o
   desfecho nela, e o foco vai para a lista que a pessoa vê ou, com o menu fechado, para o botão que o abre.
+- Arquivar não pede confirmação: nada se perde, e o aviso com "Desfazer" é o mesmo. Até a resposta da API,
+  a linha fica no lugar, com metade da opacidade.
 - "Arquivadas" é a última linha da barra, longe do que se usa o dia todo. O mesmo botão, no mesmo lugar, abre
   a outra lista no lugar da principal e volta: o rodapé não muda de altura. Ela tem o nome e a seta de voltar
   em cima, os mesmos grupos de data e o mesmo menu. Começar uma conversa nova volta para a principal, onde ela
@@ -322,6 +324,8 @@ Sobre a resposta do assistente:
 
 - Contraste AA em todo texto, conferido pelo teste da paleta e pelo axe no e2e.
 - Tudo funciona pelo teclado. O foco é sempre visível: anel de 2 px em `focus`, igual no app inteiro.
+  Quem usa o ponteiro não vê o anel, nem quando é a tela que move o foco depois do clique (`focar`, em
+  `src/lib/foco.ts`).
 - Atalhos: `Ctrl+K` busca, `Ctrl+Shift+O` nova conversa, `Esc` fecha busca, gaveta, folha, diálogo e
   o aviso que está com o foco. No campo da pergunta, `Esc` interrompe a resposta em andamento. No de
   renomear, desiste do nome. Atrás de uma confirmação aberta, os atalhos do app não agem.
@@ -340,7 +344,8 @@ Sobre a resposta do assistente:
 - Diálogo: foco preso e devolvido a quem abriu. Quando um passo troca os controles (criar, copiar,
   confirmar), o foco vai para o controle que entrou, e nunca fica em um botão que saiu da tela.
   Depois de tirar algo do ar, vai para o próprio diálogo, para um Enter a mais não refazer a ação.
-  Depois de excluir pelo teclado, vai para o aviso, e não para o "Desfazer" dele, pelo mesmo motivo.
+  Depois de excluir ou arquivar pelo teclado, vai para o aviso, e não para o "Desfazer" dele, pelo mesmo
+  motivo. Se a pessoa já foi para outro lugar quando a resposta chega, o foco não se move.
   A confirmação aceita uma resposta: enquanto ela sai da tela, outra tecla ou outro toque não conta.
 - Trocar de lista na barra lateral leva o foco para a lista que entrou. Voltar o devolve a "Arquivadas".
 - O que muda na tela sem o foco ir junto é anunciado: a etapa e a chegada da resposta, o motivo da

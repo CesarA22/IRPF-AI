@@ -4,6 +4,7 @@
  */
 import {
   Archive,
+  ArchiveRestore,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
@@ -47,6 +48,7 @@ export const IconeBarraLateral = icone(PanelLeft);
 export const IconeBusca = icone(Search);
 export const IconeCompartilhar = icone(Share);
 export const IconeCopiar = icone(Copy);
+export const IconeDesarquivar = icone(ArchiveRestore);
 export const IconeEnviar = icone(ArrowUp);
 export const IconeExcluir = icone(Trash2);
 export const IconeFechar = icone(X);

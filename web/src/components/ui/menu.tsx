@@ -11,7 +11,7 @@ export interface AcaoDoMenu {
   /** A ação tira algo da pessoa. O nome dela já diz isso; a cor só reforça. */
   perigo?: boolean;
   /** Começa com o menu já fora da tela, e é ela que decide para onde vai o foco. */
-  aoEscolher: () => void;
+  aoEscolher: (escolha: { peloTeclado: boolean }) => void;
 }
 
 /** O item a que cada tecla leva. Se ele não existe, o foco fica onde está. `aqui` é -1 no menu que o ponteiro abriu. */
@@ -69,7 +69,7 @@ function moverOFoco(evento: KeyboardEvent<HTMLElement>) {
 
 /** Menu de ações. Fechado com Esc, o foco volta ao botão que o abriu. */
 export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonly AcaoDoMenu[] }) {
-  const escolhida = useRef<AcaoDoMenu | null>(null);
+  const escolhida = useRef<{ acao: AcaoDoMenu; peloTeclado: boolean } | null>(null);
   /** O ponteiro acabou de soltar em um item: o clique que vem é dele, e não do teclado. */
   const comPonteiro = useRef(false);
   return (
@@ -83,11 +83,11 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
           collisionPadding={8}
           onKeyDownCapture={moverOFoco}
           onCloseAutoFocus={(evento) => {
-            const acao = escolhida.current;
+            const escolha = escolhida.current;
             escolhida.current = null;
-            if (acao === null) return;
+            if (escolha === null) return;
             evento.preventDefault();
-            acao.aoEscolher();
+            escolha.acao.aoEscolher({ peloTeclado: escolha.peloTeclado });
           }}
           className="z-50 min-w-40 animate-pop-in rounded-md bg-overlay p-1 shadow-overlay outline-none"
         >
@@ -100,10 +100,8 @@ export function Menu({ gatilho, acoes }: { gatilho: ReactElement; acoes: readonl
               }}
               onClick={({ currentTarget, timeStamp }) => {
                 if (comPonteiro.current) guardarOLugar(currentTarget, timeStamp);
+                escolhida.current = { acao, peloTeclado: !comPonteiro.current };
                 comPonteiro.current = false;
-              }}
-              onSelect={() => {
-                escolhida.current = acao;
               }}
               className={cx(
                 "flex h-8 items-center gap-2 rounded-sm px-2 text-sm outline-none select-none data-highlighted:bg-active pointer-coarse:h-10",
