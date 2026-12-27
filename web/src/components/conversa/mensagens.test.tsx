@@ -142,6 +142,18 @@ describe("Resposta", () => {
     expect(within(imovel).getByRole("button", { name: /^Fonte 1/ })).not.toHaveClass("bg-accent");
   });
 
+  it("diz quem responde, com o símbolo ao lado do nome, também quando se abstém", () => {
+    for (const id of [ID_DEMO, ID_ABSTENCAO]) {
+      const { unmount } = renderizar(
+        <Resposta mensagem={respostaDe(id)} refEmFoco={null} aoAbrirFontes={vi.fn()} />,
+      );
+      const [quem] = screen.getAllByRole("heading", { level: 2 });
+      expect(quem).toHaveTextContent(/^IRPF AI respondeu$/);
+      expect(quem!.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+      unmount();
+    }
+  });
+
   it("apresenta a abstenção com o motivo, sem selo de verificada", () => {
     renderizar(<Resposta mensagem={respostaDe(ID_ABSTENCAO)} refEmFoco={null} aoAbrirFontes={vi.fn()} />);
     expect(screen.getByText("Não sei responder com segurança")).toBeInTheDocument();

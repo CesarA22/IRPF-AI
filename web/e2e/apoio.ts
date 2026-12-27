@@ -26,9 +26,10 @@ export async function fixarRelogio(page: Page, passados = 0): Promise<void> {
 /**
  * Segura no navegador o que a API já respondeu aos pedidos que casam com `qual`. `lida` é o texto da
  * primeira resposta. `soltar` entrega todas, e dali em diante os pedidos seguem direto: um que ainda
- * passasse por aqui no fim do teste derrubaria a execução inteira.
+ * passasse por aqui no fim do teste derrubaria a execução inteira. `campos`: os que a resposta, em JSON,
+ * leva trocados.
  */
-export async function segurarRespostas(page: Page, qual: (url: URL) => boolean) {
+export async function segurarRespostas(page: Page, qual: (url: URL) => boolean, campos?: object) {
   const lida = Promise.withResolvers<string>();
   const solto = Promise.withResolvers<void>();
   let segurando = true;
@@ -37,7 +38,8 @@ export async function segurarRespostas(page: Page, qual: (url: URL) => boolean) 
     const resposta = await rota.fetch();
     lida.resolve(await resposta.text());
     await solto.promise;
-    await rota.fulfill({ response: resposta });
+    const json = campos && { ...((await resposta.json()) as object), ...campos };
+    await rota.fulfill({ response: resposta, json });
   });
   return {
     lida: lida.promise,

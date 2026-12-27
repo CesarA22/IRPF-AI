@@ -76,12 +76,15 @@ const PARES_DE_TEXTO: [string, string][] = [
   ["danger", "danger-bg"],
 ];
 
-/** Limite de controle e anel de foco: 3:1 (WCAG 1.4.11). */
+/** Limite de controle, anel de foco e os vidros do símbolo: 3:1 (WCAG 1.4.11). */
 const PARES_NAO_TEXTUAIS: [string, string][] = [
   ...["sunken", "canvas", "raised"].flatMap((fundo): [string, string][] => [
     ["line-strong", fundo],
     ["focus", fundo],
   ]),
+  ...["sunken", "canvas"].flatMap((fundo) =>
+    ["brand-hover", "accent", "accent-strong"].map((vidro): [string, string] => [vidro, fundo]),
+  ),
 ];
 
 describe("paleta", () => {

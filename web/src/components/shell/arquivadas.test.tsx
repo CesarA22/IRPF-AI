@@ -219,7 +219,7 @@ describe("a lista das arquivadas", () => {
 
   it("a primeira pergunta volta para a principal na hora, e depois a pessoa escolhe o que vê", async () => {
     const soltar = segurarOChat();
-    renderizar(tela({ conversa: <TelaNovaConversa /> }));
+    renderizar(tela({ conversa: <TelaNovaConversa hora={9} /> }));
     await abrirArquivadas();
     await usuario.type(screen.getByRole("textbox", { name: "Pergunta" }), "Quais são os imóveis?{Enter}");
     expect(lista()).toHaveAccessibleName("Conversas");
