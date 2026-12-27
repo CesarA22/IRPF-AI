@@ -1286,7 +1286,8 @@ def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
     na_frase, no_fato = (
         " ".join(unicodedata.normalize("NFC", t).lower().split()) for t in (na_frase, no_fato)
     )
-    ditas = [palavra for palavra, _ in _palavras_da_oracao(na_frase)]
+    palavras = _palavras_da_oracao(na_frase)
+    ditas = [palavra for palavra, _ in palavras]
     if na_frase == no_fato:  # a frase repete o fato, do começo ao ano
         return bool(set(ditas) - _DIRECOES)
     de_que = _de_que_e_o_ano(no_fato)
@@ -1295,6 +1296,9 @@ def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
         return False
     if len(ditas) == n:  # nada antes do nome: só no começo da frase, e não em "impostos, lucros"
         return _FORA_DA_ORACAO.search(na_frase) is None
+    colada = sem_acento(palavras[n - 1][1])  # "impostos lucros": uma lista que perdeu o sinal
+    if _pode_ser_nome(colada) and _concordam(colada, ditas[n - 1]):
+        return False
     return ditas[n] not in _COORDENA
 
 

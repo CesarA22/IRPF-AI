@@ -1198,6 +1198,10 @@ V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem reten�
         ("A V14 trata de impostos (lucros apurados até {F1.v4}).", False),
         ("A V14 trata de impostos mais os lucros apurados até {F1.v4}.", False),
         ("A V14 trata de impostos além de lucros apurados até {F1.v4}.", False),
+        # Nem sem vírgula, que é como a quebra de linha chega aqui. O verbo colado no nome vale.
+        ("A V14 trata de impostos lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de:\nimpostos\nlucros apurados até {F1.v4}.", False),
+        ("A V14 analisa lucros apurados até {F1.v4}.", True),
         # Dizer que eles SÃO apurados até o ano é outra regra.
         ("Na V14, os lucros são apurados até {F1.v4}.", False),
         # Nem em outra direção, nem com um mês que o fato não diz.
