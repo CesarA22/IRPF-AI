@@ -1,19 +1,28 @@
 """`/v1/admin/usuarios`: as contas da PoC, gerenciadas pelo admin (ADR 0015, #201).
 
-CONTRATO publicado antes da implementação: os modelos são os definitivos, a sessão, o CSRF e o
-papel são conferidos como serão, e cada rota responde 501 `nao_implementado` até a #201 entrar.
 A senha temporária é do SISTEMA (aleatória; vale até a troca ou até expirar): aparece só na resposta
 que a cria e nunca volta em log, auditoria nem leitura da conta.
 """
 
+import unicodedata
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, Path
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic.config import JsonDict
 
-from irpf_ai.api.errors import NAO_IMPLEMENTADO, ErrorResponse, nao_implementado
+from irpf_ai.api.deps import get_contas
+from irpf_ai.api.errors import ApiError, ErrorResponse
 from irpf_ai.api.session import (
     REQUISICAO_INVALIDA,
     RESPOSTAS_ADMIN,
@@ -24,6 +33,9 @@ from irpf_ai.api.session import (
     exigir_admin,
     exigir_admin_com_csrf,
 )
+from irpf_ai.core.security import login_canonico, parece_documento
+from irpf_ai.core.senha import gerar_hash_async, gerar_temporaria
+from irpf_ai.db.contas import ContaDetalhe, ContaStore, UltimoAdminError
 
 router = APIRouter(prefix="/v1/admin", tags=["contas"])
 
@@ -99,8 +111,19 @@ class ContaCriada(SenhaTemporaria):
     conta: Conta
 
 
+def _nome_gravavel(nome: str) -> str:
+    if any(unicodedata.category(c) in ("Cc", "Cs") for c in nome) or parece_documento(nome):
+        msg = "nome com caractere de controle ou com cara de documento"
+        raise ValueError(msg)
+    return nome
+
+
 # Sem espaços nas pontas; vazio depois disso é 422, como o título da conversa.
-Nome = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Nome = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
+    AfterValidator(_nome_gravavel),
+]
 
 
 class NovaConta(BaseModel):
@@ -111,6 +134,15 @@ class NovaConta(BaseModel):
     usuario: str = Field(pattern=_LOGIN, description="3 a 64 de a-z, 0-9, ponto, _ e -.")
     nome: Nome = Field(description="Gravado sem espaços nas pontas; não pode ficar vazio.")
     papel: Papel
+
+    @field_validator("usuario")
+    @classmethod
+    def _login(cls, usuario: str) -> str:
+        """Em minúsculas; nunca com cara de documento (CPF, CNPJ ou 11 algarismos)."""
+        if (login := login_canonico(usuario)) is None:
+            msg = "login com cara de documento"
+            raise ValueError(msg)
+        return login
 
 
 class AlteracaoDeConta(BaseModel):
@@ -134,14 +166,28 @@ class AlteracaoDeConta(BaseModel):
         return self
 
 
-@router.get(
-    "/usuarios",
-    summary="Listar as contas (só admin)",
-    responses={**RESPOSTAS_ADMIN, **NAO_IMPLEMENTADO},
-)
-async def listar(_sessao: Annotated[Sessao, Depends(exigir_admin)]) -> list[Conta]:
+Contas = Annotated[ContaStore, Depends(get_contas)]
+
+
+def _conta(detalhe: ContaDetalhe) -> Conta:
+    return Conta.model_validate(asdict(detalhe))
+
+
+def _nao_encontrado() -> ApiError:
+    return ApiError(404, "usuario_nao_encontrado", "Usuário não encontrado.")
+
+
+def _expira_em(detalhe: ContaDetalhe) -> datetime:
+    if detalhe.senha_temporaria_expira_em is None:  # acabou de ser gravada com a temporária
+        msg = "conta sem a validade da temporária"
+        raise RuntimeError(msg)
+    return detalhe.senha_temporaria_expira_em
+
+
+@router.get("/usuarios", summary="Listar as contas (só admin)", responses=RESPOSTAS_ADMIN)
+async def listar(_sessao: Annotated[Sessao, Depends(exigir_admin)], contas: Contas) -> list[Conta]:
     """Todas as contas, em ordem de nome."""
-    raise nao_implementado(201)
+    return [_conta(c) for c in await contas.listar()]
 
 
 @router.post(
@@ -152,15 +198,25 @@ async def listar(_sessao: Annotated[Sessao, Depends(exigir_admin)]) -> list[Cont
         **RESPOSTAS_ADMIN,
         409: {"model": ErrorResponse, "description": "usuario_existente."},
         **REQUISICAO_INVALIDA,
-        **NAO_IMPLEMENTADO,
     },
 )
 async def criar(
-    body: NovaConta, _sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)]
+    body: NovaConta, sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)], contas: Contas
 ) -> ContaCriada:
     """A conta nasce com a troca de senha obrigatória no primeiro login."""
-    del body
-    raise nao_implementado(201)
+    temporaria = gerar_temporaria()
+    criada = await contas.criar(
+        ator_id=sessao.conta_id,
+        usuario=body.usuario,
+        nome=body.nome,
+        papel=body.papel,
+        senha_hash=await gerar_hash_async(temporaria),
+    )
+    if criada is None:
+        raise ApiError(409, "usuario_existente", "Já existe uma conta com este usuário.")
+    return ContaCriada(
+        conta=_conta(criada), senha_temporaria=temporaria, expira_em=_expira_em(criada)
+    )
 
 
 @router.patch(
@@ -171,16 +227,33 @@ async def criar(
         **USUARIO_404,
         409: {"model": ErrorResponse, "description": "proprio_usuario ou ultimo_admin."},
         **REQUISICAO_INVALIDA,
-        **NAO_IMPLEMENTADO,
     },
 )
 async def alterar(
     usuario_id: UsuarioId,
     body: AlteracaoDeConta,
-    _sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    contas: Contas,
 ) -> Conta:
-    del usuario_id, body
-    raise nao_implementado(201)
+    if usuario_id == sessao.conta_id and (body.papel == "usuario" or body.ativa is False):
+        raise ApiError(
+            409, "proprio_usuario", "Você não pode mudar o próprio papel nem se desativar."
+        )
+    try:
+        alterada = await contas.alterar(
+            usuario_id,
+            ator_id=sessao.conta_id,
+            nome=body.nome,
+            papel=body.papel,
+            ativa=body.ativa,
+        )
+    except UltimoAdminError:
+        raise ApiError(
+            409, "ultimo_admin", "Esta é a única conta de admin ativa: promova outra antes."
+        ) from None
+    if alterada is None:
+        raise _nao_encontrado()
+    return _conta(alterada)
 
 
 @router.post(
@@ -195,12 +268,22 @@ async def alterar(
             "que exige a atual.",
         },
         **REQUISICAO_INVALIDA,
-        **NAO_IMPLEMENTADO,
     },
 )
 async def redefinir_senha(
-    usuario_id: UsuarioId, _sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)]
+    usuario_id: UsuarioId,
+    sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    contas: Contas,
 ) -> SenhaTemporaria:
     """Gera a temporária, marca a troca obrigatória e invalida todas as sessões da conta."""
-    del usuario_id
-    raise nao_implementado(201)
+    if usuario_id == sessao.conta_id:
+        raise ApiError(
+            409, "proprio_usuario", "Troque a própria senha em Trocar senha, com a senha atual."
+        )
+    temporaria = gerar_temporaria()
+    redefinida = await contas.redefinir_senha(
+        usuario_id, ator_id=sessao.conta_id, senha_hash=await gerar_hash_async(temporaria)
+    )
+    if redefinida is None:
+        raise _nao_encontrado()
+    return SenhaTemporaria(senha_temporaria=temporaria, expira_em=_expira_em(redefinida))

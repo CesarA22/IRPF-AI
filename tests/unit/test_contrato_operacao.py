@@ -24,9 +24,9 @@ ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 # (caminho, método) -> respostas documentadas que o web trata
 ROTAS: dict[tuple[str, str], set[str]] = {
     ("/v1/sessao/senha", "post"): {"200", "401", "403", "422", "429"},
-    ("/v1/admin/usuarios", "get"): {"200", "401", "403", "501"},
-    ("/v1/admin/usuarios", "post"): {"201", "401", "403", "409", "422", "501"},
-    ("/v1/admin/usuarios/{usuario_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
+    ("/v1/admin/usuarios", "get"): {"200", "401", "403"},
+    ("/v1/admin/usuarios", "post"): {"201", "401", "403", "409", "422"},
+    ("/v1/admin/usuarios/{usuario_id}", "patch"): {"200", "401", "403", "404", "409", "422"},
     ("/v1/admin/usuarios/{usuario_id}/senha", "post"): {
         "200",
         "401",
@@ -34,7 +34,6 @@ ROTAS: dict[tuple[str, str], set[str]] = {
         "404",
         "409",
         "422",
-        "501",
     },
     ("/v1/admin/estatisticas", "get"): {"200", "401", "403", "404", "422", "501"},
     ("/v1/conversas/{conversa_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
@@ -147,16 +146,20 @@ def client(settings: Settings) -> Iterator[TestClient]:
 
 
 PEDIDOS: list[tuple[str, str, dict[str, Any] | None, int]] = [
+    ("get", "/v1/admin/estatisticas?de=2026-12-01&ate=2026-12-26", None, 202),
+    ("patch", f"/v1/conversas/{ID}", {"fixada": True}, 203),
+    ("get", f"/v1/conversas/{ID}/exportacao?formato=json", None, 203),
+]  # fmt: skip
+# As implementadas (#201): a sessão, o CSRF e o papel valem igual.
+CONTAS: list[tuple[str, str, dict[str, Any] | None, int]] = [
     ("get", "/v1/admin/usuarios", None, 201),
     ("post", "/v1/admin/usuarios", {"usuario": "consultor.um", "nome": "Um", "papel": "usuario"},
      201),
     ("patch", f"/v1/admin/usuarios/{ID}", {"ativa": False}, 201),
     ("post", f"/v1/admin/usuarios/{ID}/senha", None, 201),
-    ("get", "/v1/admin/estatisticas?de=2026-12-01&ate=2026-12-26", None, 202),
-    ("patch", f"/v1/conversas/{ID}", {"fixada": True}, 203),
-    ("get", f"/v1/conversas/{ID}/exportacao?formato=json", None, 203),
+    ("post", "/v1/sessao/senha", {"senha_atual": "a", "senha_nova": "b" * 15}, 201),
 ]  # fmt: skip
-ADMIN = [p for p in PEDIDOS if "/v1/admin/" in p[1]]
+ADMIN = [p for p in [*PEDIDOS, *CONTAS] if "/v1/admin/" in p[1]]
 
 
 @pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), PEDIDOS)
@@ -173,7 +176,7 @@ def test_rota_responde_nao_implementado_com_sessao(
     assert f"#{issue}" in erro["message"]
 
 
-@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), PEDIDOS)
+@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), [*PEDIDOS, *CONTAS])
 def test_rota_exige_sessao(
     client: TestClient, metodo: str, url: str, corpo: dict[str, Any] | None, issue: int
 ) -> None:
@@ -181,7 +184,9 @@ def test_rota_exige_sessao(
     assert client.request(metodo, url, json=corpo).status_code == 401
 
 
-@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), [p for p in PEDIDOS if p[0] != "get"])
+@pytest.mark.parametrize(
+    ("metodo", "url", "corpo", "issue"), [p for p in [*PEDIDOS, *CONTAS] if p[0] != "get"]
+)
 def test_mutacao_exige_csrf(
     client: TestClient, metodo: str, url: str, corpo: dict[str, Any] | None, issue: int
 ) -> None:
@@ -227,6 +232,18 @@ def test_rota_de_admin_recusa_o_usuario(
             "/v1/admin/usuarios",
             {"usuario": "consultor.um", "nome": " ", "papel": "usuario"},
         ),
+        # nome e login com cara de documento, e caractere de controle, nunca são gravados
+        (
+            "post",
+            "/v1/admin/usuarios",
+            {"usuario": "52998224725", "nome": "Um", "papel": "usuario"},
+        ),
+        (
+            "post",
+            "/v1/admin/usuarios",
+            {"usuario": "consultor.um", "nome": "Um 529.982.247-25", "papel": "usuario"},
+        ),
+        ("patch", f"/v1/admin/usuarios/{ID}", {"nome": "Um\x00Dois"}),
         ("patch", f"/v1/conversas/{ID}", {}),
         ("get", f"/v1/conversas/{ID}/exportacao?formato=outro", None),
     ],
