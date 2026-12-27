@@ -218,7 +218,7 @@ class Pessoa:
 
     def __init__(self, client: Any) -> None:
         self._client = client
-        self._cookies: dict[str, str] = {}
+        self._cookie: str | None = None
         self.csrf: dict[str, str] = {}
 
     def entrar(self, usuario: str, senha: str) -> Any:
@@ -227,10 +227,9 @@ class Pessoa:
 
     def request(self, metodo: str, url: str, **kwargs: Any) -> Any:
         self._client.cookies.clear()
-        for nome, valor in self._cookies.items():
-            self._client.cookies.set(nome, valor)
-        resposta = self._client.request(metodo, url, headers=self.csrf, **kwargs)
-        self._cookies = dict(self._client.cookies)
+        cookie = {"cookie": f"irpf_sessao={self._cookie}"} if self._cookie else {}
+        resposta = self._client.request(metodo, url, headers={**self.csrf, **cookie}, **kwargs)
+        self._cookie = resposta.cookies.get("irpf_sessao") or self._cookie
         if url.startswith("/v1/sessao") and metodo != "GET" and resposta.status_code == 200:
             self.csrf = {"X-CSRF-Token": resposta.json()["csrf_token"]}
         return resposta

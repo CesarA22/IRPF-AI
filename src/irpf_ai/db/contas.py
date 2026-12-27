@@ -31,6 +31,12 @@ class Conta:
     senha_hash: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class Adocao:
+    adotadas: int
+    pendentes: int  # ficaram sem dono: a conta APP_USER não é admin ativo
+
+
 class ContaStore(Protocol):
     async def por_login(self, login: str) -> Conta | None: ...
 
@@ -53,7 +59,7 @@ class ContaStore(Protocol):
         self, *, login: str, nome: str, senha_hash: str | None
     ) -> ResultadoDoBootstrap: ...
 
-    async def adotar_conversas(self, login: str) -> int: ...
+    async def adotar_conversas(self, login: str) -> Adocao: ...
 
 
 _COLUNAS = (
@@ -214,20 +220,20 @@ class PostgresContas:
             await registrar(conn, "usuario_criado", ator_id=None, alvo_id=conta_id)
             return "criado"
 
-    async def adotar_conversas(self, login: str) -> int:
-        """As conversas sem dono (de antes das contas) passam ao admin `login` ou, se ele não é
-        mais admin ativo, ao admin ativo mais antigo. Devolve quantas."""
-        admin = (
-            select(usuarios.c.id)
-            .where(usuarios.c.papel == "admin", usuarios.c.ativa)
-            .order_by((usuarios.c.usuario == login).desc(), usuarios.c.criada_em, usuarios.c.id)
-            .limit(1)
+    async def adotar_conversas(self, login: str) -> Adocao:
+        """As conversas sem dono (de antes das contas) vão SÓ para a conta `login`, quando ela é
+        admin ativo. Senão ficam sem dono, invisíveis para todos, e nunca vão para outro admin
+        (decisão do Maestro no #317)."""
+        dono = select(usuarios.c.id).where(
+            usuarios.c.usuario == login, usuarios.c.papel == "admin", usuarios.c.ativa
         )
+        sem_dono = conversas.c.dono_id.is_(None)
         async with self._engine.begin() as conn:
-            dono_id = await conn.scalar(admin)
-            if dono_id is None:
-                return 0
-            resultado = await conn.execute(
-                update(conversas).where(conversas.c.dono_id.is_(None)).values(dono_id=dono_id)
-            )
-        return int(resultado.rowcount)
+            dono_id = await conn.scalar(dono)
+            if dono_id is not None:
+                resultado = await conn.execute(
+                    update(conversas).where(sem_dono).values(dono_id=dono_id)
+                )
+                return Adocao(adotadas=int(resultado.rowcount), pendentes=0)
+            total = select(func.count()).select_from(conversas).where(sem_dono)
+            return Adocao(adotadas=0, pendentes=int(await conn.scalar(total) or 0))

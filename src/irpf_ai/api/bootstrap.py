@@ -39,8 +39,11 @@ async def _bootstrap(contas: ContaStore, settings: Settings) -> str:
     if login is None or settings.app_user is None or settings.app_password is None:
         return "sem_credenciais"
     resultado = await _garantir_admin(contas, login, settings.app_user, settings.app_password)
-    if adotadas := await contas.adotar_conversas(login):
-        log.info("conversas_sem_dono_adotadas", total=adotadas)
+    adocao = await contas.adotar_conversas(login)
+    if adocao.adotadas:
+        log.info("conversas_sem_dono_adotadas", total=adocao.adotadas)
+    if adocao.pendentes:  # invisíveis para todos até a conta APP_USER ser admin ativo
+        log.warning("conversas_sem_dono_pendentes", total=adocao.pendentes)
     return resultado
 
 

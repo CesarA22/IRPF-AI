@@ -354,14 +354,22 @@ def test_titulo_de_geracao_antiga_nao_substitui_o_mais_recente(banco: Settings) 
                 request_id="r", titulo_provisorio="Provisório", pendente_vence_s=60,
             )  # fmt: skip
             gravados = [
-                await gravar_titulo(engine, conversa, "Assunto do 3º", "automatico", turno=3),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 3º", "automatico", turno=3, dono_id=None
+                ),
                 # A geração do 1º turno, retida, termina depois: não vale mais.
-                await gravar_titulo(engine, conversa, "Assunto do 1º", "automatico", turno=1),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 1º", "automatico", turno=1, dono_id=None
+                ),
                 # Uma nova geração do mesmo turno (retomada) ainda pode gravar.
-                await gravar_titulo(engine, conversa, "Assunto do 3º, v2", "automatico", turno=3),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 3º, v2", "automatico", turno=3, dono_id=None
+                ),
             ]
             await atualizar(engine, conversa, dono_id=None, titulo="Meu", arquivada=None)
-            gravados.append(await gravar_titulo(engine, conversa, "Depois", "automatico", turno=5))
+            gravados.append(
+                await gravar_titulo(engine, conversa, "Depois", "automatico", turno=5, dono_id=None)
+            )
             return gravados
         finally:
             await engine.dispose()

@@ -71,7 +71,7 @@
    - A conversa de outro dono responde 404 `conversa_nao_encontrada`, igual à inexistente, sem revelar que existe.
    - O chat grava o turno na conversa do dono da sessão. O `conversation_id` de outro dono é tratado como inexistente.
    - O link público (#59) continua sem sessão; revogar e criar continuam com o dono.
-   - **Implementação** (#201): `conversas.dono_id`. As conversas de antes das contas passam ao admin do bootstrap na SUBIDA da api, e não na migração, que roda antes de o admin existir. Até lá, ninguém as vê. O playground não tem conta: as conversas dele ficam sem dono e passam ao admin na subida seguinte.
+   - **Implementação** (#201): `conversas.dono_id`. As conversas de antes das contas passam à conta `APP_USER` na SUBIDA da api (a migração roda antes de ela existir), e só quando ela é admin ativo. Senão ficam sem dono, invisíveis para todos, com aviso no log só da quantidade; nunca vão para outro admin (decisão do Maestro no #317). A memória do chat no Redis é por dono e conversa: o id pode ser reusado por outra conta. O playground não tem conta: as conversas dele ficam sem dono e passam ao admin na subida seguinte.
 5. **Auditoria das contas.**
    - Tabela própria, só de inclusão. Eventos: `login`, `login_falhou`, `logout`, `senha_trocada`, `senha_redefinida`, `usuario_criado`, `usuario_alterado` (quais campos, sem valores), `sessoes_invalidadas` e `conversa_exportada`.
    - Cada evento grava quem fez, sobre quem e quando. Nunca a senha, o hash, o token nem o login digitado numa falha.

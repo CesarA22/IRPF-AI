@@ -565,7 +565,13 @@ async def concluir_turno(
 
 
 async def gravar_titulo(
-    engine: AsyncEngine, conversa_id: str, titulo: str, origem: str, *, turno: int
+    engine: AsyncEngine,
+    conversa_id: str,
+    titulo: str,
+    origem: str,
+    *,
+    turno: int,
+    dono_id: str | None,
 ) -> bool:
     """Grava o título gerado no `turno` se ninguém renomeou (manual nunca é sobrescrito) e se
     nenhum turno posterior já gravou o dele: uma geração atrasada do 1º turno não substitui
@@ -575,6 +581,7 @@ async def gravar_titulo(
             update(conversas)
             .where(
                 conversas.c.id == conversa_id,
+                _do_dono(dono_id),
                 conversas.c.titulo_origem != "manual",
                 or_(conversas.c.titulo_turno.is_(None), conversas.c.titulo_turno <= turno),
             )
@@ -646,10 +653,21 @@ class PostgresConversas:
         )
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self,
+        conversa_id: str,
+        titulo: str,
+        origem: str,
+        *,
+        turno: int,
+        dono_id: str | None = None,
     ) -> bool:
         return await gravar_titulo(
-            self._engine, conversa_id, sanitizar_json(titulo, self._sanitize), origem, turno=turno
+            self._engine,
+            conversa_id,
+            sanitizar_json(titulo, self._sanitize),
+            origem,
+            turno=turno,
+            dono_id=dono_id,
         )
 
 

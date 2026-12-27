@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from redis import Redis
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -19,7 +20,7 @@ from irpf_ai.core.config import Settings
 from irpf_ai.core.security import id_opaco
 from irpf_ai.core.senha import gerar_hash
 from irpf_ai.db import migrate
-from irpf_ai.db.contas import Conta, PostgresContas
+from irpf_ai.db.contas import Adocao, Conta, PostgresContas
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.db.models import auditoria_contas, conversas, usuarios
 from tests.integration.conftest import Pessoa, postgres_sql
@@ -257,3 +258,66 @@ async def test_conversas_de_antes_das_contas_passam_ao_admin(
     async with engine.connect() as conn:
         donos = await conn.execute(select(conversas.c.dono_id).order_by(conversas.c.id))
         assert list(donos.scalars()) == [outra, admin.id]
+
+
+async def test_sem_o_app_user_ativo_as_conversas_antigas_ficam_sem_dono(
+    engine: AsyncEngine, config: Settings
+) -> None:
+    """Decisão do Maestro no #317: com o APP_USER inativo e outro admin ativo, as conversas sem
+    dono não vão para ninguém. Quando ele volta a ser admin ativo, são dele."""
+    contas = PostgresContas(engine)
+    await bootstrap_admin(contas, config)
+    async with engine.begin() as conn:
+        await conn.execute(update(usuarios).values(ativa=False))
+        await conn.execute(insert(usuarios).values(id=id_opaco(), usuario="outro.admin",
+                                                   nome="Outro", papel="admin", senha_hash="x"))  # fmt: skip
+        await conn.execute(insert(conversas).values(id="0" * 32, titulo="t",
+                                                    titulo_origem="provisorio"))  # fmt: skip
+
+    async def dono() -> str | None:
+        async with engine.connect() as conn:
+            return await conn.scalar(select(conversas.c.dono_id))
+
+    assert await bootstrap_admin(contas, config) == "ja_ha_admin"
+    assert await dono() is None
+    assert await contas.adotar_conversas(LOGIN) == Adocao(adotadas=0, pendentes=1)
+
+    async with engine.begin() as conn:
+        await conn.execute(update(usuarios).where(usuarios.c.usuario == LOGIN).values(ativa=True))
+    await bootstrap_admin(contas, config)
+    assert await dono() == (await _conta(contas)).id
+
+
+def test_a_memoria_do_chat_nao_passa_para_a_conta_que_reusa_o_id(config: Settings) -> None:
+    """Rodada 1 do Lince no #317: o id é do cliente. Apagada a conversa, outra conta pode criar uma
+    com o mesmo id, e a memória da primeira ainda está no Redis."""
+    postgres_sql(
+        config,
+        "INSERT INTO usuarios (id, usuario, nome, papel, senha_hash) "
+        "VALUES (:id, 'consultor.um', 'Consultor Um', 'usuario', :hash)",
+        {"id": id_opaco(), "hash": gerar_hash(SENHA)},
+    )
+    historicos: list[list[str]] = []
+
+    class Agente(StubAnswerAgent):
+        async def answer(self, request: Any) -> Any:
+            historicos.append([t.content for t in request.history])
+            async for evento in super().answer(request):
+                yield evento
+
+    app = create_app(config, answer_agent=Agente(), chat_audit=NoAudit())  # a memória é a do Redis
+    peer = (f"teste-{uuid.uuid4().hex}", 50000)
+    conversa = id_opaco()
+    with TestClient(app, base_url="https://testserver", client=peer) as client:
+        admin, consultor = Pessoa(client), Pessoa(client)
+        admin.entrar(LOGIN, SENHA)
+        consultor.entrar("consultor.um", SENHA)
+        inicio = {"conversation_id": conversa, "nova_conversa": True}
+        assert _perguntar(admin, **inicio, turno_id=id_opaco()).status_code == 200
+        assert _perguntar(admin, conversation_id=conversa).status_code == 200
+        postgres_sql(config, "DELETE FROM conversas")  # a purga da excluída
+        assert _perguntar(consultor, **inicio, turno_id=id_opaco()).status_code == 200
+
+    assert [len(h) for h in historicos] == [0, 2, 0]
+    with Redis.from_url(config.redis_url.get_secret_value()) as redis:
+        assert redis.delete(*redis.scan_iter(f"chat:conv:*:{conversa}")) == 2  # uma por dono

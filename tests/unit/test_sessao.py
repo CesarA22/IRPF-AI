@@ -17,7 +17,7 @@ from irpf_ai.api.session import CSRF_HEADER, Sessao, SessaoGravada, get_session_
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import id_opaco
 from irpf_ai.core.senha import gerar_hash
-from irpf_ai.db.contas import Conta, ResultadoDoBootstrap
+from irpf_ai.db.contas import Adocao, Conta, ResultadoDoBootstrap
 
 USUARIO, SENHA = "escritorio", "senha-de-teste-forte"
 
@@ -129,8 +129,8 @@ class _MemoriaContas:
         self.contas[conta.id] = conta
         return "criado"
 
-    async def adotar_conversas(self, login: str) -> int:
-        return 0
+    async def adotar_conversas(self, login: str) -> Adocao:
+        return Adocao(adotadas=0, pendentes=0)
 
 
 def _app(
