@@ -18,3 +18,9 @@ export function horaDeBrasilia(agora: Date): number {
 export function comoChamar(nome: string): string {
   return /^(?:\S+\.\s+)*\S+/.exec(nome.trim())?.[0] ?? "";
 }
+
+/** A letra que representa a pessoa, sem contar o tratamento: "H" para "Dra. Helena Prado". */
+export function inicialDe(nome: string): string {
+  const [letra = ""] = comoChamar(nome).split(/\s+/).at(-1) ?? "";
+  return letra;
+}

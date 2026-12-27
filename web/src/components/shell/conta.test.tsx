@@ -3,7 +3,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { USUARIO_MOCK } from "../../../mocks/handlers.ts";
+import { NOME_MOCK } from "../../../mocks/handlers.ts";
 import { irParaLogin } from "@/lib/api/cliente";
 import { NA_TELA, ouvirAnuncios, renderizar } from "@/test/render";
 import { servidor } from "@/test/servidor";
@@ -33,9 +33,10 @@ async function clicarEmSair() {
 beforeEach(() => vi.mocked(irParaLogin).mockClear());
 
 describe("Conta", () => {
-  it("mostra o usuário e, ao sair com sucesso, leva ao login", async () => {
+  it("mostra o nome da pessoa e, ao sair com sucesso, leva ao login", async () => {
     renderizar(<Conta />);
-    expect(await screen.findByText(USUARIO_MOCK)).toBeInTheDocument();
+    expect(await screen.findByText(NOME_MOCK)).toBeInTheDocument();
+    expect(screen.getByText("H")).toHaveAttribute("aria-hidden");
 
     await clicarEmSair();
     await vi.waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
@@ -52,8 +53,18 @@ describe("Conta", () => {
     await clicarEmSair();
     expect(await screen.findByText(FALHOU, NA_TELA)).toBeInTheDocument();
     expect(irParaLogin).not.toHaveBeenCalled();
-    // Continua logado na tela: o usuário e o botão de sair seguem lá.
-    expect(screen.getByText(USUARIO_MOCK)).toBeInTheDocument();
+    // Continua logado na tela: o nome e o botão de sair seguem lá.
+    expect(screen.getByText(NOME_MOCK)).toBeInTheDocument();
+  });
+
+  it("sem ter lido a sessão, ainda dá para sair quando a API volta", async () => {
+    servidor.use(http.get("*/v1/sessao", () => erroDaApi(503, "api_indisponivel"), { once: true }));
+    const { container } = renderizar(<Conta />);
+    expect(container.querySelector(".animate-pulse-soft")).toBeInTheDocument();
+    await clicarEmSair();
+    expect(screen.getByText("Sua conta")).toBeInTheDocument();
+    expect(container.querySelector(".animate-pulse-soft")).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(irParaLogin).toHaveBeenCalledOnce());
   });
 
   it("deixa tentar de novo, e a segunda tentativa conclui a saída", async () => {
@@ -69,7 +80,7 @@ describe("Conta", () => {
     const falha = () => erroDaApi(503, "api_indisponivel");
     saidaResponde(falha, falha);
     const { rerender } = renderizar(<Conta />);
-    await screen.findByText(USUARIO_MOCK);
+    await screen.findByText(NOME_MOCK);
     const ouvidos = ouvirAnuncios();
     await clicarEmSair();
     await vi.waitFor(() => expect(ouvidos).toEqual([FALHOU]));

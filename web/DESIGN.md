@@ -292,6 +292,8 @@ Sobre a lista de conversas:
   a outra lista no lugar da principal e volta: o rodapé não muda de altura. Ela tem o nome e a seta de voltar
   em cima, os mesmos grupos de data e o mesmo menu. Começar uma conversa nova volta para a principal, onde ela
   nasce. A barra e a gaveta mostram a mesma lista.
+- O canto da conta tem o nome da pessoa e a inicial dele, sem contar o tratamento ("H" para "Dra. Helena").
+  Se a sessão não puder ser lida, ele diz "Sua conta", e ainda dá para sair.
 - Em janela baixa (`short`, menos de 480 px de altura: o celular deitado ou o zoom alto), "Arquivadas" e a
   conta dividem uma linha do rodapé, para a lista não perder altura.
 - A falha ao sair entra em cima do rodapé: "Arquivadas" e "Sair" não saem do lugar.

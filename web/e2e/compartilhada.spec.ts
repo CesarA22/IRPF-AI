@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { TOKEN_COMPARTILHADO, TOKEN_HOSTIL } from "../mocks/dados.ts";
-import { USUARIO_MOCK } from "../mocks/handlers.ts";
+import { NOME_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import {
   blocosDeCada,
   CASOS,
@@ -42,7 +42,7 @@ async function conferirSoLeitura(page: Page) {
   await expect(page.getByRole("navigation")).toHaveCount(0);
   await expect(page.getByRole("link")).toHaveCount(0);
   await expect(page.locator("form, input, textarea")).toHaveCount(0);
-  await expect(page.getByText(USUARIO_MOCK)).toHaveCount(0);
+  for (const daConta of [NOME_MOCK, USUARIO_MOCK]) await expect(page.getByText(daConta)).toHaveCount(0);
   await expect(page.getByText("Sair")).toHaveCount(0);
 }
 

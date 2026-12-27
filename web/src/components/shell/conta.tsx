@@ -5,6 +5,7 @@ import { Botao, BotaoIcone } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { IconeSair } from "@/components/ui/icones";
 import { useSair, useSessao } from "@/lib/api/sessao";
+import { inicialDe } from "@/lib/saudacao";
 import { useAnunciar } from "./anuncios";
 
 const FALHOU = "Não foi possível sair. A sessão pode continuar ativa neste navegador.";
@@ -18,7 +19,7 @@ export function Conta({ children }: { children?: ReactNode }) {
   const anunciar = useAnunciar();
   const sair = useSair(() => anunciar(FALHOU));
   const idDaFalha = useId();
-  const usuario = sessao.data?.usuario;
+  const nome = sessao.data?.nome;
 
   return (
     <div className="shrink-0 border-t border-line-subtle">
@@ -35,23 +36,25 @@ export function Conta({ children }: { children?: ReactNode }) {
       <div className="short:flex short:items-center">
         {children}
         <div className="flex h-12 min-w-0 items-center gap-2 pr-2 pl-4 short:flex-1">
-          {usuario ? (
-            <>
-              <span
-                aria-hidden
-                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-bg text-xs font-medium text-accent-strong uppercase"
-              >
-                {usuario.slice(0, 1)}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">{usuario}</span>
-              <BotaoIcone rotulo="Sair" disabled={sair.pedindo} onClick={sair.pedir}>
-                <IconeSair />
-              </BotaoIcone>
-            </>
-          ) : (
+          {sessao.isPending ? (
             <>
               <Esqueleto className="size-6 rounded-full" />
               <Esqueleto className="h-3 w-24" />
+            </>
+          ) : (
+            <>
+              {nome ? (
+                <span
+                  aria-hidden
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-bg text-xs font-medium text-accent-strong uppercase"
+                >
+                  {inicialDe(nome)}
+                </span>
+              ) : null}
+              <span className="min-w-0 flex-1 truncate text-sm text-fg-muted">{nome ?? "Sua conta"}</span>
+              <BotaoIcone rotulo="Sair" disabled={sair.pedindo} onClick={sair.pedir}>
+                <IconeSair />
+              </BotaoIcone>
             </>
           )}
         </div>
