@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { USUARIO_MOCK } from "../mocks/handlers.ts";
+import { NOME_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import { abreSemSessao, criarLink, entrar, fixarRelogio, violacoes } from "./apoio.ts";
 
 // Cada teste cria a própria conversa: o link público da conversa de exemplo é o mesmo para todos os
@@ -121,7 +121,7 @@ test.describe("diálogo de compartilhar", () => {
     await expect(anonimo.getByRole("article").first()).toBeVisible();
     await expect(anonimo.getByRole("textbox")).toHaveCount(0);
     await expect(anonimo.getByRole("button")).toHaveCount(0);
-    await expect(anonimo.getByText(USUARIO_MOCK)).toHaveCount(0);
+    for (const daConta of [NOME_MOCK, USUARIO_MOCK]) await expect(anonimo.getByText(daConta)).toHaveCount(0);
     // A pergunta chega resumida pela API, e não como foi digitada.
     await expect(anonimo.getByText(NO_COMPUTADOR)).toHaveCount(0);
 

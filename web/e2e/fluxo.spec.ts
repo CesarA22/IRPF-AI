@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO, respostaDaOrientacao } from "../mocks/dados.ts";
-import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
+import { NOME_MOCK, SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
 import {
   abrirConversa,
   conferirCabecalhos,
@@ -127,7 +127,7 @@ test.describe("sessão", () => {
     await page.getByLabel("Senha").fill(SENHA_MOCK);
     await page.getByRole("button", { name: "Entrar" }).click();
     await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
-    await expect(page.getByText(USUARIO_MOCK, { exact: true })).toBeVisible();
+    await expect(page.getByText(NOME_MOCK, { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Sair" }).click();
     await expect(page).toHaveURL(/\/login$/);
@@ -450,7 +450,7 @@ test.describe("celular", () => {
       await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible({ timeout: 1000 });
     }).toPass();
     const menu = page.getByRole("dialog", { name: "Menu" });
-    await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
+    await expect(menu.getByText(NOME_MOCK, { exact: true })).toBeInViewport();
     expect(await violacoes(page)).toEqual([]);
 
     // Fechar sem escolher nada devolve o foco ao botão que abriu, mesmo depois do atalho da busca.
