@@ -613,6 +613,10 @@ def conferir_sem_conta(senha: str) -> bool:
     return False
 
 
+async def aquecer_async() -> None:
+    await asyncio.get_running_loop().run_in_executor(_EXECUTOR, aquecer)
+
+
 async def gerar_hash_async(senha: str) -> str:
     return await asyncio.get_running_loop().run_in_executor(_EXECUTOR, gerar_hash, senha)
 

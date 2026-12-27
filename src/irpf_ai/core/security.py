@@ -754,6 +754,18 @@ def parece_documento(texto: str) -> bool:
     return mascarar_pii(texto) != texto or _PARECE_NUMERO_DE_DOCUMENTO.search(texto) is not None
 
 
+_FORMATO_DO_LOGIN: Final = re.compile(r"[A-Za-z0-9._-]{3,64}")
+
+
+def login_canonico(texto: str) -> str | None:
+    """O login como a conta o guarda (ADR 0015): 3 a 64 de a-z, 0-9, ".", "_" e "-", em
+    minúsculas. O formato é conferido no texto cru, antes de baixar a caixa (U+212A em minúsculas
+    é "k"). None fora do formato e para o que tem cara de documento, que nunca é gravado."""
+    if _FORMATO_DO_LOGIN.fullmatch(texto) is None or parece_documento(texto):
+        return None
+    return texto.lower()
+
+
 _MAX_TENTATIVAS_ID: Final = 50
 
 

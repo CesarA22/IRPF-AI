@@ -1,6 +1,6 @@
 """Tabelas do Postgres (SQLAlchemy Core). Mudança aqui exige revisão nova do Alembic."""
 
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import (
     BigInteger,
@@ -250,4 +250,76 @@ documento_paginas = Table(
         "confianca_ocr IS NULL OR (confianca_ocr >= 0 AND confianca_ocr <= 1)",
         name="confianca_valida",
     ),
+)
+
+
+# ----------------------------------------------------------------- contas (#201, ADR 0015)
+# O login é o canônico (`core.security.login_canonico`); a senha só como hash argon2id.
+PAPEIS = ("admin", "usuario")
+Papel = Literal["admin", "usuario"]
+EVENTOS_DA_CONTA = (
+    "login",
+    "login_falhou",
+    "logout",
+    "senha_trocada",
+    "senha_redefinida",
+    "usuario_criado",
+    "usuario_alterado",
+    "sessoes_invalidadas",
+    "conversa_exportada",
+)
+EventoDaConta = Literal[
+    "login",
+    "login_falhou",
+    "logout",
+    "senha_trocada",
+    "senha_redefinida",
+    "usuario_criado",
+    "usuario_alterado",
+    "sessoes_invalidadas",
+    "conversa_exportada",
+]
+
+usuarios = Table(
+    "usuarios",
+    metadata,
+    Column("id", Text, primary_key=True),  # id_opaco()
+    Column("usuario", Text, nullable=False, unique=True),
+    Column("nome", Text, nullable=False),
+    Column("papel", Text, nullable=False),
+    Column("ativa", Boolean, nullable=False, server_default="true"),
+    Column("troca_de_senha_obrigatoria", Boolean, nullable=False, server_default="false"),
+    Column("senha_hash", Text, nullable=False),
+    Column("senha_temporaria_expira_em", DateTime(timezone=True)),
+    # Subir a versão invalida todas as sessões da conta (ADR 0015).
+    Column("versao_sessao", BigInteger, nullable=False, server_default="0"),
+    Column("criada_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("ultimo_acesso_em", DateTime(timezone=True)),  # só no login (sem escrita por requisição)
+    Column("senha_alterada_em", DateTime(timezone=True)),
+    CheckConstraint("id ~ '^[0-9a-f]{32}$'", name="id_valido"),
+    CheckConstraint("usuario ~ '^[a-z0-9._-]{3,64}$'", name="usuario_valido"),
+    CheckConstraint("char_length(nome) BETWEEN 1 AND 120", name="nome_valido"),
+    CheckConstraint("papel IN ('admin', 'usuario')", name="papel_valido"),
+    CheckConstraint(
+        "senha_temporaria_expira_em IS NULL OR troca_de_senha_obrigatoria",
+        name="temporaria_exige_troca",
+    ),
+)
+
+# Só de inclusão. Nunca a senha, o hash, o token nem o login digitado numa falha (ADR 0015).
+auditoria_contas = Table(
+    "auditoria_contas",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("criado_em", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("evento", Text, nullable=False),
+    Column("ator_id", Text, ForeignKey("usuarios.id")),  # nulo: o sistema ou ninguém identificado
+    Column("alvo_id", Text, ForeignKey("usuarios.id"), index=True),
+    Column("campos", JSONB),  # usuario_alterado: só os nomes dos campos, sem valores
+    CheckConstraint(
+        "evento IN ('login', 'login_falhou', 'logout', 'senha_trocada', 'senha_redefinida', "
+        "'usuario_criado', 'usuario_alterado', 'sessoes_invalidadas', 'conversa_exportada')",
+        name="evento_valido",
+    ),
+    Index("ix_auditoria_contas_criado_em", "criado_em"),
 )

@@ -70,6 +70,7 @@ irpf_ai.migrate --status` (só leitura, nos dois bancos).
 | `OPENAI_EMBEDDING_MODEL`      | literal                                                             |
 | `OPENAI_EMBEDDING_DIMENSIONS` | literal                                                             |
 | `PSEUDONIMO_KEY`              | literal, **diferente em cada ambiente** (ver abaixo)                |
+| `APP_USER`, `APP_PASSWORD`    | literal: a semente do primeiro admin (#201). Usadas na subida só quando não há admin ativo; trocar a senha na variável depois não muda a gravada. `APP_USER` fora do formato (3 a 64 de `a-z`, `0-9`, `.`, `_`, `-`) derruba o deploy |
 | `ANO_CALENDARIO_PADRAO`       | literal, **igual nos três ambientes**: o ano-calendário da temporada, um antes do exercício (`2025` na DIRPF 2026). Vale para quem não diz o ano nem está falando de um dossiê. Muda uma vez por ano, no começo da temporada. Vazia, a app sobe, e o agente pede o ano na pergunta |
 
 Opcionais lidas pela `Settings` (`src/irpf_ai/core/config.py`) quando o código que as
