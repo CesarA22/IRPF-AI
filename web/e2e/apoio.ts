@@ -98,15 +98,35 @@ export const comAnel = (elemento: Element): boolean => elemento.matches(":focus-
 type Caixa = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
 type Ponto = Pick<Caixa, "x" | "y">;
 
-/** Onde o elemento está, com ele já parado. */
+/** Para `evaluate`: nada cobre o meio do elemento. */
+const aoAlcance = (no: Element) => {
+  const { x, y, width, height } = no.getBoundingClientRect();
+  return no.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+};
+
+/**
+ * Onde o elemento está, com ele já parado e nada na frente. Só olha: o ensaio de um `hover` deixaria o mouse
+ * nele, e no celular não há mouse.
+ */
 export async function caixaDe(alvo: Locator): Promise<Caixa> {
-  await alvo.hover({ trial: true });
+  await alvo.scrollIntoViewIfNeeded();
+  await expect.poll(() => alvo.evaluate(aoAlcance)).toBe(true);
   return (await alvo.boundingBox())!;
 }
 /** O meio do elemento, com ele já parado. */
 export async function meioDe(alvo: Locator): Promise<Ponto> {
   const { x, y, width, height } = await caixaDe(alvo);
   return { x: x + width / 2, y: y + height / 2 };
+}
+
+const meio = ({ y, height }: Caixa) => y + height / 2;
+
+/** Um ponto que é dos dois. Eles têm de estar na mesma altura. */
+export function pontoDosDois(um: Caixa, outro: Caixa): Ponto {
+  expect(Math.abs(meio(um) - meio(outro))).toBeLessThan(outro.height / 4);
+  const [de, ate] = [Math.max(um.x, outro.x), Math.min(um.x + um.width, outro.x + outro.width)];
+  expect(ate - de).toBeGreaterThan(8);
+  return { x: (de + ate) / 2, y: meio(outro) };
 }
 
 /**
@@ -121,7 +141,6 @@ export async function abrirMenuSobre(
 ): Promise<Ponto> {
   const opcoes = page.getByRole("button", { name: `Opções de ${conversa}` });
   const item = page.getByRole("menuitem", { name: acao, exact: true });
-  const meio = ({ y, height }: Caixa) => y + height / 2;
   await opcoes.click();
   const falta = meio(await caixaDe(item)) - meio(alvo);
   await page.keyboard.press("Escape");
@@ -131,11 +150,7 @@ export async function abrirMenuSobre(
     rola.scrollTop += quanto;
   }, falta);
   await opcoes.click();
-  const caixa = await caixaDe(item);
-  expect(Math.abs(meio(caixa) - meio(alvo))).toBeLessThan(alvo.height / 4);
-  const [de, ate] = [Math.max(caixa.x, alvo.x), Math.min(caixa.x + caixa.width, alvo.x + alvo.width)];
-  expect(ate - de).toBeGreaterThan(8);
-  return { x: (de + ate) / 2, y: meio(alvo) };
+  return pontoDosDois(await caixaDe(item), alvo);
 }
 
 export type Ponteiro = "touch" | "mouse" | "pen";

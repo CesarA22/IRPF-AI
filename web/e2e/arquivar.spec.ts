@@ -1,15 +1,15 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { conversasDeExemplo, ID_DEMO, ID_ERRO } from "../mocks/dados.ts";
 import { AGORA } from "../playwright.config.ts";
 import { TOQUE_DUPLO_MS } from "../src/lib/toque-duplo.ts";
 import {
   abrirConversa,
-  abrirMenuSobre,
   caixaDe,
   comAnel,
   emCameraLenta,
   entrar,
   meioDe,
+  pontoDosDois,
   porOndePassa,
   quemDiz,
   segurarRespostas,
@@ -22,8 +22,8 @@ const NOME = "Tipos de ativo por contribuinte";
 const VIZINHA = "Cálculo do imposto devido";
 const TERCEIRA = "Pendências do dossiê CT-001";
 const ANTIGA = "Carnê-leão de aluguéis";
-/** Mais abaixo na lista: o menu dela alcança os avisos. */
-const DE_BAIXO = "Ganho de capital na alienação de imóvel";
+const DO_MEIO = "Itens sem documento em CT-004";
+const ULTIMA = "Dependentes e pensão alimentícia";
 const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas", exact: true });
 const arquivadas = (page: Page) => page.getByRole("navigation", { name: "Conversas arquivadas" });
 /** O aviso desta conversa, com o que ele diz dela. */
@@ -369,56 +369,66 @@ test.describe("a janela muda de largura", () => {
 });
 
 for (const { onde, uso } of [
-  { onde: "no computador", uso: { viewport: { width: 1366, height: 700 } } },
+  { onde: "no computador", uso: { viewport: { width: 1366, height: 700 }, hasTouch: false } },
   { onde: "no celular", uso: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
 ]) {
   test.describe(`o clique duplo onde a ação muda, ${onde}`, () => {
     test.use(uso);
+    // No celular não há mouse: o que um clique deixasse ali seguraria o lugar dos avisos.
+    const apertar = (alvo: Locator) => (uso.hasTouch ? alvo.tap() : alvo.click());
 
     test("o Desfazer entra debaixo do Arquivar: o segundo não desfaz, e meio segundo depois o mesmo ponto desfaz", async ({
       page,
-      hasTouch,
     }) => {
       const pedidos = anotarMudancas(page);
       await semPrazoNosAvisos(page);
       await entrar(page);
-      if (hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
+      if (uso.hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
+      const opcoes = (nome: string) => page.getByRole("button", { name: `Opções de ${nome}` });
+      const arquivar = page.getByRole("menuitem", { name: "Arquivar", exact: true });
       const desfazer = (nome: string) => aviso(page, nome).getByRole("button", { name: "Desfazer" });
-      // Onde o desfazer aparece.
-      await page.getByRole("button", { name: `Opções de ${NOME}` }).click();
-      await page.getByRole("menuitem", { name: "Arquivar", exact: true }).click();
+
+      // O aviso conta do pé da janela, e a lista, do alto: há uma altura em que um aparece no lugar do outro. O
+      // menu abre pelo teclado: para clicar, o Playwright pode rolar a lista.
+      await apertar(opcoes(NOME));
+      await apertar(arquivar);
       const alvo = await caixaDe(desfazer(NOME));
       await desfazer(NOME).press("Enter");
-      await expect(aviso(page)).toHaveCount(0);
+      await expect(lista(page).getByRole("link", { name: NOME })).toBeFocused();
+      await opcoes(DO_MEIO).press("Enter");
+      const falta = Math.round((await meioDe(arquivar)).y - alvo.y - alvo.height / 2);
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ ...uso.viewport, height: uso.viewport.height + falta });
+      await opcoes(DO_MEIO).press("Enter");
+      const ponto = pontoDosDois(await caixaDe(arquivar), { ...alvo, y: alvo.y + falta });
       pedidos.length = 0;
 
-      const ponto = await abrirMenuSobre(page, DE_BAIXO, "Arquivar", alvo);
-      const ponteiro = await usarPonteiro(page, hasTouch ? "touch" : "mouse");
+      const ponteiro = await usarPonteiro(page, uso.hasTouch ? "touch" : "mouse");
       const primeiro = Date.now();
       await ponteiro.clicar(ponto, primeiro);
-      await expect(desfazer(DE_BAIXO)).toBeVisible();
+      await expect(desfazer(DO_MEIO)).toBeVisible();
       await ponteiro.clicar(ponto, primeiro + 330);
       // Se este desfizesse, o botão já diria "Desfazendo…".
-      await expect(desfazer(DE_BAIXO)).toBeVisible();
+      await expect(desfazer(DO_MEIO)).toBeVisible();
       await ponteiro.clicar(ponto, primeiro + 2 * TOQUE_DUPLO_MS);
-      await expect(lista(page).getByRole("link", { name: DE_BAIXO })).toBeVisible();
-      expect(pedidos).toEqual([ARQUIVAR, DESARQUIVAR]);
+      // Primeiro o pedido: a linha que sai da lista ainda está à vista por um instante.
+      await expect.poll(() => pedidos).toEqual([ARQUIVAR, DESARQUIVAR]);
+      await expect(lista(page).getByRole("link", { name: DO_MEIO })).toBeVisible();
     });
 
-    test("o Tentar de novo vira Desfazer, e o Desfazer some: o segundo não faz nada", async ({
+    test("o Tentar de novo vira Desfazer: o segundo não desfaz, e o gesto que vem depois desfaz", async ({
       page,
-      hasTouch,
     }) => {
       const pedidos = anotarMudancas(page);
       await semPrazoNosAvisos(page);
       await entrar(page);
-      if (hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
+      if (uso.hasTouch) await page.getByRole("button", { name: "Abrir menu" }).tap();
       await page.route("**/api/v1/conversas/*", (rota) => rota.fulfill({ status: 503 }), { times: 1 });
-      await page.getByRole("button", { name: `Opções de ${NOME}` }).click();
-      await page.getByRole("menuitem", { name: "Arquivar", exact: true }).click();
+      await apertar(page.getByRole("button", { name: `Opções de ${NOME}` }));
+      await apertar(page.getByRole("menuitem", { name: "Arquivar", exact: true }));
       const acao = (nome: string) => page.getByRole("group").getByRole("button", { name: nome });
       const ponto = await meioDe(acao("Tentar de novo"));
-      const ponteiro = await usarPonteiro(page, hasTouch ? "touch" : "mouse");
+      const ponteiro = await usarPonteiro(page, uso.hasTouch ? "touch" : "mouse");
       const agora = Date.now();
       await ponteiro.clicar(ponto, agora);
       await expect(acao("Desfazer")).toBeVisible();
@@ -427,15 +437,9 @@ for (const { onde, uso } of [
       await expect(acao("Desfazer")).toBeVisible();
       expect(pedidos).toEqual([ARQUIVAR, ARQUIVAR]);
 
-      const depois = agora + 2 * TOQUE_DUPLO_MS;
-      await ponteiro.clicar(ponto, depois);
+      await ponteiro.clicar(ponto, agora + 2 * TOQUE_DUPLO_MS);
+      await expect.poll(() => pedidos).toEqual([ARQUIVAR, ARQUIVAR, DESARQUIVAR]);
       await expect(lista(page).getByRole("link", { name: NOME })).toBeVisible();
-      await expect(page.getByRole("group")).toHaveCount(0);
-      // Sem o aviso, pode haver uma conversa neste ponto.
-      await ponteiro.clicar(ponto, depois + 175);
-      await expect(lista(page)).toBeVisible();
-      expect(new URL(page.url()).pathname).toBe("/");
-      expect(pedidos).toEqual([ARQUIVAR, ARQUIVAR, DESARQUIVAR]);
     });
   });
 }
@@ -443,17 +447,42 @@ for (const { onde, uso } of [
 test.describe("no celular", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+  async function escolherComODedo(page: Page, nome: string, acao: string) {
+    await page.getByRole("button", { name: `Opções de ${nome}` }).tap();
+    const item = page.getByRole("menuitem", { name: acao, exact: true });
+    expect((await caixaDe(item)).height).toBeGreaterThanOrEqual(40);
+    await item.tap();
+  }
+
+  test("o Desfazer some, e a lista ocupa o lugar dele: o segundo toque não é da conversa que ficou ali", async ({
+    page,
+  }) => {
+    await semPrazoNosAvisos(page);
+    await entrar(page);
+    await page.getByRole("button", { name: "Abrir menu" }).tap();
+    await escolherComODedo(page, ULTIMA, "Arquivar");
+    const ponto = await meioDe(aviso(page, ULTIMA).getByRole("button", { name: "Desfazer" }));
+    const dedo = await usarPonteiro(page, "touch");
+    const primeiro = Date.now();
+    await dedo.clicar(ponto, primeiro);
+    const naLista = ({ x, y }: typeof ponto) => !!document.elementFromPoint(x, y)?.closest("nav");
+    await expect.poll(() => page.evaluate(naLista, ponto)).toBe(true);
+    const toques = await page.evaluateHandle(() => {
+      const alvos: boolean[] = [];
+      addEventListener("click", ({ target }) => alvos.push((target as Element).closest("nav") !== null));
+      return alvos;
+    });
+    await dedo.clicar(ponto, primeiro + 175);
+    expect(await toques.jsonValue()).toEqual([]);
+    await dedo.clicar(ponto, primeiro + 2 * TOQUE_DUPLO_MS);
+    expect(await toques.jsonValue()).toEqual([true]);
+  });
+
   test("arquivar, desfazer e desarquivar com o dedo, sem sair do menu", async ({ page }) => {
     await semPrazoNosAvisos(page);
     await entrar(page);
     await page.getByRole("button", { name: "Abrir menu" }).tap();
-    const escolherComODedo = async (nome: string, acao: string) => {
-      await page.getByRole("button", { name: `Opções de ${nome}` }).tap();
-      const item = page.getByRole("menuitem", { name: acao, exact: true });
-      expect((await caixaDe(item)).height).toBeGreaterThanOrEqual(40);
-      await item.tap();
-    };
-    await escolherComODedo(NOME, "Arquivar");
+    await escolherComODedo(page, NOME, "Arquivar");
     const desfazer = aviso(page).getByRole("button", { name: "Desfazer" });
     await expect(desfazer).toBeInViewport({ ratio: 1 });
     expect((await caixaDe(desfazer)).height).toBeGreaterThanOrEqual(40);
@@ -461,7 +490,7 @@ test.describe("no celular", () => {
     await expect(lista(page).getByRole("link", { name: NOME })).toBeInViewport({ ratio: 1 });
 
     await abrirArquivadas(page).tap();
-    await escolherComODedo(ANTIGA, "Desarquivar");
+    await escolherComODedo(page, ANTIGA, "Desarquivar");
     await expect(arquivadas(page).getByRole("link", { name: ANTIGA })).toHaveCount(0);
     await expect(aviso(page, ANTIGA, "Conversa desarquivada.")).toBeInViewport({ ratio: 1 });
     expect(await violacoes(page)).toEqual([]);
