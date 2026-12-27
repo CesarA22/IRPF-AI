@@ -103,6 +103,7 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("A Lei nº 14.754/2023 vale para mim?", ()),
         ("A lei 14.754, de 12 de dezembro de 2023, vale para mim?", ()),
         ("A LC 224/2025 e a IN RFB nº 2.312/2026 valem para mim?", ()),
+        ("A LC nº 224/2025, a in rfb 208/2002 e a 2.312/2026 valem para mim?", ()),
         (unicodedata.normalize("NFD", "A Instrução Normativa nº 2.312, de 2026, vale?"), ()),
         ("Vence em 04/2026?", (2026,)),  # e isto é um mês, não o número de uma norma
         ("Nem dinheiro: R$ 2025, R$2025 ou R$ 2.025,00", ()),

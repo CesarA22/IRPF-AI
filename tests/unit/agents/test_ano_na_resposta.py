@@ -32,7 +32,7 @@ V04, V15 = "O que fundamenta a V04", "O que fundamenta a V15"
 VALIA_ATE_2025, VALE_DESDE_2026 = "Lei antiga, art. 1º", "Lei nova, art. 1º"
 PADRAO = "Considerei o ano-calendário 2025, porque a pergunta não diz qual é."
 DO_CT001 = "Considerei o ano-calendário 2026, o do dossiê SINT-CT-001."
-NAO_O_DO_CASO = ", e não o da data do caso que a pergunta cita."
+NAO_O_DO_CASO = ", e não o da data que a pergunta cita."
 UM_SO = "não deu para saber de qual ano-calendário é a pergunta"
 OU_NENHUM = (f"{UM_SO}; escreva um ano só, com quatro algarismos, depois de “ano-calendário” ou de "
              "“DIRPF”, ou não escreva nenhum, e vale o do dossiê.")  # fmt: skip
@@ -508,6 +508,12 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
                     f"{V04} no ano de 2025 para o dossiê CT-001, por gentileza?",
                     "O que falta no CT-001 em 2025?")),
         (f"{V04} no ano de 2025 para o dossiê CT-001, urgente?", "nao_sustentada", FALA_EM_2025),
+        # Nem o número do dossiê some com o ano, como se os dois fossem o nome de uma norma.
+        *((p.format(d), "nao_sustentada",
+           "é do ano-calendário 2026, e a pergunta é sobre o ano-calendário 2025.")
+          for p in ("O que falta no {}?", f"{V04} para o {{}}?")
+          for d in ("CT-001/2025", "SINT-CT-001/2025", "ct 001/2025", "CT001 / 2025", "CT-001-2025",
+                    "CT-001 (2025)", "CT-001 de 2025")),
         ("O que falta no CT-001, com urgência, em 2025?", "nao_sustentada", FALA_EM_2025),
         ("O que falta no CT-001, que recebeu dividendos em 2025?", "nao_sustentada", FALA_EM_2025),
         *((f"O que falta no CT-001, {sem} 2026?", "nao_sustentada", QUAL_E.format(2026))

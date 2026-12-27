@@ -197,7 +197,7 @@ class AnoUsado:
         if self.dossie is not None:
             texto += f", o do dossiê {self.dossie}"
             if self.outro_no_caso:
-                texto += ", e não o da data do caso que a pergunta cita"
+                texto += ", e não o da data que a pergunta cita"
         elif self.qual is not None:
             texto += f", {self.qual}"
         elif self.assumido:
@@ -240,8 +240,11 @@ _DOIS_MIL = re.compile(
     rf"\b(dois mil)(?: e)? ((?:{_DEZ_A_TRINTA})(?: (?:e )?(?:{_UM_A_NOVE}))?|{_UM_A_NOVE})\b"
 )
 _CPF_TROCADO = "<cpf:[^>]*>"
-# "LC 224/2025": o número e o ano de uma norma que a gramática de `NORMA` não conhece.
-_OUTRA_NORMA = re.compile(rf"(?<![\d./])(?:\d{{3}}|\d{{1,3}}(?:\.\d{{3}})+)/{_AAAA}")
+# "LC 224/2025", "2.312/2026": o número e o ano de uma norma que a gramática de `NORMA` não conhece.
+# Só com a sigla dela ou com o ponto do milhar: em "CT-001/2025" e em "001/2025", o ano é da pergunta.
+_OUTRA_NORMA = re.compile(
+    rf"(?:(?<![\d./])\d{{1,3}}(?:\.\d{{3}})+|\b(?:lc|dl|in|mp|sc|adi|pn)(?: [a-z]+){{0,2}} \d+)/{_AAAA}"
+)
 
 
 def _escrito(pergunta: str) -> str:

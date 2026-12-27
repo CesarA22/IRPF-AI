@@ -825,6 +825,8 @@ NAO_DEU = "não deu para saber de qual ano-calendário é a pergunta; "
         ("O que fundamenta a V15 para o CT-001 antes do exercício 2027?", NAO_DEU),
         ("Antes do exercício 2027, o que falta no CT-001?", NAO_DEU),
         ("O que falta no CT-001 em 2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que falta no CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        ("O que fundamenta a V15 para o CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
         ("O que falta no CT-001, que recebeu lucros em 2025?",
          f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
         # E o controle: a data em que o bem mudou de dono não é o ano da pergunta.
@@ -849,8 +851,7 @@ async def test_o_ano_escrito_vence_o_do_dossie(
         return
     assert ("Norma 0" in r.answer) is ("V15" in pergunta)
     assert r.claims[-1].texto == (
-        "Considerei o ano-calendário 2026, o do dossiê CT-001, e não o da data do caso que a "
-        "pergunta cita."
+        "Considerei o ano-calendário 2026, o do dossiê CT-001, e não o da data que a pergunta cita."
     )
 
 
