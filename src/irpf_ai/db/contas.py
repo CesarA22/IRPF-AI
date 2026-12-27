@@ -56,6 +56,18 @@ class ContaDetalhe:
     senha_temporaria_expira_em: datetime | None
 
 
+@dataclass(frozen=True, slots=True)
+class Ator:
+    """O admin que pede, com a versão da conta conferida pela sessão desta requisição."""
+
+    conta_id: str
+    versao: int
+
+
+class AtorSemAcessoError(Exception):
+    """Na hora de gravar, quem pede já não é admin ativo naquela versão: a sessão caiu."""
+
+
 class UltimoAdminError(Exception):
     """A mudança deixaria o sistema sem admin ativo."""
 
@@ -87,16 +99,17 @@ class ContaStore(Protocol):
     async def listar(self) -> list[ContaDetalhe]: ...
 
     async def criar(
-        self, *, ator_id: str, usuario: str, nome: str, papel: Papel, senha_hash: str
+        self, *, ator: Ator, usuario: str, nome: str, papel: Papel, senha_hash: str
     ) -> ContaDetalhe | None:
-        """Com `senha_hash` como temporária. None se o login já existe."""
+        """Com `senha_hash` como temporária. None se o login já existe. As três escritas da gestão
+        levantam AtorSemAcessoError."""
         ...
 
     async def alterar(
         self,
         conta_id: str,
         *,
-        ator_id: str,
+        ator: Ator,
         nome: str | None,
         papel: Papel | None,
         ativa: bool | None,
@@ -105,7 +118,7 @@ class ContaStore(Protocol):
         ...
 
     async def redefinir_senha(
-        self, conta_id: str, *, ator_id: str, senha_hash: str
+        self, conta_id: str, *, ator: Ator, senha_hash: str
     ) -> ContaDetalhe | None: ...
 
 
@@ -166,6 +179,22 @@ async def registrar(
             campos=list(campos) if campos is not None else None,
         )
     )
+
+
+async def _travar_e_conferir(conn: AsyncConnection, ator: Ator) -> None:
+    """Sob a trava, quem pede ainda é admin ativo na versão que a sessão conferiu (rodada 1 do Lince
+    no #319): a mudança concorrente que o derrubou vence, e nada dele é gravado."""
+    await conn.execute(_TRAVA_DOS_ADMINS)
+    vale = select(
+        exists().where(
+            usuarios.c.id == ator.conta_id,
+            usuarios.c.papel == "admin",
+            usuarios.c.ativa,
+            usuarios.c.versao_sessao == ator.versao,
+        )
+    )
+    if not await conn.scalar(vale):
+        raise AtorSemAcessoError
 
 
 class PostgresContas:
@@ -295,6 +324,7 @@ class PostgresContas:
         )
         sem_dono = conversas.c.dono_id.is_(None)
         async with self._engine.begin() as conn:
+            await conn.execute(_TRAVA_DOS_ADMINS)  # quem é admin não muda no meio da adoção
             dono_id = await conn.scalar(dono)
             if dono_id is not None:
                 resultado = await conn.execute(
@@ -311,7 +341,7 @@ class PostgresContas:
             return [ContaDetalhe(**linha._mapping) for linha in await conn.execute(consulta)]
 
     async def criar(
-        self, *, ator_id: str, usuario: str, nome: str, papel: Papel, senha_hash: str
+        self, *, ator: Ator, usuario: str, nome: str, papel: Papel, senha_hash: str
     ) -> ContaDetalhe | None:
         comando = (
             upsert(usuarios)
@@ -327,23 +357,24 @@ class PostgresContas:
             .returning(*_DETALHE)
         )
         async with self._engine.begin() as conn:
+            await _travar_e_conferir(conn, ator)
             linha = (await conn.execute(comando)).one_or_none()
             if linha is None:
                 return None
-            await registrar(conn, "usuario_criado", ator_id=ator_id, alvo_id=linha.id)
+            await registrar(conn, "usuario_criado", ator_id=ator.conta_id, alvo_id=linha.id)
         return ContaDetalhe(**linha._mapping)
 
     async def alterar(
         self,
         conta_id: str,
         *,
-        ator_id: str,
+        ator: Ator,
         nome: str | None,
         papel: Papel | None,
         ativa: bool | None,
     ) -> ContaDetalhe | None:
         async with self._engine.begin() as conn:
-            await conn.execute(_TRAVA_DOS_ADMINS)
+            await _travar_e_conferir(conn, ator)
             atual = (
                 await conn.execute(
                     select(*_DETALHE).where(usuarios.c.id == conta_id).with_for_update()
@@ -384,14 +415,20 @@ class PostgresContas:
                 )
             ).one()
             await registrar(
-                conn, "usuario_alterado", ator_id=ator_id, alvo_id=conta_id, campos=list(mudam)
+                conn,
+                "usuario_alterado",
+                ator_id=ator.conta_id,
+                alvo_id=conta_id,
+                campos=list(mudam),
             )
             if derruba:
-                await registrar(conn, "sessoes_invalidadas", ator_id=ator_id, alvo_id=conta_id)
+                await registrar(
+                    conn, "sessoes_invalidadas", ator_id=ator.conta_id, alvo_id=conta_id
+                )
         return ContaDetalhe(**linha._mapping)
 
     async def redefinir_senha(
-        self, conta_id: str, *, ator_id: str, senha_hash: str
+        self, conta_id: str, *, ator: Ator, senha_hash: str
     ) -> ContaDetalhe | None:
         comando = (
             update(usuarios)
@@ -402,9 +439,10 @@ class PostgresContas:
             .returning(*_DETALHE)
         )
         async with self._engine.begin() as conn:
+            await _travar_e_conferir(conn, ator)
             linha = (await conn.execute(comando)).one_or_none()
             if linha is None:
                 return None
-            await registrar(conn, "senha_redefinida", ator_id=ator_id, alvo_id=conta_id)
-            await registrar(conn, "sessoes_invalidadas", ator_id=ator_id, alvo_id=conta_id)
+            await registrar(conn, "senha_redefinida", ator_id=ator.conta_id, alvo_id=conta_id)
+            await registrar(conn, "sessoes_invalidadas", ator_id=ator.conta_id, alvo_id=conta_id)
         return ContaDetalhe(**linha._mapping)

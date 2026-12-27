@@ -5,6 +5,7 @@ que a cria e nunca volta em log, auditoria nem leitura da conta.
 """
 
 import unicodedata
+from collections.abc import AsyncIterator
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Self
@@ -30,12 +31,20 @@ from irpf_ai.api.session import (
     TEMPORARIA_VALIDADE_H,
     Papel,
     Sessao,
+    SessionStore,
     exigir_admin,
     exigir_admin_com_csrf,
+    get_session_store,
 )
 from irpf_ai.core.security import login_canonico, parece_documento
 from irpf_ai.core.senha import gerar_hash_async, gerar_temporaria
-from irpf_ai.db.contas import ContaDetalhe, ContaStore, UltimoAdminError
+from irpf_ai.db.contas import (
+    Ator,
+    AtorSemAcessoError,
+    ContaDetalhe,
+    ContaStore,
+    UltimoAdminError,
+)
 
 router = APIRouter(prefix="/v1/admin", tags=["contas"])
 
@@ -173,6 +182,22 @@ def _conta(detalhe: ContaDetalhe) -> Conta:
     return Conta.model_validate(asdict(detalhe))
 
 
+async def _ator(
+    sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    store: Annotated[SessionStore, Depends(get_session_store)],
+) -> AsyncIterator[Ator]:
+    """Quem pede, para a escrita conferir de novo sob a trava. Se perdeu o acesso no meio, a sessão
+    cai como cairia na requisição seguinte."""
+    try:
+        yield Ator(sessao.conta_id, sessao.versao)
+    except AtorSemAcessoError:
+        await store.apagar(sessao.token)
+        raise ApiError(401, "sessao_necessaria", "Sessão necessária.") from None
+
+
+Admin = Annotated[Ator, Depends(_ator)]
+
+
 def _nao_encontrado() -> ApiError:
     return ApiError(404, "usuario_nao_encontrado", "Usuário não encontrado.")
 
@@ -200,13 +225,11 @@ async def listar(_sessao: Annotated[Sessao, Depends(exigir_admin)], contas: Cont
         **REQUISICAO_INVALIDA,
     },
 )
-async def criar(
-    body: NovaConta, sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)], contas: Contas
-) -> ContaCriada:
+async def criar(body: NovaConta, ator: Admin, contas: Contas) -> ContaCriada:
     """A conta nasce com a troca de senha obrigatória no primeiro login."""
     temporaria = gerar_temporaria()
     criada = await contas.criar(
-        ator_id=sessao.conta_id,
+        ator=ator,
         usuario=body.usuario,
         nome=body.nome,
         papel=body.papel,
@@ -232,17 +255,17 @@ async def criar(
 async def alterar(
     usuario_id: UsuarioId,
     body: AlteracaoDeConta,
-    sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    ator: Admin,
     contas: Contas,
 ) -> Conta:
-    if usuario_id == sessao.conta_id and (body.papel == "usuario" or body.ativa is False):
+    if usuario_id == ator.conta_id and (body.papel == "usuario" or body.ativa is False):
         raise ApiError(
             409, "proprio_usuario", "Você não pode mudar o próprio papel nem se desativar."
         )
     try:
         alterada = await contas.alterar(
             usuario_id,
-            ator_id=sessao.conta_id,
+            ator=ator,
             nome=body.nome,
             papel=body.papel,
             ativa=body.ativa,
@@ -272,17 +295,17 @@ async def alterar(
 )
 async def redefinir_senha(
     usuario_id: UsuarioId,
-    sessao: Annotated[Sessao, Depends(exigir_admin_com_csrf)],
+    ator: Admin,
     contas: Contas,
 ) -> SenhaTemporaria:
     """Gera a temporária, marca a troca obrigatória e invalida todas as sessões da conta."""
-    if usuario_id == sessao.conta_id:
+    if usuario_id == ator.conta_id:
         raise ApiError(
             409, "proprio_usuario", "Troque a própria senha em Trocar senha, com a senha atual."
         )
     temporaria = gerar_temporaria()
     redefinida = await contas.redefinir_senha(
-        usuario_id, ator_id=sessao.conta_id, senha_hash=await gerar_hash_async(temporaria)
+        usuario_id, ator=ator, senha_hash=await gerar_hash_async(temporaria)
     )
     if redefinida is None:
         raise _nao_encontrado()

@@ -9,13 +9,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import text
 
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
 from irpf_ai.db import migrate
-from irpf_ai.db.contas import PostgresContas, UltimoAdminError
+from irpf_ai.db.contas import Ator, AtorSemAcessoError, PostgresContas, UltimoAdminError
 from irpf_ai.db.engine import create_db_engine
 from tests.integration.conftest import Pessoa, postgres_sql
 
@@ -150,21 +151,72 @@ def test_dois_admins_ao_mesmo_tempo_nunca_deixam_o_sistema_sem_admin(config: Set
             um = await contas.por_login("adm.um")
             assert um is not None
             dois = await contas.criar(
-                ator_id=um.id, usuario="adm.dois", nome="Dois", papel="admin", senha_hash="x"
+                ator=Ator(um.id, 0), usuario="adm.dois", nome="Dois", papel="admin", senha_hash="x"
             )
             assert dois is not None
 
             async def desativar(ator: str, alvo: str) -> str:
                 try:
-                    await contas.alterar(alvo, ator_id=ator, nome=None, papel=None, ativa=False)
-                except UltimoAdminError:
-                    return "ultimo_admin"
+                    await contas.alterar(
+                        alvo, ator=Ator(ator, 0), nome=None, papel=None, ativa=False
+                    )
+                except AtorSemAcessoError:
+                    return "sem_acesso"
                 return "ok"
 
             resultados = await asyncio.gather(desativar(um.id, dois.id), desativar(dois.id, um.id))
-            assert await contas.ha_admin_ativo()
+            (restante,) = [c for c in await contas.listar() if c.ativa]
+            with pytest.raises(UltimoAdminError):  # o último, também no próprio pedido
+                await contas.alterar(
+                    restante.id, ator=Ator(restante.id, 0), nome=None, papel="usuario", ativa=None
+                )
             return sorted(resultados)
         finally:
             await engine.dispose()
 
-    assert asyncio.run(cenario()) == ["ok", "ultimo_admin"]
+    assert asyncio.run(cenario()) == ["ok", "sem_acesso"]
+
+
+@pytest.mark.parametrize("mudanca", ["ativa = false", "papel = 'usuario'", "nome = nome"])
+@pytest.mark.parametrize("pedido", ["criar", "alterar", "redefinir"])
+def test_admin_que_perde_o_acesso_no_meio_nao_grava_nada(
+    clientes: tuple[Pessoa, Pessoa],
+    config: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    pedido: str,
+    mudanca: str,
+) -> None:
+    """Rodada 1 do Lince no #319: a sessão já foi conferida quando a conta de quem pede muda de
+    versão. A escrita confere de novo, sob a trava: 401, sem conta, temporária nem auditoria."""
+    admin, _ = clientes
+    alvo = _criar(admin).json()["conta"]["id"]
+    ator = admin.get("/v1/sessao").json()["id"]
+    metodo = {"criar": "criar", "alterar": "alterar", "redefinir": "redefinir_senha"}[pedido]
+    original = getattr(PostgresContas, metodo)
+
+    async def com_mudanca(self: PostgresContas, *args: Any, **kwargs: Any) -> Any:
+        async with self._engine.begin() as conn:  # entre a sessão conferida e a escrita
+            await conn.execute(
+                text(f"UPDATE usuarios SET {mudanca}, versao_sessao = versao_sessao + 1 "  # noqa: S608
+                     "WHERE id = :id"), {"id": ator},
+            )  # fmt: skip
+        return await original(self, *args, **kwargs)
+
+    def retrato() -> list[Any]:
+        contas = postgres_sql(config, "SELECT id, nome, ativa, senha_hash FROM usuarios WHERE id <> "
+                              ":ator ORDER BY id", {"ator": ator})  # fmt: skip
+        return [contas, postgres_sql(config, "SELECT count(*) FROM auditoria_contas")]
+
+    antes = retrato()
+    monkeypatch.setattr(PostgresContas, metodo, com_mudanca)
+    url = f"/v1/admin/usuarios/{alvo}"
+    resposta = {
+        "criar": lambda: _criar(admin, "consultor.dois"),
+        "alterar": lambda: admin.patch(url, json={"nome": "Outro"}),
+        "redefinir": lambda: admin.post(f"{url}/senha"),
+    }[pedido]()
+
+    assert _codigo(resposta) == (401, "sessao_necessaria")
+    assert "senha_temporaria" not in resposta.text
+    assert retrato() == antes
+    assert _codigo(admin.get("/v1/sessao")) == (401, "sessao_necessaria")
