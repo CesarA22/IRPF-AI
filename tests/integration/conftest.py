@@ -3,6 +3,9 @@
 No CI os serviços (Neo4j 5, Redis 7, Postgres 16) já sobem como `services` do GitHub
 Actions e chegam por `TEST_*_URL`. Localmente, sem essas variáveis, sobem via testcontainers
 (precisa de Docker). Um container por sessão de testes.
+
+O serviço de `TEST_*_URL` pode ser compartilhado: um teste só apaga nele o que ele mesmo criou. O que
+varre ou apaga por padrão usa o container exclusivo do módulo (`neo4j_exclusivo`, `redis_exclusivo`).
 """
 
 import asyncio
@@ -13,11 +16,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from redis.connection import parse_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from irpf_ai.core.config import Settings
-from tests.conftest import TEST_ENV
+from tests.conftest import SESSAO_DE_TESTE, TEST_ENV
+from tests.servicos_de_teste import DESTA_MAQUINA
 
 NEO4J_IMAGE = "neo4j:5"
 REDIS_IMAGE = "redis:7"
@@ -50,9 +55,22 @@ def neo4j_conn() -> Iterator[Neo4jConn]:
         )
 
 
+def recusar_redis_de_fora(url: str) -> None:
+    """Os testes gravam e apagam chaves: `TEST_REDIS_URL` só vale para um Redis desta máquina. Quem lê a
+    URL é o leitor do cliente, que é quem vai se conectar. A recusa não a repete, porque ela pode ter
+    senha."""
+    if parse_url(url).get("host", "localhost") not in DESTA_MAQUINA:
+        pytest.fail(
+            "TEST_REDIS_URL não é desta máquina, e os testes gravam e apagam chaves. Use localhost "
+            "ou tire a variável, para subir um container.",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(scope="session")
 def redis_url() -> Iterator[str]:
     if url := os.environ.get("TEST_REDIS_URL"):
+        recusar_redis_de_fora(url)
         yield url
         return
     from testcontainers.community.redis import RedisContainer
@@ -125,6 +143,23 @@ def neo4j_exclusivo(neo4j_conn: Neo4jConn) -> Iterator[Neo4jConn]:
         )
 
 
+@pytest.fixture(scope="module")
+def redis_exclusivo(redis_url: str) -> Iterator[str]:
+    """Redis descartável só do módulo, para o que varre ou apaga por padrão, como a limpeza das escolhas
+    (#284), mesmo com ``TEST_REDIS_URL`` definido. O endereço é o do container, sem nada da URL do
+    compartilhado, onde uma chave com o nome que a limpeza procura precisa sobreviver ao módulo inteiro."""
+    from redis import Redis
+    from testcontainers.community.redis import RedisContainer
+
+    alheia = f"irpf:llm:v1:escolha:sentinela-{uuid.uuid4().hex}"
+    with Redis.from_url(redis_url) as compartilhado:
+        compartilhado.set(alheia, "alheia", ex=3600)
+        with RedisContainer(REDIS_IMAGE) as container:
+            porta = container.get_exposed_port(container.port)
+            yield f"redis://{container.get_container_host_ip()}:{porta}/9"
+        assert compartilhado.getdel(alheia) == b"alheia", "o Redis compartilhado foi tocado"
+
+
 def postgres_sql(
     settings: Settings, consulta: str, params: dict[str, Any] | None = None
 ) -> list[Any]:
@@ -162,3 +197,51 @@ def postgres_isolado(integration_settings: Settings) -> Iterator[Settings]:
     finally:
         postgres_sql(integration_settings, f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         postgres_sql(integration_settings, f"DROP TABLE IF EXISTS public.{sentinela}")
+
+
+def migrar_com_conta(settings: Settings) -> None:
+    """Migra o schema do teste e cria a conta de `liberar_sessao`, dona das conversas dela."""
+    from irpf_ai.db import migrate
+
+    migrate.upgrade(settings)
+    postgres_sql(
+        settings,
+        "INSERT INTO usuarios (id, usuario, nome, papel, senha_hash) "
+        "VALUES (:id, 'teste', 'Teste', 'admin', 'sem-login')",
+        {"id": SESSAO_DE_TESTE.conta_id},
+    )
+
+
+class Pessoa:
+    """Uma pessoa logada, com os próprios cookies e CSRF, sobre UM TestClient: cada TestClient
+    aberto tem o seu event loop, e os pools da app são de um só."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self._cookie: str | None = None
+        self.csrf: dict[str, str] = {}
+
+    def entrar(self, usuario: str, senha: str) -> Any:
+        self.csrf = {}
+        return self.post("/v1/sessao", json={"usuario": usuario, "senha": senha})
+
+    def request(self, metodo: str, url: str, **kwargs: Any) -> Any:
+        self._client.cookies.clear()
+        cookie = {"cookie": f"irpf_sessao={self._cookie}"} if self._cookie else {}
+        resposta = self._client.request(metodo, url, headers={**self.csrf, **cookie}, **kwargs)
+        self._cookie = resposta.cookies.get("irpf_sessao") or self._cookie
+        if url.startswith("/v1/sessao") and metodo != "GET" and resposta.status_code == 200:
+            self.csrf = {"X-CSRF-Token": resposta.json()["csrf_token"]}
+        return resposta
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> Any:
+        return self.request("POST", url, **kwargs)
+
+    def patch(self, url: str, **kwargs: Any) -> Any:
+        return self.request("PATCH", url, **kwargs)
+
+    def delete(self, url: str, **kwargs: Any) -> Any:
+        return self.request("DELETE", url, **kwargs)

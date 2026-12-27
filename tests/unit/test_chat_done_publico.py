@@ -18,6 +18,7 @@ from irpf_ai.agents.contract import (
     ClaimOut,
     DoneEvent,
     ErrorEvent,
+    FactsEvent,
     ModelUsage,
     QueryRun,
     StatusEvent,
@@ -111,6 +112,7 @@ class _Agente:
             confidence=COMPLETO.confidence,
             confidence_components={"citacoes": 1.0, "juiz": 0.8},
         )
+        yield FactsEvent(claims=COMPLETO.claims, tables=COMPLETO.tables)
         yield TokenEvent(text=COMPLETO.answer)
         yield DoneEvent(result=COMPLETO)
 
@@ -204,6 +206,7 @@ CAMPOS_POR_EVENTO = {
     "status": {"type", "stage", "route"},
     "citations": {"type", "citations"},
     "verification": {"type", "steps", "confidence"},
+    "facts": {"type", "claims", "tables"},
     "token": {"type", "text"},
     "title": {"type", "title", "provisional"},
     "done": {"type", "result"},
@@ -221,7 +224,7 @@ def test_todo_evento_publico_so_tem_os_campos_da_lista(cliente: TestClient) -> N
     corpo, eventos = _eventos(cliente)
 
     assert [e["type"] for e in eventos] == [
-        "title", "status", "citations", "verification", "token", "done",
+        "title", "status", "citations", "verification", "facts", "token", "done",
     ]  # fmt: skip
     for evento in eventos:
         assert set(evento) == CAMPOS_POR_EVENTO[evento["type"]], evento["type"]
@@ -244,7 +247,7 @@ def test_lista_cobre_todo_evento_do_contrato_e_os_que_passam_direto() -> None:
     falhar: entrar no navegador é decisão de contrato com o web."""
     tipos = {m.model_fields["type"].default for m in get_args(get_args(AgentEvent)[0])}
     assert tipos == set(CAMPOS_POR_EVENTO)
-    for modelo in (StatusEvent, CitationsEvent, TokenEvent, ErrorEvent):
+    for modelo in (StatusEvent, CitationsEvent, FactsEvent, TokenEvent, ErrorEvent):
         assert set(modelo.model_fields) == CAMPOS_POR_EVENTO[modelo.model_fields["type"].default]
     assert set(VerificacaoPublica.model_fields) == CAMPOS_POR_EVENTO["verification"]
     assert set(TituloPublico.model_fields) == CAMPOS_POR_EVENTO["title"]

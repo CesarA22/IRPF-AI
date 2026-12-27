@@ -71,7 +71,8 @@ jobs:
   integration:
     name: integration
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A suíte já passa perto de 10 min em todo branch (#281).
+    timeout-minutes: 20
     services:
       neo4j:
         image: neo4j:5

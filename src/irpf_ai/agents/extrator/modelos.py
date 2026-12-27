@@ -29,6 +29,7 @@ TipoExtraido = Literal[
     "TD-RECIBO-DESPESA-DEDUTIVEL",
     "TD-RELATORIO-FONTES-PAGADORAS",
     "TD-RELACAO-DARFS",
+    "TD-ATA-APROVACAO-LUCROS",
 ]
 Valor = str | int | Decimal | date
 

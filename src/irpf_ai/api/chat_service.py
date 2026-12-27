@@ -63,9 +63,11 @@ ERRO_LLM_INDISPONIVEL = ErrorEvent(code="llm_indisponivel", message=LLMQuotaErro
 
 
 class ConversationMemory(Protocol):
-    async def history(self, conversation_id: str) -> list[Turn]: ...
+    """`chave`: o dono e a conversa (`TurnoAberto.chave_da_memoria`)."""
 
-    async def append(self, conversation_id: str, turns: Sequence[Turn]) -> None: ...
+    async def history(self, chave: str) -> list[Turn]: ...
+
+    async def append(self, chave: str, turns: Sequence[Turn]) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,7 @@ class ConversaStore(Protocol):
         request_id: str,
         titulo_provisorio: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> Abertura: ...
 
     async def concluir(
@@ -118,7 +121,13 @@ class ConversaStore(Protocol):
         ...
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self,
+        conversa_id: str,
+        titulo: str,
+        origem: str,
+        *,
+        turno: int,
+        dono_id: str | None = None,
     ) -> bool: ...
 
 
@@ -135,6 +144,7 @@ class NoConversas:
         request_id: str,
         titulo_provisorio: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> Abertura:
         return Abertura(
             numero=1,
@@ -159,7 +169,13 @@ class NoConversas:
         return True
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self,
+        conversa_id: str,
+        titulo: str,
+        origem: str,
+        *,
+        turno: int,
+        dono_id: str | None = None,
     ) -> bool:
         return False
 
@@ -181,16 +197,30 @@ TURNOS_DE_TITULO = frozenset({1, 3})
 
 @dataclass(frozen=True, slots=True)
 class TurnoAberto:
-    """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele."""
+    """Um turno pronto para o stream: pergunta sanitizada, prazos e o que o banco sabe dele.
+
+    `pergunta` é a forma normalizada, a de sempre (agente, memória, título); `pergunta_gravada`
+    é como veio, só com o CPF trocado (conversa e auditoria, #265)."""
 
     conversation_id: str
     request_id: str
     turno_id: str
     pergunta: str
+    pergunta_gravada: str
     abertura: Abertura
     inicio: float  # perf_counter da entrada
     limite: float  # loop.time() do teto total
     deadline_agente: float  # time.monotonic() do orçamento do agente
+    dono_id: str | None = None  # a conta (None: o playground)
+
+    @property
+    def chave_da_memoria(self) -> str:
+        """A memória é da conversa DESTE dono: o id é escolhido pelo cliente e pode ser reusado
+        por outra conta depois que a conversa excluída é apagada, com a memória ainda viva no
+        Redis (rodada 1 do Lince no #317)."""
+        if self.dono_id is None:
+            return self.conversation_id
+        return f"{self.dono_id}:{self.conversation_id}"
 
 
 def titulo_inicial(pergunta: str, limite: int = 57) -> str:
@@ -207,10 +237,10 @@ def titulo_inicial(pergunta: str, limite: int = 57) -> str:
 class NoMemory:
     """Sem memória: toda pergunta é a primeira da conversa."""
 
-    async def history(self, conversation_id: str) -> list[Turn]:
+    async def history(self, chave: str) -> list[Turn]:
         return []
 
-    async def append(self, conversation_id: str, turns: Sequence[Turn]) -> None:
+    async def append(self, chave: str, turns: Sequence[Turn]) -> None:
         return None
 
 
@@ -284,10 +314,15 @@ class ChatService:
         agent_deadline_s: float,
         conversas: ConversaStore | None = None,
         titulador: Titulador | None = None,
+        sanitize_gravacao: Sanitizer | None = None,
     ) -> None:
+        """`sanitize` dá a forma normalizada, que o agente, a memória e o titulador recebem;
+        `sanitize_gravacao`, a forma gravada na conversa e na auditoria e emitida no título
+        (sem ela, a mesma)."""
         self._agent = agent
         self._titulador = titulador
         self._sanitize = sanitize
+        self._gravacao = sanitize_gravacao or sanitize
         self._memory = memory
         self._audit = audit
         self._conversas = conversas
@@ -307,10 +342,13 @@ class ChatService:
         turno_id: str | None,
         request_id: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> TurnoAberto:
-        """Sanitiza a pergunta e abre o turno na conversa, antes do stream.
+        """Sanitiza a pergunta e abre o turno na conversa de `dono_id`, antes do stream (None: o
+        playground, que não tem conta).
 
-        Levanta ConversaNaoEncontradaError (conversation_id inexistente ou excluída),
+        Levanta ConversaNaoEncontradaError (conversation_id inexistente, excluída ou de outro
+        dono),
         TurnoEmAndamentoError (o mesmo turno_id ainda em andamento noutro stream) e, com
         `exigir_turno_inicial` (id gerado pelo cliente, #141), ConversaExistenteError.
         """
@@ -319,6 +357,7 @@ class ChatService:
         limite = asyncio.get_running_loop().time() + self._timeout_s
         deadline_agente = time.monotonic() + self._agent_deadline_s
         pergunta = self._sanitize(question)
+        gravada = self._gravacao(question)
         turno = turno_id or id_opaco()
         if self._conversas is None:
             abertura = Abertura(
@@ -334,20 +373,23 @@ class ChatService:
                 conversa_id=conversation_id,
                 nova=nova,
                 turno_id=turno,
-                pergunta=pergunta,
+                pergunta=gravada,
                 request_id=request_id,
                 titulo_provisorio=self._titulo_provisorio(pergunta),
                 exigir_turno_inicial=exigir_turno_inicial,
+                dono_id=dono_id,
             )
         return TurnoAberto(
             conversation_id=conversation_id,
             request_id=request_id,
             turno_id=turno,
             pergunta=pergunta,
+            pergunta_gravada=gravada,
             abertura=abertura,
             inicio=inicio,
             limite=limite,
             deadline_agente=deadline_agente,
+            dono_id=dono_id,
         )
 
     async def stream(
@@ -390,7 +432,7 @@ class ChatService:
             outcome = ChatOutcome(
                 request_id=request_id,
                 conversation_id=conversation_id,
-                question=pergunta,
+                question=turno.pergunta_gravada,
                 status=status,
                 error_code=final.code if isinstance(final, ErrorEvent) else None,
                 result=resultado,
@@ -411,7 +453,7 @@ class ChatService:
                     abertura.numero in TURNOS_DE_TITULO or reavaliar
                 ):
                     titulo = asyncio.ensure_future(self._gerar_titulo(turno))
-            history = await self._history(conversation_id, limite)
+            history = await self._history(turno.chave_da_memoria, limite)
             request = AnswerRequest(
                 question=pergunta,
                 conversation_id=conversation_id,
@@ -438,7 +480,7 @@ class ChatService:
                             # Memória agendada já aqui, antes do título e do `done`: o turno
                             # gravado entra nela mesmo se o cliente sair no `title`, e a
                             # próxima pergunta desta conversa encontra a gravação pendente.
-                            self._gravar_memoria(conversation_id, pergunta, evento.result)
+                            self._gravar_memoria(turno.chave_da_memoria, pergunta, evento.result)
                         if (pronto := await self._titulo_pronto(turno, titulo)) is not None:
                             yield pronto
                         titulo = None
@@ -472,15 +514,15 @@ class ChatService:
         finally:
             concluir()
 
-    async def _history(self, conversation_id: str, limite: float) -> list[Turn]:
-        pendente = self._memoria_pendente.get(conversation_id)
+    async def _history(self, chave: str, limite: float) -> list[Turn]:
+        pendente = self._memoria_pendente.get(chave)
         try:
             async with asyncio.timeout_at(limite):
                 if pendente is not None:
                     # O turno anterior desta conversa entra antes da leitura. O shield
                     # impede que o prazo desta requisição cancele a gravação da anterior.
                     await asyncio.shield(pendente)
-                return await self._memory.history(conversation_id)
+                return await self._memory.history(chave)
         except TimeoutError:
             raise
         except Exception as exc:
@@ -507,7 +549,10 @@ class ChatService:
                 provisorio=provisorio,
                 origem="regra" if provisorio else "llm",
             )
-            return await self._titulador.gerar(abertura.perguntas, atual)
+            # As perguntas relidas do banco voltam à forma normalizada: a entrada do titulador
+            # (e a chave do cache do LLM) é a de antes da #265, byte a byte.
+            perguntas = [self._sanitize(p) for p in abertura.perguntas]
+            return await self._titulador.gerar(perguntas, atual)
         except Exception as exc:
             # Sem título novo (LLM fora, sem crédito, prazo): fica o que está.
             log.warning("chat_titulo_falhou", exc_info=exc)
@@ -524,7 +569,8 @@ class ChatService:
         novo = tarefa.result()
         if novo is None or not await self._gravar_titulo(turno, novo):
             return None
-        return TitleEvent(title=self._sanitize(novo.texto), provisional=False, source="llm")
+        # Ao vivo, o título sai na forma gravada: o relido é igual (#265).
+        return TitleEvent(title=self._gravacao(novo.texto), provisional=False, source="llm")
 
     async def _gravar_titulo_depois(
         self, turno: TurnoAberto, tarefa: asyncio.Task[Titulo | None]
@@ -538,7 +584,11 @@ class ChatService:
             return True
         try:
             return await self._conversas.gravar_titulo(
-                turno.conversation_id, novo.texto, "automatico", turno=turno.abertura.numero
+                turno.conversation_id,
+                novo.texto,
+                "automatico",
+                turno=turno.abertura.numero,
+                dono_id=turno.dono_id,
             )
         except Exception as exc:
             log.error("chat_titulo_nao_gravado", exc_info=exc)
@@ -615,27 +665,29 @@ class ChatService:
         except Exception as exc:
             log.error("chat_auditoria_falhou", exc_info=exc)
 
-    def _gravar_memoria(self, conversation_id: str, pergunta: str, result: AnswerResult) -> None:
-        anterior = self._memoria_pendente.get(conversation_id)
+    def _gravar_memoria(self, chave: str, pergunta: str, result: AnswerResult) -> None:
+        anterior = self._memoria_pendente.get(chave)
+        # A resposta entra com o CPF trocado como na conversa gravada (#254): sem CPF, como veio,
+        # byte a byte a de antes.
         turnos = [
             Turn(role="user", content=pergunta),
-            Turn(role="assistant", content=result.answer),
+            Turn(role="assistant", content=self._gravacao(result.answer)),
         ]
 
         async def gravar() -> None:
             if anterior is not None:
                 await asyncio.gather(anterior, return_exceptions=True)  # ordem por conversa
             try:
-                await self._memory.append(conversation_id, turnos)
+                await self._memory.append(chave, turnos)
             except Exception as exc:
                 log.error("chat_memoria_falhou", exc_info=exc)
 
         task = self._spawn(gravar())
-        self._memoria_pendente[conversation_id] = task
+        self._memoria_pendente[chave] = task
 
         def esquecer(feita: asyncio.Task[None]) -> None:
-            if self._memoria_pendente.get(conversation_id) is feita:
-                del self._memoria_pendente[conversation_id]
+            if self._memoria_pendente.get(chave) is feita:
+                del self._memoria_pendente[chave]
 
         task.add_done_callback(esquecer)
 

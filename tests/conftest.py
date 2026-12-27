@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -9,6 +10,15 @@ from fastapi.testclient import TestClient
 from irpf_ai.api.app import create_app
 from irpf_ai.api.session import Sessao, exigir_sessao, exigir_sessao_com_csrf
 from irpf_ai.core.config import Settings
+from tests.servicos_de_teste import mensagem_de_recusa, servicos_de_fora
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Antes de coletar e de rodar qualquer teste: as `TEST_*` só podem apontar para esta máquina,
+    porque os testes de integração gravam e apagam dados nelas (#289)."""
+    if nomes := servicos_de_fora(os.environ):
+        pytest.exit(mensagem_de_recusa(nomes), returncode=pytest.ExitCode.USAGE_ERROR)
+
 
 # Valores falsos: nenhum segredo real em teste.
 TEST_ENV = {
@@ -22,6 +32,10 @@ TEST_ENV = {
     "pseudonimo_key": "chave-de-teste-com-pelo-menos-32-caracteres",
     # Explícito para vencer o ambiente (ex.: `railway run pytest`): teste não chama a OpenAI.
     "openai_api_key": None,
+    # Nem cria o admin do ambiente no banco de teste.
+    "app_user": None,
+    "app_password": None,
+    "ano_calendario_padrao": 2025,
 }
 
 
@@ -50,7 +64,14 @@ def client(settings: Settings) -> Iterator[TestClient]:
         yield test_client
 
 
-SESSAO_DE_TESTE = Sessao(usuario="teste", csrf_token="csrf-de-teste", token="token-de-teste")
+SESSAO_DE_TESTE = Sessao(
+    usuario="teste",
+    csrf_token="csrf-de-teste",
+    token="token-de-teste",
+    conta_id="0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    nome="Teste",
+    papel="admin",
+)
 
 
 def liberar_sessao(app: FastAPI) -> FastAPI:

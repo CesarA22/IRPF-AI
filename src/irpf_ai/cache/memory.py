@@ -1,6 +1,6 @@
 """Memória de conversa do chat em Redis: os últimos N turnos, com TTL.
 
-Uma lista por conversa (`chat:conv:<id>`), um turno JSON por item, do mais antigo para o mais
+Uma lista por dono e conversa (`chat:conv:<dono>:<id>`, #201), um turno JSON por item, do mais antigo para o mais
 novo. Gravar é `RPUSH` + `LTRIM` (só os últimos N) + `EXPIRE`, numa transação: a conversa
 expira `ttl_s` depois do último turno. O conteúdo já chega sanitizado (CPF pseudonimizado)
 pelo `ChatService`; aqui não entra texto cru.
@@ -29,13 +29,11 @@ class RedisConversationMemory:
         self._ttl_s = ttl_s
 
     @staticmethod
-    def key(conversation_id: str) -> str:
-        return KEY_PREFIX + conversation_id
+    def key(chave: str) -> str:
+        return KEY_PREFIX + chave
 
-    async def history(self, conversation_id: str) -> list[Turn]:
-        itens: list[bytes | str] = await self._redis.lrange(
-            self.key(conversation_id), -self._max_turns, -1
-        )
+    async def history(self, chave: str) -> list[Turn]:
+        itens: list[bytes | str] = await self._redis.lrange(self.key(chave), -self._max_turns, -1)
         turnos: list[Turn] = []
         for item in itens:
             try:
@@ -45,10 +43,10 @@ class RedisConversationMemory:
                 log.warning("chat_memoria_item_invalido")
         return turnos
 
-    async def append(self, conversation_id: str, turns: Sequence[Turn]) -> None:
+    async def append(self, chave: str, turns: Sequence[Turn]) -> None:
         if not turns:
             return
-        chave = self.key(conversation_id)
+        chave = self.key(chave)
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.rpush(chave, *(turno.model_dump_json() for turno in turns))
             pipe.ltrim(chave, -self._max_turns, -1)

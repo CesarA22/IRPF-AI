@@ -77,6 +77,14 @@ describe("FontesPublicas", () => {
     ).toBeInTheDocument();
   });
 
+  it("o trecho citado mantém as linhas e o recuo da fonte", () => {
+    const texto = "São dedutíveis:\n- as médicas, exceto:\n  - as reembolsadas.";
+    render(<FontesPublicas citacoes={[fonte("Dispositivo:q1", { texto })]} />);
+    const trecho = screen.getByText(/São dedutíveis/);
+    expect(trecho.textContent).toBe(texto);
+    expect(trecho).toHaveClass("whitespace-pre-wrap");
+  });
+
   it("a consulta ao grafo aparece como contagem: nada da consulta em si", () => {
     render(<FontesPublicas citacoes={[fonte("Consulta:1"), fonte("Consulta:2")]} />);
     expect(screen.getByRole("group", { name: "Consulta ao grafo" })).toHaveTextContent(/2 consultas$/);

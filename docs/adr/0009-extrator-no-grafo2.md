@@ -17,6 +17,8 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
    3. confere a pessoa (item 3);
    4. chama o gancho do Classificador (item 6);
    5. grava numa transação e marca `concluida`. Uma falha marca `erro` e o lote continua. Se nem a marcação der certo, o id sai em `a_recuperar` (ficou `em_andamento`), sem interromper o lote. O ponto de entrada inicializa o logging seguro da aplicação, e uma falha registra só o id do documento e o TIPO do erro, sem mensagem, traceback, texto, CPF ou valor.
+
+   Do passo 1 ao 5 o documento fica na posse da tentativa que o reservou. Quem perde a posse não grava nem marca mais nada, e o documento sai em `perdidos`. Se faltar conexão com o Postgres, ele volta à fila (`devolvidos`), sem virar `erro` (ADR 0011, item 3).
 2. **Só `status = ok` gera fatos.** Com `revisao`, só o `:Documento` é atualizado, e os fatos de uma extração anterior do mesmo documento são retirados.
 3. **Pessoa fora do dossiê.** Cada papel obrigatório (o beneficiário dos informes, o pagador e o beneficiário do recibo, o contribuinte do DARF) precisa trazer um pseudônimo PRESENTE nos membros: o titular ou um dependente do dossiê que o documento `INTEGRA`. CNPJ no contribuinte do DARF, ou papel ausente, não comprova nada e vai para revisão sem fatos ("pessoa fora do dossiê"). O CNPJ continua aceito como prestador e como fonte pagadora. Tudo é conferido em código. Os membros vêm de `graph.membros.membros_do_dossie`, a função única combinada com o Sinapse e usada também pelo papel do titular (#115). Documento sem dossiê, ou com mais de um, também vai para revisão.
 4. **Fatos.** `(Dossie)-[:CONTEM]->(FatoFiscal {fonte_dado: 'documento'})-[:EXTRAIDO_DE]->(Documento)`, com o vocabulário de natureza dos dossiês sintéticos. Fato zerado ou ausente não vira nó.
@@ -44,6 +46,11 @@ A ingestão (#5) grava o documento no Postgres, com o texto por página já pseu
    - `tipo_extraido` vai com `tipo_extraido_por`. O par de outra carga especializada fica SEMPRE, antes de o Extrator olhar o próprio tipo. Isso vale para a declaração (#113), que grava `TD-DECLARACAO-ANTERIOR` com `por = 'declaracao'`, e para uma leitura antiga sem autor. Uma declaração que menciona "recibo" no cabeçalho não vira recibo.
    - Só o par do próprio Extrator é trocado pelo tipo novo, ou apagado quando ele não reconhece o layout.
    - Documento já lido por carga especializada não gera fatos do Extrator: vai para revisão ("documento lido por outra carga especializada"), mesmo que o texto dele seja legível como outro tipo.
+   - **Campos da ata de lucros (#222).** A ata não é um fato: ela não diz quem recebeu nem quando. O que ela traz fica no próprio `:Documento`: `cnpj_empresa`, `data_ata`, `periodo_apuracao` (o último ano dos lucros), `valor_aprovado` e `forma_pagamento`. A proveniência vai em `extracao_campos`, `extracao_paginas`, `extracao_confiancas` e `extracao_trechos_sha256`, também sem texto.
+     - Os campos entram também em `revisao`, mas só os lidos com confiança de 0,90 ou mais: uma ata sem CNPJ legível ainda diz a data. O que falta fica em `extracao_motivos`.
+     - Uma leitura nova apaga o que a anterior gravou e ela não lê mais, mesmo que o tipo mude. O documento de outra carga especializada não recebe nada.
+     - O CNPJ é só uma leitura. Ele não cria `PessoaJuridica` nem `EMITIDO_POR`, como já acontece com a contraparte dos fatos.
+     - A ata é atemporal: não recebe `divergencia_periodo`, e a V11 não confere o ano dela.
 8. **Dono e escopo.** Os fatos e as relações levam `carga = 'extrator'`, e os fatos, `escopo_carga = <hash do documento>`. A guarda aborta se faltar o `:Documento` ou se um id de fato já for de outra carga (o fato retirado por esta carga pode voltar). A varredura do fato que saiu segue a ordem da carga da declaração:
    - primeiro saem só as relações do Extrator;
    - um fato que ainda tem vínculo de outra carga fica sem a marca (`retirado_de = 'extrator'`), com o vínculo preservado, e pode ser reincluído;

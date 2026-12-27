@@ -806,15 +806,19 @@ describe("o mock do chat: conversa com o id gerado pelo cliente (#141)", () => {
     expect((await todos((await abrirTurno(outra)).eventos)).at(-1)?.type).toBe("done");
     expect((await todos((await abrirTurno(pedido)).eventos)).at(-1)?.type).toBe("done");
 
-    // Como na API, as mensagens saem pela ordem do id: a pergunta retomada não muda de lugar.
+    // Como na API, a conversa sai por turno, na ordem das perguntas: a resposta da primeira nasceu por
+    // último, e vem logo depois dela.
     const { mensagens } = await api<Conversa>(`/v1/conversas/${NOVA}`);
     expect(mensagens.map((m) => `${m.papel}:${m.turno_id === TURNO ? "primeira" : "outra"}`)).toEqual([
       "user:primeira",
+      "assistant:primeira",
       "user:outra",
       "assistant:outra",
-      "assistant:primeira",
     ]);
-    expect(mensagens.map((m) => m.id)).toEqual([...mensagens.map((m) => m.id)].sort((a, b) => a - b));
+    const [pergunta, resposta, outraPergunta, outraResposta] = mensagens.map((m) => m.id);
+    expect([pergunta, outraPergunta, outraResposta, resposta]).toEqual(
+      mensagens.map((m) => m.id).sort((a, b) => a - b),
+    );
 
     // A primeira pergunta segue sendo o turno inicial: o reenvio dela reemite, na mesma conversa.
     const reenvio = await abrirTurno(pedido);

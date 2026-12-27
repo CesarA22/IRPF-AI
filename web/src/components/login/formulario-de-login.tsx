@@ -8,15 +8,14 @@ import { Marca } from "@/components/ui/marca";
 import { ErroApi } from "@/lib/api/cliente";
 import { useEntrar } from "@/lib/api/sessao";
 import { useHidratado } from "@/lib/hooks/use-hidratado";
+import { muitasTentativas } from "./tentativas";
 
 function mensagemDoErro(erro: unknown): string {
   if (erro instanceof ErroApi) {
     if (erro.codigo === "credenciais_invalidas") return "Usuário ou senha incorretos.";
-    if (erro.codigo === "muitas_tentativas") {
-      return erro.tentarEmSegundos
-        ? `Muitas tentativas. Tente de novo em ${erro.tentarEmSegundos} s.`
-        : "Muitas tentativas. Aguarde um pouco antes de tentar de novo.";
-    }
+    if (erro.codigo === "senha_temporaria_expirada")
+      return "A senha temporária venceu. Peça outra a quem administra as contas.";
+    if (erro.codigo === "muitas_tentativas") return muitasTentativas(erro);
   }
   return "Não foi possível entrar agora. Tente de novo em instantes.";
 }
@@ -29,9 +28,9 @@ export function FormularioDeLogin() {
   function aoEnviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     const dados = new FormData(evento.currentTarget);
-    entrar.mutate(
+    entrar.pedir(
       { usuario: String(dados.get("usuario") ?? "").trim(), senha: String(dados.get("senha") ?? "") },
-      { onSuccess: () => router.replace("/") },
+      () => router.replace("/"),
     );
   }
 

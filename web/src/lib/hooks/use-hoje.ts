@@ -10,7 +10,7 @@ function inicioDeHoje(): number {
 }
 
 function assinar(avisar: () => void) {
-  // O valor só muda na virada do dia; conferir a cada minuto basta.
+  // Os valores só mudam na virada da hora ou do dia; conferir a cada minuto basta.
   const relogio = window.setInterval(avisar, MINUTO_MS);
   return () => window.clearInterval(relogio);
 }
@@ -21,4 +21,11 @@ function assinar(avisar: () => void) {
  */
 export function useHoje(): number | null {
   return useSyncExternalStore(assinar, inicioDeHoje, () => null);
+}
+
+const horaDeAgora = () => new Date().getHours();
+
+/** A hora no fuso do navegador (0 a 23). No HTML e na hidratação, a que o servidor mandou. */
+export function useHora(doServidor: number): number {
+  return useSyncExternalStore(assinar, horaDeAgora, () => doServidor);
 }

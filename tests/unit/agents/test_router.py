@@ -31,7 +31,8 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("Quais as seções da declaração?", "secoes_da_declaracao", {}),
         ("Quais verificações de completude existem?", "verificacoes", {"tipo": "completude"}),
         ("Liste as verificações", "verificacoes", {}),
-        ("O que fundamenta a V4 em 2026?", "base_da_verificacao", {"codigo": "V04", "ano": 2026}),
+        # O ano não é do roteador: quem o lê é `ano.py`.
+        ("O que fundamenta a V4 em 2026?", "base_da_verificacao", {"codigo": "V04"}),
         ("Qual a base legal da v12?", "base_da_verificacao", {"codigo": "V12"}),
         ("O que falta no dossiê CT-001?", "itens_sem_documento", {"dossie": "CT-001"}),
         ("quais pendências do ct 7", "itens_sem_documento", {"dossie": "CT-007"}),
@@ -100,4 +101,6 @@ def test_parametros_das_regras_validam_nas_ferramentas() -> None:
         decisao = rotear(pergunta)
         assert decisao is not None
         assert decisao.ferramenta is not None
-        FERRAMENTAS[decisao.ferramenta].parametros.model_validate(decisao.params)
+        ferramenta = FERRAMENTAS[decisao.ferramenta]
+        do_ano = {"ano": 2025} if ferramenta.ano == "filtro" else {}  # quem o põe é `ano.py`
+        ferramenta.parametros.model_validate({**decisao.params, **do_ano})

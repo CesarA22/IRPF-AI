@@ -16,10 +16,10 @@ from redis.asyncio import Redis
 from irpf_ai.agents.contract import AgentEvent, AnswerRequest, Turn
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.api.app import create_app
-from irpf_ai.api.chat_service import NoConversas
+from irpf_ai.api.chat_service import NoAudit, NoConversas
 from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings
-from tests.conftest import liberar_sessao
+from tests.conftest import SESSAO_DE_TESTE, liberar_sessao
 
 pytestmark = pytest.mark.integration
 
@@ -123,8 +123,14 @@ class _Gravador:
 @pytest.fixture
 def cliente(integration_settings: Settings) -> Iterator[tuple[TestClient, _Gravador]]:
     agente = _Gravador()
+    # Sem auditoria: o Postgres da sessão pode ser compartilhado, e o teste é da memória (#289).
     app = liberar_sessao(
-        create_app(integration_settings, answer_agent=agente, chat_conversas=NoConversas())
+        create_app(
+            integration_settings,
+            answer_agent=agente,
+            chat_conversas=NoConversas(),
+            chat_audit=NoAudit(),
+        )
     )
     with TestClient(app) as client:
         yield client, agente
@@ -137,7 +143,9 @@ def test_perguntas_seguidas_recebem_o_historico_na_ordem_e_sanitizado(
 
     primeira = client.post("/v1/chat", json={"question": "documentos do 529.982.247-25"})
     conversa = primeira.headers["x-conversation-id"]
-    conversas.append(conversa)  # criada pelo servidor: entra na limpeza deste teste
+    conversas.append(
+        f"{SESSAO_DE_TESTE.conta_id}:{conversa}"
+    )  # criada pelo servidor: entra na limpeza deste teste
     # Sem esperar a gravação: a segunda pergunta tem de encontrá-la pendente e aguardar.
     client.post("/v1/chat", json={"question": "e agora?", "conversation_id": conversa})
 
@@ -150,7 +158,7 @@ def test_perguntas_seguidas_recebem_o_historico_na_ordem_e_sanitizado(
     limite = time.monotonic() + 5  # a segunda gravação também é em segundo plano
     itens: list[bytes] = []
     while len(itens) < 4 and time.monotonic() < limite:
-        itens = bruto.lrange(RedisConversationMemory.key(conversa), 0, -1)  # type: ignore[assignment]
+        itens = bruto.lrange(RedisConversationMemory.key(conversas[-1]), 0, -1)  # type: ignore[assignment]
         time.sleep(0.05)
     bruto.close()
     perguntas = [Turn.model_validate_json(i).content for i in itens[::2]]

@@ -32,7 +32,38 @@ def test_so_itens_sem_documento_gera_apontamento() -> None:
 
 @pytest.mark.parametrize(("bruto", "codigo"), [("v3", "V03"), ("V03", "V03"), ("12", "V12")])
 def test_codigo_de_verificacao_normalizado(bruto: str, codigo: str) -> None:
-    assert ParamsBase(codigo=bruto).codigo == codigo
+    assert ParamsBase(codigo=bruto, ano=2025).codigo == codigo
+
+
+async def test_a_base_nao_assume_ano_nenhum() -> None:
+    """O ano fixo no código respondia por 2026 a quem perguntava da declaração de 2025 (#291)."""
+    consultas = Consultas(LeitorFalso(), timeout_s=1.0)
+    with pytest.raises(ParametroInvalidoError, match="ano"):
+        await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V04"})
+    assert consultas.itens == []
+
+
+@pytest.mark.parametrize(
+    ("ano", "vigencia", "motivo"),
+    [(2023, (2024, 2025), "a V14 vale a partir do ano-calendário 2024 e não se aplica a 2023"),
+     (2024, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2024"),
+     (2025, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2025"),
+     (2026, (2024, 2025), "a V14 valeu até o ano-calendário 2025 e não se aplica a 2026"),
+     (2025, (None, 0), "a V14 não vale mais")],  # o nó retirado (ADR 0005)
+)  # fmt: skip
+async def test_a_base_diz_quando_a_verificacao_nao_vale_no_ano(
+    ano: int, vigencia: tuple[int | None, int | None], motivo: str
+) -> None:
+    linha = {"codigo": "V14", "nome": "N", "tipo": "completude", "regra": "R", "status": "aprovado",
+             "ano_inicio": vigencia[0], "ano_fim": vigencia[1], "fundamentos": [],
+             "vigencias": []}  # fmt: skip
+    consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V14", "ano": ano})
+
+    assert (r.vazio, r.vazio_motivo, r.outro_ano) == (True, motivo, None)
 
 
 async def test_parametros_invalidos_das_ferramentas_da_ontologia() -> None:
@@ -122,6 +153,110 @@ async def test_ranking_marca_truncagem_de_refs_por_criterio(n_ativos: int, trunc
     assert len(consulta.refs_por_linha[0]) == 1 + 50  # Dossie + 50 itens no máximo
     assert consulta.truncado is truncado
     assert ("refs_truncadas" in r.fatos[1].sinalizacoes) is truncado
+
+
+@pytest.mark.parametrize(
+    ("criterio", "fim"),
+    [
+        ("n_ativos_passivos", "com 2 ativos e passivos."),
+        ("n_ativos", "com 2 ativos."),
+        ("n_passivos", "com 0 passivos."),
+        ("diversidade_tipos", "com 1 tipo de item."),
+        ("naturezas_fatos", "com 0 naturezas de fatos fiscais."),
+        ("jurisdicoes", "com 0 jurisdições."),
+        ("n_itens_exterior", "com 0 itens no exterior."),
+        ("operacoes_familiares", "com 0 operações entre familiares."),
+        ("volume_patrimonial", "com volume patrimonial de R$ 30,00."),
+        ("score", "com score ponderado de"),
+    ],
+)
+async def test_ranking_diz_a_quantidade_com_a_unidade_logo_depois(criterio: str, fim: str) -> None:
+    """ "Com jurisdições igual a 3" fazia a explicação escrever "3 jurisdições", que a
+    conferência da grandeza reprovava (#209)."""
+    consultas = Consultas(LeitorFalso([_dossie("CT-001", 2, n_saldos=3)]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["ranking_complexidade"].rodar(consultas, {"criterio": criterio})
+
+    assert r.fatos[1].texto.startswith(f"1º: CT-001 (Titular CT-001), {fim}")
+    numero = next(v for v in r.fatos[1].valores if v.campo == criterio)
+    assert numero.valor in r.fatos[1].texto
+
+
+def test_toda_metrica_de_contagem_tem_unidade_no_singular_e_no_plural() -> None:
+    from irpf_ai.agents.answer.routes.ferramentas.contribuintes import UNIDADES
+    from irpf_ai.checks.complexidade import METRICAS
+
+    assert set(UNIDADES) == {k for k, tipo in METRICAS.items() if tipo == "quantidade"}
+    assert all(singular != plural for singular, plural in UNIDADES.values())
+
+
+def _verificacao(codigo: str, tipo: str, status: str = "aprovado") -> dict[str, object]:
+    return {"codigo": codigo, "nome": f"Nome {codigo}", "tipo": tipo, "regra": "Regra.",
+            "status": status, "confronta": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("tipo", "linhas", "total", "propostas"),
+    [
+        (None, [_verificacao("V01", "completude"), _verificacao("V08", "consistencia")],
+         "Há 2 verificações, de completude e de consistência.", 0),
+        (None, [_verificacao("V01", "completude")], "Há 1 verificação de completude.", 0),
+        (None, [_verificacao("V01", "tipo-novo")], "Há 1 verificação.", 0),
+        ("completude", [_verificacao("V01", "completude")], "Há 1 verificação de completude.", 0),
+        ("consistencia",
+         [_verificacao("V08", "consistencia"), _verificacao("V14", "consistencia", "proposto")],
+         "Há 2 verificações de consistência (1 proposta, ainda não aprovada).", 1),
+    ],
+)  # fmt: skip
+async def test_lista_de_verificacoes_abre_com_o_total_contado_em_codigo(
+    tipo: str | None, linhas: list[dict[str, object]], total: str, propostas: int
+) -> None:
+    """Sem o total entre os fatos, a explicação o inventava: a 1ª frase reprovava, e a que ficava
+    começava sem sujeito ("Verificam despesas dedutíveis...", smoke do Farol na #19)."""
+    consultas = Consultas(LeitorFalso(linhas), timeout_s=1.0)
+
+    r = await FERRAMENTAS["verificacoes"].rodar(consultas, {} if tipo is None else {"tipo": tipo})
+
+    assert r.fatos[0].texto == total
+    assert len(r.fatos) == 1 + len(linhas)
+    assert r.fatos[0].citacoes == ["Consulta:1"]
+    assert r.fatos[0].valores[0].valor == str(len(linhas))
+    assert r.fatos[0].sinalizacoes == (["proposto"] if propostas else [])
+
+
+async def test_secoes_abrem_com_o_total_contado_em_codigo() -> None:
+    linhas = [{"numero": n, "nome": f"Seção {n}", "em_escopo": True, "status": "aprovado",
+               "documentos": [], "itens": []} for n in range(1, 15)]  # fmt: skip
+    consultas = Consultas(LeitorFalso(linhas), timeout_s=1.0)
+
+    r = await FERRAMENTAS["secoes_da_declaracao"].rodar(consultas, {})
+
+    assert r.fatos[0].texto == "A declaração tem 14 seções."
+    assert r.fatos[1].texto.startswith("Seção 1, ")
+    assert len(r.fatos) == 15
+
+
+def _pendencia(item: str, grupo: str, *aceitos: tuple[str, str]) -> dict[str, object]:
+    return {"item_id": f"CT-001/{item}", "item": item, "tipo_codigo": "TI-IMOVEL",
+            "tipo": "Imóvel", "grupo": grupo, "aceitos": [list(a) for a in aceitos]}  # fmt: skip
+
+
+async def test_pendencia_diz_o_documento_que_falta_sem_o_id_interno_do_grupo() -> None:
+    escritura, matricula = ("TD-ESCRITURA", "Escritura"), ("TD-MATRICULA", "Matrícula")
+    iptu = ("TD-IPTU", "IPTU")
+    linha = {"dossie": "CT-001", "ano_calendario": 2026, "itens": ["CT-001/Casa"],
+             "pendencias": [_pendencia("Casa", "G1", escritura, iptu, matricula),
+                            _pendencia("Casa", "G2", iptu)]}  # fmt: skip
+    consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["itens_sem_documento"].rodar(consultas, {"dossie": "CT-001"})
+
+    assert [f.texto for f in r.fatos] == [
+        "No dossiê CT-001, o item “Casa” (Imóvel) está sem documento exigido; basta um destes: "
+        "Escritura (TD-ESCRITURA), IPTU (TD-IPTU) ou Matrícula (TD-MATRICULA).",
+        "No dossiê CT-001, o item “Casa” (Imóvel) está sem o documento exigido: IPTU (TD-IPTU).",
+    ]
+    assert [x[2] for x in r.tabelas[0].linhas] == ["G1", "G2"]  # o grupo continua na tabela
 
 
 async def test_ranking_por_score_nao_perde_as_refs_de_nenhuma_metrica() -> None:

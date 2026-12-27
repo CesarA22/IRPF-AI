@@ -16,7 +16,7 @@ const VARIANTES: Record<Variante, string> = {
     "border border-line bg-raised text-fg enabled:hover:bg-hover enabled:active:bg-active disabled:text-fg-disabled",
   quieto:
     "text-fg-muted enabled:hover:bg-hover enabled:hover:text-fg enabled:active:bg-active disabled:text-fg-disabled",
-  // Só para confirmar o que não tem volta (revogar, excluir). Nunca é a primeira ação da tela.
+  // Só para confirmar o que tira algo da pessoa ou do ar (excluir, revogar). Nunca é a primeira ação.
   perigo:
     "bg-danger-solid text-on-brand enabled:hover:bg-danger-solid/90 enabled:active:bg-danger-solid/80 disabled:bg-active disabled:text-fg-disabled",
 };
@@ -75,7 +75,9 @@ export function BotaoIcone({
       <Tooltip.Portal>
         <Tooltip.Content
           sideOffset={6}
-          className="z-50 flex animate-pop-in items-center gap-2 rounded-sm bg-overlay px-2 py-1 text-xs text-fg shadow-overlay"
+          // Fechada, ela sai na hora. Quem passa depressa pelo teclado a veria terminar de entrar por cima de
+          // quem já recebeu o foco.
+          className="z-50 flex animate-pop-in items-center gap-2 rounded-sm bg-overlay px-2 py-1 text-xs text-fg shadow-overlay data-[state=closed]:animate-none"
         >
           {rotulo}
           {atalho ? <Teclas teclas={atalho} /> : null}

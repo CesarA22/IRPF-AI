@@ -29,7 +29,7 @@ def test_nome_curto_e_completo_convergem_sem_prefixo_dobrado() -> None:
 def test_todos_os_checks_dos_modelos_tem_um_prefixo_so() -> None:
     nomes = [(t.name, nome) for t in metadata.sorted_tables for nome in _checks(t)]
 
-    assert len(nomes) == 8
+    assert len(nomes) == 14
     for tabela, nome in nomes:
         assert nome.startswith(f"ck_{tabela}_")
         assert not nome.startswith(f"ck_{tabela}_ck_{tabela}_")

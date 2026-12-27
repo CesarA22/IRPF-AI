@@ -4,6 +4,7 @@
  * O formato segue o contrato das issues #59 e #60 (src/lib/api/tipos.ts).
  */
 import casosDoRetrato from "../src/test/retrato-publico.casos.json" with { type: "json" };
+import { PENDENTES_NO_WEB } from "../src/test/retrato-publico.ts";
 import type {
   Afirmacao,
   Citacao,
@@ -158,7 +159,7 @@ function plural(n: number, um: string, varios: string): string {
 }
 
 type MensagemAssistente = Extract<Mensagem, { papel: "assistant" }>;
-type RespostaDeExemplo = Pick<MensagemAssistente, "afirmacoes" | "citacoes" | "tabelas" | "conteudo">;
+export type RespostaDeExemplo = Pick<MensagemAssistente, "afirmacoes" | "citacoes" | "tabelas" | "conteudo">;
 
 export function respostaDaDemo(): RespostaDeExemplo {
   const citacoes: Citacao[] = [
@@ -560,6 +561,52 @@ export function respostaDaBaseLegal(): RespostaDeExemplo {
   return { afirmacoes, citacoes, tabelas: [], conteudo: markdownDaResposta(afirmacoes, []) };
 }
 
+/**
+ * O que a Receita orienta, citado por inteiro: o rótulo da fonte e, na linha de baixo, o texto dela entre
+ * aspas, com as linhas da carga. O aprovado vem antes do proposto.
+ */
+export function respostaDaOrientacao(): RespostaDeExemplo {
+  const [total, carneLeao] = DISPOSITIVOS as [DispositivoDeExemplo, DispositivoDeExemplo];
+  const consulta: Citacao = {
+    ref: "Consulta:1",
+    label: "Consulta",
+    status: null,
+    origem: null,
+    texto: null,
+    props: { ferramenta: "busca_vetorial", linhas: 2 },
+  };
+  const fonte = respostaDaBaseLegal().citacoes.find(({ ref }) => ref === MANUAL)!;
+  const citacoes: Citacao[] = [consulta];
+  const afirmacoes = [
+    {
+      dispositivo: carneLeao,
+      titulos: "Pagamentos ou doações > Despesas dedutíveis",
+      status: "aprovado" as const,
+    },
+    { dispositivo: total, titulos: "Resumo", status: "proposto" as const },
+  ].map<Afirmacao>(({ dispositivo: { id, referencia, texto }, titulos, status }) => {
+    const ref = `Dispositivo:${id}`;
+    citacoes.push({
+      ref,
+      label: "Dispositivo",
+      status,
+      origem: "manual",
+      texto,
+      props: { texto, referencia, id },
+    });
+    return {
+      texto: `Manual da Receita Federal (IRPF 2026), “${titulos} > ${referencia}”:\n“${texto}”`,
+      citacoes: [consulta.ref, ref, MANUAL],
+      natureza: "orientacao_receita",
+      origem: "codigo",
+      confianca: 0.9,
+      sinalizacoes: status === "proposto" ? ["proposto"] : [],
+    };
+  });
+  citacoes.push(fonte);
+  return { afirmacoes, citacoes, tabelas: [], conteudo: markdownDaResposta(afirmacoes, []) };
+}
+
 export const ABSTENCAO_FORA_DE_ESCOPO =
   "Não calculo imposto nem preencho ou transmito a declaração: verifico a documentação e a ontologia. Precisa de revisão humana.";
 
@@ -832,24 +879,27 @@ export function compartilhadoHostil(agora: Date): Compartilhado {
         criada_em: instante,
         citacoes: [],
       },
-      ...casosDoRetrato.casos.map((caso, n) => ({
-        papel: "assistant" as const,
-        conteudo: caso.markdown,
-        resumida: false,
-        criada_em: instante,
-        citacoes:
-          n === 0
-            ? [
-                { ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null },
-                {
-                  ref: `Documento:${a}${b}${c}${d} 2024`,
-                  label: "Documento",
-                  texto: `Informe de ${a}\u00a0\u00a0${b}\t${c}\u200b${d}`,
-                  status: null,
-                },
-              ]
-            : [],
-      })),
+      // O grupo pendente no web (#272) fica de fora: o e2e lê a mesma lista (`CASOS_NO_WEB`).
+      ...casosDoRetrato.casos
+        .filter((caso) => !PENDENTES_NO_WEB.has(caso.grupo))
+        .map((caso, n) => ({
+          papel: "assistant" as const,
+          conteudo: caso.markdown,
+          resumida: false,
+          criada_em: instante,
+          citacoes:
+            n === 0
+              ? [
+                  { ref: "Dossie:CT-001", label: "Dossie", texto: null, status: null },
+                  {
+                    ref: `Documento:${a}${b}${c}${d} 2024`,
+                    label: "Documento",
+                    texto: `Informe de ${a}\u00a0\u00a0${b}\t${c}\u200b${d}`,
+                    status: null,
+                  },
+                ]
+              : [],
+        })),
     ],
   };
 }

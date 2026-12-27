@@ -3,6 +3,10 @@
 
 - **Idempotente** por dossiê, verificação e alvo (`id` = sha256 dos três, `motor.id_apontamento`):
   rodar de novo atualiza o mesmo nó, sem duplicar.
+- **Rodada ultrapassada não grava**: se outra rodada do dossiê gravou depois que esta começou a
+  ler, o relatório é velho. Ele encerraria o que a outra apontou e reabriria o que ela
+  encerrou, então a gravação é recusada (`RodadaUltrapassadaError`) sem mudar nada. A marca é
+  `Dossie.verificado_em`, conferida e trocada com o nó travado, na mesma transação.
 - **Evidência do próprio dossiê**: toda ref `Documento:<hash>` de um apontamento (em
   `documentos`, em `refs` ou num lado de valor comparado: `Achado.citacoes`) precisa INTEGRAR
   o dossiê. Se alguma for de outro dossiê ou não
@@ -29,6 +33,17 @@ from pydantic import BaseModel, ConfigDict
 
 from irpf_ai.checks.verificador.motor import Relatorio, Resultado
 from irpf_ai.graph.client import GraphClient
+
+# A escrita em `trava_verificacao` trava o nó ANTES da leitura de `verificado_em`: a segunda
+# gravação concorrente espera a primeira e lê a marca que ela deixou.
+ABRIR_RODADA: LiteralString = """
+MATCH (d:Dossie:Contribuinte {id: $dossie})
+SET d.trava_verificacao = true
+WITH d, coalesce(toString(d.verificado_em), 'nenhuma') AS anterior
+SET d.verificado_em = datetime.realtime()
+REMOVE d.trava_verificacao
+RETURN anterior
+"""
 
 DOCUMENTOS_FORA: LiteralString = """
 MATCH (d:Dossie:Contribuinte {id: $dossie})
@@ -83,6 +98,10 @@ class EvidenciaForaDoDossieError(ValueError):
         super().__init__(f"{len(hashes)} documento(s) citado(s) fora do dossiê {dossie}")
 
 
+class RodadaUltrapassadaError(RuntimeError):
+    """Outra rodada do dossiê gravou depois que esta começou a ler: rode de novo."""
+
+
 class Gravacao(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -113,8 +132,9 @@ def _parametros(r: Resultado) -> dict[str, Any]:
 async def gravar(
     cliente: GraphClient, relatorio: Relatorio, *, timeout_s: float = 10.0
 ) -> Gravacao:
-    """Confere a evidência, grava os apontamentos e encerra os que não valem mais, numa
-    transação. Com evidência de fora do dossiê, recusa tudo e não muda nada."""
+    """Confere a rodada e a evidência, grava os apontamentos e encerra os que não valem mais,
+    numa transação. Ultrapassada por outra rodada, ou com evidência de fora do dossiê, recusa
+    tudo e não muda nada."""
     apontamentos = [_parametros(r) for r in relatorio.apontamentos]
     hashes = sorted(
         {
@@ -127,6 +147,13 @@ async def gravar(
 
     @unit_of_work(timeout=timeout_s)
     async def transacao(tx: AsyncManagedTransaction) -> Gravacao:
+        aberta = await (await tx.run(ABRIR_RODADA, dossie=relatorio.dossie)).single()
+        if (
+            aberta is not None
+            and relatorio.rodada_anterior is not None
+            and aberta["anterior"] != relatorio.rodada_anterior
+        ):
+            raise RodadaUltrapassadaError(relatorio.dossie)
         if hashes:
             conferir = await tx.run(DOCUMENTOS_FORA, dossie=relatorio.dossie, hashes=hashes)
             registro = await conferir.single()

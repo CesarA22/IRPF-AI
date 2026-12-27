@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO } from "../mocks/dados.ts";
-import { SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
-import { abrirConversa, conferirCabecalhos, entrar, fixarRelogio, violacoes } from "./apoio.ts";
+import { ID_BASE_LEGAL, ID_COMPARTILHADA, ID_DEMO, respostaDaOrientacao } from "../mocks/dados.ts";
+import { NOME_MOCK, SENHA_MOCK, USUARIO_MOCK } from "../mocks/handlers.ts";
+import {
+  abrirConversa,
+  conferirCabecalhos,
+  entrar,
+  fixarRelogio,
+  porOndePassa,
+  segurarRespostas,
+  violacoes,
+} from "./apoio.ts";
 
 const fontes = (page: Page) => page.getByRole("complementary", { name: "Fontes da resposta" });
 
@@ -119,7 +127,7 @@ test.describe("sessão", () => {
     await page.getByLabel("Senha").fill(SENHA_MOCK);
     await page.getByRole("button", { name: "Entrar" }).click();
     await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
-    await expect(page.getByText(USUARIO_MOCK, { exact: true })).toBeVisible();
+    await expect(page.getByText(NOME_MOCK, { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Sair" }).click();
     await expect(page).toHaveURL(/\/login$/);
@@ -164,7 +172,8 @@ test.describe("sessão", () => {
     );
 
     await page.getByRole("button", { name: "Sair" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Não foi possível sair" })).toBeVisible();
+    const barra = page.getByRole("complementary", { name: "Barra lateral" });
+    await expect(barra.getByText("Não foi possível sair")).toBeVisible();
     await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
     expect((await page.request.get("/api/v1/sessao")).status()).toBe(200);
     expect(await violacoes(page)).toEqual([]);
@@ -181,6 +190,66 @@ test.describe("sessão", () => {
     await context.addCookies([{ name: "irpf_sessao", value: "vencida", url: page.url() }]);
     await page.goto(`/conversas/${ID_DEMO}`);
     await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
+test.describe("saudação", () => {
+  const daSessao = ({ pathname }: URL) => pathname === "/api/v1/sessao";
+
+  test("a da hora já vem no HTML, e o nome entra com a sessão sem mover nada", async ({ page }) => {
+    const erros: string[] = [];
+    page.on("pageerror", (erro) => erros.push(erro.message));
+    await entrar(page);
+    // O HTML leva a hora do servidor, que não é a do relógio fixo da página.
+    const html = await (await page.request.get("/")).text();
+    expect(html).toMatch(/<h1>(<span[^>]*>)+(Bom dia|Boa tarde|Boa noite)</);
+
+    const sessao = await segurarRespostas(page, daSessao);
+    await page.reload();
+    await sessao.lida;
+    const titulo = page.getByRole("heading", { level: 1 });
+    await expect(titulo).toHaveText(/^Boa tarde\s*O que você quer verificar\?$/);
+    const passou = await porOndePassa(page.getByText("O que você quer verificar?"));
+    sessao.soltar();
+    await expect(titulo).toHaveText(/^Boa tarde, Helena\.\s*O que você quer verificar\?$/);
+    await expect(titulo.locator("svg")).toBeVisible();
+    expect(await passou()).toHaveLength(1);
+    expect(await violacoes(page)).toEqual([]);
+    expect(erros).toEqual([]);
+  });
+
+  test.describe("no celular", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    for (const largura of [390, 320]) {
+      test(`com ${largura} px, o nome comprido chega sem mover o que a pessoa ia tocar`, async ({ page }) => {
+        await page.setViewportSize({ width: largura, height: 844 });
+        await entrar(page);
+        const sessao = await segurarRespostas(page, daSessao, { nome: "Dra. Maria-Fernanda Prado" });
+        await page.reload();
+        await sessao.lida;
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const campo = page.getByRole("textbox", { name: "Pergunta" });
+        const exemplo = page.getByRole("button", { name: "Quais são os cinco dossiês mais complexos?" });
+        const passou = [await porOndePassa(campo), await porOndePassa(exemplo)];
+        const { x, y, width } = (await exemplo.boundingBox())!;
+
+        sessao.soltar();
+        const titulo = page.getByRole("heading", { level: 1 });
+        await expect(titulo).toHaveText(/^Boa tarde, Dra\. Maria-Fernanda\./);
+        // O que encolhe é só o texto: o símbolo continua inteiro e na proporção dele.
+        await expect(titulo.locator("svg")).toBeInViewport({ ratio: 1 });
+        const simbolo = (await titulo.locator("svg").boundingBox())!;
+        expect(simbolo.width / simbolo.height).toBeCloseTo(21.2 / 14.5, 2);
+        for (const lugares of passou) expect(await lugares()).toHaveLength(1);
+        // Perto da borda de cima: qualquer desvio levaria o toque ao exemplo de antes.
+        await page.touchscreen.tap(x + width / 2, y + 8);
+        await expect(campo).toHaveValue("Quais são os cinco dossiês mais complexos?");
+        // O fim da frase que não coube fica recolhido, e a tela não rola para o lado.
+        const sobra = page.getByRole("main").evaluate((no) => no.scrollWidth - no.clientWidth);
+        expect(await sobra).toBe(0);
+      });
+    }
   });
 });
 
@@ -241,6 +310,18 @@ test.describe("conversas", () => {
 
     await fontes(page).getByRole("button", { name: "Fechar fontes" }).click();
     await expect(fontes(page)).toBeHidden();
+  });
+
+  test("o texto citado na resposta aparece inteiro, com as linhas da fonte", async ({ page }) => {
+    await page.getByRole("textbox", { name: "Pergunta" }).fill("Como informo o carnê-leão?");
+    await page.keyboard.press("Enter");
+    const resposta = page.getByRole("article", { name: "Resposta do assistente" });
+    for (const { texto } of respostaDaOrientacao().afirmacoes) {
+      const citado = resposta.getByText(texto.split("\n")[1]!);
+      // O `innerText` é o texto como a tela o mostra: sem as linhas, ele viria emendado.
+      await expect.poll(() => citado.innerText()).toContain(texto);
+    }
+    expect(await violacoes(page)).toEqual([]);
   });
 
   test("o texto legal longo abre recortado, e recolher não perde a fonte de vista", async ({ page }) => {
@@ -369,7 +450,7 @@ test.describe("celular", () => {
       await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible({ timeout: 1000 });
     }).toPass();
     const menu = page.getByRole("dialog", { name: "Menu" });
-    await expect(menu.getByText(USUARIO_MOCK, { exact: true })).toBeInViewport();
+    await expect(menu.getByText(NOME_MOCK, { exact: true })).toBeInViewport();
     expect(await violacoes(page)).toEqual([]);
 
     // Fechar sem escolher nada devolve o foco ao botão que abriu, mesmo depois do atalho da busca.

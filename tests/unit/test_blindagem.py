@@ -22,8 +22,12 @@ from urllib.parse import unquote, unquote_plus
 import pytest
 from markdown_it import MarkdownIt
 
+from irpf_ai.api import blindagem
 from irpf_ai.api.blindagem import (
+    OMITIDO,
+    Faixa,
     blindar_simples,
+    com_itens_conferidos,
     escapar,
     faixas_numeros,
     mascarar_numeros,
@@ -35,6 +39,9 @@ FIXTURES = json.loads(
     Path("data/seed/privacidade/retrato_publico_casos.json").read_text(encoding="utf-8")
 )
 CASOS = FIXTURES["casos"]
+# O grupo "nome" sai pelo eco das perguntas da conversa (#272): os testes só da regra de números
+# o pulam, e `test_caso_com_perguntas_pelo_retrato_com_elas` o confere.
+_SO_PELO_ECO = "o nome sai pelo eco das perguntas: conferido pelo retrato com elas"
 _DO_WEB = Path("web/src/test/retrato-publico.casos.json")
 
 
@@ -44,7 +51,7 @@ def test_fixtures_da_api_iguais_as_do_web() -> None:
     assert Path("data/seed/privacidade/retrato_publico_casos.json").read_bytes() == (
         _DO_WEB.read_bytes()
     )
-    assert len(CASOS) == 174
+    assert len(CASOS) == 236
 
 
 _HTML = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
@@ -141,6 +148,40 @@ def _blindado(markdown: str) -> str:
     return por_bloco(markdown, faixas_numeros)
 
 
+def _faixas_com_fulano(texto: str) -> list[Faixa]:
+    nomes = [(m.start(), m.end(), "[nome]") for m in re.finditer("Fulano", texto)]
+    return [*faixas_numeros(texto), *nomes]
+
+
+@pytest.mark.parametrize(
+    ("texto", "linha", "escrito", "esperado"),
+    [
+        ("- a\n- b\n- Fulano", 1, "- Fulano", ("- a\n- Fulano\n- [nome]", {1: (1, "- Fulano")})),
+        # O item de cima vira parágrafo, com uma linha em branco depois dele.
+        ("- 529.982.247-25\n- b", 1, "- Fulano", ("[CPF]\n\n- Fulano", {1: (2, "- Fulano")})),
+        # O que foi escrito não volta como um item só: vale a máscara.
+        ("- a", 0, "- Fulano\n\nFulano", ("- [nome]\n\n[nome]", {})),
+        ("- a\n- Fulano", 7, "- Fulano", ("- a\n- [nome]", {})),
+    ],
+)
+def test_o_item_conferido_fica_fora_da_mascara_e_diz_onde_ficou(
+    texto: str, linha: int, escrito: str, esperado: tuple[str, dict[int, tuple[int, str]]]
+) -> None:
+    saida, itens = com_itens_conferidos(texto, _faixas_com_fulano, {linha: lambda *_: escrito})
+
+    assert (saida.replace("\\[nome]", "[nome]"), itens) == esperado
+
+
+def test_sem_estabilizar_sai_tudo_omitido_e_nenhum_item_conferido(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(blindagem, "LIMITE_DE_VOLTAS", 1)  # a primeira volta troca, falta conferir
+
+    saida = com_itens_conferidos("- a\n- Fulano", _faixas_com_fulano, {0: lambda *_: "- a"})
+
+    assert saida == (OMITIDO, {})
+
+
 def _inteiros(caso: dict[str, Any]) -> list[str]:
     """Do `esconde`, só o número inteiro (11+ algarismos) e o pseudônimo. Os pedaços ao lado do
     rótulo ("CPF529", "pagadora12") descrevem o markdown renderizado."""
@@ -162,6 +203,8 @@ def _sem_o_que_esconde(caso: dict[str, Any], saida: str) -> None:
 
 @pytest.mark.parametrize("caso", CASOS, ids=_id)
 def test_caso_das_fixtures_no_markdown_da_resposta(caso: dict[str, Any]) -> None:
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)
     saida = _blindado(caso["markdown"])
 
     _sem_o_que_esconde(caso, saida)
@@ -178,6 +221,8 @@ def test_blocos_visiveis_iguais_aos_do_web(caso: dict[str, Any]) -> None:
     """O texto EXATO de cada bloco visível da saída, renderizada, é o das fixtures."""
     if caso["id"] in _BLOCOS_SO_DO_WEB:
         pytest.skip("o bloco depende do GFM do web (nota de rodapé, caixa de tarefa)")
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)
     assert _blocos_renderizados(_blindado(caso["markdown"])) == caso["blocos"]
 
 
@@ -202,6 +247,8 @@ def test_caso_das_fixtures_como_texto_plano(caso: dict[str, Any]) -> None:
 def test_caso_das_fixtures_pelo_retrato_inteiro(caso: dict[str, Any]) -> None:
     """Pela máscara completa (com contato e nome), em todos os campos do retrato e na
     releitura: o que as fixtures escondem não sai em parte nenhuma."""
+    if caso["grupo"] == "nome":
+        pytest.skip(_SO_PELO_ECO)  # aqui a pergunta é o próprio markdown, sem as do caso
     citacao = {"ref": "Documento:x", "label": "Documento", "texto": caso["markdown"]}
     linhas = [
         {"papel": "user", "conteudo": caso["markdown"], "criada_em": AGORA, "resultado": None},
@@ -233,6 +280,31 @@ def test_caso_das_fixtures_pelo_retrato_inteiro(caso: dict[str, Any]) -> None:
             for escondido in _inteiros(caso):
                 for citacao in assistente["citacoes"]:
                     assert _reduzido(escondido) not in _reduzido(citacao["texto"]), escondido
+
+
+@pytest.mark.parametrize("caso", [c for c in CASOS if "perguntas" in c], ids=_id)
+def test_caso_com_perguntas_pelo_retrato_com_elas(caso: dict[str, Any]) -> None:
+    """#272: as perguntas da conversa trazem o nome, e a resposta não pode repeti-lo. O que as
+    fixtures escondem não sai da resposta nem da citação; os blocos visíveis da resposta são os
+    das fixtures; e a releitura não muda nada."""
+    citacao = {"ref": "Documento:x", "label": "Documento", "texto": caso["markdown"]}
+    linhas = [
+        *({"papel": "user", "conteudo": p, "criada_em": AGORA, "resultado": None}
+          for p in caso["perguntas"]),
+        {"papel": "assistant", "conteudo": caso["markdown"], "criada_em": AGORA,
+         "resultado": {"citations": [citacao]}},
+    ]  # fmt: skip
+    snapshot = snapshot_publico("Conversa", linhas)
+    assistente = snapshot["mensagens"][-1]
+
+    _sem_o_que_esconde(caso, assistente["conteudo"])
+    for escondido in caso["esconde"]:
+        assert _reduzido(escondido) not in _reduzido(assistente["citacoes"][0]["texto"]), escondido
+    texto, _ = _como_se_ve(assistente["conteudo"])
+    for mostrado in caso["mostra"]:
+        assert mostrado in texto, (mostrado, texto)
+    assert _blocos_renderizados(assistente["conteudo"]) == caso["blocos"]
+    assert retrato_vigente(snapshot, caso["perguntas"]) == snapshot
 
 
 def test_releitura_do_retrato_novo_nao_muda() -> None:

@@ -17,6 +17,10 @@ tem as dependências principais (o CLI importa as de desenvolvimento). Por docum
    marca ``erro`` e o lote continua; se nem a marcação der certo, o id sai em ``a_recuperar``
    (ficou ``em_andamento``). O log leva só o id e o tipo do erro: sem mensagem, traceback,
    texto, CPF ou valor.
+
+Do passo 1 ao 5 o documento fica na posse desta tentativa (``documentos.posse``), conferida de
+novo antes do gancho e antes do plano. Quem a perdeu não grava nem marca nada (``perdidos``).
+Falta de conexão com o Postgres não é defeito do documento: ele volta à fila (``devolvidos``).
 """
 
 from __future__ import annotations
@@ -48,7 +52,7 @@ from irpf_ai.agents.extrator.modelos import DocumentoEntrada, Extracao, PaginaEn
 from irpf_ai.agents.extrator.saldos import ITENS_DO_BENEFICIARIO, ItemDoDossie, itens_de
 from irpf_ai.core.config import Settings
 from irpf_ai.db import documentos
-from irpf_ai.db.engine import create_db_engine
+from irpf_ai.db.engine import SemConexaoError, create_db_engine
 from irpf_ai.graph.client import GraphClient
 from irpf_ai.graph.membros import DossieAmbiguoError, Membros, membros_do_dossie
 
@@ -73,64 +77,92 @@ async def _lido_por_outra_carga(graph: GraphClient, hash_sha256: str) -> bool:
 
 
 async def _marcar(
-    engine: AsyncEngine, documento_id: str, status: documentos.ExtracaoStatus
-) -> bool:
-    """Marca o status; uma falha aqui não derruba o lote (o id vai para ``a_recuperar``)."""
+    engine: AsyncEngine,
+    reserva: documentos.Reserva,
+    status: documentos.ExtracaoStatus,
+    resultado: str,
+) -> str:
+    """Marca o status e devolve o ``resultado``. Se a marcação falhar, ``a_recuperar`` (não
+    derruba o lote); se o documento já é de outra tentativa, ``perdido``."""
     try:
-        await documentos.marcar_extracao(engine, documento_id, status)
+        marcado = await documentos.marcar_extracao(engine, reserva.id, status, reserva=reserva)
     except Exception as erro:
-        log.error("extracao_marcacao_falhou", documento_id=documento_id, status=status,
+        log.error("extracao_marcacao_falhou", documento_id=reserva.id, status=status,
                   erro=type(erro).__name__)  # fmt: skip
-        return False
-    return True
+        return "a_recuperar"
+    return resultado if marcado else "perdido"
+
+
+async def _extrair_e_gravar(
+    engine: AsyncEngine,
+    graph: GraphClient,
+    documento_id: str,
+    conferir_posse: Callable[[], Awaitable[None]],
+    *,
+    ambiente: str,
+    executar_plano: ExecutarPlano,
+    classificar: Classificar | None,
+) -> str:
+    doc = await documentos.obter(engine, documento_id)
+    if doc is None:
+        raise DocumentoNaoEncontradoError
+    try:
+        membros = await membros_do_dossie(graph, doc.hash_sha256)
+    except DossieAmbiguoError:
+        membros = None
+    # CPU: fora do laço de eventos (a orquestração do #169 roda o lote dentro da api)
+    ext = await asyncio.to_thread(extrair, _entrada(doc))
+    if membros is None:
+        ext.revisar("documento sem um dossiê único no grafo")
+    elif ext.status == "ok" and await _lido_por_outra_carga(graph, doc.hash_sha256):
+        ext.revisar("documento lido por outra carga especializada")
+    elif ext.status == "ok" and fora_do_dossie(ext, membros):
+        ext.revisar("pessoa fora do dossiê")
+    if classificar is not None:
+        await conferir_posse()
+        await classificar(ext, membros)
+    itens: tuple[ItemDoDossie, ...] = ()
+    if ext.status == "ok" and ext.tipo_codigo == informe_financeiro.TIPO:
+        registros = await graph.read(
+            ITENS_DO_BENEFICIARIO,
+            {"hash": doc.hash_sha256, "beneficiario": str(ext.valor("beneficiario"))},
+        )
+        itens = itens_de([dict(r) for r in registros])
+    mapeados = mapear(ext, documento=doc.hash_sha256, membros=membros, itens=itens)
+    plano_carga = plano_extracao(mapeados, ambiente)
+    await conferir_posse()
+    await asyncio.to_thread(executar_plano, plano_carga)
+    if ext.status == "ok" and divergencia_periodo(ext, membros):
+        return "divergencia_periodo"
+    return ext.status
 
 
 async def processar_um(
     engine: AsyncEngine,
     graph: GraphClient,
-    documento_id: str,
+    reserva: documentos.Reserva,
     *,
     ambiente: str,
     executar_plano: ExecutarPlano,
     classificar: Classificar | None = None,
 ) -> str:
-    """``ok``, ``revisao``, ``divergencia_periodo``, ``erro`` ou ``a_recuperar`` (nem o
-    ``erro`` foi gravado: o documento ficou ``em_andamento``)."""
+    """``ok``, ``revisao``, ``divergencia_periodo``, ``erro``, ``devolvido`` (faltou conexão com
+    o Postgres: o documento voltou à fila), ``a_recuperar`` (a marcação falhou: ele ficou
+    ``em_andamento``) ou ``perdido`` (já é de outra tentativa)."""
     try:
-        doc = await documentos.obter(engine, documento_id)
-        if doc is None:
-            raise DocumentoNaoEncontradoError
-        try:
-            membros = await membros_do_dossie(graph, doc.hash_sha256)
-        except DossieAmbiguoError:
-            membros = None
-        ext = extrair(_entrada(doc))
-        if membros is None:
-            ext.revisar("documento sem um dossiê único no grafo")
-        elif ext.status == "ok" and await _lido_por_outra_carga(graph, doc.hash_sha256):
-            ext.revisar("documento lido por outra carga especializada")
-        elif ext.status == "ok" and fora_do_dossie(ext, membros):
-            ext.revisar("pessoa fora do dossiê")
-        if classificar is not None:
-            await classificar(ext, membros)
-        itens: tuple[ItemDoDossie, ...] = ()
-        if ext.status == "ok" and ext.tipo_codigo == informe_financeiro.TIPO:
-            registros = await graph.read(
-                ITENS_DO_BENEFICIARIO,
-                {"hash": doc.hash_sha256, "beneficiario": str(ext.valor("beneficiario"))},
-            )
-            itens = itens_de([dict(r) for r in registros])
-        mapeados = mapear(ext, documento=doc.hash_sha256, membros=membros, itens=itens)
-        plano_carga = plano_extracao(mapeados, ambiente)
-        await asyncio.to_thread(executar_plano, plano_carga)
+        async with documentos.posse(engine, reserva) as conferir_posse:
+            resultado = await _extrair_e_gravar(engine, graph, reserva.id, conferir_posse,
+                                                ambiente=ambiente, executar_plano=executar_plano,
+                                                classificar=classificar)  # fmt: skip
+            return await _marcar(engine, reserva, "concluida", resultado)
+    except documentos.ReservaPerdidaError:
+        return "perdido"
+    except SemConexaoError:  # falta de capacidade, e não defeito do documento
+        log.warning("extracao_sem_conexao", documento_id=reserva.id)
+        return await _marcar(engine, reserva, "pendente", "devolvido")
     except Exception as erro:  # um documento com problema não derruba o lote
-        log.error("extracao_falhou", documento_id=documento_id, erro=type(erro).__name__)
-        return "erro" if await _marcar(engine, documento_id, "erro") else "a_recuperar"
-    if not await _marcar(engine, documento_id, "concluida"):
-        return "a_recuperar"
-    if ext.status == "ok" and divergencia_periodo(ext, membros):
-        return "divergencia_periodo"
-    return ext.status
+        log.error("extracao_falhou", documento_id=reserva.id, erro=type(erro).__name__)
+        return await _marcar(engine, reserva, "erro", "erro")
 
 
 async def processar(
@@ -141,22 +173,27 @@ async def processar(
     executar_plano: ExecutarPlano,
     limite: int = 20,
     classificar: Classificar | None = None,
+    dossie: str | None = None,
 ) -> dict[str, Any]:
-    """Um lote da fila. Saída sem PII: contagens por status e os ids (opacos) que ficaram
-    ``em_andamento`` por falha na marcação, para recuperação."""
-    ids = await documentos.reservar_pendentes(engine, limite)
+    """Um lote da fila (com ``dossie``, só os documentos dele). Saída sem PII: contagens por
+    status e os ids (opacos) que ficaram ``em_andamento`` por falha na marcação."""
+    reservas = await documentos.reservar_pendentes(engine, limite, dossie=dossie)
     contagem: Counter[str] = Counter()
     a_recuperar: list[str] = []
-    for documento_id in ids:
-        status = await processar_um(engine, graph, documento_id, ambiente=ambiente,
+    for reserva in reservas:
+        status = await processar_um(engine, graph, reserva, ambiente=ambiente,
                                     executar_plano=executar_plano,
                                     classificar=classificar)  # fmt: skip
         contagem[status] += 1
         if status == "a_recuperar":
-            a_recuperar.append(documento_id)
+            a_recuperar.append(reserva.id)
+        elif status == "perdido":
+            log.warning("extracao_reserva_perdida", documento_id=reserva.id)
     resumo: dict[str, Any] = {
-        "reservados": len(ids),
+        "reservados": len(reservas),
         **{k: contagem.get(k, 0) for k in ("ok", "revisao", "divergencia_periodo", "erro")},
+        "devolvidos": contagem.get("devolvido", 0),
+        "perdidos": contagem.get("perdido", 0),
         "a_recuperar": a_recuperar,
     }
     log.info("extracao_lote", **resumo)
@@ -210,7 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             f"recusado: APP_ENV é {settings.app_env!r}, rode no container de {args.env}\n"
         )
         return 2
-    resumo = asyncio.run(rodar(settings, args.limite))
+    try:
+        resumo = asyncio.run(rodar(settings, args.limite))
+    except documentos.PoolInsuficienteError as erro:
+        sys.stderr.write(f"recusado: {erro}\n")
+        return 2
     sys.stdout.write(json.dumps({"env": args.env, **resumo}, ensure_ascii=False) + "\n")
     return 0
 

@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from irpf_ai.agents.contract import (
     AgentEvent,
     AnswerResult,
+    CacheInfo,
     Citation,
     ClaimOut,
     DoneEvent,
@@ -99,6 +100,21 @@ def test_dados_do_grafo_saem_escapados_sem_link_imagem_ou_html() -> None:
     assert "_(proposto)_" in render.resposta(r)
 
 
+def test_citacao_de_varias_linhas_mantem_as_quebras_e_sai_escapada() -> None:
+    texto = f"Manual:\n“Podem:\n- livro {INJECAO}”"
+    claim = ClaimOut(texto=texto, citacoes=["Consulta:1"], natureza="orientacao_receita",
+                     origem="codigo")  # fmt: skip
+    resposta = render.resposta(_result(claims=[claim]))
+    abstencao = render.resposta(_result(answer=texto, claims=[claim], tables=[], abstained=True,
+                                        abstention_reason="fonte_nao_aprovada"))  # fmt: skip
+    assert resposta.startswith("- Manual:  \n  “Podem:  \n  \\- livro ")
+    assert "\n\nManual:  \n  “Podem:  \n  \\- livro " in abstencao
+    for texto_na_tela in (resposta, abstencao):
+        assert "![x](" not in texto_na_tela
+        assert "<img" not in texto_na_tela
+        assert "&lt;img" in texto_na_tela
+
+
 def test_relatorio_tem_pergunta_resposta_criterio_e_evidencias() -> None:
     texto = render.relatorio("Quais os 5 mais complexos?", _result())
 
@@ -114,6 +130,12 @@ def test_abstencao_mostra_o_motivo() -> None:
                 abstention_reason="sem_contexto", confidence=0.0)  # fmt: skip
     assert "Não sei / precisa revisão humana" in render.resposta(r)
     assert "sem contexto" in render.verificacao(r)
+
+
+def test_o_painel_diz_de_onde_veio_a_explicacao_reaproveitada() -> None:
+    acerto = _result(cache=CacheInfo(hit=True, origin_request_id="r9"))
+    assert "**Cache:** explicação da requisição r9" in render.verificacao(acerto)
+    assert "**Cache:**" not in render.verificacao(_result())
 
 
 class ChatFalso:
