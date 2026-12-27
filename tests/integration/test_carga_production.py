@@ -17,6 +17,7 @@ from pydantic import SecretStr
 
 from irpf_ai.core.security import pseudonimizar_cpf
 from irpf_ai.pipelines.carga_production import RecusaError, aplicar
+from irpf_ai.pipelines.carga_remota import ColisaoError
 from irpf_ai.pipelines.sinteticos import SPEC_PADRAO, carregar_spec, gerar, plano_sintetico
 from tests.integration.conftest import Neo4jConn
 
@@ -116,11 +117,20 @@ def test_a_propria_carga_apagaria_o_que_ja_existia_e_nada_dela_entra(
         "MATCH ()-[r:INTEGRA]->() WITH r LIMIT 1 DELETE r",
         "MATCH (d:Documento) WITH d LIMIT 1 DETACH DELETE d",
         "MATCH (f:Fonte {id: 'nova'}) DELETE f",
+        "MATCH (:Fonte {id: 'a'})-[r]->() DELETE r",
         "MATCH (d:Dossie {id: 'SINT-CT-001'}) REMOVE d:Contribuinte",
         "MATCH (d:Dossie {id: 'SINT-CT-001'}) REMOVE d.status",
         "MATCH ()-[r:INTEGRA]->() WITH r LIMIT 1 SET r.versao_carga = null",
     ],
-    ids=["relação", "nó", "nó da carga", "rótulo", "propriedade", "propriedade de relação"],
+    ids=[
+        "relação",
+        "nó",
+        "nó da carga",
+        "relação da carga",
+        "rótulo",
+        "propriedade",
+        "propriedade de relação",
+    ],
 )
 def test_exclusao_em_qualquer_comando_desfaz_tudo(
     driver: Driver, neo4j_exclusivo: Neo4jConn, plano: dict[str, Any], cypher: str, guarda: bool
@@ -131,12 +141,25 @@ def test_exclusao_em_qualquer_comando_desfaz_tudo(
     antes = _foto(driver)
     comandos = [
         _comando("CREATE (:Fonte:Normativo {id: 'nova'})"),
+        _comando("CREATE (:Fonte:Normativo {id: 'a'})-[:TESTE]->(:Fonte:Normativo {id: 'b'})"),
         _comando(f"{cypher} RETURN 0 AS colisoes", guarda=guarda),
         _comando("CREATE (:Fonte:Normativo {id: 'depois'})"),
     ]
     with pytest.raises(RecusaError):
         _aplicar(neo4j_exclusivo, {**plano, "comandos": comandos})
     assert _foto(driver) == antes
+
+
+def test_a_colisao_que_a_guarda_encontra_recusa_a_carga(
+    driver: Driver, neo4j_exclusivo: Neo4jConn, plano: dict[str, Any]
+) -> None:
+    comandos = [
+        _comando("CREATE (:Fonte:Normativo {id: 'nova'})"),
+        _comando("MATCH (f:Fonte {id: 'nova'}) RETURN count(f) AS colisoes", guarda=True),
+    ]
+    with pytest.raises(ColisaoError):
+        _aplicar(neo4j_exclusivo, {**plano, "comandos": comandos})
+    assert _foto(driver) == []
 
 
 @pytest.mark.parametrize("guarda", [False, True], ids=["comando", "guarda"])
