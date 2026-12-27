@@ -26,9 +26,8 @@ from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.api.publico import _normal
 from irpf_ai.core.config import Settings
-from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
-from tests.integration.conftest import postgres_sql
+from tests.integration.conftest import migrar_com_conta, postgres_sql
 
 pytestmark = pytest.mark.integration
 
@@ -65,7 +64,7 @@ class _Agente:
 
 @pytest.fixture
 def app(postgres_isolado: Settings) -> FastAPI:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     return create_app(
         postgres_isolado, answer_agent=_Agente(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -221,7 +220,7 @@ class _AgenteEco:
 def test_nome_em_qualquer_caixa_e_telefone_sem_ddd_nao_saem(
     postgres_isolado: Settings, pergunta: str
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado, answer_agent=_AgenteEco(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -317,7 +316,7 @@ _SEM_FALTAM, _COM_FALTAM = "Pergunta sobre informes", "Pergunta sobre informes, 
 def test_sobrenome_do_vocabulario_nao_sai_nem_no_termo_fiscal(
     postgres_isolado: Settings, pergunta: str, nome: str, resumo: str
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteSobrenome(nome),
@@ -418,7 +417,7 @@ def test_leitura_nao_traz_ao_titulo_turno_fora_do_retrato(postgres_isolado: Sett
     """Achado do Lince em d272c62: a leitura regenerava o título com a primeira pergunta
     privada, de um turno em erro. O título gravado sai como está; a pergunta fora do retrato
     serve só de fonte de ecos, também depois de novos turnos."""
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado, answer_agent=_AgenteDarf(), chat_memory=NoMemory(), chat_audit=NoAudit()
     )
@@ -522,7 +521,7 @@ def _sem_o_que_as_fixtures_escondem(retrato: Any) -> None:
 def test_numero_e_pseudonimo_nao_saem_no_link_novo_nem_no_gravado_antigo(
     postgres_isolado: Settings,
 ) -> None:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteMarkdown(),
@@ -607,7 +606,7 @@ def test_exemplos_da_rodada_dirigida_saem_exatos_no_get_novo_e_no_legado(
 ) -> None:
     from tests.unit.test_oraculo_do_retrato import _revela, _textos
 
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     app = create_app(
         postgres_isolado,
         answer_agent=_AgenteDosExemplos(),

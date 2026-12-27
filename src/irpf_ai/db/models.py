@@ -150,6 +150,8 @@ conversas = Table(
     "conversas",
     metadata,
     Column("id", Text, primary_key=True),  # o conversation_id do /v1/chat (hex de 32)
+    # A conta dona (#201): só ela lê e altera. Nulo: de antes das contas, até a subida seguinte.
+    Column("dono_id", Text, ForeignKey("usuarios.id")),
     Column("titulo", Text, nullable=False),
     Column("titulo_origem", Text, nullable=False),
     Column("titulo_turno", Integer),  # turno que gerou o título automático atual
@@ -162,6 +164,7 @@ conversas = Table(
         "titulo_origem IN ('provisorio', 'automatico', 'manual')", name="titulo_origem_valida"
     ),
     Index("ix_conversas_atualizada_em_id", "atualizada_em", "id"),
+    Index("ix_conversas_dono_id_atualizada_em_id", "dono_id", "atualizada_em", "id"),
 )
 
 mensagens = Table(

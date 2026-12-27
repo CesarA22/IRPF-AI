@@ -24,7 +24,7 @@ from irpf_ai.api.chat_service import ChatService
 from irpf_ai.api.deps import get_app_settings, get_chat_service
 from irpf_ai.api.errors import ApiError, ErrorResponse, request_id_of
 from irpf_ai.api.perfil_publico import EVALS_TOKEN_HEADER, perfil_completo, publico
-from irpf_ai.api.session import RESPOSTAS_MUTACAO, exigir_sessao_com_csrf
+from irpf_ai.api.session import RESPOSTAS_MUTACAO, Sessao, exigir_sessao_com_csrf
 from irpf_ai.api.sse import SSE_MEDIA_TYPE, SSEResponse, sse_frame
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import id_opaco, parece_documento
@@ -56,7 +56,10 @@ _SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
             TURNO_HEADER: {"description": "Id do turno (o enviado em turno_id, ou um novo)."},
         },
     },
-    404: {"model": ErrorResponse, "description": "conversation_id inexistente ou excluída."},
+    404: {
+        "model": ErrorResponse,
+        "description": "conversation_id inexistente, excluída ou de outra conta.",
+    },
     409: {
         "model": ErrorResponse,
         "description": (
@@ -145,6 +148,7 @@ class ChatRequest(BaseModel):
 async def chat(
     body: ChatRequest,
     request: Request,
+    sessao: Annotated[Sessao, Depends(exigir_sessao_com_csrf)],
     service: Annotated[ChatService, Depends(get_chat_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> SSEResponse:
@@ -173,6 +177,7 @@ async def chat(
             turno_id=body.turno_id or _id_novo(),
             request_id=request_id,
             exigir_turno_inicial=body.nova_conversa,
+            dono_id=sessao.conta_id,
         )
     except ConversaNaoEncontradaError:
         raise ApiError(404, "conversa_nao_encontrada", "Conversa não encontrada.") from None

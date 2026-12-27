@@ -13,7 +13,7 @@ from sqlalchemy import case, exists, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from irpf_ai.core.security import id_opaco
-from irpf_ai.db.models import EventoDaConta, Papel, auditoria_contas, usuarios
+from irpf_ai.db.models import EventoDaConta, Papel, auditoria_contas, conversas, usuarios
 
 ResultadoDoBootstrap = Literal["criado", "reativado", "ja_ha_admin", "sem_senha"]
 
@@ -29,6 +29,12 @@ class Conta:
     temporaria_vencida: bool  # na hora do banco
     versao_sessao: int
     senha_hash: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Adocao:
+    adotadas: int
+    pendentes: int  # ficaram sem dono: a conta APP_USER não é admin ativo
 
 
 class ContaStore(Protocol):
@@ -52,6 +58,8 @@ class ContaStore(Protocol):
     async def garantir_admin(
         self, *, login: str, nome: str, senha_hash: str | None
     ) -> ResultadoDoBootstrap: ...
+
+    async def adotar_conversas(self, login: str) -> Adocao: ...
 
 
 _COLUNAS = (
@@ -211,3 +219,21 @@ class PostgresContas:
             )
             await registrar(conn, "usuario_criado", ator_id=None, alvo_id=conta_id)
             return "criado"
+
+    async def adotar_conversas(self, login: str) -> Adocao:
+        """As conversas sem dono (de antes das contas) vão SÓ para a conta `login`, quando ela é
+        admin ativo. Senão ficam sem dono, invisíveis para todos, e nunca vão para outro admin
+        (decisão do Maestro no #317)."""
+        dono = select(usuarios.c.id).where(
+            usuarios.c.usuario == login, usuarios.c.papel == "admin", usuarios.c.ativa
+        )
+        sem_dono = conversas.c.dono_id.is_(None)
+        async with self._engine.begin() as conn:
+            dono_id = await conn.scalar(dono)
+            if dono_id is not None:
+                resultado = await conn.execute(
+                    update(conversas).where(sem_dono).values(dono_id=dono_id)
+                )
+                return Adocao(adotadas=int(resultado.rowcount), pendentes=0)
+            total = select(func.count()).select_from(conversas).where(sem_dono)
+            return Adocao(adotadas=0, pendentes=int(await conn.scalar(total) or 0))

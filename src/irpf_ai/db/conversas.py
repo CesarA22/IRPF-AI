@@ -6,6 +6,8 @@
   "art. 1º" e "art. 1o" (gravado antes do #257), e vice-versa; o texto gravado fica como veio.
 - `atualizada_em` só muda com turno novo (gravado pelo /v1/chat): renomear, arquivar e
   excluir não reordenam a lista.
+- Toda consulta leva o dono (#201): a conversa de outra conta é tratada como inexistente, também
+  para o admin. Só o link público, pelo token, não tem dono.
 - Excluir é soft delete com `DESFAZER_S` para restaurar. Depois disso a conversa é apagada de
   vez na listagem seguinte (com mensagens e link, por cascade).
 """
@@ -124,6 +126,11 @@ def trecho_em_volta(texto: str, termo: str, tamanho: int = TRECHO_CARACTERES) ->
     return ("…" if inicio > 0 else "") + trecho + ("…" if fim < len(texto) else "")
 
 
+def _do_dono(dono_id: str | None) -> Any:
+    """A conversa é desta conta. None (o playground, sem conta) vê só as que não têm dono."""
+    return conversas.c.dono_id.is_not_distinct_from(dono_id)
+
+
 _COMPARTILHADA = exists().where(compartilhamentos.c.conversa_id == conversas.c.id)
 _COLUNAS = (
     conversas.c.id,
@@ -152,6 +159,7 @@ def _linha(registro: Any, trecho: str | None = None) -> ConversaLinha:
 async def listar(
     engine: AsyncEngine,
     *,
+    dono_id: str | None,
     arquivadas: bool,
     termo: str | None,
     limite: int,
@@ -166,7 +174,9 @@ async def listar(
             )
         )
         consulta = select(*_COLUNAS).where(
-            conversas.c.excluida_em.is_(None), conversas.c.arquivada.is_(arquivadas)
+            _do_dono(dono_id),
+            conversas.c.excluida_em.is_(None),
+            conversas.c.arquivada.is_(arquivadas),
         )
         padrao = _padrao_like(termo) if termo else None
         if padrao is not None:
@@ -217,12 +227,16 @@ class ConversaCompleta:
     compartilhamento: dict[str, Any] | None
 
 
-async def obter(engine: AsyncEngine, conversa_id: str) -> ConversaCompleta | None:
+async def obter(
+    engine: AsyncEngine, conversa_id: str, *, dono_id: str | None
+) -> ConversaCompleta | None:
     async with engine.connect() as conn:
         registro = (
             await conn.execute(
                 select(*_COLUNAS).where(
-                    conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None)
+                    conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
+                    conversas.c.excluida_em.is_(None),
                 )
             )
         ).first()
@@ -251,7 +265,12 @@ async def _devolver(conn: Any, conversa_id: str) -> ConversaLinha | None:
 
 
 async def atualizar(
-    engine: AsyncEngine, conversa_id: str, *, titulo: str | None, arquivada: bool | None
+    engine: AsyncEngine,
+    conversa_id: str,
+    *,
+    dono_id: str | None,
+    titulo: str | None,
+    arquivada: bool | None,
 ) -> ConversaLinha | None:
     """Renomear (vira titulo_origem='manual') e/ou arquivar. Não mexe em atualizada_em."""
     valores: dict[str, Any] = {}
@@ -262,7 +281,11 @@ async def atualizar(
     async with engine.begin() as conn:
         resultado = await conn.execute(
             update(conversas)
-            .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+            .where(
+                conversas.c.id == conversa_id,
+                _do_dono(dono_id),
+                conversas.c.excluida_em.is_(None),
+            )
             .values(**valores)
         )
         if resultado.rowcount == 0:
@@ -270,13 +293,17 @@ async def atualizar(
         return await _devolver(conn, conversa_id)
 
 
-async def excluir(engine: AsyncEngine, conversa_id: str) -> datetime | None:
+async def excluir(engine: AsyncEngine, conversa_id: str, *, dono_id: str | None) -> datetime | None:
     """Soft delete. Devolve `excluida_em` (ou None se não existe ou já estava excluída)."""
     async with engine.begin() as conn:
         registro = (
             await conn.execute(
                 update(conversas)
-                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .where(
+                    conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
+                    conversas.c.excluida_em.is_(None),
+                )
                 .values(excluida_em=func.now())
                 .returning(conversas.c.excluida_em)
             )
@@ -284,7 +311,9 @@ async def excluir(engine: AsyncEngine, conversa_id: str) -> datetime | None:
     return registro.excluida_em if registro else None
 
 
-async def restaurar(engine: AsyncEngine, conversa_id: str) -> ConversaLinha | None:
+async def restaurar(
+    engine: AsyncEngine, conversa_id: str, *, dono_id: str | None
+) -> ConversaLinha | None:
     """Desfaz a exclusão dentro de DESFAZER_S; depois disso, None (404)."""
     async with engine.begin() as conn:
         resultado = await conn.execute(
@@ -292,6 +321,7 @@ async def restaurar(engine: AsyncEngine, conversa_id: str) -> ConversaLinha | No
             .where(
                 and_(
                     conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
                     conversas.c.excluida_em.is_not(None),
                     conversas.c.excluida_em >= func.now() - timedelta(seconds=DESFAZER_S),
                 )
@@ -348,6 +378,7 @@ async def abrir_turno(
     engine: AsyncEngine,
     *,
     conversa_id: str,
+    dono_id: str | None,
     nova: bool,
     turno_id: str,
     pergunta: str,
@@ -357,6 +388,8 @@ async def abrir_turno(
     exigir_turno_inicial: bool = False,
 ) -> Abertura:
     """Grava a pergunta como `pendente` (ou reaproveita o turno, se for reenvio).
+
+    A conversa de outro dono é tratada como inexistente, também com `nova` (#201).
 
     `nova` cria a conversa se ela ainda não existe. Com `exigir_turno_inicial` (id gerado pelo
     cliente na primeira pergunta, #141), uma conversa que JÁ existia só é aceita se o turno
@@ -377,7 +410,12 @@ async def abrir_turno(
             criada = (
                 await conn.execute(
                     insert(conversas)
-                    .values(id=conversa_id, titulo=titulo_provisorio, titulo_origem="provisorio")
+                    .values(
+                        id=conversa_id,
+                        dono_id=dono_id,
+                        titulo=titulo_provisorio,
+                        titulo_origem="provisorio",
+                    )
                     .on_conflict_do_nothing(index_elements=["id"])
                     .returning(conversas.c.id)
                 )
@@ -385,7 +423,11 @@ async def abrir_turno(
         conversa = (
             await conn.execute(
                 select(conversas.c.titulo, conversas.c.titulo_origem)
-                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .where(
+                    conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
+                    conversas.c.excluida_em.is_(None),
+                )
                 .with_for_update()
             )
         ).first()
@@ -523,7 +565,13 @@ async def concluir_turno(
 
 
 async def gravar_titulo(
-    engine: AsyncEngine, conversa_id: str, titulo: str, origem: str, *, turno: int
+    engine: AsyncEngine,
+    conversa_id: str,
+    titulo: str,
+    origem: str,
+    *,
+    turno: int,
+    dono_id: str | None,
 ) -> bool:
     """Grava o título gerado no `turno` se ninguém renomeou (manual nunca é sobrescrito) e se
     nenhum turno posterior já gravou o dele: uma geração atrasada do 1º turno não substitui
@@ -533,6 +581,7 @@ async def gravar_titulo(
             update(conversas)
             .where(
                 conversas.c.id == conversa_id,
+                _do_dono(dono_id),
                 conversas.c.titulo_origem != "manual",
                 or_(conversas.c.titulo_turno.is_(None), conversas.c.titulo_turno <= turno),
             )
@@ -561,10 +610,12 @@ class PostgresConversas:
         request_id: str,
         titulo_provisorio: str,
         exigir_turno_inicial: bool = False,
+        dono_id: str | None = None,
     ) -> Abertura:
         return await abrir_turno(
             self._engine,
             conversa_id=conversa_id,
+            dono_id=dono_id,
             nova=nova,
             exigir_turno_inicial=exigir_turno_inicial,
             turno_id=turno_id,
@@ -602,10 +653,21 @@ class PostgresConversas:
         )
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self,
+        conversa_id: str,
+        titulo: str,
+        origem: str,
+        *,
+        turno: int,
+        dono_id: str | None = None,
     ) -> bool:
         return await gravar_titulo(
-            self._engine, conversa_id, sanitizar_json(titulo, self._sanitize), origem, turno=turno
+            self._engine,
+            conversa_id,
+            sanitizar_json(titulo, self._sanitize),
+            origem,
+            turno=turno,
+            dono_id=dono_id,
         )
 
 
@@ -626,7 +688,7 @@ class Link:
 
 
 async def compartilhar(
-    engine: AsyncEngine, conversa_id: str, montar: MontarSnapshot
+    engine: AsyncEngine, conversa_id: str, montar: MontarSnapshot, *, dono_id: str | None
 ) -> Link | None:
     """Um link ativo por conversa: devolve o existente ou cria um com o snapshot CONGELADO
     agora (mensagens novas não aparecem; para atualizar, revogar e compartilhar de novo)."""
@@ -634,7 +696,11 @@ async def compartilhar(
         conversa = (
             await conn.execute(
                 select(conversas.c.titulo)
-                .where(conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None))
+                .where(
+                    conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
+                    conversas.c.excluida_em.is_(None),
+                )
                 .with_for_update()
             )
         ).first()
@@ -671,13 +737,15 @@ async def compartilhar(
     return Link(token=criado.token, criado_em=criado.criado_em)
 
 
-async def revogar(engine: AsyncEngine, conversa_id: str) -> bool:
+async def revogar(engine: AsyncEngine, conversa_id: str, *, dono_id: str | None) -> bool:
     """Apaga o link (idempotente). False se a conversa não existe ou foi excluída."""
     async with engine.begin() as conn:
         existe = (
             await conn.execute(
                 select(conversas.c.id).where(
-                    conversas.c.id == conversa_id, conversas.c.excluida_em.is_(None)
+                    conversas.c.id == conversa_id,
+                    _do_dono(dono_id),
+                    conversas.c.excluida_em.is_(None),
                 )
             )
         ).first()
