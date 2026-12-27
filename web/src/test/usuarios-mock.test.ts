@@ -288,6 +288,12 @@ describe("as contas do mock, para quem administra", () => {
       "usuario_nao_encontrado",
     ]);
     expect((await mudar(minha.id, {})).status).toBe(422);
+    // O nome, qualquer admin muda, inclusive o próprio, e a sessão aberta já o traz.
+    expect((await mudar(minha.id, { nome: "  " })).status).toBe(422);
+    expect(await (await mudar(minha.id, { nome: " Bruna Reis " })).json()).toMatchObject({
+      nome: "Bruna Reis",
+    });
+    expect(await (await pedir(chefe, "GET", "/sessao")).json()).toMatchObject({ nome: "Bruna Reis" });
   });
 
   it("desativar e redefinir derrubam a sessão; a desativada não entra", async () => {

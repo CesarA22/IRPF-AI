@@ -6,7 +6,7 @@ import { BarraSuperior } from "@/components/shell/barra-superior";
 import { Botao } from "@/components/ui/botao";
 import { Esqueleto } from "@/components/ui/esqueleto";
 import { Estado } from "@/components/ui/estado";
-import { IconeFeito, IconeFechar, IconeOpcoes, IconeSenha } from "@/components/ui/icones";
+import { IconeFeito, IconeFechar, IconeOpcoes, IconeRenomear, IconeSenha } from "@/components/ui/icones";
 import { Menu, type AcaoDoMenu } from "@/components/ui/menu";
 import { Selo } from "@/components/ui/selo";
 import { useContas } from "@/lib/api/contas";
@@ -136,13 +136,18 @@ export function TelaUsuarios() {
 
 interface PropsDaLinha {
   conta: Conta;
-  /** A de quem está olhando: a própria senha se troca de outro jeito, e ninguém desativa a si mesmo. */
+  /** A de quem está olhando: dela, aqui só se muda o nome. A senha tem outro lugar, e ninguém desativa a si mesmo. */
   propria: boolean;
   aoEscolher: (acao: AcaoDaConta) => void;
 }
 
 function LinhaDaConta({ conta, propria, aoEscolher }: PropsDaLinha) {
   const { nome, usuario, papel, ativa, ultimo_acesso_em: acesso } = conta;
+  const renomear: AcaoDoMenu = {
+    rotulo: "Editar nome",
+    icone: <IconeRenomear />,
+    aoEscolher: () => aoEscolher({ tipo: "renomear", conta }),
+  };
   const redefinir: AcaoDoMenu = {
     rotulo: "Redefinir senha",
     icone: <IconeSenha />,
@@ -176,21 +181,19 @@ function LinhaDaConta({ conta, propria, aoEscolher }: PropsDaLinha) {
         {acesso ? DATA.format(new Date(acesso)) : "Ainda não entrou"}
       </td>
       <td className={cx(CELULA, "pr-0")}>
-        {propria ? null : (
-          <Menu
-            gatilho={
-              <button
-                id={idDasOpcoes(conta)}
-                type="button"
-                aria-label={`Opções de ${nome}`}
-                className="flex size-8 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-hover hover:text-fg-strong data-[state=open]:bg-active data-[state=open]:text-fg-strong pointer-coarse:size-10"
-              >
-                <IconeOpcoes />
-              </button>
-            }
-            acoes={ativa ? [redefinir, desativar] : [reativar]}
-          />
-        )}
+        <Menu
+          gatilho={
+            <button
+              id={idDasOpcoes(conta)}
+              type="button"
+              aria-label={`Opções de ${nome}`}
+              className="flex size-8 items-center justify-center rounded-sm text-fg-subtle transition-colors hover:bg-hover hover:text-fg-strong data-[state=open]:bg-active data-[state=open]:text-fg-strong pointer-coarse:size-10"
+            >
+              <IconeOpcoes />
+            </button>
+          }
+          acoes={[renomear, ...(propria ? [] : ativa ? [redefinir, desativar] : [reativar])]}
+        />
       </td>
     </tr>
   );

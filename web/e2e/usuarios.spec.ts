@@ -90,6 +90,23 @@ test("do cadastro ao primeiro acesso: criar, entrar com a temporária, redefinir
   await contexto.close();
 });
 
+test("o admin muda o próprio nome, e a saudação já usa o novo", async ({ page }) => {
+  await abrirUsuarios(page);
+  await page.getByRole("button", { name: `Opções de ${NOME_MOCK}` }).click();
+  await page.getByRole("menuitem", { name: "Editar nome" }).click();
+  await expect(page.getByLabel("Nome", { exact: true })).toBeFocused();
+  expect(await violacoes(page)).toEqual([]);
+  // O nome de antes vem selecionado: basta escrever por cima.
+  await page.keyboard.type("Bruna Reis");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(linha(page, "Bruna Reis")).toContainText("Você");
+  await expect(page.getByRole("button", { name: "Opções de Bruna Reis" })).toBeFocused();
+  await page.getByRole("link", { name: /^Nova conversa/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Bruna");
+  await expect(page.getByRole("button", { name: "Conta de Bruna Reis" })).toBeVisible();
+});
+
 for (const width of [390, 320]) {
   test(`a ${width} px, a tabela e o diálogo cabem na tela`, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 });

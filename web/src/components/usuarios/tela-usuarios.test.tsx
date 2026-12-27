@@ -57,12 +57,13 @@ async function escolher(nome: string, acao: string) {
 }
 
 describe("a página Usuários", () => {
-  it("lista as contas, e a própria não tem o que mudar", async () => {
+  it("lista as contas, e da própria só se muda o nome", async () => {
     await abrir();
     const minha = await linha(NOME_MOCK);
     expect(minha).toHaveTextContent("consultor");
     expect(minha).toHaveTextContent("Admin");
-    expect(within(minha).queryByRole("button")).not.toBeInTheDocument();
+    await usuario.click(within(minha).getByRole("button"));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Editar nome"]);
   });
 
   it("para quem não administra, ela não existe, nada é pedido e o menu da conta não a mostra", async () => {
@@ -263,6 +264,81 @@ describe("criar uma conta", () => {
   });
 });
 
+describe("mudar o nome", () => {
+  const campo = () => screen.getByLabelText<HTMLInputElement>("Nome");
+  const escrever = async (nome: string) => {
+    await usuario.clear(campo());
+    await usuario.type(campo(), nome);
+  };
+
+  it("o da própria conta: vai sem os espaços das pontas, e o canto já mostra o novo", async () => {
+    const corpos: unknown[] = [];
+    servidor.events.on("request:start", async ({ request }) => {
+      if (request.method === "PATCH") corpos.push(await request.clone().json());
+    });
+    await abrir();
+    await escolher(NOME_MOCK, "Editar nome");
+    expect(campo()).toHaveFocus();
+    expect(campo()).toHaveValue(NOME_MOCK);
+    expect(campo().selectionEnd).toBe(NOME_MOCK.length);
+    await usuario.keyboard("  Bruna Reis {Enter}");
+    await fechou();
+    expect(corpos).toEqual([{ nome: "Bruna Reis" }]);
+    expect(await linha("Bruna Reis")).toHaveTextContent("Você");
+    expect(await screen.findByRole("button", { name: "Conta de Bruna Reis" })).toBeInTheDocument();
+    expect(screen.queryByText(NOME_MOCK)).not.toBeInTheDocument();
+  });
+
+  it("o de outra pessoa, também com a conta desativada", async () => {
+    await abrir();
+    await criar("Ana Lima", "ana.lima");
+    await linha("Ana Lima");
+    await escolher("Ana Lima", "Desativar");
+    await usuario.click(nele("Desativar conta"));
+    await fechou();
+    await waitFor(async () => expect(await linha("Ana Lima")).toHaveTextContent("Desativada"));
+    await escolher("Ana Lima", "Editar nome");
+    await escrever("Ana Souza");
+    await usuario.click(nele("Salvar nome"));
+    await fechou();
+    expect(await linha("Ana Souza")).toHaveTextContent("ana.lima");
+    expect(screen.getByRole("button", { name: `Conta de ${NOME_MOCK}` })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["vazio", ""],
+    ["só espaços", "   "],
+    ["um número de documento", "000.000.000-00"],
+    ["o mesmo de antes", ` ${NOME_MOCK} `],
+  ])("%s: nada é pedido", async (_, nome) => {
+    const pedidos = anotarPedidos();
+    await abrir();
+    await escolher(NOME_MOCK, "Editar nome");
+    await usuario.clear(campo());
+    if (nome) await usuario.type(campo(), nome);
+    await usuario.click(nele("Salvar nome"));
+    if (nome.includes(NOME_MOCK)) await fechou();
+    else expect(dialogo()).toBeInTheDocument();
+    expect(pedidos).toEqual([]);
+  });
+
+  it.each([
+    [() => erro(422, "validation_error"), "Este nome não pode ser usado."],
+    [() => HttpResponse.error(), "Não foi possível confirmar. Tente de novo."],
+  ])("se não deu, o diálogo fica com o que foi escrito e diz por quê (%#)", async (resposta, texto) => {
+    await abrir();
+    servidor.use(http.patch("*/v1/admin/usuarios/:id", resposta, { once: true }));
+    await escolher(NOME_MOCK, "Editar nome");
+    await escrever("Bruna Reis");
+    await usuario.click(nele("Salvar nome"));
+    expect(await screen.findByText(texto)).toBeInTheDocument();
+    expect(campo()).toHaveValue("Bruna Reis");
+    await usuario.click(nele("Salvar nome"));
+    await fechou();
+    expect(await linha("Bruna Reis")).toBeInTheDocument();
+  });
+});
+
 describe("mudar uma conta", () => {
   it("redefinir pergunta antes e mostra outra senha", async () => {
     await abrir();
@@ -278,7 +354,7 @@ describe("mudar uma conta", () => {
     expect(screen.getByRole("button", { name: "Opções de Ana Lima" })).toHaveFocus();
   });
 
-  it("desativar pergunta antes; a desativada só dá para reativar", async () => {
+  it("desativar pergunta antes; a desativada não tem senha a redefinir, só acesso a devolver", async () => {
     const pedidos = anotarPedidos();
     await abrir();
     await criar("Ana Lima", "ana.lima");
@@ -295,7 +371,10 @@ describe("mudar uma conta", () => {
     expect(screen.getByRole("button", { name: "Opções de Ana Lima" })).toHaveFocus();
 
     await usuario.click(screen.getByRole("button", { name: "Opções de Ana Lima" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Reativar"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Editar nome",
+      "Reativar",
+    ]);
     await usuario.keyboard("{Escape}");
     await escolher("Ana Lima", "Reativar");
     await usuario.click(nele("Reativar conta"));

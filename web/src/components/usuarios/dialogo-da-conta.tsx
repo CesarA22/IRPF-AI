@@ -13,8 +13,11 @@ import { PARECE_DOCUMENTO } from "@/lib/chat/cpf";
 
 export const DATA = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
-export type AcaoDaConta = { tipo: "criar" } | Exclude<PedidoDeConta, { tipo: "criar" }>;
-type Tipo = AcaoDaConta["tipo"];
+type Tipo = PedidoDeConta["tipo"];
+export type AcaoDaConta =
+  | { tipo: "criar" }
+  | { tipo: "renomear"; conta: Conta }
+  | Exclude<PedidoDeConta, { tipo: "criar" | "renomear" }>;
 
 /** Para onde o foco volta quando o diálogo fecha. */
 export const ID_DO_NOVO = "novo-usuario";
@@ -29,7 +32,12 @@ const FORMATO = "De 3 a 64 caracteres: letras sem acento, números, ponto, hífe
 
 const TEXTOS: Record<
   Tipo,
-  { titulo: string; descricao: (nome: string) => string; acao: string; indo: string }
+  {
+    titulo: string;
+    descricao: (conta: Pick<Conta, "nome" | "usuario">) => string;
+    acao: string;
+    indo: string;
+  }
 > = {
   criar: {
     titulo: "Novo usuário",
@@ -37,26 +45,40 @@ const TEXTOS: Record<
     acao: "Criar usuário",
     indo: "Criando…",
   },
+  renomear: {
+    titulo: "Editar o nome",
+    descricao: ({ usuario }) =>
+      `É o nome que aparece no assistente. O usuário para entrar continua sendo ${usuario}.`,
+    acao: "Salvar nome",
+    indo: "Salvando…",
+  },
   redefinir: {
     titulo: "Redefinir a senha?",
-    descricao: (nome) =>
+    descricao: ({ nome }) =>
       `“${nome}” sai de onde estiver conectado e entra de novo com a senha temporária que vai aparecer aqui.`,
     acao: "Redefinir senha",
     indo: "Redefinindo…",
   },
   desativar: {
     titulo: "Desativar a conta?",
-    descricao: (nome) =>
+    descricao: ({ nome }) =>
       `“${nome}” sai de onde estiver conectado e não entra mais. As conversas ficam guardadas, e dá para reativar a conta depois.`,
     acao: "Desativar conta",
     indo: "Desativando…",
   },
   reativar: {
     titulo: "Reativar a conta?",
-    descricao: (nome) => `“${nome}” volta a entrar com a mesma senha e encontra as conversas que tinha.`,
+    descricao: ({ nome }) => `“${nome}” volta a entrar com a mesma senha e encontra as conversas que tinha.`,
     acao: "Reativar conta",
     indo: "Reativando…",
   },
+};
+
+/** O que o leitor de tela ouve quando o diálogo fecha. */
+const FEITO: Partial<Record<Tipo, string>> = {
+  renomear: "Nome alterado.",
+  desativar: "Conta desativada.",
+  reativar: "Conta reativada.",
 };
 
 /** O que a API recusaria, conferido antes do envio. */
@@ -69,20 +91,22 @@ const problemaDoUsuario = (usuario: string) =>
       ? "Não use um número de documento. Escolha outro, com letras."
       : null;
 
-/** O que a tela diz quando o pedido falha, e se é do campo do usuário. */
-function lerFalha(erro: Error, tipo: Tipo): { doUsuario: boolean; porque: string } {
+/** O que a tela diz quando o pedido falha, e de que campo é. */
+function lerFalha(erro: Error, tipo: Tipo): { campo: "nome" | "usuario" | null; porque: string } {
   const codigo = erro instanceof ErroApi && erro.status < 500 ? erro.codigo : null;
   if (codigo === "usuario_existente")
-    return { doUsuario: true, porque: "Já existe uma conta com este usuário." };
+    return { campo: "usuario", porque: "Já existe uma conta com este usuário." };
+  if (codigo === "validation_error" && tipo === "renomear")
+    return { campo: "nome", porque: "Este nome não pode ser usado." };
   // A API não diz qual dos dois ela recusou.
   if (codigo === "validation_error" && tipo === "criar")
-    return { doUsuario: false, porque: "O nome ou o usuário não pode ser usado. Confira os dois." };
+    return { campo: null, porque: "O nome ou o usuário não pode ser usado. Confira os dois." };
   if (codigo === "ultimo_admin")
-    return { doUsuario: false, porque: "Esta é a única conta que administra, e não pode ser desativada." };
+    return { campo: null, porque: "Esta é a única conta que administra, e não pode ser desativada." };
   if (codigo !== null)
-    return { doUsuario: false, porque: "Não foi possível concluir agora. Tente de novo em instantes." };
+    return { campo: null, porque: "Não foi possível concluir agora. Tente de novo em instantes." };
   return {
-    doUsuario: false,
+    campo: null,
     porque:
       tipo === "criar"
         ? "Não foi possível confirmar. Se a pessoa aparecer na lista, redefina a senha dela."
@@ -105,21 +129,21 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
   const mudar = useMudarContas();
   const [aberto, setAberto] = useState(true);
   const [temporaria, setTemporaria] = useState<Temporaria | null>(null);
-  const [nova, setNova] = useState({ nome: "", usuario: "" });
+  const [nova, setNova] = useState({ nome: acao.tipo === "renomear" ? acao.conta.nome : "", usuario: "" });
   /** O que estava escrito no último envio: o que foi recusado vale enquanto o campo tem aquele texto. */
   const [enviada, setEnviada] = useState<typeof nova | null>(null);
   const idDaFalha = useId();
   const formulario = useRef<HTMLFormElement>(null);
   const criando = acao.tipo === "criar";
+  const renomeando = acao.tipo === "renomear";
   const { titulo, descricao, acao: rotulo, indo } = TEXTOS[acao.tipo];
   const esperando = mudar.isPending || !aberto;
 
   const falha = mudar.error && !sessaoExpirou(mudar.error) ? lerFalha(mudar.error, acao.tipo) : null;
-  const erroDoNome = enviada?.nome === nova.nome ? problemaDoNome(nova.nome) : null;
+  const daApi = (campo: "nome" | "usuario") => (falha?.campo === campo ? falha.porque : null);
+  const erroDoNome = enviada?.nome === nova.nome ? (problemaDoNome(nova.nome) ?? daApi("nome")) : null;
   const erroDoUsuario =
-    enviada?.usuario === nova.usuario
-      ? (problemaDoUsuario(nova.usuario.trim()) ?? (falha?.doUsuario ? falha.porque : null))
-      : null;
+    enviada?.usuario === nova.usuario ? (problemaDoUsuario(nova.usuario.trim()) ?? daApi("usuario")) : null;
 
   const focarEm = (nome: keyof typeof nova) => {
     const campo = formulario.current?.elements.namedItem(nome);
@@ -127,7 +151,7 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
   };
   // Depois de o motivo aparecer no campo: é com ele que o leitor de tela o lê quando o foco chega.
   const aoFalhar = useEffectEvent(() => {
-    if (falha?.doUsuario) focarEm("usuario");
+    if (falha?.campo) focarEm(falha.campo);
   });
   useEffect(() => {
     if (mudar.error) aoFalhar();
@@ -136,18 +160,26 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
   function aoEnviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (esperando) return;
-    const pessoa = criando ? { nome: nova.nome.trim(), usuario: nova.usuario.trim() } : acao.conta;
-    if (criando) {
+    const nome = nova.nome.trim();
+    const pessoa = criando ? { nome, usuario: nova.usuario.trim() } : acao.conta;
+    if (criando || renomeando) {
       setEnviada(nova);
-      if (problemaDoNome(pessoa.nome)) return focarEm("nome");
-      if (problemaDoUsuario(pessoa.usuario)) return focarEm("usuario");
+      if (problemaDoNome(nome)) return focarEm("nome");
+      if (criando && problemaDoUsuario(pessoa.usuario)) return focarEm("usuario");
     }
-    const pedido: PedidoDeConta = criando ? { tipo: "criar", nova: pessoa } : acao;
+    if (renomeando && nome === acao.conta.nome) return setAberto(false);
+    const pedido: PedidoDeConta =
+      acao.tipo === "criar"
+        ? { tipo: "criar", nova: pessoa }
+        : acao.tipo === "renomear"
+          ? { ...acao, nome }
+          : acao;
     mudar.pedir(pedido, ({ senha_temporaria, expira_em }) => {
       if (senha_temporaria !== undefined && expira_em !== undefined)
         return setTemporaria({ senha_temporaria, expira_em, nome: pessoa.nome, usuario: pessoa.usuario });
       setAberto(false);
-      anunciar(acao.tipo === "desativar" ? "Conta desativada." : "Conta reativada.");
+      const feito = FEITO[acao.tipo];
+      if (feito) anunciar(feito);
     });
   }
 
@@ -157,10 +189,12 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
         <AlertDialog.Overlay className="fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] place-items-center overflow-y-auto bg-scrim p-4 data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in">
           <AlertDialog.Content
             onOpenAutoFocus={(evento) => {
-              if (!criando) return;
+              if (!criando && !renomeando) return;
               evento.preventDefault();
-              if (evento.currentTarget instanceof HTMLElement)
-                evento.currentTarget.querySelector("input")?.focus();
+              if (!(evento.currentTarget instanceof HTMLElement)) return;
+              const campo = evento.currentTarget.querySelector("input");
+              campo?.focus();
+              campo?.select();
             }}
             onCloseAutoFocus={(evento) => {
               evento.preventDefault();
@@ -175,7 +209,7 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
               <AlertDialog.Description className="text-sm wrap-anywhere text-fg-muted">
                 {temporaria
                   ? `Passe esta senha a ${temporaria.nome}, que entra com o usuário ${temporaria.usuario} e cria a própria. A senha só aparece agora e vale até ${DATA.format(new Date(temporaria.expira_em))}.`
-                  : descricao(criando ? "" : acao.conta.nome)}
+                  : descricao(criando ? nova : acao.conta)}
               </AlertDialog.Description>
             </div>
             {temporaria ? (
@@ -188,38 +222,38 @@ export function DialogoDaConta({ acao }: { acao: AcaoDaConta }) {
                 onSubmit={aoEnviar}
                 className="flex flex-col gap-3"
               >
+                {criando || renomeando ? (
+                  <Campo
+                    rotulo="Nome"
+                    name="nome"
+                    autoComplete="off"
+                    required
+                    // Só espaços não é um nome: a API também recusa.
+                    pattern=".*\S.*"
+                    title="Escreva o nome da pessoa."
+                    maxLength={120}
+                    erro={erroDoNome}
+                    value={nova.nome}
+                    onChange={({ target }) => setNova({ ...nova, nome: target.value })}
+                  />
+                ) : null}
                 {criando ? (
-                  <>
-                    <Campo
-                      rotulo="Nome"
-                      name="nome"
-                      autoComplete="off"
-                      required
-                      // Só espaços não é um nome: a API também recusa.
-                      pattern=".*\S.*"
-                      title="Escreva o nome da pessoa."
-                      maxLength={120}
-                      erro={erroDoNome}
-                      value={nova.nome}
-                      onChange={({ target }) => setNova({ ...nova, nome: target.value })}
-                    />
-                    <Campo
-                      rotulo="Usuário"
-                      name="usuario"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      required
-                      ajuda={FORMATO}
-                      erro={erroDoUsuario}
-                      linhasDaAjuda={2}
-                      value={nova.usuario}
-                      onChange={({ target }) => setNova({ ...nova, usuario: target.value })}
-                    />
-                  </>
+                  <Campo
+                    rotulo="Usuário"
+                    name="usuario"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    ajuda={FORMATO}
+                    erro={erroDoUsuario}
+                    linhasDaAjuda={2}
+                    value={nova.usuario}
+                    onChange={({ target }) => setNova({ ...nova, usuario: target.value })}
+                  />
                 ) : null}
                 <p id={idDaFalha} role="alert" className="text-sm text-danger empty:sr-only">
-                  {falha && !falha.doUsuario ? falha.porque : null}
+                  {falha?.campo === null ? falha.porque : null}
                 </p>
                 <div className="flex justify-end gap-2">
                   <AlertDialog.Cancel asChild>
