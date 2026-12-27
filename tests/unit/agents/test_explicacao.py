@@ -1237,8 +1237,8 @@ def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
         ("Pede os lucros acumulados apurados até {}.",
          {"Há lucros acumulados apurados até {}.": True,
           "Há impostos acumulados apurados até {}.": False}),
-        ("Pede uma ata aprovada em {}.", {"Há ata aprovada em {}.": True,
-                                          "Há declaração aprovada em {}.": False}),
+        ("Há ata aprovada em {}.", {"Pede uma ata aprovada em {}.": True,
+                                          "Pede uma declaração aprovada em {}.": False}),
         # Entre um nome e o complemento dele, é o primeiro.
         ("Pede a posição de custódia em {}.", {"Há uma posição de custódia em {}.": True,
                                                "Há a custódia em {}.": False,
@@ -1246,6 +1246,11 @@ def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
         ("Há lucros pagos a partir de {}.", {"Pede os lucros pagos desde {}.": True,
                                              "Pede os lucros pagos até {}.": False,
                                              "Pede os lucros pagos em {}.": False}),
+        ("Pede a posição consolidada de custódia em {}.",
+         {"Há posição consolidada de custódia em {}.": True,
+          "Há declaração consolidada de custódia em {}.": False}),
+        ("Pede as doações recebidas em {}.", {"Há doações recebidas em {}.": True,
+                                              "Há heranças recebidas em {}.": False}),
         # O fato que não diz, na mesma oração, do que é o ano não o empresta a frase nenhuma.
         ("Os lucros, apurados até {}.", {"Os lucros apurados até {}.": False,
                                          "Os impostos, apurados até {}.": False}),

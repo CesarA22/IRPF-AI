@@ -1230,7 +1230,7 @@ _NAO_E_NOME = re.compile(
     r"|ser|sera|serao|seja|sejam|sido|estao|estavam?|ter|houve|houver|haver|havia"
     r"|(?:fica|pode|deve)m?|ficou|ficaram|(?:pod|dev)eriam?"
 )
-_FLEXAO = re.compile(r"[ao]s?$")
+_FLEXAO = re.compile(r"(?P<cao>[cs]ao)$|(?P<coes>[cs]oes)$|[ao]s?$")
 
 
 def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
@@ -1242,9 +1242,19 @@ def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
     ]
 
 
+def _pode_ser_nome(palavra: str) -> bool:
+    return _de_conteudo(palavra) and _NAO_E_NOME.fullmatch(palavra) is None
+
+
 def _concordam(uma: str, outra: str) -> bool:
-    a, b = (_FLEXAO.search(sem_acento(p)) for p in (uma, outra))
-    return a is not None and b is not None and a[0] == b[0]
+    """Em gênero e número, pelo fim da palavra: "lucros apurados", "retenção apurada"."""
+
+    def flexao(palavra: str) -> str:
+        if (m := _FLEXAO.search(palavra)) is None:
+            return ""
+        return "a" if m["cao"] else "as" if m["coes"] else m[0]
+
+    return flexao(uma) == flexao(outra) != ""
 
 
 def _de_que_e_o_ano(antes: str) -> list[str]:
@@ -1258,16 +1268,15 @@ def _de_que_e_o_ano(antes: str) -> list[str]:
         achadas.append(palavra)
         if palavra in _DIRECOES:
             continue
-        if not _de_conteudo(palavra) or _NAO_E_NOME.fullmatch(palavra):
+        if not _pode_ser_nome(palavra):
             return []
         if not ultima:
             ultima, antes_dela = palavra, anterior
-        elif antes_dela in _PREPOSICAO:
-            if anterior not in _PREPOSICAO:
-                return achadas
-        elif _concordam(palavra, ultima) and (
-            anterior in _SE_PULA or not _concordam(anterior, palavra)
-        ):
+            continue
+        complemento = antes_dela in _PREPOSICAO
+        nome = anterior not in _PREPOSICAO if complemento else _concordam(palavra, ultima)
+        anterior = sem_acento(anterior)
+        if nome and not (_pode_ser_nome(anterior) and _concordam(anterior, palavra)):
             return achadas
     return []
 
