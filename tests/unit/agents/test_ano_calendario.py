@@ -111,6 +111,7 @@ def test_exercicio_e_o_ano_calendario_mais_um(pergunta: str) -> None:
         ("O IRPF de 25 % vale para mim?", ()),
         ("O imposto de renda 150% maior vale para mim?", ()),
         ("Paguei imposto de renda de 30.000 reais", ()),
+        ("Na DIRPF 2 regras mudaram?", ()),
         ("Entrego a DIRPF de 30/04/2026?", (2026,)),
         ("Entrego a DIRPF de 30-04-2026?", (2026,)),
     ],
@@ -121,8 +122,8 @@ def test_ano_do_caso_nao_e_o_ano_da_regra(pergunta: str, soltos: tuple[int, ...]
     assert ler(pergunta) == AnoPedido(soltos=soltos)
 
 
-COM_ROTULO = {"exercício 20265", "DIRPF 26", "DIRPF 18", "exercício vinte e seis",
-              "ano-calendário 25", "DIRPF 2025/26"}  # fmt: skip
+COM_ROTULO = {"exercício 20265", "exercício 3025", "exercício vinte e seis", "ano-calendário 25",
+              "DIRPF 26", "DIRPF 18", "DIRPF 25/26", "DIRPF 2025/26"}  # fmt: skip
 
 
 @pytest.mark.parametrize(
