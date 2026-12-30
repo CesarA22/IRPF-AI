@@ -151,9 +151,9 @@ _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
 # <produto> 123456789") e com o campo estruturado vazio passava pela limpeza. Agora, toda
 # sequência de algarismos (seguidos, ou ligados por UM ponto, hífen ou barra; vírgula não liga),
 # em qualquer posição (o fim de um chassi conta), com 5 ou mais algarismos vira rótulo neutro.
-# Ficam só: o valor (seguido de vírgula e exatamente 2 algarismos), a data com dia e mês válidos
-# (dd/mm/aaaa, dd/mm/aa, dd.mm.aaaa, dd-mm-aaaa, mm/aaaa, aaaa-mm-dd), o CNPJ pontuado válido, a
-# sequência com moeda logo antes ou unidade logo depois, e os tokens. É a mesma definição da
+# Ficam só: a data com dia e mês válidos (dd/mm/aaaa, dd/mm/aa, dd.mm.aaaa, dd-mm-aaaa, mm/aaaa,
+# aaaa-mm-dd), o CNPJ pontuado válido, os tokens e, se tiver forma de número, o valor (seguido de
+# vírgula e exatamente 2 algarismos) e a sequência com moeda logo antes ou unidade logo depois. É a mesma definição da
 # varredura de sequências longas do Farol. O rótulo é <CONTA> nos grupos de conta e aplicação e
 # <NUMERO> nos demais: pega conta, RENAVAM, matrícula, inscrição de IPTU, apólice e contrato.
 GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
@@ -166,17 +166,25 @@ _DATA_LIVRE = re.compile(
     rf"|{_MES}/\d{{4}}|\d{{4}}-{_MES}-{_DIA}"
 )
 _VALOR_DEPOIS = re.compile(r",\d{2}(?!\d)")
+# Valor, moeda e unidade só excetuam sequência com forma de número: só algarismos, ou milhar com
+# ponto. "123-456 QUOTAS" e "1234.56789-0,00" continuam sendo sequência solta.
+_FORMA_DE_NUMERO = re.compile(r"\d+|\d{1,3}(?:\.\d{3})+")
 _MOEDA_ANTES = re.compile(r"(?:R\$|US\$|U\$|USD|EUR|GBP|CHF|JPY|BRL)\s?$")
 _UNIDADE_DEPOIS = re.compile(
     r"\s?(?:%|(?:QUOTAS?|COTAS?|ACOES|ACAO|TITULOS?|UNIDADES?|M2|M3|METROS?|HA|HECTARES?"
     r"|ALQUEIRES?|KG|GRAMAS?|REAIS|DOLARES|EUROS)(?![A-Z0-9]))"
+)
+# Número do logradouro: com ou sem ponto de milhar ("1.234"), com letra, e a faixa ("123 A 125").
+_NUMERO_DE_LOGRADOURO = (
+    r"(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?"
+    r"(?:\s?(?:A|E|/|-)\s?(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?(?![0-9A-Z]))?"
 )
 # Logradouro com número em texto livre (#357): o tipo, até 8 palavras e o número. O endereço do
 # campo estruturado já sai pelo dicionário; este pega o que não está nele.
 _LOGRADOURO_LIVRE = re.compile(
     r"(?<![A-Z0-9])(?:RUA|R\.|AVENIDA|AV\.?|ALAMEDA|AL\.|TRAVESSA|TV\.|ESTRADA|ESTR\.|RODOVIA"
     r"|ROD\.|PRACA|PCA\.?|LARGO|VIELA|BECO)\s+[A-Z0-9][A-Z0-9'.]*(?:\s+[A-Z0-9][A-Z0-9'.]*){0,7}?"
-    r"\s*,?\s*(?:N[O0]?\.?\s*|NUMERO\s*)?\d{1,6}[A-Z]?(?![0-9A-Z])"
+    rf"\s*,?\s*(?:N[O0]?\.?\s*|NUMERO\s*)?{_NUMERO_DE_LOGRADOURO}(?![0-9A-Z])"
 )
 # Onde a conferência procura: na saída do #340 e no plano da carga (ADR 0017).
 _CAMPOS_LIVRES = frozenset(
@@ -322,7 +330,7 @@ def _cnpj_pontuado(bruto: str) -> str:
 def _padrao_endereco(tipos: Iterable[str], nome: str) -> str:
     alternativas = "|".join(re.escape(t) for t in tipos)
     tipo = rf"(?:{alternativas})\.?\s+" if alternativas else ""
-    numero = r"(?:\s*,?\s*(?:N[O0]?\.?\s*)?\d{1,6}[A-Z]?)?"
+    numero = rf"(?:\s*,?\s*(?:N[O0]?\.?\s*)?{_NUMERO_DE_LOGRADOURO})?"
     return rf"(?<![A-Z0-9]){tipo}{re.escape(nome)}{numero}(?![A-Z0-9])"
 
 
@@ -599,12 +607,16 @@ def _solta(m: re.Match[str]) -> bool:
         return False
     if m.group(2):
         return not cnpj_valido(trecho)
+    if _DATA_LIVRE.fullmatch(trecho):
+        return False
     antes, depois = m.string[max(0, m.start() - 5) : m.start()], m.string[m.end() :]
     return not (
-        _DATA_LIVRE.fullmatch(trecho)
-        or _VALOR_DEPOIS.match(depois)
-        or _MOEDA_ANTES.search(antes)
-        or _UNIDADE_DEPOIS.match(depois)
+        _FORMA_DE_NUMERO.fullmatch(trecho)
+        and (
+            _VALOR_DEPOIS.match(depois)
+            or _MOEDA_ANTES.search(antes)
+            or _UNIDADE_DEPOIS.match(depois)
+        )
     )
 
 
