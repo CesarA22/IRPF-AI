@@ -12,9 +12,8 @@ from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_texto
-from irpf_ai.db import migrate
-from tests.conftest import liberar_sessao
-from tests.integration.conftest import postgres_sql
+from tests.conftest import SESSAO_DE_TESTE, liberar_sessao
+from tests.integration.conftest import migrar_com_conta, postgres_sql
 
 pytestmark = pytest.mark.integration
 
@@ -26,6 +25,7 @@ def _conversa(settings: Settings, n: int, **campos: Any) -> str:
     conversa_id = f"{n:032x}"
     valores = {
         "id": conversa_id,
+        "dono_id": SESSAO_DE_TESTE.conta_id,
         "titulo": f"Conversa {n}",
         "titulo_origem": "provisorio",
         "arquivada": False,
@@ -33,8 +33,8 @@ def _conversa(settings: Settings, n: int, **campos: Any) -> str:
     } | campos
     postgres_sql(
         settings,
-        "INSERT INTO conversas (id, titulo, titulo_origem, arquivada, criada_em, atualizada_em) "
-        "VALUES (:id, :titulo, :titulo_origem, :arquivada, :atualizada_em, :atualizada_em)",
+        "INSERT INTO conversas (id, dono_id, titulo, titulo_origem, arquivada, criada_em, atualizada_em) "
+        "VALUES (:id, :dono_id, :titulo, :titulo_origem, :arquivada, :atualizada_em, :atualizada_em)",
         valores,
     )
     return conversa_id
@@ -57,7 +57,7 @@ def _mensagem(settings: Settings, conversa_id: str, conteudo: str, papel: str = 
 
 @pytest.fixture
 def banco(postgres_isolado: Settings) -> Settings:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     return postgres_isolado
 
 

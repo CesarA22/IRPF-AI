@@ -2,6 +2,7 @@
 
 import { CancelledError, useInfiniteQuery, useQuery, type QueryKey } from "@tanstack/react-query";
 import { api } from "./cliente";
+import { usePodePedir } from "./sessao";
 import { useTentativas } from "./tentativas";
 import type { Conversa, PaginaConversas } from "./tipos";
 
@@ -15,6 +16,7 @@ const LIMITE = 30;
 export function useConversas({ arquivadas = false }: { arquivadas?: boolean } = {}) {
   return useInfiniteQuery({
     queryKey: chaves.lista(arquivadas),
+    enabled: usePodePedir(),
     queryFn: ({ pageParam, signal }) => {
       const busca = new URLSearchParams({ arquivadas: String(arquivadas), limite: String(LIMITE) });
       if (pageParam) busca.set("cursor", pageParam);
@@ -49,9 +51,10 @@ export function useMaisAntigas(
  * que ler, e o que já foi lido espera o desfazer.
  */
 export function useConversa(id: string, inicial?: Conversa | null, { excluida = false } = {}) {
+  const podePedir = usePodePedir();
   return useQuery({
     queryKey: chaves.conversa(id),
-    enabled: !excluida,
+    enabled: podePedir && !excluida,
     initialData: inicial ?? undefined,
     queryFn: ({ signal }) => api<Conversa>(`/v1/conversas/${encodeURIComponent(id)}`, { signal }),
   });

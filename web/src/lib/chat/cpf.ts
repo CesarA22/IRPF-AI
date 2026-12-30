@@ -26,16 +26,28 @@ const CPF = new RegExp(
   "g",
 );
 
+/** Onze ou mais dígitos, com ou sem separador: a API recusa como nome, login ou id, na dúvida. */
+export const PARECE_DOCUMENTO = /[0-9](?:[./_\s-]?[0-9]){10,}/;
+
 const DECIMAL = /\p{Nd}/u;
 
 /**
- * Dígitos que não são decimais e que a normalização de compatibilidade não troca (etíopes,
- * circulados, dingbats, kharoshthi, rumi, brahmi): primeiro, último e o valor do primeiro.
- * Tirados dos dados Unicode que a API usa (`unicodedata.digit`).
+ * Dígitos que não são decimais (os de cima e de baixo da linha, circulados, entre parênteses, com ponto ou
+ * vírgula, etíopes, kharoshthi, rumi, brahmi): primeiro, último e o valor do primeiro. Tirados dos dados
+ * Unicode que a API usa (`unicodedata.digit`).
  */
 const OUTROS_DIGITOS: readonly (readonly [number, number, number])[] = [
+  [0xb2, 0xb3, 2],
+  [0xb9, 0xb9, 1],
   [0x1369, 0x1371, 1],
   [0x19da, 0x19da, 1],
+  [0x2070, 0x2070, 0],
+  [0x2074, 0x2079, 4],
+  [0x2080, 0x2089, 0],
+  [0x2460, 0x2468, 1],
+  [0x2474, 0x247c, 1],
+  [0x2488, 0x2490, 1],
+  [0x24ea, 0x24ea, 0],
   [0x24f5, 0x24fd, 1],
   [0x24ff, 0x24ff, 0],
   [0x2776, 0x277e, 1],
@@ -44,10 +56,12 @@ const OUTROS_DIGITOS: readonly (readonly [number, number, number])[] = [
   [0x10a40, 0x10a43, 1],
   [0x10e60, 0x10e68, 1],
   [0x11052, 0x1105a, 1],
+  [0x1f100, 0x1f100, 0],
+  [0x1f101, 0x1f10a, 0],
 ];
 
 /** O valor do caractere como algarismo, em qualquer escrita. null se ele não é um algarismo. */
-function valorDoDigito(caractere: string): number | null {
+export function valorDoDigito(caractere: string): number | null {
   const codigo = caractere.codePointAt(0) ?? 0;
   if (DECIMAL.test(caractere)) {
     // Os decimais de cada escrita ocupam dez posições seguidas, do zero ao nove (o Unicode garante).

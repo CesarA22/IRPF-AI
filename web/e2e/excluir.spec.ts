@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { ID_DEMO } from "../mocks/dados.ts";
+import { NOME_MOCK } from "../mocks/handlers.ts";
 import type { ConversaExcluida, PaginaConversas } from "../src/lib/api/tipos.ts";
 import { TOQUE_DUPLO_MS } from "../src/lib/toque-duplo.ts";
 import {
@@ -826,6 +827,8 @@ test.describe("no celular", () => {
       await expect(arquivadas).toBeInViewport({ ratio: 1 });
       await page.keyboard.press("Tab");
       await expect(arquivadas).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(gaveta(page).getByRole("button", { name: `Conta de ${NOME_MOCK}` })).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(sair).toBeFocused();
       expect(await violacoes(page)).toEqual([]);

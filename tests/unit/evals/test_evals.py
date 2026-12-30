@@ -232,6 +232,14 @@ def test_abstencao_so_e_correta_pelo_motivo_previsto() -> None:
     assert (respondeu.abstencao, respondeu.resposta_errada) == ("faltou", True)
 
 
+def test_abstencao_precisa_dizer_o_que_o_gabarito_pede() -> None:
+    """#291: a abstenção também diz o ano-calendário. O texto da `_abstencao` é "não sei"."""
+    for trecho, codigos in (("não sei", []), ("2025", ["faltou_trecho:2025"])):
+        caso = _caso(abster=True, motivos=["sem_contexto"], contem=[trecho])
+        a = avaliar(caso, Execucao(_abstencao("sem_contexto"), 10))
+        assert (a.abstencao, a.acerto, a.codigos) == ("correta", not codigos, codigos)
+
+
 def test_abstencao_onde_o_grafo_responde_e_indevida() -> None:
     a = avaliar(CASO_RANKING, Execucao(_abstencao("sem_contexto"), 5))
     assert (a.abstencao, a.acerto, a.resposta_errada) == ("indevida", False, False)
@@ -276,6 +284,8 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     # f6ce4e7, que só acrescenta o carregador do #80): só as 4 abstenções indevidas da v0.
     # Em 23/12, depois da carga da legislação (#175), foram regravadas só as duas perguntas
     # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
+    # Em 26/12, com a #291 (respostas-0.13), foram regravadas as de base de verificação e as de
+    # pendências, que passaram a dizer o ano-calendário, e entrou a de base-v14-no-exercicio-2026.
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",

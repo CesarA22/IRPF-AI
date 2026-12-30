@@ -63,6 +63,7 @@ _ENV_OFFLINE = {
     "database_url": "postgresql://offline:offline@localhost:5432/offline",
     "pseudonimo_key": "chave-offline-dos-evals-com-32-caracteres",
     "openai_api_key": None,  # vence o ambiente: o offline nunca fala com a OpenAI
+    "ano_calendario_padrao": 2025,
 }  # fmt: skip
 
 

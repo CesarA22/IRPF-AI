@@ -13,6 +13,7 @@ from pydantic import JsonValue
 
 from irpf_ai.agents.answer.routes.ferramentas.completude import ItensSemDocumento
 from irpf_ai.agents.answer.routes.ferramentas.contribuintes import (
+    ListarDossies,
     RankingComplexidade,
     TiposDeAtivo,
 )
@@ -34,6 +35,7 @@ FERRAMENTAS: Mapping[str, Ferramenta[Any]] = {
         ListarVerificacoes(),
         BaseDaVerificacao(),
         ItensSemDocumento(),
+        ListarDossies(),
     )
 }
 

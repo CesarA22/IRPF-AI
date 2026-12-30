@@ -32,6 +32,10 @@ TEST_ENV = {
     "pseudonimo_key": "chave-de-teste-com-pelo-menos-32-caracteres",
     # Explícito para vencer o ambiente (ex.: `railway run pytest`): teste não chama a OpenAI.
     "openai_api_key": None,
+    # Nem cria o admin do ambiente no banco de teste.
+    "app_user": None,
+    "app_password": None,
+    "ano_calendario_padrao": 2025,
 }
 
 
@@ -60,7 +64,14 @@ def client(settings: Settings) -> Iterator[TestClient]:
         yield test_client
 
 
-SESSAO_DE_TESTE = Sessao(usuario="teste", csrf_token="csrf-de-teste", token="token-de-teste")
+SESSAO_DE_TESTE = Sessao(
+    usuario="teste",
+    csrf_token="csrf-de-teste",
+    token="token-de-teste",
+    conta_id="0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    nome="Teste",
+    papel="admin",
+)
 
 
 def liberar_sessao(app: FastAPI) -> FastAPI:

@@ -3,25 +3,30 @@ implementação (#201, #202, #203). Mudar um destes modelos é mudança de contr
 teste falha antes de o Vitral descobrir.
 """
 
-import hashlib
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from irpf_ai.api import session
 from irpf_ai.core.config import Settings
-from tests.unit.test_sessao import SENHA, USUARIO, _app, _entrar, _MemoriaSessoes
+from tests.unit.test_sessao import (
+    SENHA,
+    USUARIO,
+    _app,
+    _entrar,
+    _MemoriaContas,
+    _MemoriaSessoes,
+)
 
 ID = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 
 # (caminho, método) -> respostas documentadas que o web trata
 ROTAS: dict[tuple[str, str], set[str]] = {
-    ("/v1/sessao/senha", "post"): {"200", "401", "403", "422", "429", "501"},
-    ("/v1/admin/usuarios", "get"): {"200", "401", "403", "501"},
-    ("/v1/admin/usuarios", "post"): {"201", "401", "403", "409", "422", "501"},
-    ("/v1/admin/usuarios/{usuario_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
+    ("/v1/sessao/senha", "post"): {"200", "401", "403", "422", "429"},
+    ("/v1/admin/usuarios", "get"): {"200", "401", "403"},
+    ("/v1/admin/usuarios", "post"): {"201", "401", "403", "409", "422"},
+    ("/v1/admin/usuarios/{usuario_id}", "patch"): {"200", "401", "403", "404", "409", "422"},
     ("/v1/admin/usuarios/{usuario_id}/senha", "post"): {
         "200",
         "401",
@@ -29,11 +34,10 @@ ROTAS: dict[tuple[str, str], set[str]] = {
         "404",
         "409",
         "422",
-        "501",
     },
     ("/v1/admin/estatisticas", "get"): {"200", "401", "403", "404", "422", "501"},
     ("/v1/conversas/{conversa_id}", "patch"): {"200", "401", "403", "404", "409", "422", "501"},
-    ("/v1/conversas/{conversa_id}/exportacao", "get"): {"200", "401", "404", "422", "501"},
+    ("/v1/conversas/{conversa_id}/exportacao", "get"): {"200", "401", "403", "404", "422", "501"},
 }
 
 # esquema -> campos obrigatórios
@@ -136,22 +140,26 @@ def test_politica_de_senha_publicada(openapi: dict[str, Any]) -> None:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(_app(settings, _MemoriaSessoes()), base_url="https://testserver") as c:
+    app = _app(settings, _MemoriaSessoes(), _MemoriaContas())
+    with TestClient(app, base_url="https://testserver") as c:
         yield c
 
 
 PEDIDOS: list[tuple[str, str, dict[str, Any] | None, int]] = [
-    ("post", "/v1/sessao/senha", {"senha_atual": "a", "senha_nova": "b" * 15}, 201),
+    ("get", "/v1/admin/estatisticas?de=2026-12-01&ate=2026-12-26", None, 202),
+    ("patch", f"/v1/conversas/{ID}", {"fixada": True}, 203),
+    ("get", f"/v1/conversas/{ID}/exportacao?formato=json", None, 203),
+]  # fmt: skip
+# As implementadas (#201): a sessão, o CSRF e o papel valem igual.
+CONTAS: list[tuple[str, str, dict[str, Any] | None, int]] = [
     ("get", "/v1/admin/usuarios", None, 201),
     ("post", "/v1/admin/usuarios", {"usuario": "consultor.um", "nome": "Um", "papel": "usuario"},
      201),
     ("patch", f"/v1/admin/usuarios/{ID}", {"ativa": False}, 201),
     ("post", f"/v1/admin/usuarios/{ID}/senha", None, 201),
-    ("get", "/v1/admin/estatisticas?de=2026-12-01&ate=2026-12-26", None, 202),
-    ("patch", f"/v1/conversas/{ID}", {"fixada": True}, 203),
-    ("get", f"/v1/conversas/{ID}/exportacao?formato=json", None, 203),
+    ("post", "/v1/sessao/senha", {"senha_atual": "a", "senha_nova": "b" * 15}, 201),
 ]  # fmt: skip
-ADMIN = [p for p in PEDIDOS if "/v1/admin/" in p[1]]
+ADMIN = [p for p in [*PEDIDOS, *CONTAS] if "/v1/admin/" in p[1]]
 
 
 @pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), PEDIDOS)
@@ -168,7 +176,7 @@ def test_rota_responde_nao_implementado_com_sessao(
     assert f"#{issue}" in erro["message"]
 
 
-@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), PEDIDOS)
+@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), [*PEDIDOS, *CONTAS])
 def test_rota_exige_sessao(
     client: TestClient, metodo: str, url: str, corpo: dict[str, Any] | None, issue: int
 ) -> None:
@@ -176,7 +184,9 @@ def test_rota_exige_sessao(
     assert client.request(metodo, url, json=corpo).status_code == 401
 
 
-@pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), [p for p in PEDIDOS if p[0] != "get"])
+@pytest.mark.parametrize(
+    ("metodo", "url", "corpo", "issue"), [p for p in [*PEDIDOS, *CONTAS] if p[0] != "get"]
+)
 def test_mutacao_exige_csrf(
     client: TestClient, metodo: str, url: str, corpo: dict[str, Any] | None, issue: int
 ) -> None:
@@ -191,21 +201,22 @@ def test_mutacao_exige_csrf(
 
 @pytest.mark.parametrize(("metodo", "url", "corpo", "issue"), ADMIN)
 def test_rota_de_admin_recusa_o_usuario(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
     metodo: str,
     url: str,
     corpo: dict[str, Any] | None,
     issue: int,
 ) -> None:
-    """Sugestão do Lince: com o papel `usuario` (hoje só simulado), sessão e CSRF válidos, toda
-    rota de admin dá 403 `papel_insuficiente`. Pega a troca acidental de `exigir_admin` pela
-    dependência comum enquanto o único usuário real é admin."""
+    """Com o papel `usuario`, sessão e CSRF válidos, toda rota de admin dá 403
+    `papel_insuficiente` (sugestão do Lince no #251)."""
     del issue
-    csrf = _entrar(client)
-    monkeypatch.setattr(session, "papel_da_sessao", lambda _sessao: "usuario")
-
-    resposta = client.request(metodo, url, json=corpo, headers={"X-CSRF-Token": csrf})
+    contas = _MemoriaContas()
+    contas.nova("consultor.um", SENHA)
+    app = _app(settings, _MemoriaSessoes(), contas)
+    with TestClient(app, base_url="https://testserver") as client:
+        entrou = client.post("/v1/sessao", json={"usuario": "consultor.um", "senha": SENHA})
+        csrf = entrou.json()["csrf_token"]
+        resposta = client.request(metodo, url, json=corpo, headers={"X-CSRF-Token": csrf})
 
     assert resposta.status_code == 403
     assert resposta.json()["error"]["code"] == "papel_insuficiente"
@@ -221,6 +232,18 @@ def test_rota_de_admin_recusa_o_usuario(
             "/v1/admin/usuarios",
             {"usuario": "consultor.um", "nome": " ", "papel": "usuario"},
         ),
+        # nome e login com cara de documento, e caractere de controle, nunca são gravados
+        (
+            "post",
+            "/v1/admin/usuarios",
+            {"usuario": "52998224725", "nome": "Um", "papel": "usuario"},
+        ),
+        (
+            "post",
+            "/v1/admin/usuarios",
+            {"usuario": "consultor.um", "nome": "Um 529.982.247-25", "papel": "usuario"},
+        ),
+        ("patch", f"/v1/admin/usuarios/{ID}", {"nome": "Um\x00Dois"}),
         ("patch", f"/v1/conversas/{ID}", {}),
         ("get", f"/v1/conversas/{ID}/exportacao?formato=outro", None),
     ],
@@ -237,7 +260,7 @@ def test_requisicao_invalida_volta_o_erro_padronizado(
 
 
 def test_sessao_traz_nome_papel_e_troca_obrigatoria(client: TestClient) -> None:
-    """Com o usuário único de hoje: o nome é o login, o papel é admin, sem troca obrigatória."""
+    """O admin do bootstrap: o nome é o APP_USER, o papel é admin, sem troca obrigatória."""
     _entrar(client)
 
     corpo = client.get("/v1/sessao").json()
@@ -250,24 +273,15 @@ def test_sessao_traz_nome_papel_e_troca_obrigatoria(client: TestClient) -> None:
 
 
 def test_login_com_caixa_mista_sai_em_minusculas_nos_dois_endpoints(settings: Settings) -> None:
-    """Revisão do Lince no #251: com APP_USER=Consultor.Um, o `usuario` e o `id` da sessão saem
-    em minúsculas no POST e no GET de /v1/sessao, como o OpenAPI publica; o `nome` de exibição
-    e a comparação das credenciais ficam como estão."""
+    """O login é gravado em minúsculas e aceito em qualquer caixa (#201); o `nome` da conta do
+    bootstrap é o APP_USER como configurado."""
     app = _app(settings, _MemoriaSessoes(), app_user="Consultor.Um")
-    esperado = hashlib.sha256(b"conta:consultor.um").hexdigest()[:32]
     with TestClient(app, base_url="https://testserver") as client:
-        assert (
-            client.post("/v1/sessao", json={"usuario": "consultor.um", "senha": SENHA}).status_code
-            == 401
-        )
-        entrou = client.post("/v1/sessao", json={"usuario": "Consultor.Um", "senha": SENHA})
-        lida = client.get("/v1/sessao")
-
-    for resposta in (entrou, lida):
-        assert resposta.status_code == 200, resposta.text
-        corpo = resposta.json()
-        assert (corpo["usuario"], corpo["id"], corpo["nome"]) == (
-            "consultor.um",
-            esperado,
-            "Consultor.Um",
-        )
+        for digitado in ("consultor.um", "Consultor.Um"):
+            entrou = client.post("/v1/sessao", json={"usuario": digitado, "senha": SENHA})
+            lida = client.get("/v1/sessao")
+            for resposta in (entrou, lida):
+                assert resposta.status_code == 200, resposta.text
+                corpo = resposta.json()
+                assert (corpo["usuario"], corpo["nome"]) == ("consultor.um", "Consultor.Um")
+            assert entrou.json()["id"] == lida.json()["id"]

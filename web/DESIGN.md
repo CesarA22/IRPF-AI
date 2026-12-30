@@ -241,6 +241,11 @@ três tons do azul (`brand-hover`, `accent` e `accent-strong`), o meio disco e a
 |                 | não fecha, e ele só sai com a resposta da API                                          |
 |                 | Ele abre onde a pessoa está mexendo. Do ponteiro, só vale o gesto que começa e termina |
 |                 | no mesmo botão (`useSoGestoInteiro`). O teclado e o leitor de tela valem sempre        |
+| Senha própria   | Quem entra com a temporária cria a sua num diálogo sobre o app, que ainda não pede     |
+|                 | nada à API. Esc e o clique fora não o fecham: ou a pessoa cria a senha, ou sai         |
+|                 | "Trocar senha", no menu da conta, usa o mesmo formulário com a senha atual             |
+| Usuários        | Tabela simples, só para o admin. Tirar o acesso de alguém pede confirmação; a senha    |
+|                 | temporária aparece uma vez, no diálogo, e só "Concluir" o fecha                        |
 | Aviso           | O que acabou de acontecer, ou não foi confirmado, com uma ação ("Desfazer", "Tentar de |
 |                 | novo"). Some em 5 s, e espera enquanto o ponteiro ou o foco estão nele. Um por         |
 |                 | conversa, com o nome dela embaixo, em até duas linhas; com a pessoa em um, nenhum      |
@@ -296,6 +301,8 @@ Sobre a lista de conversas:
   a outra lista no lugar da principal e volta: o rodapé não muda de altura. Ela tem o nome e a seta de voltar
   em cima, os mesmos grupos de data e o mesmo menu. Começar uma conversa nova volta para a principal, onde ela
   nasce. A barra e a gaveta mostram a mesma lista.
+- O canto da conta tem o nome da pessoa e a inicial dele, sem contar o tratamento ("H" para "Dra. Helena").
+  Se a sessão não puder ser lida, ele diz "Sua conta", e ainda dá para sair.
 - Em janela baixa (`short`, menos de 480 px de altura: o celular deitado ou o zoom alto), "Arquivadas" e a
   conta dividem uma linha do rodapé, para a lista não perder altura.
 - A falha ao sair entra em cima do rodapé: "Arquivadas" e "Sair" não saem do lugar.

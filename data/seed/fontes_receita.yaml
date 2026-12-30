@@ -88,21 +88,25 @@ perguntao:
     "ATIVIDADE RURAL - CONCEITOS GERAIS": [14]
     "GANHO DE CAPITAL": [13]
     "APLICACOES FINANCEIRAS - RENDA FIXA E RENDA VARIAVEL": [6, 11, 13]
-  # Capítulos conhecidos que ficam fora (não tocam as 14 seções ou já vêm das páginas do site).
+    # Os que ficaram fora do #8 e entraram no #263, porque estão entre as perguntas mais feitas ao
+    # chat. Sem seção: valem para a declaração inteira, e a ligação a uma delas seria inventada.
+    "OBRIGATORIEDADE DE APRESENTACAO": []
+    "DESCONTO SIMPLIFICADO": []
+    "PRAZO PARA APRESENTACAO": []
+    "MULTA POR ATRASO NA ENTREGA DA DECLARACAO OU NAO APRESENTACAO": []
+    "PREENCHIMENTO IRPF 2026": []
+    "TRANSMISSAO DA DECLARACAO": []
+    "LOCAL DE APRESENTACAO": []
+    "DECLARACAO DE EXERCICIOS ANTERIORES": []
+    "RETIFICACAO DA DECLARACAO": []
+    "RESTITUICAO / COMPENSACAO DO IR": []
+    "ACRESCIMO PATRIMONIAL": []
+    # A seção 14 é a deles, e só os conceitos gerais estavam carregados.
+    "ATIVIDADE RURAL - RECEITAS": [14]
+    "ATIVIDADE RURAL - DESPESAS": [14]
+    "ATIVIDADE RURAL - INVESTIMENTOS": [14]
+    # O mesmo assunto de PESSOA FISICA EQUIPARADA A PESSOA JURIDICA.
+    "INCORPORACAO E LOTEAMENTO": [4]
+  # Capítulos conhecidos que ficam fora: hoje, nenhum.
   # Capítulo que não está em nenhuma das duas listas gera aviso: edição nova do Perguntão precisa de revisão.
-  capitulos_excluidos:
-    - "OBRIGATORIEDADE DE APRESENTACAO"
-    - "DESCONTO SIMPLIFICADO"
-    - "PRAZO PARA APRESENTACAO"
-    - "MULTA POR ATRASO NA ENTREGA DA DECLARACAO OU NAO APRESENTACAO"
-    - "PREENCHIMENTO IRPF 2026"
-    - "TRANSMISSAO DA DECLARACAO"
-    - "LOCAL DE APRESENTACAO"
-    - "DECLARACAO DE EXERCICIOS ANTERIORES"
-    - "RETIFICACAO DA DECLARACAO"
-    - "RESTITUICAO / COMPENSACAO DO IR"
-    - "ATIVIDADE RURAL - RECEITAS"
-    - "ATIVIDADE RURAL - DESPESAS"
-    - "ATIVIDADE RURAL - INVESTIMENTOS"
-    - "INCORPORACAO E LOTEAMENTO"
-    - "ACRESCIMO PATRIMONIAL"
+  capitulos_excluidos: []

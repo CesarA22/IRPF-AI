@@ -17,6 +17,7 @@ from irpf_ai.agents.answer.cache import CacheExplicacao
 from irpf_ai.agents.contract import AnswerAgent
 from irpf_ai.agents.stub import StubAnswerAgent
 from irpf_ai.agents.titulo import TituladorAgente
+from irpf_ai.api.bootstrap import bootstrap_admin
 from irpf_ai.api.chat_service import (
     ChatAudit,
     ChatService,
@@ -47,7 +48,9 @@ from irpf_ai.cache.memory import RedisConversationMemory
 from irpf_ai.core.config import Settings, get_settings
 from irpf_ai.core.logging import configure_logging, get_logger
 from irpf_ai.core.security import pseudonimizar_normalizando, pseudonimizar_preservando
+from irpf_ai.core.senha import aquecer_async
 from irpf_ai.db.audit import PostgresChatAudit
+from irpf_ai.db.contas import ContaStore, PostgresContas
 from irpf_ai.db.conversas import PostgresConversas
 from irpf_ai.db.engine import create_db_engine
 from irpf_ai.graph.client import GraphClient
@@ -74,6 +77,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         janela_s=settings.login_janela_s,
     )
     app.state.db = create_db_engine(settings)
+    app.state.contas = app.state.contas or PostgresContas(app.state.db)
     # Agente injetado (testes) ou o configurado. A construção não faz I/O nem exige OPENAI_*.
     # Um disjuntor do provedor para a explicação e o título (#100): cota esgotada vista por um
     # vale para o outro.
@@ -117,6 +121,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.chat = _chat_service(settings, agente, memory, audit, conversas, titulador)
     if settings.neo4j_migrate_on_startup:
         await _migrate_best_effort(graph, settings)
+    await aquecer_async()  # o hash fictício da conta inexistente, para o primeiro login
+    await bootstrap_admin(app.state.contas, settings)
     try:
         yield
     finally:
@@ -199,6 +205,7 @@ def create_app(
     chat_audit: ChatAudit | None = None,
     chat_conversas: ConversaStore | None = None,
     chat_titulador: Titulador | None = None,
+    conta_store: ContaStore | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(
@@ -225,6 +232,7 @@ def create_app(
     app.state.chat_audit = chat_audit
     app.state.chat_conversas = chat_conversas
     app.state.chat_titulador = chat_titulador
+    app.state.contas = conta_store
 
     install_error_handlers(app)
     if settings.cors_origins:

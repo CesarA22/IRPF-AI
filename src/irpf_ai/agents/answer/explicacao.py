@@ -26,7 +26,13 @@ o número que sai na tela é sempre o do fato. Verificação:
      grandeza ou unidade colada a ele (mil, R$, %, reais, sinal) reprova; ano só depois de
      uma pista temporal (`PISTAS_TEMPORAIS`, "a partir de", ou "de" e "do" depois de um
      substantivo de tempo), separada dele só por espaço, e quantidade nunca depois de
-     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza;
+     "ano", "exercício" ou "ano-calendário"; ordinal ("1º") diz a própria grandeza. O exercício é
+     o ano seguinte ao ano-calendário: o ano dito de um jeito no fato não sai do outro na frase;
+   - o ano sai com as palavras que ele tem no fato: "lucros apurados até {F1.v4}", e não "a DIRPF
+     entregue em {F1.v4}", "a regra vale até {F1.v4}" nem "lucros apurados em {F1.v4}". Depois
+     dele, só palavras dos fatos apontados e de uma lista fechada ("..., quando a DIRPF é entregue"
+     reprova). O ano relativo ("no ano seguinte"), que seria uma conta do modelo, só sai se o fato
+     o disser;
    - a norma citada é um valor só, com a espécie do ato, o número, o ano e o artigo ("Lei nº
      9.250/1995, art. 16-A", em `normas.py`), e o modelo não escreve nenhuma parte dela: a frase
      que a cita só tem palavras dos fatos apontados e de uma lista fechada. "No Decreto nº {F2.v1}"
@@ -70,6 +76,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from irpf_ai.agents.answer.ano import ANO_RELATIVO
 from irpf_ai.agents.answer.normas import NORMA, palavras_legais
 from irpf_ai.agents.contract import ClaimOut, VerificationStep
 from irpf_ai.checks.filtros import sem_acento
@@ -250,6 +257,8 @@ class Token:
     antes: str  # palavra vizinha (sem acento, minúscula); "" se não há
     depois: str
     no_tempo: bool = False  # ano logo depois de uma pista temporal ("em 2025")
+    no_exercicio: bool = False  # logo depois de "exercício" ("exercício 2026", "exercício de 2026")
+    antes_do_ano: str = ""  # do ano: o texto até ele, que diz do que ele é
     rotulo: str = ""  # o que diz de quê é o número solto de uma citação: "art", "§", "icms nº"
     no_nome: bool = False  # norma dentro de um nome: “Aplicações no exterior (Lei nº 14.754/2023)”
 
@@ -271,14 +280,15 @@ def _tokens_com_posicao(texto: str) -> tuple[list[tuple[int, int, Token]], bool]
         antes = _PALAVRA_ANTES.search(texto[: m.start()])
         depois = _PALAVRA_DEPOIS.search(texto[m.end() :])
         valor = _normalizar(tipo, m.group(0))
+        ano = tipo == "numero" and _ANO.fullmatch(valor) is not None
         token = Token(
             tipo=tipo,
             valor=valor,
             antes=sem_acento(antes.group(1)) if antes else "",
             depois=sem_acento(depois.group(1)) if depois else "",
-            no_tempo=tipo == "numero"
-            and _ANO.fullmatch(valor) is not None
-            and _pista_temporal(texto[: m.start()]),
+            no_tempo=ano and _pista_temporal(texto[: m.start()]),
+            no_exercicio=_NO_EXERCICIO.search(texto[: m.start()]) is not None,
+            antes_do_ano=texto[: m.start()] if ano else "",
             rotulo=_rotulo_legal(texto[: m.start()]) if tipo == "numero" else "",
             no_nome=tipo == "norma" and _NOME_ABERTO.search(texto[: m.start()]) is not None,
         )
@@ -417,7 +427,18 @@ def conferir_frase(afirmacao: AfirmacaoGerada, fatos: Sequence[ClaimOut]) -> Con
         if token is None or not _no_fato(token, do_fato(n)):
             problemas.append("número fora do contexto do fato (a palavra vizinha não é a dele)")
             break
-    if _escreve_norma(texto, do_texto, " ".join(fatos[n - 1].texto for n in citados)):
+    apontados = " ".join(fatos[n - 1].texto for n in citados)
+    if depois := [texto[fim:] for _, fim, t in do_texto if t.no_tempo]:
+        if _anos_sem_numero(texto) - _anos_sem_numero(apontados):
+            problemas.append("ano ou exercício sem o número dele, numa frase com ano")
+        # "Até 2025, o da retenção": o ano retomado sem nome é o de outra coisa.
+        if _SEM_NOME.search(_limpo(depois[0])) or not _so_palavras_dos_fatos(depois[0], apontados):
+            problemas.append("depois do ano, use só as palavras dos fatos")
+    if any(
+        m.group(0) not in sem_acento(apontados) for m in ANO_RELATIVO.finditer(sem_acento(texto))
+    ):
+        problemas.append("ano relativo que o fato não diz (o ano vem do fato, pelo marcador)")
+    if _escreve_norma(texto, do_texto, apontados):
         problemas.append(_NORMA_ESCRITA)
     return Conferida(afirmacao, texto, citados, tuple(problemas))
 
@@ -790,6 +811,13 @@ def _alinea_solta(texto: str, fatos: str) -> bool:
     return False
 
 
+def _so_palavras_dos_fatos(texto: str, fatos: str) -> bool:
+    """A frase com norma e o que vem depois de um ano são lidos por lista POSITIVA: as palavras dos
+    fatos apontados e as de `_DA_NORMA`."""
+    do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
+    return all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(texto, _FORMULA))
+
+
 def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apontados: str) -> bool:
     """O modelo escreveu parte de uma citação de norma? Sem norma na frase, a espécie tem de estar
     nos fatos apontados: "tem base em lei" vale, "em decreto" não."""
@@ -808,12 +836,11 @@ def _escreve_norma(texto: str, do_texto: Sequence[tuple[int, int, Token]], apont
         lambda m: "0" if m.group("codigo") is None else "1" if m.group(0) == "V00" else "2",
         em_volta,
     )
-    do_fato = {_normal(p) for p in _escritas(fatos, _FORMULA)}
     return (
         bool(escritas)
         or _PARTE_SOLTA.search(marcado) is not None
         or _alinea_solta(marcado, fatos)
-        or not all(p in _DA_NORMA or _normal(p) in do_fato for p in _escritas(em_volta, _FORMULA))
+        or not _so_palavras_dos_fatos(em_volta, fatos)
     )
 
 
@@ -1150,6 +1177,15 @@ _PISTA = re.compile(
     rf"|{_SUBSTANTIVO_DE_TEMPO}{_ESPACO}d[eo]){_ESPACO}\Z",  # `$` aceitaria um "\n" no fim
     re.IGNORECASE,
 )
+# O exercício é o ano seguinte ao ano-calendário (#291). O ano dito como exercício no fato só sai
+# assim na frase, e o que não é exercício nunca sai com esse nome: nem colado ("exercício 2025"), nem
+# de longe ("o exercício é o ano 2025").
+_ATE_O_ANO = rf"(?:{_ESPACO}financeiros?)?(?:{_ESPACO}d[eo])?{_ESPACO}"
+_NO_EXERCICIO = re.compile(rf"\bexerc[íi]cios?{_ATE_O_ANO}\Z", re.IGNORECASE)
+_ANO_SEM_NUMERO = re.compile(
+    rf"\b(?:\w+{_ESPACO})?(?:anos?(?!-)|calend[áa]rios?|exerc[íi]cios?)\b(?!{_ATE_O_ANO}{_ANO.pattern}\b)",
+    re.IGNORECASE,
+)
 # Rótulos de ano: depois deles, só ano; nunca uma quantidade ("exercício {F2.v1}" com 6 itens).
 ROTULOS_DE_ANO = frozenset({"ano", "calendario", "exercicio"})
 _ORDINAL = re.compile(r"\d+[\u00ba\u00aa\u00b0]")
@@ -1162,6 +1198,140 @@ def _pista_temporal(antes: str) -> bool:
     POSITIVA isso cria pista falsa. O ASCII apagava o travessão ("mês — de"), e o NFKD sem
     acento fazia de "№", "nº" e "nó" um "no" (Coruja no #225). O NFC só compõe letra e acento."""
     return _PISTA.search(unicodedata.normalize("NFC", antes)) is not None
+
+
+def _anos_sem_numero(texto: str) -> set[str]:
+    """Com a palavra de antes: "no ano" de "acima de R$ 600 mil no ano" é do fato."""
+    return {m.group(0).lower() for m in _ANO_SEM_NUMERO.finditer(texto)}
+
+
+# O ano é do que vem logo antes dele, na mesma oração. "Lucros apurados até 2025" não é "a DIRPF
+# entregue em 2025", "lucros apurados em 2025" nem "impostos, apurados até 2025" (Coruja no #308): a
+# frase repete a direção e as palavras do fato, até o nome de que o ano fala.
+_FORA_DA_ORACAO = re.compile(rf"(?!{_ESPACO})[^\w-]|(?<!\w)-|-(?!\w)")
+_DIRECAO = {"ate": "ate", "desde": "desde", "partir": "desde", "entre": "entre"}
+_DIRECOES = frozenset(_DIRECAO.values())
+_PREPOSICAO = frozenset({"de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "ao", "aos",
+                         "à", "às"})  # fmt: skip
+_LIGA_NOMES = _PREPOSICAO | {"sobre", "com", "sem", "por", "pelo", "pela", "pelos", "pelas", "para",
+                             "contra"}  # fmt: skip
+_SE_PULA = _PREPOSICAO | ROTULOS_DE_ANO | {
+    "a", "as", "o", "os", "um", "uma", "uns", "umas", "foi", "foram",
+    "seu", "seus", "sua", "suas", "todo", "todos", "toda", "todas",
+    "anos", "calendarios", "exercicios", "financeiro", "financeiros",
+}  # fmt: skip
+_COORDENA = frozenset({"e", "ou", "nem", "mas", "mais", "menos", "como", "quanto", "tanto", "tambem",
+                       "ainda", "alem", "inclusive", "incluindo", "seja", "quer", "ora", "junto",
+                       "versus", "x", "etc"})  # fmt: skip
+# O que, no fato, abre outra oração ou não é nome. Vem com `_SEM_GRANDEZA`, e as duas são classes
+# fechadas: conjunções, advérbios, pronomes e verbos auxiliares.
+_NAO_E_NOME = re.compile(
+    r"mas|porem|quando|porque|pois|como|onde|enquanto|embora|caso|conforme|segundo|cuj[ao]s?"
+    r"|nao|nunca|jamais|ja|ainda|somente|tambem|sempre|depois|antes|apos|hoje|entao|assim|\w+mente"
+    r"|sem|sob|contra|durante|mediante|perante|exceto|salvo|inclusive|quanto|tanto|tao"
+    r"|el[ae]s?|isto|isso|aquilo|(?:est|ess|aquel)[ae]s?|(?:mesm|outr)[ao]s?|qua(?:l|is|isquer|lquer)"
+    r"|ser|sera|serao|seja|sejam|sido|estao|estavam?|ter|houve|houver|haver|havia"
+    r"|(?:fica|pode|deve)m?|ficou|ficaram|(?:pod|dev)eriam?"
+)
+_FLEXAO = re.compile(r"(?P<cao>[cs]ao)$|(?P<coes>[cs]oes)$|[ao]s?$")
+
+
+def _na_oracao(antes: str) -> list[str]:
+    """As palavras depois do último corte, como estão escritas: "à" é preposição, e "a", artigo."""
+    return re.findall(r"\w+", _FORA_DA_ORACAO.split(antes)[-1])
+
+
+def _palavras_da_oracao(antes: str) -> list[tuple[str, str]]:
+    """Da mais próxima do ano para a mais distante, cada uma com a palavra que vem antes dela."""
+    ditas = _na_oracao(antes)
+    pares = zip(map(sem_acento, ditas), ["", *ditas], strict=False)
+    return [
+        (_DIRECAO.get(p, p), anterior) for p, anterior in reversed([*pares]) if p not in _SE_PULA
+    ]
+
+
+def _pode_ser_nome(palavra: str) -> bool:
+    if palavra in _SE_PULA:
+        return False
+    return _de_conteudo(palavra) and _NAO_E_NOME.fullmatch(palavra) is None
+
+
+def _concordam(uma: str, outra: str) -> bool:
+    """Em gênero e número, pelo fim da palavra: "lucros apurados", "retenção apurada"."""
+
+    def flexao(palavra: str) -> str:
+        if (m := _FLEXAO.search(palavra)) is None:
+            return ""
+        return "a" if m["cao"] else "as" if m["coes"] else m[0]
+
+    return flexao(uma) == flexao(outra) != ""
+
+
+def _de_que_e_o_ano(antes: str) -> list[str]:
+    """No fato, a direção e as palavras até o nome de que o ano fala. Vazia se a oração não o diz.
+
+    Em "a posição de custódia em 2025", é o primeiro nome sem preposição antes. Em "os lucros
+    acumulados do mês apurados até 2025", é o que concorda com "apurados", e não um adjetivo dele."""
+    achadas: list[str] = []
+    ultima = antes_dela = ""  # a palavra mais próxima do ano
+    for palavra, anterior in _palavras_da_oracao(antes):
+        achadas.append(palavra)
+        if palavra in _DIRECOES:
+            continue
+        if not _pode_ser_nome(palavra):
+            return []
+        if not ultima:
+            ultima, antes_dela = palavra, anterior
+            continue
+        complemento = antes_dela in _PREPOSICAO
+        nome = anterior not in _PREPOSICAO if complemento else _concordam(palavra, ultima)
+        anterior = sem_acento(anterior)
+        if nome and not (_pode_ser_nome(anterior) and _concordam(anterior, palavra)):
+            return achadas
+    return []
+
+
+def _ha_outro_dono(antes: list[str], ligada: str, *, complemento: bool) -> bool:
+    """Outro nome antes do certo também pode ser o dono do ano? Em "impostos e lucros apurados até
+    2025", o ano é dos dois. Em "impostos sobre os lucros apurados até 2025", "apurados" concorda com
+    os dois. E "impostos lucros" é uma lista que perdeu o sinal."""
+    primeiro = True
+    while antes:
+        puladas = set[str]()
+        while antes and sem_acento(antes[-1]) in _SE_PULA | _LIGA_NOMES:
+            puladas.add(antes.pop())
+        if primeiro and antes and antes[-1] != "é" and sem_acento(antes[-1]) in _COORDENA:
+            return True
+        # "Confere os lucros", "exigida a posição", "aprovam lucros": outra coisa começa aqui.
+        if not (puladas & _LIGA_NOMES or (primeiro and not puladas)):
+            return False
+        if not antes or not _pode_ser_nome(sem_acento(antes[-1])):
+            return False
+        if _concordam(sem_acento(antes.pop()), ligada) or (complemento and puladas):
+            return True
+        primeiro = False
+    return False
+
+
+def _qualifica_o_mesmo(na_frase: str, no_fato: str) -> bool:
+    """O ano da frase é do mesmo que o do fato, e só disso? Os dois textos vão até o ano."""
+    na_frase, no_fato = (
+        " ".join(unicodedata.normalize("NFC", t).lower().split()) for t in (na_frase, no_fato)
+    )
+    palavras = _palavras_da_oracao(na_frase)
+    ditas = [palavra for palavra, _ in palavras]
+    if na_frase == no_fato:  # a frase repete o fato, do começo ao ano
+        return bool(set(ditas) - _DIRECOES)
+    de_que = _de_que_e_o_ano(no_fato)
+    n = len(de_que)
+    if not de_que or [_singular(p) for p in ditas[:n]] != [_singular(p) for p in de_que]:
+        return False
+    if len(ditas) == n:  # nada antes do nome: só no começo da frase, e não em "impostos, lucros"
+        return _FORA_DA_ORACAO.search(na_frase) is None
+    ligada, anterior = next(par for par in palavras if par[0] not in _DIRECOES)
+    brutas = _na_oracao(na_frase)
+    nome = [i for i, p in enumerate(brutas) if sem_acento(p) not in _SE_PULA][-n]
+    return not _ha_outro_dono(brutas[:nome], ligada, complemento=anterior in _PREPOSICAO)
 
 
 def _tem_numero_por_extenso(texto: str) -> bool:
@@ -1222,7 +1392,7 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
     - Citação de norma: é um valor só, e o próprio valor diz o que é. A que faz parte de um nome só
       sai depois da mesma palavra: a seção 7 é da declaração, e não da lei do título dela. No número
       solto de uma citação, o rótulo de antes é o mesmo: o § 1º não vira art. 1º.
-    - Ordinal e ano: o próprio valor diz o que é.
+    - Ordinal: o próprio valor diz o que é. Ano: também, e sai com as palavras que o ligam no fato.
     - Com palavra de grandeza dos dois lados (logo depois do número), elas têm de ser a mesma
       (singular e plural iguais): "{F2.v2} dossiês" sim, "{F2.v2} itens" não.
     - Uma palavra de conteúdo igual logo antes também vale ("Seção 1"), nunca preposição ou
@@ -1249,9 +1419,17 @@ def _no_fato(token: Token, do_fato: Sequence[Token]) -> bool:
             return True  # "1º": o próprio valor diz o que é
         if token.tipo == "numero" and _ANO.fullmatch(token.valor):
             # Ano é tempo, nunca quantidade (lista POSITIVA, decisão do Maestro no #197): só
-            # logo depois de uma pista temporal, e sem grandeza que o fato não traz depois.
+            # logo depois de uma pista temporal, e sem grandeza que o fato não traz depois. E é o ano
+            # do que o fato diz.
             conflito = grandeza_na_frase and _singular(t.depois) != depois
-            return token.no_tempo and not conflito
+            if (
+                token.no_tempo
+                and not conflito
+                and token.no_exercicio == t.no_exercicio
+                and _qualifica_o_mesmo(token.antes_do_ano, t.antes_do_ano)
+            ):
+                return True
+            continue
         if token.tipo == "numero" and token.antes in ROTULOS_DE_ANO:
             return False  # quantidade nunca vem depois de "ano", "exercício", "ano-calendário"
         grandeza_no_fato = _de_conteudo(t.depois)

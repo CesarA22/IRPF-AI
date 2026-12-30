@@ -16,12 +16,13 @@ o código mostra o texto literal dele. Nenhuma palavra, número ou prazo da resp
 - **A mesma pergunta sobre os mesmos textos tem a mesma escolha.** O modelo muda de ideia entre duas
   leituras iguais, até com temperatura 0 (medido na #284). As duas ficam no cache do gateway, com a
   chave pelo que ele leu: a busca, o status e a releitura são sempre os do grafo de agora. A escolha
-  vale por `ROTA_VETORIAL_CACHE_TTL_S` ou até alguém limpar (`limpar_escolhas`).
+  vale por `ROTA_VETORIAL_CACHE_TTL_S` ou até alguém limpar (`limpar_escolhas`). Só fica guardada a
+  leitura que leva a uma citação: a que termina em abstenção é lida de novo na próxima vez (#335).
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final, Literal, LiteralString, get_args
+from typing import Any, Final, Literal, LiteralString, get_args
 
 from pydantic import BaseModel, Field, JsonValue, field_serializer
 
@@ -163,8 +164,13 @@ async def buscar(
             raise TimeoutError(msg)
         return min(maximo, saldo)
 
-    def guardar(lidos: Sequence[Texto]) -> CachePolicy:
-        return CachePolicy(cache_ttl_s, GRUPO_NO_CACHE, marcas(segura, (t.ref for t in lidos)))
+    def guardar(lidos: Sequence[Texto], se: Callable[[Any], bool] | None) -> CachePolicy:
+        # A leitura dos aprovados e a dos propostos têm chaves separadas: o mesmo texto lido como
+        # proposto não pode emprestar a recusa guardada quando passa a aprovado (#335). A marca
+        # a mais não muda a limpeza, que acha a entrada pelas marcas que ela pede.
+        leitura = "leitura:propostos" if se is None else "leitura:aprovados"
+        tags = (*marcas(segura, (t.ref for t in lidos)), leitura)
+        return CachePolicy(cache_ttl_s, GRUPO_NO_CACHE, tags, guardar_se=se)
 
     segura = pergunta_segura(pergunta, pseudonimizar)
     vetor = await gateway.embed([segura], timeout_s=prazo(TIMEOUT_EMBEDDING_S))
@@ -188,7 +194,12 @@ async def buscar(
         "responde; o código cita",
     )  # fmt: skip
     leituras = await gather_or_cancel(
-        [_ler_grupo(gateway, segura, grupo, prazo, guardar) for grupo in (aprovados, propostos)]
+        # Só o aprovado decide entre resposta e abstenção: a leitura dos propostos fica guardada
+        # sempre, para o que sai ao lado da resposta não variar entre repetições (#284, #335).
+        [
+            _ler_grupo(gateway, segura, aprovados, prazo, guardar, so_o_que_cita=True),
+            _ler_grupo(gateway, segura, propostos, prazo, guardar, so_o_que_cita=False),
+        ]
     )
     citados = [t for leitura in leituras for t in leitura.citados]
     fatos = [_fato(t, consulta.ref) for t in citados]
@@ -250,15 +261,20 @@ async def _ler_grupo(
     pergunta: str,
     textos: Sequence[Texto],
     prazo: Callable[[float], float],
-    guardar: Callable[[Sequence[Texto]], CachePolicy],
+    guardar: Callable[[Sequence[Texto], Callable[[Any], bool] | None], CachePolicy],
+    *,
+    so_o_que_cita: bool,
 ) -> _Leitura:
+    """Com `so_o_que_cita`, a leitura que não leva a uma citação não fica guardada (#335)."""
     if not textos:
         return _Leitura()
     selecao = await gateway.generate_structured(
         prompt=load_prompt(*PROMPT_SELECAO),
         variables={"pergunta": pergunta, "textos": _com_letras(textos)},
         schema=Selecao, tier="fast", max_output_tokens=300, reasoning_effort="none",
-        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S), cache=guardar(textos),
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
+        cache=guardar(textos, (lambda s: s.situacao == "responde" and bool(apontados(textos, s.textos)))
+                      if so_o_que_cita else None),
     )  # fmt: skip
     leitura = _Leitura(selecao.value.situacao)
     if leitura.situacao != "responde":
@@ -270,12 +286,11 @@ async def _ler_grupo(
         prompt=load_prompt(*PROMPT_PERTINENCIA),
         variables={"pergunta": pergunta, "citacoes": _com_letras(candidatos)},
         schema=Pareceres, tier="fast", max_output_tokens=400, reasoning_effort="none",
-        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S), cache=guardar(candidatos),
+        temperature=0, timeout_s=prazo(TIMEOUT_LEITURA_S),
+        cache=guardar(candidatos, (lambda j: any(aceitas(j, len(candidatos))))
+                      if so_o_que_cita else None),
     )  # fmt: skip
-    for letra, candidato in zip(LETRAS, candidatos, strict=False):
-        # Sem parecer, ou com dois que se contradizem, a citação é descartada.
-        pareceres = [p.responde for p in juiz.value.pareceres if p.citacao == letra]
-        ok = bool(pareceres) and all(pareceres)
+    for ok, candidato in zip(aceitas(juiz.value, len(candidatos)), candidatos, strict=True):
         leitura.passos.append(
             VerificationStep(
                 camada=2, regra="pertinencia", ok=ok, refs=[candidato.ref],
@@ -286,6 +301,12 @@ async def _ler_grupo(
         if ok:
             leitura.citados.append(candidato)
     return leitura
+
+
+def aceitas(juiz: Pareceres, n: int) -> list[bool]:
+    """Uma por citação, na ordem. Sem parecer, ou com dois que se contradizem, ela é descartada."""
+    vereditos = [[p.responde for p in juiz.pareceres if p.citacao == letra] for letra in LETRAS[:n]]
+    return [bool(v) and all(v) for v in vereditos]
 
 
 def _com_letras(textos: Sequence[Texto]) -> str:

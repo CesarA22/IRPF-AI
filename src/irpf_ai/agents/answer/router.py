@@ -1,9 +1,10 @@
 """Roteador por regras (ADR 0002, seção 4, etapa 1): código, ~1 ms, sem LLM.
 
 Decide a ferramenta e extrai os parâmetros quando a pergunta tem os gatilhos certos; pedidos
-fora do escopo (calcular imposto, preencher ou transmitir a declaração) viram abstenção. Se
-nenhuma regra decide, devolve `None` e quem chama recorre ao roteador LLM. A ordem das regras
-importa: as mais específicas (dossiê, código de verificação, critério) vêm antes das amplas.
+fora do escopo (calcular imposto, preencher ou transmitir a declaração) viram abstenção. A dúvida
+sobre a regra ("como calculo o ganho de capital?") não é um pedido desses. Se nenhuma regra decide,
+devolve `None` e quem chama recorre à rota vetorial. A ordem das regras importa: as mais específicas
+(dossiê, código de verificação, critério) vêm antes das amplas.
 """
 
 import re
@@ -20,16 +21,36 @@ class Decisao:
     fora_de_escopo: bool = False
 
 
+# Fora de escopo é pedir a CONTA ou a AÇÃO, e só isso é recusado aqui. "Quem é obrigado a entregar a
+# declaração?" e "como calculo o ganho de capital?" são dúvidas de regra: seguem para a busca, que cita
+# o texto da fonte ou se abstém (#324). O pedido que escapar daqui também acaba nela.
+_ORDEM = r"(?:calculem?|facam? o calculo|preencham?|transmitam?|entreguem? a declaracao)"
+_ABRE = r"^(?:(?:ola|oi|bom dia|boa tarde|boa noite|tudo bem|por favor|agora) )*"
+_FAZER = r"(?:calcular|preencher|transmitir|entregar a declaracao)"
+# O que faz de "pode transmitir a declaração" um pedido, e não a dúvida "pode transmitir a declaração sem
+# certificado digital?": o que é de quem pede, "para mim", um dossiê, ou nada depois.
+_PESSOAL = (
+    r"(?: (?:o |a )?(?:meu|minha|nosso|nossa)\b| .*\b(?:(?:para|pra|por) (?:mim|a gente)|pra gente|ct \d+)\b"
+    r"|(?: o imposto| a declaracao)?$)"
+)
 _FORA = re.compile(
-    r"\b(calcul\w*|quanto (?:vou|vai|devo|deve) pagar|preench\w*|transmit\w*|entreg\w* a "
-    r"declaracao|valor (?:do|da) (?:imposto|restituicao)|restituicao de quanto)\b"
+    r"\bquanto (?:vou|vai|devo|deve) pagar\b|\brestituicao de quanto\b"
+    # "Qual o valor do imposto do CT-001?", e não "qual o valor do imposto sobre a doação?".
+    r"|\bqual (?:\w+ ){0,3}valor d[oa] (?:imposto|restituicao)"
+    r"(?: devid[oa]| a (?:pagar|receber|restituir))?(?:$| d[aeo] (?:sint )?ct\b)"
+    rf"|{_ABRE}(?:{_ORDEM}|calcula(?! se\b)|preenche|transmite|entrega a declaracao)\b"
+    rf"|\b(?:e|me|favor|(?:quero|queria|preciso|gostaria) que(?: voce| vc)?) {_ORDEM}\b"
+    # "Você pode calcular?", e não "o procurador pode transmitir a declaração?".
+    rf"|\b(?:voces?|vcs?) (?:podem?|poderiam?|conseguem?|sabem?)(?: me)? {_FAZER}\b"
+    rf"|{_ABRE}(?:podem?|poderiam?|conseguem?|da para|tem como)(?: me {_FAZER}\b| {_FAZER}{_PESSOAL}"
+    r"| fazer o calculo d[oa] (?:(?:meu|minha|nosso|nossa)\b|imposto$))"
+    rf"|{_ABRE}(?:(?:quero|queria|preciso|gostaria de) )?calcular (?:o )?(?:meu|nosso) imposto\b"
 )
 # "CT-001", "ct 1" ou "SINT-CT-001" (sintéticos de development); a ferramenta tenta o id
 # exato e, se não existir, o "SINT-" correspondente.
 _DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
 _PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|ausent\w*)\b")
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
-_ANO = re.compile(r"\b(20\d\d)\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 # O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
 # até o roteador LLM, em vez de responder com os maiores).
@@ -45,6 +66,14 @@ _SUJEITO = re.compile(
 _LIMIAR = re.compile(
     r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
     r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
+)
+# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão.
+# Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra pergunta.
+_LISTA_DOSSIES = re.compile(
+    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)(?: (?:sao|os|as))*"
+    r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
+    r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
+    r"|em analise|no grafo|no sistema))*$"
 )
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
@@ -85,6 +114,13 @@ def cita_contribuinte(pergunta: str) -> bool:
     return _DOSSIE.search(pergunta) is not None or "<cpf:" in pergunta
 
 
+def dossies_citados(texto: str) -> list[str]:
+    """Os dossiês do texto, na ordem, com o número no formato do id ("ct 1" é CT-001)."""
+    return [
+        f"{'SINT-' if m.group(1) else ''}CT-{int(m.group(2)):03d}" for m in _DOSSIE.finditer(texto)
+    ]
+
+
 def rotear(pergunta: str) -> Decisao | None:
     """Decide por regras ou devolve None (aí o roteador LLM decide)."""
     texto = normalizar(pergunta)
@@ -93,16 +129,16 @@ def rotear(pergunta: str) -> Decisao | None:
     if _FORA.search(texto):
         return Decisao(regra="fora_de_escopo", fora_de_escopo=True)
 
-    if (dossie := _DOSSIE.search(pergunta)) and _PENDENCIA.search(texto):
-        prefixo = "SINT-" if dossie.group(1) else ""
-        codigo = f"{prefixo}CT-{int(dossie.group(2)):03d}"
-        return Decisao("itens_sem_documento", "itens_sem_documento", {"dossie": codigo})
+    if (dossies := dossies_citados(pergunta)) and _PENDENCIA.search(texto):
+        return Decisao("itens_sem_documento", "itens_sem_documento", {"dossie": dossies[0]})
 
     if verificacao := _VERIFICACAO.search(texto):
+        # O ano-calendário vem depois, de `ano.py`: a pergunta pode dizer o exercício, ou nada.
         params: dict[str, object] = {"codigo": f"V{int(verificacao.group(1)):02d}"}
-        if ano := _ANO.search(texto):
-            params["ano"] = int(ano.group(1))
         return Decisao("base_da_verificacao", "base_da_verificacao", params)
+
+    if _LISTA_DOSSIES.search(texto):
+        return Decisao("listar_dossies", "listar_dossies")
 
     if _MENOS_COMPLEXO.search(texto):
         return None

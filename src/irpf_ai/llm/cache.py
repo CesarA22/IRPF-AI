@@ -5,14 +5,16 @@ modelo, id/versão/hash do prompt, entrada renderizada, schema e imagens. Falha 
 derruba a chamada: o gateway registra o aviso e segue sem cache.
 
 A primeira saída gravada vale até vencer. Duas chamadas iguais ao mesmo tempo acham o cache vazio, e a
-que termina depois responde com a saída da outra, em vez de trocá-la (`add_many`).
+que termina depois responde com a saída da outra, em vez de trocá-la (`add_many`). Com
+`CachePolicy.guardar_se`, só fica guardada a saída que o predicado aceita; a recusada não é gravada,
+mas a chamada responde com a que outra tiver gravado nesse meio-tempo.
 """
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Protocol
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 from redis.asyncio import Redis
 
@@ -27,6 +29,8 @@ class CachePolicy:
     ttl_s: int
     group: str
     tags: tuple[str, ...] = ()
+    # Recebe a saída validada: False, e ela não é gravada (a próxima chamada igual lê de novo).
+    guardar_se: Callable[[Any], bool] | None = field(default=None, compare=False)
 
 
 def _tag(text: str) -> str:

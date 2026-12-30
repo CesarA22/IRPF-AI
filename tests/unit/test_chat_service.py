@@ -468,7 +468,7 @@ class _Conversas:
         return True
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int, dono_id: str | None
     ) -> bool:
         return True
 
@@ -595,7 +595,7 @@ class _ConversasComTitulo(_Conversas):
         )
 
     async def gravar_titulo(
-        self, conversa_id: str, titulo: str, origem: str, *, turno: int
+        self, conversa_id: str, titulo: str, origem: str, *, turno: int, dono_id: str | None
     ) -> bool:
         assert turno == self.numero  # a ordem da geração vai junto (item 7 do #82)
         self.titulos.append((titulo, origem))

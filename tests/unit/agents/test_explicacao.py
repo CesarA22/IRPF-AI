@@ -664,19 +664,31 @@ async def test_latencia_da_camada_1_da_prosa_e_medida(settings: Settings) -> Non
 
 
 def test_camada_1_com_muitos_fatos_fica_abaixo_de_50_ms() -> None:
+    """Tempo de CPU do processo: no relógio, o resultado dependia do que mais roda na máquina."""
     fatos = [_fato(f"“Tipo {i}” (TI-T{i}): {i} itens em {i % 7 + 1} dossiês: SINT-CT-{i:03d}.",
                    "Consulta:1", f"Dossie:SINT-CT-{i:03d}") for i in range(1, 301)]  # fmt: skip
     frases = [
         AfirmacaoGerada(texto=f"O tipo tem {{F{i}.v2}} itens.", fatos=[i]) for i in (1, 150, 300)
     ]
 
-    inicio = time.perf_counter()
+    inicio = time.process_time()
     for _ in range(10):
         for frase in frases:
             checar_camada_1(frase, fatos)
-    media_ms = (time.perf_counter() - inicio) * 1000 / 10
+    media_ms = (time.process_time() - inicio) * 1000 / 10
 
     assert media_ms < 50
+
+
+def test_o_custo_de_achar_o_que_liga_o_ano_cresce_com_o_texto_e_nao_com_o_quadrado() -> None:
+    longo = "palavra comum da norma " * 2_000
+    fatos = [_fato(f"{longo}, lucros apurados até 2025.", "Consulta:1")]
+
+    inicio = time.process_time()
+    conferida = _conferida("A regra trata de lucros apurados até {F1.v1}.", fatos)
+
+    assert conferida.problemas == ()
+    assert time.process_time() - inicio < 5  # leva décimos, e já levou mais de um minuto
 
 
 # ------------------------------------------- revisão do Coruja (#94): feedback, prazo, disjuntor
@@ -952,7 +964,10 @@ def test_casos_do_diagnostico_em_development(texto: str, ok: bool) -> None:
     base = [
         _fato("“Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001.", "Consulta:1"),
         _fato("“Conta” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-005.", "Consulta:1"),
-        _fato("V14: lucros acima de R$ 50 mil no mês, apurados até 2025.", "Consulta:2"),
+        _fato(
+            "V14: lucros acima de R$ 50 mil no mês exigem ata que aprove lucros apurados até 2025.",
+            "Consulta:2",
+        ),
         _fato("1º: SINT-CT-006, score ponderado 5,0000.", "Consulta:3"),
     ]
     fatos = sorted({int(n) for n in re.findall(r"\{F(\d+)\.", texto)})
@@ -1116,6 +1131,231 @@ def test_ano_com_rotulo_antes_nao_vira_quantidade(texto: str) -> None:
     assert _conferida("A V14 vale para lucros apurados até {F1.v2}.", FATOS_V14).problemas == ()
 
 
+# O nome e a regra da V14, como estão no seed.
+V14 = _fato("V14 (consistencia), “Lucros acima de R$ 50 mil no mês sem retenção nem ata”: Lucros"
+            " pagos pela mesma empresa à mesma pessoa física acima de R$ 50 mil no mês exigem"
+            " retenção de 10% ou ata que aprove lucros apurados até 2025.", "Consulta:1")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("A V14 trata de lucros apurados até {F1.v4}.", True),
+        ("Lucros pagos acima de {F1.v2} no mês exigem retenção de {F1.v3} ou ata que aprove lucros"
+         " apurados até {F1.v4}.", True),
+        ("Para lucros apurados até {F1.v4}, a V14 exige a ata.", True),
+        ("Se os lucros foram apurados até {F1.v4}, a V14 exige a ata.", True),
+        ("A V14 trata do lucro apurado até {F1.v4}.", True),
+        ("A V14 considera os lucros apurados até {F1.v4}.", True),
+        ("A V14 trata de lucros apurados até o ano-calendário de {F1.v4}.", True),
+        # O modelo escreveu estas em development. Antes do ano, as palavras são livres.
+        ("A V14 confere se os lucros pagos pela mesma empresa à mesma pessoa física acima de {F1.v2} no"
+         " mês tiveram retenção de {F1.v3} ou ata que aprove lucros apurados até {F1.v4}.", True),
+        ("A regra V14 indica retenção de {F1.v3} sobre lucros pagos pela mesma empresa acima de"
+         " {F1.v2} no mês, salvo se houver ata que aprove lucros apurados até {F1.v4}.", True),
+        # O ano dos lucros não é o da entrega da declaração (Coruja no #308).
+        ("A V14 trata da DIRPF entregue em {F1.v4}.", False),
+        ("A DIRPF é entregue em {F1.v4}, e a V14 trata de lucros.", False),
+        ("A V14 trata de lucros declarados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, quando a DIRPF é entregue.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, ano da entrega da DIRPF.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}; a DIRPF é do mesmo ano.", False),
+        ("O ano da entrega da DIRPF é o dos lucros apurados até {F1.v4}.", False),
+        ("No calendário da DIRPF, estão os lucros apurados até {F1.v4}.", False),
+        # Nem o da vigência da regra, que começa justamente no seguinte.
+        ("A V14 vale até {F1.v4}.", False),
+        ("A V14 vale a partir de {F1.v4}.", False),
+        ("Até {F1.v4}, a V14 trata de lucros apurados.", False),
+        # Nem o de outra coisa que o fato diz.
+        ("A V14 trata de lucros pagos até {F1.v4}.", False),
+        ("A V14 confere a retenção até {F1.v4}.", False),
+        ("A V14 exige a ata em {F1.v4}.", False),
+        ("A V14 trata de lucros não apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros nem apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, o da retenção.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, que é o da ata.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, com a entrega da DIRPF.", False),
+        ("A V14 trata de lucros apurados até {F1.v4}, com a DIRPF, e apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até {F1.v4} pessoas físicas.", False),
+        # O corte esconde do que é o ano, e a frase sai mesmo quando ele é o certo (Coruja no #308).
+        ("A V14 trata dos impostos apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos, apurados até {F1.v4}.", False),
+        ("A V14 trata dos prejuízos, apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos; apurados até {F1.v4}, exigem ata.", False),
+        ("A V14 trata dos impostos \u2014 apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos (apurados até {F1.v4}).", False),
+        ("Apurados até {F1.v4}, os lucros exigem ata.", False),
+        ("A V14 trata dos lucros, apurados até {F1.v4}.", False),
+        ("A V14 trata dos lucros que foram apurados até {F1.v4}.", False),
+        ("A V14 trata dos lucros e apurados até {F1.v4}.", False),
+        # Em "impostos e lucros apurados", o ano é dos dois.
+        ("A V14 trata de impostos e lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos ou de lucros apurados até {F1.v4}.", False),
+        ("A V14 trata da retenção e os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos, bem como lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos, lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos/lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos (lucros apurados até {F1.v4}).", False),
+        ("A V14 trata de impostos mais os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos além de lucros apurados até {F1.v4}.", False),
+        # Nem sem vírgula, que é como a quebra de linha chega aqui. O verbo colado no nome vale.
+        ("A V14 trata de impostos lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de:\nimpostos\nlucros apurados até {F1.v4}.", False),
+        ("A V14 analisa lucros apurados até {F1.v4}.", True),
+        ("A V14 trata do sócio com seus lucros apurados até {F1.v4}.", True),
+        ("A V14 trata de todos os lucros apurados até {F1.v4}.", True),
+        ("A V14 trata de impostos e de seus lucros apurados até {F1.v4}.", False),
+        ("A V14 trata de impostos e todos os lucros apurados até {F1.v4}.", False),
+        # Nem quando outro nome antes dele também pode ter sido apurado até 2025.
+        ("A V14 trata dos impostos dos lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos sobre os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos sobre a retenção de lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos junto com os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos incluindo os lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos x lucros apurados até {F1.v4}.", False),
+        ("A V14 trata dos impostos versus lucros apurados até {F1.v4}.", False),
+        ("A V14 trata do imposto sobre lucros apurados até {F1.v4}.", True),
+        ("A V14 trata do imposto sobre lucros apurado até {F1.v4}.", False),
+        ("A V14 é de lucros apurados até {F1.v4}.", True),
+        ("A V14 exige a retenção e a ata de lucros apurados até {F1.v4}.", True),
+        ("A V14 pede a ata de aprovação de lucros apurados até {F1.v4}.", True),
+        ("Os sócios aprovam lucros apurados até {F1.v4}.", True),
+        ("Os casos tratam de lucros apurados até {F1.v4}.", True),
+        # Dizer que eles SÃO apurados até o ano é outra regra.
+        ("Na V14, os lucros são apurados até {F1.v4}.", False),
+        # Nem em outra direção, nem com um mês que o fato não diz.
+        ("A V14 trata de lucros apurados em {F1.v4}.", False),
+        ("A V14 trata de lucros apurados desde {F1.v4}.", False),
+        ("A V14 trata de lucros apurados a partir de {F1.v4}.", False),
+        ("A V14 trata de lucros a partir dos apurados até {F1.v4}.", False),
+        ("A V14 trata de lucros apurados até janeiro de {F1.v4}.", False),
+    ],
+)  # fmt: skip
+def test_o_ano_so_sai_com_as_palavras_que_ele_tem_no_fato(texto: str, passa: bool) -> None:
+    c = _conferida(texto, [V14])
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def test_o_ano_sem_numero_que_o_fato_diz_cabe_na_frase_com_ano() -> None:
+    fatos = [_fato("No ano, acima de R$ 600 mil, há lucros apurados até 2025.", "Consulta:1")]
+    for texto, passa in (("Acima de {F1.v1} no ano, há lucros apurados até {F1.v2}.", True),
+                         ("Há lucros apurados até {F1.v2} no ano.", True),
+                         ("Acima de {F1.v1} por ano, há lucros apurados até {F1.v2}.", False)):  # fmt: skip
+        assert (_conferida(texto, fatos).problemas == ()) is passa, texto
+
+
+@pytest.mark.parametrize(
+    ("fato", "frases"),
+    [
+        # O nome é o que concorda com a palavra ligada ao ano, e não o que está entre eles.
+        ("Se houve pagamento de lucros apurados até {}.",
+         {"Há pagamento de lucros apurados até {}.": True,
+          "É exigida a ata de aprovação de lucros apurados até {}.": True,
+          "Há pagamento de impostos apurados até {}.": False}),
+        ("Pede os lucros do mês apurados até {}.", {"Há lucros do mês apurados até {}.": True,
+                                                    "Há lucros apurados até {}.": False,
+                                                    "Há impostos do mês apurados até {}.": False}),
+        ("Pede os lucros à vista apurados até {}.",
+         {"Há lucros à vista apurados até {}.": True, "Há impostos à vista apurados até {}.": False}),
+        ("Pede os lucros acumulados apurados até {}.",
+         {"Há lucros acumulados apurados até {}.": True,
+          "Há impostos acumulados apurados até {}.": False}),
+        ("Há ata aprovada em {}.", {"Pede uma ata aprovada em {}.": True,
+                                          "Pede uma declaração aprovada em {}.": False}),
+        ("Confere a sua retenção apurada até {}.",
+         {"Há retenção apurada até {}.": True, "Há sua retenção apurada até {}.": True,
+          "Há toda retenção apurada até {}.": True, "Há sua multa apurada até {}.": False}),
+        # Entre um nome e o complemento dele, é o primeiro.
+        ("Pede a posição de custódia em {}.", {"É exigida a posição de custódia em {}.": True,
+                                               "Há imposto da posição de custódia em {}.": False,
+                                               "Há uma posição de custódia em {}.": True,
+                                               "Há a custódia em {}.": False,
+                                               "Há um imposto de custódia em {}.": False}),
+        ("Pede os saldos de custódia em {}.", {"Há saldos de custódia em {}.": True,
+                                               "São exigidos saldos de custódia em {}.": True,
+                                               "Há impostos de custódia em {}.": False,
+                                               "Há impostos dos saldos de custódia em {}.": False}),
+        ("Pede a posição de custódia de ações em {}.",
+         {"Há a posição de custódia de ações em {}.": True,
+          "Há imposto de custódia de ações em {}.": False}),
+        ("Há multa de base vigente em {}.", {"Há imposto de base vigente em {}.": False}),
+        ("Há lucros pagos a partir de {}.", {"Pede os lucros pagos desde {}.": True,
+                                             "Pede os lucros pagos até {}.": False,
+                                             "Pede os lucros pagos em {}.": False}),
+        ("Pede a posição consolidada de custódia em {}.",
+         {"Há posição consolidada de custódia em {}.": True,
+          "Há declaração consolidada de custódia em {}.": False}),
+        ("Pede as doações recebidas em {}.", {"Há doações recebidas em {}.": True,
+                                              "Há heranças recebidas em {}.": False}),
+        # O fato que não diz, na mesma oração, do que é o ano não o empresta a frase nenhuma.
+        ("Os lucros, apurados até {}.", {"Os lucros apurados até {}.": False,
+                                         "Os impostos, apurados até {}.": False}),
+        ("Os lucros que foram apurados até {}.", {"Os lucros apurados até {}.": False,
+                                                  "Há os lucros que foram apurados até {}.": False,
+                                                  "Os impostos que foram apurados até {}.": False}),
+        ("Os lucros já apurados até {}.", {"Os impostos já apurados até {}.": False,
+                                           "Há os lucros já apurados até {}.": False}),
+        ("Os lucros não apurados até {}.", {"Os impostos não apurados até {}.": False}),
+        ("Os lucros devidamente apurados até {}.",
+         {"Os impostos devidamente apurados até {}.": False}),
+        ("Os lucros apurados pela empresa até {}.",
+         {"Os impostos apurados pela empresa até {}.": False}),
+        ("Os lucros acima de 50 mil até {}.", {"Os impostos acima de 50 mil até {}.": False}),
+        ("Os lucros depois apurados até {}.", {"Os impostos depois apurados até {}.": False}),
+        # A não ser que a frase repita o fato, palavra por palavra, do começo ao ano.
+        ("Os lucros, já apurados até {}.", {"Os lucros, já apurados até {}.": True,
+                                            "Os lucros, apurados até {}.": False,
+                                            "Há os lucros, já apurados até {}.": False}),
+        ("A V14 vale até {}.", {"A V14 vale até {}.": True, "A V15 vale até {}.": False}),
+        ("Até {}.", {"Até {}.": False}),
+        # Só palavra e espaço ligam: a quebra de linha e o hífen solto começam outra coisa.
+        ("Há lucros apurados até {}.", {"Pede os lucros apurados\u00a0até {}.": True,
+                                        "Pede os lucros apurados - até {}.": False,
+                                        "Pede os lucros apurados -até {}.": False,
+                                        "Pede os lucros apurados- até {}.": False,
+                                        "Pede os lucros apurados, até {}.": False}),
+    ],
+)  # fmt: skip
+def test_o_que_liga_o_ano_ao_que_ele_qualifica(fato: str, frases: dict[str, bool]) -> None:
+    for forma in ("NFC", "NFD"):
+        dito = [_fato(unicodedata.normalize(forma, fato.format(2025)), "Consulta:1")]
+        for frase, passa in frases.items():
+            c = _conferida(unicodedata.normalize(forma, frase.format("{F1.v1}")), dito)
+            assert (c.problemas == ()) is passa, (forma, c.texto, c.problemas)
+
+
+def test_o_mesmo_ano_em_dois_lugares_do_fato_vale_com_as_palavras_de_cada_um() -> None:
+    fatos = [_fato("Há lucros apurados até 2025; há lucros pagos em 2025.", "Consulta:1")]
+    for texto, passa in (("Lucros apurados até {F1.v1}.", True), ("Lucros pagos em {F1.v2}.", True),
+                         ("Lucros pagos em {F1.v1}.", True), ("Lucros pagos até {F1.v1}.", False),
+                         ("Lucros apurados em {F1.v2}.", False)):  # fmt: skip
+        assert (_conferida(texto, fatos).problemas == ()) is passa, texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "passa"),
+    [
+        ("Para o saldo de abertura, é exigida a Declaração do exercício anterior.", True),
+        ("Para o saldo de abertura, é exigida a Declaração do próximo exercício.", False),
+        ("Para o saldo de abertura, é exigida a Declaração do ano seguinte.", False),
+        ("Para o saldo de abertura, é exigida a Declaração deste ano.", False),
+        ("Para o saldo de abertura, é exigida a última Declaração.", False),
+    ],
+)
+def test_ano_relativo_so_o_que_o_fato_diz(texto: str, passa: bool) -> None:
+    """ "O ano seguinte" é uma conta do modelo: o ano vem do fato, também quando não tem número."""
+    fatos = [_fato("Para o saldo de abertura, é exigido: Declaração do exercício anterior"
+                   " (TD-DECLARACAO-ANTERIOR).", "Consulta:1")]  # fmt: skip
+    c = _conferida(texto, fatos)
+    assert (c.problemas == ()) is passa, (c.texto, c.problemas)
+
+
+def _fato_igual(frase: str) -> list[ClaimOut]:
+    """O fato diz o mesmo que a frase, com o ano no lugar do marcador: o que passa ou reprova é só a
+    forma dela, e não o que ela diz."""
+    return [_fato(frase.replace("{F1.v1}", "2025"), "Consulta:1")]
+
+
 def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_ano() -> None:
     """Lista POSITIVA (Maestro no #197): para cada rótulo, o ano passa só depois das pistas
     temporais; a quantidade nunca passa depois de "ano", "exercício" ou "ano-calendário"."""
@@ -1124,11 +1364,9 @@ def test_gerativo_ano_so_depois_de_pista_temporal_e_quantidade_nunca_depois_de_a
     pistas = ["em", "no", "ano", "ano-calendário", "exercício", "até", "desde", "entre"]
     assert len(pistas) == len(PISTAS_TEMPORAIS)  # pista nova no código entra aqui também
     outros = ["é", "Dossiês:", "Seção", "número", "total:", "com", "tem", "são", "valor"]
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
-    for rotulo in pistas:
-        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas == (), rotulo
-    for rotulo in outros:
-        assert _conferida(f"Lucros {rotulo} {{F1.v1}}.", ano).problemas, rotulo
+    for rotulo in (*pistas, *outros):
+        frase = f"Lucros {rotulo} {{F1.v1}}."
+        assert (_conferida(frase, _fato_igual(frase)).problemas == ()) is (rotulo in pistas), rotulo
     quantidade = [_fato("“Imóvel” (TI-IMOVEL): 6 itens.", "Consulta:1")]
     for rotulo in ("ano", "exercício", "ano-calendário"):
         assert {"ano", "exercicio", "calendario"} == ROTULOS_DE_ANO
@@ -1149,59 +1387,58 @@ ANTES_DO_DE = {
 
 
 @pytest.mark.parametrize("preposicao", ["de", "do"])
-@pytest.mark.parametrize("molde", ["{0} {1} {{F1.v1}}.", "Lucros apurados no {0} {1} {{F1.v1}}.",
-                                   "{0}  {1}  {{F1.v1}}."])  # fmt: skip
+@pytest.mark.parametrize("molde", ["Lucros no {0} {1} {{F1.v1}}.",
+                                   "Lucros apurados no {0} {1} {{F1.v1}}.",
+                                   "Lucros no {0}  {1}  {{F1.v1}}."])  # fmt: skip
 def test_gerativo_de_antes_do_ano_so_depois_de_substantivo_de_tempo(
     molde: str, preposicao: str
 ) -> None:
     """Coruja no #197, issue #206: "o total de 2025" passava, porque "de" sozinho contava como
     pista temporal, para cobrir "a partir de"."""
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     for palavra in ANTES_DO_DE["tempo"]:
         for forma in (palavra, palavra.capitalize()):
-            c = _conferida(molde.format(forma, preposicao), ano)
+            frase = molde.format(forma, preposicao)
+            c = _conferida(frase, _fato_igual(frase))
             assert c.problemas == (), c.texto
     for palavra in ANTES_DO_DE["outra"]:
-        c = _conferida(molde.format(palavra, preposicao), ano)
+        frase = molde.format(palavra, preposicao)
+        c = _conferida(frase, _fato_igual(frase))
         assert any("contexto do fato" in p for p in c.problemas), c.texto
 
 
 @pytest.mark.parametrize(
     ("texto", "passa"),
     [
-        ("A V14 vale a partir de {F1.v2}.", True),
-        ("A partir de {F1.v2}, a V14 vale.", True),
-        ("A V14 vale desde dezembro de {F1.v2}.", True),
-        ("Na V14, o total de {F1.v2}.", False),
-        ("Na V14, o total do {F1.v2}.", False),
-        ("Na V14, o valor é de {F1.v2}.", False),
-        ("De {F1.v2} em diante, a V14 vale.", False),  # sem substantivo antes: na dúvida, sai
-        ("O total por mês: de {F1.v2}.", False),  # a pontuação separa
-        ("O total, a partir, de {F1.v2}.", False),
-        ("O total do mês é de {F1.v2}.", False),
-        ("A V14 vale a partir do {F1.v2}.", False),  # só "a partir de"
+        ("A V14 vale a partir de {F1.v1}.", True),
+        ("A partir de {F1.v1}, a V14 vale.", False),  # sem palavra antes: na dúvida, sai
+        ("A V14 vale desde dezembro de {F1.v1}.", True),
+        ("Na V14, o total de {F1.v1}.", False),
+        ("Na V14, o total do {F1.v1}.", False),
+        ("Na V14, o valor é de {F1.v1}.", False),
+        ("De {F1.v1} em diante, a V14 vale.", False),  # sem substantivo antes: na dúvida, sai
+        ("O total por mês: de {F1.v1}.", False),  # a pontuação separa
+        ("O total, a partir, de {F1.v1}.", False),
+        ("O total do mês é de {F1.v1}.", False),
+        ("A V14 vale a partir do {F1.v1}.", False),  # só "a partir de"
         # Coruja no #225: a normalização apagava o travessão, e o ano virava o limite do mês
-        ("A V14 prevê um limite por mês — de {F1.v2} — para os lucros.", False),
-        ("A V14 prevê um limite por mês \u2013 de {F1.v2} \u2013 para os lucros.", False),
-        ("A V14 prevê um limite por mês - de {F1.v2} - para os lucros.", False),
-        ("A V14 prevê um limite por ano — {F1.v2} — para os lucros.", False),
-        ("A V14 prevê um limite por ano: {F1.v2}.", False),
-        ("Na V14, o limite é o nº {F1.v2}.", False),  # "nº" não é "no"
-        ("A V14 vale para o mês de {F1.v2}.", True),
-        ("A V14 vale para o mês\u00a0de\u00a0{F1.v2}.", True),  # espaço que não quebra
+        ("A V14 prevê um limite por mês — de {F1.v1} — para os lucros.", False),
+        ("A V14 prevê um limite por mês \u2013 de {F1.v1} \u2013 para os lucros.", False),
+        ("A V14 prevê um limite por mês - de {F1.v1} - para os lucros.", False),
+        ("A V14 prevê um limite por ano — {F1.v1} — para os lucros.", False),
+        ("A V14 prevê um limite por ano: {F1.v1}.", False),
+        ("Na V14, o limite é o nº {F1.v1}.", False),  # "nº" não é "no"
+        ("A V14 vale para o mês de {F1.v1}.", True),
+        ("A V14 vale para o mês\u00a0de\u00a0{F1.v1}.", True),  # espaço que não quebra
         # Coruja, rodada 2: a normalização fazia de "\u2116", "nº" e "nó" a pista "no"
-        ("A V14 se baseia na Lei \u2116 {F1.v2}.", False),
-        ("A V14 se baseia na Lei nº {F1.v2}.", False),
-        ("Na V14, a base é o nó {F1.v2}.", False),
-        ("A V14 vale no {F1.v2}.", True),
-        ("A V14 vale ATÉ {F1.v2}.", True),
-        ("A V14 prevê um limite por ano\n{F1.v2} para os lucros.", False),  # outra linha
-        ("A V14 prevê um limite por ano \n{F1.v2} para os lucros.", False),  # o `$` aceitava
-        ("A V14 prevê um limite por mês de \n{F1.v2} para os lucros.", False),
+        ("A V14 se baseia na Lei \u2116 {F1.v1}.", False),
+        ("A V14 se baseia na Lei nº {F1.v1}.", False),
+        ("Na V14, a base é o nó {F1.v1}.", False),
+        ("A V14 vale no {F1.v1}.", True),
+        ("A V14 vale ATÉ {F1.v1}.", True),
     ],
 )  # fmt: skip
 def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
-    c = _conferida(texto, FATOS_V14)
+    c = _conferida(texto, _fato_igual(texto))
     assert (c.problemas == ()) is passa, (c.texto, c.problemas)
 
 
@@ -1213,7 +1450,6 @@ def test_de_antes_do_ano_na_frase_inteira(texto: str, passa: bool) -> None:
 def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
     """Qualquer sinal entre a pista e o ano quebra a leitura de tempo: "um limite por ano — 2025"
     põe o ano no lugar do limite. Vale para toda pista e para as duas pontas do "de"."""
-    ano = [_fato("Lucros apurados até 2025.", "Consulta:1")]
     pistas = ["em", "no", "ano", "ano-calendário", "ano-calendario", "exercício", "exercicio",
               "até", "ate", "desde", "entre"]  # fmt: skip
     frases = [f"Um limite por {p}{{0}}{{{{F1.v1}}}}." for p in pistas]
@@ -1221,6 +1457,7 @@ def test_gerativo_so_espaco_separa_a_pista_do_ano(separador: str) -> None:
         frases += [f"Um limite por {palavra}{{0}}de {{{{F1.v1}}}}.",
                    f"Um limite por {palavra} de{{0}}{{{{F1.v1}}}}."]  # fmt: skip
     for frase in frases:
+        ano = _fato_igual(frase.format(" "))
         assert _conferida(frase.format(" "), ano).problemas == (), frase  # com espaço, passa
         c = _conferida(frase.format(separador), ano)
         assert c.problemas, c.texto
@@ -1235,6 +1472,8 @@ def test_nenhum_caractere_se_passa_por_pista_ou_por_espaco() -> None:
                  if c.isspace() or unicodedata.normalize("NFKD", c) != c]  # fmt: skip
     assert "\u2116" in suspeitos
     assert len(suspeitos) > 10_000
+    # Outra linha: o `$` do padrão aceitava a última quebra.
+    assert not any(map(_pista_temporal, ("por ano\n", "por ano \n", "por mês de \n", "por ano\t")))
     for c in suspeitos:
         assert not _pista_temporal(f"Lei {c} "), hex(ord(c))
         assert not _pista_temporal(f"Lei n{c} "), hex(ord(c))

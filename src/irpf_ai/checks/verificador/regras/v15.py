@@ -72,8 +72,10 @@ os ids não mudam o resultado.
 - O fato sem CNPJ lido pode ser de qualquer empresa, mas de uma só, e não é segunda leitura do que
   tem CNPJ. Vale a divisão em que menos renda fica sem documento de valor igual e, no empate, de
   valor parecido.
-- Com divisões demais para comparar (``MAX_DIVISOES``), cada empresa se confere sozinha, e o que não
-  tem CNPJ conta pelo valor (``_ao_menos``).
+- Com divisões demais para comparar (``MAX_DIVISOES``), saem da conta a cópia de um documento e a
+  empresa em dia; se há linha sem CNPJ, ela fica com uma linha para cada documento (``_totais``).
+  Se ainda são demais, cada empresa se confere sozinha, com a mesma conta se couber e, senão, pelo
+  valor; o documento sem CNPJ vale na data dele e só para uma empresa (``_ao_menos``).
 """
 
 from __future__ import annotations
@@ -225,6 +227,11 @@ class _Fato:
     @property
     def ref(self) -> str:
         return f"FatoFiscal:{self.id}"
+
+    @property
+    def data(self) -> str:
+        """``quando``, com o total do ano em ``""``: cada data começa pelas que a incluem."""
+        return self.quando or ""
 
     @property
     def dono(self) -> _Dono:
@@ -477,7 +484,14 @@ def _com_o_mais_proximo(docs: _Valores, linhas: _Valores) -> _Valores:
 
 
 def _por_valor(docs: _Valores, linhas: _Valores) -> _Valores:
-    return _menos(linhas, _soma(docs))
+    """Os documentos, juntos, contam pelo valor."""
+    return _menos(linhas, _soma(docs)) if _e_falta(_soma(linhas) - _soma(docs), linhas) else ()
+
+
+def _e_falta(resto: Decimal, linhas: Iterable[Decimal]) -> bool:
+    """O que resta das linhas, contadas pelo valor, é divergência se está mais perto de nada do que
+    da menor delas, ou no meio: como na conta exata, no empate o documento comprova mais."""
+    return resto > min(filter(None, linhas), default=ZERO) / 2
 
 
 def _menos(linhas: _Valores, valor: Decimal) -> _Valores:
@@ -633,6 +647,7 @@ def _sem_documento(
 
 
 type _Custo = tuple[Decimal, Decimal, Decimal]  # sem valor igual, sem valor parecido, a falta
+type _Conta = Callable[[Sequence[_Fato], _Contexto], Decimal]  # a falta de uma empresa sozinha
 
 
 def _custos(
@@ -673,11 +688,16 @@ def _custos(
 
 
 def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
-    """Da soma certa, o que nenhum documento do ano pode comprovar. Cada fato sem CNPJ é de uma das
-    empresas com renda declarada, ou de outra. Se alguma divisão deles dá documento a cada linha,
-    nada falta. Senão, vale a que deixa menos renda sem documento de valor igual e, no empate, sem
-    documento de valor parecido."""
+    """Da soma certa, o que nenhum documento do ano pode comprovar."""
     fatos = list(fatos)
+    falta = _comparada(fatos, ctx)
+    return _ao_menos(fatos, ctx) if falta is None else falta
+
+
+def _comparada(fatos: list[_Fato], ctx: _Contexto) -> Decimal | None:
+    """Cada fato sem CNPJ é de uma das empresas com renda declarada, ou de outra. Se alguma divisão
+    deles dá documento a cada linha, nada falta. Senão, vale a que deixa menos renda sem documento de
+    valor igual e, no empate, sem documento de valor parecido. ``None``: há divisões demais."""
     empresas = _grupos(fatos, lambda f: f.cnpj)
     sem_cnpj = empresas.pop(None, [])
     declaradas = {c: fs for c, fs in empresas.items() if not all(map(ctx.do_ano, fs))}
@@ -685,7 +705,7 @@ def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
     if not declaradas:
         outras, sem_cnpj = fatos, []
     if _divisoes([outras, *declaradas.values()], sem_cnpj, ctx) > MAX_DIVISOES:
-        return _ao_menos(fatos, ctx)
+        return None
     conjuntos = range(1 << len(sem_cnpj))
     melhor = _custos(None, outras, sem_cnpj, ctx)
     menor = [falta for *_, falta in melhor]
@@ -703,30 +723,128 @@ def _falta(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
     return melhor[-1][2] if menor[-1] else ZERO
 
 
-def _ao_menos(fatos: Iterable[_Fato], ctx: _Contexto) -> Decimal:
-    """A falta, com divisões demais para comparar: a maior de três contas, todas pisos. As faltas
-    das empresas, menos o valor dos documentos sem CNPJ, cada um até uma empresa inteira; como cada
-    um deles é de uma empresa só, as menores faltas, das que sobram; e, se há linha sem CNPJ, tudo
-    junto, pelo valor. A diferença entre a linha e o documento dela é divergência, e não falta."""
+def _ao_menos(fatos: list[_Fato], ctx: _Contexto) -> Decimal:
+    """A falta, com divisões demais para comparar. Uma empresa em dia só muda a conta das outras pela
+    sobra dos documentos dela para uma linha sem CNPJ: da maior para a menor, ela fica com os
+    ``_totais``, até a comparação caber. Se não cabe, vale a maior de três contas: as faltas das
+    empresas, cada uma sozinha, menos o que os documentos sem CNPJ comprovam, cada um na empresa em
+    que mais ajuda e com a data dele; as faltas menos o que todos eles, juntos, comprovam das empresas
+    que mais ajudam, tantas quantos eles são: dois da mesma data não abatem a mesma linha; e, se há
+    linha sem CNPJ, tudo junto, pelo valor."""
+    _, docs, segundas = _conciliados(fatos, ctx, _por_valor)
+    leituras = {(f.fonte, f.quando, f.valor) for f in docs}
+    copias = [f for f in segundas if (f.fonte, f.quando, f.valor) in leituras]
+    if copias:  # não comprovam nada: sem elas, a conta pode caber
+        return _falta([f for f in fatos if f not in copias], ctx)
+    empresas = _grupos(fatos, lambda f: f.cnpj)
+    soltos = empresas.pop(None, [])
+    sem_cnpj = [f for f in soltos if ctx.do_ano(f)]
+    linhas_soltas = [f for f in soltos if not ctx.do_ano(f)]
+    podem_faltar = [*soltos]
+    faltas: list[Decimal] = []
+    ajuda = {f.id: ZERO for f in sem_cnpj}  # a de cada um, sozinho
+    juntas: list[Decimal] = []  # em cada empresa, a de todos eles
+
+    def cabe(fs: Sequence[_Fato]) -> bool:
+        # a mesma conta sem os documentos sem CNPJ e com cada um: a diferença é só a ajuda dele
+        contas = [_divisoes([[*fs, *um]], (), ctx) for um in ([], *([f] for f in sem_cnpj))]
+        return max(contas) * len(contas) <= MAX_DIVISOES
+
+    maiores = sorted(empresas.items(), key=lambda e: (-_divisoes([e[1]], (), ctx), str(e[0])))
+    for cnpj, todos in maiores:
+        lidos = [f for f in todos if f not in segundas]
+        # a segunda leitura, de outro valor, só conta se a comparação couber com ela
+        fs = todos if cabe(todos) else lidos
+        conta: _Conta = _exata if cabe(fs) else _pelo_valor
+        faltas.append(falta := conta(fs, ctx))
+        if falta:
+            podem_faltar += fs
+            if not sem_cnpj:
+                continue
+            nela = {f.id: falta - conta([*fs, f], ctx) for f in sem_cnpj}
+            ajuda = {i: max(antes, nela[i]) for i, antes in ajuda.items()}
+            com_todos = [*fs, *sem_cnpj]
+            if _divisoes([com_todos], (), ctx) <= MAX_DIVISOES:
+                juntos = falta - _exata(com_todos, ctx)
+            else:  # pelo valor dos dois lados: a diferença é só a ajuda deles
+                juntos = _pelo_valor(fs, ctx) - _pelo_valor(com_todos, ctx)
+            juntas.append(min(falta, max(ZERO, juntos, *nela.values())))
+            continue
+        totais = _totais(lidos, soltos, ctx, conta) if linhas_soltas else []
+        if len(totais) < len(fs) and not conta(totais, ctx):
+            fatos = [*(f for f in fatos if f.cnpj != cnpj), *totais]
+            if (comparada := _comparada(fatos, ctx)) is not None:
+                return comparada
+    juntas.sort(reverse=True)
+    # um documento não comprova mais do que o valor dele ou do que a linha que é a dele
+    pares, *_ = _conciliados(podem_faltar, ctx, _por_valor)
+    da_linha = {doc.id: linha.valor for linha, doc in pares if doc}
+    ajudas = (min(ajuda[f.id], max(f.valor, da_linha.get(f.id, ZERO))) for f in sem_cnpj)
+    das_empresas = _soma(faltas) - _soma(ajudas)
+    return max(
+        das_empresas if _e_falta(das_empresas, (linha.valor for linha, _ in pares)) else ZERO,
+        _soma(faltas) - _soma(juntas[: len(sem_cnpj)]),
+        _pelo_valor(fatos, ctx) if linhas_soltas else ZERO,
+    )
+
+
+def _totais(
+    fatos: Sequence[_Fato], soltos: Sequence[_Fato], ctx: _Contexto, conta: _Conta
+) -> list[_Fato]:
+    """Uma empresa em dia com menos fatos e a mesma sobra para os sem CNPJ: em cada data que alcança
+    um deles, uma linha para cada documento; as outras datas contam juntas, com um documento só."""
+    datas = {f.data for f in (*fatos, *soltos)}
+    # a data de um fato sem CNPJ, o mês e o ano dela
+    alcancam = datas & {p for f in soltos for p in ("", f.data[:7], f.data)}
+    periodos = sorted(alcancam, key=len, reverse=True)
+
+    def periodo(f: _Fato) -> tuple[str | None, bool]:
+        menor = next((p for p in periodos if f.data.startswith(p)), None)
+        return menor, f.data == menor
+
+    totais: list[_Fato] = []
+    for (_, alcanca), fs in _grupos(fatos, periodo).items():
+        linhas = [f for f in fs if not ctx.do_ano(f)]
+        docs = [f for f in fs if ctx.do_ano(f)]
+        data = max(f.data for f in fs)
+        if docs and not alcanca:
+            docs = [replace(docs[0], valor=_somadas(docs), quando=data)]
+        # o que os documentos destas datas não comprovam, os dos períodos que as incluem comprovam
+        abertas = conta(fs, ctx)
+        incluem = [f for f in fatos if ctx.do_ano(f) and data.startswith(f.data)]
+        valores = [
+            *_por_documento(_somadas(linhas) - abertas, docs),
+            *_por_documento(abertas, incluem),
+        ]
+        resumo = [*docs, *(replace(linhas[0], valor=v, quando=data or None) for v in valores)]
+        totais += resumo if len(resumo) < len(fs) else fs
+    return totais
+
+
+def _por_documento(valor: Decimal, docs: Iterable[_Fato]) -> list[Decimal]:
+    """``valor`` em uma linha para cada documento, do maior ao menor, até o valor dele. O que passa de
+    todos é diferença para o documento, e não outra renda."""
+    partes = []
+    for doc in sorted((f.valor for f in docs), reverse=True):
+        partes.append(min(valor, doc))
+        valor -= partes[-1]
+    return [parte for parte in partes or [valor] if parte]
+
+
+def _somadas(fatos: Iterable[_Fato]) -> Decimal:
+    """A soma do ano, em que o total de um período já inclui os valores com as datas dele."""
+    return _ano({quando: _total(fs) for quando, fs in _por_data(fatos).items()})
+
+
+def _exata(fatos: Sequence[_Fato], ctx: _Contexto) -> Decimal:
+    return min(_sem_documento(fatos, ctx, p) for p in (_com_o_mais_proximo, _com_valor_igual))
+
+
+def _pelo_valor(fatos: Sequence[_Fato], ctx: _Contexto) -> Decimal:
+    """A diferença entre a linha e o documento dela também é divergência, e não falta."""
     pares, docs, _ = _conciliados(fatos, ctx, _por_valor)
     linhas = [replace(f, valor=min(f.valor, doc.valor)) if doc else f for f, doc in pares]
-    empresas = _grupos([*docs, *linhas], lambda f: f.cnpj)
-    sem_cnpj = [f.valor for f in empresas.pop(None, []) if ctx.do_ano(f)]
-
-    def falta(fs: Iterable[_Fato], *provas: _Prova) -> Decimal:
-        return min(_sem_documento(fs, ctx, prova) for prova in provas)
-
-    faltas = sorted(
-        falta(fs, _com_o_mais_proximo, _com_valor_igual)
-        if _divisoes([fs], (), ctx) <= MAX_DIVISOES
-        else falta(fs, _por_valor)
-        for fs in empresas.values()
-    )
-    return max(
-        _soma(faltas) - _soma(min(v, faltas[-1]) for v in sem_cnpj if faltas),
-        _soma(faltas[: max(0, len(faltas) - len(sem_cnpj))]),
-        falta([*docs, *linhas], _por_valor) if any(f.cnpj is None for f in linhas) else ZERO,
-    )
+    return _sem_documento([*docs, *linhas], ctx, _por_valor)
 
 
 def _divisoes(grupos: Iterable[Iterable[_Fato]], sem_cnpj: Sequence[_Fato], ctx: _Contexto) -> int:
@@ -895,7 +1013,7 @@ def _acima(
 @registrar
 class V15:
     codigo: ClassVar[str] = "V15"
-    versao: ClassVar[str] = "v15-0.2"  # 0.2: a cobrança por linha e por data (#235)
+    versao: ClassVar[str] = "v15-0.3"  # 0.3: com linhas demais, cada empresa na sua conta (#262)
 
     async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
         linhas = await leitor.read(

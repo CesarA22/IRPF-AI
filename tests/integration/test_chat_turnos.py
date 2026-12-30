@@ -24,9 +24,8 @@ from irpf_ai.api.app import create_app
 from irpf_ai.api.chat_service import NoAudit, NoMemory
 from irpf_ai.core.config import Settings
 from irpf_ai.core.security import pseudonimizar_cpf, pseudonimizar_normalizando
-from irpf_ai.db import migrate
 from tests.conftest import liberar_sessao
-from tests.integration.conftest import postgres_sql
+from tests.integration.conftest import migrar_com_conta, postgres_sql
 from tests.integration.test_chat_audit import _esperar_linhas
 
 pytestmark = pytest.mark.integration
@@ -67,7 +66,7 @@ class _Agente:
 
 @pytest.fixture
 def banco(postgres_isolado: Settings) -> Settings:
-    migrate.upgrade(postgres_isolado)
+    migrar_com_conta(postgres_isolado)
     return postgres_isolado
 
 
@@ -291,7 +290,8 @@ def test_tentativa_vencida_nao_sobrescreve_a_retomada(banco: Settings) -> None:
     from irpf_ai.db.engine import create_db_engine
 
     conversa, turno = "f" * 32, "a" * 32
-    comum = {"conversa_id": conversa, "turno_id": turno, "pergunta": "p", "titulo_provisorio": "t"}
+    comum = {"conversa_id": conversa, "turno_id": turno, "pergunta": "p", "titulo_provisorio": "t",
+             "dono_id": None}  # fmt: skip
     fim = {"conversa_id": conversa, "turno_id": turno, "request_id": "r"}
 
     async def cenario() -> list[bool]:
@@ -349,18 +349,27 @@ def test_titulo_de_geracao_antiga_nao_substitui_o_mais_recente(banco: Settings) 
         engine = create_db_engine(banco)
         try:
             await abrir_turno(
-                engine, conversa_id=conversa, nova=True, turno_id="b" * 32, pergunta="p",
+                engine, conversa_id=conversa, dono_id=None, nova=True, turno_id="b" * 32,
+                pergunta="p",
                 request_id="r", titulo_provisorio="Provisório", pendente_vence_s=60,
             )  # fmt: skip
             gravados = [
-                await gravar_titulo(engine, conversa, "Assunto do 3º", "automatico", turno=3),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 3º", "automatico", turno=3, dono_id=None
+                ),
                 # A geração do 1º turno, retida, termina depois: não vale mais.
-                await gravar_titulo(engine, conversa, "Assunto do 1º", "automatico", turno=1),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 1º", "automatico", turno=1, dono_id=None
+                ),
                 # Uma nova geração do mesmo turno (retomada) ainda pode gravar.
-                await gravar_titulo(engine, conversa, "Assunto do 3º, v2", "automatico", turno=3),
+                await gravar_titulo(
+                    engine, conversa, "Assunto do 3º, v2", "automatico", turno=3, dono_id=None
+                ),
             ]
-            await atualizar(engine, conversa, titulo="Meu", arquivada=None)
-            gravados.append(await gravar_titulo(engine, conversa, "Depois", "automatico", turno=5))
+            await atualizar(engine, conversa, dono_id=None, titulo="Meu", arquivada=None)
+            gravados.append(
+                await gravar_titulo(engine, conversa, "Depois", "automatico", turno=5, dono_id=None)
+            )
             return gravados
         finally:
             await engine.dispose()

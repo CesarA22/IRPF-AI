@@ -32,7 +32,38 @@ def test_so_itens_sem_documento_gera_apontamento() -> None:
 
 @pytest.mark.parametrize(("bruto", "codigo"), [("v3", "V03"), ("V03", "V03"), ("12", "V12")])
 def test_codigo_de_verificacao_normalizado(bruto: str, codigo: str) -> None:
-    assert ParamsBase(codigo=bruto).codigo == codigo
+    assert ParamsBase(codigo=bruto, ano=2025).codigo == codigo
+
+
+async def test_a_base_nao_assume_ano_nenhum() -> None:
+    """O ano fixo no código respondia por 2026 a quem perguntava da declaração de 2025 (#291)."""
+    consultas = Consultas(LeitorFalso(), timeout_s=1.0)
+    with pytest.raises(ParametroInvalidoError, match="ano"):
+        await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V04"})
+    assert consultas.itens == []
+
+
+@pytest.mark.parametrize(
+    ("ano", "vigencia", "motivo"),
+    [(2023, (2024, 2025), "a V14 vale a partir do ano-calendário 2024 e não se aplica a 2023"),
+     (2024, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2024"),
+     (2025, (2024, 2025), "o grafo ainda não liga dispositivos ou interpretações a V14 vigentes no "
+                          "ano-calendário 2025"),
+     (2026, (2024, 2025), "a V14 valeu até o ano-calendário 2025 e não se aplica a 2026"),
+     (2025, (None, 0), "a V14 não vale mais")],  # o nó retirado (ADR 0005)
+)  # fmt: skip
+async def test_a_base_diz_quando_a_verificacao_nao_vale_no_ano(
+    ano: int, vigencia: tuple[int | None, int | None], motivo: str
+) -> None:
+    linha = {"codigo": "V14", "nome": "N", "tipo": "completude", "regra": "R", "status": "aprovado",
+             "ano_inicio": vigencia[0], "ano_fim": vigencia[1], "fundamentos": [],
+             "vigencias": []}  # fmt: skip
+    consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["base_da_verificacao"].rodar(consultas, {"codigo": "V14", "ano": ano})
+
+    assert (r.vazio, r.vazio_motivo, r.outro_ano) == (True, motivo, None)
 
 
 async def test_parametros_invalidos_das_ferramentas_da_ontologia() -> None:
@@ -274,3 +305,32 @@ async def test_texto_do_score_explica_a_escala_configurada_de_cada_criterio(esca
     esperado = 1 + 2 * normalizar(Decimal(10), Decimal(99_990), escala)  # type: ignore[arg-type]
     ct1 = next(x for x in r.consultas[0].linhas if x["dossie"] == "CT-001")
     assert Decimal(str(ct1["score"])) == esperado.quantize(Decimal("0.0001"))
+
+
+async def test_listar_dossies_conta_em_codigo_e_cita_cada_dossie() -> None:
+    """#333: "quais são os dossiês disponíveis?" se abstinha, sem ferramenta que os listasse."""
+    linhas = [{"dossie": "CT-001", "ano_calendario": 2025, "rotulo": ["Titular 1"], "itens": 7},
+              {"dossie": "CT-002", "ano_calendario": 2025, "rotulo": [], "itens": 0}]  # fmt: skip
+    consultas = Consultas(LeitorFalso(linhas), timeout_s=1.0)
+
+    r = await FERRAMENTAS["listar_dossies"].rodar(consultas, {})
+
+    assert [f.texto for f in r.fatos] == [
+        "Há 2 dossiês em análise.",
+        "CT-001 (Titular 1): ano-calendário 2025, 7 itens.",
+        "CT-002: ano-calendário 2025, 0 itens.",
+    ]
+    assert r.fatos[1].citacoes == ["Consulta:1", "Dossie:CT-001"]
+    assert {v.valor for v in r.fatos[1].valores} == {"CT-001", "2025", "7"}
+    assert all(not f.sinalizacoes for f in r.fatos)  # dossiê não tem ciclo de aprovação
+    assert r.tabelas[0].linhas == [
+        ["CT-001", "Titular 1", "2025", "7"],
+        ["CT-002", "—", "2025", "0"],
+    ]
+    assert r.consultas[0].refs_por_linha == [["Dossie:CT-001"], ["Dossie:CT-002"]]
+
+
+async def test_listar_dossies_sem_dossie_tem_motivo() -> None:
+    r = await FERRAMENTAS["listar_dossies"].rodar(Consultas(LeitorFalso([]), timeout_s=1.0), {})
+    assert r.vazio
+    assert r.vazio_motivo == "não há dossiês em análise no Grafo 2"

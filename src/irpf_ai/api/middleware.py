@@ -27,7 +27,7 @@ REQUEST_ID_HEADER = "X-Request-ID"
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _UNMATCHED_ROUTE = "<sem rota>"
 # Caminhos cujas respostas nunca vão para cache (navegador, proxy ou CDN), em qualquer status.
-SEM_CACHE = frozenset({"/v1/sessao"})
+SEM_CACHE = frozenset({"/v1/sessao", "/v1/sessao/senha"})
 
 log = get_logger(__name__)
 
@@ -63,7 +63,9 @@ class RequestContextMiddleware:
             return
 
         request_id = _incoming_request_id(scope) or uuid.uuid4().hex
-        sem_cache = scope.get("path") in SEM_CACHE
+        caminho = scope.get("path", "")
+        # A gestão das contas também: a resposta da criação e da redefinição traz a temporária.
+        sem_cache = caminho in SEM_CACHE or caminho.startswith("/v1/admin/")
         scope.setdefault("state", {})["request_id"] = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)

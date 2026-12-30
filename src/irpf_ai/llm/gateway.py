@@ -335,13 +335,21 @@ class OpenAIGateway:
             operation, run, kind=kind, model=model, prompt=prompt
         )
         if use_cache and not cached:
-            first = await self._publish(
-                {key: value.model_dump_json().encode()},
-                lambda raw: _decode_model(raw, schema),
-                policy.ttl_s if policy else self._settings.llm_cache_ttl_s,
-                run.deadline,
-            )
-            value = first.get(key, value)
+            if policy is None or policy.guardar_se is None or policy.guardar_se(value):
+                first = await self._publish(
+                    {key: value.model_dump_json().encode()},
+                    lambda raw: _decode_model(raw, schema),
+                    policy.ttl_s if policy else self._settings.llm_cache_ttl_s,
+                    run.deadline,
+                )
+                value = first.get(key, value)
+            else:  # não fica guardada, mas a que outra chamada igual guardou vale (#335)
+                try:  # no prazo da chamada: sem tempo, vale a saída já validada, como em _publish
+                    async with asyncio.timeout_at(run.deadline):
+                        [raw] = await self._cache_get([key])
+                except TimeoutError:
+                    raw = None
+                value = _decode_model(raw, schema) or value
         return StructuredResult(value=value, usage=usage)
 
     # ------------------------------------------------------------------ embeddings

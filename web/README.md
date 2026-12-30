@@ -609,6 +609,10 @@ aparece depois na lista e no `GET /v1/conversas/{id}`. Ele segue a API também n
 - Os turnos das conversas de exemplo também valem para o reenvio e para o 409.
 - Cada usuário tem as suas conversas: além de `consultor`, entra qualquer `consultor+<nome>`. O que
   um cria ou muda não aparece para o outro, e o link público abre sem sessão, seja de quem for.
+- `consultor+nova-<nome>` entra com a senha temporária `uma-temporaria-de-exemplo` e precisa criar a sua.
+  A de `consultor+vencida-<nome>` está certa, mas já venceu.
+- `GET`, `POST`, `PATCH /v1/admin/usuarios` e `POST /v1/admin/usuarios/{id}/senha` seguem o ADR 0015. Cada
+  `consultor` administra e só vê as contas que criou; elas entram de verdade e começam sem conversas.
 - `POST` e `DELETE /v1/conversas/{id}/compartilhar` seguem a API: um link ativo por conversa
   (repetir devolve o mesmo), o retrato congelado na hora de criar, 204 ao revogar com ou sem link,
   404 para conversa que não existe, sessão e CSRF exigidos. O token novo tem o formato do da API

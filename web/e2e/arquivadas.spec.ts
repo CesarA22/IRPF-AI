@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { NOME_MOCK } from "../mocks/handlers.ts";
 import { comAnel, emCameraLenta, entrar, porOndePassa, semPrazoNosAvisos, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
@@ -249,6 +250,7 @@ test.describe("no celular", () => {
       "Desfazer",
       "Tentar de novo",
       "Arquivadas",
+      `Conta de ${NOME_MOCK}`,
       "Sair",
       "IRPF AI, nova conversa",
       "Fechar menu",

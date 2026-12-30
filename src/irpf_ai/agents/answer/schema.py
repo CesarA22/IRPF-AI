@@ -52,7 +52,7 @@ ROTULOS: dict[str, Rotulo] = {
         _n("TipoItem", "codigo", codigo="codigo", nome="texto", natureza="codigo",
            descricao="texto"),
         _n("Verificacao", "codigo", codigo="codigo", nome="texto", tipo="codigo", regra="texto",
-           fontes_confrontadas="texto"),
+           fontes_confrontadas="texto", **_VIGENCIA),
         _n("Fonte", "id", id="codigo", titulo="texto", tipo="codigo", autoridade="inteiro",
            situacao="codigo", versao="texto"),
         _n("Dispositivo", "id", id="codigo", referencia="texto", numero="codigo",

@@ -157,6 +157,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="irpf_ai.pipelines.carga_production",
         description="Aplica em production um plano de carga já gerado e conferido (só o Farol)",
+        allow_abbrev=False,  # senão `--c` valeria por `--carregar`
     )
     p.add_argument("--plano", type=Path, required=True, help="o JSON gerado pela simulação")
     p.add_argument("--sha256", type=_sha256, required=True, help="o do roteiro da entrega")

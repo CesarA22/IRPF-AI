@@ -170,6 +170,16 @@ export interface Compartilhado {
   mensagens: MensagemPublica[];
 }
 
+export interface LoginRequest {
+  usuario: string;
+  senha: string;
+}
+
+export interface TrocaDeSenha {
+  senha_atual: string;
+  senha_nova: string;
+}
+
 export interface Sessao {
   /** O id da conta, o mesmo da gestão de usuários. */
   id: string;
@@ -182,6 +192,33 @@ export interface Sessao {
   troca_de_senha_obrigatoria: boolean;
   /** Vai no header `X-CSRF-Token` de toda mutação. Fica só em memória. */
   csrf_token: string;
+}
+
+/** Uma conta, como o admin a vê (`GET /v1/admin/usuarios`). As datas são ISO 8601 em UTC. */
+export interface Conta {
+  id: string;
+  usuario: string;
+  nome: string;
+  papel: Sessao["papel"];
+  ativa: boolean;
+  troca_de_senha_obrigatoria: boolean;
+  criada_em: string;
+  ultimo_acesso_em: string | null;
+  senha_alterada_em: string | null;
+  /** Até quando vale a temporária que a pessoa ainda não trocou, ou null se não há uma. */
+  senha_temporaria_expira_em: string | null;
+}
+
+export interface NovaConta {
+  usuario: string;
+  nome: string;
+  papel: Sessao["papel"];
+}
+
+/** A senha que o sistema gerou. Só aparece nesta resposta. */
+export interface SenhaTemporaria {
+  senha_temporaria: string;
+  expira_em: string;
 }
 
 export interface CorpoErro {

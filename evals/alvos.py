@@ -174,7 +174,14 @@ def carregar_respostas(arquivo: Path) -> dict[str, Any]:
 
 # Sessão fixa da app EM PROCESSO do modo offline (não há login nem Redis ali). Nunca vale para
 # o alvo http, que entra de verdade no /v1/sessao.
-SESSAO_OFFLINE = Sessao(usuario="evals-offline", csrf_token="csrf-offline", token="offline")  # noqa: S106 (fixa e sem valor fora do processo)
+SESSAO_OFFLINE = Sessao(
+    usuario="evals-offline",
+    csrf_token="csrf-offline",  # noqa: S106 (fixa e sem valor fora do processo)
+    token="offline",  # noqa: S106
+    conta_id="0" * 32,
+    nome="Evals",
+    papel="admin",
+)
 
 
 def cliente_offline(respostas: Mapping[str, Any], settings: Settings) -> TestClient:

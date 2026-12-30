@@ -15,6 +15,7 @@ import {
   CircleHelp,
   Copy,
   Ellipsis,
+  KeyRound,
   LogOut,
   Menu,
   PanelLeft,
@@ -25,6 +26,7 @@ import {
   SquarePen,
   Trash2,
   TriangleAlert,
+  Users,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -65,6 +67,9 @@ export const IconeOpcoes = icone(Ellipsis);
 export const IconeParar = icone(Square);
 export const IconeRenomear = icone(Pencil);
 export const IconeSair = icone(LogOut);
+/** A senha de uma conta. */
+export const IconeSenha = icone(KeyRound);
 export const IconeUsar = icone(ArrowUpRight);
+export const IconeUsuarios = icone(Users);
 export const IconeVerificada = icone(CircleCheck);
 export const IconeVoltar = icone(ArrowLeft);
