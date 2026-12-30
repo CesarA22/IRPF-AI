@@ -1054,7 +1054,11 @@ describe("aplicarLugar", () => {
       expect(noAr()).toBe(2);
       await assentar();
       await responder(lida({ arquivada: true, titulo: "Nome de outra aba" }));
-      expect(vistos).toEqual(["Nome da leitura", "Nome da leitura, arquivada", "Nome de outra aba, arquivada"]);
+      expect(vistos).toEqual([
+        "Nome da leitura",
+        "Nome da leitura, arquivada",
+        "Nome de outra aba, arquivada",
+      ]);
     });
 
     it("o nome que a primeira leitura traz saiu antes da mudança: quem diz é a lista, e depois a releitura", async () => {
@@ -1079,7 +1083,8 @@ describe("aplicarLugar", () => {
       mensagens: [],
       compartilhamento: null,
     });
-    const itens = (cliente: QueryClient) => cliente.getQueryData<Listas>(chaves.lista(false))!.pages[0]!.itens;
+    const itens = (cliente: QueryClient) =>
+      cliente.getQueryData<Listas>(chaves.lista(false))!.pages[0]!.itens;
     /** A página da conversa "x" na tela, com o que já foi lido. Nenhuma leitura sai daqui. */
     function abrir(cliente: QueryClient, lida: Conversa) {
       cliente.setQueryData(chaves.conversa("x"), lida);

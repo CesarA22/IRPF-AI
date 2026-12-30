@@ -47,6 +47,13 @@ function anotarMudancas(page: Page): string[] {
   });
   return pedidos;
 }
+/** Um pedido à API com a sessão desta página, sem a tela participar: o que outra aba faria. */
+async function pedirDeFora(page: Page, metodo: "delete" | "patch" | "post", conversa: string, data?: object) {
+  const { csrf_token } = (await (await page.request.get("/api/v1/sessao")).json()) as { csrf_token: string };
+  const headers = { "X-CSRF-Token": csrf_token };
+  const resposta = await page.request[metodo](`/api/v1/conversas/${conversa}`, { headers, data });
+  expect(resposta.ok()).toBe(true);
+}
 const ARQUIVAR = '{"arquivada":true}';
 const DESARQUIVAR = '{"arquivada":false}';
 
@@ -306,6 +313,133 @@ test.describe("arquivar a conversa", () => {
     await expect(lista(page).getByRole("link", { name: NOME })).toHaveCount(0);
     await expect(aviso(page)).toBeFocused();
   });
+});
+
+test.describe("a página que o navegador lê pela primeira vez, com a leitura no ar desde antes da mudança", () => {
+  const ID_ANTIGA = conversasDeExemplo(new Date(AGORA)).find(({ titulo }) => titulo === ANTIGA)!.id;
+
+  for (const { caso, id, nome, acao, dito, marcada } of [
+    {
+      caso: "arquivada",
+      id: ID_DEMO,
+      nome: NOME,
+      acao: "Arquivar",
+      dito: "Conversa arquivada.",
+      marcada: true,
+    },
+    {
+      caso: "desarquivada",
+      id: ID_ANTIGA,
+      nome: ANTIGA,
+      acao: "Desarquivar",
+      dito: "Conversa desarquivada.",
+      marcada: false,
+    },
+  ]) {
+    test(`${caso}: a leitura que chega depois não desfaz a mudança, e a página é relida`, async ({
+      page,
+    }) => {
+      await entrar(page);
+      if (!marcada) await abrirArquivadas(page).click();
+      const naLista = (marcada ? lista : arquivadas)(page).getByRole("link", { name: nome });
+      await expect(naLista).toBeVisible();
+
+      // O servidor não consegue ler a conversa para a página: para a API, ela está excluída nessa hora.
+      await pedirDeFora(page, "delete", id);
+      const [pedida, voltou, lida, solta] = [0, 1, 2, 3].map(() => Promise.withResolvers<void>()) as [
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+      ];
+      const leituras: string[] = [];
+      const entregues: string[] = [];
+      page.on("response", (resposta) => {
+        const daPagina = new URL(resposta.url()).pathname === `/api/v1/conversas/${id}`;
+        if (daPagina && resposta.request().method() === "GET") entregues.push("entregue");
+      });
+      await page.route(`**/api/v1/conversas/${id}`, async (rota) => {
+        if (rota.request().method() !== "GET") return rota.continue();
+        if (leituras.push("pedida") > 1) return rota.continue();
+        pedida.resolve();
+        // A conversa volta, e a API responde a esta leitura antes da mudança. Só a entrega atrasa.
+        await voltou.promise;
+        const resposta = await rota.fetch();
+        lida.resolve();
+        await solta.promise;
+        await rota.fulfill({ response: resposta });
+      });
+      await naLista.click();
+      await pedida.promise;
+      await pedirDeFora(page, "post", `${id}/restaurar`);
+      voltou.resolve();
+      await lida.promise;
+
+      const relida = page.waitForResponse(
+        (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/v1/conversas",
+      );
+      await escolher(page, nome, acao);
+      await expect(aviso(page, nome, dito)).toBeVisible();
+      await relida;
+      expect(leituras).toHaveLength(1);
+
+      solta.resolve();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(nome);
+      expect(await marca(page).count()).toBe(marcada ? 1 : 0);
+      // A leitura saiu antes da mudança: outra sai, e o que ela traz confirma.
+      await expect.poll(() => entregues.length).toBe(2);
+      await expect(marca(page)).toHaveCount(marcada ? 1 : 0);
+      expect(leituras).toHaveLength(2);
+    });
+  }
+});
+
+test.describe("o nome que outra aba deu, e que só a lista já tem", () => {
+  const NOVO = "Título confirmado em outra aba";
+  const daLista = (url: URL) => url.pathname === "/api/v1/conversas";
+
+  for (const deixada of [true, false]) {
+    const qual = deixada ? "que a pessoa visitou e deixou" : "aberta, que ainda não foi relida";
+    test(`a página ${qual} não dá o nome de antes ao aviso, ao que se ouve, nem à linha que volta`, async ({
+      page,
+    }) => {
+      await entrar(page);
+      await lista(page).getByRole("link", { name: NOME }).click();
+      const titulo = page.getByRole("heading", { level: 1 });
+      await expect(titulo).toHaveText(NOME);
+      if (deixada) {
+        await page.keyboard.press("Control+Shift+O");
+        await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
+      }
+      await pedirDeFora(page, "patch", ID_DEMO, { titulo: NOVO });
+      // Outra conversa sai, e a lista relida traz o nome novo. A página, ninguém relê.
+      await escolher(page, VIZINHA, "Arquivar");
+      await expect(lista(page).getByRole("link", { name: NOVO })).toBeVisible();
+      if (!deixada) await expect(titulo).toHaveText(NOME);
+      // Daqui em diante, nenhuma releitura da página acerta o que ficar errado.
+      await page.route(`**/api/v1/conversas/${ID_DEMO}`, (rota) =>
+        rota.request().method() === "GET" ? rota.fulfill({ status: 503 }) : rota.continue(),
+      );
+
+      const naIda = await quemDiz(page, `Conversa arquivada. Dá para desfazer no fim da lista. ${NOVO}`);
+      const comONomeDeAntes = await quemDiz(page, NOME);
+      await escolher(page, NOVO, "Arquivar");
+      await expect(aviso(page, NOVO)).toBeVisible();
+      await expect(lista(page).getByRole("link", { name: NOVO })).toHaveCount(0);
+      expect(await naIda()).toEqual(["status"]);
+      await expect(aviso(page, NOVO)).toBeVisible();
+
+      // A lista não é relida a tempo: a linha volta com o que a API confirma.
+      const releitura = await segurarRespostas(page, daLista);
+      const naVolta = await quemDiz(page, `Conversa desarquivada. ${NOVO}`);
+      await aviso(page, NOVO).getByRole("button", { name: "Desfazer" }).click();
+      await expect(lista(page).getByRole("link", { name: NOVO })).toBeVisible();
+      await expect(lista(page).getByRole("link", { name: NOME })).toHaveCount(0);
+      expect(await naVolta()).toEqual(["status"]);
+      expect(await comONomeDeAntes()).toEqual([]);
+      releitura.soltar();
+    });
+  }
 });
 
 test.describe("a janela muda de largura", () => {

@@ -735,7 +735,8 @@ describe("a tela da conversa que se arquiva", () => {
 
   describe("com outro nome, dado em outra aba, que só a lista já tem", () => {
     const NOVO = "Título confirmado em outra aba";
-    const semLeituras = (caminho: string) => servidor.use(http.get(caminho, () => new Promise<never>(() => {})));
+    const semLeituras = (caminho: string) =>
+      servidor.use(http.get(caminho, () => new Promise<never>(() => {})));
 
     /** A página foi lida com o nome de antes. Outra conversa sai, e a lista relida traz o novo. */
     async function comONomeSoNaLista({ deixada }: { deixada: boolean }) {
