@@ -168,6 +168,8 @@ class Preparado:
     mapeado: Mapeado
     plano: dict[str, Any]
     conteudo: bytes = field(repr=False)
+    # Para a conferência: o dicionário de TODA versão lida, carregada ou não.
+    dicionarios: list[Dicionario] = field(default_factory=list, repr=False)
 
 
 def preparar(manifesto: Manifesto, chave: SecretStr, ambiente: str,
@@ -178,23 +180,34 @@ def preparar(manifesto: Manifesto, chave: SecretStr, ambiente: str,
     dossies = [i.dossie for i in manifesto.dossies]
     if len(set(dossies)) != len(dossies):
         raise NaoCarregavelError("id de dossiê repetido no manifesto")
+    itens = sorted(manifesto.dossies, key=lambda i: i.dossie)  # a ordem não muda o hash
+    lidas = {i.dossie: ler(i.arquivos, i.dossie) for i in itens}
     escolhas = [
-        escolher(i.dossie, ler(i.arquivos, i.dossie), ambiente=ambiente, confirmado=i.confirmado)
-        for i in manifesto.dossies
+        escolher(i.dossie, lidas[i.dossie], ambiente=ambiente, confirmado=i.confirmado)
+        for i in itens
     ]
-    carregaveis = [(e.dossie, e.versao.conteudo) for e in escolhas if e.versao is not None]
-    # Duas passadas: a primeira dá o dicionário de cada dossiê; a segunda limpa cada texto também
-    # dos identificadores dos outros dossiês da carga (a conta de um parente na discriminação).
-    primeira = {ct: pseudonimizar_dbk(c, chave, ct).dicionario for ct, c in carregaveis}
+    # Duas passadas. A primeira dá o dicionário de CADA versão lida, inclusive a pendente de
+    # confirmação e a descartada (rodada 2 do #346): quem vira nó é uma escolha; o que precisa
+    # sair do texto é outra. Os fatos dessas versões não entram. A segunda limpa o texto de cada
+    # versão carregada também dos identificadores de todas as outras.
+    privacidade = {
+        (ct, sha): pseudonimizar_dbk(v.conteudo, chave, ct).dicionario
+        for ct, versoes in lidas.items()
+        for sha, v in sorted({v.sha256: v for v in versoes}.items())
+    }
     entradas = [
-        Entrada(ct, pseudonimizar_dbk(c, chave, ct, [d for o, d in primeira.items() if o != ct]))
-        for ct, c in carregaveis
-    ]
+        Entrada(e.dossie, pseudonimizar_dbk(
+            e.versao.conteudo, chave, e.dossie,
+            [d for k, d in privacidade.items() if k != (e.dossie, e.versao.sha256)]))
+        for e in escolhas
+        if e.versao is not None
+    ]  # fmt: skip
     if not entradas:
         raise NaoCarregavelError("nenhum dossiê carregável no manifesto")
     m = mapear(entradas, carregar_mapeamento())
     p = plano_entregue(m, ambiente)
-    return Preparado(escolhas, m, p, serializar_plano(p, m.dicionarios))
+    dicionarios = [*m.dicionarios, *privacidade.values()]
+    return Preparado(escolhas, m, p, serializar_plano(p, dicionarios), dicionarios)
 
 
 def relatorio(prep: Preparado, ambiente: str, sha_plano: str) -> str:
@@ -277,10 +290,10 @@ def executar(args: argparse.Namespace) -> dict[str, Any]:
     prep = preparar(manifesto, _chave(args.env), args.env)
     sha = hashlib.sha256(prep.conteudo).hexdigest()
     plano_arq = Path(args.saida) / f"plano-entregue-{args.env}-{prep.mapeado.versao_carga}.json"
-    gravar_conferido(prep.conteudo, plano_arq, prep.mapeado.dicionarios)
+    gravar_conferido(prep.conteudo, plano_arq, prep.dicionarios)
     texto = relatorio(prep, args.env, sha).encode("utf-8")
     rel_arq = Path(args.saida) / f"relatorio-entregue-{args.env}.md"
-    gravar_conferido(texto, rel_arq, prep.mapeado.dicionarios, conferir_texto)
+    gravar_conferido(texto, rel_arq, prep.dicionarios, conferir_texto)
     saida: dict[str, Any] = {
         "ambiente": args.env,
         "versao_carga": prep.mapeado.versao_carga,

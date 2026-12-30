@@ -17,7 +17,7 @@
    - O tipo entra no seed com `classificavel: false`. Só esta carga determinística o produz, e ele não é classe do Classificador (`taxonomia.de_seed` e a consulta da taxonomia o deixam de fora). A cobertura de cenários dos evals passa a exigir só os tipos classificáveis.
 3. **Pessoas e isolamento.**
    - Titular e dependentes são `PessoaFisica {id_pseudonimo, rotulo}`. O `id_pseudonimo` é o HMAC com a chave do destino, já calculado pelo #340. Nome nunca entra.
-   - A pessoa é a única coisa compartilhada entre dossiês: quem é titular num dossiê e dependente noutro é um nó só, com o rótulo de titular. Pessoas não levam escopo de dossiê e são gravadas com `SET +=`.
+   - A pessoa é a única coisa compartilhada entre dossiês: quem é titular num dossiê e dependente noutro é um nó só, com o rótulo de titular. Pessoas não levam escopo de dossiê e são gravadas com `SET +=`. O rótulo só entra na criação: a carga de um subconjunto não o rebaixa.
    - **Toda chave própria leva o dossiê e a versão** (`<CT>/<versão>/...`; a versão vem do hash do documento, escrita sem algarismos). Nenhum item, fonte ou pagamento de um titular se funde com o de outro, nem uma versão com outra. É a regra do Maestro na rodada 1 do #346.
    - A fonte pagadora e o beneficiário não viram nó compartilhado. O CNPJ (só letras e algarismos) e o nome da empresa vão no próprio fato, em `contraparte_cnpj` e `contraparte_nome`, o mesmo campo que o Extrator usa. O beneficiário PF vai em `contraparte_pseudonimo`. Só a pessoa que também é titular ou dependente na carga ganha a relação `CONTRAPARTE`, para as operações entre familiares (C6).
 4. **Bens e dívidas.**
@@ -35,23 +35,26 @@
    - Na ordem: a versão confirmada pelo escritório (`confirmado`, o sha256 do DBK no manifesto); depois a retificadora; depois a data do arquivo mais recente.
    - Cópias idênticas contam como uma versão, com a data da cópia mais recente, para a escolha não depender da ordem dos arquivos. Empate recusa. Versões de titulares diferentes no mesmo dossiê recusam.
    - O relatório registra o motivo ("versão única", "retificadora", "escolhido pela data do arquivo", "versão confirmada pelo escritório") e as versões descartadas, só pelo prefixo do hash e pela data.
-   - **Em production**, dossiê com mais de uma versão e sem confirmação fica fora da carga ("versão a confirmar"). A entrada oficial (#303) não apaga, e trocar a versão depois deixaria itens da versão errada.
+   - **Em production**, dossiê com mais de uma versão e sem confirmação fica fora da carga ("versão a confirmar"). Como a carga é só aditiva (item 9), a versão que entra num dossiê não troca depois.
 8. **Só `ok` e sem pendência carregam.** Declaração com `status` diferente de `ok`, ou saída do #340 com pendência de revisão, recusa antes de qualquer plano. Antes de mapear, os bytes do JSON passam de novo pela mesma conferência do #340.
 9. **Carga.**
    - Um plano só para todos os dossiês do manifesto, `carga = declaracao_entregue`, `versao_carga` pelo hash do conteúdo, `MERGE` pelas chaves do ADR 0001 e relações marcadas com o dono.
    - Os nós próprios do dossiê levam `escopo_carga = <id do dossiê>`.
-   - Guardas abortam a transação antes de qualquer `MERGE` nestes casos:
+   - **A carga é só aditiva, em todo ambiente** (decisão do Maestro na rodada 3 do #346). Não há varredura nem retirada. O dossiê fora do manifesto fica intocado. O dossiê ligado a um titular e exercício nunca troca de dono nem de versão. Remoção, só depois, como remoção declarada e autorizada. É o que a entrada oficial do #303 já impõe em production.
+   - **Trava.** O primeiro comando da transação toma a trava exclusiva do `TipoDocumento TD-DECLARACAO-ENTREGUE`, com `SET` e `REMOVE` da mesma propriedade, que não deixam nada no Grafo 1. Isso acontece antes de qualquer leitura das guardas, então duas cargas simultâneas se serializam e a segunda lê o que a primeira gravou. O nó existe antes da primeira carga e é único por restrição, então a trava vale também na primeira. Um `MERGE` de nó de trava novo, sem restrição de unicidade, não garantiria isso.
+   - Depois da trava, guardas abortam a transação antes de qualquer `MERGE` nestes casos:
      - um nó do plano já existe com outro dono;
-     - um nó próprio existe sem dono e não foi retirado por esta carga;
+     - um nó próprio existe sem dono;
      - o nó é sintético (#11);
-     - também contra o que já está no grafo, o dossiê já tem outro titular ou outro exercício, ou o titular já tem outro dossiê no exercício (ser dependente em outro dossiê continua valendo);
-     - **em production**, o dossiê já tem declaração entregue de outro hash.
-   - Em development e staging, o que saiu do plano é retirado (varredura do dono). Uma nova versão do mesmo titular entra com chaves novas e a anterior sai inteira. Na reinclusão, o nó retirado por esta carga e preservado por vínculo externo perde as marcas de retirada (ADR 0006).
-   - **Em production, o plano vai sem varredura** e passa pela entrada oficial do #303, que desfaz a transação se algo for apagado ou perder propriedade. O teste de integração aplica o plano de production por essa entrada.
+     - contra o que já está no grafo, o dossiê já tem outro titular ou outro exercício, ou o titular já tem outro dossiê no exercício (ser dependente em outro dossiê continua valendo);
+     - o dossiê já tem declaração entregue de outro hash.
+   - O plano de production passa pela entrada oficial do #303, que desfaz a transação se algo for apagado ou perder propriedade. O teste de integração aplica o plano de production por essa entrada.
 10. **Privacidade.**
     - A chave vem das variáveis do ambiente de destino (`railway run -e <env>`), fica só em memória e é recusada se `APP_ENV` não for o destino.
-    - O texto livre de cada dossiê é limpo também com os identificadores dos outros dossiês da mesma carga (duas passadas: a conta de um parente citada numa discriminação vira `<CONTA>`). Agência e conta em texto livre, com ou sem a outra palavra (agência e conta, C/P, poupança), entram na limpeza e no detector.
-    - O plano e o relatório só são gravados fora de repositório git, por troca atômica, e só se a conferência do #340 der zero nos bytes, antes e depois do disco, com o dicionário de cada dossiê.
+    - O texto livre de cada dossiê é limpo também com os identificadores de toda outra versão lida no manifesto, inclusive a pendente de confirmação e a descartada. São duas passadas: a conta de um parente citada numa discriminação vira `<CONTA>`. Quem vira nó é uma escolha; o que precisa sair do texto é outra, e os fatos dessas versões não entram. Por isso confirmar uma versão depois não muda o documento dos outros dossiês.
+    - O nome de outro dossiê vira o rótulo único `PESSOA-DE-OUTRO-DOSSIE`. O resultado não depende da ordem e o homônimo não é atribuído a ninguém. Os dossiês seguem a ordem do id, então a ordem do manifesto não muda o plano.
+    - Agência e conta em texto livre entram na limpeza e no detector, com ou sem a outra palavra (agência e conta, C/P, poupança). O par sai inteiro com barra, vírgula, ponto e vírgula, hífen ou espaço entre os dois. O valor em reais (`1.234,56`) fica. Algarismos logo depois de `<CONTA>` contam como resíduo.
+    - O plano e o relatório só são gravados fora de repositório git, por troca atômica, e só se a conferência do #340 der zero nos bytes, antes e depois do disco, com o dicionário de toda versão lida.
     - No plano, o JSON é lido e só os tokens que o código gera viram marcador: números e textos que são exatamente um hash de 64 hex. Todo outro texto passa inteiro. O relatório é conferido como texto, e nele só os hashes de 64 hex viram marcador.
     - A saída do comando traz só ids de dossiê, motivos, contagens, hashes e o caminho do plano. Erro inesperado sai só com o tipo.
     - Production nunca é carregado pelo comando: o plano, com o SHA-256, vai para o roteiro da entrega e o Farol o aplica (#301).
@@ -60,4 +63,5 @@
 
 - Os dossiês reais pseudonimizados entram no Grafo 2 sem documentos de comprovação. Enquanto `documentos_carregados = false`, o Verificador não pode apontar falta de documento item a item. Isso é tratado no motor do Verificador, num PR próprio, antes de qualquer carga em production.
 - Bens sem `TipoItem` no núcleo ficam com tipo nulo. Eles alimentam o relatório de evolução da ontologia, e um tipo novo só entra com aprovação.
-- Uma nova versão confirmada pelo escritório para um dossiê já carregado em production precisa de decisão do Maestro e do Cesar, porque a entrada oficial não retira os itens da versão anterior.
+- Uma nova versão para um dossiê já carregado, em qualquer ambiente, é recusada pela guarda. Trocar exige uma remoção declarada e autorizada, que ainda não existe e precisa de decisão do Maestro e do Cesar.
+- O manifesto mantém todas as versões de cada dossiê: tirar uma versão descartada muda a limpeza dos outros e, com ela, o hash do documento deles.

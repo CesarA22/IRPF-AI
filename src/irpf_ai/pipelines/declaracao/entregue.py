@@ -22,9 +22,12 @@ Estende o ADR 0006 só para a declaração entregue do mesmo ano-calendário do 
   próprio fato (``contraparte_cnpj`` e ``contraparte_nome``, ou ``contraparte_pseudonimo``); só a
   pessoa da família na carga ganha ``CONTRAPARTE``.
 - Uma carga só para todos os dossiês do manifesto (``carga = declaracao_entregue``). Os nós
-  próprios levam ``escopo_carga = <dossiê>``. Guardas recusam, também contra o grafo, outro titular
-  no dossiê ou outro dossiê do titular no exercício; em production, outra versão no dossiê. O plano
-  de production vai sem limpeza: a entrada oficial (#303) não apaga.
+  próprios levam ``escopo_carga = <dossiê>``. A carga é SÓ ADITIVA, em todo ambiente (rodada 3 do
+  #346): nada é retirado nem apagado; dossiê fora do manifesto fica intocado; o dossiê ligado a um
+  titular e exercício nunca troca de dono nem de versão. Guardas recusam, também contra o grafo,
+  outro titular ou exercício no dossiê, outro dossiê do titular no exercício e outra versão no
+  dossiê. Remoção, só depois, declarada e autorizada.
+- Uma trava comum serializa as cargas deste dono antes de qualquer leitura das guardas.
 """
 
 from __future__ import annotations
@@ -294,11 +297,14 @@ def _validar(entradas: Sequence[Entrada]) -> None:
 def _versao(nos: Iterable[No], rels: Iterable[Rel]) -> str:
     conteudo: list[Any] = [[n.label, n.chave, dict(n.props)] for n in nos]
     conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
-    return "entregue-" + _letras(json.dumps(conteudo, sort_keys=True, default=str), 12)
+    linhas = sorted(json.dumps(x, sort_keys=True, default=str) for x in conteudo)
+    return "entregue-" + _letras("\n".join(linhas), 12)
 
 
 def mapear(entradas: Sequence[Entrada], mapeamento: Mapeamento) -> Mapeado:
-    """Declarações pseudonimizadas → nós e relações. Recusa antes de qualquer escrita."""
+    """Declarações pseudonimizadas → nós e relações. Recusa antes de qualquer escrita. A ordem
+    das entradas não muda nada: elas seguem a ordem do id do dossiê."""
+    entradas = sorted(entradas, key=lambda e: e.dossie)
     _validar(entradas)
     familia = {
         cpf
@@ -338,12 +344,27 @@ def normativos(m: Mapeado) -> list[Ponta]:
     return sorted(pontas, key=str)
 
 
-def _guardas_entre_cargas(m: Mapeado, ambiente: str) -> list[Comando]:
+def _trava() -> Comando:
+    """Primeiro comando da transação: serializa as cargas deste dono antes das leituras de
+    identidade e versão (rodada 2 do #346: duas transações passavam juntas nas guardas).
+
+    A trava é o ``TipoDocumento`` da declaração entregue. Ele existe antes da primeira carga (a
+    guarda de existência o exige) e é único por restrição, então a trava vale também na primeira
+    carga, o que um ``MERGE`` de nó novo, sem restrição de unicidade, não garante. A escrita toma
+    a trava exclusiva até o commit e não deixa nada no Grafo 1 (``SET`` e ``REMOVE`` da mesma
+    propriedade). Sem o nó, a guarda de existência recusa logo depois."""
+    return Comando(
+        "MATCH (t:TipoDocumento {codigo: $td}) SET t.trava_carga = $dono REMOVE t.trava_carga",
+        {"td": TIPO_DOCUMENTO, "dono": DONO},
+    )
+
+
+def _guardas_entre_cargas(m: Mapeado) -> list[Comando]:
     """Um titular por dossiê e um dossiê por titular e exercício, também contra o que já está no
-    grafo (a pessoa pode ser dependente em outro dossiê). Em production, o dossiê que já tem
-    declaração entregue de outro hash recusa: a entrada oficial não retira a versão anterior."""
+    grafo (a pessoa pode ser dependente em outro dossiê). O dossiê que já tem declaração entregue
+    de outro hash recusa, em todo ambiente: a carga é só aditiva."""
     params = {"linhas": m.vinculos, "td": TIPO_DOCUMENTO}
-    comandos = [
+    return [
         Comando(
             "UNWIND $linhas AS l MATCH (d:Dossie {id: l.ct}) "
             "WHERE d.exercicio <> l.exercicio OR EXISTS { "
@@ -359,24 +380,23 @@ def _guardas_entre_cargas(m: Mapeado, ambiente: str) -> list[Comando]:
             {**params, "alvo": "titular com outro dossiê no exercício"},
             guarda=True,
         ),
-    ]
-    if ambiente == "production":
-        comandos.append(Comando(
+        Comando(
             "UNWIND $linhas AS l MATCH (doc:Documento {tipo_codigo: $td})-[:INTEGRA]->"
             "(:Dossie {id: l.ct}) WHERE doc.hash <> l.documento RETURN count(doc) AS colisoes",
             {**params, "alvo": "dossiê com outra versão da declaração entregue"},
             guarda=True,
-        ))  # fmt: skip
-    return comandos
+        ),
+    ]
 
 
-def _guardas(m: Mapeado, ambiente: str) -> list[Comando]:
-    """Aborta se falta no destino um nó do Grafo 1 citado por código; se o dossiê ou o titular
-    colide com outra carga; se um nó do plano já existe com outro dono, ou sem dono e nunca
-    retirado por esta carga (nós próprios), ou do escopo sintético (#11)."""
+def _guardas(m: Mapeado) -> list[Comando]:
+    """Depois da trava, aborta se falta no destino um nó do Grafo 1 citado por código; se o
+    dossiê ou o titular colide com o que já está no grafo; se um nó do plano já existe com outro
+    dono, ou sem dono (nós próprios), ou do escopo sintético (#11)."""
     comandos = [
+        _trava(),
         *guardas_existencia(normativos(m)),
-        *_guardas_entre_cargas(m, ambiente),
+        *_guardas_entre_cargas(m),
         *guardas_dono(m.nos, DONO),
     ]
     por_label: dict[str, list[Any]] = defaultdict(list)
@@ -384,11 +404,7 @@ def _guardas(m: Mapeado, ambiente: str) -> list[Comando]:
         por_label[n.label].append(n.chave)
     for label, valores in sorted(por_label.items()):
         chave = CHAVES[label][1]
-        alheio = (
-            "OR (n.carga IS NULL AND coalesce(n.retirado_de, '') <> $dono) "
-            if label in _PROPRIOS
-            else ""
-        )
+        alheio = "OR n.carga IS NULL " if label in _PROPRIOS else ""
         comandos.append(Comando(
             f"UNWIND $valores AS v MATCH (n:{label} {{{chave}: v}}) "
             f"WHERE coalesce(n.sintetico, false) {alheio}RETURN count(n) AS colisoes",
@@ -398,71 +414,38 @@ def _guardas(m: Mapeado, ambiente: str) -> list[Comando]:
     return comandos
 
 
-def _varredura(m: Mapeado) -> list[Comando]:
-    """Só development/staging: o que esta carga gravou antes e saiu do plano perde as relações
-    dela; sem outro vínculo, é apagado. Depois, relações desta carga não regravadas."""
-    por_label: dict[str, list[Any]] = defaultdict(list)
-    for n in m.nos:
-        por_label[n.label].append(n.chave)
-    comandos = [
-        Comando(
-            f"MATCH (n:{label} {{carga: $dono}}) WHERE NOT n.{CHAVES[label][1]} IN $chaves "
-            "SET n.carga = null, n.retirado_de = $dono, n.retirado_da_carga = $versao_carga",
-            {"dono": DONO, "chaves": por_label.get(label, [])},
-        )
-        for label in (*_PROPRIOS, *_COMPARTILHADOS)
-    ]
-    return [
-        *comandos,
-        Comando(
-            "MATCH (n:Contribuinte {retirado_da_carga: $versao_carga, retirado_de: $dono})"
-            "-[r {carga: $dono}]-() DELETE r",
-            {"dono": DONO},
-        ),
-        Comando(
-            "MATCH (n:Contribuinte {retirado_da_carga: $versao_carga, retirado_de: $dono}) "
-            "WHERE NOT EXISTS { (n)--() } DELETE n",
-            {"dono": DONO},
-        ),
-        Comando(
-            "MATCH (:Contribuinte)-[r {carga: $dono}]->() WHERE r.versao_carga <> $versao_carga "
-            "DELETE r",
-            {"dono": DONO},
-        ),
-    ]
-
-
 def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
-    """Plano numa transação. Em production, sem varredura: a entrada oficial não apaga."""
+    """Plano numa transação, só aditivo em todo ambiente: sem varredura nem retirada."""
     exatos = [n for n in m.nos if n.label not in _SOMANDO]
-    somando = [n for n in m.nos if n.label in _SOMANDO]
-    dossies = [n.chave for n in m.nos if n.label == "Dossie"]
-    por_label: dict[str, list[Any]] = defaultdict(list)
-    for n in m.nos:
-        por_label[n.label].append(n.chave)
-    # Reinclusão (ADR 0006): o nó que esta carga retirou e voltou ao plano perde as marcas de
-    # retirada. O SET += as preservaria; só casa nó retirado por ESTA carga.
-    reinclusao = [
-        Comando(
-            f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
-            "WHERE n.retirado_de = $dono SET n.retirado_de = null, n.retirado_da_carga = null",
-            {"valores": valores, "dono": DONO},
-        )
-        for label, valores in sorted(por_label.items())
+    # O rótulo da pessoa só entra na criação: a carga de um subconjunto não rebaixa o rótulo de
+    # titular que outra carga deu (só aditiva, rodada 3 do #346).
+    somando = [
+        No(n.label, n.chave, {k: v for k, v in n.props.items() if k != "rotulo"})
+        for n in m.nos
+        if n.label in _SOMANDO
     ]
+    rotulos = [
+        {"id": n.chave, "rotulo": n.props["rotulo"]} for n in m.nos if n.label == "PessoaFisica"
+    ]
+    dossies = [n.chave for n in m.nos if n.label == "Dossie"]
     comandos = [
         *comandos_merge(exatos, [], extras={"carga": DONO}),
         # Dossiê (outras etapas gravam nele) e pessoas, que podem ser de mais de um dossiê:
         # SET +=, sem apagar o que não é desta carga.
         *comandos_merge(somando, [], extras={"carga": DONO}, substituir=False),
-        *reinclusao,
         # Só na criação: depois, o status é de quem conduz o dossiê e a marca é da carga dos
-        # documentos (o Sinapse lê ausente como true).
+        # documentos (o Sinapse lê ausente como true). A marca é o BOOLEANO false, literal no
+        # Cypher: o texto 'false' não aciona o aviso do #345.
         Comando(
             "UNWIND $valores AS v MATCH (n:Dossie {id: v}) "
             "SET n.status = coalesce(n.status, $status), "
             "n.documentos_carregados = coalesce(n.documentos_carregados, false)",
             {"valores": dossies, "status": STATUS_DOSSIE},
+        ),
+        Comando(
+            "UNWIND $linhas AS l MATCH (n:PessoaFisica {id_pseudonimo: l.id}) "
+            "SET n.rotulo = coalesce(n.rotulo, l.rotulo)",
+            {"linhas": rotulos},
         ),
         *comandos_merge([], m.rels, extras={}, externos=[(n.label, n.chave) for n in m.nos],
                         dono=DONO),
@@ -472,8 +455,8 @@ def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
         ambiente=ambiente,
         versao_carga=m.versao_carga,
         controle=DONO,
-        varredura=[] if ambiente == "production" else _varredura(m),
-        antes=_guardas(m, ambiente),
+        varredura=[],
+        antes=_guardas(m),
     )
 
 

@@ -282,23 +282,32 @@ def test_residuo_no_json_pseudonimizado_recusa_antes_do_plano() -> None:
 # ------------------------------------------------------------------------------ plano
 
 
-def test_plano_de_production_nao_apaga_nada_e_o_de_development_varre() -> None:
+def test_carga_so_aditiva_em_todo_ambiente_com_a_trava_antes_das_guardas() -> None:
+    """Rodada 3 do #346: sem varredura nem retirada; a trava vem antes de qualquer leitura."""
     m = mapear([_entrada()], MAPA)
-    prod = plano_entregue(m, "production")
-    dev = plano_entregue(m, "development")
-    assert not any("DELETE" in c["cypher"] for c in prod["comandos"])
-    assert any("DELETE" in c["cypher"] for c in dev["comandos"])
-    assert prod["controle"] == dev["controle"] == DONO
-    guardas = [c for c in prod["comandos"] if c.get("guarda")]
-    assert {g["params"]["alvo"] for g in guardas} >= {
-        "Dossie de outra carga", "Dossie sintético ou de outra origem",
-        "dossiê de outro titular ou de outro exercício", "titular com outro dossiê no exercício",
-        "dossiê com outra versão da declaração entregue"}  # fmt: skip
-    alvos_dev = {c["params"].get("alvo") for c in dev["comandos"] if c.get("guarda")}
-    assert "dossiê com outra versão da declaração entregue" not in alvos_dev  # dev troca e varre
-    reinclusao = [c for c in dev["comandos"] if "retirado_de = null" in c["cypher"]]
-    assert reinclusao
-    assert all("WHERE n.retirado_de = $dono" in c["cypher"] for c in reinclusao)
+    for ambiente in ("development", "staging", "production"):
+        p = plano_entregue(m, ambiente)
+        cypher = " ".join(c["cypher"] for c in p["comandos"])
+        assert "DELETE" not in cypher
+        assert "retirado" not in cypher
+        assert p["controle"] == DONO
+        primeiro = p["comandos"][0]
+        assert not primeiro.get("guarda")
+        assert primeiro["cypher"].startswith("MATCH (t:TipoDocumento {codigo: $td}) SET t.trava")
+        assert "REMOVE t.trava_carga" in primeiro["cypher"]
+        assert primeiro["params"]["td"] == TIPO_DOCUMENTO
+        alvos = {g["params"]["alvo"] for g in p["comandos"] if g.get("guarda")}
+        assert alvos >= {
+            "Dossie de outra carga", "Dossie sintético ou de outra origem",
+            "dossiê de outro titular ou de outro exercício", "titular com outro dossiê no exercício",
+            "dossiê com outra versão da declaração entregue"}  # fmt: skip
+
+
+def test_a_ordem_das_entradas_nao_muda_o_plano() -> None:
+    a, b = _entrada("CT-101"), _entrada("CT-102", _dec(OUTRO, dependentes=[]))
+    um, outro = mapear([a, b], MAPA), mapear([b, a], MAPA)
+    assert um.versao_carga == outro.versao_carga
+    assert plano_entregue(um, "production") == plano_entregue(outro, "production")
 
 
 def test_plano_usa_as_chaves_do_contrato_e_marca_a_carga() -> None:

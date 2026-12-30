@@ -20,6 +20,7 @@ from irpf_ai.db.varredura_cpf import contar
 from irpf_ai.pipelines.declaracao.dbk import Campo, ler_dbk
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
     NOME_DEPENDENTE,
+    ROTULO_ALHEIO,
     ChaveAusenteError,
     Dicionario,
     GravacaoError,
@@ -695,16 +696,41 @@ def test_identificador_de_outro_dossie_da_carga_e_limpo_no_texto_livre() -> None
     assert conferir(serializar(junto), junto.dicionario) == Counter()
 
 
-def test_nome_de_outro_dossie_ganha_rotulo_com_o_id_dele() -> None:
-    outro = Dicionario("CT-102")
-    outro.nome("Fulana Ficticia de Teste", "TITULAR-CT-102")
-    outro.nome("Beltrano Ficticio", "DEPENDENTE-1")
+@pytest.mark.parametrize("ordem", [(0, 1), (1, 0)])
+def test_nome_de_outro_dossie_vira_rotulo_neutro_em_qualquer_ordem(ordem: tuple[int, int]) -> None:
+    """Rodada 2 do #346: a mesma pessoa, titular num dossiê e beneficiária noutro, não pode
+    ganhar o rótulo de quem chegou primeiro; o homônimo não é atribuído a ninguém."""
+    titular = Dicionario("CT-102")
+    titular.nome("Fulana Ficticia de Teste", "TITULAR-CT-102")
+    titular.nome("Beltrano Ficticio", "DEPENDENTE-1")
+    beneficiaria = Dicionario("CT-103")
+    beneficiaria.nome("Fulana Ficticia de Teste", "BENEFICIARIO-1")
     dic = Dicionario("CT-101")
     dic.nome("Beltrano Ficticio", "BENEFICIARIO-1")
-    dic.incorporar(outro)
+    for i in ordem:
+        dic.incorporar((titular, beneficiaria)[i])
     texto = limpar_texto(
         "IMOVEL EM COMUM COM FULANA FICTICIA DE TESTE E BELTRANO FICTICIO", dic, DEV
     )
-    assert "TITULAR-CT-102" in texto
-    assert "BENEFICIARIO-1" in texto  # o rótulo próprio prevalece
-    assert "FICTICI" not in texto
+    assert texto == f"IMOVEL EM COMUM COM {ROTULO_ALHEIO} E BENEFICIARIO-1"  # o próprio prevalece
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["AGENCIA E CONTA 1234 / 56789-0 X", "AG/CONTA 1234 / 56789-0 X",
+     "AGENCIA E CONTA 1234, 56789-0 X", "AGENCIA E CONTA 1234; 56789-0 X", "AG 1234 - 56789-0 X"],
+)  # fmt: skip
+def test_par_agencia_e_conta_com_delimitador_e_espacos_sai_inteiro(texto: str) -> None:
+    """Rodada 2 do #346: o par com barra, vírgula ou hífen entre espaços deixava a conta."""
+    dic = Dicionario("D99")
+    limpo = limpar_texto(texto, dic, DEV)
+    assert limpo.endswith("<CONTA> X")
+    assert "56789" not in limpo
+    assert conferir(json.dumps(limpo).encode(), dic) == Counter()
+
+
+def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
+    dic = Dicionario("D99")
+    assert conferir(b'"CONTA <CONTA> | 67890"', dic)["resto_de_conta"] == 1
+    assert conferir(b'"CONTA <CONTA>, 1.000,00"', dic) == Counter()  # valor em reais
+    assert limpar_texto("POUPANCA 1.234,56", dic, DEV) == "POUPANCA 1.234,56"

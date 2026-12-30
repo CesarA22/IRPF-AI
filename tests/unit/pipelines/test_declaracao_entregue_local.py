@@ -21,34 +21,41 @@ from irpf_ai.pipelines.declaracao import entregue_local as el
 from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError, carregar_mapeamento
 from irpf_ai.pipelines.declaracao.entregue import (
     Entrada,
+    conferir_plano,
     mapear,
     plano_entregue,
     serializar_plano,
 )
 from irpf_ai.pipelines.declaracao.entregue_local import (
     Manifesto,
+    Preparado,
     Versao,
     escolher,
     gravar_conferido,
     preparar,
 )
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
+    ROTULO_ALHEIO,
     Dicionario,
     GravacaoError,
     ResiduoError,
     pseudonimizar_dbk,
 )
-from irpf_ai.pipelines.declaracao.sintetica import completa
+from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, completa
 from irpf_ai.pipelines.sinteticos import cpf_sintetico
 
 DEV = SecretStr("chave-sintetica-dev")
 
 
-def _dbk(cpf: str = "529.982.247-25", valor: str = "1", retificadora: bool = False) -> bytes:
+def _declaracao(cpf: str, valor: str = "1") -> DeclaracaoSintetica:
     d = completa()
     d.cpf = cpf
     d.bens[1] = (*d.bens[1][:4], Decimal(valor), Decimal(valor))
-    bruto = d.dbk()
+    return d
+
+
+def _dbk(cpf: str = "529.982.247-25", valor: str = "1", retificadora: bool = False) -> bytes:
+    bruto = _declaracao(cpf, valor).dbk()
     if retificadora:
         bruto = bruto[:20] + b"1" + bruto[21:]
     return bruto
@@ -327,3 +334,100 @@ def test_plano_e_carregar_sao_exclusivos(tmp_path: Path) -> None:
         el.main(["--manifesto", "m", "--saida", str(tmp_path), "--env", "development",
                  "--plano", "--carregar"])  # fmt: skip
     assert erro.value.code == 2
+
+
+# ------------------------------------------------------------------- rodada 2 do #346
+
+
+def _com_texto(dbk_de: DeclaracaoSintetica, texto: str) -> DeclaracaoSintetica:
+    dbk_de.bens[0] = (*dbk_de.bens[0][:2], texto, *dbk_de.bens[0][3:])
+    return dbk_de
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["AGENCIA E CONTA 1234 / 56789-0, POUPANCA 1.234,56", "AG/CONTA 1234 / 56789-0, POUPANCA 1.234,56",
+     "AGENCIA E CONTA 1234, 56789-0, POUPANCA 1.234,56"],
+)  # fmt: skip
+def test_par_agencia_e_conta_sai_dos_bytes_publicados(tmp_path: Path, texto: str) -> None:
+    a = _com_conta(_com_texto(completa(), texto).dbk(), "")
+    prep = preparar(_manifesto({"dossie": "CT-101", "arquivos": ["a"]}), DEV, "development",
+                    _leitor({"a": [_v(a, 1.0)]}))  # fmt: skip
+    destino = tmp_path / "p.json"
+    gravar_conferido(prep.conteudo, destino, prep.dicionarios)
+    publicado = destino.read_bytes()
+    assert b"56789" not in publicado
+    assert b"<CONTA>, POUPANCA 1.234,56" in publicado
+
+
+def _tres(b_versoes: list[bytes]) -> tuple[Manifesto, dict[str, list[Versao]]]:
+    a = _com_texto(completa(), "REFERENCIA: 87654321, AVULSO").dbk()
+    man = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
+                     {"dossie": "CT-102", "arquivos": ["b"]})  # fmt: skip
+    return man, {"a": [_v(a, 1.0)], "b": [_v(x, float(i)) for i, x in enumerate(b_versoes)]}
+
+
+def _hash_do_documento(prep: Preparado, ct: str) -> object:
+    return next(n.chave for n in prep.mapeado.nos
+                if n.label == "Documento" and n.props["escopo_carga"] == ct)  # fmt: skip
+
+
+def test_versao_pendente_tambem_limpa_e_confirmar_depois_nao_muda_o_outro_dossie() -> None:
+    """Rodada 2 do #346: B fica de fora em production (duas versões), mas a conta dele, citada
+    no texto de A, sai do plano; confirmar B depois não muda o documento de A."""
+    b1 = _com_conta(_dbk(OUTRO), "87654321")
+    b2 = _com_conta(_com_texto(_declaracao(OUTRO), "OUTRA DISCRIMINACAO").dbk(), "87654321")
+    man, arquivos = _tres([b1, b2])
+    pendente = preparar(man, DEV, "production", _leitor(arquivos))
+    assert [e.versao is None for e in pendente.escolhas] == [False, True]
+    assert b"87654321" not in pendente.conteudo
+    assert b"REFERENCIA: <CONTA>" in pendente.conteudo
+    sha_b1 = hashlib.sha256(b1).hexdigest()
+    confirmado = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
+                            {"dossie": "CT-102", "arquivos": ["b"], "confirmado": sha_b1})  # fmt: skip
+    depois = preparar(confirmado, DEV, "production", _leitor(arquivos))
+    assert _hash_do_documento(depois, "CT-101") == _hash_do_documento(pendente, "CT-101")
+    assert b"87654321" not in depois.conteudo
+
+
+def test_conferencia_usa_o_dicionario_da_versao_pendente() -> None:
+    b1 = _com_conta(_dbk(OUTRO), "87654321")
+    b2 = _com_conta(_com_texto(_declaracao(OUTRO), "OUTRA DISCRIMINACAO").dbk(), "87654321")
+    man, arquivos = _tres([b1, b2])
+    prep = preparar(man, DEV, "production", _leitor(arquivos))
+    assert len(prep.dicionarios) == len(prep.mapeado.dicionarios) + 3  # A, B1 e B2
+    sujo = prep.conteudo.replace(b"REFERENCIA: <CONTA>", b"REFERENCIA: 87654321", 1)
+    assert sujo != prep.conteudo
+    assert conferir_plano(sujo, prep.dicionarios)["conta_do_dossie"] >= 1
+
+
+SIMONE = _pontuado(cpf_sintetico("entregue-local-simone"))
+HOMONIMA = _pontuado(cpf_sintetico("entregue-local-homonima"))
+
+
+def _ct103(cpf_beneficiaria: str) -> bytes:
+    d = _declaracao(_pontuado(cpf_sintetico("entregue-local-ct103")))
+    d.pagamentos.append(("10", "Simone Ficticia", cpf_beneficiaria, [Decimal("300"), Decimal("0")]))
+    return d.dbk()
+
+
+@pytest.mark.parametrize("beneficiaria", [SIMONE, HOMONIMA], ids=["mesmo-cpf", "homonima"])
+def test_a_ordem_dos_dossies_nao_muda_rotulo_nem_hash(beneficiaria: str) -> None:
+    """Rodada 2 do #346: o nome citado no CT-101 é titular do CT-102 e beneficiária PF no CT-103
+    (mesma pessoa, ou homônima de outro CPF). Em qualquer ordem, o mesmo plano, sem atribuir."""
+    a = _com_texto(completa(), "IMOVEL EM COMUM COM SIMONE FICTICIA").dbk()
+    b = _declaracao(SIMONE)
+    b.nome = "Simone Ficticia"
+    arquivos = {"a": [_v(a, 1.0)], "b": [_v(b.dbk(), 1.0)], "c": [_v(_ct103(beneficiaria), 1.0)]}
+    itens = [{"dossie": "CT-101", "arquivos": ["a"]}, {"dossie": "CT-102", "arquivos": ["b"]},
+             {"dossie": "CT-103", "arquivos": ["c"]}]  # fmt: skip
+    conteudos = {
+        preparar(
+            _manifesto(*(itens[i] for i in ordem)), DEV, "production", _leitor(arquivos)
+        ).conteudo
+        for ordem in itertools.permutations(range(3))
+    }
+    assert len(conteudos) == 1
+    (conteudo,) = conteudos
+    assert f"IMOVEL EM COMUM COM {ROTULO_ALHEIO}".encode() in conteudo
+    assert b"SIMONE" not in conteudo.upper()

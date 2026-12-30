@@ -131,14 +131,21 @@ _TELEFONE = re.compile(
     r"|\b(?:TEL|TELEFONE|FONE|CEL|CELULAR|WHATSAPP|WHATS|CONTATO)\b\W{0,3}"
     rf"(?:\+?\s?55\W{{0,3}})?(?:\d{{2}}\W{{0,3}})?{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
 )
-# Agência e conta em texto livre (#346): a palavra fica, o número (ou o par agência e conta) vira
-# <CONTA>. Também é o que a conferência conta como resíduo.
+# Agência e conta em texto livre (#346): a palavra fica, o número (ou o par agência e conta,
+# com barra, vírgula, ponto e vírgula, hífen ou espaço entre os dois) vira <CONTA>. Valor em
+# reais (``1.234,56``) não casa. Também é o que a conferência conta como resíduo.
+_NUMERO_CONTA = r"\d[\d.\-/]{2,}X?(?![\d.]*,\d)"
 _CONTA = re.compile(
     r"\b(?:AG|AGENCIA|C/C|CC|C/P|POUPANCA"
     r"|CONTA(?:[\s-]+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
     r"(?:\s*(?:/|\bE\b)\s*(?:CONTA|CC|C/C|C/P|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*"
-    r"(\d[\d.\-/]{2,}X?(?:\s+\d[\d.\-/]{2,}X?)?)(?!\d)(?!,\d)"
+    rf"({_NUMERO_CONTA}(?:(?:\s*[/;]\s*|\s*,\s+|\s+-\s+|\s+){_NUMERO_CONTA})?)(?!\d)(?!,\d)"
 )
+# Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
+_RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
+# Nome de outro dossiê da carga: rótulo único, sem dizer de quem é (#346, rodada 2). Não depende
+# da ordem dos dossiês nem atribui homônimo a um titular.
+ROTULO_ALHEIO = "PESSOA-DE-OUTRO-DOSSIE"
 # Detectores da varredura de privacidade da etapa 1 (#18), com os mesmos padrões.
 _VARREDURA_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _VARREDURA_TELEFONE = re.compile(r"\(\d{2}\)\s?9?\d{4}-\d{4}")
@@ -325,16 +332,15 @@ class Dicionario:
             self.contas |= {d, d + v} if v else {d}
 
     def incorporar(self, outro: Dicionario) -> None:
-        """Os identificadores de outro dossiê da mesma carga, para a limpeza deste texto. Os
-        rótulos próprios prevalecem; o rótulo alheio leva o id do outro dossiê."""
+        """Os identificadores de outro dossiê (ou de outra versão) da mesma carga, para a limpeza
+        deste texto. Os rótulos próprios prevalecem; o nome alheio vira ``ROTULO_ALHEIO``."""
         self.cpfs |= outro.cpfs
         self.numeros |= outro.numeros
         self.contas |= outro.contas
         self.datas |= outro.datas
         self.enderecos |= outro.enderecos
-        for variante, rotulo in outro.nomes.items():
-            alheio = rotulo if outro.dossie in rotulo else f"{rotulo}-{outro.dossie}"
-            self.nomes.setdefault(variante, alheio)
+        for variante in outro.nomes:
+            self.nomes.setdefault(variante, ROTULO_ALHEIO)
 
     def data(self, bruto: str) -> None:
         d = _so_digitos(bruto)
@@ -585,6 +591,7 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     c["cep"] = _faixas(sem, _VARREDURA_CEP, _CEP)
     c["telefone"] = _faixas(sem, _VARREDURA_TELEFONE, _TELEFONE)
     c["conta"] = _faixas(sem, _CONTA)
+    c["resto_de_conta"] = len(_RESTO_DE_CONTA.findall(sem))
     c["data_de_nascimento"] = sum(len(_data(d).findall(sem)) for d in dic.datas)
     c["nome"] = sum(len(_palavras(v).findall(sem)) for v in dic.nomes)
     c["endereco"] = sum(len(_padrao(e).findall(sem)) for e in dic.enderecos)
