@@ -110,13 +110,16 @@ CREATE
      ano_calendario: 2026, status: 'em_analise'}),
   (d3:Dossie:Contribuinte:TesteFerramentas {id: 'CT-003', exercicio: 2027,
      ano_calendario: 2026, status: 'em_analise'}),
+  (d5:Dossie:Contribuinte:TesteFerramentas {id: 'CT-101', exercicio: 2026,
+     ano_calendario: 2025, status: 'concluido', documentos_carregados: false}),
   (a:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'aaaa', rotulo: 'Ana'}),
   (b:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'bbbb', rotulo: 'Beto'}),
   (c:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'cccc', rotulo: 'Caio'}),
   (e:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'eeee', rotulo: 'Eva'}),
+  (g:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'gggg', rotulo: 'Gil'}),
   (pj:PessoaJuridica:Contribuinte:TesteFerramentas {cnpj: '11222333000181', nome: 'Beta Ltda.'}),
   (a)-[:TITULAR_DE]->(d1), (b)-[:DEPENDENTE_EM]->(d1), (c)-[:TITULAR_DE]->(d2),
-  (e)-[:TITULAR_DE]->(d3), (c)-[:PARENTE_DE {grau: 'irmao'}]->(a),
+  (e)-[:TITULAR_DE]->(d3), (c)-[:PARENTE_DE {grau: 'irmao'}]->(a), (g)-[:TITULAR_DE]->(d5),
   (i1:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-1', tipo_codigo: 'TI-IMOVEL',
      natureza: 'ativo', identificador: 'Apartamento fictício', pais: 'BR'}),
   (i2:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-2',
@@ -151,6 +154,11 @@ CREATE
      valor: 80000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
   (i6)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-6', data: date('2026-12-31'),
      valor: 1000.0, moeda: 'USD', base: 'custo', fonte_dado: 'declaracao'}),
+  (i7:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-7', tipo_codigo: 'TI-IMOVEL',
+     natureza: 'ativo', identificador: 'Sala fictícia', pais: 'BR'}),
+  (g)-[:POSSUI {percentual: 100.0}]->(i7),
+  (i7)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-7', data: date('2025-12-31'),
+     valor: 1000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
   (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
      ano_calendario: 2026}),
   (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
@@ -379,6 +387,29 @@ async def test_itens_sem_documento_so_com_exigencias_aprovadas(leitor: Leitor) -
     ]
     inexistente = await rodar(leitor, "itens_sem_documento", dossie="CT-999")
     assert inexistente.vazio
+
+
+async def test_dossie_sem_documentos_carregados_nao_lista_itens(leitor: Leitor) -> None:
+    # IT-7 (imóvel sem escritura) seria pendência; a marca do dossiê vale antes (#344).
+    r = await rodar(leitor, "itens_sem_documento", dossie="ct-101")
+
+    assert textos(r) == [
+        "Os documentos do dossiê CT-101 ainda não foram carregados: a completude (itens sem "
+        "documento exigido) só pode ser avaliada depois dessa carga."
+    ]
+    assert r.consultas[0].refs_por_linha == [["Dossie:CT-101"]]
+    verificacoes = await rodar(
+        leitor, "itens_sem_documento", dossie="CT-101", pedido="verificacoes"
+    )
+    assert textos(verificacoes) == [
+        "Os documentos do dossiê CT-101 ainda não foram carregados: as verificações de "
+        "completude e de consistência só podem rodar depois dessa carga."
+    ]
+    # Sem a marca (os sintéticos), as verificações do dossiê se abstêm com o motivo.
+    com_documentos = await rodar(
+        leitor, "itens_sem_documento", dossie="CT-001", pedido="verificacoes"
+    )
+    assert com_documentos.vazio
 
 
 async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:

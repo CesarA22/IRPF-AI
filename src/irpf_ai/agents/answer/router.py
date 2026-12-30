@@ -47,9 +47,17 @@ _FORA = re.compile(
     rf"|{_ABRE}(?:(?:quero|queria|preciso|gostaria de) )?calcular (?:o )?(?:meu|nosso) imposto\b"
 )
 # "CT-001", "ct 1" ou "SINT-CT-001" (sintéticos de development); a ferramenta tenta o id
-# exato e, se não existir, o "SINT-" correspondente.
+# exato e, se não existir, o "SINT-" correspondente. Os reais pseudonimizados são CT-101 em
+# diante (#344).
 _DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
-_PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|ausent\w*)\b")
+_PENDENCIA = re.compile(
+    r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|complet\w*|ausent\w*)\b"
+)
+# Verificações de UM dossiê (#344): vão à ferramenta do dossiê, que avisa quando os documentos
+# dele ainda não foram carregados; o catálogo geral de verificações não responde sobre o dossiê.
+_VERIFICA_DOSSIE = re.compile(
+    r"\b(verifi\w*|(?:in)?consisten\w*|apontament\w*|diverg\w*|confer\w*)\b"
+)
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 # O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
@@ -136,6 +144,10 @@ def rotear(pergunta: str) -> Decisao | None:
         # O ano-calendário vem depois, de `ano.py`: a pergunta pode dizer o exercício, ou nada.
         params: dict[str, object] = {"codigo": f"V{int(verificacao.group(1)):02d}"}
         return Decisao("base_da_verificacao", "base_da_verificacao", params)
+
+    if dossies and _VERIFICA_DOSSIE.search(texto):
+        params = {"dossie": dossies[0], "pedido": "verificacoes"}
+        return Decisao("verificacoes_do_dossie", "itens_sem_documento", params)
 
     if _LISTA_DOSSIES.search(texto):
         return Decisao("listar_dossies", "listar_dossies")

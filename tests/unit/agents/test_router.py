@@ -38,6 +38,20 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("quais pendências do ct 7", "itens_sem_documento", {"dossie": "CT-007"}),
         ("O que falta no SINT-CT-003?", "itens_sem_documento", {"dossie": "SINT-CT-003"}),
         ("pendências do dossiê sint ct 12", "itens_sem_documento", {"dossie": "SINT-CT-012"}),
+        # Dossiês reais pseudonimizados (#344): CT-101 em diante, um por titular.
+        ("O que falta no dossiê CT-101?", "itens_sem_documento", {"dossie": "CT-101"}),
+        ("quais as pendências do ct 110", "itens_sem_documento", {"dossie": "CT-110"}),
+        ("A completude do CT-105 está ok?", "itens_sem_documento", {"dossie": "CT-105"}),
+        # Verificações de UM dossiê (#344): a ferramenta do dossiê, e não o catálogo geral.
+        ("Quais verificações foram feitas no dossiê CT-101?", "itens_sem_documento",
+         {"dossie": "CT-101", "pedido": "verificacoes"}),
+        ("verifique o CT-102", "itens_sem_documento", {"dossie": "CT-102", "pedido": "verificacoes"}),
+        ("O CT-001 tem inconsistências?", "itens_sem_documento",
+         {"dossie": "CT-001", "pedido": "verificacoes"}),
+        ("quais apontamentos do ct 7", "itens_sem_documento",
+         {"dossie": "CT-007", "pedido": "verificacoes"}),
+        # Com o código da verificação, continua a base dela (a regra do código vem antes).
+        ("O que fundamenta a verificação V04 no CT-101?", "base_da_verificacao", {"codigo": "V04"}),
         # Pedido de lista dos dossiês (#333), achado em production.
         ("quais são os dossiês disponíveis?", "listar_dossies", {}),
         ("Quais dossiês existem?", "listar_dossies", {}),
@@ -196,7 +210,8 @@ def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
 
 def test_parametros_das_regras_validam_nas_ferramentas() -> None:
     for pergunta in ["Os 10 mais complexos em ativos e passivos", "O que fundamenta a V4?",
-                     "O que falta no dossiê CT-001?", "Quais documentos são exigidos para imóveis?"]:  # fmt: skip
+                     "O que falta no dossiê CT-001?", "Quais documentos são exigidos para imóveis?",
+                     "Quais verificações foram feitas no CT-101?"]:  # fmt: skip
         decisao = rotear(pergunta)
         assert decisao is not None
         assert decisao.ferramenta is not None
