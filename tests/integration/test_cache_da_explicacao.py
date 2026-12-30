@@ -82,7 +82,15 @@ TABELA = {
         "CASE WHEN $mudou THEN 'TD-CONTRATO-FINANCIAMENTO' ELSE 'TD-ESCRITURA' END",
         "MATCH (:TesteFerramentas {codigo: 'TI-PARTICIPACAO-SOCIETARIA'})-[x:EXIGE {grupo: 'G1'}]->()",
     ),
+    "listar_dossies": Linha(
+        "Quais são os dossiês disponíveis?",
+        "MATCH (d:Dossie:TesteFerramentas {id: 'CT-003'}) "
+        "SET d.status = CASE WHEN $mudou THEN 'concluido' ELSE 'em_analise' END",
+        None,
+    ),
 }
+# A lista dos dossiês termina num dossiê que a escrita tira da lista: a prosa vai pelo total (#333).
+PROSA_PELO_TOTAL = {TABELA["listar_dossies"].pergunta}
 
 
 def test_toda_ferramenta_esta_na_tabela() -> None:
@@ -101,8 +109,9 @@ def grafo(neo4j_exclusivo: Neo4jConn) -> Iterator[Driver]:
 
 def um_fato(call: FakeCall) -> dict[str, object]:
     """A prosa é o último fato, como o modelo o recebe: com os marcadores no lugar dos valores."""
-    *_, ultimo = [x for x in str(call.variables["fatos"]).splitlines() if x.startswith("[F")]
-    numero, texto = ultimo.removeprefix("[F").split("] ", 1)
+    fatos = [x for x in str(call.variables["fatos"]).splitlines() if x.startswith("[F")]
+    escolhido = fatos[0] if call.variables.get("pergunta") in PROSA_PELO_TOTAL else fatos[-1]
+    numero, texto = escolhido.removeprefix("[F").split("] ", 1)
     return {"afirmacoes": [{"texto": texto, "fatos": [int(numero)]}], "abstencao": None}
 
 
