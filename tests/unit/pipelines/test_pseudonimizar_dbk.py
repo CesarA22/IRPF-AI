@@ -1,8 +1,12 @@
-"""Pseudonimização local do DBK (#338). Só DBK SINTÉTICO, com nomes e CPFs inventados."""
+"""Pseudonimização local do DBK (#338). Só DBK SINTÉTICO, com nomes e CPFs inventados.
+
+Todas as reproduções do Lince nas rodadas 1 e 2 do PR #340 estão aqui como regressão.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
@@ -23,6 +27,7 @@ from irpf_ai.pipelines.declaracao.pseudonimizar import (
     conferir,
     gravar_saida,
     limpar_texto,
+    normalizar,
     pseudonimizar_dbk,
 )
 from irpf_ai.pipelines.declaracao.sintetica import completa
@@ -32,20 +37,29 @@ DEV, PROD = SecretStr("chave-sintetica-dev"), SecretStr("chave-sintetica-prod")
 TITULAR, DEPENDENTE, MEDICA = "529.982.247-25", "111.444.777-35", "123.456.789-09"
 TERCEIRO = cpf_sintetico("pseudonimizar-terceiro")
 COM_LETRAS = cpf_sintetico("dbk-lince-272")  # "AEA" + este CPF é um CNPJ alfanumérico válido
+CNPJ_LETRAS = "AEA" + COM_LETRAS
+CNPJ_LETRAS_PONTUADO = (
+    f"{CNPJ_LETRAS[:2]}.{CNPJ_LETRAS[2:5]}.{CNPJ_LETRAS[5:8]}/{CNPJ_LETRAS[8:12]}-"
+    f"{CNPJ_LETRAS[12:]}"
+)
 LOGRADOURO, CEP, CELULAR, CONTA = "DAS ACACIAS FICTICIAS", "12345678", "987654321", "55667788"
 DOC, TIPO = Campo(21, 14), Campo(145, 1)  # 26: NR_BENEF, IN_TIPO_CPF_CNPJ
+TIP_LOGRA, NM_LOGRA, NR_NUMERO = Campo(74, 15), Campo(89, 40), Campo(129, 6)  # 16
+CONTA_16, DV_16, CONTA_27, DV_27 = Campo(510, 20), Campo(426, 2), Campo(1104, 20), Campo(1040, 2)
 _R16 = (
-    (Campo(74, 15), "RUA"),
-    (Campo(89, 40), LOGRADOURO),
+    (TIP_LOGRA, "RUA"),
+    (NM_LOGRA, LOGRADOURO),
     (Campo(175, 9), CEP),
     (Campo(486, 2), "11"),
     (Campo(488, 9), CELULAR),
-    (Campo(510, 20), CONTA),
+    (CONTA_16, CONTA),
 )
 CONTROLES = (
     "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 MATRICULA 45.678 "
     "IPTU 2019-2020"
 )
+
+Ajustes = tuple[tuple[Campo, str], ...]
 
 
 def _poe(linha: str, campo: Campo, texto: str) -> str:
@@ -53,10 +67,16 @@ def _poe(linha: str, campo: Campo, texto: str) -> str:
     return linha[:i] + texto.ljust(campo.tamanho)[: campo.tamanho] + linha[i + campo.tamanho :]
 
 
-def _dbk(disc: str = "", extra: tuple[str, str] | None = None) -> bytes:
+def _dbk(
+    disc: str = "",
+    extra: tuple[str, str] | None = None,
+    r16: Ajustes = (),
+    r27: Ajustes = (),
+) -> bytes:
     """DBK sintético com endereço, CEP, celular e conta no 16, nome no 25 e uma médica PF.
 
     ``extra`` = (nome, documento bruto do NR_BENEF) de mais um pagamento, gravado como veio.
+    ``r16`` e ``r27`` sobrescrevem campos do 16 e do primeiro 27.
     """
     dec = completa()
     dec.pagamentos.append(
@@ -69,9 +89,10 @@ def _dbk(disc: str = "", extra: tuple[str, str] | None = None) -> bytes:
         dec.bens[0] = (grupo, codigo, disc, pais, ant, atual)
     linhas = dec.dbk().decode("latin-1").split("\r\n")
     ultimo_26 = max(i for i, x in enumerate(linhas) if x[:2] == "26")
+    primeiro_27 = min(i for i, x in enumerate(linhas) if x[:2] == "27")
     for i, x in enumerate(linhas):
         if x[:2] == "16":
-            for campo, valor in _R16:
+            for campo, valor in (*_R16, *r16):
                 x = _poe(x, campo, valor)
         if x[:2] == "25":
             x = _poe(x, NOME_DEPENDENTE, "PEDRO FICTICIO SOUZA")
@@ -80,6 +101,9 @@ def _dbk(disc: str = "", extra: tuple[str, str] | None = None) -> bytes:
                 x = _poe(x, DOC, extra[1])
             bruto = DOC.fatia(x).strip()
             x = _poe(x, TIPO, "1" if len(bruto) == 11 else "2")
+        if i == primeiro_27:
+            for campo, valor in r27:
+                x = _poe(x, campo, valor)
         linhas[i] = x
     return "\r\n".join(linhas).encode("latin-1")
 
@@ -99,6 +123,17 @@ def _gravado(pasta: Path, r: Pseudonimizada) -> bytes:
 
 def _original(texto: str) -> bytes:
     return json.dumps({"discriminacao": texto}, ensure_ascii=False).encode("utf-8")
+
+
+def _limpo_e_gravado(disc: str, pasta: Path, **kw: object) -> tuple[Pseudonimizada, str]:
+    r = pseudonimizar_dbk(_dbk(disc, **kw), DEV, "D99")  # type: ignore[arg-type]
+    gravado = _gravado(pasta, r)
+    assert conferir(gravado, r.dicionario) == Counter()
+    return r, gravado.decode("utf-8")
+
+
+def _digitos(texto: str) -> str:
+    return re.sub(r"\D", "", texto)
 
 
 def test_cpfs_viram_hmac_do_destino_e_nomes_viram_rotulo() -> None:
@@ -121,14 +156,21 @@ def test_texto_livre_sai_sem_nada_detectavel_e_preserva_valores(tmp_path: Path) 
         "contribuinte@exemplo.invalid, (21) 3456-7890, CEP 01234-567; consulta com "
         f"Aurora Lima; {CONTROLES}"
     )
-    r = pseudonimizar_dbk(_dbk(disc), DEV, "D99")
+    assert conferir(_original(disc), pseudonimizar_dbk(_dbk(), DEV, "D99").dicionario)
+    r, _ = _limpo_e_gravado(disc, tmp_path)
     texto = r.declaracao.bens[0].discriminacao
     for marca in ("TITULAR-D99", "DEPENDENTE-1", "BENEFICIARIO-1", "<EMAIL>", "<TELEFONE>"):
         assert marca in texto
     assert "<CEP>" in texto
     assert CONTROLES in texto  # valores, CNPJ, data de aquisição, matrícula e período ficam
-    assert conferir(_original(disc), r.dicionario)
-    assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+
+
+@pytest.mark.parametrize(
+    "escrito", ["SOUZA, PEDRO", "PEDRO SOUZA", "PEDRO FICTICIO", "FICTICIO SOUZA"]
+)
+def test_variantes_do_nome_do_dicionario_saem(escrito: str, tmp_path: Path) -> None:
+    _, gravado = _limpo_e_gravado(f"IMOVEL EM NOME DE {escrito}", tmp_path)
+    assert escrito not in gravado
 
 
 FORMATOS_DE_CPF = [
@@ -138,18 +180,18 @@ FORMATOS_DE_CPF = [
     f"{TERCEIRO[:3]}.{TERCEIRO[3:6]}.{TERCEIRO[6:9]}/{TERCEIRO[9:]}",
     f"{TERCEIRO[:3]} {TERCEIRO[3:6]} {TERCEIRO[6:9]} {TERCEIRO[9:]}",
     f"{TERCEIRO[:3]}.{TERCEIRO[3:6]}.{TERCEIRO[6:9]}\u00b7{TERCEIRO[9:]}",  # ponto médio
+    f"000{TERCEIRO}",
 ]
 
 
 @pytest.mark.parametrize("escrito", FORMATOS_DE_CPF, ids=range(len(FORMATOS_DE_CPF)))
-def test_cpf_de_terceiro_vira_o_hmac_exato_em_qualquer_formato(
-    escrito: str, tmp_path: Path
-) -> None:
-    disc = f"VALOR EMPRESTADO; CPF {escrito}; QUITADO"
-    r = pseudonimizar_dbk(_dbk(disc), DEV, "D99")
-    assert f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>" in r.declaracao.bens[0].discriminacao
-    assert conferir(_original(disc), r.dicionario)  # o detector acha no original
-    assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+def test_cpf_de_terceiro_some_em_qualquer_formato(escrito: str, tmp_path: Path) -> None:
+    disc = f"VALOR EMPRESTADO; DOCUMENTO {escrito}; QUITADO"
+    assert conferir(_original(disc), Dicionario("D99"))  # o detector acha no original
+    r, gravado = _limpo_e_gravado(disc, tmp_path)
+    texto = r.declaracao.bens[0].discriminacao
+    assert f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>" in texto or "<DOCUMENTO>" in texto
+    assert TERCEIRO not in _digitos(gravado)
 
 
 CONTATOS = [  # os de fora do dicionário provam os padrões; os de dentro, o dicionário
@@ -158,6 +200,8 @@ CONTATOS = [  # os de fora do dicionário provam os padrões; os de dentro, o di
     "(21) 934567890",
     "+55 21 93456-7890",
     "TELEFONE 2134567890",
+    "CELULAR (21) 9 3456 7890",
+    "+55 (21) 9 3456 7890",
     "(11) 98765-4321",
     f"CEL {CELULAR}",
     "CEP 98.765-432",
@@ -171,23 +215,72 @@ CONTATOS = [  # os de fora do dicionário provam os padrões; os de dentro, o di
     "NASCIDO EM 01/01/1970",
     "NASC 01.01.70",
     "01011970",
+    "NASCIDO EM 1970-01-01",
+    "NASCIDO EM 19700101",
+    "NASCIDO EM 1 DE JANEIRO DE 1970",
+    "NASCIDO EM 01/JAN/1970",
 ]
 
 
 @pytest.mark.parametrize("escrito", CONTATOS, ids=range(len(CONTATOS)))
 def test_contatos_e_campos_do_proprio_dbk_nao_passam(escrito: str, tmp_path: Path) -> None:
-    disc = f"BEM FICTICIO; {escrito}; FIM"
-    r = pseudonimizar_dbk(_dbk(disc), DEV, "D99")
-    assert conferir(_original(disc), r.dicionario)  # o detector acha no original
-    assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+    disc = f"BEM FICTICIO; {escrito}; {CONTROLES}"
+    assert conferir(_original(disc), pseudonimizar_dbk(_dbk(), DEV, "D99").dicionario)
+    r, gravado = _limpo_e_gravado(disc, tmp_path)
+    assert normalizar(escrito) not in gravado  # some do JSON, não só do contador
+    assert CONTROLES in r.declaracao.bens[0].discriminacao
+
+
+def test_telefone_com_o_nove_separado_some_dos_digitos(tmp_path: Path) -> None:
+    disc = "CELULAR (21) 9 3456 7890; +55 (21) 9 3456 7891"
+    r, _ = _limpo_e_gravado(disc, tmp_path)
+    digitos = _digitos(r.declaracao.bens[0].discriminacao)
+    assert "34567890" not in digitos
+    assert "34567891" not in digitos
+
+
+@pytest.mark.parametrize(
+    ("r16", "r27"),
+    [(((CONTA_16, "556677"), (DV_16, "9")), ()), ((), ((CONTA_27, "556677"), (DV_27, "9")))],
+    ids=["conta-do-16", "conta-do-27"],
+)
+def test_conta_curta_do_proprio_dbk_some(r16: Ajustes, r27: Ajustes, tmp_path: Path) -> None:
+    disc = f"BANCO FICTICIO AG/CONTA 1234/556677-9; SALDO 556677; {CONTROLES}"
+    r, gravado = _limpo_e_gravado(disc, tmp_path, r16=r16, r27=r27)
+    assert "556677" not in gravado
+    assert CONTROLES in r.declaracao.bens[0].discriminacao
+
+
+def test_logradouro_curto_e_numero_do_proprio_dbk_somem(tmp_path: Path) -> None:
+    r16 = ((TIP_LOGRA, "RUA"), (NM_LOGRA, "IPE"), (NR_NUMERO, "123"))
+    disc = f"RESIDENCIA NA RUA IPE, 123; OUTRA NA R. IPE 123; {CONTROLES}"
+    r, gravado = _limpo_e_gravado(disc, tmp_path, r16=r16)
+    assert "IPE" not in gravado
+    assert CONTROLES in r.declaracao.bens[0].discriminacao
 
 
 def test_nome_de_terceiro_colado_ao_cpf_sai(tmp_path: Path) -> None:
     disc = f"EMPRESTIMO DE JOAO FICTICIO PEREIRA, CPF {TERCEIRO}"
-    r = pseudonimizar_dbk(_dbk(disc), DEV, "D99")
+    r, _ = _limpo_e_gravado(disc, tmp_path)
     token = f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>"
     assert r.declaracao.bens[0].discriminacao == f"EMPRESTIMO DE <PESSOA>, CPF {token}"
-    assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+
+
+@pytest.mark.parametrize(
+    "disc",
+    [
+        f"EMPRESTIMO DE JOAO FICTICIO PEREIRA FILHO, CPF {TERCEIRO}",
+        f"CPF {TERCEIRO} - JOAO FICTICIO PEREIRA",
+        f"CPF {TERCEIRO}, NOME: JOAO FICTICIO PEREIRA JUNIOR; QUITADO",
+        f"MUTUO COM JOAO FICTICIO PEREIRA (CPF {TERCEIRO})",
+    ],
+    ids=["sufixo", "depois", "depois-com-rotulo", "parenteses"],
+)
+def test_nome_antes_ou_depois_do_cpf_some_dos_bytes(disc: str, tmp_path: Path) -> None:
+    r, gravado = _limpo_e_gravado(disc, tmp_path)
+    for parte in ("JOAO", "PEREIRA"):
+        assert parte not in gravado
+    assert f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>" in r.declaracao.bens[0].discriminacao
 
 
 DV_ERRADO = TERCEIRO[:-1] + str((int(TERCEIRO[-1]) + 1) % 10)
@@ -205,19 +298,39 @@ def test_documento_invalido_ou_ambiguo_nao_deixa_o_nome_passar(
     dbk = _com_tipo(_dbk(disc, extra=("Zelia Ficticia Nunes", bruto)), tipo)
     r = pseudonimizar_dbk(dbk, DEV, "D99")
     p = r.declaracao.pagamentos[-1]
-    assert p.beneficiario == "BENEFICIARIO-2"
-    assert p.documento in {"", pseudonimizar_cpf(TERCEIRO, DEV)}
-    assert "ZELIA" not in r.declaracao.bens[0].discriminacao
-    assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+    assert r.declaracao.status == "revisao"
+    assert (p.beneficiario, p.documento) == ("BENEFICIARIO-2", "")
+    gravado = _gravado(tmp_path, r)
+    assert conferir(gravado, r.dicionario) == Counter()
+    assert b"ZELIA" not in gravado
+    assert _digitos(bruto)[-11:-2] not in _digitos(gravado.decode("utf-8"))
 
 
-def test_cnpj_alfanumerico_fica_como_pj(tmp_path: Path) -> None:
-    r = pseudonimizar_dbk(_dbk(extra=("Clinica Alfa Ficticia", "AEA" + COM_LETRAS)), DEV, "D99")
+def test_cnpj_alfanumerico_no_pagamento_fica_como_pj(tmp_path: Path) -> None:
+    r = pseudonimizar_dbk(_dbk(extra=("Clinica Alfa Ficticia", CNPJ_LETRAS)), DEV, "D99")
     p = r.declaracao.pagamentos[-1]
-    c = "AEA" + COM_LETRAS
-    assert p.documento == f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
-    assert p.beneficiario == "CLINICA ALFA FICTICIA"
+    assert (p.documento, p.beneficiario) == (CNPJ_LETRAS_PONTUADO, "CLINICA ALFA FICTICIA")
     assert conferir(_gravado(tmp_path, r), r.dicionario) == Counter()
+
+
+def test_cnpj_alfanumerico_no_texto_fica_e_o_mesmo_cpf_separado_vira_hmac(
+    tmp_path: Path,
+) -> None:
+    disc = f"CNPJ {CNPJ_LETRAS}; CNPJ {CNPJ_LETRAS_PONTUADO}; SOCIO CPF {COM_LETRAS}"
+    r, _ = _limpo_e_gravado(disc, tmp_path, extra=("Clinica Alfa Ficticia", CNPJ_LETRAS))
+    texto = r.declaracao.bens[0].discriminacao
+    assert r.declaracao.status == "ok", r.declaracao.divergencias
+    assert f"CNPJ {CNPJ_LETRAS}; CNPJ {CNPJ_LETRAS_PONTUADO};" in texto
+    assert f"<cpf:{pseudonimizar_cpf(COM_LETRAS, DEV)}>" in texto
+    assert "<PESSOA>" not in texto.split(";")[0]
+
+
+def test_cnpj_chamado_de_cpf_e_ambiguo_e_vai_para_revisao(tmp_path: Path) -> None:
+    r, gravado = _limpo_e_gravado(f"CPF {CNPJ_LETRAS}; {CONTROLES}", tmp_path)
+    assert r.declaracao.bens[0].discriminacao.startswith("CPF <DOCUMENTO>;")
+    assert r.declaracao.status == "revisao"
+    assert "texto livre: documento ambíguo (CPF ou CNPJ) suprimido" in r.declaracao.divergencias
+    assert COM_LETRAS not in _digitos(gravado)
 
 
 @pytest.mark.parametrize(
