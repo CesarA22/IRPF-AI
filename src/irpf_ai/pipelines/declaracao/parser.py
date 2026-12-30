@@ -153,6 +153,8 @@ class DeclaracaoExtraida:
     divergencias: list[str] = field(default_factory=list)
     linhas_nao_lidas: dict[str, int] = field(default_factory=dict)
     paginas_sem_texto: list[int] = field(default_factory=list)
+    # Arquivo do programa (.DBK): registros conhecidos que este leitor ainda não mapeia.
+    registros_ignorados: dict[str, int] = field(default_factory=dict)
 
 
 def linhas_do_pdf(pdf: bytes) -> tuple[list[Linha], list[int]]:
