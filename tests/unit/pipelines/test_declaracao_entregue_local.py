@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
+from irpf_ai.core.security import cnpj_valido, cpf_valido
 from irpf_ai.pipelines.declaracao import entregue_local as el
 from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError, carregar_mapeamento
 from irpf_ai.pipelines.declaracao.entregue import (
@@ -449,3 +450,45 @@ def test_a_ordem_dos_dossies_nao_muda_rotulo_nem_hash(beneficiaria: str) -> None
     (conteudo,) = conteudos
     assert f"IMOVEL EM COMUM COM {ROTULO_ALHEIO}".encode() in conteudo
     assert b"SIMONE" not in conteudo.upper()
+
+
+# ------------------------------------------- #354: CNPJ de origem que também passa como CPF
+
+
+def _cnpj_que_passa_como_cpf() -> str:
+    """CNPJ sintético cujos 11 últimos algarismos também são um CPF válido (começa com 00000)."""
+    for i in range(2718281, 2718281 + 1000):
+        base = f"00000{i:07d}"
+        dv = next(f"{x:02d}" for x in range(100) if cnpj_valido(f"{base}{x:02d}"))
+        if cpf_valido(base[3:] + dv):
+            return base + dv
+    raise AssertionError("sem CNPJ sintético")
+
+
+def test_execucao_grava_o_plano_com_cnpj_de_origem_que_passa_como_cpf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fonte pagadora (registro 21, só PJ) com o CNPJ ambíguo: o comando grava o plano, e a
+    conferência dos bytes gravados só passa com a proveniência da mesma execução."""
+    cnpj = _cnpj_que_passa_como_cpf()
+    d = _declaracao("529.982.247-25")
+    _, _, valores = d.rendimentos_pj[0]
+    pontuado = f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
+    d.rendimentos_pj.append(("Fonte Sintetica Zero", pontuado, valores))
+    dbk = tmp_path / "entrada" / "x.dbk"
+    dbk.parent.mkdir()
+    dbk.write_bytes(d.dbk())
+    man = tmp_path / "m.json"
+    man.write_text(json.dumps({"dossies": [{"dossie": "CT-101", "arquivos": [str(dbk)]}]}))
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    monkeypatch.setattr(el, "_chave", lambda env: DEV)
+    r = el.executar(argparse.Namespace(manifesto=str(man), saida=str(saida), env="production",
+                                       carregar=False))  # fmt: skip
+    plano = Path(r["plano"]).read_bytes()
+    assert hashlib.sha256(plano).hexdigest() == r["plano_sha256"]
+    assert f'"contraparte_cnpj": "{cnpj}"'.encode() in plano
+    manifesto = el.Manifesto.model_validate_json(man.read_bytes())
+    dicionarios = preparar(manifesto, DEV, "production").dicionarios
+    assert conferir_plano(plano, dicionarios, frozenset({cnpj})) == Counter()
+    assert conferir_plano(plano, dicionarios)["cpf_com_zeros"] >= 1

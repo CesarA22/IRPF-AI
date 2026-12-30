@@ -16,6 +16,7 @@ import pytest
 from pydantic import SecretStr
 
 from irpf_ai.agents.classificador.taxonomia import de_seed
+from irpf_ai.core.security import cnpj_valido, cpf_valido, pseudonimizar_cpf
 from irpf_ai.pipelines.carga import CHAVES
 from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError, carregar_mapeamento
 from irpf_ai.pipelines.declaracao.entregue import (
@@ -24,6 +25,7 @@ from irpf_ai.pipelines.declaracao.entregue import (
     RENDIMENTO_PJ,
     TIPO_DOCUMENTO,
     Entrada,
+    _cnpj,
     _letras,
     conferir_plano,
     conferir_texto,
@@ -35,6 +37,7 @@ from irpf_ai.pipelines.declaracao.entregue import (
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
     Dicionario,
     ResiduoError,
+    conferir,
     gravar_saida,
     pseudonimizar_dbk,
     serializar,
@@ -381,3 +384,97 @@ def test_serializar_e_exatamente_o_que_gravar_saida_grava(tmp_path: Path) -> Non
     destino = tmp_path / "saida.json"
     gravar_saida(r, destino)
     assert destino.read_bytes() == serializar(r)
+
+
+# ------------------------------------------- #354: CNPJ de origem que também passa como CPF
+
+
+def _cnpj_que_passa_como_cpf() -> str:
+    """CNPJ sintético cujos 11 últimos algarismos também são um CPF válido. Os pesos dos DVs de
+    CNPJ e de CPF só diferem nos dois primeiros algarismos do CPF, então eles precisam ser zero:
+    o valor começa com cinco zeros."""
+    for i in range(3141592, 3141592 + 1000):
+        base = f"00000{i:07d}"
+        dv = next(f"{x:02d}" for x in range(100) if cnpj_valido(f"{base}{x:02d}"))
+        if cpf_valido(base[3:] + dv):
+            return base + dv
+    raise AssertionError("sem CNPJ sintético")
+
+
+AMBIGUO = _cnpj_que_passa_como_cpf()
+AMBIGUO_PONTUADO = f"{AMBIGUO[:2]}.{AMBIGUO[2:5]}.{AMBIGUO[5:8]}/{AMBIGUO[8:12]}-{AMBIGUO[12:]}"
+CPF_DO_AMBIGUO = AMBIGUO[3:]
+
+
+def test_o_cnpj_sintetico_e_o_caso_ambiguo() -> None:
+    assert cnpj_valido(AMBIGUO)
+    assert cpf_valido(CPF_DO_AMBIGUO)
+    assert conferir(json.dumps({"x": AMBIGUO}).encode(), Dicionario("x"))["cpf_com_zeros"] == 1
+
+
+def _com_fonte_e_clinica_ambiguas() -> DeclaracaoSintetica:
+    dec = _dec()
+    _, _, valores = dec.rendimentos_pj[0]
+    dec.rendimentos_pj.append(("Fonte Sintetica Zero", AMBIGUO_PONTUADO, valores))
+    dec.pagamentos.append(("10", "Clinica Sintetica Zero", AMBIGUO_PONTUADO,
+                           [Decimal("300"), Decimal("0")]))  # fmt: skip
+    return dec
+
+
+def test_cnpj_de_origem_pj_que_passa_como_cpf_entra_e_o_plano_publica() -> None:
+    """Registro 21 (só PJ) e registro 26 com indicador 2: o tipo vem da origem."""
+    m = mapear([_entrada(dec=_com_fonte_e_clinica_ambiguas())], MAPA)
+    assert AMBIGUO in m.cnpjs
+    fatos = [f for f in _nos(m, "FatoFiscal") if f.get("contraparte_cnpj") == AMBIGUO]
+    assert {f["natureza"] for f in fatos} == {RENDIMENTO_PJ, PAGAMENTO}
+    plano = plano_entregue(m, "production")
+    conteudo = serializar_plano(plano, m.dicionarios, m.cnpjs)
+    assert AMBIGUO.encode() in conteudo  # o formato do Extrator não muda
+    assert conferir_plano(conteudo, m.dicionarios, m.cnpjs) == Counter()
+    # Sem a proveniência, o mesmo plano é recusado: a exceção não vem do DV.
+    assert conferir_plano(conteudo, m.dicionarios)["cpf_com_zeros"] >= 1
+    with pytest.raises(ResiduoError):
+        serializar_plano(plano, m.dicionarios)
+
+
+@pytest.mark.parametrize(
+    "props",
+    [{"contraparte_cnpj": AMBIGUO, "contraparte_nome": AMBIGUO},
+     {"contraparte_nome": f"PAGO A {AMBIGUO}"}, {"cnpj": AMBIGUO}, {"discriminacao": AMBIGUO}],
+)  # fmt: skip
+def test_o_mesmo_valor_em_outro_campo_ou_texto_continua_recusado(props: dict[str, str]) -> None:
+    conteudo = json.dumps({"comandos": [{"params": {"linhas": [{"props": props}]}}]}).encode()
+    assert sum(conferir_plano(conteudo, [Dicionario("CT-101")], frozenset({AMBIGUO})).values()) >= 1
+
+
+def test_cpf_com_zeros_recusado_mesmo_quando_o_dv_de_cnpj_coincide() -> None:
+    """Sem o tipo da origem, o valor é CPF com zeros, mesmo no campo do CNPJ."""
+    conteudo = json.dumps({"props": {"contraparte_cnpj": AMBIGUO}}).encode()
+    assert conferir_plano(conteudo, [Dicionario("CT-101")])["cpf_com_zeros"] >= 1
+    outro = frozenset({"11222333000181"})  # outro CNPJ de origem não libera este valor
+    assert conferir_plano(conteudo, [Dicionario("CT-101")], outro)["cpf_com_zeros"] >= 1
+    # No mapeador: só o CNPJ pontuado que o #340 entregou entra em contraparte_cnpj.
+    cpf_pontuado = (
+        f"{CPF_DO_AMBIGUO[:3]}.{CPF_DO_AMBIGUO[3:6]}.{CPF_DO_AMBIGUO[6:9]}-{CPF_DO_AMBIGUO[9:]}"
+    )
+    for sem_origem in (AMBIGUO, cpf_pontuado, AMBIGUO_PONTUADO[:-1] + "0"):
+        with pytest.raises(NaoCarregavelError, match="tipo confirmado"):
+            _cnpj(sem_origem)
+    assert _cnpj(AMBIGUO_PONTUADO) == AMBIGUO
+
+
+def test_pagamento_a_pf_sai_em_hmac_e_nunca_em_contraparte_cnpj() -> None:
+    """Registro 26 com indicador 1: o CPF cujo número com zeros passa no DV de CNPJ vira HMAC."""
+    dec = _dec()
+    pontuado = (
+        f"{CPF_DO_AMBIGUO[:3]}.{CPF_DO_AMBIGUO[3:6]}.{CPF_DO_AMBIGUO[6:9]}-{CPF_DO_AMBIGUO[9:]}"
+    )
+    dec.pagamentos.append(("10", "Pessoa Sintetica Zero", pontuado, [Decimal("300"), Decimal("0")]))
+    m = mapear([_entrada(dec=dec)], MAPA)
+    hmac = pseudonimizar_cpf(CPF_DO_AMBIGUO, DEV)
+    (fato,) = [f for f in _nos(m, "FatoFiscal") if f.get("contraparte_pseudonimo") == hmac]
+    assert "contraparte_cnpj" not in fato
+    assert not m.cnpjs & {AMBIGUO, CPF_DO_AMBIGUO}
+    conteudo = serializar_plano(plano_entregue(m, "production"), m.dicionarios, m.cnpjs)
+    assert CPF_DO_AMBIGUO.encode() not in conteudo
+    assert conferir_plano(conteudo, m.dicionarios, m.cnpjs) == Counter()

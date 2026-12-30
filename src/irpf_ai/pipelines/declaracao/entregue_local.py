@@ -34,6 +34,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -207,7 +208,7 @@ def preparar(manifesto: Manifesto, chave: SecretStr, ambiente: str,
     m = mapear(entradas, carregar_mapeamento())
     p = plano_entregue(m, ambiente)
     dicionarios = [*m.dicionarios, *privacidade.values()]
-    return Preparado(escolhas, m, p, serializar_plano(p, dicionarios), dicionarios)
+    return Preparado(escolhas, m, p, serializar_plano(p, dicionarios, m.cnpjs), dicionarios)
 
 
 def relatorio(prep: Preparado, ambiente: str, sha_plano: str) -> str:
@@ -290,7 +291,8 @@ def executar(args: argparse.Namespace) -> dict[str, Any]:
     prep = preparar(manifesto, _chave(args.env), args.env)
     sha = hashlib.sha256(prep.conteudo).hexdigest()
     plano_arq = Path(args.saida) / f"plano-entregue-{args.env}-{prep.mapeado.versao_carga}.json"
-    gravar_conferido(prep.conteudo, plano_arq, prep.dicionarios)
+    gravar_conferido(prep.conteudo, plano_arq, prep.dicionarios,
+                     partial(conferir_plano, cnpjs=prep.mapeado.cnpjs))  # fmt: skip
     texto = relatorio(prep, args.env, sha).encode("utf-8")
     rel_arq = Path(args.saida) / f"relatorio-entregue-{args.env}.md"
     gravar_conferido(texto, rel_arq, prep.dicionarios, conferir_texto)
