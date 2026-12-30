@@ -14,11 +14,12 @@ Divergências citam código de registro e campo, nunca CPF, nome ou valor.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 
-from irpf_ai.core.security import cpf_valido
+from irpf_ai.core.security import cnpj_valido, cpf_valido
 from irpf_ai.pipelines.declaracao.parser import (
     Bem,
     DeclaracaoExtraida,
@@ -118,10 +119,13 @@ def campo_t9(codigo: str) -> Campo:
 
 
 LIDOS = frozenset({"IR", "16", "20", "21", "25", "26", "27", "28", "T9"})
+EXERCICIO_SUPORTADO = 2026  # o leiaute muda de um ano para outro (ver ADR 0016)
+_DIGITOS = re.compile(r"[0-9]+")  # ASCII: str.isdigit aceita "²" e int() falharia
+_CNPJ_CRU = re.compile(r"[0-9A-Z]{12}[0-9]{2}")  # numérico ou alfanumérico
 
 
-def _data(ddmmaaaa: str) -> str:
-    return f"{ddmmaaaa[:2]}/{ddmmaaaa[2:4]}/{ddmmaaaa[4:]}"
+def _digitos(texto: str, tamanho: int) -> bool:
+    return len(texto) == tamanho and bool(_DIGITOS.fullmatch(texto))
 
 
 def _cpf(d: str) -> str:
@@ -132,140 +136,223 @@ def _cnpj(d: str) -> str:
     return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
 
 
-def _documento(bruto: str) -> str:
-    d = bruto.strip()
-    return _cpf(d) if len(d) == 11 else _cnpj(d) if len(d) == 14 else ""
+def _e_cpf(v: str) -> bool:
+    return _digitos(v, 11) and cpf_valido(v)
+
+
+def _e_cnpj(v: str) -> bool:
+    return bool(_CNPJ_CRU.fullmatch(v)) and cnpj_valido(v)
 
 
 class _Leitor:
+    """Lê campos de uma linha. Erro de formato vira divergência com linha e campo, nunca valor."""
+
     def __init__(self, d: DeclaracaoExtraida) -> None:
         self.d = d
+
+    def erro(self, n: int, reg: str, msg: str) -> None:
+        self.d.divergencias.append(f"linha {n}: registro {reg}: {msg}")
 
     def texto(self, reg: str, nome: str, linha: str) -> str:
         return CAMPOS[reg][nome].fatia(linha).strip()
 
-    def valor(self, reg: str, nome: str, linha: str) -> Decimal:
-        bruto = CAMPOS[reg][nome].fatia(linha).strip() or "0"
-        if not bruto.isdigit():
-            self.d.divergencias.append(f"registro {reg}: campo {nome} não numérico")
+    def codigo(self, n: int, reg: str, nome: str, linha: str) -> str:
+        v = self.texto(reg, nome, linha)
+        if not _digitos(v, 2):
+            self.erro(n, reg, f"campo {nome} fora do formato")
+        return v
+
+    def valor(self, n: int, reg: str, nome: str, linha: str) -> Decimal:
+        c = CAMPOS[reg][nome]
+        bruto = c.fatia(linha)
+        if not bruto.strip():
+            self.erro(n, reg, f"campo {nome} vazio")
             return Decimal("0")
-        return Decimal(int(bruto)).scaleb(-(CAMPOS[reg][nome].decimais or 0))
+        if not _digitos(bruto, c.tamanho):
+            self.erro(n, reg, f"campo {nome} não numérico")
+            return Decimal("0")
+        return Decimal(int(bruto)).scaleb(-(c.decimais or 0))
+
+    def data(self, n: int, reg: str, nome: str, linha: str) -> str:
+        v = self.texto(reg, nome, linha)
+        if v and not _digitos(v, 8):
+            self.erro(n, reg, f"campo {nome} fora do formato")
+            return ""
+        return f"{v[:2]}/{v[2:4]}/{v[4:]}" if v else ""
+
+    def cpf(self, n: int, reg: str, nome: str, linha: str) -> str:
+        v = self.texto(reg, nome, linha)
+        if _e_cpf(v):
+            return _cpf(v)
+        self.erro(n, reg, f"campo {nome}: CPF ausente ou inválido")
+        return ""
+
+    def cnpj(self, n: int, reg: str, nome: str, linha: str) -> str:
+        v = self.texto(reg, nome, linha).upper()
+        if _e_cnpj(v):
+            return _cnpj(v)
+        self.erro(n, reg, f"campo {nome}: CNPJ ausente ou inválido")
+        return ""
+
+    def documento(self, n: int, linha: str) -> str:
+        """NR_BENEF (26), CPF ou CNPJ. Até calibrar o preenchimento, só o inequívoco passa.
+
+        CPF com 11 dígitos e espaços, ou CNPJ válido com 14. Com 14 dígitos que começam por
+        "000" e terminam num CPF válido, não se sabe se é CNPJ ou CPF com zeros: vai para revisão.
+        O indicador IN_TIPO_CPF_CNPJ ainda não é usado porque não se sabe o que cada valor significa.
+        """
+        v = self.texto("26", "documento", linha).upper()
+        if _e_cpf(v):
+            return _cpf(v)
+        if _e_cnpj(v) and not (v.startswith("000") and _e_cpf(v[3:])):
+            return _cnpj(v)
+        self.erro(n, "26", "documento do beneficiário ambíguo ou inválido")
+        return ""
+
+
+def _fisicas(conteudo: bytes) -> list[tuple[int, str]]:
+    """(número da linha física, linha) sem as vazias; CRLF ou LF."""
+    linhas = conteudo.decode("latin-1").split("\n")
+    return [(n, x.removesuffix("\r")) for n, x in enumerate(linhas, start=1) if x.strip("\r")]
 
 
 def ler_dbk(conteudo: bytes) -> DeclaracaoExtraida:
     d = DeclaracaoExtraida()
-    linhas = [x for x in conteudo.decode("latin-1").splitlines() if x]
-    if not linhas or linhas[0][:2] != "IR" or linhas[0][:8].strip() != "IRPF":
+    linhas = _fisicas(conteudo)
+    if not linhas or linhas[0][1][:2] != "IR" or linhas[0][1][:8].strip() != "IRPF":
         d.divergencias.append("header IRPF ausente")
         d.status = "revisao"
         return d
     lr = _Leitor(d)
-    cab = linhas[0]
-    if lr.texto("IR", "exercicio", cab).isdigit() and lr.texto("IR", "ano_base", cab).isdigit():
-        d.exercicio = int(lr.texto("IR", "exercicio", cab))
-        d.ano_calendario = int(lr.texto("IR", "ano_base", cab))
-    cpf = lr.texto("IR", "cpf", cab)
-    d.cpf = _cpf(cpf) if len(cpf) == 11 else None
+    n_cab, cab = linhas[0]
+    if len(cab) != LARGURAS["IR"]:
+        lr.erro(n_cab, "IR", "largura fora do leiaute")
+        d.status = "revisao"
+        return d
+    _cabecalho(lr, n_cab, cab)
+    cpf = CAMPOS["IR"]["cpf"].fatia(cab)
 
-    contagem: Counter[str] = Counter()
-    largura_errada: Counter[str] = Counter()
-    cpf_diferente: Counter[str] = Counter()
+    contagem: Counter[str] = Counter({"IR": 1})
     totais: dict[str, Decimal] = {}
     trailer: str | None = None
-    for n, linha in enumerate(linhas, start=1):
+    for i, (n, linha) in enumerate(linhas[1:], start=1):
         reg = linha[:2]
         if reg not in LARGURAS:
             d.divergencias.append(f"linha {n}: registro desconhecido")
             continue
         contagem[reg] += 1
         if len(linha) != LARGURAS[reg]:
-            largura_errada[reg] += 1
+            lr.erro(n, reg, "largura fora do leiaute")
             continue
-        if reg != "IR" and CPF_DO_REGISTRO.fatia(linha) != cpf:
-            cpf_diferente[reg] += 1
-        if reg not in LIDOS:
+        if reg == "IR":
+            lr.erro(n, reg, "header repetido")
+            continue
+        if CPF_DO_REGISTRO.fatia(linha) != cpf:
+            lr.erro(n, reg, "CPF diferente do header")
+        if reg in ("16", "20", "T9") and contagem[reg] > 1:
+            lr.erro(n, reg, "registro repetido")  # nunca sobrescreve o primeiro
+            continue
+        if reg == "T9":
+            if i != len(linhas) - 1:
+                lr.erro(n, reg, "trailer fora do fim do arquivo")
+            trailer = linha
+        elif reg not in LIDOS:
             d.registros_ignorados[reg] = d.registros_ignorados.get(reg, 0) + 1
         elif reg == "16":
             d.nome = lr.texto("16", "nome", linha)
-            d.nascimento = _data(lr.texto("16", "nascimento", linha))
+            if not d.nome:
+                lr.erro(n, reg, "campo nome vazio")
+            d.nascimento = lr.data(n, "16", "nascimento", linha) or None
         elif reg == "20":
-            totais = {k: lr.valor("20", k, linha) for k in CAMPOS["20"]}
-        elif reg == "21":
-            d.rendimentos_pj.append(
-                RendimentoPJ(
-                    fonte=lr.texto("21", "fonte", linha),
-                    cnpj=_cnpj(lr.texto("21", "cnpj", linha)),
-                    rendimentos=lr.valor("21", "rendimentos", linha),
-                    previdencia=lr.valor("21", "previdencia", linha),
-                    imposto_retido=lr.valor("21", "imposto_retido", linha),
-                    decimo_terceiro=lr.valor("21", "decimo_terceiro", linha),
-                    irrf_decimo_terceiro=lr.valor("21", "irrf_decimo_terceiro", linha),
-                    pagina=n,
-                )
-            )
-        elif reg == "25":
-            d.dependentes.append(
-                Dependente(
-                    codigo=lr.texto("25", "codigo", linha),
-                    relacao="",  # o arquivo só traz o código da relação
-                    nascimento=_data(lr.texto("25", "nascimento", linha)),
-                    cpf=_cpf(lr.texto("25", "cpf", linha)),
-                    pagina=n,
-                )
-            )
-        elif reg == "26":
-            d.pagamentos.append(
-                Pagamento(
-                    codigo=lr.texto("26", "codigo", linha),
-                    beneficiario=lr.texto("26", "beneficiario", linha),
-                    documento=_documento(CAMPOS["26"]["documento"].fatia(linha)),
-                    valor_pago=lr.valor("26", "valor_pago", linha),
-                    parcela_nao_dedutivel=lr.valor("26", "parcela_nao_dedutivel", linha),
-                    pagina=n,
-                )
-            )
-        elif reg == "27":
-            d.bens.append(
-                Bem(
-                    grupo=lr.texto("27", "grupo", linha),
-                    codigo=lr.texto("27", "codigo", linha),
-                    discriminacao=lr.texto("27", "discriminacao", linha),
-                    saldo_anterior=lr.valor("27", "saldo_anterior", linha),
-                    saldo_atual=lr.valor("27", "saldo_atual", linha),
-                    pagina=n,
-                    pais_codigo=lr.texto("27", "pais", linha) or None,
-                )
-            )
-        elif reg == "28":
-            d.dividas.append(
-                Divida(
-                    codigo=lr.texto("28", "codigo", linha),
-                    discriminacao=lr.texto("28", "discriminacao", linha),
-                    saldo_anterior=lr.valor("28", "saldo_anterior", linha),
-                    saldo_atual=lr.valor("28", "saldo_atual", linha),
-                    pago_no_ano=lr.valor("28", "pago_no_ano", linha),
-                    pagina=n,
-                )
-            )
-        elif reg == "T9":
-            trailer = linha
-    for reg, q in sorted(largura_errada.items()):
-        d.divergencias.append(f"registro {reg}: {q} linha(s) com largura fora do leiaute")
-    for reg, q in sorted(cpf_diferente.items()):
-        d.divergencias.append(f"registro {reg}: {q} linha(s) com CPF diferente do header")
+            totais = {k: lr.valor(n, "20", k, linha) for k in CAMPOS["20"]}
+        else:
+            _item(lr, n, reg, linha)
     _validar(d, contagem, trailer, totais)
     return d
+
+
+def _cabecalho(lr: _Leitor, n: int, cab: str) -> None:
+    d = lr.d
+    exercicio, ano = lr.texto("IR", "exercicio", cab), lr.texto("IR", "ano_base", cab)
+    if _digitos(exercicio, 4) and _digitos(ano, 4):
+        d.exercicio, d.ano_calendario = int(exercicio), int(ano)
+    if (d.exercicio, d.ano_calendario) != (EXERCICIO_SUPORTADO, EXERCICIO_SUPORTADO - 1):
+        lr.erro(n, "IR", f"exercício e ano-base fora do leiaute suportado ({EXERCICIO_SUPORTADO})")
+    d.cpf = lr.cpf(n, "IR", "cpf", cab) or None
+
+
+def _item(lr: _Leitor, n: int, reg: str, linha: str) -> None:
+    d = lr.d
+    if reg == "21":
+        d.rendimentos_pj.append(
+            RendimentoPJ(
+                fonte=lr.texto("21", "fonte", linha),
+                cnpj=lr.cnpj(n, "21", "cnpj", linha),
+                rendimentos=lr.valor(n, "21", "rendimentos", linha),
+                previdencia=lr.valor(n, "21", "previdencia", linha),
+                imposto_retido=lr.valor(n, "21", "imposto_retido", linha),
+                decimo_terceiro=lr.valor(n, "21", "decimo_terceiro", linha),
+                irrf_decimo_terceiro=lr.valor(n, "21", "irrf_decimo_terceiro", linha),
+                pagina=n,
+            )
+        )
+    elif reg == "25":
+        d.dependentes.append(
+            Dependente(
+                codigo=lr.codigo(n, "25", "codigo", linha),
+                relacao="",  # o arquivo só traz o código da relação
+                nascimento=lr.data(n, "25", "nascimento", linha),
+                cpf=lr.cpf(n, "25", "cpf", linha),
+                pagina=n,
+            )
+        )
+    elif reg == "26":
+        d.pagamentos.append(
+            Pagamento(
+                codigo=lr.codigo(n, "26", "codigo", linha),
+                beneficiario=lr.texto("26", "beneficiario", linha),
+                documento=lr.documento(n, linha),
+                valor_pago=lr.valor(n, "26", "valor_pago", linha),
+                parcela_nao_dedutivel=lr.valor(n, "26", "parcela_nao_dedutivel", linha),
+                pagina=n,
+            )
+        )
+    elif reg == "27":
+        d.bens.append(
+            Bem(
+                grupo=lr.codigo(n, "27", "grupo", linha),
+                codigo=lr.codigo(n, "27", "codigo", linha),
+                discriminacao=lr.texto("27", "discriminacao", linha),
+                saldo_anterior=lr.valor(n, "27", "saldo_anterior", linha),
+                saldo_atual=lr.valor(n, "27", "saldo_atual", linha),
+                pagina=n,
+                pais_codigo=lr.texto("27", "pais", linha) or None,
+            )
+        )
+    elif reg == "28":
+        d.dividas.append(
+            Divida(
+                codigo=lr.codigo(n, "28", "codigo", linha),
+                discriminacao=lr.texto("28", "discriminacao", linha),
+                saldo_anterior=lr.valor(n, "28", "saldo_anterior", linha),
+                saldo_atual=lr.valor(n, "28", "saldo_atual", linha),
+                pago_no_ano=lr.valor(n, "28", "pago_no_ano", linha),
+                pagina=n,
+            )
+        )
 
 
 def _validar(
     d: DeclaracaoExtraida, contagem: Counter[str], trailer: str | None, totais: dict[str, Decimal]
 ) -> None:
+    if not contagem.get("16"):
+        d.divergencias.append("registro 16 (identificação) ausente")
     if trailer is None:
         d.divergencias.append("trailer T9 ausente")
     else:
         for reg in QT_T9:
             q = campo_t9(reg).fatia(trailer)
-            if not q.isdigit() or int(q) != contagem.get(reg, 0):
+            if not _digitos(q, 5) or int(q) != contagem.get(reg, 0):
                 d.divergencias.append(f"T9: quantidade do registro {reg} difere do arquivo")
     if (d.bens or d.dividas) and not totais:
         d.divergencias.append("registro 20 ausente: totais de bens e dívidas não conferidos")
@@ -277,9 +364,5 @@ def _validar(
                     d.divergencias.append(f"{ficha}.{campo}: soma dos itens difere do registro 20")
         d.totais["bens"] = [totais["bens_anterior"], totais["bens_atual"]]
         d.totais["dividas"] = [totais["dividas_anterior"], totais["dividas_atual"]]
-    cpfs_pagamento = [p.documento for p in d.pagamentos if len(p.documento) == 14]
-    for c in [d.cpf, *(x.cpf for x in d.dependentes), *cpfs_pagamento]:
-        if c is None or not cpf_valido(c):
-            d.divergencias.append("CPF ausente ou com dígito verificador inválido")
     if d.divergencias:
         d.status = "revisao"
