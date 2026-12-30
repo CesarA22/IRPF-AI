@@ -218,5 +218,8 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
             "depois dessa carga.",
             citacoes=[consulta.ref, entidade_d],
             valores=[valor_citado(consulta.ref, 0, "dossie", dossie, "codigo", entidade_d)],
+            # Aviso do código: o resumo do modelo, que abriria a resposta, poderia afirmar a falta
+            # de um documento que só não foi carregado.
+            explicavel=False,
         )
         return self.resultado([consulta], [fato], dossie=lido)

@@ -51,13 +51,17 @@ _FORA = re.compile(
 # diante (#344).
 _DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
 _PENDENCIA = re.compile(
-    r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|complet\w*|ausent\w*)\b"
+    r"\b(falt\w*|pendenc\w*|pendent\w*|sem documento\w*|incomplet\w*|ausent\w*)\b"
 )
 # Verificações de UM dossiê (#344): vão à ferramenta do dossiê, que avisa quando os documentos
 # dele ainda não foram carregados; o catálogo geral de verificações não responde sobre o dossiê.
+# "confira", e não "confirme".
 _VERIFICA_DOSSIE = re.compile(
-    r"\b(verifi\w*|(?:in)?consisten\w*|apontament\w*|diverg\w*|confer\w*)\b"
+    r"\b(verifi\w*|(?:in)?consisten\w*|apontament\w*|diverg\w*|confer\w*|confir[ao]m?)\b"
 )
+# A palavra "completude" (e não "completo"), depois do código e das verificações: "verificações
+# de completude do CT-001" é pedido de verificações, e "a V04 de completude", a base da V04.
+_COMPLETUDE = re.compile(r"\bcompletude\b")
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 # O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém
@@ -148,6 +152,9 @@ def rotear(pergunta: str) -> Decisao | None:
     if dossies and _VERIFICA_DOSSIE.search(texto):
         params = {"dossie": dossies[0], "pedido": "verificacoes"}
         return Decisao("verificacoes_do_dossie", "itens_sem_documento", params)
+
+    if dossies and _COMPLETUDE.search(texto):
+        return Decisao("completude_do_dossie", "itens_sem_documento", {"dossie": dossies[0]})
 
     if _LISTA_DOSSIES.search(texto):
         return Decisao("listar_dossies", "listar_dossies")

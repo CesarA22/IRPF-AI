@@ -278,6 +278,26 @@ async def test_o_dossie_sem_documentos_carregados_diz_isso_e_nao_lista_itens(
     assert "Casa" not in r.answer
 
 
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Falta a escritura do imóvel no CT-101?", "Há divergências na escritura do imóvel do CT-101?"],
+)
+async def test_o_aviso_dos_documentos_abre_a_resposta_sem_o_resumo_do_modelo(
+    settings: Settings, pergunta: str
+) -> None:
+    """O resumo do modelo ficaria acima do aviso, afirmando a falta de um documento que só não foi
+    carregado (revisão do #345)."""
+    gateway = _explica("O imóvel está sem escritura.")
+
+    r = await perguntar(settings, pergunta, gateway=gateway)
+
+    assert gateway.calls == []
+    assert not r.abstained
+    assert {c.origem for c in r.claims} == {"codigo"}
+    assert r.answer.startswith("- Os documentos do dossiê CT-101 ainda não foram carregados: ")
+    assert "sem escritura" not in r.answer
+
+
 async def test_as_verificacoes_do_dossie_com_documentos_se_abstem_com_o_motivo(
     settings: Settings,
 ) -> None:

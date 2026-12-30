@@ -42,6 +42,8 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("O que falta no dossiê CT-101?", "itens_sem_documento", {"dossie": "CT-101"}),
         ("quais as pendências do ct 110", "itens_sem_documento", {"dossie": "CT-110"}),
         ("A completude do CT-105 está ok?", "itens_sem_documento", {"dossie": "CT-105"}),
+        ("Verifique o que falta no CT-101", "itens_sem_documento", {"dossie": "CT-101"}),
+        ("Quais documentos estão pendentes no CT-101?", "itens_sem_documento", {"dossie": "CT-101"}),
         # Verificações de UM dossiê (#344): a ferramenta do dossiê, e não o catálogo geral.
         ("Quais verificações foram feitas no dossiê CT-101?", "itens_sem_documento",
          {"dossie": "CT-101", "pedido": "verificacoes"}),
@@ -50,6 +52,13 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
          {"dossie": "CT-001", "pedido": "verificacoes"}),
         ("quais apontamentos do ct 7", "itens_sem_documento",
          {"dossie": "CT-007", "pedido": "verificacoes"}),
+        ("Confira os documentos do CT-101", "itens_sem_documento",
+         {"dossie": "CT-101", "pedido": "verificacoes"}),
+        # "completude" fica depois das verificações e do código (revisão do #345).
+        ("Quais verificações de completude foram feitas no CT-001?", "itens_sem_documento",
+         {"dossie": "CT-001", "pedido": "verificacoes"}),
+        ("O que fundamenta a verificação de completude V04 no CT-101?", "base_da_verificacao",
+         {"codigo": "V04"}),
         # Com o código da verificação, continua a base dela (a regra do código vem antes).
         ("O que fundamenta a verificação V04 no CT-101?", "base_da_verificacao", {"codigo": "V04"}),
         # Pedido de lista dos dossiês (#333), achado em production.
@@ -202,7 +211,9 @@ def test_entregar_a_declaracao_nao_esconde_a_ferramenta() -> None:
      "Quem tem mais de três jurisdições?", "quem tem mais que três jurisdições?",
      "quais contribuintes têm mais do que dois imóveis?",
      # Lista com condição não é a lista dos dossiês (#333): segue sem regra.
-     "quais contribuintes têm imóvel no exterior?", "quais dossiês têm cripto?"],
+     "quais contribuintes têm imóvel no exterior?", "quais dossiês têm cripto?",
+     # "completo" não é "completude", nem "confirme" é "confira" (#344).
+     "Qual é o nome completo do titular do CT-001?", "Confirme o ano do CT-101"],
 )  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None
