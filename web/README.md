@@ -341,6 +341,8 @@ e2e/                   Playwright: fluxos e capturas
       (`noFimDaLeitura`, em `cache.ts`), e ela é refeita. Vale para as listas e para a primeira leitura da
       página da conversa, que o TanStack não refaz a pedido: dela ficam as mensagens e o nome, e a marca de
       arquivada é a da última mudança. A leitura que falha não é refeita sozinha.
+      Sem confirmação da API, não há o que descartar, mas a releitura pedida vale do mesmo jeito (`reler`):
+      a primeira leitura da página chega como a API a viu, e outra sai em seguida.
     - **Fora das listas, o nome é o que a lista dizia** quando a conversa saiu, e é o que o aviso guarda. A
       página dela só o troca se está aberta e diz um nome que chegou depois (`conversaNaTela`, em
       `cache.ts`): o título automático, ou o que a releitura trouxe de outra aba. A página que a pessoa

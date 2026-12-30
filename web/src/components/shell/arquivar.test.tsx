@@ -710,6 +710,29 @@ describe("a tela da conversa que se arquiva", () => {
       expect(marca()).not.toBeInTheDocument();
     });
 
+    it.each([
+      ["arquivar", ID_DEMO, NOME, false],
+      ["desarquivar", ARQUIVADA_ANTES.id, ARQUIVADA_ANTES.nome, true],
+    ] as const)(
+      "%s sem confirmação: a página chega como a leitura a viu, e é relida",
+      async (acao, id, nome, arquivada) => {
+        const { soltar, leituras } = abrirSemLer(id);
+        // A API pode ter feito a mudança: a resposta é que não chegou.
+        servidor.use(http.patch("*/v1/conversas/:id", () => erro(502, "api_indisponivel")));
+        await linkDe(NOME);
+        if (arquivada) await abrirArquivadas();
+        await escolher(nome, arquivada ? "Desarquivar" : "Arquivar");
+        await screen.findByRole("button", { name: "Tentar de novo" });
+        expect(leituras()).toBe(1);
+        soltar();
+        await h1(nome);
+        expect(marca() !== null, acao).toBe(arquivada);
+        await waitFor(() => expect(leituras()).toBe(2));
+        await passar(100);
+        expect(leituras()).toBe(2);
+      },
+    );
+
     it("arquivada, devolvida e arquivada de novo: vale a última", async () => {
       const { soltar } = abrirSemLer(ID_DEMO);
       await arquivar();

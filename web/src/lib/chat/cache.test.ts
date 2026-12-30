@@ -768,7 +768,7 @@ describe("aplicarEdicao, com a conversa no meio de uma leitura", () => {
   });
 
   it.each([
-    ["a primeira, que o TanStack não refaz", undefined, []],
+    ["a primeira, que só é refeita depois de chegar", undefined, ["Nome de outra aba"]],
     ["uma releitura, que é refeita e traz o que a API tem", lida("Nome antigo"), ["Nome de outra aba"]],
   ])("%s: o nome anterior não volta, e as mensagens chegam", async (_, noCache, depois) => {
     const respostas: ((conversa: Conversa) => void)[] = [];
@@ -1045,21 +1045,30 @@ describe("aplicarLugar", () => {
       expect(leituras).toHaveLength(1);
     });
 
-    it("uma releitura em curso é refeita, e a que saiu antes não chega à tela", async () => {
-      const cliente = comListas(false);
-      const { vistos, responder, noAr } = paginaNaTela(cliente, lida());
-      await vi.waitFor(() => expect(noAr()).toBe(1));
-      await assentar();
-      mudar(cliente, true);
-      expect(noAr()).toBe(2);
-      await assentar();
-      await responder(lida({ arquivada: true, titulo: "Nome de outra aba" }));
-      expect(vistos).toEqual([
-        "Nome da leitura",
-        "Nome da leitura, arquivada",
-        "Nome de outra aba, arquivada",
-      ]);
-    });
+    it.each([
+      ["diz o mesmo", true],
+      ["diz que outra aba já a devolveu", false],
+    ])(
+      "uma releitura em curso é refeita, e a que sai depois da mudança entra como vier: %s",
+      async (_, depois) => {
+        const cliente = comListas(false);
+        const { vistos, responder, noAr } = paginaNaTela(cliente, lida());
+        await vi.waitFor(() => expect(noAr()).toBe(1));
+        await assentar();
+        mudar(cliente, true);
+        // A que saiu antes foi cancelada, e não chega à tela.
+        expect(noAr()).toBe(2);
+        await assentar();
+        await responder(lida({ arquivada: depois, titulo: "Nome de outra aba" }));
+        expect(vistos).toEqual([
+          "Nome da leitura",
+          "Nome da leitura, arquivada",
+          dita("Nome de outra aba", depois),
+        ]);
+        // Ela saiu depois da mudança: não há por que pedir outra.
+        expect(noAr()).toBe(0);
+      },
+    );
 
     it("o nome que a primeira leitura traz saiu antes da mudança: quem diz é a lista, e depois a releitura", async () => {
       const cliente = comListas(false);
@@ -1072,6 +1081,51 @@ describe("aplicarLugar", () => {
       // A leitura que saiu depois da mudança, essa diz.
       await responder(lida({ arquivada: true, titulo: "Nome de outra aba" }));
       expect(conversaNaTela(cliente, "x")?.titulo).toBe("Nome de outra aba");
+    });
+
+    describe("e a releitura pedida sem nada confirmado", () => {
+      it("sai quando a primeira leitura chega, uma só, e a página mostra o que cada uma traz", async () => {
+        const cliente = comListas(false);
+        const { vistos, responder, noAr } = paginaNaTela(cliente);
+        reler(cliente, "x");
+        reler(cliente, "x");
+        // O TanStack não refaz a primeira leitura a pedido.
+        expect(noAr()).toBe(1);
+        await responder(lida());
+        expect(vistos).toEqual(["Nome da leitura"]);
+        expect(noAr()).toBe(1);
+        await responder(lida({ arquivada: true }));
+        expect(vistos).toEqual(["Nome da leitura", "Nome da leitura, arquivada"]);
+        expect(noAr()).toBe(0);
+      });
+
+      it("não sai para quem só marcou a conversa, nem para o pedido que acabou até lá", async () => {
+        const cliente = comListas(false);
+        const { responder, noAr } = paginaNaTela(cliente);
+        const vida = new AbortController();
+        reler(cliente, "x", { conversaJa: false });
+        reler(cliente, "x", { vida: vida.signal });
+        vida.abort();
+        await responder(lida());
+        expect(noAr()).toBe(0);
+      });
+
+      it("não sai se a primeira leitura falha, nem se a tela sai antes de ela chegar", async () => {
+        const cliente = comListas(false);
+        const { falhar, noAr } = paginaNaTela(cliente);
+        reler(cliente, "x");
+        await falhar();
+        expect(noAr()).toBe(0);
+      });
+
+      it("a de outra conversa não é pedida", async () => {
+        const cliente = comListas(false);
+        const { responder, noAr } = paginaNaTela(cliente);
+        reler(cliente, "y");
+        reler(cliente, null);
+        await responder(lida());
+        expect(noAr()).toBe(0);
+      });
     });
   });
 

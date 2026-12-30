@@ -276,6 +276,9 @@ export function gravarTurno(queryClient: QueryClient, turno: Turno, { nova = fal
  * Marca as listas e a conversa para releitura: a API é a verdade sobre o que o turno deixou.
  * `conversaJa: false` só marca a conversa, sem reler agora. Logo depois de uma interrupção a API
  * ainda pode mostrar o turno como pendente, e a leitura imediata traria esse estado de passagem.
+ *
+ * A leitura que está no ar saiu antes deste pedido: a da lista e a primeira da página terminam, e só
+ * então sai a outra. A releitura da página é cancelada e pedida de novo.
  */
 export function reler(
   queryClient: QueryClient,
@@ -283,16 +286,19 @@ export function reler(
   { conversaJa = true, vida }: { conversaJa?: boolean; vida?: AbortSignal } = {},
 ): void {
   if (vida?.aborted) return;
-  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
+  const cache = queryClient.getQueryCache();
+  for (const lista of cache.findAll(LISTAS)) {
     // Reler no meio de uma leitura a cancelaria, e a página que ela traz se perderia.
     if (lista.state.fetchStatus === "idle") relerConsulta(queryClient, lista);
     else noFimDaLeitura(queryClient, lista).releituras.push({ vida });
   }
   if (conversaId === null) return;
-  void queryClient.invalidateQueries({
-    queryKey: chaves.conversa(conversaId),
-    refetchType: conversaJa ? "active" : "none",
-  });
+  const queryKey = chaves.conversa(conversaId);
+  const pagina = cache.find({ queryKey });
+  // A primeira leitura da página o TanStack não refaz a pedido, e ela saiu antes disto: quando chegar, sai outra.
+  if (conversaJa && pagina && pagina.state.fetchStatus !== "idle" && pagina.state.data === undefined)
+    noFimDaLeitura(queryClient, pagina).releituras.push({ vida });
+  void queryClient.invalidateQueries({ queryKey, refetchType: conversaJa ? "active" : "none" });
 }
 
 /** Põe os nomes no que uma consulta guarda: uma lista ou a conversa aberta. */
@@ -419,10 +425,7 @@ export function aplicarLugar(queryClient: QueryClient, conversa: ConversaResumo)
     if (consulta.state.fetchStatus === "idle") continue;
     // Da página, só a primeira leitura espera. As outras, `reler` cancela e pede de novo.
     if (consulta === pagina && pagina.state.data !== undefined) continue;
-    const fim = noFimDaLeitura(queryClient, consulta);
-    fim.lugares.set(id, resumo);
-    // A primeira leitura da página o TanStack não refaz a pedido: quando ela chegar, sai outra.
-    if (consulta === pagina) fim.releituras.push({});
+    noFimDaLeitura(queryClient, consulta).lugares.set(id, resumo);
   }
 }
 
