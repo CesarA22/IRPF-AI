@@ -99,8 +99,8 @@ _QUADROS = {
     "bens": frozenset({"bens", "bem", "direitos", "patrimonio", "patrimonial", "ativos", "ativo"}),
     "dividas": frozenset({"dividas", "divida", "onus", "passivos", "passivo"}),
     "rendimentos": frozenset({"rendimentos", "rendimento", "tributaveis", "tributavel"}),
-    "pagamentos": frozenset({"pagamentos", "pagamento", "deducoes", "deducao", "dedutiveis",
-                             "dedutivel", "despesas", "despesa", "gastos", "deduziu"}),
+    # O valor pago, não o dedutível: "dedução" e "dedutível" pedem outra medida e se abstêm.
+    "pagamentos": frozenset({"pagamentos", "pagamento", "despesas", "despesa", "gastos"}),
     "dependentes": frozenset({"dependentes", "dependente"}),
 }  # fmt: skip
 # Só os rendimentos são todos de pessoa jurídica: lá "pessoa jurídica" e "fonte pagadora" não recortam.
@@ -200,16 +200,42 @@ _NEUTRAS = frozenset(
 _SUBTIPOS = re.compile(
     r"\b(veicul\w*|carros?|imove\w*|aplicac\w*|contas?|quotas?|acoes|participac\w*|cripto\w*"
     r"|salari\w*|isent\w*|exclusiv\w*|alugue\w*|dividend\w*|juros|medic\w*|saude|educac\w*"
-    r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*)\b"
+    r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
 )
 _CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
 _ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
+# Entre os dossiês de uma comparação com filtro, só conectivos: "de código 11 do CT-101 e do
+# CT-102" filtra os dois; "todos os bens do CT-102 com os de código 11 do CT-101", não.
+_ENTRE_DOSSIES = frozenset(
+    [
+        "e",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "de",
+        "o",
+        "a",
+        "os",
+        "as",
+        "com",
+        "ou",
+        "versus",
+        "vs",
+        "x",
+        "ao",
+        "aos",
+        "no",
+        "na",
+    ]
+)
 RECORTE_SEM_SUPORTE = (
     "a declaração entregue só responde por quadro inteiro (bens e direitos, dívidas, rendimentos "
-    "tributáveis de pessoa jurídica, pagamentos ou dependentes), com no máximo um código de dois "
-    "algarismos e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta"
+    "tributáveis de pessoa jurídica, pagamentos pelo valor pago, não pelo dedutível, ou "
+    "dependentes), com no máximo um código de dois algarismos e um recorte de exterior ou Brasil, "
+    "os mesmos para todos os dossiês da pergunta"
 )
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
@@ -356,6 +382,8 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
     aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
     if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
         return recusa
+    if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
+        return recusa
     params: dict[str, object] = {"quadro": quadro}
     if codigos:
         if len(codigos) > 1 or quadro not in ("bens", "dividas", "pagamentos"):
@@ -375,6 +403,13 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
             "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
         )
     return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
+
+
+def _filtro_comum(texto: str) -> bool:
+    """Os dossiês aparecem juntos, só com conectivos entre eles: o filtro vale para todos."""
+    cts = list(_CT_NORMAL.finditer(texto))
+    entre = _CT_NORMAL.sub(" ", texto[cts[0].end() : cts[-1].start()]).split()
+    return all(p in _ENTRE_DOSSIES for p in entre)
 
 
 def _termo_depois(pergunta: str, gatilho: str) -> str | None:

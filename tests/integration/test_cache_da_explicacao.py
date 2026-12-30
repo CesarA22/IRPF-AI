@@ -248,6 +248,19 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
     )
     assert conversa.llm.calls == []
 
+    # Controle: o filtro escrito antes dos dois dossiês vale para os dois.
+    comum = await conversa.perguntar("Compare os bens de código 01 do CT-101 e do CT-102")
+    assert not comum.abstained
+    assert comum.claims[0].texto.endswith(
+        "CT-102, R$ 5.000,00 em 1 bem ou direito; CT-101, R$ 0,00 em 0 bens e direitos."
+    )
+    assert conversa.llm.calls == []
+    # Controle: o total dos pagamentos é o valor pago, com a parcela não dedutível na linha (com
+    # um dossiê só, o modelo pode resumir o total; a frase do código vem logo em seguida).
+    pagos = await conversa.perguntar("Qual o total dos pagamentos do CT-101?")
+    assert not pagos.abstained
+    assert any("com total de R$ 300,00" in c.texto for c in pagos.claims)
+
     teto = await conversa.perguntar("Compare os bens do CT-101, CT-102, CT-103, CT-104 e CT-105")
     assert (teto.abstained, teto.abstention_reason) == (True, "sem_contexto")
     assert "no máximo 4 dossiês" in teto.answer
@@ -262,6 +275,12 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
         ("Compare os bens de código 11 do CT-101 com os de código 01 do CT-102",
          "só responde por quadro inteiro"),
         ("Quais dívidas no exterior do CT-101?", "não dá para separar exterior e Brasil"),
+        # Rodada 2: o valor pago não é o dedutível, e o filtro de um lado só não vale para os dois.
+        ("Qual o total dedutível dos pagamentos do CT-101?", "não pelo dedutível"),
+        ("Compare todos os bens do CT-102 com os bens de código 11 do CT-101",
+         "os mesmos para todos os dossiês"),
+        ("Compare todos os bens do CT-101 com os bens no exterior do CT-102",
+         "os mesmos para todos os dossiês"),
     ],
 )  # fmt: skip
 async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(

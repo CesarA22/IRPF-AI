@@ -155,7 +155,7 @@ async def test_comparacao_ordena_em_codigo_e_nao_passa_pelo_modelo() -> None:
         ("Qual o patrimônio total do CT-102?", {"dossie": "CT-102", "quadro": "bens"}),
         ("Quais rendimentos o CT-103 recebeu em 2025?", {"dossie": "CT-103", "quadro": "rendimentos"}),
         ("Quem pagou rendimentos ao CT-101?", {"dossie": "CT-101", "quadro": "rendimentos"}),
-        ("Quais deduções o CT-104 declarou?", {"dossie": "CT-104", "quadro": "pagamentos"}),
+        ("Quais despesas o CT-104 declarou?", {"dossie": "CT-104", "quadro": "pagamentos"}),
         ("O CT-105 tem dependentes?", {"dossie": "CT-105", "quadro": "dependentes"}),
         ("Quais dívidas tem o CT-106?", {"dossie": "CT-106", "quadro": "dividas"}),
         ("Quais bens no exterior tem o CT-101?",
@@ -211,6 +211,11 @@ def test_as_regras_anteriores_nao_perdem_para_a_declaracao(pergunta: str, ferram
         "Compare os bens no Brasil do CT-101 com os do exterior do CT-102",
         "Quais bens de código 999 do CT-101?", "Quais bens de código 11 e 12 do CT-101?",
         "Quais rendimentos no exterior do CT-101?", "Quais dependentes de código 21 do CT-101?",
+        # O valor pago não é o dedutível (rodada 2).
+        "Qual o total dedutível dos pagamentos do CT-101?", "Quais deduções o CT-104 declarou?",
+        # Filtro de um lado só da comparação (rodada 2).
+        "Compare todos os bens do CT-102 com os bens de código 11 do CT-101",
+        "Compare todos os bens do CT-101 com os bens no exterior do CT-102",
     ],
 )  # fmt: skip
 def test_recorte_sem_suporte_abstem_com_motivo(pergunta: str) -> None:
@@ -221,12 +226,30 @@ def test_recorte_sem_suporte_abstem_com_motivo(pergunta: str) -> None:
     )  # fmt: skip
 
 
-def test_codigo_comum_aos_dois_dossies_compara() -> None:
-    decisao = rotear("Compare os bens de código 11 do CT-101 e do CT-102")
+@pytest.mark.parametrize(
+    ("pergunta", "params", "dossies"),
+    [
+        ("Compare os bens de código 11 do CT-101 e do CT-102", {"quadro": "bens", "codigo": "11"},
+         ("CT-101", "CT-102")),
+        ("Compare os bens do CT-101 e do CT-102 de código 01", {"quadro": "bens", "codigo": "01"},
+         ("CT-101", "CT-102")),
+        ("Compare os bens no exterior do CT-101, do CT-102 e do CT-103",
+         {"quadro": "bens", "exterior": True}, ("CT-101", "CT-102", "CT-103")),
+        ("Compare os bens do CT-101 com os do CT-102", {"quadro": "bens"}, ("CT-101", "CT-102")),
+    ],
+)  # fmt: skip
+def test_filtro_comum_aos_dossies_compara(
+    pergunta: str, params: dict[str, object], dossies: tuple[str, ...]
+) -> None:
+    decisao = rotear(pergunta)
     assert decisao is not None
-    assert (decisao.params, decisao.por_dossie) == (
-        {"quadro": "bens", "codigo": "11"}, ("CT-101", "CT-102")
-    )  # fmt: skip
+    assert (decisao.params, decisao.por_dossie) == (params, dossies)
+
+
+def test_total_dos_pagamentos_segue_pelo_valor_pago() -> None:
+    decisao = rotear("Qual o total dos pagamentos do CT-101?")
+    assert decisao is not None
+    assert decisao.params == {"dossie": "CT-101", "quadro": "pagamentos"}
 
 
 async def test_pais_ausente_nao_e_brasil_com_o_recorte_de_exterior() -> None:
