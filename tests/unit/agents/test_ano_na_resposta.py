@@ -50,7 +50,8 @@ NORMAS: Mapping[Vigencia, str] = {(None, 2025): VALIA_ATE_2025, (2026, None): VA
 
 class GrafoComAnos(GrafoFalso):
     """A V04 tem uma norma que valeu até 2025 e outra que vale desde 2026. A V15 só existe desde
-    2026. O CT-001 é de 2026, o CT-002, de 2025, e o CT-003 não traz o ano. Ao CT-004 nada falta."""
+    2026. O CT-001 é de 2026, o CT-002, de 2025, e o CT-003 não traz o ano. Ao CT-004 nada falta.
+    O CT-101 (2025) ainda não teve os documentos carregados (#344)."""
 
     # De cada verificação, a vigência dela e as das normas que a fundamentam.
     regras: Mapping[str, tuple[Vigencia, Sequence[Vigencia]]] = {
@@ -62,6 +63,7 @@ class GrafoComAnos(GrafoFalso):
     anos: Mapping[str, int | None] = {
         "SINT-CT-001": 2026, "CT-002": 2025, "CT-003": None, "CT-004": 2025,
         "CT-951": 2026, "SINT-CT-951": 2025,  # dois dossiês com o mesmo número
+        "CT-101": 2025,
     }  # fmt: skip
 
     def __init__(self, **kwargs: Any) -> None:
@@ -102,6 +104,7 @@ class GrafoComAnos(GrafoFalso):
         pendencia = {"item_id": f"{id_}/casa", "item": "Casa", "tipo_codigo": "TI-IMOVEL",
                      "tipo": "Imóvel", "grupo": "G1", "aceitos": [["TD-IPTU", "IPTU"]]}  # fmt: skip
         return {"dossie": id_, "ano_calendario": self.anos[id_], "itens": [f"{id_}/casa"],
+                "documentos_carregados": id_ != "CT-101",
                 "pendencias": [] if id_ == "CT-004" else [pendencia]}  # fmt: skip
 
 
@@ -251,6 +254,57 @@ async def test_as_pendencias_dizem_o_ano_do_dossie(
     assert not r.abstained
     assert r.claims[-1].texto == frase
     assert len(r.claims) == 2  # a pendência, ou a falta dela, e o ano
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "depois"),
+    [
+        ("O que falta no CT-101?", "a completude (itens sem documento exigido) só pode ser avaliada"),
+        ("Quais verificações foram feitas no dossiê CT-101?",
+         "as verificações de completude e de consistência só podem rodar"),
+    ],
+)  # fmt: skip
+async def test_o_dossie_sem_documentos_carregados_diz_isso_e_nao_lista_itens(
+    settings: Settings, pergunta: str, depois: str
+) -> None:
+    r = await perguntar(settings, pergunta)
+
+    assert not r.abstained
+    assert [c.texto for c in r.claims] == [
+        f"Os documentos do dossiê CT-101 ainda não foram carregados: {depois} depois dessa carga.",
+        "Considerei o ano-calendário 2025, o do dossiê CT-101.",
+    ]
+    assert r.tables == []
+    assert "Casa" not in r.answer
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    ["Falta a escritura do imóvel no CT-101?", "Há divergências na escritura do imóvel do CT-101?"],
+)
+async def test_o_aviso_dos_documentos_abre_a_resposta_sem_o_resumo_do_modelo(
+    settings: Settings, pergunta: str
+) -> None:
+    """O resumo do modelo ficaria acima do aviso, afirmando a falta de um documento que só não foi
+    carregado (revisão do #345)."""
+    gateway = _explica("O imóvel está sem escritura.")
+
+    r = await perguntar(settings, pergunta, gateway=gateway)
+
+    assert gateway.calls == []
+    assert not r.abstained
+    assert {c.origem for c in r.claims} == {"codigo"}
+    assert r.answer.startswith("- Os documentos do dossiê CT-101 ainda não foram carregados: ")
+    assert "sem escritura" not in r.answer
+
+
+async def test_as_verificacoes_do_dossie_com_documentos_se_abstem_com_o_motivo(
+    settings: Settings,
+) -> None:
+    r = await perguntar(settings, "Quais verificações foram feitas no CT-004?")
+
+    assert (r.abstained, r.abstention_reason) == (True, "consulta_vazia")
+    assert "pergunte o que falta no dossiê CT-004" in r.answer
 
 
 async def test_o_dossie_que_nao_existe_nao_tem_ano_para_dizer(settings: Settings) -> None:
