@@ -84,6 +84,9 @@ class ResumoVerificador(_Modelo):
     sinalizados: int  # destino: elemento do Grafo 1 só proposto (ADR 0012)
     rejeitados: int
     inconclusivos: int
+    # false: o dossiê ainda não tem documentos carregados e a completude não foi avaliada item a
+    # item; o Verificador devolveu o resultado único do dossiê (#347).
+    documentos_carregados: bool = True
 
 
 class Orquestracao(_Modelo):
@@ -221,6 +224,7 @@ async def orquestrar(
                 sinalizados=len(relatorio.sinalizados),
                 rejeitados=len(relatorio.rejeitados),
                 inconclusivos=len(relatorio.inconclusivos),
+                documentos_carregados=relatorio.documentos_nao_carregados is None,
             )
     ingestao = _ingestao(fila)
     extrator = _extrator(fila, lote, retomados)
