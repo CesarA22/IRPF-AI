@@ -364,8 +364,12 @@ async def rodar(
     request: AnswerRequest,
     *,
     padrao: int | None,
+    um_dossie: bool = True,
 ) -> tuple[ResultadoFerramenta, str | None]:
     """A ferramenta no ano-calendário certo, e a frase que diz qual foi (None: ela não usa o ano).
+
+    `um_dossie=False`: a comparação chama a ferramenta uma vez por dossiê (#353), e cada chamada
+    usa o ano do seu dossiê; a pergunta cita mais de um sem que isso seja dúvida.
 
     Quando há resposta, a frase é também um fato, com a citação de onde o ano saiu: o último ou, se o
     ano não é o que se esperava, o primeiro."""
@@ -373,7 +377,8 @@ async def rodar(
         return await ferramenta.rodar(consultas, params), None
     com_dossie = ferramenta.ano != "filtro" or bool(dossies_citados(request.question))
     pedido = _um_ano_so(request.question, com_dossie=com_dossie)
-    await _um_dossie_so(consultas, request.question)
+    if um_dossie:
+        await _um_dossie_so(consultas, request.question)
     aviso: Fato | None = None
     if ferramenta.ano == "filtro":
         usado, leitura = await _escolher(consultas, request, pedido, padrao)

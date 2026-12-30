@@ -19,6 +19,10 @@ class Decisao:
     ferramenta: str | None = None
     params: dict[str, object] = field(default_factory=dict)
     fora_de_escopo: bool = False
+    # Mais de um dossiê (#353): o agente chama a ferramenta uma vez por dossiê, com `dossie`.
+    por_dossie: tuple[str, ...] = ()
+    # Abstenção com motivo decidida pela regra (#353: recorte da declaração que não dá para atender).
+    motivo: str | None = None
 
 
 # Fora de escopo é pedir a CONTA ou a AÇÃO, e só isso é recusado aqui. "Quem é obrigado a entregar a
@@ -85,6 +89,153 @@ _LISTA_DOSSIES = re.compile(
     r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
     r"|em analise|no grafo|no sistema))*$"
+)
+# A declaração entregue de um dossiê (#353): só o quadro inteiro, com no máximo um código (dois
+# algarismos) e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta. A
+# pergunta inteira precisa caber nisso (palavras do quadro e neutras): subtipo ("veículos",
+# "isentos", "médicas"), dois quadros ou filtros diferentes viram abstenção com motivo, e não o
+# quadro inteiro no lugar do recorte.
+_QUADROS = {
+    "bens": frozenset({"bens", "bem", "direitos", "patrimonio", "patrimonial", "ativos", "ativo"}),
+    "dividas": frozenset({"dividas", "divida", "onus", "passivos", "passivo"}),
+    "rendimentos": frozenset({"rendimentos", "rendimento", "tributaveis", "tributavel"}),
+    # O valor pago, não o dedutível: "dedução" e "dedutível" pedem outra medida e se abstêm.
+    "pagamentos": frozenset({"pagamentos", "pagamento", "despesas", "despesa", "gastos"}),
+    "dependentes": frozenset({"dependentes", "dependente"}),
+}  # fmt: skip
+# Só os rendimentos são todos de pessoa jurídica: lá "pessoa jurídica" e "fonte pagadora" não recortam.
+_DO_QUADRO = {"rendimentos": frozenset({"pessoa", "juridica", "pj", "fonte", "fontes", "pagadora",
+                                        "pagadoras", "recebeu", "recebidos", "recebidas"})}  # fmt: skip
+_NEUTRAS = frozenset(
+    [
+        "quais",
+        "qual",
+        "quanto",
+        "quantos",
+        "quantas",
+        "que",
+        "quem",
+        "o",
+        "a",
+        "os",
+        "as",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "de",
+        "no",
+        "na",
+        "nos",
+        "nas",
+        "ao",
+        "aos",
+        "e",
+        "em",
+        "tem",
+        "teve",
+        "tinha",
+        "possui",
+        "declarou",
+        "declarados",
+        "declaradas",
+        "declarado",
+        "declarada",
+        "declara",
+        "entregue",
+        "declaracao",
+        "dossie",
+        "dossies",
+        "contribuinte",
+        "contribuintes",
+        "cliente",
+        "titular",
+        "liste",
+        "listar",
+        "lista",
+        "mostre",
+        "mostrar",
+        "me",
+        "total",
+        "totais",
+        "valor",
+        "valores",
+        "soma",
+        "sao",
+        "foram",
+        "ha",
+        "existem",
+        "todos",
+        "todas",
+        "seu",
+        "seus",
+        "sua",
+        "suas",
+        "pelo",
+        "pela",
+        "para",
+        "por",
+        "com",
+        "pagou",
+        "fez",
+        "mais",
+        "menos",
+        "maior",
+        "menor",
+        "compare",
+        "comparar",
+        "comparacao",
+        "entre",
+        "ou",
+        "versus",
+        "vs",
+        "x",
+        "ano",
+        "calendario",
+        "exercicio",
+        "dirpf",
+        "reais",
+    ]
+)
+_SUBTIPOS = re.compile(
+    r"\b(veicul\w*|carros?|imove\w*|aplicac\w*|contas?|quotas?|acoes|participac\w*|cripto\w*"
+    r"|salari\w*|isent\w*|exclusiv\w*|alugue\w*|dividend\w*|juros|medic\w*|saude|educac\w*"
+    r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
+)
+_CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
+_CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
+_ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
+_ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
+# Entre os dossiês de uma comparação com filtro, só conectivos: "de código 11 do CT-101 e do
+# CT-102" filtra os dois; "todos os bens do CT-102 com os de código 11 do CT-101", não.
+_ENTRE_DOSSIES = frozenset(
+    [
+        "e",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "de",
+        "o",
+        "a",
+        "os",
+        "as",
+        "com",
+        "ou",
+        "versus",
+        "vs",
+        "x",
+        "ao",
+        "aos",
+        "no",
+        "na",
+    ]
+)
+RECORTE_SEM_SUPORTE = (
+    "a declaração entregue só responde por quadro inteiro (bens e direitos, dívidas, rendimentos "
+    "tributáveis de pessoa jurídica, pagamentos pelo valor pago, não pelo dedutível, ou "
+    "dependentes), com no máximo um código de dois algarismos e um recorte de exterior ou Brasil, "
+    "os mesmos para todos os dossiês da pergunta"
 )
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
@@ -178,6 +329,9 @@ def rotear(pergunta: str) -> Decisao | None:
             params["tipo_item"] = termo
         return Decisao("documentos_exigidos", "documentos_exigidos", params)
 
+    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)))):
+        return declaracao
+
     if _TIPOS.search(texto):
         ativo = re.search(r"\b(ativo|ativos|bem|bens)\b", texto) is not None
         passivo = re.search(r"\b(passivos?|dividas?)\b", texto) is not None
@@ -208,6 +362,54 @@ def rotear(pergunta: str) -> Decisao | None:
                 params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
             return Decisao("ranking_implicito", "ranking_complexidade", params)
     return None
+
+
+def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
+    """O quadro da declaração entregue e os filtros, ou a abstenção com motivo (#353). None: a
+    pergunta não fala de quadro nenhum."""
+    resto = _CT_NORMAL.sub(" ", texto)
+    codigos = set(_CODIGOS.findall(resto))
+    resto = _CODIGOS.sub(" ", resto)
+    onde = {m.group(0).removesuffix("s") for m in _ONDE.finditer(resto)}
+    palavras = _ONDE.sub(" ", resto).split()
+    quadros = [q for q, termos in _QUADROS.items() if termos & set(palavras)]
+    if not quadros and not _SUBTIPOS.search(texto):
+        return None
+    recusa = Decisao("recorte_da_declaracao", motivo=RECORTE_SEM_SUPORTE)
+    if len(quadros) != 1 or _SUBTIPOS.search(texto):
+        return recusa
+    quadro = quadros[0]
+    aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
+    if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
+        return recusa
+    if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
+        return recusa
+    params: dict[str, object] = {"quadro": quadro}
+    if codigos:
+        if len(codigos) > 1 or quadro not in ("bens", "dividas", "pagamentos"):
+            return recusa
+        if len(codigo := codigos.pop()) > 2:
+            return recusa
+        params["codigo"] = f"{int(codigo):02d}"
+    if onde:
+        if (len(onde) > 1 and not onde <= {"brasil", "nacional"}) or quadro not in (
+            "bens",
+            "dividas",
+        ):
+            return recusa
+        params["exterior"] = "exterior" in onde
+    if len(dossies) == 1:
+        return Decisao(
+            "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
+        )
+    return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
+
+
+def _filtro_comum(texto: str) -> bool:
+    """Os dossiês aparecem juntos, só com conectivos entre eles: o filtro vale para todos."""
+    cts = list(_CT_NORMAL.finditer(texto))
+    entre = _CT_NORMAL.sub(" ", texto[cts[0].end() : cts[-1].start()]).split()
+    return all(p in _ENTRE_DOSSIES for p in entre)
 
 
 def _termo_depois(pergunta: str, gatilho: str) -> str | None:

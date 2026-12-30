@@ -45,7 +45,7 @@ from irpf_ai.agents.answer.explicacao import (
 )
 from irpf_ai.agents.answer.router import Decisao, cita_contribuinte, rotear
 from irpf_ai.agents.answer.routes import vetorial
-from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
+from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS, declaracao
 from irpf_ai.agents.answer.routes.ferramentas.comum import PROPOSTO
 from irpf_ai.agents.answer.routes.tools import (
     Ferramenta,
@@ -95,7 +95,7 @@ log = get_logger("irpf_ai.agents.answer")
 
 # Suba em todo PR que mude roteamento ou verificação. O commit do build também entra na chave
 # do cache, então um deploy nunca serve explicação escrita por código anterior.
-AGENT_VERSION = "respostas-0.17"
+AGENT_VERSION = "respostas-0.18"
 _PEDACO_TOKEN = 400  # caracteres por evento `token`
 _VERSAO_CARGA_TTL_S = 60.0
 _ORIGENS: frozenset[str] = frozenset(get_args(OrigemElemento))
@@ -215,6 +215,8 @@ class AgenteRespostas:
                     raise _Abstencao("sem_contexto")
             elif decisao.fora_de_escopo:
                 raise _Abstencao("fora_de_escopo")
+            elif decisao.motivo is not None:
+                raise _Abstencao("sem_contexto", decisao.motivo)
             elif decisao.ferramenta not in self._ferramentas:
                 raise _Abstencao("sem_contexto")
             # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a
@@ -407,6 +409,8 @@ class AgenteRespostas:
         consultas.timeout_s = min(consultas.timeout_s, restante)
         try:
             async with asyncio.timeout(restante):
+                if decisao.por_dossie:
+                    return await self._comparar(decisao, consultas, request)
                 return await ano.rodar(
                     self._ferramentas[decisao.ferramenta], consultas, decisao.params, request,
                     padrao=self._settings.ano_calendario_padrao,
@@ -417,6 +421,28 @@ class AgenteRespostas:
             raise _Abstencao("nao_sustentada", str(exc)) from exc
         except TimeoutError as exc:
             raise _Abstencao("prazo_esgotado") from exc
+
+    async def _comparar(
+        self, decisao: Decisao, consultas: Consultas, request: AnswerRequest
+    ) -> tuple[ResultadoFerramenta, str | None]:
+        """Uma chamada da ferramenta por dossiê, no máximo `_MAX_DOSSIES` (#353). O dossiê que não
+        responde para a comparação: a resposta diz qual e por quê."""
+        assert decisao.ferramenta is not None  # noqa: S101 - garantido pelo chamador
+        if len(decisao.por_dossie) > _MAX_DOSSIES:
+            raise _Abstencao(
+                "sem_contexto", f"compare no máximo {_MAX_DOSSIES} dossiês por pergunta"
+            )
+        ferramenta = self._ferramentas[decisao.ferramenta]
+        partes = []
+        for dossie in decisao.por_dossie:
+            parte, _ = await ano.rodar(
+                ferramenta, consultas, {**decisao.params, "dossie": dossie}, request,
+                padrao=self._settings.ano_calendario_padrao, um_dossie=False,
+            )  # fmt: skip
+            if parte.vazio:
+                return parte, None
+            partes.append(parte)
+        return declaracao.comparar(partes, str(decisao.params.get("quadro", ""))), None
 
     async def _buscar(
         self, request: AnswerRequest, consultas: Consultas, usos: list[Usage]
@@ -770,6 +796,7 @@ def _tem_cpf(texto: str, *partes: Sequence[BaseModel]) -> bool:
 
 
 _LIMITE = "não consegui interpretar o limite numérico da pergunta"
+_MAX_DOSSIES = 4  # dossiês por comparação: uma chamada da ferramenta para cada (#353)
 _SEM_BUSCA = "não consegui consultar os textos de orientação agora"
 _FONTE_MUDOU = "a fonte mudou enquanto eu respondia; pergunte de novo"
 _DADOS_COM_CPF = "os dados encontrados contêm um CPF em claro"

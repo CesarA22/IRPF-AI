@@ -112,11 +112,15 @@ CREATE
      ano_calendario: 2026, status: 'em_analise'}),
   (d5:Dossie:Contribuinte:TesteFerramentas {id: 'CT-101', exercicio: 2026,
      ano_calendario: 2025, status: 'concluido', documentos_carregados: false}),
+  (d6:Dossie:Contribuinte:TesteFerramentas {id: 'CT-102', exercicio: 2026,
+     ano_calendario: 2025, status: 'concluido', documentos_carregados: false}),
   (a:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'aaaa', rotulo: 'Ana'}),
   (b:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'bbbb', rotulo: 'Beto'}),
   (c:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'cccc', rotulo: 'Caio'}),
   (e:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'eeee', rotulo: 'Eva'}),
   (g:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'gggg', rotulo: 'Gil'}),
+  (h:PessoaFisica:Contribuinte:TesteFerramentas {id_pseudonimo: 'hhhh',
+     rotulo: 'CT-102/TITULAR'}),
   (pj:PessoaJuridica:Contribuinte:TesteFerramentas {cnpj: '11222333000181', nome: 'Beta Ltda.'}),
   (a)-[:TITULAR_DE]->(d1), (b)-[:DEPENDENTE_EM]->(d1), (c)-[:TITULAR_DE]->(d2),
   (e)-[:TITULAR_DE]->(d3), (c)-[:PARENTE_DE {grau: 'irmao'}]->(a), (g)-[:TITULAR_DE]->(d5),
@@ -155,10 +159,51 @@ CREATE
   (i6)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-6', data: date('2026-12-31'),
      valor: 1000.0, moeda: 'USD', base: 'custo', fonte_dado: 'declaracao'}),
   (i7:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-7', tipo_codigo: 'TI-IMOVEL',
-     natureza: 'ativo', identificador: 'Sala fictícia', pais: 'BR'}),
+     natureza: 'ativo', identificador: 'Sala fictícia', pais: 'BR', grupo_receita: '01',
+     codigo_receita: '11'}),
   (g)-[:POSSUI {percentual: 100.0}]->(i7),
-  (i7)-[:TEM_SALDO]->(:Saldo:Contribuinte:TesteFerramentas {id: 'SA-7', data: date('2025-12-31'),
-     valor: 1000.0, moeda: 'BRL', base: 'custo', fonte_dado: 'declaracao'}),
+  (i7)-[:TEM_SALDO]->(sa7:Saldo:Contribuinte:TesteFerramentas {id: 'SA-7',
+     data: date('2025-12-31'), valor: 1000.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (i7)-[:TEM_SALDO]->(sa7a:Saldo:Contribuinte:TesteFerramentas {id: 'SA-7a',
+     data: date('2024-12-31'), valor: 800.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  // Declarações entregues (#353): Hugo é dependente no CT-101 e titular do CT-102, com um bem do
+  // mesmo ano que só a declaração do CT-102 declara.
+  (decl1:Documento:Contribuinte:TesteFerramentas {hash: 'h-declaracao-101',
+     tipo_codigo: 'TD-DECLARACAO-ENTREGUE', ano_calendario: 2025, exercicio: 2026}),
+  (decl2:Documento:Contribuinte:TesteFerramentas {hash: 'h-declaracao-102',
+     tipo_codigo: 'TD-DECLARACAO-ENTREGUE', ano_calendario: 2025, exercicio: 2026}),
+  (decl1)-[:INTEGRA]->(d5), (decl2)-[:INTEGRA]->(d6), (decl1)-[:REFERE_SE_A]->(i7),
+  (sa7)-[:EXTRAIDO_DE]->(decl1), (sa7a)-[:EXTRAIDO_DE]->(decl1),
+  (h)-[:TITULAR_DE]->(d6), (h)-[:DEPENDENTE_EM {codigo_relacao: '21'}]->(d5),
+  (i9:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-9',
+     tipo_codigo: 'TI-APLICACAO-EXTERIOR', natureza: 'ativo', identificador: 'Conta fictícia',
+     pais: 'US', grupo_receita: '06', codigo_receita: '01'}),
+  (h)-[:POSSUI {percentual: 100.0}]->(i9), (decl2)-[:REFERE_SE_A]->(i9),
+  (i9)-[:TEM_SALDO]->(sa9:Saldo:Contribuinte:TesteFerramentas {id: 'SA-9',
+     data: date('2025-12-31'), valor: 5000.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (sa9)-[:EXTRAIDO_DE]->(decl2),
+  (d5)-[:CONTEM]->(ff7:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-7',
+     natureza: 'rendimento_tributavel_pj', valor: 1200.0, imposto: 100.0, secao: 3,
+     contraparte_nome: 'Empresa Fictícia Ltda.', fonte_dado: 'declaracao', ano_calendario: 2025}),
+  (d5)-[:CONTEM]->(ff8:FatoFiscal:Contribuinte:TesteFerramentas {id: 'FF-8',
+     natureza: 'pagamento_dedutivel', codigo: '10', valor: 300.0, secao: 9,
+     contraparte_nome: 'Clínica Fictícia', fonte_dado: 'declaracao', ano_calendario: 2025}),
+  (ff7)-[:EXTRAIDO_DE]->(decl1), (ff8)-[:EXTRAIDO_DE]->(decl1),
+  // Dívida sem país, como a carga grava (#353, revisão): não é do Brasil nem do exterior.
+  (i10:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-10',
+     tipo_codigo: 'TI-DIVIDA-FINANCIAMENTO', natureza: 'passivo',
+     identificador: 'Dívida fictícia', codigo_receita: '11'}),
+  (g)-[:POSSUI {percentual: 100.0}]->(i10), (decl1)-[:REFERE_SE_A]->(i10),
+  (i10)-[:TEM_SALDO]->(sa10:Saldo:Contribuinte:TesteFerramentas {id: 'SA-10',
+     data: date('2025-12-31'), valor: 345.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (i10)-[:TEM_SALDO]->(sa10a:Saldo:Contribuinte:TesteFerramentas {id: 'SA-10a',
+     data: date('2024-12-31'), valor: 0.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (sa10)-[:EXTRAIDO_DE]->(decl1), (sa10a)-[:EXTRAIDO_DE]->(decl1),
   (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
      ano_calendario: 2026}),
   (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
@@ -410,6 +455,64 @@ async def test_dossie_sem_documentos_carregados_nao_lista_itens(leitor: Leitor) 
         leitor, "itens_sem_documento", dossie="CT-001", pedido="verificacoes"
     )
     assert com_documentos.vazio
+
+
+async def test_declaracao_entregue_so_traz_o_que_a_declaracao_do_dossie_declara(
+    leitor: Leitor,
+) -> None:
+    r = await rodar(leitor, "declaracao_entregue", dossie="ct-101")
+
+    # IT-9 é de Hugo, dependente no CT-101 com saldo no mesmo ano: o escopo do ADR 0003 o traria.
+    assert [x["id"] for x in r.consultas[0].linhas] == ["IT-7"]
+    assert textos(r) == [
+        "Na declaração entregue do dossiê CT-101, há 1 bem ou direito, com total de R$ 1.000,00 "
+        "em 31/12/2025 (R$ 800,00 em 31/12/2024).",
+        "No dossiê CT-101, “Sala fictícia” (grupo 01, código 11; no Brasil): R$ 800,00 em "
+        "31/12/2024 e R$ 1.000,00 em 31/12/2025.",
+    ]
+    exterior = await rodar(leitor, "declaracao_entregue", dossie="CT-101", exterior=True)
+    assert textos(exterior) == [
+        "Na declaração entregue do dossiê CT-101, não há bens e direitos no exterior."
+    ]
+    rendimentos = await rodar(leitor, "declaracao_entregue", dossie="CT-101", quadro="rendimentos")
+    assert textos(rendimentos)[0] == (
+        "Na declaração entregue do dossiê CT-101, há 1 rendimento tributável recebido de pessoa "
+        "jurídica, com total de R$ 1.200,00 e imposto retido de R$ 100,00."
+    )
+    pagamentos = await rodar(
+        leitor, "declaracao_entregue", dossie="CT-101", quadro="pagamentos", codigo="10"
+    )
+    assert textos(pagamentos)[1] == (
+        "No dossiê CT-101, pagamento de código 10 a “Clínica Fictícia”: R$ 300,00."
+    )
+    dependentes = await rodar(leitor, "declaracao_entregue", dossie="CT-101", quadro="dependentes")
+    assert textos(dependentes)[1] == (
+        "No dossiê CT-101, dependente CT-102/TITULAR (código de relação 21)."
+    )
+    outro = await rodar(leitor, "declaracao_entregue", dossie="CT-102")
+    assert [x["id"] for x in outro.consultas[0].linhas] == ["IT-9"]
+    # IT-9 não tem o saldo de 2024: esse total não sai, em vez de virar zero.
+    assert textos(outro)[0] == (
+        "Na declaração entregue do dossiê CT-102, há 1 bem ou direito, com total de R$ 5.000,00 "
+        "em 31/12/2025; o total de 31/12/2024 não sai, porque nem todo item tem saldo declarado "
+        "nesse ano."
+    )
+    # Dívida sem país: listada sem lado, e o recorte de exterior se abstém.
+    dividas = await rodar(leitor, "declaracao_entregue", dossie="CT-101", quadro="dividas")
+    assert textos(dividas)[1] == (
+        "No dossiê CT-101, “Dívida fictícia” (código 11): R$ 0,00 em 31/12/2024 e R$ 345,00 em "
+        "31/12/2025."
+    )
+    fora = await rodar(
+        leitor, "declaracao_entregue", dossie="CT-101", quadro="dividas", exterior=True
+    )
+    assert fora.vazio_motivo == (
+        "no dossiê CT-101, 1 item do quadro não tem país na declaração entregue: não dá para "
+        "separar exterior e Brasil"
+    )
+    # Os sintéticos não têm declaração entregue: abstenção com motivo.
+    sintetico = await rodar(leitor, "declaracao_entregue", dossie="CT-001")
+    assert sintetico.vazio_motivo == "o dossiê CT-001 não tem a declaração entregue no Grafo 2"
 
 
 async def test_resolvedor_traz_status_so_do_grafo_1(leitor: Leitor) -> None:
