@@ -1118,6 +1118,16 @@ describe("aplicarLugar", () => {
         expect(noAr()).toBe(0);
       });
 
+      it("a página que falhou e está parada é lida na hora, uma vez só", async () => {
+        const cliente = comListas(false);
+        const { falhar, responder, noAr } = paginaNaTela(cliente);
+        await falhar();
+        reler(cliente, "x");
+        expect(noAr()).toBe(1);
+        await responder(lida());
+        expect(noAr()).toBe(0);
+      });
+
       it("a de outra conversa não é pedida", async () => {
         const cliente = comListas(false);
         const { responder, noAr } = paginaNaTela(cliente);
