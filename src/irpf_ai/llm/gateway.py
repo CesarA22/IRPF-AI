@@ -344,7 +344,11 @@ class OpenAIGateway:
                 )
                 value = first.get(key, value)
             else:  # não fica guardada, mas a que outra chamada igual guardou vale (#335)
-                [raw] = await self._cache_get([key])
+                try:  # no prazo da chamada: sem tempo, vale a saída já validada, como em _publish
+                    async with asyncio.timeout_at(run.deadline):
+                        [raw] = await self._cache_get([key])
+                except TimeoutError:
+                    raw = None
                 value = _decode_model(raw, schema) or value
         return StructuredResult(value=value, usage=usage)
 

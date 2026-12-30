@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 from typing import Any
 
 import httpx2
@@ -243,6 +244,60 @@ async def test_a_gravacao_que_nao_cabe_no_prazo_nao_segura_a_resposta(
         r = await gerar(gw, prompt, timeout_s=0.3)
 
     assert (r.value.nome, r.usage.cached, r.usage.error) == ("a", False, None)
+
+
+class CacheLentoNaVolta(InMemoryLLMCache):
+    """A primeira leitura de cada chave é imediata; a segunda espera `atraso` (#335)."""
+
+    def __init__(self, atraso: float) -> None:
+        super().__init__()
+        self.atraso, self.lidas = atraso, 0
+
+    async def get_many(self, keys: Any) -> list[bytes | None]:
+        self.lidas += 1
+        if self.lidas > 1:
+            await asyncio.sleep(self.atraso)
+        return await super().get_many(keys)
+
+
+async def test_a_releitura_da_saida_recusada_cabe_no_prazo(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    """Saída que `guardar_se` recusa não é gravada, e a releitura do cache (a de outra chamada igual)
+    respeita o prazo: sem tempo, vale a saída já validada, com o consumo (#335)."""
+    server.responses.append(response_ok({"nome": "a", "valor": 1}))
+    politica = CachePolicy(ttl_s=60, group="escolha", guardar_se=lambda _: False)
+    cache = CacheLentoNaVolta(atraso=2.0)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(llm_settings, server, http, cache=cache)
+        inicio = time.monotonic()
+        r = await gerar(gw, prompt, cache=politica, timeout_s=0.3)
+
+    assert time.monotonic() - inicio < 1.0
+    assert (r.value.nome, r.usage.cached, r.usage.error) == ("a", False, None)
+    assert r.usage.output_tokens > 0
+    assert cache.data == {}
+
+
+async def test_a_saida_recusada_cede_a_que_outra_chamada_gravou(
+    llm_settings: Settings, server: FakeOpenAI, prompt: PromptRef
+) -> None:
+    server.responses.append(response_ok({"nome": "recusada", "valor": 1}))
+    politica = CachePolicy(ttl_s=60, group="escolha", guardar_se=lambda d: d.nome != "recusada")
+    cache = CacheLentoNaVolta(atraso=0.0)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle)) as http:
+        gw = _gateway_com(llm_settings, server, http, cache=cache)
+        original = cache.get_many
+
+        async def concorrente_grava(keys: Any) -> list[bytes | None]:
+            if cache.lidas == 1:  # entre a leitura e a volta, outra chamada igual gravou
+                cache.data[keys[0]] = Dados(nome="aceita", valor=2).model_dump_json().encode()
+            return await original(keys)
+
+        cache.get_many = concorrente_grava  # type: ignore[method-assign]
+        r = await gerar(gw, prompt, cache=politica)
+
+    assert r.value.nome == "aceita"
 
 
 async def test_cache_false_ignora_o_cache(

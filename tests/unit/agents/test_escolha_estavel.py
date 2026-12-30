@@ -158,6 +158,30 @@ async def test_a_leitura_dos_propostos_fica_guardada_mesmo_sem_citacao(montar: M
 
 
 @pytest.mark.parametrize(
+    ("escolhas", "juizos"),
+    [([selecao(situacao="mesmo_assunto"), selecao("A")], [SIM]),
+     ([selecao("A")], [NAO, SIM])],
+    ids=["a seleção recusou", "o juiz recusou"],
+)  # fmt: skip
+async def test_a_recusa_do_proposto_nao_vale_quando_ele_vira_aprovado(
+    montar: Montar, escolhas: list[Resposta], juizos: list[Resposta]
+) -> None:
+    """A mesma pergunta e o mesmo texto: a leitura dos propostos fica guardada sempre, e a dos
+    aprovados só quando cita. Com a mesma chave, o texto promovido herdava a recusa (#335)."""
+    rota = montar(escolhas, juizos)
+    proposto, aprovado = [no(1, "Um.", elos=["proposto"])], [no(1, "Um.")]
+    respostas = []
+    for nos in (proposto, aprovado, aprovado, proposto):
+        rota.nos = nos
+        respostas.append(await rota.perguntar())
+
+    assert [citacoes(r) for r in respostas[1:3]] == [["Um."], ["Um."]]
+    # A volta a proposto traz a leitura de antes, guardada, sem ler de novo.
+    assert citacoes(respostas[3]) == citacoes(respostas[0])
+    assert rota.provedor.leituras.count("Selecao") == 2  # uma como proposto, uma como aprovado
+
+
+@pytest.mark.parametrize(
     ("etapa", "escolhas", "juizos", "sai"),
     [
         ("Selecao", [selecao("A"), selecao("B")], [SIM], [["Dois."]] * 4),
@@ -231,7 +255,8 @@ async def test_o_status_e_o_do_grafo_de_agora_e_nao_o_da_escolha_guardada(montar
         sinais.append([f.sinalizacoes for f in (await rota.perguntar()).resultado.fatos])
 
     assert sinais == [[["proposto"]], [[]], [["proposto"]], []]
-    assert rota.provedor.leituras == LEITURA
+    # Uma leitura como proposto e outra como aprovado (#335); a volta a proposto vem do cache.
+    assert rota.provedor.leituras == LEITURA * 2
 
 
 async def test_o_cache_guarda_so_letras_e_hashes(montar: Montar) -> None:
@@ -249,4 +274,5 @@ async def test_o_cache_guarda_so_letras_e_hashes(montar: Montar) -> None:
     ]
     # E o vetor da pergunta. Os nomes são só hash: o da pergunta, o do texto lido e o da entrada.
     nomes = [re.sub("[0-9a-f]{16,}", "#", chave) for chave in rota.cache.data]
-    assert nomes == ["irpf:llm:v1:#", *["irpf:llm:v1:escolha:#.#:#"] * 2]
+    # A pergunta, o texto e a leitura (dos aprovados ou dos propostos, #335): só hashes.
+    assert nomes == ["irpf:llm:v1:#", *["irpf:llm:v1:escolha:#.#.#:#"] * 2]

@@ -287,8 +287,8 @@ async def test_leituras_no_modelo_rapido_repetiveis_e_dentro_do_prazo() -> None:
     # Cada leitura fica marcada com a pergunta e com os textos que o modelo leu nela.
     um, dois = (f"texto:Dispositivo:rfb:perguntao-2026:q{n}" for n in (1, 2))
     assert [c.cache for c in leituras] == [
-        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", um, dois)),
-        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", dois)),
+        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", um, dois, "leitura:aprovados")),
+        CachePolicy(60, "escolha", (f"pergunta:{PERGUNTA}", dois, "leitura:aprovados")),
     ]
     _, gateway = await rodar([no()], selecao("A"), restante=lambda: 1.5)
     assert [c.timeout_s for c in gateway.calls] == [1.5] * 3

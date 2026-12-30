@@ -165,7 +165,11 @@ async def buscar(
         return min(maximo, saldo)
 
     def guardar(lidos: Sequence[Texto], se: Callable[[Any], bool] | None) -> CachePolicy:
-        tags = marcas(segura, (t.ref for t in lidos))
+        # A leitura dos aprovados e a dos propostos têm chaves separadas: o mesmo texto lido como
+        # proposto não pode emprestar a recusa guardada quando passa a aprovado (#335). A marca
+        # a mais não muda a limpeza, que acha a entrada pelas marcas que ela pede.
+        leitura = "leitura:propostos" if se is None else "leitura:aprovados"
+        tags = (*marcas(segura, (t.ref for t in lidos)), leitura)
         return CachePolicy(cache_ttl_s, GRUPO_NO_CACHE, tags, guardar_se=se)
 
     segura = pergunta_segura(pergunta, pseudonimizar)
