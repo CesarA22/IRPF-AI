@@ -146,6 +146,42 @@ _CONTA = re.compile(
 )
 # Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
 _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
+# Texto livre que vai ao grafo (#357): a discriminação de bens e dívidas e os nomes de fonte e
+# beneficiário que não viram rótulo. A conta citada sem a palavra-chave logo antes ("CONTA
+# <produto> 123456789") e com o campo estruturado vazio passava pela limpeza. Agora, toda
+# sequência de algarismos (seguidos, ou ligados por UM ponto, hífen ou barra; vírgula não liga),
+# em qualquer posição (o fim de um chassi conta), com 5 ou mais algarismos vira rótulo neutro.
+# Ficam só: o valor (seguido de vírgula e exatamente 2 algarismos), a data com dia e mês válidos
+# (dd/mm/aaaa, dd/mm/aa, dd.mm.aaaa, dd-mm-aaaa, mm/aaaa, aaaa-mm-dd), o CNPJ pontuado válido, a
+# sequência com moeda logo antes ou unidade logo depois, e os tokens. É a mesma definição da
+# varredura de sequências longas do Farol. O rótulo é <CONTA> nos grupos de conta e aplicação e
+# <NUMERO> nos demais: pega conta, RENAVAM, matrícula, inscrição de IPTU, apólice e contrato.
+GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
+_LIVRE = re.compile(
+    r"(<[^<>]*>)|([0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})|(\d+(?:[.\-/]\d+)*)"
+)
+_DIA, _MES = r"(?:0[1-9]|[12]\d|3[01])", r"(?:0[1-9]|1[0-2])"
+_DATA_LIVRE = re.compile(
+    rf"{_DIA}/{_MES}/(?:\d{{4}}|\d{{2}})|{_DIA}\.{_MES}\.\d{{4}}|{_DIA}-{_MES}-\d{{4}}"
+    rf"|{_MES}/\d{{4}}|\d{{4}}-{_MES}-{_DIA}"
+)
+_VALOR_DEPOIS = re.compile(r",\d{2}(?!\d)")
+_MOEDA_ANTES = re.compile(r"(?:R\$|US\$|U\$|USD|EUR|GBP|CHF|JPY|BRL)\s?$")
+_UNIDADE_DEPOIS = re.compile(
+    r"\s?(?:%|(?:QUOTAS?|COTAS?|ACOES|ACAO|TITULOS?|UNIDADES?|M2|M3|METROS?|HA|HECTARES?"
+    r"|ALQUEIRES?|KG|GRAMAS?|REAIS|DOLARES|EUROS)(?![A-Z0-9]))"
+)
+# Logradouro com número em texto livre (#357): o tipo, até 8 palavras e o número. O endereço do
+# campo estruturado já sai pelo dicionário; este pega o que não está nele.
+_LOGRADOURO_LIVRE = re.compile(
+    r"(?<![A-Z0-9])(?:RUA|R\.|AVENIDA|AV\.?|ALAMEDA|AL\.|TRAVESSA|TV\.|ESTRADA|ESTR\.|RODOVIA"
+    r"|ROD\.|PRACA|PCA\.?|LARGO|VIELA|BECO)\s+[A-Z0-9][A-Z0-9'.]*(?:\s+[A-Z0-9][A-Z0-9'.]*){0,7}?"
+    r"\s*,?\s*(?:N[O0]?\.?\s*|NUMERO\s*)?\d{1,6}[A-Z]?(?![0-9A-Z])"
+)
+# Onde a conferência procura: na saída do #340 e no plano da carga (ADR 0017).
+_CAMPOS_LIVRES = frozenset(
+    {"discriminacao", "beneficiario", "fonte", "relacao", "identificador", "contraparte_nome"}
+)
 # Nome de outro dossiê da carga: rótulo único, sem dizer de quem é (#346, rodada 2). Não depende
 # da ordem dos dossiês nem atribui homônimo a um titular.
 ROTULO_ALHEIO = "PESSOA-DE-OUTRO-DOSSIE"
@@ -554,6 +590,72 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, li
     return s, ambiguos + contar(s).total, nomes
 
 
+def _solta(m: re.Match[str]) -> bool:
+    """O trecho de ``_LIVRE`` é sequência solta (identificador): vira rótulo e é resíduo."""
+    if m.group(1):
+        return False
+    trecho = m.group(2) or m.group(3)
+    if len(_so_digitos(trecho)) < 5:
+        return False
+    if m.group(2):
+        return not cnpj_valido(trecho)
+    antes, depois = m.string[max(0, m.start() - 5) : m.start()], m.string[m.end() :]
+    return not (
+        _DATA_LIVRE.fullmatch(trecho)
+        or _VALOR_DEPOIS.match(depois)
+        or _MOEDA_ANTES.search(antes)
+        or _UNIDADE_DEPOIS.match(depois)
+    )
+
+
+def mascarar_livre(texto: str, rotulo: str = "<NUMERO>") -> str:
+    """Texto livre já limpo (#357): logradouro com número vira ``<ENDERECO>``; sequência solta
+    vira ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação, ``<NUMERO>`` nos demais)."""
+    texto = _LOGRADOURO_LIVRE.sub("<ENDERECO>", texto)
+    partes, pos = [], 0
+    for m in _LIVRE.finditer(texto):
+        if m.start() < pos or not _solta(m):
+            continue
+        # As casas decimais logo depois (",67890123 COTAS") vão junto: sem a parte inteira não são
+        # valor, e "<CONTA>,67890123" seria resto de conta.
+        fracao = re.match(r",\d+", texto[m.end() :])
+        partes += [texto[pos : m.start()], rotulo]
+        pos = m.end() + (fracao.end() if fracao else 0)
+    return "".join([*partes, texto[pos:]])
+
+
+def contar_livre(texto: str) -> Counter[str]:
+    """Os mesmos padrões de ``mascarar_livre``, contados: precisa dar zero no texto publicado."""
+    t = normalizar(texto)
+    return Counter(
+        sequencia_solta=sum(_solta(m) for m in _LIVRE.finditer(t)),
+        endereco_livre=len(_LOGRADOURO_LIVRE.findall(t)),
+    )
+
+
+def _textos_livres(texto: str) -> list[str]:
+    """O texto livre nos bytes: os campos ``_CAMPOS_LIVRES`` do JSON, em qualquer nível. Os
+    outros campos (valores em texto, datas, hashes) e o relatório não são texto livre."""
+    try:
+        dados = json.loads(texto)
+    except ValueError:
+        return []
+    achados: list[str] = []
+
+    def andar(valor: object, chave: str | None) -> None:
+        if isinstance(valor, str) and chave in _CAMPOS_LIVRES:
+            achados.append(valor)
+        elif isinstance(valor, list):
+            for x in valor:
+                andar(x, chave)
+        elif isinstance(valor, dict):
+            for k, x in valor.items():
+                andar(x, str(k))
+
+    andar(dados, None)
+    return achados
+
+
 def limpar_texto(texto: str, dic: Dicionario, chave: SecretStr) -> str:
     """Texto livre sem nada que o dicionário ou os padrões reconheçam (ver o módulo)."""
     return _limpar(texto, dic, _exigir_chave(chave))[0]
@@ -577,7 +679,9 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     ``cpf`` é exatamente ``varredura_cpf.contar`` (#288, todas as formas) sobre o texto inteiro,
     sem exceção: ``conferir`` e ``contar`` nunca divergem. Os padrões largos de CPF, o
     documento ambíguo, e-mail, telefone e CEP (detectores da varredura da etapa 1 e deste
-    módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados.
+    módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados. Na
+    discriminação (``_CAMPOS_LIVRES`` do JSON), a sequência solta e o logradouro com número
+    também (#357).
     """
     texto = conteudo.decode("utf-8", errors="replace")
     n = normalizar(texto)
@@ -599,6 +703,8 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     c["nome"] = sum(len(_palavras(v).findall(sem)) for v in dic.nomes)
     c["endereco"] = sum(len(_padrao(e).findall(sem)) for e in dic.enderecos)
     c["nome_junto_de_cpf"] = len(_trocar_nomes_junto_de_cpf(_guardar_cnpjs(n))[1])
+    for livre in _textos_livres(texto):
+        c.update(contar_livre(livre))
     return +c
 
 
@@ -699,11 +805,11 @@ def pseudonimizar_dbk(
         dic.incorporar(outro)
     ambiguos = 0
 
-    def limpar(texto: str) -> str:
+    def limpar(texto: str, rotulo: str = "<NUMERO>") -> str:
         nonlocal ambiguos
         limpo, n, _ = _limpar(texto, dic, chave)
         ambiguos += n
-        return limpo
+        return mascarar_livre(limpo, rotulo)
 
     s = copy.deepcopy(d)
     s.nome = f"TITULAR-{dossie}"
@@ -726,7 +832,9 @@ def pseudonimizar_dbk(
         else:
             r.fonte = limpar(r.fonte)
     for b in s.bens:
-        b.discriminacao = limpar(b.discriminacao)
+        b.discriminacao = limpar(
+            b.discriminacao, "<CONTA>" if b.grupo in GRUPOS_DE_CONTA else "<NUMERO>"
+        )
     for dv in s.dividas:
         dv.discriminacao = limpar(dv.discriminacao)
     pendencias = []

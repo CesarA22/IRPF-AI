@@ -478,3 +478,21 @@ def test_pagamento_a_pf_sai_em_hmac_e_nunca_em_contraparte_cnpj() -> None:
     conteudo = serializar_plano(plano_entregue(m, "production"), m.dicionarios, m.cnpjs)
     assert CPF_DO_AMBIGUO.encode() not in conteudo
     assert conferir_plano(conteudo, m.dicionarios, m.cnpjs) == Counter()
+
+
+# ------------------------------------------------- #357: sequência solta no texto do plano
+
+
+@pytest.mark.parametrize("campo", ["identificador", "contraparte_nome"])
+def test_plano_com_sequencia_solta_no_texto_e_recusado(campo: str) -> None:
+    def plano(texto: str) -> bytes:
+        return json.dumps(
+            {"comandos": [{"params": {"linhas": [{"props": {campo: texto}}]}}]}
+        ).encode()
+
+    dic = [Dicionario("CT-101")]
+    assert conferir_plano(plano("CONTA PREMIER 123456789"), dic)["sequencia_solta"] == 1
+    assert conferir_plano(plano("RUA DAS FLORES FICTICIAS, 123"), dic)["endereco_livre"] == 1
+    assert (
+        conferir_plano(plano("CONTA PREMIER <CONTA> EM 31/12/2025, R$ 1.000,00"), dic) == Counter()
+    )

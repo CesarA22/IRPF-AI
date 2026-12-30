@@ -292,15 +292,18 @@ def _com_conta(dbk: bytes, conta: str) -> bytes:
 
 
 def test_conta_de_outro_titular_no_texto_e_limpa_pela_carga_inteira(tmp_path: Path) -> None:
-    """Rodada 1 do #346: a conta do CT-102 citada na discriminação do CT-101, sem palavra-chave."""
+    """Rodada 1 do #346: a conta do CT-102 citada na discriminação do CT-101, sem palavra-chave.
+    Escrita com espaço no meio: são duas sequências de 4 algarismos, que a regra da sequência
+    solta (#357) deixa; só o dicionário do outro dossiê a reconhece."""
     d = completa()
-    d.bens[0] = (*d.bens[0][:2], "REFERENCIA: 87654321, AVULSO", *d.bens[0][3:])
+    d.bens[0] = (*d.bens[0][:2], "REFERENCIA: 8765 4321, AVULSO", *d.bens[0][3:])
     a = d.dbk()
     b = _com_conta(_dbk(OUTRO), "87654321")
     arquivos = {"a": [_v(a, 1.0)], "b": [_v(b, 1.0)]}
     man = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
                      {"dossie": "CT-102", "arquivos": ["b"]})  # fmt: skip
     prep = preparar(man, DEV, "development", _leitor(arquivos))
+    assert b"8765 4321" not in prep.conteudo
     assert b"87654321" not in prep.conteudo
     assert b"REFERENCIA: <CONTA>" in prep.conteudo
     # Sem a segunda passada (cada DBK com o seu dicionário), o plano é recusado.

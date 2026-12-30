@@ -28,8 +28,10 @@ from irpf_ai.pipelines.declaracao.pseudonimizar import (
     ResiduoError,
     RevisaoNecessariaError,
     conferir,
+    contar_livre,
     gravar_saida,
     limpar_texto,
+    mascarar_livre,
     normalizar,
     pseudonimizar_dbk,
     serializar,
@@ -59,9 +61,11 @@ _R16 = (
     (Campo(488, 9), CELULAR),
     (CONTA_16, CONTA),
 )
+# O que a limpeza nunca tira: valor, CNPJ válido, data, período e área. Matrícula e inscrição de
+# IPTU viram <NUMERO> (#357: sequência solta de 5+ algarismos).
 CONTROLES = (
-    "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 MATRICULA 45.678 "
-    "IPTU 2019-2020"
+    "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 IPTU DE 12/2019 AREA "
+    "1.234,56 M2"
 )
 
 Ajustes = tuple[tuple[Campo, str], ...]
@@ -179,7 +183,7 @@ def test_texto_livre_sai_sem_nada_detectavel_e_preserva_valores(tmp_path: Path) 
     for marca in ("TITULAR-D99", "DEPENDENTE-1", "BENEFICIARIO-1", "<EMAIL>", "<TELEFONE>"):
         assert marca in texto
     assert "<CEP>" in texto
-    assert CONTROLES in texto  # valores, CNPJ, data de aquisição, matrícula e período ficam
+    assert CONTROLES in texto  # valores, CNPJ, data de aquisição, período e área ficam
 
 
 @pytest.mark.parametrize(
@@ -262,7 +266,7 @@ def test_celular_com_ddd_some_dos_digitos(disc: str, tmp_path: Path) -> None:
     r, _ = _limpo_e_gravado(f"{disc}; {CONTROLES}", tmp_path)
     texto = r.declaracao.bens[0].discriminacao
     assert "34567890" not in _digitos(texto)
-    assert CONTROLES in texto  # inclusive os dois anos
+    assert CONTROLES in texto  # inclusive o período
 
 
 @pytest.mark.parametrize(
@@ -688,8 +692,9 @@ def test_identificador_de_outro_dossie_da_carga_e_limpo_no_texto_livre() -> None
     outro = pseudonimizar_dbk(_dbk(r16=((CONTA_16, "87654321"),)), DEV, "CT-102").dicionario
     disc = "REFERENCIA: 87654321, AVULSO"
     sozinho = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101")
-    assert "87654321" in sozinho.declaracao.bens[0].discriminacao
-    assert conferir(json.dumps(sozinho.declaracao.bens[0].discriminacao).encode(), outro)
+    # Sem o dicionário do outro, a sequência solta já sai como <NUMERO> (#357); com ele, a conta
+    # sai como <CONTA>: o dicionário alheio continua sendo usado.
+    assert sozinho.declaracao.bens[0].discriminacao == "REFERENCIA: <NUMERO>, AVULSO"
     junto = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101", [outro])
     assert junto.declaracao.bens[0].discriminacao.startswith("REFERENCIA: <CONTA>")
     assert "87654321" in junto.dicionario.contas
@@ -737,3 +742,123 @@ def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
     assert conferir(b'"CONTA <CONTA>, 1.000,00"', dic) == Counter()  # valor em reais
     for valor in ("POUPANCA 1.234,56", "POUPANCA 1234,56", "CONTA <CONTA>,1.000,00"):
         assert limpar_texto(valor, dic, DEV) == valor  # centavos: dois algarismos, sem DV
+
+
+# ------------------------------------------- #357: sequência solta e logradouro no texto livre
+
+SOLTOS = [  # (texto já limpo, rótulo, saída)
+    ("CONTA CORRENTE PREMIER 123456789 BANCO FICTICIO", "<CONTA>",
+     "CONTA CORRENTE PREMIER <CONTA> BANCO FICTICIO"),
+    ("CONTA PLUS PREMIER 0012-345678901", "<CONTA>", "CONTA PLUS PREMIER <CONTA>"),
+    ("PAR 1234,56789-0", "<CONTA>", "PAR 1234,<CONTA>"),  # vírgula não liga
+    ("VEICULO RENAVAM 12345678901", "<NUMERO>", "VEICULO RENAVAM <NUMERO>"),
+    ("CHASSI 9BWZZZ377VT004251", "<NUMERO>", "CHASSI 9BWZZZ377VT<NUMERO>"),
+    ("MATRICULA 12.345 DO 2O CRI", "<NUMERO>", "MATRICULA <NUMERO> DO 2O CRI"),
+    ("INSCRICAO IPTU 123.456.789-0", "<NUMERO>", "INSCRICAO IPTU <NUMERO>"),
+    ("APOLICE 0012345678 VGBL", "<NUMERO>", "APOLICE <NUMERO> VGBL"),
+    ("CONTRATO 2024/123456", "<NUMERO>", "CONTRATO <NUMERO>"),
+    ("NF 12345 DE 2025", "<NUMERO>", "NF <NUMERO> DE 2025"),
+    ("PROCESSO 0001234-56.2020.8.26.0100", "<NUMERO>", "PROCESSO <NUMERO>"),
+    ("SAFRA 2024/2025", "<NUMERO>", "SAFRA <NUMERO>"),  # não é data
+    ("EM 1/5/2025", "<NUMERO>", "EM <NUMERO>"),  # dia e mês com dois algarismos
+    ("EM 32/12/2025", "<NUMERO>", "EM <NUMERO>"),  # dia inválido
+    ("12.345,678901 COTAS", "<NUMERO>", "<NUMERO> COTAS"),  # 6 casas: não é valor, vão juntas
+    ("EM 31/12/2025: 12.345,67890123 COTAS.", "<CONTA>", "EM 31/12/2025: <CONTA> COTAS."),
+    ("123456,7", "<CONTA>", "<CONTA>"),
+    ("CNPJ 11.222.333/0001-80", "<NUMERO>", "CNPJ <NUMERO>"),  # DV inválido
+]  # fmt: skip
+MANTIDOS = [
+    "ADQUIRIDO EM 31/12/2025", "EM 31.12.2025", "EM 31-12-2025", "DATA 2025-12-31",
+    "COMPETENCIA 12/2025", "EM 01/02/25", "VALOR 1.234.567,89", "VALOR 350000,00",
+    "POR R$ 350.000", "POR R$350.000", "US$ 15.000", "10.000 QUOTAS", "10.000QUOTAS",
+    "PARTICIPACAO 33,33%", "AREA DE 12.345,67 M2", "50000 M2", "CNPJ 11.222.333/0001-81",
+    "1234,56789 COTAS",
+    f"CNPJ {CNPJ_LETRAS_PONTUADO}", "ANO 2025", "AGENCIA 1234", "APTO 51", "TITULAR-CT-101",
+    f"<cpf:{'a1' * 32}> <CONTA> <NUMERO> <ENDERECO>",
+]  # fmt: skip
+ENDERECOS = [
+    ("CASA NA RUA DAS FLORES FICTICIAS, 123 APTO 45", "CASA NA <ENDERECO> APTO 45"),
+    ("SALA NA AV. BRASIL FICTICIA NO 1000", "SALA NA <ENDERECO>"),
+    ("IMOVEL NA RUA 25 DE MARCO FICTICIA, 100", "IMOVEL NA <ENDERECO>"),
+    ("ALAMEDA DOS IPES FICTICIOS 77B", "<ENDERECO>"),
+    ("SITIO NA ESTRADA MUNICIPAL FICTICIA KM 12", "SITIO NA <ENDERECO>"),
+]
+SEM_ENDERECO = ["TERRENO LOTE 3 QUADRA 5", "RUA DAS FLORES FICTICIAS S/N", "GARUA 123"]
+
+
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
+def test_sequencia_solta_vira_rotulo(texto: str, rotulo: str, saida: str) -> None:
+    assert mascarar_livre(texto, rotulo) == saida
+
+
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
+def test_saida_da_mascara_nao_deixa_resto_de_conta(texto: str, rotulo: str, saida: str) -> None:
+    bruto = json.dumps({"discriminacao": mascarar_livre(texto, rotulo)}).encode()
+    assert conferir(bruto, Dicionario("CT-101")) == Counter()
+
+
+@pytest.mark.parametrize("texto", MANTIDOS)
+def test_data_valor_cnpj_e_token_ficam(texto: str) -> None:
+    assert mascarar_livre(texto, "<CONTA>") == texto
+    assert contar_livre(texto) == Counter()
+
+
+@pytest.mark.parametrize(("texto", "saida"), ENDERECOS)
+def test_logradouro_com_numero_vira_endereco(texto: str, saida: str) -> None:
+    assert mascarar_livre(texto) == saida
+    assert contar_livre(texto)["endereco_livre"] == 1
+    assert contar_livre(saida) == Counter()
+
+
+@pytest.mark.parametrize("texto", SEM_ENDERECO)
+def test_sem_tipo_de_logradouro_ou_sem_numero_fica(texto: str) -> None:
+    assert mascarar_livre(texto) == texto
+
+
+@pytest.mark.parametrize("campo", ["discriminacao", "beneficiario", "fonte", "relacao",
+                                   "identificador", "contraparte_nome"])  # fmt: skip
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
+def test_conferencia_conta_sequencia_solta_no_texto_livre(
+    campo: str, texto: str, rotulo: str, saida: str
+) -> None:
+    """Na saída do #340 e no plano, em qualquer nível do JSON; depois da máscara, zero."""
+
+    def bruto(t: str) -> bytes:
+        return json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: t}}]}}]}).encode()
+
+    assert conferir(bruto(texto), Dicionario("CT-101"))["sequencia_solta"] >= 1
+    assert conferir(bruto(saida), Dicionario("CT-101"))["sequencia_solta"] == 0
+
+
+def test_conferencia_so_olha_o_texto_livre() -> None:
+    """Valor em texto ("529982247.250"), data e chave não são texto livre; o relatório também não."""
+    outros = {"saldo_atual": "529982247.250", "data": "2025-12-31", "id": "CT-101/x/12345678"}
+    assert conferir(json.dumps(outros).encode(), Dicionario("CT-101"))["sequencia_solta"] == 0
+    assert conferir(b"| CT-101 | 12345678 (2026-12-30 10:00 UTC) |", Dicionario("x")) == Counter()
+
+
+def test_dbk_com_numero_solto_e_logradouro_sai_rotulado_e_a_conferencia_da_zero() -> None:
+    """Bens e nome de PJ com número solto, e o campo de conta estruturado vazio."""
+    d = completa()
+    d.bens += [
+        ("06", "01", "Conta corrente Premier 123456789 no Banco Ficticio", "105 - BRASIL",
+         Decimal("10.00"), Decimal("20.00")),
+        ("02", "01", "Veiculo RENAVAM 12345678901", "105 - BRASIL", Decimal("1.00"),
+         Decimal("1.00")),
+    ]  # fmt: skip
+    d.pagamentos.append(("10", "Clinica Ficticia 7654321", "11.222.333/0001-81",
+                         [Decimal("100.00"), Decimal("0.00")]))  # fmt: skip
+    r = pseudonimizar_dbk(d.dbk(), DEV, "CT-101")
+    discs = [b.discriminacao for b in r.declaracao.bens]
+    assert "CONTA CORRENTE PREMIER <CONTA> NO BANCO FICTICIO" in discs
+    assert "VEICULO RENAVAM <NUMERO>" in discs
+    assert "<ENDERECO>" in discs[0]
+    assert "MATRICULA <NUMERO>" in discs[0]
+    assert "CLINICA FICTICIA <NUMERO>" in [p.beneficiario for p in r.declaracao.pagamentos]
+    conteudo = serializar(r)
+    for numero in (b"123456789", b"12345678901", b"7654321", b'12345"'):
+        assert numero not in conteudo
+    assert conferir(conteudo, r.dicionario) == Counter()
+    # Reinjetar o número nos bytes publicados é recusado.
+    sujo = conteudo.replace(b"PREMIER <CONTA>", b"PREMIER 123456789")
+    assert conferir(sujo, r.dicionario)["sequencia_solta"] == 1
