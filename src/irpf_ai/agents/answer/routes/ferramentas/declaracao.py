@@ -22,6 +22,7 @@ from irpf_ai.agents.answer.routes.ferramentas.comum import (
     Params,
     ano_lido,
     dicts,
+    inteiro,
     txt,
     valor_citado,
 )
@@ -87,12 +88,19 @@ OPTIONAL MATCH (d)<-[:INTEGRA]-(doc:Documento:Contribuinte {{tipo_codigo: '{TIPO
 WITH d, doc ORDER BY doc.hash LIMIT 1
 RETURN d.id AS dossie, d.ano_calendario AS ano_calendario, doc.hash AS documento,
 """
+# País ausente não é Brasil (a carga das dívidas não o grava): com o recorte de exterior, o item
+# sem país faz a resposta se abster, em vez de cair num dos lados.
 CYPHER_ITENS = (
     _BASE
-    + """  COLLECT {
+    + """  size(COLLECT {
+    MATCH (doc)-[:REFERE_SE_A]->(i:ItemPatrimonial:Contribuinte {natureza: $natureza})
+    WHERE ($codigo IS NULL OR i.codigo_receita = $codigo) AND i.pais IS NULL
+    RETURN i.id
+  }) AS sem_pais,
+  COLLECT {
     MATCH (doc)-[:REFERE_SE_A]->(i:ItemPatrimonial:Contribuinte {natureza: $natureza})
     WHERE ($codigo IS NULL OR i.codigo_receita = $codigo)
-      AND ($exterior IS NULL OR (coalesce(i.pais, 'BR') <> 'BR') = $exterior)
+      AND ($exterior IS NULL OR (i.pais <> 'BR') = $exterior)
     RETURN {id: i.id, identificador: i.identificador, grupo: i.grupo_receita,
             codigo: i.codigo_receita, pais: i.pais,
             saldos: COLLECT { MATCH (i)-[:TEM_SALDO]->(s:Saldo)-[:EXTRAIDO_DE]->(doc)
@@ -179,6 +187,13 @@ class DeclaracaoEntregue(Ferramenta[ParamsDeclaracao]):
                 [consulta],
                 vazio_motivo=f"o dossiê {dossie} não tem a declaração entregue no Grafo 2",
             )
+        if params.exterior is not None and (sem_pais := inteiro(b.get("sem_pais"))):
+            itens = plural(sem_pais, "item", "itens")
+            return self.resultado(
+                [consulta],
+                vazio_motivo=f"no dossiê {dossie}, {itens} do quadro não {'tem' if sem_pais == 1 else 'têm'}"
+                " país na declaração entregue: não dá para separar exterior e Brasil",
+            )
         lido = DossieLido(id=dossie, ano=ano)
         fatos = [_resumo(quadro, params, consulta.ref, dossie, ano, linhas, base)]
         if registros:
@@ -226,8 +241,12 @@ def _texto(valor: JsonValue) -> str | None:
     return None if d is None else str(d)
 
 
-def _soma(linhas: Sequence[dict[str, JsonValue]], campo: str) -> Decimal:
-    return sum((_dec(linha.get(campo)) or Decimal(0) for linha in linhas), Decimal(0))
+def _soma(linhas: Sequence[dict[str, JsonValue]], campo: str) -> Decimal | None:
+    """A soma do campo, ou None se algum registro não o traz: ausência não é zero."""
+    valores = [_dec(linha.get(campo)) for linha in linhas]
+    if any(v is None for v in valores):
+        return None
+    return sum((v for v in valores if v is not None), Decimal(0))
 
 
 def _campo_total(quadro: str) -> str:
@@ -256,25 +275,36 @@ def _resumo(
     valores.append(valor_citado(c, None, "contagem(linhas)", fmt_int(n), "quantidade", c))
     texto = f"{abre}, há {plural(n, *_NOME[quadro])}{filtro}"
     if quadro in ("bens", "dividas") and ano:
-        atual, anterior = _soma(linhas, "saldo_atual"), _soma(linhas, "saldo_anterior")
-        valores += [
-            valor_citado(c, None, "soma(saldo_atual)", fmt_brl(atual), "BRL", entidade),
-            valor_citado(c, None, "soma(saldo_anterior)", fmt_brl(anterior), "BRL", entidade),
-            valor_citado(c, None, "ano_calendario", f"31/12/{ano}", "data", entidade),
-            valor_citado(c, None, "ano_calendario - 1", f"31/12/{ano - 1}", "data", entidade),
-        ]
-        texto += (f", com total de {fmt_brl(atual)} em 31/12/{ano} ({fmt_brl(anterior)} em "
-                  f"31/12/{ano - 1})")  # fmt: skip
+        totais, faltam = [], []
+        for campo, a in (("saldo_atual", ano), ("saldo_anterior", ano - 1)):
+            total = _soma(linhas, campo)
+            if total is None:
+                faltam.append(f"31/12/{a}")
+                continue
+            totais.append(f"{fmt_brl(total)} em 31/12/{a}")
+            valores += [
+                valor_citado(c, None, f"soma({campo})", fmt_brl(total), "BRL", entidade),
+                valor_citado(c, None, "ano_calendario", f"31/12/{a}", "data", entidade),
+            ]
+        if totais:
+            texto += f", com total de {totais[0]}" + (f" ({totais[1]})" if len(totais) > 1 else "")
+        if faltam:
+            texto += (f"; o total de {lista_pt(faltam)} não sai, porque nem todo item tem saldo "
+                      "declarado nesse ano")  # fmt: skip
     elif quadro in ("rendimentos", "pagamentos"):
         total = _soma(linhas, "valor")
-        valores.append(valor_citado(c, None, "soma(valor)", fmt_brl(total), "BRL", entidade))
-        texto += f", com total de {fmt_brl(total)}"
-        if quadro == "rendimentos":
-            imposto = _soma(linhas, "imposto")
+        if total is None:
+            texto += "; o total não sai, porque nem todo registro tem valor declarado"
+        else:
+            valores.append(valor_citado(c, None, "soma(valor)", fmt_brl(total), "BRL", entidade))
+            texto += f", com total de {fmt_brl(total)}"
+        if quadro == "rendimentos" and (imposto := _soma(linhas, "imposto")) is not None:
             valores.append(
                 valor_citado(c, None, "soma(imposto)", fmt_brl(imposto), "BRL", entidade)
             )
-            texto += f" e imposto retido de {fmt_brl(imposto)}"
+            texto += (
+                f"{' e' if total is not None else ', com'} imposto retido de {fmt_brl(imposto)}"
+            )
     return Fato(texto=f"{texto}.", citacoes=[c, *base], valores=valores)
 
 
@@ -311,23 +341,26 @@ def _fatos_por_linha(
             texto = (f"No dossiê {dossie}, dependente {txt(linha.get('rotulo'))}"
                      f"{f' (código de relação {cod})' if cod else ''}.")  # fmt: skip
         else:
-            v = _dec(linha.get("valor")) or Decimal(0)
-            valores.append(valor_citado(c, n, "valor", fmt_brl(v), "BRL", ent))
+            v = _dec(linha.get("valor"))
+            if v is not None:
+                valores.append(valor_citado(c, n, "valor", fmt_brl(v), "BRL", ent))
+            quanto = "sem valor declarado" if v is None else fmt_brl(v)
             nome = txt(linha.get("contraparte"))
             parte = ("pessoa física (pseudonimizada)" if linha.get("pessoa_fisica")
                      else f"“{_curto(nome)}”" if nome else "fonte sem nome")  # fmt: skip
             if quadro == "rendimentos":
-                imposto = _dec(linha.get("imposto")) or Decimal(0)
-                valores.append(valor_citado(c, n, "imposto", fmt_brl(imposto), "BRL", ent))
-                texto = (f"No dossiê {dossie}, rendimento de {parte}: {fmt_brl(v)}, com imposto "
-                         f"retido de {fmt_brl(imposto)}.")  # fmt: skip
+                texto = f"No dossiê {dossie}, rendimento de {parte}: {quanto}"
+                if (imposto := _dec(linha.get("imposto"))) is not None:
+                    valores.append(valor_citado(c, n, "imposto", fmt_brl(imposto), "BRL", ent))
+                    texto += f", com imposto retido de {fmt_brl(imposto)}"
+                texto += "."
             else:
                 cod = txt(linha.get("codigo"))
                 if cod:
                     valores.append(valor_citado(c, n, "codigo", cod, "codigo", ent))
                 texto = (
                     f"No dossiê {dossie}, pagamento{f' de código {cod}' if cod else ''} a "
-                    f"{parte}: {fmt_brl(v)}"
+                    f"{parte}: {quanto}"
                 )
                 nd = _dec(linha.get("parcela_nao_dedutivel"))
                 if nd:
@@ -336,7 +369,11 @@ def _fatos_por_linha(
                     )
                     texto += f", com parcela não dedutível de {fmt_brl(nd)}"
                 texto += "."
-        fatos.append(Fato(texto=texto, citacoes=[c, *refs_linha], valores=valores))
+        # Fora do prompt do modelo: a discriminação e o nome da contraparte são texto livre da
+        # declaração, e o resumo do modelo só precisa do total (#353, revisão).
+        fatos.append(
+            Fato(texto=texto, citacoes=[c, *refs_linha], valores=valores, explicavel=False)
+        )
     return fatos
 
 
@@ -391,11 +428,15 @@ def comparar(partes: Sequence[ResultadoFerramenta], quadro: str) -> ResultadoFer
         consulta = p.consultas[0]
         linhas = [x for x in consulta.linhas if x.get("registros") != 0]
         dossie = txt(consulta.linhas[0].get("dossie")) if consulta.linhas else ""
-        if quadro == "dependentes":
-            medida = Decimal(len(linhas))
-        else:
-            medida = sum((_dec(x.get(_campo_total(quadro))) or Decimal(0) for x in linhas),
-                         Decimal(0))  # fmt: skip
+        medida = Decimal(len(linhas)) if quadro == "dependentes" else (
+            _soma(linhas, _campo_total(quadro)) if linhas else Decimal(0))  # fmt: skip
+        if medida is None:  # sem a medida de cada dossiê, não há ordem
+            return ResultadoFerramenta(
+                ferramenta=partes[0].ferramenta, gera_apontamento=False,
+                consultas=[c for p in partes for c in p.consultas],
+                vazio_motivo=f"não dá para comparar: no dossiê {dossie}, nem todo registro tem "
+                f"{'saldo' if quadro in ('bens', 'dividas') else 'valor'} declarado",
+            )  # fmt: skip
         cabecas.append((medida, dossie, len(linhas), consulta.ref))
     cabecas.sort(key=lambda x: (-x[0], x[1]))
     nomes = _NOME.get(quadro, (quadro, quadro))

@@ -215,6 +215,8 @@ class AgenteRespostas:
                     raise _Abstencao("sem_contexto")
             elif decisao.fora_de_escopo:
                 raise _Abstencao("fora_de_escopo")
+            elif decisao.motivo is not None:
+                raise _Abstencao("sem_contexto", decisao.motivo)
             elif decisao.ferramenta not in self._ferramentas:
                 raise _Abstencao("sem_contexto")
             # Limite numérico que não virou filtro ("mais de alguns ativos"): prefere abster a

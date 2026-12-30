@@ -21,6 +21,8 @@ class Decisao:
     fora_de_escopo: bool = False
     # Mais de um dossiê (#353): o agente chama a ferramenta uma vez por dossiê, com `dossie`.
     por_dossie: tuple[str, ...] = ()
+    # Abstenção com motivo decidida pela regra (#353: recorte da declaração que não dá para atender).
+    motivo: str | None = None
 
 
 # Fora de escopo é pedir a CONTA ou a AÇÃO, e só isso é recusado aqui. "Quem é obrigado a entregar a
@@ -88,25 +90,127 @@ _LISTA_DOSSIES = re.compile(
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
     r"|em analise|no grafo|no sistema))*$"
 )
-# O quadro da declaração entregue de um dossiê (#353), na ordem em que se decide: dependentes e
-# rendimentos antes de pagamentos ("rendimentos pagos"), e dívidas antes de bens.
-_QUADROS = (
-    ("dependentes", re.compile(r"\bdependentes?\b")),
-    ("rendimentos", re.compile(r"\b(rendiment\w*|salari\w*|fontes? pagadoras?)\b")),
-    (
-        "pagamentos",
-        re.compile(r"\b(deduc\w*|dedut\w*|deduz\w*|deduzi\w*|pagamentos?|despesas?|gastos?)\b"),
-    ),
-    ("dividas", re.compile(r"\b(dividas?|onus|passivos?|financiamentos?|emprestimos?)\b")),
-    (
-        "bens",
-        re.compile(
-            r"\b(bens|direitos|patrimoni\w*|ativos?|imove\w*|aplicac\w*|veiculos?"
-            r"|quotas?|acoes|participac\w*)\b"
-        ),
-    ),
+# A declaração entregue de um dossiê (#353): só o quadro inteiro, com no máximo um código (dois
+# algarismos) e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta. A
+# pergunta inteira precisa caber nisso (palavras do quadro e neutras): subtipo ("veículos",
+# "isentos", "médicas"), dois quadros ou filtros diferentes viram abstenção com motivo, e não o
+# quadro inteiro no lugar do recorte.
+_QUADROS = {
+    "bens": frozenset({"bens", "bem", "direitos", "patrimonio", "patrimonial", "ativos", "ativo"}),
+    "dividas": frozenset({"dividas", "divida", "onus", "passivos", "passivo"}),
+    "rendimentos": frozenset({"rendimentos", "rendimento", "tributaveis", "tributavel"}),
+    "pagamentos": frozenset({"pagamentos", "pagamento", "deducoes", "deducao", "dedutiveis",
+                             "dedutivel", "despesas", "despesa", "gastos", "deduziu"}),
+    "dependentes": frozenset({"dependentes", "dependente"}),
+}  # fmt: skip
+# Só os rendimentos são todos de pessoa jurídica: lá "pessoa jurídica" e "fonte pagadora" não recortam.
+_DO_QUADRO = {"rendimentos": frozenset({"pessoa", "juridica", "pj", "fonte", "fontes", "pagadora",
+                                        "pagadoras", "recebeu", "recebidos", "recebidas"})}  # fmt: skip
+_NEUTRAS = frozenset(
+    [
+        "quais",
+        "qual",
+        "quanto",
+        "quantos",
+        "quantas",
+        "que",
+        "quem",
+        "o",
+        "a",
+        "os",
+        "as",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "de",
+        "no",
+        "na",
+        "nos",
+        "nas",
+        "ao",
+        "aos",
+        "e",
+        "em",
+        "tem",
+        "teve",
+        "tinha",
+        "possui",
+        "declarou",
+        "declarados",
+        "declaradas",
+        "declarado",
+        "declarada",
+        "declara",
+        "entregue",
+        "declaracao",
+        "dossie",
+        "dossies",
+        "contribuinte",
+        "contribuintes",
+        "cliente",
+        "titular",
+        "liste",
+        "listar",
+        "lista",
+        "mostre",
+        "mostrar",
+        "me",
+        "total",
+        "totais",
+        "valor",
+        "valores",
+        "soma",
+        "sao",
+        "foram",
+        "ha",
+        "existem",
+        "todos",
+        "todas",
+        "seu",
+        "seus",
+        "sua",
+        "suas",
+        "pelo",
+        "pela",
+        "para",
+        "por",
+        "com",
+        "pagou",
+        "fez",
+        "mais",
+        "menos",
+        "maior",
+        "menor",
+        "compare",
+        "comparar",
+        "comparacao",
+        "entre",
+        "ou",
+        "versus",
+        "vs",
+        "x",
+        "ano",
+        "calendario",
+        "exercicio",
+        "dirpf",
+        "reais",
+    ]
 )
-_CODIGO = re.compile(r"\bcodigo (\d{1,2})\b")
+_SUBTIPOS = re.compile(
+    r"\b(veicul\w*|carros?|imove\w*|aplicac\w*|contas?|quotas?|acoes|participac\w*|cripto\w*"
+    r"|salari\w*|isent\w*|exclusiv\w*|alugue\w*|dividend\w*|juros|medic\w*|saude|educac\w*"
+    r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*)\b"
+)
+_CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
+_CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
+_ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
+_ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
+RECORTE_SEM_SUPORTE = (
+    "a declaração entregue só responde por quadro inteiro (bens e direitos, dívidas, rendimentos "
+    "tributáveis de pessoa jurídica, pagamentos ou dependentes), com no máximo um código de dois "
+    "algarismos e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta"
+)
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
     r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
@@ -199,13 +303,8 @@ def rotear(pergunta: str) -> Decisao | None:
             params["tipo_item"] = termo
         return Decisao("documentos_exigidos", "documentos_exigidos", params)
 
-    if dossies and (quadro := next((q for q, p in _QUADROS if p.search(texto)), None)):
-        params = _filtros_da_declaracao(texto, quadro)
-        unicos = tuple(dict.fromkeys(dossies))
-        if len(unicos) == 1:
-            return Decisao("declaracao_entregue", "declaracao_entregue",
-                           {"dossie": unicos[0], **params})  # fmt: skip
-        return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=unicos)
+    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)))):
+        return declaracao
 
     if _TIPOS.search(texto):
         ativo = re.search(r"\b(ativo|ativos|bem|bens)\b", texto) is not None
@@ -239,17 +338,43 @@ def rotear(pergunta: str) -> Decisao | None:
     return None
 
 
-def _filtros_da_declaracao(texto: str, quadro: str) -> dict[str, object]:
-    """O quadro e os filtros simples: o código ("código 11") e, em bens e dívidas, o exterior."""
+def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
+    """O quadro da declaração entregue e os filtros, ou a abstenção com motivo (#353). None: a
+    pergunta não fala de quadro nenhum."""
+    resto = _CT_NORMAL.sub(" ", texto)
+    codigos = set(_CODIGOS.findall(resto))
+    resto = _CODIGOS.sub(" ", resto)
+    onde = {m.group(0).removesuffix("s") for m in _ONDE.finditer(resto)}
+    palavras = _ONDE.sub(" ", resto).split()
+    quadros = [q for q, termos in _QUADROS.items() if termos & set(palavras)]
+    if not quadros and not _SUBTIPOS.search(texto):
+        return None
+    recusa = Decisao("recorte_da_declaracao", motivo=RECORTE_SEM_SUPORTE)
+    if len(quadros) != 1 or _SUBTIPOS.search(texto):
+        return recusa
+    quadro = quadros[0]
+    aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
+    if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
+        return recusa
     params: dict[str, object] = {"quadro": quadro}
-    if quadro in ("bens", "dividas", "pagamentos") and (codigo := _CODIGO.search(texto)):
-        params["codigo"] = f"{int(codigo.group(1)):02d}"
-    if quadro in ("bens", "dividas"):
-        if re.search(r"\bexterior\b", texto):
-            params["exterior"] = True
-        elif re.search(r"\b(?:no brasil|nacionais?)\b", texto):
-            params["exterior"] = False
-    return params
+    if codigos:
+        if len(codigos) > 1 or quadro not in ("bens", "dividas", "pagamentos"):
+            return recusa
+        if len(codigo := codigos.pop()) > 2:
+            return recusa
+        params["codigo"] = f"{int(codigo):02d}"
+    if onde:
+        if (len(onde) > 1 and not onde <= {"brasil", "nacional"}) or quadro not in (
+            "bens",
+            "dividas",
+        ):
+            return recusa
+        params["exterior"] = "exterior" in onde
+    if len(dossies) == 1:
+        return Decisao(
+            "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
+        )
+    return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
 
 
 def _termo_depois(pergunta: str, gatilho: str) -> str | None:

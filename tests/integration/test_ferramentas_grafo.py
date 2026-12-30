@@ -192,6 +192,18 @@ CREATE
      natureza: 'pagamento_dedutivel', codigo: '10', valor: 300.0, secao: 9,
      contraparte_nome: 'Clínica Fictícia', fonte_dado: 'declaracao', ano_calendario: 2025}),
   (ff7)-[:EXTRAIDO_DE]->(decl1), (ff8)-[:EXTRAIDO_DE]->(decl1),
+  // Dívida sem país, como a carga grava (#353, revisão): não é do Brasil nem do exterior.
+  (i10:ItemPatrimonial:Contribuinte:TesteFerramentas {id: 'IT-10',
+     tipo_codigo: 'TI-DIVIDA-FINANCIAMENTO', natureza: 'passivo',
+     identificador: 'Dívida fictícia', codigo_receita: '11'}),
+  (g)-[:POSSUI {percentual: 100.0}]->(i10), (decl1)-[:REFERE_SE_A]->(i10),
+  (i10)-[:TEM_SALDO]->(sa10:Saldo:Contribuinte:TesteFerramentas {id: 'SA-10',
+     data: date('2025-12-31'), valor: 345.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (i10)-[:TEM_SALDO]->(sa10a:Saldo:Contribuinte:TesteFerramentas {id: 'SA-10a',
+     data: date('2024-12-31'), valor: 0.0, moeda: 'BRL', base: 'custo',
+     fonte_dado: 'declaracao'}),
+  (sa10)-[:EXTRAIDO_DE]->(decl1), (sa10a)-[:EXTRAIDO_DE]->(decl1),
   (doc1:Documento:Contribuinte:TesteFerramentas {hash: 'h-escritura', tipo_codigo: 'TD-ESCRITURA',
      ano_calendario: 2026}),
   (doc4:Documento:Contribuinte:TesteFerramentas {hash: 'h-contrato',
@@ -479,6 +491,25 @@ async def test_declaracao_entregue_so_traz_o_que_a_declaracao_do_dossie_declara(
     )
     outro = await rodar(leitor, "declaracao_entregue", dossie="CT-102")
     assert [x["id"] for x in outro.consultas[0].linhas] == ["IT-9"]
+    # IT-9 não tem o saldo de 2024: esse total não sai, em vez de virar zero.
+    assert textos(outro)[0] == (
+        "Na declaração entregue do dossiê CT-102, há 1 bem ou direito, com total de R$ 5.000,00 "
+        "em 31/12/2025; o total de 31/12/2024 não sai, porque nem todo item tem saldo declarado "
+        "nesse ano."
+    )
+    # Dívida sem país: listada sem lado, e o recorte de exterior se abstém.
+    dividas = await rodar(leitor, "declaracao_entregue", dossie="CT-101", quadro="dividas")
+    assert textos(dividas)[1] == (
+        "No dossiê CT-101, “Dívida fictícia” (código 11): R$ 0,00 em 31/12/2024 e R$ 345,00 em "
+        "31/12/2025."
+    )
+    fora = await rodar(
+        leitor, "declaracao_entregue", dossie="CT-101", quadro="dividas", exterior=True
+    )
+    assert fora.vazio_motivo == (
+        "no dossiê CT-101, 1 item do quadro não tem país na declaração entregue: não dá para "
+        "separar exterior e Brasil"
+    )
     # Os sintéticos não têm declaração entregue: abstenção com motivo.
     sintetico = await rodar(leitor, "declaracao_entregue", dossie="CT-001")
     assert sintetico.vazio_motivo == "o dossiê CT-001 não tem a declaração entregue no Grafo 2"

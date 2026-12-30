@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from irpf_ai.agents.answer.context import Consultas
-from irpf_ai.agents.answer.router import rotear
+from irpf_ai.agents.answer.router import RECORTE_SEM_SUPORTE, rotear
 from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
 from irpf_ai.agents.answer.routes.ferramentas.declaracao import comparar
 from irpf_ai.agents.answer.routes.tools import ParametroInvalidoError, ResultadoFerramenta
@@ -74,10 +74,11 @@ async def test_rendimentos_e_pagamentos_com_totais_e_beneficiario_pseudonimizado
     r = await _rodar(_linha(rendimentos), quadro="rendimentos")
     assert [f.texto for f in r.fatos] == [
         "Na declaração entregue do dossiê CT-901, há 2 rendimentos tributáveis recebidos de pessoa "
-        "jurídica, com total de R$ 6.000,00 e imposto retido de R$ 500,50.",
+        "jurídica, com total de R$ 6.000,00.",
         "No dossiê CT-901, rendimento de “Empresa Fictícia”: R$ 5.000,00, com imposto retido de "
         "R$ 500,50.",
-        "No dossiê CT-901, rendimento de fonte sem nome: R$ 1.000,00, com imposto retido de R$ 0,00.",
+        # Imposto ausente não vira zero: some da frase, e o total do imposto não sai.
+        "No dossiê CT-901, rendimento de fonte sem nome: R$ 1.000,00.",
     ]
 
     pagamentos = [{"id": "p1", "codigo": "10", "valor": 300.0, "parcela_nao_dedutivel": 50.0,
@@ -154,7 +155,7 @@ async def test_comparacao_ordena_em_codigo_e_nao_passa_pelo_modelo() -> None:
         ("Qual o patrimônio total do CT-102?", {"dossie": "CT-102", "quadro": "bens"}),
         ("Quais rendimentos o CT-103 recebeu em 2025?", {"dossie": "CT-103", "quadro": "rendimentos"}),
         ("Quem pagou rendimentos ao CT-101?", {"dossie": "CT-101", "quadro": "rendimentos"}),
-        ("Quais despesas médicas o CT-104 deduziu?", {"dossie": "CT-104", "quadro": "pagamentos"}),
+        ("Quais deduções o CT-104 declarou?", {"dossie": "CT-104", "quadro": "pagamentos"}),
         ("O CT-105 tem dependentes?", {"dossie": "CT-105", "quadro": "dependentes"}),
         ("Quais dívidas tem o CT-106?", {"dossie": "CT-106", "quadro": "dividas"}),
         ("Quais bens no exterior tem o CT-101?",
@@ -196,3 +197,81 @@ def test_as_regras_anteriores_nao_perdem_para_a_declaracao(pergunta: str, ferram
     decisao = rotear(pergunta)
     assert decisao is not None
     assert decisao.ferramenta == ferramenta
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        # Subtipo ou qualificador sem suporte: nunca o quadro inteiro no lugar (revisão do #355).
+        "Quais rendimentos isentos do CT-101?", "Quantos veículos o CT-101 declarou?",
+        "Qual o total de despesas médicas do CT-101?", "Quais pagamentos a pessoa física do CT-101?",
+        # Dois quadros, ou filtros diferentes ou inválidos.
+        "Quais bens e dívidas do CT-101?",
+        "Compare os bens de código 11 do CT-101 com os de código 01 do CT-102",
+        "Compare os bens no Brasil do CT-101 com os do exterior do CT-102",
+        "Quais bens de código 999 do CT-101?", "Quais bens de código 11 e 12 do CT-101?",
+        "Quais rendimentos no exterior do CT-101?", "Quais dependentes de código 21 do CT-101?",
+    ],
+)  # fmt: skip
+def test_recorte_sem_suporte_abstem_com_motivo(pergunta: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert (decisao.regra, decisao.ferramenta, decisao.motivo) == (
+        "recorte_da_declaracao", None, RECORTE_SEM_SUPORTE
+    )  # fmt: skip
+
+
+def test_codigo_comum_aos_dois_dossies_compara() -> None:
+    decisao = rotear("Compare os bens de código 11 do CT-101 e do CT-102")
+    assert decisao is not None
+    assert (decisao.params, decisao.por_dossie) == (
+        {"quadro": "bens", "codigo": "11"}, ("CT-101", "CT-102")
+    )  # fmt: skip
+
+
+async def test_pais_ausente_nao_e_brasil_com_o_recorte_de_exterior() -> None:
+    com_recorte = {**_linha([]), "sem_pais": 1}
+    r = await _rodar(com_recorte, quadro="dividas", exterior=False)
+    assert r.vazio_motivo == (
+        "no dossiê CT-901, 1 item do quadro não tem país na declaração entregue: não dá para "
+        "separar exterior e Brasil"
+    )
+    divida = {**_bem("d", 10.0, 20.0), "pais": None}
+    sem_recorte = await _rodar({**_linha([divida]), "sem_pais": 1}, quadro="dividas")
+    assert "no Brasil" not in sem_recorte.fatos[1].texto
+    assert sem_recorte.fatos[1].texto.startswith(
+        "No dossiê CT-901, “Bem fictício d” (grupo 01, código 11): "
+    )
+
+
+async def test_saldo_ausente_nao_vira_zero_e_zero_declarado_conta() -> None:
+    sem_2024 = _bem("a", 0.0, 0.0)
+    sem_2024["saldos"] = sem_2024["saldos"][1:]
+    r = await _rodar(_linha([sem_2024, _bem("b", 5.0, 0.0)]))
+    assert r.fatos[0].texto == (
+        "Na declaração entregue do dossiê CT-901, há 2 bens e direitos, com total de R$ 0,00 em "
+        "31/12/2025; o total de 31/12/2024 não sai, porque nem todo item tem saldo declarado nesse "
+        "ano."
+    )
+    assert r.fatos[1].texto.endswith(": R$ 0,00 em 31/12/2025.")
+
+
+async def test_comparacao_sem_a_medida_de_um_dossie_nao_ordena() -> None:
+    completo = await _rodar(_linha([_bem("a", 1.0, 10.0)]))
+    incompleto_bem = _bem("b", 1.0, 99.0)
+    incompleto_bem["saldos"] = incompleto_bem["saldos"][:1]
+    consultas = Consultas(LeitorFalso([_linha([incompleto_bem], "CT-902")]), timeout_s=1.0)
+    incompleto = await FERRAMENTAS["declaracao_entregue"].rodar(consultas, {"dossie": "CT-902"})
+
+    r = comparar([completo, incompleto], "bens")
+
+    assert r.vazio
+    assert (
+        r.vazio_motivo
+        == "não dá para comparar: no dossiê CT-902, nem todo registro tem saldo declarado"
+    )
+
+
+async def test_frases_de_item_ficam_fora_do_prompt_do_modelo() -> None:
+    r = await _rodar(_linha([_bem("a", 1.0, 2.0)]))
+    assert [f.explicavel for f in r.fatos] == [True, False]

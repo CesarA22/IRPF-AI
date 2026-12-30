@@ -253,6 +253,28 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
     assert "no máximo 4 dossiês" in teto.answer
 
 
+@pytest.mark.parametrize(
+    ("pergunta", "motivo"),
+    [
+        ("Quais rendimentos isentos do CT-101?", "só responde por quadro inteiro"),
+        ("Quantos veículos o CT-101 declarou?", "só responde por quadro inteiro"),
+        ("Qual o total de despesas médicas do CT-101?", "só responde por quadro inteiro"),
+        ("Compare os bens de código 11 do CT-101 com os de código 01 do CT-102",
+         "só responde por quadro inteiro"),
+        ("Quais dívidas no exterior do CT-101?", "não dá para separar exterior e Brasil"),
+    ],
+)  # fmt: skip
+async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
+    conversa: Conversa, pergunta: str, motivo: str
+) -> None:
+    """Nunca o quadro inteiro no lugar do recorte, nem país ausente como Brasil (revisão do #355)."""
+    r = await conversa.perguntar(pergunta)
+
+    assert r.abstained
+    assert motivo in r.answer
+    assert conversa.llm.calls == []
+
+
 DOCUMENTO = uuid.uuid4().hex
 RECEBIDO: LiteralString = """
 MATCH (d:Dossie:TesteFerramentas {id: 'CT-001'}), (i:TesteFerramentas {id: 'IT-2'})
