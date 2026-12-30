@@ -1,9 +1,9 @@
-import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { conversaDeExemplo, conversasDeExemplo, ID_DEMO, ID_ERRO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
-import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
+import { api, definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
 import { AGORA, servidor } from "@/test/servidor";
 import { Saidas } from "./saidas";
@@ -658,6 +658,65 @@ describe("Saidas", () => {
       soltar();
       expect(await exclusao).toBe("naoSaiu");
       expect(await volta).toBe("voltou");
+    });
+  });
+
+  describe("o nome que a página da conversa tinha antes de outra aba mudá-lo, e a lista já tem o novo", () => {
+    const NOVO = "Título confirmado em outra aba";
+    const COMO_ERA = conversasDeExemplo(AGORA).find(({ id }) => id === ID_DEMO)!;
+    const NA_LISTA = { ...COMO_ERA, titulo: NOVO, titulo_origem: "manual" as const };
+    const CLICADA = { id: ID_DEMO, titulo: NOVO };
+    const pagina = (...itens: object[]) => ({ pages: [{ itens, proximo_cursor: null }], pageParams: [null] });
+    const nomeDito = (saidas: Saidas) => saidas.nomeDe({ id: ID_DEMO, titulo: "o de quem pergunta" });
+
+    /** `aberta`: a página está na tela. Senão, a pessoa a visitou e saiu, e ela continua no cache. */
+    async function comAPaginaDeAntes(aberta: boolean) {
+      const { saidas, queryClient } = novas();
+      await api(`/v1/conversas/${ID_DEMO}`, { method: "PATCH", corpo: { titulo: NOVO } });
+      queryClient.setQueryData(chaves.lista(false), pagina(NA_LISTA));
+      queryClient.setQueryData(chaves.conversa(ID_DEMO), conversaDeExemplo(ID_DEMO, AGORA));
+      if (aberta) {
+        const naTela = new QueryObserver(queryClient, {
+          queryKey: chaves.conversa(ID_DEMO),
+          queryFn: () => new Promise<never>(() => {}),
+          staleTime: Infinity,
+        });
+        onTestFinished(naTela.subscribe(() => {}));
+      }
+      return { saidas, queryClient };
+    }
+
+    it.each([
+      ["que a pessoa deixou", false],
+      ["aberta", true],
+    ])("página %s: não vale no aviso, e a conversa volta com o que a API confirma", async (_, aberta) => {
+      const { saidas, queryClient } = await comAPaginaDeAntes(aberta);
+      expect(await saidas.arquivar(CLICADA, "arquivar")).toBe("feita");
+      expect(queryClient.getQueryData(chaves.lista(false))).toMatchObject(pagina());
+      expect(avisoDa(saidas, ID_DEMO)?.titulo).toBe(NOVO);
+      expect(nomeDito(saidas)).toBe(NOVO);
+      // A página, vista ou não, passa a dizer que ela está arquivada.
+      expect(queryClient.getQueryData(chaves.conversa(ID_DEMO))).toMatchObject({
+        titulo: DEMO.titulo,
+        arquivada: true,
+      });
+
+      expect(await saidas.desfazer(ID_DEMO)).toBe("voltou");
+      expect(queryClient.getQueryData(chaves.lista(false))).toMatchObject(pagina(NA_LISTA));
+      expect(queryClient.getQueryData(chaves.conversa(ID_DEMO))).toMatchObject({ arquivada: false });
+    });
+
+    it("excluída, e a linha já saiu com a releitura: o aviso segue com o nome que a linha tinha", async () => {
+      const { saidas, queryClient } = await comAPaginaDeAntes(false);
+      expect(await saidas.excluir(CLICADA)).toBe("feita");
+      queryClient.setQueryData(chaves.lista(false), pagina());
+      expect(nomeDito(saidas)).toBe(NOVO);
+    });
+
+    it("sem aviso e sem linha, o nome é o de quem pergunta, e não o da página que ninguém vê", async () => {
+      const { saidas, queryClient } = await comAPaginaDeAntes(false);
+      queryClient.setQueryData(chaves.lista(false), pagina());
+      expect(nomeDito(saidas)).toBe("o de quem pergunta");
     });
   });
 

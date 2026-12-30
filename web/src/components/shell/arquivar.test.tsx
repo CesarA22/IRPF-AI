@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversaDeExemplo, conversasDeExemplo, ID_DEMO } from "../../../mocks/dados.ts";
 import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { TelaConversa } from "@/components/conversa/tela-conversa";
-import { definirCsrf } from "@/lib/api/cliente";
+import { api, definirCsrf } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
 import { aplicarTitulo } from "@/lib/chat/cache";
 import {
@@ -657,6 +657,123 @@ describe("a tela da conversa que se arquiva", () => {
       await arquivar();
       rerender(tela({ conversa: daPagina }));
       await waitFor(() => expect(marca()).toBeInTheDocument());
+    });
+  });
+
+  describe("que o navegador lê pela primeira vez, com a leitura no ar desde antes de ela mudar de lista", () => {
+    const ARQUIVADA_ANTES = { id: "c5d4e7f6a8b9c03f2a1f7e6d5c4b3a2f", nome: DE_ANTES[0]! };
+    const h1 = (nome: string) => screen.findByRole("heading", { level: 1, name: nome });
+
+    /**
+     * A página sem a leitura do servidor. A primeira leitura do navegador só chega depois de `soltar`, com o
+     * que a API tinha quando ela saiu. As seguintes ficam no ar: o que a tela mostrar não vem delas.
+     */
+    function abrirSemLer(id: string, lida = conversaDeExemplo(id, AGORA)) {
+      const solta = Promise.withResolvers<void>();
+      let leituras = 0;
+      servidor.use(
+        http.get(`*/v1/conversas/${id}`, async () => {
+          if (++leituras > 1) return new Promise<never>(() => {});
+          await solta.promise;
+          return HttpResponse.json(lida);
+        }),
+      );
+      renderizar(tela({ conversa: <TelaConversa id={id} inicial={null} /> }));
+      return { soltar: solta.resolve, leituras: () => leituras };
+    }
+
+    it("arquivada: a página chega com a marca, e é relida", async () => {
+      const { soltar, leituras } = abrirSemLer(ID_DEMO);
+      await arquivar();
+      await waitFor(() => expect(leituras()).toBe(1));
+      soltar();
+      await h1(NOME);
+      expect(marca()).toBeInTheDocument();
+      expect(screen.getByRole("article", { name: "Resposta do assistente" })).toBeInTheDocument();
+      await waitFor(() => expect(leituras()).toBe(2));
+      await passar(100);
+      expect(marca()).toBeInTheDocument();
+      expect(leituras()).toBe(2);
+    });
+
+    it("desarquivada: a página chega sem a marca, e é relida", async () => {
+      const { soltar, leituras } = abrirSemLer(ARQUIVADA_ANTES.id);
+      await linkDe(NOME);
+      await abrirArquivadas();
+      await escolher(ARQUIVADA_ANTES.nome, "Desarquivar");
+      await waitFor(() => expect(nomes()).not.toContain(ARQUIVADA_ANTES.nome));
+      soltar();
+      await h1(ARQUIVADA_ANTES.nome);
+      expect(marca()).not.toBeInTheDocument();
+      await waitFor(() => expect(leituras()).toBe(2));
+      await passar(100);
+      expect(marca()).not.toBeInTheDocument();
+    });
+
+    it("arquivada, devolvida e arquivada de novo: vale a última", async () => {
+      const { soltar } = abrirSemLer(ID_DEMO);
+      await arquivar();
+      await usuario.click(await screen.findByRole("button", { name: "Desfazer" }));
+      await linkDe(NOME);
+      await arquivar();
+      soltar();
+      await h1(NOME);
+      expect(marca()).toBeInTheDocument();
+    });
+
+    it("arquivada e devolvida: a página chega sem a marca", async () => {
+      // A leitura passou pela API entre um pedido e o outro.
+      const { soltar } = abrirSemLer(ID_DEMO, { ...conversaDeExemplo(ID_DEMO, AGORA)!, arquivada: true });
+      await arquivar();
+      await usuario.click(await screen.findByRole("button", { name: "Desfazer" }));
+      await linkDe(NOME);
+      soltar();
+      await h1(NOME);
+      expect(marca()).not.toBeInTheDocument();
+    });
+  });
+
+  describe("com outro nome, dado em outra aba, que só a lista já tem", () => {
+    const NOVO = "Título confirmado em outra aba";
+    const semLeituras = (caminho: string) => servidor.use(http.get(caminho, () => new Promise<never>(() => {})));
+
+    /** A página foi lida com o nome de antes. Outra conversa sai, e a lista relida traz o novo. */
+    async function comONomeSoNaLista({ deixada }: { deixada: boolean }) {
+      const { rerender } = renderizar(tela({ conversa }));
+      await screen.findByRole("article", { name: "Resposta do assistente" });
+      if (deixada) rerender(tela());
+      await api(`/v1/conversas/${ID_DEMO}`, { method: "PATCH", corpo: { titulo: NOVO } });
+      await arquivar(VIZINHA);
+      await linkDe(NOVO);
+    }
+
+    it.each([
+      ["a página que a pessoa deixou", true],
+      ["a página aberta, que ainda não foi relida", false],
+    ])("%s não dá o nome de antes ao aviso, ao que se ouve, nem à linha que volta", async (_, deixada) => {
+      await comONomeSoNaLista({ deixada });
+      semLeituras("*/v1/conversas/:id");
+      const ouvidos = ouvirAnuncios();
+      await arquivar(NOVO);
+      await waitFor(() => expect(ouvidos.at(-1)).toBe(de(NOVO, DA_PARA_DESFAZER)));
+      expect(aviso(NOVO)).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+      await passar(100);
+      expect(aviso(NOVO)).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+
+      // Nenhuma leitura chega: a linha volta com o que a API confirma.
+      semLeituras("*/v1/conversas");
+      await usuario.click(within(aviso(NOVO)).getByRole("button", { name: "Desfazer" }));
+      await waitFor(() => expect(ouvidos.at(-1)).toBe(de(NOVO, "Conversa desarquivada.")));
+      expect(nomes()).toContain(NOVO);
+      expect(nomes()).not.toContain(NOME);
+    });
+
+    it("a página aberta é relida, e aí o aviso e ela dizem o mesmo", async () => {
+      await comONomeSoNaLista({ deixada: false });
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(new RegExp(`^${NOME}$`));
+      await arquivar(NOVO);
+      await screen.findByRole("heading", { level: 1, name: NOVO });
+      expect(aviso(NOVO)).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
     });
   });
 });

@@ -3,6 +3,10 @@
  *
  * As leituras continuam sendo a verdade: quando o turno termina, a lista e a conversa são
  * invalidadas e relidas. O que está aqui só evita que a tela fique parada até lá.
+ *
+ * A resposta que saiu antes de uma mudança confirmada nunca a desfaz. A leitura que estava no ar quando a
+ * API confirmou saiu antes: o que ela traz daquilo é descartado (`noFimDaLeitura`), e ela é refeita. O que a
+ * página de uma conversa já dizia, também (`conversaNaTela`).
  */
 import {
   replaceEqualDeep,
@@ -122,7 +126,7 @@ type Nomes = Map<string, Pick<ConversaResumo, "titulo" | "titulo_origem">>;
 interface FimDaLeitura {
   /** As subidas a tirar: a leitura pode gravá-las de novo. */
   subidas: { subida: Subida; vida?: AbortSignal }[];
-  /** As conversas que mudaram de lista: a leitura pode ter sido feita antes. */
+  /** As conversas que mudaram de lista, com o último lugar de cada uma: a leitura pode ter sido feita antes. */
   lugares: Map<string, ConversaResumo>;
   /** Os nomes confirmados desde que ela começou, o último de cada conversa: ela pode trazer um anterior. */
   nomes: Nomes;
@@ -131,6 +135,9 @@ interface FimDaLeitura {
 }
 
 const finsDeLeitura = new WeakMap<Query, FimDaLeitura>();
+
+/** A consulta é a página de uma conversa, e não uma lista. */
+const ehPagina = ({ queryKey }: Query) => queryKey[0] === "conversa";
 
 const relerConsulta = (queryClient: QueryClient, { queryKey }: Query) =>
   void queryClient.invalidateQueries({ queryKey, exact: true });
@@ -153,6 +160,8 @@ function noFimDaLeitura(queryClient: QueryClient, consulta: Query): FimDaLeitura
     parar();
     finsDeLeitura.delete(consulta);
     if (evento.type === "removed") return;
+    // A página que não chegou não tem o que acertar, e a leitura seguinte dela sai depois de tudo isto.
+    if (ehPagina(consulta) && consulta.state.data === undefined) return;
     const emVida = ({ vida }: { vida?: AbortSignal }) => !vida?.aborted;
     for (const { subida } of fim.subidas.filter(emVida)) tirarASubida(queryClient, subida);
     for (const conversa of fim.lugares.values()) porNoLugar(queryClient, consulta, conversa);
@@ -287,8 +296,9 @@ export function reler(
 }
 
 /** Põe os nomes no que uma consulta guarda: uma lista ou a conversa aberta. */
-function porNomes(queryClient: QueryClient, { queryKey }: Query, nomes: Nomes): void {
-  if (queryKey[0] === "conversa") {
+function porNomes(queryClient: QueryClient, consulta: Query, nomes: Nomes): void {
+  const { queryKey } = consulta;
+  if (ehPagina(consulta)) {
     queryClient.setQueryData<Conversa>(queryKey, (c) => c && { ...c, ...nomes.get(c.id) });
   } else {
     queryClient.setQueryData<Listas>(
@@ -317,6 +327,18 @@ export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_ori
   reler(queryClient, id);
 }
 
+/**
+ * O nome que a página de cada conversa tinha quando ela mudou de lista pela última vez, ou o que trouxe a
+ * leitura que saiu antes disso. Ele não diz nada de novo: da página, só vale o nome que chegar depois.
+ */
+const nomesDeAntes = new WeakMap<Query, string | undefined>();
+
+/** A página passa a dizer em que lista a conversa está. O resto é o que a página já tinha. */
+function marcarNaPagina(queryClient: QueryClient, pagina: Query, arquivada: boolean): void {
+  queryClient.setQueryData<Conversa>(pagina.queryKey, (aberta) => aberta && { ...aberta, arquivada });
+  nomesDeAntes.set(pagina, (pagina.state.data as Conversa | undefined)?.titulo);
+}
+
 type NaOrdem = Pick<ConversaResumo, "id" | "atualizada_em">;
 
 /** A ordem da API: da mais recente para a mais antiga e, na mesma data, pelo id. */
@@ -337,9 +359,11 @@ function paginaDoLugar({ pages }: Listas, conversa: NaOrdem): number {
 
 /**
  * Põe a conversa na lista, no lugar que a data dela pede, ou a tira, se ela é da outra lista. Se o lugar
- * dela ainda não foi carregado, não põe.
+ * dela ainda não foi carregado, não põe. Na página dela, só muda a marca.
  */
-function porNoLugar(queryClient: QueryClient, { queryKey }: Query, conversa: ConversaResumo): void {
+function porNoLugar(queryClient: QueryClient, consulta: Query, conversa: ConversaResumo): void {
+  if (ehPagina(consulta)) return marcarNaPagina(queryClient, consulta, conversa.arquivada);
+  const { queryKey } = consulta;
   const [, { arquivadas }] = queryKey as ReturnType<typeof chaves.lista>;
   queryClient.setQueryData<Listas>(queryKey, (lista) => {
     const nela = lista?.pages.some(({ itens }) => itens.some((c) => c.id === conversa.id));
@@ -357,11 +381,21 @@ function porNoLugar(queryClient: QueryClient, { queryKey }: Query, conversa: Con
   });
 }
 
-/** A conversa como a tela a tem: em uma das listas ou aberta. */
+/**
+ * A conversa como a tela a tem: em uma das listas, ou na página dela, se a página está aberta e diz um nome
+ * que chegou depois de a conversa mudar de lista.
+ *
+ * A página que a pessoa deixou continua no cache, com o nome de quando foi lida, e ninguém a vê. E o que a
+ * página aberta já dizia saiu antes da mudança. Nenhum dos dois vale sobre o que a lista dizia, nem sobre o
+ * que a API confirma.
+ */
 export function conversaNaTela(queryClient: QueryClient, conversaId: string): ConversaResumo | undefined {
-  return (
-    nasListas(queryClient, conversaId)[0] ?? queryClient.getQueryData<Conversa>(chaves.conversa(conversaId))
-  );
+  const [naLista] = nasListas(queryClient, conversaId);
+  if (naLista) return naLista;
+  const pagina = queryClient.getQueryCache().find({ queryKey: chaves.conversa(conversaId) });
+  if (!pagina?.isActive()) return undefined;
+  const aberta = pagina.state.data as Conversa | undefined;
+  return aberta?.titulo === nomesDeAntes.get(pagina) ? undefined : aberta;
 }
 
 /**
@@ -377,12 +411,19 @@ export function aplicarLugar(queryClient: QueryClient, conversa: ConversaResumo)
   const { id, titulo, titulo_origem, compartilhada, criada_em, atualizada_em } =
     conversaNaTela(queryClient, conversa.id) ?? conversa;
   const resumo = { id, titulo, titulo_origem, arquivada, compartilhada, criada_em, atualizada_em };
-  for (const lista of queryClient.getQueryCache().findAll(LISTAS)) {
-    porNoLugar(queryClient, lista, resumo);
-    if (lista.state.fetchStatus !== "idle") noFimDaLeitura(queryClient, lista).lugares.set(id, resumo);
+  const cache = queryClient.getQueryCache();
+  // A página dela, aberta ou não. Uma leitura pode ter respondido, nesse meio tempo, que ela não existe.
+  const pagina = cache.find({ queryKey: chaves.conversa(id) });
+  for (const consulta of pagina ? [...cache.findAll(LISTAS), pagina] : cache.findAll(LISTAS)) {
+    porNoLugar(queryClient, consulta, resumo);
+    if (consulta.state.fetchStatus === "idle") continue;
+    // Da página, só a primeira leitura espera. As outras, `reler` cancela e pede de novo.
+    if (consulta === pagina && pagina.state.data !== undefined) continue;
+    const fim = noFimDaLeitura(queryClient, consulta);
+    fim.lugares.set(id, resumo);
+    // A primeira leitura da página o TanStack não refaz a pedido: quando ela chegar, sai outra.
+    if (consulta === pagina) fim.releituras.push({});
   }
-  // Uma leitura da conversa pode ter respondido, nesse meio tempo, que ela não existe.
-  queryClient.setQueryData<Conversa>(chaves.conversa(id), (aberta) => aberta && { ...aberta, arquivada });
 }
 
 /** Qual título prevalece quando há dois: o da pessoa, depois o definitivo, depois o provisório. */
