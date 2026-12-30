@@ -1,6 +1,6 @@
 # ADR 0016: leitor do arquivo da declaração (.DBK) pelo leiaute do programa IRPF
 
-- Status: aceito (#18). Leitor e testes sobre DBK sintético. A conferência com declaração digitada no programa ainda está pendente.
+- Status: aceito (#18). Calibrado com DBK fictício gravado pelo próprio programa (seção Calibração).
 
 ## Contexto
 
@@ -17,12 +17,14 @@ O arquivo que o programa IRPF grava (.DBK, .DEC, .BAK) é texto ASCII de largura
 - `pagina` é a linha física (1-based, CRLF ou LF), contando as linhas vazias.
 - Os testes usam só DBK sintético, gerado com a mesma tabela (`DeclaracaoSintetica.dbk()`). A mesma declaração sintética dá os mesmos itens pelo PDF e pelo DBK.
 
-## Hipóteses a confirmar com declaração sintética digitada no programa
+## Calibração com DBK gravado pelo próprio programa
 
-1. `NR_BENEF` (26): CPF alinhado à esquerda em 14 posições ou com zeros? Hoje só passa o inequívoco: CPF de 11 dígitos e espaços, ou CNPJ válido com 14. Os 14 dígitos com "000" e CPF válido vão para revisão. `IN_TIPO_CPF_CNPJ` (posição 145) entra quando se souber o que cada valor significa.
-2. `VR_BENSANT/ATUAL` e `VR_DIVIDAANT/ATUAL` (20) somam todos os registros 27 e 28.
-3. `QT_TOTAL` do `T9` não é conferido até se saber se conta header e trailer.
-4. Acentos: o programa grava em ASCII? O leitor decodifica latin-1 e aceita os dois.
+Um harness Java (fora do repositório) monta uma declaração **100% fictícia** com as classes do programa IRPF 2026 v1.5 (`DeclaracaoIRPF`, cálculo do programa ligado) e a grava como o programa grava (`ConversorObjetosIRPF2Registros` → `DocumentoAjusteTXT`). Não há tela nem controle do computador. O arquivo virou a fixture `tests/fixtures/declaracao/ficticio_irpf2026.dbk`. Os campos de máquina do header foram apagados (SO, versão do SO, JVM, endereço MAC), e o `.gitattributes` trata `*.dbk` como binário para manter o CRLF. O leitor lê esse arquivo com zero divergências. As quatro hipóteses:
+
+1. `NR_BENEF` (26): o CPF fica alinhado à esquerda, com espaços. `IN_TIPO_CPF_CNPJ` vale 1 para CPF e 2 para CNPJ. O leitor passou a exigir que número e tipo confiram; tipo desconhecido ou número que não confere dá revisão.
+2. Os totais do `20` (`VR_BENSANT/ATUAL`, `VR_DIVIDAANT/ATUAL`) são a soma de todos os registros 27 e 28. **Confirmado.**
+3. `QT_TOTAL` do `T9` conta todos os registros menos o próprio trailer, header incluído. O leitor passou a conferir.
+4. O programa grava em maiúsculas, ASCII, sem acentos. O leitor aceita também latin-1 (o gerador sintético grava com acentos).
 
 ## Próximos passos
 

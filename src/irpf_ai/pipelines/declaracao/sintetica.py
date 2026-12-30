@@ -17,7 +17,14 @@ from decimal import Decimal
 
 from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
 
-from irpf_ai.pipelines.declaracao.dbk import CAMPOS, CPF_DO_REGISTRO, LARGURAS, QT_T9, campo_t9
+from irpf_ai.pipelines.declaracao.dbk import (
+    CAMPOS,
+    CPF_DO_REGISTRO,
+    LARGURAS,
+    QT_T9,
+    QT_TOTAL,
+    campo_t9,
+)
 from irpf_ai.pipelines.sinteticos import Spec, cnpj_sintetico, cpf_sintetico
 
 _A4 = (595.0, 842.0)
@@ -171,6 +178,7 @@ class DeclaracaoSintetica:
                     codigo=codigo,
                     documento=dig(doc),
                     beneficiario=benef,
+                    tipo_documento="1" if len(dig(doc)) == 11 else "2",
                     valor_pago=pago,
                     parcela_nao_dedutivel=nao_ded,
                 )
@@ -201,6 +209,10 @@ class DeclaracaoSintetica:
                 )
             )
         trailer = reg("T9")
+        i = QT_TOTAL.inicio - 1
+        trailer = (
+            trailer[:i] + str(len(linhas)).zfill(QT_TOTAL.tamanho) + trailer[i + QT_TOTAL.tamanho :]
+        )
         for codigo in QT_T9:
             c = campo_t9(codigo)
             q = str(sum(1 for x in linhas if x[:2] == codigo)).zfill(c.tamanho)
