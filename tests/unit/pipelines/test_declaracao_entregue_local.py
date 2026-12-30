@@ -1,0 +1,239 @@
+"""Escolha da versão, plano local e saída do comando da declaração entregue (#343, ADR 0017).
+
+Só DBK SINTÉTICO. Nenhum teste conecta a banco nem lê variável de ambiente real.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from collections.abc import Sequence
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import SecretStr
+
+from irpf_ai.pipelines.declaracao import entregue_local as el
+from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError
+from irpf_ai.pipelines.declaracao.entregue_local import (
+    Manifesto,
+    Versao,
+    escolher,
+    gravar_conferido,
+    preparar,
+)
+from irpf_ai.pipelines.declaracao.pseudonimizar import Dicionario, GravacaoError, ResiduoError
+from irpf_ai.pipelines.declaracao.sintetica import completa
+from irpf_ai.pipelines.sinteticos import cpf_sintetico
+
+DEV = SecretStr("chave-sintetica-dev")
+
+
+def _dbk(cpf: str = "529.982.247-25", valor: str = "1", retificadora: bool = False) -> bytes:
+    d = completa()
+    d.cpf = cpf
+    d.bens[1] = (*d.bens[1][:4], Decimal(valor), Decimal(valor))
+    bruto = d.dbk()
+    if retificadora:
+        bruto = bruto[:20] + b"1" + bruto[21:]
+    return bruto
+
+
+def _pontuado(cpf: str) -> str:
+    return f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
+
+
+OUTRO = _pontuado(cpf_sintetico("entregue-local-outro"))
+
+
+def _v(conteudo: bytes, quando: float) -> Versao:
+    return Versao(conteudo, quando)
+
+
+# ------------------------------------------------------------------------------ escolha
+
+
+def test_versao_unica() -> None:
+    e = escolher("CT-101", [_v(_dbk(), 1.0)], ambiente="production", confirmado=None)
+    assert e.versao is not None
+    assert e.motivo == "versão única"
+    assert e.descartadas == ()
+
+
+def test_copias_identicas_contam_como_uma_versao() -> None:
+    e = escolher("CT-101", [_v(_dbk(), 1.0), _v(_dbk(), 2.0)], ambiente="production",
+                 confirmado=None)  # fmt: skip
+    assert e.motivo == "versão única"
+
+
+def test_em_development_vale_a_data_do_arquivo_e_registra_as_descartadas() -> None:
+    velha, nova = _v(_dbk(valor="1"), 1_700_000_000.0), _v(_dbk(valor="2"), 1_700_000_100.0)
+    e = escolher("CT-101", [nova, velha], ambiente="development", confirmado=None)
+    assert e.versao is nova
+    assert e.motivo == "escolhido pela data do arquivo"
+    assert e.descartadas == (velha.resumo(),)
+    assert velha.sha256[:8] in e.descartadas[0]
+
+
+def test_retificadora_vence_a_data_do_arquivo() -> None:
+    retif, nova = _v(_dbk(valor="1", retificadora=True), 1.0), _v(_dbk(valor="2"), 9.0)
+    assert retif.retificadora
+    e = escolher("CT-101", [nova, retif], ambiente="development", confirmado=None)
+    assert e.versao is retif
+    assert e.motivo == "retificadora"
+
+
+def test_empate_recusa() -> None:
+    a, b = _v(_dbk(valor="1"), 5.0), _v(_dbk(valor="2"), 5.0)
+    with pytest.raises(NaoCarregavelError, match="empate"):
+        escolher("CT-101", [a, b], ambiente="development", confirmado=None)
+
+
+def test_versoes_de_titulares_diferentes_recusam() -> None:
+    with pytest.raises(NaoCarregavelError, match="titulares diferentes"):
+        escolher("CT-101", [_v(_dbk(), 1.0), _v(_dbk(OUTRO), 2.0)], ambiente="development",
+                 confirmado=None)  # fmt: skip
+
+
+def test_em_production_dossie_ambiguo_sem_confirmacao_fica_fora() -> None:
+    a, b = _v(_dbk(valor="1"), 1.0), _v(_dbk(valor="2"), 2.0)
+    e = escolher("CT-101", [a, b], ambiente="production", confirmado=None)
+    assert e.versao is None
+    assert e.motivo == "versão a confirmar (2 versões)"
+    assert len(e.descartadas) == 2
+
+
+def test_versao_confirmada_vale_em_qualquer_ambiente_e_precisa_existir() -> None:
+    a, b = _v(_dbk(valor="1"), 1.0), _v(_dbk(valor="2"), 2.0)
+    e = escolher("CT-101", [a, b], ambiente="production", confirmado=a.sha256)
+    assert e.versao is a
+    assert e.motivo == "versão confirmada pelo escritório"
+    with pytest.raises(NaoCarregavelError, match="confirmada"):
+        escolher("CT-101", [a, b], ambiente="production", confirmado="0" * 64)
+
+
+# ------------------------------------------------------------------------------ preparar
+
+
+def _manifesto(*itens: dict[str, object]) -> Manifesto:
+    return Manifesto.model_validate({"dossies": list(itens)})
+
+
+def _leitor(arquivos: dict[str, list[Versao]]):  # type: ignore[no-untyped-def]
+    def ler(caminhos: Sequence[Path], dossie: str) -> list[Versao]:
+        return [v for c in caminhos for v in arquivos[c.name]]
+
+    return ler
+
+
+def test_production_leva_so_os_dossies_sem_ambiguidade() -> None:
+    arquivos = {
+        "a": [_v(_dbk(), 1.0)],
+        "b1": [_v(_dbk(OUTRO, valor="1"), 1.0)],
+        "b2": [_v(_dbk(OUTRO, valor="2"), 2.0)],
+    }
+    man = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
+                     {"dossie": "CT-102", "arquivos": ["b1", "b2"]})  # fmt: skip
+    prod = preparar(man, DEV, "production", _leitor(arquivos))
+    assert list(prod.mapeado.resumo) == ["CT-101"]
+    assert [e.motivo for e in prod.escolhas] == ["versão única", "versão a confirmar (2 versões)"]
+    assert not any("DELETE" in c["cypher"] for c in prod.plano["comandos"])
+    dev = preparar(man, DEV, "development", _leitor(arquivos))
+    assert list(dev.mapeado.resumo) == ["CT-101", "CT-102"]
+    assert json.loads(dev.conteudo) == dev.plano
+
+
+def test_nada_carregavel_recusa() -> None:
+    arquivos = {"b1": [_v(_dbk(valor="1"), 1.0)], "b2": [_v(_dbk(valor="2"), 2.0)]}
+    man = _manifesto({"dossie": "CT-101", "arquivos": ["b1", "b2"]})
+    with pytest.raises(NaoCarregavelError, match="nenhum"):
+        preparar(man, DEV, "production", _leitor(arquivos))
+
+
+def test_manifesto_recusa_id_fora_do_padrao_e_sha_invalido() -> None:
+    with pytest.raises(ValueError, match="dossie"):
+        _manifesto({"dossie": "D01", "arquivos": ["a"]})
+    with pytest.raises(ValueError, match="confirmado"):
+        _manifesto({"dossie": "CT-101", "arquivos": ["a"], "confirmado": "abc"})
+
+
+def test_relatorio_so_com_ids_motivos_contagens_e_prefixos() -> None:
+    arquivos = {"a1": [_v(_dbk(valor="1"), 1.0)], "a2": [_v(_dbk(valor="2"), 2.0)]}
+    prep = preparar(_manifesto({"dossie": "CT-101", "arquivos": ["a1", "a2"]}), DEV,
+                    "development", _leitor(arquivos))  # fmt: skip
+    texto = el.relatorio(prep, "development", "f" * 64)
+    assert "escolhido pela data do arquivo" in texto
+    assert arquivos["a1"][0].sha256[:8] in texto
+    assert "529" not in texto
+    assert "Sint" not in texto
+
+
+# ------------------------------------------------------------------------------ gravação
+
+
+def test_grava_fora_de_git_e_recusa_dentro(tmp_path: Path) -> None:
+    gravar_conferido(b'{"ok": 1}', tmp_path / "plano.json", [Dicionario("CT-101")])
+    assert (tmp_path / "plano.json").read_bytes() == b'{"ok": 1}'
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(GravacaoError, match="repositório"):
+        gravar_conferido(b"{}", repo / "plano.json", [Dicionario("CT-101")])
+    assert not (repo / "plano.json").exists()
+
+
+def test_residuo_nao_deixa_arquivo_nem_temporario(tmp_path: Path) -> None:
+    with pytest.raises(ResiduoError):
+        gravar_conferido(b'{"t": "CPF 529.982.247-25"}', tmp_path / "p.json", [Dicionario("x")])
+    assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------------------ comando
+
+
+def test_production_nunca_carrega_daqui(tmp_path: Path) -> None:
+    args = argparse.Namespace(manifesto="x", saida=str(tmp_path), env="production", carregar=True)
+    with pytest.raises(SystemExit, match="Farol"):
+        el.executar(args)
+
+
+def test_erro_sai_sem_caminho_nem_dado(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    escondido = tmp_path / "Fulano Ficticio de Tal"
+    escondido.mkdir()
+    man = tmp_path / "m.json"
+    man.write_text(json.dumps({"dossies": [{"dossie": "CT-101",
+                                            "arquivos": [str(escondido / "nao.dbk")]}]}))  # fmt: skip
+    monkeypatch.setattr(el, "_chave", lambda env: DEV)
+    codigo = el.main(["--manifesto", str(man), "--saida", str(tmp_path), "--env", "development"])
+    err = capsys.readouterr()
+    assert codigo == 1
+    assert "Fulano" not in err.err + err.out
+    assert "CT-101" in err.err
+    man.write_text("{nao é json")
+    assert el.main(["--manifesto", str(man), "--saida", str(tmp_path), "--env", "development"]) == 1
+    err = capsys.readouterr()
+    assert err.err.strip() == "falhou: ValidationError"
+
+
+def test_execucao_grava_plano_e_relatorio_e_devolve_o_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dbk = tmp_path / "entrada" / "x.dbk"
+    dbk.parent.mkdir()
+    dbk.write_bytes(_dbk())
+    man = tmp_path / "m.json"
+    man.write_text(json.dumps({"dossies": [{"dossie": "CT-101", "arquivos": [str(dbk)]}]}))
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    monkeypatch.setattr(el, "_chave", lambda env: DEV)
+    r = el.executar(argparse.Namespace(manifesto=str(man), saida=str(saida), env="production",
+                                       carregar=False))  # fmt: skip
+    plano = Path(r["plano"]).read_bytes()
+    assert hashlib.sha256(plano).hexdigest() == r["plano_sha256"]
+    assert json.loads(plano)["ambiente"] == "production"
+    assert r["dossies"] == {"CT-101": "versão única"}
+    assert r["carregado"] is False
+    assert "entrada" not in json.dumps(r)  # o caminho dos DBK não sai
+    assert Path(r["relatorio"]).read_text(encoding="utf-8").startswith("# Carga")

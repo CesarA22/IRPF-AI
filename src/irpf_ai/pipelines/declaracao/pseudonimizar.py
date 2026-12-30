@@ -708,7 +708,7 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
     return Pseudonimizada(s, dic, tuple(pendencias))
 
 
-def _destino_fora_de_repositorio(destino: Path) -> Path:
+def destino_fora_de_repositorio(destino: Path) -> Path:
     """O caminho efetivo do arquivo final: pasta existente, fora de git, sem link no fim."""
     try:
         if destino.is_symlink():
@@ -753,6 +753,15 @@ def _json_padrao(valor: object) -> str:
     return str(valor)
 
 
+def serializar(resultado: Pseudonimizada) -> bytes:
+    """Os bytes do JSON pseudonimizado, sem o nome: o que ``gravar_saida`` grava e o que a carga
+    do ADR 0017 usa para o hash do documento. Não confere resíduo (quem grava confere)."""
+    dados = dataclasses.asdict(resultado.declaracao)
+    dados.pop("nome", None)
+    limpos = _sem_controle(dados)
+    return json.dumps(limpos, ensure_ascii=False, default=_json_padrao).encode("utf-8")
+
+
 def gravar_saida(resultado: Pseudonimizada, destino: Path) -> None:
     """Grava o JSON pseudonimizado, só fora de repositório git e só sem resíduo.
 
@@ -766,11 +775,8 @@ def gravar_saida(resultado: Pseudonimizada, destino: Path) -> None:
         raise TypeError("só a saída de pseudonimizar_dbk pode ser gravada")
     if resultado.pendencias:
         raise RevisaoNecessariaError(resultado.pendencias)
-    alvo = _destino_fora_de_repositorio(destino)
-    dados = dataclasses.asdict(resultado.declaracao)
-    dados.pop("nome", None)
-    limpos = _sem_controle(dados)
-    conteudo = json.dumps(limpos, ensure_ascii=False, default=_json_padrao).encode("utf-8")
+    alvo = destino_fora_de_repositorio(destino)
+    conteudo = serializar(resultado)
     _exigir_sem_residuo(conteudo, resultado.dicionario)
     temporario: str | None = None
     try:
