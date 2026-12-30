@@ -157,7 +157,10 @@ export class Saidas {
     this.avisar();
   };
 
-  /** O nome que a tela mostra agora: ele pode ter mudado desde o pedido. */
+  /**
+   * O nome que a tela mostra agora: ele pode ter mudado desde o pedido. Fora das listas, é o que o aviso
+   * guarda, a não ser que a página aberta diga um mais novo.
+   */
   nomeDe({ id, titulo }: DaLista): string {
     return (conversaNaTela(this.queryClient, id) ?? this.avisoDa(id))?.titulo ?? titulo;
   }

@@ -85,6 +85,40 @@ describe("cada usuário do mock tem as suas conversas", () => {
     expect(await mensagens(bia)).toBe(antes);
   });
 
+  it("arquivar e desarquivar só valem para as conversas da própria conta", async () => {
+    const [ana, bia] = [await entrar(`${USUARIO_MOCK}+ana`), await entrar(`${USUARIO_MOCK}+bia`)];
+    const arquivadas = async (cookie: string) =>
+      (
+        (await (
+          await pedir(cookie, "GET", "/conversas?arquivadas=true&limite=100")
+        ).json()) as PaginaConversas
+      ).itens.map((c) => c.id);
+    const guardar = (cookie: string, id: string, arquivada: boolean) =>
+      pedir(cookie, "PATCH", `/conversas/${id}`, { arquivada });
+    const deExemplo = await arquivadas(bia);
+    const nova = novoTurnoId();
+    const corpo = { question: "Que documentos faltam?", conversation_id: nova, turno_id: novoTurnoId() };
+    await (await pedir(ana, "POST", "/chat", { ...corpo, nova_conversa: true })).text();
+
+    // A que só a Ana tem não existe para a Bia, como na API (404, e não 403), e fica onde estava.
+    expect(await desfecho(await guardar(bia, nova, true))).toEqual([404, "conversa_nao_encontrada"]);
+    expect(await ids(ana)).toContain(nova);
+    expect(await arquivadas(ana)).toEqual(deExemplo);
+
+    // A Ana arquiva a dela e a de exemplo. A de exemplo da Bia é outra, e continua na lista dela.
+    for (const id of [nova, ID_DEMO]) expect((await guardar(ana, id, true)).status).toBe(200);
+    expect(await arquivadas(ana)).toEqual(expect.arrayContaining([nova, ID_DEMO, ...deExemplo]));
+    expect(await ids(ana)).not.toContain(ID_DEMO);
+    expect(await ids(bia)).toContain(ID_DEMO);
+    expect(await arquivadas(bia)).toEqual(deExemplo);
+
+    // E a Bia não a devolve à lista da Ana.
+    expect(await desfecho(await guardar(bia, nova, false))).toEqual([404, "conversa_nao_encontrada"]);
+    expect(await arquivadas(ana)).toContain(nova);
+    expect((await guardar(ana, nova, false)).status).toBe(200);
+    expect(await ids(ana)).toContain(nova);
+  });
+
   it("sair e entrar de novo com o mesmo usuário encontra tudo no lugar", async () => {
     const nova = novoTurnoId();
     const corpo = {
