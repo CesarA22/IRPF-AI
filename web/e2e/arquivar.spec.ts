@@ -433,11 +433,14 @@ test.describe("o nome que outra aba deu, e que só a lista já tem", () => {
       const releitura = await segurarRespostas(page, daLista);
       const naVolta = await quemDiz(page, `Conversa desarquivada. ${NOVO}`);
       await aviso(page, NOVO).getByRole("button", { name: "Desfazer" }).click();
+      await releitura.lida;
       await expect(lista(page).getByRole("link", { name: NOVO })).toBeVisible();
       await expect(lista(page).getByRole("link", { name: NOME })).toHaveCount(0);
       expect(await naVolta()).toEqual(["status"]);
       expect(await comONomeDeAntes()).toEqual([]);
       releitura.soltar();
+      // Nenhuma resposta retida fica a caminho quando o teste acaba.
+      await page.unrouteAll({ behavior: "wait" });
     });
   }
 });
