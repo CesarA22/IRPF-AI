@@ -344,20 +344,38 @@ def _com_texto(dbk_de: DeclaracaoSintetica, texto: str) -> DeclaracaoSintetica:
     return dbk_de
 
 
-@pytest.mark.parametrize(
-    "texto",
-    ["AGENCIA E CONTA 1234 / 56789-0, POUPANCA 1.234,56", "AG/CONTA 1234 / 56789-0, POUPANCA 1.234,56",
-     "AGENCIA E CONTA 1234, 56789-0, POUPANCA 1.234,56"],
-)  # fmt: skip
-def test_par_agencia_e_conta_sai_dos_bytes_publicados(tmp_path: Path, texto: str) -> None:
+# Rodadas 2 e 4 do #346: qualquer delimitador entre agência e conta, com ou sem espaço.
+PARES = [
+    ("AGENCIA E CONTA", "1234 / 56789-0"), ("AG/CONTA", "1234 / 56789-0"),
+    ("AGENCIA E CONTA", "1234, 56789-0"), ("AGENCIA E CONTA", "1234,56789-0"),
+    ("AG/CONTA", "1234,56789-0"), ("AGENCIA E CONTA", "1234,56789"),
+    ("AGENCIA E CONTA", "1234 ,56789-0"), ("AGENCIA E CONTA", "1234;56789-0"),
+    ("AGENCIA E CONTA", "1234 ; 56789-0"), ("AGENCIA E CONTA", "1234/56789-0"),
+    ("AGENCIA E CONTA", "1234/ 56789-0"), ("AGENCIA E CONTA", "1234 - 56789-0"),
+    ("AGENCIA E CONTA", "1234 -56789-0"), ("AGENCIA E CONTA", "1234 56789-0"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("rotulo", "par"), PARES)
+def test_par_agencia_e_conta_sai_dos_bytes_publicados(
+    tmp_path: Path, rotulo: str, par: str
+) -> None:
+    texto = f"{rotulo} {par}, POUPANCA 1.234,56"
     a = _com_conta(_com_texto(completa(), texto).dbk(), "")
     prep = preparar(_manifesto({"dossie": "CT-101", "arquivos": ["a"]}), DEV, "development",
                     _leitor({"a": [_v(a, 1.0)]}))  # fmt: skip
     destino = tmp_path / "p.json"
     gravar_conferido(prep.conteudo, destino, prep.dicionarios)
     publicado = destino.read_bytes()
+    assert f"{rotulo} <CONTA>, POUPANCA 1.234,56".encode() in publicado
     assert b"56789" not in publicado
-    assert b"<CONTA>, POUPANCA 1.234,56" in publicado
+    # O par original reinjetado nos bytes publicados é recusado.
+    sujo = publicado.replace(b"<CONTA>, POUPANCA", f"{par}, POUPANCA".encode(), 1)
+    assert sujo != publicado
+    assert conferir_plano(sujo, prep.dicionarios)["conta"] >= 1
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
+    assert not (tmp_path / "sujo.json").exists()
 
 
 def _tres(b_versoes: list[bytes]) -> tuple[Manifesto, dict[str, list[Versao]]]:

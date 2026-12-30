@@ -132,14 +132,17 @@ _TELEFONE = re.compile(
     rf"(?:\+?\s?55\W{{0,3}})?(?:\d{{2}}\W{{0,3}})?{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
 )
 # Agência e conta em texto livre (#346): a palavra fica, o número (ou o par agência e conta,
-# com barra, vírgula, ponto e vírgula, hífen ou espaço entre os dois) vira <CONTA>. Valor em
-# reais (``1.234,56``) não casa. Também é o que a conferência conta como resíduo.
-_NUMERO_CONTA = r"\d[\d.\-/]{2,}X?(?![\d.]*,\d)"
+# com barra, vírgula, ponto e vírgula, hífen ou espaço entre os dois, com ou sem espaço) vira
+# <CONTA>. Centavos são a vírgula com EXATAMENTE dois algarismos, sem DV depois: o valor em reais
+# (``1.234,56``) não casa, e a conta de três ou mais algarismos depois da vírgula casa
+# (``1234,56789-0``). Também é o que a conferência conta como resíduo.
+_CENTAVOS = r",\d{2}(?![\dX]|-[\dX])"
+_NUMERO_CONTA = rf"\d[\d.\-/]{{2,}}X?(?![\d.]*{_CENTAVOS})"
 _CONTA = re.compile(
     r"\b(?:AG|AGENCIA|C/C|CC|C/P|POUPANCA"
     r"|CONTA(?:[\s-]+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
     r"(?:\s*(?:/|\bE\b)\s*(?:CONTA|CC|C/C|C/P|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*"
-    rf"({_NUMERO_CONTA}(?:(?:\s*[/;]\s*|\s*,\s+|\s+-\s+|\s+){_NUMERO_CONTA})?)(?!\d)(?!,\d)"
+    rf"({_NUMERO_CONTA}(?:(?:\s*[/;,\-]\s*|\s+){_NUMERO_CONTA})?)(?!\d)(?!{_CENTAVOS})"
 )
 # Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
 _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")

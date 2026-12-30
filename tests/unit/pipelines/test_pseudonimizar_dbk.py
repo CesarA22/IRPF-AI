@@ -718,7 +718,9 @@ def test_nome_de_outro_dossie_vira_rotulo_neutro_em_qualquer_ordem(ordem: tuple[
 @pytest.mark.parametrize(
     "texto",
     ["AGENCIA E CONTA 1234 / 56789-0 X", "AG/CONTA 1234 / 56789-0 X",
-     "AGENCIA E CONTA 1234, 56789-0 X", "AGENCIA E CONTA 1234; 56789-0 X", "AG 1234 - 56789-0 X"],
+     "AGENCIA E CONTA 1234, 56789-0 X", "AGENCIA E CONTA 1234; 56789-0 X", "AG 1234 - 56789-0 X",
+     "AGENCIA E CONTA 1234,56789-0 X", "AG/CONTA 1234,56789-0 X", "AGENCIA E CONTA 1234,56789 X",
+     "AGENCIA E CONTA 1234 ,56789-0 X", "AGENCIA E CONTA 1234;56789-0 X", "AG 1234 -56789-0 X"],
 )  # fmt: skip
 def test_par_agencia_e_conta_com_delimitador_e_espacos_sai_inteiro(texto: str) -> None:
     """Rodada 2 do #346: o par com barra, vírgula ou hífen entre espaços deixava a conta."""
@@ -733,4 +735,5 @@ def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
     dic = Dicionario("D99")
     assert conferir(b'"CONTA <CONTA> | 67890"', dic)["resto_de_conta"] == 1
     assert conferir(b'"CONTA <CONTA>, 1.000,00"', dic) == Counter()  # valor em reais
-    assert limpar_texto("POUPANCA 1.234,56", dic, DEV) == "POUPANCA 1.234,56"
+    for valor in ("POUPANCA 1.234,56", "POUPANCA 1234,56", "CONTA <CONTA>,1.000,00"):
+        assert limpar_texto(valor, dic, DEV) == valor  # centavos: dois algarismos, sem DV
