@@ -24,6 +24,7 @@ from irpf_ai.checks.verificador.apontamentos import (
 )
 from irpf_ai.checks.verificador.contrato import Achado, ValorComparado
 from irpf_ai.checks.verificador.motor import (
+    AvisoDossie,
     DossieInexistenteError,
     RegraInvalidaError,
     Relatorio,
@@ -186,6 +187,35 @@ def test_rodar_grava_e_separa_o_que_vira_pendencia(client: TestClient) -> None:
     assert ap["base_legal"] == ["Dispositivo:lei-9250-art-25"]
     assert (ap["valores"][0]["diferenca"], ap["valores"][0]["confere"]) == ("2.50", False)
     assert [s["sinalizacoes"] for s in corpo["sinalizados"]] == [["proposto"]]
+
+
+def test_rodar_diz_quando_o_dossie_nao_tem_documentos_carregados(
+    client: TestClient, falso: _Falso
+) -> None:
+    """#347: um resultado único do dossiê, com a contagem suprimida, e a verificação suspensa."""
+    rel = _relatorio()
+    falso.relatorio = rel.model_copy(update={
+        "apontamentos": (), "sinalizados": (),
+        "verificacoes": (rel.verificacoes[0].model_copy(update={"suspensa": True}),),
+        "documentos_nao_carregados": AvisoDossie(
+            dossie=DOSSIE, ref=f"Dossie:{DOSSIE}",
+            mensagem=f"os documentos do dossiê {DOSSIE} ainda não foram carregados",
+            suprimidos=(("V02", 4),)),
+    })  # fmt: skip
+    corpo = client.post(f"/v1/dossies/{DOSSIE}/verificacoes").json()
+    assert corpo["documentos_nao_carregados"] == {
+        "ref": f"Dossie:{DOSSIE}",
+        "mensagem": f"os documentos do dossiê {DOSSIE} ainda não foram carregados",
+        "suprimidos": {"V02": 4},
+    }
+    assert corpo["apontamentos"] == []
+    assert corpo["verificacoes"][0]["suspensa"] is True
+
+
+def test_rodar_com_documentos_nao_traz_o_aviso(client: TestClient) -> None:
+    corpo = client.post(f"/v1/dossies/{DOSSIE}/verificacoes").json()
+    assert corpo["documentos_nao_carregados"] is None
+    assert corpo["verificacoes"][0]["suspensa"] is False
 
 
 def test_rodar_le_de_novo_se_outra_rodada_gravou_no_meio(

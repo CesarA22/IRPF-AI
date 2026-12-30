@@ -10,7 +10,7 @@ import pytest
 from irpf_ai.agents.orquestrador import execucao
 from irpf_ai.checks.verificador import consultas
 from irpf_ai.checks.verificador.apontamentos import Gravacao, RodadaUltrapassadaError
-from irpf_ai.checks.verificador.motor import DossieInexistenteError, Relatorio
+from irpf_ai.checks.verificador.motor import AvisoDossie, DossieInexistenteError, Relatorio
 
 DOSSIE = "SINT-CT-001"
 
@@ -52,6 +52,7 @@ class _Cadeia:
         self.passos: list[str] = []
         self.rodadas = 0
         self.ultrapassada = False
+        self.aviso: AvisoDossie | None = None
 
     async def devolver(self, engine: Any, dossie: str, vence_s: int) -> int:
         assert (dossie, vence_s) == (DOSSIE, execucao.ABANDONO_S)
@@ -71,7 +72,8 @@ class _Cadeia:
         self.rodadas += 1
         return Relatorio(dossie=dossie, ano_calendario=2026, versao_motor="verificador-teste",
                          verificacoes=(), verificacoes_rejeitadas=(), apontamentos=(),
-                         sinalizados=(), rejeitados=(), inconclusivos=())  # fmt: skip
+                         sinalizados=(), rejeitados=(), inconclusivos=(),
+                         documentos_nao_carregados=self.aviso)  # fmt: skip
 
     async def gravar(self, graph: Any, relatorio: Relatorio) -> Gravacao:
         if self.ultrapassada:
@@ -124,7 +126,18 @@ async def test_fila_vazia_roda_o_verificador_e_completa() -> None:
                            "classificador": "concluida", "verificador": "concluida"}  # fmt: skip
     assert o.verificador is not None
     assert o.verificador.versao_motor == "verificador-teste"
+    assert o.verificador.documentos_carregados
     assert (o.completa, o.chamar_de_novo, cadeia.rodadas) == (True, False, 1)
+
+
+async def test_dossie_sem_documentos_carregados_aparece_no_resumo() -> None:
+    """#347: o resumo diz que a completude não foi avaliada item a item."""
+    cadeia = _Cadeia(_docs(concluida=1))
+    cadeia.aviso = AvisoDossie(dossie=DOSSIE, ref=f"Dossie:{DOSSIE}", mensagem="sem documentos",
+                               suprimidos=(("V02", 3),))  # fmt: skip
+    o = await _orquestrar(cadeia)
+    assert o.verificador is not None
+    assert not o.verificador.documentos_carregados
 
 
 @pytest.mark.parametrize(

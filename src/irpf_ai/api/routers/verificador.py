@@ -66,6 +66,15 @@ class VerificacaoOut(_Saida):
     implementada: bool
     vigente: bool
     versao_regra: str | None
+    suspensa: bool = False  # achado suprimido: documentos do dossiê não carregados (#347)
+
+
+class AvisoDossieOut(_Saida):
+    """Resultado único do dossiê sem documentos carregados: não é pendência (#347)."""
+
+    ref: str
+    mensagem: str
+    suprimidos: dict[str, int]
 
 
 class AchadoOut(_Saida):
@@ -101,6 +110,7 @@ class Rodada(_Saida):
     sinalizados: list[AchadoOut]
     rejeitados: list[AchadoOut]
     inconclusivos: list[AchadoOut]
+    documentos_nao_carregados: AvisoDossieOut | None = None
 
 
 class ApontamentoOut(_Saida):
@@ -247,6 +257,7 @@ async def rodar(
         encerrados=gravacao.encerrados,
         sinalizados=len(relatorio.sinalizados),
         inconclusivos=len(relatorio.inconclusivos),
+        documentos_nao_carregados=relatorio.documentos_nao_carregados is not None,
     )
     return Rodada(
         dossie=relatorio.dossie,
@@ -261,6 +272,7 @@ async def rodar(
                 implementada=v.implementada,
                 vigente=v.vigente,
                 versao_regra=v.versao_regra,
+                suspensa=v.suspensa,
             )
             for v in relatorio.verificacoes
         ],
@@ -270,6 +282,11 @@ async def rodar(
         sinalizados=[_achado(r) for r in relatorio.sinalizados],
         rejeitados=[_achado(r) for r in relatorio.rejeitados],
         inconclusivos=[_achado(r) for r in relatorio.inconclusivos],
+        documentos_nao_carregados=None
+        if (aviso := relatorio.documentos_nao_carregados) is None
+        else AvisoDossieOut(
+            ref=aviso.ref, mensagem=aviso.mensagem, suprimidos=dict(aviso.suprimidos)
+        ),
     )
 
 
