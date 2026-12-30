@@ -46,6 +46,7 @@ from irpf_ai.pipelines.declaracao.entregue import (
     Entrada,
     Mapeado,
     conferir_plano,
+    conferir_texto,
     mapear,
     plano_entregue,
     serializar_plano,
@@ -114,7 +115,14 @@ def escolher(item_dossie: str, versoes: Sequence[Versao], *, ambiente: str,
              confirmado: str | None) -> Escolha:  # fmt: skip
     """A versão que carrega, entre as do titular. Recusa (``NaoCarregavelError``) o que não pode
     ser decidido; devolve ``versao=None`` para o dossiê que espera confirmação em production."""
-    unicas = list({v.sha256: v for v in versoes}.values())
+    # Cópias do mesmo conteúdo são uma versão, com a data da cópia mais recente: a escolha não
+    # depende da ordem dos arquivos no manifesto.
+    por_sha: dict[str, Versao] = {}
+    for v in versoes:
+        atual = por_sha.get(v.sha256)
+        if atual is None or v.modificado_em > atual.modificado_em:
+            por_sha[v.sha256] = v
+    unicas = sorted(por_sha.values(), key=lambda v: v.sha256)
     if len({v.titular() for v in unicas}) != 1:
         raise NaoCarregavelError(f"{item_dossie}: versões de titulares diferentes")
     if confirmado is not None:
@@ -174,10 +182,13 @@ def preparar(manifesto: Manifesto, chave: SecretStr, ambiente: str,
         escolher(i.dossie, ler(i.arquivos, i.dossie), ambiente=ambiente, confirmado=i.confirmado)
         for i in manifesto.dossies
     ]
+    carregaveis = [(e.dossie, e.versao.conteudo) for e in escolhas if e.versao is not None]
+    # Duas passadas: a primeira dá o dicionário de cada dossiê; a segunda limpa cada texto também
+    # dos identificadores dos outros dossiês da carga (a conta de um parente na discriminação).
+    primeira = {ct: pseudonimizar_dbk(c, chave, ct).dicionario for ct, c in carregaveis}
     entradas = [
-        Entrada(e.dossie, pseudonimizar_dbk(e.versao.conteudo, chave, e.dossie))
-        for e in escolhas
-        if e.versao is not None
+        Entrada(ct, pseudonimizar_dbk(c, chave, ct, [d for o, d in primeira.items() if o != ct]))
+        for ct, c in carregaveis
     ]
     if not entradas:
         raise NaoCarregavelError("nenhum dossiê carregável no manifesto")
@@ -215,10 +226,15 @@ def relatorio(prep: Preparado, ambiente: str, sha_plano: str) -> str:
     return "\n".join(linhas) + "\n"
 
 
-def gravar_conferido(conteudo: bytes, destino: Path, dicionarios: Sequence[Dicionario]) -> None:
-    """Grava fora de git, por troca atômica, só com a conferência zerada antes e depois do disco."""
+Conferencia = Callable[[bytes, Sequence[Dicionario]], Counter[str]]
+
+
+def gravar_conferido(conteudo: bytes, destino: Path, dicionarios: Sequence[Dicionario],
+                     conferencia: Conferencia = conferir_plano) -> None:  # fmt: skip
+    """Grava fora de git, por troca atômica, só com a conferência zerada antes e depois do disco
+    (``conferir_plano`` para o JSON do plano, ``conferir_texto`` para o relatório)."""
     alvo = destino_fora_de_repositorio(destino)
-    if sobra := conferir_plano(conteudo, dicionarios):
+    if sobra := conferencia(conteudo, dicionarios):
         raise ResiduoError(sobra)
     temporario: str | None = None
     try:
@@ -227,7 +243,7 @@ def gravar_conferido(conteudo: bytes, destino: Path, dicionarios: Sequence[Dicio
             f.write(conteudo)
             f.flush()
             os.fsync(f.fileno())
-        if sobra := conferir_plano(Path(temporario).read_bytes(), dicionarios):
+        if sobra := conferencia(Path(temporario).read_bytes(), dicionarios):
             raise ResiduoError(sobra)
         Path(temporario).replace(alvo)
         temporario = None
@@ -264,7 +280,7 @@ def executar(args: argparse.Namespace) -> dict[str, Any]:
     gravar_conferido(prep.conteudo, plano_arq, prep.mapeado.dicionarios)
     texto = relatorio(prep, args.env, sha).encode("utf-8")
     rel_arq = Path(args.saida) / f"relatorio-entregue-{args.env}.md"
-    gravar_conferido(texto, rel_arq, prep.mapeado.dicionarios)
+    gravar_conferido(texto, rel_arq, prep.mapeado.dicionarios, conferir_texto)
     saida: dict[str, Any] = {
         "ambiente": args.env,
         "versao_carga": prep.mapeado.versao_carga,
@@ -289,7 +305,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--manifesto", required=True)
     p.add_argument("--saida", required=True)
     p.add_argument("--env", choices=AMBIENTES, required=True)
-    p.add_argument("--carregar", action="store_true", help="só development/staging")
+    modo = p.add_mutually_exclusive_group()
+    modo.add_argument("--plano", action="store_true", help="só gera o plano e o relatório (padrão)")
+    modo.add_argument("--carregar", action="store_true", help="só development/staging")
     args = p.parse_args(argv)
     try:
         sys.stdout.write(json.dumps(executar(args), ensure_ascii=False, indent=2) + "\n")

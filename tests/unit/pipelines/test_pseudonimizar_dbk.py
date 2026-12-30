@@ -31,6 +31,7 @@ from irpf_ai.pipelines.declaracao.pseudonimizar import (
     limpar_texto,
     normalizar,
     pseudonimizar_dbk,
+    serializar,
 )
 from irpf_ai.pipelines.declaracao.sintetica import completa
 from irpf_ai.pipelines.sinteticos import cpf_sintetico
@@ -651,3 +652,59 @@ def test_pasta_inexistente_da_erro_neutro_sem_o_caminho(tmp_path: Path) -> None:
     assert "Zelia" not in str(erro.value)
     assert erro.value.__cause__ is None
     assert erro.value.__suppress_context__
+
+
+# ------------------------------------------- rodada 1 do #346: contas e outros dossiês da carga
+
+
+@pytest.mark.parametrize(
+    ("texto", "fica"),
+    [
+        ("AGENCIA E CONTA 1234 56789-0 NO BANCO AURORA", "AGENCIA E CONTA <CONTA> NO BANCO"),
+        ("C/P 12345-6 BANCO AURORA", "C/P <CONTA> BANCO"),
+        ("CONTA-CORRENTE 98765-4 BANCO AURORA", "CONTA-CORRENTE <CONTA> BANCO"),
+        ("CADERNETA DE POUPANCA 13579-2", "POUPANCA <CONTA>"),
+        ("AG/CC 1234/56789-0 BANCO AURORA", "AG/CC <CONTA> BANCO"),
+        ("AG 0001 CC 24680-1", "AG <CONTA> CC <CONTA>"),
+    ],
+)
+def test_agencia_e_conta_no_texto_livre_sao_detectadas_e_limpas(texto: str, fica: str) -> None:
+    dic = Dicionario("D99")
+    assert conferir(_original(texto), dic)["conta"] >= 1
+    limpo = limpar_texto(texto, dic, DEV)
+    assert fica in limpo
+    assert conferir(_original(limpo), dic) == Counter()
+
+
+def test_valor_depois_da_conta_nao_vira_conta() -> None:
+    limpo = limpar_texto("CONTA 12345 SALDO R$ 1.000,00", Dicionario("D99"), DEV)
+    assert limpo.startswith("CONTA <CONTA>")
+    assert "1.000,00" in limpo
+
+
+def test_identificador_de_outro_dossie_da_carga_e_limpo_no_texto_livre() -> None:
+    """Rodada 1 do #346: a conta de outro titular citada na discriminação, sem palavra-chave."""
+    outro = pseudonimizar_dbk(_dbk(r16=((CONTA_16, "87654321"),)), DEV, "CT-102").dicionario
+    disc = "REFERENCIA: 87654321, AVULSO"
+    sozinho = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101")
+    assert "87654321" in sozinho.declaracao.bens[0].discriminacao
+    assert conferir(json.dumps(sozinho.declaracao.bens[0].discriminacao).encode(), outro)
+    junto = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101", [outro])
+    assert junto.declaracao.bens[0].discriminacao.startswith("REFERENCIA: <CONTA>")
+    assert "87654321" in junto.dicionario.contas
+    assert conferir(serializar(junto), junto.dicionario) == Counter()
+
+
+def test_nome_de_outro_dossie_ganha_rotulo_com_o_id_dele() -> None:
+    outro = Dicionario("CT-102")
+    outro.nome("Fulana Ficticia de Teste", "TITULAR-CT-102")
+    outro.nome("Beltrano Ficticio", "DEPENDENTE-1")
+    dic = Dicionario("CT-101")
+    dic.nome("Beltrano Ficticio", "BENEFICIARIO-1")
+    dic.incorporar(outro)
+    texto = limpar_texto(
+        "IMOVEL EM COMUM COM FULANA FICTICIA DE TESTE E BELTRANO FICTICIO", dic, DEV
+    )
+    assert "TITULAR-CT-102" in texto
+    assert "BENEFICIARIO-1" in texto  # o rótulo próprio prevalece
+    assert "FICTICI" not in texto

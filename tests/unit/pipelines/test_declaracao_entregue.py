@@ -26,6 +26,7 @@ from irpf_ai.pipelines.declaracao.entregue import (
     Entrada,
     _letras,
     conferir_plano,
+    conferir_texto,
     mapear,
     pais_iso,
     plano_entregue,
@@ -80,7 +81,7 @@ def test_um_dossie_vira_o_contrato_do_grafo2_com_marca_de_documentos_nao_carrega
     m = mapear([_entrada()], MAPA)
     labels = Counter(n.label for n in m.nos)
     assert labels == {"Dossie": 1, "Documento": 1, "ItemPatrimonial": 4, "Saldo": 8,
-                      "FatoFiscal": 4, "PessoaFisica": 3, "PessoaJuridica": 2}  # fmt: skip
+                      "FatoFiscal": 4, "PessoaFisica": 2}  # fmt: skip
     (dossie,) = _nos(m, "Dossie")
     assert dossie == {"id": "CT-101", "exercicio": 2026, "ano_calendario": 2025,
                       "escopo_carga": "CT-101"}  # fmt: skip
@@ -137,9 +138,57 @@ def test_fatos_com_codigo_exato_secao_e_contraparte() -> None:
     assert {f["ano_calendario"] for f in fatos} == {2025}
     assert {(f["natureza"], f["secao"]) for f in fatos} == {(RENDIMENTO_PJ, 3), (PAGAMENTO, 9)}
     assert {f.get("codigo") for f in fatos if f["natureza"] == PAGAMENTO} == {"10"}
-    contrapartes = {r.para[0] for r in m.rels if r.tipo == "CONTRAPARTE"}
-    assert contrapartes == {"PessoaJuridica", "PessoaFisica"}  # clínica PJ e médica PF
-    assert {p["cnpj"] for p in _nos(m, "PessoaJuridica")} == {"11222333000181", "11444777000161"}
+    # A fonte e o beneficiário ficam no próprio fato: nada de nó de empresa ou de terceiro que
+    # outro titular compartilharia (regra do Maestro na rodada 1 do #346).
+    rend = [f for f in fatos if f["natureza"] == RENDIMENTO_PJ]
+    assert {f["contraparte_cnpj"] for f in rend} == {"11222333000181", "11444777000161"}
+    clinica, medica = sorted((f for f in fatos if f["natureza"] == PAGAMENTO),
+                             key=lambda f: "contraparte_pseudonimo" in f)  # fmt: skip
+    assert clinica["contraparte_cnpj"] == "11222333000181"
+    assert re.fullmatch(r"[0-9a-f]{64}", str(medica["contraparte_pseudonimo"]))
+    assert not [r for r in m.rels if r.tipo == "CONTRAPARTE"]  # a médica não é da família
+
+
+def test_pagamento_a_pessoa_da_familia_na_carga_liga_a_pessoa() -> None:
+    """O titular do CT-101 paga o titular do CT-102 (operação entre familiares, C6)."""
+    dec = _dec()
+    dec.pagamentos.append(("36", "Parente Ficticio", OUTRO, [Decimal("500"), Decimal("0")]))
+    m = mapear([_entrada("CT-101", dec), _entrada("CT-102", _dec(OUTRO, dependentes=[]))], MAPA)
+    (rel,) = [r for r in m.rels if r.tipo == "CONTRAPARTE"]
+    titular_102 = next(r.de for r in m.rels if r.tipo == "TITULAR_DE" and r.para[1] == "CT-102")
+    assert rel.para == titular_102
+    assert rel.de[1].startswith("CT-101/")
+
+
+def test_dois_titulares_com_a_mesma_fonte_e_o_mesmo_codigo_nao_dividem_no() -> None:
+    """Regra do Maestro (rodada 1 do #346): toda chave própria leva o dossiê e a versão."""
+    a, b = _dec(), _dec(OUTRO, dependentes=[])  # mesma fonte, mesmos bens, mesmos códigos
+    m = mapear([_entrada("CT-101", a), _entrada("CT-102", b)], MAPA)
+    versao = {n.props["escopo_carga"]: n.chave for n in m.nos if n.label == "Documento"}
+    for n in m.nos:
+        if n.label in ("ItemPatrimonial", "Saldo", "FatoFiscal"):
+            ct = n.props["escopo_carga"]
+            assert str(n.chave).startswith(f"{ct}/{_letras(versao[ct], 8)}/"), n.chave
+    por_dossie: dict[str, set[object]] = {"CT-101": set(), "CT-102": set()}
+    for r in m.rels:
+        for ponta in (r.de, r.para):
+            if ponta[0] in ("ItemPatrimonial", "Saldo", "FatoFiscal", "Documento"):
+                ct = next(n.props["escopo_carga"] for n in m.nos if (n.label, n.chave) == ponta)
+                por_dossie[ct].add(ponta)
+    assert por_dossie["CT-101"].isdisjoint(por_dossie["CT-102"])
+    assert len(por_dossie["CT-101"]) == len(por_dossie["CT-102"]) > 10
+    assert {n.label for n in m.nos} >= {"FatoFiscal"}
+    assert "PessoaJuridica" not in {n.label for n in m.nos}
+
+
+def test_outra_versao_do_mesmo_titular_tem_outras_chaves() -> None:
+    a = mapear([_entrada()], MAPA)
+    dec = _dec()
+    dec.bens[1] = (*dec.bens[1][:4], Decimal("1"), Decimal("2"))
+    b = mapear([_entrada(dec=dec)], MAPA)
+    proprios = ("ItemPatrimonial", "Saldo", "FatoFiscal", "Documento")
+    chaves_a = {n.chave for n in a.nos if n.label in proprios}
+    assert chaves_a.isdisjoint({n.chave for n in b.nos if n.label in proprios})
 
 
 def test_pessoas_so_com_pseudonimo_e_rotulo_sem_nome() -> None:
@@ -147,8 +196,7 @@ def test_pessoas_so_com_pseudonimo_e_rotulo_sem_nome() -> None:
     pessoas = _nos(m, "PessoaFisica")
     assert all(set(p) == {"id_pseudonimo", "rotulo"} for p in pessoas)
     assert all(re.fullmatch(r"[0-9a-f]{64}", str(p["id_pseudonimo"])) for p in pessoas)
-    assert {p["rotulo"] for p in pessoas} == {
-        "CT-101/TITULAR", "CT-101/DEPENDENTE-1", "CT-101/BENEFICIARIO-1"}  # fmt: skip
+    assert {p["rotulo"] for p in pessoas} == {"CT-101/TITULAR", "CT-101/DEPENDENTE-1"}
     bruto = json.dumps([n.props for n in m.nos], default=str)
     assert "Aurora" not in bruto
     assert "Sintético" not in bruto
@@ -179,8 +227,9 @@ def test_versao_e_ids_deterministicos_e_documento_muda_com_a_chave() -> None:
 def test_ids_gerados_nunca_tem_onze_algarismos_seguidos() -> None:
     assert not re.search(r"\d", _letras("qualquer conteúdo"))
     m = mapear([_entrada()], MAPA)
+    assert not re.search(r"\d", m.versao_carga)
     for n in m.nos:
-        if n.label not in ("PessoaFisica", "PessoaJuridica", "Documento"):
+        if n.label not in ("PessoaFisica", "Documento"):
             assert not re.search(r"\d{11}", str(n.chave)), n.label
 
 
@@ -242,7 +291,14 @@ def test_plano_de_production_nao_apaga_nada_e_o_de_development_varre() -> None:
     assert prod["controle"] == dev["controle"] == DONO
     guardas = [c for c in prod["comandos"] if c.get("guarda")]
     assert {g["params"]["alvo"] for g in guardas} >= {
-        "Dossie de outra carga", "Dossie sintético ou de outra origem"}  # fmt: skip
+        "Dossie de outra carga", "Dossie sintético ou de outra origem",
+        "dossiê de outro titular ou de outro exercício", "titular com outro dossiê no exercício",
+        "dossiê com outra versão da declaração entregue"}  # fmt: skip
+    alvos_dev = {c["params"].get("alvo") for c in dev["comandos"] if c.get("guarda")}
+    assert "dossiê com outra versão da declaração entregue" not in alvos_dev  # dev troca e varre
+    reinclusao = [c for c in dev["comandos"] if "retirado_de = null" in c["cypher"]]
+    assert reinclusao
+    assert all("WHERE n.retirado_de = $dono" in c["cypher"] for c in reinclusao)
 
 
 def test_plano_usa_as_chaves_do_contrato_e_marca_a_carga() -> None:
@@ -269,6 +325,26 @@ def test_plano_conferido_zero_e_residuo_injetado_e_detectado() -> None:
     assert sum(conferir_plano(nome, m.dicionarios).values()) >= 1
     with pytest.raises(ResiduoError):
         serializar_plano({"x": "CPF 529.982.247-25"}, m.dicionarios)
+
+
+def test_algarismos_dentro_de_texto_do_json_contam() -> None:
+    """Rodada 1 do #346: só o token numérico do JSON é neutralizado, nunca o texto."""
+    cpf = cpf_sintetico("lince346")
+    assert conferir_plano(json.dumps({"identificador": f"CPF: {cpf}, TITULAR"}).encode(),
+                          [Dicionario("CT-101")])["cpf"] >= 1  # fmt: skip
+    dic = Dicionario("CT-102")
+    dic.conta("87654321", "")
+    texto = json.dumps({"identificador": "REFERENCIA: 87654321, AVULSO"}).encode()
+    assert conferir_plano(texto, [Dicionario("CT-101"), dic])["conta_do_dossie"] == 1
+    numero = json.dumps({"valor": 87654321, "outro": int(cpf), "lista": [1.5, int(cpf)]})
+    assert conferir_plano(numero.encode(), [dic]) == Counter()  # número do JSON: gerado
+    assert conferir_plano(b"nao e json " + cpf.encode(), [dic]) == Counter({"nao_e_json": 1})
+
+
+def test_relatorio_e_conferido_como_texto() -> None:
+    cpf = cpf_sintetico("lince346-texto")
+    assert conferir_texto(f"sha256 `{'ab' * 32}`".encode(), [Dicionario("x")]) == Counter()
+    assert conferir_texto(f"| CT-101 | {cpf} |".encode(), [Dicionario("x")])["cpf"] >= 1
 
 
 def test_hash_de_64_hex_com_cpf_valido_dentro_nao_conta() -> None:

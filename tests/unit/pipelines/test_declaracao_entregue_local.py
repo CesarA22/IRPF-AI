@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
+from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -16,7 +18,13 @@ import pytest
 from pydantic import SecretStr
 
 from irpf_ai.pipelines.declaracao import entregue_local as el
-from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError
+from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError, carregar_mapeamento
+from irpf_ai.pipelines.declaracao.entregue import (
+    Entrada,
+    mapear,
+    plano_entregue,
+    serializar_plano,
+)
 from irpf_ai.pipelines.declaracao.entregue_local import (
     Manifesto,
     Versao,
@@ -24,7 +32,12 @@ from irpf_ai.pipelines.declaracao.entregue_local import (
     gravar_conferido,
     preparar,
 )
-from irpf_ai.pipelines.declaracao.pseudonimizar import Dicionario, GravacaoError, ResiduoError
+from irpf_ai.pipelines.declaracao.pseudonimizar import (
+    Dicionario,
+    GravacaoError,
+    ResiduoError,
+    pseudonimizar_dbk,
+)
 from irpf_ai.pipelines.declaracao.sintetica import completa
 from irpf_ai.pipelines.sinteticos import cpf_sintetico
 
@@ -237,3 +250,80 @@ def test_execucao_grava_plano_e_relatorio_e_devolve_o_hash(
     assert r["carregado"] is False
     assert "entrada" not in json.dumps(r)  # o caminho dos DBK não sai
     assert Path(r["relatorio"]).read_text(encoding="utf-8").startswith("# Carga")
+
+
+# ------------------------------------------------------------------- rodada 1 do #346
+
+
+@pytest.mark.parametrize("ordem", list(itertools.permutations(range(3))))
+def test_escolha_nao_depende_da_ordem_das_copias(ordem: tuple[int, ...]) -> None:
+    a, b = _dbk(valor="1"), _dbk(valor="2")
+    copias = [_v(a, 1.0), _v(b, 2.0), _v(a, 3.0)]  # A tem a cópia mais recente
+    e = escolher("CT-101", [copias[i] for i in ordem], ambiente="development", confirmado=None)
+    assert e.versao is not None
+    assert e.versao.conteudo == a
+    assert e.versao.modificado_em == 3.0
+    assert e.motivo == "escolhido pela data do arquivo"
+
+
+@pytest.mark.parametrize("ordem", list(itertools.permutations(range(4))))
+def test_empate_pela_copia_mais_recente_recusa_em_qualquer_ordem(ordem: tuple[int, ...]) -> None:
+    a, b = _dbk(valor="1"), _dbk(valor="2")
+    copias = [_v(a, 1.0), _v(b, 2.0), _v(a, 3.0), _v(b, 3.0)]
+    with pytest.raises(NaoCarregavelError, match="empate"):
+        escolher("CT-101", [copias[i] for i in ordem], ambiente="development", confirmado=None)
+
+
+def _com_conta(dbk: bytes, conta: str) -> bytes:
+    """A conta no registro 16 (posição 510, largura 20), como no leiaute 2026."""
+    linhas = dbk.decode("latin-1").split("\r\n")
+    for i, x in enumerate(linhas):
+        if x[:2] == "16":
+            linhas[i] = x[:509] + conta.ljust(20)[:20] + x[529:]
+    return "\r\n".join(linhas).encode("latin-1")
+
+
+def test_conta_de_outro_titular_no_texto_e_limpa_pela_carga_inteira(tmp_path: Path) -> None:
+    """Rodada 1 do #346: a conta do CT-102 citada na discriminação do CT-101, sem palavra-chave."""
+    d = completa()
+    d.bens[0] = (*d.bens[0][:2], "REFERENCIA: 87654321, AVULSO", *d.bens[0][3:])
+    a = d.dbk()
+    b = _com_conta(_dbk(OUTRO), "87654321")
+    arquivos = {"a": [_v(a, 1.0)], "b": [_v(b, 1.0)]}
+    man = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
+                     {"dossie": "CT-102", "arquivos": ["b"]})  # fmt: skip
+    prep = preparar(man, DEV, "development", _leitor(arquivos))
+    assert b"87654321" not in prep.conteudo
+    assert b"REFERENCIA: <CONTA>" in prep.conteudo
+    # Sem a segunda passada (cada DBK com o seu dicionário), o plano é recusado.
+    entradas = [
+        Entrada(ct, pseudonimizar_dbk(c, DEV, ct)) for ct, c in (("CT-101", a), ("CT-102", b))
+    ]
+    m = mapear(entradas, carregar_mapeamento())
+    with pytest.raises(ResiduoError, match="conta_do_dossie"):
+        serializar_plano(plano_entregue(m, "development"), m.dicionarios)
+    destino = tmp_path / "p.json"
+    sujo = json.dumps(plano_entregue(m, "development"), ensure_ascii=False).encode()
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, destino, m.dicionarios)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_releitura_do_temporario_com_residuo_nao_publica(tmp_path: Path) -> None:
+    chamadas: list[bytes] = []
+
+    def conferencia(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+        chamadas.append(conteudo)
+        return Counter() if len(chamadas) == 1 else Counter({"cpf": 1})
+
+    with pytest.raises(ResiduoError):
+        gravar_conferido(b"{}", tmp_path / "p.json", [Dicionario("x")], conferencia)
+    assert len(chamadas) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_plano_e_carregar_sao_exclusivos(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as erro:
+        el.main(["--manifesto", "m", "--saida", str(tmp_path), "--env", "development",
+                 "--plano", "--carregar"])  # fmt: skip
+    assert erro.value.code == 2

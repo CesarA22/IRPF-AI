@@ -8,17 +8,23 @@ Estende o ADR 0006 só para a declaração entregue do mesmo ano-calendário do 
 - O DBK vira ``Documento`` ``TD-DECLARACAO-ENTREGUE``. A chave é o sha256 do JSON pseudonimizado
   (``serializar``), por isso muda com a chave do ambiente. Ele ``INTEGRA`` o dossiê e fica
   ``EM_NOME_DE`` o titular.
-- Titular, dependentes e beneficiários PF são ``PessoaFisica {id_pseudonimo, rotulo}``, com o HMAC
-  que o #340 já calculou com a chave do destino. Nome nunca entra.
+- Titular e dependentes são ``PessoaFisica {id_pseudonimo, rotulo}``, com o HMAC que o #340 já
+  calculou com a chave do destino. Nome nunca entra. A pessoa é a única coisa compartilhada entre
+  dossiês (a mesma identidade pode ser titular num e dependente noutro).
+- Toda chave própria leva o dossiê e a versão (``<CT>/<versão>/...``, a versão pelo hash do
+  documento, sem algarismos): nenhum item, fonte ou pagamento de um titular se funde com o de outro,
+  nem uma versão com outra (regra do Maestro na rodada 1 do #346).
 - Bens e dívidas viram ``ItemPatrimonial``, com ``tipo_codigo`` pela tabela exata grupo/código →
   ``TipoItem``; sem tipo no núcleo fica nulo (candidato). Saldos de 31/12 dos dois anos com
   ``fonte_dado = declaracao`` e ``EXTRAIDO_DE`` o documento.
 - Rendimentos de PJ e pagamentos viram ``FatoFiscal`` com ``fonte_dado = declaracao``, o código
-  exato da Receita e a ``secao`` (número da ``SecaoDeclaracao``). A contraparte é
-  ``PessoaJuridica {cnpj}`` ou ``PessoaFisica``.
+  exato da Receita e a ``secao`` (número da ``SecaoDeclaracao``). A fonte ou o beneficiário fica no
+  próprio fato (``contraparte_cnpj`` e ``contraparte_nome``, ou ``contraparte_pseudonimo``); só a
+  pessoa da família na carga ganha ``CONTRAPARTE``.
 - Uma carga só para todos os dossiês do manifesto (``carga = declaracao_entregue``). Os nós
-  próprios levam ``escopo_carga = <dossiê>``. Pessoas e empresas são compartilhadas entre dossiês
-  e não levam escopo. Em production, o plano vai sem limpeza: a entrada oficial (#303) não apaga.
+  próprios levam ``escopo_carga = <dossiê>``. Guardas recusam, também contra o grafo, outro titular
+  no dossiê ou outro dossiê do titular no exercício; em production, outra versão no dossiê. O plano
+  de production vai sem limpeza: a entrada oficial (#303) não apaga.
 """
 
 from __future__ import annotations
@@ -60,14 +66,12 @@ SECAO = {RENDIMENTO_PJ: 3, PAGAMENTO: 9}  # SecaoDeclaracao.numero
 ID_DOSSIE = re.compile(r"^CT-1\d{2}$")
 _HMAC = re.compile(r"^[0-9a-f]{64}$")
 _PROPRIOS = ("Dossie", "Documento", "ItemPatrimonial", "Saldo", "FatoFiscal")
-_SOMANDO = ("Dossie", "PessoaFisica", "PessoaJuridica")  # SET +=: outras etapas também gravam
-_COMPARTILHADOS = ("PessoaFisica", "PessoaJuridica")
-# Na conferência do plano: pseudônimos e hashes (64 hex exatos) e valores numéricos do JSON, que o
-# código gera de Decimal e int, viram marcador. Os textos passam inteiros pela conferência.
-_HASH_JSON = re.compile(r'"[0-9a-f]{64}"')
+_SOMANDO = ("Dossie", "PessoaFisica")  # SET +=: outras etapas também gravam neles
+_COMPARTILHADOS = ("PessoaFisica",)  # a identidade (HMAC): a mesma pessoa em vários dossiês
+# Na conferência: pseudônimos e hashes (64 hex) e o token de CPF viram marcador sem algarismo.
+_HASH = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 _TOKEN = re.compile(r"<cpf:[0-9a-f]{64}>")
 _TOKEN_NEUTRO = "<cpf:" + "a" * 64 + ">"  # sem algarismos; as heurísticas de nome seguem valendo
-_NUMERO_JSON = re.compile(r"(?<=: )-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?=[,}\]])")
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,8 @@ class Mapeado:
     versao_carga: str
     resumo: dict[str, dict[str, int]]  # por dossiê: só contagens
     dicionarios: list[Dicionario] = field(repr=False)
+    # Por dossiê: o titular, o exercício e o documento (as guardas entre cargas).
+    vinculos: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
 
 def _letras(texto: str, n: int = 10) -> str:
@@ -98,7 +104,7 @@ def _valor(v: Decimal) -> float:
 
 
 def _cnpj(documento: str) -> str:
-    """Chave de ``PessoaJuridica`` como a dos sintéticos: só letras e algarismos."""
+    """O CNPJ como o Extrator grava em ``contraparte_cnpj``: só letras e algarismos."""
     return re.sub(r"[^0-9A-Z]", "", documento.upper())
 
 
@@ -111,13 +117,17 @@ def pais_iso(m: Mapeamento, codigo: str | None) -> str:
 
 
 class _Mapeador:
-    def __init__(self, m: Mapeamento) -> None:
+    """Cada nó próprio tem na chave o dossiê e a versão (``<CT>/<versão>/...``): nada de um titular
+    se funde com o de outro, nem uma versão com outra. Só a pessoa (HMAC) é compartilhada."""
+
+    def __init__(self, m: Mapeamento, familia: set[str]) -> None:
         self.m = m
+        self.familia = familia  # titulares e dependentes da carga: a pessoa vira nó
         self.nos: list[No] = []
         self.rels: list[Rel] = []
         self.pessoas: dict[str, tuple[int, str]] = {}  # HMAC → (prioridade, rótulo)
-        self.empresas: dict[str, str] = {}  # CNPJ → nome
         self.resumo: dict[str, dict[str, int]] = {}
+        self.vinculos: list[dict[str, Any]] = []
 
     def pessoa(self, hmac: str, prioridade: int, rotulo: str) -> tuple[str, str]:
         if not _HMAC.match(hmac):
@@ -126,11 +136,6 @@ class _Mapeador:
         if atual is None or prioridade < atual[0]:
             self.pessoas[hmac] = (prioridade, rotulo)
         return ("PessoaFisica", hmac)
-
-    def empresa(self, documento: str, nome: str) -> tuple[str, str]:
-        cnpj = _cnpj(documento)
-        self.empresas.setdefault(cnpj, nome)
-        return ("PessoaJuridica", cnpj)
 
     def declaracao(self, e: Entrada) -> None:
         d, ct = e.resultado.declaracao, e.dossie
@@ -144,8 +149,12 @@ class _Mapeador:
             return base if vistos[base] == 1 else f"{base}-{vistos[base]}"
 
         doc_hash = hashlib.sha256(serializar(e.resultado)).hexdigest()
+        base = f"{ct}/{_letras(doc_hash, 8)}"  # dossiê e versão em toda chave própria
         doc, dossie = ("Documento", doc_hash), ("Dossie", ct)
         titular = self.pessoa(d.cpf, 0, f"{ct}/TITULAR")
+        self.vinculos.append(
+            {"ct": ct, "titular": d.cpf, "exercicio": d.exercicio, "documento": doc_hash}
+        )
         self.nos += [
             No("Dossie", ct, {"id": ct, "exercicio": d.exercicio, "ano_calendario": ac,
                               **marca}),
@@ -168,9 +177,9 @@ class _Mapeador:
             self.rels.append(Rel("DEPENDENTE_EM", ref, dossie, {"codigo_relacao": dep.codigo}))
             c["dependentes"] += 1
 
-        def item(natureza: str, base: str, texto: str, props: dict[str, Any], pagina: int,
+        def item(natureza: str, tipo: str, texto: str, props: dict[str, Any], pagina: int,
                  saldos: tuple[Decimal, Decimal]) -> None:  # fmt: skip
-            iid = unico(f"{ct}/{base}-{_letras(texto)}")
+            iid = unico(f"{base}/{tipo}-{_letras(texto)}")
             todas = {"id": iid, "natureza": natureza, "identificador": texto, **props, **marca}
             self.nos.append(No("ItemPatrimonial", iid, {k: v for k, v in todas.items()
                                                         if v is not None}))  # fmt: skip
@@ -202,9 +211,9 @@ class _Mapeador:
                  {"tipo_codigo": self.m.dividas, "codigo_receita": dv.codigo}, dv.pagina,
                  (dv.saldo_anterior, dv.saldo_atual))  # fmt: skip
 
-        def fato(base: str, props: dict[str, Any], contraparte: tuple[str, str], pagina: int,
-                 conteudo: str) -> None:  # fmt: skip
-            fid = unico(f"{ct}/fato/{base}-{_letras(conteudo)}")
+        def fato(tipo: str, props: dict[str, Any], contraparte: tuple[str, str] | None,
+                 pagina: int, conteudo: str) -> None:  # fmt: skip
+            fid = unico(f"{base}/fato/{tipo}-{_letras(conteudo)}")
             ref = ("FatoFiscal", fid)
             self.nos.append(No("FatoFiscal", fid, {"id": fid, "fonte_dado": "declaracao",
                                                    "ano_calendario": ac,
@@ -213,9 +222,10 @@ class _Mapeador:
             self.rels += [
                 Rel("CONTEM", dossie, ref),
                 Rel("BENEFICIARIO", ref, titular),
-                Rel("CONTRAPARTE", ref, contraparte),
                 Rel("EXTRAIDO_DE", ref, doc, {"pagina": pagina, "confianca": 1.0}),
             ]
+            if contraparte is not None:  # só pessoa da família na carga (C6, operações)
+                self.rels.append(Rel("CONTRAPARTE", ref, contraparte))
 
         for r in d.rendimentos_pj:
             if not r.cnpj:
@@ -225,28 +235,32 @@ class _Mapeador:
                                    "imposto": _valor(r.imposto_retido),
                                    "previdencia": _valor(r.previdencia),
                                    "decimo_terceiro": _valor(r.decimo_terceiro),
-                                   "irrf_decimo_terceiro": _valor(r.irrf_decimo_terceiro)},
-                 self.empresa(r.cnpj, r.fonte), r.pagina, f"{r.cnpj}|{r.rendimentos}")  # fmt: skip
+                                   "irrf_decimo_terceiro": _valor(r.irrf_decimo_terceiro),
+                                   "contraparte_cnpj": _cnpj(r.cnpj),
+                                   "contraparte_nome": r.fonte},
+                 None, r.pagina, f"{r.cnpj}|{r.rendimentos}")  # fmt: skip
         for p in d.pagamentos:
+            props: dict[str, Any] = {"natureza": PAGAMENTO, "codigo": p.codigo,
+                                     "valor": _valor(p.valor_pago),
+                                     "parcela_nao_dedutivel": _valor(p.parcela_nao_dedutivel)}  # fmt: skip
+            parte: tuple[str, str] | None = None
             if _HMAC.match(p.documento):
-                parte = self.pessoa(p.documento, 2, f"{ct}/{p.beneficiario}")
+                props["contraparte_pseudonimo"] = p.documento
+                if p.documento in self.familia:
+                    parte = ("PessoaFisica", p.documento)
             elif p.documento:
-                parte = self.empresa(p.documento, p.beneficiario)
+                props |= {"contraparte_cnpj": _cnpj(p.documento),
+                          "contraparte_nome": p.beneficiario}  # fmt: skip
             else:
                 raise NaoCarregavelError("pagamento sem documento válido")
             c["pagamentos"] += 1
-            fato(f"pagamento/{p.codigo}", {"natureza": PAGAMENTO, "codigo": p.codigo,
-                                           "valor": _valor(p.valor_pago),
-                                           "parcela_nao_dedutivel":
-                                               _valor(p.parcela_nao_dedutivel)},
-                 parte, p.pagina, f"{p.documento}|{p.beneficiario}|{p.valor_pago}")  # fmt: skip
+            fato(f"pagamento/{p.codigo}", props, parte, p.pagina,
+                 f"{p.documento}|{p.beneficiario}|{p.valor_pago}")  # fmt: skip
         self.resumo[ct] = dict(c)
 
     def compartilhados(self) -> None:
         for hmac, (_, rotulo) in sorted(self.pessoas.items()):
             self.nos.append(No("PessoaFisica", hmac, {"id_pseudonimo": hmac, "rotulo": rotulo}))
-        for cnpj, nome in sorted(self.empresas.items()):
-            self.nos.append(No("PessoaJuridica", cnpj, {"cnpj": cnpj, "nome": nome}))
 
 
 def _validar(entradas: Sequence[Entrada]) -> None:
@@ -280,14 +294,22 @@ def _validar(entradas: Sequence[Entrada]) -> None:
 def _versao(nos: Iterable[No], rels: Iterable[Rel]) -> str:
     conteudo: list[Any] = [[n.label, n.chave, dict(n.props)] for n in nos]
     conteudo += [[r.tipo, r.de, r.para, dict(r.props)] for r in rels]
-    bruto = json.dumps(conteudo, sort_keys=True, default=str)
-    return "entregue-" + hashlib.sha256(bruto.encode()).hexdigest()[:12]
+    return "entregue-" + _letras(json.dumps(conteudo, sort_keys=True, default=str), 12)
 
 
 def mapear(entradas: Sequence[Entrada], mapeamento: Mapeamento) -> Mapeado:
     """Declarações pseudonimizadas → nós e relações. Recusa antes de qualquer escrita."""
     _validar(entradas)
-    mp = _Mapeador(mapeamento)
+    familia = {
+        cpf
+        for e in entradas
+        for cpf in (
+            e.resultado.declaracao.cpf,
+            *(x.cpf for x in e.resultado.declaracao.dependentes),
+        )
+        if cpf
+    }
+    mp = _Mapeador(mapeamento, familia)
     for e in sorted(entradas, key=lambda x: x.dossie):
         mp.declaracao(e)
     mp.compartilhados()
@@ -297,6 +319,7 @@ def mapear(entradas: Sequence[Entrada], mapeamento: Mapeamento) -> Mapeado:
         versao_carga=_versao(mp.nos, mp.rels),
         resumo=mp.resumo,
         dicionarios=[e.resultado.dicionario for e in entradas],
+        vinculos=mp.vinculos,
     )
 
 
@@ -315,11 +338,47 @@ def normativos(m: Mapeado) -> list[Ponta]:
     return sorted(pontas, key=str)
 
 
-def _guardas(m: Mapeado) -> list[Comando]:
-    """Aborta se falta no destino um nó do Grafo 1 citado por código; se um nó do plano já existe
-    com outro dono, ou sem dono e nunca retirado por esta carga (nós próprios), ou do escopo
-    sintético (#11)."""
-    comandos = [*guardas_existencia(normativos(m)), *guardas_dono(m.nos, DONO)]
+def _guardas_entre_cargas(m: Mapeado, ambiente: str) -> list[Comando]:
+    """Um titular por dossiê e um dossiê por titular e exercício, também contra o que já está no
+    grafo (a pessoa pode ser dependente em outro dossiê). Em production, o dossiê que já tem
+    declaração entregue de outro hash recusa: a entrada oficial não retira a versão anterior."""
+    params = {"linhas": m.vinculos, "td": TIPO_DOCUMENTO}
+    comandos = [
+        Comando(
+            "UNWIND $linhas AS l MATCH (d:Dossie {id: l.ct}) "
+            "WHERE d.exercicio <> l.exercicio OR EXISTS { "
+            "MATCH (p:PessoaFisica)-[:TITULAR_DE]->(d) WHERE p.id_pseudonimo <> l.titular } "
+            "RETURN count(d) AS colisoes",
+            {**params, "alvo": "dossiê de outro titular ou de outro exercício"},
+            guarda=True,
+        ),
+        Comando(
+            "UNWIND $linhas AS l "
+            "MATCH (:PessoaFisica {id_pseudonimo: l.titular})-[:TITULAR_DE]->(d:Dossie) "
+            "WHERE d.exercicio = l.exercicio AND d.id <> l.ct RETURN count(d) AS colisoes",
+            {**params, "alvo": "titular com outro dossiê no exercício"},
+            guarda=True,
+        ),
+    ]
+    if ambiente == "production":
+        comandos.append(Comando(
+            "UNWIND $linhas AS l MATCH (doc:Documento {tipo_codigo: $td})-[:INTEGRA]->"
+            "(:Dossie {id: l.ct}) WHERE doc.hash <> l.documento RETURN count(doc) AS colisoes",
+            {**params, "alvo": "dossiê com outra versão da declaração entregue"},
+            guarda=True,
+        ))  # fmt: skip
+    return comandos
+
+
+def _guardas(m: Mapeado, ambiente: str) -> list[Comando]:
+    """Aborta se falta no destino um nó do Grafo 1 citado por código; se o dossiê ou o titular
+    colide com outra carga; se um nó do plano já existe com outro dono, ou sem dono e nunca
+    retirado por esta carga (nós próprios), ou do escopo sintético (#11)."""
+    comandos = [
+        *guardas_existencia(normativos(m)),
+        *_guardas_entre_cargas(m, ambiente),
+        *guardas_dono(m.nos, DONO),
+    ]
     por_label: dict[str, list[Any]] = defaultdict(list)
     for n in m.nos:
         por_label[n.label].append(n.chave)
@@ -378,11 +437,25 @@ def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
     exatos = [n for n in m.nos if n.label not in _SOMANDO]
     somando = [n for n in m.nos if n.label in _SOMANDO]
     dossies = [n.chave for n in m.nos if n.label == "Dossie"]
+    por_label: dict[str, list[Any]] = defaultdict(list)
+    for n in m.nos:
+        por_label[n.label].append(n.chave)
+    # Reinclusão (ADR 0006): o nó que esta carga retirou e voltou ao plano perde as marcas de
+    # retirada. O SET += as preservaria; só casa nó retirado por ESTA carga.
+    reinclusao = [
+        Comando(
+            f"UNWIND $valores AS v MATCH (n:{label} {{{CHAVES[label][1]}: v}}) "
+            "WHERE n.retirado_de = $dono SET n.retirado_de = null, n.retirado_da_carga = null",
+            {"valores": valores, "dono": DONO},
+        )
+        for label, valores in sorted(por_label.items())
+    ]
     comandos = [
         *comandos_merge(exatos, [], extras={"carga": DONO}),
-        # Dossiê (outras etapas gravam nele) e pessoas e empresas, que podem ser de mais de um
-        # dossiê: SET +=, sem apagar o que não é desta carga.
+        # Dossiê (outras etapas gravam nele) e pessoas, que podem ser de mais de um dossiê:
+        # SET +=, sem apagar o que não é desta carga.
         *comandos_merge(somando, [], extras={"carga": DONO}, substituir=False),
+        *reinclusao,
         # Só na criação: depois, o status é de quem conduz o dossiê e a marca é da carga dos
         # documentos (o Sinapse lê ausente como true).
         Comando(
@@ -400,19 +473,47 @@ def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
         versao_carga=m.versao_carga,
         controle=DONO,
         varredura=[] if ambiente == "production" else _varredura(m),
-        antes=_guardas(m),
+        antes=_guardas(m, ambiente),
     )
 
 
-def conferir_plano(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
-    """Os bytes do plano pela mesma conferência do #340, com o dicionário de cada dossiê.
-    Pseudônimos e hashes (64 hex exatos) e números do JSON viram marcador antes."""
-    texto = _HASH_JSON.sub('"<hash>"', conteudo.decode("utf-8"))
-    neutro = _NUMERO_JSON.sub("0", _TOKEN.sub(_TOKEN_NEUTRO, texto)).encode("utf-8")
+def _neutro(valor: Any) -> Any:
+    """Só os tokens do JSON que o código gera: número vira 0, texto que é exatamente um hash de
+    64 hex vira marcador. Todo outro texto passa inteiro (só o token de CPF fica sem algarismo)."""
+    if isinstance(valor, bool) or valor is None:
+        return valor
+    if isinstance(valor, int | float):
+        return 0
+    if isinstance(valor, str):
+        return "<hash>" if _HASH.fullmatch(valor) else _TOKEN.sub(_TOKEN_NEUTRO, valor)
+    if isinstance(valor, list):
+        return [_neutro(v) for v in valor]
+    if isinstance(valor, dict):
+        return {k: _neutro(v) for k, v in valor.items()}
+    raise TypeError(type(valor).__name__)
+
+
+def _somar(texto: str, dicionarios: Sequence[Dicionario]) -> Counter[str]:
     total: Counter[str] = Counter()
     for dic in dicionarios or [Dicionario("")]:
-        total |= conferir(neutro, dic)
+        total |= conferir(texto.encode("utf-8"), dic)
     return +total
+
+
+def conferir_plano(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+    """Os bytes do plano (JSON) pela conferência do #340, com o dicionário de cada dossiê. Os
+    números e os hashes do JSON viram marcador ANTES (``_neutro``); os textos passam inteiros.
+    Conteúdo que não é JSON é recusado como resíduo."""
+    try:
+        dados = json.loads(conteudo)
+    except ValueError:
+        return Counter({"nao_e_json": 1})
+    return _somar(json.dumps(_neutro(dados), ensure_ascii=False), dicionarios)
+
+
+def conferir_texto(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+    """Texto (o relatório): só os hashes de 64 hex viram marcador; o resto passa inteiro."""
+    return _somar(_HASH.sub("<hash>", conteudo.decode("utf-8")), dicionarios)
 
 
 def serializar_plano(p: dict[str, Any], dicionarios: Sequence[Dicionario]) -> bytes:

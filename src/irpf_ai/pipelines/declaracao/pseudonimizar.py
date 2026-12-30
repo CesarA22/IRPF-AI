@@ -44,7 +44,7 @@ import re
 import tempfile
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import lru_cache
@@ -131,9 +131,13 @@ _TELEFONE = re.compile(
     r"|\b(?:TEL|TELEFONE|FONE|CEL|CELULAR|WHATSAPP|WHATS|CONTATO)\b\W{0,3}"
     rf"(?:\+?\s?55\W{{0,3}})?(?:\d{{2}}\W{{0,3}})?{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
 )
+# Agência e conta em texto livre (#346): a palavra fica, o número (ou o par agência e conta) vira
+# <CONTA>. Também é o que a conferência conta como resíduo.
 _CONTA = re.compile(
-    r"\b(?:AG|AGENCIA|C/C|CC|CONTA(?:\s+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
-    r"(?:\s*/\s*(?:CONTA|CC|C/C|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*(\d[\d.\-/]{2,}X?)(?!\d)(?!,\d)"
+    r"\b(?:AG|AGENCIA|C/C|CC|C/P|POUPANCA"
+    r"|CONTA(?:[\s-]+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
+    r"(?:\s*(?:/|\bE\b)\s*(?:CONTA|CC|C/C|C/P|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*"
+    r"(\d[\d.\-/]{2,}X?(?:\s+\d[\d.\-/]{2,}X?)?)(?!\d)(?!,\d)"
 )
 # Detectores da varredura de privacidade da etapa 1 (#18), com os mesmos padrões.
 _VARREDURA_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -319,6 +323,18 @@ class Dicionario:
         d, v = _so_digitos(numero).lstrip("0"), _so_digitos(dv)
         if len(d) >= 5 and len(set(d)) > 1:
             self.contas |= {d, d + v} if v else {d}
+
+    def incorporar(self, outro: Dicionario) -> None:
+        """Os identificadores de outro dossiê da mesma carga, para a limpeza deste texto. Os
+        rótulos próprios prevalecem; o rótulo alheio leva o id do outro dossiê."""
+        self.cpfs |= outro.cpfs
+        self.numeros |= outro.numeros
+        self.contas |= outro.contas
+        self.datas |= outro.datas
+        self.enderecos |= outro.enderecos
+        for variante, rotulo in outro.nomes.items():
+            alheio = rotulo if outro.dossie in rotulo else f"{rotulo}-{outro.dossie}"
+            self.nomes.setdefault(variante, alheio)
 
     def data(self, bruto: str) -> None:
         d = _so_digitos(bruto)
@@ -634,8 +650,14 @@ def _rotular(nomes: list[tuple[int, str]], dic: Dicionario, prefixo: str) -> dic
     return rotulos
 
 
-def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudonimizada:
-    """Lê o DBK e devolve a declaração pseudonimizada e o dicionário do dossiê."""
+def pseudonimizar_dbk(
+    conteudo: bytes, chave: SecretStr, dossie: str, outros: Sequence[Dicionario] = ()
+) -> Pseudonimizada:
+    """Lê o DBK e devolve a declaração pseudonimizada e o dicionário do dossiê.
+
+    ``outros``: os dicionários dos outros dossiês da mesma carga. O texto livre deste dossiê é
+    limpo também dos identificadores deles (a conta de um parente citada na discriminação), e o
+    dicionário devolvido leva tudo, para a conferência."""
     chave = _exigir_chave(chave)
     d = ler_dbk(conteudo)
     if not d.cpf or not cpf_valido(d.cpf) or not normalizar(d.nome or ""):
@@ -663,6 +685,8 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
             if _variantes(normalizar(nome)):
                 proposto = f"TERCEIRO-{terceiros + 1}"
                 terceiros += dic.nome(nome, proposto) == proposto
+    for outro in outros:
+        dic.incorporar(outro)
     ambiguos = 0
 
     def limpar(texto: str) -> str:
