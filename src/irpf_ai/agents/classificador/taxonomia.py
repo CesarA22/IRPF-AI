@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 # Nó e relação aprovados; status ausente conta como proposto (ADR 0001, #13).
 CONSULTA_TAXONOMIA = """
 MATCH (td:TipoDocumento:Normativo)
-WHERE td.status = 'aprovado'
+WHERE td.status = 'aprovado' AND coalesce(td.classificavel, true)
 OPTIONAL MATCH (td)-[r:SUBSIDIA]->(s:SecaoDeclaracao:Normativo)
 WHERE r.status = 'aprovado' AND s.status = 'aprovado'
 WITH td, s ORDER BY s.numero
@@ -45,6 +45,7 @@ def de_seed(seed: Seed, pastas: dict[str, str] | None = None) -> Taxonomia:
             pasta=pastas.get(t.codigo),
         )
         for t in seed.tipos_documento
+        if t.classificavel is not False
     }
     fora = frozenset(s.numero for s in seed.secoes if not s.em_escopo)
     return Taxonomia(tipos=tipos, fora_do_escopo=fora)

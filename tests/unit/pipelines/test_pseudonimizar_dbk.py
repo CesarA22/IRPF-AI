@@ -20,6 +20,7 @@ from irpf_ai.db.varredura_cpf import contar
 from irpf_ai.pipelines.declaracao.dbk import Campo, ler_dbk
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
     NOME_DEPENDENTE,
+    ROTULO_ALHEIO,
     ChaveAusenteError,
     Dicionario,
     GravacaoError,
@@ -31,6 +32,7 @@ from irpf_ai.pipelines.declaracao.pseudonimizar import (
     limpar_texto,
     normalizar,
     pseudonimizar_dbk,
+    serializar,
 )
 from irpf_ai.pipelines.declaracao.sintetica import completa
 from irpf_ai.pipelines.sinteticos import cpf_sintetico
@@ -651,3 +653,87 @@ def test_pasta_inexistente_da_erro_neutro_sem_o_caminho(tmp_path: Path) -> None:
     assert "Zelia" not in str(erro.value)
     assert erro.value.__cause__ is None
     assert erro.value.__suppress_context__
+
+
+# ------------------------------------------- rodada 1 do #346: contas e outros dossiês da carga
+
+
+@pytest.mark.parametrize(
+    ("texto", "fica"),
+    [
+        ("AGENCIA E CONTA 1234 56789-0 NO BANCO AURORA", "AGENCIA E CONTA <CONTA> NO BANCO"),
+        ("C/P 12345-6 BANCO AURORA", "C/P <CONTA> BANCO"),
+        ("CONTA-CORRENTE 98765-4 BANCO AURORA", "CONTA-CORRENTE <CONTA> BANCO"),
+        ("CADERNETA DE POUPANCA 13579-2", "POUPANCA <CONTA>"),
+        ("AG/CC 1234/56789-0 BANCO AURORA", "AG/CC <CONTA> BANCO"),
+        ("AG 0001 CC 24680-1", "AG <CONTA> CC <CONTA>"),
+    ],
+)
+def test_agencia_e_conta_no_texto_livre_sao_detectadas_e_limpas(texto: str, fica: str) -> None:
+    dic = Dicionario("D99")
+    assert conferir(_original(texto), dic)["conta"] >= 1
+    limpo = limpar_texto(texto, dic, DEV)
+    assert fica in limpo
+    assert conferir(_original(limpo), dic) == Counter()
+
+
+def test_valor_depois_da_conta_nao_vira_conta() -> None:
+    limpo = limpar_texto("CONTA 12345 SALDO R$ 1.000,00", Dicionario("D99"), DEV)
+    assert limpo.startswith("CONTA <CONTA>")
+    assert "1.000,00" in limpo
+
+
+def test_identificador_de_outro_dossie_da_carga_e_limpo_no_texto_livre() -> None:
+    """Rodada 1 do #346: a conta de outro titular citada na discriminação, sem palavra-chave."""
+    outro = pseudonimizar_dbk(_dbk(r16=((CONTA_16, "87654321"),)), DEV, "CT-102").dicionario
+    disc = "REFERENCIA: 87654321, AVULSO"
+    sozinho = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101")
+    assert "87654321" in sozinho.declaracao.bens[0].discriminacao
+    assert conferir(json.dumps(sozinho.declaracao.bens[0].discriminacao).encode(), outro)
+    junto = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101", [outro])
+    assert junto.declaracao.bens[0].discriminacao.startswith("REFERENCIA: <CONTA>")
+    assert "87654321" in junto.dicionario.contas
+    assert conferir(serializar(junto), junto.dicionario) == Counter()
+
+
+@pytest.mark.parametrize("ordem", [(0, 1), (1, 0)])
+def test_nome_de_outro_dossie_vira_rotulo_neutro_em_qualquer_ordem(ordem: tuple[int, int]) -> None:
+    """Rodada 2 do #346: a mesma pessoa, titular num dossiê e beneficiária noutro, não pode
+    ganhar o rótulo de quem chegou primeiro; o homônimo não é atribuído a ninguém."""
+    titular = Dicionario("CT-102")
+    titular.nome("Fulana Ficticia de Teste", "TITULAR-CT-102")
+    titular.nome("Beltrano Ficticio", "DEPENDENTE-1")
+    beneficiaria = Dicionario("CT-103")
+    beneficiaria.nome("Fulana Ficticia de Teste", "BENEFICIARIO-1")
+    dic = Dicionario("CT-101")
+    dic.nome("Beltrano Ficticio", "BENEFICIARIO-1")
+    for i in ordem:
+        dic.incorporar((titular, beneficiaria)[i])
+    texto = limpar_texto(
+        "IMOVEL EM COMUM COM FULANA FICTICIA DE TESTE E BELTRANO FICTICIO", dic, DEV
+    )
+    assert texto == f"IMOVEL EM COMUM COM {ROTULO_ALHEIO} E BENEFICIARIO-1"  # o próprio prevalece
+
+
+@pytest.mark.parametrize(
+    "texto",
+    ["AGENCIA E CONTA 1234 / 56789-0 X", "AG/CONTA 1234 / 56789-0 X",
+     "AGENCIA E CONTA 1234, 56789-0 X", "AGENCIA E CONTA 1234; 56789-0 X", "AG 1234 - 56789-0 X",
+     "AGENCIA E CONTA 1234,56789-0 X", "AG/CONTA 1234,56789-0 X", "AGENCIA E CONTA 1234,56789 X",
+     "AGENCIA E CONTA 1234 ,56789-0 X", "AGENCIA E CONTA 1234;56789-0 X", "AG 1234 -56789-0 X"],
+)  # fmt: skip
+def test_par_agencia_e_conta_com_delimitador_e_espacos_sai_inteiro(texto: str) -> None:
+    """Rodada 2 do #346: o par com barra, vírgula ou hífen entre espaços deixava a conta."""
+    dic = Dicionario("D99")
+    limpo = limpar_texto(texto, dic, DEV)
+    assert limpo.endswith("<CONTA> X")
+    assert "56789" not in limpo
+    assert conferir(json.dumps(limpo).encode(), dic) == Counter()
+
+
+def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
+    dic = Dicionario("D99")
+    assert conferir(b'"CONTA <CONTA> | 67890"', dic)["resto_de_conta"] == 1
+    assert conferir(b'"CONTA <CONTA>, 1.000,00"', dic) == Counter()  # valor em reais
+    for valor in ("POUPANCA 1.234,56", "POUPANCA 1234,56", "CONTA <CONTA>,1.000,00"):
+        assert limpar_texto(valor, dic, DEV) == valor  # centavos: dois algarismos, sem DV

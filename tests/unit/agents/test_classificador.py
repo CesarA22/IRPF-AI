@@ -414,7 +414,7 @@ def test_atividade_rural_e_sinalizada_fora_do_escopo() -> None:
 
 
 def test_toda_regra_aponta_um_tipo_do_seed_e_todo_tipo_tem_regra() -> None:
-    codigos = {t.codigo for t in SEED.tipos_documento}
+    codigos = {t.codigo for t in SEED.tipos_documento if t.classificavel is not False}
     nas_regras = {r.codigo for r in regras.carregar().tipos}
     assert nas_regras == codigos
 

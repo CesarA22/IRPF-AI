@@ -44,7 +44,7 @@ import re
 import tempfile
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import lru_cache
@@ -131,10 +131,24 @@ _TELEFONE = re.compile(
     r"|\b(?:TEL|TELEFONE|FONE|CEL|CELULAR|WHATSAPP|WHATS|CONTATO)\b\W{0,3}"
     rf"(?:\+?\s?55\W{{0,3}})?(?:\d{{2}}\W{{0,3}})?{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
 )
+# Agência e conta em texto livre (#346): a palavra fica, o número (ou o par agência e conta,
+# com barra, vírgula, ponto e vírgula, hífen ou espaço entre os dois, com ou sem espaço) vira
+# <CONTA>. Centavos são a vírgula com EXATAMENTE dois algarismos, sem DV depois: o valor em reais
+# (``1.234,56``) não casa, e a conta de três ou mais algarismos depois da vírgula casa
+# (``1234,56789-0``). Também é o que a conferência conta como resíduo.
+_CENTAVOS = r",\d{2}(?![\dX]|-[\dX])"
+_NUMERO_CONTA = rf"\d[\d.\-/]{{2,}}X?(?![\d.]*{_CENTAVOS})"
 _CONTA = re.compile(
-    r"\b(?:AG|AGENCIA|C/C|CC|CONTA(?:\s+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
-    r"(?:\s*/\s*(?:CONTA|CC|C/C|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*(\d[\d.\-/]{2,}X?)(?!\d)(?!,\d)"
+    r"\b(?:AG|AGENCIA|C/C|CC|C/P|POUPANCA"
+    r"|CONTA(?:[\s-]+(?:CORRENTE|POUPANCA|SALARIO|INVESTIMENTO|PAGAMENTO))?)"
+    r"(?:\s*(?:/|\bE\b)\s*(?:CONTA|CC|C/C|C/P|DV))?\.?\s*(?:N[O0]?\.?\s*)?[:\-]?\s*"
+    rf"({_NUMERO_CONTA}(?:(?:\s*[/;,\-]\s*|\s+){_NUMERO_CONTA})?)(?!\d)(?!{_CENTAVOS})"
 )
+# Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
+_RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
+# Nome de outro dossiê da carga: rótulo único, sem dizer de quem é (#346, rodada 2). Não depende
+# da ordem dos dossiês nem atribui homônimo a um titular.
+ROTULO_ALHEIO = "PESSOA-DE-OUTRO-DOSSIE"
 # Detectores da varredura de privacidade da etapa 1 (#18), com os mesmos padrões.
 _VARREDURA_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _VARREDURA_TELEFONE = re.compile(r"\(\d{2}\)\s?9?\d{4}-\d{4}")
@@ -319,6 +333,17 @@ class Dicionario:
         d, v = _so_digitos(numero).lstrip("0"), _so_digitos(dv)
         if len(d) >= 5 and len(set(d)) > 1:
             self.contas |= {d, d + v} if v else {d}
+
+    def incorporar(self, outro: Dicionario) -> None:
+        """Os identificadores de outro dossiê (ou de outra versão) da mesma carga, para a limpeza
+        deste texto. Os rótulos próprios prevalecem; o nome alheio vira ``ROTULO_ALHEIO``."""
+        self.cpfs |= outro.cpfs
+        self.numeros |= outro.numeros
+        self.contas |= outro.contas
+        self.datas |= outro.datas
+        self.enderecos |= outro.enderecos
+        for variante in outro.nomes:
+            self.nomes.setdefault(variante, ROTULO_ALHEIO)
 
     def data(self, bruto: str) -> None:
         d = _so_digitos(bruto)
@@ -569,6 +594,7 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     c["cep"] = _faixas(sem, _VARREDURA_CEP, _CEP)
     c["telefone"] = _faixas(sem, _VARREDURA_TELEFONE, _TELEFONE)
     c["conta"] = _faixas(sem, _CONTA)
+    c["resto_de_conta"] = len(_RESTO_DE_CONTA.findall(sem))
     c["data_de_nascimento"] = sum(len(_data(d).findall(sem)) for d in dic.datas)
     c["nome"] = sum(len(_palavras(v).findall(sem)) for v in dic.nomes)
     c["endereco"] = sum(len(_padrao(e).findall(sem)) for e in dic.enderecos)
@@ -634,8 +660,14 @@ def _rotular(nomes: list[tuple[int, str]], dic: Dicionario, prefixo: str) -> dic
     return rotulos
 
 
-def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudonimizada:
-    """Lê o DBK e devolve a declaração pseudonimizada e o dicionário do dossiê."""
+def pseudonimizar_dbk(
+    conteudo: bytes, chave: SecretStr, dossie: str, outros: Sequence[Dicionario] = ()
+) -> Pseudonimizada:
+    """Lê o DBK e devolve a declaração pseudonimizada e o dicionário do dossiê.
+
+    ``outros``: os dicionários dos outros dossiês da mesma carga. O texto livre deste dossiê é
+    limpo também dos identificadores deles (a conta de um parente citada na discriminação), e o
+    dicionário devolvido leva tudo, para a conferência."""
     chave = _exigir_chave(chave)
     d = ler_dbk(conteudo)
     if not d.cpf or not cpf_valido(d.cpf) or not normalizar(d.nome or ""):
@@ -663,6 +695,8 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
             if _variantes(normalizar(nome)):
                 proposto = f"TERCEIRO-{terceiros + 1}"
                 terceiros += dic.nome(nome, proposto) == proposto
+    for outro in outros:
+        dic.incorporar(outro)
     ambiguos = 0
 
     def limpar(texto: str) -> str:
@@ -708,7 +742,7 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
     return Pseudonimizada(s, dic, tuple(pendencias))
 
 
-def _destino_fora_de_repositorio(destino: Path) -> Path:
+def destino_fora_de_repositorio(destino: Path) -> Path:
     """O caminho efetivo do arquivo final: pasta existente, fora de git, sem link no fim."""
     try:
         if destino.is_symlink():
@@ -753,6 +787,15 @@ def _json_padrao(valor: object) -> str:
     return str(valor)
 
 
+def serializar(resultado: Pseudonimizada) -> bytes:
+    """Os bytes do JSON pseudonimizado, sem o nome: o que ``gravar_saida`` grava e o que a carga
+    do ADR 0017 usa para o hash do documento. Não confere resíduo (quem grava confere)."""
+    dados = dataclasses.asdict(resultado.declaracao)
+    dados.pop("nome", None)
+    limpos = _sem_controle(dados)
+    return json.dumps(limpos, ensure_ascii=False, default=_json_padrao).encode("utf-8")
+
+
 def gravar_saida(resultado: Pseudonimizada, destino: Path) -> None:
     """Grava o JSON pseudonimizado, só fora de repositório git e só sem resíduo.
 
@@ -766,11 +809,8 @@ def gravar_saida(resultado: Pseudonimizada, destino: Path) -> None:
         raise TypeError("só a saída de pseudonimizar_dbk pode ser gravada")
     if resultado.pendencias:
         raise RevisaoNecessariaError(resultado.pendencias)
-    alvo = _destino_fora_de_repositorio(destino)
-    dados = dataclasses.asdict(resultado.declaracao)
-    dados.pop("nome", None)
-    limpos = _sem_controle(dados)
-    conteudo = json.dumps(limpos, ensure_ascii=False, default=_json_padrao).encode("utf-8")
+    alvo = destino_fora_de_repositorio(destino)
+    conteudo = serializar(resultado)
     _exigir_sem_residuo(conteudo, resultado.dicionario)
     temporario: str | None = None
     try:
