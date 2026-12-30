@@ -67,6 +67,14 @@ _LIMIAR = re.compile(
     r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
     r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
 )
+# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão.
+# Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra pergunta.
+_LISTA_DOSSIES = re.compile(
+    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)(?: (?:sao|os|as))*"
+    r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
+    r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
+    r"|em analise|no grafo|no sistema))*$"
+)
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
     r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
@@ -128,6 +136,9 @@ def rotear(pergunta: str) -> Decisao | None:
         # O ano-calendário vem depois, de `ano.py`: a pergunta pode dizer o exercício, ou nada.
         params: dict[str, object] = {"codigo": f"V{int(verificacao.group(1)):02d}"}
         return Decisao("base_da_verificacao", "base_da_verificacao", params)
+
+    if _LISTA_DOSSIES.search(texto):
+        return Decisao("listar_dossies", "listar_dossies")
 
     if _MENOS_COMPLEXO.search(texto):
         return None
