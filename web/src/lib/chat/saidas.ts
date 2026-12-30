@@ -22,7 +22,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api, ErroApi, irParaLogin, sessaoExpirou } from "@/lib/api/cliente";
 import type { Conversa, ConversaExcluida, ConversaResumo } from "@/lib/api/tipos";
-import { aplicarLugar, conversaNaTela, reler } from "./cache";
+import { aplicarLugar, conversaNaTela, nomeDeAntesDoPedido, reler } from "./cache";
 
 /** Sem resposta neste tempo, a tela diz que não sabe se deu certo. */
 const PRAZO_MS = 15_000;
@@ -229,9 +229,14 @@ export class Saidas {
     return "feita";
   }
 
-  private async pedirArquivo(conversa: DaLista, saida: Arquivo): Promise<DesfechoDaSaida> {
+  private async pedirArquivo(pedida: DaLista, saida: Arquivo): Promise<DesfechoDaSaida> {
+    // O que a tela diz dela quando o pedido sai. A linha pode deixar a lista antes de a resposta chegar, e o
+    // nome que a página já tinha, e ainda repete, não vale por ela.
+    const conversa = { id: pedida.id, titulo: this.nomeDe(pedida) };
+    const eraDeAntes = nomeDeAntesDoPedido(this.queryClient, conversa.id);
     const resposta = await this.guardar(conversa.id, saida === "arquivar");
     if (resposta === "nada") return resposta;
+    eraDeAntes();
     const fase = typeof resposta === "string" ? "naoSaiu" : "feita";
     // Antes de ela mudar de lista: depois, pode não estar em nenhuma das carregadas.
     this.porAviso(conversa, saida, fase, DESFAZER_MS);

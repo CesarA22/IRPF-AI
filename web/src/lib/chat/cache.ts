@@ -335,14 +335,29 @@ export function aplicarEdicao(queryClient: QueryClient, { id, titulo, titulo_ori
 
 /**
  * O nome que a página de cada conversa tinha quando ela mudou de lista pela última vez, ou o que trouxe a
- * leitura que saiu antes disso. Ele não diz nada de novo: da página, só vale o nome que chegar depois.
+ * leitura que saiu antes disso, ou o que ela já tinha quando saiu o pedido de mudá-la e ainda repetia na
+ * resposta. Ele não diz nada de novo: da página, só vale o nome que chegar depois.
  */
 const nomesDeAntes = new WeakMap<Query, string | undefined>();
+const nomeDa = (pagina: Query) => (pagina.state.data as Conversa | undefined)?.titulo;
+
+/**
+ * Sai agora um pedido de mudar a conversa de lista. A função devolvida é para a hora da resposta, antes de
+ * escolher o nome dela: se a página ainda repete o que tinha na saída, esse nome é de antes do pedido. A
+ * linha pode já ter deixado a lista, com a releitura que outro pedido provocou, e ele não vale por ela.
+ */
+export function nomeDeAntesDoPedido(queryClient: QueryClient, conversaId: string): () => void {
+  const pagina = queryClient.getQueryCache().find({ queryKey: chaves.conversa(conversaId) });
+  const titulo = pagina && nomeDa(pagina);
+  return () => {
+    if (pagina && nomeDa(pagina) === titulo) nomesDeAntes.set(pagina, titulo);
+  };
+}
 
 /** A página passa a dizer em que lista a conversa está. O resto é o que a página já tinha. */
 function marcarNaPagina(queryClient: QueryClient, pagina: Query, arquivada: boolean): void {
   queryClient.setQueryData<Conversa>(pagina.queryKey, (aberta) => aberta && { ...aberta, arquivada });
-  nomesDeAntes.set(pagina, (pagina.state.data as Conversa | undefined)?.titulo);
+  nomesDeAntes.set(pagina, nomeDa(pagina));
 }
 
 type NaOrdem = Pick<ConversaResumo, "id" | "atualizada_em">;

@@ -792,6 +792,51 @@ describe("a tela da conversa que se arquiva", () => {
       expect(nomes()).not.toContain(NOME);
     });
 
+    describe("e a confirmação do arquivamento demora", () => {
+      const TERCEIRA = "Pendências do dossiê CT-001";
+
+      /** A API faz o que o pedido manda, e só a entrega da resposta espera. */
+      function reterAEntrega(metodo: string, id: string) {
+        const feito = Promise.withResolvers<void>();
+        const solta = Promise.withResolvers<void>();
+        const pedir = globalThis.fetch;
+        vi.spyOn(globalThis, "fetch").mockImplementation(async (entrada, opcoes) => {
+          const resposta = await pedir(entrada, opcoes);
+          if (opcoes?.method !== metodo || !String(entrada).endsWith(`/v1/conversas/${id}`)) return resposta;
+          feito.resolve();
+          await solta.promise;
+          return resposta;
+        });
+        return { feito: feito.promise, soltar: solta.resolve };
+      }
+
+      it.each([
+        ["a linha sai da lista antes, com a página aberta", { deixada: false, terceira: true }],
+        ["controle, com a linha ainda na lista", { deixada: false, terceira: false }],
+        ["controle, com a página que a pessoa deixou", { deixada: true, terceira: true }],
+      ])("%s: o aviso e o que se ouve levam o nome que a linha tinha", async (_, { deixada, terceira }) => {
+        await comONomeSoNaLista({ deixada });
+        // A releitura da página não chega: o que a tela disser não vem dela.
+        semLeituras("*/v1/conversas/:id");
+        const ouvidos = ouvirAnuncios();
+        const { feito, soltar } = reterAEntrega("PATCH", ID_DEMO);
+        await escolher(NOVO, "Arquivar");
+        await feito;
+        // Outra conversa sai, e a lista relida já não traz esta: a API a arquivou.
+        if (terceira) {
+          await arquivar(TERCEIRA);
+          await waitFor(() => expect(nomes()).not.toContain(NOVO));
+        }
+        soltar();
+        await waitFor(() => expect(ouvidos).toContain(de(NOVO, DA_PARA_DESFAZER)));
+        expect(aviso(NOVO)).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+        await passar(100);
+        expect(aviso(NOVO)).toHaveAccessibleName(de(NOVO, "Conversa arquivada."));
+        expect(ouvidos.filter((dito) => dito.endsWith(NOME))).toEqual([]);
+        expect(ouvidos.filter((dito) => dito.endsWith(NOVO))).toEqual([de(NOVO, DA_PARA_DESFAZER)]);
+      });
+    });
+
     it("a página aberta é relida, e aí o aviso e ela dizem o mesmo", async () => {
       await comONomeSoNaLista({ deixada: false });
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(new RegExp(`^${NOME}$`));

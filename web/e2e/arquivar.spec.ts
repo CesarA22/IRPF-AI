@@ -455,6 +455,79 @@ test.describe("o nome que outra aba deu, e que só a lista já tem", () => {
       await page.unrouteAll({ behavior: "wait" });
     });
   }
+
+  // O roteiro do review da rodada 3, com as duas entregas retidas, e os dois controles dele.
+  for (const { quando, deixada, terceira } of [
+    { quando: "a linha sai da lista antes, com a página aberta", deixada: false, terceira: true },
+    { quando: "controle, com a linha ainda na lista", deixada: false, terceira: false },
+    { quando: "controle, com a página que a pessoa deixou", deixada: true, terceira: true },
+  ]) {
+    test(`a confirmação do arquivamento demora, ${quando}: o aviso e o que se ouve levam o nome da linha`, async ({
+      page,
+    }) => {
+      await semPrazoNosAvisos(page);
+      await entrar(page);
+      await lista(page).getByRole("link", { name: NOME }).click();
+      const titulo = page.getByRole("heading", { level: 1 });
+      await expect(titulo).toHaveText(NOME);
+      if (deixada) {
+        await page.keyboard.press("Control+Shift+O");
+        await expect(page.getByRole("heading", { name: "O que você quer verificar?" })).toBeVisible();
+      }
+      await pedirDeFora(page, "patch", ID_DEMO, { titulo: NOVO });
+      await escolher(page, VIZINHA, "Arquivar");
+      await expect(lista(page).getByRole("link", { name: NOVO })).toBeVisible();
+      if (!deixada) await expect(titulo).toHaveText(NOME);
+
+      // A API arquiva e responde à releitura da página na hora. Só as duas entregas esperam.
+      const [feito, soltaOPatch, relida, soltaALeitura] = [0, 1, 2, 3].map(() =>
+        Promise.withResolvers<void>(),
+      ) as [
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+        PromiseWithResolvers<void>,
+      ];
+      await page.route(`**/api/v1/conversas/${ID_DEMO}`, async (rota) => {
+        const resposta = await rota.fetch();
+        if (rota.request().method() === "PATCH") {
+          feito.resolve();
+          await soltaOPatch.promise;
+        } else {
+          relida.resolve();
+          await soltaALeitura.promise;
+        }
+        await rota.fulfill({ response: resposta });
+      });
+      const naIda = await quemDiz(page, `Conversa arquivada. Dá para desfazer no fim da lista. ${NOVO}`);
+      const comONomeDeAntes = await quemDiz(page, NOME);
+      await escolher(page, NOVO, "Arquivar");
+      await feito.promise;
+      if (terceira) {
+        // Outra conversa sai, e a lista relida já não traz esta.
+        await escolher(page, TERCEIRA, "Arquivar");
+        await expect(aviso(page, TERCEIRA)).toBeVisible();
+        await expect(lista(page).getByRole("link", { name: NOVO })).toHaveCount(0);
+      }
+
+      soltaOPatch.resolve();
+      await expect(aviso(page, NOVO)).toBeVisible();
+      await expect.poll(naIda).toEqual(["status"]);
+      await expect(aviso(page, NOME)).toHaveCount(0);
+      expect(await comONomeDeAntes()).toEqual([]);
+      if (!deixada) {
+        // A página ainda não foi relida: o nome de antes só está no título dela.
+        await relida.promise;
+        await expect(titulo).toHaveText(NOME);
+      }
+      soltaALeitura.resolve();
+      if (!deixada) await expect(titulo).toHaveText(NOVO);
+      await expect(aviso(page, NOVO)).toBeVisible();
+      expect(await naIda()).toEqual(["status"]);
+      expect(await comONomeDeAntes()).toEqual([]);
+      await page.unrouteAll({ behavior: "wait" });
+    });
+  }
 });
 
 test.describe("a janela muda de largura", () => {

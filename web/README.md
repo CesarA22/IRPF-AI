@@ -348,6 +348,9 @@ e2e/                   Playwright: fluxos e capturas
       `cache.ts`): o título automático, ou o que a releitura trouxe de outra aba. A página que a pessoa
       visitou e deixou fica no cache com o nome de quando foi lida, e não diz nada; nem a aberta, enquanto
       repete o que já dizia. Na volta, sem nada mais novo na tela, a linha entra com o que a API confirma.
+      O pedido feito pela linha guarda, ao sair, o que a tela dizia e o nome que a página tinha
+      (`nomeDeAntesDoPedido`): a releitura que outro pedido provocou pode tirar a linha da lista antes de
+      a resposta chegar. O desfazer não mexe nisso, e o aviso segue com o nome que já mostrava.
     - **Quem volta com o foco termina inteiro à vista** (`mostrarOFoco`, em `linhas.ts`). A linha cresce do
       zero, e no fim a lista rola até onde o link dela vai ficar, e não até onde ele está: o grupo pode ainda
       estar deslizando, e com ele parado o link passaria da borda. A conta usa `offsetTop`, que o deslize
