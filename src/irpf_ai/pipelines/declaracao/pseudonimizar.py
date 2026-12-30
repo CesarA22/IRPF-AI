@@ -16,13 +16,14 @@ telefones, contas e outros números tirados dos campos do próprio DBK.
   ambíguo: o nome vira rótulo, o documento sai vazio e a declaração fica em revisão.
 - CNPJ de PJ nunca vira PF. O nascimento sai.
 - Texto livre (``limpar_texto``):
-  - CNPJ com DV válido (numérico ou alfanumérico, cru ou pontuado) fica como está. Se o texto o
-    chama de CPF, é ambíguo: sai como ``<DOCUMENTO>`` e a declaração vai para revisão;
+  - CNPJ com DV válido (numérico ou alfanumérico, cru ou pontuado) fica, na forma pontuada. Se
+    o texto o chama de CPF, ou se é CPF válido colado a letras ou a "000" sem rótulo de CNPJ, é
+    ambíguo: sai como ``<DOCUMENTO>``, vira pendência e a gravação falha fechada (revisão);
   - os nomes do dicionário e suas variantes, as datas de nascimento (inclusive ISO e por
     extenso), o endereço, as contas e os números do dicionário saem;
   - o CPF passa pelo reconhecedor do chat (#254/#288, todas as formas), com a chave do destino;
   - o CPF formatado com DV inválido, o e-mail, o CEP, o telefone e a agência/conta saem;
-  - o nome antes ou depois de um CPF vira ``<PESSOA>``.
+  - o nome antes ou depois de um CPF ou documento entra no dicionário (``TERCEIRO-n``).
 
 ``gravar_saida`` só aceita uma ``Pseudonimizada`` e só grava fora de repositório git. A
 conferência (``conferir``) roda sobre os BYTES FINAIS gravados. Ela usa o reconhecedor de CPF
@@ -45,6 +46,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -107,7 +109,9 @@ _GUARDA = 0xE000  # caracteres de uso privado que guardam o CNPJ durante a limpe
 _CNPJ_TEXTO = re.compile(
     r"(?<![0-9A-Z])[0-9A-Z]{2}\.?[0-9A-Z]{3}\.?[0-9A-Z]{3}/?[0-9A-Z]{4}-?\d{2}(?![0-9A-Z])", re.I
 )
-_CONTEXTO_DO_DOCUMENTO = re.compile(r"\b(CPF|CNPJ)\b[^A-Z0-9]{0,4}(?:N[O0]?\.?\W{0,3})?$", re.I)
+_CONTEXTO_DO_DOCUMENTO = re.compile(
+    r"\b(CPF|CNPJ)(?:\s*/\s*(MF|CPF|CNPJ))?\b[^A-Z0-9]{0,4}(?:N[O0]?\.?\W{0,3})?$", re.I
+)
 _SEP = r"[\s.\-/\u2010-\u2015\u00b7]*"
 _CPF_AMPLO = re.compile(rf"(?<!\d)\d{{3}}{_SEP}\d{{3}}{_SEP}\d{{3}}{_SEP}\d{{2}}(?!\d)")
 _CPF_FORMATADO = re.compile(r"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)")
@@ -123,6 +127,7 @@ _TELEFONE = re.compile(
     rf"(?:\(?\d{{2}}\)?\s*)?{_NOVE}\d{{4}}\s*-\s*\d{{4}}(?!\d)"
     rf"|\(\d{{2}}\)\s*{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
     rf"|\+\s?55\W{{0,3}}\d{{2}}\W{{0,3}}{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
+    r"|(?<!\d)\d{2}\s+9[\s.\-]?\d{4}[\s.\-]?\d{4}(?!\d)"  # DDD e celular, sem parênteses
     r"|\b(?:TEL|TELEFONE|FONE|CEL|CELULAR|WHATSAPP|WHATS|CONTATO)\b\W{0,3}"
     rf"(?:\+?\s?55\W{{0,3}})?(?:\d{{2}}\W{{0,3}})?{_NOVE}\d{{4}}[\s.\-]?\d{{4}}(?!\d)"
 )
@@ -139,12 +144,13 @@ _FORMATO_CNPJ = re.compile(r"[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\
 
 # Nome colado a um CPF, antes ("FULANO DE TAL, CPF <cpf:...>") ou depois ("<cpf:...> - FULANO").
 _ANTES_DE_CPF = re.compile(
-    r"((?:[A-Z]{2,} ){0,7}[A-Z]{2,})"
-    r"( ?[,(\-]? ?(?:CPF(?:/MF)? ?(?:N[O0]?\.? ?)?[:\-]? ?)?)(?=<cpf:)",
+    r"((?:[A-Z]{2,} ){0,11}[A-Z]{2,})"
+    r"( ?[,;:(\-]? ?(?:CPF(?:/MF)? ?(?:N[O0]?\.? ?)?[:\-]? ?)?)(?=<cpf:|<DOCUMENTO>)",
     re.IGNORECASE,
 )
 _DEPOIS_DE_CPF = re.compile(
-    r"(<cpf:[0-9a-f]{64}>\)?)( ?[,;:(\-/]? ?(?:NOME ?:? ?)?)((?:[A-Z]{2,} ){0,7}[A-Z]{2,})",
+    r"(<cpf:[0-9a-f]{64}>\)?|<DOCUMENTO>\)?)( ?[,;:(\-/]? ?(?:NOME ?:? ?)?)"
+    r"((?:[A-Z]{2,} ){0,11}[A-Z]{2,})",
     re.IGNORECASE,
 )
 
@@ -161,7 +167,11 @@ _SEM_NOME = _conjunto(
     "EMPRESTIMO CONTA SALDO IMOVEL APARTAMENTO CASA TERRENO ADQUIRIDO ADQUIRIDA VENDIDO VENDIDA "
     "DOADO DOADA DOACAO RECEBIDO RECEBIDA HERANCA PAGO PAGA CONCEDIDO CONCEDIDA CREDITO DEBITO "
     "DIVIDA MUTUO SOCIO SOCIA CONJUGE FILHO FILHA PAI MAE IRMAO IRMA ESPOSA MARIDO QUOTAS ACOES "
-    "VALOR REFERENTE CONFORME LTDA CPF CNPJ MF NOME"
+    "VALOR REFERENTE CONFORME LTDA CPF CNPJ MF NOME HERDADO HERDADA COMPRADO COMPRADA QUITADO "
+    "QUITADA FINANCIADO FINANCIADA EMPRESTADO EMPRESTADA CEDIDO CEDIDA TRANSFERIDO TRANSFERIDA "
+    "COMPRA VENDA CESSAO PAGAMENTO VENDEDOR VENDEDORA COMPRADOR COMPRADORA LOCADOR LOCATARIO "
+    "INQUILINO PROPRIETARIO CONTRATO BANCO CORRETORA EMPRESA SOCIEDADE DOC DOCUMENTO "
+    "TITULAR DEPENDENTE BENEFICIARIO FONTE TERCEIRO PESSOA"  # os rótulos nunca são nome
 )
 _ANTES_DO_NUMERO = _conjunto("CPF MF NO NUMERO INSCRITO INSCRITA PORTADOR PORTADORA SOB")
 
@@ -176,6 +186,14 @@ class EntradaInseguraError(ValueError):
 
 class GravacaoError(RuntimeError):
     """A saída não pôde ser gravada (mensagem neutra, sem caminho)."""
+
+
+class RevisaoNecessariaError(RuntimeError):
+    """Documento ambíguo ou inválido: a gravação falha fechada e o caso vai para revisão."""
+
+    def __init__(self, pendencias: tuple[str, ...]) -> None:
+        self.pendencias = pendencias
+        super().__init__("revisão humana necessária: " + "; ".join(pendencias))
 
 
 class ResiduoError(RuntimeError):
@@ -196,7 +214,8 @@ def _exigir_chave(chave: object) -> SecretStr:
 def normalizar(texto: str) -> str:
     """Maiúsculas, sem acento, espaços simples: a forma em que nomes são comparados."""
     sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
-    return re.sub(r"\s+", " ", sem_acento).strip().upper()
+    # caractere de controle vira espaço: o JSON o escreveria "\u00NN", com algarismos
+    return re.sub(r"[\s\x00-\x1f\x7f]+", " ", sem_acento).strip().upper()
 
 
 def _variantes(nome: str) -> set[str]:
@@ -217,19 +236,37 @@ def _so_digitos(texto: str) -> str:
     return re.sub(r"[^0-9]", "", texto)
 
 
+def _contexto(texto: str, inicio: int) -> str:
+    """CPF, CNPJ ou nada: o rótulo logo antes do número ("CPF/MF" é CPF; "CPF/CNPJ", nada)."""
+    m = _CONTEXTO_DO_DOCUMENTO.search(texto[max(0, inicio - 20) : inicio])
+    rotulos = {r.upper() for r in m.groups() if r} - {"MF"} if m else set()
+    return rotulos.pop() if len(rotulos) == 1 else ""
+
+
 def _cnpjs(texto: str) -> list[tuple[int, int, bool]]:
-    """As faixas de CNPJ com DV válido e, para cada uma, se o texto a chama de CPF (ambígua)."""
+    """As faixas de CNPJ com DV válido e, para cada uma, se é ambígua com um CPF.
+
+    Ambígua: o texto a chama de CPF, ou, sem a forma pontuada e sem rótulo de CNPJ, os 11
+    dígitos finais são um CPF válido colados a letras ("CPF" + CPF, "AEA" + CPF) ou a "000".
+    """
     faixas = []
     for m in _CNPJ_TEXTO.finditer(texto):
         bruto = m.group(0).upper()
         if cnpj_valido(bruto):
-            antes = _CONTEXTO_DO_DOCUMENTO.search(texto[max(0, m.start() - 16) : m.start()])
-            contexto = antes.group(1).upper() if antes else ""
-            d = _so_digitos(bruto)
-            com_zeros = "/" not in bruto and d.startswith("000") and cpf_valido(d[3:])
-            ambiguo = contexto == "CPF" or (com_zeros and contexto != "CNPJ")
+            contexto = _contexto(texto, m.start())
+            limpo = re.sub(r"[^0-9A-Z]", "", bruto)
+            cauda, cabeca = limpo[-11:], limpo[:3]
+            cpf_dentro = cauda.isdigit() and cpf_valido(cauda)
+            colado = cpf_dentro and (cabeca.isalpha() or cabeca == "000") and "/" not in bruto
+            ambiguo = "CPF" in (contexto, cabeca) or (colado and contexto != "CNPJ")
             faixas.append((m.start(), m.end(), ambiguo))
     return faixas
+
+
+def _cnpj_pontuado(bruto: str) -> str:
+    """A forma canônica do CNPJ, que o reconhecedor de CPF do #288 não confunde com CPF."""
+    d = re.sub(r"[^0-9A-Z]", "", bruto.upper())
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
 
 
 def _padrao_endereco(tipos: Iterable[str], nome: str) -> str:
@@ -282,7 +319,6 @@ class Dicionario:
         d, v = _so_digitos(numero).lstrip("0"), _so_digitos(dv)
         if len(d) >= 5 and len(set(d)) > 1:
             self.contas |= {d, d + v} if v else {d}
-            self.numero(d + v)
 
     def data(self, bruto: str) -> None:
         d = _so_digitos(bruto)
@@ -306,6 +342,7 @@ class Pseudonimizada:
 
     declaracao: DeclaracaoExtraida
     dicionario: Dicionario = field(repr=False)
+    pendencias: tuple[str, ...] = ()  # motivos neutros, sem valores; bloqueiam a gravação
 
 
 @lru_cache(maxsize=4096)
@@ -320,7 +357,9 @@ def _padrao(fonte: str) -> re.Pattern[str]:
 
 @lru_cache(maxsize=4096)
 def _numero(digitos: str) -> re.Pattern[str]:
-    return re.compile(r"(?<!\d)" + r"[\s.\-/()]{0,2}".join(digitos) + r"(?!\d)")
+    """O número com até dois separadores entre os dígitos, mas nunca um valor com centavos."""
+    corpo = r"[\s.\-/()]{0,2}".join(digitos)
+    return re.compile(rf"(?<!\d){corpo}(?!\d)(?!\s?,\d)")
 
 
 @lru_cache(maxsize=4096)
@@ -347,20 +386,33 @@ def _data(ddmmaaaa: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![0-9A-Z])(?:{'|'.join(formas)})(?![0-9A-Z])")
 
 
+def _parece_nome(palavra: str) -> bool:
+    w = palavra.upper()
+    return w.isalpha() and w not in _SEM_NOME | _PARTICULAS
+
+
 def _nome_antes_do_cpf(palavras: list[str]) -> tuple[int, int]:
-    """O trecho [início, fim) das palavras, contadas do fim, que forma o nome."""
+    """O trecho [início, fim) das palavras, contadas do fim, que forma o nome.
+
+    A partícula ("DA SILVA") só fica dentro do nome se a palavra antes dela parece nome.
+    """
     fim = len(palavras)
     while fim and palavras[fim - 1].upper() in _ANTES_DO_NUMERO | _PARTICULAS:
         fim -= 1
     inicio, nucleo = fim, 0
-    while inicio and fim - inicio < 7:
+    while inicio and fim - inicio < 10:
         w = palavras[inicio - 1].upper()
         if w in _SUFIXOS and nucleo == 0:  # "PEREIRA FILHO": o sufixo fecha o nome
             inicio -= 1
             continue
-        if w in _SEM_NOME or (w in _PARTICULAS and nucleo >= 2):
+        if w in _PARTICULAS:
+            if nucleo and inicio >= 2 and _parece_nome(palavras[inicio - 2]):
+                inicio -= 1
+                continue
             break
-        nucleo += w not in _PARTICULAS
+        if w in _SEM_NOME:
+            break
+        nucleo += 1
         inicio -= 1
     while inicio < fim and palavras[inicio].upper() in _PARTICULAS:
         inicio += 1
@@ -373,39 +425,43 @@ def _nome_depois_do_cpf(palavras: list[str]) -> tuple[int, int]:
     while inicio < len(palavras) and palavras[inicio].upper() in _PARTICULAS:
         inicio += 1
     fim, nucleo = inicio, 0
-    while fim < len(palavras) and fim - inicio < 7:
+    while fim < len(palavras) and fim - inicio < 10:
         w = palavras[fim].upper()
         if w in _SUFIXOS and nucleo >= 1:
             fim += 1
             continue
-        if w in _SEM_NOME or (w in _PARTICULAS and nucleo >= 2):
+        if w in _PARTICULAS:
+            if nucleo and fim + 1 < len(palavras) and _parece_nome(palavras[fim + 1]):
+                fim += 1
+                continue
             break
-        nucleo += w not in _PARTICULAS
+        if w in _SEM_NOME:
+            break
+        nucleo += 1
         fim += 1
     while fim > inicio and palavras[fim - 1].upper() in _PARTICULAS:
         fim -= 1
     return inicio, fim
 
 
-def _trocar_nomes_junto_de_cpf(texto: str) -> tuple[str, int]:
-    achados = 0
+def _trocar_nomes_junto_de_cpf(texto: str) -> tuple[str, list[str]]:
+    """O texto com ``<PESSOA>`` no lugar do nome junto de um CPF ou documento, e os nomes."""
+    achados: list[str] = []
 
     def antes(m: re.Match[str]) -> str:
-        nonlocal achados
         palavras = m.group(1).split(" ")
         inicio, fim = _nome_antes_do_cpf(palavras)
         if inicio >= fim:
             return m.group(0)
-        achados += 1
+        achados.append(" ".join(palavras[inicio:fim]))
         return " ".join([*palavras[:inicio], "<PESSOA>", *palavras[fim:]]) + m.group(2)
 
     def depois(m: re.Match[str]) -> str:
-        nonlocal achados
         palavras = m.group(3).split(" ")
         inicio, fim = _nome_depois_do_cpf(palavras)
         if inicio >= fim:
             return m.group(0)
-        achados += 1
+        achados.append(" ".join(palavras[inicio:fim]))
         nome = " ".join([*palavras[:inicio], "<PESSOA>", *palavras[fim:]])
         return m.group(1) + m.group(2) + nome
 
@@ -438,8 +494,9 @@ def _mascarar(parte: str, dic: Dicionario, chave: SecretStr) -> str:
     return _CONTA.sub(lambda m: m.group(0)[: m.start(1) - m.start(0)] + "<CONTA>", parte)
 
 
-def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int]:
-    """O texto limpo e quantos documentos ambíguos saíram como ``<DOCUMENTO>``."""
+def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, list[str]]:
+    """O texto limpo, quantos documentos ambíguos saíram como ``<DOCUMENTO>`` e os nomes
+    achados junto de um CPF ou documento. O CNPJ inequívoco sai na forma pontuada."""
     s = normalizar(texto)
     guardados: list[str] = []
     ambiguos, pos, pedacos = 0, 0, []
@@ -450,9 +507,11 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int]:
             ambiguos += 1
         else:
             pedacos.append(chr(_GUARDA + len(guardados)))
-            guardados.append(s[inicio:fim])
+            guardados.append(_cnpj_pontuado(s[inicio:fim]))
         pos = fim
     s = "".join([*pedacos, s[pos:]])
+    # Nomes viram rótulo ANTES do reconhecedor de CPF: o algarismo do rótulo ("BENEFICIARIO-1")
+    # vem depois de letra e hífen e pode abrir um grupo de CPF, mas nunca fechá-lo.
     for nome, rotulo in sorted(dic.nomes.items(), key=lambda x: -len(x[0])):
         s = _palavras(nome).sub(rotulo, s)
     for endereco in sorted(dic.enderecos, key=len, reverse=True):
@@ -462,10 +521,12 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int]:
     s = pseudonimizar_preservando(s, chave)
     partes = _TOKEN.split(s)
     s = "".join(x if i % 2 else _mascarar(x, dic, chave) for i, x in enumerate(partes))
-    s = _trocar_nomes_junto_de_cpf(s)[0]
+    s, nomes = _trocar_nomes_junto_de_cpf(s)
     for i, cnpj in enumerate(guardados):
         s = s.replace(chr(_GUARDA + i), cnpj)
-    return s, ambiguos
+    # O CNPJ restaurado pode fechar um CPF com os algarismos de antes ("123.456.789 09.123...").
+    # O que o reconhecedor do #288 ainda acha aqui é ambíguo: revisão, nunca resíduo surpresa.
+    return s, ambiguos + contar(s).total, nomes
 
 
 def limpar_texto(texto: str, dic: Dicionario, chave: SecretStr) -> str:
@@ -473,15 +534,12 @@ def limpar_texto(texto: str, dic: Dicionario, chave: SecretStr) -> str:
     return _limpar(texto, dic, _exigir_chave(chave))[0]
 
 
-def _sem_cnpj(texto: str) -> tuple[str, int]:
-    """O texto sem os CNPJs válidos (que ficam por regra) e quantos são ambíguos (que não)."""
-    ambiguos, pos, pedacos = 0, 0, []
-    for inicio, fim, ambiguo in _cnpjs(texto):
-        ambiguos += ambiguo
+def _guardar_cnpjs(texto: str) -> str:
+    """O CNPJ inequívoco trocado pela guarda, como na limpeza (o ambíguo continua à vista)."""
+    for inicio, fim, ambiguo in reversed(_cnpjs(texto)):
         if not ambiguo:
-            pedacos += [texto[pos:inicio], " "]
-            pos = fim
-    return "".join([*pedacos, texto[pos:]]), ambiguos
+            texto = texto[:inicio] + chr(_GUARDA) + texto[fim:]
+    return texto
 
 
 def _faixas(texto: str, *padroes: re.Pattern[str]) -> int:
@@ -491,24 +549,21 @@ def _faixas(texto: str, *padroes: re.Pattern[str]) -> int:
 def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     """O que ainda é detectável nos bytes: precisa ser zero antes de qualquer carga.
 
-    O CPF passa pelo reconhecedor do #288 (``varredura_cpf.contar``, todas as formas) e pelos
-    padrões largos. E-mail, telefone e CEP passam pelos detectores da varredura da etapa 1 e
-    pelos deste módulo. Conta também o dicionário: números, contas, nomes, datas e endereços. O
-    CNPJ válido fica de fora, pela mesma regra da limpeza; o ambíguo conta.
+    ``cpf`` é exatamente ``varredura_cpf.contar`` (#288, todas as formas) sobre o texto inteiro,
+    sem exceção: ``conferir`` e ``contar`` nunca divergem. Os padrões largos de CPF, o
+    documento ambíguo, e-mail, telefone e CEP (detectores da varredura da etapa 1 e deste
+    módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados.
     """
-    texto, ambiguos = _sem_cnpj(conteudo.decode("utf-8", errors="replace"))
+    texto = conteudo.decode("utf-8", errors="replace")
     n = normalizar(texto)
     sem = _PROTEGIDO.sub(" ", n)
-    segmentos = [_so_digitos(m.group(0)) for m in re.finditer(r"\d[\d\s.\-/()]*", sem)]
     c: Counter[str] = Counter()
-    c["documento_ambiguo"] = ambiguos
     c["cpf"] = contar(texto).total
+    c["documento_ambiguo"] = sum(ambiguo for _, _, ambiguo in _cnpjs(n))
     c["cpf_formatado"] = len(_CPF_FORMATADO.findall(sem))
     c["cpf_com_zeros"] = sum(1 for m in _CPF_COM_ZEROS.finditer(sem) if cpf_valido(m[1]))
     c["cpf_amplo"] = sum(1 for m in _CPF_AMPLO.finditer(sem) if cpf_valido(_so_digitos(m[0])))
-    c["numero_do_dossie"] = sum(
-        1 for num in dic.numeros | dic.cpfs if any(num in seg for seg in segmentos)
-    )
+    c["numero_do_dossie"] = sum(len(_numero(x).findall(sem)) for x in dic.numeros | dic.cpfs)
     c["conta_do_dossie"] = sum(len(_conta(x).findall(sem)) for x in dic.contas)
     c["email"] = _faixas(sem, _VARREDURA_EMAIL, _EMAIL)
     c["cep"] = _faixas(sem, _VARREDURA_CEP, _CEP)
@@ -517,7 +572,7 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     c["data_de_nascimento"] = sum(len(_data(d).findall(sem)) for d in dic.datas)
     c["nome"] = sum(len(_palavras(v).findall(sem)) for v in dic.nomes)
     c["endereco"] = sum(len(_padrao(e).findall(sem)) for e in dic.enderecos)
-    c["nome_junto_de_cpf"] = _trocar_nomes_junto_de_cpf(n)[1]
+    c["nome_junto_de_cpf"] = len(_trocar_nomes_junto_de_cpf(_guardar_cnpjs(n))[1])
     return +c
 
 
@@ -598,11 +653,21 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
     fontes = _rotular(
         [(r.pagina, r.fonte) for r in d.rendimentos_pj if _tipo(r.cnpj) != "cnpj"], dic, "FONTE"
     )
+    livres = [x.relacao for x in d.dependentes]
+    livres += [p.beneficiario for p in d.pagamentos if p.pagina not in benef]
+    livres += [r.fonte for r in d.rendimentos_pj if r.pagina not in fontes]
+    livres += [b.discriminacao for b in d.bens] + [x.discriminacao for x in d.dividas]
+    terceiros = 0  # 1ª passada: o nome junto de um documento entra no dicionário
+    for texto in livres:
+        for nome in _limpar(texto, dic, chave)[2]:
+            if _variantes(normalizar(nome)):
+                proposto = f"TERCEIRO-{terceiros + 1}"
+                terceiros += dic.nome(nome, proposto) == proposto
     ambiguos = 0
 
     def limpar(texto: str) -> str:
         nonlocal ambiguos
-        limpo, n = _limpar(texto, dic, chave)
+        limpo, n, _ = _limpar(texto, dic, chave)
         ambiguos += n
         return limpo
 
@@ -630,10 +695,17 @@ def pseudonimizar_dbk(conteudo: bytes, chave: SecretStr, dossie: str) -> Pseudon
         b.discriminacao = limpar(b.discriminacao)
     for dv in s.dividas:
         dv.discriminacao = limpar(dv.discriminacao)
+    pendencias = []
     if ambiguos:
+        pendencias.append("documento ambíguo (CPF ou CNPJ) no texto livre")
+    if any(p.pagina in benef and _tipo(p.documento) != "cpf" for p in d.pagamentos):
+        pendencias.append("documento de pagamento ambíguo ou inválido")
+    if any(r.pagina in fontes and not _tipo(r.cnpj) for r in d.rendimentos_pj):
+        pendencias.append("documento de fonte pagadora ambíguo ou inválido")
+    if pendencias:
         s.status = "revisao"
-        s.divergencias.append("texto livre: documento ambíguo (CPF ou CNPJ) suprimido")
-    return Pseudonimizada(s, dic)
+        s.divergencias += pendencias
+    return Pseudonimizada(s, dic, tuple(pendencias))
 
 
 def _destino_fora_de_repositorio(destino: Path) -> Path:
@@ -662,19 +734,43 @@ def _exigir_sem_residuo(conteudo: bytes, dic: Dicionario) -> None:
         raise ResiduoError(achados)
 
 
+def _sem_controle(valor: object) -> object:
+    """Os textos sem caractere de controle, em qualquer nível (inclusive o que não foi limpo)."""
+    if isinstance(valor, str):
+        return re.sub(r"[\x00-\x1f\x7f]", " ", valor)
+    if isinstance(valor, dict):
+        return {k: _sem_controle(v) for k, v in valor.items()}
+    if isinstance(valor, list | tuple):
+        return [_sem_controle(v) for v in valor]
+    return valor
+
+
+def _json_padrao(valor: object) -> str:
+    """Decimal com pelo menos 3 casas: "529982247.250", nunca 9 + 2 algarismos com cara de CPF."""
+    if isinstance(valor, Decimal):
+        inteiro, _, fracao = format(valor, "f").partition(".")
+        return f"{inteiro}.{fracao.ljust(3, '0')}"
+    return str(valor)
+
+
 def gravar_saida(resultado: Pseudonimizada, destino: Path) -> None:
     """Grava o JSON pseudonimizado, só fora de repositório git e só sem resíduo.
 
     Confere os bytes antes de abrir o arquivo e, de novo, os bytes lidos do disco, antes de pôr o
     arquivo no lugar (troca atômica). Qualquer resíduo apaga o temporário e levanta
-    ``ResiduoError``. Falha de escrita vira ``GravacaoError`` neutra, sem o caminho.
+    ``ResiduoError``. Pendência de revisão (documento ambíguo) falha fechada antes de tudo,
+    com ``RevisaoNecessariaError``. Falha de escrita vira ``GravacaoError`` neutra, sem o caminho.
+    Valores ``Decimal`` saem como texto com pelo menos 3 casas; caractere de controle, como espaço.
     """
     if not isinstance(resultado, Pseudonimizada):
         raise TypeError("só a saída de pseudonimizar_dbk pode ser gravada")
+    if resultado.pendencias:
+        raise RevisaoNecessariaError(resultado.pendencias)
     alvo = _destino_fora_de_repositorio(destino)
     dados = dataclasses.asdict(resultado.declaracao)
     dados.pop("nome", None)
-    conteudo = json.dumps(dados, ensure_ascii=False, default=str).encode("utf-8")
+    limpos = _sem_controle(dados)
+    conteudo = json.dumps(limpos, ensure_ascii=False, default=_json_padrao).encode("utf-8")
     _exigir_sem_residuo(conteudo, resultado.dicionario)
     temporario: str | None = None
     try:
