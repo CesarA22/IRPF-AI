@@ -384,7 +384,7 @@ class ListarDossies(Ferramenta[ParamsDossies]):
             linhas=linhas, refs_por_linha=refs, latency_ms=ms,
         )  # fmt: skip
         if not linhas:
-            return self.resultado([consulta], vazio_motivo="não há dossiês carregados no Grafo 2")
+            return self.resultado([consulta], vazio_motivo="não há dossiês em análise no Grafo 2")
         c = consulta.ref
         # Dossiê não tem ciclo de aprovação: nada aqui é sinalizado como proposto.
         total = plural(len(linhas), "dossiê em análise", "dossiês em análise")

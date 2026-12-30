@@ -333,4 +333,4 @@ async def test_listar_dossies_conta_em_codigo_e_cita_cada_dossie() -> None:
 async def test_listar_dossies_sem_dossie_tem_motivo() -> None:
     r = await FERRAMENTAS["listar_dossies"].rodar(Consultas(LeitorFalso([]), timeout_s=1.0), {})
     assert r.vazio
-    assert r.vazio_motivo == "não há dossiês carregados no Grafo 2"
+    assert r.vazio_motivo == "não há dossiês em análise no Grafo 2"
