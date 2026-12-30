@@ -50,18 +50,17 @@ _FORA = re.compile(
 # exato e, se não existir, o "SINT-" correspondente. Os reais pseudonimizados são CT-101 em
 # diante (#344).
 _DOSSIE = re.compile(r"\b(SINT[\s-]?)?CT[\s-]?(\d{1,4})\b", re.IGNORECASE)
-_PENDENCIA = re.compile(
-    r"\b(falt\w*|pendenc\w*|pendent\w*|sem documento\w*|incomplet\w*|ausent\w*)\b"
-)
+_PENDENCIA = re.compile(r"\b(falt\w*|pendenc\w*|sem documento\w*|incomplet\w*|ausent\w*)\b")
 # Verificações de UM dossiê (#344): vão à ferramenta do dossiê, que avisa quando os documentos
 # dele ainda não foram carregados; o catálogo geral de verificações não responde sobre o dossiê.
 # "confira", e não "confirme".
 _VERIFICA_DOSSIE = re.compile(
     r"\b(verifi\w*|(?:in)?consisten\w*|apontament\w*|diverg\w*|confer\w*|confir[ao]m?)\b"
 )
-# A palavra "completude" (e não "completo"), depois do código e das verificações: "verificações
-# de completude do CT-001" é pedido de verificações, e "a V04 de completude", a base da V04.
-_COMPLETUDE = re.compile(r"\bcompletude\b")
+# "completude" (e não "completo") e "pendente(s)", depois do código e das verificações:
+# "verificações de completude do CT-001" e "apontamentos pendentes do CT-001" são pedidos de
+# verificações, e "a V04 de completude", a base da V04.
+_COMPLETUDE = re.compile(r"\b(completude|pendentes?)\b")
 _VERIFICACAO = re.compile(r"\bv ?(\d{1,2})\b")
 _COMPLEXIDADE = re.compile(r"\b(complex\w*|ranking)\b")
 # O ranking só ordena do mais para o menos complexo: pedido do inverso fica sem regra (abstém

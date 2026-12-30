@@ -59,6 +59,10 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
          {"dossie": "CT-001", "pedido": "verificacoes"}),
         ("O que fundamenta a verificação de completude V04 no CT-101?", "base_da_verificacao",
          {"codigo": "V04"}),
+        ("Quais apontamentos pendentes do CT-001?", "itens_sem_documento",
+         {"dossie": "CT-001", "pedido": "verificacoes"}),
+        ("O CT-004 tem verificações pendentes?", "itens_sem_documento",
+         {"dossie": "CT-004", "pedido": "verificacoes"}),
         # Com o código da verificação, continua a base dela (a regra do código vem antes).
         ("O que fundamenta a verificação V04 no CT-101?", "base_da_verificacao", {"codigo": "V04"}),
         # Pedido de lista dos dossiês (#333), achado em production.
