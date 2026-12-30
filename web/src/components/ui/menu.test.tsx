@@ -5,7 +5,7 @@ import { Menu } from "./menu";
 
 const botao = () => screen.getByRole("button", { name: "Opções" });
 
-function montar(aoEscolher: () => void) {
+function montar(aoEscolher: (escolha: { peloTeclado: boolean }) => void) {
   render(
     <>
       <Menu
@@ -28,6 +28,39 @@ describe("Menu", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Renomear" }));
     await waitFor(() => expect(menuNaTela).toEqual([false]));
     expect(screen.getByRole("textbox")).toHaveFocus();
+  });
+
+  it("a ação sabe se veio do teclado ou do ponteiro", async () => {
+    const aoEscolher = vi.fn();
+    montar(aoEscolher);
+    const usuario = userEvent.setup();
+    const item = () => screen.findByRole("menuitem", { name: "Renomear" });
+    const foi = (peloTeclado: boolean) =>
+      waitFor(() => {
+        expect(aoEscolher).toHaveBeenLastCalledWith({ peloTeclado });
+        aoEscolher.mockClear();
+      });
+
+    await usuario.click(botao());
+    await usuario.click(await item());
+    await foi(false);
+    for (const tecla of ["{Enter}", " "]) {
+      botao().focus();
+      await usuario.keyboard("{Enter}");
+      expect(await item()).toHaveFocus();
+      await usuario.keyboard(tecla);
+      await foi(true);
+    }
+    // Aperta no botão, arrasta e solta no item.
+    await usuario.pointer({ keys: "[MouseLeft>]", target: botao() });
+    await usuario.pointer([{ target: await item() }, { keys: "[/MouseLeft]" }]);
+    await foi(false);
+    // O botão direito no item não escolhe nada, e o Enter que vem depois é do teclado.
+    await usuario.click(botao());
+    await usuario.pointer({ keys: "[MouseRight]", target: await item() });
+    expect(aoEscolher).not.toHaveBeenCalled();
+    await usuario.keyboard("{Enter}");
+    await foi(true);
   });
 
   it("fechado com Esc, o foco volta ao botão, e a ação de antes não se repete", async () => {

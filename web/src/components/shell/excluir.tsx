@@ -8,8 +8,8 @@ import { tituloLegivel } from "@/lib/chat/cpf";
 import { useSaidas } from "@/lib/chat/provedor";
 import { useSoGestoInteiro } from "@/lib/gesto-inteiro";
 import { useAnunciar } from "./anuncios";
-import { focarNoAviso } from "./aviso-de-saida";
 import { focarNaLista } from "./linhas";
+import { depoisDeSair } from "./saida-da-lista";
 
 const FALHOU = "Não foi possível confirmar a exclusão. Tente de novo.";
 const NO_TOQUE = "pointer-coarse:h-10";
@@ -58,10 +58,9 @@ export function ConfirmarExclusao({ conversa }: { conversa: ConversaResumo }) {
 
   function aoSair() {
     const { excluida, peloTeclado } = desfecho.current;
-    if (!excluida) return focarNaLista(conversa.id, "button");
-    if (peloTeclado && focarNoAviso(conversa.id)) return;
-    focarNaLista(null);
-    anunciar(`Conversa excluída. Dá para desfazer no fim da lista. ${tituloLegivel(conversa.titulo)}`);
+    const comONome = { ...conversa, titulo: saidas.nomeDe(conversa) };
+    if (excluida) depoisDeSair("excluir", comONome, peloTeclado, anunciar);
+    else focarNaLista(conversa.id, { controle: "button" });
   }
 
   return (

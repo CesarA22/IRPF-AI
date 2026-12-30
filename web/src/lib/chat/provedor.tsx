@@ -1,10 +1,18 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { notifyManager, useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Conversador } from "./conversador";
 import { Edicoes, type Edicao } from "./edicoes";
-import { Saidas, type AvisoDeSaida } from "./saidas";
+import { Saidas, type AvisoDeSaida, type DaLista } from "./saidas";
 import type { Turno } from "./turno";
 
 /**
@@ -75,7 +83,8 @@ export function ProvedorDoChat({ children }: { children: ReactNode }) {
       const turno = conversador.daConversa(conversaId);
       if (turno !== null) conversador.descartar(turno.turnoId);
     });
-    return { conversador, chegada: novaChegada(), edicoes: new Edicoes(queryClient), saidas };
+    const edicoes = new Edicoes(queryClient, saidas.renomear);
+    return { conversador, chegada: novaChegada(), edicoes, saidas };
   });
   useEffect(
     () => () => {
@@ -127,7 +136,7 @@ export function useNomeSemConfirmacao(): boolean {
   return useSyncExternalStore(edicoes.assinar, edicoes.algumaFalhou, () => false);
 }
 
-/** Excluir, desfazer e fechar o aviso. */
+/** Excluir, arquivar, desfazer e fechar o aviso. */
 export function useSaidas(): Saidas {
   return useDaAba().saidas;
 }
@@ -140,12 +149,40 @@ export function useExcluidas(): ReadonlySet<string> {
   return useSyncExternalStore(saidas.assinar, saidas.excluidas, () => NENHUMA_EXCLUIDA);
 }
 
+/** Há um pedido no ar que tira esta conversa da lista ou a devolve. */
+export function useOcupada(conversaId: string): boolean {
+  const saidas = useSaidas();
+  return useSyncExternalStore(
+    saidas.assinar,
+    () => saidas.ocupada(conversaId),
+    () => false,
+  );
+}
+
 const NENHUM_AVISO: readonly AvisoDeSaida[] = [];
 
 /** As conversas que acabaram de sair da lista, da mais nova para a mais antiga. */
 export function useAvisosDeSaida(): readonly AvisoDeSaida[] {
   const saidas = useSaidas();
   return useSyncExternalStore(saidas.assinar, saidas.avisos, () => NENHUM_AVISO);
+}
+
+/**
+ * O nome que a tela mostra desta conversa, sempre o de agora. O título automático pode chegar depois de ela
+ * sair da lista, e a releitura pode trazer o que a pessoa deu em outra aba.
+ */
+export function useNomeDe(conversa: DaLista): string {
+  const saidas = useSaidas();
+  const cache = useQueryClient().getQueryCache();
+  const assinar = useCallback(
+    (avisar: () => void) => cache.subscribe(notifyManager.batchCalls(avisar)),
+    [cache],
+  );
+  return useSyncExternalStore(
+    assinar,
+    () => saidas.nomeDe(conversa),
+    () => conversa.titulo,
+  );
 }
 
 /** Enviar, parar, tentar de novo e descartar. */
