@@ -342,3 +342,78 @@ def _fmt_metrica(chave: str, valor: JsonValue) -> str:
     if chave == SCORE:
         return txt(valor).replace(".", ",")
     return fmt_int(inteiro(valor))
+
+
+# ---------------------------------------------------------------------- lista dos dossiês
+
+
+class ParamsDossies(Params):
+    pass
+
+
+# Os mesmos dossiês do ranking (em análise) e os mesmos itens (os do ano do dossiê), por id.
+CYPHER_DOSSIES = f"""
+MATCH (d:Dossie:Contribuinte)
+WHERE {DOSSIE_EM_ANALISE}
+RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
+  COLLECT {{
+    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1
+  }} AS rotulo,
+  size(COLLECT {{
+    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
+    WHERE {ITEM_DO_DOSSIE}
+    RETURN DISTINCT i.id
+  }}) AS itens
+ORDER BY dossie
+"""
+
+
+class ListarDossies(Ferramenta[ParamsDossies]):
+    nome = "listar_dossies"
+    descricao = (
+        "Os dossiês (contribuintes) em análise no Grafo 2, com o ano-calendário e o número de "
+        "itens de cada um. Sem parâmetros."
+    )
+    parametros = ParamsDossies
+
+    async def executar(self, consultas: Consultas, params: ParamsDossies) -> ResultadoFerramenta:
+        linhas, ms = await consultas.ler(CYPHER_DOSSIES)
+        refs = [[f"Dossie:{txt(r['dossie'])}"] for r in linhas]
+        consulta = consultas.registrar(
+            rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_DOSSIES, params={},
+            linhas=linhas, refs_por_linha=refs, latency_ms=ms,
+        )  # fmt: skip
+        if not linhas:
+            return self.resultado([consulta], vazio_motivo="não há dossiês carregados no Grafo 2")
+        c = consulta.ref
+        # Dossiê não tem ciclo de aprovação: nada aqui é sinalizado como proposto.
+        total = plural(len(linhas), "dossiê em análise", "dossiês em análise")
+        fatos = [
+            Fato(texto=f"Há {total}.", citacoes=[c],
+                 valores=[valor_citado(c, None, "contagem(linhas)", fmt_int(len(linhas)),
+                                       "quantidade", c)])
+        ]  # fmt: skip
+        tabela = Tabela(titulo="Dossiês em análise", colunas=["Dossiê", "Titular", "Ano", "Itens"])
+        for n, (r, refs_linha) in enumerate(zip(linhas, refs, strict=True)):
+            dossie, entidade = txt(r["dossie"]), refs_linha[0]
+            rotulos, ano, itens = (
+                strs(r["rotulo"]),
+                inteiro(r["ano_calendario"]),
+                inteiro(r["itens"]),
+            )
+            titular = f" ({rotulos[0]})" if rotulos else ""
+            do_ano = f"ano-calendário {ano}, " if ano else ""
+            valores = [
+                valor_citado(c, n, "dossie", dossie, "codigo", entidade),
+                valor_citado(c, n, "itens", fmt_int(itens), "quantidade", entidade),
+            ]
+            if ano:
+                valores.append(valor_citado(c, n, "ano_calendario", str(ano), "ano", entidade))
+            fatos.append(
+                Fato(texto=f"{dossie}{titular}: {do_ano}{plural(itens, 'item', 'itens')}.",
+                     citacoes=[c, entidade], valores=valores)
+            )  # fmt: skip
+            tabela.linhas.append([dossie, rotulos[0] if rotulos else "—", str(ano or "—"),
+                                  fmt_int(itens)])  # fmt: skip
+            tabela.citacoes_por_linha.append([c, entidade])
+        return self.resultado([consulta], fatos, [tabela])

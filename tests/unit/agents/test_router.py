@@ -38,6 +38,13 @@ from irpf_ai.agents.answer.routes.ferramentas import FERRAMENTAS
         ("quais pendências do ct 7", "itens_sem_documento", {"dossie": "CT-007"}),
         ("O que falta no SINT-CT-003?", "itens_sem_documento", {"dossie": "SINT-CT-003"}),
         ("pendências do dossiê sint ct 12", "itens_sem_documento", {"dossie": "SINT-CT-012"}),
+        # Pedido de lista dos dossiês (#333), achado em production.
+        ("quais são os dossiês disponíveis?", "listar_dossies", {}),
+        ("Quais dossiês existem?", "listar_dossies", {}),
+        ("liste os dossiês", "listar_dossies", {}),
+        ("Quais contribuintes estão carregados?", "listar_dossies", {}),
+        ("que clientes temos?", "listar_dossies", {}),
+        ("quantos dossiês há?", "listar_dossies", {}),
         ("quais tipos de passivo existem", "tipos_de_ativo_e_contribuintes",
          {"natureza": "passivo"}),
         ("tipos de ativos e passivos", "tipos_de_ativo_e_contribuintes", {}),
@@ -179,7 +186,9 @@ def test_entregar_a_declaracao_nao_esconde_a_ferramenta() -> None:
      "contribuintes com pelo menos 2 itens no exterior", "Os 3 com mais jurisdições",
      # Número por extenso também é limiar (2ª rodada do #52).
      "Quem tem mais de três jurisdições?", "quem tem mais que três jurisdições?",
-     "quais contribuintes têm mais do que dois imóveis?"],
+     "quais contribuintes têm mais do que dois imóveis?",
+     # Lista com condição não é a lista dos dossiês (#333): segue sem regra.
+     "quais contribuintes têm imóvel no exterior?", "quais dossiês têm cripto?"],
 )  # fmt: skip
 def test_sem_regra_devolve_none_para_o_roteador_llm(pergunta: str) -> None:
     assert rotear(pergunta) is None

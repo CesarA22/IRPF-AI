@@ -305,3 +305,32 @@ async def test_texto_do_score_explica_a_escala_configurada_de_cada_criterio(esca
     esperado = 1 + 2 * normalizar(Decimal(10), Decimal(99_990), escala)  # type: ignore[arg-type]
     ct1 = next(x for x in r.consultas[0].linhas if x["dossie"] == "CT-001")
     assert Decimal(str(ct1["score"])) == esperado.quantize(Decimal("0.0001"))
+
+
+async def test_listar_dossies_conta_em_codigo_e_cita_cada_dossie() -> None:
+    """#333: "quais são os dossiês disponíveis?" se abstinha, sem ferramenta que os listasse."""
+    linhas = [{"dossie": "CT-001", "ano_calendario": 2025, "rotulo": ["Titular 1"], "itens": 7},
+              {"dossie": "CT-002", "ano_calendario": 2025, "rotulo": [], "itens": 0}]  # fmt: skip
+    consultas = Consultas(LeitorFalso(linhas), timeout_s=1.0)
+
+    r = await FERRAMENTAS["listar_dossies"].rodar(consultas, {})
+
+    assert [f.texto for f in r.fatos] == [
+        "Há 2 dossiês em análise.",
+        "CT-001 (Titular 1): ano-calendário 2025, 7 itens.",
+        "CT-002: ano-calendário 2025, 0 itens.",
+    ]
+    assert r.fatos[1].citacoes == ["Consulta:1", "Dossie:CT-001"]
+    assert {v.valor for v in r.fatos[1].valores} == {"CT-001", "2025", "7"}
+    assert all(not f.sinalizacoes for f in r.fatos)  # dossiê não tem ciclo de aprovação
+    assert r.tabelas[0].linhas == [
+        ["CT-001", "Titular 1", "2025", "7"],
+        ["CT-002", "—", "2025", "0"],
+    ]
+    assert r.consultas[0].refs_por_linha == [["Dossie:CT-001"], ["Dossie:CT-002"]]
+
+
+async def test_listar_dossies_sem_dossie_tem_motivo() -> None:
+    r = await FERRAMENTAS["listar_dossies"].rodar(Consultas(LeitorFalso([]), timeout_s=1.0), {})
+    assert r.vazio
+    assert r.vazio_motivo == "não há dossiês carregados no Grafo 2"

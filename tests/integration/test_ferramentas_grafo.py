@@ -294,6 +294,18 @@ async def test_ranking_por_ativos_e_passivos_e_volume(leitor: Leitor) -> None:
     assert Decimal(str(score.consultas[0].linhas[2]["score"])) == 0
 
 
+async def test_listar_dossies(leitor: Leitor) -> None:
+    """#333: os mesmos dossiês do ranking, com o titular, o ano e o número de itens."""
+    r = await rodar(leitor, "listar_dossies")
+
+    linhas = r.consultas[0].linhas
+    assert [x["dossie"] for x in linhas] == ["CT-001", "CT-002", "CT-003"]
+    assert linhas[0]["rotulo"] == ["Ana"]
+    assert all(isinstance(x["itens"], int) for x in linhas)
+    assert textos(r)[0] == "Há 3 dossiês em análise."
+    assert textos(r)[1].startswith("CT-001 (Ana): ano-calendário ")
+
+
 async def test_documentos_exigidos_por_termo(leitor: Leitor) -> None:
     r = await rodar(leitor, "documentos_exigidos", tipo_item="imóveis")
 
@@ -423,6 +435,7 @@ async def test_toda_citacao_das_ferramentas_resolve_no_grafo(leitor: Leitor) -> 
         await rodar(leitor, "verificacoes"),
         await rodar(leitor, "base_da_verificacao", codigo="V04", ano=2026),
         await rodar(leitor, "itens_sem_documento", dossie="CT-001"),
+        await rodar(leitor, "listar_dossies"),
     ]
     refs = {
         ref
