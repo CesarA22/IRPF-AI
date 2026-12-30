@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+from irpf_ai.core.security import cnpj_valido
 from irpf_ai.pipelines.carga import (
     CHAVES,
     Comando,
@@ -94,6 +95,8 @@ class Mapeado:
     dicionarios: list[Dicionario] = field(repr=False)
     # Por dossiê: o titular, o exercício e o documento (as guardas entre cargas).
     vinculos: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # Os CNPJs que entraram em ``contraparte_cnpj`` com o TIPO vindo da origem (#354).
+    cnpjs: frozenset[str] = field(default_factory=frozenset, repr=False)
 
 
 def _letras(texto: str, n: int = 10) -> str:
@@ -106,8 +109,17 @@ def _valor(v: Decimal) -> float:
     return float(v)
 
 
+# O CNPJ como o #340 o entrega quando o tipo veio da origem: o registro 21 só admite CNPJ e, no
+# 26, só o indicador IN_TIPO_CPF_CNPJ = 2 sai pontuado assim (o CPF, indicador 1, sai em HMAC).
+_CNPJ_DE_ORIGEM = re.compile(r"[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2}")
+
+
 def _cnpj(documento: str) -> str:
-    """O CNPJ como o Extrator grava em ``contraparte_cnpj``: só letras e algarismos."""
+    """O CNPJ como o Extrator grava em ``contraparte_cnpj``: só letras e algarismos. Só entra o
+    que o #340 entregou como CNPJ (#354); o DV de CNPJ sozinho não basta: um CPF com zeros à
+    esquerda pode passar nele."""
+    if not (_CNPJ_DE_ORIGEM.fullmatch(documento) and cnpj_valido(documento)):
+        raise NaoCarregavelError("CNPJ sem o tipo confirmado pela origem")
     return re.sub(r"[^0-9A-Z]", "", documento.upper())
 
 
@@ -131,6 +143,12 @@ class _Mapeador:
         self.pessoas: dict[str, tuple[int, str]] = {}  # HMAC → (prioridade, rótulo)
         self.resumo: dict[str, dict[str, int]] = {}
         self.vinculos: list[dict[str, Any]] = []
+        self.cnpjs: set[str] = set()
+
+    def cnpj(self, documento: str) -> str:
+        valor = _cnpj(documento)
+        self.cnpjs.add(valor)
+        return valor
 
     def pessoa(self, hmac: str, prioridade: int, rotulo: str) -> tuple[str, str]:
         if not _HMAC.match(hmac):
@@ -239,7 +257,7 @@ class _Mapeador:
                                    "previdencia": _valor(r.previdencia),
                                    "decimo_terceiro": _valor(r.decimo_terceiro),
                                    "irrf_decimo_terceiro": _valor(r.irrf_decimo_terceiro),
-                                   "contraparte_cnpj": _cnpj(r.cnpj),
+                                   "contraparte_cnpj": self.cnpj(r.cnpj),
                                    "contraparte_nome": r.fonte},
                  None, r.pagina, f"{r.cnpj}|{r.rendimentos}")  # fmt: skip
         for p in d.pagamentos:
@@ -252,7 +270,7 @@ class _Mapeador:
                 if p.documento in self.familia:
                     parte = ("PessoaFisica", p.documento)
             elif p.documento:
-                props |= {"contraparte_cnpj": _cnpj(p.documento),
+                props |= {"contraparte_cnpj": self.cnpj(p.documento),
                           "contraparte_nome": p.beneficiario}  # fmt: skip
             else:
                 raise NaoCarregavelError("pagamento sem documento válido")
@@ -326,6 +344,7 @@ def mapear(entradas: Sequence[Entrada], mapeamento: Mapeamento) -> Mapeado:
         resumo=mp.resumo,
         dicionarios=[e.resultado.dicionario for e in entradas],
         vinculos=mp.vinculos,
+        cnpjs=frozenset(mp.cnpjs),
     )
 
 
@@ -460,19 +479,23 @@ def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
     )
 
 
-def _neutro(valor: Any) -> Any:
+def _neutro(valor: Any, cnpjs: frozenset[str] = frozenset(), campo: str | None = None) -> Any:
     """Só os tokens do JSON que o código gera: número vira 0, texto que é exatamente um hash de
-    64 hex vira marcador. Todo outro texto passa inteiro (só o token de CPF fica sem algarismo)."""
+    64 hex vira marcador. O valor de ``contraparte_cnpj`` vira marcador só se estiver em
+    ``cnpjs``, os CNPJs cujo tipo veio da origem nesta mesma execução (#354). Todo outro texto
+    passa inteiro (só o token de CPF fica sem algarismo)."""
     if isinstance(valor, bool) or valor is None:
         return valor
     if isinstance(valor, int | float):
         return 0
     if isinstance(valor, str):
+        if campo == "contraparte_cnpj" and valor in cnpjs:
+            return "<cnpj>"
         return "<hash>" if _HASH.fullmatch(valor) else _TOKEN.sub(_TOKEN_NEUTRO, valor)
     if isinstance(valor, list):
-        return [_neutro(v) for v in valor]
+        return [_neutro(v, cnpjs) for v in valor]
     if isinstance(valor, dict):
-        return {k: _neutro(v) for k, v in valor.items()}
+        return {k: _neutro(v, cnpjs, k) for k, v in valor.items()}
     raise TypeError(type(valor).__name__)
 
 
@@ -483,15 +506,17 @@ def _somar(texto: str, dicionarios: Sequence[Dicionario]) -> Counter[str]:
     return +total
 
 
-def conferir_plano(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+def conferir_plano(
+    conteudo: bytes, dicionarios: Sequence[Dicionario], cnpjs: frozenset[str] = frozenset()
+) -> Counter[str]:
     """Os bytes do plano (JSON) pela conferência do #340, com o dicionário de cada dossiê. Os
-    números e os hashes do JSON viram marcador ANTES (``_neutro``); os textos passam inteiros.
-    Conteúdo que não é JSON é recusado como resíduo."""
+    números, os hashes e os CNPJs de origem em ``contraparte_cnpj`` viram marcador ANTES
+    (``_neutro``); os textos passam inteiros. Conteúdo que não é JSON é recusado como resíduo."""
     try:
         dados = json.loads(conteudo)
     except ValueError:
         return Counter({"nao_e_json": 1})
-    return _somar(json.dumps(_neutro(dados), ensure_ascii=False), dicionarios)
+    return _somar(json.dumps(_neutro(dados, cnpjs), ensure_ascii=False), dicionarios)
 
 
 def conferir_texto(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
@@ -499,10 +524,12 @@ def conferir_texto(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counte
     return _somar(_HASH.sub("<hash>", conteudo.decode("utf-8")), dicionarios)
 
 
-def serializar_plano(p: dict[str, Any], dicionarios: Sequence[Dicionario]) -> bytes:
+def serializar_plano(
+    p: dict[str, Any], dicionarios: Sequence[Dicionario], cnpjs: frozenset[str] = frozenset()
+) -> bytes:
     """Os bytes do plano, só se a conferência der zero (``ResiduoError`` só com contagens)."""
     conteudo = json.dumps(p, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    sobra = conferir_plano(conteudo, dicionarios)
+    sobra = conferir_plano(conteudo, dicionarios, cnpjs)
     if sobra:
         raise ResiduoError(sobra)
     return conteudo
