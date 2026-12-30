@@ -101,11 +101,8 @@ SIM, NAO = pareceres(("A", True)), pareceres(("A", False))
     [
         ([selecao("A"), selecao("B")], [SIM], LEITURA, ["Um."]),
         ([selecao("A")], [SIM, NAO], LEITURA, ["Um."]),
-        # A recusa também se repete: perguntar de novo não é um jeito de conseguir uma resposta.
-        ([selecao("A")], [NAO, SIM], LEITURA, []),
-        ([selecao(situacao="mesmo_assunto"), selecao("A")], [SIM], ["Selecao"], []),
     ],
-    ids=["outro texto", "o juiz recusaria", "o juiz aceitaria", "agora responderia"],
+    ids=["outro texto", "o juiz recusaria"],
 )
 async def test_a_mesma_pergunta_sobre_os_mesmos_textos_tem_a_mesma_escolha(
     montar: Montar, escolhas: list[Resposta], juizos: list[Resposta], leituras: list[str],
@@ -126,19 +123,56 @@ async def test_a_mesma_pergunta_sobre_os_mesmos_textos_tem_a_mesma_escolha(
 
 
 @pytest.mark.parametrize(
+    ("escolhas", "juizos", "leituras"),
+    [
+        ([selecao("A")], [NAO, SIM], [*LEITURA, "Pareceres"]),
+        ([selecao(situacao="mesmo_assunto"), selecao("A")], [SIM], ["Selecao", *LEITURA]),
+        ([selecao("F"), selecao("A")], [SIM], ["Selecao", *LEITURA]),  # letra sem texto
+    ],
+    ids=["o juiz recusou", "a seleção não achou", "a seleção apontou o nada"],
+)
+async def test_a_leitura_que_termina_em_abstencao_nao_fica_guardada(
+    montar: Montar, escolhas: list[Resposta], juizos: list[Resposta], leituras: list[str]
+) -> None:
+    """#335: a leitura azarada ficava valendo por 7 dias para toda repetição da pergunta. Agora a
+    seguinte lê de novo, e a que leva a uma citação fica guardada como antes (#284)."""
+    rota = montar(escolhas, juizos)
+
+    respostas = [await rota.perguntar() for _ in range(3)]
+
+    assert [citacoes(r) for r in respostas] == [[], ["Um."], ["Um."]]
+    assert respostas[0].resultado.vazio_motivo is not None
+    assert rota.provedor.leituras == leituras
+
+
+async def test_a_leitura_dos_propostos_fica_guardada_mesmo_sem_citacao(montar: Montar) -> None:
+    """O proposto nunca decide entre resposta e abstenção: o que sai ao lado da resposta aprovada não
+    pode variar entre repetições (#284, #335)."""
+    rota = montar([selecao("A"), selecao(situacao="mesmo_assunto"), selecao("A")], [SIM])
+    rota.nos = [no(1, "Um."), no(2, "Dois.", elos=["proposto"])]
+
+    respostas = [await rota.perguntar() for _ in range(3)]
+
+    assert [citacoes(r) for r in respostas] == [["Um."]] * 3
+    assert rota.provedor.leituras.count("Selecao") == 2  # uma por grupo, e só na primeira
+
+
+@pytest.mark.parametrize(
     ("etapa", "escolhas", "juizos", "sai"),
     [
-        ("Selecao", [selecao("A"), selecao("B")], [SIM], ["Dois."]),
-        ("Pareceres", [selecao("A")], [NAO, SIM], ["Um."]),
-        ("Pareceres", [selecao("A")], [SIM, NAO], []),
+        ("Selecao", [selecao("A"), selecao("B")], [SIM], [["Dois."]] * 4),
+        ("Pareceres", [selecao("A")], [NAO, SIM], [["Um."]] * 4),
+        # A atrasada aceitou, mas as duas de antes recusaram: a recusa não ficou guardada.
+        ("Pareceres", [selecao("A")], [SIM, NAO], [[], [], ["Um."], ["Um."]]),
     ],
     ids=["seleção", "o juiz aceita primeiro", "o juiz recusa primeiro"],
 )
 async def test_duas_perguntas_iguais_ao_mesmo_tempo_tem_a_mesma_escolha(
-    montar: Montar, etapa: str, escolhas: list[Resposta], juizos: list[Resposta], sai: list[str]
-) -> None:
-    """As duas acham o cache vazio, e as duas leem. Vale a leitura que terminou primeiro: a atrasada
-    responde com ela, e não a troca."""
+    montar: Montar, etapa: str, escolhas: list[Resposta], juizos: list[Resposta],
+    sai: list[list[str]],
+) -> None:  # fmt: skip
+    """As duas acham o cache vazio, e as duas leem. Vale a leitura guardada primeiro: a atrasada
+    responde com ela, e não a troca. A que termina em abstenção não é guardada (#335)."""
     rota = montar(escolhas, juizos)
     rota.provedor.prender = etapa
     async with asyncio.timeout(5):
@@ -148,7 +182,7 @@ async def test_duas_perguntas_iguais_ao_mesmo_tempo_tem_a_mesma_escolha(
         rota.provedor.solta.set()
         depois = [citacoes(await atrasada), citacoes(await rota.perguntar())]
 
-    assert antes + depois == [sai] * 4
+    assert antes + depois == sai
 
 
 @pytest.mark.parametrize(
