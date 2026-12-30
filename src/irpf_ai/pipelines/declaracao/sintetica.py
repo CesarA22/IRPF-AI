@@ -17,6 +17,7 @@ from decimal import Decimal
 
 from reportlab.pdfgen import canvas  # type: ignore[import-untyped]
 
+from irpf_ai.pipelines.declaracao.dbk import CAMPOS, CPF_DO_REGISTRO, LARGURAS, QT_T9, campo_t9
 from irpf_ai.pipelines.sinteticos import Spec, cnpj_sintetico, cpf_sintetico
 
 _A4 = (595.0, 842.0)
@@ -108,6 +109,104 @@ class DeclaracaoSintetica:
             saida += self._total("dividas", [[a, b, p] for _, _, a, b, p in self.dividas])
         saida.append("RESUMO DA DECLARAÇÃO")
         return saida
+
+    def dbk(self) -> bytes:
+        """O mesmo conteúdo no arquivo do programa (.DBK), pelo leiaute de ``dbk.py``."""
+        cpf = "".join(ch for ch in self.cpf if ch.isdigit())
+
+        def reg(registro: str, /, **valores: str | Decimal) -> str:
+            linha = registro.ljust(LARGURAS[registro])
+            if registro != "IR":
+                valores = {"_cpf": cpf, **valores}
+            for nome, v in valores.items():
+                campo = CPF_DO_REGISTRO if nome == "_cpf" else CAMPOS[registro][nome]
+                if isinstance(v, Decimal):
+                    txt = str(int(v.scaleb(campo.decimais or 0))).zfill(campo.tamanho)
+                else:
+                    txt = v.ljust(campo.tamanho)[: campo.tamanho]
+                i = campo.inicio - 1
+                linha = linha[:i] + txt + linha[i + campo.tamanho :]
+            return linha
+
+        def dig(texto: str) -> str:
+            return "".join(ch for ch in texto if ch.isdigit())
+
+        linhas = [
+            reg(
+                "IR",
+                sistema="IRPF",
+                exercicio=str(self.exercicio),
+                ano_base=str(self.ano_calendario),
+                cpf=cpf,
+            ),
+            reg("16", nome=self.nome, nascimento=dig(self.nascimento)),
+        ]
+        if "bens" not in self.sem_total:
+            soma = [sum((b[i] for b in self.bens), Decimal("0")) for i in (4, 5)]
+            somd = [sum((x[i] for x in self.dividas), Decimal("0")) for i in (2, 3)]
+            ba, bt = self.totais_adulterados.get("bens", soma)[:2]
+            da, dt = self.totais_adulterados.get("dividas", somd)[:2]
+            linhas.append(
+                reg("20", bens_anterior=ba, bens_atual=bt, dividas_anterior=da, dividas_atual=dt)
+            )
+        for fonte, cnpj, (r, prev, irrf, dec, irrf13) in self.rendimentos_pj:
+            linhas.append(
+                reg(
+                    "21",
+                    cnpj=dig(cnpj),
+                    fonte=fonte,
+                    rendimentos=r,
+                    previdencia=prev,
+                    imposto_retido=irrf,
+                    decimo_terceiro=dec,
+                    irrf_decimo_terceiro=irrf13,
+                )
+            )
+        for codigo, _relacao, nasc, cpf_dep in self.dependentes:
+            linhas.append(reg("25", codigo=codigo, nascimento=dig(nasc), cpf=dig(cpf_dep)))
+        for codigo, benef, doc, (pago, nao_ded) in self.pagamentos:
+            linhas.append(
+                reg(
+                    "26",
+                    codigo=codigo,
+                    documento=dig(doc),
+                    beneficiario=benef,
+                    valor_pago=pago,
+                    parcela_nao_dedutivel=nao_ded,
+                )
+            )
+        for grupo, codigo, disc, pais, ant, atual in self.bens:
+            cod_pais = pais.split(" - ")[0]
+            linhas.append(
+                reg(
+                    "27",
+                    codigo=codigo,
+                    exterior="0" if cod_pais == "105" else "1",
+                    pais=cod_pais,
+                    discriminacao=disc,
+                    saldo_anterior=ant,
+                    saldo_atual=atual,
+                    grupo=grupo,
+                )
+            )
+        for codigo, disc, ant, atual, pago in self.dividas:
+            linhas.append(
+                reg(
+                    "28",
+                    codigo=codigo,
+                    discriminacao=disc,
+                    saldo_anterior=ant,
+                    saldo_atual=atual,
+                    pago_no_ano=pago,
+                )
+            )
+        trailer = reg("T9")
+        for codigo in QT_T9:
+            c = campo_t9(codigo)
+            q = str(sum(1 for x in linhas if x[:2] == codigo)).zfill(c.tamanho)
+            trailer = trailer[: c.inicio - 1] + q + trailer[c.inicio - 1 + c.tamanho :]
+        linhas.append(trailer)
+        return ("\r\n".join(linhas) + "\r\n").encode("latin-1")
 
     def pdf(self, linhas_por_pagina: int = 40) -> bytes:
         linhas = self.linhas()
