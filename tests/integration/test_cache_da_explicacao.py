@@ -88,6 +88,12 @@ TABELA = {
         "SET d.status = CASE WHEN $mudou THEN 'concluido' ELSE 'em_analise' END",
         None,
     ),
+    "declaracao_entregue": Linha(
+        "Quais bens e direitos tem o CT-101?",
+        "MATCH (s:Saldo:TesteFerramentas {id: 'SA-7'}) "
+        "SET s.valor = CASE WHEN $mudou THEN 2000.0 ELSE 1000.0 END",
+        None,
+    ),
 }
 # A lista dos dossiês termina num dossiê que a escrita tira da lista: a prosa vai pelo total (#333).
 PROSA_PELO_TOTAL = {TABELA["listar_dossies"].pergunta}
@@ -228,6 +234,23 @@ async def test_o_roteiro_da_demo_repetido_reaproveita_toda_explicacao(conversa: 
     assert [r.cache.hit for r in segunda] == [True] * 8 + [False] * 2  # as duas abstenções
     assert [r.abstained for r in segunda] == [False] * 8 + [True] * 2
     assert len(conversa.llm.calls) == chamadas == 16
+
+
+async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa: Conversa) -> None:
+    """Uma chamada por dossiê, a ordem do código e nenhuma prosa do modelo (#353)."""
+    r = await conversa.perguntar("O CT-101 tem mais bens que o CT-102?")
+
+    assert not r.abstained
+    assert [q.ferramenta for q in r.queries] == ["declaracao_entregue", "declaracao_entregue"]
+    assert r.claims[0].origem == "codigo"
+    assert r.claims[0].texto.endswith(
+        "CT-102, R$ 5.000,00 em 1 bem ou direito; CT-101, R$ 1.000,00 em 1 bem ou direito."
+    )
+    assert conversa.llm.calls == []
+
+    teto = await conversa.perguntar("Compare os bens do CT-101, CT-102, CT-103, CT-104 e CT-105")
+    assert (teto.abstained, teto.abstention_reason) == (True, "sem_contexto")
+    assert "no máximo 4 dossiês" in teto.answer
 
 
 DOCUMENTO = uuid.uuid4().hex

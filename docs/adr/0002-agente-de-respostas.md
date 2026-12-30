@@ -140,6 +140,7 @@ As rotas escolhidas rodam em paralelo com `asyncio.gather(..., return_exceptions
 | `ranking_complexidade(criterio, n)` | #19 | ranking pelos critérios configuráveis (nº de ativos e passivos, itens por tipo, naturezas, jurisdições, volume patrimonial, operações entre familiares) |
 | `base_da_verificacao(codigo, ano)` | nota 7.1, consulta 2 | dispositivos e interpretações que fundamentam uma verificação no ano |
 | `itens_sem_documento(dossie, pedido)` | nota 7.1, consulta 1 | itens sem nenhum documento aceito; com `documentos_carregados = false` no dossiê, só o aviso de que os documentos ainda não foram carregados. `pedido = verificacoes` (verificações, consistência ou apontamentos de um dossiê, #344): o mesmo aviso, ou abstenção com motivo, porque o resultado das verificações por dossiê ainda não está no chat |
+| `declaracao_entregue(dossie, quadro, codigo?, exterior?)` | ADR 0017 | o que a declaração entregue de UM dossiê declara: bens, dívidas, rendimentos de PJ, pagamentos ou dependentes. Só os nós que o documento `TD-DECLARACAO-ENTREGUE` dele declara (nunca o item de um dependente que é titular de outro dossiê), com os totais somados no código. Mais de um dossiê na pergunta (#353): uma chamada por dossiê, no máximo 4, e a comparação abre a resposta como fato do código, sem prosa do modelo |
 | `documentos_frequentes_fora_de_exige(minimo)` | nota 7.1, consulta 3 | sugestões de ampliação da relação `EXIGE` |
 | `documentos_exigidos(tipo_item)` | seed do Grafo 1 | checklist por tipo de item, com `grupo` e `condicao` |
 

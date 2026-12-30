@@ -1008,8 +1008,9 @@ def test_nenhum_ano_fixo_no_agente_nem_nos_prompts() -> None:
     assert com_ano == {"vetorial.py", "pertinencia.v1.yaml", "selecao.v1.yaml"}
 
 
-def test_so_duas_ferramentas_usam_o_ano() -> None:
+def test_so_tres_ferramentas_usam_o_ano() -> None:
     assert {nome: f.ano for nome, f in FERRAMENTAS.items() if f.ano is not None} == {
         "base_da_verificacao": "filtro",
         "itens_sem_documento": "dossie",
+        "declaracao_entregue": "dossie",  # #353
     }

@@ -19,6 +19,8 @@ class Decisao:
     ferramenta: str | None = None
     params: dict[str, object] = field(default_factory=dict)
     fora_de_escopo: bool = False
+    # Mais de um dossiê (#353): o agente chama a ferramenta uma vez por dossiê, com `dossie`.
+    por_dossie: tuple[str, ...] = ()
 
 
 # Fora de escopo é pedir a CONTA ou a AÇÃO, e só isso é recusado aqui. "Quem é obrigado a entregar a
@@ -86,6 +88,25 @@ _LISTA_DOSSIES = re.compile(
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
     r"|em analise|no grafo|no sistema))*$"
 )
+# O quadro da declaração entregue de um dossiê (#353), na ordem em que se decide: dependentes e
+# rendimentos antes de pagamentos ("rendimentos pagos"), e dívidas antes de bens.
+_QUADROS = (
+    ("dependentes", re.compile(r"\bdependentes?\b")),
+    ("rendimentos", re.compile(r"\b(rendiment\w*|salari\w*|fontes? pagadoras?)\b")),
+    (
+        "pagamentos",
+        re.compile(r"\b(deduc\w*|dedut\w*|deduz\w*|deduzi\w*|pagamentos?|despesas?|gastos?)\b"),
+    ),
+    ("dividas", re.compile(r"\b(dividas?|onus|passivos?|financiamentos?|emprestimos?)\b")),
+    (
+        "bens",
+        re.compile(
+            r"\b(bens|direitos|patrimoni\w*|ativos?|imove\w*|aplicac\w*|veiculos?"
+            r"|quotas?|acoes|participac\w*)\b"
+        ),
+    ),
+)
+_CODIGO = re.compile(r"\bcodigo (\d{1,2})\b")
 _DOCUMENTO = re.compile(r"\b(documento\w*|comprovante\w*|checklist)\b")
 _EXIGENCIA = re.compile(
     r"\b(exig\w*|necessari\w*|precis\w*|ped\w*|pedid\w*|checklist|aceit\w*|requer\w*)\b"
@@ -178,6 +199,14 @@ def rotear(pergunta: str) -> Decisao | None:
             params["tipo_item"] = termo
         return Decisao("documentos_exigidos", "documentos_exigidos", params)
 
+    if dossies and (quadro := next((q for q, p in _QUADROS if p.search(texto)), None)):
+        params = _filtros_da_declaracao(texto, quadro)
+        unicos = tuple(dict.fromkeys(dossies))
+        if len(unicos) == 1:
+            return Decisao("declaracao_entregue", "declaracao_entregue",
+                           {"dossie": unicos[0], **params})  # fmt: skip
+        return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=unicos)
+
     if _TIPOS.search(texto):
         ativo = re.search(r"\b(ativo|ativos|bem|bens)\b", texto) is not None
         passivo = re.search(r"\b(passivos?|dividas?)\b", texto) is not None
@@ -208,6 +237,19 @@ def rotear(pergunta: str) -> Decisao | None:
                 params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
             return Decisao("ranking_implicito", "ranking_complexidade", params)
     return None
+
+
+def _filtros_da_declaracao(texto: str, quadro: str) -> dict[str, object]:
+    """O quadro e os filtros simples: o código ("código 11") e, em bens e dívidas, o exterior."""
+    params: dict[str, object] = {"quadro": quadro}
+    if quadro in ("bens", "dividas", "pagamentos") and (codigo := _CODIGO.search(texto)):
+        params["codigo"] = f"{int(codigo.group(1)):02d}"
+    if quadro in ("bens", "dividas"):
+        if re.search(r"\bexterior\b", texto):
+            params["exterior"] = True
+        elif re.search(r"\b(?:no brasil|nacionais?)\b", texto):
+            params["exterior"] = False
+    return params
 
 
 def _termo_depois(pergunta: str, gatilho: str) -> str | None:
