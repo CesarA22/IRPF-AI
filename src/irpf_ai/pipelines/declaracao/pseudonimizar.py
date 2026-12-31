@@ -147,73 +147,41 @@ _CONTA = re.compile(
 # Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
 _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
 # Texto livre que vai ao grafo (#357): a discriminação de bens e dívidas e os nomes de fonte e
-# beneficiário que não viram rótulo. A conta citada sem a palavra-chave logo antes ("CONTA
-# <produto> 123456789") e com o campo estruturado vazio passava pela limpeza. Agora, toda
-# sequência de algarismos (seguidos, ou ligados por UM ponto, hífen ou barra; vírgula não liga),
-# em qualquer posição (o fim de um chassi conta), com 5 ou mais algarismos vira rótulo neutro.
-# Ficam só: a data com dia e mês válidos (dd/mm/aaaa, dd/mm/aa, dd.mm.aaaa, dd-mm-aaaa, mm/aaaa,
-# aaaa-mm-dd), o CNPJ pontuado válido, os tokens (só letras, ou o <cpf:...>; "<123456789>" não é
-# token) e, se tiver forma de número, o valor (vírgula e exatamente 2 algarismos, sem algarismo ou
-# ".,-/" e algarismo depois) e a sequência com moeda logo antes ou unidade logo depois. É a mesma
-# definição da varredura de sequências longas do Farol. O rótulo é <CONTA> nos grupos de conta e
-# aplicação e <NUMERO> nos demais: pega conta, RENAVAM, matrícula, inscrição de IPTU, apólice e
-# contrato.
+# beneficiário que não viram rótulo. LISTA DE PERMISSÃO: toda sequência de algarismos, de
+# qualquer tamanho, vira rótulo neutro, <CONTA> nos grupos de conta e aplicação e <NUMERO> nos
+# demais. A sequência são algarismos seguidos ou ligados por ponto, vírgula, hífen ou barra; colada
+# a letra também conta ("PETR4" vira "PETR<NUMERO>"). Só ficam, inteiros e com fronteira (sem
+# letra, algarismo, nem ".,-/" com algarismo colado antes ou depois):
+#   - o token: só letras entre "<" e ">", ou o <cpf:...> ("<123456789>" não é token);
+#   - o rótulo de nome que o código gera: TITULAR-CT-1nn ou TITULAR-Dnn, DEPENDENTE-n,
+#     BENEFICIARIO-n, FONTE-n e TERCEIRO-n, com n de até 3 algarismos (os nomes de fonte e
+#     beneficiário vão para os mesmos campos);
+#   - o valor no formato exato 1.234,56, fora de lista com número que não é valor ("APTOS 11,12 E
+#     13" é lista: a vírgula não abre centavos);
+#   - a data dd/mm/aaaa ou mm/aaaa, com dia e mês válidos;
+#   - o CNPJ pontuado válido, numérico ou alfanumérico.
+# Logradouro e unidade do imóvel não são caso especial: o número sai sempre, e o nome fica. Valor
+# fora do formato exato ("1234,56") também sai: os valores estão nos campos estruturados. É a mesma
+# lista da varredura do Farol no grafo: qualquer algarismo fora dela é resíduo.
 GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
-_LIVRE = re.compile(
-    r"(<[A-Za-z]+>|<(?i:cpf:[0-9a-f]{64})>)"
-    r"|([0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})|(\d+(?:[.\-/]\d+)*)"
-)
-# Quando um pedaço vira rótulo, a cadeia ligada por vírgula sem espaço vai junto, para os dois
-# lados: "12345,45678-9" e "1234,56789-0" não deixam pedaço de conta.
-_CADEIA_ANTES = re.compile(r"(?:\d+(?:[.\-/]\d+)*,)+$")
-_CADEIA_DEPOIS = re.compile(r"(?:,\d+(?:[.\-/]\d+)*)+")
 _DIA, _MES = r"(?:0[1-9]|[12]\d|3[01])", r"(?:0[1-9]|1[0-2])"
-_DATA_LIVRE = re.compile(
-    rf"{_DIA}/{_MES}/(?:\d{{4}}|\d{{2}})|{_DIA}\.{_MES}\.\d{{4}}|{_DIA}-{_MES}-\d{{4}}"
-    rf"|{_MES}/\d{{4}}|\d{{4}}-{_MES}-{_DIA}"
+_PERMITIDO = re.compile(
+    r"(?P<token><[A-Za-z]+>|<(?i:cpf:[0-9a-f]{64})>)"
+    r"|(?<![0-9A-Za-z])(?<![0-9][.,/\-])(?:"
+    r"(?P<rotulo>TITULAR-(?:CT-1\d{2}|D\d{2})|(?:DEPENDENTE|BENEFICIARIO|FONTE|TERCEIRO)-\d{1,3})"
+    r"|(?P<valor>\d{1,3}(?:\.\d{3})*,\d{2})"
+    rf"|(?P<data>(?:{_DIA}/)?{_MES}/\d{{4}})"
+    r"|(?P<cnpj>[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})"
+    r")(?![0-9A-Za-z])(?![.,/\-][0-9])"
 )
-_VALOR_DEPOIS = re.compile(r",\d{2}(?!\d|[.,\-/]\d)")
-# Valor, moeda e unidade só excetuam sequência com forma de número: só algarismos, ou milhar com
-# ponto. "123-456 QUOTAS" e "1234.56789-0,00" continuam sendo sequência solta.
-_FORMA_DE_NUMERO = re.compile(r"\d+|\d{1,3}(?:\.\d{3})+")
-_MOEDA_ANTES = re.compile(r"(?:R\$|US\$|U\$|USD|EUR|GBP|CHF|JPY|BRL)\s?$")
-_UNIDADE_DEPOIS = re.compile(
-    r"\s?(?:%|(?:QUOTAS?|COTAS?|ACOES|ACAO|TITULOS?|UNIDADES?|M2|M3|METROS?|HA|HECTARES?"
-    r"|ALQUEIRES?|KG|GRAMAS?|REAIS|DOLARES|EUROS)(?![A-Z0-9]))"
-)
-# Número do logradouro: com ou sem ponto de milhar ("1.234"), com letra, a faixa ("123 A 125") e
-# o segundo número depois da vírgula ("PROJETADA 2, 177"). Antes dele, vírgula ou hífen e o
-# prefixo (N, NO, NR, NRO, NUM, NUMERO). Número seguido de ".,-/" e algarismo não é de logradouro:
-# é data, valor ou número maior ("ADQUIRIDA EM 31/12/2025" fica).
-_NUM_LOGRADOURO = r"(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?"
-_PREFIXO_DE_NUMERO = r"(?:N(?:[O0]|RO?|UM|UMERO)?\.?\s*)?"
-_FIM_DE_NUMERO = r"(?![0-9A-Z]|[.,/\-]\d)"
-_NUMERO_DE_LOGRADOURO = (
-    rf"\s*[,\-]?\s*{_PREFIXO_DE_NUMERO}{_NUM_LOGRADOURO}"
-    rf"(?:\s?(?:A|E|/|-)\s?{_NUM_LOGRADOURO}(?![0-9A-Z]))?"
-    rf"(?:\s*,\s*{_PREFIXO_DE_NUMERO}{_NUM_LOGRADOURO})?{_FIM_DE_NUMERO}"
-)
-# Logradouro com número em texto livre (#357): o tipo, até 8 palavras e o número. O endereço do
-# campo estruturado já sai pelo dicionário; este pega o que não está nele.
-_LOGRADOURO_LIVRE = re.compile(
-    r"(?<![A-Z0-9])(?:RUA|R\.|AVENIDA|AV\.?|ALAMEDA|AL\.|TRAVESSA|TV\.|ESTRADA|ESTR\.|RODOVIA"
-    r"|ROD\.|PRACA|PCA\.?|LARGO|VIELA|BECO)\s+[A-Z0-9][A-Z0-9'.]*(?:\s+[A-Z0-9][A-Z0-9'.]*){0,7}?"
-    rf"{_NUMERO_DE_LOGRADOURO}"
-)
-# Número da unidade do imóvel (#357): de 1 a 4 algarismos, com letra opcional, logo depois da
-# palavra de unidade, a lista ou faixa que segue ("APTOS 101 E 102", "51/52") e o número entre
-# parênteses logo depois, que é a mesma unidade em outra notação ("LOTE 12 (12A)"). Junto com o nome
-# do edifício ou condomínio, o apartamento leva à pessoa pelo registro de imóveis; sem o número,
-# não. O nome do edifício fica. Valor logo depois ("LOTE 360,00 M2"), data e parte de número
-# maior ("LOTE 1.000 M2") ficam; 5+ algarismos já saem como sequência solta.
-_NUMERO_CURTO = r"\d{1,4}[A-Z]?"
-_UNIDADE_DO_IMOVEL = re.compile(
-    r"(?<![A-Z0-9])(?:APARTAMENTOS?|APTOS?|APS?|LOTES?|LT|QUADRAS?|QD|CASAS?|SALAS?|BLOCOS?|BL"
-    r"|UNIDADES?|BOX|VAGAS?)\.?:?\s*(?:N[O0]?S?\.?\s*|NUMEROS?\s*)?"
-    rf"({_NUMERO_CURTO}(?:(?:\s?(?:E|A|/|-)\s?|,\s|,(?!\d{{2}}(?!\d))){_NUMERO_CURTO})*"
-    rf"(?:\s?\(\s?{_NUMERO_CURTO}\s?\))?)"
-    rf"{_FIM_DE_NUMERO}"
-)
+_ALGARISMOS = re.compile(r"\d+(?:[.,/\-]\d+)*")
+# Ligação de lista entre dois números: vírgula, barra ou hífen (com espaço; sem espaço já é uma
+# sequência só), "E" ou "A".
+_LIGA_DEPOIS = re.compile(r"\s?[,/\-]\s?|\s(?:E|A)\s")
+_LIGA_ANTES = re.compile(r"(\d+(?:[.,/\-]\d+)*)(?:\s?[,/\-]\s?|\s(?:E|A)\s)$")
+# Número depois do logradouro do campo estruturado (dicionário): vai junto no <ENDERECO>. O que
+# sobrar (faixa, segundo número) sai pela lista de permissão.
+_NUMERO_DE_LOGRADOURO = r"\s*,?\s*(?:N[O0]?\.?\s*)?\d{1,6}[A-Z]?(?![0-9A-Z]|[.,/\-]\d)"
 # Onde a conferência procura: na saída do #340 e no plano da carga (ADR 0017).
 _CAMPOS_LIVRES = frozenset(
     {"discriminacao", "beneficiario", "fonte", "relacao", "identificador", "contraparte_nome"}
@@ -626,57 +594,49 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, li
     return s, ambiguos + contar(s).total, nomes
 
 
-def _solta(m: re.Match[str]) -> bool:
-    """O trecho de ``_LIVRE`` é sequência solta (identificador): vira rótulo e é resíduo."""
-    if m.group(1):
-        return False
-    trecho = m.group(2) or m.group(3)
-    if len(_so_digitos(trecho)) < 5:
-        return False
-    if m.group(2):
-        return not cnpj_valido(trecho)
-    if _DATA_LIVRE.fullmatch(trecho):
-        return False
-    antes, depois = m.string[max(0, m.start() - 5) : m.start()], m.string[m.end() :]
-    return not (
-        _FORMA_DE_NUMERO.fullmatch(trecho)
-        and (
-            _VALOR_DEPOIS.match(depois)
-            or _MOEDA_ANTES.search(antes)
-            or _UNIDADE_DEPOIS.match(depois)
-        )
-    )
+def _e_permitido(texto: str, pos: int, fim: int) -> bool:
+    """O trecho ``texto[pos:fim]`` é inteiro um item da lista de permissão."""
+    m = _PERMITIDO.match(texto, pos)
+    return m is not None and m.end() == fim and (not m["cnpj"] or cnpj_valido(m["cnpj"]))
+
+
+def _permitidos(texto: str) -> list[tuple[int, int]]:
+    """Os trechos da lista de permissão, em ordem. O valor ligado em lista a um número que não é
+    da lista sai dela: "APTOS 11,12 E 13" e "APTOS 10 E 11,12" são números de unidade."""
+    trechos = []
+    for m in _PERMITIDO.finditer(texto):
+        if m["cnpj"] and not cnpj_valido(m["cnpj"]):
+            continue
+        if m["valor"]:
+            depois = _LIGA_DEPOIS.match(texto, m.end())
+            vizinho = depois and _ALGARISMOS.match(texto, depois.end())
+            if vizinho and not _e_permitido(texto, vizinho.start(), vizinho.end()):
+                continue
+            antes = _LIGA_ANTES.search(texto, 0, m.start())
+            if antes and not _e_permitido(texto, antes.start(1), antes.end(1)):
+                continue
+        trechos.append(m.span())
+    return trechos
 
 
 def mascarar_livre(texto: str, rotulo: str = "<NUMERO>") -> str:
-    """Texto livre já limpo (#357): logradouro com número vira ``<ENDERECO>``; o número da
-    unidade do imóvel vira ``<NUMERO>``; sequência solta vira ``rotulo`` (``<CONTA>`` nos grupos
-    de conta e aplicação, ``<NUMERO>`` nos demais)."""
-    texto = _LOGRADOURO_LIVRE.sub("<ENDERECO>", texto)
-    texto = _UNIDADE_DO_IMOVEL.sub(
-        lambda m: m.group(0)[: m.start(1) - m.start(0)] + "<NUMERO>", texto
-    )
+    """Texto livre já limpo (#357): toda sequência de algarismos fora da lista de permissão vira
+    ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação, ``<NUMERO>`` nos demais)."""
     partes, pos = [], 0
-    for m in _LIVRE.finditer(texto):
-        if m.start() < pos or not _solta(m):
-            continue
-        # A cadeia ligada por vírgula vai junto: as casas decimais (",67890123 COTAS") sem a parte
-        # inteira não são valor, e "<CONTA>,67890123" ou "1234,<CONTA>" seria resto de conta.
-        antes = _CADEIA_ANTES.search(texto, pos, m.start())
-        depois = _CADEIA_DEPOIS.match(texto, m.end())
-        partes += [texto[pos : antes.start() if antes else m.start()], rotulo]
-        pos = depois.end() if depois else m.end()
-    return "".join([*partes, texto[pos:]])
+    for ini, fim in _permitidos(texto):
+        partes += [_ALGARISMOS.sub(rotulo, texto[pos:ini]), texto[ini:fim]]
+        pos = fim
+    return "".join([*partes, _ALGARISMOS.sub(rotulo, texto[pos:])])
 
 
 def contar_livre(texto: str) -> Counter[str]:
-    """Os mesmos padrões de ``mascarar_livre``, contados: precisa dar zero no texto publicado."""
+    """A mesma lista de permissão, contada: qualquer algarismo fora dela é resíduo."""
     t = normalizar(texto)
-    return Counter(
-        sequencia_solta=sum(_solta(m) for m in _LIVRE.finditer(t)),
-        endereco_livre=len(_LOGRADOURO_LIVRE.findall(t)),
-        unidade_do_imovel=len(_UNIDADE_DO_IMOVEL.findall(t)),
-    )
+    fora, pos = 0, 0
+    for ini, fim in _permitidos(t):
+        fora += len(_ALGARISMOS.findall(t[pos:ini]))
+        pos = fim
+    return Counter(algarismo_fora_da_lista=fora + len(_ALGARISMOS.findall(t[pos:])))
 
 
 def _textos_livres(texto: str) -> list[str]:
@@ -725,9 +685,9 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     ``cpf`` é exatamente ``varredura_cpf.contar`` (#288, todas as formas) sobre o texto inteiro,
     sem exceção: ``conferir`` e ``contar`` nunca divergem. Os padrões largos de CPF, o
     documento ambíguo, e-mail, telefone e CEP (detectores da varredura da etapa 1 e deste
-    módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados. Na
-    discriminação (``_CAMPOS_LIVRES`` do JSON), a sequência solta e o logradouro com número
-    também (#357).
+    módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados. No
+    texto livre (``_CAMPOS_LIVRES`` do JSON), todo algarismo fora da lista de permissão também
+    (#357).
     """
     texto = conteudo.decode("utf-8", errors="replace")
     n = normalizar(texto)

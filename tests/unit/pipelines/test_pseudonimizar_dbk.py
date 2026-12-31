@@ -65,7 +65,7 @@ _R16 = (
 # IPTU viram <NUMERO> (#357: sequência solta de 5+ algarismos).
 CONTROLES = (
     "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 IPTU DE 12/2019 AREA "
-    "1.234,56 M2"
+    "1.234,56 METROS"
 )
 
 Ajustes = tuple[tuple[Campo, str], ...]
@@ -744,171 +744,131 @@ def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
         assert limpar_texto(valor, dic, DEV) == valor  # centavos: dois algarismos, sem DV
 
 
-# ------------------------------------------- #357: sequência solta e logradouro no texto livre
+# --------------------------------------------------- #357: lista de permissão no texto livre
 
-SOLTOS = [  # (texto já limpo, rótulo, saída)
+PERMITIDOS = [  # ficam inteiros: token, rótulo de nome, valor exato, data e CNPJ válido
+    "R$ 1.234,56", "R$ 1.234,56.", "VALOR 1.234.567,89 E 0,50", "R$ 12.345,67 E R$ 8.901,23",
+    "PARTICIPACAO 33,33%", "ADQUIRIDO EM 31/12/2025", "COMPETENCIA 12/2025",
+    "EM 12/2025 E 31/12/2025", "CNPJ 11.222.333/0001-81", f"CNPJ {CNPJ_LETRAS_PONTUADO}",
+    f"<cpf:{'a1' * 32}> <CONTA> <NUMERO> <ENDERECO> <PESSOA>", "TITULAR-CT-101 E DEPENDENTE-1",
+    "BENEFICIARIO-12, FONTE-3 E TERCEIRO-2", "TITULAR-D99", "PESSOA-DE-OUTRO-DOSSIE",
+    "SEM ALGARISMO",
+    # Revisão 2 do #359: data e valor depois do logradouro ficam.
+    "RUA FICTICIA ADQUIRIDA EM 31/12/2025", "RUA FICTICIA ADQUIRIDA EM 12/2025",
+    "RUA FICTICIA SEM NUMERO VALOR 120.000,00",
+]  # fmt: skip
+FORA_DA_LISTA = [  # (texto já limpo, rótulo, saída)
+    # conta, documento e identificador, em qualquer posição e de qualquer tamanho
     ("CONTA CORRENTE PREMIER 123456789 BANCO FICTICIO", "<CONTA>",
      "CONTA CORRENTE PREMIER <CONTA> BANCO FICTICIO"),
     ("CONTA PLUS PREMIER 0012-345678901", "<CONTA>", "CONTA PLUS PREMIER <CONTA>"),
-    ("PAR 1234,56789-0", "<CONTA>", "PAR <CONTA>"),  # a regra não liga; a cadeia sai junto
+    ("PAR 1234,56789-0", "<CONTA>", "PAR <CONTA>"),
     ("VEICULO RENAVAM 12345678901", "<NUMERO>", "VEICULO RENAVAM <NUMERO>"),
-    ("CHASSI 9BWZZZ377VT004251", "<NUMERO>", "CHASSI 9BWZZZ377VT<NUMERO>"),
-    ("MATRICULA 12.345 DO 2O CRI", "<NUMERO>", "MATRICULA <NUMERO> DO 2O CRI"),
+    ("CHASSI 9BWZZZ377VT004251", "<NUMERO>", "CHASSI <NUMERO>BWZZZ<NUMERO>VT<NUMERO>"),
+    ("MATRICULA 12.345 DO 2O CRI", "<NUMERO>", "MATRICULA <NUMERO> DO <NUMERO>O CRI"),
     ("INSCRICAO IPTU 123.456.789-0", "<NUMERO>", "INSCRICAO IPTU <NUMERO>"),
     ("APOLICE 0012345678 VGBL", "<NUMERO>", "APOLICE <NUMERO> VGBL"),
     ("CONTRATO 2024/123456", "<NUMERO>", "CONTRATO <NUMERO>"),
-    ("NF 12345 DE 2025", "<NUMERO>", "NF <NUMERO> DE 2025"),
+    ("NF 12345 DE 2025", "<NUMERO>", "NF <NUMERO> DE <NUMERO>"),
     ("PROCESSO 0001234-56.2020.8.26.0100", "<NUMERO>", "PROCESSO <NUMERO>"),
-    ("SAFRA 2024/2025", "<NUMERO>", "SAFRA <NUMERO>"),  # não é data
-    ("EM 1/5/2025", "<NUMERO>", "EM <NUMERO>"),  # dia e mês com dois algarismos
-    ("EM 32/12/2025", "<NUMERO>", "EM <NUMERO>"),  # dia inválido
-    ("12.345,678901 COTAS", "<NUMERO>", "<NUMERO> COTAS"),  # 6 casas: não é valor, vão juntas
-    ("EM 31/12/2025: 12.345,67890123 COTAS.", "<CONTA>", "EM 31/12/2025: <CONTA> COTAS."),
-    ("123456,7", "<CONTA>", "<CONTA>"),
-    ("123-456 QUOTAS", "<NUMERO>", "<NUMERO> QUOTAS"),  # sem forma de número: unidade não excetua
-    ("1234.56789-0,00", "<CONTA>", "<CONTA>"),
-    ("R$ 12-345", "<NUMERO>", "R$ <NUMERO>"),
+    ("AGENCIA 1234", "<CONTA>", "AGENCIA <CONTA>"),
+    ("ANO 2025", "<NUMERO>", "ANO <NUMERO>"),
+    ("100 ACOES PETR4", "<NUMERO>", "<NUMERO> ACOES PETR<NUMERO>"),
+    # data fora das duas formas, ou com dia ou mês inválido
+    ("SAFRA 2024/2025", "<NUMERO>", "SAFRA <NUMERO>"),
+    ("EM 1/5/2025", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 32/12/2025", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 31/13/2025", "<NUMERO>", "EM <NUMERO>"),
+    ("COMPETENCIA 13/2025", "<NUMERO>", "COMPETENCIA <NUMERO>"),
+    ("EM 31.12.2025", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 31-12-2025", "<NUMERO>", "EM <NUMERO>"),
+    ("DATA 2025-12-31", "<NUMERO>", "DATA <NUMERO>"),
+    ("EM 01/02/25", "<NUMERO>", "EM <NUMERO>"),
+    # valor fora do formato exato
+    ("VALOR 350000,00", "<NUMERO>", "VALOR <NUMERO>"),
+    ("VALOR 1234,56", "<NUMERO>", "VALOR <NUMERO>"),
+    ("POR R$ 350.000", "<NUMERO>", "POR R$ <NUMERO>"),
+    ("US$ 1,234.56", "<NUMERO>", "US$ <NUMERO>"),
+    ("10.000 QUOTAS", "<CONTA>", "<CONTA> QUOTAS"),
+    ("12.345,678901 COTAS", "<NUMERO>", "<NUMERO> COTAS"),
+    ("1.234,567", "<NUMERO>", "<NUMERO>"),
+    ("1.234,56-89", "<NUMERO>", "<NUMERO>"),
+    ("R$ 1.234,56/12", "<NUMERO>", "R$ <NUMERO>"),
+    ("LOTE 12,50 M2", "<NUMERO>", "LOTE 12,50 M<NUMERO>"),  # o valor fica; o "2" de M2 sai
     ("CNPJ 11.222.333/0001-80", "<NUMERO>", "CNPJ <NUMERO>"),  # DV inválido
+    # token e rótulo de nome só na forma estrita
+    ("<cpf:12345>", "<NUMERO>", "<cpf:<NUMERO>>"),
+    ("DEPENDENTE-1234", "<NUMERO>", "DEPENDENTE-<NUMERO>"),
+    ("TITULAR-CT-12345", "<NUMERO>", "TITULAR-CT-<NUMERO>"),
+    ("TITULAR-D123", "<NUMERO>", "TITULAR-D<NUMERO>"),
+    ("FONTE-1A", "<NUMERO>", "FONTE-<NUMERO>A"),
+    # Revisões 1 e 2 do #359: logradouro e unidade não são caso especial; o nome fica
+    ("CONTA PREMIER <123456789>", "<CONTA>", "CONTA PREMIER <<CONTA>>"),
+    ("CONTA PREMIER 12345,45678-9", "<CONTA>", "CONTA PREMIER <CONTA>"),
+    ("CONTA PREMIER 12345,67-89", "<CONTA>", "CONTA PREMIER <CONTA>"),
+    ("CONTA PREMIER 1234,56789-0", "<CONTA>", "CONTA PREMIER <CONTA>"),
+    ("RUA PROJETADA 2, 177", "<NUMERO>", "RUA PROJETADA <NUMERO>, <NUMERO>"),
+    ("RUA PROJETADA 2 NO 177", "<NUMERO>", "RUA PROJETADA <NUMERO> NO <NUMERO>"),
+    ("AVENIDA DE 9 DE JULHO, 222", "<NUMERO>", "AVENIDA DE <NUMERO> DE JULHO, <NUMERO>"),
+    ("RUA TESTE-FICTICIO, 177", "<NUMERO>", "RUA TESTE-FICTICIO, <NUMERO>"),
+    ("RUA FICTICIA, NR. 177", "<NUMERO>", "RUA FICTICIA, NR. <NUMERO>"),
+    ("RUA FICTICIA - 177", "<NUMERO>", "RUA FICTICIA - <NUMERO>"),
+    ("RUA FICTICIA, 177 ADQUIRIDA EM 31/12/2025", "<NUMERO>",
+     "RUA FICTICIA, <NUMERO> ADQUIRIDA EM 31/12/2025"),
+    ("RUA FICTICIA ADQUIRIDA EM 31-12-2025", "<NUMERO>", "RUA FICTICIA ADQUIRIDA EM <NUMERO>"),
+    ("EDIFICIO TESTE APTO NR. 42", "<NUMERO>", "EDIFICIO TESTE APTO NR. <NUMERO>"),
+    ("EDIFICIO TESTE APTO-121", "<NUMERO>", "EDIFICIO TESTE APTO-<NUMERO>"),
+    ("EDIFICIO TESTE APTOS 11,12 E 13", "<NUMERO>", "EDIFICIO TESTE APTOS <NUMERO> E <NUMERO>"),
+    ("APTOS 10 E 11,12", "<NUMERO>", "APTOS <NUMERO> E <NUMERO>"),  # lista: não é valor
+    ("LOTE 12 (123A), QUADRA 5", "<NUMERO>", "LOTE <NUMERO> (<NUMERO>A), QUADRA <NUMERO>"),
 ]  # fmt: skip
-MANTIDOS = [
-    "ADQUIRIDO EM 31/12/2025", "EM 31.12.2025", "EM 31-12-2025", "DATA 2025-12-31",
-    "COMPETENCIA 12/2025", "EM 01/02/25", "VALOR 1.234.567,89", "VALOR 350000,00",
-    "POR R$ 350.000", "POR R$350.000", "US$ 15.000", "10.000 QUOTAS", "10.000QUOTAS",
-    "PARTICIPACAO 33,33%", "AREA DE 12.345,67 M2", "50000 M2", "CNPJ 11.222.333/0001-81",
-    "1234,56789 COTAS",
-    f"CNPJ {CNPJ_LETRAS_PONTUADO}", "ANO 2025", "AGENCIA 1234", "TITULAR-CT-101",
-    f"<cpf:{'a1' * 32}> <CONTA> <NUMERO> <ENDERECO>",
-]  # fmt: skip
-ENDERECOS = [
-    ("CASA NA RUA DAS FLORES FICTICIAS, 123 APTO 45", "CASA NA <ENDERECO> APTO <NUMERO>"),
-    ("SALA NA AV. BRASIL FICTICIA NO 1000", "SALA NA <ENDERECO>"),
-    ("IMOVEL NA RUA 25 DE MARCO FICTICIA, 100", "IMOVEL NA <ENDERECO>"),
-    ("ALAMEDA DOS IPES FICTICIOS 77B", "<ENDERECO>"),
-    ("SITIO NA ESTRADA MUNICIPAL FICTICIA KM 12", "SITIO NA <ENDERECO>"),
-    ("LOJA NA AV. FICTICIA, 1.578, SAO PAULO/SP", "LOJA NA <ENDERECO>, SAO PAULO/SP"),
-    ("PREDIO NA RUA DAS FLORES FICTICIAS, 123 A 125, CENTRO", "PREDIO NA <ENDERECO>, CENTRO"),
-    ("CASA NA RUA DOS IPES FICTICIOS 40 E APTO 2", "CASA NA <ENDERECO> E APTO <NUMERO>"),
-]
-SEM_ENDERECO = ["TERRENO SEM NUMERO", "RUA DAS FLORES FICTICIAS S/N", "GARUA 123"]
-LINCE_359 = [  # (texto, saída): casos da prévia da revisão do #359, com campo estruturado vazio
-    ("CONTA PREMIER <123456789>", "CONTA PREMIER <<NUMERO>>"),  # só letras é token
-    ("CONTA PREMIER 12345,45678-9", "CONTA PREMIER <NUMERO>"),
-    ("CONTA PREMIER 12345,67-89", "CONTA PREMIER <NUMERO>"),  # ",67-89" não é valor
-    ("CONTA PREMIER 1234,56789-0", "CONTA PREMIER <NUMERO>"),
-    ("CASA NA RUA PROJETADA 2, 177", "CASA NA <ENDERECO>"),
-    ("CASA NA RUA FICTICIA, NR. 177", "CASA NA <ENDERECO>"),
-    ("CASA NA RUA FICTICIA, NRO 177", "CASA NA <ENDERECO>"),
-    ("CASA NA RUA FICTICIA - 177", "CASA NA <ENDERECO>"),
-    ("RUA FICTICIA ADQUIRIDA EM 31/12/2025", "RUA FICTICIA ADQUIRIDA EM 31/12/2025"),
-    ("RUA FICTICIA 120, ADQUIRIDA EM 31/12/2025", "<ENDERECO>, ADQUIRIDA EM 31/12/2025"),
-    ("APTO 51, ADQUIRIDO EM 31/12/2025", "APTO <NUMERO>, ADQUIRIDO EM 31/12/2025"),
-]
-UNIDADES = [  # (texto, saída): o nome do edifício fica, o número da unidade sai
-    ("APARTAMENTO 51 DO EDIFICIO FICTICIO", "APARTAMENTO <NUMERO> DO EDIFICIO FICTICIO"),
-    ("APTO. 1203B, BLOCO 2", "APTO. <NUMERO>, BLOCO <NUMERO>"),
-    ("AP 7 DO CONDOMINIO FICTICIO", "AP <NUMERO> DO CONDOMINIO FICTICIO"),
-    ("APTOS 101 E 102", "APTOS <NUMERO>"),
-    ("APTO 51/52", "APTO <NUMERO>"),
-    ("LOTES 1, 2 E 3", "LOTES <NUMERO>"),
-    ("LOTES 1,2 E 3", "LOTES <NUMERO>"),
-    ("TERRENO LOTE 12 QUADRA 5", "TERRENO LOTE <NUMERO> QUADRA <NUMERO>"),
-    ("LT 3 QD 14", "LT <NUMERO> QD <NUMERO>"),
-    ("LOTE 12 (123A), QUADRA 5", "LOTE <NUMERO>, QUADRA <NUMERO>"),  # mesma unidade, outra notação
-    ("CASA NO 4", "CASA NO <NUMERO>"),
-    ("SALA: 1501", "SALA: <NUMERO>"),
-    ("UNIDADE 33, VAGA 210", "UNIDADE <NUMERO>, VAGA <NUMERO>"),
-    ("BOX 9", "BOX <NUMERO>"),
-    ("BL A APTO 33", "BL A APTO <NUMERO>"),
-    ("APTO 12345", "APTO <NUMERO>"),  # 5+ algarismos: sequência solta
-]
-SEM_UNIDADE = [  # valor, data e quantidade sem a palavra ficam iguais
-    "AREA DO LOTE 360,00 M2", "LOTE 1.000 M2", "R$ 1.234,56", "ADQUIRIDO EM 31/12/2025",
-    "10 QUOTAS", "500 ACOES", "3 APARTAMENTOS", "APARTAMENTO COM 3 QUARTOS", "LOTE DE 500 ACOES",
-    "AREA (123 M2)",
-    "SALARIO DE 2025", "CASAMENTO EM 2010", "PUBLICO 12", "SALTO 5", "MACAPA/AP, 2025",
-    "APOLICE 1234", "EMPRESA FICTICIA LTDA 2024", "BLOCO B", "LOTE 12,50 M2",
-    "R$ 1.234,56.", "R$ 12.345,67 E R$ 8.901,23", "VALOR 12.345,67-",
-]  # fmt: skip
+CAMPOS_LIVRES = ["discriminacao", "beneficiario", "fonte", "relacao", "identificador",
+                 "contraparte_nome"]  # fmt: skip
 
 
-@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
-def test_sequencia_solta_vira_rotulo(texto: str, rotulo: str, saida: str) -> None:
-    assert mascarar_livre(texto, rotulo) == saida
-
-
-@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
-def test_saida_da_mascara_nao_deixa_resto_de_conta(texto: str, rotulo: str, saida: str) -> None:
-    bruto = json.dumps({"discriminacao": mascarar_livre(texto, rotulo)}).encode()
-    assert conferir(bruto, Dicionario("CT-101")) == Counter()
-
-
-@pytest.mark.parametrize("texto", MANTIDOS)
-def test_data_valor_cnpj_e_token_ficam(texto: str) -> None:
+@pytest.mark.parametrize("texto", PERMITIDOS)
+def test_lista_de_permissao_fica_inteira(texto: str) -> None:
     assert mascarar_livre(texto, "<CONTA>") == texto
     assert contar_livre(texto) == Counter()
 
 
-@pytest.mark.parametrize(("texto", "saida"), ENDERECOS)
-def test_logradouro_com_numero_vira_endereco(texto: str, saida: str) -> None:
-    assert mascarar_livre(texto) == saida
-    assert contar_livre(texto)["endereco_livre"] == 1
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), FORA_DA_LISTA)
+def test_todo_algarismo_fora_da_lista_vira_rotulo(texto: str, rotulo: str, saida: str) -> None:
+    assert mascarar_livre(texto, rotulo) == saida
+    assert contar_livre(texto)["algarismo_fora_da_lista"] >= 1
     assert contar_livre(saida) == Counter()
 
 
-@pytest.mark.parametrize(("texto", "saida"), LINCE_359)
-def test_casos_da_previa_do_lince_saem_e_a_conferencia_conta(texto: str, saida: str) -> None:
-    assert mascarar_livre(texto) == saida
-    assert contar_livre(saida) == Counter()
-    if saida != texto:
-        bruto = json.dumps({"identificador": texto}).encode()
-        assert sum(conferir(bruto, Dicionario("CT-101")).values()) >= 1
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), FORA_DA_LISTA)
+def test_saida_da_mascara_nao_deixa_residuo(texto: str, rotulo: str, saida: str) -> None:
+    bruto = json.dumps({"discriminacao": mascarar_livre(texto, rotulo)}).encode()
+    assert conferir(bruto, Dicionario("CT-101")) == Counter()
 
 
-@pytest.mark.parametrize(("texto", "saida"), UNIDADES)
-def test_numero_da_unidade_do_imovel_vira_numero(texto: str, saida: str) -> None:
-    assert mascarar_livre(texto) == saida
-    contagem = contar_livre(texto)
-    assert contagem["unidade_do_imovel"] + contagem["sequencia_solta"] >= 1
-    assert contar_livre(saida) == Counter()
-    bruto = json.dumps({"identificador": texto}).encode()
-    assert sum(conferir(bruto, Dicionario("CT-101")).values()) >= 1
-
-
-@pytest.mark.parametrize("texto", SEM_UNIDADE)
-def test_sem_palavra_de_unidade_valor_data_e_quantidade_ficam(texto: str) -> None:
-    assert mascarar_livre(texto) == texto
-    assert contar_livre(texto) == Counter()
-
-
-@pytest.mark.parametrize("texto", SEM_ENDERECO)
-def test_sem_tipo_de_logradouro_ou_sem_numero_fica(texto: str) -> None:
-    assert "<ENDERECO>" not in mascarar_livre(texto)
-
-
-@pytest.mark.parametrize("campo", ["discriminacao", "beneficiario", "fonte", "relacao",
-                                   "identificador", "contraparte_nome"])  # fmt: skip
-@pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
-def test_conferencia_conta_sequencia_solta_no_texto_livre(
-    campo: str, texto: str, rotulo: str, saida: str
-) -> None:
+@pytest.mark.parametrize("campo", CAMPOS_LIVRES)
+def test_conferencia_usa_a_mesma_lista_em_qualquer_campo_livre(campo: str) -> None:
     """Na saída do #340 e no plano, em qualquer nível do JSON; depois da máscara, zero."""
 
-    def bruto(t: str) -> bytes:
-        return json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: t}}]}}]}).encode()
+    def fora(t: str) -> int:
+        bruto = json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: t}}]}}]})
+        return conferir(bruto.encode(), Dicionario("CT-101"))["algarismo_fora_da_lista"]
 
-    assert conferir(bruto(texto), Dicionario("CT-101"))["sequencia_solta"] >= 1
-    assert conferir(bruto(saida), Dicionario("CT-101"))["sequencia_solta"] == 0
+    for texto, _, saida in FORA_DA_LISTA:
+        assert fora(texto) >= 1, texto
+        assert fora(saida) == 0, saida
+    for texto in PERMITIDOS:
+        assert fora(texto) == 0, texto
 
 
 def test_conferencia_so_olha_o_texto_livre() -> None:
     """Valor em texto ("529982247.250"), data e chave não são texto livre; o relatório também não."""
     outros = {"saldo_atual": "529982247.250", "data": "2025-12-31", "id": "CT-101/x/12345678"}
-    assert conferir(json.dumps(outros).encode(), Dicionario("CT-101"))["sequencia_solta"] == 0
+    assert conferir(json.dumps(outros).encode(), Dicionario("CT-101")) == Counter()
     assert conferir(b"| CT-101 | 12345678 (2026-12-30 10:00 UTC) |", Dicionario("x")) == Counter()
 
 
-def test_dbk_com_numero_solto_e_logradouro_sai_rotulado_e_a_conferencia_da_zero() -> None:
-    """Bens e nome de PJ com número solto, e o campo de conta estruturado vazio."""
+def test_dbk_com_numero_no_texto_sai_rotulado_e_a_conferencia_da_zero() -> None:
+    """Bens e nome de PJ com número, e o campo de conta estruturado vazio."""
     d = completa()
     d.bens += [
         ("06", "01", "Conta corrente Premier 123456789 no Banco Ficticio", "105 - BRASIL",
@@ -922,7 +882,8 @@ def test_dbk_com_numero_solto_e_logradouro_sai_rotulado_e_a_conferencia_da_zero(
     discs = [b.discriminacao for b in r.declaracao.bens]
     assert "CONTA CORRENTE PREMIER <CONTA> NO BANCO FICTICIO" in discs
     assert "VEICULO RENAVAM <NUMERO>" in discs
-    assert "<ENDERECO>" in discs[0]
+    # Logradouro e unidade não são caso especial: o nome fica, o número sai.
+    assert "RUA SINTETICA, <NUMERO>, APTO <NUMERO>" in discs[0]
     assert "MATRICULA <NUMERO>" in discs[0]
     assert "CLINICA FICTICIA <NUMERO>" in [p.beneficiario for p in r.declaracao.pagamentos]
     conteudo = serializar(r)
@@ -931,4 +892,4 @@ def test_dbk_com_numero_solto_e_logradouro_sai_rotulado_e_a_conferencia_da_zero(
     assert conferir(conteudo, r.dicionario) == Counter()
     # Reinjetar o número nos bytes publicados é recusado.
     sujo = conteudo.replace(b"PREMIER <CONTA>", b"PREMIER 123456789")
-    assert conferir(sujo, r.dicionario)["sequencia_solta"] == 1
+    assert conferir(sujo, r.dicionario)["algarismo_fora_da_lista"] == 1

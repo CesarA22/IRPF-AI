@@ -480,19 +480,20 @@ def test_pagamento_a_pf_sai_em_hmac_e_nunca_em_contraparte_cnpj() -> None:
     assert conferir_plano(conteudo, m.dicionarios, m.cnpjs) == Counter()
 
 
-# ------------------------------------------------- #357: sequência solta no texto do plano
+# ------------------------------------------- #357: lista de permissão no texto livre do plano
 
 
 @pytest.mark.parametrize("campo", ["identificador", "contraparte_nome"])
-def test_plano_com_sequencia_solta_no_texto_e_recusado(campo: str) -> None:
+def test_plano_com_algarismo_fora_da_lista_no_texto_e_recusado(campo: str) -> None:
     def plano(texto: str) -> bytes:
         return json.dumps(
             {"comandos": [{"params": {"linhas": [{"props": {campo: texto}}]}}]}
         ).encode()
 
     dic = [Dicionario("CT-101")]
-    assert conferir_plano(plano("CONTA PREMIER 123456789"), dic)["sequencia_solta"] == 1
-    assert conferir_plano(plano("RUA DAS FLORES FICTICIAS, 123"), dic)["endereco_livre"] == 1
+    assert conferir_plano(plano("CONTA PREMIER 123456789"), dic)["algarismo_fora_da_lista"] == 1
+    assert conferir_plano(plano("RUA FICTICIA, 12"), dic)["algarismo_fora_da_lista"] == 1
+    assert conferir_plano(plano("FONTE-3 E BENEFICIARIO-12"), dic) == Counter()
     assert (
         conferir_plano(plano("CONTA PREMIER <CONTA> EM 31/12/2025, R$ 1.000,00"), dic) == Counter()
     )

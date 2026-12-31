@@ -36,10 +36,13 @@ from irpf_ai.pipelines.declaracao.entregue_local import (
     preparar,
 )
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
+    GRUPOS_DE_CONTA,
     ROTULO_ALHEIO,
     Dicionario,
     GravacaoError,
     ResiduoError,
+    conferir,
+    gravar_saida,
     pseudonimizar_dbk,
 )
 from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, completa
@@ -291,14 +294,17 @@ def _com_conta(dbk: bytes, conta: str) -> bytes:
     return "\r\n".join(linhas).encode("latin-1")
 
 
-def test_conta_de_outro_titular_no_texto_e_limpa_pela_carga_inteira(tmp_path: Path) -> None:
-    """Rodada 1 do #346: a conta do CT-102 citada na discriminação do CT-101, sem palavra-chave.
-    Escrita com espaço no meio: são duas sequências de 4 algarismos, que a regra da sequência
-    solta (#357) deixa; só o dicionário do outro dossiê a reconhece."""
+def test_conta_e_nome_de_outro_titular_no_texto_saem_pela_carga_inteira(tmp_path: Path) -> None:
+    """Rodada 1 do #346: a conta e o nome do CT-102 citados na discriminação do CT-101. A conta
+    com espaço no meio sai pelo dicionário do outro dossiê (sem ele, a lista de permissão do #357
+    a tiraria como número); o nome só sai pelo dicionário do outro dossiê."""
     d = completa()
-    d.bens[0] = (*d.bens[0][:2], "REFERENCIA: 8765 4321, AVULSO", *d.bens[0][3:])
+    texto = "REFERENCIA: 8765 4321, AVULSO, COM OUTRA PESSOA FICTICIA"
+    d.bens[0] = (*d.bens[0][:2], texto, *d.bens[0][3:])
     a = d.dbk()
-    b = _com_conta(_dbk(OUTRO), "87654321")
+    outro = _declaracao(OUTRO)
+    outro.nome = "Outra Pessoa Ficticia"
+    b = _com_conta(outro.dbk(), "87654321")
     arquivos = {"a": [_v(a, 1.0)], "b": [_v(b, 1.0)]}
     man = _manifesto({"dossie": "CT-101", "arquivos": ["a"]},
                      {"dossie": "CT-102", "arquivos": ["b"]})  # fmt: skip
@@ -306,12 +312,14 @@ def test_conta_de_outro_titular_no_texto_e_limpa_pela_carga_inteira(tmp_path: Pa
     assert b"8765 4321" not in prep.conteudo
     assert b"87654321" not in prep.conteudo
     assert b"REFERENCIA: <CONTA>" in prep.conteudo
-    # Sem a segunda passada (cada DBK com o seu dicionário), o plano é recusado.
+    assert b"OUTRA PESSOA FICTICIA" not in prep.conteudo
+    assert f"COM {ROTULO_ALHEIO}".encode() in prep.conteudo
+    # Sem a segunda passada (cada DBK com o seu dicionário), o plano é recusado pelo nome.
     entradas = [
         Entrada(ct, pseudonimizar_dbk(c, DEV, ct)) for ct, c in (("CT-101", a), ("CT-102", b))
     ]
     m = mapear(entradas, carregar_mapeamento())
-    with pytest.raises(ResiduoError, match="conta_do_dossie"):
+    with pytest.raises(ResiduoError, match="nome"):
         serializar_plano(plano_entregue(m, "development"), m.dicionarios)
     destino = tmp_path / "p.json"
     sujo = json.dumps(plano_entregue(m, "development"), ensure_ascii=False).encode()
@@ -380,6 +388,65 @@ def test_par_agencia_e_conta_sai_dos_bytes_publicados(
     with pytest.raises(ResiduoError):
         gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
     assert not (tmp_path / "sujo.json").exists()
+
+
+# Revisões 1 e 2 do #359: com o campo de conta estruturado vazio, o texto sai dos DOIS arquivos
+# publicados (saída do #340 e plano), e o original reinjetado é recusado nos dois. "{r}" é o
+# rótulo do grupo do bem.
+CASOS_DA_REVISAO = [
+    ("CONTA PREMIER <123456789>", "CONTA PREMIER <{r}>"),
+    ("CONTA PREMIER 12345,45678-9", "CONTA PREMIER {r}"),
+    ("CONTA PREMIER 12345,67-89", "CONTA PREMIER {r}"),
+    ("RUA PROJETADA 2, 177", "RUA PROJETADA {r}, {r}"),
+    ("RUA PROJETADA 2 NO 177", "RUA PROJETADA {r} NO {r}"),
+    ("AVENIDA DE 9 DE JULHO, 222", "AVENIDA DE {r} DE JULHO, {r}"),
+    ("RUA TESTE-FICTICIO, 177", "RUA TESTE-FICTICIO, {r}"),
+    ("RUA FICTICIA, NR. 177", "RUA FICTICIA, NR. {r}"),
+    ("EDIFICIO TESTE APTO NR. 42", "EDIFICIO TESTE APTO NR. {r}"),
+    ("EDIFICIO TESTE APTO-121", "EDIFICIO TESTE APTO-{r}"),
+    ("EDIFICIO TESTE APTOS 11,12 E 13", "EDIFICIO TESTE APTOS {r} E {r}"),
+    ("RUA FICTICIA, 177 ADQUIRIDA EM 31/12/2025", "RUA FICTICIA, {r} ADQUIRIDA EM 31/12/2025"),
+]
+CONTROLES_DA_REVISAO = [
+    "RUA FICTICIA ADQUIRIDA EM 31/12/2025", "RUA FICTICIA ADQUIRIDA EM 12/2025",
+    "RUA FICTICIA SEM NUMERO VALOR 120.000,00", "APTO SEM NUMERO, R$ 1.234,56 EM 12/2025",
+]  # fmt: skip
+
+
+def _os_dois_arquivos(tmp_path: Path, texto: str) -> tuple[bytes, bytes, Preparado, Dicionario]:
+    d = _com_texto(completa(), texto)
+    dbk = _com_conta(d.dbk(), "")
+    r = pseudonimizar_dbk(dbk, DEV, "CT-101")
+    gravar_saida(r, tmp_path / "saida.json")
+    prep = preparar(_manifesto({"dossie": "CT-101", "arquivos": ["a"]}), DEV, "development",
+                    _leitor({"a": [_v(dbk, 1.0)]}))  # fmt: skip
+    gravar_conferido(prep.conteudo, tmp_path / "plano.json", prep.dicionarios)
+    saida, plano = (tmp_path / "saida.json").read_bytes(), (tmp_path / "plano.json").read_bytes()
+    return saida, plano, prep, r.dicionario
+
+
+@pytest.mark.parametrize(("texto", "saida"), CASOS_DA_REVISAO)
+def test_casos_da_revisao_saem_dos_dois_arquivos_e_reinjetar_e_recusado(
+    tmp_path: Path, texto: str, saida: str
+) -> None:
+    rotulo = "<CONTA>" if completa().bens[0][0] in GRUPOS_DE_CONTA else "<NUMERO>"
+    esperado = saida.format(r=rotulo).encode()
+    publicado_340, plano, prep, dic = _os_dois_arquivos(tmp_path, texto)
+    assert esperado in publicado_340
+    assert esperado in plano
+    sujo_340 = publicado_340.replace(esperado, texto.encode(), 1)
+    assert conferir(sujo_340, dic)["algarismo_fora_da_lista"] >= 1
+    sujo = plano.replace(esperado, texto.encode(), 1)
+    assert conferir_plano(sujo, prep.dicionarios)["algarismo_fora_da_lista"] >= 1
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
+
+
+@pytest.mark.parametrize("texto", CONTROLES_DA_REVISAO)
+def test_data_e_valor_no_formato_exato_ficam_nos_dois_arquivos(tmp_path: Path, texto: str) -> None:
+    publicado_340, plano, _, _ = _os_dois_arquivos(tmp_path, texto)
+    assert texto.encode() in publicado_340
+    assert texto.encode() in plano
 
 
 def _tres(b_versoes: list[bytes]) -> tuple[Manifesto, dict[str, list[Versao]]]:
