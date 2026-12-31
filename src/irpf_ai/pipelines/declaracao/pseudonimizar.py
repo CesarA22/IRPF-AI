@@ -152,14 +152,22 @@ _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
 # grupos de conta e aplicação e <NUMERO> nos demais. Não há exceção de valor, data ou CNPJ: os
 # úteis estão nos campos estruturados. O token de CPF vira <CPF>, porque o texto livre só aparece
 # na tela. A única coisa com algarismo que fica é o rótulo que ESTA execução gerou (TITULAR-CT-101,
-# BENEFICIARIO-3...), por pertinência exata ao conjunto do dicionário, nunca por padrão. O rótulo
-# que já vinha no original ("RUA DA FONTE-123") perde os algarismos antes da troca dos nomes.
+# BENEFICIARIO-3...), por pertinência exata ao conjunto do dicionário, nunca por padrão.
 GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
 _ALGARISMOS = re.compile(r"\d+(?:[.,/\-]\d+)*")
-_TOKEN_CPF = re.compile(r"<cpf:[0-9a-f]{64}>")
+# Token e hash sem distinguir caixa: a normalização põe em maiúsculas o que já vinha no texto.
+_HEX64 = re.compile(r"[0-9A-Fa-f]{64,}")
+# O rótulo que já vinha no original, na forma exata de um rótulo gerado ("RUA DA FONTE-123"): na
+# entrada da limpeza só o hífen vira _SEM_FORMA, e os algarismos ficam para o reconhecedor de CPF
+# e para os nomes junto dele (revisão 4 do #359). Na saída, depois dos nomes e dos CPFs, o hífen
+# volta e os algarismos saem: o rótulo que sobra no texto foi gerado por esta execução.
+_FIM_DE_ROTULO = r"(?![A-Z0-9])(?![.,/\-]\d)"
 _ROTULO_NO_ORIGINAL = re.compile(
-    r"(?<![A-Z0-9])(?:TITULAR|DEPENDENTE|BENEFICIARIO|FONTE|TERCEIRO)-[A-Z0-9\-]*\d[A-Z0-9\-]*"
+    rf"(?<![A-Z0-9])(TITULAR(?=-(?:CT-|D)\d+{_FIM_DE_ROTULO})"
+    rf"|(?:DEPENDENTE|BENEFICIARIO|FONTE|TERCEIRO)(?=-\d+{_FIM_DE_ROTULO}))-"
 )
+_SEM_FORMA = "\uf8f0"  # uso privado; a normalização tira todo caractere fora do ASCII
+_DEPOIS_DO_SEM_FORMA = re.compile(_SEM_FORMA + r"([A-Z0-9.,/\-]*)")
 # Número depois do logradouro do campo estruturado (dicionário): vai junto no <ENDERECO>. O que
 # sobrar (faixa, segundo número) sai pela regra do texto livre (#357).
 _NUMERO_DE_LOGRADOURO = r"\s*,?\s*(?:N[O0]?\.?\s*)?\d{1,6}[A-Z]?(?![0-9A-Z]|[.,/\-]\d)"
@@ -547,10 +555,7 @@ def _mascarar(parte: str, dic: Dicionario, chave: SecretStr) -> str:
 def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, list[str]]:
     """O texto limpo, quantos documentos ambíguos saíram como ``<DOCUMENTO>`` e os nomes
     achados junto de um CPF ou documento. O CNPJ inequívoco sai na forma pontuada."""
-    s = normalizar(texto)
-    # O rótulo que já vinha no original perde os algarismos: depois da troca dos nomes, todo
-    # rótulo no texto foi gerado por esta execução (#357).
-    s = _ROTULO_NO_ORIGINAL.sub(lambda m: _ALGARISMOS.sub("<NUMERO>", m[0]), s)
+    s = _ROTULO_NO_ORIGINAL.sub(lambda m: m[1] + _SEM_FORMA, normalizar(texto))
     guardados: list[str] = []
     ambiguos, pos, pedacos = 0, 0, []
     for inicio, fim, ambiguo in _cnpjs(s):
@@ -577,6 +582,7 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, li
     s, nomes = _trocar_nomes_junto_de_cpf(s)
     for i, cnpj in enumerate(guardados):
         s = s.replace(chr(_GUARDA + i), cnpj)
+    s = _DEPOIS_DO_SEM_FORMA.sub(lambda m: "-" + _ALGARISMOS.sub("<NUMERO>", m[1]), s)
     # O CNPJ restaurado pode fechar um CPF com os algarismos de antes ("123.456.789 09.123...").
     # O que o reconhecedor do #288 ainda acha aqui é ambíguo: revisão, nunca resíduo surpresa.
     return s, ambiguos + contar(s).total, nomes
@@ -608,7 +614,8 @@ def _pedacos(texto: str, gerados: frozenset[str]) -> list[tuple[bool, str]]:
 
 
 def _sem_algarismos(parte: str, rotulo: str) -> str:
-    """Todo algarismo vira ``rotulo``; o CNPJ alfanumérico sai inteiro, com as letras."""
+    """Todo algarismo vira ``rotulo``; o CNPJ alfanumérico e o hash saem inteiros, com as letras."""
+    parte = _HEX64.sub(rotulo, parte)
     for inicio, fim, _ in reversed(_cnpjs(parte)):
         parte = parte[:inicio] + rotulo + parte[fim:]
     return _ALGARISMOS.sub(rotulo, parte)
@@ -619,17 +626,18 @@ def mascarar_livre(
 ) -> str:
     """Texto livre já limpo (#357): o token de CPF vira ``<CPF>`` e todo algarismo fora dos
     rótulos ``gerados`` vira ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação)."""
-    texto = _TOKEN_CPF.sub("<CPF>", texto)
+    texto = _TOKEN.sub("<CPF>", texto)
     return "".join(
         p if gerado else _sem_algarismos(p, rotulo) for gerado, p in _pedacos(texto, gerados)
     )
 
 
 def contar_livre(texto: str, gerados: frozenset[str] = frozenset()) -> Counter[str]:
-    """A mesma regra, contada: todo algarismo fora dos rótulos ``gerados`` é resíduo."""
+    """A mesma regra, contada: todo algarismo fora dos rótulos ``gerados`` é resíduo, e o hash
+    de 64 hex (token incluído), em qualquer caixa, também."""
     t = normalizar(texto)
     fora = sum(len(_ALGARISMOS.findall(p)) for gerado, p in _pedacos(t, gerados) if not gerado)
-    return Counter(algarismo_no_texto_livre=fora)
+    return +Counter(algarismo_no_texto_livre=fora, hash_no_texto_livre=len(_HEX64.findall(t)))
 
 
 def _textos_livres(texto: str) -> list[str]:

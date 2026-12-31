@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from irpf_ai.core.security import cnpj_valido, cpf_valido
+from irpf_ai.core.security import cnpj_valido, cpf_valido, pseudonimizar_cpf
 from irpf_ai.pipelines.declaracao import entregue_local as el
 from irpf_ai.pipelines.declaracao.carga import NaoCarregavelError, carregar_mapeamento
 from irpf_ai.pipelines.declaracao.entregue import (
@@ -459,12 +459,13 @@ def test_casos_da_revisao_saem_dos_dois_arquivos_e_reinjetar_e_recusado(
     assert not (tmp_path / "sujo.json").exists()
 
 
+@pytest.mark.parametrize("valor", ["7" * 64, "A" * 64, "a1" * 32, "A1" * 32])
 @pytest.mark.parametrize("campo", ["identificador", "contraparte_nome"])
 def test_sessenta_e_quatro_algarismos_no_texto_livre_nao_passam_como_hash(
-    tmp_path: Path, campo: str
+    tmp_path: Path, campo: str, valor: str
 ) -> None:
-    """Revisão 3 do #359: recusado antes e depois da gravação temporária; os hashes técnicos
-    (documento, pseudônimo, chaves) seguem no plano limpo."""
+    """Revisões 3 e 4 do #359, em qualquer caixa: recusado antes e depois da gravação
+    temporária; os hashes técnicos (documento, pseudônimo, chaves) seguem no plano limpo."""
     d = completa()
     d.pagamentos.append(("10", "Clinica Ficticia", "11.222.333/0001-81",
                          [Decimal("100.00"), Decimal("0.00")]))  # fmt: skip
@@ -479,10 +480,10 @@ def test_sessenta_e_quatro_algarismos_no_texto_livre_nao_passam_como_hash(
         p for c in dados["comandos"] for linha in c["params"].get("linhas", [])
         if campo in (p := linha.get("props", {}))
     )  # fmt: skip
-    alvo[campo] = "7" * 64
+    alvo[campo] = valor
     sujo = json.dumps(dados, ensure_ascii=False).encode()
     achados = conferir_plano(sujo, prep.dicionarios)
-    assert achados["algarismo_no_texto_livre"] == 1
+    assert achados["hash_no_texto_livre"] == 1
     assert achados["hash_fora_do_campo_de_hash"] == 1
     with pytest.raises(ResiduoError):
         gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
@@ -497,6 +498,67 @@ def test_sessenta_e_quatro_algarismos_no_texto_livre_nao_passam_como_hash(
         gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios, so_na_releitura)
     assert len(chamadas) == 2
     assert sorted(p.name for p in tmp_path.iterdir()) == ["limpo.json"]
+
+
+# Revisão 4 do #359: rótulo do original colado ao CPF de terceiro, nas três grafias.
+TERCEIRO = cpf_sintetico("entregue-local-terceiro")
+GRAFIAS = {
+    "cru": TERCEIRO,
+    "pontuado": _pontuado(TERCEIRO),
+    "espacado": f"{TERCEIRO[:3]} {TERCEIRO[3:6]} {TERCEIRO[6:9]} {TERCEIRO[9:]}",
+}
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS)
+@pytest.mark.parametrize("prefixo", ["BENEFICIARIO", "FONTE"])
+def test_nome_junto_do_cpf_depois_de_rotulo_nao_aparece_nos_dois_arquivos(
+    tmp_path: Path, prefixo: str, grafia: str
+) -> None:
+    texto = f"{prefixo}-{GRAFIAS[grafia]} - JOAO FICTICIO PEREIRA"
+    publicado_340, plano, prep, dic = _os_dois_arquivos(tmp_path, texto)
+    esperado = f"{prefixo}-<CPF> - TERCEIRO-1".encode()
+    for arquivo in (publicado_340, plano):
+        assert esperado in arquivo
+        for parte in (b"JOAO", b"FICTICIO PEREIRA", TERCEIRO.encode()):
+            assert parte not in arquivo
+        assert pseudonimizar_cpf(TERCEIRO, DEV).encode() not in arquivo
+    # O nome reinjetado é recusado nos dois arquivos.
+    nome = b"JOAO FICTICIO PEREIRA"
+    assert conferir(publicado_340.replace(b"TERCEIRO-1", nome, 1), dic)
+    sujo = plano.replace(b"TERCEIRO-1", nome, 1)
+    assert conferir_plano(sujo, prep.dicionarios)
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
+
+
+TOKENS = {
+    "minusculo": "<cpf:" + "a" * 64 + ">",
+    "hmac": f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>",
+    "maiusculo": f"<CPF:{pseudonimizar_cpf(TERCEIRO, DEV).upper()}>",
+}
+
+
+@pytest.mark.parametrize("token", TOKENS)
+def test_token_do_original_em_qualquer_caixa_sai_inteiro_dos_dois_arquivos(
+    tmp_path: Path, token: str
+) -> None:
+    """Revisão 4 do #359: a normalização põe o token em maiúsculas; ele sai inteiro como <CPF>,
+    sem prefixo nem pedaço do hash."""
+    publicado_340, plano, prep, dic = _os_dois_arquivos(
+        tmp_path, f"QUOTAS DO SOCIO {TOKENS[token]}"
+    )
+    hexa = TOKENS[token][5:-1].lower()
+    for arquivo in (publicado_340, plano):
+        assert b'QUOTAS DO SOCIO <CPF>"' in arquivo
+        assert hexa[:16].encode() not in arquivo.lower()
+        assert hexa[-16:].encode() not in arquivo.lower()
+    # Reinjetado em maiúsculas, é recusado nos dois.
+    sujo_340 = publicado_340.replace(b"SOCIO <CPF>", b"SOCIO <CPF:" + b"A" * 64 + b">", 1)
+    assert conferir(sujo_340, dic)["hash_no_texto_livre"] == 1
+    sujo = plano.replace(b"SOCIO <CPF>", b"SOCIO <CPF:" + b"A" * 64 + b">", 1)
+    assert conferir_plano(sujo, prep.dicionarios)["hash_no_texto_livre"] == 1
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
 
 
 def _estruturado(prep: Preparado) -> list[tuple[str, list[tuple[str, object]]]]:

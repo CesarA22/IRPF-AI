@@ -779,6 +779,11 @@ SAEM = [  # (texto já limpo, rótulo, saída): todo algarismo fora dos GERADOS 
     ("TITULAR-CT-1011", "<NUMERO>", "TITULAR-CT-<NUMERO>"),
     ("TITULAR-D99", "<NUMERO>", "TITULAR-D<NUMERO>"),
     ("<cpf:12345>", "<NUMERO>", "<cpf:<NUMERO>>"),
+    # revisão 4 do #359: token e hash em qualquer caixa saem inteiros
+    (f"SOCIO <CPF:{'A1' * 32}>", "<NUMERO>", "SOCIO <CPF>"),
+    (f"SOCIO <CPF:{'A' * 64}>", "<NUMERO>", "SOCIO <CPF>"),
+    ("X " + "A" * 64, "<NUMERO>", "X <NUMERO>"),
+    ("X " + "a1" * 40, "<NUMERO>", "X <NUMERO>"),
     # revisão 3 do #359: conta que a limpeza pontua como CNPJ, três trechos, datas impossíveis
     ("CONTA PREMIER 76.543.210/9876-00", "<CONTA>", "CONTA PREMIER <CONTA>"),
     ("APTOS 11,12 E 13,14 E 15", "<NUMERO>", "APTOS <NUMERO> E <NUMERO> E <NUMERO>"),
@@ -844,7 +849,7 @@ def test_rotulo_so_fica_por_pertinencia_ao_conjunto_gerado() -> None:
 def test_todo_algarismo_fora_dos_rotulos_gerados_sai(texto: str, rotulo: str, saida: str) -> None:
     assert mascarar_livre(texto, rotulo, GERADOS) == saida
     assert not any(c.isdigit() for c in saida)
-    assert contar_livre(texto, GERADOS)["algarismo_no_texto_livre"] >= 1
+    assert sum(contar_livre(texto, GERADOS).values()) >= 1
     assert contar_livre(saida, GERADOS) == Counter()
 
 
@@ -860,7 +865,7 @@ def test_conferencia_usa_a_mesma_regra_em_qualquer_campo_livre(campo: str) -> No
 
     def fora(t: str) -> int:
         bruto = json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: t}}]}}]})
-        return conferir(bruto.encode(), Dicionario("CT-101"), GERADOS)["algarismo_no_texto_livre"]
+        return sum(conferir(bruto.encode(), Dicionario("CT-101"), GERADOS).values())
 
     for texto, _, saida in SAEM:
         assert fora(texto) >= 1, texto
@@ -911,6 +916,46 @@ def test_dbk_com_numero_no_texto_sai_rotulado_e_a_conferencia_da_zero() -> None:
     assert conferir(sujo, r.dicionario)["algarismo_no_texto_livre"] == 1
     for disc in discs:
         assert contar_livre(disc, r.dicionario.gerados()) == Counter()
+
+
+GRAFIAS_DO_TERCEIRO = [
+    TERCEIRO,
+    f"{TERCEIRO[:3]}.{TERCEIRO[3:6]}.{TERCEIRO[6:9]}-{TERCEIRO[9:]}",
+    f"{TERCEIRO[:3]} {TERCEIRO[3:6]} {TERCEIRO[6:9]} {TERCEIRO[9:]}",
+]
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS_DO_TERCEIRO, ids=["cru", "pontuado", "espacado"])
+@pytest.mark.parametrize("prefixo", ["BENEFICIARIO", "FONTE", "TERCEIRO", "DEPENDENTE"])
+def test_rotulo_do_original_nao_apaga_o_cpf_antes_dos_nomes(
+    prefixo: str, grafia: str, tmp_path: Path
+) -> None:
+    """Revisão 4 do #359: primeiro os nomes e os CPFs, depois os algarismos do rótulo."""
+    r, gravado = _limpo_e_gravado(f"{prefixo}-{grafia} - JOAO FICTICIO PEREIRA", tmp_path)
+    assert r.declaracao.bens[0].discriminacao == f"{prefixo}-<CPF> - TERCEIRO-1"
+    for parte in ("JOAO", "PEREIRA"):
+        assert parte not in gravado
+    assert pseudonimizar_cpf(TERCEIRO, DEV) not in gravado
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["<cpf:" + "a" * 64 + ">", f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>",
+     f"<CPF:{pseudonimizar_cpf(TERCEIRO, DEV).upper()}>"],
+    ids=["minusculo", "hmac", "maiusculo"],
+)  # fmt: skip
+def test_token_do_original_em_qualquer_caixa_sai_inteiro(token: str, tmp_path: Path) -> None:
+    r, gravado = _limpo_e_gravado(f"QUOTAS DO SOCIO {token}", tmp_path)
+    assert r.declaracao.bens[0].discriminacao == "QUOTAS DO SOCIO <CPF>"
+    hexa = token[5:-1].lower()
+    assert hexa[:16] not in gravado.lower()
+    assert hexa[-16:] not in gravado.lower()
+
+
+def test_conferencia_acha_o_hash_em_qualquer_caixa_no_texto_livre() -> None:
+    for texto in ("SOCIO <CPF:" + "A" * 64 + ">", "A" * 64, "a1" * 32, "A1" * 40):
+        bruto = json.dumps({"discriminacao": texto}).encode()
+        assert conferir(bruto, Dicionario("D99"))["hash_no_texto_livre"] == 1, texto
 
 
 def _estruturado(d: DeclaracaoExtraida) -> tuple[object, ...]:

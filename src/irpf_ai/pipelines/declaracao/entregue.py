@@ -74,6 +74,7 @@ _SOMANDO = ("Dossie", "PessoaFisica")  # SET +=: outras etapas também gravam ne
 _COMPARTILHADOS = ("PessoaFisica",)  # a identidade (HMAC): a mesma pessoa em vários dossiês
 # Na conferência: o hash ou pseudônimo de 64 hex vira marcador sem algarismo, só nos campos de hash.
 _HASH = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+_HASH_EM_QUALQUER_CAIXA = re.compile(r"[0-9A-Fa-f]{64,}")  # o que sobra depois do marcador
 # Campos em que o código grava hash ou pseudônimo de 64 hex: só neles o valor exato vira marcador
 # na conferência do plano (#357). Em qualquer outro campo, 64 algarismos são resíduo.
 _CAMPOS_DE_HASH = frozenset(
@@ -519,14 +520,16 @@ def conferir_plano(
     """Os bytes do plano (JSON) pela conferência do #340, com o dicionário de cada dossiê. Os
     números, os hashes dos ``_CAMPOS_DE_HASH`` e os CNPJs de origem em ``contraparte_cnpj`` viram
     marcador ANTES (``_neutro``); os textos passam inteiros. Um hash de 64 hex que sobra em
-    qualquer outro campo é resíduo (#357). Conteúdo que não é JSON é recusado como resíduo."""
+    qualquer outro campo, em qualquer caixa, é resíduo (#357); no campo de hash, só o valor
+    inteiro em minúsculas, como o código gera, vira marcador. Conteúdo que não é JSON é recusado
+    como resíduo."""
     try:
         dados = json.loads(conteudo)
     except ValueError:
         return Counter({"nao_e_json": 1})
     neutro = json.dumps(_neutro(dados, cnpjs), ensure_ascii=False)
     total = _somar(neutro, dicionarios)
-    if fora := len(_HASH.findall(neutro)):
+    if fora := len(_HASH_EM_QUALQUER_CAIXA.findall(neutro)):
         total["hash_fora_do_campo_de_hash"] += fora
     return total
 

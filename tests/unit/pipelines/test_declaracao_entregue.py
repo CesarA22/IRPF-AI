@@ -517,8 +517,9 @@ def test_plano_com_algarismo_no_texto_livre_e_recusado(campo: str) -> None:
 
 @pytest.mark.parametrize("campo", ["identificador", "contraparte_nome", "descricao", "rotulo"])
 def test_sessenta_e_quatro_algarismos_fora_do_campo_de_hash_sao_residuo(campo: str) -> None:
-    """Revisão 3 do #359: o hash só vira marcador pelo NOME do campo, nunca pelo formato."""
-    for valor in ("7" * 64, "a1" * 32):
+    """Revisões 3 e 4 do #359: o hash só vira marcador pelo NOME do campo, nunca pelo formato, e
+    é achado em qualquer caixa."""
+    for valor in ("7" * 64, "a1" * 32, "A" * 64, "A1" * 32, "a1" * 40):
         achados = conferir_plano(_plano_com(campo, valor), [Dicionario("CT-101")])
         assert achados["hash_fora_do_campo_de_hash"] == 1, (campo, valor)
 
@@ -528,3 +529,6 @@ def test_hash_no_campo_de_hash_vira_marcador(campo: str) -> None:
     assert conferir_plano(_plano_com(campo, "a1" * 32), [Dicionario("CT-101")]) == Counter()
     lista = json.dumps({"comandos": [{"params": {campo: ["a1" * 32, "b2" * 32]}}]}).encode()
     assert conferir_plano(lista, [Dicionario("CT-101")]) == Counter()
+    # Só o valor inteiro em minúsculas, como o código gera; em maiúsculas é resíduo.
+    maiusculo = conferir_plano(_plano_com(campo, "A1" * 32), [Dicionario("CT-101")])
+    assert maiusculo == Counter(hash_fora_do_campo_de_hash=1)
