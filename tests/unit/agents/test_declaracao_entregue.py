@@ -310,6 +310,7 @@ async def test_frases_de_item_ficam_fora_do_prompt_do_modelo() -> None:
         ("Quais despesas a titular do CT-101 pagou em 2025?", "pagamentos"),
         ("Quais despesas o titular do CT-101 pagou em 2025?", "pagamentos"),
         ("Quais despesas o CT-101 pagou?", "pagamentos"),
+        ("Quais despesas o CT101 pagou em 2025?", "pagamentos"),  # sem hífen, também
     ],
 )  # fmt: skip
 def test_pagou_com_o_papel_claro_na_mesma_oracao(pergunta: str, quadro: str) -> None:
@@ -325,6 +326,7 @@ def test_pagou_com_o_papel_claro_na_mesma_oracao(pergunta: str, quadro: str) -> 
         "Quais rendimentos o titular do CT-101 pagou em 2025?",
         "Quais rendimentos o CT-101 pagou em 2025?",
         "Quais despesas do CT-101 o CT-102 pagou em 2025?",  # o verbo atravessa outro CT
+        "Quais despesas do CT-101 o CT102 pagou em 2025?",  # também sem hífen
         "Quem pagou, em 2025, rendimentos ao CT-101?",  # a vírgula fecha a oração
         "Quem pagou — em 2025 — rendimentos ao CT-101?",  # e o travessão também
         "Quem pagou despesas ao CT-101?", "O CT-101 pagou rendimentos ao CT-102?",

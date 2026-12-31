@@ -212,7 +212,9 @@ _ORACAO = r"[^,;.?!:()]"
 _CORTA_A_ORACAO = re.compile("[\u2010-\u2015\u2022\u2190-\u21ff]")  # travessão, marcador, seta
 _CT_COM_PONTUACAO = re.compile(r"\b(?:sint[ -]?)?ct[ -]?\d{1,4}\b")
 _RECEBE_DE_QUEM_PAGOU = re.compile(rf"\bpagou\b{_ORACAO}* (?:ao|a)(?: titular d[oa])? $")
-_SUJEITO_DE_PAGOU = re.compile(r"^(?: (?!(?:sint|ct)\b)[^\s,;.?!:()]+){0,2} pagou\b")
+_SUJEITO_DE_PAGOU = re.compile(
+    rf"^(?: (?!{_CT_COM_PONTUACAO.pattern})[^\s,;.?!:()]+){{0,2}} pagou\b"
+)
 _PAPEL_DE_PAGOU = {"rendimentos": "recebe", "pagamentos": "paga"}
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")

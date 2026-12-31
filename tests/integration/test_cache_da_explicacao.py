@@ -286,6 +286,7 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
         ("Quais rendimentos o CT-101 pagou em 2025?", "só responde por quadro inteiro"),
         ("Quais rendimentos a titular do CT-101 pagou em 2025?", "só responde por quadro inteiro"),
         ("Quais despesas do CT-101 o CT-102 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas do CT-101 o CT102 pagou em 2025?", "só responde por quadro inteiro"),
         ("Quem pagou, em 2025, rendimentos ao CT-101?", "só responde por quadro inteiro"),
         ("Quais rendimentos foram pagos pelo CT-101 em 2025?", "só responde por quadro inteiro"),
         ("Quais despesas foram pagas ao titular do CT-101 em 2025?", "só responde por quadro inteiro"),
