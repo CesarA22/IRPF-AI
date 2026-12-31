@@ -256,6 +256,27 @@ def test_parametros_das_regras_validam_nas_ferramentas() -> None:
         ("Quais os 3 mais complexos, incluindo os sintéticos?", "ranking_complexidade", "todos"),
         ("Quais os 3 mais complexos entre reais e sintéticos?", "ranking_complexidade", "todos"),
         ("Quais os dossiês, incluindo os sintéticos?", "listar_dossies", "todos"),
+        # Revisão do Coruja no #365: a negação vem antes da inclusão.
+        ("Quais os 3 mais complexos por volume patrimonial sem incluir os sintéticos?",
+         "ranking_complexidade", None),
+        ("Quais os 3 mais complexos? Não inclua os sintéticos.", "ranking_complexidade", None),
+        ("Quais os 3 mais complexos, sem contar os sintéticos?", "ranking_complexidade", None),
+        ("Os 3 mais complexos entre os sintéticos, não inclua os reais", "ranking_complexidade",
+         "sinteticos"),
+        ("Os 3 mais complexos, só os sintéticos", "ranking_complexidade", "sinteticos"),
+        # Os dois grupos coordenados, antes do "reais" de moeda.
+        ("Qual o ranking de reais e sintéticos por volume patrimonial?", "ranking_complexidade",
+         "todos"),
+        ("Qual o ranking de sintéticos e reais por volume patrimonial?", "ranking_complexidade",
+         "todos"),
+        ("Quais os 3 mais complexos por volume patrimonial em reais entre os sintéticos?",
+         "ranking_complexidade", "sinteticos"),
+        # A lista reconhece a amostra.
+        ("Quantos dossiês SINT existem?", "listar_dossies", "sinteticos"),
+        ("Liste os dossiês incluindo os SINT", "listar_dossies", "todos"),
+        ("Liste os dossiês sem os sintéticos", "listar_dossies", None),
+        ("Liste só os dossiês sintéticos", "listar_dossies", "sinteticos"),
+        ("Quantos dossiês reais e sintéticos existem?", "listar_dossies", "todos"),
     ],
 )  # fmt: skip
 def test_agregado_so_com_os_reais_salvo_pedido_explicito(
@@ -279,3 +300,16 @@ def test_pergunta_sobre_um_dossie_nao_tem_amostra(pergunta: str, params: dict[st
     decisao = rotear(pergunta)
     assert decisao is not None
     assert decisao.params == params
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais dossiês sem imóveis?",
+        "Quais dossiês têm imóveis?",
+        "Liste os dossiês sem SINT e com imóvel",
+    ],
+)
+def test_a_amostra_nao_abre_a_lista_para_filtros(pergunta: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is None or decisao.ferramenta != "listar_dossies"

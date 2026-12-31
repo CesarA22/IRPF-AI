@@ -507,6 +507,8 @@ async def test_tipos_contam_so_os_reais_por_padrao() -> None:
 
     linha = padrao.consultas[0].linhas[0]
     assert (linha["n_itens"], linha["contribuintes"]) == (2, ["CT-101"])
+    assert padrao.consultas[0].filtros == {"amostra": "reais"}
+    assert todos.consultas[0].filtros == {"amostra": "todos"}
     assert padrao.fatos[-1].texto.startswith(REAIS_PADRAO)
     linha = todos.consultas[0].linhas[0]
     assert (linha["n_itens"], linha["contribuintes"]) == (5, ["CT-101", "SINT-CT-001"])

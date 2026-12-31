@@ -149,6 +149,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             ferramenta=self.nome,
             cypher=CYPHER_TIPOS,
             params=params.model_dump(),
+            filtros={"amostra": params.amostra},  # a seleção é do código, não do Cypher
             linhas=linhas,
             refs_por_linha=refs,
             latency_ms=ms,

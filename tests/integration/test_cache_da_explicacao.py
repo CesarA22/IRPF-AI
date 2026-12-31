@@ -409,3 +409,38 @@ async def test_o_agregado_diz_quais_dossies_considerou(
     assert r.claims[-1].texto.startswith(frase)  # no fim, como a frase do ano
     assert frase in r.answer
     assert any(c.origem == "llm" for c in r.claims)  # e o resumo do modelo continua
+
+
+REAIS_DA_FIXTURE = {"CT-001", "CT-002", "CT-003"}
+SO_REAIS = "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de fora"
+SO_SINT = "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede."
+TODOS = "Considerei os dossiês reais e os sintéticos (SINT), de demonstração, como a pergunta pede."
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "coluna", "dossies", "frase"),
+    [
+        # Revisão do Coruja no #365: a negação dá a mesma tabela do padrão.
+        ("Quais os 3 mais complexos por volume patrimonial sem incluir os sintéticos?", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
+        ("Quais os 3 mais complexos por volume patrimonial? Não inclua os sintéticos.", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
+        ("Quais os 3 mais complexos por volume patrimonial, incluindo os sintéticos?", 1,
+         set(SINTETICOS), TODOS),  # o imóvel grande de cada sintético passa à frente
+        ("Qual o ranking de reais e sintéticos por volume patrimonial?", 1,
+         set(SINTETICOS) | {"CT-001", "CT-002"}, TODOS),  # top 5: o CT-003 tem volume zero
+        ("Quantos dossiês SINT existem?", 0, set(SINTETICOS), SO_SINT),
+        ("Liste os dossiês incluindo os SINT", 0, set(SINTETICOS) | REAIS_DA_FIXTURE, TODOS),
+        ("Liste os dossiês sem os sintéticos", 0, REAIS_DA_FIXTURE, SO_REAIS),
+    ],
+)  # fmt: skip
+async def test_a_amostra_pedida_de_varios_jeitos(
+    conversa: Conversa, grafo: Driver, pergunta: str, coluna: int, dossies: set[str], frase: str
+) -> None:
+    grafo.execute_query(CRIAR_SINTETICOS)
+
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert {linha[coluna] for linha in r.tables[0].linhas} == dossies
+    assert r.claims[-1].texto.startswith(frase)

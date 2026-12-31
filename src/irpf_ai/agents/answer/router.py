@@ -83,26 +83,45 @@ _LIMIAR = re.compile(
     r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
     r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
 )
-# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão.
-# Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra pergunta.
+# Agregados entre dossiês (#364, decisão do Cesar): por padrão, só os dossiês reais. Os sintéticos
+# (SINT), de demonstração, entram quando a pergunta os pede: sozinhos, ou ao lado dos reais. A
+# negação vem antes ("sem incluir os sintéticos" é o padrão; "não inclua os reais", só os
+# sintéticos), e os dois grupos coordenados ("de reais e sintéticos") antes do "reais" de moeda.
+_SINTETICOS = r"(?:sint|sinteticos?|sinteticas?|ficticios?|demonstrac(?:ao|oes)|demo)"
+_NEGA = (
+    r"(?:sem|exceto|menos|tirando|fora|exclu\w*|(?:sem|nao|nem) (?:inclu|conta|considera)\w*"
+    r"|deixando de fora|deixe de fora)"
+)
+_ARTIGO = r"(?: (?:os|as|o|a|dos|das|de))?(?: (?:dossies?|contribuintes?|clientes?))?(?: de)?"
+_GRUPO = rf"(?:{_SINTETICOS}|reais)"
+_PEDE_SINTETICOS = re.compile(rf"\b{_SINTETICOS}\b")
+_SEM_SINTETICOS = re.compile(rf"\b{_NEGA}{_ARTIGO} {_SINTETICOS}\b")
+_SO_SINTETICOS = re.compile(
+    rf"\b(?:so|apenas|somente|exclusivamente){_ARTIGO} {_SINTETICOS}\b|\b{_NEGA}{_ARTIGO} reais\b"
+)
+_DOIS_GRUPOS = (
+    rf"\b{_GRUPO} (?:e|ou|quanto|como|mais|com)(?: (?:os|as|dos|das))?(?: dossies)? {_GRUPO}\b"
+)
+_COM_OS_REAIS = re.compile(
+    rf"{_DOIS_GRUPOS}|\b(?:inclu(?:indo|ir|a|am|i|sive)|tambem|junto|alem)\b"
+    r"|\b(?<!em )(?<!de )(?<!mil )reais\b"
+)
+# A amostra dentro da lista: "quantos dossiês SINT", "liste os dossiês sem os sintéticos".
+_AMOSTRA_NA_LISTA = (
+    rf"(?:(?:{_NEGA}|incluindo|inclusive|inclua|incluir|tambem|so|apenas|somente|entre|com|de)"
+    rf"(?: (?:os|as|dos|das))?(?: dossies)? )?{_GRUPO}"
+    rf"(?: (?:e|ou) (?:os |as )?(?:dossies )?{_GRUPO})?"
+)
+# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão
+# e qual amostra. Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra
+# pergunta.
 _LISTA_DOSSIES = re.compile(
-    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)(?: (?:sao|os|as))*"
+    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)"
+    r"(?: (?:sao|os|as|so|apenas|somente))*"
     r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
-    r"|em analise|no grafo|no sistema|sinteticos?|sinteticas?|ficticios?|reais|de demonstracao"
-    r"|incluindo|inclusive|tambem|os|as|e))*$"
+    rf"|em analise|no grafo|no sistema|{_AMOSTRA_NA_LISTA}))*$"
 )
-# Agregados entre dossiês (#364, decisão do Cesar): por padrão, só os dossiês reais. Os sintéticos
-# (SINT), de demonstração, entram quando a pergunta os pede: sozinhos, ou ao lado dos reais com
-# "incluindo", "também" ou "reais". "Sem os sintéticos" é o padrão.
-_SINTETICOS = r"(?:sint|sinteticos?|sinteticas?|ficticios?|demonstrac(?:ao|oes)|demo)"
-_PEDE_SINTETICOS = re.compile(rf"\b{_SINTETICOS}\b")
-_SEM_SINTETICOS = re.compile(
-    rf"\b(?:sem|exceto|menos|tirando|excluindo|fora)(?: (?:os|as|o|a|dos|das|de))?"
-    rf"(?: (?:dossies?|contribuintes?|clientes?))?(?: de)? {_SINTETICOS}\b"
-)
-_COM_OS_REAIS = re.compile(r"\b(?:inclu(?:indo|ir|a|am|i|sive)|tambem|junto|alem)\b"
-                           r"|\b(?<!em )(?<!de )(?<!mil )reais\b")  # fmt: skip
 # A declaração entregue de um dossiê (#353): só o quadro inteiro, com no máximo um código (dois
 # algarismos) e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta. A
 # pergunta inteira precisa caber nisso (palavras do quadro e neutras): subtipo ("veículos",
@@ -393,7 +412,9 @@ def _amostra(texto: str) -> dict[str, object]:
     """Os dossiês de um agregado: vazio é o padrão, só os reais (a ferramenta já o assume)."""
     if not _PEDE_SINTETICOS.search(texto) or _SEM_SINTETICOS.search(texto):
         return {}
-    return {"amostra": "todos" if _COM_OS_REAIS.search(texto) else "sinteticos"}
+    if _SO_SINTETICOS.search(texto) or not _COM_OS_REAIS.search(texto):
+        return {"amostra": "sinteticos"}
+    return {"amostra": "todos"}
 
 
 def _declaracao(texto: str, dossies: tuple[str, ...], pergunta: str = "") -> Decisao | None:
