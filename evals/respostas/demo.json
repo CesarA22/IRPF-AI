@@ -2,7 +2,7 @@
  "origem": "development",
  "respostas": {
   "Quais tipos de ativo existem e quais contribuintes sintéticos os usam?": {
-   "answer": "**Resumo:** A ontologia tem 7 tipos de ativo, e 7 aparecem em ao menos um dossiê. Imóvel (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008. Conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007. Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n\n- A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.\n- “Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.\n- “Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.\n- “Participação societária” (TI-PARTICIPACAO-SOCIETARIA): 4 itens em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n- “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR): 4 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Ações e ativos em custódia” (TI-ACOES-CUSTODIA): 3 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR): 2 itens em 2 dossiês: SINT-CT-002 e SINT-CT-006.\n- “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO): 1 item em 1 dossiê: SINT-CT-004.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de ativo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Imóvel | TI-IMOVEL | ativo | aprovado | 6 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008 |\n| Conta bancária ou aplicação financeira | TI-CONTA-APLICACAO | ativo | aprovado | 5 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007 |\n| Participação societária | TI-PARTICIPACAO-SOCIETARIA | ativo | aprovado | 4 | 4 | SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006 |\n| Aplicação financeira no exterior | TI-APLICACAO-EXTERIOR | ativo | aprovado | 4 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Ações e ativos em custódia | TI-ACOES-CUSTODIA | ativo | aprovado | 3 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Entidade controlada no exterior | TI-ENTIDADE-CONTROLADA-EXTERIOR | ativo | aprovado | 2 | 2 | SINT-CT-002 e SINT-CT-006 |\n| Empréstimo concedido | TI-EMPRESTIMO-CONCEDIDO | ativo | aprovado | 1 | 1 | SINT-CT-004 |",
+   "answer": "**Resumo:** A ontologia tem 7 tipos de ativo, e 7 aparecem em ao menos um dossiê. “Imóvel” (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008. “Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO) aparece em SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007. “Participação societária” (TI-PARTICIPACAO-SOCIETARIA), “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR), “Ações e ativos em custódia” (TI-ACOES-CUSTODIA), “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR) e “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO) também aparecem em dossiês sintéticos.\n\n- A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.\n- “Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.\n- “Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.\n- “Participação societária” (TI-PARTICIPACAO-SOCIETARIA): 4 itens em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n- “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR): 4 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Ações e ativos em custódia” (TI-ACOES-CUSTODIA): 3 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR): 2 itens em 2 dossiês: SINT-CT-002 e SINT-CT-006.\n- “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO): 1 item em 1 dossiê: SINT-CT-004.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de ativo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Imóvel | TI-IMOVEL | ativo | aprovado | 6 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008 |\n| Conta bancária ou aplicação financeira | TI-CONTA-APLICACAO | ativo | aprovado | 5 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007 |\n| Participação societária | TI-PARTICIPACAO-SOCIETARIA | ativo | aprovado | 4 | 4 | SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006 |\n| Aplicação financeira no exterior | TI-APLICACAO-EXTERIOR | ativo | aprovado | 4 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Ações e ativos em custódia | TI-ACOES-CUSTODIA | ativo | aprovado | 3 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Entidade controlada no exterior | TI-ENTIDADE-CONTROLADA-EXTERIOR | ativo | aprovado | 2 | 2 | SINT-CT-002 e SINT-CT-006 |\n| Empréstimo concedido | TI-EMPRESTIMO-CONCEDIDO | ativo | aprovado | 1 | 1 | SINT-CT-004 |",
    "claims": [
     {
      "texto": "A ontologia tem 7 tipos de ativo, e 7 aparecem em ao menos um dossiê.",
@@ -15,7 +15,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "Imóvel (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.",
+     "texto": "“Imóvel” (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-IMOVEL",
@@ -31,7 +31,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "Conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.",
+     "texto": "“Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO) aparece em SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-CONTA-APLICACAO",
@@ -47,14 +47,20 @@
      "sinalizacoes": []
     },
     {
-     "texto": "Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.",
+     "texto": "“Participação societária” (TI-PARTICIPACAO-SOCIETARIA), “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR), “Ações e ativos em custódia” (TI-ACOES-CUSTODIA), “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR) e “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO) também aparecem em dossiês sintéticos.",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-PARTICIPACAO-SOCIETARIA",
       "Dossie:SINT-CT-001",
       "Dossie:SINT-CT-004",
       "Dossie:SINT-CT-005",
-      "Dossie:SINT-CT-006"
+      "Dossie:SINT-CT-006",
+      "TipoItem:TI-APLICACAO-EXTERIOR",
+      "Dossie:SINT-CT-002",
+      "Dossie:SINT-CT-008",
+      "TipoItem:TI-ACOES-CUSTODIA",
+      "TipoItem:TI-ENTIDADE-CONTROLADA-EXTERIOR",
+      "TipoItem:TI-EMPRESTIMO-CONCEDIDO"
      ],
      "natureza": "fato_grafo",
      "origem": "llm",
@@ -885,11 +891,13 @@
       "natureza": "ativo",
       "amostra": "sinteticos"
      },
-     "filtros": {},
+     "filtros": {
+      "amostra": "sinteticos"
+     },
      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 7,
      "truncado": false,
-     "latency_ms": 14.8
+     "latency_ms": 23.4
     }
    ],
    "verification": [
@@ -1025,17 +1033,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 2364,
-      "cached_input_tokens": 0,
-      "output_tokens": 330,
-      "cost_usd": 0.0004014
+      "input_tokens": 2605,
+      "cached_input_tokens": 1664,
+      "output_tokens": 384,
+      "cost_usd": 0.00045250000000000005
      }
     ],
     "calls": 2,
-    "input_tokens": 2364,
-    "cached_input_tokens": 0,
-    "output_tokens": 330,
-    "cost_usd": 0.0004014
+    "input_tokens": 2605,
+    "cached_input_tokens": 1664,
+    "output_tokens": 384,
+    "cost_usd": 0.00045250000000000005
    },
    "usage_calls": [
     {
@@ -1044,10 +1052,10 @@
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
      "input_tokens": 1667,
-     "cached_input_tokens": 0,
-     "output_tokens": 262,
-     "cost_usd": 0.0002977,
-     "latency_ms": 2443.1,
+     "cached_input_tokens": 1664,
+     "output_tokens": 316,
+     "cost_usd": 0.00032470000000000003,
+     "latency_ms": 3303.2,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -1057,26 +1065,26 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 697,
+     "input_tokens": 938,
      "cached_input_tokens": 0,
      "output_tokens": 68,
-     "cost_usd": 0.0001037,
-     "latency_ms": 1190.9,
+     "cost_usd": 0.00012780000000000002,
+     "latency_ms": 914.0,
      "cached": false,
      "attempts": 1,
      "error": null
     }
    ],
    "latency_ms": {
-    "roteamento": 0.3,
-    "ferramenta": 68.7,
-    "resolucao": 11.3,
-    "verificacao": 7.2,
-    "fatos": 87.9,
-    "cache": 1.4,
-    "explicacao": 3654.9,
-    "camada_1_explicacao": 9.87,
-    "total": 3746.1
+    "roteamento": 0.4,
+    "ferramenta": 84.6,
+    "resolucao": 13.7,
+    "verificacao": 9.7,
+    "fatos": 108.8,
+    "cache": 3.8,
+    "explicacao": 4238.6,
+    "camada_1_explicacao": 11.01,
+    "total": 4353.7
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
@@ -1092,10 +1100,10 @@
    }
   },
   "Quais tipos de passivo existem nos dossiês sintéticos?": {
-   "answer": "**Resumo:** O tipo de passivo presente nos dossiês sintéticos é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).\n\n- A ontologia tem 1 tipos de passivo; 1 aparecem em ao menos um dossiê.\n- “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO): 5 itens em 5 dossiês: SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de passivo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Financiamento ou empréstimo obtido | TI-DIVIDA-FINANCIAMENTO | passivo | aprovado | 5 | 5 | SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008 |",
+   "answer": "**Resumo:** O tipo de passivo identificado nos dossiês sintéticos é financiamento ou empréstimo obtido (TI-DIVIDA-FINANCIAMENTO).\n\n- A ontologia tem 1 tipos de passivo; 1 aparecem em ao menos um dossiê.\n- “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO): 5 itens em 5 dossiês: SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de passivo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Financiamento ou empréstimo obtido | TI-DIVIDA-FINANCIAMENTO | passivo | aprovado | 5 | 5 | SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008 |",
    "claims": [
     {
-     "texto": "O tipo de passivo presente nos dossiês sintéticos é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).",
+     "texto": "O tipo de passivo identificado nos dossiês sintéticos é financiamento ou empréstimo obtido (TI-DIVIDA-FINANCIAMENTO).",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-DIVIDA-FINANCIAMENTO",
@@ -1355,11 +1363,13 @@
       "natureza": "passivo",
       "amostra": "sinteticos"
      },
-     "filtros": {},
+     "filtros": {
+      "amostra": "sinteticos"
+     },
      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 1,
      "truncado": false,
-     "latency_ms": 7.8
+     "latency_ms": 8.2
     }
    ],
    "verification": [
@@ -1394,15 +1404,29 @@
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 1 da explicação: a frase tem de se entender sozinha: diga de quem ela fala, com sujeito próprio",
+     "refs": []
+    },
+    {
+     "camada": 2,
+     "regra": "explicacao",
      "ok": true,
-     "detalhe": "frase 1 da explicação",
+     "detalhe": "retentativa da explicação com o feedback do verificador",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": true,
+     "detalhe": "tentativa 2, frase 1 da explicação",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 1: sustentada",
+     "detalhe": "tentativa 2, frase 1: sustentada",
      "refs": []
     }
    ],
@@ -1418,8 +1442,8 @@
     "c2.f": 1.0,
     "c2.p": 1.0,
     "min": 0.9,
-    "e0.s": 0.9,
-    "e0.p": 1.0
+    "t2.e0.s": 0.9,
+    "t2.e0.p": 1.0
    },
    "route": [
     "ferramenta"
@@ -1428,18 +1452,18 @@
     "by_model": [
      {
       "model": "gpt-6-luna",
-      "calls": 2,
-      "input_tokens": 1501,
-      "cached_input_tokens": 0,
-      "output_tokens": 96,
-      "cost_usd": 0.00019810000000000002
+      "calls": 3,
+      "input_tokens": 2667,
+      "cached_input_tokens": 1108,
+      "output_tokens": 156,
+      "cost_usd": 0.00034470000000000003
      }
     ],
-    "calls": 2,
-    "input_tokens": 1501,
-    "cached_input_tokens": 0,
-    "output_tokens": 96,
-    "cost_usd": 0.00019810000000000002
+    "calls": 3,
+    "input_tokens": 2667,
+    "cached_input_tokens": 1108,
+    "output_tokens": 156,
+    "cost_usd": 0.00034470000000000003
    },
    "usage_calls": [
     {
@@ -1448,10 +1472,24 @@
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
      "input_tokens": 1111,
+     "cached_input_tokens": 1108,
+     "output_tokens": 64,
+     "cost_usd": 0.00014310000000000004,
+     "latency_ms": 965.1,
+     "cached": false,
+     "attempts": 1,
+     "error": null
+    },
+    {
+     "kind": "structured",
+     "model": "gpt-6-luna",
+     "prompt_id": "agente.explicacao",
+     "prompt_version": "v5",
+     "input_tokens": 1170,
      "cached_input_tokens": 0,
-     "output_tokens": 67,
-     "cost_usd": 0.00014460000000000002,
-     "latency_ms": 1041.8,
+     "output_tokens": 63,
+     "cost_usd": 0.0001485,
+     "latency_ms": 1871.3,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -1461,11 +1499,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 390,
+     "input_tokens": 386,
      "cached_input_tokens": 0,
      "output_tokens": 29,
-     "cost_usd": 5.35e-05,
-     "latency_ms": 640.5,
+     "cost_usd": 5.31e-05,
+     "latency_ms": 1210.5,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -1473,14 +1511,14 @@
    ],
    "latency_ms": {
     "roteamento": 0.1,
-    "ferramenta": 8.3,
-    "resolucao": 9.2,
-    "verificacao": 1.8,
-    "fatos": 19.8,
+    "ferramenta": 8.7,
+    "resolucao": 11.4,
+    "verificacao": 1.7,
+    "fatos": 22.3,
     "cache": 1.3,
-    "explicacao": 1685.5,
-    "camada_1_explicacao": 1.01,
-    "total": 1707.4
+    "explicacao": 4053.2,
+    "camada_1_explicacao": 2.66,
+    "total": 4077.3
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
