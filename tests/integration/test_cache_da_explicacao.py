@@ -284,6 +284,11 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
         # #360: o dossiê como quem paga a renda não é o quadro de rendimentos dele.
         ("Quais rendimentos foram pagos pelo CT-101 em 2025?", "só responde por quadro inteiro"),
         ("Quais rendimentos o CT-101 pagou em 2025?", "só responde por quadro inteiro"),
+        # O papel de cada dossiê: quem recebe a despesa, ou pagador e recebedor misturados.
+        ("Quais despesas foram pagas ao titular do CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas foram pagas ao dossiê CT-101?", "só responde por quadro inteiro"),
+        ("Quais rendimentos foram pagos pelo CT-101 ao CT-102 em 2025?",
+         "só responde por quadro inteiro"),
     ],
 )  # fmt: skip
 async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
@@ -295,6 +300,8 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
     assert r.abstained
     assert motivo in r.answer
     assert conversa.llm.calls == []
+    if "quadro inteiro" in motivo:  # o roteador recusa antes de qualquer consulta
+        assert r.queries == []
 
 
 @pytest.mark.parametrize(
@@ -306,6 +313,8 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
         ("Quais despesas foram pagas em 2025 pelo CT-101?", "com total de R$ 300,00"),
         ("Quais rendimentos foram pagos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
         ("Quem pagou rendimentos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quais despesas foram pagas pelo titular do CT-101?", "com total de R$ 300,00"),
+        ("Quais despesas o CT-101 pagou em 2025?", "com total de R$ 300,00"),
     ],
 )  # fmt: skip
 async def test_o_ano_de_receber_ou_pagar_responde_com_o_quadro_do_dossie(

@@ -224,9 +224,13 @@ _SUBTIPOS = re.compile(
     r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
 )
 _CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
-# Com pagar (#360), o dossiê precisa ser quem recebe a renda ("pagos ao CT-101") e quem paga a
-# despesa: "rendimentos pagos pelo CT-101" e "despesas pagas ao CT-101" pedem o outro lado.
-_AO_DOSSIE = re.compile(r"\b(?:ao|aos|a|para(?: o| a)?) (?:sint )?ct ?\d{1,4}\b")
+# Com pagar (#360), cada dossiê precisa de papel explícito: quem recebe a renda ("pagos ao CT-101",
+# "ao titular do CT-101") ou quem paga a despesa ("pagas pelo CT-101", "o CT-101 pagou"). Papel
+# misturado ("pagos pelo CT-101 ao CT-102"), do outro lado ou sem papel: abstenção com motivo.
+_DO_DOSSIE = r"(?: (?:titular|dossie|contribuinte|cliente)(?: d[oa])?)?"
+_RECEBE = re.compile(rf"\b(?:ao|aos|a|para(?: o| a)?){_DO_DOSSIE} $")
+_PAGA = re.compile(rf"\b(?:pelo|pela|por){_DO_DOSSIE} $")
+_PAGOU = re.compile(r"\b(?:pagou|paguei|pagaram|pagamos)\b")
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
 _ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
@@ -406,12 +410,10 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
     aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
     if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
         return recusa
-    if (
-        set(palavras) & set(_PAGAR)
-        and quadro in ("rendimentos", "pagamentos")
-        and ((_AO_DOSSIE.search(texto) is None) is (quadro == "rendimentos"))
-    ):
-        return recusa
+    if set(palavras) & set(_PAGAR) and quadro in ("rendimentos", "pagamentos"):
+        papel = "recebe" if quadro == "rendimentos" else "paga"
+        if any(_papel_do_dossie(texto, m) != papel for m in _CT_NORMAL.finditer(texto)):
+            return recusa
     if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
         return recusa
     params: dict[str, object] = {"quadro": quadro}
@@ -433,6 +435,16 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
             "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
         )
     return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
+
+
+def _papel_do_dossie(texto: str, m: re.Match[str]) -> str | None:
+    """Com pagar: o dossiê recebe ou paga? None, se a pergunta não diz com clareza."""
+    antes = texto[: m.start()]
+    if _RECEBE.search(antes):
+        return "recebe"
+    if _PAGA.search(antes) or _PAGOU.search(texto, m.end()):
+        return "paga"
+    return None
 
 
 def _filtro_comum(texto: str) -> bool:
