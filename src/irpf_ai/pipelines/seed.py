@@ -55,6 +55,9 @@ class TipoDocumento(_Modelo):
     descricao: str
     campos_essenciais: list[str]
     subsidia: list[int]
+    # Só ``false`` é gravado: o tipo fica fora da taxonomia do Classificador (ex.: a declaração
+    # entregue, que só a carga determinística do ADR 0017 produz). Ausente = classificável.
+    classificavel: Literal[False] | None = None
 
 
 class TipoItem(_Modelo):

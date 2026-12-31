@@ -32,6 +32,14 @@ pendência (fica fora da minuta, do checklist e da precisão; ver `contrato.PEND
 Verificação sem regra volta como não implementada; fora de vigência (ou sem ano conhecido,
 quando a verificação tem vigência própria), como não avaliada. Verificação rejeitada não roda
 e tem os apontamentos encerrados na gravação. Nada aqui chama LLM.
+
+**Dossiê sem documentos carregados** (`Dossie.documentos_carregados = false`, ADR 0017; ausente
+vale true, #347): o achado que depende de documento (``pendente``, e o ``inconclusivo`` de
+verificação de completude) não vira resultado nenhum. Sai um resultado único de dossiê
+(`Relatorio.documentos_nao_carregados`, citando `Dossie:<id>`) com a contagem do que foi
+suprimido por verificação. O que só compara itens da própria declaração (``divergente``,
+``sinalizado``) segue. A verificação com achado suprimido fica `suspensa`: não conta como
+avaliada, e a gravação não encerra os apontamentos antigos dela como não reproduzidos.
 """
 
 import hashlib
@@ -46,7 +54,8 @@ from irpf_ai.checks.verificador import consultas
 from irpf_ai.checks.verificador.contrato import REGRAS, Achado, LeitorGrafo, Regra
 from irpf_ai.core.logging import get_logger
 
-VERSAO_MOTOR = "verificador-v0.4"
+VERSAO_MOTOR = "verificador-v0.5"
+DOCUMENTOS_NAO_CARREGADOS = "os documentos do dossiê {dossie} ainda não foram carregados"
 PROPOSTO: Literal["proposto"] = "proposto"
 REJEITADO: Literal["rejeitado"] = "rejeitado"
 
@@ -83,10 +92,11 @@ class Verificacao(_Modelo):
     implementada: bool
     vigente: bool  # no ano-calendário do dossiê (sem vigência própria, sempre)
     versao_regra: str | None
+    suspensa: bool = False  # achado suprimido: o dossiê não tem documentos carregados (#347)
 
     @property
     def avaliada(self) -> bool:
-        return self.implementada and self.vigente
+        return self.implementada and self.vigente and not self.suspensa
 
 
 class Resultado(_Modelo):
@@ -112,6 +122,16 @@ class Resultado(_Modelo):
     base_legal_ignorada: tuple[str, ...] = ()
 
 
+class AvisoDossie(_Modelo):
+    """O resultado único do dossiê sem documentos carregados (#347). Não é apontamento nem
+    pendência: diz que a completude não foi avaliada, em vez de listar cada item."""
+
+    dossie: str
+    ref: str  # Dossie:<id>
+    mensagem: str
+    suprimidos: tuple[tuple[str, int], ...]  # (verificação, achados que dependiam de documento)
+
+
 class Relatorio(_Modelo):
     dossie: str
     ano_calendario: int | None
@@ -125,6 +145,8 @@ class Relatorio(_Modelo):
     # A última rodada gravada quando esta começou a ler: `gravar` recusa o relatório se outra
     # gravou depois. None só em relatório montado sem ler o dossiê.
     rodada_anterior: str | None = None
+    # Dossiê com documentos_carregados = false: o resultado único dele (#347).
+    documentos_nao_carregados: AvisoDossie | None = None
 
     @property
     def avaliadas(self) -> tuple[str, ...]:
@@ -207,6 +229,14 @@ def _motivos(
     return tuple(motivos)
 
 
+def depende_de_documento(verificacao: Verificacao, achado: Achado) -> bool:
+    """O achado que só existe porque falta documento: a pendência e o inconclusivo de completude.
+    O divergente e o sinalizado comparam o que o dossiê já tem e seguem."""
+    return achado.situacao == "pendente" or (
+        verificacao.tipo == "completude" and achado.situacao == "inconclusivo"
+    )
+
+
 def _vigente(ano: int | None, inicio: object, fim: object) -> bool:
     if inicio is None and fim is None:
         return True
@@ -231,6 +261,8 @@ async def rodar(
         raise DossieInexistenteError(dossie)
     bruto = linhas[0]["ano_calendario"]
     ano = bruto if isinstance(bruto, int) and not isinstance(bruto, bool) and bruto > 0 else None
+    sem_documentos = linhas[0].get("documentos_carregados") is False
+    suprimidos: dict[str, int] = {}
     verificacoes = await leitor.read(consultas.VERIFICACOES, {"ano": ano}, timeout_s=timeout_s)
 
     lidas: list[Verificacao] = []
@@ -263,7 +295,12 @@ async def rodar(
                 msg = f"{codigo}: achado de {achado.verificacao} ou alvo repetido ({achado.alvo})"
                 raise RegraInvalidaError(msg)
             alvos.add(achado.alvo)
+            if sem_documentos and depende_de_documento(verificacao, achado):
+                suprimidos[codigo] = suprimidos.get(codigo, 0) + 1
+                continue
             achados.append((verificacao, regra, achado))
+    if suprimidos:
+        lidas = [v.model_copy(update={"suspensa": v.codigo in suprimidos}) for v in lidas]
 
     # as refs citadas e os TipoDocumento que cada regra declara confrontar (o nó também é
     # estrutural, mesmo quando o achado não o cita)
@@ -361,4 +398,12 @@ async def rodar(
         rejeitados=tuple(destino["rejeitado"]),
         inconclusivos=tuple(destino["inconclusivo"]),
         rodada_anterior=linhas[0].get("rodada"),
+        documentos_nao_carregados=AvisoDossie(
+            dossie=dossie,
+            ref=f"Dossie:{dossie}",
+            mensagem=DOCUMENTOS_NAO_CARREGADOS.format(dossie=dossie),
+            suprimidos=tuple(sorted(suprimidos.items())),
+        )
+        if sem_documentos
+        else None,
     )

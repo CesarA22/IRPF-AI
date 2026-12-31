@@ -1,4 +1,11 @@
-"""Ferramenta de completude: pendências de documento de um dossiê (gera apontamento)."""
+"""Ferramenta de completude: pendências de documento de um dossiê (gera apontamento).
+
+Dossiê com `documentos_carregados = false` (#344: os reais pseudonimizados chegam só com a
+declaração entregue) não tem pendência a listar: a resposta diz que os documentos ainda não foram
+carregados, citando o dossiê. Ausente vale `true` (os sintéticos têm os documentos).
+"""
+
+from typing import Literal
 
 from pydantic import Field, JsonValue, field_validator
 
@@ -33,6 +40,9 @@ from irpf_ai.checks.escopo import ITEM_DO_DOSSIE
 
 class ParamsDossie(Params):
     dossie: str = Field(min_length=1, max_length=40)
+    # "verificacoes": a pergunta é sobre as verificações do dossiê (#344). O resultado delas por
+    # dossiê ainda não está no chat: só o aviso de documentos não carregados responde.
+    pedido: Literal["completude", "verificacoes"] = "completude"
 
     @field_validator("dossie")
     @classmethod
@@ -49,6 +59,7 @@ MATCH (d:Dossie:Contribuinte)
 WHERE d.id IN [$dossie, 'SINT-' + $dossie]
 WITH d ORDER BY CASE WHEN d.id = $dossie THEN 0 ELSE 1 END LIMIT 1
 RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
+  coalesce(d.documentos_carregados, true) AS documentos_carregados,
   COLLECT {{
     MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)
     WHERE {ITEM_DO_DOSSIE}
@@ -82,10 +93,12 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
     ano = "dossie"
 
     async def executar(self, consultas: Consultas, params: ParamsDossie) -> ResultadoFerramenta:
-        brutas, ms = await consultas.ler(CYPHER_SEM_DOCUMENTO, params.model_dump())
+        brutas, ms = await consultas.ler(CYPHER_SEM_DOCUMENTO, {"dossie": params.dossie})
         dossie = txt(brutas[0]["dossie"]) if brutas else params.dossie
         entidade_d = f"Dossie:{dossie}"
         lido = DossieLido(id=dossie, ano=ano_lido(brutas[0]["ano_calendario"])) if brutas else None
+        if brutas and brutas[0].get("documentos_carregados") is False:
+            return self._sem_documentos(consultas, params, brutas[0], ms, entidade_d, lido)
         linhas: list[dict[str, JsonValue]] = []
         refs: list[list[str]] = []
         derivacao = "uma linha por pendência (item e grupo), a partir de `pendencias`"
@@ -118,11 +131,17 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
                 refs.append([entidade_d, *(f"ItemPatrimonial:{i}" for i in itens[:MAX_REFS])])
         consulta = consultas.registrar(
             rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_SEM_DOCUMENTO,
-            params=params.model_dump(), linhas=linhas, refs_por_linha=refs, latency_ms=ms,
+            params={"dossie": params.dossie}, linhas=linhas, refs_por_linha=refs, latency_ms=ms,
             derivacao=derivacao, truncado=truncado,
         )  # fmt: skip
         if not brutas:
             return self.resultado([consulta], vazio_motivo=f"o dossiê {dossie} não está no Grafo 2")
+        if params.pedido == "verificacoes":
+            return self.resultado(
+                [consulta],
+                vazio_motivo="o resultado das verificações por dossiê ainda não está no chat; "
+                f"para a completude, pergunte o que falta no dossiê {dossie}",
+            )
         c = consulta.ref
         if "item_id" not in linhas[0]:
             n_itens = inteiro(linhas[0]["n_itens"])
@@ -167,3 +186,40 @@ class ItensSemDocumento(Ferramenta[ParamsDossie]):
             )
             tabela.citacoes_por_linha.append([c, *refs_linha])
         return self.resultado([consulta], fatos, [tabela], dossie=lido)
+
+    def _sem_documentos(
+        self,
+        consultas: Consultas,
+        params: ParamsDossie,
+        bruta: dict[str, JsonValue],
+        ms: float,
+        entidade_d: str,
+        lido: DossieLido | None,
+    ) -> ResultadoFerramenta:
+        """Os documentos do dossiê ainda não foram carregados: a evidência é a marca do dossiê,
+        e nenhum item vira pendência (#344)."""
+        dossie = txt(bruta["dossie"])
+        linha: dict[str, JsonValue] = {"dossie": bruta["dossie"],
+                                       "ano_calendario": bruta["ano_calendario"],
+                                       "documentos_carregados": False}  # fmt: skip
+        consulta = consultas.registrar(
+            rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_SEM_DOCUMENTO,
+            params={"dossie": params.dossie}, linhas=[linha], refs_por_linha=[[entidade_d]],
+            latency_ms=ms,
+            derivacao="documentos do dossiê ainda não carregados (`documentos_carregados` falso): "
+            "uma linha de aviso, sem pendências",
+        )  # fmt: skip
+        if params.pedido == "verificacoes":
+            depois = "as verificações de completude e de consistência só podem rodar"
+        else:
+            depois = "a completude (itens sem documento exigido) só pode ser avaliada"
+        fato = Fato(
+            texto=f"Os documentos do dossiê {dossie} ainda não foram carregados: {depois} "
+            "depois dessa carga.",
+            citacoes=[consulta.ref, entidade_d],
+            valores=[valor_citado(consulta.ref, 0, "dossie", dossie, "codigo", entidade_d)],
+            # Aviso do código: o resumo do modelo, que abriria a resposta, poderia afirmar a falta
+            # de um documento que só não foi carregado.
+            explicavel=False,
+        )
+        return self.resultado([consulta], [fato], dossie=lido)

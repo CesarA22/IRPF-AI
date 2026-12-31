@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import dataclasses
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
-from irpf_ai.pipelines.declaracao.dbk import CAMPOS, LARGURAS, Campo, campo_t9, ler_dbk
+from irpf_ai.pipelines.declaracao.dbk import (
+    CAMPOS,
+    LARGURAS,
+    QT_TOTAL,
+    Campo,
+    campo_t9,
+    ler_dbk,
+)
 from irpf_ai.pipelines.declaracao.parser import DeclaracaoExtraida, extrair
 from irpf_ai.pipelines.declaracao.sintetica import DeclaracaoSintetica, completa
 
@@ -31,6 +39,7 @@ def _indice(linhas: list[str], reg: str) -> int:
 
 def _com_qt(linhas: list[str], reg: str, q: int) -> None:
     linhas[-1] = _poe(linhas[-1], campo_t9(reg), str(q).zfill(5))
+    linhas[-1] = _poe(linhas[-1], QT_TOTAL, str(sum(1 for x in linhas[:-1] if x)).zfill(6))
 
 
 def test_campos_cabem_no_registro_e_nao_se_sobrepoem() -> None:
@@ -88,9 +97,7 @@ def test_registro_conhecido_nao_lido_e_contado_sem_revisao() -> None:
     cpf = linhas[1][2:13]
     extra = ("23" + cpf).ljust(LARGURAS["23"])
     linhas.insert(2, extra)
-    t9 = campo_t9("23")
-    i = t9.inicio - 1
-    linhas[-1] = linhas[-1][:i] + "00001" + linhas[-1][i + 5 :]
+    _com_qt(linhas, "23", 1)
     d = ler_dbk(_junta(linhas))
     assert d.status == "ok", d.divergencias
     assert d.registros_ignorados == {"23": 1}
@@ -127,7 +134,10 @@ def test_trailer_com_quantidade_errada_vai_para_revisao() -> None:
     linhas.pop(next(n for n, x in enumerate(linhas) if x[:2] == "26"))
     d = ler_dbk(_junta(linhas))
     assert d.status == "revisao"
-    assert d.divergencias == ["T9: quantidade do registro 26 difere do arquivo"]
+    assert d.divergencias == [
+        "T9: total de registros difere do arquivo",
+        "T9: quantidade do registro 26 difere do arquivo",
+    ]
 
 
 def test_registro_de_outro_cpf_vai_para_revisao() -> None:
@@ -167,24 +177,39 @@ def test_divergencias_nao_citam_cpf_nome_nem_valor() -> None:
 CPF_SINT, CNPJ_SINT = "11144477735", "11222333000181"
 
 
+TIPO = CAMPOS["26"]["tipo_documento"]
+
+
 @pytest.mark.parametrize(
-    ("bruto", "esperado"),
-    [(CPF_SINT, "111.444.777-35"), (CNPJ_SINT, "11.222.333/0001-81")],
+    ("bruto", "tipo", "esperado"),
+    [(CPF_SINT, "1", "111.444.777-35"), (CNPJ_SINT, "2", "11.222.333/0001-81")],
 )
-def test_documento_do_pagamento_inequivoco_passa(bruto: str, esperado: str) -> None:
+def test_documento_do_pagamento_confere_com_o_tipo(bruto: str, tipo: str, esperado: str) -> None:
     linhas = _linhas(completa().dbk())
     i = _indice(linhas, "26")
-    linhas[i] = _poe(linhas[i], CAMPOS["26"]["documento"], bruto)
+    linhas[i] = _poe(_poe(linhas[i], CAMPOS["26"]["documento"], bruto), TIPO, tipo)
     d = ler_dbk(_junta(linhas))
     assert d.status == "ok", d.divergencias
     assert d.pagamentos[0].documento == esperado
 
 
-@pytest.mark.parametrize("bruto", ["000" + CPF_SINT, CPF_SINT[:-1] + "00", CNPJ_SINT[:-1], ""])
-def test_documento_do_pagamento_ambiguo_ou_invalido_vai_para_revisao(bruto: str) -> None:
+@pytest.mark.parametrize(
+    ("bruto", "tipo"),
+    [
+        ("000" + CPF_SINT, "1"),  # CPF com zeros: o programa grava alinhado à esquerda
+        ("000" + CPF_SINT, "2"),
+        (CPF_SINT, "2"),  # tipo contradiz o número
+        (CNPJ_SINT, "1"),
+        (CPF_SINT, " "),  # tipo desconhecido
+        (CPF_SINT[:-1] + "0", "1"),  # DV errado
+        (CNPJ_SINT[:-1], "2"),  # incompleto
+        ("", "2"),
+    ],
+)
+def test_documento_do_pagamento_ambiguo_ou_invalido_vai_para_revisao(bruto: str, tipo: str) -> None:
     linhas = _linhas(completa().dbk())
     i = _indice(linhas, "26")
-    linhas[i] = _poe(linhas[i], CAMPOS["26"]["documento"], bruto)
+    linhas[i] = _poe(_poe(linhas[i], CAMPOS["26"]["documento"], bruto), TIPO, tipo)
     d = ler_dbk(_junta(linhas))
     assert d.status == "revisao"
     assert d.pagamentos[0].documento == ""
@@ -295,6 +320,7 @@ def test_so_header_e_trailer_nao_e_declaracao() -> None:
     trailer = linhas[-1]
     for reg in ("16", "20", "21", "25", "26", "27", "28"):
         trailer = _poe(trailer, campo_t9(reg), "00000")
+    trailer = _poe(trailer, QT_TOTAL, "000001")
     d = ler_dbk(_junta([linhas[0], trailer]))
     assert d.status == "revisao"
     assert d.divergencias == ["registro 16 (identificação) ausente"]
@@ -308,3 +334,46 @@ def test_pagina_e_a_linha_fisica_mesmo_com_linha_vazia(fim: str) -> None:
     d = ler_dbk(_junta(linhas, fim))
     assert d.status == "ok", d.divergencias
     assert d.rendimentos_pj[0].pagina == i + 2  # linha física (1-based) depois da vazia
+
+
+# ------------------------------------------------ calibração: DBK gravado pelo próprio programa
+
+FICTICIO = Path(__file__).parents[2] / "fixtures" / "declaracao" / "ficticio_irpf2026.dbk"
+
+
+def test_dbk_gravado_pelo_programa_irpf_2026_le_sem_divergencia() -> None:
+    """Declaração 100% fictícia gravada pelas classes do programa IRPF 2026 v1.5 (ADR 0016).
+
+    Os campos de máquina do header (SO, JVM, MAC) foram apagados; o resto é como o programa gravou.
+    """
+    conteudo = FICTICIO.read_bytes()
+    assert b"\r\n" in conteudo  # o programa grava CRLF; .gitattributes mantém o arquivo binário
+    d = ler_dbk(conteudo)
+    assert d.status == "ok", d.divergencias
+    assert (d.exercicio, d.ano_calendario, d.cpf) == (2026, 2025, "529.982.247-25")
+    assert d.registros_ignorados == {"19": 1}
+    assert [(x.codigo, x.cpf, x.nascimento) for x in d.dependentes] == [
+        ("21", "111.444.777-35", "01/02/2012")
+    ]
+    assert [(p.documento, p.valor_pago, p.parcela_nao_dedutivel) for p in d.pagamentos] == [
+        ("123.456.789-09", Decimal("3200.00"), Decimal("0.00")),
+        ("11.444.777/0001-61", Decimal("1500.00"), Decimal("100.00")),
+    ]
+    assert d.rendimentos_pj[0].imposto_retido == Decimal("18000.50")
+    assert [(b.grupo, b.codigo, b.pais_codigo) for b in d.bens] == [
+        ("01", "11", "105"),
+        ("07", "01", "249"),
+    ]
+    assert d.bens[0].discriminacao.startswith("APARTAMENTO FICTICIO EM SAO PAULO")  # sem acento
+    assert d.totais == {
+        "bens": [Decimal("1260000.00"), Decimal("1305300.00")],
+        "dividas": [Decimal("410000.00"), Decimal("382500.00")],
+    }
+
+
+def test_total_de_registros_do_trailer_errado_vai_para_revisao() -> None:
+    linhas = _linhas(FICTICIO.read_bytes())
+    linhas[-1] = _poe(linhas[-1], QT_TOTAL, "000012")  # o certo é 11: tudo menos o T9
+    d = ler_dbk(_junta(linhas))
+    assert d.status == "revisao"
+    assert d.divergencias == ["T9: total de registros difere do arquivo"]

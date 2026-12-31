@@ -62,7 +62,11 @@ export class Edicoes {
   private ids: readonly string[] = [];
   private readonly ouvintes = new Set<() => void>();
 
-  constructor(private readonly queryClient: QueryClient) {}
+  /** `aoConfirmar`: a API confirmou o nome desta conversa. Para quem o mostra fora das listas. */
+  constructor(
+    private readonly queryClient: QueryClient,
+    private readonly aoConfirmar: (conversa: ConversaResumo) => void = () => {},
+  ) {}
 
   /** Avisa a cada mudança de qualquer edição. Devolve a função que cancela a assinatura. */
   readonly assinar = (ouvinte: () => void): (() => void) => {
@@ -125,6 +129,7 @@ export class Edicoes {
       });
       // Nesta ordem: a lista se redesenha quando a edição acaba, e já com o nome novo.
       aplicarEdicao(this.queryClient, conversa);
+      this.aoConfirmar(conversa);
       this.mudar(conversaId, null);
       return "confirmada";
     } catch (erro) {

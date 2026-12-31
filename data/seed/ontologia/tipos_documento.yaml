@@ -9,6 +9,12 @@ tipos_documento:
     descricao: "DIRPF entregue no ano anterior (arquivo do programa ou recibo e declaração em PDF); referência de bens, dívidas, dependentes e fontes."
     campos_essenciais: [cpf_titular, exercicio, ano_calendario, dependentes, fontes_pagadoras, bens_e_direitos, dividas_e_onus]
     subsidia: [1, 2, 11, 12]
+  - codigo: "TD-DECLARACAO-ENTREGUE"
+    nome: "Declaração entregue do próprio ano-calendário"
+    descricao: "DIRPF do mesmo ano-calendário do dossiê, lida do arquivo do programa (DBK) pela carga determinística (ADR 0017); referência do que foi declarado. Não é classe do Classificador."
+    campos_essenciais: [cpf_titular, exercicio, ano_calendario, dependentes, fontes_pagadoras, pagamentos, bens_e_direitos, dividas_e_onus]
+    subsidia: [1, 2, 3, 9, 11, 12]
+    classificavel: false
   - codigo: "TD-CONFIRMACAO-CADASTRAL"
     nome: "Confirmação cadastral do cliente"
     descricao: "Confirmação de endereço, contatos, título de eleitor, cônjuge e dependentes enviada pelo cliente."

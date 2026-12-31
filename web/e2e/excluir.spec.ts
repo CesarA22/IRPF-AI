@@ -369,7 +369,10 @@ test.describe("excluir a conversa", () => {
       const inteira = await altura();
       await excluir(page);
       const doAviso = await aviso(page).elementHandle();
-      await desfazerDa(page, NOME).click();
+      const ponto = await meioDe(desfazerDa(page, NOME));
+      const mouse = await usarPonteiro(page, "mouse");
+      const agora = Date.now();
+      await mouse.clicar(ponto, agora);
       await expect(linkDe(page)).toBeFocused();
       await expect.poll(() => doAviso!.evaluate((no) => getComputedStyle(no).opacity)).toBe("0");
       const cliques = await page.evaluateHandle(() => {
@@ -377,8 +380,8 @@ test.describe("excluir a conversa", () => {
         addEventListener("click", ({ target }) => alvos.push((target as Element).closest("nav") !== null));
         return alvos;
       });
-      await page.mouse.down();
-      await page.mouse.up();
+      // O segundo de um duplo é do aviso. O que vem depois encontra o lugar dele vazio.
+      await mouse.clicar(ponto, agora + 2 * TOQUE_DUPLO_MS);
       expect(await cliques.jsonValue()).toEqual([false]);
       expect(await altura()).toBeLessThan(inteira);
       // Quando o ponteiro sai dali, a lista ocupa o espaço.
@@ -759,12 +762,16 @@ test.describe("no celular", () => {
       expect(await lugares()).toHaveLength(1);
     };
     await conferir();
+    const dedo = await usarPonteiro(page, "touch");
+    let agora = Date.now();
     for (const [status, acao, depois] of [
       [503, "Desfazer", "Tentar de novo"],
       [404, "Tentar de novo", "Fechar"],
     ] as const) {
       const soltar = await segurarODesfazer(page, status);
-      await unico.getByRole("button", { name: acao }).tap();
+      // Um toque de cada vez, e não um duplo.
+      agora += 2 * TOQUE_DUPLO_MS;
+      await dedo.clicar(await meioDe(unico.getByRole("button", { name: acao })), agora);
       await expect(unico.getByRole("button", { name: "Desfazendo…" })).toBeVisible();
       await conferir();
       soltar();
@@ -776,6 +783,9 @@ test.describe("no celular", () => {
   test.describe("a pilha de avisos rola quando não cabe em metade do espaço da lista", () => {
     const deitar = (page: Page) => page.setViewportSize({ width: 740, height: 320 });
     const gaveta = (page: Page) => page.getByRole("dialog", { name: "Menu" });
+    /** Outro toque no lugar do anterior, e não o segundo de um duplo, por mais rápida que seja a máquina. */
+    const tocarDeNovo = async (page: Page, botao: Locator) =>
+      (await usarPonteiro(page, "touch")).clicar(await meioDe(botao), Date.now() + 2 * TOQUE_DUPLO_MS);
     /** Arrasta o dedo na vertical, a partir do meio dos avisos. */
     async function arrastar(page: Page, distancia: number) {
       const daLista = (await lista(page).boundingBox())!;
@@ -830,7 +840,7 @@ test.describe("no celular", () => {
       await acabaAVista(page, linkDe(page, QUARTA));
       await arrastar(page, -600);
       await expect(desfazerDa(page, NOME)).toBeInViewport({ ratio: 1 });
-      await desfazerDa(page, NOME).tap();
+      await tocarDeNovo(page, desfazerDa(page, NOME));
       // Esta volta com o grupo dela, que tinha ficado sem nenhuma.
       await expect(linkDe(page)).toBeFocused();
       await acabaAVista(page, linkDe(page));
@@ -891,7 +901,7 @@ test.describe("no celular", () => {
       // O mesmo quando o que sobra está acima.
       await arrastar(page, -600);
       await expect(desfazerDa(page, NOME)).toBeInViewport({ ratio: 1 });
-      await desfazerDa(page, NOME).tap();
+      await tocarDeNovo(page, desfazerDa(page, NOME));
       await expect(linkDe(page)).toBeFocused();
       await expect(desfazerDa(page, OUTRA)).toBeInViewport({ ratio: 1 });
     });

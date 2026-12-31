@@ -40,6 +40,20 @@ describe("Edicoes", () => {
     expect(pedidos).toEqual([{ titulo: "Novo" }]);
   });
 
+  it("conta o nome confirmado a quem o mostra fora da lista, e só ele", async () => {
+    const confirmado = vi.fn();
+    const edicoes = new Edicoes(new QueryClient(), confirmado);
+    servidor.use(http.patch("*/v1/conversas/:id", () => HttpResponse.error(), { once: true }));
+    edicoes.abrir(ID_DEMO, "Antigo");
+    edicoes.escrever(ID_DEMO, "Novo");
+    expect(await edicoes.gravar(ID_DEMO, "Antigo")).toBe("falhou");
+    expect(confirmado).not.toHaveBeenCalled();
+    expect(await edicoes.gravar(ID_DEMO, "Antigo")).toBe("confirmada");
+    expect(confirmado).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: ID_DEMO, titulo: "Novo", titulo_origem: "manual" }),
+    );
+  });
+
   it("desistir do que não chegou a ser pedido não relê nada", () => {
     const cliente = new QueryClient();
     const reler = vi.spyOn(cliente, "invalidateQueries");

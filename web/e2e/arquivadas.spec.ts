@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOME_MOCK } from "../mocks/handlers.ts";
-import { emCameraLenta, entrar, porOndePassa, semPrazoNosAvisos, violacoes } from "./apoio.ts";
+import { comAnel, emCameraLenta, entrar, porOndePassa, semPrazoNosAvisos, violacoes } from "./apoio.ts";
 
 const NOME = "Tipos de ativo por contribuinte";
 const ANTIGA = "Carnê-leão de aluguéis";
@@ -8,7 +8,6 @@ const lista = (page: Page) => page.getByRole("navigation", { name: "Conversas", 
 const arquivadas = (page: Page) => page.getByRole("navigation", { name: "Conversas arquivadas" });
 const botao = (page: Page) => page.getByRole("button", { name: "Arquivadas", exact: true });
 const sair = (page: Page) => page.getByRole("button", { name: "Sair" });
-const comAnel = (elemento: Element) => elemento.matches(":focus-visible");
 const gaveta = (page: Page) => page.getByRole("dialog", { name: "Menu" });
 const abrirMenu = (page: Page) => page.getByRole("button", { name: "Abrir menu" });
 

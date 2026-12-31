@@ -87,7 +87,7 @@ export const erro = (status: number, code = "erro_interno") =>
   HttpResponse.json({ error: { code, message: "x" } }, { status });
 
 /** Prende a resposta desta rota até o teste soltar. */
-export function segurar(metodo: "delete" | "post" | "get", caminho: string): () => void {
+export function segurar(metodo: "delete" | "patch" | "post" | "get", caminho: string): () => void {
   let soltar = () => {};
   const solto = new Promise<void>((resolver) => (soltar = resolver));
   servidor.use(

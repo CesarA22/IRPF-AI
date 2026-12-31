@@ -259,6 +259,55 @@ async def test_pendencia_diz_o_documento_que_falta_sem_o_id_interno_do_grupo() -
     assert [x[2] for x in r.tabelas[0].linhas] == ["G1", "G2"]  # o grupo continua na tabela
 
 
+_SEM_DOCUMENTOS = {"dossie": "CT-101", "ano_calendario": 2025, "documentos_carregados": False,
+                   "itens": ["CT-101/Casa"],
+                   "pendencias": [_pendencia("Casa", "G1", ("TD-IPTU", "IPTU"))]}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("pedido", "texto"),
+    [
+        ({}, "Os documentos do dossiê CT-101 ainda não foram carregados: a completude (itens sem "
+             "documento exigido) só pode ser avaliada depois dessa carga."),
+        ({"pedido": "verificacoes"},
+         "Os documentos do dossiê CT-101 ainda não foram carregados: as verificações de "
+         "completude e de consistência só podem rodar depois dessa carga."),
+    ],
+)  # fmt: skip
+async def test_dossie_sem_documentos_carregados_avisa_e_nao_lista_itens(
+    pedido: dict[str, str], texto: str
+) -> None:
+    consultas = Consultas(LeitorFalso([_SEM_DOCUMENTOS]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["itens_sem_documento"].rodar(consultas, {"dossie": "CT-101", **pedido})
+
+    assert [f.texto for f in r.fatos] == [texto]
+    assert r.tabelas == []
+    assert r.fatos[0].citacoes == ["Consulta:1", "Dossie:CT-101"]
+    assert [v.valor for v in r.fatos[0].valores] == ["CT-101"]
+    # A evidência é a marca do dossiê, e nenhum item vira pendência.
+    assert r.consultas[0].linhas == [
+        {"dossie": "CT-101", "ano_calendario": 2025, "documentos_carregados": False}
+    ]
+    assert r.consultas[0].refs_por_linha == [["Dossie:CT-101"]]
+
+
+async def test_verificacoes_de_dossie_com_documentos_abstem_com_motivo() -> None:
+    linha = {"dossie": "CT-001", "ano_calendario": 2026, "documentos_carregados": True,
+             "itens": ["CT-001/Casa"], "pendencias": []}  # fmt: skip
+    consultas = Consultas(LeitorFalso([linha]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["itens_sem_documento"].rodar(
+        consultas, {"dossie": "CT-001", "pedido": "verificacoes"}
+    )
+
+    assert r.vazio
+    assert r.vazio_motivo == (
+        "o resultado das verificações por dossiê ainda não está no chat; para a completude, "
+        "pergunte o que falta no dossiê CT-001"
+    )
+
+
 async def test_ranking_por_score_nao_perde_as_refs_de_nenhuma_metrica() -> None:
     consultas = Consultas(LeitorFalso([_dossie("CT-001", 60, n_saldos=3)]), timeout_s=1.0)
 
