@@ -14,13 +14,17 @@
 #   valores: célula exata (coluna) na linha da entidade
 #   dossies / pendencias: conjunto exato de Dossie / ItemPatrimonial usados
 #   limite_v0: resposta certa conhecida que a v0 ainda não dá (conta como erro)
-versao: "2026-12-26.2"
+#
+# Agregados entre dossiês (#364): o padrão são só os dossiês reais, que mudam com a carga e não
+# entram no repo. Por isso as perguntas agregadas daqui pedem os sintéticos, e a resposta diz isso.
+versao: "2026-12-31.1"
 casos:
   # --- contribuintes: tipos e complexidade (demo de 28/12, #19)
   - id: tipos-ativo-quem-usa
-    pergunta: "Quais tipos de ativo existem e quais contribuintes os usam?"
+    pergunta: "Quais tipos de ativo existem e quais contribuintes sintéticos os usam?"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: tipos_de_ativo_e_contribuintes
       cita: ["TipoItem:TI-IMOVEL", "TipoItem:TI-PARTICIPACAO-SOCIETARIA",
              "Dossie:SINT-CT-006", "Dossie:SINT-CT-001"]
@@ -31,18 +35,20 @@ casos:
         - {entidade: "TI-APLICACAO-EXTERIOR", coluna: "Dossiês", valor: "3"}
         - {entidade: "TI-EMPRESTIMO-CONCEDIDO", coluna: "Dossiês", valor: "1"}
   - id: tipos-passivo
-    pergunta: "Quais tipos de passivo existem?"
+    pergunta: "Quais tipos de passivo existem nos dossiês sintéticos?"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: tipos_de_ativo_e_contribuintes
       cita: ["TipoItem:TI-DIVIDA-FINANCIAMENTO"]
       valores:
         - {entidade: "TI-DIVIDA-FINANCIAMENTO", coluna: "Itens", valor: "5"}
         - {entidade: "TI-DIVIDA-FINANCIAMENTO", coluna: "Dossiês", valor: "5"}
   - id: ranking-top3
-    pergunta: "Quais os 3 mais complexos?"
+    pergunta: "Quais os 3 mais complexos entre os sintéticos?"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       dossies: ["SINT-CT-006", "SINT-CT-004", "SINT-CT-002"]
       valores:
@@ -50,9 +56,10 @@ casos:
         - {entidade: "SINT-CT-004", coluna: "Posição", valor: "2"}
         - {entidade: "SINT-CT-002", coluna: "Posição", valor: "3"}
   - id: ranking-volume
-    pergunta: "Quais os 3 mais complexos por volume patrimonial?"
+    pergunta: "Quais os 3 mais complexos por volume patrimonial entre os sintéticos?"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       dossies: ["SINT-CT-006", "SINT-CT-002", "SINT-CT-004"]
       valores:
@@ -60,35 +67,39 @@ casos:
         - {entidade: "SINT-CT-002", coluna: "Volume patrimonial", valor: "R$ 1.787.300,00"}
         - {entidade: "SINT-CT-004", coluna: "Volume patrimonial", valor: "R$ 1.721.980,00"}
   - id: ranking-jurisdicoes
-    pergunta: "Os 2 mais complexos por jurisdições"
+    pergunta: "Os 2 mais complexos por jurisdições entre os sintéticos"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       dossies: ["SINT-CT-006", "SINT-CT-002"]
       valores:
         - {entidade: "SINT-CT-006", coluna: "Jurisdições", valor: "3"}
         - {entidade: "SINT-CT-002", coluna: "Jurisdições", valor: "2"}
   - id: ranking-exterior
-    pergunta: "Os 2 mais complexos por itens no exterior"
+    pergunta: "Os 2 mais complexos por itens no exterior entre os sintéticos"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       dossies: ["SINT-CT-006", "SINT-CT-002"]
       valores:
         - {entidade: "SINT-CT-006", coluna: "Itens no exterior", valor: "3"}
         - {entidade: "SINT-CT-002", coluna: "Itens no exterior", valor: "2"}
   - id: ranking-familiares
-    pergunta: "O mais complexo por operações entre familiares"
+    pergunta: "O mais complexo por operações entre familiares entre os sintéticos"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       dossies: ["SINT-CT-004"]
       valores:
         - {entidade: "SINT-CT-004", coluna: "Operações entre familiares", valor: "2"}
   - id: ranking-ativos-passivos
-    pergunta: "Os 2 mais complexos em ativos e passivos"
+    pergunta: "Os 2 mais complexos em ativos e passivos entre os sintéticos"
     espera:
       abster: false
+      contem: ["Considerei só os dossiês sintéticos (SINT), de demonstração"]
       ferramenta: ranking_complexidade
       # 006 tem 8; 002, 004 e 008 empatam com 4, e o desempate é pelo id do dossiê (002).
       dossies: ["SINT-CT-006", "SINT-CT-002"]

@@ -33,7 +33,12 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE, MOVIMENTO_NO_ANO
+from irpf_ai.checks.escopo import (
+    DOSSIE_EM_ANALISE,
+    DOSSIE_SINTETICO,
+    ITEM_DO_DOSSIE,
+    MOVIMENTO_NO_ANO,
+)
 
 UnidadeMetrica = Literal["quantidade", "BRL"]
 
@@ -112,6 +117,7 @@ MATCH (d:Dossie:Contribuinte)
 WHERE {DOSSIE_EM_ANALISE}
 RETURN d.id AS dossie,
   d.ano_calendario AS ano_calendario,
+  {DOSSIE_SINTETICO} AS sintetico,
   COLLECT {{
     MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1
   }} AS rotulo,
