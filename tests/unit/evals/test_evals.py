@@ -286,6 +286,8 @@ def test_offline_reproduz_respostas_gravadas_sem_ler_o_gabarito(settings: Settin
     # de base-v15-proposto e base-v14-sem-fundamento-em-2025; as outras não mudaram.
     # Em 26/12, com a #291 (respostas-0.13), foram regravadas as de base de verificação e as de
     # pendências, que passaram a dizer o ano-calendário, e entrou a de base-v14-no-exercicio-2026.
+    # Em 31/12, com o #364 (respostas-0.20), as 8 perguntas agregadas passaram a pedir os sintéticos
+    # e foram regravadas com o código do branch, numa segunda instância em development (04:52Z).
     assert set(respostas) == {c.pergunta for c in casos}  # nem falta nem sobra gravação
     assert falhas == {
         "menos-complexo-ativos", "limite-mais-de-10-ativos", "limite-menos-de-2-ativos",

@@ -1,11 +1,11 @@
 {
  "origem": "development",
  "respostas": {
-  "Quais tipos de ativo existem e quais contribuintes os usam?": {
-   "answer": "**Resumo:** A ontologia tem 7 tipos de ativo, e todos aparecem em ao menos um dossiê. Imóvel (TI-IMOVEL) e conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparecem nos dossiês SINT-CT-001, SINT-CT-003 e SINT-CT-004, além de outros dossiês indicados. Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006; empréstimo concedido (TI-EMPRESTIMO-CONCEDIDO) aparece em SINT-CT-004.\n\n- A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.\n- “Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.\n- “Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.\n- “Participação societária” (TI-PARTICIPACAO-SOCIETARIA): 4 itens em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n- “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR): 4 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Ações e ativos em custódia” (TI-ACOES-CUSTODIA): 3 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR): 2 itens em 2 dossiês: SINT-CT-002 e SINT-CT-006.\n- “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO): 1 item em 1 dossiê: SINT-CT-004.\n\n**Tipos de ativo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Imóvel | TI-IMOVEL | ativo | aprovado | 6 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008 |\n| Conta bancária ou aplicação financeira | TI-CONTA-APLICACAO | ativo | aprovado | 5 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007 |\n| Participação societária | TI-PARTICIPACAO-SOCIETARIA | ativo | aprovado | 4 | 4 | SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006 |\n| Aplicação financeira no exterior | TI-APLICACAO-EXTERIOR | ativo | aprovado | 4 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Ações e ativos em custódia | TI-ACOES-CUSTODIA | ativo | aprovado | 3 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Entidade controlada no exterior | TI-ENTIDADE-CONTROLADA-EXTERIOR | ativo | aprovado | 2 | 2 | SINT-CT-002 e SINT-CT-006 |\n| Empréstimo concedido | TI-EMPRESTIMO-CONCEDIDO | ativo | aprovado | 1 | 1 | SINT-CT-004 |",
+  "Quais tipos de ativo existem e quais contribuintes sintéticos os usam?": {
+   "answer": "**Resumo:** A ontologia tem 7 tipos de ativo, e 7 aparecem em ao menos um dossiê. Imóvel (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008. Conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007. Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n\n- A ontologia tem 7 tipos de ativo; 7 aparecem em ao menos um dossiê.\n- “Imóvel” (TI-IMOVEL): 6 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.\n- “Conta bancária ou aplicação financeira” (TI-CONTA-APLICACAO): 5 itens em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.\n- “Participação societária” (TI-PARTICIPACAO-SOCIETARIA): 4 itens em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.\n- “Aplicação financeira no exterior” (TI-APLICACAO-EXTERIOR): 4 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Ações e ativos em custódia” (TI-ACOES-CUSTODIA): 3 itens em 3 dossiês: SINT-CT-002, SINT-CT-006 e SINT-CT-008.\n- “Entidade controlada no exterior” (TI-ENTIDADE-CONTROLADA-EXTERIOR): 2 itens em 2 dossiês: SINT-CT-002 e SINT-CT-006.\n- “Empréstimo concedido” (TI-EMPRESTIMO-CONCEDIDO): 1 item em 1 dossiê: SINT-CT-004.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de ativo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Imóvel | TI-IMOVEL | ativo | aprovado | 6 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008 |\n| Conta bancária ou aplicação financeira | TI-CONTA-APLICACAO | ativo | aprovado | 5 | 5 | SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007 |\n| Participação societária | TI-PARTICIPACAO-SOCIETARIA | ativo | aprovado | 4 | 4 | SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006 |\n| Aplicação financeira no exterior | TI-APLICACAO-EXTERIOR | ativo | aprovado | 4 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Ações e ativos em custódia | TI-ACOES-CUSTODIA | ativo | aprovado | 3 | 3 | SINT-CT-002, SINT-CT-006 e SINT-CT-008 |\n| Entidade controlada no exterior | TI-ENTIDADE-CONTROLADA-EXTERIOR | ativo | aprovado | 2 | 2 | SINT-CT-002 e SINT-CT-006 |\n| Empréstimo concedido | TI-EMPRESTIMO-CONCEDIDO | ativo | aprovado | 1 | 1 | SINT-CT-004 |",
    "claims": [
     {
-     "texto": "A ontologia tem 7 tipos de ativo, e todos aparecem em ao menos um dossiê.",
+     "texto": "A ontologia tem 7 tipos de ativo, e 7 aparecem em ao menos um dossiê.",
      "citacoes": [
       "Consulta:1"
      ],
@@ -15,7 +15,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "Imóvel (TI-IMOVEL) e conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparecem nos dossiês SINT-CT-001, SINT-CT-003 e SINT-CT-004, além de outros dossiês indicados.",
+     "texto": "Imóvel (TI-IMOVEL) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-006 e SINT-CT-008.",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-IMOVEL",
@@ -23,8 +23,21 @@
       "Dossie:SINT-CT-003",
       "Dossie:SINT-CT-004",
       "Dossie:SINT-CT-006",
-      "Dossie:SINT-CT-008",
+      "Dossie:SINT-CT-008"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "llm",
+     "confianca": 0.9,
+     "sinalizacoes": []
+    },
+    {
+     "texto": "Conta bancária ou aplicação financeira (TI-CONTA-APLICACAO) aparece em 5 dossiês: SINT-CT-001, SINT-CT-003, SINT-CT-004, SINT-CT-005 e SINT-CT-007.",
+     "citacoes": [
+      "Consulta:1",
       "TipoItem:TI-CONTA-APLICACAO",
+      "Dossie:SINT-CT-001",
+      "Dossie:SINT-CT-003",
+      "Dossie:SINT-CT-004",
       "Dossie:SINT-CT-005",
       "Dossie:SINT-CT-007"
      ],
@@ -34,15 +47,14 @@
      "sinalizacoes": []
     },
     {
-     "texto": "Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006; empréstimo concedido (TI-EMPRESTIMO-CONCEDIDO) aparece em SINT-CT-004.",
+     "texto": "Participação societária (TI-PARTICIPACAO-SOCIETARIA) aparece em 4 dossiês: SINT-CT-001, SINT-CT-004, SINT-CT-005 e SINT-CT-006.",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-PARTICIPACAO-SOCIETARIA",
       "Dossie:SINT-CT-001",
       "Dossie:SINT-CT-004",
       "Dossie:SINT-CT-005",
-      "Dossie:SINT-CT-006",
-      "TipoItem:TI-EMPRESTIMO-CONCEDIDO"
+      "Dossie:SINT-CT-006"
      ],
      "natureza": "fato_grafo",
      "origem": "llm",
@@ -158,6 +170,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -170,7 +192,7 @@
      "props": {
       "ferramenta": "tipos_de_ativo_e_contribuintes",
       "linhas": 7,
-      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`"
+      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -858,15 +880,16 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "tipos_de_ativo_e_contribuintes",
-     "cypher": "\nMATCH (ti:TipoItem:Normativo)\nWHERE coalesce(ti.status, 'proposto') <> 'rejeitado'\n  AND ($natureza IS NULL OR ti.natureza = $natureza)\nRETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,\n  coalesce(ti.status, 'proposto') AS status,\n  COLLECT {\n    MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)\n          -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})\n    WHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise'] AND (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT [d.id, i.id]\n  } AS usos\nORDER BY tipo_codigo\n",
+     "cypher": "\nMATCH (ti:TipoItem:Normativo)\nWHERE coalesce(ti.status, 'proposto') <> 'rejeitado'\n  AND ($natureza IS NULL OR ti.natureza = $natureza)\nRETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,\n  coalesce(ti.status, 'proposto') AS status,\n  COLLECT {\n    MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)\n          -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})\n    WHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise'] AND (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT [d.id, i.id, (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-')]\n  } AS usos\nORDER BY tipo_codigo\n",
      "params": {
-      "natureza": "ativo"
+      "natureza": "ativo",
+      "amostra": "sinteticos"
      },
      "filtros": {},
-     "derivacao": "itens e dossiês distintos contados em código a partir de `usos`",
+     "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 7,
      "truncado": false,
-     "latency_ms": 8.3
+     "latency_ms": 14.8
     }
    ],
    "verification": [
@@ -950,8 +973,8 @@
     {
      "camada": 2,
      "regra": "juiz",
-     "ok": false,
-     "detalhe": "frase 4: parcial",
+     "ok": true,
+     "detalhe": "frase 4: sustentada",
      "refs": []
     }
    ],
@@ -981,13 +1004,18 @@
     "c7.s": 1.0,
     "c7.f": 1.0,
     "c7.p": 1.0,
+    "c8.s": 1.0,
+    "c8.f": 1.0,
+    "c8.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0,
     "e1.s": 0.9,
     "e1.p": 1.0,
     "e2.s": 0.9,
-    "e2.p": 1.0
+    "e2.p": 1.0,
+    "e3.s": 0.9,
+    "e3.p": 1.0
    },
    "route": [
     "ferramenta"
@@ -997,17 +1025,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 2599,
+      "input_tokens": 2364,
       "cached_input_tokens": 0,
-      "output_tokens": 370,
-      "cost_usd": 0.0004449
+      "output_tokens": 330,
+      "cost_usd": 0.0004014
      }
     ],
     "calls": 2,
-    "input_tokens": 2599,
+    "input_tokens": 2364,
     "cached_input_tokens": 0,
-    "output_tokens": 370,
-    "cost_usd": 0.0004449
+    "output_tokens": 330,
+    "cost_usd": 0.0004014
    },
    "usage_calls": [
     {
@@ -1015,11 +1043,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1665,
+     "input_tokens": 1667,
      "cached_input_tokens": 0,
-     "output_tokens": 304,
-     "cost_usd": 0.0003185,
-     "latency_ms": 2762.9,
+     "output_tokens": 262,
+     "cost_usd": 0.0002977,
+     "latency_ms": 2443.1,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -1029,32 +1057,33 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 934,
+     "input_tokens": 697,
      "cached_input_tokens": 0,
-     "output_tokens": 66,
-     "cost_usd": 0.0001264,
-     "latency_ms": 1062.7,
+     "output_tokens": 68,
+     "cost_usd": 0.0001037,
+     "latency_ms": 1190.9,
      "cached": false,
      "attempts": 1,
      "error": null
     }
    ],
    "latency_ms": {
-    "roteamento": 0.2,
-    "cache": 60.0,
-    "ferramenta": 9.4,
-    "resolucao": 10.8,
-    "verificacao": 4.7,
-    "explicacao": 3845.1,
-    "camada_1_explicacao": 8.63,
-    "total": 3948.6
+    "roteamento": 0.3,
+    "ferramenta": 68.7,
+    "resolucao": 11.3,
+    "verificacao": 7.2,
+    "fatos": 87.9,
+    "cache": 1.4,
+    "explicacao": 3654.9,
+    "camada_1_explicacao": 9.87,
+    "total": 3746.1
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -1062,11 +1091,11 @@
     "origin_request_id": null
    }
   },
-  "Quais tipos de passivo existem?": {
-   "answer": "**Resumo:** O tipo de passivo listado é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).\n\n- A ontologia tem 1 tipos de passivo; 1 aparecem em ao menos um dossiê.\n- “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO): 5 itens em 5 dossiês: SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008.\n\n**Tipos de passivo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Financiamento ou empréstimo obtido | TI-DIVIDA-FINANCIAMENTO | passivo | aprovado | 5 | 5 | SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008 |",
+  "Quais tipos de passivo existem nos dossiês sintéticos?": {
+   "answer": "**Resumo:** O tipo de passivo presente nos dossiês sintéticos é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).\n\n- A ontologia tem 1 tipos de passivo; 1 aparecem em ao menos um dossiê.\n- “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO): 5 itens em 5 dossiês: SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Tipos de passivo e contribuintes que os usam**\n\n| Tipo | Código | Natureza | Status | Itens | Dossiês | Quais |\n|---|---|---|---|---|---|---|\n| Financiamento ou empréstimo obtido | TI-DIVIDA-FINANCIAMENTO | passivo | aprovado | 5 | 5 | SINT-CT-002, SINT-CT-003, SINT-CT-005, SINT-CT-006 e SINT-CT-008 |",
    "claims": [
     {
-     "texto": "O tipo de passivo listado é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).",
+     "texto": "O tipo de passivo presente nos dossiês sintéticos é “Financiamento ou empréstimo obtido” (TI-DIVIDA-FINANCIAMENTO).",
      "citacoes": [
       "Consulta:1",
       "TipoItem:TI-DIVIDA-FINANCIAMENTO",
@@ -1106,6 +1135,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -1118,7 +1157,7 @@
      "props": {
       "ferramenta": "tipos_de_ativo_e_contribuintes",
       "linhas": 1,
-      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`"
+      "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -1311,15 +1350,16 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "tipos_de_ativo_e_contribuintes",
-     "cypher": "\nMATCH (ti:TipoItem:Normativo)\nWHERE coalesce(ti.status, 'proposto') <> 'rejeitado'\n  AND ($natureza IS NULL OR ti.natureza = $natureza)\nRETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,\n  coalesce(ti.status, 'proposto') AS status,\n  COLLECT {\n    MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)\n          -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})\n    WHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise'] AND (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT [d.id, i.id]\n  } AS usos\nORDER BY tipo_codigo\n",
+     "cypher": "\nMATCH (ti:TipoItem:Normativo)\nWHERE coalesce(ti.status, 'proposto') <> 'rejeitado'\n  AND ($natureza IS NULL OR ti.natureza = $natureza)\nRETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,\n  coalesce(ti.status, 'proposto') AS status,\n  COLLECT {\n    MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)\n          -[:POSSUI]->(i:ItemPatrimonial {tipo_codigo: ti.codigo})\n    WHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise'] AND (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT [d.id, i.id, (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-')]\n  } AS usos\nORDER BY tipo_codigo\n",
      "params": {
-      "natureza": "passivo"
+      "natureza": "passivo",
+      "amostra": "sinteticos"
      },
      "filtros": {},
-     "derivacao": "itens e dossiês distintos contados em código a partir de `usos`",
+     "derivacao": "itens e dossiês distintos contados em código a partir de `usos`; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 1,
      "truncado": false,
-     "latency_ms": 7.4
+     "latency_ms": 7.8
     }
    ],
    "verification": [
@@ -1374,6 +1414,9 @@
     "c1.s": 1.0,
     "c1.f": 1.0,
     "c1.p": 1.0,
+    "c2.s": 1.0,
+    "c2.f": 1.0,
+    "c2.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0
@@ -1386,17 +1429,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 1489,
+      "input_tokens": 1501,
       "cached_input_tokens": 0,
-      "output_tokens": 90,
-      "cost_usd": 0.00019390000000000002
+      "output_tokens": 96,
+      "cost_usd": 0.00019810000000000002
      }
     ],
     "calls": 2,
-    "input_tokens": 1489,
+    "input_tokens": 1501,
     "cached_input_tokens": 0,
-    "output_tokens": 90,
-    "cost_usd": 0.00019390000000000002
+    "output_tokens": 96,
+    "cost_usd": 0.00019810000000000002
    },
    "usage_calls": [
     {
@@ -1404,11 +1447,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1105,
+     "input_tokens": 1111,
      "cached_input_tokens": 0,
-     "output_tokens": 61,
-     "cost_usd": 0.000141,
-     "latency_ms": 1182.0,
+     "output_tokens": 67,
+     "cost_usd": 0.00014460000000000002,
+     "latency_ms": 1041.8,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -1418,32 +1461,33 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 384,
+     "input_tokens": 390,
      "cached_input_tokens": 0,
      "output_tokens": 29,
-     "cost_usd": 5.2900000000000005e-05,
-     "latency_ms": 904.7,
+     "cost_usd": 5.35e-05,
+     "latency_ms": 640.5,
      "cached": false,
      "attempts": 1,
      "error": null
     }
    ],
    "latency_ms": {
-    "roteamento": 0.0,
-    "cache": 0.8,
-    "ferramenta": 7.9,
-    "resolucao": 8.2,
-    "verificacao": 1.1,
-    "explicacao": 2090.5,
-    "camada_1_explicacao": 0.69,
-    "total": 2109.6
+    "roteamento": 0.1,
+    "ferramenta": 8.3,
+    "resolucao": 9.2,
+    "verificacao": 1.8,
+    "fatos": 19.8,
+    "cache": 1.3,
+    "explicacao": 1685.5,
+    "camada_1_explicacao": 1.01,
+    "total": 1707.4
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -1451,11 +1495,11 @@
     "origin_request_id": null
    }
   },
-  "Quais os 3 mais complexos?": {
-   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti (sintética)) ocupa o 1º lugar, com score ponderado de 5,0000. SINT-CT-004 (Débora Duarte (sintética)) ocupa o 2º lugar, com score ponderado de 4,1346. SINT-CT-002 (Bruna Barros (sintética)) ocupa o 3º lugar, com score ponderado de 3,4702.\n\n- Critério: score ponderado, a soma de peso vezes o termo normalizado de cada critério entre os dossiês, com os critérios da versão 2026-12-21.2: Ativos e passivos (peso 1, valor dividido pelo maior valor); Diversidade de tipos (peso 1, valor dividido pelo maior valor); Naturezas de fatos fiscais (peso 1, valor dividido pelo maior valor); Jurisdições (peso 0.5, valor dividido pelo maior valor); Itens no exterior (peso 0.5, valor dividido pelo maior valor); Volume patrimonial (peso 1, log10(1 + valor) dividido por log10(1 + maior valor)); Operações entre familiares (peso 1, valor dividido pelo maior valor).\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com score ponderado de 5,0000.\n- 2º: SINT-CT-004 (Débora Duarte (sintética)), com score ponderado de 4,1346.\n- 3º: SINT-CT-002 (Bruna Barros (sintética)), com score ponderado de 3,4702.\n\n**Dossiês mais complexos por score ponderado (top 3)**\n\n| Posição | Dossiê | Titular | Score ponderado | Ativos e passivos | Diversidade de tipos | Naturezas de fatos fiscais | Jurisdições | Itens no exterior | Volume patrimonial | Operações entre familiares |\n|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 5,0000 | 8 | 6 | 4 | 3 | 3 | R$ 11.215.400,00 | 0 |\n| 2 | SINT-CT-004 | Débora Duarte (sintética) | 4,1346 | 4 | 4 | 3 | 1 | 1 | R$ 1.721.980,00 | 2 |\n| 3 | SINT-CT-002 | Bruna Barros (sintética) | 3,4702 | 4 | 4 | 3 | 2 | 2 | R$ 1.787.300,00 | 0 |",
+  "Quais os 3 mais complexos entre os sintéticos?": {
+   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti (sintética)) aparece em 1º lugar, com score ponderado de 5,0000. SINT-CT-004 (Débora Duarte (sintética)) aparece em 2º lugar, com score ponderado de 4,1346. SINT-CT-002 (Bruna Barros (sintética)) aparece em 3º lugar, com score ponderado de 3,4702.\n\n- Critério: score ponderado, a soma de peso vezes o termo normalizado de cada critério entre os dossiês, com os critérios da versão 2026-12-21.2: Ativos e passivos (peso 1, valor dividido pelo maior valor); Diversidade de tipos (peso 1, valor dividido pelo maior valor); Naturezas de fatos fiscais (peso 1, valor dividido pelo maior valor); Jurisdições (peso 0.5, valor dividido pelo maior valor); Itens no exterior (peso 0.5, valor dividido pelo maior valor); Volume patrimonial (peso 1, log10(1 + valor) dividido por log10(1 + maior valor)); Operações entre familiares (peso 1, valor dividido pelo maior valor).\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com score ponderado de 5,0000.\n- 2º: SINT-CT-004 (Débora Duarte (sintética)), com score ponderado de 4,1346.\n- 3º: SINT-CT-002 (Bruna Barros (sintética)), com score ponderado de 3,4702.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por score ponderado (top 3)**\n\n| Posição | Dossiê | Titular | Score ponderado | Ativos e passivos | Diversidade de tipos | Naturezas de fatos fiscais | Jurisdições | Itens no exterior | Volume patrimonial | Operações entre familiares |\n|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 5,0000 | 8 | 6 | 4 | 3 | 3 | R$ 11.215.400,00 | 0 |\n| 2 | SINT-CT-004 | Débora Duarte (sintética) | 4,1346 | 4 | 4 | 3 | 1 | 1 | R$ 1.721.980,00 | 2 |\n| 3 | SINT-CT-002 | Bruna Barros (sintética) | 3,4702 | 4 | 4 | 3 | 2 | 2 | R$ 1.787.300,00 | 0 |",
    "claims": [
     {
-     "texto": "SINT-CT-006 (Zilda Zanetti (sintética)) ocupa o 1º lugar, com score ponderado de 5,0000.",
+     "texto": "SINT-CT-006 (Zilda Zanetti (sintética)) aparece em 1º lugar, com score ponderado de 5,0000.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-006",
@@ -1476,7 +1520,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-004 (Débora Duarte (sintética)) ocupa o 2º lugar, com score ponderado de 4,1346.",
+     "texto": "SINT-CT-004 (Débora Duarte (sintética)) aparece em 2º lugar, com score ponderado de 4,1346.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-004",
@@ -1497,7 +1541,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-002 (Bruna Barros (sintética)) ocupa o 3º lugar, com score ponderado de 3,4702.",
+     "texto": "SINT-CT-002 (Bruna Barros (sintética)) aparece em 3º lugar, com score ponderado de 3,4702.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-002",
@@ -1589,6 +1633,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -1601,7 +1655,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por score (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por score (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -2165,16 +2219,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "score",
-      "n": 3
+      "n": 3,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por score (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por score (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 9.9
+     "latency_ms": 35.1
     }
    ],
    "verification": [
@@ -2209,43 +2264,71 @@
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 1 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 2 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato; posição ou comparação em palavras: a posição só sai pelo marcador do fato",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 3 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato; posição ou comparação em palavras: a posição só sai pelo marcador do fato",
+     "refs": []
+    },
+    {
+     "camada": 2,
+     "regra": "explicacao",
      "ok": true,
-     "detalhe": "frase 1 da explicação",
+     "detalhe": "retentativa da explicação com o feedback do verificador",
      "refs": []
     },
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
      "ok": true,
-     "detalhe": "frase 2 da explicação",
+     "detalhe": "tentativa 2, frase 1 da explicação",
      "refs": []
     },
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
      "ok": true,
-     "detalhe": "frase 3 da explicação",
+     "detalhe": "tentativa 2, frase 2 da explicação",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": true,
+     "detalhe": "tentativa 2, frase 3 da explicação",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 1: sustentada",
+     "detalhe": "tentativa 2, frase 1: sustentada",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 2: sustentada",
+     "detalhe": "tentativa 2, frase 2: sustentada",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 3: sustentada",
+     "detalhe": "tentativa 2, frase 3: sustentada",
      "refs": []
     }
    ],
@@ -2263,13 +2346,16 @@
     "c3.s": 1.0,
     "c3.f": 1.0,
     "c3.p": 1.0,
+    "c4.s": 1.0,
+    "c4.f": 1.0,
+    "c4.p": 1.0,
     "min": 0.9,
-    "e0.s": 0.9,
-    "e0.p": 1.0,
-    "e1.s": 0.9,
-    "e1.p": 1.0,
-    "e2.s": 0.9,
-    "e2.p": 1.0
+    "t2.e0.s": 0.9,
+    "t2.e0.p": 1.0,
+    "t2.e1.s": 0.9,
+    "t2.e1.p": 1.0,
+    "t2.e2.s": 0.9,
+    "t2.e2.p": 1.0
    },
    "route": [
     "ferramenta"
@@ -2278,18 +2364,18 @@
     "by_model": [
      {
       "model": "gpt-6-luna",
-      "calls": 2,
-      "input_tokens": 1953,
+      "calls": 3,
+      "input_tokens": 3676,
       "cached_input_tokens": 0,
-      "output_tokens": 217,
-      "cost_usd": 0.0003038
+      "output_tokens": 397,
+      "cost_usd": 0.0005661
      }
     ],
-    "calls": 2,
-    "input_tokens": 1953,
+    "calls": 3,
+    "input_tokens": 3676,
     "cached_input_tokens": 0,
-    "output_tokens": 217,
-    "cost_usd": 0.0003038
+    "output_tokens": 397,
+    "cost_usd": 0.0005661
    },
    "usage_calls": [
     {
@@ -2297,11 +2383,25 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1452,
+     "input_tokens": 1456,
+     "cached_input_tokens": 0,
+     "output_tokens": 180,
+     "cost_usd": 0.0002356,
+     "latency_ms": 1438.1,
+     "cached": false,
+     "attempts": 1,
+     "error": null
+    },
+    {
+     "kind": "structured",
+     "model": "gpt-6-luna",
+     "prompt_id": "agente.explicacao",
+     "prompt_version": "v5",
+     "input_tokens": 1719,
      "cached_input_tokens": 0,
      "output_tokens": 162,
-     "cost_usd": 0.00022620000000000002,
-     "latency_ms": 1547.2,
+     "cost_usd": 0.0002529,
+     "latency_ms": 1254.4,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -2315,7 +2415,7 @@
      "cached_input_tokens": 0,
      "output_tokens": 55,
      "cost_usd": 7.759999999999999e-05,
-     "latency_ms": 957.1,
+     "latency_ms": 633.8,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -2323,20 +2423,21 @@
    ],
    "latency_ms": {
     "roteamento": 0.9,
-    "cache": 1.0,
-    "ferramenta": 16.4,
-    "resolucao": 14.2,
-    "verificacao": 5.1,
-    "explicacao": 2517.3,
-    "camada_1_explicacao": 5.46,
-    "total": 2557.7
+    "ferramenta": 40.9,
+    "resolucao": 11.1,
+    "verificacao": 4.1,
+    "fatos": 57.3,
+    "cache": 1.9,
+    "explicacao": 3344.1,
+    "camada_1_explicacao": 12.14,
+    "total": 3408.8
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -2344,11 +2445,11 @@
     "origin_request_id": null
    }
   },
-  "Quais os 3 mais complexos por volume patrimonial?": {
-   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti) ocupa o 1º lugar, com volume patrimonial de R$ 11.215.400,00. SINT-CT-002 (Bruna Barros) ocupa o 2º lugar, com volume patrimonial de R$ 1.787.300,00. SINT-CT-004 (Débora Duarte) ocupa o 3º lugar, com volume patrimonial de R$ 1.721.980,00.\n\n- Critério “Volume patrimonial”: Soma dos saldos dos ativos em 31/12 do ano-calendário, pelo custo declarado, em reais (no score, em escala logarítmica).\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com volume patrimonial de R$ 11.215.400,00.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com volume patrimonial de R$ 1.787.300,00.\n- 3º: SINT-CT-004 (Débora Duarte (sintética)), com volume patrimonial de R$ 1.721.980,00.\n\n**Dossiês mais complexos por Volume patrimonial (top 3)**\n\n| Posição | Dossiê | Titular | Volume patrimonial |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | R$ 11.215.400,00 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | R$ 1.787.300,00 |\n| 3 | SINT-CT-004 | Débora Duarte (sintética) | R$ 1.721.980,00 |",
+  "Quais os 3 mais complexos por volume patrimonial entre os sintéticos?": {
+   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti, sintética) tem volume patrimonial de R$ 11.215.400,00. SINT-CT-002 (Bruna Barros, sintética) tem volume patrimonial de R$ 1.787.300,00. SINT-CT-004 (Débora Duarte, sintética) tem volume patrimonial de R$ 1.721.980,00.\n\n- Critério “Volume patrimonial”: Soma dos saldos dos ativos em 31/12 do ano-calendário, pelo custo declarado, em reais (no score, em escala logarítmica).\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com volume patrimonial de R$ 11.215.400,00.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com volume patrimonial de R$ 1.787.300,00.\n- 3º: SINT-CT-004 (Débora Duarte (sintética)), com volume patrimonial de R$ 1.721.980,00.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por Volume patrimonial (top 3)**\n\n| Posição | Dossiê | Titular | Volume patrimonial |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | R$ 11.215.400,00 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | R$ 1.787.300,00 |\n| 3 | SINT-CT-004 | Débora Duarte (sintética) | R$ 1.721.980,00 |",
    "claims": [
     {
-     "texto": "SINT-CT-006 (Zilda Zanetti) ocupa o 1º lugar, com volume patrimonial de R$ 11.215.400,00.",
+     "texto": "SINT-CT-006 (Zilda Zanetti, sintética) tem volume patrimonial de R$ 11.215.400,00.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-006",
@@ -2366,7 +2467,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-002 (Bruna Barros) ocupa o 2º lugar, com volume patrimonial de R$ 1.787.300,00.",
+     "texto": "SINT-CT-002 (Bruna Barros, sintética) tem volume patrimonial de R$ 1.787.300,00.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-002",
@@ -2380,7 +2481,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-004 (Débora Duarte) ocupa o 3º lugar, com volume patrimonial de R$ 1.721.980,00.",
+     "texto": "SINT-CT-004 (Débora Duarte, sintética) tem volume patrimonial de R$ 1.721.980,00.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-004",
@@ -2450,6 +2551,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -2462,7 +2573,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por volume_patrimonial (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por volume_patrimonial (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -2776,16 +2887,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "volume_patrimonial",
-      "n": 3
+      "n": 3,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por volume_patrimonial (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por volume_patrimonial (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 40.1
+     "latency_ms": 46.8
     }
    ],
    "verification": [
@@ -2820,43 +2932,71 @@
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 1 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 2 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": false,
+     "detalhe": "frase 3 da explicação: o trecho do número tem de dizer de quem ele é e só falar dele, com as palavras do fato",
+     "refs": []
+    },
+    {
+     "camada": 2,
+     "regra": "explicacao",
      "ok": true,
-     "detalhe": "frase 1 da explicação",
+     "detalhe": "retentativa da explicação com o feedback do verificador",
      "refs": []
     },
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
      "ok": true,
-     "detalhe": "frase 2 da explicação",
+     "detalhe": "tentativa 2, frase 1 da explicação",
      "refs": []
     },
     {
      "camada": 1,
      "regra": "prosa_valores_e_citacoes",
      "ok": true,
-     "detalhe": "frase 3 da explicação",
+     "detalhe": "tentativa 2, frase 2 da explicação",
+     "refs": []
+    },
+    {
+     "camada": 1,
+     "regra": "prosa_valores_e_citacoes",
+     "ok": true,
+     "detalhe": "tentativa 2, frase 3 da explicação",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 1: sustentada",
+     "detalhe": "tentativa 2, frase 1: sustentada",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 2: sustentada",
+     "detalhe": "tentativa 2, frase 2: sustentada",
      "refs": []
     },
     {
      "camada": 2,
      "regra": "juiz",
      "ok": true,
-     "detalhe": "frase 3: sustentada",
+     "detalhe": "tentativa 2, frase 3: sustentada",
      "refs": []
     }
    ],
@@ -2874,13 +3014,16 @@
     "c3.s": 1.0,
     "c3.f": 1.0,
     "c3.p": 1.0,
+    "c4.s": 1.0,
+    "c4.f": 1.0,
+    "c4.p": 1.0,
     "min": 0.9,
-    "e0.s": 0.9,
-    "e0.p": 1.0,
-    "e1.s": 0.9,
-    "e1.p": 1.0,
-    "e2.s": 0.9,
-    "e2.p": 1.0
+    "t2.e0.s": 0.9,
+    "t2.e0.p": 1.0,
+    "t2.e1.s": 0.9,
+    "t2.e1.p": 1.0,
+    "t2.e2.s": 0.9,
+    "t2.e2.p": 1.0
    },
    "route": [
     "ferramenta"
@@ -2889,18 +3032,18 @@
     "by_model": [
      {
       "model": "gpt-6-luna",
-      "calls": 2,
-      "input_tokens": 1738,
+      "calls": 3,
+      "input_tokens": 3165,
       "cached_input_tokens": 0,
-      "output_tokens": 205,
-      "cost_usd": 0.00027630000000000005
+      "output_tokens": 343,
+      "cost_usd": 0.000488
      }
     ],
-    "calls": 2,
-    "input_tokens": 1738,
+    "calls": 3,
+    "input_tokens": 3165,
     "cached_input_tokens": 0,
-    "output_tokens": 205,
-    "cost_usd": 0.00027630000000000005
+    "output_tokens": 343,
+    "cost_usd": 0.000488
    },
    "usage_calls": [
     {
@@ -2908,11 +3051,25 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1219,
+     "input_tokens": 1223,
      "cached_input_tokens": 0,
-     "output_tokens": 150,
-     "cost_usd": 0.00019690000000000002,
-     "latency_ms": 1448.8,
+     "output_tokens": 159,
+     "cost_usd": 0.0002018,
+     "latency_ms": 1200.0,
+     "cached": false,
+     "attempts": 1,
+     "error": null
+    },
+    {
+     "kind": "structured",
+     "model": "gpt-6-luna",
+     "prompt_id": "agente.explicacao",
+     "prompt_version": "v5",
+     "input_tokens": 1435,
+     "cached_input_tokens": 0,
+     "output_tokens": 129,
+     "cost_usd": 0.000208,
+     "latency_ms": 1087.8,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -2922,11 +3079,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 519,
+     "input_tokens": 507,
      "cached_input_tokens": 0,
      "output_tokens": 55,
-     "cost_usd": 7.94e-05,
-     "latency_ms": 765.6,
+     "cost_usd": 7.82e-05,
+     "latency_ms": 785.6,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -2934,20 +3091,21 @@
    ],
    "latency_ms": {
     "roteamento": 0.1,
-    "cache": 0.7,
-    "ferramenta": 41.6,
-    "resolucao": 14.1,
-    "verificacao": 2.7,
-    "explicacao": 2224.6,
-    "camada_1_explicacao": 5.38,
-    "total": 2284.8
+    "ferramenta": 49.9,
+    "resolucao": 10.9,
+    "verificacao": 3.5,
+    "fatos": 65.3,
+    "cache": 1.3,
+    "explicacao": 3087.0,
+    "camada_1_explicacao": 9.78,
+    "total": 3155.1
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -2955,11 +3113,11 @@
     "origin_request_id": null
    }
   },
-  "Os 2 mais complexos por jurisdições": {
-   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti) ocupa 1º lugar, com 3 jurisdições. SINT-CT-002 (Bruna Barros) ocupa 2º lugar, com 2 jurisdições.\n\n- Critério “Jurisdições”: Número de países estrangeiros (fora do Brasil) onde estão os itens do dossiê.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 3 jurisdições.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 2 jurisdições.\n\n**Dossiês mais complexos por Jurisdições (top 2)**\n\n| Posição | Dossiê | Titular | Jurisdições |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 3 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 2 |",
+  "Os 2 mais complexos por jurisdições entre os sintéticos": {
+   "answer": "**Resumo:** Pelo critério de jurisdições, SINT-CT-006, de Zilda Zanetti, ocupa 1º lugar, com 3 jurisdições. Pelo critério de jurisdições, SINT-CT-002, de Bruna Barros, ocupa 2º lugar, com 2 jurisdições.\n\n- Critério “Jurisdições”: Número de países estrangeiros (fora do Brasil) onde estão os itens do dossiê.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 3 jurisdições.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 2 jurisdições.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por Jurisdições (top 2)**\n\n| Posição | Dossiê | Titular | Jurisdições |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 3 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 2 |",
    "claims": [
     {
-     "texto": "SINT-CT-006 (Zilda Zanetti) ocupa 1º lugar, com 3 jurisdições.",
+     "texto": "Pelo critério de jurisdições, SINT-CT-006, de Zilda Zanetti, ocupa 1º lugar, com 3 jurisdições.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-006",
@@ -2973,7 +3131,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-002 (Bruna Barros) ocupa 2º lugar, com 2 jurisdições.",
+     "texto": "Pelo critério de jurisdições, SINT-CT-002, de Bruna Barros, ocupa 2º lugar, com 2 jurisdições.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-002",
@@ -3021,6 +3179,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -3033,7 +3201,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por jurisdicoes (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por jurisdicoes (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -3176,16 +3344,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "jurisdicoes",
-      "n": 2
+      "n": 2,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por jurisdicoes (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por jurisdicoes (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 12.0
+     "latency_ms": 53.7
     }
    ],
    "verification": [
@@ -3257,6 +3426,9 @@
     "c2.s": 1.0,
     "c2.f": 1.0,
     "c2.p": 1.0,
+    "c3.s": 1.0,
+    "c3.f": 1.0,
+    "c3.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0,
@@ -3271,17 +3443,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 1504,
+      "input_tokens": 1582,
       "cached_input_tokens": 0,
-      "output_tokens": 146,
-      "cost_usd": 0.00022339999999999998
+      "output_tokens": 170,
+      "cost_usd": 0.0002432
      }
     ],
     "calls": 2,
-    "input_tokens": 1504,
+    "input_tokens": 1582,
     "cached_input_tokens": 0,
-    "output_tokens": 146,
-    "cost_usd": 0.00022339999999999998
+    "output_tokens": 170,
+    "cost_usd": 0.0002432
    },
    "usage_calls": [
     {
@@ -3289,11 +3461,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1102,
+     "input_tokens": 1106,
      "cached_input_tokens": 0,
-     "output_tokens": 104,
-     "cost_usd": 0.00016219999999999999,
-     "latency_ms": 1304.4,
+     "output_tokens": 128,
+     "cost_usd": 0.00017460000000000002,
+     "latency_ms": 1161.9,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3303,11 +3475,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 402,
+     "input_tokens": 476,
      "cached_input_tokens": 0,
      "output_tokens": 42,
-     "cost_usd": 6.12e-05,
-     "latency_ms": 543.0,
+     "cost_usd": 6.86e-05,
+     "latency_ms": 1012.6,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3315,20 +3487,21 @@
    ],
    "latency_ms": {
     "roteamento": 0.1,
-    "cache": 1.2,
-    "ferramenta": 13.4,
-    "resolucao": 7.5,
-    "verificacao": 1.4,
-    "explicacao": 1851.9,
-    "camada_1_explicacao": 1.74,
-    "total": 1876.1
+    "ferramenta": 56.9,
+    "resolucao": 9.7,
+    "verificacao": 2.2,
+    "fatos": 69.1,
+    "cache": 1.1,
+    "explicacao": 2181.2,
+    "camada_1_explicacao": 3.94,
+    "total": 2252.2
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -3336,11 +3509,11 @@
     "origin_request_id": null
    }
   },
-  "Os 2 mais complexos por itens no exterior": {
-   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti) está em 1º lugar, com 3 itens no exterior. SINT-CT-002 (Bruna Barros) está em 2º lugar, com 2 itens no exterior.\n\n- Critério “Itens no exterior”: Número de itens mantidos fora do Brasil.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 3 itens no exterior.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 2 itens no exterior.\n\n**Dossiês mais complexos por Itens no exterior (top 2)**\n\n| Posição | Dossiê | Titular | Itens no exterior |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 3 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 2 |",
+  "Os 2 mais complexos por itens no exterior entre os sintéticos": {
+   "answer": "**Resumo:** Zilda Zanetti (sintética), no dossiê SINT-CT-006, aparece em 1º lugar, com 3 itens no exterior. Bruna Barros (sintética), no dossiê SINT-CT-002, aparece em 2º lugar, com 2 itens no exterior.\n\n- Critério “Itens no exterior”: Número de itens mantidos fora do Brasil.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 3 itens no exterior.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 2 itens no exterior.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por Itens no exterior (top 2)**\n\n| Posição | Dossiê | Titular | Itens no exterior |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 3 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 2 |",
    "claims": [
     {
-     "texto": "SINT-CT-006 (Zilda Zanetti) está em 1º lugar, com 3 itens no exterior.",
+     "texto": "Zilda Zanetti (sintética), no dossiê SINT-CT-006, aparece em 1º lugar, com 3 itens no exterior.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-006",
@@ -3354,7 +3527,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-002 (Bruna Barros) está em 2º lugar, com 2 itens no exterior.",
+     "texto": "Bruna Barros (sintética), no dossiê SINT-CT-002, aparece em 2º lugar, com 2 itens no exterior.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-002",
@@ -3402,6 +3575,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -3414,7 +3597,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_itens_exterior (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_itens_exterior (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -3557,16 +3740,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "n_itens_exterior",
-      "n": 2
+      "n": 2,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_itens_exterior (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_itens_exterior (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 9.9
+     "latency_ms": 44.2
     }
    ],
    "verification": [
@@ -3638,6 +3822,9 @@
     "c2.s": 1.0,
     "c2.f": 1.0,
     "c2.p": 1.0,
+    "c3.s": 1.0,
+    "c3.f": 1.0,
+    "c3.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0,
@@ -3652,17 +3839,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 1495,
+      "input_tokens": 1515,
       "cached_input_tokens": 0,
-      "output_tokens": 148,
-      "cost_usd": 0.0002235
+      "output_tokens": 164,
+      "cost_usd": 0.00023349999999999998
      }
     ],
     "calls": 2,
-    "input_tokens": 1495,
+    "input_tokens": 1515,
     "cached_input_tokens": 0,
-    "output_tokens": 148,
-    "cost_usd": 0.0002235
+    "output_tokens": 164,
+    "cost_usd": 0.00023349999999999998
    },
    "usage_calls": [
     {
@@ -3670,11 +3857,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1091,
+     "input_tokens": 1095,
      "cached_input_tokens": 0,
-     "output_tokens": 106,
-     "cost_usd": 0.0001621,
-     "latency_ms": 1076.8,
+     "output_tokens": 122,
+     "cost_usd": 0.0001705,
+     "latency_ms": 1139.7,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3684,11 +3871,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 404,
+     "input_tokens": 420,
      "cached_input_tokens": 0,
      "output_tokens": 42,
-     "cost_usd": 6.14e-05,
-     "latency_ms": 720.3,
+     "cost_usd": 6.3e-05,
+     "latency_ms": 776.5,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3696,20 +3883,21 @@
    ],
    "latency_ms": {
     "roteamento": 0.1,
-    "cache": 0.7,
-    "ferramenta": 11.0,
-    "resolucao": 7.5,
-    "verificacao": 0.9,
-    "explicacao": 1805.6,
-    "camada_1_explicacao": 5.31,
-    "total": 1827.0
+    "ferramenta": 46.5,
+    "resolucao": 8.8,
+    "verificacao": 2.0,
+    "fatos": 57.7,
+    "cache": 1.7,
+    "explicacao": 1921.9,
+    "camada_1_explicacao": 3.35,
+    "total": 1981.9
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -3717,11 +3905,11 @@
     "origin_request_id": null
    }
   },
-  "O mais complexo por operações entre familiares": {
-   "answer": "**Resumo:** SINT-CT-004 (Débora Duarte (sintética)) ocupa 1º lugar, com 2 operações entre familiares.\n\n- Critério “Operações entre familiares”: Eventos (fatos fiscais e movimentos) com contraparte que é parente ou está no mesmo dossiê; o mesmo evento registrado duas vezes conta uma.\n- 1º: SINT-CT-004 (Débora Duarte (sintética)), com 2 operações entre familiares.\n\n**Dossiês mais complexos por Operações entre familiares (top 1)**\n\n| Posição | Dossiê | Titular | Operações entre familiares |\n|---|---|---|---|\n| 1 | SINT-CT-004 | Débora Duarte (sintética) | 2 |",
+  "O mais complexo por operações entre familiares entre os sintéticos": {
+   "answer": "**Resumo:** SINT-CT-004 (Débora Duarte) aparece em 1º lugar, com 2 operações entre familiares.\n\n- Critério “Operações entre familiares”: Eventos (fatos fiscais e movimentos) com contraparte que é parente ou está no mesmo dossiê; o mesmo evento registrado duas vezes conta uma.\n- 1º: SINT-CT-004 (Débora Duarte (sintética)), com 2 operações entre familiares.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por Operações entre familiares (top 1)**\n\n| Posição | Dossiê | Titular | Operações entre familiares |\n|---|---|---|---|\n| 1 | SINT-CT-004 | Débora Duarte (sintética) | 2 |",
    "claims": [
     {
-     "texto": "SINT-CT-004 (Débora Duarte (sintética)) ocupa 1º lugar, com 2 operações entre familiares.",
+     "texto": "SINT-CT-004 (Débora Duarte) aparece em 1º lugar, com 2 operações entre familiares.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-004",
@@ -3757,6 +3945,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -3769,7 +3967,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por operacoes_familiares (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por operacoes_familiares (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -3859,16 +4057,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "operacoes_familiares",
-      "n": 1
+      "n": 1,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por operacoes_familiares (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por operacoes_familiares (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 11.3
+     "latency_ms": 42.4
     }
    ],
    "verification": [
@@ -3923,6 +4122,9 @@
     "c1.s": 1.0,
     "c1.f": 1.0,
     "c1.p": 1.0,
+    "c2.s": 1.0,
+    "c2.f": 1.0,
+    "c2.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0
@@ -3935,17 +4137,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 1398,
+      "input_tokens": 1399,
       "cached_input_tokens": 0,
-      "output_tokens": 97,
-      "cost_usd": 0.0001883
+      "output_tokens": 94,
+      "cost_usd": 0.00018690000000000004
      }
     ],
     "calls": 2,
-    "input_tokens": 1398,
+    "input_tokens": 1399,
     "cached_input_tokens": 0,
-    "output_tokens": 97,
-    "cost_usd": 0.0001883
+    "output_tokens": 94,
+    "cost_usd": 0.00018690000000000004
    },
    "usage_calls": [
     {
@@ -3953,11 +4155,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1052,
+     "input_tokens": 1056,
      "cached_input_tokens": 0,
-     "output_tokens": 68,
-     "cost_usd": 0.0001392,
-     "latency_ms": 908.0,
+     "output_tokens": 65,
+     "cost_usd": 0.00013810000000000002,
+     "latency_ms": 875.7,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3967,11 +4169,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 346,
+     "input_tokens": 343,
      "cached_input_tokens": 0,
      "output_tokens": 29,
-     "cost_usd": 4.91e-05,
-     "latency_ms": 1241.2,
+     "cost_usd": 4.880000000000001e-05,
+     "latency_ms": 747.5,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -3979,20 +4181,21 @@
    ],
    "latency_ms": {
     "roteamento": 0.1,
-    "cache": 0.9,
-    "ferramenta": 15.7,
-    "resolucao": 8.9,
-    "verificacao": 1.4,
-    "explicacao": 2153.0,
-    "camada_1_explicacao": 0.73,
-    "total": 2180.6
+    "ferramenta": 44.5,
+    "resolucao": 7.7,
+    "verificacao": 1.0,
+    "fatos": 53.6,
+    "cache": 1.1,
+    "explicacao": 1627.2,
+    "camada_1_explicacao": 1.46,
+    "total": 1684.7
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
@@ -4000,11 +4203,11 @@
     "origin_request_id": null
    }
   },
-  "Os 2 mais complexos em ativos e passivos": {
-   "answer": "**Resumo:** SINT-CT-006 (Zilda Zanetti) ocupa 1º lugar, com 8 ativos e passivos. SINT-CT-002 (Bruna Barros) ocupa 2º lugar, com 4 ativos e passivos.\n\n- Critério “Ativos e passivos”: Número total de itens de ativo e de passivo do dossiê, contando titular e dependentes.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 8 ativos e passivos.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 4 ativos e passivos.\n\n**Dossiês mais complexos por Ativos e passivos (top 2)**\n\n| Posição | Dossiê | Titular | Ativos e passivos |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 8 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 4 |",
+  "Os 2 mais complexos em ativos e passivos entre os sintéticos": {
+   "answer": "**Resumo:** Zilda Zanetti (sintética), no dossiê SINT-CT-006, ocupa o 1º lugar, com 8 ativos e passivos. Bruna Barros (sintética), no dossiê SINT-CT-002, ocupa o 2º lugar, com 4 ativos e passivos.\n\n- Critério “Ativos e passivos”: Número total de itens de ativo e de passivo do dossiê, contando titular e dependentes.\n- 1º: SINT-CT-006 (Zilda Zanetti (sintética)), com 8 ativos e passivos.\n- 2º: SINT-CT-002 (Bruna Barros (sintética)), com 4 ativos e passivos.\n- Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.\n\n**Dossiês mais complexos por Ativos e passivos (top 2)**\n\n| Posição | Dossiê | Titular | Ativos e passivos |\n|---|---|---|---|\n| 1 | SINT-CT-006 | Zilda Zanetti (sintética) | 8 |\n| 2 | SINT-CT-002 | Bruna Barros (sintética) | 4 |",
    "claims": [
     {
-     "texto": "SINT-CT-006 (Zilda Zanetti) ocupa 1º lugar, com 8 ativos e passivos.",
+     "texto": "Zilda Zanetti (sintética), no dossiê SINT-CT-006, ocupa o 1º lugar, com 8 ativos e passivos.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-006",
@@ -4023,7 +4226,7 @@
      "sinalizacoes": []
     },
     {
-     "texto": "SINT-CT-002 (Bruna Barros) ocupa 2º lugar, com 4 ativos e passivos.",
+     "texto": "Bruna Barros (sintética), no dossiê SINT-CT-002, ocupa o 2º lugar, com 4 ativos e passivos.",
      "citacoes": [
       "Consulta:1",
       "Dossie:SINT-CT-002",
@@ -4080,6 +4283,16 @@
      "origem": "codigo",
      "confianca": 1.0,
      "sinalizacoes": []
+    },
+    {
+     "texto": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+     "citacoes": [
+      "Consulta:1"
+     ],
+     "natureza": "fato_grafo",
+     "origem": "codigo",
+     "confianca": 1.0,
+     "sinalizacoes": []
     }
    ],
    "citations": [
@@ -4092,7 +4305,7 @@
      "props": {
       "ferramenta": "ranking_complexidade",
       "linhas": 8,
-      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_ativos_passivos (desc) e dossiê"
+      "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_ativos_passivos (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`"
      }
     },
     {
@@ -4340,16 +4553,17 @@
      "ref": "Consulta:1",
      "rota": "ferramenta",
      "ferramenta": "ranking_complexidade",
-     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
+     "cypher": "\nMATCH (d:Dossie:Contribuinte)\nWHERE coalesce(d.status, 'em_analise') IN ['aberto', 'em_analise']\nRETURN d.id AS dossie,\n  d.ano_calendario AS ano_calendario,\n  (coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-') AS sintetico,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1\n  } AS rotulo,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n)\n    RETURN DISTINCT {id: i.id, tipo_codigo: i.tipo_codigo, natureza: i.natureza, pais: i.pais}\n  } AS itens,\n  COLLECT {\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->\n          (i:ItemPatrimonial {natureza: 'ativo'})-[:TEM_SALDO]->(s:Saldo)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND s.data = date({year: d.ano_calendario, month: 12, day: 31})\n      AND s.base = 'custo' AND s.fonte_dado = 'declaracao' AND s.moeda = 'BRL'\n    RETURN DISTINCT {id: s.id, valor: s.valor}\n  } AS saldos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal) WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n    RETURN DISTINCT {id: f.id, natureza: f.natureza}\n  } AS fatos,\n  COLLECT {\n    MATCH (d)-[:CONTEM]->(f:FatoFiscal)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE coalesce(f.fonte_dado, 'declaracao') = 'declaracao'\n      AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'FatoFiscal:' + f.id, contraparte: cp.id_pseudonimo,\n            data: toString(f.data_pagamento)} AS op\n    UNION\n    MATCH (d)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)-[:POSSUI]->(i:ItemPatrimonial)\n          -[:TEM_MOVIMENTO]->(m:Movimento)-[:CONTRAPARTE]->(cp:PessoaFisica)\n    WHERE (\n  EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)\n           WHERE date(s_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)-[:TEM_MOVIMENTO]->(m_esc:Movimento)\n              WHERE date(m_esc.data).year = d.ano_calendario }\n  OR EXISTS { MATCH (i)<-[:REFERE_SE_A]-(:Documento)-[:INTEGRA]->(d) }\n) AND (m.data IS NOT NULL AND date(m.data).year = d.ano_calendario) AND (EXISTS { (cp)-[:TITULAR_DE|DEPENDENTE_EM]->(d) }\n       OR EXISTS { (cp)-[:PARENTE_DE]-(:PessoaFisica)-[:TITULAR_DE|DEPENDENTE_EM]->(d) })\n    RETURN {ref: 'Movimento:' + m.id, contraparte: cp.id_pseudonimo,\n            data: toString(m.data)} AS op\n  } AS operacoes_familiares\nORDER BY dossie\n",
      "params": {},
      "filtros": {
       "criterio": "n_ativos_passivos",
-      "n": 2
+      "n": 2,
+      "amostra": "sinteticos"
      },
-     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_ativos_passivos (desc) e dossiê",
+     "derivacao": "métricas e score de irpf_ai.checks.complexidade, critérios versão 2026-12-21.2; ordenado por n_ativos_passivos (desc) e dossiê; dossiês da amostra (sinteticos) separados em código pela coluna `sintetico`",
      "linhas": 8,
      "truncado": false,
-     "latency_ms": 10.5
+     "latency_ms": 38.8
     }
    ],
    "verification": [
@@ -4421,6 +4635,9 @@
     "c2.s": 1.0,
     "c2.f": 1.0,
     "c2.p": 1.0,
+    "c3.s": 1.0,
+    "c3.f": 1.0,
+    "c3.p": 1.0,
     "min": 0.9,
     "e0.s": 0.9,
     "e0.p": 1.0,
@@ -4435,17 +4652,17 @@
      {
       "model": "gpt-6-luna",
       "calls": 2,
-      "input_tokens": 1514,
+      "input_tokens": 1536,
       "cached_input_tokens": 0,
-      "output_tokens": 148,
-      "cost_usd": 0.00022540000000000003
+      "output_tokens": 166,
+      "cost_usd": 0.0002366
      }
     ],
     "calls": 2,
-    "input_tokens": 1514,
+    "input_tokens": 1536,
     "cached_input_tokens": 0,
-    "output_tokens": 148,
-    "cost_usd": 0.00022540000000000003
+    "output_tokens": 166,
+    "cost_usd": 0.0002366
    },
    "usage_calls": [
     {
@@ -4453,11 +4670,11 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.explicacao",
      "prompt_version": "v5",
-     "input_tokens": 1108,
+     "input_tokens": 1112,
      "cached_input_tokens": 0,
-     "output_tokens": 106,
-     "cost_usd": 0.00016380000000000002,
-     "latency_ms": 1286.7,
+     "output_tokens": 124,
+     "cost_usd": 0.00017319999999999998,
+     "latency_ms": 1416.3,
      "cached": false,
      "attempts": 1,
      "error": null
@@ -4467,32 +4684,33 @@
      "model": "gpt-6-luna",
      "prompt_id": "agente.juiz",
      "prompt_version": "v1",
-     "input_tokens": 406,
+     "input_tokens": 424,
      "cached_input_tokens": 0,
      "output_tokens": 42,
-     "cost_usd": 6.16e-05,
-     "latency_ms": 569.5,
+     "cost_usd": 6.340000000000001e-05,
+     "latency_ms": 734.0,
      "cached": false,
      "attempts": 1,
      "error": null
     }
    ],
    "latency_ms": {
-    "roteamento": 0.0,
-    "cache": 1.2,
-    "ferramenta": 11.7,
-    "resolucao": 11.7,
-    "verificacao": 1.4,
-    "explicacao": 1868.4,
-    "camada_1_explicacao": 9.02,
-    "total": 1895.8
+    "roteamento": 0.1,
+    "ferramenta": 41.5,
+    "resolucao": 41.3,
+    "verificacao": 2.1,
+    "fatos": 85.2,
+    "cache": 1.3,
+    "explicacao": 2157.2,
+    "camada_1_explicacao": 4.29,
+    "total": 2245.1
    },
    "prompt_versions": {
     "agente.explicacao": "v5",
     "agente.juiz": "v1"
    },
-   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-829c1da52f6d;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-ed78e5fb0f3a;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-2154653e1464",
-   "agent_version": "respostas-0.9",
+   "versao_carga": "contribuinte-sintetico=sint-848d7afcc8e8;curadoria-fundamenta=fund-ba64484f7dc9;declaracao:SINT-CT-001=decl-f87a4f9c2a15;declaracao:SINT-CT-002=decl-669d3ac8865a;declaracao:SINT-CT-003=decl-2b13866f0439;declaracao:SINT-CT-004=decl-e6353f114e30;declaracao:SINT-CT-005=decl-d1b405196b50;declaracao:SINT-CT-006=decl-7a8c68851d1e;declaracao:SINT-CT-007=decl-8643f724a8c6;declaracao:SINT-CT-008=decl-703f0c2f3fab;declaracao_entregue=entregue-giojifjgkfhn;ecac-sintetico=ecac-6b32a3a4c262;embeddings=emb-1ce05b97a926;extrator:17216b87212177cb=extr-5c5d6b692c5e;extrator:36e8033df235c84b=extr-ab6fbff6757e;extrator:65a1259157dfcdcf=extr-65be42abb605;extrator:8308f9a2ceb1be94=extr-57f517eb7f8a;extrator:88582acc279335d1=extr-bd2a98b7c362;extrator:8ade8c9e69d68de9=extr-fb0c365bce66;extrator:9130b26dc2ffc5dd=extr-17e26e0a5b05;extrator:91abfcb3a812fe8a=extr-16b92012b3c4;extrator:a26c31f41f7d78fb=extr-a3c3b95f51a6;extrator:b3895f45df860e63=extr-c5fe4cc03340;extrator:b6faee14527fd5ce=extr-2cd081ecb183;extrator:b9f69176642d222b=extr-b7b9ccb7c0d2;extrator:c26d5b8b8c3d1d16=extr-57f4b28ad1e0;extrator:cf636b50257d3dc2=extr-8499537910a3;extrator:f3defb1aaa0061d3=extr-0cfb8abbed70;extrator:fab396ac4cf8c80d=extr-a10c84493353;legislacao=lex-5fc62ffe3f21;normativo-seed=seed-787fd2a2894f;normativo-unidades:cp:manual-interno=g1-0341f7b13e1c;normativo-unidades:rfb:manual-receita-federal=g1-97821eadf08f",
+   "agent_version": "respostas-0.20",
    "abstained": false,
    "abstention_reason": null,
    "cache": {
