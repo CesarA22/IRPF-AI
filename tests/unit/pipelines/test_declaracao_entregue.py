@@ -360,10 +360,13 @@ def test_relatorio_e_conferido_como_texto() -> None:
 
 
 def test_hash_de_64_hex_com_cpf_valido_dentro_nao_conta() -> None:
-    """Pseudônimo e hash são sorteios: ~0,04% deles têm 11 algarismos com DV válido."""
+    """Pseudônimo e hash são sorteios: ~0,04% deles têm 11 algarismos com DV válido. No campo de
+    hash, vira marcador; fora dele, é resíduo de hash, não de CPF (#357)."""
     falso = ("ab52998224725" + "c" * 64)[:64]
-    conteudo = json.dumps({"id": falso, "t": f"<cpf:{falso}>"}).encode()
-    assert conferir_plano(conteudo, [Dicionario("CT-101")]) == Counter()
+    dic = [Dicionario("CT-101")]
+    assert conferir_plano(json.dumps({"id": falso}).encode(), dic) == Counter()
+    token = json.dumps({"t": f"<cpf:{falso}>"}).encode()
+    assert conferir_plano(token, dic) == Counter(hash_fora_do_campo_de_hash=1)
 
 
 # ------------------------------------------------------------------------------ seed e #340
@@ -480,20 +483,48 @@ def test_pagamento_a_pf_sai_em_hmac_e_nunca_em_contraparte_cnpj() -> None:
     assert conferir_plano(conteudo, m.dicionarios, m.cnpjs) == Counter()
 
 
-# ------------------------------------------- #357: lista de permissão no texto livre do plano
+# ------------------------------------------------- #357: nenhum algarismo no texto livre do plano
+
+
+def _plano_com(campo: str, texto: str) -> bytes:
+    return json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: texto}}]}}]}).encode()
+
+
+def _rotulado(dossie: str, rotulo: str) -> Dicionario:
+    dic = Dicionario(dossie)
+    dic.nome(f"Pessoa Ficticia {dossie}", rotulo)
+    return dic
 
 
 @pytest.mark.parametrize("campo", ["identificador", "contraparte_nome"])
-def test_plano_com_algarismo_fora_da_lista_no_texto_e_recusado(campo: str) -> None:
-    def plano(texto: str) -> bytes:
-        return json.dumps(
-            {"comandos": [{"params": {"linhas": [{"props": {campo: texto}}]}}]}
-        ).encode()
-
+def test_plano_com_algarismo_no_texto_livre_e_recusado(campo: str) -> None:
     dic = [Dicionario("CT-101")]
-    assert conferir_plano(plano("CONTA PREMIER 123456789"), dic)["algarismo_fora_da_lista"] == 1
-    assert conferir_plano(plano("RUA FICTICIA, 12"), dic)["algarismo_fora_da_lista"] == 1
-    assert conferir_plano(plano("FONTE-3 E BENEFICIARIO-12"), dic) == Counter()
-    assert (
-        conferir_plano(plano("CONTA PREMIER <CONTA> EM 31/12/2025, R$ 1.000,00"), dic) == Counter()
-    )
+
+    def fora(texto: str, dicionarios: list[Dicionario] = dic) -> int:
+        return conferir_plano(_plano_com(campo, texto), dicionarios)["algarismo_no_texto_livre"]
+
+    assert fora("CONTA PREMIER 123456789") == 1
+    assert fora("RUA FICTICIA, 12") == 1
+    assert fora("CONTA PREMIER <CONTA> EM 31/12/2025, R$ 1.000,00") == 2  # valor e data também
+    assert fora("RUA DA FONTE-123") == 1
+    assert conferir_plano(_plano_com(campo, "CONTA PREMIER <CONTA> E <CPF>"), dic) == Counter()
+    # Rótulo só por pertinência ao que a execução gerou, somando os dicionários da carga.
+    assert fora("FONTE-3 E BENEFICIARIO-12") == 2
+    dois = [_rotulado("CT-101", "FONTE-3"), _rotulado("CT-102", "BENEFICIARIO-12")]
+    assert conferir_plano(_plano_com(campo, "FONTE-3 E BENEFICIARIO-12"), dois) == Counter()
+    assert fora("FONTE-3 E BENEFICIARIO-13", dois) == 1
+
+
+@pytest.mark.parametrize("campo", ["identificador", "contraparte_nome", "descricao", "rotulo"])
+def test_sessenta_e_quatro_algarismos_fora_do_campo_de_hash_sao_residuo(campo: str) -> None:
+    """Revisão 3 do #359: o hash só vira marcador pelo NOME do campo, nunca pelo formato."""
+    for valor in ("7" * 64, "a1" * 32):
+        achados = conferir_plano(_plano_com(campo, valor), [Dicionario("CT-101")])
+        assert achados["hash_fora_do_campo_de_hash"] == 1, (campo, valor)
+
+
+@pytest.mark.parametrize("campo", ["hash", "id", "id_pseudonimo", "de", "para", "chave"])
+def test_hash_no_campo_de_hash_vira_marcador(campo: str) -> None:
+    assert conferir_plano(_plano_com(campo, "a1" * 32), [Dicionario("CT-101")]) == Counter()
+    lista = json.dumps({"comandos": [{"params": {campo: ["a1" * 32, "b2" * 32]}}]}).encode()
+    assert conferir_plano(lista, [Dicionario("CT-101")]) == Counter()

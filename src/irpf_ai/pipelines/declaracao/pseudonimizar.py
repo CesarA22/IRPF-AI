@@ -147,40 +147,21 @@ _CONTA = re.compile(
 # Algarismos logo depois do marcador: o par não foi consumido inteiro. Conta como resíduo.
 _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
 # Texto livre que vai ao grafo (#357): a discriminação de bens e dívidas e os nomes de fonte e
-# beneficiário que não viram rótulo. LISTA DE PERMISSÃO: toda sequência de algarismos, de
-# qualquer tamanho, vira rótulo neutro, <CONTA> nos grupos de conta e aplicação e <NUMERO> nos
-# demais. A sequência são algarismos seguidos ou ligados por ponto, vírgula, hífen ou barra; colada
-# a letra também conta ("PETR4" vira "PETR<NUMERO>"). Só ficam, inteiros e com fronteira (sem
-# letra, algarismo, nem ".,-/" com algarismo colado antes ou depois):
-#   - o token: só letras entre "<" e ">", ou o <cpf:...> ("<123456789>" não é token);
-#   - o rótulo de nome que o código gera: TITULAR-CT-1nn ou TITULAR-Dnn, DEPENDENTE-n,
-#     BENEFICIARIO-n, FONTE-n e TERCEIRO-n, com n de até 3 algarismos (os nomes de fonte e
-#     beneficiário vão para os mesmos campos);
-#   - o valor no formato exato 1.234,56, fora de lista com número que não é valor ("APTOS 11,12 E
-#     13" é lista: a vírgula não abre centavos);
-#   - a data dd/mm/aaaa ou mm/aaaa, com dia e mês válidos;
-#   - o CNPJ pontuado válido, numérico ou alfanumérico.
-# Logradouro e unidade do imóvel não são caso especial: o número sai sempre, e o nome fica. Valor
-# fora do formato exato ("1234,56") também sai: os valores estão nos campos estruturados. É a mesma
-# lista da varredura do Farol no grafo: qualquer algarismo fora dela é resíduo.
+# beneficiário que não viram rótulo. NENHUM algarismo sobrevive: toda sequência de algarismos
+# (seguidos ou ligados por ponto, vírgula, hífen ou barra, também colada a letra) vira <CONTA> nos
+# grupos de conta e aplicação e <NUMERO> nos demais. Não há exceção de valor, data ou CNPJ: os
+# úteis estão nos campos estruturados. O token de CPF vira <CPF>, porque o texto livre só aparece
+# na tela. A única coisa com algarismo que fica é o rótulo que ESTA execução gerou (TITULAR-CT-101,
+# BENEFICIARIO-3...), por pertinência exata ao conjunto do dicionário, nunca por padrão. O rótulo
+# que já vinha no original ("RUA DA FONTE-123") perde os algarismos antes da troca dos nomes.
 GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
-_DIA, _MES = r"(?:0[1-9]|[12]\d|3[01])", r"(?:0[1-9]|1[0-2])"
-_PERMITIDO = re.compile(
-    r"(?P<token><[A-Za-z]+>|<(?i:cpf:[0-9a-f]{64})>)"
-    r"|(?<![0-9A-Za-z])(?<![0-9][.,/\-])(?:"
-    r"(?P<rotulo>TITULAR-(?:CT-1\d{2}|D\d{2})|(?:DEPENDENTE|BENEFICIARIO|FONTE|TERCEIRO)-\d{1,3})"
-    r"|(?P<valor>\d{1,3}(?:\.\d{3})*,\d{2})"
-    rf"|(?P<data>(?:{_DIA}/)?{_MES}/\d{{4}})"
-    r"|(?P<cnpj>[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})"
-    r")(?![0-9A-Za-z])(?![.,/\-][0-9])"
-)
 _ALGARISMOS = re.compile(r"\d+(?:[.,/\-]\d+)*")
-# Ligação de lista entre dois números: vírgula, barra ou hífen (com espaço; sem espaço já é uma
-# sequência só), "E" ou "A".
-_LIGA_DEPOIS = re.compile(r"\s?[,/\-]\s?|\s(?:E|A)\s")
-_LIGA_ANTES = re.compile(r"(\d+(?:[.,/\-]\d+)*)(?:\s?[,/\-]\s?|\s(?:E|A)\s)$")
+_TOKEN_CPF = re.compile(r"<cpf:[0-9a-f]{64}>")
+_ROTULO_NO_ORIGINAL = re.compile(
+    r"(?<![A-Z0-9])(?:TITULAR|DEPENDENTE|BENEFICIARIO|FONTE|TERCEIRO)-[A-Z0-9\-]*\d[A-Z0-9\-]*"
+)
 # Número depois do logradouro do campo estruturado (dicionário): vai junto no <ENDERECO>. O que
-# sobrar (faixa, segundo número) sai pela lista de permissão.
+# sobrar (faixa, segundo número) sai pela regra do texto livre (#357).
 _NUMERO_DE_LOGRADOURO = r"\s*,?\s*(?:N[O0]?\.?\s*)?\d{1,6}[A-Z]?(?![0-9A-Z]|[.,/\-]\d)"
 # Onde a conferência procura: na saída do #340 e no plano da carga (ADR 0017).
 _CAMPOS_LIVRES = frozenset(
@@ -199,11 +180,11 @@ _FORMATO_CNPJ = re.compile(r"[0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\
 # Nome colado a um CPF, antes ("FULANO DE TAL, CPF <cpf:...>") ou depois ("<cpf:...> - FULANO").
 _ANTES_DE_CPF = re.compile(
     r"((?:[A-Z]{2,} ){0,11}[A-Z]{2,})"
-    r"( ?[,;:(\-]? ?(?:CPF(?:/MF)? ?(?:N[O0]?\.? ?)?[:\-]? ?)?)(?=<cpf:|<DOCUMENTO>)",
+    r"( ?[,;:(\-]? ?(?:CPF(?:/MF)? ?(?:N[O0]?\.? ?)?[:\-]? ?)?)(?=<cpf:|<CPF>|<DOCUMENTO>)",
     re.IGNORECASE,
 )
 _DEPOIS_DE_CPF = re.compile(
-    r"(<cpf:[0-9a-f]{64}>\)?|<DOCUMENTO>\)?)( ?[,;:(\-/]? ?(?:NOME ?:? ?)?)"
+    r"(<cpf:[0-9a-f]{64}>\)?|<CPF>\)?|<DOCUMENTO>\)?)( ?[,;:(\-/]? ?(?:NOME ?:? ?)?)"
     r"((?:[A-Z]{2,} ){0,11}[A-Z]{2,})",
     re.IGNORECASE,
 )
@@ -341,6 +322,10 @@ class Dicionario:
     enderecos: set[str] = field(default_factory=set, repr=False)  # padrões
     contas: set[str] = field(default_factory=set, repr=False)  # 5 dígitos ou mais
     numeros: set[str] = field(default_factory=set, repr=False)  # 8 dígitos ou mais
+
+    def gerados(self) -> frozenset[str]:
+        """Os rótulos que esta execução gerou: os únicos com algarismo no texto livre (#357)."""
+        return frozenset(self.nomes.values())
 
     def nome(self, bruto: str, rotulo: str) -> str:
         """Registra o nome e as variantes; devolve o rótulo de quem já estava registrado."""
@@ -563,6 +548,9 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, li
     """O texto limpo, quantos documentos ambíguos saíram como ``<DOCUMENTO>`` e os nomes
     achados junto de um CPF ou documento. O CNPJ inequívoco sai na forma pontuada."""
     s = normalizar(texto)
+    # O rótulo que já vinha no original perde os algarismos: depois da troca dos nomes, todo
+    # rótulo no texto foi gerado por esta execução (#357).
+    s = _ROTULO_NO_ORIGINAL.sub(lambda m: _ALGARISMOS.sub("<NUMERO>", m[0]), s)
     guardados: list[str] = []
     ambiguos, pos, pedacos = 0, 0, []
     for inicio, fim, ambiguo in _cnpjs(s):
@@ -594,49 +582,54 @@ def _limpar(texto: str, dic: Dicionario, chave: SecretStr) -> tuple[str, int, li
     return s, ambiguos + contar(s).total, nomes
 
 
-def _e_permitido(texto: str, pos: int, fim: int) -> bool:
-    """O trecho ``texto[pos:fim]`` é inteiro um item da lista de permissão."""
-    m = _PERMITIDO.match(texto, pos)
-    return m is not None and m.end() == fim and (not m["cnpj"] or cnpj_valido(m["cnpj"]))
+@lru_cache(maxsize=256)
+def _padrao_dos_gerados(gerados: frozenset[str]) -> re.Pattern[str] | None:
+    """As ocorrências exatas dos rótulos gerados que têm algarismo, com fronteira."""
+    com_algarismo = sorted(
+        (g for g in gerados if any(c.isdigit() for c in g)), key=len, reverse=True
+    )
+    if not com_algarismo:
+        return None
+    alternativas = "|".join(re.escape(g) for g in com_algarismo)
+    return re.compile(rf"(?<![A-Za-z0-9\-])(?:{alternativas})(?![A-Za-z0-9])(?![.,/\-]\d)")
 
 
-def _permitidos(texto: str) -> list[tuple[int, int]]:
-    """Os trechos da lista de permissão, em ordem. O valor ligado em lista a um número que não é
-    da lista sai dela: "APTOS 11,12 E 13" e "APTOS 10 E 11,12" são números de unidade."""
-    trechos = []
-    for m in _PERMITIDO.finditer(texto):
-        if m["cnpj"] and not cnpj_valido(m["cnpj"]):
-            continue
-        if m["valor"]:
-            depois = _LIGA_DEPOIS.match(texto, m.end())
-            vizinho = depois and _ALGARISMOS.match(texto, depois.end())
-            if vizinho and not _e_permitido(texto, vizinho.start(), vizinho.end()):
-                continue
-            antes = _LIGA_ANTES.search(texto, 0, m.start())
-            if antes and not _e_permitido(texto, antes.start(1), antes.end(1)):
-                continue
-        trechos.append(m.span())
-    return trechos
+def _pedacos(texto: str, gerados: frozenset[str]) -> list[tuple[bool, str]]:
+    """O texto em pedaços (é rótulo gerado, pedaço), na ordem."""
+    padrao = _padrao_dos_gerados(gerados)
+    if padrao is None:
+        return [(False, texto)]
+    pedacos: list[tuple[bool, str]] = []
+    pos = 0
+    for m in padrao.finditer(texto):
+        pedacos += [(False, texto[pos : m.start()]), (True, m.group(0))]
+        pos = m.end()
+    return [*pedacos, (False, texto[pos:])]
 
 
-def mascarar_livre(texto: str, rotulo: str = "<NUMERO>") -> str:
-    """Texto livre já limpo (#357): toda sequência de algarismos fora da lista de permissão vira
-    ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação, ``<NUMERO>`` nos demais)."""
-    partes, pos = [], 0
-    for ini, fim in _permitidos(texto):
-        partes += [_ALGARISMOS.sub(rotulo, texto[pos:ini]), texto[ini:fim]]
-        pos = fim
-    return "".join([*partes, _ALGARISMOS.sub(rotulo, texto[pos:])])
+def _sem_algarismos(parte: str, rotulo: str) -> str:
+    """Todo algarismo vira ``rotulo``; o CNPJ alfanumérico sai inteiro, com as letras."""
+    for inicio, fim, _ in reversed(_cnpjs(parte)):
+        parte = parte[:inicio] + rotulo + parte[fim:]
+    return _ALGARISMOS.sub(rotulo, parte)
 
 
-def contar_livre(texto: str) -> Counter[str]:
-    """A mesma lista de permissão, contada: qualquer algarismo fora dela é resíduo."""
+def mascarar_livre(
+    texto: str, rotulo: str = "<NUMERO>", gerados: frozenset[str] = frozenset()
+) -> str:
+    """Texto livre já limpo (#357): o token de CPF vira ``<CPF>`` e todo algarismo fora dos
+    rótulos ``gerados`` vira ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação)."""
+    texto = _TOKEN_CPF.sub("<CPF>", texto)
+    return "".join(
+        p if gerado else _sem_algarismos(p, rotulo) for gerado, p in _pedacos(texto, gerados)
+    )
+
+
+def contar_livre(texto: str, gerados: frozenset[str] = frozenset()) -> Counter[str]:
+    """A mesma regra, contada: todo algarismo fora dos rótulos ``gerados`` é resíduo."""
     t = normalizar(texto)
-    fora, pos = 0, 0
-    for ini, fim in _permitidos(t):
-        fora += len(_ALGARISMOS.findall(t[pos:ini]))
-        pos = fim
-    return Counter(algarismo_fora_da_lista=fora + len(_ALGARISMOS.findall(t[pos:])))
+    fora = sum(len(_ALGARISMOS.findall(p)) for gerado, p in _pedacos(t, gerados) if not gerado)
+    return Counter(algarismo_no_texto_livre=fora)
 
 
 def _textos_livres(texto: str) -> list[str]:
@@ -679,15 +672,17 @@ def _faixas(texto: str, *padroes: re.Pattern[str]) -> int:
     return len({m.span() for p in padroes for m in p.finditer(texto)})
 
 
-def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
+def conferir(
+    conteudo: bytes, dic: Dicionario, gerados: frozenset[str] | None = None
+) -> Counter[str]:
     """O que ainda é detectável nos bytes: precisa ser zero antes de qualquer carga.
 
     ``cpf`` é exatamente ``varredura_cpf.contar`` (#288, todas as formas) sobre o texto inteiro,
     sem exceção: ``conferir`` e ``contar`` nunca divergem. Os padrões largos de CPF, o
     documento ambíguo, e-mail, telefone e CEP (detectores da varredura da etapa 1 e deste
     módulo) e o dicionário (números, contas, nomes, datas e endereços) só somam achados. No
-    texto livre (``_CAMPOS_LIVRES`` do JSON), todo algarismo fora da lista de permissão também
-    (#357).
+    texto livre (``_CAMPOS_LIVRES`` do JSON), todo algarismo fora dos rótulos gerados também
+    (#357): ``gerados`` é o conjunto da execução (por omissão, o do próprio ``dic``).
     """
     texto = conteudo.decode("utf-8", errors="replace")
     n = normalizar(texto)
@@ -709,8 +704,9 @@ def conferir(conteudo: bytes, dic: Dicionario) -> Counter[str]:
     c["nome"] = sum(len(_palavras(v).findall(sem)) for v in dic.nomes)
     c["endereco"] = sum(len(_padrao(e).findall(sem)) for e in dic.enderecos)
     c["nome_junto_de_cpf"] = len(_trocar_nomes_junto_de_cpf(_guardar_cnpjs(n))[1])
+    rotulos = dic.gerados() if gerados is None else gerados
     for livre in _textos_livres(texto):
-        c.update(contar_livre(livre))
+        c.update(contar_livre(livre, rotulos))
     return +c
 
 
@@ -815,7 +811,7 @@ def pseudonimizar_dbk(
         nonlocal ambiguos
         limpo, n, _ = _limpar(texto, dic, chave)
         ambiguos += n
-        return mascarar_livre(limpo, rotulo)
+        return mascarar_livre(limpo, rotulo, dic.gerados())
 
     s = copy.deepcopy(d)
     s.nome = f"TITULAR-{dossie}"

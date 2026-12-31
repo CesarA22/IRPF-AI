@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import re
 from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
@@ -379,7 +380,7 @@ def test_par_agencia_e_conta_sai_dos_bytes_publicados(
     destino = tmp_path / "p.json"
     gravar_conferido(prep.conteudo, destino, prep.dicionarios)
     publicado = destino.read_bytes()
-    assert f"{rotulo} <CONTA>, POUPANCA 1.234,56".encode() in publicado
+    assert f"{rotulo} <CONTA>, POUPANCA <NUMERO>".encode() in publicado  # o valor também sai
     assert b"56789" not in publicado
     # O par original reinjetado nos bytes publicados é recusado.
     sujo = publicado.replace(b"<CONTA>, POUPANCA", f"{par}, POUPANCA".encode(), 1)
@@ -393,28 +394,42 @@ def test_par_agencia_e_conta_sai_dos_bytes_publicados(
 # Revisões 1 e 2 do #359: com o campo de conta estruturado vazio, o texto sai dos DOIS arquivos
 # publicados (saída do #340 e plano), e o original reinjetado é recusado nos dois. "{r}" é o
 # rótulo do grupo do bem.
-CASOS_DA_REVISAO = [
+CASOS_DA_REVISAO = [  # revisões 1 a 3 do #359: nenhum algarismo fica no texto livre
     ("CONTA PREMIER <123456789>", "CONTA PREMIER <{r}>"),
     ("CONTA PREMIER 12345,45678-9", "CONTA PREMIER {r}"),
     ("CONTA PREMIER 12345,67-89", "CONTA PREMIER {r}"),
+    ("CONTA PREMIER 76543210987600", "CONTA PREMIER {r}"),  # a limpeza pontua como CNPJ
     ("RUA PROJETADA 2, 177", "RUA PROJETADA {r}, {r}"),
     ("RUA PROJETADA 2 NO 177", "RUA PROJETADA {r} NO {r}"),
     ("AVENIDA DE 9 DE JULHO, 222", "AVENIDA DE {r} DE JULHO, {r}"),
     ("RUA TESTE-FICTICIO, 177", "RUA TESTE-FICTICIO, {r}"),
     ("RUA FICTICIA, NR. 177", "RUA FICTICIA, NR. {r}"),
+    # parece rótulo, mas veio do original: sai já na limpeza, como número, em qualquer grupo
+    ("RUA DA FONTE-123", "RUA DA FONTE-<NUMERO>"),
     ("EDIFICIO TESTE APTO NR. 42", "EDIFICIO TESTE APTO NR. {r}"),
     ("EDIFICIO TESTE APTO-121", "EDIFICIO TESTE APTO-{r}"),
     ("EDIFICIO TESTE APTOS 11,12 E 13", "EDIFICIO TESTE APTOS {r} E {r}"),
-    ("RUA FICTICIA, 177 ADQUIRIDA EM 31/12/2025", "RUA FICTICIA, {r} ADQUIRIDA EM 31/12/2025"),
+    ("APTOS 11,12 E 13,14 E 15", "APTOS {r} E {r} E {r}"),
+    ("APTOS 10 E 11,12 E 13,14", "APTOS {r} E {r} E {r}"),
+    ("RUA FICTICIA, 177 ADQUIRIDA EM 31/12/2025", "RUA FICTICIA, {r} ADQUIRIDA EM {r}"),
+    ("RUA FICTICIA ADQUIRIDA EM 31/02/2025", "RUA FICTICIA ADQUIRIDA EM {r}"),
+    ("RUA FICTICIA ADQUIRIDA EM 29/02/2025", "RUA FICTICIA ADQUIRIDA EM {r}"),
+    ("RUA FICTICIA ADQUIRIDA EM 12/0000", "RUA FICTICIA ADQUIRIDA EM {r}"),
+    # data e valor válidos também saem: os úteis estão nos campos estruturados
+    ("RUA FICTICIA ADQUIRIDA EM 29/02/2024", "RUA FICTICIA ADQUIRIDA EM {r}"),
+    ("RUA FICTICIA ADQUIRIDA EM 12/2025", "RUA FICTICIA ADQUIRIDA EM {r}"),
+    ("RUA FICTICIA SEM NUMERO VALOR 120.000,00", "RUA FICTICIA SEM NUMERO VALOR {r}"),
+    ("APTO SEM NUMERO, R$ 1.234,56 EM 12/2025", "APTO SEM NUMERO, R$ {r} EM {r}"),
+    (f"CODIGO {'7' * 64} AVULSO", "CODIGO {r} AVULSO"),
 ]
-CONTROLES_DA_REVISAO = [
-    "RUA FICTICIA ADQUIRIDA EM 31/12/2025", "RUA FICTICIA ADQUIRIDA EM 12/2025",
-    "RUA FICTICIA SEM NUMERO VALOR 120.000,00", "APTO SEM NUMERO, R$ 1.234,56 EM 12/2025",
-]  # fmt: skip
 
 
-def _os_dois_arquivos(tmp_path: Path, texto: str) -> tuple[bytes, bytes, Preparado, Dicionario]:
+def _os_dois_arquivos(
+    tmp_path: Path, texto: str, grupo: str = ""
+) -> tuple[bytes, bytes, Preparado, Dicionario]:
     d = _com_texto(completa(), texto)
+    if grupo:
+        d.bens[0] = (grupo, *d.bens[0][1:])
     dbk = _com_conta(d.dbk(), "")
     r = pseudonimizar_dbk(dbk, DEV, "CT-101")
     gravar_saida(r, tmp_path / "saida.json")
@@ -425,28 +440,87 @@ def _os_dois_arquivos(tmp_path: Path, texto: str) -> tuple[bytes, bytes, Prepara
     return saida, plano, prep, r.dicionario
 
 
+@pytest.mark.parametrize("grupo", ["01", "06"])
 @pytest.mark.parametrize(("texto", "saida"), CASOS_DA_REVISAO)
 def test_casos_da_revisao_saem_dos_dois_arquivos_e_reinjetar_e_recusado(
-    tmp_path: Path, texto: str, saida: str
+    tmp_path: Path, texto: str, saida: str, grupo: str
 ) -> None:
-    rotulo = "<CONTA>" if completa().bens[0][0] in GRUPOS_DE_CONTA else "<NUMERO>"
+    rotulo = "<CONTA>" if grupo in GRUPOS_DE_CONTA else "<NUMERO>"
     esperado = saida.format(r=rotulo).encode()
-    publicado_340, plano, prep, dic = _os_dois_arquivos(tmp_path, texto)
+    publicado_340, plano, prep, dic = _os_dois_arquivos(tmp_path, texto, grupo)
     assert esperado in publicado_340
     assert esperado in plano
     sujo_340 = publicado_340.replace(esperado, texto.encode(), 1)
-    assert conferir(sujo_340, dic)["algarismo_fora_da_lista"] >= 1
+    assert conferir(sujo_340, dic)["algarismo_no_texto_livre"] >= 1
     sujo = plano.replace(esperado, texto.encode(), 1)
-    assert conferir_plano(sujo, prep.dicionarios)["algarismo_fora_da_lista"] >= 1
+    assert conferir_plano(sujo, prep.dicionarios)["algarismo_no_texto_livre"] >= 1
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
+    assert not (tmp_path / "sujo.json").exists()
+
+
+@pytest.mark.parametrize("campo", ["identificador", "contraparte_nome"])
+def test_sessenta_e_quatro_algarismos_no_texto_livre_nao_passam_como_hash(
+    tmp_path: Path, campo: str
+) -> None:
+    """Revisão 3 do #359: recusado antes e depois da gravação temporária; os hashes técnicos
+    (documento, pseudônimo, chaves) seguem no plano limpo."""
+    d = completa()
+    d.pagamentos.append(("10", "Clinica Ficticia", "11.222.333/0001-81",
+                         [Decimal("100.00"), Decimal("0.00")]))  # fmt: skip
+    dbk = _com_conta(d.dbk(), "")
+    prep = preparar(_manifesto({"dossie": "CT-101", "arquivos": ["a"]}), DEV, "development",
+                    _leitor({"a": [_v(dbk, 1.0)]}))  # fmt: skip
+    gravar_conferido(prep.conteudo, tmp_path / "limpo.json", prep.dicionarios)
+    limpo = (tmp_path / "limpo.json").read_bytes()
+    assert len(re.findall(rb'"[0-9a-f]{64}"', limpo)) >= 3  # hashes técnicos ficam
+    dados = json.loads(limpo)
+    alvo = next(
+        p for c in dados["comandos"] for linha in c["params"].get("linhas", [])
+        if campo in (p := linha.get("props", {}))
+    )  # fmt: skip
+    alvo[campo] = "7" * 64
+    sujo = json.dumps(dados, ensure_ascii=False).encode()
+    achados = conferir_plano(sujo, prep.dicionarios)
+    assert achados["algarismo_no_texto_livre"] == 1
+    assert achados["hash_fora_do_campo_de_hash"] == 1
     with pytest.raises(ResiduoError):
         gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios)
 
+    chamadas: list[bytes] = []
 
-@pytest.mark.parametrize("texto", CONTROLES_DA_REVISAO)
-def test_data_e_valor_no_formato_exato_ficam_nos_dois_arquivos(tmp_path: Path, texto: str) -> None:
-    publicado_340, plano, _, _ = _os_dois_arquivos(tmp_path, texto)
-    assert texto.encode() in publicado_340
-    assert texto.encode() in plano
+    def so_na_releitura(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+        chamadas.append(conteudo)
+        return Counter() if len(chamadas) == 1 else conferir_plano(sujo, dicionarios)
+
+    with pytest.raises(ResiduoError):
+        gravar_conferido(sujo, tmp_path / "sujo.json", prep.dicionarios, so_na_releitura)
+    assert len(chamadas) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["limpo.json"]
+
+
+def _estruturado(prep: Preparado) -> list[tuple[str, list[tuple[str, object]]]]:
+    """As propriedades estruturadas de cada nó: tudo menos o texto livre e o que é hash."""
+    fora = {"identificador", "contraparte_nome", "id", "hash"}
+    return sorted(
+        (n.label, sorted((k, v) for k, v in n.props.items() if k not in fora))
+        for n in prep.mapeado.nos
+    )
+
+
+def test_rotulos_gerados_passam_e_valores_estruturados_nao_mudam(tmp_path: Path) -> None:
+    com_numeros = "IMOVEL DE CONTRIBUINTE SINTETICO, VALOR 1.234,56 EM 31/12/2025, LOTE 12"
+    for pasta in ("a", "b"):
+        (tmp_path / pasta).mkdir()
+    publicado_340, plano, prep, dic = _os_dois_arquivos(tmp_path / "a", com_numeros)
+    esperado = b"IMOVEL DE TITULAR-CT-101, VALOR <NUMERO> EM <NUMERO>, LOTE <NUMERO>"
+    assert esperado in publicado_340
+    assert esperado in plano
+    assert "TITULAR-CT-101" in dic.gerados()
+    _, _, sem, _ = _os_dois_arquivos(tmp_path / "b", "IMOVEL SEM ALGARISMO")
+    assert _estruturado(prep) == _estruturado(sem)
+    saldos = {n.props["valor"] for n in prep.mapeado.nos if n.label == "Saldo"}
+    assert float(completa().bens[0][5]) in saldos
 
 
 def _tres(b_versoes: list[bytes]) -> tuple[Manifesto, dict[str, list[Versao]]]:
