@@ -298,3 +298,41 @@ async def test_comparacao_sem_a_medida_de_um_dossie_nao_ordena() -> None:
 async def test_frases_de_item_ficam_fora_do_prompt_do_modelo() -> None:
     r = await _rodar(_linha([_bem("a", 1.0, 2.0)]))
     assert [f.explicavel for f in r.fatos] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "quadro"),
+    [
+        # #360, modo conservador: "pagou" com o papel claro na mesma oração.
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "rendimentos"),
+        ("Quem pagou rendimentos à titular do CT-101?", "rendimentos"),
+        ("Quem pagou rendimentos ao titular do CT-101?", "rendimentos"),
+        ("Quais despesas a titular do CT-101 pagou em 2025?", "pagamentos"),
+        ("Quais despesas o titular do CT-101 pagou em 2025?", "pagamentos"),
+        ("Quais despesas o CT-101 pagou?", "pagamentos"),
+        ("Quais despesas o CT101 pagou em 2025?", "pagamentos"),  # sem hífen, também
+    ],
+)  # fmt: skip
+def test_pagou_com_o_papel_claro_na_mesma_oracao(pergunta: str, quadro: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.params == {"dossie": "CT-101", "quadro": quadro}
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais rendimentos a titular do CT-101 pagou em 2025?",  # o caso do Coruja
+        "Quais rendimentos o titular do CT-101 pagou em 2025?",
+        "Quais rendimentos o CT-101 pagou em 2025?",
+        "Quais despesas do CT-101 o CT-102 pagou em 2025?",  # o verbo atravessa outro CT
+        "Quais despesas do CT-101 o CT102 pagou em 2025?",  # também sem hífen
+        "Quem pagou, em 2025, rendimentos ao CT-101?",  # a vírgula fecha a oração
+        "Quem pagou — em 2025 — rendimentos ao CT-101?",  # e o travessão também
+        "Quem pagou despesas ao CT-101?", "O CT-101 pagou rendimentos ao CT-102?",
+    ],
+)  # fmt: skip
+def test_pagou_sem_papel_claro_se_abstem(pergunta: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.motivo == RECORTE_SEM_SUPORTE

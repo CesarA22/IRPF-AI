@@ -8,6 +8,7 @@ devolve `None` e quem chama recorre à rota vetorial. A ordem das regras importa
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from irpf_ai.agents.answer.routes.tools import normalizar
@@ -82,13 +83,48 @@ _LIMIAR = re.compile(
     r"\b(?:mais|menos|maior(?:es)?|menor(?:es)?) (?:de|do que|que)\b"
     r"|\b(?:acima|abaixo|alem) de\b|\bpelo menos\b|\bno (?:minimo|maximo)\b"
 )
-# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão.
-# Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra pergunta.
+# Agregados entre dossiês (#364, decisão do Cesar): por padrão, só os dossiês reais. Os sintéticos
+# (SINT), de demonstração, entram quando a pergunta os pede: sozinhos, ou ao lado dos reais. A
+# negação vem antes ("sem incluir os sintéticos" é o padrão; "não inclua os reais", só os
+# sintéticos), e os dois grupos coordenados ("de reais e sintéticos") antes do "reais" de moeda.
+_SINTETICOS = r"(?:sint|sinteticos?|sinteticas?|ficticios?|demonstrac(?:ao|oes)|demo)"
+_NEGA = (
+    r"(?:sem|exceto|menos|tirando|fora|exclu(?:i|ir|indo|a|am|em|ido|idos|ida|idas)"
+    r"|(?:sem|nao|nem) (?:inclu|conta|considera)\w*"
+    r"|deixando de fora|deixe de fora)"
+)
+_ARTIGO = r"(?: (?:os|as|o|a|dos|das|de))?(?: (?:dossies?|contribuintes?|clientes?))?(?: de)?"
+_GRUPO = rf"(?:{_SINTETICOS}|reais)"
+_PEDE_SINTETICOS = re.compile(rf"\b{_SINTETICOS}\b")
+_DEPOIS = r" (?:exclu(?:idos|idas)|de fora)\b"  # "com os sintéticos excluídos", "de fora"
+_SEM_SINTETICOS = re.compile(rf"\b{_NEGA}{_ARTIGO} {_SINTETICOS}\b|\b{_SINTETICOS}{_DEPOIS}")
+_SO_SINTETICOS = re.compile(
+    rf"\b(?:so|apenas|somente|exclusivamente){_ARTIGO} {_SINTETICOS}\b|\b{_NEGA}{_ARTIGO} reais\b"
+    rf"|\breais{_DEPOIS}"
+)
+_DOIS_GRUPOS = (
+    rf"\b{_GRUPO} (?:e|ou|quanto|como|mais|com)(?: (?:os|as|dos|das))?(?: dossies)? {_GRUPO}\b"
+)
+_COM_OS_REAIS = re.compile(
+    rf"{_DOIS_GRUPOS}|\b(?:inclu(?:indo|ir|a|am|i|sive)|tambem|junto|alem)\b"
+    r"|\b(?<!em )(?<!de )(?<!mil )reais\b"
+)
+# A amostra dentro da lista: "quantos dossiês SINT", "liste os dossiês sem os sintéticos".
+_AMOSTRA_NA_LISTA = (
+    rf"(?:(?:{_NEGA}|incluindo|inclusive|inclua|incluir|tambem|so|apenas|somente|exclusivamente"
+    r"|entre|com|de)"
+    rf"(?: (?:os|as|dos|das))?(?: dossies)? )?{_GRUPO}"
+    rf"(?: (?:e|ou) (?:os |as )?(?:dossies )?{_GRUPO})?"
+)
+# A lista dos dossiês (#333): o pedido inteiro é "quais/liste os dossiês" e, no máximo, onde estão
+# e qual amostra. Com condição ("quais contribuintes têm imóvel?") ou superlativo, não casa: é outra
+# pergunta.
 _LISTA_DOSSIES = re.compile(
-    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)(?: (?:sao|os|as))*"
+    r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)"
+    r"(?: (?:sao|os|as|so|apenas|somente|exclusivamente))*"
     r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
-    r"|em analise|no grafo|no sistema))*$"
+    rf"|em analise|no grafo|no sistema|{_AMOSTRA_NA_LISTA}))*$"
 )
 # A declaração entregue de um dossiê (#353): só o quadro inteiro, com no máximo um código (dois
 # algarismos) e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta. A
@@ -203,6 +239,18 @@ _SUBTIPOS = re.compile(
     r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
 )
 _CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
+# "Pagou" (#360, modo conservador): com o ano já lido, o papel do dossiê decide o quadro. Só vale na
+# mesma oração: quem recebe a renda ("quem pagou rendimentos ao CT-101", "à titular do CT-101") ou
+# quem paga a despesa ("o CT-101 pagou", "a titular do CT-101 pagou"). Qualquer outra forma se abstém.
+# Lido na pergunta com a pontuação (sem acento, minúscula), porque a vírgula fecha a oração.
+_ORACAO = r"[^,;.?!:()]"
+_CORTA_A_ORACAO = re.compile("[\u2010-\u2015\u2022\u2190-\u21ff]")  # travessão, marcador, seta
+_CT_COM_PONTUACAO = re.compile(r"\b(?:sint[ -]?)?ct[ -]?\d{1,4}\b")
+_RECEBE_DE_QUEM_PAGOU = re.compile(rf"\bpagou\b{_ORACAO}* (?:ao|a)(?: titular d[oa])? $")
+_SUJEITO_DE_PAGOU = re.compile(
+    rf"^(?: (?!{_CT_COM_PONTUACAO.pattern})[^\s,;.?!:()]+){{0,2}} pagou\b"
+)
+_PAPEL_DE_PAGOU = {"rendimentos": "recebe", "pagamentos": "paga"}
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
 _ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
@@ -307,14 +355,14 @@ def rotear(pergunta: str) -> Decisao | None:
         return Decisao("completude_do_dossie", "itens_sem_documento", {"dossie": dossies[0]})
 
     if _LISTA_DOSSIES.search(texto):
-        return Decisao("listar_dossies", "listar_dossies")
+        return Decisao("listar_dossies", "listar_dossies", _amostra(texto))
 
     if _MENOS_COMPLEXO.search(texto):
         return None
     if _COMPLEXIDADE.search(texto):
         criterio = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)),
                         "score")  # fmt: skip
-        params = {"criterio": criterio}
+        params = {"criterio": criterio, **_amostra(texto)}
         if top := _TOP.search(texto):
             bruto = top.group(1)
             params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
@@ -329,7 +377,7 @@ def rotear(pergunta: str) -> Decisao | None:
             params["tipo_item"] = termo
         return Decisao("documentos_exigidos", "documentos_exigidos", params)
 
-    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)))):
+    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)), pergunta)):
         return declaracao
 
     if _TIPOS.search(texto):
@@ -339,7 +387,7 @@ def rotear(pergunta: str) -> Decisao | None:
             "ativo" if ativo and not passivo else "passivo" if passivo and not ativo else None
         )
         params = {} if natureza is None else {"natureza": natureza}
-        return Decisao("tipos_de_ativo", "tipos_de_ativo_e_contribuintes", params)
+        return Decisao("tipos_de_ativo", "tipos_de_ativo_e_contribuintes", params | _amostra(texto))
 
     if re.search(r"\bverificac\w*\b", texto):
         tipo = ("completude" if "completude" in texto
@@ -356,7 +404,7 @@ def rotear(pergunta: str) -> Decisao | None:
     if _SUPERLATIVO.search(texto) and _SUJEITO.search(texto) and not _LIMIAR.search(texto):
         implicito = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)), None)
         if implicito is not None:
-            params = {"criterio": implicito}
+            params = {"criterio": implicito, **_amostra(texto)}
             if top := _TOP.search(texto):
                 bruto = top.group(1)
                 params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
@@ -364,7 +412,16 @@ def rotear(pergunta: str) -> Decisao | None:
     return None
 
 
-def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
+def _amostra(texto: str) -> dict[str, object]:
+    """Os dossiês de um agregado: vazio é o padrão, só os reais (a ferramenta já o assume)."""
+    if _SO_SINTETICOS.search(texto):  # "só os sintéticos", "não inclua os reais"
+        return {"amostra": "sinteticos"}
+    if not _PEDE_SINTETICOS.search(texto) or _SEM_SINTETICOS.search(texto):
+        return {}
+    return {"amostra": "todos" if _COM_OS_REAIS.search(texto) else "sinteticos"}
+
+
+def _declaracao(texto: str, dossies: tuple[str, ...], pergunta: str = "") -> Decisao | None:
     """O quadro da declaração entregue e os filtros, ou a abstenção com motivo (#353). None: a
     pergunta não fala de quadro nenhum."""
     resto = _CT_NORMAL.sub(" ", texto)
@@ -382,6 +439,18 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
     aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
     if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
         return recusa
+    if "pagou" in palavras and quadro in _PAPEL_DE_PAGOU:
+        sem_traco = _CORTA_A_ORACAO.sub(" , ", unicodedata.normalize("NFC", pergunta))
+        bruto = " ".join(
+            unicodedata.normalize("NFKD", sem_traco)
+            .encode("ascii", "ignore")
+            .decode()
+            .lower()
+            .split()
+        )
+        cts = list(_CT_COM_PONTUACAO.finditer(bruto))
+        if not cts or any(_papel_com_pagou(bruto, m) != _PAPEL_DE_PAGOU[quadro] for m in cts):
+            return recusa
     if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
         return recusa
     params: dict[str, object] = {"quadro": quadro}
@@ -403,6 +472,15 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
             "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
         )
     return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
+
+
+def _papel_com_pagou(texto: str, m: re.Match[str]) -> str | None:
+    """O dossiê recebe ("pagou ... ao CT") ou paga ("o CT pagou")? None, se a oração não diz."""
+    if _RECEBE_DE_QUEM_PAGOU.search(texto[: m.start()]):
+        return "recebe"
+    if _SUJEITO_DE_PAGOU.match(texto[m.end() :]):
+        return "paga"
+    return None
 
 
 def _filtro_comum(texto: str) -> bool:

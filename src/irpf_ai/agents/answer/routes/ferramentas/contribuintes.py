@@ -2,6 +2,9 @@
 
 Núcleo da demo de 28/12 (#19): "quais tipos de ativo existem e quais contribuintes os usam?" e
 "quais são os N contribuintes mais complexos pelo critério X?".
+
+Entre dossiês, o padrão são só os REAIS (decisão do Cesar, #364): os sintéticos (SINT), de
+demonstração, entram quando a pergunta os pede, e a resposta diz quais dossiês considerou.
 """
 
 from decimal import Decimal
@@ -35,13 +38,52 @@ from irpf_ai.agents.answer.routes.tools import (
     plural,
 )
 from irpf_ai.checks import complexidade
-from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, ITEM_DO_DOSSIE
+from irpf_ai.checks.escopo import DOSSIE_EM_ANALISE, DOSSIE_SINTETICO, ITEM_DO_DOSSIE
+
+# ---------------------------------------------------------------------- amostra dos agregados
+
+# Quem decide é o roteador, pelo texto da pergunta; o padrão aqui é o mesmo do produto.
+Amostra = Literal["reais", "sinteticos", "todos"]
+
+_DE_FORA = (
+    "os sintéticos (SINT), de demonstração, ficaram de fora; para incluí-los, peça os sintéticos"
+)
+_FRASE_DA_AMOSTRA: dict[str, str] = {
+    "reais": f"Considerei só os dossiês reais: {_DE_FORA}.",
+    "sinteticos": "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede.",
+    "todos": "Considerei os dossiês reais e os sintéticos (SINT), de demonstração, como a pergunta pede.",
+}
+_DERIVACAO_DA_AMOSTRA = "dossiês da amostra ({}) separados em código pela coluna `sintetico`"
+
+
+def na_amostra(sintetico: JsonValue, amostra: Amostra) -> bool:
+    """O dossiê entra no agregado? `sintetico` é a coluna do Cypher (`DOSSIE_SINTETICO`)."""
+    return amostra == "todos" or (sintetico is True) == (amostra == "sinteticos")
+
+
+def frase_da_amostra(amostra: Amostra, deixados: int, consulta: str) -> list[Fato]:
+    """Quais dossiês entraram, no fim, como a frase do ano. No padrão, só sai quando algum sintético
+    ficou de fora. Só o código diz: o modelo nem lê o fato. No começo, ela desligaria o resumo
+    (`abre_com_aviso`)."""
+    if amostra == "reais" and not deixados:
+        return []
+    return [Fato(texto=_FRASE_DA_AMOSTRA[amostra], citacoes=[consulta], explicavel=False)]
+
+
+def sem_dossie_na_amostra(amostra: Amostra, deixados: int) -> str:
+    if amostra == "reais" and deixados:
+        return f"não há dossiês reais em análise no Grafo 2: {_DE_FORA}"
+    if amostra == "sinteticos":
+        return "não há dossiês sintéticos (SINT) em análise no Grafo 2"
+    return "não há dossiês em análise no Grafo 2"
+
 
 # ---------------------------------------------------------------------- tipos de ativo
 
 
 class ParamsTipos(Params):
     natureza: Literal["ativo", "passivo"] | None = None
+    amostra: Amostra = "reais"
 
 
 CYPHER_TIPOS = f"""
@@ -54,7 +96,7 @@ RETURN ti.codigo AS tipo_codigo, ti.nome AS tipo, ti.natureza AS natureza,
     MATCH (d:Dossie:Contribuinte)<-[:TITULAR_DE|DEPENDENTE_EM]-(:PessoaFisica)
           -[:POSSUI]->(i:ItemPatrimonial {{tipo_codigo: ti.codigo}})
     WHERE {DOSSIE_EM_ANALISE} AND {ITEM_DO_DOSSIE}
-    RETURN DISTINCT [d.id, i.id]
+    RETURN DISTINCT [d.id, i.id, {DOSSIE_SINTETICO}]
   }} AS usos
 ORDER BY tipo_codigo
 """
@@ -72,9 +114,12 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
     async def executar(self, consultas: Consultas, params: ParamsTipos) -> ResultadoFerramenta:
         brutas, ms = await consultas.ler(CYPHER_TIPOS, params.model_dump())
         linhas: list[dict[str, JsonValue]] = []
+        deixados: set[str] = set()
         for b in brutas:
-            usos = [u for u in (b["usos"] if isinstance(b["usos"], list) else []) if u]
-            pares = [(txt(u[0]), txt(u[1])) for u in usos if isinstance(u, list) and len(u) == 2]
+            usos = [u for u in (b["usos"] if isinstance(b["usos"], list) else [])
+                    if isinstance(u, list) and len(u) == 3]  # fmt: skip
+            deixados |= {txt(u[0]) for u in usos if not na_amostra(u[2], params.amostra)}
+            pares = [(txt(u[0]), txt(u[1])) for u in usos if na_amostra(u[2], params.amostra)]
             dossies = sorted({d for d, _ in pares})
             itens = sorted({i for _, i in pares})
             linhas.append(
@@ -104,10 +149,12 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
             ferramenta=self.nome,
             cypher=CYPHER_TIPOS,
             params=params.model_dump(),
+            filtros={"amostra": params.amostra},  # a seleção é do código, não do Cypher
             linhas=linhas,
             refs_por_linha=refs,
             latency_ms=ms,
-            derivacao="itens e dossiês distintos contados em código a partir de `usos`",
+            derivacao="itens e dossiês distintos contados em código a partir de `usos`; "
+            + _DERIVACAO_DA_AMOSTRA.format(params.amostra),
             truncado=any(r["refs_truncadas"] for r in linhas),
         )
         if not linhas:
@@ -140,7 +187,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
                 valores=valores,
                 # A contagem agregada inclui tipos propostos: sinalizada como eles.
                 sinalizacoes=[PROPOSTO] if propostos else [],
-            )
+            ),
         ]
         tabela = Tabela(
             titulo=rotulo.capitalize() + " e contribuintes que os usam",
@@ -177,6 +224,7 @@ class TiposDeAtivo(Ferramenta[ParamsTipos]):
                  fmt_int(inteiro(r["n_itens"])), fmt_int(len(dossies)), nomes(dossies) or "—"]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha[: 1 + MAX_NOMES]])
+        fatos += frase_da_amostra(params.amostra, len(deixados), c)
         return self.resultado([consulta], fatos, [tabela])
 
 
@@ -188,6 +236,7 @@ SCORE = "score"
 class ParamsRanking(Params):
     criterio: str = Field(default=SCORE, min_length=1, max_length=60)
     n: int = Field(default=5, ge=1, le=50)
+    amostra: Amostra = "reais"
 
 
 class RankingComplexidade(Ferramenta[ParamsRanking]):
@@ -216,7 +265,9 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             msg = f"critério desconhecido; use um destes: {validos}"
             raise ParametroInvalidoError(msg)
 
-        brutas, ms = await consultas.ler(complexidade.CYPHER_DADOS)
+        todas, ms = await consultas.ler(complexidade.CYPHER_DADOS)
+        brutas = [b for b in todas if na_amostra(b.get("sintetico"), params.amostra)]
+        deixados = len(todas) - len(brutas)
         metricas = [complexidade.calcular(b) for b in brutas]
         scores = complexidade.score_ponderado(metricas, config)
         chave = SCORE if criterio is None else criterio.id
@@ -250,10 +301,11 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             ferramenta=self.nome,
             cypher=complexidade.CYPHER_DADOS,
             params={},
-            filtros={"criterio": chave, "n": params.n},
+            filtros={"criterio": chave, "n": params.n, "amostra": params.amostra},
             derivacao=(
                 "métricas e score de irpf_ai.checks.complexidade, critérios versão "
-                f"{config.versao}; ordenado por {chave} (desc) e dossiê"
+                f"{config.versao}; ordenado por {chave} (desc) e dossiê; "
+                + _DERIVACAO_DA_AMOSTRA.format(params.amostra)
             ),
             linhas=linhas,
             refs_por_linha=refs,
@@ -261,7 +313,9 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
             truncado=any(r["refs_truncadas"] for r in linhas),
         )
         if not linhas:
-            return self.resultado([consulta], vazio_motivo="não há dossiês carregados no Grafo 2")
+            motivo = ("não há dossiês carregados no Grafo 2" if not todas
+                      else sem_dossie_na_amostra(params.amostra, deixados))  # fmt: skip
+            return self.resultado([consulta], vazio_motivo=motivo)
 
         c = consulta.ref
         if criterio is None:
@@ -315,6 +369,7 @@ class RankingComplexidade(Ferramenta[ParamsRanking]):
                  *(_fmt_metrica(k.id, linha[k.id]) for k in extras)]
             )  # fmt: skip
             tabela.citacoes_por_linha.append([c, *refs_linha[: 1 + MAX_NOMES]])
+        fatos += frase_da_amostra(params.amostra, deixados, c)
         return self.resultado([consulta], fatos, [tabela])
 
 
@@ -348,14 +403,14 @@ def _fmt_metrica(chave: str, valor: JsonValue) -> str:
 
 
 class ParamsDossies(Params):
-    pass
+    amostra: Amostra = "reais"
 
 
 # Os mesmos dossiês do ranking (em análise) e os mesmos itens (os do ano do dossiê), por id.
 CYPHER_DOSSIES = f"""
 MATCH (d:Dossie:Contribuinte)
 WHERE {DOSSIE_EM_ANALISE}
-RETURN d.id AS dossie, d.ano_calendario AS ano_calendario,
+RETURN d.id AS dossie, d.ano_calendario AS ano_calendario, {DOSSIE_SINTETICO} AS sintetico,
   COLLECT {{
     MATCH (d)<-[:TITULAR_DE]-(t:PessoaFisica) RETURN t.rotulo ORDER BY t.rotulo LIMIT 1
   }} AS rotulo,
@@ -368,6 +423,13 @@ ORDER BY dossie
 """
 
 
+_EM_ANALISE = {
+    "reais": ("dossiê real em análise", "dossiês reais em análise"),
+    "sinteticos": ("dossiê sintético em análise", "dossiês sintéticos em análise"),
+    "todos": ("dossiê em análise", "dossiês em análise"),
+}
+
+
 class ListarDossies(Ferramenta[ParamsDossies]):
     nome = "listar_dossies"
     descricao = (
@@ -377,17 +439,24 @@ class ListarDossies(Ferramenta[ParamsDossies]):
     parametros = ParamsDossies
 
     async def executar(self, consultas: Consultas, params: ParamsDossies) -> ResultadoFerramenta:
-        linhas, ms = await consultas.ler(CYPHER_DOSSIES)
+        todas, ms = await consultas.ler(CYPHER_DOSSIES)
+        linhas = [r for r in todas if na_amostra(r.get("sintetico"), params.amostra)]
+        deixados = len(todas) - len(linhas)
         refs = [[f"Dossie:{txt(r['dossie'])}"] for r in linhas]
         consulta = consultas.registrar(
             rota="ferramenta", ferramenta=self.nome, cypher=CYPHER_DOSSIES, params={},
+            filtros={"amostra": params.amostra},
+            derivacao=_DERIVACAO_DA_AMOSTRA.format(params.amostra),
             linhas=linhas, refs_por_linha=refs, latency_ms=ms,
         )  # fmt: skip
         if not linhas:
-            return self.resultado([consulta], vazio_motivo="não há dossiês em análise no Grafo 2")
+            motivo = sem_dossie_na_amostra(params.amostra, deixados)
+            return self.resultado([consulta], vazio_motivo=motivo)
         c = consulta.ref
         # Dossiê não tem ciclo de aprovação: nada aqui é sinalizado como proposto.
-        total = plural(len(linhas), "dossiê em análise", "dossiês em análise")
+        # "Reais" só quando algum sintético ficou de fora: sem sintéticos no grafo, a frase é a de antes.
+        singular, plural_ = _EM_ANALISE["todos" if not deixados else params.amostra]
+        total = plural(len(linhas), singular, plural_)
         fatos = [
             Fato(texto=f"Há {total}.", citacoes=[c],
                  valores=[valor_citado(c, None, "contagem(linhas)", fmt_int(len(linhas)),
@@ -416,4 +485,5 @@ class ListarDossies(Ferramenta[ParamsDossies]):
             tabela.linhas.append([dossie, rotulos[0] if rotulos else "—", str(ano or "—"),
                                   fmt_int(itens)])  # fmt: skip
             tabela.citacoes_por_linha.append([c, entidade])
+        fatos += frase_da_amostra(params.amostra, deixados, c)
         return self.resultado([consulta], fatos, [tabela])
