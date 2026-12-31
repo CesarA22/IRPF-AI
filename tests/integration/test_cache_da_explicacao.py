@@ -294,6 +294,26 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
     assert conversa.llm.calls == []
 
 
+@pytest.mark.parametrize(
+    ("pergunta", "total"),
+    [
+        ("Quais rendimentos o CT-101 recebeu durante 2025?", "com total de R$ 1.200,00"),
+        ("Quais rendimentos o CT-101 auferiu em 2025?", "com total de R$ 1.200,00"),
+        ("Quais rendimentos o CT-101 recebeu em 2025?", "com total de R$ 1.200,00"),
+        ("Quais despesas foram pagas em 2025 pelo CT-101?", "com total de R$ 300,00"),
+    ],
+)  # fmt: skip
+async def test_o_ano_de_receber_ou_pagar_responde_com_o_quadro_do_dossie(
+    conversa: Conversa, pergunta: str, total: str
+) -> None:
+    """O roteador e o leitor do ano aceitam as mesmas formas (#360)."""
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert [q.ferramenta for q in r.queries] == ["declaracao_entregue"]
+    assert any(total in c.texto for c in r.claims)
+
+
 DOCUMENTO = uuid.uuid4().hex
 RECEBIDO: LiteralString = """
 MATCH (d:Dossie:TesteFerramentas {id: 'CT-001'}), (i:TesteFerramentas {id: 'IT-2'})

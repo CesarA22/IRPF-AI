@@ -183,11 +183,15 @@ _RECEBEU = (
     r"|aufer(?:iu|i|imos|iram|id[ao]s?))"
 )
 _DO_IMPOSTO = r"(?:impostos?|darfs?|restituic(?:ao|oes)|irpf|dirpf|ir|declarac(?:ao|oes)|multas?)"
-_PALAVRA = r"(?:[^\s,;.?!:()]|\.(?=\d))+"  # "R$ 1.000" é uma palavra; a vírgula e o ponto cortam
+# Uma palavra tem letra ou algarismo: "R$ 1.000" e "CT-101" são palavras; a vírgula, o ponto e o
+# travessão sozinho (que `_escrito` troca por hífen) cortam a ligação.
+_PALAVRA = r"(?=[^\s,;.?!:()]*[a-z0-9])(?:[^\s,;.?!:()]|\.(?=\d))+"
 _NO_ANO_DE_RECEBER = re.compile(
     rf"\b{_RECEBEU}\b(?: (?!{_DO_IMPOSTO}\b){_PALAVRA}){{0,6}}"
-    rf" (?:em|no ano de|durante(?: o ano de)?) (?P<ano>{_AAAA})(?! ?/ ?\d)"
+    rf" (?P<quando>em|no ano de|durante(?: o ano de)?) (?P<ano>{_AAAA})(?! ?/ ?\d)"
 )
+# O imposto também vem antes do particípio: "com o DARF pago em 2026", "a restituição recebida".
+_IMPOSTO_ANTES = re.compile(rf"\b{_DO_IMPOSTO}\b(?: {_PALAVRA}){{0,3}} ?$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,9 +251,13 @@ def _ler(texto: str, *, do_recebimento: bool = False) -> AnoPedido:
         duvida = duvida or _MENOS_ESTE.search(antes) is not None
         lidos.update(range(*m.span("anos")))
     for m in _NO_ANO_DE_RECEBER.finditer(texto) if do_recebimento else ():
-        if m.start("ano") not in lidos:
-            anos.add(int(m["ano"]))
-            lidos.update(range(*m.span("ano")))
+        if m.start("ano") in lidos or _IMPOSTO_ANTES.search(texto[: m.start()]):
+            continue  # o ano do imposto segue solto: costuma ser o da declaração
+        if _MENOS_ESTE.search(texto[: m.start("quando")]):
+            duvida = True  # "exceto em 2026", "mas não em 2026": nunca esse ano, e na dúvida pede
+            continue
+        anos.add(int(m["ano"]))
+        lidos.update(range(*m.span("ano")))
     soltos = {int(m[0]) for m in re.finditer(_AAAA, texto) if m.start() not in lidos}
     resto = _NAO_E_ANO.sub(" ; ", _COM_O_ANO.sub("#", texto))
     duvida = duvida or bool(_SEM_EXPLICACAO.search(resto) or ANO_RELATIVO.search(texto))

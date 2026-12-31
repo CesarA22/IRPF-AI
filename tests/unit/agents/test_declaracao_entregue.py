@@ -246,6 +246,27 @@ def test_filtro_comum_aos_dossies_compara(
     assert (decisao.params, decisao.por_dossie) == (params, dossies)
 
 
+@pytest.mark.parametrize(
+    ("pergunta", "quadro"),
+    [
+        ("Quais rendimentos o CT-101 recebeu durante 2025?", "rendimentos"),
+        ("Quais rendimentos o CT-101 auferiu em 2025?", "rendimentos"),
+        ("Quais rendimentos o CT-101 recebeu no ano de 2025?", "rendimentos"),
+        ("Quais despesas foram pagas em 2025 pelo CT-101?", "pagamentos"),
+        ("Quais pagamentos o CT-101 fez durante 2025?", "pagamentos"),
+    ],
+)  # fmt: skip
+def test_receber_pagar_e_durante_nao_recortam_o_quadro(pergunta: str, quadro: str) -> None:
+    """O verbo e o tempo dizem o ano do quadro inteiro (#360); o subtipo continua recusado."""
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.params == {"dossie": "CT-101", "quadro": quadro}
+    for recorte in ("Quais rendimentos isentos o CT-101 recebeu em 2025?",
+                    "Quais deduções o CT-101 pagou em 2025?", "Quais bens o CT-101 recebeu em 2025?"):  # fmt: skip
+        assert (d := rotear(recorte)) is not None
+        assert d.motivo == RECORTE_SEM_SUPORTE, recorte
+
+
 def test_total_dos_pagamentos_segue_pelo_valor_pago() -> None:
     decisao = rotear("Qual o total dos pagamentos do CT-101?")
     assert decisao is not None

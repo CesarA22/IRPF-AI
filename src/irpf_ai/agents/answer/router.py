@@ -104,8 +104,29 @@ _QUADROS = {
     "dependentes": frozenset({"dependentes", "dependente"}),
 }  # fmt: skip
 # Só os rendimentos são todos de pessoa jurídica: lá "pessoa jurídica" e "fonte pagadora" não recortam.
-_DO_QUADRO = {"rendimentos": frozenset({"pessoa", "juridica", "pj", "fonte", "fontes", "pagadora",
-                                        "pagadoras", "recebeu", "recebidos", "recebidas"})}  # fmt: skip
+# Receber, auferir e pagar, com "durante" (#360), dizem o ano do quadro inteiro, e não um recorte.
+_RECEBER = (
+    "recebeu",
+    "recebi",
+    "receberam",
+    "recebido",
+    "recebida",
+    "recebidos",
+    "recebidas",
+    "auferiu",
+    "auferi",
+    "auferiram",
+    "auferido",
+    "auferida",
+    "auferidos",
+    "auferidas",
+)
+_PAGAR = ("pagou", "paguei", "pagaram", "pago", "paga", "pagos", "pagas")
+_DO_QUADRO = {
+    "rendimentos": frozenset({"pessoa", "juridica", "pj", "fonte", "fontes", "pagadora", "pagadoras",
+                              *_RECEBER, *_PAGAR, "durante"}),
+    "pagamentos": frozenset({*_PAGAR, "durante"}),
+}  # fmt: skip
 _NEUTRAS = frozenset(
     [
         "quais",

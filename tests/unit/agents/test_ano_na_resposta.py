@@ -574,6 +574,15 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
          "o dossiê SINT-CT-001 é do ano-calendário 2026, e a pergunta é sobre o ano-calendário 2025"),
         *((f"O que falta no CT-001, {sem} 2026?", "nao_sustentada", QUAL_E.format(2026))
           for sem in ("sem o ano de", "sem ser em", "antes de")),
+        # O ano do imposto, nas duas ordens, e o travessão no meio seguem soltos (#360).
+        *((f"O que falta no CT-001, {caso} 2026?", "nao_sustentada", QUAL_E.format(2026))
+          for caso in ("com o DARF pago em", "que pagou o DARF em", "com o imposto pago em",
+                       "que pagou o imposto em", "com a restituição recebida em",
+                       "que recebeu a restituição em", "que recebeu dividendos — em",
+                       "que recebeu dividendos • em", "que recebeu dividendos - em")),
+        # A exclusão nunca vira o ano pedido: na dúvida, a resposta pede o ano (#360).
+        *((f"O que falta no CT-001, que recebeu dividendos {nao} 2026?", "nao_sustentada", UM_SO)
+          for nao in ("exceto em", "mas não em", "menos em", "fora em")),
         (f"{V04} para o CT-001, que vendeu a casa, em 2025?", "nao_sustentada", FALA_EM_2025),
         # 2026 pode ser o da declaração, que é a de 2025, e 2027 pode ser o deste dossiê.
         *((p.format(a), "nao_sustentada", QUAL_E.format(a)) for a in (2026, 2027)
@@ -796,7 +805,9 @@ async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
      "Quais documentos faltam no dossiê CT-001 em 2026?", "Quais são as pendências do CT-001 em 2026?",
      "Em 2026, há algum item sem documento no CT-001?", "Bom dia! O que falta no CT-001 em 2026?",
      "Há alguma pendência no CT-001 em 2026, por gentileza?",
-     "O que falta no CT-001, que recebeu dividendos em 2026?"],
+     "O que falta no CT-001, que recebeu dividendos em 2026?",
+     "O que falta no CT-001, com os rendimentos recebidos em 2026?",
+     "O que falta no CT-001, com as despesas pagas em 2026?"],
 )  # fmt: skip
 async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
     settings: Settings, pergunta: str
@@ -863,8 +874,19 @@ def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
 )  # fmt: skip
 def test_o_ano_que_pode_nao_ser_a_data_do_caso_nao_fica_de_fora(caso: str) -> None:
     pedido = ano._um_ano_so(f"O que falta no CT-001, {caso}?", com_dossie=True)
-    # Solto, ou o ano-calendário quando vem de receber ou pagar (#360): nunca a data do caso.
-    assert (pedido.anos or pedido.soltos) == (2024,), pedido
+    # A renda recebida é do ano-calendário (#360); o resto segue solto. Nunca some como data do caso.
+    esperado = ((2024,), ()) if caso in VIRA_ANO_CALENDARIO else ((), (2024,))
+    assert (pedido.anos, pedido.soltos) == esperado, pedido
+
+
+VIRA_ANO_CALENDARIO = frozenset(
+    {"que recebeu lucros em 2024", "com os dividendos recebidos em 2024",
+     "que recebeu da empresa em 2024", "que recebeu da sua empresa em 2024",
+     "que recebeu a participação em 2024", "que recebeu fundos em 2024",
+     "com os lucros recebidos da empresa em 2024", "com os aluguéis recebidos dos imóveis em 2024",
+     "que recebeu dividendos de ações em 2024", "da empresa que recebeu em 2024",
+     "cuja empresa recebeu em 2024"}
+)  # fmt: skip
 
 
 @pytest.mark.parametrize(
