@@ -569,7 +569,9 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
           for d in ("CT-001/2025", "SINT-CT-001/2025", "ct 001/2025", "CT001 / 2025", "CT-001-2025",
                     "CT-001 (2025)", "CT-001 de 2025")),
         ("O que falta no CT-001, com urgência, em 2025?", "nao_sustentada", FALA_EM_2025),
-        ("O que falta no CT-001, que recebeu dividendos em 2025?", "nao_sustentada", FALA_EM_2025),
+        # O ano da renda recebida é o ano-calendário (#360): o dossiê é de outro.
+        ("O que falta no CT-001, que recebeu dividendos em 2025?", "nao_sustentada",
+         "o dossiê SINT-CT-001 é do ano-calendário 2026, e a pergunta é sobre o ano-calendário 2025"),
         *((f"O que falta no CT-001, {sem} 2026?", "nao_sustentada", QUAL_E.format(2026))
           for sem in ("sem o ano de", "sem ser em", "antes de")),
         (f"{V04} para o CT-001, que vendeu a casa, em 2025?", "nao_sustentada", FALA_EM_2025),
@@ -793,7 +795,8 @@ async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
     ["O que falta no CT-001 em 2026?", "O que falta no CT-001 no ano-calendário 2026?",
      "Quais documentos faltam no dossiê CT-001 em 2026?", "Quais são as pendências do CT-001 em 2026?",
      "Em 2026, há algum item sem documento no CT-001?", "Bom dia! O que falta no CT-001 em 2026?",
-     "Há alguma pendência no CT-001 em 2026, por gentileza?"],
+     "Há alguma pendência no CT-001 em 2026, por gentileza?",
+     "O que falta no CT-001, que recebeu dividendos em 2026?"],
 )  # fmt: skip
 async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
     settings: Settings, pergunta: str
@@ -860,7 +863,52 @@ def test_a_data_do_caso_so_fica_de_fora_com_um_dossie(caso: str) -> None:
 )  # fmt: skip
 def test_o_ano_que_pode_nao_ser_a_data_do_caso_nao_fica_de_fora(caso: str) -> None:
     pedido = ano._um_ano_so(f"O que falta no CT-001, {caso}?", com_dossie=True)
-    assert pedido.soltos == (2024,), pedido
+    # Solto, ou o ano-calendário quando vem de receber ou pagar (#360): nunca a data do caso.
+    assert (pedido.anos or pedido.soltos) == (2024,), pedido
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais rendimentos o CT-103 recebeu em 2025?", "Quem pagou rendimentos ao CT-101 em 2025?",
+        "Quanto o CT-101 recebeu de aluguel em 2025?", "Rendimentos recebidos em 2025 pelo CT-101",
+        "Quais despesas médicas foram pagas em 2025 pelo CT-104?", "O que o CT-101 auferiu em 2025?",
+        "Quanto o CT-101 recebeu da empresa no ano de 2025?", "O que o CT-104 pagou durante 2025?",
+        "Quais valores o CT-101 recebeu em 2025?", "O CT-101 recebeu algo em 2025?",
+        "Quanto foi pago em 2025 pelo CT-104?", "Recebi R$ 1.000 em 2025: o CT-101 declarou?",
+    ],
+)  # fmt: skip
+def test_o_ano_de_receber_ou_pagar_e_o_ano_calendario(pergunta: str) -> None:
+    """Com o dossiê, o ano em que a renda foi recebida, ou a despesa paga, é o ano-calendário dela
+    (#360). Sem ele, o ano pode ser do caso que a regra trata, e segue pedindo a leitura."""
+    pedido = ano._um_ano_so(pergunta, com_dossie=True)
+    assert (pedido.anos, pedido.soltos, pedido.exercicio) == ((2025,), (), False), pergunta
+    with pytest.raises(ano.AnoIndefinidoError):
+        ano._um_ano_so(pergunta, com_dossie=False)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "anos", "soltos", "exercicio"),
+    [
+        # A declaração continua dizendo o exercício: a DIRPF 2026 é do ano-calendário 2025.
+        ("Quais rendimentos o CT-103 recebeu na DIRPF 2026?", (2025,), (), True),
+        ("Quais rendimentos o CT-103 declarou na DIRPF 2026?", (2025,), (), True),
+        ("Quais rendimentos o CT-103 recebeu em 2025, na DIRPF 2026?", (2025,), (), True),
+        # O imposto e a restituição costumam ser do ano da declaração: o ano fica solto.
+        ("O CT-101 pagou o imposto em 2026?", (), (2026,), False),
+        ("O CT-101 recebeu a restituição em 2026?", (), (2026,), False),
+        ("O CT-101 pagou o DARF em 2026?", (), (2026,), False),
+        # Com a vírgula, ou sem o verbo, o ano não é do recebimento.
+        ("Quais rendimentos o CT-103 recebeu, em 2025?", (), (2025,), False),
+        ("Quais rendimentos do CT-103 em 2025?", (), (2025,), False),
+        ("O que o CT-103 recebe em 2025?", (), (2025,), False),
+    ],
+)  # fmt: skip
+def test_o_ano_de_receber_ou_pagar_tem_controles(
+    pergunta: str, anos: tuple[int, ...], soltos: tuple[int, ...], exercicio: bool
+) -> None:
+    pedido = ano._um_ano_so(pergunta, com_dossie=True)
+    assert (pedido.anos, pedido.soltos, pedido.exercicio) == (anos, soltos, exercicio)
 
 
 def test_so_a_primeira_data_depois_do_verbo_e_a_do_caso() -> None:
