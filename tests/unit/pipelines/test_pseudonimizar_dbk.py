@@ -750,7 +750,7 @@ SOLTOS = [  # (texto já limpo, rótulo, saída)
     ("CONTA CORRENTE PREMIER 123456789 BANCO FICTICIO", "<CONTA>",
      "CONTA CORRENTE PREMIER <CONTA> BANCO FICTICIO"),
     ("CONTA PLUS PREMIER 0012-345678901", "<CONTA>", "CONTA PLUS PREMIER <CONTA>"),
-    ("PAR 1234,56789-0", "<CONTA>", "PAR 1234,<CONTA>"),  # vírgula não liga
+    ("PAR 1234,56789-0", "<CONTA>", "PAR <CONTA>"),  # a regra não liga; a cadeia sai junto
     ("VEICULO RENAVAM 12345678901", "<NUMERO>", "VEICULO RENAVAM <NUMERO>"),
     ("CHASSI 9BWZZZ377VT004251", "<NUMERO>", "CHASSI 9BWZZZ377VT<NUMERO>"),
     ("MATRICULA 12.345 DO 2O CRI", "<NUMERO>", "MATRICULA <NUMERO> DO 2O CRI"),
@@ -776,20 +776,59 @@ MANTIDOS = [
     "POR R$ 350.000", "POR R$350.000", "US$ 15.000", "10.000 QUOTAS", "10.000QUOTAS",
     "PARTICIPACAO 33,33%", "AREA DE 12.345,67 M2", "50000 M2", "CNPJ 11.222.333/0001-81",
     "1234,56789 COTAS",
-    f"CNPJ {CNPJ_LETRAS_PONTUADO}", "ANO 2025", "AGENCIA 1234", "APTO 51", "TITULAR-CT-101",
+    f"CNPJ {CNPJ_LETRAS_PONTUADO}", "ANO 2025", "AGENCIA 1234", "TITULAR-CT-101",
     f"<cpf:{'a1' * 32}> <CONTA> <NUMERO> <ENDERECO>",
 ]  # fmt: skip
 ENDERECOS = [
-    ("CASA NA RUA DAS FLORES FICTICIAS, 123 APTO 45", "CASA NA <ENDERECO> APTO 45"),
+    ("CASA NA RUA DAS FLORES FICTICIAS, 123 APTO 45", "CASA NA <ENDERECO> APTO <NUMERO>"),
     ("SALA NA AV. BRASIL FICTICIA NO 1000", "SALA NA <ENDERECO>"),
     ("IMOVEL NA RUA 25 DE MARCO FICTICIA, 100", "IMOVEL NA <ENDERECO>"),
     ("ALAMEDA DOS IPES FICTICIOS 77B", "<ENDERECO>"),
     ("SITIO NA ESTRADA MUNICIPAL FICTICIA KM 12", "SITIO NA <ENDERECO>"),
     ("LOJA NA AV. FICTICIA, 1.578, SAO PAULO/SP", "LOJA NA <ENDERECO>, SAO PAULO/SP"),
     ("PREDIO NA RUA DAS FLORES FICTICIAS, 123 A 125, CENTRO", "PREDIO NA <ENDERECO>, CENTRO"),
-    ("CASA NA RUA DOS IPES FICTICIOS 40 E APTO 2", "CASA NA <ENDERECO> E APTO 2"),
+    ("CASA NA RUA DOS IPES FICTICIOS 40 E APTO 2", "CASA NA <ENDERECO> E APTO <NUMERO>"),
 ]
-SEM_ENDERECO = ["TERRENO LOTE 3 QUADRA 5", "RUA DAS FLORES FICTICIAS S/N", "GARUA 123"]
+SEM_ENDERECO = ["TERRENO SEM NUMERO", "RUA DAS FLORES FICTICIAS S/N", "GARUA 123"]
+LINCE_359 = [  # (texto, saída): casos da prévia da revisão do #359, com campo estruturado vazio
+    ("CONTA PREMIER <123456789>", "CONTA PREMIER <<NUMERO>>"),  # só letras é token
+    ("CONTA PREMIER 12345,45678-9", "CONTA PREMIER <NUMERO>"),
+    ("CONTA PREMIER 12345,67-89", "CONTA PREMIER <NUMERO>"),  # ",67-89" não é valor
+    ("CONTA PREMIER 1234,56789-0", "CONTA PREMIER <NUMERO>"),
+    ("CASA NA RUA PROJETADA 2, 177", "CASA NA <ENDERECO>"),
+    ("CASA NA RUA FICTICIA, NR. 177", "CASA NA <ENDERECO>"),
+    ("CASA NA RUA FICTICIA, NRO 177", "CASA NA <ENDERECO>"),
+    ("CASA NA RUA FICTICIA - 177", "CASA NA <ENDERECO>"),
+    ("RUA FICTICIA ADQUIRIDA EM 31/12/2025", "RUA FICTICIA ADQUIRIDA EM 31/12/2025"),
+    ("RUA FICTICIA 120, ADQUIRIDA EM 31/12/2025", "<ENDERECO>, ADQUIRIDA EM 31/12/2025"),
+    ("APTO 51, ADQUIRIDO EM 31/12/2025", "APTO <NUMERO>, ADQUIRIDO EM 31/12/2025"),
+]
+UNIDADES = [  # (texto, saída): o nome do edifício fica, o número da unidade sai
+    ("APARTAMENTO 51 DO EDIFICIO FICTICIO", "APARTAMENTO <NUMERO> DO EDIFICIO FICTICIO"),
+    ("APTO. 1203B, BLOCO 2", "APTO. <NUMERO>, BLOCO <NUMERO>"),
+    ("AP 7 DO CONDOMINIO FICTICIO", "AP <NUMERO> DO CONDOMINIO FICTICIO"),
+    ("APTOS 101 E 102", "APTOS <NUMERO>"),
+    ("APTO 51/52", "APTO <NUMERO>"),
+    ("LOTES 1, 2 E 3", "LOTES <NUMERO>"),
+    ("LOTES 1,2 E 3", "LOTES <NUMERO>"),
+    ("TERRENO LOTE 12 QUADRA 5", "TERRENO LOTE <NUMERO> QUADRA <NUMERO>"),
+    ("LT 3 QD 14", "LT <NUMERO> QD <NUMERO>"),
+    ("LOTE 12 (123A), QUADRA 5", "LOTE <NUMERO>, QUADRA <NUMERO>"),  # mesma unidade, outra notação
+    ("CASA NO 4", "CASA NO <NUMERO>"),
+    ("SALA: 1501", "SALA: <NUMERO>"),
+    ("UNIDADE 33, VAGA 210", "UNIDADE <NUMERO>, VAGA <NUMERO>"),
+    ("BOX 9", "BOX <NUMERO>"),
+    ("BL A APTO 33", "BL A APTO <NUMERO>"),
+    ("APTO 12345", "APTO <NUMERO>"),  # 5+ algarismos: sequência solta
+]
+SEM_UNIDADE = [  # valor, data e quantidade sem a palavra ficam iguais
+    "AREA DO LOTE 360,00 M2", "LOTE 1.000 M2", "R$ 1.234,56", "ADQUIRIDO EM 31/12/2025",
+    "10 QUOTAS", "500 ACOES", "3 APARTAMENTOS", "APARTAMENTO COM 3 QUARTOS", "LOTE DE 500 ACOES",
+    "AREA (123 M2)",
+    "SALARIO DE 2025", "CASAMENTO EM 2010", "PUBLICO 12", "SALTO 5", "MACAPA/AP, 2025",
+    "APOLICE 1234", "EMPRESA FICTICIA LTDA 2024", "BLOCO B", "LOTE 12,50 M2",
+    "R$ 1.234,56.", "R$ 12.345,67 E R$ 8.901,23", "VALOR 12.345,67-",
+]  # fmt: skip
 
 
 @pytest.mark.parametrize(("texto", "rotulo", "saida"), SOLTOS)
@@ -816,9 +855,34 @@ def test_logradouro_com_numero_vira_endereco(texto: str, saida: str) -> None:
     assert contar_livre(saida) == Counter()
 
 
+@pytest.mark.parametrize(("texto", "saida"), LINCE_359)
+def test_casos_da_previa_do_lince_saem_e_a_conferencia_conta(texto: str, saida: str) -> None:
+    assert mascarar_livre(texto) == saida
+    assert contar_livre(saida) == Counter()
+    if saida != texto:
+        bruto = json.dumps({"identificador": texto}).encode()
+        assert sum(conferir(bruto, Dicionario("CT-101")).values()) >= 1
+
+
+@pytest.mark.parametrize(("texto", "saida"), UNIDADES)
+def test_numero_da_unidade_do_imovel_vira_numero(texto: str, saida: str) -> None:
+    assert mascarar_livre(texto) == saida
+    contagem = contar_livre(texto)
+    assert contagem["unidade_do_imovel"] + contagem["sequencia_solta"] >= 1
+    assert contar_livre(saida) == Counter()
+    bruto = json.dumps({"identificador": texto}).encode()
+    assert sum(conferir(bruto, Dicionario("CT-101")).values()) >= 1
+
+
+@pytest.mark.parametrize("texto", SEM_UNIDADE)
+def test_sem_palavra_de_unidade_valor_data_e_quantidade_ficam(texto: str) -> None:
+    assert mascarar_livre(texto) == texto
+    assert contar_livre(texto) == Counter()
+
+
 @pytest.mark.parametrize("texto", SEM_ENDERECO)
 def test_sem_tipo_de_logradouro_ou_sem_numero_fica(texto: str) -> None:
-    assert mascarar_livre(texto) == texto
+    assert "<ENDERECO>" not in mascarar_livre(texto)
 
 
 @pytest.mark.parametrize("campo", ["discriminacao", "beneficiario", "fonte", "relacao",

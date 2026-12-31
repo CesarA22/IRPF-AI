@@ -152,20 +152,27 @@ _RESTO_DE_CONTA = re.compile(r"<CONTA>[^A-Z0-9<'\"]{0,4}\d{3,}")
 # sequência de algarismos (seguidos, ou ligados por UM ponto, hífen ou barra; vírgula não liga),
 # em qualquer posição (o fim de um chassi conta), com 5 ou mais algarismos vira rótulo neutro.
 # Ficam só: a data com dia e mês válidos (dd/mm/aaaa, dd/mm/aa, dd.mm.aaaa, dd-mm-aaaa, mm/aaaa,
-# aaaa-mm-dd), o CNPJ pontuado válido, os tokens e, se tiver forma de número, o valor (seguido de
-# vírgula e exatamente 2 algarismos) e a sequência com moeda logo antes ou unidade logo depois. É a mesma definição da
-# varredura de sequências longas do Farol. O rótulo é <CONTA> nos grupos de conta e aplicação e
-# <NUMERO> nos demais: pega conta, RENAVAM, matrícula, inscrição de IPTU, apólice e contrato.
+# aaaa-mm-dd), o CNPJ pontuado válido, os tokens (só letras, ou o <cpf:...>; "<123456789>" não é
+# token) e, se tiver forma de número, o valor (vírgula e exatamente 2 algarismos, sem algarismo ou
+# ".,-/" e algarismo depois) e a sequência com moeda logo antes ou unidade logo depois. É a mesma
+# definição da varredura de sequências longas do Farol. O rótulo é <CONTA> nos grupos de conta e
+# aplicação e <NUMERO> nos demais: pega conta, RENAVAM, matrícula, inscrição de IPTU, apólice e
+# contrato.
 GRUPOS_DE_CONTA = frozenset({"04", "06", "07"})
 _LIVRE = re.compile(
-    r"(<[^<>]*>)|([0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})|(\d+(?:[.\-/]\d+)*)"
+    r"(<[A-Za-z]+>|<(?i:cpf:[0-9a-f]{64})>)"
+    r"|([0-9A-Z]{2}\.[0-9A-Z]{3}\.[0-9A-Z]{3}/[0-9A-Z]{4}-\d{2})|(\d+(?:[.\-/]\d+)*)"
 )
+# Quando um pedaço vira rótulo, a cadeia ligada por vírgula sem espaço vai junto, para os dois
+# lados: "12345,45678-9" e "1234,56789-0" não deixam pedaço de conta.
+_CADEIA_ANTES = re.compile(r"(?:\d+(?:[.\-/]\d+)*,)+$")
+_CADEIA_DEPOIS = re.compile(r"(?:,\d+(?:[.\-/]\d+)*)+")
 _DIA, _MES = r"(?:0[1-9]|[12]\d|3[01])", r"(?:0[1-9]|1[0-2])"
 _DATA_LIVRE = re.compile(
     rf"{_DIA}/{_MES}/(?:\d{{4}}|\d{{2}})|{_DIA}\.{_MES}\.\d{{4}}|{_DIA}-{_MES}-\d{{4}}"
     rf"|{_MES}/\d{{4}}|\d{{4}}-{_MES}-{_DIA}"
 )
-_VALOR_DEPOIS = re.compile(r",\d{2}(?!\d)")
+_VALOR_DEPOIS = re.compile(r",\d{2}(?!\d|[.,\-/]\d)")
 # Valor, moeda e unidade só excetuam sequência com forma de número: só algarismos, ou milhar com
 # ponto. "123-456 QUOTAS" e "1234.56789-0,00" continuam sendo sequência solta.
 _FORMA_DE_NUMERO = re.compile(r"\d+|\d{1,3}(?:\.\d{3})+")
@@ -174,17 +181,38 @@ _UNIDADE_DEPOIS = re.compile(
     r"\s?(?:%|(?:QUOTAS?|COTAS?|ACOES|ACAO|TITULOS?|UNIDADES?|M2|M3|METROS?|HA|HECTARES?"
     r"|ALQUEIRES?|KG|GRAMAS?|REAIS|DOLARES|EUROS)(?![A-Z0-9]))"
 )
-# Número do logradouro: com ou sem ponto de milhar ("1.234"), com letra, e a faixa ("123 A 125").
+# Número do logradouro: com ou sem ponto de milhar ("1.234"), com letra, a faixa ("123 A 125") e
+# o segundo número depois da vírgula ("PROJETADA 2, 177"). Antes dele, vírgula ou hífen e o
+# prefixo (N, NO, NR, NRO, NUM, NUMERO). Número seguido de ".,-/" e algarismo não é de logradouro:
+# é data, valor ou número maior ("ADQUIRIDA EM 31/12/2025" fica).
+_NUM_LOGRADOURO = r"(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?"
+_PREFIXO_DE_NUMERO = r"(?:N(?:[O0]|RO?|UM|UMERO)?\.?\s*)?"
+_FIM_DE_NUMERO = r"(?![0-9A-Z]|[.,/\-]\d)"
 _NUMERO_DE_LOGRADOURO = (
-    r"(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?"
-    r"(?:\s?(?:A|E|/|-)\s?(?:\d{1,3}(?:\.\d{3})+|\d{1,6})[A-Z]?(?![0-9A-Z]))?"
+    rf"\s*[,\-]?\s*{_PREFIXO_DE_NUMERO}{_NUM_LOGRADOURO}"
+    rf"(?:\s?(?:A|E|/|-)\s?{_NUM_LOGRADOURO}(?![0-9A-Z]))?"
+    rf"(?:\s*,\s*{_PREFIXO_DE_NUMERO}{_NUM_LOGRADOURO})?{_FIM_DE_NUMERO}"
 )
 # Logradouro com número em texto livre (#357): o tipo, até 8 palavras e o número. O endereço do
 # campo estruturado já sai pelo dicionário; este pega o que não está nele.
 _LOGRADOURO_LIVRE = re.compile(
     r"(?<![A-Z0-9])(?:RUA|R\.|AVENIDA|AV\.?|ALAMEDA|AL\.|TRAVESSA|TV\.|ESTRADA|ESTR\.|RODOVIA"
     r"|ROD\.|PRACA|PCA\.?|LARGO|VIELA|BECO)\s+[A-Z0-9][A-Z0-9'.]*(?:\s+[A-Z0-9][A-Z0-9'.]*){0,7}?"
-    rf"\s*,?\s*(?:N[O0]?\.?\s*|NUMERO\s*)?{_NUMERO_DE_LOGRADOURO}(?![0-9A-Z])"
+    rf"{_NUMERO_DE_LOGRADOURO}"
+)
+# Número da unidade do imóvel (#357): de 1 a 4 algarismos, com letra opcional, logo depois da
+# palavra de unidade, a lista ou faixa que segue ("APTOS 101 E 102", "51/52") e o número entre
+# parênteses logo depois, que é a mesma unidade em outra notação ("LOTE 12 (12A)"). Junto com o nome
+# do edifício ou condomínio, o apartamento leva à pessoa pelo registro de imóveis; sem o número,
+# não. O nome do edifício fica. Valor logo depois ("LOTE 360,00 M2"), data e parte de número
+# maior ("LOTE 1.000 M2") ficam; 5+ algarismos já saem como sequência solta.
+_NUMERO_CURTO = r"\d{1,4}[A-Z]?"
+_UNIDADE_DO_IMOVEL = re.compile(
+    r"(?<![A-Z0-9])(?:APARTAMENTOS?|APTOS?|APS?|LOTES?|LT|QUADRAS?|QD|CASAS?|SALAS?|BLOCOS?|BL"
+    r"|UNIDADES?|BOX|VAGAS?)\.?:?\s*(?:N[O0]?S?\.?\s*|NUMEROS?\s*)?"
+    rf"({_NUMERO_CURTO}(?:(?:\s?(?:E|A|/|-)\s?|,\s|,(?!\d{{2}}(?!\d))){_NUMERO_CURTO})*"
+    rf"(?:\s?\(\s?{_NUMERO_CURTO}\s?\))?)"
+    rf"{_FIM_DE_NUMERO}"
 )
 # Onde a conferência procura: na saída do #340 e no plano da carga (ADR 0017).
 _CAMPOS_LIVRES = frozenset(
@@ -330,7 +358,7 @@ def _cnpj_pontuado(bruto: str) -> str:
 def _padrao_endereco(tipos: Iterable[str], nome: str) -> str:
     alternativas = "|".join(re.escape(t) for t in tipos)
     tipo = rf"(?:{alternativas})\.?\s+" if alternativas else ""
-    numero = rf"(?:\s*,?\s*(?:N[O0]?\.?\s*)?{_NUMERO_DE_LOGRADOURO})?"
+    numero = rf"(?:{_NUMERO_DE_LOGRADOURO})?"
     return rf"(?<![A-Z0-9]){tipo}{re.escape(nome)}{numero}(?![A-Z0-9])"
 
 
@@ -621,18 +649,23 @@ def _solta(m: re.Match[str]) -> bool:
 
 
 def mascarar_livre(texto: str, rotulo: str = "<NUMERO>") -> str:
-    """Texto livre já limpo (#357): logradouro com número vira ``<ENDERECO>``; sequência solta
-    vira ``rotulo`` (``<CONTA>`` nos grupos de conta e aplicação, ``<NUMERO>`` nos demais)."""
+    """Texto livre já limpo (#357): logradouro com número vira ``<ENDERECO>``; o número da
+    unidade do imóvel vira ``<NUMERO>``; sequência solta vira ``rotulo`` (``<CONTA>`` nos grupos
+    de conta e aplicação, ``<NUMERO>`` nos demais)."""
     texto = _LOGRADOURO_LIVRE.sub("<ENDERECO>", texto)
+    texto = _UNIDADE_DO_IMOVEL.sub(
+        lambda m: m.group(0)[: m.start(1) - m.start(0)] + "<NUMERO>", texto
+    )
     partes, pos = [], 0
     for m in _LIVRE.finditer(texto):
         if m.start() < pos or not _solta(m):
             continue
-        # As casas decimais logo depois (",67890123 COTAS") vão junto: sem a parte inteira não são
-        # valor, e "<CONTA>,67890123" seria resto de conta.
-        fracao = re.match(r",\d+", texto[m.end() :])
-        partes += [texto[pos : m.start()], rotulo]
-        pos = m.end() + (fracao.end() if fracao else 0)
+        # A cadeia ligada por vírgula vai junto: as casas decimais (",67890123 COTAS") sem a parte
+        # inteira não são valor, e "<CONTA>,67890123" ou "1234,<CONTA>" seria resto de conta.
+        antes = _CADEIA_ANTES.search(texto, pos, m.start())
+        depois = _CADEIA_DEPOIS.match(texto, m.end())
+        partes += [texto[pos : antes.start() if antes else m.start()], rotulo]
+        pos = depois.end() if depois else m.end()
     return "".join([*partes, texto[pos:]])
 
 
@@ -642,6 +675,7 @@ def contar_livre(texto: str) -> Counter[str]:
     return Counter(
         sequencia_solta=sum(_solta(m) for m in _LIVRE.finditer(t)),
         endereco_livre=len(_LOGRADOURO_LIVRE.findall(t)),
+        unidade_do_imovel=len(_UNIDADE_DO_IMOVEL.findall(t)),
     )
 
 
