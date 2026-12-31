@@ -27,7 +27,13 @@ from irpf_ai.core.config import Settings
 from irpf_ai.llm import FakeCall, FakeLLMGateway
 from tests.conftest import liberar_sessao
 from tests.integration.conftest import Neo4jConn
-from tests.integration.test_ferramentas_grafo import ART25, GRAFO, Leitor
+from tests.integration.test_ferramentas_grafo import (
+    ART25,
+    CRIAR_SINTETICOS,
+    GRAFO,
+    SINTETICOS,
+    Leitor,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -281,6 +287,17 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
          "os mesmos para todos os dossiês"),
         ("Compare todos os bens do CT-101 com os bens no exterior do CT-102",
          "os mesmos para todos os dossiês"),
+        # #360, modo conservador: com "pagou", só o papel claro na mesma oração. O dossiê que paga
+        # a renda, o verbo que atravessa outro CT, a vírgula no meio e as outras formas se abstêm.
+        ("Quais rendimentos o CT-101 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais rendimentos a titular do CT-101 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas do CT-101 o CT-102 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas do CT-101 o CT102 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quem pagou, em 2025, rendimentos ao CT-101?", "só responde por quadro inteiro"),
+        ("Quais rendimentos foram pagos pelo CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas foram pagas ao titular do CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais rendimentos foram pagos pelo CT-101 ao CT-102 em 2025?",
+         "só responde por quadro inteiro"),
     ],
 )  # fmt: skip
 async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
@@ -292,6 +309,30 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
     assert r.abstained
     assert motivo in r.answer
     assert conversa.llm.calls == []
+    if "quadro inteiro" in motivo:  # o roteador recusa antes de qualquer consulta
+        assert r.queries == []
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "total"),
+    [
+        ("Quais rendimentos o CT-101 recebeu em 2025?", "com total de R$ 1.200,00"),
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quem pagou rendimentos à titular do CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quais despesas a titular do CT-101 pagou em 2025?", "com total de R$ 300,00"),
+        ("Quais despesas o titular do CT-101 pagou em 2025?", "com total de R$ 300,00"),
+        ("Quais despesas o CT-101 pagou em 2025?", "com total de R$ 300,00"),
+    ],
+)  # fmt: skip
+async def test_o_ano_de_receber_ou_pagar_responde_com_o_quadro_do_dossie(
+    conversa: Conversa, pergunta: str, total: str
+) -> None:
+    """Com o ano lido (#360), o papel claro do dossiê na mesma oração responde."""
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert [q.ferramenta for q in r.queries] == ["declaracao_entregue"]
+    assert any(total in c.texto for c in r.claims)
 
 
 DOCUMENTO = uuid.uuid4().hex
@@ -344,3 +385,68 @@ def test_a_correcao_do_consultor_muda_a_completude_do_dossie_e_so_dele(
         assert falta("CT-001") == (errado, 0)
         corrigir("TD-BALANCO-PARTICIPACAO")
         assert falta("CT-001") == (certo, 0)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "dossies", "frase"),
+    [
+        ("Quais os 3 mais complexos por volume patrimonial?", {"CT-001", "CT-002", "CT-003"},
+         "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de fora"),
+        ("Quais os 3 mais complexos por volume patrimonial entre os sintéticos?", set(SINTETICOS),
+         "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede."),
+    ],
+)  # fmt: skip
+async def test_o_agregado_diz_quais_dossies_considerou(
+    conversa: Conversa, grafo: Driver, pergunta: str, dossies: set[str], frase: str
+) -> None:
+    """#364: por padrão, só os reais; os sintéticos, quando a pergunta os pede."""
+    grafo.execute_query(CRIAR_SINTETICOS)
+
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert {linha[1] for linha in r.tables[0].linhas} == dossies
+    assert r.claims[-1].texto.startswith(frase)  # no fim, como a frase do ano
+    assert frase in r.answer
+    assert any(c.origem == "llm" for c in r.claims)  # e o resumo do modelo continua
+
+
+REAIS_DA_FIXTURE = {"CT-001", "CT-002", "CT-003"}
+SO_REAIS = "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de fora"
+SO_SINT = "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede."
+TODOS = "Considerei os dossiês reais e os sintéticos (SINT), de demonstração, como a pergunta pede."
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "coluna", "dossies", "frase"),
+    [
+        # Revisão do Coruja no #365: a negação dá a mesma tabela do padrão.
+        ("Quais os 3 mais complexos por volume patrimonial sem incluir os sintéticos?", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
+        ("Quais os 3 mais complexos por volume patrimonial? Não inclua os sintéticos.", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
+        ("Quais os 3 mais complexos por volume patrimonial, incluindo os sintéticos?", 1,
+         set(SINTETICOS), TODOS),  # o imóvel grande de cada sintético passa à frente
+        ("Qual o ranking de reais e sintéticos por volume patrimonial?", 1,
+         set(SINTETICOS) | {"CT-001", "CT-002"}, TODOS),  # top 5: o CT-003 tem volume zero
+        ("Quantos dossiês SINT existem?", 0, set(SINTETICOS), SO_SINT),
+        ("Liste os dossiês incluindo os SINT", 0, set(SINTETICOS) | REAIS_DA_FIXTURE, TODOS),
+        ("Liste os dossiês sem os sintéticos", 0, REAIS_DA_FIXTURE, SO_REAIS),
+        # Rodada 2 do Coruja.
+        ("Liste os dossiês, não inclua os reais", 0, set(SINTETICOS), SO_SINT),
+        ("Ranking exclusivamente dos dossiês sintéticos por volume patrimonial", 1,
+         set(SINTETICOS), SO_SINT),
+        ("Quais os 3 mais complexos por volume patrimonial excluindo os sintéticos?", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
+    ],
+)  # fmt: skip
+async def test_a_amostra_pedida_de_varios_jeitos(
+    conversa: Conversa, grafo: Driver, pergunta: str, coluna: int, dossies: set[str], frase: str
+) -> None:
+    grafo.execute_query(CRIAR_SINTETICOS)
+
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert {linha[coluna] for linha in r.tables[0].linhas} == dossies
+    assert r.claims[-1].texto.startswith(frase)

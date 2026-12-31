@@ -974,8 +974,9 @@ NAO_DEU = "não deu para saber de qual ano-calendário é a pergunta; "
         ("O que falta no CT-001 em 2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
         ("O que falta no CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
         ("O que fundamenta a V15 para o CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        # O ano da renda recebida é o ano-calendário (#360), e o dossiê é de outro.
         ("O que falta no CT-001, que recebeu lucros em 2025?",
-         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
         # E o controle: a data em que o bem mudou de dono não é o ano da pergunta.
         ("O que fundamenta a V15 para o CT-001, que vendeu a casa em 2025?", None),
         ("O que falta no CT-001, que vendeu a casa em 2025?", None),
@@ -1114,3 +1115,59 @@ async def test_status_que_entram_no_ranking(
         ranking = await rodar(leitor, "ranking_complexidade", criterio="n_ativos_passivos")
 
     assert ("CT-003" in {x["dossie"] for x in ranking.consultas[0].linhas}) is conta
+
+
+# Três sintéticos ao lado dos reais simulados (CT-001 a CT-003): pela marca e pelo prefixo, cada um
+# com um imóvel grande, que passaria à frente no ranking se entrasse (#364).
+SINTETICOS = {"SINT-CT-960": "sintetico: true, ", "SINT-CT-961": "", "CT-962": "sintetico: true, "}
+CRIAR_SINTETICOS = "CREATE " + ", ".join(
+    f"(:Dossie:Contribuinte:TesteFerramentas {{id: '{id_}', {marca}ano_calendario: 2026, "
+    f"status: 'aberto'}})<-[:TITULAR_DE]-(:PessoaFisica:Contribuinte:TesteFerramentas "
+    f"{{id_pseudonimo: 'sint-{n}', rotulo: 'Sintética {n}'}})-[:POSSUI {{percentual: 100}}]->"
+    f"(:ItemPatrimonial:TesteFerramentas {{id: 'IT-SINT-{n}', tipo_codigo: 'TI-IMOVEL', "
+    f"natureza: 'ativo', pais: 'BR'}})-[:TEM_SALDO]->(:Saldo:TesteFerramentas {{id: 'SA-SINT-{n}', "
+    f"data: date('2026-12-31'), valor: 9000000.0, base: 'custo', fonte_dado: 'declaracao', "
+    f"moeda: 'BRL'}})"
+    for n, (id_, marca) in enumerate(SINTETICOS.items())
+)
+APAGAR_SINTETICOS = (
+    "MATCH (n:TesteFerramentas) WHERE n.id IN $ids OR n.id STARTS WITH 'IT-SINT-' "
+    "OR n.id STARTS WITH 'SA-SINT-' OR n.id_pseudonimo STARTS WITH 'sint-' DETACH DELETE n"
+).replace("$ids", str(list(SINTETICOS)))
+REAIS = ["CT-001", "CT-002", "CT-003"]
+
+
+async def test_agregados_deixam_os_sinteticos_de_fora_por_padrao(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn
+) -> None:
+    with mutacao(neo4j_exclusivo, CRIAR_SINTETICOS, APAGAR_SINTETICOS):
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="volume_patrimonial")
+        lista = await rodar(leitor, "listar_dossies")
+        tipos = await rodar(leitor, "tipos_de_ativo_e_contribuintes", natureza="ativo")
+
+    assert [x["dossie"] for x in ranking.consultas[0].linhas] == ["CT-002", "CT-001", "CT-003"]
+    assert [x["dossie"] for x in lista.consultas[0].linhas] == REAIS
+    imovel = next(x for x in tipos.consultas[0].linhas if x["tipo_codigo"] == "TI-IMOVEL")
+    assert not set(SINTETICOS) & set(imovel["contribuintes"])
+    for r in (ranking, lista, tipos):
+        assert r.fatos[-1].texto == (
+            "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de "
+            "fora; para incluí-los, peça os sintéticos."
+        )
+    assert textos(lista)[0] == "Há 3 dossiês reais em análise."
+
+
+@pytest.mark.parametrize(
+    ("amostra", "dossies"), [("sinteticos", sorted(SINTETICOS)), ("todos", [*REAIS, *SINTETICOS])]
+)
+async def test_agregados_com_os_sinteticos_quando_pedidos(
+    leitor: Leitor, neo4j_exclusivo: Neo4jConn, amostra: str, dossies: list[str]
+) -> None:
+    with mutacao(neo4j_exclusivo, CRIAR_SINTETICOS, APAGAR_SINTETICOS):
+        lista = await rodar(leitor, "listar_dossies", amostra=amostra)
+        ranking = await rodar(leitor, "ranking_complexidade", criterio="volume_patrimonial",
+                              amostra=amostra)  # fmt: skip
+
+    assert sorted(x["dossie"] for x in lista.consultas[0].linhas) == sorted(dossies)
+    assert ranking.consultas[0].linhas[0]["dossie"] in SINTETICOS  # o imóvel grande passa à frente
+    assert ranking.consultas[0].filtros["amostra"] == amostra

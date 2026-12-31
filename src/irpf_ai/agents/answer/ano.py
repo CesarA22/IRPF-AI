@@ -173,6 +173,28 @@ _DO_CASO = re.compile(
     rf" (?:\d\d?o? de )?(?:{_NOME_DO_MES}(?: de |[ /]))?(?:\d\d?[/.-]){{0,2}}(?P<ano>{_AAAA})"
 )
 
+# Com um dossiê, o ano da renda recebida, ou da despesa paga, é o ano-calendário dela (#360): "o que o
+# CT-103 recebeu em 2025", "as despesas pagas em 2025". Até seis palavras entre o verbo e o ano, sem
+# pontuação. O imposto, o DARF e a restituição ficam de fora: costumam ser do ano da declaração, e o
+# ano segue solto. "Recebe", no presente, também: pode ser o ano que vem. Sem dossiê, o ano pode ser
+# do caso que a regra trata ("lucros apurados até 2025 e pagos em 2026"), e segue solto.
+_RECEBEU = (
+    r"(?:receb(?:eu|i|emos|eram|id[ao]s?)|pag(?:ou|uei|amos|aram|[ao]s?)"
+    r"|aufer(?:iu|i|imos|iram|id[ao]s?))"
+)
+_DO_IMPOSTO = r"(?:impostos?|darfs?|restituic(?:ao|oes)|irpf|dirpf|ir|declarac(?:ao|oes)|multas?)"
+# Uma palavra tem letra ou algarismo: "R$ 1.000" e "CT-101" são palavras; a vírgula, o ponto e o
+# travessão sozinho (que `_escrito` troca por hífen) cortam a ligação.
+_PALAVRA = r"(?=[^\s,;.?!:()]*[a-z0-9])(?:[^\s,;.?!:()]|\.(?=\d))+"
+_NO_ANO_DE_RECEBER = re.compile(
+    rf"\b{_RECEBEU}\b(?: (?!{_DO_IMPOSTO}\b){_PALAVRA}){{0,6}}"
+    rf" (?P<quando>em|no ano de|durante(?: o ano de)?) (?P<ano>{_AAAA})(?! ?/ ?\d)"
+)
+# O imposto também vem antes do particípio: "com o DARF pago em 2026", "a restituição recebida", "o
+# imposto de renda que foi pago". A expressão inteira conta como uma, antes das três palavras.
+_FISCAL = rf"(?:impostos? (?:de|sobre a) renda(?: retido(?: na fonte)?)?|{_DO_IMPOSTO})"
+_IMPOSTO_ANTES = re.compile(rf"\b{_FISCAL}\b(?: {_PALAVRA}){{0,3}} ?$")
+
 
 @dataclass(frozen=True, slots=True)
 class AnoPedido:
@@ -217,7 +239,7 @@ def ler(pergunta: str) -> AnoPedido:
     return _ler(_escrito(pergunta))
 
 
-def _ler(texto: str) -> AnoPedido:
+def _ler(texto: str, *, do_recebimento: bool = False) -> AnoPedido:
     texto = texto.replace("\n", " ")
     anos: set[int] = set()
     lidos: set[int] = set()  # onde está cada ano que tem quem o diga
@@ -230,6 +252,14 @@ def _ler(texto: str) -> AnoPedido:
         exercicio = exercicio or rotulo is not None
         duvida = duvida or _MENOS_ESTE.search(antes) is not None
         lidos.update(range(*m.span("anos")))
+    for m in _NO_ANO_DE_RECEBER.finditer(texto) if do_recebimento else ():
+        if m.start("ano") in lidos or _IMPOSTO_ANTES.search(texto[: m.start()]):
+            continue  # o ano do imposto segue solto: costuma ser o da declaração
+        if _MENOS_ESTE.search(texto[: m.start("quando")]):
+            duvida = True  # "exceto em 2026", "mas não em 2026": nunca esse ano, e na dúvida pede
+            continue
+        anos.add(int(m["ano"]))
+        lidos.update(range(*m.span("ano")))
     soltos = {int(m[0]) for m in re.finditer(_AAAA, texto) if m.start() not in lidos}
     resto = _NAO_E_ANO.sub(" ; ", _COM_O_ANO.sub("#", texto))
     duvida = duvida or bool(_SEM_EXPLICACAO.search(resto) or ANO_RELATIVO.search(texto))
@@ -339,7 +369,7 @@ def _um_ano_so(pergunta: str, *, com_dossie: bool) -> AnoPedido:
     if com_dossie:
         do_caso = tuple(int(m["ano"]) for m in _DO_CASO.finditer(texto))
         texto = _DO_CASO.sub(" ; ", texto)
-    pedido = _ler(texto)
+    pedido = _ler(texto, do_recebimento=com_dossie)
     if _so_ha_um_ano_possivel(texto, com_dossie=com_dossie):
         pedido = replace(pedido, anos=pedido.anos or pedido.soltos)
     soltos = tuple(a for a in pedido.soltos if a not in pedido.anos)
