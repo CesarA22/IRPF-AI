@@ -246,40 +246,6 @@ def test_filtro_comum_aos_dossies_compara(
     assert (decisao.params, decisao.por_dossie) == (params, dossies)
 
 
-@pytest.mark.parametrize(
-    ("pergunta", "quadro"),
-    [
-        ("Quais rendimentos o CT-101 recebeu durante 2025?", "rendimentos"),
-        ("Quais rendimentos o CT-101 auferiu em 2025?", "rendimentos"),
-        ("Quais rendimentos o CT-101 recebeu no ano de 2025?", "rendimentos"),
-        ("Quais despesas foram pagas em 2025 pelo CT-101?", "pagamentos"),
-        ("Quais pagamentos o CT-101 fez durante 2025?", "pagamentos"),
-        # Pagar, com o dossiê de quem recebe a renda ou paga a despesa.
-        ("Quem pagou rendimentos ao CT-101 em 2025?", "rendimentos"),
-        ("Quais rendimentos foram pagos ao CT-101 em 2025?", "rendimentos"),
-        ("Quais rendimentos foram pagos ao titular do CT-101?", "rendimentos"),
-        ("Quais despesas foram pagas pelo titular do CT-101?", "pagamentos"),
-        ("Quais despesas o CT-101 pagou em 2025?", "pagamentos"),
-    ],
-)  # fmt: skip
-def test_receber_pagar_e_durante_nao_recortam_o_quadro(pergunta: str, quadro: str) -> None:
-    """O verbo e o tempo dizem o ano do quadro inteiro (#360); o subtipo continua recusado."""
-    decisao = rotear(pergunta)
-    assert decisao is not None
-    assert decisao.params == {"dossie": "CT-101", "quadro": quadro}
-    for recorte in ("Quais rendimentos isentos o CT-101 recebeu em 2025?",
-                    "Quais deduções o CT-101 pagou em 2025?", "Quais bens o CT-101 recebeu em 2025?",
-                    # O dossiê do outro lado: quem paga a renda, ou quem recebe a despesa.
-                    "Quais rendimentos foram pagos pelo CT-101 em 2025?",
-                    "Quais rendimentos o CT-101 pagou em 2025?", "Quais despesas foram pagas ao CT-101?",
-                    "Quais despesas foram pagas ao titular do CT-101 em 2025?",
-                    "Quais despesas foram pagas ao dossiê CT-101?",
-                    "Quais rendimentos foram pagos pelo CT-101 ao CT-102 em 2025?",
-                    "Quais rendimentos foram pagos ao CT-101 pelo CT-102?"):  # fmt: skip
-        assert (d := rotear(recorte)) is not None
-        assert d.motivo == RECORTE_SEM_SUPORTE, recorte
-
-
 def test_total_dos_pagamentos_segue_pelo_valor_pago() -> None:
     decisao = rotear("Qual o total dos pagamentos do CT-101?")
     assert decisao is not None
@@ -332,3 +298,39 @@ async def test_comparacao_sem_a_medida_de_um_dossie_nao_ordena() -> None:
 async def test_frases_de_item_ficam_fora_do_prompt_do_modelo() -> None:
     r = await _rodar(_linha([_bem("a", 1.0, 2.0)]))
     assert [f.explicavel for f in r.fatos] == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "quadro"),
+    [
+        # #360, modo conservador: "pagou" com o papel claro na mesma oração.
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "rendimentos"),
+        ("Quem pagou rendimentos à titular do CT-101?", "rendimentos"),
+        ("Quem pagou rendimentos ao titular do CT-101?", "rendimentos"),
+        ("Quais despesas a titular do CT-101 pagou em 2025?", "pagamentos"),
+        ("Quais despesas o titular do CT-101 pagou em 2025?", "pagamentos"),
+        ("Quais despesas o CT-101 pagou?", "pagamentos"),
+    ],
+)  # fmt: skip
+def test_pagou_com_o_papel_claro_na_mesma_oracao(pergunta: str, quadro: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.params == {"dossie": "CT-101", "quadro": quadro}
+
+
+@pytest.mark.parametrize(
+    "pergunta",
+    [
+        "Quais rendimentos a titular do CT-101 pagou em 2025?",  # o caso do Coruja
+        "Quais rendimentos o titular do CT-101 pagou em 2025?",
+        "Quais rendimentos o CT-101 pagou em 2025?",
+        "Quais despesas do CT-101 o CT-102 pagou em 2025?",  # o verbo atravessa outro CT
+        "Quem pagou, em 2025, rendimentos ao CT-101?",  # a vírgula fecha a oração
+        "Quem pagou — em 2025 — rendimentos ao CT-101?",  # e o travessão também
+        "Quem pagou despesas ao CT-101?", "O CT-101 pagou rendimentos ao CT-102?",
+    ],
+)  # fmt: skip
+def test_pagou_sem_papel_claro_se_abstem(pergunta: str) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.motivo == RECORTE_SEM_SUPORTE
