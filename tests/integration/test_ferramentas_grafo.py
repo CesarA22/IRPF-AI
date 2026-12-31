@@ -974,8 +974,9 @@ NAO_DEU = "não deu para saber de qual ano-calendário é a pergunta; "
         ("O que falta no CT-001 em 2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
         ("O que falta no CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
         ("O que fundamenta a V15 para o CT-001/2025?", f"{DIVERGE}é sobre o ano-calendário 2025."),
+        # O ano da renda recebida é o ano-calendário (#360), e o dossiê é de outro.
         ("O que falta no CT-001, que recebeu lucros em 2025?",
-         f"{DIVERGE}fala em 2025{SEM_O_OUTRO}"),
+         f"{DIVERGE}é sobre o ano-calendário 2025."),
         # E o controle: a data em que o bem mudou de dono não é o ano da pergunta.
         ("O que fundamenta a V15 para o CT-001, que vendeu a casa em 2025?", None),
         ("O que falta no CT-001, que vendeu a casa em 2025?", None),

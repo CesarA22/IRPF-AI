@@ -281,6 +281,17 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
          "os mesmos para todos os dossiês"),
         ("Compare todos os bens do CT-101 com os bens no exterior do CT-102",
          "os mesmos para todos os dossiês"),
+        # #360, modo conservador: com "pagou", só o papel claro na mesma oração. O dossiê que paga
+        # a renda, o verbo que atravessa outro CT, a vírgula no meio e as outras formas se abstêm.
+        ("Quais rendimentos o CT-101 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais rendimentos a titular do CT-101 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas do CT-101 o CT-102 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas do CT-101 o CT102 pagou em 2025?", "só responde por quadro inteiro"),
+        ("Quem pagou, em 2025, rendimentos ao CT-101?", "só responde por quadro inteiro"),
+        ("Quais rendimentos foram pagos pelo CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais despesas foram pagas ao titular do CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais rendimentos foram pagos pelo CT-101 ao CT-102 em 2025?",
+         "só responde por quadro inteiro"),
     ],
 )  # fmt: skip
 async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
@@ -292,6 +303,30 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
     assert r.abstained
     assert motivo in r.answer
     assert conversa.llm.calls == []
+    if "quadro inteiro" in motivo:  # o roteador recusa antes de qualquer consulta
+        assert r.queries == []
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "total"),
+    [
+        ("Quais rendimentos o CT-101 recebeu em 2025?", "com total de R$ 1.200,00"),
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quem pagou rendimentos à titular do CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quais despesas a titular do CT-101 pagou em 2025?", "com total de R$ 300,00"),
+        ("Quais despesas o titular do CT-101 pagou em 2025?", "com total de R$ 300,00"),
+        ("Quais despesas o CT-101 pagou em 2025?", "com total de R$ 300,00"),
+    ],
+)  # fmt: skip
+async def test_o_ano_de_receber_ou_pagar_responde_com_o_quadro_do_dossie(
+    conversa: Conversa, pergunta: str, total: str
+) -> None:
+    """Com o ano lido (#360), o papel claro do dossiê na mesma oração responde."""
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert [q.ferramenta for q in r.queries] == ["declaracao_entregue"]
+    assert any(total in c.texto for c in r.claims)
 
 
 DOCUMENTO = uuid.uuid4().hex

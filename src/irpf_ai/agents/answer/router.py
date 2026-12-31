@@ -8,6 +8,7 @@ devolve `None` e quem chama recorre à rota vetorial. A ordem das regras importa
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from irpf_ai.agents.answer.routes.tools import normalizar
@@ -203,6 +204,18 @@ _SUBTIPOS = re.compile(
     r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
 )
 _CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
+# "Pagou" (#360, modo conservador): com o ano já lido, o papel do dossiê decide o quadro. Só vale na
+# mesma oração: quem recebe a renda ("quem pagou rendimentos ao CT-101", "à titular do CT-101") ou
+# quem paga a despesa ("o CT-101 pagou", "a titular do CT-101 pagou"). Qualquer outra forma se abstém.
+# Lido na pergunta com a pontuação (sem acento, minúscula), porque a vírgula fecha a oração.
+_ORACAO = r"[^,;.?!:()]"
+_CORTA_A_ORACAO = re.compile("[\u2010-\u2015\u2022\u2190-\u21ff]")  # travessão, marcador, seta
+_CT_COM_PONTUACAO = re.compile(r"\b(?:sint[ -]?)?ct[ -]?\d{1,4}\b")
+_RECEBE_DE_QUEM_PAGOU = re.compile(rf"\bpagou\b{_ORACAO}* (?:ao|a)(?: titular d[oa])? $")
+_SUJEITO_DE_PAGOU = re.compile(
+    rf"^(?: (?!{_CT_COM_PONTUACAO.pattern})[^\s,;.?!:()]+){{0,2}} pagou\b"
+)
+_PAPEL_DE_PAGOU = {"rendimentos": "recebe", "pagamentos": "paga"}
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
 _ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
@@ -329,7 +342,7 @@ def rotear(pergunta: str) -> Decisao | None:
             params["tipo_item"] = termo
         return Decisao("documentos_exigidos", "documentos_exigidos", params)
 
-    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)))):
+    if dossies and (declaracao := _declaracao(texto, tuple(dict.fromkeys(dossies)), pergunta)):
         return declaracao
 
     if _TIPOS.search(texto):
@@ -364,7 +377,7 @@ def rotear(pergunta: str) -> Decisao | None:
     return None
 
 
-def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
+def _declaracao(texto: str, dossies: tuple[str, ...], pergunta: str = "") -> Decisao | None:
     """O quadro da declaração entregue e os filtros, ou a abstenção com motivo (#353). None: a
     pergunta não fala de quadro nenhum."""
     resto = _CT_NORMAL.sub(" ", texto)
@@ -382,6 +395,18 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
     aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
     if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
         return recusa
+    if "pagou" in palavras and quadro in _PAPEL_DE_PAGOU:
+        sem_traco = _CORTA_A_ORACAO.sub(" , ", unicodedata.normalize("NFC", pergunta))
+        bruto = " ".join(
+            unicodedata.normalize("NFKD", sem_traco)
+            .encode("ascii", "ignore")
+            .decode()
+            .lower()
+            .split()
+        )
+        cts = list(_CT_COM_PONTUACAO.finditer(bruto))
+        if not cts or any(_papel_com_pagou(bruto, m) != _PAPEL_DE_PAGOU[quadro] for m in cts):
+            return recusa
     if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
         return recusa
     params: dict[str, object] = {"quadro": quadro}
@@ -403,6 +428,15 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
             "declaracao_entregue", "declaracao_entregue", {"dossie": dossies[0], **params}
         )
     return Decisao("comparar_declaracoes", "declaracao_entregue", params, por_dossie=dossies)
+
+
+def _papel_com_pagou(texto: str, m: re.Match[str]) -> str | None:
+    """O dossiê recebe ("pagou ... ao CT") ou paga ("o CT pagou")? None, se a oração não diz."""
+    if _RECEBE_DE_QUEM_PAGOU.search(texto[: m.start()]):
+        return "recebe"
+    if _SUJEITO_DE_PAGOU.match(texto[m.end() :]):
+        return "paga"
+    return None
 
 
 def _filtro_comum(texto: str) -> bool:
