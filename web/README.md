@@ -317,23 +317,47 @@ e2e/                   Playwright: fluxos e capturas
       conversa volta ao lugar, e só depois vem a releitura (`noFimDaLeitura`, em `cache.ts`). A espera é
       uma por leitura, e não uma por pedido: gravar no cache avisa quem espera no meio da gravação, e
       um pedido velho terminaria depois do novo.
-    - **A página e a lista podem discordar do título** quando a página foi lida antes de ele mudar e
-      chegou depois. Vale o da pessoa sobre o automático, e este sobre o provisório; no empate, o da
-      lista (`conferirComALista`, em `cache.ts`). As mensagens são as da página, e as duas são relidas.
-      Também são relidas quando concordam, mas a lista ainda ia ser relida: as duas podem ter o de antes.
+    - **A página e a lista podem discordar** do título, ou de a conversa estar arquivada, quando a página
+      foi lida antes da mudança e chegou depois. Do título, vale o da pessoa sobre o automático, e este
+      sobre o provisório; no empate, o da lista (`conferirComALista`, em `cache.ts`). Se ela está
+      arquivada, quem diz é a lista. As mensagens são as da página, e as duas são relidas. Também pedem a
+      releitura a página que diz que a conversa é de uma lista em que ela não está, e a que concorda com
+      uma lista que ainda vai ser relida: as duas podem ter o de antes.
     - **Excluir e desfazer** (`excluir.tsx`, um diálogo só para a página, e `aviso-de-saida.tsx`, no pé da
       lista). As excluídas vivem em `Saidas` (`src/lib/chat/saidas.ts`), acima da lista: ela as esconde e
       a tela da conversa diz "Conversa excluída", venha o dado de onde vier. Uma leitura antiga ou uma
       página a caminho não as traz de volta. O aviso fica 5 s na tela; a API desfaz por 30 s, e é o menor
       dos dois que vale. Os 30 s correm em `Saidas`, com ou sem o aviso à vista.
-      Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`devolverConversa`, em
+      Ao desfazer, a conversa reaparece na hora no lugar que a data dela pede (`aplicarLugar`, em
       `cache.ts`), mesmo com a lista sendo lida sem ela.
+    - **Arquivar e desarquivar** (`useArquivar`, em `saida-da-lista.ts`) também são de `Saidas`, com o mesmo
+      aviso, e desfazer é o pedido contrário. Não há confirmação antes, porque nada se perde. A linha espera
+      a resposta no lugar (`aria-busy`); com ela, `aplicarLugar` passa a conversa de uma lista para a outra.
+      Sem ela, o aviso diz que não foi possível confirmar e oferece tentar de novo, e as listas são relidas.
+      Pedidos diferentes para a mesma conversa saem um depois do outro: dois no ar podem valer na ordem
+      trocada. Repetir o que está no ar não é outra tentativa.
+    - **A resposta que saiu antes de uma mudança confirmada nunca a desfaz.** A leitura que estava no ar
+      quando a API confirmou saiu antes: o que ela diz daquilo é descartado quando ela chega
+      (`noFimDaLeitura`, em `cache.ts`), e ela é refeita. Vale para as listas e para a primeira leitura da
+      página da conversa, que o TanStack não refaz a pedido: dela ficam as mensagens e o nome, e a marca de
+      arquivada é a da última mudança. A leitura que falha não é refeita sozinha.
+      Sem confirmação da API, não há o que descartar, mas a releitura pedida vale do mesmo jeito (`reler`):
+      a primeira leitura da página chega como a API a viu, e outra sai em seguida.
+    - **Fora das listas, o nome é o que a lista dizia** quando a conversa saiu, e é o que o aviso guarda. A
+      página dela só o troca se está aberta e diz um nome que chegou depois (`conversaNaTela`, em
+      `cache.ts`): o título automático, ou o que a releitura trouxe de outra aba. A página que a pessoa
+      visitou e deixou fica no cache com o nome de quando foi lida, e não diz nada; nem a aberta, enquanto
+      repete o que já dizia. Na volta, sem nada mais novo na tela, a linha entra com o que a API confirma.
+      O pedido feito pela linha guarda, ao sair, o que a tela dizia e o nome que a página tinha
+      (`nomeDeAntesDoPedido`): a releitura que outro pedido provocou pode tirar a linha da lista antes de
+      a resposta chegar. O desfazer não mexe nisso, e o aviso segue com o nome que já mostrava.
     - **Quem volta com o foco termina inteiro à vista** (`mostrarOFoco`, em `linhas.ts`). A linha cresce do
       zero, e no fim a lista rola até onde o link dela vai ficar, e não até onde ele está: o grupo pode ainda
       estar deslizando, e com ele parado o link passaria da borda. A conta usa `offsetTop`, que o deslize
       não muda.
     - **Cada conversa que sai tem o seu aviso**, com o nome dela. O que acontece com uma não mexe no aviso
-      das outras, nem em quem está nele. Com a pessoa em um deles, nenhum some.
+      das outras, nem em quem está nele. Com a pessoa em um deles, nenhum some. A conversa que sai de novo
+      troca o que o aviso dela diz, no mesmo lugar. Com um pedido dela no ar, ele espera a resposta.
     - **Nenhum aviso muda de lugar enquanto está na tela** (`lugaresDe`, em `aviso-de-saida.tsx`). Se os de
       cima descessem quando um de baixo sai, o clique de quem ia desfazer uma conversa cairia em outra. O
       lugar de quem sai fica vazio, e quem entra depois o ocupa; com a pessoa ali, quem entra vai para

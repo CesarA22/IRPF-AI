@@ -36,10 +36,12 @@ class Leitor:
         *,
         dossie_existe: bool = True,
         ano: object = 2026,
+        documentos_carregados: bool = True,
     ) -> None:
         self.verificacoes = verificacoes
         self.dossie_existe = dossie_existe
         self.ano = ano
+        self.documentos_carregados = documentos_carregados
         self.chamadas: list[tuple[str, dict[str, Any]]] = []
 
     async def read(
@@ -51,7 +53,9 @@ class Leitor:
     ) -> list[Any]:
         self.chamadas.append((cypher, dict(params or {})))
         if cypher == consultas.DOSSIE:
-            return [{"id": DOSSIE, "ano_calendario": self.ano}] if self.dossie_existe else []
+            linha = {"id": DOSSIE, "ano_calendario": self.ano,
+                     "documentos_carregados": self.documentos_carregados}  # fmt: skip
+            return [linha] if self.dossie_existe else []
         if cypher == consultas.VERIFICACOES:
             return self.verificacoes
         raise AssertionError(cypher)
@@ -63,8 +67,9 @@ def _verificacao(
     base: tuple[str, ...] = (),
     inicio: int | None = None,
     fim: int | None = None,
+    tipo: str = "completude",
 ) -> dict[str, Any]:
-    return {"codigo": codigo, "nome": f"Verificação {codigo}", "tipo": "completude",
+    return {"codigo": codigo, "nome": f"Verificação {codigo}", "tipo": tipo,
             "status": status, "base_legal": list(base), "ano_inicio": inicio, "ano_fim": fim}  # fmt: skip
 
 
@@ -695,3 +700,79 @@ async def test_achado_sinalizado_segue_o_destino_dos_outros(resolver: Any, desti
     )
     (r,) = getattr(relatorio, destino)
     assert r.achado.situacao == "sinalizado"
+
+
+# ------------------------------------------- dossiê sem documentos carregados (#347, ADR 0017)
+
+
+class _RegraDe:
+    def __init__(self, codigo: str, achados: list[Achado]) -> None:
+        self.codigo, self.versao, self.achados = codigo, f"{codigo.lower()}-teste.1", achados
+
+    async def avaliar(self, leitor: LeitorGrafo, dossie: str) -> list[Achado]:
+        return self.achados
+
+
+def _sem_documentos(**regras: list[Achado]) -> tuple[Any, dict[str, Regra]]:
+    tipos = {"V02": "completude", "V04": "completude", "V09": "consistencia",
+             "V15": "completude"}  # fmt: skip
+    verificacoes = [_verificacao(c, tipo=tipos[c]) for c in sorted(regras)]
+    leitor = Leitor(verificacoes, documentos_carregados=False)
+    return leitor, {c: _RegraDe(c, a) for c, a in regras.items()}  # type: ignore[misc]
+
+
+async def test_sem_documentos_nao_ha_apontamento_de_completude_e_sai_um_resultado_do_dossie() -> (
+    None
+):
+    leitor, regras = _sem_documentos(V02=[_achado(), _achado(alvo=f"{ITEM}-2")])
+    relatorio = await rodar(leitor, DOSSIE, regras=regras, resolver=APROVADOS)
+    assert relatorio.apontamentos == relatorio.sinalizados == relatorio.inconclusivos == ()
+    aviso = relatorio.documentos_nao_carregados
+    assert aviso is not None
+    assert aviso.ref == f"Dossie:{DOSSIE}"
+    assert aviso.mensagem == f"os documentos do dossiê {DOSSIE} ainda não foram carregados"
+    assert aviso.suprimidos == (("V02", 2),)
+    (v02,) = relatorio.verificacoes
+    assert v02.suspensa
+    assert relatorio.avaliadas == ()  # a gravação não encerra o que a V02 apontou antes
+
+
+async def test_sem_documentos_o_que_compara_a_propria_declaracao_segue() -> None:
+    divergente = _achado("V09", situacao="divergente", explicacao="Saldo de abertura difere.")
+    sinalizado = _achado("V15", situacao="sinalizado", explicacao="Acima de R$ 600 mil.")
+    consistencia = _achado("V09", alvo=f"{ITEM}-2", situacao="inconclusivo",
+                           motivo="sem saldo do ano anterior", explicacao="Sem saldo.")  # fmt: skip
+    completude = _achado("V04", situacao="inconclusivo", motivo="documento de outro ano",
+                         explicacao="Só documento de outro ano.")  # fmt: skip
+    leitor, regras = _sem_documentos(
+        V04=[completude, _achado("V04", alvo=f"{ITEM}-3")],
+        V09=[divergente, consistencia],
+        V15=[sinalizado],
+    )
+    relatorio = await rodar(leitor, DOSSIE, regras=regras, resolver=APROVADOS)
+    assert {r.achado.verificacao for r in relatorio.apontamentos} == {"V09", "V15"}
+    assert [r.achado.verificacao for r in relatorio.inconclusivos] == ["V09"]
+    assert relatorio.documentos_nao_carregados is not None
+    assert relatorio.documentos_nao_carregados.suprimidos == (("V04", 2),)
+    assert {v.codigo for v in relatorio.verificacoes if v.suspensa} == {"V04"}
+    assert set(relatorio.avaliadas) == {"V09", "V15"}
+
+
+async def test_sem_documentos_e_nada_suprimido_ainda_sai_o_resultado_do_dossie() -> None:
+    leitor, regras = _sem_documentos(V02=[])
+    relatorio = await rodar(leitor, DOSSIE, regras=regras, resolver=APROVADOS)
+    assert relatorio.documentos_nao_carregados is not None
+    assert relatorio.documentos_nao_carregados.suprimidos == ()
+    assert relatorio.avaliadas == ("V02",)
+
+
+async def test_com_documentos_ou_sem_a_marca_nada_muda() -> None:
+    leitor = Leitor([_verificacao("V02")])
+    relatorio = await rodar(leitor, DOSSIE, regras=_regras(_achado()), resolver=APROVADOS)
+    assert len(relatorio.apontamentos) == 1
+    assert relatorio.documentos_nao_carregados is None
+    assert not relatorio.verificacoes[0].suspensa
+
+
+def test_a_consulta_do_dossie_le_a_marca_com_ausente_valendo_true() -> None:
+    assert "coalesce(d.documentos_carregados, true) AS documentos_carregados" in consultas.DOSSIE

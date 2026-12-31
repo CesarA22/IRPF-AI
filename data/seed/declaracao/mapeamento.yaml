@@ -33,6 +33,7 @@ dividas: TI-DIVIDA-FINANCIAMENTO
 paises:
   "023": {iso2: DE, nomes: [ALEMANHA]}
   "063": {iso2: AR, nomes: [ARGENTINA]}
+  "077": {iso2: BS, nomes: ["BAHAMAS, ILHAS", BAHAMAS]}
   "105": {iso2: BR, nomes: [BRASIL]}
   "137": {iso2: KY, nomes: ["CAYMAN, ILHAS", ILHAS CAYMAN]}
   "149": {iso2: CA, nomes: [CANADA]}

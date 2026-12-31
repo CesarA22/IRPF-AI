@@ -17,6 +17,7 @@ from irpf_ai.agents.answer.routes.ferramentas.contribuintes import (
     RankingComplexidade,
     TiposDeAtivo,
 )
+from irpf_ai.agents.answer.routes.ferramentas.declaracao import DeclaracaoEntregue
 from irpf_ai.agents.answer.routes.ferramentas.ontologia import (
     BaseDaVerificacao,
     DocumentosExigidos,
@@ -36,6 +37,7 @@ FERRAMENTAS: Mapping[str, Ferramenta[Any]] = {
         BaseDaVerificacao(),
         ItensSemDocumento(),
         ListarDossies(),
+        DeclaracaoEntregue(),
     )
 }
 

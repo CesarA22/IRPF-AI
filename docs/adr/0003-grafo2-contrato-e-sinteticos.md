@@ -18,7 +18,7 @@ combinado com o Sinapse e validado contra Neo4j 5 real dos dois lados.
 
 | Elemento | Propriedades / regra |
 |---|---|
-| `Dossie` | `id` (sintéticos: `SINT-CT-001`), `exercicio`, `ano_calendario` (INTEGER), `status`; `verificado_em` (DATETIME) é a última rodada do Verificador, gravada só por ele (ADR 0011) |
+| `Dossie` | `id` (sintéticos: `SINT-CT-001`; reais pseudonimizados: `CT-101` em diante, um por titular, #344), `exercicio`, `ano_calendario` (INTEGER), `status`; `verificado_em` (DATETIME) é a última rodada do Verificador, gravada só por ele (ADR 0011); `documentos_carregados` (BOOLEAN, ausente vale `true`): `false` enquanto só a declaração entregue foi carregada, e aí pendências e verificações dizem isso em vez de apontar cada item (#344) |
 | `(PessoaFisica)-[:TITULAR_DE\|DEPENDENTE_EM]->(Dossie)` | `PessoaFisica {id_pseudonimo, rotulo}`. Os itens dos dependentes contam no dossiê do titular. |
 | `(PessoaFisica)-[:POSSUI {percentual}]->(ItemPatrimonial)` | `id`, `tipo_codigo` = `TipoItem.codigo`, `natureza` `ativo`\|`passivo`, `identificador`, `pais` ISO 3166-1 alfa-2 maiúsculo (`BR` = Brasil) |
 | `(ItemPatrimonial)-[:TEM_SALDO]->(Saldo)` | `id`, `data` DATE (31/12), `valor` FLOAT, `moeda` ISO 4217, `base` `custo`\|`mercado`\|`contabil`, **`fonte_dado`** `declaracao`\|`documento` |

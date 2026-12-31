@@ -85,6 +85,7 @@ CAMPOS: dict[str, dict[str, Campo]] = {
         "codigo": _C(14, 2),
         "documento": _C(21, 14),
         "beneficiario": _C(35, 60),
+        "tipo_documento": _C(145, 1),  # IN_TIPO_CPF_CNPJ: 1 = CPF, 2 = CNPJ (calibrado)
         "valor_pago": _V(106),
         "parcela_nao_dedutivel": _V(119),
     },
@@ -106,6 +107,7 @@ CAMPOS: dict[str, dict[str, Campo]] = {
     },
 }
 CPF_DO_REGISTRO = Campo(3, 11)  # todo registro, menos o header, repete o CPF do declarante
+QT_TOTAL = Campo(14, 6)  # T9: total de registros sem contar o próprio trailer (calibrado)
 # Trailer T9: QT_Rnn (5 dígitos) em 20 + 5*(nn-16); os códigos abaixo têm quantidade.
 QT_T9 = (  # noqa: SIM905 - lista longa de códigos fica legível numa string
     "16 17 18 19 20 21 22 23 24 25 26 27 28 30 32 34 35 36 37 38 39 40 41 42 43 45 46 47 48 49 "
@@ -195,16 +197,17 @@ class _Leitor:
         return ""
 
     def documento(self, n: int, linha: str) -> str:
-        """NR_BENEF (26), CPF ou CNPJ. Até calibrar o preenchimento, só o inequívoco passa.
+        """NR_BENEF (26): o indicador IN_TIPO_CPF_CNPJ diz o tipo (1 = CPF, 2 = CNPJ).
 
-        CPF com 11 dígitos e espaços, ou CNPJ válido com 14. Com 14 dígitos que começam por
-        "000" e terminam num CPF válido, não se sabe se é CNPJ ou CPF com zeros: vai para revisão.
-        O indicador IN_TIPO_CPF_CNPJ ainda não é usado porque não se sabe o que cada valor significa.
+        Calibrado com DBK gravado pelo próprio programa (ADR 0016): o CPF fica alinhado à
+        esquerda, com espaços. Tipo desconhecido, ou número que não confere com o tipo e o
+        dígito verificador, dá documento vazio e revisão.
         """
         v = self.texto("26", "documento", linha).upper()
-        if _e_cpf(v):
+        tipo = self.texto("26", "tipo_documento", linha)
+        if tipo == "1" and _e_cpf(v):
             return _cpf(v)
-        if _e_cnpj(v) and not (v.startswith("000") and _e_cpf(v[3:])):
+        if tipo == "2" and _e_cnpj(v):
             return _cnpj(v)
         self.erro(n, "26", "documento do beneficiário ambíguo ou inválido")
         return ""
@@ -350,6 +353,9 @@ def _validar(
     if trailer is None:
         d.divergencias.append("trailer T9 ausente")
     else:
+        total = QT_TOTAL.fatia(trailer)
+        if not _digitos(total, 6) or int(total) != sum(contagem.values()) - contagem["T9"]:
+            d.divergencias.append("T9: total de registros difere do arquivo")
         for reg in QT_T9:
             q = campo_t9(reg).fatia(trailer)
             if not _digitos(q, 5) or int(q) != contagem.get(reg, 0):

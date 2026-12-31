@@ -3,10 +3,13 @@
 from typing import LiteralString
 
 # `rodada`: o instante da última rodada gravada (`apontamentos.gravar`), lido antes dos fatos.
+# `documentos_carregados`: false no dossiê cujos documentos de comprovação ainda não entraram
+# (declaração entregue, ADR 0017); ausente vale true (combinado com o Sinapse).
 DOSSIE: LiteralString = """
 MATCH (d:Dossie:Contribuinte {id: $dossie})
 RETURN d.id AS id, d.ano_calendario AS ano_calendario,
-       coalesce(toString(d.verificado_em), 'nenhuma') AS rodada
+       coalesce(toString(d.verificado_em), 'nenhuma') AS rodada,
+       coalesce(d.documentos_carregados, true) AS documentos_carregados
 """
 
 # Todas as verificações do Grafo 1, com status (as rejeitadas voltam para o motor encerrar os

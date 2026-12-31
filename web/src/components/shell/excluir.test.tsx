@@ -6,6 +6,7 @@ import { CSRF_MOCK } from "../../../mocks/handlers.ts";
 import { TelaConversa } from "@/components/conversa/tela-conversa";
 import { definirCsrf, irParaLogin } from "@/lib/api/cliente";
 import { chaves } from "@/lib/api/conversas";
+import { aplicarTitulo } from "@/lib/chat/cache";
 import type { Conversador } from "@/lib/chat/conversador";
 import { useConversador } from "@/lib/chat/provedor";
 import {
@@ -200,6 +201,17 @@ describe("excluir a conversa", () => {
     await usuario.click(within(dialogo()).getByRole("button", { name: "Voltar" }));
     const deOntem = within(await screen.findByRole("region", { name: "Ontem" }));
     await waitFor(() => expect(deOntem.getByRole("button", { name: `Opções de ${NOME}` })).toHaveFocus());
+  });
+
+  it("o título que chega com a confirmação aberta é o do aviso e o do que se ouve", async () => {
+    const { queryClient } = renderizar(tela());
+    const ouvidos = ouvirAnuncios();
+    await pedirParaExcluir();
+    const NOVO = "Tipos de ativo e quem os declara";
+    act(() => aplicarTitulo(queryClient, ID_DEMO, NOVO, false));
+    await usuario.click(excluirNoDialogo());
+    await waitFor(() => expect(ouvidos).toEqual([de(NOVO, DA_PARA_DESFAZER)]));
+    expect(aviso()).toHaveAccessibleName(de(NOVO, "Conversa excluída."));
   });
 
   it("pelo mouse: o foco fica na lista, e o leitor de tela ouve que dá para desfazer", async () => {

@@ -40,8 +40,9 @@ def test_gabarito_so_com_tipos_e_secoes_do_seed() -> None:
         assert all(1 <= n <= 14 for n in c.secoes)
 
 
-def test_todo_tipo_do_seed_tem_cenario() -> None:
-    assert {c.tipo for c in CENARIOS} == {t.codigo for t in SEED.tipos_documento}
+def test_todo_tipo_classificavel_do_seed_tem_cenario() -> None:
+    classificaveis = {t.codigo for t in SEED.tipos_documento if t.classificavel is not False}
+    assert {c.tipo for c in CENARIOS} == classificaveis
 
 
 def test_texto_sintetico_sem_cpf_nem_documento_em_claro() -> None:
