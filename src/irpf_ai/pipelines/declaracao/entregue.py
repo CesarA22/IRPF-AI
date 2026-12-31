@@ -72,10 +72,15 @@ _HMAC = re.compile(r"^[0-9a-f]{64}$")
 _PROPRIOS = ("Dossie", "Documento", "ItemPatrimonial", "Saldo", "FatoFiscal")
 _SOMANDO = ("Dossie", "PessoaFisica")  # SET +=: outras etapas também gravam neles
 _COMPARTILHADOS = ("PessoaFisica",)  # a identidade (HMAC): a mesma pessoa em vários dossiês
-# Na conferência: pseudônimos e hashes (64 hex) e o token de CPF viram marcador sem algarismo.
+# Na conferência: o hash ou pseudônimo de 64 hex vira marcador sem algarismo, só nos campos de hash.
 _HASH = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
-_TOKEN = re.compile(r"<cpf:[0-9a-f]{64}>")
-_TOKEN_NEUTRO = "<cpf:" + "a" * 64 + ">"  # sem algarismos; as heurísticas de nome seguem valendo
+_HASH_EM_QUALQUER_CAIXA = re.compile(r"[0-9A-Fa-f]{64,}")  # o que sobra depois do marcador
+# Campos em que o código grava hash ou pseudônimo de 64 hex: só neles o valor exato vira marcador
+# na conferência do plano (#357). Em qualquer outro campo, 64 algarismos são resíduo.
+_CAMPOS_DE_HASH = frozenset(
+    {"hash", "chave", "de", "para", "documento", "id", "id_pseudonimo", "contraparte_pseudonimo",
+     "titular", "valores"}
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -480,10 +485,10 @@ def plano_entregue(m: Mapeado, ambiente: str) -> dict[str, Any]:
 
 
 def _neutro(valor: Any, cnpjs: frozenset[str] = frozenset(), campo: str | None = None) -> Any:
-    """Só os tokens do JSON que o código gera: número vira 0, texto que é exatamente um hash de
-    64 hex vira marcador. O valor de ``contraparte_cnpj`` vira marcador só se estiver em
-    ``cnpjs``, os CNPJs cujo tipo veio da origem nesta mesma execução (#354). Todo outro texto
-    passa inteiro (só o token de CPF fica sem algarismo)."""
+    """Só os tokens do JSON que o código gera: número vira 0, e o hash de 64 hex vira marcador só
+    nos ``_CAMPOS_DE_HASH``, pelo nome do campo (#357). O valor de ``contraparte_cnpj`` vira
+    marcador só se estiver em ``cnpjs``, os CNPJs cujo tipo veio da origem nesta mesma execução
+    (#354). Todo outro texto passa inteiro."""
     if isinstance(valor, bool) or valor is None:
         return valor
     if isinstance(valor, int | float):
@@ -491,18 +496,21 @@ def _neutro(valor: Any, cnpjs: frozenset[str] = frozenset(), campo: str | None =
     if isinstance(valor, str):
         if campo == "contraparte_cnpj" and valor in cnpjs:
             return "<cnpj>"
-        return "<hash>" if _HASH.fullmatch(valor) else _TOKEN.sub(_TOKEN_NEUTRO, valor)
+        return "<hash>" if campo in _CAMPOS_DE_HASH and _HASH.fullmatch(valor) else valor
     if isinstance(valor, list):
-        return [_neutro(v, cnpjs) for v in valor]
+        return [_neutro(v, cnpjs, campo) for v in valor]
     if isinstance(valor, dict):
         return {k: _neutro(v, cnpjs, k) for k, v in valor.items()}
     raise TypeError(type(valor).__name__)
 
 
 def _somar(texto: str, dicionarios: Sequence[Dicionario]) -> Counter[str]:
+    """A conferência com o dicionário de cada dossiê; no texto livre, os rótulos que esta
+    execução gerou em todos eles (#357)."""
+    gerados = frozenset().union(*(d.gerados() for d in dicionarios))
     total: Counter[str] = Counter()
     for dic in dicionarios or [Dicionario("")]:
-        total |= conferir(texto.encode("utf-8"), dic)
+        total |= conferir(texto.encode("utf-8"), dic, gerados)
     return +total
 
 
@@ -510,13 +518,20 @@ def conferir_plano(
     conteudo: bytes, dicionarios: Sequence[Dicionario], cnpjs: frozenset[str] = frozenset()
 ) -> Counter[str]:
     """Os bytes do plano (JSON) pela conferência do #340, com o dicionário de cada dossiê. Os
-    números, os hashes e os CNPJs de origem em ``contraparte_cnpj`` viram marcador ANTES
-    (``_neutro``); os textos passam inteiros. Conteúdo que não é JSON é recusado como resíduo."""
+    números, os hashes dos ``_CAMPOS_DE_HASH`` e os CNPJs de origem em ``contraparte_cnpj`` viram
+    marcador ANTES (``_neutro``); os textos passam inteiros. Um hash de 64 hex que sobra em
+    qualquer outro campo, em qualquer caixa, é resíduo (#357); no campo de hash, só o valor
+    inteiro em minúsculas, como o código gera, vira marcador. Conteúdo que não é JSON é recusado
+    como resíduo."""
     try:
         dados = json.loads(conteudo)
     except ValueError:
         return Counter({"nao_e_json": 1})
-    return _somar(json.dumps(_neutro(dados, cnpjs), ensure_ascii=False), dicionarios)
+    neutro = json.dumps(_neutro(dados, cnpjs), ensure_ascii=False)
+    total = _somar(neutro, dicionarios)
+    if fora := len(_HASH_EM_QUALQUER_CAIXA.findall(neutro)):
+        total["hash_fora_do_campo_de_hash"] += fora
+    return total
 
 
 def conferir_texto(conteudo: bytes, dicionarios: Sequence[Dicionario]) -> Counter[str]:

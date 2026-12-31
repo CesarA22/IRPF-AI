@@ -18,6 +18,7 @@ from irpf_ai.core import config
 from irpf_ai.core.security import cnpj_valido, cpf_valido, pseudonimizar_cpf
 from irpf_ai.db.varredura_cpf import contar
 from irpf_ai.pipelines.declaracao.dbk import Campo, ler_dbk
+from irpf_ai.pipelines.declaracao.parser import DeclaracaoExtraida
 from irpf_ai.pipelines.declaracao.pseudonimizar import (
     NOME_DEPENDENTE,
     ROTULO_ALHEIO,
@@ -28,8 +29,10 @@ from irpf_ai.pipelines.declaracao.pseudonimizar import (
     ResiduoError,
     RevisaoNecessariaError,
     conferir,
+    contar_livre,
     gravar_saida,
     limpar_texto,
+    mascarar_livre,
     normalizar,
     pseudonimizar_dbk,
     serializar,
@@ -59,9 +62,15 @@ _R16 = (
     (Campo(488, 9), CELULAR),
     (CONTA_16, CONTA),
 )
+# Valor, CNPJ válido, data, período e área: a limpeza não os confunde com CPF, data de nascimento
+# ou conta, e no texto livre gravado cada um vira <NUMERO> (#357: nenhum algarismo fica; os úteis
+# estão nos campos estruturados). As palavras em volta ficam.
 CONTROLES = (
-    "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 MATRICULA 45.678 "
-    "IPTU 2019-2020"
+    "R$ 1.200.000,00 CNPJ 11.222.333/0001-81 ADQUIRIDO EM 10/05/2015 IPTU DE 12/2019 AREA "
+    "1.234,56 METROS"
+)
+CONTROLES_GRAVADOS = (
+    "R$ <NUMERO> CNPJ <NUMERO> ADQUIRIDO EM <NUMERO> IPTU DE <NUMERO> AREA <NUMERO> METROS"
 )
 
 Ajustes = tuple[tuple[Campo, str], ...]
@@ -179,7 +188,7 @@ def test_texto_livre_sai_sem_nada_detectavel_e_preserva_valores(tmp_path: Path) 
     for marca in ("TITULAR-D99", "DEPENDENTE-1", "BENEFICIARIO-1", "<EMAIL>", "<TELEFONE>"):
         assert marca in texto
     assert "<CEP>" in texto
-    assert CONTROLES in texto  # valores, CNPJ, data de aquisição, matrícula e período ficam
+    assert CONTROLES_GRAVADOS in texto  # as palavras ficam; os algarismos saem
 
 
 @pytest.mark.parametrize(
@@ -207,8 +216,9 @@ def test_cpf_de_terceiro_some_em_qualquer_formato(escrito: str, tmp_path: Path) 
     assert conferir(_original(disc), Dicionario("D99"))  # o detector acha no original
     r, gravado = _limpo_e_gravado(disc, tmp_path)
     texto = r.declaracao.bens[0].discriminacao
-    assert f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>" in texto or "<DOCUMENTO>" in texto
+    assert "<CPF>" in texto or "<DOCUMENTO>" in texto  # o token não vai ao texto livre (#357)
     assert TERCEIRO not in _digitos(gravado)
+    assert pseudonimizar_cpf(TERCEIRO, DEV) not in gravado
 
 
 CONTATOS = [  # os de fora do dicionário provam os padrões; os de dentro, o dicionário
@@ -245,7 +255,7 @@ def test_contatos_e_campos_do_proprio_dbk_nao_passam(escrito: str, tmp_path: Pat
     assert conferir(_original(disc), pseudonimizar_dbk(_dbk(), DEV, "D99").dicionario)
     r, gravado = _limpo_e_gravado(disc, tmp_path)
     assert normalizar(escrito) not in gravado  # some do JSON, não só do contador
-    assert CONTROLES in r.declaracao.bens[0].discriminacao
+    assert CONTROLES_GRAVADOS in r.declaracao.bens[0].discriminacao
 
 
 @pytest.mark.parametrize(
@@ -262,7 +272,7 @@ def test_celular_com_ddd_some_dos_digitos(disc: str, tmp_path: Path) -> None:
     r, _ = _limpo_e_gravado(f"{disc}; {CONTROLES}", tmp_path)
     texto = r.declaracao.bens[0].discriminacao
     assert "34567890" not in _digitos(texto)
-    assert CONTROLES in texto  # inclusive os dois anos
+    assert CONTROLES_GRAVADOS in texto  # inclusive o período
 
 
 @pytest.mark.parametrize(
@@ -274,14 +284,14 @@ def test_conta_curta_do_proprio_dbk_some(r16: Ajustes, r27: Ajustes, tmp_path: P
     disc = f"BANCO FICTICIO AG/CONTA 1234/556677-9; SALDO 556677; {CONTROLES}"
     r, gravado = _limpo_e_gravado(disc, tmp_path, r16=r16, r27=r27)
     assert "556677" not in gravado
-    assert CONTROLES in r.declaracao.bens[0].discriminacao
+    assert CONTROLES_GRAVADOS in r.declaracao.bens[0].discriminacao
 
 
 def test_valor_com_centavos_nao_e_conta_e_a_conta_solta_some(tmp_path: Path) -> None:
     disc = f"SALDO R$ 55.667.788,90; CONTA {CONTA}; NUMERO {CONTA} AVULSO"
     r, _ = _limpo_e_gravado(disc, tmp_path)
     texto = r.declaracao.bens[0].discriminacao
-    assert texto == "SALDO R$ 55.667.788,90; CONTA <CONTA>; NUMERO <CONTA> AVULSO"
+    assert texto == "SALDO R$ <NUMERO>; CONTA <CONTA>; NUMERO <CONTA> AVULSO"
 
 
 def test_logradouro_curto_e_numero_do_proprio_dbk_somem(tmp_path: Path) -> None:
@@ -289,14 +299,13 @@ def test_logradouro_curto_e_numero_do_proprio_dbk_somem(tmp_path: Path) -> None:
     disc = f"RESIDENCIA NA RUA IPE, 123; OUTRA NA R. IPE 123; {CONTROLES}"
     r, gravado = _limpo_e_gravado(disc, tmp_path, r16=r16)
     assert "IPE" not in gravado
-    assert CONTROLES in r.declaracao.bens[0].discriminacao
+    assert CONTROLES_GRAVADOS in r.declaracao.bens[0].discriminacao
 
 
 def test_nome_de_terceiro_colado_ao_cpf_sai(tmp_path: Path) -> None:
     disc = f"EMPRESTIMO DE JOAO FICTICIO PEREIRA, CPF {TERCEIRO}"
     r, _ = _limpo_e_gravado(disc, tmp_path)
-    token = f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>"
-    assert r.declaracao.bens[0].discriminacao == f"EMPRESTIMO DE TERCEIRO-1, CPF {token}"
+    assert r.declaracao.bens[0].discriminacao == "EMPRESTIMO DE TERCEIRO-1, CPF <CPF>"
 
 
 @pytest.mark.parametrize(
@@ -326,7 +335,8 @@ def test_nome_antes_ou_depois_do_cpf_some_dos_bytes(disc: str, tmp_path: Path) -
         assert parte not in gravado
     for parte in ("FICTICIO", "FILHO"):
         assert parte not in r.declaracao.bens[0].discriminacao
-    assert f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>" in r.declaracao.bens[0].discriminacao
+    assert "<CPF>" in r.declaracao.bens[0].discriminacao
+    assert pseudonimizar_cpf(TERCEIRO, DEV) not in gravado
 
 
 DV_ERRADO = TERCEIRO[:-1] + str((int(TERCEIRO[-1]) + 1) % 10)
@@ -378,8 +388,7 @@ def test_cnpj_alfanumerico_no_texto_fica_e_o_mesmo_cpf_separado_vira_hmac(
     r, _ = _limpo_e_gravado(disc, tmp_path, extra=("Clinica Alfa Ficticia", CNPJ_LETRAS))
     texto = r.declaracao.bens[0].discriminacao
     assert r.declaracao.status == "ok", r.declaracao.divergencias
-    assert f"CNPJ {CNPJ_LETRAS_PONTUADO}; CNPJ {CNPJ_LETRAS_PONTUADO};" in texto  # canônica
-    assert f"<cpf:{pseudonimizar_cpf(COM_LETRAS, DEV)}>" in texto
+    assert texto.startswith("CNPJ <NUMERO>; CNPJ <NUMERO>; SOCIO CPF <CPF>")  # sai inteiro
     assert "<PESSOA>" not in texto.split(";")[0]
 
 
@@ -409,8 +418,7 @@ def test_controles_do_ambiguo_cpf_separado_e_cnpj_rotulado_gravam(tmp_path: Path
     disc = f"SOCIO CPF {CPF_E_CNPJ}; CNPJ {CNPJ_LETRAS}; CNPJ/MF 11222333000181"
     r, _ = _limpo_e_gravado(disc, tmp_path)
     texto = r.declaracao.bens[0].discriminacao
-    assert f"<cpf:{pseudonimizar_cpf(CPF_E_CNPJ, DEV)}>" in texto
-    assert f"CNPJ {CNPJ_LETRAS_PONTUADO}; CNPJ/MF 11.222.333/0001-81" in texto
+    assert texto == "SOCIO CPF <CPF>; CNPJ <NUMERO>; CNPJ/MF <NUMERO>"
     assert r.pendencias == ()
 
 
@@ -494,7 +502,7 @@ def test_controle_no_meio_vira_separador_para_o_cpf_e_o_dicionario(tmp_path: Pat
     disc = f"DOC {t[:3]}\x01{t[3:6]}.{t[6:9]}-{t[9:]}; DE CONTRIBUINTE\x01SINTETICO; {CONTROLES}"
     r, _ = _limpo_e_gravado(disc, tmp_path)
     texto = r.declaracao.bens[0].discriminacao
-    assert texto.startswith(f"DOC <cpf:{pseudonimizar_cpf(t, DEV)}>; DE TITULAR-D99;")
+    assert texto.startswith("DOC <CPF>; DE TITULAR-D99;")
 
 
 def test_decimal_no_json_nao_tem_cara_de_cpf(tmp_path: Path) -> None:
@@ -688,8 +696,9 @@ def test_identificador_de_outro_dossie_da_carga_e_limpo_no_texto_livre() -> None
     outro = pseudonimizar_dbk(_dbk(r16=((CONTA_16, "87654321"),)), DEV, "CT-102").dicionario
     disc = "REFERENCIA: 87654321, AVULSO"
     sozinho = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101")
-    assert "87654321" in sozinho.declaracao.bens[0].discriminacao
-    assert conferir(json.dumps(sozinho.declaracao.bens[0].discriminacao).encode(), outro)
+    # Sem o dicionário do outro, a sequência solta já sai como <NUMERO> (#357); com ele, a conta
+    # sai como <CONTA>: o dicionário alheio continua sendo usado.
+    assert sozinho.declaracao.bens[0].discriminacao == "REFERENCIA: <NUMERO>, AVULSO"
     junto = pseudonimizar_dbk(_dbk(disc, r16=((CONTA_16, ""),)), DEV, "CT-101", [outro])
     assert junto.declaracao.bens[0].discriminacao.startswith("REFERENCIA: <CONTA>")
     assert "87654321" in junto.dicionario.contas
@@ -737,3 +746,241 @@ def test_algarismos_logo_depois_do_marcador_contam_como_resto() -> None:
     assert conferir(b'"CONTA <CONTA>, 1.000,00"', dic) == Counter()  # valor em reais
     for valor in ("POUPANCA 1.234,56", "POUPANCA 1234,56", "CONTA <CONTA>,1.000,00"):
         assert limpar_texto(valor, dic, DEV) == valor  # centavos: dois algarismos, sem DV
+
+
+# ------------------------------------------------- #357: nenhum algarismo no texto livre
+
+# Os rótulos que a execução gerou: os únicos com algarismo que ficam, por pertinência exata.
+GERADOS = frozenset(
+    {"TITULAR-CT-101", "DEPENDENTE-1", "BENEFICIARIO-12", "FONTE-3", "TERCEIRO-2", ROTULO_ALHEIO}
+)
+FICAM = [  # com os GERADOS, o texto fica inteiro
+    "TITULAR-CT-101 E DEPENDENTE-1", "BENEFICIARIO-12, FONTE-3 E TERCEIRO-2.", "(TERCEIRO-2)",
+    ROTULO_ALHEIO, "SEM ALGARISMO", "<CONTA> <NUMERO> <ENDERECO> <PESSOA> <CPF> <DOCUMENTO>",
+]  # fmt: skip
+SAEM = [  # (texto já limpo, rótulo, saída): todo algarismo fora dos GERADOS sai
+    # valor, data e CNPJ também saem: os úteis estão nos campos estruturados
+    ("R$ 1.234,56", "<NUMERO>", "R$ <NUMERO>"),
+    ("VALOR 1.234.567,89 E 0,50", "<NUMERO>", "VALOR <NUMERO> E <NUMERO>"),
+    ("PARTICIPACAO 33,33%", "<NUMERO>", "PARTICIPACAO <NUMERO>%"),
+    ("ADQUIRIDO EM 31/12/2025", "<NUMERO>", "ADQUIRIDO EM <NUMERO>"),
+    ("COMPETENCIA 12/2025", "<NUMERO>", "COMPETENCIA <NUMERO>"),
+    ("CNPJ 11.222.333/0001-81", "<NUMERO>", "CNPJ <NUMERO>"),
+    (f"CNPJ {CNPJ_LETRAS_PONTUADO}", "<NUMERO>", "CNPJ <NUMERO>"),  # com as letras
+    (f"SOCIO <cpf:{'a1' * 32}>", "<NUMERO>", "SOCIO <CPF>"),  # o token não vai ao texto livre
+    ("7" * 64, "<NUMERO>", "<NUMERO>"),
+    # rótulo que esta execução não gerou, ou em forma vizinha de um gerado
+    ("RUA DA FONTE-123", "<NUMERO>", "RUA DA FONTE-<NUMERO>"),
+    ("DEPENDENTE-2", "<NUMERO>", "DEPENDENTE-<NUMERO>"),
+    ("FONTE-31", "<NUMERO>", "FONTE-<NUMERO>"),
+    ("FONTE-3.5", "<NUMERO>", "FONTE-<NUMERO>"),
+    ("FONTE-3A", "<NUMERO>", "FONTE-<NUMERO>A"),
+    ("X-FONTE-3", "<NUMERO>", "X-FONTE-<NUMERO>"),
+    ("TITULAR-CT-1011", "<NUMERO>", "TITULAR-CT-<NUMERO>"),
+    ("TITULAR-D99", "<NUMERO>", "TITULAR-D<NUMERO>"),
+    ("<cpf:12345>", "<NUMERO>", "<cpf:<NUMERO>>"),
+    # revisão 4 do #359: token e hash em qualquer caixa saem inteiros
+    (f"SOCIO <CPF:{'A1' * 32}>", "<NUMERO>", "SOCIO <CPF>"),
+    (f"SOCIO <CPF:{'A' * 64}>", "<NUMERO>", "SOCIO <CPF>"),
+    ("X " + "A" * 64, "<NUMERO>", "X <NUMERO>"),
+    ("X " + "a1" * 40, "<NUMERO>", "X <NUMERO>"),
+    # revisão 3 do #359: conta que a limpeza pontua como CNPJ, três trechos, datas impossíveis
+    ("CONTA PREMIER 76.543.210/9876-00", "<CONTA>", "CONTA PREMIER <CONTA>"),
+    ("APTOS 11,12 E 13,14 E 15", "<NUMERO>", "APTOS <NUMERO> E <NUMERO> E <NUMERO>"),
+    ("APTOS 10 E 11,12 E 13,14", "<NUMERO>", "APTOS <NUMERO> E <NUMERO> E <NUMERO>"),
+    ("EM 31/02/2025", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 29/02/2025", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 12/0000", "<NUMERO>", "EM <NUMERO>"),
+    ("EM 29/02/2024", "<NUMERO>", "EM <NUMERO>"),
+    # conta, documento e identificador, em qualquer posição e de qualquer tamanho
+    ("CONTA CORRENTE PREMIER 123456789 BANCO FICTICIO", "<CONTA>",
+     "CONTA CORRENTE PREMIER <CONTA> BANCO FICTICIO"),
+    ("CONTA PLUS PREMIER 0012-345678901", "<CONTA>", "CONTA PLUS PREMIER <CONTA>"),
+    ("PAR 1234,56789-0", "<CONTA>", "PAR <CONTA>"),
+    ("VEICULO RENAVAM 12345678901", "<NUMERO>", "VEICULO RENAVAM <NUMERO>"),
+    ("CHASSI 9BWZZZ377VT004251", "<NUMERO>", "CHASSI <NUMERO>BWZZZ<NUMERO>VT<NUMERO>"),
+    ("MATRICULA 12.345 DO 2O CRI", "<NUMERO>", "MATRICULA <NUMERO> DO <NUMERO>O CRI"),
+    ("INSCRICAO IPTU 123.456.789-0", "<NUMERO>", "INSCRICAO IPTU <NUMERO>"),
+    ("APOLICE 0012345678 VGBL", "<NUMERO>", "APOLICE <NUMERO> VGBL"),
+    ("CONTRATO 2024/123456", "<NUMERO>", "CONTRATO <NUMERO>"),
+    ("NF 12345 DE 2025", "<NUMERO>", "NF <NUMERO> DE <NUMERO>"),
+    ("PROCESSO 0001234-56.2020.8.26.0100", "<NUMERO>", "PROCESSO <NUMERO>"),
+    ("AGENCIA 1234", "<CONTA>", "AGENCIA <CONTA>"),
+    ("100 ACOES PETR4", "<NUMERO>", "<NUMERO> ACOES PETR<NUMERO>"),
+    ("SAFRA 2024/2025", "<NUMERO>", "SAFRA <NUMERO>"),
+    ("EM 31.12.2025", "<NUMERO>", "EM <NUMERO>"),
+    ("US$ 1,234.56", "<NUMERO>", "US$ <NUMERO>"),
+    ("10.000 QUOTAS", "<CONTA>", "<CONTA> QUOTAS"),
+    ("LOTE 12,50 M2", "<NUMERO>", "LOTE <NUMERO> M<NUMERO>"),
+    ("CNPJ 11.222.333/0001-80", "<NUMERO>", "CNPJ <NUMERO>"),  # DV inválido
+    # revisões 1 e 2 do #359: logradouro e unidade não são caso especial; o nome fica
+    ("CONTA PREMIER <123456789>", "<CONTA>", "CONTA PREMIER <<CONTA>>"),
+    ("CONTA PREMIER 12345,67-89", "<CONTA>", "CONTA PREMIER <CONTA>"),
+    ("RUA PROJETADA 2, 177", "<NUMERO>", "RUA PROJETADA <NUMERO>, <NUMERO>"),
+    ("RUA PROJETADA 2 NO 177", "<NUMERO>", "RUA PROJETADA <NUMERO> NO <NUMERO>"),
+    ("RUA TESTE-FICTICIO, 177", "<NUMERO>", "RUA TESTE-FICTICIO, <NUMERO>"),
+    ("RUA FICTICIA, NR. 177", "<NUMERO>", "RUA FICTICIA, NR. <NUMERO>"),
+    ("RUA FICTICIA, 177 ADQUIRIDA EM 31/12/2025", "<NUMERO>",
+     "RUA FICTICIA, <NUMERO> ADQUIRIDA EM <NUMERO>"),
+    ("EDIFICIO TESTE APTO NR. 42", "<NUMERO>", "EDIFICIO TESTE APTO NR. <NUMERO>"),
+    ("EDIFICIO TESTE APTO-121", "<NUMERO>", "EDIFICIO TESTE APTO-<NUMERO>"),
+    ("EDIFICIO TESTE APTOS 11,12 E 13", "<NUMERO>", "EDIFICIO TESTE APTOS <NUMERO> E <NUMERO>"),
+    ("LOTE 12 (123A), QUADRA 5", "<NUMERO>", "LOTE <NUMERO> (<NUMERO>A), QUADRA <NUMERO>"),
+]  # fmt: skip
+CAMPOS_LIVRES = ["discriminacao", "beneficiario", "fonte", "relacao", "identificador",
+                 "contraparte_nome"]  # fmt: skip
+
+
+@pytest.mark.parametrize("texto", FICAM)
+def test_rotulos_gerados_ficam_inteiros(texto: str) -> None:
+    assert mascarar_livre(texto, "<CONTA>", GERADOS) == texto
+    assert contar_livre(texto, GERADOS) == Counter()
+
+
+def test_rotulo_so_fica_por_pertinencia_ao_conjunto_gerado() -> None:
+    """O mesmo texto sem o conjunto: o formato do rótulo não basta."""
+    texto = "TITULAR-CT-101 E FONTE-3"
+    assert mascarar_livre(texto) == "TITULAR-CT-<NUMERO> E FONTE-<NUMERO>"
+    assert contar_livre(texto)["algarismo_no_texto_livre"] == 2
+    assert contar_livre(texto, frozenset({"FONTE-3"}))["algarismo_no_texto_livre"] == 1
+
+
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), SAEM)
+def test_todo_algarismo_fora_dos_rotulos_gerados_sai(texto: str, rotulo: str, saida: str) -> None:
+    assert mascarar_livre(texto, rotulo, GERADOS) == saida
+    assert not any(c.isdigit() for c in saida)
+    assert sum(contar_livre(texto, GERADOS).values()) >= 1
+    assert contar_livre(saida, GERADOS) == Counter()
+
+
+@pytest.mark.parametrize(("texto", "rotulo", "saida"), SAEM)
+def test_saida_da_mascara_nao_deixa_residuo(texto: str, rotulo: str, saida: str) -> None:
+    bruto = json.dumps({"discriminacao": mascarar_livre(texto, rotulo, GERADOS)}).encode()
+    assert conferir(bruto, Dicionario("CT-101")) == Counter()
+
+
+@pytest.mark.parametrize("campo", CAMPOS_LIVRES)
+def test_conferencia_usa_a_mesma_regra_em_qualquer_campo_livre(campo: str) -> None:
+    """Na saída do #340 e no plano, em qualquer nível do JSON; depois da máscara, zero."""
+
+    def fora(t: str) -> int:
+        bruto = json.dumps({"comandos": [{"params": {"linhas": [{"props": {campo: t}}]}}]})
+        return sum(conferir(bruto.encode(), Dicionario("CT-101"), GERADOS).values())
+
+    for texto, _, saida in SAEM:
+        assert fora(texto) >= 1, texto
+        assert fora(saida) == 0, saida
+    for texto in FICAM:
+        assert fora(texto) == 0, texto
+
+
+def test_conferencia_usa_os_rotulos_do_proprio_dicionario() -> None:
+    dic = Dicionario("CT-101")
+    dic.nome("Fulana Ficticia", "FONTE-3")
+    bruto = json.dumps({"fonte": "FONTE-3 E FONTE-4"}).encode()
+    assert conferir(bruto, dic) == Counter(algarismo_no_texto_livre=1)
+
+
+def test_conferencia_so_olha_o_texto_livre() -> None:
+    """Valor em texto ("529982247.250"), data e chave não são texto livre; o relatório também não."""
+    outros = {"saldo_atual": "529982247.250", "data": "2025-12-31", "id": "CT-101/x/12345678"}
+    assert conferir(json.dumps(outros).encode(), Dicionario("CT-101")) == Counter()
+    assert conferir(b"| CT-101 | 12345678 (2026-12-30 10:00 UTC) |", Dicionario("x")) == Counter()
+
+
+def test_dbk_com_numero_no_texto_sai_rotulado_e_a_conferencia_da_zero() -> None:
+    """Bens e nome de PJ com número, e o campo de conta estruturado vazio."""
+    d = completa()
+    d.bens += [
+        ("06", "01", "Conta corrente Premier 123456789 no Banco Ficticio", "105 - BRASIL",
+         Decimal("10.00"), Decimal("20.00")),
+        ("02", "01", "Veiculo RENAVAM 12345678901", "105 - BRASIL", Decimal("1.00"),
+         Decimal("1.00")),
+    ]  # fmt: skip
+    d.pagamentos.append(("10", "Clinica Ficticia 7654321", "11.222.333/0001-81",
+                         [Decimal("100.00"), Decimal("0.00")]))  # fmt: skip
+    r = pseudonimizar_dbk(d.dbk(), DEV, "CT-101")
+    discs = [b.discriminacao for b in r.declaracao.bens]
+    assert "CONTA CORRENTE PREMIER <CONTA> NO BANCO FICTICIO" in discs
+    assert "VEICULO RENAVAM <NUMERO>" in discs
+    # Logradouro e unidade não são caso especial: o nome fica, o número sai.
+    assert "RUA SINTETICA, <NUMERO>, APTO <NUMERO>" in discs[0]
+    assert "MATRICULA <NUMERO>" in discs[0]
+    assert "CLINICA FICTICIA <NUMERO>" in [p.beneficiario for p in r.declaracao.pagamentos]
+    conteudo = serializar(r)
+    for numero in (b"123456789", b"12345678901", b"7654321", b'12345"'):
+        assert numero not in conteudo
+    assert conferir(conteudo, r.dicionario) == Counter()
+    # Reinjetar o número nos bytes publicados é recusado.
+    sujo = conteudo.replace(b"PREMIER <CONTA>", b"PREMIER 123456789")
+    assert conferir(sujo, r.dicionario)["algarismo_no_texto_livre"] == 1
+    for disc in discs:
+        assert contar_livre(disc, r.dicionario.gerados()) == Counter()
+
+
+GRAFIAS_DO_TERCEIRO = [
+    TERCEIRO,
+    f"{TERCEIRO[:3]}.{TERCEIRO[3:6]}.{TERCEIRO[6:9]}-{TERCEIRO[9:]}",
+    f"{TERCEIRO[:3]} {TERCEIRO[3:6]} {TERCEIRO[6:9]} {TERCEIRO[9:]}",
+]
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS_DO_TERCEIRO, ids=["cru", "pontuado", "espacado"])
+@pytest.mark.parametrize("prefixo", ["BENEFICIARIO", "FONTE", "TERCEIRO", "DEPENDENTE"])
+def test_rotulo_do_original_nao_apaga_o_cpf_antes_dos_nomes(
+    prefixo: str, grafia: str, tmp_path: Path
+) -> None:
+    """Revisão 4 do #359: primeiro os nomes e os CPFs, depois os algarismos do rótulo."""
+    r, gravado = _limpo_e_gravado(f"{prefixo}-{grafia} - JOAO FICTICIO PEREIRA", tmp_path)
+    assert r.declaracao.bens[0].discriminacao == f"{prefixo}-<CPF> - TERCEIRO-1"
+    for parte in ("JOAO", "PEREIRA"):
+        assert parte not in gravado
+    assert pseudonimizar_cpf(TERCEIRO, DEV) not in gravado
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["<cpf:" + "a" * 64 + ">", f"<cpf:{pseudonimizar_cpf(TERCEIRO, DEV)}>",
+     f"<CPF:{pseudonimizar_cpf(TERCEIRO, DEV).upper()}>"],
+    ids=["minusculo", "hmac", "maiusculo"],
+)  # fmt: skip
+def test_token_do_original_em_qualquer_caixa_sai_inteiro(token: str, tmp_path: Path) -> None:
+    r, gravado = _limpo_e_gravado(f"QUOTAS DO SOCIO {token}", tmp_path)
+    assert r.declaracao.bens[0].discriminacao == "QUOTAS DO SOCIO <CPF>"
+    hexa = token[5:-1].lower()
+    assert hexa[:16] not in gravado.lower()
+    assert hexa[-16:] not in gravado.lower()
+
+
+def test_conferencia_acha_o_hash_em_qualquer_caixa_no_texto_livre() -> None:
+    for texto in ("SOCIO <CPF:" + "A" * 64 + ">", "A" * 64, "a1" * 32, "A1" * 40):
+        bruto = json.dumps({"discriminacao": texto}).encode()
+        assert conferir(bruto, Dicionario("D99"))["hash_no_texto_livre"] == 1, texto
+
+
+def _estruturado(d: DeclaracaoExtraida) -> tuple[object, ...]:
+    """Os campos estruturados que a carga usa: valores, códigos, CNPJs e datas do exercício."""
+    return (
+        [(b.grupo, b.codigo, b.saldo_anterior, b.saldo_atual, b.pais_codigo) for b in d.bens],
+        [(x.codigo, x.saldo_anterior, x.saldo_atual, x.pago_no_ano) for x in d.dividas],
+        [(x.cnpj, x.rendimentos, x.previdencia, x.imposto_retido, x.decimo_terceiro,
+          x.irrf_decimo_terceiro) for x in d.rendimentos_pj],
+        [(p.codigo, p.valor_pago, p.parcela_nao_dedutivel) for p in d.pagamentos],
+        [p.documento for p in d.pagamentos if cnpj_valido(p.documento)],
+        d.totais, d.exercicio, d.ano_calendario,
+    )  # fmt: skip
+
+
+def test_rotulos_gerados_passam_e_valores_estruturados_nao_mudam(tmp_path: Path) -> None:
+    """Revisão 3 do #359: o rótulo vindo do original perde os algarismos, mesmo igual a um gerado."""
+    disc = (
+        "IMOVEL DE CONTRIBUINTE SINTETICO E PEDRO FICTICIO SOUZA; CONSULTA COM AURORA LIMA; "
+        "RUA DA FONTE-123 E DEPENDENTE-1 DO ORIGINAL; VALOR 1.234,56 EM 31/12/2025"
+    )
+    r, _ = _limpo_e_gravado(disc, tmp_path)
+    assert r.declaracao.bens[0].discriminacao == (
+        "IMOVEL DE TITULAR-D99 E DEPENDENTE-1; CONSULTA COM BENEFICIARIO-1; "
+        "RUA DA FONTE-<NUMERO> E DEPENDENTE-<NUMERO> DO ORIGINAL; VALOR <NUMERO> EM <NUMERO>"
+    )
+    assert {"TITULAR-D99", "DEPENDENTE-1", "BENEFICIARIO-1"} <= r.dicionario.gerados()
+    assert _estruturado(r.declaracao) == _estruturado(ler_dbk(_dbk(disc)))
