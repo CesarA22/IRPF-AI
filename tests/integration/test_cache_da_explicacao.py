@@ -432,6 +432,12 @@ TODOS = "Considerei os dossiês reais e os sintéticos (SINT), de demonstração
         ("Quantos dossiês SINT existem?", 0, set(SINTETICOS), SO_SINT),
         ("Liste os dossiês incluindo os SINT", 0, set(SINTETICOS) | REAIS_DA_FIXTURE, TODOS),
         ("Liste os dossiês sem os sintéticos", 0, REAIS_DA_FIXTURE, SO_REAIS),
+        # Rodada 2 do Coruja.
+        ("Liste os dossiês, não inclua os reais", 0, set(SINTETICOS), SO_SINT),
+        ("Ranking exclusivamente dos dossiês sintéticos por volume patrimonial", 1,
+         set(SINTETICOS), SO_SINT),
+        ("Quais os 3 mais complexos por volume patrimonial excluindo os sintéticos?", 1,
+         REAIS_DA_FIXTURE, SO_REAIS),
     ],
 )  # fmt: skip
 async def test_a_amostra_pedida_de_varios_jeitos(

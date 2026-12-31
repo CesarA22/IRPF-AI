@@ -89,15 +89,18 @@ _LIMIAR = re.compile(
 # sintéticos), e os dois grupos coordenados ("de reais e sintéticos") antes do "reais" de moeda.
 _SINTETICOS = r"(?:sint|sinteticos?|sinteticas?|ficticios?|demonstrac(?:ao|oes)|demo)"
 _NEGA = (
-    r"(?:sem|exceto|menos|tirando|fora|exclu\w*|(?:sem|nao|nem) (?:inclu|conta|considera)\w*"
+    r"(?:sem|exceto|menos|tirando|fora|exclu(?:i|ir|indo|a|am|em|ido|idos|ida|idas)"
+    r"|(?:sem|nao|nem) (?:inclu|conta|considera)\w*"
     r"|deixando de fora|deixe de fora)"
 )
 _ARTIGO = r"(?: (?:os|as|o|a|dos|das|de))?(?: (?:dossies?|contribuintes?|clientes?))?(?: de)?"
 _GRUPO = rf"(?:{_SINTETICOS}|reais)"
 _PEDE_SINTETICOS = re.compile(rf"\b{_SINTETICOS}\b")
-_SEM_SINTETICOS = re.compile(rf"\b{_NEGA}{_ARTIGO} {_SINTETICOS}\b")
+_DEPOIS = r" (?:exclu(?:idos|idas)|de fora)\b"  # "com os sintéticos excluídos", "de fora"
+_SEM_SINTETICOS = re.compile(rf"\b{_NEGA}{_ARTIGO} {_SINTETICOS}\b|\b{_SINTETICOS}{_DEPOIS}")
 _SO_SINTETICOS = re.compile(
     rf"\b(?:so|apenas|somente|exclusivamente){_ARTIGO} {_SINTETICOS}\b|\b{_NEGA}{_ARTIGO} reais\b"
+    rf"|\breais{_DEPOIS}"
 )
 _DOIS_GRUPOS = (
     rf"\b{_GRUPO} (?:e|ou|quanto|como|mais|com)(?: (?:os|as|dos|das))?(?: dossies)? {_GRUPO}\b"
@@ -108,7 +111,8 @@ _COM_OS_REAIS = re.compile(
 )
 # A amostra dentro da lista: "quantos dossiês SINT", "liste os dossiês sem os sintéticos".
 _AMOSTRA_NA_LISTA = (
-    rf"(?:(?:{_NEGA}|incluindo|inclusive|inclua|incluir|tambem|so|apenas|somente|entre|com|de)"
+    rf"(?:(?:{_NEGA}|incluindo|inclusive|inclua|incluir|tambem|so|apenas|somente|exclusivamente"
+    r"|entre|com|de)"
     rf"(?: (?:os|as|dos|das))?(?: dossies)? )?{_GRUPO}"
     rf"(?: (?:e|ou) (?:os |as )?(?:dossies )?{_GRUPO})?"
 )
@@ -117,7 +121,7 @@ _AMOSTRA_NA_LISTA = (
 # pergunta.
 _LISTA_DOSSIES = re.compile(
     r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)"
-    r"(?: (?:sao|os|as|so|apenas|somente))*"
+    r"(?: (?:sao|os|as|so|apenas|somente|exclusivamente))*"
     r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
     rf"|em analise|no grafo|no sistema|{_AMOSTRA_NA_LISTA}))*$"
@@ -410,11 +414,11 @@ def rotear(pergunta: str) -> Decisao | None:
 
 def _amostra(texto: str) -> dict[str, object]:
     """Os dossiês de um agregado: vazio é o padrão, só os reais (a ferramenta já o assume)."""
+    if _SO_SINTETICOS.search(texto):  # "só os sintéticos", "não inclua os reais"
+        return {"amostra": "sinteticos"}
     if not _PEDE_SINTETICOS.search(texto) or _SEM_SINTETICOS.search(texto):
         return {}
-    if _SO_SINTETICOS.search(texto) or not _COM_OS_REAIS.search(texto):
-        return {"amostra": "sinteticos"}
-    return {"amostra": "todos"}
+    return {"amostra": "todos" if _COM_OS_REAIS.search(texto) else "sinteticos"}
 
 
 def _declaracao(texto: str, dossies: tuple[str, ...], pergunta: str = "") -> Decisao | None:

@@ -277,6 +277,17 @@ def test_parametros_das_regras_validam_nas_ferramentas() -> None:
         ("Liste os dossiês sem os sintéticos", "listar_dossies", None),
         ("Liste só os dossiês sintéticos", "listar_dossies", "sinteticos"),
         ("Quantos dossiês reais e sintéticos existem?", "listar_dossies", "todos"),
+        # Rodada 2 do Coruja: "não inclua os reais" sem palavra de sintético e "exclusivamente".
+        ("Liste os dossiês, não inclua os reais", "listar_dossies", "sinteticos"),
+        ("Ranking exclusivamente dos dossiês sintéticos", "ranking_complexidade", "sinteticos"),
+        ("Liste exclusivamente os dossiês sintéticos", "listar_dossies", "sinteticos"),
+        ("Quais os 3 mais complexos excluindo os sintéticos?", "ranking_complexidade", None),
+        ("Quais os 3 mais complexos? Exclua os sintéticos.", "ranking_complexidade", None),
+        # A negação depois do substantivo.
+        ("Quais os 3 mais complexos, com os sintéticos excluídos?", "ranking_complexidade", None),
+        ("Quais os 3 mais complexos, deixe os sintéticos de fora", "ranking_complexidade", None),
+        ("Quais os 3 mais complexos, com os reais excluídos?", "ranking_complexidade",
+         "sinteticos"),
     ],
 )  # fmt: skip
 def test_agregado_so_com_os_reais_salvo_pedido_explicito(
