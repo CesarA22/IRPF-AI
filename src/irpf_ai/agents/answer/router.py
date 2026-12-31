@@ -89,8 +89,20 @@ _LISTA_DOSSIES = re.compile(
     r"^(?:quais|que|liste|listar|lista|mostre|mostrar|quantos|quantas)(?: (?:sao|os|as))*"
     r" (?:dossies?|contribuintes?|clientes?|declarantes?)"
     r"(?: (?:que|estao|sao|ha|existem|existe|temos|tem|carregados?|disponiveis|cadastrados?"
-    r"|em analise|no grafo|no sistema))*$"
+    r"|em analise|no grafo|no sistema|sinteticos?|sinteticas?|ficticios?|reais|de demonstracao"
+    r"|incluindo|inclusive|tambem|os|as|e))*$"
 )
+# Agregados entre dossiês (#364, decisão do Cesar): por padrão, só os dossiês reais. Os sintéticos
+# (SINT), de demonstração, entram quando a pergunta os pede: sozinhos, ou ao lado dos reais com
+# "incluindo", "também" ou "reais". "Sem os sintéticos" é o padrão.
+_SINTETICOS = r"(?:sint|sinteticos?|sinteticas?|ficticios?|demonstrac(?:ao|oes)|demo)"
+_PEDE_SINTETICOS = re.compile(rf"\b{_SINTETICOS}\b")
+_SEM_SINTETICOS = re.compile(
+    rf"\b(?:sem|exceto|menos|tirando|excluindo|fora)(?: (?:os|as|o|a|dos|das|de))?"
+    rf"(?: (?:dossies?|contribuintes?|clientes?))?(?: de)? {_SINTETICOS}\b"
+)
+_COM_OS_REAIS = re.compile(r"\b(?:inclu(?:indo|ir|a|am|i|sive)|tambem|junto|alem)\b"
+                           r"|\b(?<!em )(?<!de )(?<!mil )reais\b")  # fmt: skip
 # A declaração entregue de um dossiê (#353): só o quadro inteiro, com no máximo um código (dois
 # algarismos) e um recorte de exterior ou Brasil, os mesmos para todos os dossiês da pergunta. A
 # pergunta inteira precisa caber nisso (palavras do quadro e neutras): subtipo ("veículos",
@@ -320,14 +332,14 @@ def rotear(pergunta: str) -> Decisao | None:
         return Decisao("completude_do_dossie", "itens_sem_documento", {"dossie": dossies[0]})
 
     if _LISTA_DOSSIES.search(texto):
-        return Decisao("listar_dossies", "listar_dossies")
+        return Decisao("listar_dossies", "listar_dossies", _amostra(texto))
 
     if _MENOS_COMPLEXO.search(texto):
         return None
     if _COMPLEXIDADE.search(texto):
         criterio = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)),
                         "score")  # fmt: skip
-        params = {"criterio": criterio}
+        params = {"criterio": criterio, **_amostra(texto)}
         if top := _TOP.search(texto):
             bruto = top.group(1)
             params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
@@ -352,7 +364,7 @@ def rotear(pergunta: str) -> Decisao | None:
             "ativo" if ativo and not passivo else "passivo" if passivo and not ativo else None
         )
         params = {} if natureza is None else {"natureza": natureza}
-        return Decisao("tipos_de_ativo", "tipos_de_ativo_e_contribuintes", params)
+        return Decisao("tipos_de_ativo", "tipos_de_ativo_e_contribuintes", params | _amostra(texto))
 
     if re.search(r"\bverificac\w*\b", texto):
         tipo = ("completude" if "completude" in texto
@@ -369,12 +381,19 @@ def rotear(pergunta: str) -> Decisao | None:
     if _SUPERLATIVO.search(texto) and _SUJEITO.search(texto) and not _LIMIAR.search(texto):
         implicito = next((c for padrao, c in _CRITERIOS if re.search(rf"\b{padrao}", texto)), None)
         if implicito is not None:
-            params = {"criterio": implicito}
+            params = {"criterio": implicito, **_amostra(texto)}
             if top := _TOP.search(texto):
                 bruto = top.group(1)
                 params["n"] = int(bruto) if bruto.isdigit() else _NUMEROS[bruto]
             return Decisao("ranking_implicito", "ranking_complexidade", params)
     return None
+
+
+def _amostra(texto: str) -> dict[str, object]:
+    """Os dossiês de um agregado: vazio é o padrão, só os reais (a ferramenta já o assume)."""
+    if not _PEDE_SINTETICOS.search(texto) or _SEM_SINTETICOS.search(texto):
+        return {}
+    return {"amostra": "todos" if _COM_OS_REAIS.search(texto) else "sinteticos"}
 
 
 def _declaracao(texto: str, dossies: tuple[str, ...], pergunta: str = "") -> Decisao | None:

@@ -233,3 +233,49 @@ def test_parametros_das_regras_validam_nas_ferramentas() -> None:
         ferramenta = FERRAMENTAS[decisao.ferramenta]
         do_ano = {"ano": 2025} if ferramenta.ano == "filtro" else {}  # quem o põe é `ano.py`
         ferramenta.parametros.model_validate({**decisao.params, **do_ano})
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "ferramenta", "amostra"),
+    [
+        # #364: o padrão são só os reais, e a ferramenta já o assume (nenhum parâmetro).
+        ("Quais os 3 mais complexos?", "ranking_complexidade", None),
+        ("Quais os 3 mais complexos, sem os sintéticos?", "ranking_complexidade", None),
+        ("Os 3 mais complexos, exceto os dossiês de demonstração", "ranking_complexidade", None),
+        ("Os 3 mais complexos por volume patrimonial em reais", "ranking_complexidade", None),
+        ("Quantos dossiês reais existem?", "listar_dossies", None),
+        ("Quais tipos de ativo existem e quais contribuintes os usam?",
+         "tipos_de_ativo_e_contribuintes", None),
+        # Pedido explícito: só os sintéticos.
+        ("Quais os 3 mais complexos entre os sintéticos?", "ranking_complexidade", "sinteticos"),
+        ("Quem tem mais itens no exterior entre os SINT?", "ranking_complexidade", "sinteticos"),
+        ("Quais dossiês de demonstração existem?", "listar_dossies", "sinteticos"),
+        ("Quais tipos de passivo existem nos dossiês sintéticos?",
+         "tipos_de_ativo_e_contribuintes", "sinteticos"),
+        # Ao lado dos reais.
+        ("Quais os 3 mais complexos, incluindo os sintéticos?", "ranking_complexidade", "todos"),
+        ("Quais os 3 mais complexos entre reais e sintéticos?", "ranking_complexidade", "todos"),
+        ("Quais os dossiês, incluindo os sintéticos?", "listar_dossies", "todos"),
+    ],
+)  # fmt: skip
+def test_agregado_so_com_os_reais_salvo_pedido_explicito(
+    pergunta: str, ferramenta: str, amostra: str | None
+) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.ferramenta == ferramenta
+    assert decisao.params.get("amostra") == amostra
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "params"),
+    [
+        ("O que falta no dossiê SINT-CT-002?", {"dossie": "SINT-CT-002"}),
+        ("Quais bens e direitos tem o SINT-CT-001?", {"dossie": "SINT-CT-001", "quadro": "bens"}),
+        ("Quais bens e direitos tem o CT-101?", {"dossie": "CT-101", "quadro": "bens"}),
+    ],
+)  # fmt: skip
+def test_pergunta_sobre_um_dossie_nao_tem_amostra(pergunta: str, params: dict[str, str]) -> None:
+    decisao = rotear(pergunta)
+    assert decisao is not None
+    assert decisao.params == params

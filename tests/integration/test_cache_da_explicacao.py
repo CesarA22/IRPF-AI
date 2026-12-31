@@ -27,7 +27,13 @@ from irpf_ai.core.config import Settings
 from irpf_ai.llm import FakeCall, FakeLLMGateway
 from tests.conftest import liberar_sessao
 from tests.integration.conftest import Neo4jConn
-from tests.integration.test_ferramentas_grafo import ART25, GRAFO, Leitor
+from tests.integration.test_ferramentas_grafo import (
+    ART25,
+    CRIAR_SINTETICOS,
+    GRAFO,
+    SINTETICOS,
+    Leitor,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -379,3 +385,27 @@ def test_a_correcao_do_consultor_muda_a_completude_do_dossie_e_so_dele(
         assert falta("CT-001") == (errado, 0)
         corrigir("TD-BALANCO-PARTICIPACAO")
         assert falta("CT-001") == (certo, 0)
+
+
+@pytest.mark.parametrize(
+    ("pergunta", "dossies", "frase"),
+    [
+        ("Quais os 3 mais complexos por volume patrimonial?", {"CT-001", "CT-002", "CT-003"},
+         "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de fora"),
+        ("Quais os 3 mais complexos por volume patrimonial entre os sintéticos?", set(SINTETICOS),
+         "Considerei só os dossiês sintéticos (SINT), de demonstração, como a pergunta pede."),
+    ],
+)  # fmt: skip
+async def test_o_agregado_diz_quais_dossies_considerou(
+    conversa: Conversa, grafo: Driver, pergunta: str, dossies: set[str], frase: str
+) -> None:
+    """#364: por padrão, só os reais; os sintéticos, quando a pergunta os pede."""
+    grafo.execute_query(CRIAR_SINTETICOS)
+
+    r = await conversa.perguntar(pergunta)
+
+    assert not r.abstained, r.answer
+    assert {linha[1] for linha in r.tables[0].linhas} == dossies
+    assert r.claims[-1].texto.startswith(frase)  # no fim, como a frase do ano
+    assert frase in r.answer
+    assert any(c.origem == "llm" for c in r.claims)  # e o resumo do modelo continua

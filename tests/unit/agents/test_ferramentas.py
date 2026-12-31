@@ -82,11 +82,11 @@ def test_catalogo_para_o_roteador_tem_schema_de_parametros() -> None:
     assert set(catalogo) == set(FERRAMENTAS)
     ranking = catalogo["ranking_complexidade"]["parametros"]
     assert isinstance(ranking, dict)
-    assert set(ranking["properties"]) == {"criterio", "n"}  # type: ignore[arg-type]
+    assert set(ranking["properties"]) == {"criterio", "n", "amostra"}  # type: ignore[arg-type]
 
 
-def _uso(dossie: str, n: int) -> list[list[str]]:
-    return [[dossie, f"IT-{dossie}-{i:03d}"] for i in range(n)]
+def _uso(dossie: str, n: int, *, sintetico: bool = False) -> list[list[str | bool]]:
+    return [[dossie, f"IT-{dossie}-{i:03d}", sintetico] for i in range(n)]
 
 
 async def test_tipos_sinaliza_proposto_explicito_e_ausente_no_resumo_e_na_tabela() -> None:
@@ -383,3 +383,130 @@ async def test_listar_dossies_sem_dossie_tem_motivo() -> None:
     r = await FERRAMENTAS["listar_dossies"].rodar(Consultas(LeitorFalso([]), timeout_s=1.0), {})
     assert r.vazio
     assert r.vazio_motivo == "não há dossiês em análise no Grafo 2"
+
+
+# ------------------------------------------- agregados: só os reais por padrão (#364)
+
+REAIS_PADRAO = (
+    "Considerei só os dossiês reais: os sintéticos (SINT), de demonstração, ficaram de fora"
+)
+
+
+def _amostra(*dossies: tuple[str, int, bool]) -> list[dict[str, object]]:
+    """Linhas do ranking: (dossiê, ativos, sintético). O real é simulado, sem dado de ninguém."""
+    return [{**_dossie(nome, n), "sintetico": sint} for nome, n, sint in dossies]
+
+
+RANKING = _amostra(("CT-101", 1, False), ("CT-102", 2, False), ("SINT-CT-006", 9, True))
+
+
+@pytest.mark.parametrize(
+    ("params", "dossies", "frase"),
+    [
+        ({}, ["CT-102", "CT-101"], REAIS_PADRAO),
+        ({"amostra": "sinteticos"}, ["SINT-CT-006"], "Considerei só os dossiês sintéticos (SINT)"),
+        ({"amostra": "todos"}, ["SINT-CT-006", "CT-102", "CT-101"],
+         "Considerei os dossiês reais e os sintéticos (SINT)"),
+    ],
+)  # fmt: skip
+async def test_ranking_usa_a_amostra_e_diz_qual(
+    params: dict[str, object], dossies: list[str], frase: str
+) -> None:
+    consultas = Consultas(LeitorFalso(RANKING), timeout_s=1.0)
+
+    r = await FERRAMENTAS["ranking_complexidade"].rodar(
+        consultas, {"criterio": "n_ativos", **params}
+    )
+
+    [consulta] = r.consultas
+    assert [linha["dossie"] for linha in consulta.linhas] == dossies
+    assert consulta.filtros["amostra"] == params.get("amostra", "reais")
+    assert r.fatos[-1].texto.startswith(frase)  # no fim, como a frase do ano
+    assert not r.fatos[-1].explicavel  # só o código diz: o modelo nem lê
+    assert r.fatos[-1].valores == []  # nenhum número a conferir
+    assert not r.abre_com_aviso  # o resumo do modelo continua
+
+
+async def test_ranking_normaliza_o_score_so_entre_os_reais() -> None:
+    """O sintético de fora não puxa o máximo: o real mais complexo tem o score cheio."""
+    consultas = Consultas(LeitorFalso(RANKING), timeout_s=1.0)
+
+    r = await FERRAMENTAS["ranking_complexidade"].rodar(consultas, {})
+
+    primeiro = r.consultas[0].linhas[0]
+    assert primeiro["dossie"] == "CT-102"
+    sozinho = await FERRAMENTAS["ranking_complexidade"].rodar(
+        Consultas(LeitorFalso(RANKING[:2]), timeout_s=1.0), {}
+    )
+    assert primeiro["score"] == sozinho.consultas[0].linhas[0]["score"]
+
+
+async def test_sem_sintetico_no_grafo_a_resposta_e_a_de_antes() -> None:
+    """Como em production: nenhum sintético para deixar de fora, nenhuma frase a mais."""
+    reais = Consultas(LeitorFalso(RANKING[:2]), timeout_s=1.0)
+    sem_marca = Consultas(LeitorFalso([_dossie("CT-101", 1), _dossie("CT-102", 2)]), timeout_s=1.0)
+
+    for consultas in (reais, sem_marca):
+        r = await FERRAMENTAS["ranking_complexidade"].rodar(consultas, {"criterio": "n_ativos"})
+        assert all(f.explicavel for f in r.fatos)
+
+
+async def test_so_sinteticos_no_grafo_o_padrao_se_abstem_e_diz_como_pedir() -> None:
+    consultas = Consultas(LeitorFalso(RANKING[2:]), timeout_s=1.0)
+
+    r = await FERRAMENTAS["ranking_complexidade"].rodar(consultas, {})
+
+    assert r.vazio_motivo is not None
+    assert r.vazio_motivo.startswith("não há dossiês reais em análise no Grafo 2")
+    assert r.vazio_motivo.endswith("para incluí-los, peça os sintéticos")
+
+
+def _lista(nome: str, sintetico: bool) -> dict[str, object]:
+    return {
+        "dossie": nome,
+        "ano_calendario": 2026,
+        "rotulo": [],
+        "itens": 1,
+        "sintetico": sintetico,
+    }
+
+
+@pytest.mark.parametrize(
+    ("linhas", "params", "textos"),
+    [
+        ([_lista("CT-101", False), _lista("SINT-CT-001", True)], {},
+         ["Há 1 dossiê real em análise.", REAIS_PADRAO]),
+        ([_lista("CT-101", False), _lista("CT-102", False)], {}, ["Há 2 dossiês em análise."]),
+        ([_lista("CT-101", False), _lista("SINT-CT-001", True)], {"amostra": "sinteticos"},
+         ["Há 1 dossiê sintético em análise.", "Considerei só os dossiês sintéticos"]),
+        ([_lista("CT-101", False), _lista("SINT-CT-001", True)], {"amostra": "todos"},
+         ["Há 2 dossiês em análise.", "Considerei os dossiês reais e os sintéticos"]),
+    ],
+)  # fmt: skip
+async def test_lista_dos_dossies_usa_a_amostra(
+    linhas: list[dict[str, object]], params: dict[str, object], textos: list[str]
+) -> None:
+    r = await FERRAMENTAS["listar_dossies"].rodar(Consultas(LeitorFalso(linhas), timeout_s=1.0),
+                                                  params)  # fmt: skip
+
+    primeiro_e_ultimo = [r.fatos[0], r.fatos[-1]] if len(textos) == 2 else r.fatos[:1]
+    assert [f.texto[: len(t)] for f, t in zip(primeiro_e_ultimo, textos, strict=True)] == textos
+    assert len(textos) == 2 or all(f.explicavel for f in r.fatos)
+
+
+async def test_tipos_contam_so_os_reais_por_padrao() -> None:
+    linhas = [{"tipo_codigo": "TI-A", "tipo": "A", "natureza": "ativo", "status": "aprovado",
+               "usos": _uso("CT-101", 2) + _uso("SINT-CT-001", 3, sintetico=True)}]  # fmt: skip
+
+    padrao = await FERRAMENTAS["tipos_de_ativo_e_contribuintes"].rodar(
+        Consultas(LeitorFalso(linhas), timeout_s=1.0), {}
+    )
+    todos = await FERRAMENTAS["tipos_de_ativo_e_contribuintes"].rodar(
+        Consultas(LeitorFalso(linhas), timeout_s=1.0), {"amostra": "todos"}
+    )
+
+    linha = padrao.consultas[0].linhas[0]
+    assert (linha["n_itens"], linha["contribuintes"]) == (2, ["CT-101"])
+    assert padrao.fatos[-1].texto.startswith(REAIS_PADRAO)
+    linha = todos.consultas[0].linhas[0]
+    assert (linha["n_itens"], linha["contribuintes"]) == (5, ["CT-101", "SINT-CT-001"])

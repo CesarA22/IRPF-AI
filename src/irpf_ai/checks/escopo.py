@@ -29,6 +29,10 @@ DOSSIE_EM_ANALISE = (
     + "]"
 )
 
+# Dossiê sintético (#11, ADR 0003): a marca de toda carga sintética, ou o prefixo do id, que nunca
+# colide com dossiê real. Os agregados do chat deixam esses de fora, salvo pedido explícito.
+DOSSIE_SINTETICO = "(coalesce(d.sintetico, false) OR d.id STARTS WITH 'SINT-')"
+
 ITEM_DO_DOSSIE = """(
   EXISTS { MATCH (i)-[:TEM_SALDO]->(s_esc:Saldo)
            WHERE date(s_esc.data).year = d.ano_calendario }
