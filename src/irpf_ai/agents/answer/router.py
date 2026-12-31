@@ -224,6 +224,9 @@ _SUBTIPOS = re.compile(
     r"|escola\w*|instrucao|pensao|previdenc\w*|doac\w*|financiament\w*|emprestim\w*|dedu\w*)\b"
 )
 _CT_NORMAL = re.compile(r"\b(?:sint )?ct ?\d{1,4}\b")
+# Com pagar (#360), o dossiê precisa ser quem recebe a renda ("pagos ao CT-101") e quem paga a
+# despesa: "rendimentos pagos pelo CT-101" e "despesas pagas ao CT-101" pedem o outro lado.
+_AO_DOSSIE = re.compile(r"\b(?:ao|aos|a|para(?: o| a)?) (?:sint )?ct ?\d{1,4}\b")
 _CODIGOS = re.compile(r"\bcodigos? (\d+)\b")
 _ONDE = re.compile(r"\b(?:exterior|brasil|nacionais?)\b")
 _ANO_SOLTO = re.compile(r"^(?:19|20)\d\d$")
@@ -402,6 +405,12 @@ def _declaracao(texto: str, dossies: tuple[str, ...]) -> Decisao | None:
     quadro = quadros[0]
     aceitas = _NEUTRAS | _QUADROS[quadro] | _DO_QUADRO.get(quadro, frozenset())
     if any(p not in aceitas and not _ANO_SOLTO.match(p) for p in palavras):
+        return recusa
+    if (
+        set(palavras) & set(_PAGAR)
+        and quadro in ("rendimentos", "pagamentos")
+        and ((_AO_DOSSIE.search(texto) is None) is (quadro == "rendimentos"))
+    ):
         return recusa
     if len(dossies) > 1 and (codigos or onde) and not _filtro_comum(texto):
         return recusa

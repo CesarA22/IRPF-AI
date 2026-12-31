@@ -190,8 +190,10 @@ _NO_ANO_DE_RECEBER = re.compile(
     rf"\b{_RECEBEU}\b(?: (?!{_DO_IMPOSTO}\b){_PALAVRA}){{0,6}}"
     rf" (?P<quando>em|no ano de|durante(?: o ano de)?) (?P<ano>{_AAAA})(?! ?/ ?\d)"
 )
-# O imposto também vem antes do particípio: "com o DARF pago em 2026", "a restituição recebida".
-_IMPOSTO_ANTES = re.compile(rf"\b{_DO_IMPOSTO}\b(?: {_PALAVRA}){{0,3}} ?$")
+# O imposto também vem antes do particípio: "com o DARF pago em 2026", "a restituição recebida", "o
+# imposto de renda que foi pago". A expressão inteira conta como uma, antes das três palavras.
+_FISCAL = rf"(?:impostos? (?:de|sobre a) renda(?: retido(?: na fonte)?)?|{_DO_IMPOSTO})"
+_IMPOSTO_ANTES = re.compile(rf"\b{_FISCAL}\b(?: {_PALAVRA}){{0,3}} ?$")
 
 
 @dataclass(frozen=True, slots=True)

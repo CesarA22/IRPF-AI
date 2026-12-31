@@ -281,6 +281,9 @@ async def test_a_comparacao_chama_a_ferramenta_por_dossie_sem_o_modelo(conversa:
          "os mesmos para todos os dossiês"),
         ("Compare todos os bens do CT-101 com os bens no exterior do CT-102",
          "os mesmos para todos os dossiês"),
+        # #360: o dossiê como quem paga a renda não é o quadro de rendimentos dele.
+        ("Quais rendimentos foram pagos pelo CT-101 em 2025?", "só responde por quadro inteiro"),
+        ("Quais rendimentos o CT-101 pagou em 2025?", "só responde por quadro inteiro"),
     ],
 )  # fmt: skip
 async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
@@ -301,6 +304,8 @@ async def test_o_recorte_que_a_declaracao_nao_cobre_se_abstem(
         ("Quais rendimentos o CT-101 auferiu em 2025?", "com total de R$ 1.200,00"),
         ("Quais rendimentos o CT-101 recebeu em 2025?", "com total de R$ 1.200,00"),
         ("Quais despesas foram pagas em 2025 pelo CT-101?", "com total de R$ 300,00"),
+        ("Quais rendimentos foram pagos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "com total de R$ 1.200,00"),
     ],
 )  # fmt: skip
 async def test_o_ano_de_receber_ou_pagar_responde_com_o_quadro_do_dossie(

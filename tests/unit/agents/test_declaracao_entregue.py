@@ -254,6 +254,9 @@ def test_filtro_comum_aos_dossies_compara(
         ("Quais rendimentos o CT-101 recebeu no ano de 2025?", "rendimentos"),
         ("Quais despesas foram pagas em 2025 pelo CT-101?", "pagamentos"),
         ("Quais pagamentos o CT-101 fez durante 2025?", "pagamentos"),
+        # Pagar, com o dossiê de quem recebe a renda ou paga a despesa.
+        ("Quem pagou rendimentos ao CT-101 em 2025?", "rendimentos"),
+        ("Quais rendimentos foram pagos ao CT-101 em 2025?", "rendimentos"),
     ],
 )  # fmt: skip
 def test_receber_pagar_e_durante_nao_recortam_o_quadro(pergunta: str, quadro: str) -> None:
@@ -262,7 +265,10 @@ def test_receber_pagar_e_durante_nao_recortam_o_quadro(pergunta: str, quadro: st
     assert decisao is not None
     assert decisao.params == {"dossie": "CT-101", "quadro": quadro}
     for recorte in ("Quais rendimentos isentos o CT-101 recebeu em 2025?",
-                    "Quais deduções o CT-101 pagou em 2025?", "Quais bens o CT-101 recebeu em 2025?"):  # fmt: skip
+                    "Quais deduções o CT-101 pagou em 2025?", "Quais bens o CT-101 recebeu em 2025?",
+                    # O dossiê do outro lado: quem paga a renda, ou quem recebe a despesa.
+                    "Quais rendimentos foram pagos pelo CT-101 em 2025?",
+                    "Quais rendimentos o CT-101 pagou em 2025?", "Quais despesas foram pagas ao CT-101?"):  # fmt: skip
         assert (d := rotear(recorte)) is not None
         assert d.motivo == RECORTE_SEM_SUPORTE, recorte
 

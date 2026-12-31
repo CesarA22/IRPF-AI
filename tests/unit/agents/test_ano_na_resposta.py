@@ -578,7 +578,10 @@ async def test_a_explicacao_guardada_nunca_traz_o_ano_de_outra_resposta(
         *((f"O que falta no CT-001, {caso} 2026?", "nao_sustentada", QUAL_E.format(2026))
           for caso in ("com o DARF pago em", "que pagou o DARF em", "com o imposto pago em",
                        "que pagou o imposto em", "com a restituição recebida em",
-                       "que recebeu a restituição em", "que recebeu dividendos — em",
+                       "que recebeu a restituição em", "com o imposto de renda que foi pago em",
+                       "com o imposto de renda que ele pagou em",
+                       "com o imposto de renda retido na fonte que foi pago em",
+                       "que recebeu dividendos — em",
                        "que recebeu dividendos • em", "que recebeu dividendos - em")),
         # A exclusão nunca vira o ano pedido: na dúvida, a resposta pede o ano (#360).
         *((f"O que falta no CT-001, que recebeu dividendos {nao} 2026?", "nao_sustentada", UM_SO)
@@ -807,7 +810,8 @@ async def test_o_ano_solto_vale_quando_a_pergunta_so_fala_da_verificacao(
      "Há alguma pendência no CT-001 em 2026, por gentileza?",
      "O que falta no CT-001, que recebeu dividendos em 2026?",
      "O que falta no CT-001, com os rendimentos recebidos em 2026?",
-     "O que falta no CT-001, com as despesas pagas em 2026?"],
+     "O que falta no CT-001, com as despesas pagas em 2026?",
+     "O que falta no CT-001, com os rendimentos que ele recebeu em 2026?"],
 )  # fmt: skip
 async def test_as_pendencias_com_o_ano_do_dossie_na_pergunta(
     settings: Settings, pergunta: str
